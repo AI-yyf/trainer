@@ -265,6 +265,30 @@ def build_learning_router(runtime: TrainerRuntime, deps: RouterDeps) -> APIRoute
                         },
                     )
 
+        from ...training.assistance import (
+            is_independent_mastery_eligible,
+            merge_assistance_level,
+            normalize_assistance_level,
+        )
+        from ...training.attempt_store import content_hash as _content_hash
+
+        raw_assistance = payload.get("assistance_level") or payload.get("assistanceLevel")
+        store = getattr(runtime, "attempt_store", None)
+        resolved_assistance = (
+            normalize_assistance_level(raw_assistance)
+            if raw_assistance is not None
+            else "independent"
+        )
+        active_attempt = (
+            store.find_active_attempt(resolved_workspace_id, card_id)
+            if store is not None
+            else None
+        )
+        if active_attempt is not None:
+            resolved_assistance = merge_assistance_level(
+                active_attempt.get("assistance_level"), resolved_assistance
+            )
+
         try:
             updated = runtime.memory_service.record_training_practice_evaluation_result(
                 workspace_id=resolved_workspace_id,
@@ -278,6 +302,7 @@ def build_learning_router(runtime: TrainerRuntime, deps: RouterDeps) -> APIRoute
                 verified_by_evaluator=passed,
                 idempotency_key=idempotency_key,
                 verification_artifact=verification_artifact,
+                assistance_level=resolved_assistance,
             )
         except ValueError as exc:
             detail_text = str(exc)
@@ -314,59 +339,72 @@ def build_learning_router(runtime: TrainerRuntime, deps: RouterDeps) -> APIRoute
                 },
             )
 
-        # T-0015: remote verification writes the SAME unified evidence as the
-        # local evaluator — attempt binding, artifact hash, trust level — then
-        # refreshes the skill projection from that record. Success flags alone
-        # never create growth.
+        # Contract v3 / T-0015: both remote and local verification write the
+        # SAME unified evidence through AttemptStore + skill_projection, preserving
+        # canonical assistance_level so assisted passes never fake mastery.
         evidence_recorded = False
-        if verification_artifact is not None:
-            store = getattr(runtime, "attempt_store", None)
-            if store is not None:
-                artifact_hash = str(verification_artifact.get("sha256") or "")
-                artifact_path = str(verification_artifact.get("artifact_path") or "")
-                runner_version = f"companion-remote:{verification_artifact.get('companion_session_id', '')}"
-                attempt = store.find_active_attempt(resolved_workspace_id, card_id)
-                if attempt is None:
-                    history = store.list_attempts(workspace_id=resolved_workspace_id, card_id=card_id)
-                    attempt = history[-1] if history else None
-                if attempt is None:
-                    attempt = store.start_attempt(
-                        workspace_id=resolved_workspace_id,
-                        card_id=card_id,
-                        file_path=artifact_path,
-                        file_hash=artifact_hash,
-                    )
-                else:
-                    store.update_attempt_for_workspace(
-                        attempt["attempt_id"],
-                        workspace_id=resolved_workspace_id,
-                        file_path=artifact_path,
-                        file_hash=artifact_hash,
-                    )
-                # Replay-safe: the same run (hash + companion session) records
-                # once; a resent attestation replays the ledger without
-                # double-writing growth evidence. The dedupe predicate runs
-                # inside the store's IMMEDIATE transaction (T-0031), so two
-                # identical attestations racing on the threadpool cannot both
-                # pass the check and double-record.
-                recorded = store.record_evidence(
-                    attempt_id=attempt["attempt_id"],
-                    caller_workspace_id=resolved_workspace_id,
-                    artifact_hash=artifact_hash,
-                    result="passed" if passed else "failed",
-                    trust_level="controlled_check",
-                    runner_version=runner_version,
-                    execution_location="remote",
-                    skip_if=lambda items: any(
-                        item.get("artifact_hash") == artifact_hash
-                        and item.get("runner_version") == runner_version
-                        for item in items
-                    ),
-                    **pinned_card_resource(attest_card),
+        if store is not None:
+            is_remote = verification_artifact is not None
+            artifact_hash = (
+                str(verification_artifact.get("sha256") or "")
+                if verification_artifact is not None
+                else _content_hash(tests_output or str(payload.get("summary") or "") or card_id)
+            )
+            artifact_path = (
+                str(verification_artifact.get("artifact_path") or "")
+                if verification_artifact is not None
+                else ""
+            )
+            runner_version = (
+                f"companion-remote:{verification_artifact.get('companion_session_id', '')}"
+                if verification_artifact is not None
+                else f"host-local:{idempotency_key or evidence_source}"
+            )
+            attempt = active_attempt
+            if attempt is None:
+                attempt = store.start_attempt(
+                    workspace_id=resolved_workspace_id,
+                    card_id=card_id,
+                    file_path=artifact_path or None,
+                    file_hash=artifact_hash,
+                    assistance_level=resolved_assistance,
                 )
-                if recorded is not None:
-                    persist_skill_projection(runtime, resolved_workspace_id, attempt["attempt_id"])
-                    evidence_recorded = True
+            else:
+                store.update_attempt_for_workspace(
+                    attempt["attempt_id"],
+                    workspace_id=resolved_workspace_id,
+                    file_path=artifact_path or None,
+                    file_hash=artifact_hash,
+                    assistance_level=resolved_assistance,
+                )
+            # Replay-safe: the same run (hash/idempotency + runner version)
+            # records once inside AttemptStore's IMMEDIATE transaction.
+            recorded = store.record_evidence(
+                attempt_id=attempt["attempt_id"],
+                caller_workspace_id=resolved_workspace_id,
+                artifact_hash=artifact_hash,
+                result="passed" if passed else "failed",
+                trust_level="controlled_check",
+                runner_version=runner_version,
+                execution_location="remote" if is_remote else "workspace",
+                skip_if=lambda items: any(
+                    item.get("runner_version") == runner_version
+                    and (not is_remote or item.get("artifact_hash") == artifact_hash)
+                    for item in items
+                ),
+                **pinned_card_resource(attest_card),
+            )
+            if recorded is not None:
+                persist_skill_projection(runtime, resolved_workspace_id, attempt["attempt_id"])
+                evidence_recorded = True
+        updated = {
+            **updated,
+            "assistance_level": resolved_assistance,
+            "engineering_passed": bool(passed),
+            "independent_mastery_recorded": bool(
+                passed and is_independent_mastery_eligible(resolved_assistance)
+            ),
+        }
 
         runtime.goals().record_activity(
             workspace_id=resolved_workspace_id,

@@ -183,14 +183,18 @@ class FlashcardAnswerRequest(BaseModel):
         alias="fillBlankAnswers",
     )
     sort_order: list[int] = Field(default_factory=list, alias="sortOrder")
+    assistance_level: str | None = Field(default=None, alias="assistanceLevel")
 
 
 class TheoryDrillAnswerRequest(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
     workspace_id: str
     theory_drill_id: str
     question_id: str
     learner_answer: str = ""
     selected_option_index: int | None = None
+    assistance_level: str | None = Field(default=None, alias="assistanceLevel")
 
 
 class TrainingReliabilityRecord(BaseModel):
@@ -247,6 +251,7 @@ class PracticeReturnRequest(TrainingReliabilityRequestFields):
     failed_checks: list[str] = Field(default_factory=list)
     missing_requirements: list[str] = Field(default_factory=list)
     evidence_source: str = "learner_return"
+    assistance_level: str | None = Field(default=None, alias="assistanceLevel")
 
 
 class TrainingHandoffReflectionRequest(TrainingReliabilityRequestFields):

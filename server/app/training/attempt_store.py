@@ -21,6 +21,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from .assistance import merge_assistance_level, normalize_assistance_level
 from .skill_projection import normalize_evidence_result
 
 _SCHEMA = """
@@ -46,16 +47,6 @@ CREATE INDEX IF NOT EXISTS idx_training_evidence_attempt
 
 def utc_now() -> str:
     return datetime.now(timezone.utc).isoformat()
-
-
-_ASSISTANCE_RANK: dict[str, int] = {
-    "unknown": 0,
-    "none": 0,
-    "independent": 0,
-    "hint_level_1": 1,
-    "hint_level_2": 2,
-    "hint_level_3": 3,
-}
 
 _ACTIVE_STATUSES = ("active", "answered", "implemented", "verified")
 
@@ -102,20 +93,21 @@ class AttemptStore:
         file_path: str | None = None,
         file_hash: str | None = None,
         file_version: int | None = None,
-        assistance_level: str = "none",
+        assistance_level: str = "independent",
     ) -> dict[str, Any]:
         # Idempotent enter, concurrency-safe (T-0016): the check-then-insert
         # runs inside one BEGIN IMMEDIATE transaction, so two racing starts
         # (double click, two windows) cannot both observe "no active attempt".
         attempt_id = f"attempt-{uuid.uuid4().hex}"
         now = utc_now()
+        canonical_assistance = normalize_assistance_level(assistance_level)
         payload = {
             "attempt_id": attempt_id,
             "workspace_id": workspace_id,
             "card_id": card_id,
             "status": "active",
             "answer_draft": "",
-            "assistance_level": assistance_level,
+            "assistance_level": canonical_assistance,
             "file_path": file_path,
             "file_hash": file_hash,
             "file_version": file_version if file_version is not None else 1,
@@ -157,7 +149,7 @@ class AttemptStore:
         *,
         workspace_id: str,
         card_id: str,
-        assistance_level: str = "none",
+        assistance_level: str = "independent",
     ) -> dict[str, Any]:
         """Create a one-shot attempt for a recall answer.
 
@@ -167,13 +159,14 @@ class AttemptStore:
         """
         attempt_id = f"attempt-recall-{uuid.uuid4().hex}"
         now = utc_now()
+        canonical_assistance = normalize_assistance_level(assistance_level)
         payload = {
             "attempt_id": attempt_id,
             "workspace_id": workspace_id,
             "card_id": card_id,
             "status": "returned",
             "answer_draft": "",
-            "assistance_level": assistance_level,
+            "assistance_level": canonical_assistance,
             "file_path": None,
             "file_hash": None,
             "file_version": 1,
@@ -267,13 +260,12 @@ class AttemptStore:
             if answer_draft is not None:
                 payload["answer_draft"] = answer_draft
             if assistance_level is not None:
-                # Assistance never regresses (T-0017): a racing older request
-                # must not lower a hint level the learner already reached.
-                current = str(payload.get("assistance_level") or "unknown")
-                current_rank = _ASSISTANCE_RANK.get(current)
-                next_rank = _ASSISTANCE_RANK.get(assistance_level)
-                if current_rank is None or next_rank is None or next_rank >= current_rank:
-                    payload["assistance_level"] = assistance_level
+                # Assistance never regresses (Contract v3 / T-0017): strictly
+                # monotonic over canonical levels; unknown never silently upgrades
+                # to independent and higher assistance never downgrades.
+                payload["assistance_level"] = merge_assistance_level(
+                    payload.get("assistance_level"), assistance_level
+                )
             if status is not None:
                 payload["status"] = status
             if file_path is not None:
@@ -409,7 +401,7 @@ class AttemptStore:
             "runner_version": runner_version,
             "execution_location": execution_location,
             "trust_level": trust_level,
-            "assistance_level": attempt.get("assistance_level") or "unknown",
+            "assistance_level": normalize_assistance_level(attempt.get("assistance_level")),
             "result": canonical_result,
             "limitations": limitations or [],
             "created_at": now,

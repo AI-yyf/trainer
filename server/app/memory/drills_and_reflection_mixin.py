@@ -313,12 +313,8 @@ class DrillsAndReflectionMixin:
         if action == "resolved" and updated.focus_area:
             review_completed_at = utc_now()
             next_review_at = review_completed_at + timedelta(days=2)
-            structured.update_mastery(
-                updated.focus_area,
-                delta=0.08,
-                confidence=0.72,
-                review_after_days=2,
-            )
+            # Contract v3: resolving a review artifact marks the workflow note
+            # closed, without minting mastery score absent independent recall/verification.
             weakness = structured._weaknesses.get(updated.focus_area)
             if weakness is not None:
                 structured._weaknesses[updated.focus_area] = replace(

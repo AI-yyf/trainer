@@ -22,6 +22,7 @@ import {
 } from "./workspaceContext";
 import { withWorkspaceQuery } from "./workspaceContext";
 import { stripHostLastTestSecrets } from "../../../shared/src/hostLastTestGovernance";
+import { normalizeAssistanceLevel } from "../../../shared/src/assistanceLevel";
 import { hostCommandCopy, resolveHostCommandLanguage } from "./hostCommandCopy";
 
 type ActiveTrainingCardStream = {
@@ -1977,7 +1978,7 @@ export async function trainingAttemptStartCommand(
     body.file_version = p.fileVersion;
   }
   if (p.assistanceLevel) {
-    body.assistance_level = p.assistanceLevel;
+    body.assistance_level = normalizeAssistanceLevel(p.assistanceLevel);
   }
   return postTrainingAttempt(context, '/training/attempt/start', body);
 }
@@ -2000,7 +2001,7 @@ export async function trainingAttemptUpdateCommand(
     body.answer_draft = p.answerDraft;
   }
   if (p.assistanceLevel) {
-    body.assistance_level = p.assistanceLevel;
+    body.assistance_level = normalizeAssistanceLevel(p.assistanceLevel);
   }
   if (p.status) {
     body.status = p.status;

@@ -355,7 +355,7 @@ def literature_pack() -> VerifierPack:
         command_planner=EmptyCommandPlanner(),
         deterministic_hooks=(hooks_from_card_config,),
         evidence_source=RUBRIC_DUAL_REVIEW_EVIDENCE_SOURCE,
-        persists_practice_evidence=False,
+        persists_practice_evidence=True,
     )
 
 

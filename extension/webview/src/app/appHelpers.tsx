@@ -2366,13 +2366,19 @@ export function formatIntervalDays(days: number | undefined, language: ComposerL
 }
 
 // Honest banded capability language — a single score must never surface as a
-// fake numeric percent. Bands: independent / assisted / emerging / unverified.
-export function formatMasteryScore(score: number | undefined, language: ComposerLanguage): string | undefined {
+// fake numeric percent or independent claim without independent verification evidence.
+export function formatMasteryScore(
+  score: number | undefined,
+  language: ComposerLanguage,
+  options?: { independentVerified?: boolean },
+): string | undefined {
   if (typeof score !== "number" || Number.isNaN(score)) {
     return undefined;
   }
   if (score >= 0.8) {
-    return appUiCopy(language, "掌握度：独立完成");
+    return options?.independentVerified
+      ? appUiCopy(language, "掌握度：独立完成")
+      : appUiCopy(language, "掌握度：有辅助完成");
   }
   if (score >= 0.5) {
     return appUiCopy(language, "掌握度：有辅助完成");
@@ -2395,6 +2401,7 @@ export function toPlanReviewItem(
     linkedContext?: string[];
     intervalDays?: number;
     masteryScore?: number;
+    independentVerified?: boolean;
   },
   index: number,
   language: ComposerLanguage,
@@ -2403,7 +2410,9 @@ export function toPlanReviewItem(
     item.dueAt ? `${appUiCopy(language, "下次回看")}: ${formatReviewDueLabel(item.dueAt, language)}` : null,
     reviewSurfaceModeLabel(item.surfaceMode, language),
     formatIntervalDays(item.intervalDays, language),
-    formatMasteryScore(item.masteryScore, language),
+    formatMasteryScore(item.masteryScore, language, {
+      independentVerified: item.independentVerified,
+    }),
   ].filter(Boolean) as string[];
   return {
     id: `${item.source ?? "review"}-${item.concept}-${index}`,

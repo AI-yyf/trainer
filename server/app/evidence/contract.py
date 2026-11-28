@@ -16,6 +16,7 @@ from typing import Any, Iterable, Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 from ..core.models import EvidenceItem, TrainingCardCandidateSnapshot, utc_now_iso
+from ..training.assistance import normalize_assistance_level
 from ..training.handoff import EvidenceRecord
 
 EvidenceSourceStore = Literal["attempt", "handoff", "memory"]
@@ -199,7 +200,7 @@ def evidence_from_attempt(record: dict[str, Any], *, workspace_id: str | None = 
         resource_content_hash=_text(record.get("resource_content_hash")),
         resource_location=resource_location,
         resource_git_sha=_text(record.get("resource_git_sha")) or None,
-        assistance_level=_text(record.get("assistance_level")) or "unknown",
+        assistance_level=normalize_assistance_level(record.get("assistance_level")),
         dimension=_text(record.get("dimension")),
         evidence_kind=_text(record.get("evidence_kind")),
         recall_delay_days=_optional_float(record.get("recall_delay_days")),
@@ -245,6 +246,7 @@ def evidence_from_handoff(
         verified=verified,
         verification_source=_text(record.verification_source),
         artifact_hash=_text(record.artifact_hash),
+        assistance_level=normalize_assistance_level(getattr(record, "assistance_level", None)),
         resource_id=_text(record.resource_id),
         resource_version_id=_text(record.resource_version_id),
         resource_content_hash=_text(record.resource_content_hash),
@@ -284,6 +286,7 @@ def evidence_from_memory(item: EvidenceItem) -> UnifiedEvidence:
         verified=bool(item.verified),
         verification_source=_text(item.verification_source),
         artifact_hash=artifact_hash,
+        assistance_level=normalize_assistance_level(getattr(item, "assistance_level", None)),
         resource_id=_text(item.resource_id),
         resource_version_id=_text(item.resource_version_id),
         resource_content_hash=_text(item.resource_content_hash),

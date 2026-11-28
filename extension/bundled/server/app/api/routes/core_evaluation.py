@@ -163,11 +163,13 @@ def register_core_evaluation_routes(
             report=report,
             action_type="evaluate_current_file",
             fallback_focus_area=Path(str(request.file_path or "")).stem.strip() or "current-file",
+            training_card_id=request.training_card_id,
         )
         core.domain.advance_plan_after_evaluation(
             workspace_id=workspace_id,
             state=state,
             report=report,
+            training_card_id=request.training_card_id,
         )
         core.domain.record_training_practice_evaluation(
             workspace_id=workspace_id,
@@ -207,11 +209,13 @@ def register_core_evaluation_routes(
                 report=report,
                 action_type="evaluate_snippet",
                 fallback_focus_area="snippet",
+                training_card_id=request.training_card_id,
             )
             core.domain.advance_plan_after_evaluation(
                 workspace_id=workspace_id,
                 state=state,
                 report=report,
+                training_card_id=request.training_card_id,
             )
             core.domain.record_training_practice_evaluation(
                 workspace_id=workspace_id,

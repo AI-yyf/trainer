@@ -606,7 +606,7 @@ def _register_training_drill_and_artifact_routes(
             source="flashcard",
             answer_mode=attempt.answer_mode,
             detail=attempt.detail,
-            assistance_level="none",
+            assistance_level=request.assistance_level or "independent",
             immediate_dimension="delayed_recall",
         )
         return {
@@ -699,6 +699,7 @@ def _register_training_drill_and_artifact_routes(
             source="theory_drill",
             answer_mode="text",
             detail=detail,
+            assistance_level=request.assistance_level or "independent",
             immediate_dimension="comprehension",
             allow_missing_card=True,
         )
@@ -732,6 +733,7 @@ def _register_training_drill_and_artifact_routes(
             evidence_source=request.evidence_source,
             verified_by_evaluator=False,
             manual_verification=manual_verification,
+            assistance_level=request.assistance_level or "independent",
             request_id=request.request_id,
             idempotency_key=request.idempotency_key,
             revision=request.revision,

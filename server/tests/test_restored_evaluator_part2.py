@@ -217,7 +217,7 @@ def test_pack_trust_declarations() -> None:
 
     lit_pack = literature_pack()
     assert lit_pack.evidence_source == RUBRIC_DUAL_REVIEW_EVIDENCE_SOURCE
-    assert lit_pack.persists_practice_evidence is False
+    assert lit_pack.persists_practice_evidence is True
 
 
 # ---------------------------------------------------------------------------

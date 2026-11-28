@@ -24,6 +24,7 @@ from ..pedagogy.evidence_controls import (
     resolve_pedagogy_controls,
     review_after_days_for_frequency,
 )
+from ..training.assistance import is_independent_mastery_eligible, normalize_assistance_level
 from ..training.handoff import (
     EvidenceRecord,
     HandoffStatus,
@@ -152,6 +153,13 @@ class LearningOutcomesMixin:
                 return_evidence_persisted=True,
             )
         verified_summary, verification_source = self._verified_training_handoff_evidence(handoff)
+        handoff_assistance = "independent"
+        for rec in handoff.evidence:
+            rec_level = getattr(rec, "assistance_level", None)
+            if rec_level:
+                from ..training.assistance import merge_assistance_level as _merge_assist
+
+                handoff_assistance = _merge_assist(handoff_assistance, rec_level)
         already_returned = (
             handoff.phase is TrainingPhase.RETURN and handoff.status is HandoffStatus.COMPLETED
         )
@@ -164,6 +172,7 @@ class LearningOutcomesMixin:
                         card=card,
                         summary=verified_summary,
                         verification_source=verification_source,
+                        assistance_level=handoff_assistance,
                     )
                 except Exception as exc:
                     logger.warning("Failed to record card progress for %s, falling back to handoff progress: %s", resolved_workspace_id, exc)
@@ -190,6 +199,7 @@ class LearningOutcomesMixin:
                 card=card,
                 summary=verified_summary,
                 verification_source=verification_source,
+                assistance_level=handoff_assistance,
             )
         except Exception as exc:
             logger.warning("Failed to record outcome progress for %s, falling back to handoff progress: %s", resolved_workspace_id, exc)
@@ -351,6 +361,7 @@ class LearningOutcomesMixin:
         timeout_ms: int = 30_000,
         cancel: bool = False,
         verification_artifact: dict[str, str] | None = None,
+        assistance_level: str | None = None,
     ) -> dict[str, Any]:
         evaluation_started_at = utc_now().isoformat()
 
@@ -370,6 +381,7 @@ class LearningOutcomesMixin:
                 verified_by_evaluator=verified_by_evaluator,
                 manual_verification=manual_verification,
                 verification_artifact=verification_artifact,
+                assistance_level=assistance_level,
             )
 
         return self.run_training_reliability(
@@ -402,8 +414,14 @@ class LearningOutcomesMixin:
         verified_by_evaluator: bool = False,
         manual_verification: bool = False,
         verification_artifact: dict[str, str] | None = None,
+        assistance_level: str | None = None,
     ) -> dict[str, Any]:
         resolved_workspace_id = self._resolve_workspace_for_write(workspace_id)
+        canonical_assistance = (
+            normalize_assistance_level(assistance_level)
+            if assistance_level is not None
+            else "independent"
+        )
         structured = self._structured_for(resolved_workspace_id)
         cleaned_card_id = (card_id or "").strip()
         cleaned_summary = summary.strip()
@@ -556,6 +574,7 @@ class LearningOutcomesMixin:
                         created_at=utc_now(),
                         verified=False,
                         verification_source="self_reported",
+                        assistance_level=canonical_assistance,
                     )
                 )
         self._authoritative_training_handoffs[(resolved_workspace_id, card.card_id)] = handoff_record
@@ -572,10 +591,12 @@ class LearningOutcomesMixin:
         dependency_key = self._normalize_dependency_key(str(getattr(card, "dependency_key", "") or ""))
         dependency_mastery = structured._dependency_mastery.get(dependency_key) or {}
         current_dependency_stage = str(dependency_mastery.get("mastery_stage") or "understood")
+        independent_mastery_ok = is_independent_mastery_eligible(canonical_assistance)
         should_advance_dependency = (
             verified_by_evaluator
             and passed
             and verified_pass
+            and independent_mastery_ok
             and bool(dependency_key)
             and dependency_key in structured._dependency_mastery
             and self._preserve_highest_mastery_stage(current_dependency_stage, "applied")
@@ -840,6 +861,7 @@ class LearningOutcomesMixin:
                     concepts=[item for item in [updated_card.target_skill, updated_card.focus_area] if item],
                     outcome="partial",
                     confidence=0.4,
+                    assistance_level=canonical_assistance,
                 ),
                 verified=False,
                 verification_source="self_reported",
@@ -854,6 +876,7 @@ class LearningOutcomesMixin:
                     concepts=[item for item in [updated_card.target_skill, updated_card.focus_area] if item],
                     outcome="pass",
                     confidence=0.9,
+                    assistance_level=canonical_assistance,
                     target_plan_stage_id=updated_card.plan_links[0] if updated_card.plan_links else "",
                 ).model_copy(update={"verification_artifact": verification_artifact} if verification_artifact is not None else {}),
                 verified=True,
@@ -965,10 +988,12 @@ class LearningOutcomesMixin:
         transfer_evidence_summary: str | None = None,
         verified_by_evaluator: bool = False,
         bind_evidence_to_current_plan: bool = True,
+        assistance_level: str = "independent",
     ) -> LearningOutcomeRecord:
         resolved_workspace_id = self._resolve_workspace_for_write(workspace_id)
         structured = self._structured_for(resolved_workspace_id)
         language = _workspace_language(structured._workspace)
+        canonical_assistance = normalize_assistance_level(assistance_level)
         normalized_concepts = [item.strip() for item in concepts if item and item.strip()]
         normalized_outcome = outcome.strip() or "unknown"
         normalized_summary = summary.strip()
@@ -1006,6 +1031,7 @@ class LearningOutcomesMixin:
         is_success = (
             verified_by_evaluator and normalized_outcome in self._GLOBAL_PROMOTABLE_OUTCOMES
         )
+        is_independent_success = is_success and is_independent_mastery_eligible(canonical_assistance)
         scene_key = resolve_skill_scene_key(
             transfer_source_workspace_id=transfer_source_workspace_id or "",
             transfer_target_workspace_id=transfer_target_workspace_id or "",
@@ -1014,7 +1040,7 @@ class LearningOutcomesMixin:
             transfer_evidence_summary=transfer_evidence_summary or "",
             scenario=scenario or "",
         )
-        if is_success and (verified_result or "").strip():
+        if is_independent_success and (verified_result or "").strip():
             for concept in normalized_concepts:
                 self._record_verified_skill_scene(
                     workspace_id=resolved_workspace_id,
@@ -1022,7 +1048,7 @@ class LearningOutcomesMixin:
                     scene_key=scene_key,
                 )
         should_promote_to_global = (
-            is_success
+            is_independent_success
             and bool((verified_result or "").strip())
             and self._should_promote_verified_outcome_to_global(
                 concepts=normalized_concepts,
@@ -1036,7 +1062,7 @@ class LearningOutcomesMixin:
             )
         )
         transfer_language = str(structured._workspace.get("response_language") or "")
-        if is_success and normalized_concepts:
+        if is_independent_success and normalized_concepts:
             for concept in normalized_concepts:
                 self._persist_transfer_skill_state(
                     workspace_id=resolved_workspace_id,
@@ -1080,12 +1106,10 @@ class LearningOutcomesMixin:
         )
 
         for concept in normalized_concepts:
-            # Fail-closed: tests_passed/code_landed labels without evaluator proof
-            # must not mint or bump mastery. Unverified success is not mastery.
-            if is_success:
+            # Fail-closed (Contract v3): only independent verified outcomes advance
+            # mastery or resolve weaknesses; assisted engineering passes keep gaps open.
+            if is_independent_success:
                 structured.update_mastery(concept, delta=0.12, confidence=0.72, review_after_days=review_days)
-                # Verified success closes the recorded gap; a stale high-severity
-                # weakness would keep review urgency pinned at high and block widening.
                 structured.resolve_weakness(concept)
             elif is_failure:
                 structured.update_mastery(concept, delta=-0.12, confidence=0.58, review_after_days=review_days)

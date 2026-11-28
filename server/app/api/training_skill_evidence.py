@@ -163,13 +163,16 @@ def record_executed_training_evidence(
         else bool(card is not None and card.learning_phase == "return")
     )
     attempt = store.find_active_attempt(workspace_id, card_id)
-    if attempt is None and is_return_context:
-        history = store.list_attempts(workspace_id=workspace_id, card_id=card_id)
-        attempt = history[-1] if history else None
     if attempt is None:
+        # Never reuse a closed prior practice attempt on return/transfer
+        # verification: a fresh verification context starts clean and only
+        # tracks assistance received during this attempt itself.
         attempt = store.start_attempt(
-            workspace_id=workspace_id, card_id=card_id,
-            file_path=request.file_path, file_hash=artifact_hash,
+            workspace_id=workspace_id,
+            card_id=card_id,
+            file_path=request.file_path,
+            file_hash=artifact_hash,
+            assistance_level="independent",
         )
     else:
         store.update_attempt_for_workspace(

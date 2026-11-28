@@ -45,6 +45,7 @@ from ...memory.workspace_recovery import (
     live_training_lane_copy,
     select_plan_runtime_for_scope,
 )
+from ...training.assistance import is_independent_mastery_eligible, normalize_assistance_level
 from ...training.reliability import busy_marker
 from .. import coach_support
 from .._helpers import (
@@ -1457,6 +1458,7 @@ class PedagogyAndEvaluationDomainMixin(RouterDomainBase):
             or "practice verification"
         )
         failed_checks, _, missing_requirements = self.report_learning_payload(report)
+        assistance_level = self._resolve_active_assistance_level(workspace_id, training_card_id)
         evaluation_workspace = self.runtime.memory_service.record_training_practice_evaluation_result(
             workspace_id=workspace_id,
             card_id=training_card_id,
@@ -1469,6 +1471,7 @@ class PedagogyAndEvaluationDomainMixin(RouterDomainBase):
             missing_requirements=missing_requirements,
             evidence_source=evidence_source,
             verified_by_evaluator=bool(report.passed) and self.report_has_executed_pass(report),
+            assistance_level=assistance_level,
         )
         if busy_marker(evaluation_workspace) is not None:
             # Another training save held the workspace slot, so this evaluation
@@ -1491,6 +1494,7 @@ class PedagogyAndEvaluationDomainMixin(RouterDomainBase):
                 workspace_id,
                 training_card_id=training_card_id,
                 passed=bool(report.passed),
+                assistance_level=assistance_level,
             )
         self.persist_training_card_to_sandbox(workspace_id, training_card, mark_current=True)
         self.persist_training_evaluation_note_to_sandbox(
@@ -1564,6 +1568,20 @@ class PedagogyAndEvaluationDomainMixin(RouterDomainBase):
             for check in dynamic_checks
         )
 
+    def _resolve_active_assistance_level(
+        self,
+        workspace_id: str,
+        card_id: str | None = None,
+    ) -> str:
+        store = getattr(self.runtime, "attempt_store", None)
+        cleaned_card = str(card_id or "").strip()
+        if store is None or not cleaned_card:
+            return "independent"
+        attempt = store.find_active_attempt(workspace_id, cleaned_card)
+        if attempt is None:
+            return "independent"
+        return normalize_assistance_level(attempt.get("assistance_level"))
+
     def persist_evaluation_learning_loop(self, 
         *,
         workspace_id: str,
@@ -1571,9 +1589,16 @@ class PedagogyAndEvaluationDomainMixin(RouterDomainBase):
         report,
         action_type: str,
         fallback_focus_area: str,
+        training_card_id: str | None = None,
+        assistance_level: str | None = None,
     ) -> None:
         task = state.snapshot.current_task
         bound_to_task = bool(task and report.task_spec_id and report.task_spec_id == task.id)
+        resolved_assistance = (
+            normalize_assistance_level(assistance_level)
+            if assistance_level is not None
+            else self._resolve_active_assistance_level(workspace_id, training_card_id)
+        )
         concepts = self.task_training_concepts(
             state.snapshot.current_task,
             snapshot=state.snapshot,
@@ -1607,6 +1632,7 @@ class PedagogyAndEvaluationDomainMixin(RouterDomainBase):
                 teaching_strategy_context=self.teaching_strategy_context_from_snapshot(state.snapshot),
                 verified_by_evaluator=False,
                 bind_evidence_to_current_plan=bound_to_task,
+                assistance_level=resolved_assistance,
             )
             return
         failed_checks, learning_checks, missing_requirements = self.report_learning_payload(report)
@@ -1659,6 +1685,7 @@ class PedagogyAndEvaluationDomainMixin(RouterDomainBase):
             teaching_strategy_context=self.teaching_strategy_context_from_snapshot(state.snapshot),
             verified_by_evaluator=bool(report.passed) and self.report_has_executed_pass(report),
             bind_evidence_to_current_plan=bound_to_task,
+            assistance_level=resolved_assistance,
         )
 
     def advance_plan_after_evaluation(self, 
@@ -1666,6 +1693,8 @@ class PedagogyAndEvaluationDomainMixin(RouterDomainBase):
         workspace_id: str,
         state,
         report,
+        training_card_id: str | None = None,
+        assistance_level: str | None = None,
     ) -> None:
         def stamp_verify_plan_advance(
             *,
@@ -1776,6 +1805,20 @@ class PedagogyAndEvaluationDomainMixin(RouterDomainBase):
             == failure_family
         )
         repetition_count = same_family_count + (0 if report.passed else 1)
+        resolved_assistance = (
+            normalize_assistance_level(assistance_level)
+            if assistance_level is not None
+            else self._resolve_active_assistance_level(workspace_id, training_card_id)
+        )
+        if report.passed and not is_independent_mastery_eligible(resolved_assistance):
+            stamp_verify_plan_advance(
+                advanced=False,
+                what="Engineering check passed with coaching assistance",
+                why="Checks passed with assistance; verify independently without spoilers before advancing mastery.",
+                next_step=str(report.next_step or "").strip(),
+                plan_id=str(getattr(plan, "id", "") or getattr(plan, "plan_id", "") or "").strip(),
+            )
+            return
         if report.passed:
             updated = self.runtime.planner_service.advance_plan_after_success(
                 plan,

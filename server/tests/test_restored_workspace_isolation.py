@@ -1050,7 +1050,7 @@ def test_assistance_level_and_draft_survive_workspace_scoped_updates(
     loaded = store.get_attempt(attempt["attempt_id"], workspace_id="ws-1")
     assert loaded is not None
     assert loaded["answer_draft"] == "draft v1"
-    assert loaded["assistance_level"] == "hint_level_2"
+    assert loaded["assistance_level"] == "hint"
 
 
 """Phase-D slice 2 regression tests (design §5/§6, acceptance #18):

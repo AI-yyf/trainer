@@ -1184,8 +1184,13 @@ class WorkspaceStateAndRecoveryMixin:
         passed: bool,
         require_live: bool = True,
         rating: str | None = None,
+        assistance_level: str = "independent",
     ) -> dict[str, Any] | None:
         """FSRS schedule for the live selected card only. Never mint. No global promote."""
+        from ..training.assistance import (
+            is_independent_mastery_eligible,
+            normalize_assistance_level,
+        )
         from ..training.fsrs_scheduler import (
             TrainingRating,
             card_state_from_payload,
@@ -1204,6 +1209,19 @@ class WorkspaceStateAndRecoveryMixin:
         card = self.get_card(workspace_id, cleaned_card_id)
         if card is None:
             return None
+        canonical_assistance = normalize_assistance_level(assistance_level)
+        if passed and not is_independent_mastery_eligible(canonical_assistance):
+            # Contract v3: engineering passes achieved under hint/guided/demonstrated
+            # never earn FSRS GOOD intervals, success streaks, or difficulty increases.
+            return {
+                "card_id": cleaned_card_id,
+                "rating": None,
+                "assistance_level": canonical_assistance,
+                "engineering_passed": True,
+                "independent_mastery_recorded": False,
+                "global_promoted": False,
+                "minted_card": False,
+            }
 
         structured = self._structured_for(workspace_id)
         workspace = structured._workspace if isinstance(structured._workspace, dict) else {}

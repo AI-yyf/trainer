@@ -3803,27 +3803,27 @@ def test_concurrent_answer_and_hint_updates_merge(tmp_path: Path) -> None:
     merged = store.get_attempt(attempt_id)
     assert merged is not None
     assert merged["answer_draft"] == "NEW ANSWER"
-    assert merged["assistance_level"] == "hint_level_3", "concurrent hint must survive"
+    assert merged["assistance_level"] == "hint", "concurrent hint must survive"
 
 
 def test_assistance_level_never_regresses(tmp_path: Path) -> None:
     store = AttemptStore(tmp_path / "attempts.db")
     attempt = store.start_attempt(
-        workspace_id="ws-hint", card_id="card-hint", assistance_level="hint_level_3"
+        workspace_id="ws-hint", card_id="card-hint", assistance_level="guided"
     )
     attempt_id = attempt["attempt_id"]
 
     lowered = store.update_attempt(attempt_id, assistance_level="hint_level_1")
     assert lowered is not None
-    assert lowered["assistance_level"] == "hint_level_3"
+    assert lowered["assistance_level"] == "guided"
 
     lowered_again = store.update_attempt(attempt_id, assistance_level="independent")
     assert lowered_again is not None
-    assert lowered_again["assistance_level"] == "hint_level_3"
+    assert lowered_again["assistance_level"] == "guided"
 
-    raised = store.update_attempt(attempt_id, assistance_level="hint_level_2")
+    raised = store.update_attempt(attempt_id, assistance_level="demonstrated")
     assert raised is not None
-    assert raised["assistance_level"] == "hint_level_3"
+    assert raised["assistance_level"] == "demonstrated"
 
 
 # ---------------------------------------------------------------------------

@@ -1460,6 +1460,9 @@ export interface TrainingSkillDimensionState {
   state: "not_verified" | "assisted" | "independent" | "repeat_verified" | "needs_review";
   score?: number;
   verifiedCount?: number;
+  independentAttemptCount?: number;
+  independentEvidenceCount?: number;
+  cognitiveStage?: string;
   cardId?: string;
   /** §十八: drilldown rows answering "why this state" — newest first. */
   evidence?: TrainingSkillEvidenceRow[];

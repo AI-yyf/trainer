@@ -957,6 +957,7 @@ class EvidenceItem(BaseModel):
     schema_version: int = 1
     source_store: Literal["memory"] = "memory"
     trust_level: str = "self_reported"
+    assistance_level: str = "unknown"
     artifact_hash: str = ""
     resource_id: str = ""
     resource_version_id: str = ""

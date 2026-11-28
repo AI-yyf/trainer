@@ -22,6 +22,7 @@ import { providerEndpointIdentity } from '../../../shared/src/providerConnection
 import { describeWorkspaceAuthoritySummary } from '../../../shared/src/workspaceAuthority';
 import { isComposerLanguage, type ComposerLanguage } from '../../../shared/src/types';
 import { normalizeCoachOrientationRecord } from '../../../shared/src/coachOrientationGovernance';
+import { normalizeAssistanceLevel } from '../../../shared/src/assistanceLevel';
 import { normalizeTrainerCustomSkills } from '../../../shared/src/skillCatalog';
 import {
   preferRecoveredCoachTaskChrome,
@@ -4797,6 +4798,8 @@ const SKILL_DIMENSION_KEYS = [
   'comprehension',
   'implementation',
   'debugging',
+  'expression',
+  'appreciation',
   'transfer',
   'delayed_recall',
 ] as const;
@@ -4847,7 +4850,9 @@ function mapTrainingSkillProjection(
         attemptId: asString(rowRecord.attempt_id) ?? asString(rowRecord.attemptId),
         timestamp: asString(rowRecord.timestamp),
         result: asString(rowRecord.result),
-        assistanceLevel: asString(rowRecord.assistance_level) ?? asString(rowRecord.assistanceLevel),
+        assistanceLevel: normalizeAssistanceLevel(
+          asString(rowRecord.assistance_level) ?? asString(rowRecord.assistanceLevel),
+        ),
         trustLevel: asString(rowRecord.trust_level) ?? asString(rowRecord.trustLevel),
         evidenceKind: asString(rowRecord.evidence_kind) ?? asString(rowRecord.evidenceKind),
         scenario: asString(rowRecord.scenario),
@@ -4862,12 +4867,27 @@ function mapTrainingSkillProjection(
             : undefined,
       });
     }
+    const rawIndependentAttempts =
+      typeof raw.independent_attempt_count === 'number'
+        ? raw.independent_attempt_count
+        : typeof raw.independentAttemptCount === 'number'
+          ? raw.independentAttemptCount
+          : undefined;
+    const rawIndependentEvidence =
+      typeof raw.independent_evidence_count === 'number'
+        ? raw.independent_evidence_count
+        : typeof raw.independentEvidenceCount === 'number'
+          ? raw.independentEvidenceCount
+          : undefined;
     const dimensionView: NonNullable<
       WorkspaceTrainingStateView['skillProjection']
     >['dimensions'][typeof dimension] = {
       state: state as 'not_verified' | 'assisted' | 'independent' | 'repeat_verified' | 'needs_review',
       score: typeof raw.score === 'number' ? raw.score : undefined,
       verifiedCount: typeof raw.verified_count === 'number' ? raw.verified_count : undefined,
+      independentAttemptCount: rawIndependentAttempts,
+      independentEvidenceCount: rawIndependentEvidence,
+      cognitiveStage: asString(raw.cognitive_stage) ?? asString(raw.cognitiveStage),
       cardId: asString(raw.card_id),
       evidence: evidenceRows,
     };
@@ -4891,6 +4911,7 @@ function mapTrainingSkillProjection(
     workspaceId: asString(record.workspace_id) ?? asString(record.workspaceId),
     attemptId: asString(record.attempt_id) ?? asString(record.attemptId),
     cardId: asString(record.card_id) ?? asString(record.cardId),
+    subjectFamily: asString(record.subject_family) ?? asString(record.subjectFamily),
     updatedAt: asString(record.updated_at) ?? asString(record.updatedAt),
     dimensions,
   };

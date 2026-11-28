@@ -117,6 +117,7 @@ class EvidenceRecord:
     resource_location: dict[str, Any] = field(default_factory=dict)
     resource_git_sha: str | None = None
     attempt_evidence_id: str = ""
+    assistance_level: str = "unknown"
 
 
 @dataclass

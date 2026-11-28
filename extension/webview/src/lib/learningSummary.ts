@@ -323,17 +323,34 @@ export function deriveProgressSentence(
     .map((key) => {
       const dim = projection.dimensions?.[key];
       if (!dim) return undefined;
-      const stateKey = isCapabilityState(dim.state) ? dim.state : "not_verified";
-      const verifiedCount = typeof dim.verifiedCount === "number" ? dim.verifiedCount : 0;
+      let stateKey = isCapabilityState(dim.state) ? dim.state : "not_verified";
+      const rawVerifiedCount = typeof dim.verifiedCount === "number" ? dim.verifiedCount : 0;
+      const hasExplicitIndependent = typeof dim.independentAttemptCount === "number";
+      const independentCount = hasExplicitIndependent
+        ? dim.independentAttemptCount!
+        : rawVerifiedCount;
       if (stateKey === "not_verified") {
         return undefined;
       }
+      // Honest Contract v3 guard: if independentAttemptCount is explicitly 0,
+      // never render independent / repeat_verified progress prose.
+      if (
+        hasExplicitIndependent &&
+        independentCount <= 0 &&
+        (stateKey === "independent" || stateKey === "repeat_verified")
+      ) {
+        stateKey = "assisted";
+      }
+      const displayCount =
+        stateKey === "independent" || stateKey === "repeat_verified"
+          ? Math.max(independentCount, stateKey === "repeat_verified" ? 2 : 1)
+          : Math.max(rawVerifiedCount, 1);
       const latestEvidence = dim.evidence?.[0] as Record<string, unknown> | undefined;
       return {
         key,
         dim,
         stateKey,
-        verifiedCount: Math.max(verifiedCount, stateKey === "repeat_verified" ? 2 : 1),
+        verifiedCount: displayCount,
         latestEvidence,
         timestampMs: evidenceTimestampMs(latestEvidence),
         level: capabilityLevel(stateKey),

@@ -19,6 +19,7 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
 from ..evidence.contract import pinned_card_resource
+from ..training.assistance import fsrs_rating_for_outcome, normalize_assistance_level
 from ..training.attempt_store import content_hash
 from ..training.skill_projection import DELAYED_RECALL_MIN_DAYS
 
@@ -34,12 +35,7 @@ def _now_iso() -> str:
 
 def recall_rating_for(correct: bool, assistance_level: str) -> str:
     """Map the observed recall to an FSRS grade, never to independent by default."""
-    if not correct:
-        return "again"
-    level = str(assistance_level or "").strip().lower().replace("-", "_")
-    if level in {"none", "independent"}:
-        return "good"
-    return "hard"
+    return fsrs_rating_for_outcome(correct, assistance_level)
 
 
 def record_recall_evidence(
@@ -51,15 +47,15 @@ def record_recall_evidence(
     source: str,
     answer_mode: str = "",
     detail: str = "",
-    assistance_level: str = "none",
+    assistance_level: str = "independent",
     immediate_dimension: str = "comprehension",
     allow_missing_card: bool = False,
 ) -> dict[str, Any] | None:
     """Persist one answered recall as evidence.
 
-    ``assistance_level`` must be explicit. The built-in flashcard/theory flows
-    have no in-app hint path, so they record ``none``; a hinted recall records
-    the hint level and cannot advance the independent rung.
+    ``assistance_level`` is normalized to the 5-state canonical enum; a hinted,
+    guided, or demonstrated recall records that level and cannot advance the
+    independent rung.
     """
     workspace = str(workspace_id or "").strip()
     card = str(card_id or "").strip()
@@ -69,9 +65,10 @@ def record_recall_evidence(
     memory = getattr(runtime, "memory_service", None)
     if store is None or memory is None:
         return None
+    canonical_assistance = normalize_assistance_level(assistance_level)
     card_record = memory.get_card(workspace, card)
     scheduled: dict[str, Any] | None = None
-    rating = recall_rating_for(correct, assistance_level)
+    rating = recall_rating_for(correct, canonical_assistance)
     if card_record is None:
         if not allow_missing_card:
             return None
@@ -106,7 +103,7 @@ def record_recall_evidence(
     attempt = store.start_recall_attempt(
         workspace_id=workspace,
         card_id=card,
-        assistance_level=assistance_level,
+        assistance_level=canonical_assistance,
     )
     evidence = store.record_evidence(
         attempt_id=attempt["attempt_id"],

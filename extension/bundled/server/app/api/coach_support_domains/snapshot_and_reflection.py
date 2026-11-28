@@ -1457,3 +1457,49 @@ def persist_turn_reflection(deps: CoachSupportDeps,
                 and coach_context.get("assessment_revealed_answer") is not True
             ),
         )
+    # Chat-demonstrated attribution (Contract v3): when the coach reveals the
+    # answer during assessment, runs in explicit direct-answer mode, or demonstrates
+    # a solution matching the active training card/file, mark matching open
+    # attempts ``demonstrated`` monotonically so later passes cannot claim independence.
+    attempt_store = getattr(deps.runtime, "attempt_store", None)
+    if attempt_store is not None and not recovery_without_learning_evidence:
+        reply_obj = coach_turn_data.get("reply")
+        reply_text = str(getattr(reply_obj, "content", "") or "")
+        revealed_answer = bool(
+            isinstance(coach_context, dict)
+            and coach_context.get("assessment_revealed_answer") is True
+        )
+        direct_solution_in_reply = bool(
+            str(persisted_answer_mode or "").strip().lower() == "direct"
+            and ("```" in reply_text or len(reply_text) >= 160)
+        )
+        substantial_code_demo = "```" in reply_text and reply_text.count("\n") >= 6
+        if revealed_answer or direct_solution_in_reply or substantial_code_demo:
+            selected_card_id = ""
+            if isinstance(existing_memory_snapshot.workspace, dict):
+                selected_card_id = str(
+                    existing_memory_snapshot.workspace.get("selected_card_id") or ""
+                ).strip()
+            active_attempts = [
+                item
+                for item in attempt_store.list_attempts(workspace_id=workspace_id)
+                if item.get("status") in {"active", "answered", "implemented", "verified"}
+            ]
+            for open_attempt in active_attempts:
+                att_card_id = str(open_attempt.get("card_id") or "").strip()
+                att_file = str(open_attempt.get("file_path") or "").strip()
+                matches_target = bool(
+                    revealed_answer
+                    or (selected_card_id and att_card_id == selected_card_id)
+                    or (
+                        att_file
+                        and current_file_name
+                        and att_file.replace("\\", "/").endswith(current_file_name)
+                    )
+                )
+                if matches_target:
+                    attempt_store.update_attempt_for_workspace(
+                        str(open_attempt["attempt_id"]),
+                        workspace_id=workspace_id,
+                        assistance_level="demonstrated",
+                    )

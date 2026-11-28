@@ -1963,7 +1963,7 @@ test('hint assistance updates the active attempt by workspace-scoped card identi
   assert.equal(result.ok, true);
   assert.equal(body.card_id, 'current-card');
   assert.equal(body.workspace_id, 'F:\\trainer-training');
-  assert.equal(body.assistance_level, 'hint_level_2');
+  assert.equal(body.assistance_level, 'hint');
   assert.equal(Object.hasOwn(body, 'attempt_id'), false);
 });
 

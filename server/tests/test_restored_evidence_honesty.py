@@ -1895,7 +1895,7 @@ def test_unified_evidence_preserves_evidence_kind_and_delay() -> None:
     assert item.evidence_kind == "recall"
     assert item.recall_delay_days == 2.5
     assert item.recall_rating == "good"
-    assert item.assistance_level == "none"
+    assert item.assistance_level == "independent"
 
 
 def test_theory_drill_answer_records_comprehension_not_delayed_recall(tmp_path) -> None:
@@ -1938,10 +1938,10 @@ def test_theory_drill_answer_records_comprehension_not_delayed_recall(tmp_path) 
         assert dimensions["delayed_recall"]["state"] == "not_verified"
 
 
-def test_attempt_store_marks_no_hint_as_none_not_independent(tmp_path) -> None:
+def test_attempt_store_marks_no_hint_as_independent(tmp_path) -> None:
     store = AttemptStore(tmp_path / "attempts.db")
     attempt = store.start_attempt(workspace_id="ws", card_id="card")
-    assert attempt["assistance_level"] == "none"
+    assert attempt["assistance_level"] == "independent"
 
     evidence = store.record_evidence(
         attempt_id=attempt["attempt_id"],
@@ -1949,7 +1949,7 @@ def test_attempt_store_marks_no_hint_as_none_not_independent(tmp_path) -> None:
         result="passed",
     )
     assert evidence is not None
-    assert evidence["assistance_level"] == "none"
+    assert evidence["assistance_level"] == "independent"
     projected = project_skills([evidence])["implementation"]
     assert projected["state"] == "independent"
 

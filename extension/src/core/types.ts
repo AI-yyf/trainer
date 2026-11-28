@@ -1502,23 +1502,31 @@ export interface TrainingSkillDimensionStateView {
   state: 'not_verified' | 'assisted' | 'independent' | 'repeat_verified' | 'needs_review';
   score?: number;
   verifiedCount?: number;
+  independentAttemptCount?: number;
+  independentEvidenceCount?: number;
+  cognitiveStage?: string;
   cardId?: string;
   /** §十八: drilldown rows answering "why this state" — newest first. */
   evidence?: TrainingSkillEvidenceRowView[];
 }
+
+export type TrainingSkillDimensionKeyView =
+  | 'comprehension'
+  | 'implementation'
+  | 'debugging'
+  | 'expression'
+  | 'appreciation'
+  | 'transfer'
+  | 'delayed_recall';
 
 /** Evidence → skill-state projection mirrored into workspace memory. */
 export interface TrainingSkillProjectionView {
   workspaceId?: string;
   attemptId?: string;
   cardId?: string;
+  subjectFamily?: string;
   updatedAt?: string;
-  dimensions: Partial<
-    Record<
-      'comprehension' | 'implementation' | 'debugging' | 'transfer' | 'delayed_recall',
-      TrainingSkillDimensionStateView
-    >
-  >;
+  dimensions: Partial<Record<TrainingSkillDimensionKeyView, TrainingSkillDimensionStateView>>;
 }
 
 export interface WorkspaceTrainingStateView {

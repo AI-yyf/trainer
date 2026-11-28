@@ -3747,9 +3747,9 @@ def test_five_dimensions_measured_from_real_evidence(tmp_path: Path) -> None:
     report = evaluate_teaching_quality(store, workspace)
     dims = {dimension["key"]: dimension for dimension in report.as_payload()["dimensions"]}
 
-    # 9 attempts; independent = 4+3 transfer(independent default)=7 → 7/9
+    # 9 known-assistance attempts (6 passed independent / 9 known-assistance -> 0.667; failed card-t3 does not count as solved)
     assert dims["independent_solving"]["sample_size"] == 9
-    assert dims["independent_solving"]["score"] == round(7 / 9, 3)
+    assert dims["independent_solving"]["score"] == round(6 / 9, 3)
 
     # Assisted: 2 samples; one passed → 0.5 (>= MIN_SAMPLE? 2 < 3 → insufficient)
     assert MIN_SAMPLE == 3

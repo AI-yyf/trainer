@@ -20,6 +20,10 @@ from ..core.workspace_live_identity import (
 from ..core.workspace_live_identity import (
     stale_formal_training_labels as leftover_formal_training_labels,
 )
+from ..training.assistance import (
+    merge_assistance_level,
+    normalize_assistance_level,
+)
 from ..training.handoff import (
     HandoffStatus,
     ProjectHandoff,
@@ -228,6 +232,7 @@ class TrainingHandoffReturnMixin:
         card: TrainingCardCandidateSnapshot,
         summary: str,
         verification_source: str,
+        assistance_level: str = "independent",
     ) -> EvidenceItem:
         workspace = self._structured_for(workspace_id)._workspace
         latest = workspace.get("latest_training_verification")
@@ -260,6 +265,9 @@ class TrainingHandoffReturnMixin:
         if live_plan and card_title and card_title not in concepts:
             concepts.append(card_title)
         trusted_source = verification_source != "self_reported"
+        canonical_assistance = normalize_assistance_level(assistance_level)
+        if not trusted_source:
+            canonical_assistance = merge_assistance_level(canonical_assistance, "guided")
         item = self.enqueue_evidence(
             workspace_id,
             EvidenceItem(
@@ -269,6 +277,7 @@ class TrainingHandoffReturnMixin:
                 concepts=concepts,
                 outcome="pass",
                 confidence=0.9,
+                assistance_level=canonical_assistance,
                 target_plan_stage_id=binding.stage_id if binding else (
                     card.plan_links[0] if card.plan_links else ""
                 ),

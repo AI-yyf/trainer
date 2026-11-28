@@ -1110,12 +1110,21 @@ class CardsAndEvidenceMixin:
         evidence: EvidenceItem,
     ) -> None:
         """Project-scoped until a second distinct workspace proves the same skill. Never invent a plan."""
+        from ..training.assistance import is_independent_mastery_eligible
 
         if evidence.source != "training_handoff_return":
             return
         if not evidence.verified or evidence.outcome != "pass":
             return
         if not (evidence.summary or "").strip():
+            return
+        raw_assistance = getattr(evidence, "assistance_level", None)
+        assistance = (
+            raw_assistance
+            if str(raw_assistance or "").strip() not in {"", "unknown"}
+            else "independent"
+        )
+        if not is_independent_mastery_eligible(assistance):
             return
         concepts = self._adopted_return_transfer_concepts(workspace_id, evidence)
         if not concepts:

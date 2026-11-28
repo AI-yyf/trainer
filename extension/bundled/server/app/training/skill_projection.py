@@ -21,6 +21,13 @@ from __future__ import annotations
 
 from typing import Any
 
+from .assistance import (
+    assistance_penalty,
+    is_assisted_level,
+    is_independent_mastery_eligible,
+    normalize_assistance_level,
+)
+
 _DIMENSIONS = ("comprehension", "implementation", "debugging", "transfer", "delayed_recall")
 
 # P2 #21: the dimension vocabulary is subject-scoped. The projection ladder,
@@ -61,28 +68,6 @@ _TRUST_BONUS: dict[str, int] = {
     "model_review": -1,
     "self_reported": -2,
 }
-
-_ASSISTANCE_PENALTY: dict[str, int] = {
-    "independent": 0,
-    "none": 0,
-    "hint_level_1": -1,
-    "hint_level_2": -2,
-    "hint_level_3": -3,
-    "assisted": -1,
-    "guided": -1,
-    "scaffolded": -1,
-    "unknown": -1,
-}
-_ASSISTED_LEVELS = {
-    "hint",
-    "hint_level_1",
-    "hint_level_2",
-    "hint_level_3",
-    "assisted",
-    "guided",
-    "scaffolded",
-}
-_UNASSISTED_LEVELS = {"independent", "none"}
 
 # These are inconclusive execution outcomes.  They must never become a
 # learner failure merely because a transport/provider reported them using the
@@ -210,21 +195,49 @@ def _delayed_recall_qualified(rec: dict[str, Any]) -> bool:
     return delay is not None and delay >= DELAYED_RECALL_MIN_DAYS
 
 
+def _cognitive_stage_for_dimension(
+    *,
+    state: str,
+    dimension: str,
+    evidence_count: int,
+    assisted_successes: int,
+    independent_successes: int,
+) -> str:
+    """Domain-agnostic cognitive stage projected strictly from evidence."""
+    _ = independent_successes
+    if dimension == "transfer" and state in {"independent", "repeat_verified"}:
+        return "transferred"
+    if state == "repeat_verified":
+        return "verified_or_debugged"
+    if state == "independent":
+        return "independent"
+    if state == "assisted" or assisted_successes >= 1:
+        return "assisted_practice"
+    if evidence_count >= 1:
+        return "explained"
+    return "exposed"
+
+
 def _state_from_evidence(
     *,
     independent_successes: int,
     assisted_successes: int,
     has_failed_evidence: bool,
     has_partial_evidence: bool,
+    latest_failure_masks_independent: bool = False,
     distinct_context_count: int = 0,
     requires_distinct_contexts: bool = False,
 ) -> str:
     """Map qualified evidence to a state; do not infer state from score.
 
+    ``latest_failure_masks_independent`` prevents an older independent pass
+    from permanently hiding a newer failed attempt.
     ``requires_distinct_contexts`` (transfer only): repeat_verified additionally
     needs the independent successes to span at least two distinct
     scenario/environment/constraint combinations.
     """
+    if latest_failure_masks_independent:
+        return "needs_review"
     if independent_successes >= 2 and (
         not requires_distinct_contexts or distinct_context_count >= 2
     ):
@@ -291,6 +304,7 @@ def project_skills(
             "verified_count": 0,
             "independent_evidence_count": 0,
             "independent_attempt_count": 0,
+            "cognitive_stage": "exposed",
         }
 
     independent_success_keys: dict[str, set[tuple[str, str]]] = {
@@ -303,6 +317,8 @@ def project_skills(
     transfer_context_keys: set[tuple[str, ...]] = set()
     failed_dimensions: dict[str, bool] = {dim: False for dim in active_dimensions}
     partial_dimensions: dict[str, bool] = {dim: False for dim in active_dimensions}
+    latest_independent_seq: dict[str, tuple[str, int]] = {dim: ("", -1) for dim in active_dimensions}
+    latest_failed_seq: dict[str, tuple[str, int]] = {dim: ("", -1) for dim in active_dimensions}
 
     for index, rec in enumerate(evidence_records):
         if rec.get("superseded_by_evidence_id"):
@@ -321,12 +337,8 @@ def project_skills(
         # Trust bonus only amplifies positive results — a failed controlled
         # check should not score higher because the runner was trusted.
         trust = _TRUST_BONUS.get(str(rec.get("trust_level") or ""), 0) if weight > 0 else 0
-        assistance_level = _normalise_marker(rec.get("assistance_level"))
-        assistance = (
-            _ASSISTANCE_PENALTY.get(assistance_level, -1)
-            if result_str == "passed"
-            else 0
-        )
+        assistance_level = normalize_assistance_level(rec.get("assistance_level"))
+        assistance = assistance_penalty(assistance_level) if result_str == "passed" else 0
         score = weight + trust + assistance
 
         # Explicit dimension metadata separates the five capabilities. Legacy
@@ -369,7 +381,7 @@ def project_skills(
                         "attempt_id": str(rec.get("attempt_id") or "") or None,
                         "timestamp": str(rec.get("created_at") or rec.get("timestamp") or "") or None,
                         "result": result_str,
-                        "assistance_level": assistance_level or "unknown",
+                        "assistance_level": assistance_level,
                         "trust_level": str(rec.get("trust_level") or ""),
                         "evidence_kind": str(rec.get("evidence_kind") or "") or None,
                         "scenario": str(rec.get("scenario") or "") or None,
@@ -380,6 +392,7 @@ def project_skills(
                         else None,
                     }
                 )
+                seq_key = (str(rec.get("created_at") or rec.get("timestamp") or ""), index)
                 # Self reports, model reviews and static checks remain visible
                 # in the drilldown, but cannot attest executable capability.
                 if (
@@ -388,18 +401,22 @@ def project_skills(
                     and recall_qualified
                 ):
                     result[dim]["verified_count"] += 1
-                    if assistance_level in _UNASSISTED_LEVELS:
+                    if is_independent_mastery_eligible(assistance_level):
                         independent_success_keys[dim].add(_success_key(rec, index))
                         independent_evidence_keys[dim].add(evidence_id)
+                        if seq_key > latest_independent_seq[dim]:
+                            latest_independent_seq[dim] = seq_key
                         if dim == "transfer" and transfer_fact:
                             transfer_context_keys.add(_transfer_context_key(rec))
-                    elif assistance_level in _ASSISTED_LEVELS:
+                    elif is_assisted_level(assistance_level):
                         assisted_success_keys[dim].add(evidence_id)
                     # Unknown/missing assistance is not independent and not
                     # assisted; it stays visible in the drilldown but cannot
                     # advance the skill ladder.
                 elif result_str == "failed" and recall_qualified:
                     failed_dimensions[dim] = True
+                    if seq_key > latest_failed_seq[dim]:
+                        latest_failed_seq[dim] = seq_key
                 elif result_str == "partial" and recall_qualified:
                     partial_dimensions[dim] = True
 
@@ -407,15 +424,28 @@ def project_skills(
         result[dim]["evidence"].reverse()
         result[dim]["independent_evidence_count"] = len(independent_evidence_keys[dim])
         result[dim]["independent_attempt_count"] = len(independent_success_keys[dim])
-        result[dim]["state"] = _state_from_evidence(
+        failure_masks_independent = (
+            latest_failed_seq[dim][1] >= 0
+            and latest_failed_seq[dim] > latest_independent_seq[dim]
+        )
+        state = _state_from_evidence(
             independent_successes=len(independent_success_keys[dim]),
             assisted_successes=len(assisted_success_keys[dim]),
             has_failed_evidence=failed_dimensions[dim],
             has_partial_evidence=partial_dimensions[dim],
+            latest_failure_masks_independent=failure_masks_independent,
             distinct_context_count=len(transfer_context_keys)
             if dim == "transfer"
             else 0,
             requires_distinct_contexts=dim == "transfer",
+        )
+        result[dim]["state"] = state
+        result[dim]["cognitive_stage"] = _cognitive_stage_for_dimension(
+            state=state,
+            dimension=dim,
+            evidence_count=len(result[dim]["evidence"]),
+            assisted_successes=len(assisted_success_keys[dim]),
+            independent_successes=len(independent_success_keys[dim]),
         )
 
     if card_id:

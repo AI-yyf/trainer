@@ -71,7 +71,13 @@ _MESSAGE_FIELDS = ("session_id", "message", "response_language", "stream_id", "r
 _CANCEL_FIELDS = ("session_id", "stream_id", "request_id")
 _TRAINING_FIELDS: dict[str, tuple[str, ...]] = {
     "/training/attempt/start": ("card_id", "session_id"),
-    "/training/attempt/update": ("attempt_id", "card_id", "answer_draft"),
+    "/training/attempt/update": (
+        "attempt_id",
+        "card_id",
+        "answer_draft",
+        "assistance_level",
+        "assistanceLevel",
+    ),
     "/training/attempt/evidence": (
         "attempt_id",
         "artifact_hash",
@@ -91,6 +97,8 @@ _TRAINING_FIELDS: dict[str, tuple[str, ...]] = {
         "fillBlankAnswers",
         "sort_order",
         "sortOrder",
+        "assistance_level",
+        "assistanceLevel",
     ),
     "/training/practice-return": (
         "card_id",
@@ -99,6 +107,8 @@ _TRAINING_FIELDS: dict[str, tuple[str, ...]] = {
         "next_step",
         "focus_area",
         "evidence_source",
+        "assistance_level",
+        "assistanceLevel",
     ),
 }
 

@@ -28,18 +28,11 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
 
+from ..training.assistance import is_assisted_level, is_independent_mastery_eligible
+
 MIN_SAMPLE = 3
 _HEALTHY_PASS_RATE = (0.4, 0.85)
 MAX_ATTEMPTS = 200
-_ASSISTED_LEVELS = {
-    "hint",
-    "hint_level_1",
-    "hint_level_2",
-    "hint_level_3",
-    "assisted",
-    "guided",
-    "scaffolded",
-}
 
 
 @dataclass(slots=True)
@@ -105,10 +98,6 @@ def _is_passed(evidence: dict[str, Any]) -> bool:
     return str(evidence.get("result") or "").strip().lower() == "passed"
 
 
-def _assistance_level(evidence: dict[str, Any]) -> str:
-    return str(evidence.get("assistance_level") or "").strip().lower()
-
-
 def _is_transfer(evidence: dict[str, Any]) -> bool:
     metadata = evidence.get("transfer_metadata")
     return isinstance(metadata, dict) and bool(metadata)
@@ -130,17 +119,23 @@ def evaluate_teaching_quality(
                 current_evidence.append(item)
 
     passed = [item for item in current_evidence if _is_passed(item)]
-    independent = [item for item in current_evidence if _assistance_level(item) == "independent"]
-    assisted = [item for item in current_evidence if _assistance_level(item) in _ASSISTED_LEVELS]
+    independent_all = [
+        item for item in current_evidence if is_independent_mastery_eligible(item.get("assistance_level"))
+    ]
+    independent_passed = [item for item in independent_all if _is_passed(item)]
+    assisted = [
+        item for item in current_evidence if is_assisted_level(item.get("assistance_level"))
+    ]
     # A missing or unrecognized assistance level is unknown, not independent.
     # It is excluded from the known-assistance denominator instead of silently
     # inflating the independent-solving score.
     unknown_assistance = [
         item
         for item in current_evidence
-        if _assistance_level(item) not in {"independent"} | _ASSISTED_LEVELS
+        if not is_independent_mastery_eligible(item.get("assistance_level"))
+        and not is_assisted_level(item.get("assistance_level"))
     ]
-    known_assistance = independent + assisted
+    known_assistance = independent_all + assisted
     assisted_passed = [item for item in assisted if _is_passed(item)]
     transfer_marked = [item for item in current_evidence if _is_transfer(item)]
     transfer_passed = [item for item in transfer_marked if _is_passed(item)]
@@ -156,10 +151,11 @@ def evaluate_teaching_quality(
     dimensions.append(
         QualityDimension(
             key="independent_solving",
-            score=ratio(len(independent), len(known_assistance)),
+            score=ratio(len(independent_passed), len(known_assistance)),
             sample_size=len(known_assistance),
             evidence={
-                "independent_evidence": len(independent),
+                "independent_evidence": len(independent_passed),
+                "independent_total_evidence": len(independent_all),
                 "known_assistance_evidence": len(known_assistance),
                 "unknown_assistance_evidence": len(unknown_assistance),
                 "passed_evidence": len(passed),
