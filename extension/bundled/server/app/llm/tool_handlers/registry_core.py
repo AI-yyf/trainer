@@ -160,6 +160,7 @@ class ToolRegistry:
         live_formal_plan_for_task_mint: bool = False,
         orthogonal_only: bool = False,
         stabilize_orthogonal_schema: bool = False,
+        closed_book_assessment: bool = False,
     ) -> list[dict[str, Any]]:
         allowed = _tool_name_allowlist(allowed_tool_names)
         if allowed is not None and len(allowed) == 0:
@@ -200,13 +201,14 @@ class ToolRegistry:
                     self._tools[prim].schema_for(protocol)
                     for prim in ORTHOGONAL_PRIMITIVE_NAMES
                 ]
-                for tool in self._tools.values():
-                    if (
-                        tool.name.startswith("mcp_")
-                        and (allow_coach_only or not tool.coach_only)
-                        and tool.name not in denied
-                    ):
-                        stable_schemas.append(tool.schema_for(protocol))
+                if not closed_book_assessment:
+                    for tool in self._tools.values():
+                        if (
+                            tool.name.startswith("mcp_")
+                            and (allow_coach_only or not tool.coach_only)
+                            and tool.name not in denied
+                        ):
+                            stable_schemas.append(tool.schema_for(protocol))
                 return stable_schemas
 
         return [
@@ -216,7 +218,7 @@ class ToolRegistry:
             and (
                 allowed is None
                 or tool.name in allowed
-                or (bool(allowed) and tool.name.startswith("mcp_"))
+                or (bool(allowed) and not closed_book_assessment and tool.name.startswith("mcp_"))
             )
             and tool.name not in denied
         ]
@@ -236,7 +238,15 @@ class ToolRegistry:
                 ),
             }
         allowed = _tool_name_allowlist(context.extra.get("allowed_tool_names"))
-        if allowed is not None and name not in allowed and not (bool(allowed) and name.startswith("mcp_")):
+        if (
+            allowed is not None
+            and name not in allowed
+            and not (
+                bool(allowed)
+                and not bool(context.extra.get("closed_book_assessment"))
+                and name.startswith("mcp_")
+            )
+        ):
             return {
                 "ok": False,
                 "error": "tool_not_available",

@@ -1811,34 +1811,66 @@ def test_anchored_symbols_unclear_without_symbols() -> None:
 
 
 def test_solution_dump_guided_flags_large_fenced_block() -> None:
-    report = _quality(answer_mode="guided", reply_text=_dump_reply(14))
-    assert report.dimensions["no_solution_dump"] == "weak"
-    assert report.solution_dump_suspected is True
-    assert "14 code line(s)" in report.evidence["no_solution_dump"]
+    normal_report = _quality(answer_mode="guided", reply_text=_dump_reply(14))
+    assert normal_report.dimensions["no_solution_dump"] == "unclear"
+    assert normal_report.solution_dump_suspected is False
+    assert "closed_book" in normal_report.evidence["no_solution_dump"]
+
+    closed_book_report = evaluate_explanation_quality(
+        build_teaching_turn_facts(
+            turn_id="t-closed-dump",
+            reply_text=_dump_reply(14),
+            code_text="x = 1\n",
+            history_text="",
+            user_message="考考我",
+            next_step_text="先尝试写出 `solve`。",
+        ),
+        answer_mode="guided",
+        closed_book=True,
+    )
+    assert closed_book_report.dimensions["no_solution_dump"] == "weak"
+    assert closed_book_report.solution_dump_suspected is True
+    assert "14 code line(s)" in closed_book_report.evidence["no_solution_dump"]
 
 
 def test_solution_dump_guided_allows_small_snippets_and_prose() -> None:
-    snippet = _quality(
+    snippet = evaluate_explanation_quality(
+        build_teaching_turn_facts(
+            turn_id="t-closed-snippet",
+            reply_text="先试最小修改：\n```python\nitems = []\n```\n然后跑一次断言看看输出。",
+            code_text="x = 1\n",
+            history_text="",
+            user_message="考考我",
+            next_step_text="",
+        ),
         answer_mode="guided",
-        reply_text="先试最小修改：\n```python\nitems = []\n```\n然后跑一次断言看看输出。",
+        closed_book=True,
     )
     assert snippet.dimensions["no_solution_dump"] == "ok"
     assert snippet.solution_dump_suspected is False
 
-    prose = _quality(
+    prose = evaluate_explanation_quality(
+        build_teaching_turn_facts(
+            turn_id="t-closed-prose",
+            reply_text="因为默认参数只在定义时求值一次，所以两次调用共享同一个列表。",
+            code_text="x = 1\n",
+            history_text="",
+            user_message="考考我",
+            next_step_text="",
+        ),
         answer_mode="guided",
-        reply_text="因为默认参数只在定义时求值一次，所以两次调用共享同一个列表。",
+        closed_book=True,
     )
     assert prose.dimensions["no_solution_dump"] == "ok"
     assert prose.solution_dump_suspected is False
 
 
 def test_solution_dump_direct_and_practice_modes_are_not_judged() -> None:
-    for mode in ("direct", "practice"):
+    for mode in ("guided", "direct", "practice"):
         report = _quality(answer_mode=mode, reply_text=_dump_reply(14))
         assert report.dimensions["no_solution_dump"] == "unclear", mode
         assert report.solution_dump_suspected is False, mode
-        assert "guided mode only" in report.evidence["no_solution_dump"]
+        assert "closed_book turns only" in report.evidence["no_solution_dump"]
 
 
 def test_explains_reasoning_ok_when_marker_sits_near_code() -> None:
@@ -1962,7 +1994,7 @@ def test_harness_records_explanation_quality_without_changing_classification(
     assert grounded["classification"] == "passed"
     quality = grounded["explanation_quality"]
     assert set(quality["dimensions"]) == set(EXPLANATION_DIMENSIONS)
-    assert quality["dimensions"]["no_solution_dump"] == "ok"
+    assert quality["dimensions"]["no_solution_dump"] == "unclear"
     assert quality["solution_dump_suspected"] is False
 
     # A failing turn still carries the reporting dimensions — attached to
@@ -1989,8 +2021,8 @@ def test_harness_records_explanation_quality_without_changing_classification(
 
 
 def test_harness_dump_suspected_flows_through_without_gating(harness: Any) -> None:
-    """A guided-mode solution dump stays ``passed`` — reported, never gated."""
-    dumped = harness.classify_and_check_turn(
+    """Under Contract v3, normal guided explanations are not flagged as dumps unless closed_book."""
+    normal = harness.classify_and_check_turn(
         CASE,
         1,
         _payload(next_step="再对 `grid` 做一次实验。", reply=_dump_reply(14)),
@@ -1998,9 +2030,24 @@ def test_harness_dump_suspected_flows_through_without_gating(harness: Any) -> No
         code_text="grid = 1\n",
         message="我们看边界",
     )
-    assert dumped["classification"] == "passed"
-    assert dumped["explanation_quality"]["solution_dump_suspected"] is True
-    assert dumped["explanation_quality"]["dimensions"]["no_solution_dump"] == "weak"
+    assert normal["classification"] == "passed"
+    assert normal["explanation_quality"]["solution_dump_suspected"] is False
+    assert normal["explanation_quality"]["dimensions"]["no_solution_dump"] == "unclear"
+
+    closed_dumped = evaluate_explanation_quality(
+        build_teaching_turn_facts(
+            turn_id="t-closed-harness",
+            reply_text=_dump_reply(14),
+            code_text="grid = 1\n",
+            history_text="",
+            user_message="考考我",
+            next_step_text="再对 `grid` 做一次实验。",
+        ),
+        answer_mode="guided",
+        closed_book=True,
+    )
+    assert closed_dumped.solution_dump_suspected is True
+    assert closed_dumped.dimensions["no_solution_dump"] == "weak"
 
     direct_case = {**CASE, "answer_mode": "direct"}
     direct = harness.classify_and_check_turn(

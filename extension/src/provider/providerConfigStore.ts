@@ -1179,8 +1179,13 @@ export class ProviderConfigStore implements vscode.Disposable {
     if (!this.workspaceOverridesAllowed()) {
       return;
     }
-    const workspaceConfigPath = this.workspaceConfigPath();
-    if (!workspaceConfigPath || !fs.existsSync(workspaceConfigPath)) {
+    const managedConfigPath = this.managedWorkspaceConfigPath();
+    const legacyDoc = this.readWorkspaceConfigFile(this.legacyWorkspaceConfigPath());
+    const hasManaged = Boolean(managedConfigPath && fs.existsSync(managedConfigPath));
+    const hasLegacyOverride = Boolean(
+      legacyDoc && (this.asRecord(legacyDoc.provider) || this.asRecord(legacyDoc.behavior)),
+    );
+    if (!managedConfigPath || (!hasManaged && !hasLegacyOverride)) {
       return;
     }
 
@@ -1191,8 +1196,8 @@ export class ProviderConfigStore implements vscode.Disposable {
       delete current.provider;
     }
 
-    await fs.promises.mkdir(path.dirname(workspaceConfigPath), { recursive: true });
-    await fs.promises.writeFile(workspaceConfigPath, `${JSON.stringify(current, null, 2)}\n`, 'utf8');
+    await fs.promises.mkdir(path.dirname(managedConfigPath), { recursive: true });
+    await fs.promises.writeFile(managedConfigPath, `${JSON.stringify(current, null, 2)}\n`, 'utf8');
   }
 
   private workspaceProviderOverride(config: ProviderConfig): Record<string, unknown> {
@@ -1240,14 +1245,12 @@ export class ProviderConfigStore implements vscode.Disposable {
     return workspaceProvider;
   }
 
-  private readWorkspaceConfig(): Record<string, unknown> | undefined {
-    const workspaceConfigPath = this.workspaceConfigPath();
-    if (!workspaceConfigPath || !fs.existsSync(workspaceConfigPath)) {
+  private readWorkspaceConfigFile(filePath: string | undefined): Record<string, unknown> | undefined {
+    if (!filePath || !fs.existsSync(filePath)) {
       return undefined;
     }
-
     try {
-      const raw = fs.readFileSync(workspaceConfigPath, 'utf8');
+      const raw = fs.readFileSync(filePath, 'utf8');
       const parsed = JSON.parse(raw) as unknown;
       return this.asRecord(parsed);
     } catch {
@@ -1255,7 +1258,29 @@ export class ProviderConfigStore implements vscode.Disposable {
     }
   }
 
-  private workspaceConfigPath(): string | undefined {
+  private readWorkspaceConfig(): Record<string, unknown> | undefined {
+    const managed = this.readWorkspaceConfigFile(this.managedWorkspaceConfigPath());
+    if (managed !== undefined) {
+      return managed;
+    }
+    return this.readWorkspaceConfigFile(this.legacyWorkspaceConfigPath());
+  }
+
+  getManagedWorkspaceConfigPath(workspaceRootPath?: string): string | undefined {
+    return this.managedWorkspaceConfigPath(workspaceRootPath);
+  }
+
+  private managedWorkspaceConfigPath(workspaceRootPath?: string): string | undefined {
+    const folderPath = workspaceRootPath?.trim() || vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+    if (!folderPath) {
+      return undefined;
+    }
+    const resolved = path.resolve(folderPath);
+    const hash = crypto.createHash('sha256').update(resolved).digest('hex').slice(0, 16);
+    return path.join(this.fileStore.root, 'workspaces', `${hash}.trainer.json`);
+  }
+
+  private legacyWorkspaceConfigPath(): string | undefined {
     const workspaceFolder = vscode.workspace.workspaceFolders?.[0];
     return workspaceFolder ? path.join(workspaceFolder.uri.fsPath, '.vscode', 'trainer.json') : undefined;
   }

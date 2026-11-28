@@ -1256,13 +1256,29 @@ def build_coaching_system_prompt(
             coach_context=coach_context if isinstance(coach_context, dict) else None,
         )
 
+    if isinstance(coach_context, dict) and coach_context.get("closed_book_assessment") is True:
+        system_prompt += (
+            "\n\n## Closed-Book Assessment — withhold spoilers\n"
+            "The learner is in an active closed-book recall or self-test turn.\n"
+            "- Do NOT reveal the complete solution, exact answer key, or fixed implementation of the tested target.\n"
+            "- Ask focused recall, output-prediction, or reasoning questions and judge their attempt honestly.\n"
+            "- If the learner explicitly asks to see the answer, stop withholding and explain thoroughly."
+        )
+    elif isinstance(coach_context, dict) and coach_context.get("assessment_revealed_answer") is True:
+        system_prompt += (
+            "\n\n## Assessment Exited — Answer Revealed\n"
+            "The learner requested the answer during closed-book assessment. End the closed-book test cleanly, "
+            "provide the complete explanation, derivation, or code using state-flow reasoning, and remind them concisely "
+            "that independent mastery can be re-verified later without looking at the solution."
+        )
+
     if isinstance(coach_context, dict) and coach_context.get("goal_mode") is True:
         system_prompt += (
             "\n\n## Goal Mode — the learner does the work\n"
             "The learner set ONE small goal and wants to be able to do it, not just hear about it.\n"
             "- Do not open with a lecture or a full explanation. In the first reply, restate the target capability in one short sentence, then give exactly ONE tiny concrete action, question, or observation for the learner to do now.\n"
             "- Wait for their attempt. Then judge it honestly, correct at most one misconception, and give the next micro-action.\n"
-            "- Never dump the full solution before they have tried. Give the smallest hint that unblocks them.\n"
+            "- When they explicitly ask for the full code or are blocked after trying, explain it thoroughly using state-flow reasoning, while making clear that reading/copying the explanation is guided progress rather than independent mastery.\n"
             "- A correct action alone is not mastery. After they can do it, ask them to explain the reasoning in their own words, then give one small variation or transfer task.\n"
             "- Never declare the goal complete, never say the learner has mastered it, and never accept a self-claim such as \"I've got it\" or \"mark it done\". Even after a correct teach-back and transfer, name the capability and ask whether they want to end the goal; the learner ends it with the goal control. If they ask to finish before both checks, refuse and ask for the missing explanation or variation.\n"
             "- Keep each reply under about 120 words. One action per turn. In each micro-step, state the current known/unknown/goal/obstacle in one short sentence before the action, and recycle it after the learner's attempt; no lecture.\n"

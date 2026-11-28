@@ -52,6 +52,17 @@ _REVIEW_PATTERN = re.compile(
     r"help me recall)",
     re.IGNORECASE,
 )
+CLOSED_BOOK_ENTER_PATTERN = re.compile(
+    r"(考考我|闭卷(测试|考|抽查|回忆)?|抽查我|测测我|不看答案|"
+    r"quiz me(?: for review)?|closed[- ]book|test me(?: without hints)?)",
+    re.IGNORECASE,
+)
+REVEAL_ANSWER_PATTERN = re.compile(
+    r"(直接(告诉我|给答案|把答案|讲答案|给代码)|告诉我答案|给我看答案|把答案给我|"
+    r"我不会|直接讲吧|不考了|"
+    r"show me the answer|give me the answer|tell me the answer|reveal the answer|just show the code)",
+    re.IGNORECASE,
+)
 _TEACH_PATTERN = re.compile(
     r"(\?|？|什么|为什么|怎么|如何|解释|原理|区别|学习|研究|方向|项目|实现|调试|错误|"
     r"论文|概念|定义|举例|帮我看看|看看这个|"
@@ -85,6 +96,7 @@ class TurnFacts:
     intervention_allowed: bool = True
     intervention_reason: str = ""
     onboarding_needed: bool = False
+    active_closed_book: bool = False
 
 
 @dataclass(slots=True)
@@ -98,6 +110,8 @@ class TurnDecision:
     allow_formal_plan: bool = False
     allow_review: bool = False
     may_interrupt: bool = False
+    closed_book_assessment: bool = False
+    assessment_revealed_answer: bool = False
     evidence: list[str] = field(default_factory=list)
 
 
@@ -151,6 +165,25 @@ def decide_turn(facts: TurnFacts) -> TurnDecision:
     elif explicit_plan:
         evidence.append("explicit_plan_intent:plan")
 
+    closed_book_cue = _matches(CLOSED_BOOK_ENTER_PATTERN, message)
+    reveal_answer_cue = _matches(REVEAL_ANSWER_PATTERN, message)
+    if facts.active_closed_book and (explicit_direct or reveal_answer_cue):
+        evidence.append("closed_book_exited:answer_requested")
+        return TurnDecision(
+            mode="direct_answer",
+            source="explicit_user",
+            confidence="known",
+            reason="The learner asked for the answer during closed-book assessment; switch to explanation.",
+            allow_question=False,
+            allow_formal_task=False,
+            allow_formal_plan=False,
+            allow_review=False,
+            may_interrupt=False,
+            closed_book_assessment=False,
+            assessment_revealed_answer=True,
+            evidence=evidence,
+        )
+
     # 1. "Just tell me" is the strongest constraint: answer, no quiz, no task.
     if explicit_direct:
         return TurnDecision(
@@ -184,17 +217,28 @@ def decide_turn(facts: TurnFacts) -> TurnDecision:
 
     # 3. Formal review can be explicit; a due review may also be proactive
     #    when the learner is not in a blocked/focused activity.
-    if explicit_review:
+    if explicit_review or closed_book_cue or facts.active_closed_book:
+        is_closed_book = bool(closed_book_cue or facts.active_closed_book)
+        if closed_book_cue:
+            evidence.append(f"closed_book_entered:{closed_book_cue}")
+        elif facts.active_closed_book:
+            evidence.append("closed_book_continued")
         return TurnDecision(
             mode="review",
-            source="explicit_user",
+            source="explicit_user" if (explicit_review or closed_book_cue) else "learner_state",
             confidence="known",
-            reason="The learner explicitly asked for review.",
+            reason=(
+                "Closed-book assessment is active; withhold the answer until the learner responds or asks to reveal it."
+                if is_closed_book
+                else "The learner explicitly asked for review."
+            ),
             allow_question=True,
             allow_formal_task=False,
             allow_formal_plan=False,
             allow_review=True,
             may_interrupt=False,
+            closed_book_assessment=is_closed_book,
+            assessment_revealed_answer=False,
             evidence=evidence,
         )
 

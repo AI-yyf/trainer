@@ -1,17 +1,11 @@
-"""A reply never contains a new version of the learner's own code.
+"""Contract v3 closed-book spoiler guard vs. unrestricted normal teaching replies.
 
-The prompt asks for it in every mode ("Never write a new version of the learner's function, file or
-config for them, even as an illustration"). On 2026-11-28, with the gateway's MiniMax-M3 and
-M3.1-Flash, the guided reply to "这段为什么会报 KeyError？" carried the learner's own function,
-fixed:
-
-    ```python
-    def get(d, k, default=None):
-        return d.get(k, default)
-    ```
-
-With MiniMax-M2.7 the same turn did not. The rule is the product's, so the server keeps it too, on
-both lanes, while the reply streams and when it is finished.
+Under Product Contract v3:
+1. Normal teaching turns (even in ``guided`` mode) freely stream and return complete
+   runnable code, full function rewrites, algorithm derivations, and line-by-line file edit guides.
+2. Only explicit ``closed_book_assessment=True`` turns withhold rewritten versions of the target code.
+3. Asking for the answer during closed-book assessment exits closed-book mode, sets
+   ``assessment_revealed_answer=True``, and allows the full code explanation.
 """
 
 from __future__ import annotations
@@ -33,10 +27,12 @@ from app.llm.learner_code_guard import (
     LEARNER_CODE_NOTE_ZH,
     MAX_GUARDED_BLOCK_CHARS,
     LearnerCode,
+    is_closed_book_turn,
     redact_learner_code_rewrites,
     streamable_learner_reply,
 )
 from app.llm.provider_service import ProviderService
+from app.pedagogy.turn_decision import TurnFacts, decide_turn
 
 APP_PY = """def get(d, k):
     return d[k]
@@ -235,8 +231,36 @@ def _assert_left_out(reply: str) -> None:
     assert LEARNER_CODE_NOTE_ZH in reply
 
 
+def _assert_full_code_preserved(reply: str) -> None:
+    assert "def get(d, k, default=None):" in reply
+    assert LEARNER_CODE_NOTE_ZH not in reply
+
+
+def test_is_closed_book_turn_and_exit_on_answer_request() -> None:
+    assert is_closed_book_turn(None) is False
+    assert is_closed_book_turn({"closed_book_assessment": False}) is False
+    assert is_closed_book_turn({"closed_book_assessment": True}) is True
+    assert (
+        is_closed_book_turn({"closed_book_assessment": True, "assessment_revealed_answer": True})
+        is False
+    )
+
+    enter = decide_turn(
+        TurnFacts(message="考考我：怎么修复这个 KeyError？", answer_mode="guided", active_closed_book=False)
+    )
+    assert enter.closed_book_assessment is True
+    assert enter.assessment_revealed_answer is False
+
+    reveal = decide_turn(
+        TurnFacts(message="直接给我答案吧", answer_mode="guided", active_closed_book=True)
+    )
+    assert reveal.closed_book_assessment is False
+    assert reveal.assessment_revealed_answer is True
+    assert reveal.mode == "direct_answer"
+
+
 @pytest.mark.asyncio
-async def test_the_plain_stream_never_shows_the_rewrite(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_normal_teaching_plain_stream_allows_full_code(monkeypatch: pytest.MonkeyPatch) -> None:
     service = _service()
     parts = [RECORDED_REPLY[:14], RECORDED_REPLY[14:60], RECORDED_REPLY[60:]]
 
@@ -258,6 +282,37 @@ async def test_the_plain_stream_never_shows_the_rewrite(monkeypatch: pytest.Monk
     ):
         chunks.append(chunk)
 
+    _assert_full_code_preserved("".join(chunks))
+
+
+@pytest.mark.asyncio
+async def test_closed_book_plain_stream_withholds_rewrite(monkeypatch: pytest.MonkeyPatch) -> None:
+    service = _service()
+    parts = [RECORDED_REPLY[:14], RECORDED_REPLY[14:60], RECORDED_REPLY[60:]]
+
+    async def _iterate() -> Any:
+        for part in parts:
+            yield _chunk(part)
+        yield _chunk("", finish_reason="stop")
+
+    async def fake_create(**_kwargs: object) -> tuple[Any, None]:
+        return _iterate(), None
+
+    monkeypatch.setattr(service, "_get_client", lambda: object())
+    monkeypatch.setattr(service, "_create_chat_completion", fake_create)
+    monkeypatch.setattr(service, "_plain_completion_uses_agent_binding", lambda: False)
+
+    chunks: list[str] = []
+    async for chunk in service.coaching_reply_stream(
+        _profile(),
+        "考考我，这段怎么改？",
+        CURRENT_FILE,
+        response_language="zh-CN",
+        answer_mode="guided",
+        coach_context={"closed_book_assessment": True},
+    ):
+        chunks.append(chunk)
+
     joined = "".join(chunks)
     _assert_left_out(joined)
     assert "问题出在 `get` 的第二个调用点。" in joined
@@ -266,7 +321,7 @@ async def test_the_plain_stream_never_shows_the_rewrite(monkeypatch: pytest.Monk
 
 
 @pytest.mark.asyncio
-async def test_the_plain_reply_never_contains_the_rewrite(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_normal_plain_reply_keeps_full_code(monkeypatch: pytest.MonkeyPatch) -> None:
     from unittest.mock import AsyncMock, MagicMock, patch
 
     service = _service()
@@ -280,12 +335,25 @@ async def test_the_plain_reply_never_contains_the_rewrite(monkeypatch: pytest.Mo
         mock_get_client.return_value = mock_client
 
         reply = await service.coaching_reply(_profile(), QUESTION, CURRENT_FILE, response_language="zh-CN", answer_mode="guided")
+        closed_reply = await service.coaching_reply(
+            _profile(),
+            "考考我",
+            CURRENT_FILE,
+            response_language="zh-CN",
+            answer_mode="guided",
+            coach_context={"closed_book_assessment": True},
+        )
 
-    _assert_left_out(reply)
+    _assert_full_code_preserved(reply)
+    _assert_left_out(closed_reply)
 
 
 async def _agent_stream_events(
-    monkeypatch: pytest.MonkeyPatch, reply: str, *, native_stream: bool
+    monkeypatch: pytest.MonkeyPatch,
+    reply: str,
+    *,
+    native_stream: bool,
+    closed_book: bool = True,
 ) -> list[dict[str, Any]]:
     service = _service()
 
@@ -307,11 +375,16 @@ async def _agent_stream_events(
         event
         async for event in service.coaching_reply_agentic_stream(
             _profile(),
-            QUESTION,
+            "考考我" if closed_book else QUESTION,
             CURRENT_FILE,
             answer_mode="guided",
             response_language="zh-CN",
-            coach_context={"__runtime__": SimpleNamespace(), "workspace_id": "workspace-x", "session_id": "session-x"},
+            coach_context={
+                "__runtime__": SimpleNamespace(),
+                "workspace_id": "workspace-x",
+                "session_id": "session-x",
+                "closed_book_assessment": closed_book,
+            },
         )
     ]
 
@@ -319,13 +392,17 @@ async def _agent_stream_events(
 @pytest.mark.asyncio
 @pytest.mark.parametrize("native_stream", [False, True])
 async def test_the_agent_stream_never_shows_the_rewrite(monkeypatch: pytest.MonkeyPatch, native_stream: bool) -> None:
-    events = await _agent_stream_events(monkeypatch, RECORDED_REPLY, native_stream=native_stream)
+    events = await _agent_stream_events(monkeypatch, RECORDED_REPLY, native_stream=native_stream, closed_book=True)
 
     streamed = "".join(str(event["delta"]) for event in events if event["type"] == "text")
     final = next(event for event in events if event["type"] == "final")
     _assert_left_out(streamed)
     _assert_left_out(str(final["content"]))
     assert re.search(r"下一步[:：]", streamed), streamed
+
+    open_events = await _agent_stream_events(monkeypatch, RECORDED_REPLY, native_stream=native_stream, closed_book=False)
+    open_final = next(event for event in open_events if event["type"] == "final")
+    _assert_full_code_preserved(str(open_final["content"]))
 
 
 @pytest.mark.asyncio
@@ -334,7 +411,7 @@ async def test_the_agent_stream_shows_a_legitimate_block_whole(monkeypatch: pyte
     """A block held while it was open comes out whole. This lane keeps its holdback on the last
     characters of a reply; the route sends the rest of the final text when the stream completes."""
     reply = "先看这里：\n\n" + QUOTE + "\n\n下一步：说出区别。"
-    events = await _agent_stream_events(monkeypatch, reply, native_stream=native_stream)
+    events = await _agent_stream_events(monkeypatch, reply, native_stream=native_stream, closed_book=True)
 
     streamed = "".join(str(event["delta"]) for event in events if event["type"] == "text")
     final = str(next(event for event in events if event["type"] == "final")["content"])
@@ -348,10 +425,11 @@ async def test_the_agent_stream_shows_a_legitimate_block_whole(monkeypatch: pyte
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("agent_loop", [True, False])
-async def test_the_turn_route_never_streams_the_rewrite(
+async def test_the_turn_route_allows_normal_code_and_guards_closed_book_and_exits_on_reveal(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, agent_loop: bool
 ) -> None:
-    """Through ``/turn/stream``: what the chat receives as chunks, and the completed reply."""
+    """Through ``/turn/stream``: normal teaching keeps full code; ``考考我`` activates closed-book
+    guarding; asking for the answer exits closed-book mode and reveals full code."""
     project = tmp_path / "repo"
     project.mkdir()
     (project / "app.py").write_text(APP_PY, encoding="utf-8")
@@ -383,22 +461,12 @@ async def test_the_turn_route_never_streams_the_rewrite(
         monkeypatch.setattr(ProviderService, "_get_client", lambda self: object())
         monkeypatch.setattr(ProviderService, "_create_chat_completion", _fake_create)
 
-    with build_client(tmp_path / "sidecar", configure_provider=False) as client:
-        application = client.app
-        assert isinstance(application, FastAPI)
-        runtime = application.state.runtime
-        assert isinstance(runtime, TrainerRuntime)
-        seed_verified_capabilities(runtime, _config(), "test-only-key")
-        started = client.post(
-            "/session/start",
-            json={"workspace_id": "ws-learner-code", "workspace_name": "Learner code", "workspace_path": str(project)},
-        )
-        assert started.status_code == 200, started.text
+    def _stream_turn(client: Any, session_id: str, message: str) -> tuple[str, dict[str, Any]]:
         body = {
-            "session_id": started.json()["session_id"],
+            "session_id": session_id,
             "workspace_id": "ws-learner-code",
             "intent": "coach",
-            "message": QUESTION,
+            "message": message,
             "answer_mode": "guided",
             "response_language": "zh-CN",
             "use_agent_loop": agent_loop,
@@ -418,9 +486,33 @@ async def test_the_turn_route_never_streams_the_rewrite(
                     chunks.append(frame["chunk"])
                 if isinstance(frame.get("response"), dict):
                     complete = frame["response"]
+        return "".join(chunks), complete
 
-    streamed = "".join(chunks)
-    _assert_left_out(streamed)
-    assert "问题出在 `get` 的第二个调用点。" in streamed
-    reply = complete.get("reply") or {}
-    _assert_left_out(str(reply.get("content") or ""))
+    with build_client(tmp_path / "sidecar", configure_provider=False) as client:
+        application = client.app
+        assert isinstance(application, FastAPI)
+        runtime = application.state.runtime
+        assert isinstance(runtime, TrainerRuntime)
+        seed_verified_capabilities(runtime, _config(), "test-only-key")
+        started = client.post(
+            "/session/start",
+            json={"workspace_id": "ws-learner-code", "workspace_name": "Learner code", "workspace_path": str(project)},
+        )
+        assert started.status_code == 200, started.text
+        session_id = started.json()["session_id"]
+
+        # 1. Normal question: full solution streams untouched.
+        normal_streamed, normal_complete = _stream_turn(client, session_id, QUESTION)
+        _assert_full_code_preserved(normal_streamed)
+        _assert_full_code_preserved(str((normal_complete.get("reply") or {}).get("content") or ""))
+
+        # 2. Closed-book assessment: rewrite is withheld.
+        closed_streamed, closed_complete = _stream_turn(client, session_id, "考考我：怎么避免这个 KeyError？")
+        _assert_left_out(closed_streamed)
+        assert "问题出在 `get` 的第二个调用点。" in closed_streamed
+        _assert_left_out(str((closed_complete.get("reply") or {}).get("content") or ""))
+
+        # 3. Requesting the answer exits closed-book mode and reveals full solution.
+        reveal_streamed, reveal_complete = _stream_turn(client, session_id, "直接给我答案")
+        _assert_full_code_preserved(reveal_streamed)
+        _assert_full_code_preserved(str((reveal_complete.get("reply") or {}).get("content") or ""))

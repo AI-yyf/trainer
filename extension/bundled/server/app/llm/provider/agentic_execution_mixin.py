@@ -40,7 +40,12 @@ from ..coaching_reply_drafts import (
     _guided_domain_empty_reply,
 )
 from ..harness import estimate_tokens
-from ..learner_code_guard import LearnerCode, learner_code_note, streamable_learner_reply
+from ..learner_code_guard import (
+    LearnerCode,
+    is_closed_book_turn,
+    learner_code_note,
+    streamable_learner_reply,
+)
 from ..prompts import (
     build_coaching_messages as _real_build_coaching_messages,
 )
@@ -1090,14 +1095,21 @@ class AgenticExecutionMixin:
             streamed_visible_text = ""
             tool_events: list[dict[str, Any]] = []
             holdback_chars = _stream_holdback_chars(response_language)
-            # The learner's own code is never handed back rewritten (learner_code_guard). A fenced
-            # block is shown whole once it closes, so what is shown is a prefix that only grows.
-            # A block still open when the text ends stays unshown, like any other unfinished tail.
-            learner = LearnerCode.for_turn(current_file=current_file, message=message)
+            closed_book_active = is_closed_book_turn(
+                coach_context if isinstance(coach_context, dict) else None
+            )
+            learner = (
+                LearnerCode.for_turn(current_file=current_file, message=message)
+                if closed_book_active
+                else LearnerCode(names=frozenset(), sources=())
+            )
             code_note = learner_code_note(chinese=_prefers_chinese(response_language))
 
             def guardable(buffered: str) -> str:
-                return streamable_learner_reply(_streamable_visible_prefix(buffered), learner, note=code_note)
+                visible = _streamable_visible_prefix(buffered)
+                if not closed_book_active:
+                    return visible
+                return streamable_learner_reply(visible, learner, note=code_note)
 
             def safe_direct_reply_prefix() -> str:
                 if not native_stream_available or (

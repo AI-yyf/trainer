@@ -1,6 +1,7 @@
 import * as crypto from 'node:crypto';
 import * as fs from 'node:fs/promises';
 import { spawn } from 'node:child_process';
+import * as os from 'node:os';
 import * as path from 'node:path';
 import * as vscode from 'vscode';
 
@@ -393,6 +394,104 @@ async function environment(value?: unknown): Promise<RemoteEnvironment> {
   };
 }
 
+const DENIED_VERIFY_BINARIES = new Set([
+  'sh', 'bash', 'zsh', 'dash', 'fish', 'csh', 'tcsh', 'ksh',
+  'cmd', 'powershell', 'pwsh',
+  'rm', 'rmdir', 'mv', 'cp', 'chmod', 'chown', 'ln', 'dd', 'mkfs', 'tee', 'touch', 'truncate',
+  'git', 'curl', 'wget', 'scp', 'rsync', 'ssh', 'sudo', 'su', 'launchctl', 'open', 'osascript',
+  'kill', 'pkill', 'killall', 'sed', 'awk', 'perl',
+]);
+
+const ALLOWED_VERIFY_RUNNERS = new Set([
+  'pytest', 'python', 'python3', 'node', 'npm', 'npx', 'pnpm', 'yarn',
+  'vitest', 'jest', 'mocha', 'tsc', 'eslint', 'ruff', 'mypy', 'pyright',
+  'cargo', 'go', 'dotnet', 'mvn', 'gradle', 'ctest', 'make', 'cmake', 'bazel',
+  'java', 'javac', 'rustc', 'gcc', 'g++', 'clang', 'clang++',
+]);
+
+const MUTATING_INLINE_PATTERNS: readonly RegExp[] = [
+  /\b(?:writeFile|writeFileSync|appendFile|appendFileSync|unlink|unlinkSync|rmSync|rm|rmdir|rmdirSync|mkdir|mkdirSync|rename|renameSync|copyFile|copyFileSync|createWriteStream)\b/,
+  /\bchild_process\b/,
+  /\b(?:os\.remove|os\.unlink|os\.rename|os\.replace|os\.rmdir|os\.makedirs|os\.mkdir|os\.system|subprocess|shutil)\b/,
+  /\.(?:write_text|write_bytes)\b/,
+  /\bopen\s*\([^)]*,\s*['"][wax+]/,
+];
+
+function normalizeVerifyBinaryName(executable: string): string {
+  const base = path.posix.basename(executable.replace(/\\/g, '/')).trim().toLowerCase();
+  return base.replace(/\.(?:exe|cmd|bat)$/, '');
+}
+
+function validateVerificationSpec(executable: string, args: string[]): void {
+  const binary = normalizeVerifyBinaryName(executable);
+  if (!binary || DENIED_VERIFY_BINARIES.has(binary)) {
+    throw new Error(`Verification executable is not allowed: ${binary || '<empty>'}.`);
+  }
+  const allowedVersionedPython = /^python3(?:\.\d+)*$/.test(binary);
+  if (!ALLOWED_VERIFY_RUNNERS.has(binary) && !allowedVersionedPython) {
+    throw new Error(`Verification executable is outside the verification allowlist: ${binary}.`);
+  }
+  const isRuntime =
+    binary === 'node' || binary === 'python' || binary === 'python3' || allowedVersionedPython;
+  if (!isRuntime) {
+    return;
+  }
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i] ?? '';
+    let inlineCode: string | undefined;
+    if (arg === '-e' || arg === '-c' || arg === '--eval') {
+      inlineCode = args[i + 1];
+    } else if (arg.startsWith('--eval=')) {
+      inlineCode = arg.slice('--eval='.length);
+    } else if (/^-[ec].+/.test(arg)) {
+      inlineCode = arg.slice(2);
+    }
+    if (inlineCode && MUTATING_INLINE_PATTERNS.some((pattern) => pattern.test(inlineCode))) {
+      throw new Error('Verification inline script contains disallowed mutating or process primitives.');
+    }
+  }
+}
+
+function buildNonPollutingVerifyEnv(
+  rawEnv: unknown,
+  executable: string,
+  args: string[],
+): { env: Record<string, string>; args: string[] } {
+  const env: Record<string, string> = {};
+  if (isRecord(rawEnv)) {
+    for (const [key, entry] of Object.entries(rawEnv)) {
+      if (typeof key !== 'string' || typeof entry !== 'string') {
+        continue;
+      }
+      const upper = key.toUpperCase();
+      if (upper === 'LD_PRELOAD' || upper === 'DYLD_INSERT_LIBRARIES') {
+        continue;
+      }
+      if (upper === 'NODE_OPTIONS' && /(?:--require|--import|-r\b)/.test(entry)) {
+        continue;
+      }
+      env[key] = entry;
+    }
+  }
+  env.PYTHONDONTWRITEBYTECODE = '1';
+  const binary = normalizeVerifyBinaryName(executable);
+  const runsPytest =
+    binary === 'pytest' ||
+    ((binary === 'python' || binary === 'python3' || /^python3(?:\.\d+)*$/.test(binary)) &&
+      args.some((item, idx) => item === 'pytest' && args[idx - 1] === '-m'));
+  if (!runsPytest) {
+    return { env, args };
+  }
+  const hasCacheDir = args.some(
+    (item) => item.includes('cache_dir=') || item.startsWith('--cache-clear'),
+  );
+  if (hasCacheDir) {
+    return { env, args };
+  }
+  const tempCache = path.join(os.tmpdir(), 'trainer-remote-pytest-cache');
+  return { env, args: [...args, '-o', `cache_dir=${tempCache}`] };
+}
+
 /**
  * Starts a verification session in the remote workspace. The spec's cwd is
  * workspace-validated; args stay structured end to end (protocol v2 has no
@@ -401,15 +500,17 @@ async function environment(value?: unknown): Promise<RemoteEnvironment> {
 async function verifyStart(value: unknown): Promise<RemoteCompanionResponse['verification_session']> {
   const rawSpec = isRecord(value) ? value : {};
   const executable = typeof rawSpec.executable === 'string' ? rawSpec.executable.trim() : '';
-  const args = Array.isArray(rawSpec.args) ? rawSpec.args.map((entry) => String(entry)) : [];
+  const rawArgs = Array.isArray(rawSpec.args) ? rawSpec.args.map((entry) => String(entry)) : [];
   if (!executable) {
     throw new Error('Verification requires an explicit executable.');
   }
+  validateVerificationSpec(executable, rawArgs);
   const cwdUri = typeof rawSpec.cwd === 'string' && rawSpec.cwd.trim()
     ? await resolveUri(rawSpec.cwd)
     : vscode.workspace.workspaceFolders?.[0]?.uri;
   if (!cwdUri) throw new Error('Verification workspace is unavailable.');
 
+  const { env, args } = buildNonPollutingVerifyEnv(rawSpec.env, executable, rawArgs);
   const spec: RemoteProcessSpec = {
     executable,
     args,
@@ -417,13 +518,7 @@ async function verifyStart(value: unknown): Promise<RemoteCompanionResponse['ver
     timeout_ms: typeof rawSpec.timeout_ms === 'number' && rawSpec.timeout_ms > 0
       ? Math.floor(rawSpec.timeout_ms)
       : undefined,
-    env: isRecord(rawSpec.env)
-      ? Object.fromEntries(
-          Object.entries(rawSpec.env)
-            .filter(([key, entry]) => typeof key === 'string' && typeof entry === 'string')
-            .map(([key, entry]) => [key, String(entry)]),
-        )
-      : undefined,
+    env,
   };
   const status = await verificationSessions.startSession(spec);
   return { session_id: status.session_id, state: status.state };

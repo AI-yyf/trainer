@@ -429,6 +429,8 @@ class TeachingDecision(BaseModel):
     should_focus_on_implementation_steps: bool = True
     tone_profile: str = "steady"
     focus_area: str = ""
+    closed_book_assessment: bool = False
+    assessment_revealed_answer: bool = False
 
 
 class AffectState(BaseModel):

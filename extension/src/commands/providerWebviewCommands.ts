@@ -1,11 +1,14 @@
 import { createHash } from 'node:crypto';
+import * as fs from 'node:fs';
 import http from 'node:http';
 import https from 'node:https';
+import * as path from 'node:path';
 
 import * as vscode from 'vscode';
 
 import type { CommandContext } from '../core/commandContext';
 import { SIDECAR_DEFAULTS } from '../core/constants';
+import { TrainerFileStore } from '../core/trainerFileStore';
 import type {
   CapabilityFlags,
   CommandExecutionResult,
@@ -940,10 +943,19 @@ export async function openWorkspaceConfigCommand(
     };
   }
 
-  const configUri = vscode.Uri.joinPath(workspaceRootUri, '.vscode', 'trainer.json');
+  const providerStoreWithPath = context.providerStore as unknown as {
+    getManagedWorkspaceConfigPath?: (rootPath?: string) => string | undefined;
+  };
+  let managedPath = providerStoreWithPath.getManagedWorkspaceConfigPath?.(workspaceRootUri.fsPath);
+  if (!managedPath) {
+    const resolvedRoot = path.resolve(workspaceRootUri.fsPath);
+    const hash = createHash('sha256').update(resolvedRoot).digest('hex').slice(0, 16);
+    managedPath = path.join(new TrainerFileStore().root, 'workspaces', `${hash}.trainer.json`);
+  }
+  const configUri = vscode.Uri.file(managedPath);
 
   try {
-    await vscode.workspace.fs.createDirectory(vscode.Uri.joinPath(workspaceRootUri, '.vscode'));
+    await vscode.workspace.fs.createDirectory(vscode.Uri.file(path.dirname(managedPath)));
   } catch {
     // Directory may already exist.
   }
@@ -951,6 +963,21 @@ export async function openWorkspaceConfigCommand(
   try {
     await vscode.workspace.fs.stat(configUri);
   } catch {
+    let seededFromLegacy: string | undefined;
+    if (vscode.workspace.isTrusted !== false) {
+      const legacyPath = path.join(workspaceRootUri.fsPath, '.vscode', 'trainer.json');
+      try {
+        if (fs.existsSync(legacyPath)) {
+          const rawLegacy = fs.readFileSync(legacyPath, 'utf8');
+          const parsedLegacy = JSON.parse(rawLegacy) as Record<string, unknown>;
+          if (parsedLegacy && typeof parsedLegacy === 'object' && Object.keys(parsedLegacy).length > 0) {
+            seededFromLegacy = `${JSON.stringify(parsedLegacy, null, 2)}\n`;
+          }
+        }
+      } catch {
+        // Ignore unreadable legacy workspace file and fall back to fresh defaults.
+      }
+    }
     const provider = context.providerStore.getConfig();
     const initialConfig = JSON.stringify(
       {
@@ -998,7 +1025,10 @@ export async function openWorkspaceConfigCommand(
       null,
       2,
     );
-    await vscode.workspace.fs.writeFile(configUri, Buffer.from(`${initialConfig}\n`, 'utf8'));
+    await vscode.workspace.fs.writeFile(
+      configUri,
+      Buffer.from(seededFromLegacy ?? `${initialConfig}\n`, 'utf8'),
+    );
   }
 
   const document = await vscode.workspace.openTextDocument(configUri);

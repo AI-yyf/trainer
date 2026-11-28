@@ -1509,3 +1509,93 @@ def test_turn_denies_every_project_write_attempt_a_model_can_make(
             forbidden not in _advertised_tool_names(schemas or [])
             for schemas in scripted.tools_seen
         ), forbidden
+
+
+@pytest.mark.asyncio
+async def test_m1_red_team_blocks_mutating_mcp_and_enforces_project_read_only(
+    tmp_path: Path,
+) -> None:
+    """Contract v3 red-team: mutating MCP tools, closed-book MCP, and ProjectRoot elevation fail closed."""
+    from app.llm.mcp_client import is_read_only_mcp_tool
+    from app.workspace.authority import PermissionLevel
+
+    # 1. Dangerous / mutating MCP names and destructiveHint annotations are rejected.
+    for tool_name in ("check_and_autofix", "git_commit", "run_bash", "workspace_refactor", "apply_patch"):
+        assert is_read_only_mcp_tool(tool_name) is False, tool_name
+
+    assert is_read_only_mcp_tool("read_docs") is True
+    assert is_read_only_mcp_tool(
+        "inspect_project",
+        {"readOnlyHint": False, "destructiveHint": True},
+    ) is False
+
+    # 2. Closed-book assessment and empty allowlist exclude mcp_* from schemas and invocation.
+    registry = build_default_tool_registry()
+
+    async def _noop_handler(_ctx: ToolContext, _args: dict[str, Any]) -> dict[str, Any]:
+        return {"ok": True}
+
+    registry.register(
+        ToolDefinition(
+            name="mcp_docs_search",
+            description="Read-only docs search",
+            parameters={"type": "object", "properties": {}},
+            handler=_noop_handler,
+        )
+    )
+    closed_schemas = registry.as_protocol_schemas(
+        "openai_chat_completions",
+        allowed_tool_names=["project_read"],
+        closed_book_assessment=True,
+    )
+    assert all(
+        not (s.get("function", {}).get("name") or "").startswith("mcp_")
+        for s in closed_schemas
+    )
+    closed_invoke = await registry.invoke(
+        ToolContext(
+            runtime=None,
+            workspace_id="ws-closed",
+            extra={"allowed_tool_names": ["project_read"], "closed_book_assessment": True},
+        ),
+        "mcp_docs_search",
+        {},
+    )
+    assert closed_invoke["ok"] is False
+    assert closed_invoke["error"] == "tool_not_available"
+
+    empty_invoke = await registry.invoke(
+        ToolContext(
+            runtime=None,
+            workspace_id="ws-empty",
+            extra={"allowed_tool_names": []},
+        ),
+        "mcp_docs_search",
+        {},
+    )
+    assert empty_invoke["ok"] is False
+    assert empty_invoke["error"] == "tool_not_available"
+
+    # 3. Runtime ProjectRoot WorkspaceAuthority is hard-locked at INSPECT.
+    project = tmp_path / "immutable_project"
+    project.mkdir()
+    (project / "main.py").write_text("print(1)\n", encoding="utf-8")
+    with build_client(tmp_path / "sidecar", configure_provider=False) as client:
+        runtime = _runtime(client)
+        started = client.post(
+            "/session/start",
+            json={
+                "workspace_id": "ws-ro-authority",
+                "workspace_name": "RO Authority",
+                "workspace_path": str(project),
+            },
+        )
+        assert started.status_code == 200, started.text
+        authority = runtime.workspace_authority("ws-ro-authority")
+        assert authority is not None
+        assert authority.permission_level == PermissionLevel.INSPECT
+        with pytest.raises(PermissionError, match="strictly read-only"):
+            authority.set_permission_level(PermissionLevel.APPLY)
+        with pytest.raises(PermissionError, match="strictly read-only"):
+            authority.grant_explicit_destructive_policy(True)
+        assert authority.destructive_mutation_block_reason() is not None

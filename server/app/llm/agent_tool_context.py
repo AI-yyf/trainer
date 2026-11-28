@@ -347,6 +347,10 @@ def _build_agent_tool_context_extra(
     # Host/user attestation only — never trust model tool-arg self-attestation.
     if coach_context.get("resource_organization_confirmed") is True:
         extra["resource_organization_confirmed"] = True
+    if coach_context.get("closed_book_assessment") is True:
+        extra["closed_book_assessment"] = True
+    if coach_context.get("assessment_revealed_answer") is True:
+        extra["assessment_revealed_answer"] = True
 
     if not isinstance(resolved_learner_message, str) or not resolved_learner_message.strip():
         context_message = coach_context.get("learner_message")

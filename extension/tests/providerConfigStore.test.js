@@ -121,6 +121,10 @@ test('ProviderConfigStore preserves modelCapabilities through save, active profi
   const globalState = createGlobalState();
   const extensionContext = createExtensionContext(globalState);
   const store = new ProviderConfigStore(extensionContext);
+  const managedPath = store.getManagedWorkspaceConfigPath();
+  assert.ok(managedPath);
+  fs.mkdirSync(path.dirname(managedPath), { recursive: true });
+  fs.writeFileSync(managedPath, '{}\n', 'utf8');
 
   const config = {
     name: 'OpenAI',
@@ -178,9 +182,8 @@ test('ProviderConfigStore preserves modelCapabilities through save, active profi
   assert.deepEqual(store.getActiveProfile().modelCapabilities, config.modelCapabilities);
   assert.equal(store.getConfig().capabilities.structuredOutput, true);
 
-  const workspaceConfig = JSON.parse(
-    fs.readFileSync(path.join(workspaceRoot, '.vscode', 'trainer.json'), 'utf8'),
-  );
+  assert.equal(fs.readFileSync(path.join(workspaceRoot, '.vscode', 'trainer.json'), 'utf8'), '{}\n');
+  const workspaceConfig = JSON.parse(fs.readFileSync(managedPath, 'utf8'));
   assert.deepEqual(workspaceConfig.provider.modelCapabilities, config.modelCapabilities);
   assert.equal(workspaceConfig.provider.capabilities.structuredOutput, true);
 });
@@ -222,6 +225,10 @@ test('ProviderConfigStore preserves OpenAI-compatible model token limits across 
     const globalState = createGlobalState();
     const extensionContext = createExtensionContext(globalState);
     const store = new ProviderConfigStore(extensionContext);
+    const managedPath = store.getManagedWorkspaceConfigPath();
+    assert.ok(managedPath);
+    fs.mkdirSync(path.dirname(managedPath), { recursive: true });
+    fs.writeFileSync(managedPath, '{}\n', 'utf8');
     const expectedRequestDefaults =
       modelCase.name === 'MiniMax'
         ? {
@@ -272,9 +279,8 @@ test('ProviderConfigStore preserves OpenAI-compatible model token limits across 
     });
     assert.deepEqual(saved.requestDefaults, expectedRequestDefaults);
 
-    const workspaceConfig = JSON.parse(
-      fs.readFileSync(path.join(workspaceRoot, '.vscode', 'trainer.json'), 'utf8'),
-    );
+    assert.equal(fs.readFileSync(path.join(workspaceRoot, '.vscode', 'trainer.json'), 'utf8'), '{}\n');
+    const workspaceConfig = JSON.parse(fs.readFileSync(managedPath, 'utf8'));
     assert.equal(workspaceConfig.provider.contextWindowTokens, modelCase.contextWindowTokens);
     assert.equal(workspaceConfig.provider.maxOutputTokens, modelCase.maxOutputTokens);
     assert.deepEqual(workspaceConfig.provider.modelTokenLimits[modelCase.model], {
@@ -638,6 +644,10 @@ test('ProviderConfigStore rewrites the active profile when saving an imported pr
   const globalState = createGlobalState();
   const extensionContext = createExtensionContext(globalState);
   const store = new ProviderConfigStore(extensionContext);
+  const managedPath = store.getManagedWorkspaceConfigPath();
+  assert.ok(managedPath);
+  fs.mkdirSync(path.dirname(managedPath), { recursive: true });
+  fs.writeFileSync(managedPath, '{}\n', 'utf8');
 
   await store.importProfileRegistry({
     activeProfileId: 'minimax-primary',
@@ -712,9 +722,8 @@ test('ProviderConfigStore rewrites the active profile when saving an imported pr
 
   const next = store.getConfig();
   const registry = globalState.get('trainer.provider.profileRegistry');
-  const workspaceConfig = JSON.parse(
-    fs.readFileSync(path.join(workspaceRoot, '.vscode', 'trainer.json'), 'utf8'),
-  );
+  assert.equal(fs.readFileSync(path.join(workspaceRoot, '.vscode', 'trainer.json'), 'utf8'), '{}\n');
+  const workspaceConfig = JSON.parse(fs.readFileSync(managedPath, 'utf8'));
 
   assert.ok(next);
   assert.equal(next?.profileId, 'minimax-primary');
@@ -734,6 +743,10 @@ test('ProviderConfigStore gives an explicit saved profile label priority over th
   );
   const globalState = createGlobalState();
   const store = new ProviderConfigStore(createExtensionContext(globalState));
+  const managedPath = store.getManagedWorkspaceConfigPath();
+  assert.ok(managedPath);
+  fs.mkdirSync(path.dirname(managedPath), { recursive: true });
+  fs.writeFileSync(managedPath, '{}\n', 'utf8');
 
   await store.importProfileRegistry({
     activeProfileId: 'minimax-core',
@@ -784,9 +797,8 @@ test('ProviderConfigStore gives an explicit saved profile label priority over th
 
   const next = store.getConfig();
   const registry = globalState.get('trainer.provider.profileRegistry');
-  const workspaceConfig = JSON.parse(
-    fs.readFileSync(path.join(workspaceRoot, '.vscode', 'trainer.json'), 'utf8'),
-  );
+  assert.equal(fs.readFileSync(path.join(workspaceRoot, '.vscode', 'trainer.json'), 'utf8'), '{}\n');
+  const workspaceConfig = JSON.parse(fs.readFileSync(managedPath, 'utf8'));
 
   assert.equal(next?.profileId, 'minimax-core');
   assert.equal(next?.name, 'custom-openai-compatible');
@@ -805,6 +817,10 @@ test('ProviderConfigStore creates and activates a reusable profile from a config
   const globalState = createGlobalState();
   const extensionContext = createExtensionContext(globalState);
   const store = new ProviderConfigStore(extensionContext);
+  const managedPath = store.getManagedWorkspaceConfigPath();
+  assert.ok(managedPath);
+  fs.mkdirSync(path.dirname(managedPath), { recursive: true });
+  fs.writeFileSync(managedPath, '{}\n', 'utf8');
 
   const created = await store.createProfileFromConfig(
     {
@@ -851,9 +867,8 @@ test('ProviderConfigStore creates and activates a reusable profile from a config
   );
 
   const registry = globalState.get('trainer.provider.profileRegistry');
-  const workspaceConfig = JSON.parse(
-    fs.readFileSync(path.join(workspaceRoot, '.vscode', 'trainer.json'), 'utf8'),
-  );
+  assert.equal(fs.readFileSync(path.join(workspaceRoot, '.vscode', 'trainer.json'), 'utf8'), '{}\n');
+  const workspaceConfig = JSON.parse(fs.readFileSync(managedPath, 'utf8'));
 
   assert.ok(created);
   assert.equal(created?.profileLabel, 'MiniMax');
@@ -882,6 +897,10 @@ test('ProviderConfigStore clears profile credentials, caches, and active profile
   const globalState = createGlobalState();
   const extensionContext = createExtensionContext(globalState);
   const store = new ProviderConfigStore(extensionContext);
+  const managedPath = store.getManagedWorkspaceConfigPath();
+  assert.ok(managedPath);
+  fs.mkdirSync(path.dirname(managedPath), { recursive: true });
+  fs.writeFileSync(managedPath, '{}\n', 'utf8');
 
   const created = await store.createProfileFromConfig(
     {
@@ -928,9 +947,7 @@ test('ProviderConfigStore clears profile credentials, caches, and active profile
   assert.equal(globalState.get('trainer.provider.config'), undefined);
   assert.deepEqual(globalState.get('trainer.provider.modelCache'), {});
   assert.deepEqual(globalState.get('trainer.provider.lastTestResult'), {});
-  const workspaceConfig = JSON.parse(
-    fs.readFileSync(path.join(workspaceRoot, '.vscode', 'trainer.json'), 'utf8'),
-  );
+  const workspaceConfig = JSON.parse(fs.readFileSync(managedPath, 'utf8'));
   assert.equal(Object.hasOwn(workspaceConfig, 'provider'), false);
 });
 
@@ -981,6 +998,10 @@ test('ProviderConfigStore seeds stable MiniMax requestDefaults for custom gatewa
   const globalState = createGlobalState();
   const extensionContext = createExtensionContext(globalState);
   const store = new ProviderConfigStore(extensionContext);
+  const managedPath = store.getManagedWorkspaceConfigPath();
+  assert.ok(managedPath);
+  fs.mkdirSync(path.dirname(managedPath), { recursive: true });
+  fs.writeFileSync(managedPath, '{}\n', 'utf8');
 
   await store.saveConfig(
     {
@@ -1013,9 +1034,8 @@ test('ProviderConfigStore seeds stable MiniMax requestDefaults for custom gatewa
   );
 
   const config = store.getConfig();
-  const workspaceConfig = JSON.parse(
-    fs.readFileSync(path.join(workspaceRoot, '.vscode', 'trainer.json'), 'utf8'),
-  );
+  assert.equal(fs.readFileSync(path.join(workspaceRoot, '.vscode', 'trainer.json'), 'utf8'), '{}\n');
+  const workspaceConfig = JSON.parse(fs.readFileSync(managedPath, 'utf8'));
 
   assert.ok(config);
   // A declared MiniMax thinking intent is honoured verbatim now — the store

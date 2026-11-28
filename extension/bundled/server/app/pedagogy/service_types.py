@@ -100,6 +100,8 @@ class TeachingDecision:
     turn_allow_formal_plan: bool = False
     turn_allow_review: bool = False
     turn_may_interrupt: bool = False
+    closed_book_assessment: bool = False
+    assessment_revealed_answer: bool = False
     evidence: list[str] = field(default_factory=list)
 
 

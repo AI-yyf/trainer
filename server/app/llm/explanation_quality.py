@@ -266,21 +266,25 @@ def _evaluate_anchored_symbols(facts: TeachingTurnFacts) -> tuple[str, str]:
     return VERDICT_OK, evidence
 
 
-def _evaluate_no_solution_dump(reply: str, *, answer_mode: str) -> tuple[str, str, bool]:
+def _evaluate_no_solution_dump(
+    reply: str,
+    *,
+    answer_mode: str,
+    closed_book: bool = False,
+) -> tuple[str, str, bool]:
     mode = str(answer_mode or "").strip().lower()
-    if mode != "guided":
-        # direct/practice modes legitimately ship full code; judging them
-        # here would punish the agreed contract, so the honest verdict is
-        # "not judged".
+    if not closed_book:
+        # Contract v3: normal teaching modes freely show complete code and
+        # explanations; spoiler detection applies only to closed-book turns.
         return (
             VERDICT_UNCLEAR,
-            f"answer_mode={mode or 'unspecified'}: dump rule is judged for guided mode only",
+            f"answer_mode={mode or 'unspecified'}: spoiler check applies to closed_book turns only",
             False,
         )
     blocks, lines = _fenced_code_stats(reply)
     evidence = (
         f"{blocks} fenced code block(s) with {lines} code line(s) "
-        f"(dump threshold: >=1 block and >={DUMP_MIN_FENCED_LINES} lines)"
+        f"(closed_book spoiler threshold: >=1 block and >={DUMP_MIN_FENCED_LINES} lines)"
     )
     if blocks >= 1 and lines >= DUMP_MIN_FENCED_LINES:
         return VERDICT_WEAK, evidence, True
@@ -360,14 +364,15 @@ def evaluate_explanation_quality(
     facts: TeachingTurnFacts,
     *,
     answer_mode: str = "guided",
+    closed_book: bool = False,
 ) -> ExplanationQualityReport:
     """Score the reply body's explanation quality; pure, non-gating.
 
     Depends only on ``facts`` (reply / user message / next-step texts) and
     ``answer_mode``; never touches ``facts.gate_outcome`` / ``verdicts`` /
     claims. A dimension whose inputs cannot decide it returns ``unclear``
-    (empty user message, no symbols on either side, non-guided dump rule,
-    empty reply prose) rather than guessing.
+    (empty user message, no symbols on either side, non-closed-book spoiler
+    rule, empty reply prose) rather than guessing.
     """
     reply = str(facts.reply_text or "")
     dimensions: dict[str, str] = {}
@@ -383,7 +388,7 @@ def evaluate_explanation_quality(
         _evaluate_anchored_symbols(facts)
     )
     dimensions[DIM_NO_SOLUTION_DUMP], evidence[DIM_NO_SOLUTION_DUMP], dump_suspected = (
-        _evaluate_no_solution_dump(reply, answer_mode=answer_mode)
+        _evaluate_no_solution_dump(reply, answer_mode=answer_mode, closed_book=closed_book)
     )
     dimensions[DIM_EXPLAINS_REASONING], evidence[DIM_EXPLAINS_REASONING] = (
         _evaluate_explains_reasoning(reply, str(facts.next_step_text or ""))

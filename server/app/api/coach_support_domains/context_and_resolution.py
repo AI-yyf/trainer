@@ -437,6 +437,16 @@ def build_coach_context(deps: CoachSupportDeps,
         "active_task": persist_chrome["active_task"] or None,
         "learner_state": snapshot.learner_state.model_dump() if snapshot.learner_state else None,
         "teaching_decision": teaching_decision_payload,
+        "closed_book_assessment": bool(
+            getattr(snapshot.teaching_decision, "closed_book_assessment", False)
+            if snapshot.teaching_decision is not None
+            else False
+        ),
+        "assessment_revealed_answer": bool(
+            getattr(snapshot.teaching_decision, "assessment_revealed_answer", False)
+            if snapshot.teaching_decision is not None
+            else False
+        ),
         "teaching_mode_strategy": {
             "lesson_shape": snapshot.teaching_decision.lesson_shape if snapshot.teaching_decision else "",
             "exercise_shape": snapshot.teaching_decision.exercise_shape if snapshot.teaching_decision else "",
@@ -827,6 +837,12 @@ def resolve_coach_turn(deps: CoachSupportDeps,
             session_id=intervention_session_id,
             now=intervention_now,
         )
+    normalized_active_view = str(getattr(request, "active_view", "") or "").strip().lower()
+    active_closed_book = bool(
+        normalized_active_view not in {"resources", "plan"}
+        and isinstance(memory_workspace_payload, dict)
+        and memory_workspace_payload.get("active_closed_book")
+    )
     pedagogy_decision_raw = deps.runtime.pedagogy_service.decide_teaching(
         request=pedagogy_request,
         learner_state=pedagogy_learner_state_raw,
@@ -847,6 +863,7 @@ def resolve_coach_turn(deps: CoachSupportDeps,
         ),
         intervention_allowed=review_budget.allowed,
         intervention_reason=review_budget.reason,
+        active_closed_book=active_closed_book,
     )
     if getattr(pedagogy_decision_raw, "turn_may_interrupt", False):
         deps.runtime.memory_service.record_review_offer(

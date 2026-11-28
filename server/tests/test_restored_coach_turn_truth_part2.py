@@ -146,7 +146,7 @@ def test_prompt_blocks_render_the_depth_directive() -> None:
     learner_block = _build_learner_context_block(context)
     for block in (context_block, learner_block):
         assert "Teaching depth: L4 independent practice." in block
-        assert "Do not hand over the finished solution" in block
+        assert "apply and verify the change in their own repository" in block
 
 
 def test_prompt_blocks_render_the_direct_answer_override() -> None:

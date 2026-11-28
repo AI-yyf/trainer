@@ -2,6 +2,8 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 
 const { loadWithVscodeMock } = require('./helpers/loadWithVscodeMock');
@@ -1254,8 +1256,12 @@ test('refreshProviderProfilesCommand reads the local registry without calling th
   assert.deepEqual(context.__patches[0].providerConfig.providerDashboard.protocolCatalog, []);
 });
 
-test('openWorkspaceConfigCommand uses the canonical activeWorkspaceRoot when no workspace folder is active', async () => {
+test('openWorkspaceConfigCommand uses the canonical activeWorkspaceRoot and stores config in Trainer managed storage without touching .vscode', async () => {
   let writtenConfig;
+  let writtenUri;
+  const workspaceRoot = 'F:\\trainer-root';
+  const fileStoreRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'trainer-open-cfg-1-'));
+  process.env.TRAINER_FILE_STORE_ROOT = fileStoreRoot;
   const vscodeMock = {
     Uri: {
       file(filePath) {
@@ -1274,13 +1280,14 @@ test('openWorkspaceConfigCommand uses the canonical activeWorkspaceRoot when no 
         async stat() {
           throw new Error('ENOENT');
         },
-        async writeFile(_uri, content) {
+        async writeFile(uri, content) {
+          writtenUri = uri;
           writtenConfig = Buffer.from(content).toString('utf8');
           return undefined;
         },
       },
-      async openTextDocument() {
-        return { uri: { fsPath: path.join('F:\\trainer-root', '.vscode', 'trainer.json') } };
+      async openTextDocument(uri) {
+        return { uri };
       },
     },
     window: {
@@ -1302,7 +1309,7 @@ test('openWorkspaceConfigCommand uses the canonical activeWorkspaceRoot when no 
     getHostState() {
       return {
         workspace: {
-          activeWorkspaceRoot: 'F:\\trainer-root',
+          activeWorkspaceRoot: workspaceRoot,
           workspaceFolder: 'F:\\trainer-fallback',
         },
       };
@@ -1317,7 +1324,10 @@ test('openWorkspaceConfigCommand uses the canonical activeWorkspaceRoot when no 
   const result = await openWorkspaceConfigCommand(context);
 
   assert.equal(result.ok, true);
-  assert.equal(result.data?.path, path.join('F:\\trainer-root', '.vscode', 'trainer.json'));
+  assert.ok(result.data?.path);
+  assert.equal(result.data.path.includes('.vscode'), false);
+  assert.equal(result.data.path.startsWith(path.join(fileStoreRoot, 'workspaces')), true);
+  assert.equal(writtenUri?.fsPath, result.data.path);
   assert.ok(writtenConfig);
   const parsed = JSON.parse(writtenConfig);
   assert.equal(parsed.provider.protocol, 'openai_chat_completions_compatible');
@@ -1325,8 +1335,11 @@ test('openWorkspaceConfigCommand uses the canonical activeWorkspaceRoot when no 
   assert.equal(parsed.behavior.answerMode, 'auto');
 });
 
-test('openWorkspaceConfigCommand preserves provider requestDefaults in the generated workspace config', async () => {
+test('openWorkspaceConfigCommand preserves provider requestDefaults in the generated managed workspace config', async () => {
   let writtenConfig;
+  const workspaceRoot = 'F:\\trainer-root';
+  const fileStoreRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'trainer-open-cfg-2-'));
+  process.env.TRAINER_FILE_STORE_ROOT = fileStoreRoot;
   const vscodeMock = {
     Uri: {
       file(filePath) {
@@ -1350,8 +1363,8 @@ test('openWorkspaceConfigCommand preserves provider requestDefaults in the gener
           return undefined;
         },
       },
-      async openTextDocument() {
-        return { uri: { fsPath: path.join('F:\\trainer-root', '.vscode', 'trainer.json') } };
+      async openTextDocument(uri) {
+        return { uri };
       },
     },
     window: {
@@ -1393,7 +1406,7 @@ test('openWorkspaceConfigCommand preserves provider requestDefaults in the gener
     getHostState() {
       return {
         workspace: {
-          activeWorkspaceRoot: 'F:\\trainer-root',
+          activeWorkspaceRoot: workspaceRoot,
           workspaceFolder: 'F:\\trainer-fallback',
         },
       };
@@ -1408,7 +1421,9 @@ test('openWorkspaceConfigCommand preserves provider requestDefaults in the gener
   const result = await openWorkspaceConfigCommand(context);
 
   assert.equal(result.ok, true);
-  assert.equal(result.data?.path, path.join('F:\\trainer-root', '.vscode', 'trainer.json'));
+  assert.ok(result.data?.path);
+  assert.equal(result.data.path.includes('.vscode'), false);
+  assert.equal(result.data.path.startsWith(path.join(fileStoreRoot, 'workspaces')), true);
   assert.ok(writtenConfig);
   const parsed = JSON.parse(writtenConfig);
   assert.equal(parsed.provider.protocol, 'openai_chat_completions_compatible');

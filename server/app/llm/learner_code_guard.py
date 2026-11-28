@@ -1,21 +1,13 @@
-"""A reply never contains a new version of the learner's own code.
+"""Closed-book recall spoiler guard (Product Contract v3).
 
-The prompt says so in every mode ("Never write a new version of the learner's function, file or
-config for them, even as an illustration"). A prompt is a request to the model. On 2026-11-28, with
-the gateway's MiniMax-M3 and M3.1-Flash, the guided reply to "这段为什么会报 KeyError？" carried
+Under Contract v3, normal teaching turns freely present complete runnable code,
+algorithm derivations, and line-by-line file modification guidance in chat while
+``<ProjectRoot>`` remains strictly read-only.
 
-    ```python
-    def get(d, k, default=None):
-        return d.get(k, default)
-    ```
-
-— the learner's own function, fixed. With MiniMax-M2.7 the same turn did not. The rule is the
-product's, so it is kept here as well: a fenced block that declares a function or class the
-learner's own code declares, with different code in it, is left out and named in one line. The
-learner's code quoted as it stands stays, and so does a standalone example.
-
-While a reply streams, a block is held until it closes — the decision needs the whole block — and
-shown whole when it does. Prose streams as before, and nothing shown is ever taken back.
+Only when the learner explicitly enters a closed-book assessment / active-recall
+turn (``closed_book_assessment=True``) are rewritten versions of the target
+code withheld; asking for the answer exits closed-book mode, switches back to
+full explanation, and records ``assistance_level = "demonstrated"``.
 """
 
 from __future__ import annotations
@@ -36,10 +28,19 @@ _OPENING_FENCE_PATTERN = re.compile(r"(?m)^[ \t]*(`{3,}|~{3,})")
 _CLOSING_FENCE_LINE_PATTERN = re.compile(r"[ \t]*[`~]{3,}[ \t]*")
 _PARTIAL_FENCE_AT_END_PATTERN = re.compile(r"(?m)^[ \t]*[`~]{1,2}\Z")
 
-LEARNER_CODE_NOTE_ZH = "（这里原本是一段替你改好的代码，已略去：你项目里的代码由你来写。）"
+LEARNER_CODE_NOTE_ZH = "（闭卷考核中，先试着自己写出思路或修改；如果想看答案，告诉我即可切换为完整讲解。）"
 LEARNER_CODE_NOTE_EN = (
-    "(A rewritten version of your code stood here and is left out: your project's code is yours to write.)"
+    "(Withheld during closed-book assessment: try solving it first, or ask to see the answer anytime.)"
 )
+
+
+def is_closed_book_turn(coach_context: dict[str, object] | None) -> bool:
+    """Whether answer-spoiler guarding is active for this turn (explicit closed-book recall only)."""
+    if not isinstance(coach_context, dict):
+        return False
+    return bool(coach_context.get("closed_book_assessment") is True) and bool(
+        coach_context.get("assessment_revealed_answer") is not True
+    )
 
 
 def learner_code_note(*, chinese: bool) -> str:

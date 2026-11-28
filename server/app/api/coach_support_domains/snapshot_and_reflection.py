@@ -1447,3 +1447,13 @@ def persist_turn_reflection(deps: CoachSupportDeps,
         evidence=turn_evidence,
         memory_provenance=memory_provenance,
     )
+    if isinstance(coach_context, dict) and (
+        "closed_book_assessment" in coach_context or "assessment_revealed_answer" in coach_context
+    ):
+        deps.runtime.memory_service.update_workspace_state(
+            workspace_id,
+            active_closed_book=bool(
+                coach_context.get("closed_book_assessment") is True
+                and coach_context.get("assessment_revealed_answer") is not True
+            ),
+        )

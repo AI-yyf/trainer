@@ -209,15 +209,21 @@ class WorkspaceAuthority:
         root_path: str | None = None,
         initial_permission: PermissionLevel = PermissionLevel.INSPECT,
         remote_name: str | None = None,
+        *,
+        read_only_enforced: bool = False,
     ) -> None:
         """Initialize workspace authority.
 
         Args:
             root_path: Initial active workspace root (None = not configured)
             initial_permission: Starting permission level
+            read_only_enforced: Hard-lock root to ``INSPECT`` (e.g. ``<ProjectRoot>``).
         """
+        self._read_only_enforced: bool = bool(read_only_enforced)
         self._root: Path | None = self._resolve_workspace_root(root_path) if root_path else None
-        self._permission: PermissionLevel = initial_permission
+        self._permission: PermissionLevel = (
+            PermissionLevel.INSPECT if self._read_only_enforced else initial_permission
+        )
         # Workspace configuration must not change defaults for other workspace instances.
         self._permission_defaults: dict[PermissionLevel, bool] = dict(PERMISSION_DEFAULT)
         self._ledger: list[OperationRecord] = []
@@ -366,6 +372,8 @@ class WorkspaceAuthority:
         Args:
             level: New permission level
         """
+        if self._read_only_enforced and int(level) > int(PermissionLevel.INSPECT):
+            raise PermissionError("ProjectRoot is strictly read-only.")
         self._permission = level
 
     def set_workspace_context(
@@ -387,6 +395,8 @@ class WorkspaceAuthority:
         This flag is informational for trusted local flows. It must never override
         missing workspace trust or remote fail-closed denial.
         """
+        if self._read_only_enforced and bool(allowed):
+            raise PermissionError("ProjectRoot is strictly read-only.")
         self._explicit_destructive_policy = bool(allowed)
 
     def destructive_mutation_block_reason(self, *, explicit_policy: bool = False) -> str | None:
@@ -397,6 +407,8 @@ class WorkspaceAuthority:
         that flag; the flag is only a confirmed-organize stamp, not a bypass.
         """
         _ = explicit_policy  # cannot override trust / remote
+        if self._read_only_enforced:
+            return "ProjectRoot is strictly read-only."
         if not self._workspace_trusted:
             return "Untrusted workspace denies destructive edits."
         if self.is_remote_workspace:
@@ -767,6 +779,8 @@ class WorkspaceAuthority:
         )
 
     def _persist_checkpoints(self) -> None:
+        if self._read_only_enforced:
+            return
         store_path = self._checkpoint_store_path()
         if store_path is None:
             return

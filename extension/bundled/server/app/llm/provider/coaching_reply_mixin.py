@@ -68,6 +68,7 @@ from ..coaching_scaffold import (
 from ..learner_code_guard import (
     LearnerCode,
     LearnerCodeStreamEmitter,
+    is_closed_book_turn,
     learner_code_note,
     redact_learner_code_rewrites,
 )
@@ -386,11 +387,12 @@ class CoachingReplyMixin:
         grounded_completion: bool = False,
     ) -> str:
         visible_content = _strip_internal_coach_meta(content)
-        visible_content = redact_learner_code_rewrites(
-            visible_content,
-            LearnerCode.for_turn(current_file=current_file, message=message),
-            note=learner_code_note(chinese=_prefers_chinese(response_language)),
-        )
+        if is_closed_book_turn(coach_context):
+            visible_content = redact_learner_code_rewrites(
+                visible_content,
+                LearnerCode.for_turn(current_file=current_file, message=message),
+                note=learner_code_note(chinese=_prefers_chinese(response_language)),
+            )
         visible_content = _strip_leading_html_shell_artifact(visible_content)
         if not visible_content.strip():
             if _looks_like_provider_html_shell(content):
@@ -789,11 +791,12 @@ class CoachingReplyMixin:
     ) -> str:
         grounded_completion = _has_successful_agent_tool_result(tool_events)
         reply = _strip_internal_coach_meta(content).strip()
-        reply = redact_learner_code_rewrites(
-            reply,
-            LearnerCode.for_turn(current_file=current_file, message=message),
-            note=learner_code_note(chinese=_prefers_chinese(response_language)),
-        )
+        if is_closed_book_turn(coach_context):
+            reply = redact_learner_code_rewrites(
+                reply,
+                LearnerCode.for_turn(current_file=current_file, message=message),
+                note=learner_code_note(chinese=_prefers_chinese(response_language)),
+            )
         if not reply:
             return reply
 
@@ -1674,7 +1677,11 @@ async def _provider_service_coaching_reply_stream(
         yield self._onboarding_reply(response_language)
         return
 
-    learner = LearnerCode.for_turn(current_file=current_file, message=message)
+    learner = (
+        LearnerCode.for_turn(current_file=current_file, message=message)
+        if is_closed_book_turn(coach_context)
+        else LearnerCode(names=frozenset(), sources=())
+    )
     note = learner_code_note(chinese=_prefers_chinese(response_language))
 
     model = self._resolve_model()

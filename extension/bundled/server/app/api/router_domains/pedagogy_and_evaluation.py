@@ -731,6 +731,12 @@ class PedagogyAndEvaluationDomainMixin(RouterDomainBase):
                     "turn_allow_formal_plan": bool(payload.get("turn_allow_formal_plan", False)),
                     "turn_allow_review": bool(payload.get("turn_allow_review", False)),
                     "turn_may_interrupt": bool(payload.get("turn_may_interrupt", False)),
+                    "closed_book_assessment": bool(
+                        payload.get("closed_book_assessment", False)
+                    ),
+                    "assessment_revealed_answer": bool(
+                        payload.get("assessment_revealed_answer", False)
+                    ),
                     "tone_profile": str(payload.get("tone_profile", "steady") or "steady"),
                     "focus_area": str(
                         payload.get("focus_area") or payload.get("focusArea") or ""

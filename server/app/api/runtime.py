@@ -2260,7 +2260,9 @@ class TrainerRuntime:
         if root:
             if authority is None or not authority.active_workspace_root:
                 authority = WorkspaceAuthority(
-                    root_path=root, initial_permission=PermissionLevel.INSPECT
+                    root_path=root,
+                    initial_permission=PermissionLevel.INSPECT,
+                    read_only_enforced=True,
                 )
                 self.workspace_authorities[resolved_workspace_id] = authority
             elif authority.active_workspace_root != str(
@@ -2271,7 +2273,7 @@ class TrainerRuntime:
             if not remote_name and not raw_root:
                 return None
             if authority is None or authority.active_workspace_root:
-                authority = WorkspaceAuthority()
+                authority = WorkspaceAuthority(read_only_enforced=True)
                 self.workspace_authorities[resolved_workspace_id] = authority
         authority.set_workspace_context(
             remote_name=remote_name,

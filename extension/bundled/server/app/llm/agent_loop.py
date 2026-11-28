@@ -1139,6 +1139,8 @@ class CoachAgentLoop:
             explicit_resource_organize=extra.get("explicit_resource_organize") is True,
             live_formal_plan_for_task_mint=extra.get("live_formal_plan_for_task_mint") is True,
             stabilize_orthogonal_schema=extra.get("stabilize_orthogonal_schema", True) is not False,
+            closed_book_assessment=extra.get("closed_book_assessment") is True
+            and extra.get("assessment_revealed_answer") is not True,
         )
 
     @classmethod

@@ -399,6 +399,7 @@ class PedagogyService(GoalAndAdaptationMixin):
         active_goal: bool | None = None,
         intervention_allowed: bool | None = None,
         intervention_reason: str = "",
+        active_closed_book: bool = False,
     ) -> TeachingDecision:
         scenario, focus_area, scenario_evidence = self._classify_scenario(
             request=request,
@@ -656,8 +657,13 @@ class PedagogyService(GoalAndAdaptationMixin):
                 intervention_allowed=effective_intervention_allowed,
                 intervention_reason=effective_intervention_reason,
                 onboarding_needed=onboarding_needed,
+                active_closed_book=active_closed_book,
             )
         )
+        if turn.closed_book_assessment:
+            should_reveal_code = False
+        elif depth.direct_answer_override or turn.mode == "direct_answer":
+            should_reveal_code = True
         if depth.direct_answer_override or turn.mode == "direct_answer":
             # One turn decision, one set of constraints: an explicit direct
             # answer request must not still carry a quiz, exercise or formal
@@ -723,6 +729,8 @@ class PedagogyService(GoalAndAdaptationMixin):
             turn_allow_formal_plan=turn.allow_formal_plan,
             turn_allow_review=turn.allow_review,
             turn_may_interrupt=turn.may_interrupt,
+            closed_book_assessment=turn.closed_book_assessment,
+            assessment_revealed_answer=turn.assessment_revealed_answer,
             evidence=evidence,
         )
 

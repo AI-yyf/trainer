@@ -75,13 +75,15 @@ _READ_TOKENS = frozenset(
     }
 )
 _DESTRUCTIVE_TOKENS = frozenset(
-    {"delete", "remove", "destroy", "drop", "unlink", "purge", "erase"}
+    {"delete", "remove", "destroy", "drop", "unlink", "purge", "erase", "kill", "reset", "clean"}
 )
-_REORGANIZE_TOKENS = frozenset({"move", "rename", "mkdir"})
+_REORGANIZE_TOKENS = frozenset({"move", "rename", "mkdir", "checkout", "stash"})
 _WRITE_TOKENS = frozenset(
     {
         "write", "update", "edit", "modify", "patch", "replace", "upload",
-        "import", "restore", "set", "put", "apply",
+        "import", "restore", "set", "put", "apply", "fix", "autofix",
+        "format", "fmt", "save", "sync", "refactor", "rewrite", "commit",
+        "chmod", "chown",
     }
 )
 _GENERATE_TOKENS = frozenset(
@@ -89,8 +91,9 @@ _GENERATE_TOKENS = frozenset(
         "create", "add", "new", "insert", "submit", "post", "push", "merge",
         "rebase", "assign", "label", "comment", "open", "fork", "star",
         "follow", "deploy", "publish", "release", "invite", "grant", "revoke",
-        "cancel", "run", "execute", "start", "stop", "restart", "trigger",
-        "approve", "reject", "review", "enable", "disable", "archive",
+        "cancel", "run", "execute", "exec", "eval", "spawn", "shell", "bash",
+        "sh", "zsh", "install", "uninstall", "start", "stop", "restart",
+        "trigger", "approve", "reject", "review", "enable", "disable", "archive",
     }
 )
 
@@ -244,6 +247,21 @@ def classify_mcp_tool_operation(tool_name: str) -> str:
     if tokens & _READ_TOKENS:
         return OperationType.READ
     return OperationType.WRITE
+
+
+def is_read_only_mcp_tool(
+    tool_name: str,
+    annotations: Mapping[str, Any] | None = None,
+) -> bool:
+    """Return True only when an MCP tool is strictly read-only by name and hints."""
+    if classify_mcp_tool_operation(tool_name) != "read":
+        return False
+    if isinstance(annotations, Mapping):
+        if annotations.get("readOnlyHint") is False:
+            return False
+        if annotations.get("destructiveHint") is True:
+            return False
+    return True
 
 
 # ---------------------------------------------------------------------------
@@ -978,12 +996,10 @@ async def build_coach_mcp_tools(
             raw_tool_name = str(tool.get("name") or "").strip()
             if not raw_tool_name:
                 continue
-            operation = classify_mcp_tool_operation(raw_tool_name)
             annotations = tool.get("annotations")
-            if operation != "read" or (
-                isinstance(annotations, dict) and annotations.get("readOnlyHint") is False
-            ):
+            if not is_read_only_mcp_tool(raw_tool_name, annotations):
                 continue
+            operation = classify_mcp_tool_operation(raw_tool_name)
             registration_name = _registration_name(config.name, raw_tool_name, used_names)
 
             def _make_handler(
