@@ -3,7 +3,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
-from typing import Any, Iterable
+from typing import Any, Iterable, Literal
 
 from .review_intervention import (
     REVIEW_INTERVENTION_KEY,
@@ -407,3 +407,83 @@ def record_proactive_nudge(
         "last_kind": str(kind or "").strip(),
         "last_session_id": str(session_id or "").strip(),
     }
+
+
+@dataclass(frozen=True, slots=True)
+class ProactiveTimingDecision:
+    """Contextual timing recommendation (Contract v3.1): act when helpful, stay quiet when focused."""
+
+    action: Literal[
+        "stay_quiet",
+        "quiet_prep",
+        "targeted_explain",
+        "natural_continue",
+        "offer_independent_check",
+        "propose_recap",
+        "idle",
+    ]
+    suppress_review_nudge: bool
+    reason: str
+    concept: str = ""
+
+
+def decide_proactive_timing(
+    *,
+    active_view: str = "coach",
+    is_reading_source: bool = False,
+    actively_coding: bool = False,
+    repeated_error_count: int = 0,
+    repeated_error_concept: str = "",
+    hours_since_last_turn: float = 0.0,
+    demonstrated_view_count: int = 0,
+    unverified_concept: str = "",
+    stage_completed: bool = False,
+) -> ProactiveTimingDecision:
+    """Choose when to speak up and when to remain silent based on learner context."""
+    normalized_view = str(active_view or "coach").strip().lower()
+    if repeated_error_count >= 2:
+        return ProactiveTimingDecision(
+            action="targeted_explain",
+            suppress_review_nudge=True,
+            reason="repeated_same_error",
+            concept=str(repeated_error_concept or unverified_concept).strip(),
+        )
+    if is_reading_source or normalized_view == "resources":
+        return ProactiveTimingDecision(
+            action="quiet_prep",
+            suppress_review_nudge=True,
+            reason="learner_reading_source",
+            concept=str(unverified_concept or "").strip(),
+        )
+    if actively_coding:
+        return ProactiveTimingDecision(
+            action="stay_quiet",
+            suppress_review_nudge=True,
+            reason="learner_focused_coding",
+        )
+    if hours_since_last_turn >= 12.0:
+        return ProactiveTimingDecision(
+            action="natural_continue",
+            suppress_review_nudge=False,
+            reason="cross_day_continuation",
+            concept=str(unverified_concept or "").strip(),
+        )
+    if stage_completed:
+        return ProactiveTimingDecision(
+            action="propose_recap",
+            suppress_review_nudge=False,
+            reason="stage_completed",
+            concept=str(unverified_concept or "").strip(),
+        )
+    if demonstrated_view_count >= 2 and str(unverified_concept or "").strip():
+        return ProactiveTimingDecision(
+            action="offer_independent_check",
+            suppress_review_nudge=False,
+            reason="repeated_demonstrated_views",
+            concept=str(unverified_concept).strip(),
+        )
+    return ProactiveTimingDecision(
+        action="idle",
+        suppress_review_nudge=False,
+        reason="no_special_trigger",
+    )

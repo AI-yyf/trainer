@@ -1798,6 +1798,8 @@ async def execute_turn(deps: CoachSupportDeps,
         stop_reason=str(agent_meta.get("stop_reason") or ""),
         recovered_stop_reason=str(agent_meta.get("recovered_stop_reason") or ""),
         local_sequence_fallback=bool(agent_meta.get("local_sequence_fallback")),
+        reply_content=assistant_content,
+        turn_key=str(request.request_id or "").strip() or None,
     )
     deps.persist_recovered_plan_resume_after_turn(
         workspace_id=workspace_id,

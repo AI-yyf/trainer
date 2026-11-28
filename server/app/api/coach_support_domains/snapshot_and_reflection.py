@@ -1159,6 +1159,8 @@ def persist_turn_reflection(deps: CoachSupportDeps,
     stop_reason: str | None = None,
     recovered_stop_reason: str | None = None,
     local_sequence_fallback: bool = False,
+    reply_content: str | None = None,
+    turn_key: str | None = None,
 ) -> None:
     if not coach_turn_data:
         return
@@ -1505,3 +1507,42 @@ def persist_turn_reflection(deps: CoachSupportDeps,
                         workspace_id=workspace_id,
                         assistance_level="demonstrated",
                     )
+
+    if not recovery_without_learning_evidence:
+        reply_obj = coach_turn_data.get("reply")
+        reply_text = str(
+            reply_content
+            if reply_content is not None
+            else (getattr(reply_obj, "content", "") or "")
+        )
+        normalized_stop = str(stop_reason or "").strip()
+        non_evidence_stops = {
+            "provider_error",
+            "timeout",
+            "streaming_unavailable",
+            "context_budget_exhausted",
+            "language_corruption",
+            "empty_response",
+        }
+        if reply_text.strip() and normalized_stop not in non_evidence_stops:
+            resolved_turn_key = str(
+                turn_key
+                or getattr(reply_obj, "id", "")
+                or coach_turn_data.get("request_id")
+                or f"{session_id or 's'}:{hash(reply_text)}"
+            ).strip()
+            is_closed_book = bool(
+                isinstance(coach_context, dict)
+                and coach_context.get("closed_book_assessment") is True
+                and coach_context.get("assessment_revealed_answer") is not True
+            )
+            deps.runtime.memory_service.record_chat_demonstrated_concepts(
+                workspace_id,
+                user_message=str(user_message or ""),
+                reply_content=reply_text,
+                turn_key=resolved_turn_key,
+                scenario=scenario,
+                active_focus=str(focus_area or ""),
+                closed_book=is_closed_book,
+                response_language=response_language,
+            )

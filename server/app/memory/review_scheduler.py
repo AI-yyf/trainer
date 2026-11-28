@@ -12,6 +12,7 @@ from ..core.workspace_scope_runtime import (
     live_coach_stage_label,
     select_plan_runtime_for_scope,
 )
+from .chat_review_bridge import normalize_review_concept_key
 from .models import MasteryRecord, ProgressRecord, ReflectionRecord, WeaknessRecord, utc_now
 from .models import MemorySnapshot as LaneMemorySnapshot
 from .review_intervention import curate_review_items, derive_review_budget
@@ -265,6 +266,109 @@ class ReviewScheduler:
                     evidence_basis="fsrs_recall",
                 )
             )
+
+        raw_card_fsrs = workspace.get("latest_training_fsrs_states") or workspace.get(
+            "latestTrainingFsrsStates"
+        )
+        if isinstance(raw_card_fsrs, dict):
+            for card_id, payload in raw_card_fsrs.items():
+                if not isinstance(payload, dict):
+                    continue
+                due_raw = (
+                    payload.get("next_due_at")
+                    or payload.get("next_due")
+                    or payload.get("nextDueAt")
+                    or payload.get("due")
+                )
+                due_dt = self._parse_iso_datetime(due_raw)
+                if due_dt is None or not self._within_horizon(
+                    due_dt,
+                    now=now,
+                    horizon_days=horizon_days,
+                ):
+                    continue
+                concept = str(
+                    payload.get("concept_id")
+                    or payload.get("concept")
+                    or payload.get("focus_area")
+                    or card_id
+                ).strip()
+                if not concept:
+                    continue
+                focus_area = self._choose_focus_area(
+                    active_thread_focus,
+                    latest_focus_area,
+                    str(payload.get("focus_area") or concept).strip(),
+                )
+                interval_days = self._interval_days(due_at=due_dt, fallback=1, now=now)
+                due_items.append(
+                    self._make_item(
+                        concept=concept,
+                        reason=_localized_text(
+                            "Due for independent FSRS recall from your previous practice.",
+                            "根据间隔记忆调度，该概念已到独立回顾窗口。",
+                            language_context or concept,
+                        ),
+                        due_at=due_dt,
+                        source="mastery",
+                        severity="medium",
+                        reminder_mode=reminder_mode,
+                        review_cadence=review_cadence,
+                        task_hint=_localized_text(
+                            f"Recall and solve '{concept}' independently without checking earlier notes.",
+                            f"不看先前的答案或笔记，独立把「{concept}」再做/讲一遍。",
+                            language_context or concept,
+                        ),
+                        focus_area=focus_area,
+                        linked_context=str(card_id or ""),
+                        interval_days=interval_days,
+                        mastery_score=mastery_map.get(concept),
+                        evidence_basis="fsrs_recall",
+                    )
+                )
+
+        raw_pending_concepts = workspace.get("pending_verification_concepts")
+        if isinstance(raw_pending_concepts, dict):
+            for entry in raw_pending_concepts.values():
+                if not isinstance(entry, dict) or entry.get("independent_verified") is True:
+                    continue
+                concept = str(entry.get("concept") or "").strip()
+                if not concept:
+                    continue
+                due_dt = self._parse_iso_datetime(entry.get("next_review_at"))
+                if due_dt is not None and not self._within_horizon(
+                    due_dt,
+                    now=now,
+                    horizon_days=horizon_days,
+                ):
+                    continue
+                interval_days = self._interval_days(due_at=due_dt, fallback=1, now=now)
+                due_items.append(
+                    self._make_item(
+                        concept=concept,
+                        reason=_localized_text(
+                            "Explained or demonstrated earlier in chat — verify you can solve it independently.",
+                            "之前在对话中演示/讲解过，需要一次不看答案的独立验证。",
+                            language_context or concept,
+                        ),
+                        due_at=due_dt or (now + timedelta(hours=12)),
+                        source="mastery",
+                        severity="medium",
+                        reminder_mode=reminder_mode,
+                        review_cadence=review_cadence,
+                        task_hint=str(entry.get("task_hint") or "").strip()
+                        or _localized_text(
+                            f"Explain or solve '{concept}' from memory without notes.",
+                            f"不看答案，用自己的话讲清或独立复现「{concept}」。",
+                            language_context or concept,
+                        ),
+                        focus_area=concept,
+                        linked_context=str(entry.get("domain_kind") or "general_study"),
+                        interval_days=interval_days,
+                        mastery_score=mastery_map.get(concept, 0.0),
+                        evidence_basis="fsrs_recall",
+                    )
+                )
 
         latest_reflection = lane_snapshot.reflections[-1] if lane_snapshot.reflections else None
         if latest_reflection and not delay_live_thread_reviews:
@@ -794,12 +898,26 @@ class ReviewScheduler:
             item.mastery_score if item.mastery_score is not None else 1.0,
         )
 
+    @staticmethod
+    def _parse_iso_datetime(raw: object) -> datetime | None:
+        if isinstance(raw, datetime):
+            return raw if raw.tzinfo is not None else raw.replace(tzinfo=utc_now().tzinfo)
+        text = str(raw or "").strip()
+        if not text:
+            return None
+        try:
+            parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
+        except ValueError:
+            return None
+        return parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=utc_now().tzinfo)
+
     def _dedupe_key(self, item: ReviewQueueItem) -> str:
+        concept_key = normalize_review_concept_key(item.concept or item.focus_area)
+        if concept_key:
+            return concept_key
         focus = (item.focus_area or item.concept).strip().lower()
         concept = item.concept.strip().lower()
-        if focus:
-            return f"{item.source}:{focus}:{concept}"
-        return f"{item.source}:{concept}"
+        return focus or concept
 
     def _surface_mode(
         self,

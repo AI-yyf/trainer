@@ -35,7 +35,7 @@ from ...memory.note_request import (
     message_requests_explicit_learning_note,
     message_requests_lecture_note_save,
 )
-from ...memory.proactive_budget import match_diagnostic_to_weakness
+from ...memory.proactive_budget import decide_proactive_timing, match_diagnostic_to_weakness
 from ...memory.review_intervention import derive_review_budget
 from ...pedagogy.productivity import (
     assess_conversation_productivity,
@@ -372,9 +372,65 @@ def build_coach_context(deps: CoachSupportDeps,
         if normalized_active_view_text in {"coach", "plan", "resources", "training", "progress", "settings"}
         else None
     )
+    ws_dict = memory.workspace if isinstance(memory.workspace, dict) else {}
+    raw_pending_concepts = ws_dict.get("pending_verification_concepts")
+    top_unverified_views = 0
+    top_unverified_concept = ""
+    if isinstance(raw_pending_concepts, dict):
+        for entry in raw_pending_concepts.values():
+            if not isinstance(entry, dict) or entry.get("independent_verified") is True:
+                continue
+            views = int(entry.get("demonstrated_view_count") or 0)
+            if views >= top_unverified_views and entry.get("concept"):
+                top_unverified_views = views
+                top_unverified_concept = str(entry.get("concept") or "")
+    repeated_errors = [
+        item
+        for item in (memory.learning_outcomes[-6:] if memory.learning_outcomes else [])
+        if isinstance(item, dict) and str(item.get("kind") or "") == "repeated_error"
+    ]
+    repeated_concept = (
+        str(repeated_errors[-1].get("concept") or "").strip()
+        if repeated_errors
+        else (memory.top_weakness or "")
+    )
+    hours_since_last = 0.0
+    last_turn_raw = str(ws_dict.get("last_turn_at") or "").strip()
+    if last_turn_raw:
+        try:
+            last_dt = datetime.fromisoformat(last_turn_raw.replace("Z", "+00:00"))
+            if last_dt.tzinfo is None:
+                last_dt = last_dt.replace(tzinfo=UTC)
+            hours_since_last = max(0.0, (datetime.now(UTC) - last_dt).total_seconds() / 3600.0)
+        except ValueError:
+            hours_since_last = 0.0
+    proactive_timing = decide_proactive_timing(
+        active_view=normalized_active_view or "coach",
+        is_reading_source=bool(
+            normalized_active_view == "resources"
+            or (isinstance(resource_context, dict) and resource_context.get("active_resource_id"))
+        ),
+        actively_coding=bool(
+            current_file_name
+            and coaching_scenario in {"function_guidance", "debug_loop"}
+            and not failing_checks
+        ),
+        repeated_error_count=max(len(repeated_errors), len(failing_checks)),
+        repeated_error_concept=repeated_concept,
+        hours_since_last_turn=hours_since_last,
+        demonstrated_view_count=top_unverified_views,
+        unverified_concept=top_unverified_concept,
+        stage_completed=bool(active_stage is not None and getattr(active_stage, "status", "") == "completed"),
+    )
     coach_context = {
-        "scenario": coaching_state.scenario if coaching_state else "general",
+        "scenario": coaching_scenario,
         "active_view": normalized_active_view,
+        "proactive_timing": {
+            "action": proactive_timing.action,
+            "suppress_review_nudge": proactive_timing.suppress_review_nudge,
+            "reason": proactive_timing.reason,
+            "concept": proactive_timing.concept,
+        },
         "learner_signal": coaching_state.learner_signal if coaching_state else "steady",
         "relationship_stage": relationship_stage,
         "first_turn_priority": first_turn_priority,

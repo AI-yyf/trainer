@@ -1483,6 +1483,114 @@ class WorkspaceStateAndRecoveryMixin:
             rating=rating,
         )
 
+    def record_chat_demonstrated_concepts(
+        self,
+        workspace_id: str,
+        *,
+        user_message: str,
+        reply_content: str,
+        turn_key: str,
+        scenario: str = "",
+        active_focus: str = "",
+        closed_book: bool = False,
+        response_language: str | None = None,
+    ) -> list[dict[str, Any]]:
+        """Extract 1-3 unverified concepts from a substantive explanation and queue for FSRS review.
+
+        Zero LLM calls, idempotent by ``(workspace_id, concept_key)``, never auto-mints
+        formal TrainingCards, and never counts answer display as independent mastery.
+        """
+        if closed_book:
+            return []
+        from datetime import timedelta
+
+        from .chat_review_bridge import (
+            build_pending_verification_concept_entry,
+            extract_unverified_concepts_from_turn,
+            normalize_review_concept_key,
+        )
+
+        extracted = extract_unverified_concepts_from_turn(
+            user_message,
+            reply_content,
+            scenario=scenario,
+            active_focus=active_focus,
+            response_language=response_language,
+            max_concepts=3,
+        )
+        if not extracted:
+            return []
+
+        structured = self._structured_for(workspace_id)
+        canonical_ws = self._canonical_workspace_id(workspace_id)
+        mastered_keys = {
+            normalize_review_concept_key(m.concept)
+            for m in structured._mastery.values()
+            if m.score >= 0.72 and m.confidence >= 0.72
+        }
+        raw_pending = structured._workspace.get("pending_verification_concepts")
+        pending_map: dict[str, Any] = dict(raw_pending) if isinstance(raw_pending, dict) else {}
+
+        due_dt = utc_now() + timedelta(days=1)
+        cleaned_turn = str(turn_key or "").strip()
+        recorded: list[dict[str, Any]] = []
+        for item in extracted:
+            concept_key = str(item["concept_key"])
+            if concept_key in mastered_keys:
+                continue
+            existing_entry = pending_map.get(concept_key)
+            if isinstance(existing_entry, dict) and existing_entry.get("independent_verified") is True:
+                continue
+            entry = build_pending_verification_concept_entry(
+                canonical_ws,
+                concept=str(item["concept"]),
+                concept_key=concept_key,
+                task_hint=str(item["task_hint"]),
+                domain_kind=str(item["domain_kind"]),
+                turn_key=cleaned_turn,
+                existing=existing_entry if isinstance(existing_entry, dict) else None,
+                due_at=due_dt,
+            )
+            pending_map[concept_key] = entry
+            structured.schedule_mastery_review(
+                entry["concept"],
+                next_review_at=due_dt,
+                fsrs_state="new",
+                reps=0,
+            )
+            recorded.append(entry)
+
+        if not recorded:
+            return []
+
+        structured.update_workspace(pending_verification_concepts=pending_map)
+
+        def _record_chat_review_events(tx: Any) -> None:
+            if self._event_ledger is None:
+                return
+            for entry in recorded:
+                ck = str(entry["concept_key"])
+                self._event_ledger.record_event(
+                    EVENT_REVIEW_SCHEDULED,
+                    project_id=canonical_ws,
+                    workspace_id=canonical_ws,
+                    scope="learning",
+                    idempotency_key=f"chat-review:{canonical_ws}:{ck}:{cleaned_turn or 'turn'}",
+                    payload_ref={
+                        "concept": entry["concept"],
+                        "concept_key": ck,
+                        "assistance_level": "demonstrated",
+                        "next_due": entry["next_review_at"],
+                    },
+                    transaction=tx,
+                )
+
+        self._persist_structured(
+            workspace_id,
+            in_tx=_record_chat_review_events if self._event_ledger is not None else None,
+        )
+        return recorded
+
     def _refresh_training_next_challenge_after_runtime_advance(
         self,
         workspace_id: str,

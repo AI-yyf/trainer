@@ -25,10 +25,6 @@ from ...llm.provider_service import ProviderService
 from ...resources.research_brief import preparation_requested
 from .. import coach_support
 from .._helpers import localized_text
-from .._singleflight import (
-    claim_session_request_singleflight,
-    publish_session_request_singleflight,
-)
 from ..coach_support import CoachTurnPayload
 from ..router_support import (
     _attach_requested_workspace_files,
@@ -40,8 +36,8 @@ from ..router_support import (
 )
 from ..routes.resources import PrepareResearchTurn
 from ..runtime import SessionState, TrainerRuntime
+from ..turn_runtime import TurnRuntime
 from .core_shared import (
-    _record_coach_turn_event,
     finish_research_preparation,
     observe_goal_for_request,
     overlay_completed_session_or_turn_response,
@@ -368,9 +364,9 @@ async def _generate_session_assistant_reply(
                 str(agent_outcome.get("next_step") or "").strip(),
                 response_language=request.response_language,
             )
-        runtime.record_agentic_cost_entry(
+        TurnRuntime(runtime, core).record_turn_cost(
             workspace_id=workspace_id,
-            session_id=str(state.session_id or "") or None,
+            session_id=state.session_id,
             outcome=agent_outcome,
             model=getattr(coaching_service._config, "model", None)
             if coaching_service._config
@@ -489,6 +485,17 @@ async def _generate_session_assistant_reply(
             drop_latest_user=True,
         ),
     )
+    if coaching_service.peek_last_reply_failure() is None:
+        TurnRuntime(runtime, core).record_turn_cost(
+            workspace_id=workspace_id,
+            session_id=state.session_id,
+            stop_reason="completed",
+            prompt_text=request.message,
+            reply_text=assistant_content,
+            model=getattr(coaching_service._config, "model", None)
+            if coaching_service._config
+            else None,
+        )
     return assistant_content, coach_turn, scenario, agent_meta, language_corruption_detected
 
 
@@ -679,18 +686,13 @@ async def _run_session_message_locked(
     )
     profile = core.domain.profile_with_teaching_style(profile, request.teaching_style)
 
-    coaching_service = runtime.provider_service
-    override_config = core.domain.provider_config_from_payload(payload)
-    api_key_override = core.domain.provider_api_key_from_payload(payload)
-    if override_config is not None or api_key_override is not None:
-        coaching_service = runtime.provider_service_for(override_config, api_key_override)
-    elif (workspace_service := runtime.workspace_provider_service(state.workspace_id)) is not None:
-        coaching_service = workspace_service
-    if coaching_service is not None:
-        runtime.adopt_request_provider_evidence(request, coaching_service)
-    core.domain.ensure_coach_provider_ready(
-        coaching_service,
-        response_language=request.response_language,
+    turn_rt = TurnRuntime(runtime, core)
+    coaching_service = turn_rt.resolve_coaching_service(
+        payload,
+        workspace_id=state.workspace_id,
+        request=request,
+        prefer_session_provider=True,
+        ensure_ready=True,
     )
     provider_live_usable = core.domain.provider_is_live_usable(coaching_service, payload)
     if not provider_live_usable:
@@ -907,6 +909,8 @@ async def _run_session_message_locked(
             stop_reason=str(agent_meta.get("stop_reason") or ""),
             recovered_stop_reason=str(agent_meta.get("recovered_stop_reason") or ""),
             local_sequence_fallback=bool(agent_meta.get("local_sequence_fallback")),
+            reply_content=assistant_content,
+            turn_key=str(request.request_id or "").strip() or None,
         )
         core.domain.persist_recovered_plan_resume_after_turn(
             workspace_id=workspace_id,
@@ -1221,35 +1225,22 @@ def _register_snapshot_and_session_lifecycle_routes(
         request_id = str(request.request_id or "").strip()
         skip_singleflight_claim = bool(payload.get("_skip_singleflight_claim"))
         request_key = (workspace_id, str(request.session_id or "").strip(), request_id)
+        turn_rt = TurnRuntime(runtime, core)
 
         def _finish_session_response(payload_map: dict[str, object]) -> dict[str, object]:
-            stamped = _attach_requested_workspace_files(payload_map, runtime, workspace_id)
-            _record_coach_turn_event(
-                runtime,
+            return turn_rt.publish_singleflight(
+                request_key,
+                payload_map,
                 workspace_id=workspace_id,
                 session_id=str(request.session_id or ""),
                 request_id=request_id,
                 message=request.message,
-            )
-            if not request_id or skip_singleflight_claim:
-                return stamped
-            return publish_session_request_singleflight(
-                request_key,
-                stamped,
-                completed=core.domain.completed_session_requests,
-                inflight=core.domain.inflight_session_requests,
-                guard=core.domain.completed_session_requests_guard,
-                durable_store=runtime.repository,
+                skip_publish=skip_singleflight_claim,
+                attach_files=True,
             )
 
         if request_id and not skip_singleflight_claim:
-            kind, cached_response, shared_future = claim_session_request_singleflight(
-                request_key,
-                completed=core.domain.completed_session_requests,
-                inflight=core.domain.inflight_session_requests,
-                guard=core.domain.completed_session_requests_guard,
-                durable_store=runtime.repository,
-            )
+            kind, cached_response, shared_future = turn_rt.claim_singleflight(request_key)
             if kind == "wait":
                 assert shared_future is not None
                 shared_payload = await shared_future
@@ -1553,34 +1544,20 @@ def _register_checkpoint_turn_and_control_routes(
         observe_goal_for_request(runtime, request, workspace_id)
         request_id = str(request.request_id or "").strip()
         request_key = (workspace_id, str(request.session_id or "").strip(), request_id)
+        turn_rt = TurnRuntime(runtime, core)
 
         def _finish_turn_response(payload_map: dict[str, object]) -> dict[str, object]:
-            _record_coach_turn_event(
-                runtime,
+            return turn_rt.publish_singleflight(
+                request_key,
+                payload_map,
                 workspace_id=workspace_id,
                 session_id=str(request.session_id or ""),
                 request_id=request_id,
                 message=request.message,
             )
-            if not request_id:
-                return payload_map
-            return publish_session_request_singleflight(
-                request_key,
-                payload_map,
-                completed=core.domain.completed_session_requests,
-                inflight=core.domain.inflight_session_requests,
-                guard=core.domain.completed_session_requests_guard,
-                durable_store=runtime.repository,
-            )
 
         if request_id:
-            kind, cached_response, shared_future = claim_session_request_singleflight(
-                request_key,
-                completed=core.domain.completed_session_requests,
-                inflight=core.domain.inflight_session_requests,
-                guard=core.domain.completed_session_requests_guard,
-                durable_store=runtime.repository,
-            )
+            kind, cached_response, shared_future = turn_rt.claim_singleflight(request_key)
             if kind == "wait":
                 assert shared_future is not None
                 shared_payload = await shared_future
@@ -1672,6 +1649,21 @@ def _register_checkpoint_turn_and_control_routes(
                 runtime,
                 workspace_id,
             )
+            if isinstance(response, SessionMessageResponse):
+                reply_text = str(getattr(response.reply, "content", "") or "")
+                outcome = core.domain.reliability_outcome_from_payload(response_data)
+                if outcome != "failure" and reply_text.strip():
+                    meta = response.agent_meta if isinstance(response.agent_meta, dict) else {}
+                    turn_rt.record_turn_cost(
+                        workspace_id=workspace_id,
+                        session_id=response.session_id,
+                        stop_reason=str(meta.get("stop_reason") or "completed"),
+                        prompt_text=request.message,
+                        reply_text=reply_text,
+                        tool_call_count=len(meta.get("tool_events") or [])
+                        if isinstance(meta.get("tool_events"), list)
+                        else 0,
+                    )
             return _finish_turn_response(
                 core.domain.attach_operation_reliability(
                     response_data,

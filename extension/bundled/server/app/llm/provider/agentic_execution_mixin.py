@@ -163,6 +163,51 @@ class AgenticExecutionMixin:
         provider_failure_summary: Any
         reset_transport_client: Any
 
+    @staticmethod
+    def _build_agentic_token_usage(
+        messages: list[dict[str, Any]],
+        final_text: str,
+        tool_events: list[dict[str, Any]] | None,
+    ) -> dict[str, Any]:
+        # Cost ledger v1: Trainer-side estimates (chars/4), clearly labeled
+        # so the ledger never passes estimates off as provider truth.
+        return {
+            "estimate": "chars/4",
+            "prompt_tokens_estimate": estimate_tokens(messages),
+            "reply_tokens_estimate": estimate_tokens(
+                [{"role": "assistant", "content": final_text}]
+            ),
+            "tool_call_count": len(tool_events or []),
+        }
+
+    @staticmethod
+    def _record_selected_skill_usage(
+        runtime_obj: Any,
+        workspace_id: str,
+        session_id: str | None,
+        selected_skills: list[Any],
+        *,
+        stop_reason: str,
+        final_content: str,
+        tool_events: list[dict[str, Any]],
+    ) -> None:
+        if not selected_skills:
+            return
+        try:
+            from ...skills.runtime import record_skill_usage
+
+            record_skill_usage(
+                runtime_obj,
+                workspace_id,
+                session_id or "",
+                selected_skills,
+                stop_reason=stop_reason,
+                final_content=final_content,
+                tool_events=tool_events,
+            )
+        except Exception:
+            logger.warning("skill_usage_record_failed", exc_info=True)
+
     def _agent_provider_failure_result(
         self,
         provider: object,
@@ -443,27 +488,20 @@ class AgenticExecutionMixin:
                 "fell_back": True,
                 **attachment_delivery,
             }
-        if selected_skills:
-            # 执行结果回流: skill usage facts → registry stats + memory highlight.
-            try:
-                from ...skills.runtime import record_skill_usage
-
-                record_skill_usage(
-                    runtime_obj,
-                    workspace_id,
-                    session_id,
-                    selected_skills,
-                    stop_reason=str(getattr(result, "stop_reason", "") or ""),
-                    final_content=str(getattr(result, "final_content", "") or ""),
-                    tool_events=[
-                        dict(event)
-                        for step in getattr(result, "steps", []) or []
-                        for event in getattr(step, "tool_results", []) or []
-                        if isinstance(event, dict)
-                    ],
-                )
-            except Exception:
-                logger.warning("skill_usage_record_failed", exc_info=True)
+        self._record_selected_skill_usage(
+            runtime_obj,
+            workspace_id,
+            session_id,
+            selected_skills,
+            stop_reason=str(getattr(result, "stop_reason", "") or ""),
+            final_content=str(getattr(result, "final_content", "") or ""),
+            tool_events=[
+                dict(event)
+                for step in getattr(result, "steps", []) or []
+                for event in getattr(step, "tool_results", []) or []
+                if isinstance(event, dict)
+            ],
+        )
         if self._agent_provider_context_budget_exhausted(provider_obj):
             return self._context_budget_agentic_result(
                 response_language=response_language,
@@ -878,16 +916,11 @@ class AgenticExecutionMixin:
             "tool_events": tool_events,
             "fell_back": fell_back,
             "recovered_stop_reason": recovered_stop_reason,
-            # Cost ledger v1: Trainer-side estimates (chars/4), clearly labeled
-            # so the ledger never passes estimates off as provider truth.
-            "token_usage": {
-                "estimate": "chars/4",
-                "prompt_tokens_estimate": estimate_tokens(messages),
-                "reply_tokens_estimate": estimate_tokens(
-                    [{"role": "assistant", "content": final_text}]
-                ),
-                "tool_call_count": len(tool_events or []),
-            },
+            "token_usage": self._build_agentic_token_usage(
+                messages,
+                final_text,
+                tool_events,
+            ),
             **attachment_delivery,
         }
 
@@ -1213,23 +1246,15 @@ class AgenticExecutionMixin:
                         }
                     continue
                 if event_type == "final":
-                    if selected_skills:
-                        # 执行结果回流 (streaming path): usage facts → registry
-                        # stats + memory highlight, exactly like the buffered path.
-                        try:
-                            from ...skills.runtime import record_skill_usage
-
-                            record_skill_usage(
-                                runtime_obj,
-                                workspace_id,
-                                session_id,
-                                selected_skills,
-                                stop_reason=str(event.get("stop_reason") or ""),
-                                final_content=str(event.get("content") or ""),
-                                tool_events=tool_events,
-                            )
-                        except Exception:
-                            logger.warning("skill_usage_record_failed", exc_info=True)
+                    self._record_selected_skill_usage(
+                        runtime_obj,
+                        workspace_id,
+                        session_id,
+                        selected_skills,
+                        stop_reason=str(event.get("stop_reason") or ""),
+                        final_content=str(event.get("content") or ""),
+                        tool_events=tool_events,
+                    )
                     if event.get("stop_reason") == "provider_error":
                         if (
                             not tool_events
@@ -1330,14 +1355,21 @@ class AgenticExecutionMixin:
                     if generated_image_ids or "trainer-image://" in resolved_content:
                         from ..image_generation import resolve_generated_images_in_text
 
-                        event = {
-                            **event,
-                            "content": resolve_generated_images_in_text(
-                                resolved_content,
-                                runtime_obj,
-                                generated_image_ids,
-                            ),
-                        }
+                        resolved_content = resolve_generated_images_in_text(
+                            resolved_content,
+                            runtime_obj,
+                            generated_image_ids,
+                        )
+                    event = {
+                        **event,
+                        "content": resolved_content,
+                        "visible_finalized": True,
+                        "token_usage": self._build_agentic_token_usage(
+                            messages,
+                            resolved_content,
+                            tool_events,
+                        ),
+                    }
                 elif event_type == "error":
                     # AgentLoop emits a recovery final after provider errors.
                     # Mark this frame explicitly so SSE consumers do not

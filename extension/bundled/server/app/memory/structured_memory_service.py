@@ -127,14 +127,25 @@ class StructuredMemoryService:
         interval: int | None = None,
         retrievability: float | None = None,
     ) -> MasteryRecord | None:
-        """Attach a scheduler's next due date to an existing mastery record.
+        """Attach a scheduler's next due date to a mastery record.
 
-        Memory retention (FSRS) and capability evidence stay separate: this
-        never changes the score and never creates a mastery record.
+        Memory retention (FSRS) and capability evidence stay separate: when no
+        mastery record exists yet, initializes an unmastered ``score=0.0``
+        record so FSRS schedules are never silently dropped without claiming
+        independent mastery.
         """
-        current = self._mastery.get(concept)
-        if current is None:
+        cleaned = str(concept or "").strip()
+        if not cleaned:
             return None
+        current = self._mastery.get(cleaned)
+        if current is None:
+            current = MasteryRecord(
+                concept=cleaned,
+                score=0.0,
+                confidence=0.0,
+                review_source="fsrs",
+            )
+            self._mastery[cleaned] = current
         current.next_review_at = next_review_at
         current.due_date = due_date or next_review_at
         current.review_source = "fsrs"

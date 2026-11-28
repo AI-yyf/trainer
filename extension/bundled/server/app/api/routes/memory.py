@@ -21,7 +21,7 @@ from ...core.models import (
     WorkbenchSnapshot,
 )
 from ...learner_state import collect_unified_evidence
-from ...memory.proactive_budget import evaluate_proactive_opportunity
+from ...memory.proactive_budget import decide_proactive_timing, evaluate_proactive_opportunity
 from ..runtime import TrainerRuntime
 from ._deps import RouterDeps
 
@@ -375,6 +375,32 @@ def build_memory_router(runtime: TrainerRuntime, deps: RouterDeps) -> APIRouter:
                     session_id=request.session_id or "",
                     now=moment,
                 )
-        return whisper.to_payload()
+        payload = whisper.to_payload()
+        ws_state = memory_snapshot.workspace if isinstance(memory_snapshot.workspace, dict) else {}
+        raw_pending = ws_state.get("pending_verification_concepts")
+        max_views = 0
+        top_unverified = ""
+        if isinstance(raw_pending, dict):
+            for entry in raw_pending.values():
+                if not isinstance(entry, dict) or entry.get("independent_verified") is True:
+                    continue
+                views = int(entry.get("demonstrated_view_count") or 0)
+                if views >= max_views and entry.get("concept"):
+                    max_views = views
+                    top_unverified = str(entry.get("concept") or "")
+        timing = decide_proactive_timing(
+            active_view=str(getattr(request, "active_view", "") or "coach"),
+            actively_coding=bool(request.learner_actively_typing),
+            repeated_error_count=sum(1 for d in (request.diagnostics or []) if isinstance(d, dict) and d.get("severity") == "error"),
+            demonstrated_view_count=max_views,
+            unverified_concept=top_unverified,
+        )
+        payload["timing"] = {
+            "action": timing.action,
+            "suppress_review_nudge": timing.suppress_review_nudge,
+            "reason": timing.reason,
+            "concept": timing.concept,
+        }
+        return payload
 
     return router

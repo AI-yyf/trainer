@@ -674,7 +674,7 @@ if TYPE_CHECKING:
         async def request_grounding_regeneration(self, *, coaching_service: ProviderService, request: TurnRequest | SessionMessageRequest, reply_content: str, next_step_text: str, ungrounded: list[str] | None=None) -> str:
             ...
 
-        async def resolve_turn_grounding_async(self, *, coach_turn_payload: CoachTurnPayload | dict[str, object] | None, reply_content: str, request: TurnRequest | SessionMessageRequest, agent_meta: dict[str, object] | None, history_text: str='', coaching_service: ProviderService | None=None) -> GroundingDecision:
+        async def resolve_turn_grounding_async(self, *, coach_turn_payload: CoachTurnPayload | dict[str, object] | None, reply_content: str, request: TurnRequest | SessionMessageRequest, agent_meta: dict[str, object] | None, history_text: str='', coaching_service: ProviderService | None=None, allow_llm_retry: bool=False) -> GroundingDecision:
             ...
 
         def repair_generic_finalize_next_step(self, reply_content: str, agent_meta: dict[str, object] | None, coach_turn_data: dict[str, object] | None, *, response_language: str | None) -> dict[str, object] | None:

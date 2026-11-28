@@ -507,6 +507,7 @@ class TurnGroundingDomainMixin(RouterDomainBase):
         agent_meta: dict[str, object] | None,
         history_text: str = "",
         coaching_service: ProviderService | None = None,
+        allow_llm_retry: bool = False,
     ) -> GroundingDecision:
         """Decide this turn's grounding once, with at most one provider retry.
 
@@ -543,7 +544,8 @@ class TurnGroundingDomainMixin(RouterDomainBase):
         )
         decision = evaluate_turn_grounding(facts)
         retry_eligible = (
-            not decision.grounded
+            allow_llm_retry
+            and not decision.grounded
             and coaching_service is not None
             and self.turn_grounding_retry_eligible(
                 agent_meta=agent_meta,
@@ -759,4 +761,6 @@ class TurnGroundingDomainMixin(RouterDomainBase):
             stop_reason=str(response_agent_meta.get("stop_reason") or ""),
             recovered_stop_reason=str(response_agent_meta.get("recovered_stop_reason") or ""),
             local_sequence_fallback=bool(response_agent_meta.get("local_sequence_fallback")),
+            reply_content=str(getattr(response.reply, "content", "") or ""),
+            turn_key=str(getattr(response.reply, "id", "") or "").strip() or None,
         )

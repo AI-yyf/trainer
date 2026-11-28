@@ -723,6 +723,21 @@ class CoachingReplyMixin:
         if visible_next_step(reply):
             return reply
 
+        # Contract v3: do not append mechanical server-generated boilerplate onto
+        # already-substantive open teaching replies. Only apply structural tightening
+        # when the reply is thin/incomplete or when explicit rescue/exercise pressure applies.
+        substantive_reply = ("```" in reply or len(reply.strip()) >= 140)
+        needs_rescue_or_exercise = bool(
+            failing_checks
+            or exercise_prompt
+            or any(
+                str(item.get("outcome") or "").strip() == "repeated_error"
+                for item in learning_outcomes
+            )
+        )
+        if substantive_reply and not needs_rescue_or_exercise:
+            return reply
+
         additions: list[str] = []
 
         principle_patch = _compose_principle_followthrough_patch(
