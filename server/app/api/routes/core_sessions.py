@@ -1219,6 +1219,7 @@ def _register_snapshot_and_session_lifecycle_routes(
         core.domain.apply_host_workspace_trust_attestation(workspace_id, payload)
         observe_goal_for_request(runtime, request, workspace_id)
         request_id = str(request.request_id or "").strip()
+        skip_singleflight_claim = bool(payload.get("_skip_singleflight_claim"))
         request_key = (workspace_id, str(request.session_id or "").strip(), request_id)
 
         def _finish_session_response(payload_map: dict[str, object]) -> dict[str, object]:
@@ -1230,7 +1231,7 @@ def _register_snapshot_and_session_lifecycle_routes(
                 request_id=request_id,
                 message=request.message,
             )
-            if not request_id:
+            if not request_id or skip_singleflight_claim:
                 return stamped
             return publish_session_request_singleflight(
                 request_key,
@@ -1238,14 +1239,16 @@ def _register_snapshot_and_session_lifecycle_routes(
                 completed=core.domain.completed_session_requests,
                 inflight=core.domain.inflight_session_requests,
                 guard=core.domain.completed_session_requests_guard,
+                durable_store=runtime.repository,
             )
 
-        if request_id:
+        if request_id and not skip_singleflight_claim:
             kind, cached_response, shared_future = claim_session_request_singleflight(
                 request_key,
                 completed=core.domain.completed_session_requests,
                 inflight=core.domain.inflight_session_requests,
                 guard=core.domain.completed_session_requests_guard,
+                durable_store=runtime.repository,
             )
             if kind == "wait":
                 assert shared_future is not None
@@ -1567,6 +1570,7 @@ def _register_checkpoint_turn_and_control_routes(
                 completed=core.domain.completed_session_requests,
                 inflight=core.domain.inflight_session_requests,
                 guard=core.domain.completed_session_requests_guard,
+                durable_store=runtime.repository,
             )
 
         if request_id:
@@ -1575,6 +1579,7 @@ def _register_checkpoint_turn_and_control_routes(
                 completed=core.domain.completed_session_requests,
                 inflight=core.domain.inflight_session_requests,
                 guard=core.domain.completed_session_requests_guard,
+                durable_store=runtime.repository,
             )
             if kind == "wait":
                 assert shared_future is not None

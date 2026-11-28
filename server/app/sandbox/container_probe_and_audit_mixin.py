@@ -33,11 +33,9 @@ from ..core.models import (
     TrainingCardCandidateSnapshot,
 )
 from ..core.process_env import child_process_environment
-from ..memory.workspace_recovery import (
-    leftover_formal_plan_is_live_for_fill,
-    live_plan_snapshot_persist_chrome,
-    live_training_card_title,
-)
+from ..core.workspace_live_identity import live_training_card_title
+from ..core.workspace_scope_runtime import leftover_formal_plan_is_live_for_fill
+from ..core.workspace_snapshot_overlay import live_plan_snapshot_persist_chrome
 
 if TYPE_CHECKING:
     pass

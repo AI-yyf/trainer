@@ -26,6 +26,22 @@ from ..core.models import (
     UserProfile,
     WorkspaceUnderstandingSnapshot,
 )
+from ..core.workspace_plan_chrome import (
+    AFFECT_STATE_KEY,
+    CURRENT_TASK_KEY,
+    live_coach_focus_area,
+)
+from ..core.workspace_runtime_records import (
+    normalize_latest_affect_state,
+    normalize_latest_current_task,
+)
+from ..core.workspace_scope_runtime import (
+    PLAN_RUNTIME_KEY,
+    live_coach_stage_label,
+    select_plan_runtime_for_pressure,
+    select_plan_runtime_for_scope,
+)
+from ..core.workspace_snapshot_overlay import live_plan_snapshot_persist_chrome
 from ..llm.turn_grounding import (
     is_verbatim_message_prefix,
     looks_like_narration_opening,
@@ -46,18 +62,6 @@ from .onboarding_extraction import _contains_chinese
 from .transfer_skills import (
     describe_transfer_skill_state,
     normalize_transfer_skill_state_record,
-)
-from .workspace_recovery import (
-    AFFECT_STATE_KEY,
-    CURRENT_TASK_KEY,
-    PLAN_RUNTIME_KEY,
-    live_coach_focus_area,
-    live_coach_stage_label,
-    live_plan_snapshot_persist_chrome,
-    normalize_latest_affect_state,
-    normalize_latest_current_task,
-    select_plan_runtime_for_pressure,
-    select_plan_runtime_for_scope,
 )
 
 if TYPE_CHECKING:

@@ -74,6 +74,10 @@ from app.core.models import (
     UserProfile,
 )
 from app.core.settings import AppSettings
+from app.core.workspace_scope_runtime import (
+    PLAN_RUNTIME_KEY,
+    leftover_formal_plan_is_live_for_fill,
+)
 from app.db.repository import TrainerRepository
 from app.evaluator.service import EvaluatorService
 from app.evaluator.verifiers import verifier_pack_for
@@ -92,7 +96,6 @@ from app.memory.transfer_skills import (
     resolve_skill_scene_key,
     should_promote_transferable_skill,
 )
-from app.memory.workspace_recovery import PLAN_RUNTIME_KEY, leftover_formal_plan_is_live_for_fill
 from app.planner import NextTaskContext, TrainingPlannerService
 from app.planner.models import TaskDifficulty
 from app.training.attempt_store import AttemptStore, content_hash

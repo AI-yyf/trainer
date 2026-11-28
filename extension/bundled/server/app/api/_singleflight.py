@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import asyncio
 from threading import Lock
-from typing import Literal
+from typing import Any, Literal
 
 # The replay window exists for a prompt client resend (transport timeout, lost
 # response) and for restoring the last response after a reload. It used to be
@@ -18,6 +18,44 @@ from typing import Literal
 # square of a long session. Keys beyond the bound execute again on a resend,
 # exactly as they already do after a sidecar restart.
 COMPLETED_REQUEST_REPLAY_LIMIT = 64
+
+
+def _durable_lookup(
+    durable_store: Any | None,
+    request_key: tuple[str, str, str],
+) -> dict[str, object] | None:
+    if durable_store is None:
+        return None
+    loader = getattr(durable_store, "load_completed_request", None)
+    if not callable(loader):
+        return None
+    workspace_id, route_scope, request_id = request_key
+    loaded = loader(workspace_id, route_scope, request_id)
+    return loaded if isinstance(loaded, dict) else None
+
+
+def _durable_save(
+    durable_store: Any | None,
+    request_key: tuple[str, str, str],
+    payload: dict[str, object],
+) -> None:
+    if durable_store is None:
+        return
+    reliability = payload.get("reliability")
+    reliability_outcome = (
+        reliability.get("outcome") if isinstance(reliability, dict) else None
+    )
+    if (
+        payload.get("outcome") == "failure"
+        or reliability_outcome == "failure"
+        or payload.get("aborted") is True
+    ):
+        return
+    saver = getattr(durable_store, "save_completed_request", None)
+    if not callable(saver):
+        return
+    workspace_id, route_scope, request_id = request_key
+    saver(workspace_id, route_scope, request_id, payload)
 
 
 def _touch_and_trim_lru(
@@ -40,14 +78,19 @@ def get_completed_request(
     *,
     guard: Lock,
     limit: int = COMPLETED_REQUEST_REPLAY_LIMIT,
+    durable_store: Any | None = None,
 ) -> dict[str, object] | None:
     """Fetch a completed request payload with true LRU touch-on-hit ordering."""
     with guard:
         cached = completed.get(request_key)
-        if cached is None:
-            return None
-        _touch_and_trim_lru(completed, request_key, cached, limit=limit)
-        return cached
+        if cached is not None:
+            _touch_and_trim_lru(completed, request_key, cached, limit=limit)
+            return cached
+    loaded = _durable_lookup(durable_store, request_key)
+    if loaded is not None:
+        with guard:
+            _touch_and_trim_lru(completed, request_key, loaded, limit=limit)
+    return loaded
 
 
 def remember_completed_request(
@@ -57,10 +100,12 @@ def remember_completed_request(
     *,
     guard: Lock,
     limit: int = COMPLETED_REQUEST_REPLAY_LIMIT,
+    durable_store: Any | None = None,
 ) -> None:
     """Store one completed response for replay, most-recently-used last, bounded."""
     with guard:
         _touch_and_trim_lru(completed, request_key, payload, limit=limit)
+    _durable_save(durable_store, request_key, payload)
 
 
 def claim_session_request_singleflight(
@@ -70,6 +115,7 @@ def claim_session_request_singleflight(
     inflight: dict[tuple[str, str, str], asyncio.Future],
     guard: Lock,
     limit: int = COMPLETED_REQUEST_REPLAY_LIMIT,
+    durable_store: Any | None = None,
 ) -> tuple[Literal["cached", "owner", "wait"], dict[str, object] | None, asyncio.Future | None]:
     """Fail-closed: same request_id is single-flight — wait or own, never double-exec."""
     with guard:
@@ -77,6 +123,18 @@ def claim_session_request_singleflight(
         if cached is not None:
             _touch_and_trim_lru(completed, request_key, cached, limit=limit)
             return "cached", cached, None
+        existing = inflight.get(request_key)
+        if existing is not None and not existing.done():
+            return "wait", None, existing
+    loaded = _durable_lookup(durable_store, request_key)
+    with guard:
+        cached = completed.get(request_key)
+        if cached is not None:
+            _touch_and_trim_lru(completed, request_key, cached, limit=limit)
+            return "cached", cached, None
+        if loaded is not None:
+            _touch_and_trim_lru(completed, request_key, loaded, limit=limit)
+            return "cached", loaded, None
         existing = inflight.get(request_key)
         if existing is not None and not existing.done():
             return "wait", None, existing
@@ -95,8 +153,10 @@ def publish_session_request_singleflight(
     inflight: dict[tuple[str, str, str], asyncio.Future],
     guard: Lock,
     limit: int = COMPLETED_REQUEST_REPLAY_LIMIT,
+    durable_store: Any | None = None,
 ) -> dict[str, object]:
     """Store completed payload (LRU-bounded) and release any same-request_id waiters."""
+    _durable_save(durable_store, request_key, payload)
     with guard:
         _touch_and_trim_lru(completed, request_key, payload, limit=limit)
         future = inflight.pop(request_key, None)

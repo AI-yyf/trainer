@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
 from ..core.models import (
@@ -228,8 +229,16 @@ class RepositoryAssetsAndTransferMixin:
             )
         return bool(deleted.rowcount)
 
-    def save_resource(self, workspace_id: str, resource: ResourceRecord) -> None:
+    def save_resource(
+        self,
+        workspace_id: str,
+        resource: ResourceRecord,
+        *,
+        on_commit_in_tx: Callable[[sqlite3.Connection], None] | None = None,
+    ) -> None:
         with self._connect() as connection:
+            if on_commit_in_tx is not None and not connection.in_transaction:
+                connection.execute("BEGIN IMMEDIATE")
             payload = resource.model_dump_json()
             updated = connection.execute(
                 """
@@ -239,15 +248,16 @@ class RepositoryAssetsAndTransferMixin:
                 """,
                 (payload, workspace_id, resource.id),
             )
-            if updated.rowcount and updated.rowcount > 0:
-                return
-            connection.execute(
-                """
-                INSERT INTO resources (resource_id, workspace_id, payload)
-                VALUES (?, ?, ?)
-                """,
-                (resource.id, workspace_id, payload),
-            )
+            if not updated.rowcount or updated.rowcount <= 0:
+                connection.execute(
+                    """
+                    INSERT INTO resources (resource_id, workspace_id, payload)
+                    VALUES (?, ?, ?)
+                    """,
+                    (resource.id, workspace_id, payload),
+                )
+            if on_commit_in_tx is not None:
+                on_commit_in_tx(connection)
 
     def list_resources(self, workspace_id: str) -> list[ResourceRecord]:
         with self._connect() as connection:
@@ -1116,9 +1126,12 @@ class RepositoryAssetsAndTransferMixin:
         context_id: str,
         created_at: str,
         payload: dict[str, Any],
+        on_commit_in_tx: Callable[[sqlite3.Connection], None] | None = None,
     ) -> None:
         """Append a durable agent trace. Checkpoints are intentionally immutable."""
         with self._connect() as connection:
+            if on_commit_in_tx is not None and not connection.in_transaction:
+                connection.execute("BEGIN IMMEDIATE")
             connection.execute(
                 """
                 INSERT INTO agent_turn_checkpoints (
@@ -1134,6 +1147,8 @@ class RepositoryAssetsAndTransferMixin:
                     json.dumps(payload, ensure_ascii=False, default=str),
                 ),
             )
+            if on_commit_in_tx is not None:
+                on_commit_in_tx(connection)
 
     def load_agent_turn_checkpoint(
         self,
@@ -1179,6 +1194,7 @@ class RepositoryAssetsAndTransferMixin:
         *,
         expected_revision: int | None = None,
         base_payload: dict[str, Any] | None = None,
+        on_commit_in_tx: Callable[[sqlite3.Connection], None] | None = None,
     ) -> tuple[int, dict[str, Any]]:
         """Persist one workspace's structured memory; returns ``(revision, stored)``.
 
@@ -1217,6 +1233,8 @@ class RepositoryAssetsAndTransferMixin:
                 """,
                 (workspace_id, json.dumps(merged), revision),
             )
+            if on_commit_in_tx is not None:
+                on_commit_in_tx(connection)
         return revision, merged
 
     def load_structured_memory_entry(

@@ -16,21 +16,25 @@ from ..core.models import (
     SessionMessageRequest,
     TurnRequest,
 )
+from ..core.workspace_live_identity import (
+    formal_plan_is_live_runtime_identity,
+    formal_task_is_live_runtime_identity,
+)
+from ..core.workspace_plan_chrome import (
+    CURRENT_TASK_KEY,
+    live_training_mint_anchors,
+)
+from ..core.workspace_runtime_records import normalize_latest_current_task
+from ..core.workspace_scope_runtime import (
+    PLAN_RUNTIME_KEY,
+    leftover_formal_training_labels,
+    select_plan_runtime_for_scope,
+)
 from ..learner_state import learner_memory_snapshot
 from ..llm.provider_service import (
     ProviderService,
 )
 from ..memory.note_request import message_requests_lecture_note_save
-from ..memory.workspace_recovery import (
-    CURRENT_TASK_KEY,
-    PLAN_RUNTIME_KEY,
-    formal_plan_is_live_runtime_identity,
-    formal_task_is_live_runtime_identity,
-    leftover_formal_training_labels,
-    live_training_mint_anchors,
-    normalize_latest_current_task,
-    select_plan_runtime_for_scope,
-)
 from ..resources.research_brief import preparation_requested
 from .runtime import TrainerRuntime
 

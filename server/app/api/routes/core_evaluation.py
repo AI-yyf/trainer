@@ -20,13 +20,15 @@ from ...core.models import (
     UserFeedbackRequest,
     WorkbenchSnapshot,
 )
-from ...memory.workspace_recovery import (
+from ...core.workspace_runtime_checkpoints import live_runtime_stage_id
+from ...core.workspace_scope_runtime import (
     PLAN_RUNTIME_KEY,
-    live_plan_mismatch_candidate_plan_id,
-    live_plan_mismatch_candidate_step,
-    live_runtime_stage_id,
     select_plan_runtime_for_scope,
     stamp_produced_workspace_record,
+)
+from ...core.workspace_snapshot_overlay import (
+    live_plan_mismatch_candidate_plan_id,
+    live_plan_mismatch_candidate_step,
 )
 from .. import coach_support
 from ..runtime import TrainerRuntime

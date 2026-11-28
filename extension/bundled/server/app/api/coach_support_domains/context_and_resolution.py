@@ -23,6 +23,9 @@ from ...core.models import (
     UserProfile,
     WorkbenchSnapshot,
 )
+from ...core.workspace_plan_chrome import live_plan_update_persist_chrome
+from ...core.workspace_runtime_checkpoints import coach_focus_runtime_from_snapshot
+from ...core.workspace_runtime_records import accept_plan_runtime_resume_request
 from ...llm.provider_service import (
     ProviderService,
 )
@@ -34,11 +37,6 @@ from ...memory.note_request import (
 )
 from ...memory.proactive_budget import match_diagnostic_to_weakness
 from ...memory.review_intervention import derive_review_budget
-from ...memory.workspace_recovery import (
-    accept_plan_runtime_resume_request,
-    coach_focus_runtime_from_snapshot,
-    live_plan_update_persist_chrome,
-)
 from ...pedagogy.productivity import (
     assess_conversation_productivity,
     recent_ledger_learning_output,

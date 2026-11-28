@@ -47,16 +47,16 @@ from app.core.models import (
     TrainingCardType,
 )
 from app.core.settings import AppSettings
+from app.core.workspace_scope_runtime import (
+    PLAN_RUNTIME_KEY,
+    scope_evidence_queue_to_runtime_step,
+)
 from app.db.repository import TrainerRepository
 from app.llm.provider_service import ProviderService
 from app.main import create_app
 from app.memory.evidence_view import build_evidence_queue_snapshot
 from app.memory.service import MemoryService
 from app.memory.transfer_skills import should_promote_transferable_skill
-from app.memory.workspace_recovery import (
-    PLAN_RUNTIME_KEY,
-    scope_evidence_queue_to_runtime_step,
-)
 from app.pedagogy.evidence_controls import (
     LearningEvidenceSignals,
     analyze_learning_evidence,

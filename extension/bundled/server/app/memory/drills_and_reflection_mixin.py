@@ -25,6 +25,14 @@ from ..core.models import (
     TheoryDrillSnapshot,
     UserProfile,
 )
+from ..core.workspace_plan_chrome import (
+    COACHING_FOCUS_KEY,
+    EVALUATION_KEY,
+)
+from ..core.workspace_runtime_records import (
+    normalize_latest_coaching_focus,
+    normalize_latest_evaluation,
+)
 from ..llm.turn_grounding import (
     sanitize_memory_anchor,
 )
@@ -53,12 +61,6 @@ from .review_intervention import (
 from .review_scheduler import ReviewRating
 from .structured_memory_service import (
     StructuredMemoryService,
-)
-from .workspace_recovery import (
-    COACHING_FOCUS_KEY,
-    EVALUATION_KEY,
-    normalize_latest_coaching_focus,
-    normalize_latest_evaluation,
 )
 
 logger = logging.getLogger(__name__)

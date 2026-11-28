@@ -153,6 +153,7 @@ class TrainingCardsDomainMixin(RouterDomainBase, TrainingCardsActivationMixin):
             cards,
             self.routing_learner_state(workspace_id),
             self.routing_plan_state(workspace_id),
+            workspace_id=workspace_id,
             response_language=response_language,
         )
         # Router may prefer another leftover; keep live identity fail-closed.

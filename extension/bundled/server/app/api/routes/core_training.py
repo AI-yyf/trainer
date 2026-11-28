@@ -511,6 +511,7 @@ def _register_training_card_routes(
                 completed=core.domain.completed_training_card_requests,
                 inflight=core.domain.inflight_training_card_requests,
                 guard=core.domain.completed_training_card_requests_guard,
+                durable_store=runtime.repository,
             )
 
         def _fail_training_card_stream_singleflight(error: BaseException) -> None:
@@ -529,6 +530,7 @@ def _register_training_card_routes(
                 completed=core.domain.completed_training_card_requests,
                 inflight=core.domain.inflight_training_card_requests,
                 guard=core.domain.completed_training_card_requests_guard,
+                durable_store=runtime.repository,
             )
             if kind in ("wait", "cached"):
                 return StreamingResponse(

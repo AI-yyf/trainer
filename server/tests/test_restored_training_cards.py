@@ -37,14 +37,14 @@ from app.core.models import (
     ResourceKnowledgeEvidence,
     TrainingCardCandidateSnapshot,
 )
+from app.core.workspace_plan_chrome import live_training_mint_anchors
+from app.core.workspace_scope_runtime import (
+    apply_live_training_mint_to_card,
+    leftover_formal_training_labels,
+)
 from app.memory.models import MasteryRecord, WeaknessRecord, utc_now
 from app.memory.review_scheduler import ReviewRating, ReviewScheduler
 from app.memory.service import StructuredMemoryService
-from app.memory.workspace_recovery import (
-    apply_live_training_mint_to_card,
-    leftover_formal_training_labels,
-    live_training_mint_anchors,
-)
 from app.training.card_generator import (
     CardGenerationProviderFailure,
     CardGenerationService,

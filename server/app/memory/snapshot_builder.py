@@ -16,6 +16,23 @@ from ..core.models import (
     LibraryAssetCatalogSnapshot,
     MemorySnapshot,
 )
+from ..core.workspace_plan_chrome import leftover_bound_plan_competing_identity_labels
+from ..core.workspace_runtime_checkpoints import (
+    apply_training_chrome_scope,
+    select_resources_for_scope,
+)
+from ..core.workspace_runtime_records import (
+    apply_affect_tone_scope,
+    apply_coaching_focus_scope,
+    apply_current_task_scope,
+    apply_evaluation_chrome_scope,
+    apply_teaching_artifact_scope,
+)
+from ..core.workspace_scope_runtime import (
+    PLAN_RUNTIME_KEY,
+    select_plan_runtime_for_scope,
+)
+from ..core.workspace_snapshot_overlay import live_memory_snapshot_overlay
 from .coaching_adaptation_mixin import (
     _localized_memory_text,
     _memory_language_context,
@@ -24,19 +41,6 @@ from .coaching_adaptation_mixin import (
 from .models import utc_now
 from .onboarding_extraction import _contains_chinese
 from .review_queue import visible_review_queue_items
-from .workspace_recovery import (
-    PLAN_RUNTIME_KEY,
-    apply_affect_tone_scope,
-    apply_coaching_focus_scope,
-    apply_current_task_scope,
-    apply_evaluation_chrome_scope,
-    apply_teaching_artifact_scope,
-    apply_training_chrome_scope,
-    leftover_bound_plan_competing_identity_labels,
-    live_memory_snapshot_overlay,
-    select_plan_runtime_for_scope,
-    select_resources_for_scope,
-)
 
 
 def _prefers_chinese_text(context: str = "") -> bool:

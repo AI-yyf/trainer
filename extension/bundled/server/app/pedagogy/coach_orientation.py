@@ -9,20 +9,24 @@ from __future__ import annotations
 from typing import Any
 
 from ..core.models import WorkbenchSnapshot
+from ..core.workspace_live_identity import (
+    formal_plan_is_live_runtime_identity,
+    live_training_card_title,
+)
+from ..core.workspace_plan_chrome import (
+    live_plan_blocked_reason,
+    live_plan_refresh_step_why,
+)
+from ..core.workspace_runtime_checkpoints import (
+    coach_focus_runtime_from_snapshot,
+    is_interrupted_streaming_checkpoint,
+    select_training_chrome_for_scope,
+    training_record_matches_workspace,
+)
+from ..core.workspace_scope_runtime import leftover_formal_training_labels
 from ..memory.transfer_skills import (
     apply_transfer_skill_to_coach_orientation,
     normalize_transfer_skill_state_record,
-)
-from ..memory.workspace_recovery import (
-    coach_focus_runtime_from_snapshot,
-    formal_plan_is_live_runtime_identity,
-    is_interrupted_streaming_checkpoint,
-    leftover_formal_training_labels,
-    live_plan_blocked_reason,
-    live_plan_refresh_step_why,
-    live_training_card_title,
-    select_training_chrome_for_scope,
-    training_record_matches_workspace,
 )
 
 OBJECTS = frozenset({"provider", "workspace", "conversation", "plan", "training"})

@@ -9,37 +9,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from ...core.workspace_scope_runtime import (
-    apply_live_training_mint_to_card as apply_live_training_mint_to_card,
-)
-from ...core.workspace_scope_runtime import (
-    evidence_bound_to_runtime_step as evidence_bound_to_runtime_step,
-)
-from ...core.workspace_scope_runtime import (
-    evidence_item_concepts as evidence_item_concepts,
-)
-from ...core.workspace_scope_runtime import (
-    evidence_item_workspace_id as evidence_item_workspace_id,
-)
-from ...core.workspace_scope_runtime import (
-    is_current_for_workspace as is_current_for_workspace,
-)
-from ...core.workspace_scope_runtime import (
-    scope_evidence_items_to_workspace as scope_evidence_items_to_workspace,
-)
-from ...core.workspace_scope_runtime import (
-    scope_evidence_queue_to_runtime_step as scope_evidence_queue_to_runtime_step,
-)
-from ...core.workspace_scope_runtime import (
-    select_plan_runtime_for_pressure as select_plan_runtime_for_pressure,
-)
-from ...core.workspace_scope_runtime import (
-    select_plan_runtime_for_scope as select_plan_runtime_for_scope,
-)
-from ...core.workspace_scope_runtime import (
-    stamp_produced_workspace_record as stamp_produced_workspace_record,
-)
-from .plan_persist_chrome import (
+from .workspace_plan_chrome import (
     PLAN_RUNTIME_KEY,
     STREAMING_PHASES,
     TRAINING_CHROME_KEY,
@@ -53,8 +23,35 @@ from .plan_persist_chrome import (
     strip_secrets,
     utc_now_iso,
 )
-from .snapshot_and_overlay import (
-    live_runtime_stage_id,
+from .workspace_scope_runtime import (
+    apply_live_training_mint_to_card as apply_live_training_mint_to_card,
+)
+from .workspace_scope_runtime import (
+    evidence_bound_to_runtime_step as evidence_bound_to_runtime_step,
+)
+from .workspace_scope_runtime import (
+    evidence_item_concepts as evidence_item_concepts,
+)
+from .workspace_scope_runtime import (
+    evidence_item_workspace_id as evidence_item_workspace_id,
+)
+from .workspace_scope_runtime import (
+    is_current_for_workspace as is_current_for_workspace,
+)
+from .workspace_scope_runtime import (
+    scope_evidence_items_to_workspace as scope_evidence_items_to_workspace,
+)
+from .workspace_scope_runtime import (
+    scope_evidence_queue_to_runtime_step as scope_evidence_queue_to_runtime_step,
+)
+from .workspace_scope_runtime import (
+    select_plan_runtime_for_pressure as select_plan_runtime_for_pressure,
+)
+from .workspace_scope_runtime import (
+    select_plan_runtime_for_scope as select_plan_runtime_for_scope,
+)
+from .workspace_scope_runtime import (
+    stamp_produced_workspace_record as stamp_produced_workspace_record,
 )
 
 
@@ -901,3 +898,60 @@ def _structured_string_list(value: Any) -> list[str]:
         return []
     items = [_text(item) for item in value]
     return [item for item in items if item]
+
+
+def live_runtime_stage_id(
+    *,
+    plan: Any | None = None,
+    runtime: dict[str, Any] | None = None,
+    existing: dict[str, Any] | None = None,
+    current_step: str = "",
+) -> str:
+    """Stage id is live only when it still names the recovered current_step."""
+
+    runtime = runtime if isinstance(runtime, dict) else {}
+    existing = existing if isinstance(existing, dict) else {}
+    raw_current_stage = runtime.get("current_stage")
+    current_stage: dict[str, Any] = (
+        raw_current_stage if isinstance(raw_current_stage, dict) else {}
+    )
+    runtime_step = _text(current_step) or _text(runtime.get("current_step"))
+    runtime_has_stage = "current_stage_id" in runtime or "current_stage" in runtime
+    runtime_stage = _text(runtime.get("current_stage_id") or current_stage.get("id"))
+    candidate = runtime_stage if runtime_has_stage else _text(
+        existing.get("current_stage_id") or getattr(plan, "current_stage_id", "")
+    )
+    if not runtime_step:
+        if runtime or existing:
+            return runtime_stage if runtime_has_stage else ""
+        return candidate
+    if plan is None:
+        return candidate
+    plan_step = _text(getattr(plan, "current_step", "") if plan is not None else "")
+    stage_title = _text(current_stage.get("title"))
+    stage_goal = _text(current_stage.get("goal") or current_stage.get("objective"))
+    if plan is not None:
+        for stage in getattr(plan, "stages", None) or []:
+            stage_id = _text(getattr(stage, "id", ""))
+            if stage_id and stage_id == candidate:
+                stage_title = stage_title or _text(getattr(stage, "title", ""))
+                stage_goal = stage_goal or _text(
+                    getattr(stage, "goal", "") or getattr(stage, "objective", "")
+                )
+                break
+        if not stage_title and not stage_goal:
+            active = next(
+                (
+                    stage
+                    for stage in (getattr(plan, "stages", None) or [])
+                    if _text(getattr(stage, "id", "")) == _text(getattr(plan, "current_stage_id", ""))
+                    or _text(getattr(stage, "status", "")).casefold() == "active"
+                ),
+                None,
+            )
+            if active is not None:
+                stage_title = _text(getattr(active, "title", ""))
+                stage_goal = _text(getattr(active, "goal", "") or getattr(active, "objective", ""))
+    if runtime_step in {plan_step, stage_title, stage_goal}:
+        return candidate
+    return ""

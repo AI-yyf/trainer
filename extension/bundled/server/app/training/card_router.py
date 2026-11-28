@@ -538,6 +538,7 @@ class CardRouterService:
         learner_state: dict[str, Any],
         plan_state: dict[str, Any],
         *,
+        workspace_id: str = "",
         pure_conversation_mode: bool = False,
         fallback_action: str = "",
         next_after_completion: str = "",
@@ -730,12 +731,24 @@ class CardRouterService:
 
         # §13.21 Record active card selection event
         if self._event_ledger is not None:
+            resolved_workspace = str(
+                workspace_id
+                or plan_state.get("workspace_id")
+                or plan_state.get("project_id")
+                or plan_state.get("active_project_id")
+                or learner_state.get("workspace_id")
+                or getattr(selected_card, "project_id", "")
+                or ""
+            ).strip()
             self._event_ledger.record_event(
                 "active_card_selected",
                 actor="system",
                 scope="card",
+                project_id=resolved_workspace,
+                workspace_id=resolved_workspace,
                 source_chain=["card_router"],
                 payload_ref={
+                    "card_id": selected["card_id"],
                     "selected_card_id": selected["card_id"],
                     "selection_score": selected_score,
                     "candidate_count": len(candidates),

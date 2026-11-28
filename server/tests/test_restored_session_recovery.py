@@ -44,12 +44,11 @@ from app.core.models import (
     TrainingCardCandidateSnapshot,
     WorkbenchSnapshot,
 )
-from app.db.repository import TrainerRepository
-from app.llm.agent_loop import AgentProvider, CoachAgentLoop
-from app.llm.provider_service import ProviderService
-from app.llm.tools import ToolContext, ToolDefinition, ToolRegistry
-from app.memory.service import MemoryService
-from app.memory.workspace_recovery import (
+from app.core.workspace_live_identity import (
+    formal_plan_is_live_runtime_identity,
+    live_training_why_this_card,
+)
+from app.core.workspace_plan_chrome import (
     ADAPTATION_GUIDE_KEY,
     AFFECT_STATE_KEY,
     COACH_FOCUS_KEY,
@@ -60,56 +59,32 @@ from app.memory.workspace_recovery import (
     EVALUATION_KEY,
     LEARNER_STATE_KEY,
     NEXT_STEP_HINT_KEY,
-    PLAN_RUNTIME_KEY,
     PRINCIPLE_NOTES_KEY,
     PROJECT_SOURCES_KEY,
     TEACHING_DECISION_KEY,
     TONE_DECISION_KEY,
-    accept_in_progress_plan_runtime_turn,
-    accept_plan_runtime_resume_request,
-    apply_live_training_mint_to_card,
-    build_plan_runtime_advance_after_adopt,
-    build_plan_runtime_recovery,
-    build_plan_runtime_resume,
-    coach_focus_runtime_from_snapshot,
-    extract_structured_plan_runtime_facts,
-    formal_plan_is_live_runtime_identity,
     leftover_bound_plan_competing_identity_labels,
     leftover_coach_turn_chrome_is_not_live,
-    leftover_formal_plan_is_live_for_fill,
-    leftover_formal_training_labels,
     live_coach_focus_area,
-    live_coach_stage_label,
-    live_coaching_next_step,
     live_evidence_binding,
-    live_language_detection_hint,
-    live_leftover_focus_candidate,
-    live_memory_snapshot_overlay,
-    live_plan_current_step_fill,
-    live_plan_lane_copy,
-    live_plan_mismatch_candidate_plan_id,
-    live_plan_mismatch_candidate_step,
     live_plan_overlay_fields,
     live_plan_refresh_step_why,
-    live_plan_snapshot_persist_chrome,
-    live_plan_update_heading,
     live_plan_update_persist_chrome,
-    live_task_converted_copy,
-    live_task_focus_area,
-    live_task_heading,
-    live_task_picked_copy,
-    live_task_suggested_reason,
-    live_task_thin_slice_copy,
-    live_task_training_concepts,
-    live_training_lane_copy,
     live_training_mint_anchors,
-    live_training_open_copy,
-    live_training_persist_chrome,
-    live_training_why_this_card,
-    overlay_plan_runtime_current_stage,
     prefer_recovered_coach_turn_chrome,
+)
+from app.core.workspace_runtime_checkpoints import (
+    build_plan_runtime_recovery,
+    coach_focus_runtime_from_snapshot,
+    overlay_plan_runtime_current_stage,
+)
+from app.core.workspace_runtime_records import (
+    accept_in_progress_plan_runtime_turn,
+    accept_plan_runtime_resume_request,
+    build_plan_runtime_advance_after_adopt,
+    build_plan_runtime_resume,
+    extract_structured_plan_runtime_facts,
     recovered_resume_turn_succeeded,
-    scope_evidence_queue_to_runtime_step,
     select_latest_adaptation_guide,
     select_latest_affect_state,
     select_latest_coach_focus,
@@ -124,10 +99,45 @@ from app.memory.workspace_recovery import (
     select_latest_project_sources,
     select_latest_teaching_decision,
     select_latest_tone_decision,
-    select_plan_runtime_for_scope,
     select_provider_capability_for_scope,
     select_streaming_checkpoint_for_scope,
 )
+from app.core.workspace_scope_runtime import (
+    PLAN_RUNTIME_KEY,
+    apply_live_training_mint_to_card,
+    leftover_formal_plan_is_live_for_fill,
+    leftover_formal_training_labels,
+    live_coach_stage_label,
+    live_plan_current_step_fill,
+    live_training_open_copy,
+    scope_evidence_queue_to_runtime_step,
+    select_plan_runtime_for_scope,
+)
+from app.core.workspace_snapshot_overlay import (
+    live_coaching_next_step,
+    live_language_detection_hint,
+    live_leftover_focus_candidate,
+    live_memory_snapshot_overlay,
+    live_plan_lane_copy,
+    live_plan_mismatch_candidate_plan_id,
+    live_plan_mismatch_candidate_step,
+    live_plan_snapshot_persist_chrome,
+    live_plan_update_heading,
+    live_task_converted_copy,
+    live_task_focus_area,
+    live_task_heading,
+    live_task_picked_copy,
+    live_task_suggested_reason,
+    live_task_thin_slice_copy,
+    live_task_training_concepts,
+    live_training_lane_copy,
+    live_training_persist_chrome,
+)
+from app.db.repository import TrainerRepository
+from app.llm.agent_loop import AgentProvider, CoachAgentLoop
+from app.llm.provider_service import ProviderService
+from app.llm.tools import ToolContext, ToolDefinition, ToolRegistry
+from app.memory.service import MemoryService
 from app.pedagogy.coach_orientation import build_coach_orientation_from_snapshot
 from app.planner.service import PlannerService
 from app.sandbox.service import SandboxService

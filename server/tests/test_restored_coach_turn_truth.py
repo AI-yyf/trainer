@@ -80,6 +80,7 @@ from app.core.models import (
     WorkbenchSnapshot,
     WorkspaceUnderstandingSnapshot,
 )
+from app.core.workspace_scope_runtime import PLAN_RUNTIME_KEY
 from app.db.repository import TrainerRepository
 from app.llm.agent_binding import ProviderAgentBinding
 from app.llm.explanation_quality import (
@@ -111,7 +112,6 @@ from app.memory.proactive_budget import (
 )
 from app.memory.review_intervention import derive_review_budget
 from app.memory.service import MemoryService
-from app.memory.workspace_recovery import PLAN_RUNTIME_KEY
 from app.pedagogy import PedagogyService
 from app.pedagogy.coach_orientation import (
     build_coach_orientation_from_snapshot,

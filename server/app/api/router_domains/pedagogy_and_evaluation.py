@@ -29,22 +29,26 @@ from ...core.models import (
     UserProfile,
     WorkbenchSnapshot,
 )
-from ...llm.training_review_context import active_training_review
-from ...memory.models import utc_now
-from ...memory.workspace_recovery import (
-    PLAN_RUNTIME_KEY,
-    coach_focus_runtime_from_snapshot,
-    leftover_formal_plan_is_live_for_fill,
-    live_language_detection_hint,
-    live_plan_lane_copy,
+from ...core.workspace_plan_chrome import (
     live_plan_refresh_step_why,
     live_plan_update_persist_chrome,
+)
+from ...core.workspace_runtime_checkpoints import coach_focus_runtime_from_snapshot
+from ...core.workspace_scope_runtime import (
+    PLAN_RUNTIME_KEY,
+    leftover_formal_plan_is_live_for_fill,
+    select_plan_runtime_for_scope,
+)
+from ...core.workspace_snapshot_overlay import (
+    live_language_detection_hint,
+    live_plan_lane_copy,
     live_task_clean_step_candidates,
     live_task_focus_area,
     live_task_training_concepts,
     live_training_lane_copy,
-    select_plan_runtime_for_scope,
 )
+from ...llm.training_review_context import active_training_review
+from ...memory.models import utc_now
 from ...training.assistance import is_independent_mastery_eligible, normalize_assistance_level
 from ...training.reliability import busy_marker
 from .. import coach_support
@@ -1862,6 +1866,7 @@ class PedagogyAndEvaluationDomainMixin(RouterDomainBase):
             workspace_id,
             updated,
             request_id=formal_id,
+            replanned_after_failure=not report.passed,
         )
         state.snapshot.memory = self.runtime.memory_service.snapshot(workspace_id)
         response_language = None

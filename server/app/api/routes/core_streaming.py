@@ -49,6 +49,7 @@ from ..runtime import SessionState, TrainerRuntime
 from .core_sessions import SessionMessageHandler
 from .core_shared import (
     _build_stream_timings,
+    _record_coach_turn_event,
     _schedule_background_tail,
     finish_research_preparation,
     observe_goal_for_request,
@@ -648,6 +649,7 @@ async def _commit_and_emit_complete_frame(
     stream_cancelled: StreamCancelChecker,
     publish_fn: StreamPublishFn,
     post_save_hook: Callable[[dict[str, object]], Awaitable[None]] | None = None,
+    user_message: str = "",
 ) -> AsyncIterator[str]:
     st.stream_assistant_message_ids.update(
         message.id
@@ -710,6 +712,13 @@ async def _commit_and_emit_complete_frame(
     ):
         runtime.mark_provider_live_turn_succeeded(coaching_service)
     await asyncio.to_thread(runtime.save_session_state, state.session_id)
+    _record_coach_turn_event(
+        runtime,
+        workspace_id=workspace_id,
+        session_id=state.session_id,
+        request_id=request_id,
+        message=user_message,
+    )
     st.stream_committed = True
     if post_save_hook is not None:
         await post_save_hook(response_data)
@@ -1036,6 +1045,17 @@ async def _run_non_coach_prepared_turn_stream(
         )
         return core.domain.json_object_payload(built)
 
+    if await stream_cancelled():
+        async for abort_frame in _emit_abort_for_cancellation(
+            core,
+            st,
+            stream_id=stream_id,
+            request_id=request_id,
+            publish_fn=publish_fn,
+        ):
+            yield abort_frame
+        return
+
     response_data = await asyncio.to_thread(_persist_and_build_non_coach)
     response_data["artifacts"] = artifacts
     response_data["intent"] = original_intent
@@ -1052,6 +1072,7 @@ async def _run_non_coach_prepared_turn_stream(
         request_id=request_id,
         stream_cancelled=stream_cancelled,
         publish_fn=publish_fn,
+        user_message=request.message,
     ):
         yield frame
 
@@ -1474,6 +1495,17 @@ async def _run_coach_lane_stream(
         )
         return built, core.domain.json_object_payload(built)
 
+    if await stream_cancelled():
+        async for abort_frame in _emit_abort_for_cancellation(
+            core,
+            st,
+            stream_id=stream_id,
+            request_id=request_id,
+            publish_fn=publish_fn,
+        ):
+            yield abort_frame
+        return
+
     built_response, response_data = await asyncio.to_thread(_persist_and_build_coach)
     if original_intent is not None:
         response_data["artifacts"] = dict(coach_turn["artifacts"])
@@ -1514,6 +1546,7 @@ async def _run_coach_lane_stream(
         stream_cancelled=stream_cancelled,
         publish_fn=publish_fn,
         post_save_hook=_maybe_finish_research if prepare_research_turn is not None else None,
+        user_message=request.message,
     ):
         yield frame
 
@@ -1581,6 +1614,7 @@ def _register_session_message_stream_route(
                 completed=core.domain.completed_session_requests,
                 inflight=core.domain.inflight_session_requests,
                 guard=core.domain.completed_session_requests_guard,
+                durable_store=runtime.repository,
             )
 
         def _fail_stream_session_singleflight(error: BaseException) -> None:
@@ -1604,6 +1638,7 @@ def _register_session_message_stream_route(
                 completed=core.domain.completed_session_requests,
                 inflight=core.domain.inflight_session_requests,
                 guard=core.domain.completed_session_requests_guard,
+                durable_store=runtime.repository,
             )
             if kind in ("wait", "cached"):
                 return StreamingResponse(
@@ -1680,8 +1715,7 @@ def _register_session_message_stream_route(
 
         async def _recover_session_stream() -> dict[str, object]:
             nested_payload = dict(payload)
-            nested_payload.pop("request_id", None)
-            nested_payload.pop("requestId", None)
+            nested_payload["_skip_singleflight_claim"] = True
             response_data = await session_message_handler(nested_payload)
             response_payload = (
                 {str(key): value for key, value in response_data.items()}
@@ -1855,6 +1889,7 @@ def _register_turn_stream_route(
                 completed=core.domain.completed_session_requests,
                 inflight=core.domain.inflight_session_requests,
                 guard=core.domain.completed_session_requests_guard,
+                durable_store=runtime.repository,
             )
 
         def _fail_stream_turn_singleflight(error: BaseException) -> None:
@@ -1878,6 +1913,7 @@ def _register_turn_stream_route(
                 completed=core.domain.completed_session_requests,
                 inflight=core.domain.inflight_session_requests,
                 guard=core.domain.completed_session_requests_guard,
+                durable_store=runtime.repository,
             )
             if kind in ("wait", "cached"):
                 return StreamingResponse(

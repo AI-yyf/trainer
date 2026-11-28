@@ -28,14 +28,16 @@ from ...core.models import (
     TurnRequest,
     WorkbenchSnapshot,
 )
-from ...llm.prompts import infer_coaching_scenario as infer_message_coaching_scenario
-from ...memory.workspace_recovery import (
-    coach_focus_runtime_from_snapshot,
+from ...core.workspace_runtime_checkpoints import coach_focus_runtime_from_snapshot
+from ...core.workspace_scope_runtime import (
     leftover_formal_plan_is_live_for_fill,
-    live_task_converted_copy,
-    live_task_picked_copy,
     stamp_produced_workspace_record,
 )
+from ...core.workspace_snapshot_overlay import (
+    live_task_converted_copy,
+    live_task_picked_copy,
+)
+from ...llm.prompts import infer_coaching_scenario as infer_message_coaching_scenario
 from .._helpers import (
     localized_text,
     looks_like_mojibake_text,

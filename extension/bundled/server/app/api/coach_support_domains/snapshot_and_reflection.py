@@ -21,18 +21,11 @@ from ...core.models import (
     UserProfile,
     WorkbenchSnapshot,
 )
-from ...llm.turn_grounding import (
-    GroundingDecision,
-    sanitize_memory_anchor,
-)
-from ...memory.workspace_recovery import (
-    PLAN_RUNTIME_KEY,
-    coach_focus_runtime_from_snapshot,
+from ...core.workspace_plan_chrome import (
     leftover_bound_plan_competing_identity_labels,
     leftover_coach_conversation_is_not_live,
     leftover_evaluation_headline_is_not_live,
     leftover_first_look_headline_is_not_live,
-    leftover_formal_plan_is_live_for_fill,
     leftover_minting_suggested_actions_are_not_live,
     leftover_resource_library_list_is_not_live,
     leftover_resource_sandbox_preview_is_not_live,
@@ -51,7 +44,16 @@ from ...memory.workspace_recovery import (
     prefer_recovered_training_handoff_chrome,
     prefer_recovered_transfer_skill,
     resource_record_is_acknowledged_upload,
+)
+from ...core.workspace_runtime_checkpoints import coach_focus_runtime_from_snapshot
+from ...core.workspace_scope_runtime import (
+    PLAN_RUNTIME_KEY,
+    leftover_formal_plan_is_live_for_fill,
     stamp_produced_workspace_record,
+)
+from ...llm.turn_grounding import (
+    GroundingDecision,
+    sanitize_memory_anchor,
 )
 from .._helpers import (
     localized_text,

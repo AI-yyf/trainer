@@ -16,7 +16,11 @@ from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from ...browser_bridge import BrowserBridgeService, BrowserCredential
-from ...core.event_ledger import EVENT_RESOURCE_INDEXED, EVENT_RESOURCE_LINKED
+from ...core.event_ledger import (
+    EVENT_RESOURCE_INDEXED,
+    EVENT_RESOURCE_LINKED,
+    EVENT_RESOURCE_UPLOADED,
+)
 from ...core.models import (
     AssetSourceReference,
     LibraryAsset,
@@ -952,7 +956,10 @@ def build_resources_router(runtime: TrainerRuntime, deps: RouterDeps) -> tuple[A
             return
         try:
             runtime.event_ledger.record_event(
-                EVENT_RESOURCE_INDEXED, project_id=workspace_id, scope="resources",
+                EVENT_RESOURCE_INDEXED,
+                project_id=workspace_id,
+                workspace_id=workspace_id,
+                scope="resources",
                 idempotency_key=f"resource-indexed:{resource.id}:{resource.content_hash or ''}",
                 payload_ref={"resource_id": resource.id, "title": resource.name,
                              "content_hash": resource.content_hash or "",
@@ -973,6 +980,24 @@ def build_resources_router(runtime: TrainerRuntime, deps: RouterDeps) -> tuple[A
             ) from exc
         except (FileNotFoundError, IsADirectoryError, ValueError) as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
+        if runtime.event_ledger is not None:
+            try:
+                runtime.event_ledger.record_event(
+                    EVENT_RESOURCE_UPLOADED,
+                    actor="learner",
+                    scope="resources",
+                    project_id=workspace_id,
+                    workspace_id=workspace_id,
+                    idempotency_key=f"resource-uploaded:{record.id}:{record.version_id or ''}",
+                    payload_ref={
+                        "resource_id": record.id,
+                        "title": record.name,
+                        "kind": record.kind,
+                        "version_id": record.version_id or "",
+                    },
+                )
+            except Exception:
+                logger.exception("Could not record uploaded resource in the event ledger")
         # Event-driven library organizer: one debounced local sweep for this
         # arrival — never a recurring timer.
         runtime.request_organizer_sweep()

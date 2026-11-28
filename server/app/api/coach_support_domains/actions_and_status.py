@@ -11,17 +11,23 @@ from ...core.models import (
     UserProfile,
     WorkbenchSnapshot,
 )
-from ...memory.workspace_recovery import (
-    PLAN_RUNTIME_KEY,
-    coach_focus_runtime_from_snapshot,
+from ...core.workspace_plan_chrome import (
     leftover_coach_turn_chrome_is_not_live,
+    live_plan_overlay_fields,
+)
+from ...core.workspace_runtime_checkpoints import (
+    coach_focus_runtime_from_snapshot,
+    overlay_plan_runtime_current_stage,
+)
+from ...core.workspace_runtime_records import plan_runtime_status_from_recovery
+from ...core.workspace_scope_runtime import (
+    PLAN_RUNTIME_KEY,
     leftover_formal_plan_is_live_for_fill,
     leftover_formal_training_labels,
+)
+from ...core.workspace_snapshot_overlay import (
     live_coaching_next_step,
-    live_plan_overlay_fields,
     live_task_suggested_title,
-    overlay_plan_runtime_current_stage,
-    plan_runtime_status_from_recovery,
 )
 from .._helpers import (
     localized_text,

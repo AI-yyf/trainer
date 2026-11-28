@@ -10,55 +10,54 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Any
 
-from ...core.workspace_live_identity import (
+from .workspace_live_identity import (
     _recovered_overlay_empty_step as _recovered_overlay_empty_step,
 )
-from ...core.workspace_live_identity import (
+from .workspace_live_identity import (
     formal_plan_is_live_runtime_identity as formal_plan_is_live_runtime_identity,
 )
-from ...core.workspace_live_identity import (
+from .workspace_live_identity import (
     formal_task_is_live_runtime_identity as formal_task_is_live_runtime_identity,
 )
-from ...core.workspace_live_identity import (
+from .workspace_live_identity import (
     is_formal_plan_live_for_fill as leftover_formal_plan_is_live_for_fill,
 )
-from ...core.workspace_live_identity import (
+from .workspace_live_identity import (
     stale_formal_training_labels as leftover_formal_training_labels,
 )
-from ...core.workspace_scope_runtime import (
+from .workspace_scope_runtime import (
     PLAN_RUNTIME_KEY as PLAN_RUNTIME_KEY,
 )
-from ...core.workspace_scope_runtime import (
+from .workspace_scope_runtime import (
     PROVIDER_CAPABILITY_KEY as PROVIDER_CAPABILITY_KEY,
 )
-from ...core.workspace_scope_runtime import (
+from .workspace_scope_runtime import (
     _formal_plan_candidate_focus as _formal_plan_candidate_focus,
 )
-from ...core.workspace_scope_runtime import (
+from .workspace_scope_runtime import (
     _revision as _revision,
 )
-from ...core.workspace_scope_runtime import (
+from .workspace_scope_runtime import (
     _verify_plan_advance_payload as _verify_plan_advance_payload,
 )
-from ...core.workspace_scope_runtime import (
+from .workspace_scope_runtime import (
     leftover_formal_plan_identity_labels as leftover_formal_plan_identity_labels,
 )
-from ...core.workspace_scope_runtime import (
+from .workspace_scope_runtime import (
     live_coach_stage_label as live_coach_stage_label,
 )
-from ...core.workspace_scope_runtime import (
+from .workspace_scope_runtime import (
     live_plan_current_step_fill as live_plan_current_step_fill,
 )
-from ...core.workspace_scope_runtime import (
+from .workspace_scope_runtime import (
     live_plan_next_after_current as live_plan_next_after_current,
 )
-from ...core.workspace_scope_runtime import (
+from .workspace_scope_runtime import (
     normalize_plan_runtime_recovery as normalize_plan_runtime_recovery,
 )
-from ...core.workspace_scope_runtime import (
+from .workspace_scope_runtime import (
     stamp_workspace_scope as stamp_workspace_scope,
 )
-from ..transfer_skills import describe_transfer_skill_state, normalize_transfer_skill_state_record
 
 STREAMING_CHECKPOINT_KEY = "latest_streaming_checkpoint"
 
@@ -337,6 +336,8 @@ def leftover_transfer_skill_is_not_live(
 def leftover_transfer_skill_has_real_multi_scene_proof(transfer: dict[str, Any] | None) -> bool:
     """Real multi-scene transfer needs two distinct workspace ids. Same leftover object does not count."""
 
+    from ..memory.transfer_skills import normalize_transfer_skill_state_record
+
     record = normalize_transfer_skill_state_record(transfer)
     if not record:
         return False
@@ -354,6 +355,11 @@ def prefer_recovered_transfer_skill(
     transfer: dict[str, Any] | None = None,
 ) -> dict[str, Any] | None:
     """Keep awaiting_second_scene for one leftover A scene. Do not invent a second scene."""
+
+    from ..memory.transfer_skills import (
+        describe_transfer_skill_state,
+        normalize_transfer_skill_state_record,
+    )
 
     record = normalize_transfer_skill_state_record(transfer)
     if not record:

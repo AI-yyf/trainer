@@ -5,7 +5,9 @@ from datetime import datetime
 from typing import TYPE_CHECKING, Any, cast
 
 from ..core.event_ledger import (
+    EVENT_PLAN_CLEARED,
     EVENT_PLAN_GENERATED,
+    EVENT_PLAN_REPLANNED_AFTER_FAILURE,
     EVENT_PLAN_STAGE_ADVANCED,
     EVENT_PLAN_UPDATED,
     EVENT_REVIEW_SCHEDULED,
@@ -16,6 +18,85 @@ from ..core.models import (
     TeachingKnowledgeAsset,
     UserProfile,
     WorkspaceUnderstandingSnapshot,
+)
+from ..core.workspace_live_identity import formal_plan_is_live_runtime_identity
+from ..core.workspace_plan_chrome import (
+    ADAPTATION_GUIDE_KEY,
+    AFFECT_STATE_KEY,
+    COACH_FOCUS_KEY,
+    COACH_TURN_KEY,
+    COACHING_ADAPTATION_KEY,
+    COACHING_FOCUS_KEY,
+    CURRENT_TASK_KEY,
+    EVALUATION_KEY,
+    LEARNER_STATE_KEY,
+    NEXT_STEP_HINT_KEY,
+    PRINCIPLE_NOTES_KEY,
+    PROJECT_SOURCES_KEY,
+    STREAMING_CHECKPOINT_KEY,
+    TEACHING_DECISION_KEY,
+    TONE_DECISION_KEY,
+    TRAINING_CHROME_KEY,
+    bound_plan_leftover_training_live_identity_updates,
+    formal_card_is_live_runtime_identity,
+    leftover_bound_plan_competing_identity_labels,
+    live_evidence_binding,
+)
+from ..core.workspace_runtime_checkpoints import (
+    apply_training_chrome_scope,
+    bind_explicit_generated_plan_runtime,
+    build_plan_runtime_recovery,
+    build_streaming_checkpoint,
+    normalize_provider_capability_recovery,
+    normalize_streaming_checkpoint,
+    recover_streaming_checkpoint_after_restart,
+    select_training_chrome_for_scope,
+    select_training_record_for_scope,
+)
+from ..core.workspace_runtime_records import (
+    build_plan_runtime_advance_after_adopt,
+    build_plan_runtime_advance_after_verify,
+    build_plan_runtime_resume,
+    build_waiting_composer_evidence,
+    build_waiting_verify_evidence,
+    normalize_latest_adaptation_guide,
+    normalize_latest_affect_state,
+    normalize_latest_coach_focus,
+    normalize_latest_coach_turn,
+    normalize_latest_coaching_adaptation,
+    normalize_latest_current_task,
+    normalize_latest_learner_state,
+    normalize_latest_next_step_hint,
+    normalize_latest_principle_notes,
+    normalize_latest_project_sources,
+    normalize_latest_teaching_decision,
+    normalize_latest_tone_decision,
+    select_latest_adaptation_guide,
+    select_latest_affect_state,
+    select_latest_coach_focus,
+    select_latest_coach_turn,
+    select_latest_coaching_adaptation,
+    select_latest_coaching_focus,
+    select_latest_current_task,
+    select_latest_evaluation,
+    select_latest_learner_state,
+    select_latest_next_step_hint,
+    select_latest_principle_notes,
+    select_latest_project_sources,
+    select_latest_teaching_decision,
+    select_latest_tone_decision,
+    select_provider_capability_for_scope,
+    select_streaming_checkpoint_for_scope,
+)
+from ..core.workspace_scope_runtime import (
+    PLAN_RUNTIME_KEY,
+    PROVIDER_CAPABILITY_KEY,
+    is_current_for_workspace,
+    leftover_formal_plan_is_live_for_fill,
+    leftover_formal_training_labels,
+    normalize_plan_runtime_recovery,
+    select_plan_runtime_for_scope,
+    stamp_workspace_scope,
 )
 from .models import (
     UserFeedbackRecord,
@@ -38,79 +119,6 @@ from .semantic_helpers import (
 )
 from .structured_memory_service import (
     StructuredMemoryService,
-)
-from .workspace_recovery import (
-    ADAPTATION_GUIDE_KEY,
-    AFFECT_STATE_KEY,
-    COACH_FOCUS_KEY,
-    COACH_TURN_KEY,
-    COACHING_ADAPTATION_KEY,
-    COACHING_FOCUS_KEY,
-    CURRENT_TASK_KEY,
-    EVALUATION_KEY,
-    LEARNER_STATE_KEY,
-    NEXT_STEP_HINT_KEY,
-    PLAN_RUNTIME_KEY,
-    PRINCIPLE_NOTES_KEY,
-    PROJECT_SOURCES_KEY,
-    PROVIDER_CAPABILITY_KEY,
-    STREAMING_CHECKPOINT_KEY,
-    TEACHING_DECISION_KEY,
-    TONE_DECISION_KEY,
-    TRAINING_CHROME_KEY,
-    apply_training_chrome_scope,
-    bind_explicit_generated_plan_runtime,
-    bound_plan_leftover_training_live_identity_updates,
-    build_plan_runtime_advance_after_adopt,
-    build_plan_runtime_advance_after_verify,
-    build_plan_runtime_recovery,
-    build_plan_runtime_resume,
-    build_streaming_checkpoint,
-    build_waiting_composer_evidence,
-    build_waiting_verify_evidence,
-    formal_card_is_live_runtime_identity,
-    formal_plan_is_live_runtime_identity,
-    is_current_for_workspace,
-    leftover_bound_plan_competing_identity_labels,
-    leftover_formal_plan_is_live_for_fill,
-    leftover_formal_training_labels,
-    live_evidence_binding,
-    normalize_latest_adaptation_guide,
-    normalize_latest_affect_state,
-    normalize_latest_coach_focus,
-    normalize_latest_coach_turn,
-    normalize_latest_coaching_adaptation,
-    normalize_latest_current_task,
-    normalize_latest_learner_state,
-    normalize_latest_next_step_hint,
-    normalize_latest_principle_notes,
-    normalize_latest_project_sources,
-    normalize_latest_teaching_decision,
-    normalize_latest_tone_decision,
-    normalize_plan_runtime_recovery,
-    normalize_provider_capability_recovery,
-    normalize_streaming_checkpoint,
-    recover_streaming_checkpoint_after_restart,
-    select_latest_adaptation_guide,
-    select_latest_affect_state,
-    select_latest_coach_focus,
-    select_latest_coach_turn,
-    select_latest_coaching_adaptation,
-    select_latest_coaching_focus,
-    select_latest_current_task,
-    select_latest_evaluation,
-    select_latest_learner_state,
-    select_latest_next_step_hint,
-    select_latest_principle_notes,
-    select_latest_project_sources,
-    select_latest_teaching_decision,
-    select_latest_tone_decision,
-    select_plan_runtime_for_scope,
-    select_provider_capability_for_scope,
-    select_streaming_checkpoint_for_scope,
-    select_training_chrome_for_scope,
-    select_training_record_for_scope,
-    stamp_workspace_scope,
 )
 
 logger = logging.getLogger(__name__)
@@ -773,34 +781,71 @@ class WorkspaceStateAndRecoveryMixin:
         previous_plan_id = str(existing.get("plan_id") or existing.get("planId") or "").strip()
         bound_plan_id = str(record.get("plan_id") or "").strip()
         structured.update_workspace(**patch)
-        self._persist_structured(workspace_id)
-        if self._event_ledger is not None and bound_plan_id:
+
+        def _record_plan_bound(tx: Any) -> None:
+            if self._event_ledger is None or not bound_plan_id:
+                return
             canonical_ws = self._canonical_workspace_id(workspace_id)
             event_kind = (
                 EVENT_PLAN_UPDATED
                 if previous_plan_id and previous_plan_id == bound_plan_id
                 else EVENT_PLAN_GENERATED
             )
-            try:
-                self._event_ledger.record_event(
-                    event_kind,
-                    actor="learner",
-                    scope="plan",
-                    project_id=canonical_ws,
-                    workspace_id=canonical_ws,
-                    payload_ref={
-                        "plan_id": bound_plan_id,
-                        "title": str(getattr(plan, "title", "") or "").strip(),
-                        "current_step_id": str(
-                            record.get("current_stage_id")
-                            or getattr(plan, "current_stage_id", "")
-                            or ""
-                        ).strip(),
-                    },
-                )
-            except Exception:
-                logger.exception("Could not record explicit plan binding in the event ledger")
+            self._event_ledger.record_event(
+                event_kind,
+                actor="learner",
+                scope="plan",
+                project_id=canonical_ws,
+                workspace_id=canonical_ws,
+                payload_ref={
+                    "plan_id": bound_plan_id,
+                    "title": str(getattr(plan, "title", "") or "").strip(),
+                    "current_step_id": str(
+                        record.get("current_stage_id")
+                        or getattr(plan, "current_stage_id", "")
+                        or ""
+                    ).strip(),
+                },
+                transaction=tx,
+            )
+
+        self._persist_structured(
+            workspace_id,
+            in_tx=_record_plan_bound if (self._event_ledger is not None and bound_plan_id) else None,
+        )
         return record
+
+    def clear_workspace_plan(self, workspace_id: str, *, reason: str = "") -> None:
+        """Clear the active formal plan binding and emit ``EVENT_PLAN_CLEARED`` atomically."""
+        structured = self._structured_for(workspace_id)
+        structured._active_training_card_routing = None
+        structured.update_workspace(
+            **{
+                PLAN_RUNTIME_KEY: None,
+                "selected_card_id": "",
+                "selected_card_status": "",
+                "latest_training_next_hop": {},
+            }
+        )
+
+        def _record_plan_cleared(tx: Any) -> None:
+            if self._event_ledger is None:
+                return
+            canonical_ws = self._canonical_workspace_id(workspace_id)
+            self._event_ledger.record_event(
+                EVENT_PLAN_CLEARED,
+                actor="learner",
+                scope="plan",
+                project_id=canonical_ws,
+                workspace_id=canonical_ws,
+                payload_ref={"reason": str(reason or "").strip()},
+                transaction=tx,
+            )
+
+        self._persist_structured(
+            workspace_id,
+            in_tx=_record_plan_cleared if self._event_ledger is not None else None,
+        )
 
     def persist_plan_runtime_resume(
         self,
@@ -969,24 +1014,29 @@ class WorkspaceStateAndRecoveryMixin:
             save_plan_advancing_revision(self.repository, workspace_id, plan)
         structured.update_workspace(**{PLAN_RUNTIME_KEY: record})
         self._refresh_training_next_challenge_after_runtime_advance(workspace_id, record)
-        self._persist_structured(workspace_id)
         bound_plan_id = str(record.get("plan_id") or "").strip()
-        if self._event_ledger is not None and bound_plan_id:
+
+        def _record_stage_advanced(tx: Any) -> None:
+            if self._event_ledger is None or not bound_plan_id:
+                return
             canonical_ws = self._canonical_workspace_id(workspace_id)
-            try:
-                self._event_ledger.record_event(
-                    EVENT_PLAN_STAGE_ADVANCED,
-                    actor="system",
-                    scope="plan",
-                    project_id=canonical_ws,
-                    workspace_id=canonical_ws,
-                    payload_ref={
-                        "plan_id": bound_plan_id,
-                        "current_step_id": str(record.get("current_stage_id") or "").strip(),
-                    },
-                )
-            except Exception:
-                logger.exception("Could not record plan stage advance after adopt in the event ledger")
+            self._event_ledger.record_event(
+                EVENT_PLAN_STAGE_ADVANCED,
+                actor="system",
+                scope="plan",
+                project_id=canonical_ws,
+                workspace_id=canonical_ws,
+                payload_ref={
+                    "plan_id": bound_plan_id,
+                    "current_step_id": str(record.get("current_stage_id") or "").strip(),
+                },
+                transaction=tx,
+            )
+
+        self._persist_structured(
+            workspace_id,
+            in_tx=_record_stage_advanced if (self._event_ledger is not None and bound_plan_id) else None,
+        )
         return record
 
     def persist_plan_runtime_advance_after_verify(
@@ -995,6 +1045,7 @@ class WorkspaceStateAndRecoveryMixin:
         plan: Any,
         *,
         request_id: str = "",
+        replanned_after_failure: bool = False,
     ) -> dict[str, Any] | None:
         """Keep recovered plan_runtime on the same live plan_id after evaluator verify."""
 
@@ -1019,24 +1070,35 @@ class WorkspaceStateAndRecoveryMixin:
             return None
         structured.update_workspace(**{PLAN_RUNTIME_KEY: record})
         self._refresh_training_next_challenge_after_runtime_advance(workspace_id, record)
-        self._persist_structured(workspace_id)
         bound_plan_id = str(record.get("plan_id") or "").strip()
-        if self._event_ledger is not None and bound_plan_id:
+        verify_event_type = (
+            EVENT_PLAN_REPLANNED_AFTER_FAILURE
+            if replanned_after_failure
+            else EVENT_PLAN_STAGE_ADVANCED
+        )
+
+        def _record_verify_plan_event(tx: Any) -> None:
+            if self._event_ledger is None or not bound_plan_id:
+                return
             canonical_ws = self._canonical_workspace_id(workspace_id)
-            try:
-                self._event_ledger.record_event(
-                    EVENT_PLAN_STAGE_ADVANCED,
-                    actor="system",
-                    scope="plan",
-                    project_id=canonical_ws,
-                    workspace_id=canonical_ws,
-                    payload_ref={
-                        "plan_id": bound_plan_id,
-                        "current_step_id": str(record.get("current_stage_id") or "").strip(),
-                    },
-                )
-            except Exception:
-                logger.exception("Could not record plan stage advance after verify in the event ledger")
+            self._event_ledger.record_event(
+                verify_event_type,
+                actor="system",
+                scope="plan",
+                project_id=canonical_ws,
+                workspace_id=canonical_ws,
+                payload_ref={
+                    "plan_id": bound_plan_id,
+                    "current_step_id": str(record.get("current_stage_id") or "").strip(),
+                    "title": str(getattr(plan, "title", "") or "").strip(),
+                },
+                transaction=tx,
+            )
+
+        self._persist_structured(
+            workspace_id,
+            in_tx=_record_verify_plan_event if (self._event_ledger is not None and bound_plan_id) else None,
+        )
         return record
 
     def _stamp_live_selected_card_id_on_advance(
@@ -1356,17 +1418,27 @@ class WorkspaceStateAndRecoveryMixin:
                 if scheduled_mastery is not None:
                     scheduled_concept = candidate
                     break
-        self._persist_structured(workspace_id)
-        if result.next_due is not None and self._event_ledger is not None:
+        def _record_review_scheduled(tx: Any) -> None:
+            if result.next_due is None or self._event_ledger is None:
+                return
             due_at = result.next_due.isoformat()
-            try:
-                self._event_ledger.record_event(
-                    EVENT_REVIEW_SCHEDULED, project_id=workspace_id, scope="learning",
-                    idempotency_key=f"review-scheduled:{cleaned_card_id}:{due_at}",
-                    payload_ref={"card_id": cleaned_card_id, "title": concept, "next_due": due_at},
-                )
-            except Exception:
-                logger.exception("Could not record review scheduling in the event ledger")
+            canonical_ws = self._canonical_workspace_id(workspace_id)
+            self._event_ledger.record_event(
+                EVENT_REVIEW_SCHEDULED,
+                project_id=canonical_ws,
+                workspace_id=canonical_ws,
+                scope="learning",
+                idempotency_key=f"review-scheduled:{cleaned_card_id}:{due_at}",
+                payload_ref={"card_id": cleaned_card_id, "title": concept, "next_due": due_at},
+                transaction=tx,
+            )
+
+        self._persist_structured(
+            workspace_id,
+            in_tx=_record_review_scheduled
+            if (result.next_due is not None and self._event_ledger is not None)
+            else None,
+        )
         return {
             "card_id": cleaned_card_id,
             "rating": rating_enum.name.lower(),

@@ -16,17 +16,17 @@ from ...core.models import (
     TaskSpec,
     WorkbenchSnapshot,
 )
-from ...llm.prompts import infer_learner_signal as infer_message_learner_signal
-from ...llm.training_review_context import active_training_review
-from ...memory.workspace_recovery import (
-    coach_focus_runtime_from_snapshot,
+from ...core.workspace_plan_chrome import live_plan_update_persist_chrome
+from ...core.workspace_runtime_checkpoints import coach_focus_runtime_from_snapshot
+from ...core.workspace_snapshot_overlay import (
     live_coaching_next_step,
     live_leftover_focus_candidate,
-    live_plan_update_persist_chrome,
     live_task_focus_area,
     live_task_suggested_title,
     live_task_thin_slice_copy,
 )
+from ...llm.prompts import infer_learner_signal as infer_message_learner_signal
+from ...llm.training_review_context import active_training_review
 from .._helpers import (
     localized_text,
     prefers_chinese,

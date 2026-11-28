@@ -1303,20 +1303,16 @@ class TrainerRuntime:
             "recovery": recovery,
         }
         safe_checkpoint = _checkpoint_safe_value(checkpoint)
-        self.repository.save_agent_turn_checkpoint(
-            checkpoint_id=checkpoint_id,
-            workspace_id=state.workspace_id,
-            session_id=state.session_id,
-            context_id=context_id,
-            created_at=created_at,
-            payload=safe_checkpoint,
-        )
-        if self.event_ledger is not None:
+
+        def _record_checkpoint_event(tx: Any = None) -> None:
+            if self.event_ledger is None:
+                return
             self.event_ledger.record_event(
                 EVENT_AGENT_TURN_CHECKPOINTED,
                 actor="trainer",
                 scope="agent_checkpoint",
                 project_id=state.workspace_id,
+                workspace_id=state.workspace_id,
                 payload_ref={
                     "checkpoint_id": checkpoint_id,
                     "session_id": state.session_id,
@@ -1325,7 +1321,23 @@ class TrainerRuntime:
                 after_state_ref={"recovery_available": recovery["recovery_available"]},
                 reversibility="append_only",
                 audit_note="Persisted a replay-only agent turn checkpoint.",
+                transaction=tx,
             )
+
+        persistent_ledger = (
+            self.event_ledger is not None and self.event_ledger.has_persistent_store
+        )
+        self.repository.save_agent_turn_checkpoint(
+            checkpoint_id=checkpoint_id,
+            workspace_id=state.workspace_id,
+            session_id=state.session_id,
+            context_id=context_id,
+            created_at=created_at,
+            payload=safe_checkpoint,
+            on_commit_in_tx=_record_checkpoint_event if persistent_ledger else None,
+        )
+        if self.event_ledger is not None and not persistent_ledger:
+            _record_checkpoint_event(None)
         return safe_checkpoint
 
     def list_agent_turn_checkpoints(

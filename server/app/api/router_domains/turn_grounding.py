@@ -14,6 +14,14 @@ from ...core.models import (
     SessionMessageResponse,
     TurnRequest,
 )
+from ...core.workspace_runtime_records import (
+    accept_in_progress_plan_runtime_turn,
+    accept_plan_runtime_resume_request,
+    extract_structured_plan_runtime_facts,
+    plan_runtime_status_from_recovery,
+    recovered_resume_turn_succeeded,
+)
+from ...core.workspace_scope_runtime import PLAN_RUNTIME_KEY
 from ...llm.provider_service import (
     ProviderService,
 )
@@ -28,14 +36,6 @@ from ...llm.turn_grounding import (
     grounding_outcome,
     memory_provenance_summary,
     trim_ungrounded_segments,
-)
-from ...memory.workspace_recovery import (
-    PLAN_RUNTIME_KEY,
-    accept_in_progress_plan_runtime_turn,
-    accept_plan_runtime_resume_request,
-    extract_structured_plan_runtime_facts,
-    plan_runtime_status_from_recovery,
-    recovered_resume_turn_succeeded,
 )
 from .. import coach_support
 from .._helpers import (

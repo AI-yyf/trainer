@@ -18,15 +18,17 @@ from ...core.models import (
     UserProfile,
     WorkbenchSnapshot,
 )
-from ...learner_state import learner_memory_snapshot, learner_profile
-from ...memory.models import utc_now
-from ...memory.workspace_recovery import (
-    coach_focus_runtime_from_snapshot,
-    leftover_formal_plan_is_live_for_fill,
+from ...core.workspace_plan_chrome import (
     leftover_frozen_plan_blocks_generation,
     live_plan_update_persist_chrome,
+)
+from ...core.workspace_runtime_checkpoints import coach_focus_runtime_from_snapshot
+from ...core.workspace_scope_runtime import (
+    leftover_formal_plan_is_live_for_fill,
     stamp_produced_workspace_record,
 )
+from ...learner_state import learner_memory_snapshot, learner_profile
+from ...memory.models import utc_now
 from .._helpers import localized_text
 from ..runtime import TrainerRuntime
 from ._deps import RouterDeps

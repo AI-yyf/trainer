@@ -272,5 +272,6 @@ def overlay_completed_session_or_turn_response(
             request_key,
             stamped,
             guard=core.domain.completed_session_requests_guard,
+            durable_store=runtime.repository,
         )
     return stamped

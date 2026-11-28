@@ -455,7 +455,7 @@ def _live_formal_plan_for_task_mint(context: ToolContext) -> Any | None:
     leftover_plan, leftover_runtime, _leftover_task = _leftover_training_persist_identity(context)
     if leftover_plan is None or not leftover_runtime:
         return None
-    from ...memory.workspace_recovery import leftover_formal_plan_is_live_for_fill
+    from ...core.workspace_scope_runtime import leftover_formal_plan_is_live_for_fill
 
     if not leftover_formal_plan_is_live_for_fill(
         plan=leftover_plan,
@@ -471,7 +471,7 @@ def _persist_minted_task_on_sessions(context: ToolContext, task: Any, live_plan:
     if runtime is None:
         return
     workspace_id = context.workspace_id
-    from ...memory.workspace_recovery import stamp_produced_workspace_record
+    from ...core.workspace_scope_runtime import stamp_produced_workspace_record
 
     stamped_task = stamp_produced_workspace_record(task, workspace_id)
     stamped_plan = stamp_produced_workspace_record(live_plan, workspace_id)
@@ -763,10 +763,10 @@ def _leftover_training_persist_identity(
                 leftover_runtime if isinstance(leftover_runtime, dict) else {},
                 str(leftover_task_title or "").strip(),
             )
-    from ...memory.workspace_recovery import (
-        CURRENT_TASK_KEY,
+    from ...core.workspace_plan_chrome import CURRENT_TASK_KEY
+    from ...core.workspace_runtime_records import normalize_latest_current_task
+    from ...core.workspace_scope_runtime import (
         PLAN_RUNTIME_KEY,
-        normalize_latest_current_task,
         select_plan_runtime_for_scope,
     )
 

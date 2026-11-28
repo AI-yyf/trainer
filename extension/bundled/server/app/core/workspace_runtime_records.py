@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from .plan_persist_chrome import (
+from .workspace_plan_chrome import (
     ADAPTATION_GUIDE_KEY,
     AFFECT_STATE_KEY,
     COACH_FOCUS_KEY,
@@ -31,7 +31,7 @@ from .plan_persist_chrome import (
     strip_secrets,
     utc_now_iso,
 )
-from .runtime_recovery import (
+from .workspace_runtime_checkpoints import (
     _structured_string_list,
     build_plan_runtime_recovery,
     is_current_for_provider,

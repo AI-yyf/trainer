@@ -215,10 +215,12 @@ class EventLedgerService:
         store: "EventLedgerStore | None" = None,
         *,
         hydrate_limit: int = 2000,
+        workspace_resolver: Callable[[str], str] | None = None,
     ) -> None:
         self._entries: list[EventLedgerEntry] = []
         self._counter: int = 0
         self._store = store
+        self._workspace_resolver = workspace_resolver
         self._idempotent: dict[tuple[str, str], EventLedgerEntry] = {}
         self._reversals: set[str] = set()
         self._workspace_seq: dict[str, int] = {}
@@ -227,6 +229,20 @@ class EventLedgerService:
         # Persistent reads query SQLite directly so rolled-back transactions
         # never leave stale in-memory ledger entries behind.
         del hydrate_limit
+
+    @property
+    def has_persistent_store(self) -> bool:
+        return self._store is not None
+
+    def set_workspace_resolver(self, resolver: Callable[[str], str] | None) -> None:
+        self._workspace_resolver = resolver
+
+    def _canonical_workspace_id(self, workspace_id: str, project_id: str = "") -> str:
+        raw = str(workspace_id or project_id or "").strip()
+        if not raw or self._workspace_resolver is None:
+            return raw
+        resolved = self._workspace_resolver(raw)
+        return str(resolved or raw).strip() or raw
 
     def record_event(
         self,
@@ -251,7 +267,8 @@ class EventLedgerService:
         ``project_id``). A repeated non-empty ``idempotency_key`` within the
         same workspace returns the already-recorded entry unchanged.
         """
-        workspace = workspace_id or project_id
+        workspace = self._canonical_workspace_id(workspace_id, project_id)
+        canonical_project = self._canonical_workspace_id(project_id) if project_id else ""
         key = idempotency_key.strip()
         if transaction is not None and self._store is None:
             raise ValueError("A persistent event ledger is required for transactional writes.")
@@ -267,7 +284,7 @@ class EventLedgerService:
                 "occurred_at": utc_now_iso(),
                 "actor": actor,
                 "scope": scope,
-                "project_id": project_id,
+                "project_id": canonical_project,
                 "source_chain": list(source_chain or []),
                 "payload_ref": dict(payload_ref or {}),
                 "before_state_ref": dict(before_state_ref or {}),
@@ -336,7 +353,9 @@ class EventLedgerService:
             target_workspace, target = stored if stored is not None else ("", None)
         if target is None or target.reversibility != "reversible":
             return None
-        if workspace_id and workspace_id != target_workspace:
+        canonical_req_ws = self._canonical_workspace_id(workspace_id) if workspace_id else ""
+        canonical_target_ws = self._canonical_workspace_id(target_workspace, target.project_id)
+        if canonical_req_ws and canonical_req_ws != canonical_target_ws:
             return None
         if self._store is not None:
             recorded = self._store.find_reversal(event_id)
@@ -400,12 +419,13 @@ class EventLedgerService:
         *,
         transaction: "sqlite3.Connection | None" = None,
     ) -> EventLedgerEntry | None:
+        canonical = self._canonical_workspace_id(workspace_id)
         if self._store is not None:
             return self._store.find_by_idempotency_key(
-                workspace_id=workspace_id, idempotency_key=idempotency_key, transaction=transaction,
+                workspace_id=canonical, idempotency_key=idempotency_key, transaction=transaction,
             )
         with self._lock:
-            return self._idempotent.get((workspace_id, idempotency_key.strip()))
+            return self._idempotent.get((canonical, idempotency_key.strip()))
 
     def reverse_by_idempotency_key(
         self,
@@ -422,34 +442,37 @@ class EventLedgerService:
         restarts), then appends a reversal. Returns None when no such event
         exists or it was not reversible.
         """
+        canonical = self._canonical_workspace_id(workspace_id)
         key = str(idempotency_key or "").strip()
         if not key or self._store is None:
             return None
-        entry = self.find_by_idempotency_key(workspace_id, key, transaction=transaction)
+        entry = self.find_by_idempotency_key(canonical, key, transaction=transaction)
         if entry is None or entry.reversibility != "reversible":
             return None
         if transaction is not None:
-            return self._record_reversal(entry, workspace_id, actor, reason, transaction=transaction)
+            return self._record_reversal(entry, canonical, actor, reason, transaction=transaction)
         return self.reverse_event(
-            entry.event_id, workspace_id=workspace_id, actor=actor, reason=reason
+            entry.event_id, workspace_id=canonical, actor=actor, reason=reason
         )
 
     def current_workspace_coords(self, workspace_id: str) -> tuple[int, int]:
         """Return ``(workspace_epoch, latest_seq)`` for ``workspace_id``."""
+        canonical = self._canonical_workspace_id(workspace_id)
         if self._store is not None:
-            return self._store.current_workspace_coords(workspace_id)
+            return self._store.current_workspace_coords(canonical)
         with self._lock:
             return (
-                self._workspace_epoch.get(workspace_id, 0),
-                self._workspace_seq.get(workspace_id, 0),
+                self._workspace_epoch.get(canonical, 0),
+                self._workspace_seq.get(canonical, 0),
             )
 
     def project_workspace_state(self, workspace_id: str) -> ProjectedWorkspaceState:
         """Fold effective current-epoch events for ``workspace_id`` into a pure projection."""
         from .workspace_state_projector import project_workspace_state as _project
 
-        entries = self.effective_workspace_entries(workspace_id, current_epoch_only=True)
-        return _project(workspace_id, entries)
+        canonical = self._canonical_workspace_id(workspace_id)
+        entries = self.effective_workspace_entries(canonical, current_epoch_only=True)
+        return _project(canonical, entries)
 
     def effective_workspace_entries(
         self,
@@ -458,10 +481,11 @@ class EventLedgerService:
         current_epoch_only: bool = True,
     ) -> list[EventLedgerEntry]:
         """Return chronological effective entries scoped to ``workspace_id``."""
-        epoch, _ = self.current_workspace_coords(workspace_id)
+        canonical = self._canonical_workspace_id(workspace_id)
+        epoch, _ = self.current_workspace_coords(canonical)
         if self._store is not None:
             return self._store.query(
-                workspace_id=workspace_id,
+                workspace_id=canonical,
                 min_epoch=epoch if current_epoch_only else None,
                 effective=True,
             )
@@ -472,14 +496,15 @@ class EventLedgerService:
                 for entry in self._entries
                 if entry.event_id not in reversed_ids
                 and entry.event_type != EVENT_EVENT_REVERSED
-                and entry.project_id == workspace_id
+                and entry.project_id == canonical
                 and (not current_epoch_only or entry.workspace_epoch == epoch)
             ]
 
     def effective_entries(self, *, project_id: str | None = None) -> list[EventLedgerEntry]:
         """Entries with reversed events (and reversal bookkeeping) removed."""
+        canonical_project = self._canonical_workspace_id(project_id) if project_id is not None else None
         if self._store is not None:
-            return self._store.query(project_id=project_id, effective=True)
+            return self._store.query(project_id=canonical_project, effective=True)
         with self._lock:
             reversed_ids = set(self._reversals)
             return [
@@ -487,7 +512,7 @@ class EventLedgerService:
                 for entry in self._entries
                 if entry.event_id not in reversed_ids
                 and entry.event_type != EVENT_EVENT_REVERSED
-                and (project_id is None or entry.project_id == project_id)
+                and (canonical_project is None or entry.project_id == canonical_project)
             ]
 
     def replay(
@@ -502,6 +527,7 @@ class EventLedgerService:
         return state
 
     def recent_learning_activity(self, workspace_id: str, limit: int = 20) -> list[EventLedgerEntry]:
+        canonical = self._canonical_workspace_id(workspace_id)
         kinds = {
             EVENT_BROWSER_SOURCE_RECEIVED, EVENT_RESOURCE_INDEXED, EVENT_RESOURCE_LINKED,
             EVENT_CARD_CANDIDATE_CREATED, EVENT_CARD_STATUS_TRANSITIONED,
@@ -510,7 +536,7 @@ class EventLedgerService:
         }
         if self._store is not None:
             return self._store.query(
-                project_id=workspace_id,
+                project_id=canonical,
                 event_types=kinds,
                 effective=True,
                 limit=limit,
@@ -519,7 +545,7 @@ class EventLedgerService:
         with self._lock:
             activity = (
                 entry for entry in reversed(self._entries)
-                if entry.project_id == workspace_id and entry.event_type in kinds
+                if entry.project_id == canonical and entry.event_type in kinds
                 and entry.event_id not in self._reversals
             )
             return list(islice(activity, limit))
@@ -535,10 +561,11 @@ class EventLedgerService:
         offset: int = 0,
     ) -> list[EventLedgerEntry]:
         """Query events with optional filters. Returns entries in chronological order."""
+        canonical_project = self._canonical_workspace_id(project_id) if project_id is not None else None
         if self._store is not None:
             return self._store.query(
                 event_type=event_type,
-                project_id=project_id,
+                project_id=canonical_project,
                 scope=scope,
                 actor=actor,
                 limit=limit,
@@ -547,8 +574,8 @@ class EventLedgerService:
         results = self._entries
         if event_type is not None:
             results = [e for e in results if e.event_type == event_type]
-        if project_id is not None:
-            results = [e for e in results if e.project_id == project_id]
+        if canonical_project is not None:
+            results = [e for e in results if e.project_id == canonical_project]
         if scope is not None:
             results = [e for e in results if e.scope == scope]
         if actor is not None:
@@ -562,13 +589,14 @@ class EventLedgerService:
         project_id: str | None = None,
     ) -> int:
         """Count events matching optional filters."""
+        canonical_project = self._canonical_workspace_id(project_id) if project_id is not None else None
         if self._store is not None:
-            return self._store.count(event_type=event_type, project_id=project_id)
+            return self._store.count(event_type=event_type, project_id=canonical_project)
         results = self._entries
         if event_type is not None:
             results = [e for e in results if e.event_type == event_type]
-        if project_id is not None:
-            results = [e for e in results if e.project_id == project_id]
+        if canonical_project is not None:
+            results = [e for e in results if e.project_id == canonical_project]
         return len(results)
 
     def all_entries(self) -> list[EventLedgerEntry]:

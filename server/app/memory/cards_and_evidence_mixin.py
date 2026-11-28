@@ -16,6 +16,7 @@ from ..core.event_ledger import (
     EVENT_EVIDENCE_ADOPTED,
     EVENT_EVIDENCE_ENQUEUED,
     EVENT_EVIDENCE_REJECTED,
+    EVENT_PLAN_EVIDENCE_CREATED,
     EVENT_PRACTICE_SUBMISSION_RECORDED,
     EVENT_WORKSPACE_RESET,
 )
@@ -36,6 +37,22 @@ from ..core.models import (
     TheoryDrillSnapshot,
     TrainingCardCandidateSnapshot,
 )
+from ..core.workspace_live_identity import formal_plan_is_live_runtime_identity
+from ..core.workspace_plan_chrome import (
+    TRAINING_CHROME_KEY,
+    bound_plan_leftover_training_live_identity_updates,
+)
+from ..core.workspace_runtime_records import attest_waiting_verify_on_adopt
+from ..core.workspace_scope_runtime import (
+    PLAN_RUNTIME_KEY,
+    is_current_for_workspace,
+    leftover_formal_training_labels,
+    live_coach_stage_label,
+    normalize_plan_runtime_recovery,
+    select_plan_runtime_for_scope,
+    stamp_workspace_scope,
+)
+from ..core.workspace_snapshot_overlay import live_memory_snapshot_overlay
 from .coaching_adaptation_mixin import (
     _localized_memory_text,
     _workspace_language,
@@ -53,20 +70,6 @@ from .structured_memory_service import (
 )
 from .transfer_skills import (
     resolve_skill_scene_key,
-)
-from .workspace_recovery import (
-    PLAN_RUNTIME_KEY,
-    TRAINING_CHROME_KEY,
-    attest_waiting_verify_on_adopt,
-    bound_plan_leftover_training_live_identity_updates,
-    formal_plan_is_live_runtime_identity,
-    is_current_for_workspace,
-    leftover_formal_training_labels,
-    live_coach_stage_label,
-    live_memory_snapshot_overlay,
-    normalize_plan_runtime_recovery,
-    select_plan_runtime_for_scope,
-    stamp_workspace_scope,
 )
 
 logger = logging.getLogger(__name__)
@@ -129,21 +132,25 @@ class CardsAndEvidenceMixin:
             latest_training_next_hop={},
             latest_flashcard_recovery_mode="",
         )
-        self._persist_structured(workspace_id)
-        self._card_ledger = [entry for entry in self._card_ledger if entry.get("workspace_id") != workspace_id]
-        if self._event_ledger is not None:
+        def _record_reset(tx: Any) -> None:
+            if self._event_ledger is None:
+                return
             canonical_ws = self._canonical_workspace_id(workspace_id)
-            try:
-                self._event_ledger.record_event(
-                    EVENT_WORKSPACE_RESET,
-                    actor="learner",
-                    scope="workspace",
-                    project_id=canonical_ws,
-                    workspace_id=canonical_ws,
-                    payload_ref={"workspace_id": canonical_ws, "retain_resources": True},
-                )
-            except Exception:
-                logger.exception("Could not record workspace reset in the event ledger")
+            self._event_ledger.record_event(
+                EVENT_WORKSPACE_RESET,
+                actor="learner",
+                scope="workspace",
+                project_id=canonical_ws,
+                workspace_id=canonical_ws,
+                payload_ref={"workspace_id": canonical_ws, "retain_resources": True},
+                transaction=tx,
+            )
+
+        self._persist_structured(
+            workspace_id,
+            in_tx=_record_reset if self._event_ledger is not None else None,
+        )
+        self._card_ledger = [entry for entry in self._card_ledger if entry.get("workspace_id") != workspace_id]
         return {"workspace_id": workspace_id, "ok": True}
 
     def _build_flash_deck_snapshot(self, structured: StructuredMemoryService) -> FlashDeckSnapshot:
@@ -586,20 +593,24 @@ class CardsAndEvidenceMixin:
                 "eligible_count": selection.eligible_count,
             },
         )
-        self._persist_structured(workspace_id)
-        if self._event_ledger is not None:
+        def _record_selected(tx: Any) -> None:
+            if self._event_ledger is None:
+                return
             canonical_ws = self._canonical_workspace_id(workspace_id)
-            try:
-                self._event_ledger.record_event(
-                    EVENT_ACTIVE_CARD_SELECTED,
-                    actor="learner",
-                    scope="training",
-                    project_id=canonical_ws,
-                    workspace_id=canonical_ws,
-                    payload_ref={"card_id": selection.selected_card_id or ""},
-                )
-            except Exception:
-                logger.exception("Could not record active card selection in the event ledger")
+            self._event_ledger.record_event(
+                EVENT_ACTIVE_CARD_SELECTED,
+                actor="learner",
+                scope="training",
+                project_id=canonical_ws,
+                workspace_id=canonical_ws,
+                payload_ref={"card_id": selection.selected_card_id or ""},
+                transaction=tx,
+            )
+
+        self._persist_structured(
+            workspace_id,
+            in_tx=_record_selected if self._event_ledger is not None else None,
+        )
         return selection
 
     def transition_card_status(
@@ -751,15 +762,21 @@ class CardsAndEvidenceMixin:
                 "candidate_status_reason": reason,
             },
         )
-        self._persist_structured(workspace_id)
-        if new_status in {"active", "completed", "implemented", "skipped", "archived"}:
-            self._record_persisted_card_activity(
-                workspace_id,
-                updated,
-                EVENT_CARD_STATUS_TRANSITIONED,
-                event["event_id"],
-                "started" if new_status == "active" else new_status,
-            )
+        def _record_transition(tx: Any) -> None:
+            if new_status in {"active", "completed", "implemented", "skipped", "archived"}:
+                self._record_persisted_card_activity(
+                    workspace_id,
+                    updated,
+                    EVENT_CARD_STATUS_TRANSITIONED,
+                    event["event_id"],
+                    "started" if new_status == "active" else new_status,
+                    transaction=tx,
+                )
+
+        self._persist_structured(
+            workspace_id,
+            in_tx=_record_transition if self._event_ledger is not None else None,
+        )
         return CardStatusTransitionResponse(card=updated, ledger_entry=ledger_entry)
 
     def review_card_candidate(
@@ -1016,25 +1033,36 @@ class CardsAndEvidenceMixin:
                 if current_step:
                     normalized = normalized.model_copy(update={"target_plan_stage_id": current_step})
         structured._evidence_items[normalized.id] = normalized
+        evidence_event_type = (
+            EVENT_PLAN_EVIDENCE_CREATED
+            if str(normalized.target_plan_stage_id or "").strip()
+            or str(normalized.target_plan_step or "").strip()
+            else EVENT_EVIDENCE_ENQUEUED
+        )
+
+        def _record_enqueued(tx: Any) -> None:
+            if self._event_ledger is None:
+                return
+            canonical_ws = self._canonical_workspace_id(workspace_id)
+            self._event_ledger.record_event(
+                evidence_event_type,
+                actor="system" if verified else "learner",
+                scope="training",
+                project_id=canonical_ws,
+                workspace_id=canonical_ws,
+                payload_ref={"evidence_id": normalized.id, "verified": verified},
+                idempotency_key=f"evidence_enqueued:{normalized.id}",
+                transaction=tx,
+            )
+
         try:
-            self._persist_structured(workspace_id)
+            self._persist_structured(
+                workspace_id,
+                in_tx=_record_enqueued if self._event_ledger is not None else None,
+            )
         except Exception:
             structured._evidence_items.pop(normalized.id, None)
             raise
-        if self._event_ledger is not None:
-            canonical_ws = self._canonical_workspace_id(workspace_id)
-            try:
-                self._event_ledger.record_event(
-                    EVENT_EVIDENCE_ENQUEUED,
-                    actor="system" if verified else "learner",
-                    scope="training",
-                    project_id=canonical_ws,
-                    workspace_id=canonical_ws,
-                    payload_ref={"evidence_id": normalized.id, "verified": verified},
-                    idempotency_key=f"evidence_enqueued:{normalized.id}",
-                )
-            except Exception:
-                logger.exception("Could not record enqueued evidence in the event ledger")
         return normalized
 
     def latest_handoff_evidence(
@@ -1186,21 +1214,26 @@ class CardsAndEvidenceMixin:
 
         if independent_evidence:
             self._record_adopted_return_transfer(workspace_id, adopted)
-            self._persist_structured(workspace_id)
-            if self._event_ledger is not None:
+
+            def _record_adopted_indep(tx: Any) -> None:
+                if self._event_ledger is None:
+                    return
                 canonical_ws = self._canonical_workspace_id(workspace_id)
-                try:
-                    self._event_ledger.record_event(
-                        EVENT_EVIDENCE_ADOPTED,
-                        actor="learner",
-                        scope="training",
-                        project_id=canonical_ws,
-                        workspace_id=canonical_ws,
-                        payload_ref={"evidence_id": adopted.id, "independent": True},
-                        idempotency_key=f"evidence_adopted:{adopted.id}",
-                    )
-                except Exception:
-                    logger.exception("Could not record adopted evidence in the event ledger")
+                self._event_ledger.record_event(
+                    EVENT_EVIDENCE_ADOPTED,
+                    actor="learner",
+                    scope="training",
+                    project_id=canonical_ws,
+                    workspace_id=canonical_ws,
+                    payload_ref={"evidence_id": adopted.id, "independent": True},
+                    idempotency_key=f"evidence_adopted:{adopted.id}",
+                    transaction=tx,
+                )
+
+            self._persist_structured(
+                workspace_id,
+                in_tx=_record_adopted_indep if self._event_ledger is not None else None,
+            )
             return EvidenceAdoptResponse(
                 evidence=adopted,
                 plan_updated=False,
@@ -1326,21 +1359,25 @@ class CardsAndEvidenceMixin:
                         )
                     },
                 )
-        self._persist_structured(workspace_id)
-        if self._event_ledger is not None:
+        def _record_adopted(tx: Any) -> None:
+            if self._event_ledger is None:
+                return
             canonical_ws = self._canonical_workspace_id(workspace_id)
-            try:
-                self._event_ledger.record_event(
-                    EVENT_EVIDENCE_ADOPTED,
-                    actor="learner",
-                    scope="training",
-                    project_id=canonical_ws,
-                    workspace_id=canonical_ws,
-                    payload_ref={"evidence_id": adopted.id, "plan_updated": plan_updated},
-                    idempotency_key=f"evidence_adopted:{adopted.id}",
-                )
-            except Exception:
-                logger.exception("Could not record adopted evidence in the event ledger")
+            self._event_ledger.record_event(
+                EVENT_EVIDENCE_ADOPTED,
+                actor="learner",
+                scope="training",
+                project_id=canonical_ws,
+                workspace_id=canonical_ws,
+                payload_ref={"evidence_id": adopted.id, "plan_updated": plan_updated},
+                idempotency_key=f"evidence_adopted:{adopted.id}",
+                transaction=tx,
+            )
+
+        self._persist_structured(
+            workspace_id,
+            in_tx=_record_adopted if self._event_ledger is not None else None,
+        )
         return EvidenceAdoptResponse(
             evidence=adopted,
             plan_updated=plan_updated,
@@ -1359,22 +1396,27 @@ class CardsAndEvidenceMixin:
             }
         )
         structured._evidence_items[evidence_id] = rejected
-        self._persist_structured(workspace_id)
-        self._sync_live_evidence_binding(workspace_id)
-        if self._event_ledger is not None:
+
+        def _record_rejected(tx: Any) -> None:
+            if self._event_ledger is None:
+                return
             canonical_ws = self._canonical_workspace_id(workspace_id)
-            try:
-                self._event_ledger.record_event(
-                    EVENT_EVIDENCE_REJECTED,
-                    actor="learner",
-                    scope="training",
-                    project_id=canonical_ws,
-                    workspace_id=canonical_ws,
-                    payload_ref={"evidence_id": rejected.id, "reason": reason},
-                    idempotency_key=f"evidence_rejected:{rejected.id}",
-                )
-            except Exception:
-                logger.exception("Could not record rejected evidence in the event ledger")
+            self._event_ledger.record_event(
+                EVENT_EVIDENCE_REJECTED,
+                actor="learner",
+                scope="training",
+                project_id=canonical_ws,
+                workspace_id=canonical_ws,
+                payload_ref={"evidence_id": rejected.id, "reason": reason},
+                idempotency_key=f"evidence_rejected:{rejected.id}",
+                transaction=tx,
+            )
+
+        self._persist_structured(
+            workspace_id,
+            in_tx=_record_rejected if self._event_ledger is not None else None,
+        )
+        self._sync_live_evidence_binding(workspace_id)
         return rejected
 
     def defer_evidence(self, workspace_id: str, evidence_id: str, reason: str = "") -> EvidenceItem:

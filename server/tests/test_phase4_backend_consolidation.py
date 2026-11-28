@@ -12,7 +12,6 @@ BUNDLED_APP = REPO_ROOT / "extension" / "bundled" / "server" / "app"
 
 FORMER_MONOLITH_CEILINGS = {
     "memory/service.py": 2000,
-    "memory/workspace_recovery.py": 800,
     "api/coach_support.py": 350,
     "llm/provider_service.py": 2250,
     "sandbox/service.py": 2200,
@@ -28,6 +27,12 @@ FORMER_MONOLITH_CEILINGS = {
 }
 
 STRICT_2K_MODULES = (
+    "core/workspace_live_identity.py",
+    "core/workspace_scope_runtime.py",
+    "core/workspace_plan_chrome.py",
+    "core/workspace_runtime_checkpoints.py",
+    "core/workspace_runtime_records.py",
+    "core/workspace_snapshot_overlay.py",
     "resources/service_support.py",
     "resources/canonical_and_collection_mixin.py",
     "resources/search_and_governance_mixin.py",
@@ -135,3 +140,19 @@ def test_provider_service_monkeypatch_hooks_propagate_to_mixins(monkeypatch: pyt
     assert conn_mixin.build_vision_challenge() == "patched_vision"
     assert coaching_mixin.build_coaching_messages() == ["patched_msg"]
     assert ab_mixin.httpx.AsyncClient == "patched_async_sentinel"
+
+
+def test_workspace_recovery_retired() -> None:
+    assert not (SERVER_APP / "memory" / "workspace_recovery.py").exists()
+    assert not (SERVER_APP / "memory" / "workspace_recovery_domains").exists()
+    offenders: list[str] = []
+    for py_path in sorted(SERVER_APP.rglob("*.py")):
+        tree = ast.parse(py_path.read_text(encoding="utf-8"), filename=str(py_path))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom) and node.module and "workspace_recovery" in node.module:
+                offenders.append(f"{py_path.relative_to(SERVER_APP).as_posix()}:{node.lineno}")
+            elif isinstance(node, ast.Import):
+                for alias in node.names:
+                    if "workspace_recovery" in alias.name:
+                        offenders.append(f"{py_path.relative_to(SERVER_APP).as_posix()}:{node.lineno}")
+    assert offenders == [], f"Legacy workspace_recovery imports still exist: {offenders}"

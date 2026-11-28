@@ -25,16 +25,16 @@ from ..core.models import (
 from ..core.models import (
     TaskSpec as ApiTaskSpec,
 )
-from ..db.repository import TrainerRepository
-from ..memory.models import MasteryRecord, WeaknessRecord, utc_now
-from ..memory.workspace_recovery import (
-    formal_plan_is_live_runtime_identity,
+from ..core.workspace_live_identity import formal_plan_is_live_runtime_identity
+from ..core.workspace_plan_chrome import live_plan_blocked_reason
+from ..core.workspace_scope_runtime import (
     leftover_formal_plan_is_live_for_fill,
     live_coach_stage_label,
-    live_memory_snapshot_overlay,
-    live_plan_blocked_reason,
     live_plan_next_after_current,
 )
+from ..core.workspace_snapshot_overlay import live_memory_snapshot_overlay
+from ..db.repository import TrainerRepository
+from ..memory.models import MasteryRecord, WeaknessRecord, utc_now
 from .models import LearningPlan, NextTaskContext, NextTaskRecommendation, PlanPhase, TaskDifficulty
 from .subplan_store import delete_subplan, get_subplan, list_subplans, upsert_subplan
 

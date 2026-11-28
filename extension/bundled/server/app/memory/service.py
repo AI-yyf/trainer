@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 import re
+import sqlite3
 from contextlib import contextmanager
 from typing import Any, Callable
 from uuid import uuid4
@@ -26,6 +27,13 @@ from ..core.models import (
     TeachingKnowledgeAsset,
     TrainingCardCandidateSnapshot,
 )
+from ..core.workspace_plan_chrome import CURRENT_TASK_KEY
+from ..core.workspace_runtime_records import normalize_latest_current_task
+from ..core.workspace_scope_runtime import (
+    PLAN_RUNTIME_KEY,
+    select_plan_runtime_for_scope,
+)
+from ..core.workspace_snapshot_overlay import live_training_persist_chrome
 from ..db.repository import TrainerRepository
 from ..resources.asset_library import AssetLibraryService
 from ..training.handoff import (
@@ -61,13 +69,6 @@ from .transfer_skills import (
     resolve_skill_scene_key,
     should_promote_transferable_skill,
     unique_transfer_scenes,
-)
-from .workspace_recovery import (
-    CURRENT_TASK_KEY,
-    PLAN_RUNTIME_KEY,
-    live_training_persist_chrome,
-    normalize_latest_current_task,
-    select_plan_runtime_for_scope,
 )
 from .workspace_state_and_recovery_mixin import WorkspaceStateAndRecoveryMixin
 
@@ -115,6 +116,7 @@ class MemoryService(
         # the event lands as one revision instead of a chain of partial ones.
         self._deferred_write_depth: dict[str, int] = {}
         self._deferred_write_dirty: set[str] = set()
+        self._deferred_tx_callbacks: dict[str, list[Callable[[sqlite3.Connection | None], None]]] = {}
 
     def set_resource_dedupe_hook(
         self,
@@ -573,6 +575,7 @@ class MemoryService(
             if depth == 0:
                 self._deferred_write_depth.pop(key, None)
                 self._deferred_write_dirty.discard(key)
+                self._deferred_tx_callbacks.pop(key, None)
             else:
                 self._deferred_write_depth[key] = depth
             raise
@@ -582,24 +585,47 @@ class MemoryService(
                 if key in self._deferred_write_dirty:
                     self._deferred_write_dirty.remove(key)
                     self._persist_structured(key)
+                else:
+                    self._deferred_tx_callbacks.pop(key, None)
             else:
                 self._deferred_write_depth[key] = depth
 
-    def _persist_structured(self, workspace_id: str) -> None:
+    def _persist_structured(
+        self,
+        workspace_id: str,
+        *,
+        in_tx: Callable[[sqlite3.Connection | None], None] | None = None,
+    ) -> None:
         workspace_id = self._canonical_workspace_id(workspace_id)
         self._persist_generation += 1
         if self._deferred_write_depth.get(workspace_id, 0) > 0:
             self._deferred_write_dirty.add(workspace_id)
+            if in_tx is not None:
+                self._deferred_tx_callbacks.setdefault(workspace_id, []).append(in_tx)
             return
+        callbacks = self._deferred_tx_callbacks.pop(workspace_id, [])
+        if in_tx is not None:
+            callbacks = [*callbacks, in_tx]
         structured = self._structured_for(workspace_id)
         state = structured.export_state()
         expected_revision = self._structured_revisions.get(workspace_id)
+        persistent_ledger = (
+            self._event_ledger is not None and self._event_ledger.has_persistent_store
+        )
+
+        def _run_callbacks(connection: sqlite3.Connection | None) -> None:
+            for callback in callbacks:
+                callback(connection)
+
         revision, stored = self.repository.save_structured_memory(
             workspace_id,
             state,
             expected_revision=expected_revision,
             base_payload=self._structured_baselines.get(workspace_id),
+            on_commit_in_tx=_run_callbacks if callbacks and persistent_ledger else None,
         )
+        if callbacks and not persistent_ledger:
+            _run_callbacks(None)
         if expected_revision is not None and revision != expected_revision + 1:
             # Another sidecar wrote this workspace since our last write; only
             # the parts of our state that changed were applied over its copy.
@@ -1041,14 +1067,18 @@ class MemoryService(
         event_type: str,
         event_key: str,
         result: str = "",
+        *,
+        transaction: sqlite3.Connection | None = None,
     ) -> None:
         if self._event_ledger is None:
             return
         binding = card.plan_binding
         try:
+            canonical_ws = self._canonical_workspace_id(workspace_id)
             self._event_ledger.record_event(
                 event_type,
-                project_id=self._canonical_workspace_id(workspace_id),
+                project_id=canonical_ws,
+                workspace_id=canonical_ws,
                 scope="training",
                 actor="system" if event_type == EVENT_EVALUATION_FEEDBACK_RECORDED else "learner",
                 idempotency_key=f"{event_type}:{card.card_id}:{event_key}",
@@ -1063,8 +1093,11 @@ class MemoryService(
                     "resource_version_id": card.resource_version_id,
                     "resource_content_hash": card.resource_content_hash,
                 },
+                transaction=transaction,
             )
         except Exception:
+            if transaction is not None:
+                raise
             logger.exception("Could not record persisted training activity in the event ledger")
 
     def _build_dependency_skill_map(

@@ -18,17 +18,19 @@ from ...core.models import (
     TaskSpec,
     WorkbenchSnapshot,
 )
-from ...memory.workspace_recovery import (
+from ...core.workspace_live_identity import formal_task_is_live_runtime_identity
+from ...core.workspace_plan_chrome import (
     AFFECT_STATE_KEY,
     CURRENT_TASK_KEY,
-    PLAN_RUNTIME_KEY,
-    formal_task_is_live_runtime_identity,
-    leftover_formal_plan_is_live_for_fill,
     leftover_frozen_plan_blocks_generation,
-    live_plan_snapshot_persist_chrome,
-    select_latest_current_task,
+)
+from ...core.workspace_runtime_records import select_latest_current_task
+from ...core.workspace_scope_runtime import (
+    PLAN_RUNTIME_KEY,
+    leftover_formal_plan_is_live_for_fill,
     select_plan_runtime_for_scope,
 )
+from ...core.workspace_snapshot_overlay import live_plan_snapshot_persist_chrome
 from ...workspace.provisioning import (
     ProjectProvisioningConflictError,
     ProjectProvisioningIntegrityError,

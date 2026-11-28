@@ -17,22 +17,26 @@ from ...core.models import (
     TurnRequest,
     WorkbenchSnapshot,
 )
-from ...llm.provider_service import (
-    ProviderService,
-)
-from ...llm.resource_message_parts import build_resource_display_parts
-from ...memory.workspace_recovery import (
-    coach_focus_runtime_from_snapshot,
-    leftover_formal_plan_is_live_for_fill,
+from ...core.workspace_plan_chrome import (
     live_coach_focus_area,
-    live_coach_stage_label,
-    live_plan_update_heading,
     live_plan_update_persist_chrome,
+)
+from ...core.workspace_runtime_checkpoints import coach_focus_runtime_from_snapshot
+from ...core.workspace_scope_runtime import (
+    leftover_formal_plan_is_live_for_fill,
+    live_coach_stage_label,
+)
+from ...core.workspace_snapshot_overlay import (
+    live_plan_update_heading,
     live_task_heading,
     live_task_label,
     live_task_suggested_reason,
     live_task_suggested_title,
 )
+from ...llm.provider_service import (
+    ProviderService,
+)
+from ...llm.resource_message_parts import build_resource_display_parts
 from ...workspace.classifier import (
     is_code_like_current_file,
 )

@@ -64,7 +64,10 @@ def create_app(settings_override: Settings | AppSettings | None = None) -> FastA
         logging.getLogger(__name__).warning(
             "Legacy Trainer registration recovery was unavailable; current scoped data was preserved."
         )
-    event_ledger = EventLedgerService(EventLedgerStore(database_path))
+    event_ledger = EventLedgerService(
+        EventLedgerStore(database_path),
+        workspace_resolver=lambda wid: repository.resolve_context_id(wid) or wid,
+    )
 
     def _record_evidence_ledger_event(
         event_type: str, evidence: dict[str, Any], transaction: sqlite3.Connection,

@@ -53,6 +53,83 @@ from .repository_types import (
 
 
 class TrainerRepository(RepositoryAssetsAndTransferMixin):
+    @contextmanager
+    def immediate_transaction(self):
+        """Run multi-table writes in one immediate SQLite transaction."""
+        with self._connect() as connection:
+            if not connection.in_transaction:
+                connection.execute("BEGIN IMMEDIATE")
+            yield connection
+
+    def load_completed_request(
+        self,
+        workspace_id: str,
+        route_key: str,
+        request_id: str,
+    ) -> dict[str, Any] | None:
+        ws = str(workspace_id or "").strip()
+        rk = str(route_key or "").strip()
+        rid = str(request_id or "").strip()
+        if not ws or not rid:
+            return None
+        with self._connect() as connection:
+            row = connection.execute(
+                """
+                SELECT response_json FROM request_idempotency_cache
+                WHERE workspace_id = ? AND route_key = ? AND request_id = ?
+                LIMIT 1
+                """,
+                (ws, rk, rid),
+            ).fetchone()
+        if row is None:
+            return None
+        parsed = json.loads(row["response_json"])
+        return parsed if isinstance(parsed, dict) else None
+
+    def save_completed_request(
+        self,
+        workspace_id: str,
+        route_key: str,
+        request_id: str,
+        payload: dict[str, Any],
+        *,
+        max_per_workspace: int = 128,
+    ) -> None:
+        ws = str(workspace_id or "").strip()
+        rk = str(route_key or "").strip()
+        rid = str(request_id or "").strip()
+        if not ws or not rid:
+            return
+        serialized = json.dumps(payload, ensure_ascii=False, default=str)
+        now = utc_now_iso()
+        with self._connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            connection.execute(
+                """
+                INSERT INTO request_idempotency_cache (
+                    workspace_id, route_key, request_id, response_json, created_at
+                ) VALUES (?, ?, ?, ?, ?)
+                ON CONFLICT(workspace_id, route_key, request_id) DO UPDATE SET
+                    response_json = excluded.response_json,
+                    created_at = excluded.created_at
+                """,
+                (ws, rk, rid, serialized, now),
+            )
+            keep = max(1, int(max_per_workspace))
+            connection.execute(
+                """
+                DELETE FROM request_idempotency_cache
+                WHERE workspace_id = ? AND rowid NOT IN (
+                    SELECT rowid FROM request_idempotency_cache
+                    WHERE workspace_id = ?
+                    ORDER BY created_at DESC, rowid DESC
+                    LIMIT ?
+                )
+                """,
+                (ws, ws, keep),
+            )
+            connection.commit()
+
     def save_provider_capability(self, cache_key: str, states: dict[str, str]) -> None:
         """Upsert observed provider capability truth (survives sidecar restarts)."""
         from datetime import UTC, datetime
@@ -439,6 +516,16 @@ class TrainerRepository(RepositoryAssetsAndTransferMixin):
                     states_json TEXT NOT NULL,
                     updated_at TEXT NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS request_idempotency_cache (
+                    workspace_id TEXT NOT NULL,
+                    route_key TEXT NOT NULL,
+                    request_id TEXT NOT NULL,
+                    response_json TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    PRIMARY KEY (workspace_id, route_key, request_id)
+                );
+                CREATE INDEX IF NOT EXISTS idx_request_idempotency_workspace_created
+                ON request_idempotency_cache(workspace_id, created_at DESC);
                 """
             )
             self._migrate_library_asset_schema(connection)
@@ -623,7 +710,13 @@ class TrainerRepository(RepositoryAssetsAndTransferMixin):
         if isinstance(extras, dict):
             extras["_plan_revision"] = revision
 
-    def save_plan(self, workspace_id: str, plan: LearningPlan) -> None:
+    def save_plan(
+        self,
+        workspace_id: str,
+        plan: LearningPlan,
+        *,
+        on_commit_in_tx: Callable[[sqlite3.Connection], None] | None = None,
+    ) -> None:
         scope = (workspace_id or "").strip()
         existing = (getattr(plan, "workspace_id", None) or "").strip()
         if scope and not (existing and existing != scope):
@@ -654,6 +747,8 @@ class TrainerRepository(RepositoryAssetsAndTransferMixin):
                 """,
                 (plan.id, scope, json.dumps(plan_payload, ensure_ascii=False, default=str)),
             )
+            if on_commit_in_tx is not None:
+                on_commit_in_tx(connection)
             connection.commit()
 
     def get_plan_revision(self, workspace_id: str, plan_id: str) -> int:
@@ -675,6 +770,7 @@ class TrainerRepository(RepositoryAssetsAndTransferMixin):
         *,
         expected_revision: int,
         allow_legacy: bool = False,
+        on_commit_in_tx: Callable[[sqlite3.Connection], None] | None = None,
     ) -> dict[str, Any] | None:
         """Atomically compare and write a plan revision.
 
@@ -712,6 +808,8 @@ class TrainerRepository(RepositoryAssetsAndTransferMixin):
                 """,
                 (plan.id, scope, json.dumps(plan_payload, ensure_ascii=False, default=str)),
             )
+            if on_commit_in_tx is not None:
+                on_commit_in_tx(connection)
             connection.commit()
         return {"revision": new_revision}
 
