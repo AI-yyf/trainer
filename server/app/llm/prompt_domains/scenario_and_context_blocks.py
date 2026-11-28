@@ -1320,6 +1320,42 @@ def build_coaching_system_prompt(
             "When relevant to the learner's question, connect this symptom back to that concept in one calm sentence "
             "and suggest one small verification step; do not nag or interrupt if they asked about something else."
         )
+    raw_briefs = None
+    if isinstance(coach_context, dict):
+        raw_briefs = coach_context.get("prepared_briefs")
+        if raw_briefs is None and isinstance(coach_context.get("coach_context"), dict):
+            raw_briefs = coach_context["coach_context"].get("prepared_briefs")
+    if isinstance(raw_briefs, list) and raw_briefs:
+        brief_lines: list[str] = []
+        for brief in raw_briefs[:3]:
+            if not isinstance(brief, dict):
+                continue
+            title = _compact_text(brief.get("title") or brief.get("goal"), 80)
+            if not title:
+                continue
+            concepts = [
+                text
+                for c in (brief.get("concepts") or [])[:4]
+                if (text := _compact_text(c, 40))
+            ]
+            sources = [
+                text
+                for s in (brief.get("source_labels") or [])[:3]
+                if (text := _compact_text(s, 40))
+            ]
+            line = f"- {title}"
+            if concepts:
+                line += f" (concepts: {', '.join(concepts)})"
+            if sources:
+                line += f" [sources: {', '.join(sources)}]"
+            brief_lines.append(line)
+        if brief_lines:
+            system_prompt += (
+                "\n\n## Prepared Lesson Briefs (trainer_brief)\n"
+                "Prior lesson-preparation briefs exist in this workspace's library. "
+                "Distinguish source-backed claims from your own inferences and cite source titles when drawing on them:\n"
+                + "\n".join(brief_lines)
+            )
     return system_prompt
 
 

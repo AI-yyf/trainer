@@ -519,7 +519,11 @@ def _resolve_agent_loop_enabled(
 ) -> bool:
     """Choose the tool loop only for requests that need executable tool authority."""
     composer = request.resource_composer_intent
-    if composer is not None and composer.mode == "analyze":
+    if (
+        composer is not None
+        and composer.mode == "analyze"
+        and not preparation_requested(str(getattr(request, "message", "") or ""))
+    ):
         return False
     if getattr(request, "use_agent_loop", None) is False:
         return False
@@ -765,22 +769,30 @@ def _request_requires_agent_tools(request: TurnRequest | SessionMessageRequest) 
 def _normalize_resource_turn_request(request: TurnRequest) -> TurnRequest:
     """Treat the Resources composer lane as a grounded coach turn internally."""
     composer = request.resource_composer_intent
+    is_prep = preparation_requested(request.message)
     if (
         not request.formal_plan_mutation
         and request.intent in {"coach", "resources"}
         and request.active_view in {None, "coach", "plan", "progress", "resources"}
         and (composer is None or composer.mode in {"locate", "analyze"})
-        and preparation_requested(request.message)
+        and is_prep
     ):
         request = request.model_copy(update={
             "resource_composer_intent": ResourceComposerIntent(
                 mode="analyze", resourceIds=composer.resource_ids if composer else request.resource_ids,
             ),
+            # Autonomous lesson prep needs web_fetch + library tools instead of failing
+            # closed with needs_sources when the library is not pre-populated.
+            "intent": "coach",
+            "formal_plan_mutation": False,
+            "use_agent_loop": True if request.use_agent_loop is None else request.use_agent_loop,
         })
-        composer = request.resource_composer_intent
+        return request
     if composer is not None and composer.mode == "analyze":
         return request.model_copy(update={
-            "intent": "coach", "formal_plan_mutation": False, "use_agent_loop": False,
+            "intent": "coach",
+            "formal_plan_mutation": False,
+            "use_agent_loop": False if request.use_agent_loop is None else request.use_agent_loop,
         })
     if request.intent != "resources":
         return request

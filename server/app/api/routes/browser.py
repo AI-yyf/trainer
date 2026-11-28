@@ -324,19 +324,46 @@ def build_browser_router(runtime: TrainerRuntime, deps: RouterDeps) -> APIRouter
             return {"revoked": True, "had_registration": True, "credentials_revoked": 1}
         return bridge.revoke_registered_pairing()
 
+    def _resolve_auto_pair_workspace(
+        bridge: BrowserBridgeService,
+        requested_workspace_id: str | None = None,
+    ) -> str:
+        known_workspaces = {state.workspace_id for state in runtime.sessions.values() if state.workspace_id}
+        requested = str(requested_workspace_id or "").strip()
+        if requested and requested in known_workspaces:
+            return requested
+        focused_ws, _ = bridge.focused_workspace_id()
+        if focused_ws and (not known_workspaces or focused_ws in known_workspaces):
+            return focused_ws
+        latest = runtime.latest_session()
+        if latest is not None:
+            return latest.workspace_id
+        return ""
+
     @router.post("/browser/auto-pair")
-    def auto_pair(request: Request) -> dict[str, object]:
+    async def auto_pair(request: Request) -> dict[str, object]:
         """Zero-code pairing: the extension re-discovers the loopback sidecar.
 
         The extension calls this whenever it has no working credential (first
-        use after a code pairing, or after a sidecar restart). The credential is
-        bound to the workspace of the latest host session, so the browser never
-        has to ask the learner for a port, URL or token again.
+        use after a code pairing, or after a sidecar restart). It prefers an
+        explicitly requested workspace or the VS Code window's reported focus
+        workspace before falling back to the latest session.
         """
         bridge = _browser_bridge(runtime)
         _require_auto_pair_caller(request, bridge)
-        latest = runtime.latest_session()
-        if latest is None:
+        requested_workspace_id = ""
+        try:
+            raw_body = await request.body()
+            if raw_body:
+                parsed = json.loads(raw_body.decode("utf-8"))
+                if isinstance(parsed, dict):
+                    requested_workspace_id = str(
+                        parsed.get("workspace_id") or parsed.get("workspaceId") or ""
+                    ).strip()
+        except Exception:
+            requested_workspace_id = ""
+        workspace_id = _resolve_auto_pair_workspace(bridge, requested_workspace_id)
+        if not workspace_id:
             raise HTTPException(
                 status_code=409,
                 detail={
@@ -344,7 +371,6 @@ def build_browser_router(runtime: TrainerRuntime, deps: RouterDeps) -> APIRouter
                     "message": "Open Trainer in VS Code first; the browser extension connects automatically.",
                 },
             )
-        workspace_id = latest.workspace_id
         workspace_name = _workspace_display_name(runtime, workspace_id, "")
         origin_authorized = not _instance_token_proven(request)
         try:
@@ -381,7 +407,10 @@ def build_browser_router(runtime: TrainerRuntime, deps: RouterDeps) -> APIRouter
         return {"ok": True, "focused_at": focused_at}
 
     @router.get("/browser/auto-pair/candidates")
-    def auto_pair_candidates(request: Request) -> dict[str, object]:
+    def auto_pair_candidates(
+        request: Request,
+        workspace_id: str | None = None,
+    ) -> dict[str, object]:
         """One candidate per sidecar, used to rank auto-pair targets.
 
         The candidate carries the workspace name, so it is gated exactly like
@@ -389,8 +418,8 @@ def build_browser_router(runtime: TrainerRuntime, deps: RouterDeps) -> APIRouter
         """
         bridge = _browser_bridge(runtime)
         _require_auto_pair_caller(request, bridge)
-        latest = runtime.latest_session()
-        if latest is None:
+        target_ws = _resolve_auto_pair_workspace(bridge, workspace_id)
+        if not target_ws:
             return {
                 "workspace_id": "",
                 "workspace_name": "",
@@ -398,10 +427,10 @@ def build_browser_router(runtime: TrainerRuntime, deps: RouterDeps) -> APIRouter
                 "last_host_focus_at": "",
             }
         return {
-            "workspace_id": latest.workspace_id,
-            "workspace_name": _workspace_display_name(runtime, latest.workspace_id, ""),
+            "workspace_id": target_ws,
+            "workspace_name": _workspace_display_name(runtime, target_ws, ""),
             "has_session": True,
-            "last_host_focus_at": bridge.host_focus_for(latest.workspace_id),
+            "last_host_focus_at": bridge.host_focus_for(target_ws),
         }
 
     def download_target(workspace_id: str) -> str:

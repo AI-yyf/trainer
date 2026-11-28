@@ -122,6 +122,7 @@ def select_active_skills(
     *,
     workspace_id: str = "",
     limit: int = MAX_SELECTED_SKILLS,
+    custom_skills: list[dict[str, Any]] | None = None,
 ) -> list[SelectedSkill]:
     """Deterministic condition-trigger matching over ACTIVE skills only."""
 
@@ -170,6 +171,58 @@ def select_active_skills(
                     body=_load_body(record),
                     matched_terms=matched_terms[:6],
                     workspace_id=str(getattr(record, "workspace_id", "") or ""),
+                ),
+            )
+        )
+    seen_ids = {item[2] for item in scored}
+    for custom in custom_skills or []:
+        if not isinstance(custom, dict) or custom.get("enabled") is False:
+            continue
+        cid = str(custom.get("id") or custom.get("skill_id") or "").strip()
+        cname = str(custom.get("name") or cid).strip()
+        if not cid or cid in seen_ids:
+            continue
+        raw_triggers = custom.get("triggers")
+        triggers: list[str] = []
+        if isinstance(raw_triggers, list):
+            triggers = [str(t).strip().lower() for t in raw_triggers if str(t).strip()]
+        elif isinstance(raw_triggers, str):
+            triggers = [t.strip().lower() for t in re.split(r"[,;、\n]+", raw_triggers) if t.strip()]
+        slash_id = f"${cid}".lower()
+        if slash_id not in triggers:
+            triggers.append(slash_id)
+        if cname and cname.lower() not in triggers:
+            triggers.append(cname.lower())
+        matched_terms = [term for term in triggers if term and term in message]
+        if matched_terms:
+            cscore = 100 + len(matched_terms)
+        else:
+            desc_tokens = [
+                t
+                for t in _TOKEN_SPLIT.split(str(custom.get("description") or "").lower())
+                if len(t) >= 4 and t not in _TOKEN_STOPWORDS
+            ]
+            matched_terms = [t for t in desc_tokens if t in message_tokens]
+            if not matched_terms:
+                continue
+            cscore = len(matched_terms)
+        body_text = str(custom.get("prompt") or custom.get("description") or "").strip()
+        if not body_text:
+            continue
+        seen_ids.add(cid)
+        scored.append(
+            (
+                cscore,
+                1,
+                cid,
+                SelectedSkill(
+                    skill_id=cid,
+                    name=cname or cid,
+                    kind="custom",
+                    permissions=[],
+                    body=body_text,
+                    matched_terms=matched_terms[:6],
+                    workspace_id=scope,
                 ),
             )
         )

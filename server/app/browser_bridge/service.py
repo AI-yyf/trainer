@@ -717,6 +717,11 @@ class BrowserBridgeService:
                 return ""
             return self._host_focus_at
 
+    def focused_workspace_id(self) -> tuple[str, str]:
+        """Return (workspace_id, focused_at) last reported by a live VS Code window."""
+        with self._lock:
+            return self._host_focus_workspace_id, self._host_focus_at
+
     # --------------------------------------------------------- auto pairing
 
     def issue_auto_credential(
@@ -1098,6 +1103,12 @@ class BrowserBridgeService:
         if not normalized:
             return
         self._publish_event(normalized, "library_changed", resource_id=str(resource_id or "").strip())
+
+    def notify_coach_turn(self, workspace_id: str, *, session_id: str = "") -> None:
+        normalized = str(workspace_id or "").strip()
+        if not normalized:
+            return
+        self._publish_event(normalized, "coach_turn", session_id=str(session_id or "").strip())
 
 
 _DRAFT_TEMPLATES: dict[str, dict[str, str]] = {

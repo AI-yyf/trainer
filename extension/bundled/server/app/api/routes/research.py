@@ -19,11 +19,32 @@ def build_research_router(
     service: ResearchOrchestratorService, provider_service: ProviderService | None = None
 ) -> APIRouter:
     # P1 #13 (§5): advance role transitions brief through the coach provider
-    # when one is wired; otherwise the orchestrator keeps its template path.
-    if provider_service is not None and getattr(provider_service, "has_api_key", False):
+    # whenever a usable key is configured (including hot-configured keys after startup).
+    def _provider_usable() -> bool:
+        return bool(
+            provider_service is not None
+            and (
+                (
+                    callable(getattr(provider_service, "has_usable_credential", None))
+                    and provider_service.has_usable_credential()
+                )
+                or getattr(provider_service, "has_api_key", False)
+            )
+        )
+
+    bound_provider: list[ProviderService | None] = [None]
+
+    def _sync_provider_briefing() -> None:
+        if provider_service is None or not _provider_usable():
+            return
+        if bound_provider[0] is provider_service:
+            return
         from ...research.briefing import ProviderRoleBriefing
 
         service.attach_role_briefing(ProviderRoleBriefing(provider_service))
+        bound_provider[0] = provider_service
+
+    _sync_provider_briefing()
     router = APIRouter(prefix="/research", tags=["research"])
 
     @router.post("/create")
@@ -185,6 +206,7 @@ def build_research_router(
 
     @router.post("/{project_id}/advance")
     def advance_research(project_id: str, payload: dict[str, Any] | None = None) -> dict[str, Any]:
+        _sync_provider_briefing()
         theme_id = payload.get("theme_id") if payload else None
         result = service.advance_research(project_id, theme_id=theme_id)
         if "error" in result:
@@ -193,6 +215,7 @@ def build_research_router(
 
     @router.post("/{project_id}/message")
     def send_message(project_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+        _sync_provider_briefing()
         message = payload.get("message", "")
         if not message:
             raise HTTPException(status_code=400, detail="Message is required")
@@ -204,6 +227,7 @@ def build_research_router(
     @router.post("/{project_id}/message/stream")
     async def send_message_stream(project_id: str, payload: dict[str, Any]):
         """Streaming research agent response via SSE."""
+        _sync_provider_briefing()
 
         async def generate():
             token_count = 0
@@ -228,7 +252,7 @@ def build_research_router(
                 elif "/status" in message.lower():
                     result = service.get_state(project_id)
                     response_text = json.dumps(result, indent=2)
-                elif provider_service and provider_service.has_api_key:
+                elif provider_service is not None and _provider_usable():
                     # Use LLM for streaming response
                     response_text = await _generate_streaming_agent_response(
                         project, message, provider_service

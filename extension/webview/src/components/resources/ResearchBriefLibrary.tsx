@@ -32,7 +32,7 @@ export function ResearchBriefLibrary({ briefs, language, resources, requestedBri
   const [label, findings, sourced, inferred, unverified, preparation, page, slide, line, ...sectionLabels] = COPY[language];
   const statuses = { sourced, inferred, unverified };
   return (
-    <details className="template-disclosure resource-briefs" data-research-briefs ref={list}>
+    <details className="template-disclosure resource-briefs" data-research-briefs data-resource-provenance="trainer_brief" ref={list}>
       <summary>{label} <span className="template-metadata">{briefs.length}</span></summary>
       <div className="resource-briefs__list">
         {briefs.map((brief) => (

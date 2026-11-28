@@ -129,6 +129,13 @@ def _record_coach_turn_event(
     except Exception as exc:
         logger.debug("Suppressed exception in core_shared: %s", exc)
         return
+    bridge = getattr(runtime, "browser_bridge", None)
+    notify = getattr(bridge, "notify_coach_turn", None)
+    if callable(notify):
+        try:
+            notify(workspace_id, session_id=session_id)
+        except Exception as exc:
+            logger.debug("Suppressed browser notify_coach_turn exception: %s", exc)
 
 
 def _card_generation_failure_response(exc: CardGenerationProviderFailure) -> HTTPException:

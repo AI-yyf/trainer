@@ -4134,6 +4134,7 @@ export function ResourcesWorkbenchView({
         className="resources-knowledge__tree"
         ref={treeRef}
         role="tree"
+        data-resource-provenance="original_source"
         aria-label={localize(language, "title")}
         onKeyDown={handleTreeKeyDown}
       >

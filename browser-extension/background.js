@@ -684,7 +684,11 @@ async function flushQueueLocked(options) {
   while (queue.length && !stop && capturePasses > 0) {
     capturePasses -= 1;
     const item = TrainerCapture.takeNextQueueItem(queue);
-    if (item.workspaceId && auth.workspaceId && item.workspaceId !== auth.workspaceId) {
+    const unscopedBlocked = !item.workspaceId && settings.allowUnscopedBind !== true;
+    const crossWorkspaceBlocked = Boolean(
+      item.workspaceId && auth.workspaceId && item.workspaceId !== auth.workspaceId
+    );
+    if (unscopedBlocked || crossWorkspaceBlocked) {
       await TrainerCapture.saveNotice(copy.queueWorkspaceChanged);
       queue = TrainerCapture.markQueueAttempt(
         queue,
@@ -794,7 +798,11 @@ async function flushQueueLocked(options) {
   while (drafts.length && !stop && draftPasses > 0) {
     draftPasses -= 1;
     const draft = TrainerCapture.takeNextDraft(drafts);
-    if (draft.workspaceId && auth.workspaceId && draft.workspaceId !== auth.workspaceId) {
+    const unscopedDraftBlocked = !draft.workspaceId && settings.allowUnscopedBind !== true;
+    const crossWorkspaceDraftBlocked = Boolean(
+      draft.workspaceId && auth.workspaceId && draft.workspaceId !== auth.workspaceId
+    );
+    if (unscopedDraftBlocked || crossWorkspaceDraftBlocked) {
       await TrainerCapture.saveNotice(copy.queueWorkspaceChanged);
       drafts = TrainerCapture.markDraftAttempt(
         drafts,
@@ -1406,17 +1414,9 @@ async function revokePairing() {
   await chrome.storage.local.set({
     [TrainerCapture.STORAGE_KEYS.autoPairDisabled]: true
   });
-  // Pending captures cannot be delivered without a credential; drop them so
-  // the badge does not keep counting forever after an explicit revoke, and
-  // clear the local capture records so a later re-capture is not short-
-  // circuited by the client-side duplicate hint.
-  // Queue mutations serialize with capture/flush (T-0041): a lockless save
-  // here would erase a capture enqueued while revoke was running.
-  await withQueueLock(async () => {
-    await TrainerCapture.saveQueue([]);
-    await TrainerCapture.saveDraftQueue([]);
-  });
-  await TrainerCapture.clearHistory();
+  // Preserve pending captures and drafts across revokePairing(): workspace
+  // fencing ensures items captured for workspace A cannot leak into B on
+  // re-pair, while re-pairing A resumes delivery without losing learner work.
   await recordConnection('unknown');
   await updateBadge();
   const message = remote.ok ? dict().pairRevokeDone : dict().pairRevokeLocalOnly;
@@ -1712,7 +1712,7 @@ const MESSAGE_HANDLERS = {
     });
   },
   'trainer:flush': async () => {
-    const result = await flushQueue({ notify: true });
+    const result = await flushQueue({ notify: true, allowUnscopedBind: true });
     return Object.assign({}, result, { state: await buildState() });
   },
   'trainer:queue-remove': async (message) => removeQueueEntry(message && message.clientCaptureId),

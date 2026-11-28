@@ -413,9 +413,19 @@ class AgenticExecutionMixin:
             )
 
             skill_registry = runtime_skill_registry(runtime_obj)
+            coach_defaults_ctx = (coach_context or {}).get("coach_defaults") if coach_context else None
+            custom_skills_ctx = (
+                coach_defaults_ctx.get("custom_skills")
+                if isinstance(coach_defaults_ctx, dict)
+                and isinstance(coach_defaults_ctx.get("custom_skills"), list)
+                else None
+            )
             if skill_registry is not None and str(message or "").strip():
                 selected_skills = select_active_skills(
-                    skill_registry, str(message), workspace_id=workspace_id
+                    skill_registry,
+                    str(message),
+                    workspace_id=workspace_id,
+                    custom_skills=custom_skills_ctx,
                 )
                 skill_guidance = build_skill_guidance_block(
                     selected_skills, workspace_id=workspace_id
@@ -1043,9 +1053,19 @@ class AgenticExecutionMixin:
             )
 
             skill_registry = runtime_skill_registry(runtime_obj)
+            coach_defaults_ctx = (coach_context or {}).get("coach_defaults") if coach_context else None
+            custom_skills_ctx = (
+                coach_defaults_ctx.get("custom_skills")
+                if isinstance(coach_defaults_ctx, dict)
+                and isinstance(coach_defaults_ctx.get("custom_skills"), list)
+                else None
+            )
             if skill_registry is not None and str(message or "").strip():
                 selected_skills = select_active_skills(
-                    skill_registry, str(message), workspace_id=workspace_id
+                    skill_registry,
+                    str(message),
+                    workspace_id=workspace_id,
+                    custom_skills=custom_skills_ctx,
                 )
                 skill_guidance = build_skill_guidance_block(
                     selected_skills, workspace_id=workspace_id

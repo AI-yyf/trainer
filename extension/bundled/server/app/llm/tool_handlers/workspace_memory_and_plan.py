@@ -2060,6 +2060,24 @@ async def _handle_invoke_skill(context: ToolContext, args: dict[str, Any]) -> di
                     "error": "skill_quarantined",
                     "detail": f"Skill {matched.skill_id!r} failed security review and cannot run.",
                 }
+            if not matched.active:
+                return {
+                    "ok": False,
+                    "error": "skill_disabled",
+                    "detail": f"Skill {matched.skill_id!r} is disabled and cannot run.",
+                }
+            if registry.review_is_stale(matched):
+                return {
+                    "ok": False,
+                    "error": "skill_review_stale",
+                    "detail": f"Skill {matched.skill_id!r} changed after review and must be re-approved.",
+                }
+            if matched.kind == "action" and not matched.reviewed:
+                return {
+                    "ok": False,
+                    "error": "skill_unreviewed",
+                    "detail": f"Action skill {matched.skill_id!r} requires approval before execution.",
+                }
             body = registry._load_body(matched)
             try:
                 registry.record_usage(

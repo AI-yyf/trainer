@@ -24,6 +24,31 @@ from .version_check import (
 )
 
 
+def classify_resource_provenance(item: Any) -> str:
+    """Separate immutable user sources from AI-generated briefs and learner notes."""
+    asset_type = str(
+        item.get("asset_type") or item.get("assetType")
+        if isinstance(item, dict)
+        else getattr(item, "asset_type", "")
+    ).strip().lower()
+    if asset_type in {"research_brief", "trainer_brief", "teaching_brief"}:
+        return "trainer_brief"
+    if asset_type in {"note", "learner_note", "reflection_note"}:
+        return "learner_note"
+    tags_raw = item.get("tags") if isinstance(item, dict) else getattr(item, "tags", None)
+    tags = {str(t).strip().lower() for t in (tags_raw or []) if str(t).strip()}
+    if "trainer_brief" in tags or "research_brief" in tags:
+        return "trainer_brief"
+    if "learner_note" in tags or "note" in tags:
+        return "learner_note"
+    kind = str(
+        item.get("kind") if isinstance(item, dict) else getattr(item, "kind", "")
+    ).strip().lower()
+    if kind in {"note", "learner_note"}:
+        return "learner_note"
+    return "original_source"
+
+
 def _canonical_version_bytes(document: CanonicalDocument) -> bytes:
     """Stable content identity for the Markdown body.
 

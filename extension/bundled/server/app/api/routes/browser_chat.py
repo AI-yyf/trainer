@@ -31,7 +31,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 
 from ..runtime import TrainerRuntime
 from ._deps import RouterDeps
-from .browser import _require_browser_credential
+from .browser import _browser_bridge, _require_browser_credential
 
 logger = logging.getLogger(__name__)
 
@@ -419,6 +419,68 @@ def build_browser_chat_router(runtime: TrainerRuntime, deps: RouterDeps) -> APIR
             payload=payload,
         )
 
+    @router.get("/events/stream")
+    async def browser_chat_events_stream(
+        request: Request,
+        once: bool = False,
+        max_events: int | None = None,
+    ) -> StreamingResponse:
+        """Bearer-authenticated workspace SSE push for the paired browser side panel."""
+        credential = _require_browser_credential(runtime, request)
+        scope = credential.workspace_id
+        bridge = _browser_bridge(runtime)
+
+        async def event_generator():
+            loop = asyncio.get_running_loop()
+            with bridge.subscribe_events(loop) as queue:
+                snapshot_payload = {
+                    "type": "snapshot",
+                    "workspace_id": scope,
+                    "drafts": bridge.pending_drafts(scope),
+                }
+                yield f"event: snapshot\ndata: {json.dumps(snapshot_payload, ensure_ascii=False)}\n\n"
+                if once:
+                    return
+                emitted = 0
+                event_limit = (
+                    max_events if isinstance(max_events, int) and max_events > 0 else None
+                )
+                while event_limit is None or emitted < event_limit:
+                    if await request.is_disconnected():
+                        break
+                    try:
+                        event = await asyncio.wait_for(queue.get(), timeout=20.0)
+                    except TimeoutError:
+                        if await request.is_disconnected():
+                            break
+                        yield ": keepalive\n\n"
+                        continue
+                    event_ws = str(event.get("workspace_id") or "").strip()
+                    if event_ws not in {scope, "*"}:
+                        continue
+                    frame_payload = {
+                        "type": "workspace_event",
+                        "kind": str(event.get("kind") or "updated"),
+                        "seq": event.get("seq") if isinstance(event.get("seq"), int) else 0,
+                        "workspace_id": scope,
+                        "session_id": str(event.get("session_id") or ""),
+                    }
+                    yield (
+                        "event: workspace_event\n"
+                        f"data: {json.dumps(frame_payload, ensure_ascii=False)}\n\n"
+                    )
+                    emitted += 1
+
+        return StreamingResponse(
+            event_generator(),
+            media_type="text/event-stream",
+            headers={
+                "Cache-Control": "no-cache",
+                "Connection": "keep-alive",
+                "X-Accel-Buffering": "no",
+            },
+        )
+
     @router.get("/sessions")
     async def browser_chat_sessions(request: Request) -> JSONResponse:
         credential = _require_browser_credential(runtime, request)
@@ -447,6 +509,16 @@ def build_browser_chat_router(runtime: TrainerRuntime, deps: RouterDeps) -> APIR
             },
         )
 
+    def _maybe_enable_agent_loop(workspace_id: str, payload: dict[str, Any]) -> None:
+        if "use_agent_loop" in payload:
+            return
+        provider_svc = (
+            runtime.workspace_provider_service(workspace_id)
+            or runtime.provider_service
+        )
+        if provider_svc is not None and provider_svc.supports_executable_tools():
+            payload["use_agent_loop"] = True
+
     @router.post("/message")
     async def browser_chat_message(request: Request) -> JSONResponse:
         credential = _require_browser_credential(runtime, request)
@@ -454,7 +526,7 @@ def build_browser_chat_router(runtime: TrainerRuntime, deps: RouterDeps) -> APIR
         payload = _normalize_message_payload(
             _browser_payload(credential.workspace_id, body, _MESSAGE_FIELDS + ("page_context", "pageContext"))
         )
-        payload["use_agent_loop"] = False
+        _maybe_enable_agent_loop(credential.workspace_id, payload)
         context = _page_context_text(payload)
         if context:
             payload["message"] = f"{payload['message'].strip()}\n\n{context}".strip()
@@ -474,7 +546,7 @@ def build_browser_chat_router(runtime: TrainerRuntime, deps: RouterDeps) -> APIR
             _browser_payload(credential.workspace_id, body, _MESSAGE_FIELDS + ("page_context", "pageContext"))
         )
         payload["stream"] = True
-        payload["use_agent_loop"] = False
+        _maybe_enable_agent_loop(credential.workspace_id, payload)
         context = _page_context_text(payload)
         if context:
             payload["message"] = f"{payload['message'].strip()}\n\n{context}".strip()

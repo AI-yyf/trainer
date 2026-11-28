@@ -27,6 +27,20 @@ const WEBVIEW_STATE_STORAGE_KEY = "trainer:sidepanel:webviewState";
 const SESSION_STORAGE_KEY = "trainer.sidepanel.session";
 const HOST_DEEP_LINK_BASE = "vscode://local.trainer-extension/";
 
+export function webviewStateStorageKey(workspaceId: string): string {
+  const cleaned = String(workspaceId || "").trim();
+  return cleaned && cleaned !== "browser-workspace"
+    ? `${WEBVIEW_STATE_STORAGE_KEY}:${cleaned}`
+    : WEBVIEW_STATE_STORAGE_KEY;
+}
+
+export function sessionStorageKey(workspaceId: string): string {
+  const cleaned = String(workspaceId || "").trim();
+  return cleaned && cleaned !== "browser-workspace"
+    ? `${SESSION_STORAGE_KEY}:${cleaned}`
+    : SESSION_STORAGE_KEY;
+}
+
 
 
 /**
@@ -329,6 +343,7 @@ export interface ChromeSidePanelPlatformAdapter {
 export interface CreateChromeSidePanelTransportOptions {
   initialPersistedState?: PersistedWorkbenchState;
   platform?: ChromeSidePanelPlatformAdapter;
+  enableEventStream?: boolean;
 }
 
 /**
@@ -363,6 +378,12 @@ export function createChromeSidePanelTransport(
   let latestBootstrap: BootstrapData | undefined;
   let activeStreamAbort: AbortController | null = null;
   let activeStreamId = "";
+  let eventStreamAbort: AbortController | null = null;
+  let eventStreamKey = "";
+  let eventStreamRefreshPending = false;
+  const shouldConnectEventStream =
+    options.enableEventStream === true ||
+    (options.enableEventStream !== false && !platform?.fetchFn);
 
   const nextSyncEnvelope = (workspaceId = activeWorkspaceId, sessionId = activeSessionId): WebviewSyncEnvelope => {
     const baseRevision = syncRevision;
@@ -478,14 +499,25 @@ export function createChromeSidePanelTransport(
     return { auth, needsPairing };
   };
 
-  const loadStoredSessionId = async (): Promise<string> => {
-    const stored = await getFromStorage({ [SESSION_STORAGE_KEY]: "" });
-    return String(stored[SESSION_STORAGE_KEY] ?? "").trim();
+  const loadStoredSessionId = async (workspaceId = activeWorkspaceId): Promise<string> => {
+    const key = sessionStorageKey(workspaceId);
+    const stored = await getFromStorage({ [key]: "" });
+    return String(stored[key] ?? "").trim();
   };
 
-  const saveStoredSessionId = async (sessionId: string): Promise<void> => {
+  const saveStoredSessionId = async (
+    sessionId: string,
+    workspaceId = activeWorkspaceId,
+  ): Promise<void> => {
     activeSessionId = sessionId;
-    await setInStorage({ [SESSION_STORAGE_KEY]: sessionId });
+    await setInStorage({ [sessionStorageKey(workspaceId)]: sessionId });
+  };
+
+  const stopWorkspaceEventStream = (): void => {
+    eventStreamAbort?.abort();
+    eventStreamAbort = null;
+    eventStreamKey = "";
+    eventStreamRefreshPending = false;
   };
 
   const emitOfflineBootstrap = async (needsPairing: boolean): Promise<void> => {
@@ -518,17 +550,33 @@ export function createChromeSidePanelTransport(
       return undefined;
     }
 
-    if (auth.workspaceId && auth.workspaceId !== activeWorkspaceId) {
+    const workspaceChanged = Boolean(auth.workspaceId && auth.workspaceId !== activeWorkspaceId);
+    const switchedBetweenRealWorkspaces =
+      workspaceChanged &&
+      activeWorkspaceId !== "" &&
+      activeWorkspaceId !== "browser-workspace";
+    if (workspaceChanged) {
       syncGeneration += 1;
       syncRevision = 0;
       activeWorkspaceId = auth.workspaceId;
+      activeSessionId = "";
+      stopWorkspaceEventStream();
+      const nextStateKey = webviewStateStorageKey(auth.workspaceId);
+      const storedWsState = await getFromStorage({ [nextStateKey]: null });
+      const rawWsState = storedWsState[nextStateKey];
+      if (rawWsState && typeof rawWsState === "object") {
+        persistedState = rawWsState as PersistedWorkbenchState;
+      } else if (switchedBetweenRealWorkspaces) {
+        persistedState = undefined;
+      }
     }
 
     const tab = await readPassiveActiveTab();
-    const targetSession =
-      optionsOverride?.createNewSession
-        ? ""
-        : (requestedSessionId ?? activeSessionId) || (await loadStoredSessionId());
+    const targetSession = optionsOverride?.createNewSession
+      ? ""
+      : workspaceChanged
+        ? await loadStoredSessionId(auth.workspaceId)
+        : (requestedSessionId ?? activeSessionId) || (await loadStoredSessionId(auth.workspaceId));
 
     try {
       let response: Response;
@@ -598,11 +646,73 @@ export function createChromeSidePanelTransport(
         sync: nextSyncEnvelope(auth.workspaceId, resolvedSession || "default"),
         payload,
       });
+      ensureWorkspaceEventStream(auth);
       return payload;
     } catch {
       await emitOfflineBootstrap(false);
       return undefined;
     }
+  };
+
+  const ensureWorkspaceEventStream = (auth: BrowserPairedAuth): void => {
+    if (!shouldConnectEventStream || listeners.size === 0 || !auth.baseUrl || !auth.credential) {
+      return;
+    }
+    const streamKey = `${auth.baseUrl}|${auth.workspaceId}|${auth.credential}`;
+    if (eventStreamAbort && eventStreamKey === streamKey) {
+      return;
+    }
+    stopWorkspaceEventStream();
+    const controller = new AbortController();
+    eventStreamAbort = controller;
+    eventStreamKey = streamKey;
+    void (async () => {
+      try {
+        const response = await doFetch(`${auth.baseUrl}/browser/chat/events/stream`, {
+          headers: {
+            Authorization: `Bearer ${auth.credential}`,
+            Accept: "text/event-stream",
+          },
+          cache: "no-store",
+          signal: controller.signal,
+        });
+        if (!response?.ok || !response.body || typeof response.body.getReader !== "function") {
+          return;
+        }
+        const reader = response.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = "";
+        while (!controller.signal.aborted) {
+          const { value, done } = await reader.read();
+          if (done) {
+            break;
+          }
+          buffer += decoder.decode(value, { stream: true });
+          let boundaryIndex = buffer.indexOf("\n\n");
+          while (boundaryIndex >= 0) {
+            const frameText = buffer.slice(0, boundaryIndex);
+            buffer = buffer.slice(boundaryIndex + 2);
+            if (frameText.includes("event: workspace_event") && !eventStreamRefreshPending) {
+              eventStreamRefreshPending = true;
+              queueMicrotask(() => {
+                eventStreamRefreshPending = false;
+                if (!controller.signal.aborted) {
+                  void fetchBootstrapSnapshot(activeSessionId || undefined);
+                }
+              });
+            }
+            boundaryIndex = buffer.indexOf("\n\n");
+          }
+        }
+      } catch {
+        // Offline or aborted streams stay silent; manual refresh/bootstrap recovers.
+      } finally {
+        if (eventStreamAbort === controller) {
+          eventStreamAbort = null;
+          eventStreamKey = "";
+        }
+      }
+    })();
   };
 
   const handleStreamingSend = async (
@@ -1242,7 +1352,7 @@ export function createChromeSidePanelTransport(
     getState: () => persistedState,
     setState: (next) => {
       persistedState = next;
-      void setInStorage({ [WEBVIEW_STATE_STORAGE_KEY]: next });
+      void setInStorage({ [webviewStateStorageKey(activeWorkspaceId)]: next });
     },
     postMessage: (message) => {
       void dispatchAction(message);
@@ -1301,9 +1411,13 @@ export function createChromeSidePanelTransport(
       chromeApi?.tabs?.onActivated?.addListener(handleTabSwitch);
       chromeApi?.tabs?.onUpdated?.addListener(handleTabUpdated);
       chromeApi?.storage?.onChanged?.addListener(handleStorageChanged);
+      if (currentAuth) {
+        ensureWorkspaceEventStream(currentAuth);
+      }
 
       return () => {
         listeners.delete(listener);
+        stopWorkspaceEventStream();
         chromeApi?.tabs?.onActivated?.removeListener(handleTabSwitch);
         chromeApi?.tabs?.onUpdated?.removeListener(handleTabUpdated);
         chromeApi?.storage?.onChanged?.removeListener(handleStorageChanged);
@@ -1321,8 +1435,17 @@ export async function installChromeSidePanelTransport(): Promise<WorkbenchHostTr
   if (typeof window !== "undefined") {
     window.__TRAINER_SURFACE__ = "browser-sidepanel";
   }
-  const stored = await storageGet({ [WEBVIEW_STATE_STORAGE_KEY]: null });
-  const rawState = stored[WEBVIEW_STATE_STORAGE_KEY];
+  const stored = await storageGet({
+    [AUTH_KEYS.workspaceId]: "",
+    [WEBVIEW_STATE_STORAGE_KEY]: null,
+  });
+  const storedWorkspaceId = String(stored[AUTH_KEYS.workspaceId] ?? "").trim();
+  const wsKey = webviewStateStorageKey(storedWorkspaceId);
+  let rawState = stored[WEBVIEW_STATE_STORAGE_KEY];
+  if (wsKey !== WEBVIEW_STATE_STORAGE_KEY) {
+    const wsStored = await storageGet({ [wsKey]: null });
+    rawState = wsStored[wsKey];
+  }
   const initialPersistedState =
     rawState && typeof rawState === "object"
       ? (rawState as PersistedWorkbenchState)

@@ -214,6 +214,69 @@ def build_coach_context(deps: CoachSupportDeps,
     )
     selected_teaching_assets = snapshot.selected_teaching_assets
     selected_teaching_asset_ids = [item.id for item in selected_teaching_assets if item.id]
+    prepared_briefs: list[dict[str, object]] = []
+    catalog_entries = getattr(getattr(memory, "asset_catalog", None), "entries", None) or []
+    candidate_assets = [
+        getattr(entry, "asset", None)
+        for entry in catalog_entries
+        if getattr(entry, "asset", None) is not None
+    ]
+    if not candidate_assets:
+        repo = getattr(deps.runtime, "repository", None)
+        if repo is not None:
+            owner_id = repo.ensure_default_local_owner().id
+            ws_scope = (
+                str(memory.workspace.get("workspace_id") or "").strip()
+                if isinstance(memory.workspace, dict)
+                else ""
+            )
+            for asset in repo.search_library_assets(
+                owner_id,
+                "",
+                asset_type="research_brief",
+                limit=10,
+            ):
+                if asset.scope != "project" or not ws_scope or asset.context_id == ws_scope:
+                    candidate_assets.append(asset)
+    for asset in reversed(candidate_assets):
+        asset_type = str(getattr(asset, "asset_type", "") or "").strip()
+        if asset_type not in {"research_brief", "trainer_brief"}:
+            continue
+        if str(getattr(asset, "status", "active") or "active") == "deleted":
+            continue
+        payload_obj = getattr(asset, "payload", None)
+        payload_dict = payload_obj if isinstance(payload_obj, dict) else {}
+        prepared_briefs.append(
+            {
+                "id": str(getattr(asset, "id", "") or ""),
+                "title": deps.language_aligned_context_text(
+                    getattr(asset, "title", "") or payload_dict.get("researchGoal") or "",
+                    response_language,
+                ),
+                "goal": deps.language_aligned_context_text(
+                    payload_dict.get("researchGoal") or payload_dict.get("research_goal") or "",
+                    response_language,
+                ),
+                "concepts": [
+                    str(c).strip()
+                    for c in (payload_dict.get("concepts") or [])[:6]
+                    if str(c).strip()
+                ],
+                "teaching_order": [
+                    str(step).strip()
+                    for step in (payload_dict.get("teachingOrder") or payload_dict.get("teaching_order") or [])[:5]
+                    if str(step).strip()
+                ],
+                "source_labels": [
+                    str(getattr(src, "label", "") or getattr(src, "ref", "") or "").strip()
+                    for src in (getattr(asset, "source_chain", None) or [])[:4]
+                    if str(getattr(src, "label", "") or getattr(src, "ref", "") or "").strip()
+                ],
+                "provenance": "trainer_brief",
+            }
+        )
+        if len(prepared_briefs) >= 3:
+            break
     workspace_understanding = (
         memory.workspace_understanding.model_dump() if memory.workspace_understanding else None
     )
@@ -591,6 +654,7 @@ def build_coach_context(deps: CoachSupportDeps,
         "principle_notes": principle_notes_payload,
         "selected_teaching_assets": [item.model_dump() for item in selected_teaching_assets],
         "selected_teaching_asset_ids": selected_teaching_asset_ids,
+        "prepared_briefs": prepared_briefs,
         "exercise_prompt": exercise_prompt_payload,
         "provider_mode": "background-embedded",
         "active_thread": active_thread,
