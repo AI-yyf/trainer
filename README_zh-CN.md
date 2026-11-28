@@ -4,18 +4,18 @@
 
 <img src="assets/banner.png" alt="Trainer —— 训练你的 AI · 与 AI 共同成长 · 人与 AI 共同成长的地方" width="100%" />
 
-**一个住进 VS Code 侧边栏的长期技术教练（从编程起步）。**
+**一个住进 VS Code 侧边栏的长期技术与跨学科智能教练。**
 
-**它会规划、会训练、会验证、会记住你——但绝不替你写生产代码。**
+**它在对话中自由讲透原理与代码实现，坚守代码仓库绝对只读边界，只把独立验证过的能力记为真正掌握。**
 
-**// 产出代码 ≠ 个人成长 // 验证 + 间隔复习 = 真正掌握**
+**// 工程跑通 ≠ 独立掌握 // 独立验证 + 间隔复习 = 真正成长**
 
 [English](README.md) · 简体中文 · [Español](README_es-ES.md) · [Français](README_fr-FR.md) · [Deutsch](README_de-DE.md) · [日本語](README_ja-JP.md) · [한국어](README_ko-KR.md) · [Português](README_pt-BR.md)
 
 [![Release](https://img.shields.io/badge/source-v1.6.4-1f6feb)](https://github.com/AI-yyf/trainer/blob/main/extension/package.json)
 [![License](https://img.shields.io/badge/license-MIT-3fb950)](LICENSE)
 [![Platforms](https://img.shields.io/badge/platforms-macOS%20arm64%20%C2%B7%20Linux%20x64%20%C2%B7%20Windows%20x64-8b949e)](#安装)
-[![Tests](https://img.shields.io/badge/tests-6%2C606%20cases-F59E0B)](#质量门禁)
+[![Tests](https://img.shields.io/badge/tests-4%2C462%20cases-F59E0B)](#质量门禁)
 [![i18n](https://img.shields.io/badge/i18n-8%20languages-A78BFA)](#i18n--八种语言)
 
 [为什么做](#为什么会有-trainer) ·
@@ -54,7 +54,7 @@
 - **精准训练**：通过内联练习卡片、原理深讲与推理型卡片，在真实工作流中刻意练习
 - **实证核验**：只在你的真实代码与测试跑通后才推进掌握度——口头上把 FastAPI 讲得再明白，文件没通过验证也不算数
 - **跨期记忆**：跨会话、跨项目、跨周记住你的薄弱点与突破，在 **FSRS 遗忘曲线** 临界点推送复习
-- **绝不代写生产代码**：你动手写、它来教与验，**人与 AI 共同成长**
+- **绝不越权改写项目**：可在对话中自由讲透原理与完整代码实现，但代码仓库 `<ProjectRoot>` 始终严格只读，且严格区分「工程跑通」与「独立掌握」
 
 **这套纪律并不止步于编程。** 同一套“先验证再推进”的闭环同样支持论文精读、架构推导与文理跨学科学习，各自走独立的核验逻辑与能力维度。
 
@@ -167,7 +167,7 @@ Trainer 的状态流直观教学法直接受技术博主 **[RethinkFun](https://
 ### ⑤ 事实锚定与解释质量保障
 
 - 确定性回复续接与纠偏守卫（`coaching_recovery.py` / `coaching_replies.py`）自动拦截空流、跨语言跑偏与异常网关响应
-- 非阻塞 5 维解释质量观测器持续监测“是否结合当前学习者上下文 / 是否锚定代码符号 / 是否违规直接代写 / 因果推导是否清晰”
+- 非阻塞 5 维解释质量观测器持续监测“是否结合当前学习者上下文 / 是否锚定代码符号 / 因果推导是否清晰”，在非闭卷考核模式下不限制完整讲解与代码示例
 
 ---
 
@@ -226,13 +226,13 @@ Trainer 的状态流直观教学法直接受技术博主 **[RethinkFun](https://
 
 | 维度 | Vibe Coding 工具 | 通用 AI Chat IDE | 记忆卡工具 | **Trainer** |
 |---|---|---|---|---|
-| 替你写生产代码 | ✅ | ✅ | ❌ | ❌（核心边界） |
+| 直接改动用户代码仓 | ✅ | ✅ | ❌ | ❌（`<ProjectRoot>` 绝对只读） |
 | 真实代码与测试门禁 | ❌ | ❌ | ❌ | ✅ 本地沙箱 + Testing API + Remote-SSH |
 | 跨会话/跨周持久记忆 | ⚠️ 受限于上下文 | ⚠️ 简单摘要 | ✅ | ✅ SQLite + Qdrant 统一存于 `<LibraryRoot>` |
 | 保持用户 git 仓库干净 | ⚠️ 易混入产物 | ⚠️ | 不适用 | ✅ 唯一 `<LibraryRoot>`，源码仓零写入 |
 | FSRS 遗忘曲线调度 | ❌ | ❌ | ✅ | ✅ 支持心流防打断 |
 | 权限与远端安全分级 | ❌ | ⚠️ 仅基础信任弹窗 | ❌ | ✅ 六级权限阶梯 + 远端越权硬锁 |
-| 开源测试保障规模 | 闭源 | 闭源 | 闭源 | ✅ **4,314 个单元/集成用例 + 105 个 E2E 用例** |
+| 开源测试保障规模 | 闭源 | 闭源 | 闭源 | ✅ **4,357 个单元/集成用例 + 105 个 E2E 用例** |
 | 完整多语言适配 | ⚠️ | ⚠️ | ⚠️ | ✅ **8 语言**全量 CI 完整性守卫 |
 
 > 其他工具让你“交付得更快”；**Trainer 让你“真的会写了”。**
@@ -316,14 +316,14 @@ Trainer 的状态流直观教学法直接受技术博主 **[RethinkFun](https://
 
 | 目录 | 职责内容 | 实测规模 |
 |---|---|---|
-| `extension/src/` | VS Code 宿主：命令注册、钥匙串 Provider、WorkspaceGateway、Sidecar 进程管理 | `79` 个 TS 文件（约 `53,286` 行） |
-| `extension/webview/src/` | React 工作台：两入口一对话、学习抽屉、唯一输入框、Shiki/KaTeX/Mermaid、8 语言文案 | `233` 个 TS/TSX + `53` CSS（约 `120,507` 行） |
-| `extension/tests/` | `node:test` 测试集：宿主行为、共享治理、i18n 完整性、浏览器采集、权限安全 | `161` 个文件 · **`1,460` 个用例** |
-| `server/app/` | FastAPI 后端：ReAct 代理、RethinkFun 内核、记忆/FSRS、文档解析、沙箱验证、权限门控 | `234` 个 Python 文件（约 `178,520` 行） |
-| `server/tests/` | 后端 `pytest` 测试集：API 路由、教学内核、FSRS/记忆、5 协议、安全隔离 | `92` 个文件 · **`2,854` 个收集用例** |
-| `shared/src/` | 宿主、Webview 与测试共用的确定性治理纯函数与协议定义 | `77` 个模块（约 `30,414` 行 · `523` 导出符号） |
-| `remote-extension/src/` | Remote-SSH 远端伴侣扩展（`extensionKind: ["workspace"]`） | `2` 个 TS 文件（`746` 行） |
-| `browser-extension/` | Chromium MV3 快速采集弹窗、离线投递队列、右键菜单与 Side Panel 对话端 | `9` 个源码文件（`7,245` 行） |
+| `extension/src/` | VS Code 宿主：命令注册、钥匙串 Provider、WorkspaceGateway、Sidecar 进程管理 | `78` 个 TS 文件（`54,968` 行） |
+| `extension/webview/src/` | React 工作台：两入口一对话、学习抽屉、唯一输入框、Shiki/KaTeX/Mermaid、8 语言文案 | `281` 个 TS/TSX/CSS 文件（`122,879` 行） |
+| `extension/tests/` | `node:test` 测试集：宿主行为、共享治理、i18n 完整性、浏览器采集、权限安全 | `161` 个文件 · **`1,465` 个用例** |
+| `server/app/` | FastAPI 后端：ReAct 代理、RethinkFun 内核、记忆/FSRS、文档解析、沙箱验证、权限门控 | `315` 个 Python 文件（`192,626` 行） |
+| `server/tests/` | 后端 `pytest` 测试集：API 路由、教学内核、FSRS/记忆、5 协议、安全隔离 | `101` 个文件 · **`2,892` 个收集用例** |
+| `shared/src/` | 宿主、Webview 与测试共用的确定性治理纯函数与协议定义 | `64` 个模块（`20,085` 行） |
+| `remote-extension/src/` | Remote-SSH 远端伴侣扩展（`extensionKind: ["workspace"]`） | `2` 个 TS 文件（`766` 行） |
+| `browser-extension/` | Chromium MV3 快速采集弹窗、离线投递队列、右键菜单与 Side Panel 对话端 | `6` 个源码文件（`5,681` 行） |
 | `extension/bundled/` | 随 VSIX 打包的冻结 Python sidecar 二进制与 `trainer-workspace-companion.vsix` | 约 `270 MB` |
 
 ### 统一快照契约（`WorkbenchSnapshot`）
@@ -349,12 +349,12 @@ Trainer 的状态流直观教学法直接受技术博主 **[RethinkFun](https://
 
 | 门禁 | 实测覆盖与结果 | 执行命令 |
 |---|---|---|
-| **后端测试 (`pytest`)** | **92 个文件 · 2,854 个测试用例** | `npm run test:server` |
-| **前端与共享 (`node:test`)** | **161 个文件 · 1,460 个测试**（`1,460` 通过，`0` 跳过，`0` 失败） | `npm run test:extension` |
+| **后端测试 (`pytest`)** | **101 个文件 · 2,892 个测试用例** | `npm run test:server` |
+| **前端与共享 (`node:test`)** | **161 个文件 · 1,465 个测试**（`1,465` 通过，`0` 失败） | `npm run test:extension` |
 | **静态 lint 与类型检查** | `ruff check`（0 错）· `pyright`（0 错，覆盖 `server/app` 与 `server/tests`）· CSS 节分段 + `tsc -b`（0 错） | `npm run check && npm run verify:server-pyright` |
 | **UI 几何门禁** | 唯一输入框主权、两入口壳层、无溢出校验（`340/420/460px` × 深浅色 × 中英） | `npm run verify:ui-geometry` |
 | **i18n 完整性门禁** | **194** 处 `appUiCopy` + **196** 处 `settingsText` + **273** 处 `hostCommandCopy` 覆盖 **8 语言**（0 缺失 / 0 串文） | `npm run verify:i18n` |
-| **文案词汇与凭据安全** | **53** 份 UI 文件零内部黑话泄露 · **5,296** 份文件扫描零明文密钥泄露 | `npm run verify:copy-vocabulary && npm run verify:credentials` |
+| **文案词汇与凭据安全** | **53** 份 UI 文件零内部黑话泄露 · **5,390** 份文件扫描零明文密钥泄露 | `npm run verify:copy-vocabulary && npm run verify:credentials` |
 | **E2E 与 Remote-SSH** | **6** 个 Playwright E2E 测试集（`105` 条测试，本地全部通过）+ 真实 sidecar 矩阵与 Ubuntu Remote-SSH L2（`20/20`，最后实测于 2026-11-22） | `npm run test:experience-matrix` · `npm run test:remote-ssh-e2e` |
 | **CI 跨平台发布构建** | **三大原生桌面目标**：`win32-x64`、`darwin-arm64`、`linux-x64`（Windows/Linux ARM64 暂未提供 CI 构建证明） | `.github/workflows/release.yml` |
 
@@ -407,6 +407,6 @@ Trainer 的状态流直观教学法直接受技术博主 **[RethinkFun](https://
 
 **// 训练你的 AI · 与 AI 共同成长**
 
-`v1.6.4` · 由咖啡、FSRS、RethinkFun 状态流教学内核、4,419 个自动化测试，以及一颗拒绝替你写代码的心共同构筑。
+`v1.6.4` · 由咖啡、FSRS、RethinkFun 状态流教学内核、4,462 个自动化测试，以及「教学不设限、项目仓零改写、掌握不造假」的教练纪律共同构筑。
 
 </div>

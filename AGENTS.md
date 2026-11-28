@@ -11,7 +11,7 @@ Trainer is a VS Code learning coach built on a **Pi-inspired minimal runtime spi
 2. **Pi-Style Harness & Prompt Discipline**:
    - The session-invariant prefix (`build_static_coaching_prefix`, defined in `server/app/llm/prompt_domains/messages_and_turn_signals.py` and re-exported by `llm/prompts.py`) sits at byte 0 of `messages[0]` so LLM Prompt KV Caches stay warm across turns and skill activations.
    - `server/app/llm/harness.py` & `server/app/llm/agent_loop.py` split tool outputs into `{ llm_content, ui_details }`, apply 65%/35% Head+Tail truncation, feed real 4-protocol `ProviderUsage` (`OpenAI`, `Responses`, `Anthropic`, `Gemini`) into compaction, and support mid-batch `steering` interruption.
-   - Streaming paths hold back only an 8/12-character tail (`_stream_holdback_chars` in `llm/coaching_replies.py`: 8 for Chinese, 12 otherwise) so truncation retries stay invisible while deltas stream live; tail checks are O(1) across `auto`, `guided`, `balanced`, and `direct` modes.
+   - Streaming paths keep only minimal safety holdback for incomplete tokens/tags (`_stream_holdback_chars` in `llm/coaching_replies.py`: 8 for Chinese, 12 otherwise), while normal teaching responses freely show full derivations and code and only explicit `closed_book` recall turns withhold spoilers.
 3. **Lean Frontend & Bundled Sidecar Parity**:
    - `extension/webview/tsconfig.json` compiles the full `src/` tree (`"include": ["src"]`).
    - Browser-only preview mocks (`browserSidecar.ts` / `browserPreviewHarness.ts`) are reachable only through separate Vite entries (`vscode-preview.html`, the side panel, the test entry), never from the VS Code webview entry; `.vscodeignore` keeps their chunks out of the VSIX.

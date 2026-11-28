@@ -6,16 +6,16 @@
 
 **A long-term coding & learning coach living in your VS Code sidebar.**
 
-**It plans, drills, verifies, and remembers across sessions — and refuses to write your production code for you.**
+**It teaches freely in chat, keeps your project repo strictly read-only, verifies against real code, and only counts independent mastery.**
 
-**// Output ≠ Growth // Verify + Recall = Growth**
+**// Engineering Pass ≠ Independent Mastery // Verify + Recall = Growth**
 
 English · [简体中文](README_zh-CN.md) · [Español](README_es-ES.md) · [Français](README_fr-FR.md) · [Deutsch](README_de-DE.md) · [日本語](README_ja-JP.md) · [한국어](README_ko-KR.md) · [Português](README_pt-BR.md)
 
 [![Release](https://img.shields.io/badge/source-v1.6.4-1f6feb)](https://github.com/AI-yyf/trainer/blob/main/extension/package.json)
 [![License](https://img.shields.io/badge/license-MIT-3fb950)](LICENSE)
 [![Platforms](https://img.shields.io/badge/platforms-macOS%20arm64%20%C2%B7%20Linux%20x64%20%C2%B7%20Windows%20x64-8b949e)](#installation)
-[![Tests](https://img.shields.io/badge/tests-6%2C606%20cases-F59E0B)](#quality-gates)
+[![Tests](https://img.shields.io/badge/tests-4%2C462%20cases-F59E0B)](#quality-gates)
 [![i18n](https://img.shields.io/badge/i18n-8%20languages-A78BFA)](#i18n--eight-languages)
 
 [Why Trainer](#why-trainer-exists) ·
@@ -56,7 +56,7 @@ It is not a chat wrapper — it is a coach with memory, a curriculum, and an exa
 - It **trains** you with flashcards, theory drills, and inline scenario exercises grounded in your real project
 - It **verifies** mastery against your actual code — talking about FastAPI counts for nothing until your current file proves it
 - It **remembers** you across sessions, projects, and weeks, scheduling reviews on the **FSRS** forgetting curve
-- It **never writes production code for you** — you write, it teaches, **you grow together**
+- It **never edits your repository for you** — it teaches freely in chat (including full explanations and code), keeps `<ProjectRoot>` strictly read-only, and separates guided/demonstrated engineering passes from independent mastery
 
 **And the discipline travels beyond code.** The same "verify first" loop covers close reading, concept lectures, and literature/language study via dedicated verifier packs and capability dimensions rather than disguised code checks.
 
@@ -173,7 +173,7 @@ The coach inspects open files, diagnostics, and project structure on your behalf
 Replies are continuously checked against conversation context and code facts so coaching stays truthful:
 
 - Deterministic reply continuity & recovery guards (`server/app/llm/coaching_recovery.py`, `coaching_replies.py`) catch empty streams, broken payloads, language drift, and provider errors cleanly
-- Non-gating 5-dimension explanation quality scorer monitors learner-anchoring, symbol grounding, no-solution-dumping discipline, and causal clarity without faking teaching metrics
+- Non-gating 5-dimension explanation quality scorer monitors learner-anchoring, symbol grounding, and causal clarity without penalizing complete explanations outside closed-book recall checks
 
 ---
 
@@ -232,13 +232,13 @@ Trainer brings its full coaching and verification loop to remote Linux/SSH works
 
 | Dimension | Vibe Coding Tools | Chat IDEs | Flashcard Apps | **Trainer** |
 |---|---|---|---|---|
-| Writes code for you | ✅ | ✅ | ❌ | ❌ (intentional boundary) |
+| Modifies your repo files | ✅ | ✅ | ❌ | ❌ (strict read-only `<ProjectRoot>`) |
 | Verifies mastery against real code | ❌ | ❌ | ❌ | ✅ local sandbox + VS Code Testing + Remote-SSH |
 | Persists across sessions & restarts | ⚠️ window context | ⚠️ summaries | ✅ | ✅ SQLite + Qdrant under `<LibraryRoot>` |
 | Keeps your git repo untouched | ⚠️ mixes artifacts | ⚠️ | n/a | ✅ single `<LibraryRoot>`, zero repo writes |
 | Spaced repetition on FSRS | ❌ | ❌ | ✅ | ✅ with live-flow review suppression |
 | Workspace permission model | ❌ | ⚠️ basic trust | ❌ | ✅ 6-tier ladder + hard Remote-SSH write lock |
-| Open automated test suite | closed | closed | closed | ✅ **4,314 unit/integration + 105 E2E cases** |
+| Open automated test suite | closed | closed | closed | ✅ **4,357 unit/integration + 105 E2E cases** |
 | Localization | ⚠️ | ⚠️ | ⚠️ | ✅ **8 languages** verified by CI completeness gate |
 
 > Other tools help you produce code faster; **Trainer makes sure you actually own what you build.**
@@ -322,14 +322,14 @@ Trainer brings its full coaching and verification loop to remote Linux/SSH works
 
 | Directory | Contents | Measured Size |
 |---|---|---|
-| `extension/src/` | VS Code Extension Host: commands, SecretStorage providers, WorkspaceGateway, SidecarProcessManager | `79` TS files (~`53,286` lines) |
-| `extension/webview/src/` | React workbench: Two Destinations, Learning Drawer, Single Composer, Shiki/KaTeX/Mermaid, 8 locales | `233` TS/TSX + `53` CSS files (~`120,507` lines) |
-| `extension/tests/` | Node test suite (`node:test`): host, webview governance, i18n, browser-capture, security | `324` files · **`2,470` tests** |
-| `server/app/` | FastAPI sidecar: agent loop, RethinkFun pedagogy, memory/FSRS, ingest, evaluator, authority | `234` Python files (~`178,520` lines) |
-| `server/tests/` | Backend `pytest` suite covering API routes, pedagogy, memory, provider transport, authority | `301` files · **`4,300` collected tests** |
-| `shared/src/` | Shared deterministic TypeScript governance & protocol modules reused across Host, Webview & Tests | `77` files (~`30,414` lines · `523` exports) |
-| `remote-extension/src/` | Remote-SSH Companion (`extensionKind: ["workspace"]`) for remote file & verification ops | `2` TS files (`746` lines) |
-| `browser-extension/` | Chrome/Edge MV3 Capture popup, offline queues, context menus, and Side Panel client | `9` files (`7,245` lines) |
+| `extension/src/` | VS Code Extension Host: commands, SecretStorage providers, WorkspaceGateway, SidecarProcessManager | `78` TS files (`54,968` lines) |
+| `extension/webview/src/` | React workbench: Two Destinations, Learning Drawer, Single Composer, Shiki/KaTeX/Mermaid, 8 locales | `281` TS/TSX/CSS files (`122,879` lines) |
+| `extension/tests/` | Node test suite (`node:test`): host, webview governance, i18n, browser-capture, security | `161` files · **`1,465` tests** |
+| `server/app/` | FastAPI sidecar: agent loop, RethinkFun pedagogy, memory/FSRS, ingest, evaluator, authority | `315` Python files (`192,626` lines) |
+| `server/tests/` | Backend `pytest` suite covering API routes, pedagogy, memory, provider transport, authority | `101` files · **`2,892` collected tests** |
+| `shared/src/` | Shared deterministic TypeScript governance & protocol modules reused across Host, Webview & Tests | `64` files (`20,085` lines) |
+| `remote-extension/src/` | Remote-SSH Companion (`extensionKind: ["workspace"]`) for remote file & verification ops | `2` TS files (`766` lines) |
+| `browser-extension/` | Chrome/Edge MV3 Capture popup, offline queues, context menus, and Side Panel client | `6` source files (`5,681` lines) |
 | `extension/bundled/` | Frozen PyInstaller sidecar runtime & bundled `trainer-workspace-companion.vsix` | ~`270 MB` |
 
 ### Canonical Snapshot Contract (`WorkbenchSnapshot`)
@@ -355,12 +355,12 @@ All primary state-carrying HTTP routes return the canonical **`WorkbenchSnapshot
 
 | Gate | Scope & Verified Result | Command |
 |---|---|---|
-| **Server Tests (`pytest`)** | **92 files · 2,854 tests** | `npm run test:server` |
-| **Extension & Shared (`node:test`)** | **161 files · 1,460 tests** (`1,460` passed, `0` skipped, `0` failed) | `npm run test:extension` |
+| **Server Tests (`pytest`)** | **101 files · 2,892 tests** | `npm run test:server` |
+| **Extension & Shared (`node:test`)** | **161 files · 1,465 tests** (`1,465` passed, `0` failed) | `npm run test:extension` |
 | **Static Analysis & Types** | `ruff check` (`0` errors) · `pyright` (`0` errors, over `server/app` **and** `server/tests`) · CSS + `tsc -b` (`0` errors) | `npm run check && npm run verify:server-pyright` |
 | **UI Geometry Matrix** | Single composer sovereignty, 2-destination shell, overflow checks (`340/420/460px`, dark/light, zh/en) | `npm run verify:ui-geometry` |
 | **i18n Completeness Gate** | **194** `appUiCopy` + **196** `settingsText` + **273** `hostCommandCopy` call sites across **8 languages** (`0` missing / `0` leaks) | `npm run verify:i18n` |
-| **Copy Vocabulary & Secrets** | **53** UI copy files clean (`0` internal jargon violations) · **5,296** repo files clean (`0` plaintext credentials) | `npm run verify:copy-vocabulary && npm run verify:credentials` |
+| **Copy Vocabulary & Secrets** | **53** UI copy files clean (`0` internal jargon violations) · **5,390** repo files clean (`0` plaintext credentials) | `npm run verify:copy-vocabulary && npm run verify:credentials` |
 | **Playwright E2E & Remote-SSH** | **6** Playwright spec files (`105` test cases, all passing locally) · Real-Sidecar Experience Matrix and Ubuntu Remote-SSH L2 (`20/20`) last verified 2026-11-22 | `npm run test:experience-matrix` · `npm run test:remote-ssh-e2e` |
 | **CI Release Targets** | **3 native targets**: `win32-x64`, `darwin-arm64`, `linux-x64` (Windows/Linux ARM64 not yet CI-verified) | `.github/workflows/release.yml` |
 
@@ -413,6 +413,6 @@ Verified cleanly by `npm run verify:i18n` with automated locale leak and missing
 
 **// Train Your AI · Grow With Your AI**
 
-`v1.6.4` · Made with coffee, FSRS, RethinkFun state-flow pedagogy, 4,419 automated tests, and a coach that refuses to write your code for you.
+`v1.6.4` · Made with coffee, FSRS, RethinkFun state-flow pedagogy, 4,462 automated tests, and a coach that teaches freely without ever modifying your repository.
 
 </div>

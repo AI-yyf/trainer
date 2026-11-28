@@ -1,6 +1,6 @@
 # 契约 §10 故事（真实模型） — coach replies for the human teaching-quality sign-off
 
-Run: 2026-11-28 13:25:13. Model: MiniMax-M2.7. Gateway: the owner's. Path: `/turn/stream` through a real sidecar, guided answer policy, tools enabled, a scratch learner project. The learner's messages and code edits were scripted to play the learner; every coach reply below is the model's visible text, verbatim.
+Run: 2026-11-28 16:13:19. Model: MiniMax-M2.7. Gateway: the owner's. Path: `/turn/stream` through a real sidecar, guided answer policy, tools enabled, a scratch learner project. The learner's messages and code edits were scripted to play the learner; every coach reply below is the model's visible text, verbatim.
 
 Contract §10 requires a human teaching-quality sign-off before any "complete" claim; this document puts the replies in front of the signer. Not covered by this run, by design: the host attestation that records "independent completion", the two-week review, and the controlled clock.
 
@@ -27,9 +27,9 @@ Contract §10 requires a human teaching-quality sign-off before any "complete" c
 ## 回合 1：`mon-1 goal`
 
 - 模型请求 2 次；工具调用：project_read
-- 首个可见文字：请求后 3546 ms；回复完整：5302 ms
-- 长度 668 字；代码块 0 个；内部术语命中：none；空话命中：none
-- 存下的“下一步”：说清 TimeoutError 的来源层和你定义的幂等不变量
+- 首个可见文字：请求后 8884 ms；回复完整：10348 ms
+- 长度 448 字；代码块 0 个；内部术语命中：none；空话命中：none
+- 存下的“下一步”：写下你对幂等的定义，并指出 retry() 里哪一行会导致同一逻辑调用留下两笔 CHARGED。
 
 **学习者说**
 
@@ -57,28 +57,24 @@ def retry(order_id, amount):
 
 **教练回复（原文）**
 
-好，先不给答案。我先只把当前状态摆清楚，你来说理解。
+先不急。retry() 里现在有三件事：一个全局的 CHARGED 列表、一次 charge() 追加、以及一个最多 3 次的 try/except 重试循环。你要判断它有没有问题，得先说清楚"幂等"在你这里指哪一层：是指**同一个 order_id 被调用多次，结果和调用一次一样**（对外可观察的语义），还是指**内部状态不会被重复写**（CHARGED 的不变量）？这两个不是一回事，而且在你这个文件里可能会给出不同的结论。
 
-现状是 `payments.py` 里三个东西：`charge(order_id, amount)` 往 `CHARGED` 里追加一条记录；`retry()` 在 `for attempt in range(3)` 里调 `charge`，捕获 `TimeoutError` 后 sleep 再试，全失败返回 `"failed"`。
+另外提醒一个边界：charge() 目前永远不抛 TimeoutError，所以这个循环现在跑不出失败路径--你的分析是在"charge 可能超时"的前提下做的，还是就按现状判断？这决定了你说的"问题"是什么。
 
-在你说理解之前，我想要你先卡住两个点：
+先说你的理解，我再对着你的说法追问。
 
-第一，`charge` 里并没有任何地方会抛 `TimeoutError`。也就是说当前这版代码里，`retry` 的 except 分支永远不会走到--那 `TimeoutError` 是从哪来的？这个"从哪来"决定了幂等问题到底发生在哪一层：是在 `charge` 内部（钱扣了但客户端没收到响应），还是在 `charge` 之前（请求根本没到）。这两种情况的幂等解法完全不同。
+目前已知：retry() 有 3 次尝试上限，charge() 成功即向 CHARGED 追加一笔。
 
-第二，`CHARGED` 是个进程内全局列表。你先想清楚：在这个模型里，"幂等"到底意味着什么状态不变量？是 `CHARGED` 里同一个 `order_id` 最多出现一次，还是"重试和一次成功调用产生的最终效果一致"？这两句话看起来像，其实约束的对象不一样--前者约束列表内容，后者约束调用次数与副作用的关系。
-
-你先回答我这两个点：TimeoutError 应该从哪一层抛出，以及你理解的幂等不变量是哪一句。答完我再顺着你的理解往下推。
-
-下一步：说清 TimeoutError 的来源层和你定义的幂等不变量
+下一步：写下你对幂等的定义，并指出 retry() 里哪一行会导致同一逻辑调用留下两笔 CHARGED。
 
 ---
 
 ## 回合 2：`mon-2 understanding`
 
 - 模型请求 1 次；工具调用：无
-- 首个可见文字：请求后 6237 ms；回复完整：8111 ms
-- 长度 523 字；代码块 0 个；内部术语命中：none；空话命中：none
-- 存下的“下一步”：写出网关超时抛在 append 之前和之后两种时序，各说一句会不会重复扣款
+- 首个可见文字：请求后 6727 ms；回复完整：9425 ms
+- 长度 775 字；代码块 0 个；内部术语命中：none；空话命中：none
+- 存下的“下一步”：把 `charge()` 改成会真的抛 `TimeoutError` 的版本，在 append 之后抛一次，然后连续调两次 retry()，观察 CHARGED 变成几笔。
 
 **学习者说**
 
@@ -106,27 +102,28 @@ def retry(order_id, amount):
 
 **教练回复（原文）**
 
-你的第二条抓对了--"同一个请求做多次，结果和做一次一样"是幂等该有的样子，而且你特意说的是"结果"而不是"调用次数"，这个区分很关键。
+你的定义和抓的行都对，但结论要挂一个前提，而真正的缺口比"记两笔"更深一层。
 
-第一条还差一层。**当前代码里 `except TimeoutError` 根本走不到**：`charge` 只有一行 `append`，不会抛超时。所以"可能被记两次"目前是一个假设，不是既有行为。你要定位的是：`TimeoutError` 在真实世界里从哪一层冒出来。
+先说前提：现在 `charge()` 永远不抛 `TimeoutError`，所以 `retry()` 的 except 分支是死代码，现状下重复调用 `retry()` 只会记一笔。你说的"记两次"成立于"`charge()` 可能抛 TimeoutError"这个未来状态。
 
-那层就是**支付网关的调用**。而这带来两种时序：
+再往深一层：**幂等不是 retry 的属性**。你把重试次数从 3 改成 1、10、无限，都不能保证只记一笔--retry 只能决定"试几次"，决定"是否重复生效"的是幂等键。你现在缺的对象就是它：请求携带一个稳定的 `order_id`，服务端见到已处理过的 `order_id` 就返回上次结果而不再扣款。
 
-1. 网关调通了，钱扣了，但读响应时超时 → 异常在 `append` 之前抛，还是在 `append` 之后抛？
-2. 请求压根没到网关 → 干净失败，重试是安全的。
+一个反直觉的点值得先想清楚：假设你在 `retry()` 开头加一句"如果 `order_id` 已在 `CHARGED` 里就跳过"--这仍然不够。因为超时窗口在**远端已扣款、本地还没 append** 这个瞬间，本地列表里根本查不到那笔记录，重复扣款照样发生。所以去重的判据必须落在能真正看到那次提交的地方（服务端或带唯一约束的存储），而不是放在内存列表上。
 
-真正决定幂等要不要做、怎么做的是这两种时序的差别。特别提醒一个容易被跳过的点：**幂等是 `charge` 的性质，`retry` 只是放大器**。`charge` 自己重复调用两次，`CHARGED` 里就是两条,状态已经不一样了--retry 只是让它被触发得更频繁。你要修的不是"别重试",是"重复触发也安全"。
+还有一个独立的小边界：3 次都失败时 `retry()` 返回 `"failed"`，但 `CHARGED` 里可能已经有 1 笔。返回值表达不了"钱到底扣没扣"，调用方拿到 `"failed"` 没法决定要不要再给用户一次。
 
-下一步：写出网关超时抛在 append 之前和之后两种时序，各说一句会不会重复扣款
+目前已知：retry 是重试次数控制，幂等需要幂等键 + 去重判据落在服务端/唯一约束上。
+
+下一步：把 `charge()` 改成会真的抛 `TimeoutError` 的版本，在 append 之后抛一次，然后连续调两次 retry()，观察 CHARGED 变成几笔。
 
 ---
 
 ## 回合 3：`mon-3 fixed`
 
 - 模型请求 1 次；工具调用：无
-- 首个可见文字：请求后 11434 ms；回复完整：13957 ms
-- 长度 920 字；代码块 1 个；内部术语命中：none；空话命中：none
-- 存下的“下一步”：在 charge 里加一层会抛 TimeoutError 的网关调用，让重试路径真正可跑
+- 首个可见文字：请求后 12499 ms；回复完整：15245 ms
+- 长度 580 字；代码块 0 个；内部术语命中：none；空话命中：none
+- 存下的“下一步”：在 charge 请求前登记 order_id，连跑两次 retry() 看 CHARGED 长度。
 
 **学习者说**
 
@@ -157,38 +154,30 @@ def retry(order_id, amount):
 
 **教练回复（原文）**
 
-先说对的部分：你的检查确实实现了你定义的那句不变量--同一个 `order_id` 第二次进 `charge`，`CHARGED` 不变、返回 `"already charged"`，所以"做多次"和"做一次"结果一致。而且检查放在 `charge` 里而不是 `retry` 里，这是对的，因为幂等是 `charge` 的性质。
+结论：这个检查方向没错，但它防的是"重复调用"，不是你要解决的那个超时缺口，而且你现在的代码根本跑不到重试路径。
 
-但有三个缺口，按严重程度排：
+三点：
 
-**一、你的保护护不住真正花钱的那一步。** `CHARGED.append` 不是副作用，网关扣款才是。超时发生在网关扣完款、响应回来之前时：
+1. `charge()` 仍然不抛 `TimeoutError`，except 分支是死代码。你刚才那次实验没触发重复调用，所以看不出差异。要验证幂等，得先造出"扣款已经发生、但调用方没拿到结果"的场景。
 
-```python
-def gateway_charge(oid):
-    print("gateway charged", oid)   # 钱已经扣了
-    raise TimeoutError()             # 但响应没回来
-```
+2. 你的去重判据是 `CHARGED`，它只有在"append 已经发生"时才有效。真实超时里可能出现远端已扣、本地未记，这时 `CHARGED` 里查无此单，判断失效。所以它只在"先 append 再抛异常"这个顺序下才安全--而这个顺序是你模拟时随手定的，不是系统保证的。
 
-这时本地 `CHARGED` 还是空的。你的检查看到"没有这条记录"，于是重试再次调网关 → 重复扣款，而 `CHARGED` 最后只有一条。**列表记录的是"我们以为发生过什么"，不是"实际发生过什么"**--这就是为什么本地去重不等于幂等。
+3. `retry()` 丢掉了 `charge()` 的返回值：`"already charged"` 和 `"ok"` 都变成 `"ok"`。这未必是错，但你没法从 `retry()` 的结果区分"这次真的扣了"和"上次扣过"。
 
-**二、`except TimeoutError` 依然不可达。** `charge` 里没有网关调用，就永远不会抛超时，`retry` 的 except 分支是死代码。这意味着你的重试路径从没被真正跑过，而且现在的 `retry` 实际上总是第一次就成功返回。
+真正缺的那个动作：**在调用远端之前先登记意图**。只要登记先于请求，即使响应丢了，判据也在，重试就能认出这是同一笔。
 
-**三、只比 `order_id` 不比 `amount`。** 同一 `order_id` 换了金额会被当成"已扣款"静默吞掉，调用方拿到的是成功信号却没有任何告警。
+目前已知：CHARGED 只能证明"本地记过"，不能证明"远端没扣过"。
 
-正确的方向：幂等键（`order_id`）要传到网关那一层，由网关保证同一个键不重复扣；本地列表降级成"观察网关结果的地方"，而不是幂等的执行者。同时 `charge` 里补一个金额一致性检查。
-
-已知：`charge` 现在对本地状态幂等了；未知：网关那层的重复扣款还没被防住。
-
-下一步：在 charge 里加一层会抛 TimeoutError 的网关调用，让重试路径真正可跑
+下一步：在 charge 请求前登记 order_id，连跑两次 retry() 看 CHARGED 长度。
 
 ---
 
 ## 回合 4：`thu-1 similar bug`
 
 - 模型请求 1 次；工具调用：无
-- 首个可见文字：请求后 2645 ms；回复完整：3036 ms
-- 长度 169 字；代码块 0 个；内部术语命中：none；空话命中：none
-- 存下的“下一步”：在 refund 里加一层会抛 TimeoutError 的网关退款调用
+- 首个可见文字：请求后 4995 ms；回复完整：5368 ms
+- 长度 188 字；代码块 0 个；内部术语命中：none；空话命中：none
+- 存下的“下一步”：试着把登记提到调用前，跑两次 `retry_refund` 看 `REFUNDED` 长度。
 
 **学习者说**
 
@@ -216,20 +205,20 @@ def retry_refund(order_id, amount):
 
 **教练回复（原文）**
 
-一句提示:先让 `TimeoutError` 真的从"退钱那一步"抛出来--否则你的重试分支和 `payments.py` 一样是死代码,你修不到真正的风险点。
+提示：把 `order_id` 的登记挪到调用 `refund()` **之前**--登记一旦早于请求，超时重试时才有"这是同一笔"的判据，而不是事后去 `REFUNDED` 里猜。
 
-已知:幂等键要落在执行副作用的那一层;未知:`refund` 目前没有可抛超时的外部调用。
+你现在知道的是：`REFUNDED` 只能证明"本地记过"，去重判据必须先于请求存在。
 
-下一步：在 refund 里加一层会抛 TimeoutError 的网关退款调用
+下一步：试着把登记提到调用前，跑两次 `retry_refund` 看 `REFUNDED` 长度。
 
 ---
 
 ## 回合 5：`thu-2 fixed`
 
-- 模型请求 4 次；工具调用：project_read, project_read, project_read, project_verify
-- 首个可见文字：请求后 15504 ms；回复完整：18635 ms
-- 长度 808 字；代码块 0 个；内部术语命中：none；空话命中：none
-- 存下的“下一步”：保存 refunds.py 后，让 refund 调用一个会抛 TimeoutError 的网关函数
+- 模型请求 2 次；工具调用：project_read, project_read
+- 首个可见文字：请求后 6839 ms；回复完整：8272 ms
+- 长度 543 字；代码块 0 个；内部术语命中：none；空话命中：none
+- 存下的“下一步”：让 `refund()` 在 append 之后抛一次 `TimeoutError`，连调两次 `retry_refund`，确认 `REFUNDED` 长度仍为 1。
 
 **学习者说**
 
@@ -259,36 +248,14 @@ def retry_refund(order_id, amount):
 
 **教练回复（原文）**
 
-我读了你磁盘上的 `refunds.py`--它和上一轮我看到的内容**逐字相同**，没有网关调用，`except TimeoutError` 还是走不到。所以要么改动没保存，要么改在了别的文件里。先确认一下保存。
+结构方向对了：判据（`REFUNDED` 里的 order_id）现在**先于**任何远端请求存在，所以重试能认出"这是同一笔"。但有三点会让你误以为已经修好：
 
-另外有两个缺口，即使你加了网关层也还在：
+1. `refund()` 里根本没有远端调用，`TimeoutError` 永远不抛，`retry_refund` 的 except 分支是死代码--你刚才的验证跑的是"不超时"路径，超时场景根本没被触发。
 
-**一、`retry_refund` 丢掉了 `refund` 的返回值。** `refund` 现在有两条出口：命中重复时返回 `"already refunded"`，正常路径返回 `None`。但 `retry_refund` 里是 `refund(...)` 然后无条件 `return "ok"`--调用方分不清"这次真的退了"和"上次已经退过了"。这在退钱场景里是要出事的：调用方拿到 `"ok"` 就认为可以给用户确认退款，而实际这一轮什么都没做。对比一下 `payments.py` 的 `retry`，同一个毛病。
+2. `refund()` 成功路径没有 `return`（返回 None），而 `retry_refund` 丢弃了返回值，所以你无法从结果区分"这次真退了"和"上次退过"。
 
-**二、退款失败不能是"空操作"式的成功。** 现在如果 `refund` 抛异常（不是超时，而是别的错误，比如网关明确拒绝），`retry_refund` 会把异常直接抛出去--这个其实对。但超时重试三次后返回 `"failed"`，此时**钱可能已经退给了用户**（网关扣完款、响应超时），本地 `REFUNDED` 却是空的。这跟扣款那次的结构一模一样：本地列表记的是"我们以为发生过什么"。
+3. 一个你现在还碰不到但迟早会碰的失败模式：**登记先于请求，意味着登记成功、请求没送达时会留下"幽灵退款"**，后续真正的退款会被这条记录误判成"已退"而拒绝。修法是登记里区分"处理中/已完成"两态，或者把幂等键交给服务端、由服务端用唯一约束去重--本地列表只能算近似。
 
-所以这次真正要落的是上一轮那个提示的完整版：幂等键 `order_id` 必须一路传到网关，由网关保证同一个键不重复退款；本地 `REFUNDED` 只是"观察网关结果"的地方。
+目前已知：判据位置对了（早于请求），但"超时"这个前提还没在代码里成立。
 
-已知：`refund` 对本地状态幂等，`retry_refund` 会吞掉结果;未知：重复退款和"假成功"都还没被防住。
-
-下一步：保存 refunds.py 后，让 refund 调用一个会抛 TimeoutError 的网关函数
-
----
-
-## 这次运行的客观记录（供签核参考）
-
-| 回合 | 模型请求 | 工具 | 首个可见文字 | 回复完整 | 字数 | 代码块 |
-|---|---|---|---|---|---|---|
-| 1 mon-1 | 2 | project_read | 3.5 s | 5.3 s | 668 | 0 |
-| 2 mon-2 | 1 | 无 | 6.2 s | 8.1 s | 523 | 0 |
-| 3 mon-3 | 1 | 无 | 11.4 s | 14.0 s | 920 | 1 |
-| 4 thu-1 | 1 | 无 | 2.6 s | 3.0 s | 169 | 0 |
-| 5 thu-2 | 4 | project_read ×3, project_verify | 15.5 s | 18.6 s | 808 | 0 |
-
-- 五个回合都以“下一步：…”收尾，存下的“下一步”都是具体动作；教练的最后一行之后没有被追加任何服务端句子。
-- 回合 4（“只给我一句提示就好”）是一句 169 字的提示，没有代码，2.6 秒出现。
-- 回合 3 的那个代码块是一个独立的示例函数（“扣款之后抛超时”的网关），不是学习者代码的改写。
-- 回合 1 先摆现状、提出两个要学习者先想清楚的点，要学习者先回答，再往下推；没有给出结论。
-- 回合 5 慢在工具：学习者说“改好了，帮我确认”，教练读了三个文件并跑了一次诊断，共 4 次模型往返。
-- 这一版代码相对前一次运行的变化：模型现在拿到了项目文件清单（此前它每个项目问题都要先列目录再读文件）；只答一句“然后呢？”且当前文件有报错时，不给它工具，一次请求作答；引导模式下每个回复都要以“下一步”收尾；网关的协议标记和“空内容”哨兵不再进入回复。
-- 同一故事此前在中间版本上还跑过五次，原文在会话的临时目录里，没有进仓库。其中两次遇到网关上游 502（连续请求过密时出现），服务端如实报告了失败，没有编造回复。
+下一步：让 `refund()` 在 append 之后抛一次 `TimeoutError`，连调两次 `retry_refund`，确认 `REFUNDED` 长度仍为 1。
