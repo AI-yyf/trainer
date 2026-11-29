@@ -181,6 +181,7 @@ class CoachingReplyMixin:
         _completion_stream_via_agent_binding: Any
         _completion_via_agent_binding: Any
         _config: Any
+        _configured_token_limits: Any
         _context_budget_status_reply: Any
         _create_chat_completion: Any
         _detail_from_category: Any
@@ -1317,12 +1318,21 @@ class CoachingReplyMixin:
                 "API key not configured. Please set up your provider API key in settings."
             )
         model = self._resolve_model(model)
+        effective_max_tokens = (
+            self.recommended_generation_max_tokens(max_tokens)
+            if max_tokens is not None
+            else None
+        )
+        if effective_max_tokens is not None:
+            _, configured_max_output = self._configured_token_limits(self._config, model)
+            if configured_max_output is not None:
+                effective_max_tokens = min(effective_max_tokens, configured_max_output)
         try:
             if self._plain_completion_uses_agent_binding():
                 return await self._completion_via_agent_binding(
                     messages,  # type: ignore[arg-type]
                     temperature=temperature,
-                    max_tokens=max_tokens,
+                    max_tokens=effective_max_tokens,
                 )
             client = self._get_client()
             response, _ = await self._create_chat_completion(
@@ -1330,7 +1340,7 @@ class CoachingReplyMixin:
                 model=model,
                 messages=messages,
                 temperature=temperature,
-                max_tokens=max_tokens,
+                max_tokens=effective_max_tokens,
             )
             try:
                 return _require_provider_runtime_response(
@@ -1345,7 +1355,7 @@ class CoachingReplyMixin:
                 # so non-reasoning models never pay for it.
                 if getattr(exc, "provider_error_category", None) != "truncated_or_empty":
                     raise
-                escalated = self._escalated_chat_budget(max_tokens)
+                escalated = self._escalated_chat_budget(effective_max_tokens)
                 if escalated is None:
                     raise
                 logger.warning(

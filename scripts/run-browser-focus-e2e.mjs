@@ -127,6 +127,29 @@ async function main() {
     await sleep(60);
     await post(portB, tokenB, '/browser/host-focus', { workspace_id: 'workspace-b' });
 
+    const extId = extensionId(extensionDir);
+    const extOrigin = `chrome-extension://${extId}`;
+    for (const [port, token, workspaceId, workspaceName] of [
+      [portA, tokenA, 'workspace-a', 'Workspace A'],
+      [portB, tokenB, 'workspace-b', 'Workspace B'],
+    ]) {
+      const code = String(crypto.randomInt(100000, 1000000));
+      await post(port, token, '/browser/pair-code', {
+        code,
+        workspace_id: workspaceId,
+        workspace_name: workspaceName,
+        expires_in: 300,
+      });
+      const pairRes = await fetch(`http://127.0.0.1:${port}/browser/pair`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', Origin: extOrigin },
+        body: JSON.stringify({ code }),
+      });
+      if (!pairRes.ok) {
+        throw new Error(`/browser/pair failed on port ${port}: HTTP ${pairRes.status} ${await pairRes.text()}`);
+      }
+    }
+
     const headless = process.env.TRAINER_BROWSER_E2E_HEADLESS === '1';
     context = await chromium.launchPersistentContext(profile, {
       headless,
@@ -184,6 +207,7 @@ async function main() {
               url: 'https://example.com/?focus-switch=1',
               kind: 'web',
               title: 'Focus switch capture',
+              captureMode: 'link',
             },
             resolve,
           );

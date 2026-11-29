@@ -2467,7 +2467,8 @@
     const result = await requestJson({
       baseUrl: base,
       path: API.autoPairCandidates,
-      method: 'GET',
+      method: 'POST',
+      body: {},
       timeoutMs: SIDECAR.probeTimeoutMs
     });
     if (!result.ok || !result.body || typeof result.body !== 'object') {

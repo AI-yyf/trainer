@@ -42,8 +42,8 @@ export function syncBrowserSidepanelBundle({ repoRoot = defaultRepoRoot } = {}) 
     .readdirSync(builtAssetsDir)
     .filter(
       (name) =>
-        !name.startsWith("browserPreview") &&
-        !name.startsWith("browserSidecar") &&
+        !name.startsWith("browserPreviewHarness-") &&
+        !name.startsWith("browserSidecar-") &&
         !name.startsWith("preview-") &&
         !name.startsWith("main-"),
     )

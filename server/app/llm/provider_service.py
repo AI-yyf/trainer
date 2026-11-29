@@ -5,6 +5,7 @@ import json
 import logging
 import math
 import re
+import weakref
 from contextvars import ContextVar
 from importlib import import_module
 from time import monotonic
@@ -296,6 +297,7 @@ class ProviderService(
         self._config = config
         self._api_key = api_key
         self._client: Any | None = None
+        self._client_loop_ref: weakref.ref[asyncio.AbstractEventLoop] | None = None
         self._models_cache: dict[tuple[str, str], tuple[float, ProviderModelsResponse]] = {}
         self._capability_truth: dict[str, str] = {}
         # Models on this transport that already answered a probe with hidden
@@ -740,6 +742,17 @@ class ProviderService(
         return f"{raw_base_url.rstrip('/')}/v1"
 
     def _get_client(self) -> Any:
+        try:
+            running_loop: asyncio.AbstractEventLoop | None = asyncio.get_running_loop()
+        except RuntimeError:
+            running_loop = None
+        if self._client is not None and running_loop is not None and self._client_loop_ref is not None:
+            previous_loop = self._client_loop_ref()
+            if previous_loop is None or previous_loop is not running_loop or previous_loop.is_closed():
+                # Avoid reusing an AsyncOpenAI/httpx.AsyncClient pool bound to another
+                # or already-closed event loop (even if CPython reuses its memory address).
+                self._client = None
+                self._client_loop_ref = None
         if self._client is None:
             async_openai_cls = self._get_async_openai_class()
             base_url = self._normalized_openai_compatible_base_url()
@@ -756,12 +769,16 @@ class ProviderService(
             if self._should_bypass_system_proxy():
                 client_kwargs["http_client"] = httpx.AsyncClient(trust_env=False)
             self._client = async_openai_cls(**client_kwargs)
+            self._client_loop_ref = (
+                weakref.ref(running_loop) if running_loop is not None else None
+            )
         return self._client
 
     def reset_transport_client(self) -> None:
         """Drop the pooled async HTTP client after a transport/connection failure."""
         client = self._client
         self._client = None
+        self._client_loop_ref = None
         if client is None:
             return
         close_fn = getattr(client, "aclose", None) or getattr(client, "close", None)
@@ -1172,12 +1189,18 @@ class ProviderService(
     def _configured_protocol(self, provider: ProviderConfig) -> ProviderProtocol | None:
         return normalize_provider_protocol(getattr(provider, "protocol", None))
 
-    def recommended_generation_max_tokens(self, default: int) -> int:
+    def recommended_generation_max_tokens(
+        self,
+        default: int,
+        *,
+        provider: ProviderConfig | None = None,
+    ) -> int:
         """Reasoning-first or thinking-enabled models can spend the whole default budget on hidden
         reasoning before any visible content appears, so grant them headroom."""
-        if self._config is not None and (
-            _model_looks_reasoning_first(self._config)
-            or bool(getattr(getattr(self._config, "capabilities", None), "thinking", False))
+        target = provider or self._config
+        if target is not None and (
+            _model_looks_reasoning_first(target)
+            or bool(getattr(getattr(target, "capabilities", None), "thinking", False))
         ):
             return max(default, 8192)
         return default

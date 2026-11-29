@@ -94,6 +94,7 @@ export const trainerCommands = {
   restoreTrainerWorkspaceBackup: "trainer.workspace.restore",
   adoptWorkspaceProject: "trainer.workspace.adoptProject",
   chooseWorkspaceProject: "trainer.workspace.chooseProject",
+  createStudyProject: "trainer.workspace.createStudyProject",
   browseWorkspaceProject: "trainer.workspace.browseProject",
   ignoreWorkspaceProject: "trainer.workspace.ignoreProject",
   deleteWorkspaceProject: "trainer.workspace.deleteProject",
@@ -387,6 +388,13 @@ export const trainerCommandCatalog: TrainerCommandCatalogItem[] = [
     section: "Workspace",
     detail: "Create a managed Trainer project record for the current VS Code folder.",
     keywords: ["workspace", "project", "add", "manage", "adopt"],
+  },
+  {
+    id: trainerCommands.createStudyProject,
+    title: "Start a study project (no folder)",
+    section: "Workspace",
+    detail: "Create an isolated folderless study:// workspace for reading, math, language, or research study.",
+    keywords: ["workspace", "study", "folderless", "math", "language", "paper"],
   },
   {
     id: trainerCommands.browseWorkspaceProject,

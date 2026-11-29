@@ -37,18 +37,20 @@ def _card_subject_family(card: Any) -> str:
     return subject.family if str(subject.family) == "literature" else "code"
 
 
-def _card_capability_dimension(card: Any) -> str:
+def _card_capability_dimension(card: Any, *, executed_code: bool = False) -> str:
     """Map a card's declared task shape to one capability dimension.
 
     The dimension is task metadata, not mastery: the projection still requires
     controlled evidence before any state can advance. A code task without an
-    implementation/debugging signal is an implementation check; a theory or
+    implementation/debugging signal — or any practice card verified through
+    dynamic code execution — is an implementation check; a pure theory or
     reading task is a comprehension check.
     """
     if card is None:
         return "implementation"
     subtype = str(getattr(card, "learning_subtype", "") or "").strip().lower()
     family = str(getattr(card, "learning_family", "") or "").strip().lower()
+    card_type = str(getattr(card, "card_type", "") or "").strip().lower()
     if subtype in {"debug", "debugging", "bugfix", "bug_fix", "failure_diagnosis"}:
         return "debugging"
     if subtype in {"transfer", "migration", "cross_context"}:
@@ -58,6 +60,7 @@ def _card_capability_dimension(card: Any) -> str:
         or getattr(card, "expected_symbols", None)
         or str(getattr(card, "verification_method", "") or "").strip().lower()
         in {"dynamic", "test", "pytest", "file", "evaluator"}
+        or (executed_code and card_type != "flash")
     ):
         return "implementation"
     if family == "theory" or subtype in {
@@ -186,7 +189,11 @@ def record_executed_training_evidence(
     # A returned card is the same capability applied back in the project after
     # a scenario/handoff. That is a real cross-context transfer fact; a normal
     # practice card is not.
-    dimension = "transfer" if is_return_context else _card_capability_dimension(card)
+    dimension = (
+        "transfer"
+        if is_return_context
+        else _card_capability_dimension(card, executed_code=controlled)
+    )
     resource_fields = pinned_card_resource(card)
     evidence_limitations = [
         f"{check.label}: {check.detail}"

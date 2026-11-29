@@ -406,7 +406,7 @@ def build_browser_router(runtime: TrainerRuntime, deps: RouterDeps) -> APIRouter
             ) from exc
         return {"ok": True, "focused_at": focused_at}
 
-    @router.get("/browser/auto-pair/candidates")
+    @router.api_route("/browser/auto-pair/candidates", methods=["GET", "POST"])
     def auto_pair_candidates(
         request: Request,
         workspace_id: str | None = None,

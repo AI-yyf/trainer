@@ -95,6 +95,7 @@ export const COMMAND_IDS = {
   restoreTrainerWorkspaceBackup: trainerCommands.restoreTrainerWorkspaceBackup,
   adoptWorkspaceProject: trainerCommands.adoptWorkspaceProject,
   chooseWorkspaceProject: trainerCommands.chooseWorkspaceProject,
+  createStudyProject: trainerCommands.createStudyProject,
   browseWorkspaceProject: trainerCommands.browseWorkspaceProject,
   ignoreWorkspaceProject: trainerCommands.ignoreWorkspaceProject,
   deleteWorkspaceProject: trainerCommands.deleteWorkspaceProject,

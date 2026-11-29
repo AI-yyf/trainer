@@ -96,6 +96,30 @@ function stopSidecar() {
 // file) — the same real provider, playing the learner role. The host
 // evaluator then grades that submission independently. If the model's answer
 // fails grading, the journey records the failure honestly.
+function stripReasoningAndFences(raw) {
+  let content = String(raw ?? "");
+  content = content
+    .replace(/<think>[\s\S]*?<\/think>/gi, "")
+    .replace(/<mm:think>[\s\S]*?<\/mm:think>/gi, "");
+  // Gateways sometimes strip the opening <think> tag while leaving </think>.
+  const lastClose = Math.max(
+    content.toLowerCase().lastIndexOf("</think>"),
+    content.toLowerCase().lastIndexOf("</mm:think>"),
+  );
+  if (lastClose >= 0) {
+    const closeLen = content.slice(lastClose).toLowerCase().startsWith("</mm:think>") ? 11 : 8;
+    content = content.slice(lastClose + closeLen);
+  }
+  const fenced = content.match(/```(?:python|py)?\s*\n([\s\S]*?)```/i);
+  if (fenced) {
+    content = fenced[1];
+  }
+  return content
+    .replace(/^```(?:python|py)?\s*\n?/, "")
+    .replace(/```\s*$/, "")
+    .trim();
+}
+
 async function authorSubmission(cardData, cardTarget) {
   const contract = JSON.stringify(
     {
@@ -161,10 +185,7 @@ async function authorSubmission(cardData, cardTarget) {
         }
       }
       attempts.push(`${endpointPath}#${attempt}: http=${r.status} finish=${finish} content_len=${content.length}`);
-      content = content
-        .replace(/^```(?:python)?\s*\n?/, "")
-        .replace(/```\s*$/, "")
-        .trim();
+      content = stripReasoningAndFences(content);
       if (content) return content;
       if (r.ok && finish !== "length") break; // a real refusal won't improve on retry
     }
@@ -272,10 +293,7 @@ async function reviseSubmission(cardData, cardTarget, previousCode, failures) {
     } catch {
       content = "";
     }
-    content = content
-      .replace(/^```(?:python)?\s*\n?/, "")
-      .replace(/```\s*$/, "")
-      .trim();
+    content = stripReasoningAndFences(content);
     if (content) return content;
   }
   return null;
@@ -987,11 +1005,21 @@ if torch is not None:  # pragma: no cover
     return [];
   };
   // FSRS promotion persists at turn settle time — poll rather than read once.
+  const recalledConcept = recall.json?.recall_evidence?.scheduled?.mastery_concept ?? null;
   let masteryEntries = [];
   const masteryStart = Date.now();
   do {
     masteryEntries = parseMastery(readMasteryRows());
-    if (masteryEntries.some((m) => m.review_source === "fsrs")) break;
+    if (
+      masteryEntries.some(
+        (m) =>
+          m.review_source === "fsrs"
+          && Number(m.fsrs_reps ?? 0) >= 1
+          && (!recalledConcept || m.concept === recalledConcept),
+      )
+    ) {
+      break;
+    }
     await sleep(500);
   } while (Date.now() - masteryStart < 8000);
   const fsrsMastery = masteryEntries.filter((m) => m.review_source === "fsrs");
@@ -1009,7 +1037,9 @@ if torch is not None:  # pragma: no cover
       if (match) { cardSchedule = match.review_schedule; break; }
     } catch { /* keep scanning */ }
   }
-  const fsrsUpdated = fsrsMastery.length >= 1 && Number(fsrsMastery[0].fsrs_reps ?? 0) >= 1;
+  const fsrsUpdated = fsrsMastery.some(
+    (m) => Number(m.fsrs_reps ?? 0) >= 1 && (!recalledConcept || m.concept === recalledConcept),
+  );
   step("11-recall-round", {
     status: recall.status,
     ok: recall.status === 200,

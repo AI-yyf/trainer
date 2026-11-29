@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import logging
+from collections.abc import Callable
 from datetime import datetime
 from typing import Any
 
@@ -16,33 +17,52 @@ logger = logging.getLogger(__name__)
 
 
 def build_research_router(
-    service: ResearchOrchestratorService, provider_service: ProviderService | None = None
+    service: ResearchOrchestratorService,
+    provider_service: ProviderService | None = None,
+    *,
+    provider_resolver: Callable[[], ProviderService | None] | None = None,
 ) -> APIRouter:
     # P1 #13 (§5): advance role transitions brief through the coach provider
-    # whenever a usable key is configured (including hot-configured keys after startup).
-    def _provider_usable() -> bool:
+    # whenever a usable key is configured (including hot-configured keys after startup
+    # or workspace-scoped provider configuration).
+    def _resolve_provider() -> ProviderService | None:
+        if provider_resolver is not None:
+            resolved = provider_resolver()
+            if resolved is not None:
+                return resolved
+        return provider_service
+
+    def _is_usable(candidate: ProviderService | None) -> bool:
         return bool(
-            provider_service is not None
+            candidate is not None
             and (
                 (
-                    callable(getattr(provider_service, "has_usable_credential", None))
-                    and provider_service.has_usable_credential()
+                    callable(getattr(candidate, "has_usable_credential", None))
+                    and candidate.has_usable_credential()
                 )
-                or getattr(provider_service, "has_api_key", False)
+                or getattr(candidate, "has_api_key", False)
             )
         )
 
     bound_provider: list[ProviderService | None] = [None]
 
     def _sync_provider_briefing() -> None:
-        if provider_service is None or not _provider_usable():
+        resolved = _resolve_provider()
+        if not _is_usable(resolved):
             return
-        if bound_provider[0] is provider_service:
+        if bound_provider[0] is resolved:
             return
         from ...research.briefing import ProviderRoleBriefing
 
-        service.attach_role_briefing(ProviderRoleBriefing(provider_service))
-        bound_provider[0] = provider_service
+        service.attach_role_briefing(
+            ProviderRoleBriefing(
+                resolved,
+                provider_resolver=(
+                    _resolve_provider if provider_resolver is not None else None
+                ),
+            )
+        )
+        bound_provider[0] = resolved
 
     _sync_provider_briefing()
     router = APIRouter(prefix="/research", tags=["research"])
@@ -252,10 +272,11 @@ def build_research_router(
                 elif "/status" in message.lower():
                     result = service.get_state(project_id)
                     response_text = json.dumps(result, indent=2)
-                elif provider_service is not None and _provider_usable():
+                elif _is_usable(active_provider := _resolve_provider()):
                     # Use LLM for streaming response
+                    assert active_provider is not None
                     response_text = await _generate_streaming_agent_response(
-                        project, message, provider_service
+                        project, message, active_provider
                     )
                 else:
                     # Fallback to non-streaming response

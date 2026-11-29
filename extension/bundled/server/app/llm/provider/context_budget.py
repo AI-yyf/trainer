@@ -70,6 +70,10 @@ class ContextBudgetMixin:
 
         def _resolve_model(self, override: str | None = None) -> str: ...
 
+        def recommended_generation_max_tokens(
+            self, default: int, *, provider: ProviderConfig | None = None
+        ) -> int: ...
+
         @staticmethod
         def _raw_provider_request_defaults(provider: ProviderConfig | None) -> dict[str, Any]: ...
 
@@ -191,19 +195,23 @@ class ContextBudgetMixin:
         raw_defaults = self._raw_provider_request_defaults(config)
         default_max_output_tokens = self._request_default_max_output_tokens(raw_defaults)
         requested = _positive_int(requested_max_tokens)
+        default_coaching_budget = self.recommended_generation_max_tokens(
+            DEFAULT_COACHING_MAX_OUTPUT_TOKENS,
+            provider=config,
+        )
         if prefer_configured_output:
             desired = (
                 configured_max_output_tokens
                 or default_max_output_tokens
                 or requested
-                or DEFAULT_COACHING_MAX_OUTPUT_TOKENS
+                or default_coaching_budget
             )
         else:
             desired = (
                 default_max_output_tokens
                 or requested
                 or configured_max_output_tokens
-                or DEFAULT_COACHING_MAX_OUTPUT_TOKENS
+                or default_coaching_budget
             )
         thinking_budget = configured_thinking_budget_tokens(raw_defaults)
         if thinking_budget is not None and desired <= thinking_budget:

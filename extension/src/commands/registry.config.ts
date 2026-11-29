@@ -158,6 +158,7 @@ import {
   chooseTrainerWorkspaceRootCommand,
   trustWorkspaceWindowCommand,
   chooseWorkspaceProjectCommand,
+  createStudyProjectCommand,
   ignoreWorkspaceProjectCommand,
   deleteWorkspaceProjectCommand,
   retryWorkspaceAdmissionCommand,
@@ -359,6 +360,11 @@ export function buildCommandRegistrations(context: CommandContext): CommandRegis
         adoptWorkspaceProjectCommand(ctx, payload as Parameters<typeof adoptWorkspaceProjectCommand>[1]),
     },
     { commandId: COMMAND_IDS.chooseWorkspaceProject, register: (ctx) => chooseWorkspaceProjectCommand(ctx) },
+    {
+      commandId: COMMAND_IDS.createStudyProject,
+      register: (ctx, payload) =>
+        createStudyProjectCommand(ctx, payload as Parameters<typeof createStudyProjectCommand>[1]),
+    },
     { commandId: COMMAND_IDS.browseWorkspaceProject, register: (ctx) => browseWorkspaceProjectCommand(ctx) },
     { commandId: COMMAND_IDS.ignoreWorkspaceProject, register: (ctx) => ignoreWorkspaceProjectCommand(ctx) },
     {

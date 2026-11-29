@@ -1440,7 +1440,7 @@ async def test_non_agent_coaching_reply_dispatches_to_configured_native_protocol
     assert captured["binding_kwargs"] == {
         "protocol": "anthropic_messages",
         "temperature": 0.7,
-        "max_tokens": 1024,
+        "max_tokens": 8192,
     }
 
 

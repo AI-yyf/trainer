@@ -1707,6 +1707,7 @@ const MESSAGE_HANDLERS = {
       kind,
       title: message.title || '',
       includeDocs: message.includeDocs === true,
+      captureMode: typeof message.captureMode === 'string' ? message.captureMode : undefined,
       download,
       targetDir: download ? String(message.targetDir || '') : ''
     });

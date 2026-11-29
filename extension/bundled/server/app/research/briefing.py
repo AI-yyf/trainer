@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections.abc import Callable
 from typing import Any, Protocol
 
 from .models import AgentRole
@@ -62,8 +63,21 @@ class ProviderRoleBriefing:
     the research gate; they never gate the state machine.
     """
 
-    def __init__(self, provider_service: Any) -> None:
+    def __init__(
+        self,
+        provider_service: Any = None,
+        *,
+        provider_resolver: Callable[[], Any] | None = None,
+    ) -> None:
         self._provider = provider_service
+        self._provider_resolver = provider_resolver
+
+    def _resolve_provider(self) -> Any:
+        if callable(self._provider_resolver):
+            resolved = self._provider_resolver()
+            if resolved is not None:
+                return resolved
+        return self._provider
 
     def brief(
         self,
@@ -74,6 +88,9 @@ class ProviderRoleBriefing:
         findings: list[str],
         language: str,
     ) -> str | None:
+        provider = self._resolve_provider()
+        if provider is None:
+            return None
         focus = _ROLE_FOCUS.get(role, "Continue the current research phase.")
         findings_block = "\n".join(f"- {item}" for item in findings[:5]) or "- (no findings yet)"
         messages = [
@@ -97,10 +114,36 @@ class ProviderRoleBriefing:
                 ),
             },
         ]
+
+        async def _run_isolated_call() -> str:
+            from ..llm.provider_service import ProviderService
+
+            if isinstance(provider, ProviderService):
+                ephemeral = ProviderService(
+                    config=provider._config,
+                    api_key=provider._api_key,
+                )
+                max_tokens = ephemeral.recommended_generation_max_tokens(400)
+                try:
+                    return await ephemeral.chat_completion(
+                        messages,
+                        temperature=0.4,
+                        max_tokens=max_tokens,
+                    )
+                finally:
+                    client = ephemeral._client
+                    ephemeral._client = None
+                    ephemeral._client_loop_ref = None
+                    if client is not None:
+                        close_fn = getattr(client, "aclose", None) or getattr(client, "close", None)
+                        if callable(close_fn):
+                            maybe_coro = close_fn()
+                            if asyncio.iscoroutine(maybe_coro):
+                                await maybe_coro
+            return await provider.chat_completion(messages, temperature=0.4, max_tokens=400)
+
         try:
-            raw = asyncio.run(
-                self._provider.chat_completion(messages, temperature=0.4, max_tokens=400)
-            )
+            raw = asyncio.run(_run_isolated_call())
         except RuntimeError:
             # A running event loop means we were called from async context;
             # fail closed instead of nesting loops.

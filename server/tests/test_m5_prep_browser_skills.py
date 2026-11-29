@@ -225,6 +225,9 @@ def test_browser_auto_pair_follows_host_focus_and_chat_events_stream(
             cand = await client.get("/browser/auto-pair/candidates", headers={"Origin": ext_origin})
             assert cand.status_code == 200
             assert cand.json()["workspace_id"] == "ws-a"
+            cand_post = await client.post("/browser/auto-pair/candidates", headers={"Origin": ext_origin}, json={})
+            assert cand_post.status_code == 200
+            assert cand_post.json()["workspace_id"] == "ws-a"
 
             auto = await client.post("/browser/auto-pair", headers={"Origin": ext_origin}, json={})
             assert auto.status_code == 200

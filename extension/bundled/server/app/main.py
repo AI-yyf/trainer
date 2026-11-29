@@ -279,8 +279,26 @@ def create_app(settings_override: Settings | AppSettings | None = None) -> FastA
         allow_methods=["*"],
         allow_headers=["*"],
     )
+    def _resolve_research_provider():
+        for candidate in reversed(list(runtime.workspace_provider_services.values())):
+            if candidate is not None and (
+                (
+                    callable(getattr(candidate, "has_usable_credential", None))
+                    and candidate.has_usable_credential()
+                )
+                or getattr(candidate, "has_api_key", False)
+            ):
+                return candidate
+        return runtime.provider_service
+
     app.include_router(build_router(runtime))
-    app.include_router(build_research_router(runtime.research_service, runtime.provider_service))
+    app.include_router(
+        build_research_router(
+            runtime.research_service,
+            runtime.provider_service,
+            provider_resolver=_resolve_research_provider,
+        )
+    )
     app.include_router(build_training_handoff_router(runtime))
     app.include_router(build_training_attempts_router(runtime))
     app.include_router(build_skills_router(runtime))

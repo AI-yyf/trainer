@@ -6,6 +6,11 @@ import { isComposerLanguage, type ComposerLanguage } from '../../../shared/src/t
 import { SidecarHttpError, type SidecarErrorPathState } from '../core/httpClient';
 import { hostCommandCopy, resolveHostCommandLanguage } from './hostCommandCopy';
 import { provisionRemoteProject } from './remoteProjectAdmission';
+import {
+  buildStudyProjectUri,
+  normalizeStudySubjectFamily,
+  provisionStudyProject,
+} from './studyProjectAdmission';
 
 import type { CommandContext } from '../core/commandContext';
 import { getRuntimeWorkspaceContext } from './workspaceContext';
@@ -32,6 +37,7 @@ import {
 import type { BootstrapData, CommandExecutionResult, FirstLookSummary } from '../core/types';
 import {
   TRAINER_WORKSPACE_RUNTIME_DATA_DIRECTORY,
+  isStudyWorkspaceIdentity,
   type TrainerManagedProjectIdentity,
   type TrainerProjectAdoptionMode,
   type TrainerWorkspaceManifest,
@@ -130,6 +136,10 @@ type WorkspaceAdmissionFailure = {
 type WorkspaceAdmissionCommandPayload = {
   responseLanguage?: unknown;
   projectPath?: unknown;
+  topic?: unknown;
+  studyTopic?: unknown;
+  projectName?: unknown;
+  subjectFamily?: unknown;
 };
 
 function firstLookSummaryFromClassification(
@@ -199,6 +209,19 @@ type AdmissionHostCopy = {
   projectAdded: string;
   projectBrowseOnly: string;
   projectIgnored: string;
+  startStudyProjectOption: string;
+  startStudyProjectDetail: string;
+  studyTopicTitle: string;
+  studyTopicPrompt: string;
+  studyTopicPlaceholder: string;
+  studySubjectTitle: string;
+  studySubjectPlaceholder: string;
+  studySubjectGeneral: string;
+  studySubjectMath: string;
+  studySubjectLanguage: string;
+  studySubjectPaper: string;
+  studySubjectLiterature: string;
+  studySubjectCode: string;
 };
 
 const ADMISSION_HOST_COPY: Record<ComposerLanguage, AdmissionHostCopy> = {
@@ -225,6 +248,19 @@ const ADMISSION_HOST_COPY: Record<ComposerLanguage, AdmissionHostCopy> = {
     projectAdded: '当前项目已关联到本机唯一的 Trainer 根目录，项目目录本身零写入。',
     projectBrowseOnly: '当前项目将保持仅浏览模式，不会写入长期项目记忆。',
     projectIgnored: '已忽略当前项目；需要时可随时重新加入 Trainer。',
+    startStudyProjectOption: '新建无目录学习项目…',
+    startStudyProjectDetail: '无需代码文件夹，为数学、外语、论文精读或综合自学建立独立档案',
+    studyTopicTitle: '新建无目录学习项目',
+    studyTopicPrompt: '输入学习主题名称（例如：Transformer 注意力推导 / 英语精读）',
+    studyTopicPlaceholder: 'Transformer 注意力机制 / 日语 N2 / 线性代数',
+    studySubjectTitle: '选择学科与训练评估类型',
+    studySubjectPlaceholder: '决定复习与评估口径',
+    studySubjectGeneral: '综合自学 / 概念理解',
+    studySubjectMath: '数学推导 / 理论证明',
+    studySubjectLanguage: '外语学习 / 词汇与表达',
+    studySubjectPaper: '论文精读 / 科研笔记',
+    studySubjectLiterature: '人文阅读 / 写作精修',
+    studySubjectCode: '编程思维（无绑定仓库）',
   },
   'en-US': {
     addFailedPrefix: 'Project could not be added',
@@ -249,6 +285,19 @@ const ADMISSION_HOST_COPY: Record<ComposerLanguage, AdmissionHostCopy> = {
     projectAdded: 'The current project was added to Trainer with an isolated project lane.',
     projectBrowseOnly: 'The current project will stay browse-only and will not receive long-lived project memory.',
     projectIgnored: 'The current project will be ignored by Trainer.',
+    startStudyProjectOption: 'Start a study project (no folder)…',
+    startStudyProjectDetail: 'Create a folderless study workspace for math, language learning, papers, or reading',
+    studyTopicTitle: 'Start Study Project',
+    studyTopicPrompt: 'Enter a study topic name (for example: Linear Algebra, Attention Papers, Japanese)',
+    studyTopicPlaceholder: 'Attention Scaling / English Reading / Real Analysis',
+    studySubjectTitle: 'Choose subject focus',
+    studySubjectPlaceholder: 'Select how Trainer calibrates practice & review evidence',
+    studySubjectGeneral: 'General Study & Concepts',
+    studySubjectMath: 'Mathematics & Theory Proofs',
+    studySubjectLanguage: 'Language Study & Recall',
+    studySubjectPaper: 'Research Paper Reading',
+    studySubjectLiterature: 'Literature & Writing Revision',
+    studySubjectCode: 'Software Engineering (Folderless)',
   },
   'es-ES': {
     addFailedPrefix: 'No se pudo agregar el proyecto',
@@ -273,6 +322,19 @@ const ADMISSION_HOST_COPY: Record<ComposerLanguage, AdmissionHostCopy> = {
     projectAdded: 'El proyecto se vinculó a la carpeta raíz única de Trainer sin escribir archivos en el proyecto.',
     projectBrowseOnly: 'El proyecto permanecerá en modo solo exploración sin memoria a largo plazo.',
     projectIgnored: 'Trainer ignorará este proyecto por ahora.',
+    startStudyProjectOption: 'Iniciar proyecto de estudio (sin carpeta)…',
+    startStudyProjectDetail: 'Crea un espacio sin carpeta para matemáticas, idiomas, artículos o lectura',
+    studyTopicTitle: 'Nuevo proyecto de estudio',
+    studyTopicPrompt: 'Escribe un tema de estudio',
+    studyTopicPlaceholder: 'Álgebra lineal / Lectura / Artículo científico',
+    studySubjectTitle: 'Elegir área de estudio',
+    studySubjectPlaceholder: 'Define los criterios de práctica y repaso',
+    studySubjectGeneral: 'Estudio general y conceptos',
+    studySubjectMath: 'Matemáticas y teoría',
+    studySubjectLanguage: 'Aprendizaje de idiomas',
+    studySubjectPaper: 'Lectura de artículos científicos',
+    studySubjectLiterature: 'Literatura y redacción',
+    studySubjectCode: 'Programación (sin carpeta)',
   },
   'fr-FR': {
     addFailedPrefix: 'Impossible d’ajouter le projet',
@@ -297,6 +359,19 @@ const ADMISSION_HOST_COPY: Record<ComposerLanguage, AdmissionHostCopy> = {
     projectAdded: 'Le projet a été lié à votre dossier racine unique Trainer sans rien écrire dans le projet.',
     projectBrowseOnly: 'Ce projet restera en consultation seule sans mémoire persistante.',
     projectIgnored: 'Ce projet sera ignoré par Trainer.',
+    startStudyProjectOption: 'Créer un projet d’étude (sans dossier)…',
+    startStudyProjectDetail: 'Créer un espace sans dossier pour les maths, langues, articles ou lectures',
+    studyTopicTitle: 'Nouveau projet d’étude',
+    studyTopicPrompt: 'Saisissez le sujet d’étude',
+    studyTopicPlaceholder: 'Algèbre linéaire / Lecture / Article de recherche',
+    studySubjectTitle: 'Choisir la discipline',
+    studySubjectPlaceholder: 'Adapte les critères d’évaluation et de révision',
+    studySubjectGeneral: 'Étude générale et concepts',
+    studySubjectMath: 'Mathématiques et preuves',
+    studySubjectLanguage: 'Apprentissage des langues',
+    studySubjectPaper: 'Lecture d’articles scientifiques',
+    studySubjectLiterature: 'Littérature et rédaction',
+    studySubjectCode: 'Programmation (sans dossier)',
   },
   'de-DE': {
     addFailedPrefix: 'Projekt konnte nicht hinzugefügt werden',
@@ -321,6 +396,19 @@ const ADMISSION_HOST_COPY: Record<ComposerLanguage, AdmissionHostCopy> = {
     projectAdded: 'Das Projekt wurde mit dem einzigen lokalen Trainer-Stammordner verknüpft (keine Schreibvorgänge im Projekt).',
     projectBrowseOnly: 'Dieses Projekt bleibt im Nur-Ansicht-Modus ohne dauerhafte Projekterinnerung.',
     projectIgnored: 'Dieses Projekt wird von Trainer ignoriert.',
+    startStudyProjectOption: 'Lernprojekt ohne Ordner starten…',
+    startStudyProjectDetail: 'Ordnerloses Lernprojekt für Mathematik, Sprachen, Fachartikel oder Lektüre erstellen',
+    studyTopicTitle: 'Neues Lernprojekt',
+    studyTopicPrompt: 'Lernthema eingeben',
+    studyTopicPlaceholder: 'Lineare Algebra / Fachartikel / Sprachpraxis',
+    studySubjectTitle: 'Fachrichtung auswählen',
+    studySubjectPlaceholder: 'Bestimmt die Kriterien für Übung und Wiederholung',
+    studySubjectGeneral: 'Allgemeines Lernen & Konzepte',
+    studySubjectMath: 'Mathematik & Theoriebeweise',
+    studySubjectLanguage: 'Sprachenlernen & Abruf',
+    studySubjectPaper: 'Forschungsartikel-Lektüre',
+    studySubjectLiterature: 'Literatur & Textüberarbeitung',
+    studySubjectCode: 'Programmierung (ohne Ordner)',
   },
   'ja-JP': {
     addFailedPrefix: 'プロジェクトを追加できませんでした',
@@ -345,6 +433,19 @@ const ADMISSION_HOST_COPY: Record<ComposerLanguage, AdmissionHostCopy> = {
     projectAdded: '現在のプロジェクトを唯一のローカル Trainer ルートに紐付けました（プロジェクト側への書き込みなし）。',
     projectBrowseOnly: '現在のプロジェクトは閲覧のみとなり、長期記憶は保存されません。',
     projectIgnored: '現在のプロジェクトは Trainer で無視されます。',
+    startStudyProjectOption: 'フォルダなしで学習プロジェクトを開始…',
+    startStudyProjectDetail: '数学・語学・論文読解・一般学習向けの専用スペースを作成します',
+    studyTopicTitle: '新規学習プロジェクト',
+    studyTopicPrompt: '学習テーマを入力してください',
+    studyTopicPlaceholder: '線形代数 / 論文精読 / 英語リーディング',
+    studySubjectTitle: '学習分野を選択',
+    studySubjectPlaceholder: '演習と復習の記録方式を選択します',
+    studySubjectGeneral: '総合学習・概念理解',
+    studySubjectMath: '数学・理論証明',
+    studySubjectLanguage: '語学学習・定着',
+    studySubjectPaper: '論文読解・リサーチ',
+    studySubjectLiterature: '読解・文章推敲',
+    studySubjectCode: 'プログラミング（フォルダなし）',
   },
   'ko-KR': {
     addFailedPrefix: '프로젝트를 추가할 수 없습니다',
@@ -369,6 +470,19 @@ const ADMISSION_HOST_COPY: Record<ComposerLanguage, AdmissionHostCopy> = {
     projectAdded: '현재 프로젝트가 유일한 로컬 Trainer 루트에 연결되었습니다(프로젝트 폴더에 쓰기 없음).',
     projectBrowseOnly: '현재 프로젝트는 둘러보기 전용으로 유지되며 장기 기억이 저장되지 않습니다.',
     projectIgnored: '현재 프로젝트는 Trainer에서 무시됩니다.',
+    startStudyProjectOption: '폴더 없이 학습 프로젝트 시작…',
+    startStudyProjectDetail: '수학, 외국어, 논문 읽기, 일반 학습을 위한 독립 공간을 만듭니다',
+    studyTopicTitle: '새 학습 프로젝트',
+    studyTopicPrompt: '학습 주제를 입력하세요',
+    studyTopicPlaceholder: '선형대수 / 논문 정독 / 영어 읽기',
+    studySubjectTitle: '학습 분야 선택',
+    studySubjectPlaceholder: '연습과 복습 평가 기준을 결정합니다',
+    studySubjectGeneral: '일반 학습 및 개념 이해',
+    studySubjectMath: '수학 및 이론 증명',
+    studySubjectLanguage: '언어 학습 및 회상',
+    studySubjectPaper: '논문 읽기 및 연구',
+    studySubjectLiterature: '문학 읽기 및 작문 수정',
+    studySubjectCode: '프로그래밍 (폴더 없음)',
   },
   'pt-BR': {
     addFailedPrefix: 'Não foi possível adicionar o projeto',
@@ -393,6 +507,19 @@ const ADMISSION_HOST_COPY: Record<ComposerLanguage, AdmissionHostCopy> = {
     projectAdded: 'O projeto atual foi vinculado à pasta raiz única do Trainer sem gravar arquivos no projeto.',
     projectBrowseOnly: 'O projeto atual permanecerá apenas para visualização, sem memória de longo prazo.',
     projectIgnored: 'Este projeto será ignorado pelo Trainer.',
+    startStudyProjectOption: 'Iniciar projeto de estudo (sem pasta)…',
+    startStudyProjectDetail: 'Criar um espaço sem pasta para matemática, idiomas, artigos ou leitura',
+    studyTopicTitle: 'Novo projeto de estudo',
+    studyTopicPrompt: 'Digite o tema de estudo',
+    studyTopicPlaceholder: 'Álgebra linear / Artigos científicos / Inglês',
+    studySubjectTitle: 'Escolher área de estudo',
+    studySubjectPlaceholder: 'Define como a prática e a revisão são avaliadas',
+    studySubjectGeneral: 'Estudo geral e conceitos',
+    studySubjectMath: 'Matemática e demonstrações',
+    studySubjectLanguage: 'Estudo de idiomas',
+    studySubjectPaper: 'Leitura de artigos científicos',
+    studySubjectLiterature: 'Literatura e revisão de texto',
+    studySubjectCode: 'Programação (sem pasta)',
   },
 };
 
@@ -1009,6 +1136,87 @@ export async function chooseWorkspaceProjectCommand(
   return setCurrentWorkspaceProjectAdmission(context, 'managed', language, projectPath);
 }
 
+export async function createStudyProjectCommand(
+  context: CommandContext,
+  payload?: WorkspaceAdmissionCommandPayload,
+): Promise<CommandExecutionResult> {
+  const responseLanguage = resolveWorkspaceAdmissionResponseLanguage(context, payload);
+  const lang = resolveHostCommandLanguage(context, responseLanguage);
+  if (!(await context.trustGuard.ensureTrusted('create a folderless Trainer study project'))) {
+    return { ok: false, message: hostCommandCopy(lang, 'trustRequiredAdmission') };
+  }
+  const language = responseLanguage ?? lang;
+  const copy = admissionHostCopy(language);
+
+  const explicitUri =
+    typeof payload?.projectPath === 'string' && isStudyWorkspaceIdentity(payload.projectPath)
+      ? payload.projectPath.trim()
+      : '';
+  let topicName =
+    typeof payload?.projectName === 'string' && payload.projectName.trim()
+      ? payload.projectName.trim()
+      : typeof payload?.topic === 'string' && payload.topic.trim()
+        ? payload.topic.trim()
+        : typeof payload?.studyTopic === 'string' && payload.studyTopic.trim()
+          ? payload.studyTopic.trim()
+          : '';
+
+  if (!topicName && !explicitUri && typeof vscode.window?.showInputBox === 'function') {
+    const input = await vscode.window.showInputBox({
+      title: copy.studyTopicTitle,
+      prompt: copy.studyTopicPrompt,
+      placeHolder: copy.studyTopicPlaceholder,
+      ignoreFocusOut: true,
+    });
+    if (!input?.trim()) {
+      return { ok: false, cancelled: true, message: copy.projectSelectionCancelled };
+    }
+    topicName = input.trim();
+  }
+  if (!topicName && !explicitUri) {
+    return { ok: false, cancelled: true, message: copy.projectSelectionCancelled };
+  }
+
+  let subjectFamily =
+    typeof payload?.subjectFamily === 'string' && payload.subjectFamily.trim()
+      ? normalizeStudySubjectFamily(payload.subjectFamily)
+      : undefined;
+  if (!subjectFamily && typeof vscode.window?.showQuickPick === 'function') {
+    const picked = await vscode.window.showQuickPick(
+      [
+        { label: copy.studySubjectGeneral, family: 'general_study' as const },
+        { label: copy.studySubjectMath, family: 'math_theory' as const },
+        { label: copy.studySubjectLanguage, family: 'language_study' as const },
+        { label: copy.studySubjectPaper, family: 'research_paper' as const },
+        { label: copy.studySubjectLiterature, family: 'literature' as const },
+        { label: copy.studySubjectCode, family: 'code' as const },
+      ],
+      {
+        title: copy.studySubjectTitle,
+        placeHolder: copy.studySubjectPlaceholder,
+        ignoreFocusOut: true,
+      },
+    );
+    if (!picked) {
+      return { ok: false, cancelled: true, message: copy.projectSelectionCancelled };
+    }
+    subjectFamily = picked.family;
+  }
+
+  const studyUri = buildStudyProjectUri(explicitUri || topicName);
+  const projectName = topicName || studyUri.slice('study://'.length);
+  return setCurrentWorkspaceProjectAdmission(
+    context,
+    'managed',
+    responseLanguage ?? language,
+    studyUri,
+    {
+      projectName,
+      subjectFamily: subjectFamily ?? 'general_study',
+    },
+  );
+}
+
 export async function browseWorkspaceProjectCommand(
   context: CommandContext,
 ): Promise<CommandExecutionResult> {
@@ -1439,9 +1647,16 @@ function setCurrentWorkspaceProjectAdmission(
   adoptionMode: TrainerProjectAdoptionMode,
   responseLanguage?: ComposerLanguage,
   selectedProjectPath?: string,
+  studyMeta?: { projectName?: string; subjectFamily?: string },
 ): Promise<CommandExecutionResult> {
   return serializeAdmissionMutation(() =>
-    runSetCurrentWorkspaceProjectAdmission(context, adoptionMode, responseLanguage, selectedProjectPath),
+    runSetCurrentWorkspaceProjectAdmission(
+      context,
+      adoptionMode,
+      responseLanguage,
+      selectedProjectPath,
+      studyMeta,
+    ),
   );
 }
 
@@ -1450,6 +1665,7 @@ async function runSetCurrentWorkspaceProjectAdmission(
   adoptionMode: TrainerProjectAdoptionMode,
   responseLanguage?: ComposerLanguage,
   selectedProjectPath?: string,
+  studyMeta?: { projectName?: string; subjectFamily?: string },
 ): Promise<CommandExecutionResult> {
   const lang = resolveHostCommandLanguage(context, responseLanguage);
   if (!(await context.trustGuard.ensureTrusted('set the current Trainer project admission mode'))) {
@@ -1477,7 +1693,12 @@ async function runSetCurrentWorkspaceProjectAdmission(
   let managedIdentity: TrainerManagedProjectIdentity | undefined;
   if (adoptionMode === 'managed') {
     try {
-      const provisioned = await provisionManagedProject(context, projectPath, responseLanguage);
+      const provisioned = await provisionManagedProject(
+        context,
+        projectPath,
+        responseLanguage,
+        studyMeta,
+      );
       if (provisioned.kind === 'browse') {
         const project = await context.trainerWorkspace.setProjectAdmission(projectPath, 'browse');
         await patchTrainerWorkspaceAdmission(context);
@@ -1626,6 +1847,7 @@ async function provisionManagedProject(
   context: CommandContext,
   projectPath: string,
   responseLanguage?: ComposerLanguage,
+  studyMeta?: { projectName?: string; subjectFamily?: string },
 ): Promise<{ kind: 'managed'; identity: TrainerManagedProjectIdentity } | { kind: 'browse' }> {
   const lang = resolveHostCommandLanguage(context, responseLanguage);
   let selectedRoot = await readSelectedTrainerRoot(context, responseLanguage);
@@ -1639,8 +1861,15 @@ async function provisionManagedProject(
     throw new Error(status.detail ?? hostCommandCopy(lang, 'backendUnavailable'));
   }
 
-  const workspaceName = basenameFs(projectPath) || 'Trainer';
-  const workspaceFileSnapshot = await buildWorkspaceFileSnapshot(context);
+  const workspaceName =
+    studyMeta?.projectName?.trim() ||
+    (isStudyWorkspaceIdentity(projectPath)
+      ? projectPath.slice('study://'.length)
+      : basenameFs(projectPath)) ||
+    'Trainer';
+  const workspaceFileSnapshot = isStudyWorkspaceIdentity(projectPath)
+    ? undefined
+    : await buildWorkspaceFileSnapshot(context);
   let classification = await classifyProjectForAdmission(context, status.port, {
     workspace_id: projectPath,
     folder_path: projectPath,
@@ -1684,6 +1913,23 @@ async function provisionManagedProject(
     const admissionPort = status.port;
     const identity = await provisionRemoteProject(context, projectPath, selectedRoot,
       (requestPath, body) => postUserInitiatedProjectAdmission(context, admissionPort, requestPath, body));
+    await context.setSessionId(identity.agentSessionId);
+    rememberServerIssuedSession(context, identity.agentSessionId);
+    return { kind: 'managed', identity };
+  }
+  if (isStudyWorkspaceIdentity(projectPath)) {
+    const admissionPort = status.port;
+    const identity = await provisionStudyProject(
+      context,
+      projectPath,
+      selectedRoot,
+      (requestPath, body) => postUserInitiatedProjectAdmission(context, admissionPort, requestPath, body),
+      {
+        projectName: studyMeta?.projectName ?? workspaceName,
+        subjectFamily: studyMeta?.subjectFamily,
+        responseLanguage,
+      },
+    );
     await context.setSessionId(identity.agentSessionId);
     rememberServerIssuedSession(context, identity.agentSessionId);
     return { kind: 'managed', identity };

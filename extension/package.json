@@ -207,6 +207,10 @@
         "title": "Trainer: Choose Project Folder"
       },
       {
+        "command": "trainer.workspace.createStudyProject",
+        "title": "Trainer: Start Study Project (No Folder)"
+      },
+      {
         "command": "trainer.workspace.browseProject",
         "title": "Trainer: Browse Current Project"
       },
