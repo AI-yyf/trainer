@@ -8,10 +8,13 @@ IDs without evidence do not promote.
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 DEFAULT_TRANSFER_SCENE_KEY = "default"
 TRANSFER_STATES = frozenset({"project_only", "awaiting_second_scene", "transferable"})
+_CONCEPT_SEPARATOR_RE = re.compile(r"[-_/:]+")
+_CONCEPT_WHITESPACE_RE = re.compile(r"\s+")
 
 
 def _text(value: Any) -> str:
@@ -20,6 +23,12 @@ def _text(value: Any) -> str:
 
 def _casefold(value: Any) -> str:
     return _text(value).casefold()
+
+
+def normalize_transfer_concept_key(value: Any) -> str:
+    """Normalize concept identifiers so cross-project matching tolerates separator variants."""
+    text = _CONCEPT_SEPARATOR_RE.sub(" ", _casefold(value))
+    return _CONCEPT_WHITESPACE_RE.sub(" ", text).strip()
 
 
 def normalize_transfer_skill_state(value: Any) -> str | None:

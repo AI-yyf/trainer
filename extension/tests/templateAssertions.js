@@ -81,9 +81,10 @@ function navigation() {
   }
 }
 function practice() {
-  for (const [index, phase] of ['learn', 'try', 'verify', 'reflect', 'return'].entries()) {
+  for (const phase of ['learn', 'try', 'verify', 'reflect', 'return']) {
     const html = render('templates/FocusedPractice.tsx', 'FocusedPractice', { parent: 'Learning', title: 'Current card', phase, phaseLabel: phase, onBack() {}, children: 'current-phase-content' });
-    assert.ok(html.includes(`${index + 1}/5`) || html.includes(`${index + 1} / 5`));
+    assert.ok(html.includes(`data-training-phase="${phase}"`));
+    assert.ok(!html.includes('/5'));
     assert.ok(html.includes('current-phase-content'));
     assert.ok(html.includes('Current card'));
   }

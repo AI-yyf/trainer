@@ -65,6 +65,7 @@ from .training_handoff_return_mixin import TrainingHandoffReturnMixin
 from .training_reliability_mixin import TrainingReliabilityMixin
 from .transfer_skills import (
     build_transfer_skill_state_record,
+    normalize_transfer_concept_key,
     normalize_transfer_skill_state_record,
     resolve_skill_scene_key,
     should_promote_transferable_skill,
@@ -228,7 +229,7 @@ class MemoryService(
         return cleaned.casefold() in blocked
 
     def _local_verified_scenes_for_concept(self, workspace_id: str, concept: str) -> list[dict[str, str]]:
-        cleaned_concept = concept.strip()
+        cleaned_concept = normalize_transfer_concept_key(concept)
         cleaned_workspace = workspace_id.strip()
         if not cleaned_concept or not cleaned_workspace:
             return []
@@ -239,7 +240,7 @@ class MemoryService(
             for item in raw_scenes:
                 if not isinstance(item, dict):
                     continue
-                if str(item.get("concept") or "").strip().casefold() != cleaned_concept.casefold():
+                if normalize_transfer_concept_key(item.get("concept")) != cleaned_concept:
                     continue
                 scene_workspace = str(item.get("workspace_id") or cleaned_workspace).strip() or cleaned_workspace
                 if scene_workspace.casefold() != cleaned_workspace.casefold():
@@ -331,14 +332,15 @@ class MemoryService(
         scene_key: str,
     ) -> None:
         cleaned_concept = concept.strip()
+        normalized_concept = normalize_transfer_concept_key(cleaned_concept)
         cleaned_workspace = workspace_id.strip()
         cleaned_scene = (scene_key or "").strip() or "default"
-        if not cleaned_concept or not cleaned_workspace:
+        if not normalized_concept or not cleaned_workspace:
             return
         structured = self._structured_for(cleaned_workspace)
         scenes = list(structured._workspace.get("verified_skill_scenes") or [])
         already = any(
-            str(item.get("concept") or "").strip().casefold() == cleaned_concept.casefold()
+            normalize_transfer_concept_key(item.get("concept")) == normalized_concept
             and str(item.get("workspace_id") or "").strip() == cleaned_workspace
             and str(item.get("scene_key") or "default").strip() == cleaned_scene
             for item in scenes
@@ -357,7 +359,7 @@ class MemoryService(
         structured.update_workspace(verified_skill_scenes=scenes)
 
     def _verified_scenes_for_concept(self, concept: str) -> list[dict[str, str]]:
-        cleaned = concept.strip()
+        cleaned = normalize_transfer_concept_key(concept)
         if not cleaned:
             return []
         scenes: list[dict[str, str]] = []
@@ -370,7 +372,7 @@ class MemoryService(
                 for item in raw_scenes:
                     if not isinstance(item, dict):
                         continue
-                    if str(item.get("concept") or "").strip().casefold() != cleaned.casefold():
+                    if normalize_transfer_concept_key(item.get("concept")) != cleaned:
                         continue
                     scene_workspace = str(item.get("workspace_id") or workspace_id).strip()
                     if self._workspace_excluded_from_transfer_promotion(scene_workspace, excluded):

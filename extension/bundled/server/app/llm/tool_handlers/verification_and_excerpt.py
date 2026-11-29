@@ -226,6 +226,7 @@ async def _handle_verify_practice_current_file(
     if pack.subject_family != DEFAULT_SUBJECT_FAMILY or deliverable_kind == "text_payload":
         return _verify_practice_with_pack(
             pack,
+            context=context,
             content=content,
             args=args,
             current_file=current_file,
@@ -464,6 +465,7 @@ def _host_rubric_spec(current_file: dict[str, Any]) -> RubricSpec | None:
 def _verify_practice_with_pack(
     pack: VerifierPack,
     *,
+    context: ToolContext | None = None,
     content: str,
     args: dict[str, Any],
     current_file: dict[str, Any],
@@ -631,6 +633,22 @@ def _verify_practice_with_pack(
             f"'{pack.evidence_source}' is not yet a host-trusted verification source, "
             "so this verdict informs coaching but cannot mint training evidence."
         )
+    elif context is not None:
+        persistence = _persist_practice_verification_result(
+            context,
+            payload=payload,
+            args=args,
+            current_file=current_file,
+            missing_results=missing_results,
+            verified_by_evaluator=bool(
+                passed and reason == "pack_checks_passed" and verdict.hook_results
+            ),
+        )
+        if persistence:
+            payload.update(persistence)
+            payload["practice_evidence_persisted"] = bool(
+                passed and persistence.get("persisted_training_evidence")
+            )
     return payload
 
 
@@ -1270,6 +1288,7 @@ def _persist_practice_verification_result(
     args: dict[str, Any],
     current_file: dict[str, Any],
     missing_results: list[dict[str, Any]],
+    verified_by_evaluator: bool = False,
 ) -> dict[str, Any]:
     runtime = context.runtime
     memory_service = getattr(runtime, "memory_service", None) if runtime is not None else None
@@ -1300,6 +1319,12 @@ def _persist_practice_verification_result(
             ]
             if str(item).strip()
         ]
+    raw_assistance = args.get("assistance_level") or current_file.get("assistance_level")
+    assistance_level = (
+        str(raw_assistance).strip()
+        if isinstance(raw_assistance, str) and str(raw_assistance).strip()
+        else None
+    )
     try:
         workspace_update = memory_service.record_training_practice_evaluation_result(
             workspace_id=workspace_id,
@@ -1312,9 +1337,8 @@ def _persist_practice_verification_result(
             failed_checks=failed_checks,
             missing_requirements=missing_requirements,
             evidence_source=str(payload.get("evidence_source") or "ide_current_file"),
-            # This lane matches acceptance strings and diagnostics; it has no
-            # executed controlled check, so it must stay self-reported/unverified.
-            verified_by_evaluator=False,
+            verified_by_evaluator=verified_by_evaluator,
+            assistance_level=assistance_level,
         )
     except Exception as exc:
         logger.debug("Suppressed exception in verification_and_excerpt: %s", exc)

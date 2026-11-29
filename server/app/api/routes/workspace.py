@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import hashlib
 import logging
+import re
 from dataclasses import dataclass, replace
 from pathlib import Path
 from threading import Lock
@@ -23,8 +25,11 @@ from ...workspace.classifier import (
 from ...workspace.provisioning import (
     ProjectProvisioningConflictError,
     ProjectProvisioningIntegrityError,
+    canonical_study_project_uri,
+    is_virtual_study_project_path,
 )
 from ...workspace.remote_identity import validate_remote_project_identity
+from ...workspace.subject_scan import normalize_subject_family
 from ..runtime import TrainerRuntime
 from ._deps import RouterDeps
 
@@ -188,6 +193,84 @@ def build_workspace_router(runtime: TrainerRuntime, deps: RouterDeps) -> APIRout
             "project_provisioning": provisioning.model_dump(mode="json"),
         }
 
+    def _study_slug_from_payload(payload: dict) -> str:
+        raw_path = str(
+            payload.get("project_path") or payload.get("folder_path") or payload.get("study_uri") or ""
+        ).strip()
+        if raw_path and is_virtual_study_project_path(raw_path):
+            return canonical_study_project_uri(raw_path)
+        raw_slug = str(
+            payload.get("study_slug")
+            or payload.get("study_topic")
+            or payload.get("project_name")
+            or payload.get("title")
+            or ""
+        ).strip()
+        if not raw_slug:
+            return ""
+        ascii_slug = re.sub(r"[^a-z0-9._-]+", "-", raw_slug.lower()).strip("-.")
+        if ascii_slug and re.match(r"^[a-z0-9]", ascii_slug):
+            return canonical_study_project_uri(f"study://{ascii_slug}")
+        digest = hashlib.sha256(raw_slug.encode("utf-8")).hexdigest()[:12]
+        return canonical_study_project_uri(f"study://topic-{digest}")
+
+    @router.post("/workspace/study/adopt", response_model=None)
+    def adopt_study_project(payload: dict) -> dict[str, object]:
+        """Provision an isolated folderless study project (no code repository required)."""
+        owner = workspace_discovery_owner_id(payload)
+        project_name = str(
+            payload.get("project_name")
+            or payload.get("study_topic")
+            or payload.get("title")
+            or ""
+        ).strip()
+        try:
+            study_uri = _study_slug_from_payload(payload)
+        except ProjectProvisioningConflictError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        if not study_uri:
+            raise HTTPException(
+                status_code=400,
+                detail="project_name, study_topic, study_slug, or study:// project_path is required.",
+            )
+        resolved_name = project_name or study_uri.removeprefix("study://")
+        requested_family = payload.get("subject_family") or payload.get("subjectFamily")
+        resolved_family = normalize_subject_family(requested_family, default="general_study")
+        try:
+            selected = trainer_root_selection_from_payload(payload, owner)
+            if selected.root_path and not selected.root_id:
+                registered_root = runtime.register_trainer_root(
+                    root_id=None,
+                    root_path=selected.root_path,
+                )
+                selected = TrainerRootSelection(
+                    root_id=registered_root.root_id,
+                    root_path=registered_root.root_path,
+                )
+            if not selected.root_path:
+                raise ProjectProvisioningConflictError(
+                    "An explicit Trainer workspace root is required before creating a study project."
+                )
+            provisioning = runtime.provision_project_adoption(
+                workspace_id=owner,
+                project_path=study_uri,
+                project_name=resolved_name,
+                root_id=selected.root_id,
+                root_path=selected.root_path,
+                subject_family=resolved_family,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        runtime.workspace_authority(provisioning.context_id)
+        identity = runtime.project_identity_payload(provisioning, idempotency="reused")
+        return {
+            "project_identity": identity,
+            "project_provisioning": provisioning.model_dump(mode="json"),
+            "project_kind": "study",
+            "folderless_study_project": True,
+            "subject_family": resolved_family,
+        }
+
     @router.post("/workspace/classify", response_model=None)
     async def workspace_classify(payload: dict) -> dict[str, object]:
         workspace_id = workspace_discovery_owner_id(payload)
@@ -201,6 +284,13 @@ def build_workspace_router(runtime: TrainerRuntime, deps: RouterDeps) -> APIRout
             or payload.get("workspace_path")
             or ""
         ).strip()
+        is_study_request = (
+            str(payload.get("project_kind") or payload.get("projectKind") or "").strip().lower() == "study"
+            or bool(str(payload.get("study_topic") or payload.get("studyTopic") or "").strip())
+            or is_virtual_study_project_path(folder_path)
+        )
+        if not folder_path and is_study_request:
+            folder_path = _study_slug_from_payload(payload)
         if not folder_path and workspace_id:
             folder_path = runtime.resolve_workspace_path(workspace_id) or ""
         if not folder_path:
@@ -243,11 +333,15 @@ def build_workspace_router(runtime: TrainerRuntime, deps: RouterDeps) -> APIRout
         remote_name = str(
             payload.get("remote_name") or payload.get("remoteName") or ""
         ).strip() or None
+        subject_family = (
+            str(payload.get("subject_family") or payload.get("subjectFamily") or "").strip() or None
+        )
         summary = classify_heuristic(
             folder_path,
             response_language=response_language,
             workspace_file_snapshot=snapshot,
             remote_name=remote_name,
+            subject_family=subject_family,
         )
         classification_service = (
             runtime.workspace_provider_service(workspace_id) or runtime.provider_service
@@ -276,7 +370,7 @@ def build_workspace_router(runtime: TrainerRuntime, deps: RouterDeps) -> APIRout
             remote_workspace=bool(
                 remote_name
                 or (isinstance(snapshot, dict) and snapshot.get("is_remote") is True)
-                or "://" in folder_path
+                or ("://" in folder_path and not is_virtual_study_project_path(folder_path))
             ),
         )
         with project_discoveries_guard:

@@ -1920,6 +1920,7 @@ export function App() {
       },
     },
     reviewItems: planReviewItems,
+    dueReviews: data.memory.dueReviews,
     onReviewQueueStart: handleReviewQueueAction,
     onOpenReviewQueue: () => {
       useWorkbenchState.getState().openTrainingReviewQueue();

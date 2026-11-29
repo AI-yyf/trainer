@@ -224,7 +224,9 @@ function resourceDetailName(language, title) {
 
 async function expectTrainingLoop(card, activeStep) {
   await expect(card).toHaveAttribute('data-training-phase', activeStep);
-  await expect(card.locator('.template-activity-header__phase')).toContainText(`${TRAINING_LOOP_KEYS.indexOf(activeStep) + 1}/5`);
+  const phaseLabel = card.locator('.template-activity-header__phase');
+  await expect(phaseLabel).toBeVisible();
+  await expect(phaseLabel).not.toContainText('/5');
   await expect(card.locator('.training-loop-rail')).toHaveCount(0);
 }
 

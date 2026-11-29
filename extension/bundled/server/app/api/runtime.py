@@ -1633,6 +1633,7 @@ class TrainerRuntime:
         root_id: str | None = None,
         root_path: str | None = None,
         remote_project: RemoteProjectIdentity | None = None,
+        subject_family: str | None = None,
     ) -> ProjectProvisioning:
         """Create or restore the durable project lane behind an explicit adoption."""
         if self.project_provisioning_service is None:
@@ -1645,6 +1646,7 @@ class TrainerRuntime:
             project_path=project_path,
             project_name=project_name,
             remote_project=remote_project,
+            subject_family=subject_family,
         )
         self.register_workspace_path(provisioning.context_id, provisioning.project_path)
         state = self.ensure_session(

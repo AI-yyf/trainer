@@ -20,6 +20,11 @@ const COPY: Record<ComposerLanguage, {
       appears as a stray line. */
   currentCard: string;
   composerHint: string;
+  conceptStatus: {
+    independent_verified: string;
+    guided: string;
+    learning: string;
+  };
 }> = {
   "zh-CN": {
     title: "学习", goal: "当前目标", practice: "到期练习", progress: "掌握进度",
@@ -28,6 +33,7 @@ const COPY: Record<ComposerLanguage, {
     evidence: "{n} 次", totalChecks: "已验证 {n} 次", open: "打开",
     currentCard: "当前练习：",
     composerHint: "如需查看完整阶段、核查具体验证证据或调整计划，请直接在下方输入框询问教练。",
+    conceptStatus: { independent_verified: "独立验证", guided: "引导完成", learning: "学习中" },
   },
   "en-US": {
     title: "Learning", goal: "Current goal", practice: "Due practice", progress: "Mastery",
@@ -36,6 +42,7 @@ const COPY: Record<ComposerLanguage, {
     evidence: "{n}×", totalChecks: "{n} verified", open: "Open",
     currentCard: "Current exercise:",
     composerHint: "Ask the coach in the input box below to inspect all stages, review concrete evidence, or adjust your plan.",
+    conceptStatus: { independent_verified: "Independently verified", guided: "Guided", learning: "Learning" },
   },
   "es-ES": {
     title: "Aprendizaje", goal: "Objetivo actual", practice: "Práctica pendiente", progress: "Dominio",
@@ -44,6 +51,7 @@ const COPY: Record<ComposerLanguage, {
     evidence: "{n}×", totalChecks: "{n} verificadas", open: "Abrir",
     currentCard: "Ejercicio actual:",
     composerHint: "Pregunta al entrenador en el cuadro inferior para ver todas las etapas, revisar evidencias o ajustar el plan.",
+    conceptStatus: { independent_verified: "Verificado sin ayuda", guided: "Guiado", learning: "En aprendizaje" },
   },
   "fr-FR": {
     title: "Apprentissage", goal: "Objectif actuel", practice: "Pratique à faire", progress: "Maîtrise",
@@ -52,6 +60,7 @@ const COPY: Record<ComposerLanguage, {
     evidence: "{n}×", totalChecks: "{n} vérif.", open: "Ouvrir",
     currentCard: "Exercice actuel :",
     composerHint: "Utilisez la zone de saisie ci-dessous pour consulter toutes les étapes, vérifier les preuves ou ajuster le plan.",
+    conceptStatus: { independent_verified: "Validé en autonomie", guided: "Guidé", learning: "En cours" },
   },
   "de-DE": {
     title: "Lernen", goal: "Aktuelles Ziel", practice: "Fällige Übung", progress: "Beherrschung",
@@ -60,6 +69,7 @@ const COPY: Record<ComposerLanguage, {
     evidence: "{n}×", totalChecks: "{n} geprüft", open: "Öffnen",
     currentCard: "Aktuelle Übung:",
     composerHint: "Nutzen Sie das Eingabefeld unten, um alle Phasen, konkrete Nachweise oder Planänderungen abzufragen.",
+    conceptStatus: { independent_verified: "Selbstständig bestätigt", guided: "Mit Anleitung", learning: "Im Lernprozess" },
   },
   "ja-JP": {
     title: "学習", goal: "現在の目標", practice: "期限の練習", progress: "習得状況",
@@ -68,6 +78,7 @@ const COPY: Record<ComposerLanguage, {
     evidence: "{n} 回", totalChecks: "検証 {n} 回", open: "開く",
     currentCard: "現在の課題：",
     composerHint: "全段階の確認、具体的な検証根拠の参照、計画の調整は下の入力欄からコーチに質問できます。",
+    conceptStatus: { independent_verified: "独力で確認済み", guided: "ガイド付きで完了", learning: "学習中" },
   },
   "ko-KR": {
     title: "학습", goal: "현재 목표", practice: "예정된 연습", progress: "숙달 현황",
@@ -76,6 +87,7 @@ const COPY: Record<ComposerLanguage, {
     evidence: "{n}회", totalChecks: "검증 {n}회", open: "열기",
     currentCard: "현재 과제:",
     composerHint: "전체 단계, 구체적인 검증 근거 확인 및 계획 조정은 아래 입력창에서 코치에게 바로 질문하세요.",
+    conceptStatus: { independent_verified: "독립 검증됨", guided: "가이드와 완료", learning: "학습 중" },
   },
   "pt-BR": {
     title: "Aprendizado", goal: "Objetivo atual", practice: "Prática pendente", progress: "Domínio",
@@ -84,6 +96,7 @@ const COPY: Record<ComposerLanguage, {
     evidence: "{n}×", totalChecks: "{n} verificadas", open: "Abrir",
     currentCard: "Exercício atual:",
     composerHint: "Use a caixa de entrada abaixo para consultar todas as etapas, verificar evidências ou ajustar seu plano.",
+    conceptStatus: { independent_verified: "Verificado sem ajuda", guided: "Guiado", learning: "Em aprendizado" },
   },
 };
 
@@ -141,8 +154,17 @@ export interface LearningDrawerProgressRow {
   evidenceCount: number;
 }
 
+export type LearningDrawerConceptStatus = "independent_verified" | "guided" | "learning";
+
+export interface LearningDrawerConceptRow {
+  concept: string;
+  status: LearningDrawerConceptStatus;
+  statusLabel?: string;
+}
+
 export interface LearningDrawerProgress {
   rows: LearningDrawerProgressRow[];
+  concepts?: LearningDrawerConceptRow[];
   evidenceCount: number;
   achievement?: LearningProgressAchievement;
   actionLabel?: string;
@@ -265,6 +287,24 @@ export function LearningDrawer({ language, section, onSectionChange, goal, pract
               >
                 {progress.achievement.sentence}
               </p>
+            ) : null}
+            {progress.concepts?.length ? (
+              <ul className="learning-drawer__mastery-list learning-drawer__concept-list" data-learning-drawer-concepts="true">
+                {progress.concepts.map((item) => (
+                  <li
+                    key={item.concept}
+                    className="learning-drawer__mastery-row"
+                    data-concept-status={item.status}
+                  >
+                    <span className="learning-drawer__mastery-label">{item.concept}</span>
+                    <span className="learning-drawer__mastery-status">
+                      <span className="learning-drawer__mastery-state">
+                        {item.statusLabel || copy.conceptStatus[item.status]}
+                      </span>
+                    </span>
+                  </li>
+                ))}
+              </ul>
             ) : null}
             {/* Single unified multi-segment capability bar mapped 1:1 to server projection bands without percentages. */}
             <div

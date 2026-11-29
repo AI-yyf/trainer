@@ -394,6 +394,9 @@
     text-align: start;
     white-space: normal;
   }
+  .learning-drawer__concept-list .learning-drawer__mastery-label {
+    white-space: normal;
+  }
 }
 /* The governed plan card renders inside the drawer's goal section. It keeps
    its own layout but must not read as a full-width page inside a panel. */

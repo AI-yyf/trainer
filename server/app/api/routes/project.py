@@ -196,10 +196,38 @@ def build_project_router(runtime: TrainerRuntime, deps: RouterDeps) -> APIRouter
             write_overview_artifact,
         )
         from ...project.symbols import build_repo_index
+        from ...workspace.provisioning import is_virtual_study_project_path
 
         workspace_id = str(payload.get("workspace_id") or "").strip()
         if not workspace_id:
             raise HTTPException(status_code=400, detail="workspace_id is required.")
+        provisioning = runtime.get_project_provisioning(workspace_id)
+        study_path = str(
+            (provisioning.project_path if provisioning is not None else "")
+            or payload.get("project_path")
+            or runtime.resolve_workspace_path(workspace_id)
+            or ""
+        ).strip()
+        if is_virtual_study_project_path(study_path) and not str(payload.get("resource_id") or "").strip():
+            return {
+                "ok": True,
+                "folderless_study_project": True,
+                "resource_id": None,
+                "project_path": study_path,
+                "repo_root": study_path,
+                "commit_sha": "",
+                "branch": "",
+                "dirty": False,
+                "artifact_path": None,
+                "file_count": 0,
+                "symbol_count": 0,
+                "module_count": 0,
+                "edge_count": 0,
+                "module_edges": [],
+                "entry_points": [],
+                "hotspot_modules": [],
+                "modules": [],
+            }
         repo_root = _resolve_project_repo_root(workspace_id, payload)
         if not repo_root.is_dir():
             raise HTTPException(status_code=422, detail=f"Project directory is missing: {repo_root}")

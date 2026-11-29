@@ -310,7 +310,9 @@ def verifier_subject_family(family: LearningFamily | str | None) -> str:
     profiles = load_subject_profiles()
     if key in profiles:
         return profiles[key].verifier_pack
-    return "literature" if key == "literature" else "code"
+    if key in {"literature", "math_theory", "language_study", "research_paper", "general_study"}:
+        return key
+    return "code"
 
 
 def classify_learning_subject(*parts: object) -> LearningSubject:

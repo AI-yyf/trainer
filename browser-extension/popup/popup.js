@@ -175,12 +175,14 @@ function renderState(state) {
   // captures taken meanwhile still queue and deliver once paired.
   const needsPairing = Boolean(state && state.needsPairing);
   if (needsPairing) {
+    elements.pairForm.hidden = false;
     if (elements.pairPanel.hidden) {
       elements.pairPanel.hidden = false;
       revealPanel(elements.pairPanel);
     }
   } else {
     elements.pairPanel.hidden = true;
+    elements.pairForm.hidden = true;
   }
 
   // The sidecar owns the destination: the library folder that belongs to this

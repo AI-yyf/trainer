@@ -359,9 +359,29 @@ def literature_pack() -> VerifierPack:
     )
 
 
+def study_rubric_pack(subject_family: str) -> VerifierPack:
+    """Generic non-command verification pack for folderless study subjects.
+
+    Uses card-driven deterministic hooks + anchor-grounded rubric review with
+    ``persists_practice_evidence=True`` so passing independent verification
+    persists real practice evidence without a local code repository.
+    """
+    return VerifierPack(
+        subject_family=subject_family,
+        command_planner=EmptyCommandPlanner(),
+        deterministic_hooks=(hooks_from_card_config,),
+        evidence_source=RUBRIC_DUAL_REVIEW_EVIDENCE_SOURCE,
+        persists_practice_evidence=True,
+    )
+
+
 VERIFIER_REGISTRY: dict[str, VerifierPack] = {
     DEFAULT_SUBJECT_FAMILY: python_toolchain_pack(),
     "literature": literature_pack(),
+    "math_theory": study_rubric_pack("math_theory"),
+    "language_study": study_rubric_pack("language_study"),
+    "research_paper": study_rubric_pack("research_paper"),
+    "general_study": study_rubric_pack("general_study"),
 }
 
 

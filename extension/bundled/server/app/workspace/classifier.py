@@ -23,7 +23,7 @@ from ..core.models import (
     FolderRole,
     ProjectTypeGuess,
 )
-from .subject_scan import detect_workspace_subject_family
+from .subject_scan import detect_workspace_subject_family, normalize_subject_family
 
 if TYPE_CHECKING:
     from .authority import WorkspaceAuthority
@@ -1565,6 +1565,7 @@ def classify_heuristic(
     response_language: str | None = None,
     workspace_file_snapshot: Mapping[str, Any] | None = None,
     remote_name: str | None = None,
+    subject_family: str | None = None,
 ) -> FirstLookSummary:
     """Classify a folder using heuristic rules only (no LLM).
 
@@ -1573,10 +1574,25 @@ def classify_heuristic(
     a missing local path as an empty new project.
     """
     snapshot = workspace_file_snapshot if isinstance(workspace_file_snapshot, Mapping) else None
+    raw = str(folder_path or "").strip()
+    if raw.lower().startswith("study://"):
+        resolved_family = normalize_subject_family(subject_family, default="general_study")
+        return _localize_heuristic_summary(
+            FirstLookSummary(
+                folder_role="learning_materials",
+                project_type_guess="documentation",
+                subject_family=resolved_family,
+                confidence=0.95,
+                why_this_guess=f"Folderless study project ({raw}) classified by subject family without requiring a repository directory.",
+                recommended_next_step="Import notes or start coaching directly in this study project.",
+                unknowns=[],
+                classification_method="heuristic",
+            ),
+            response_language,
+        )
     remote = _is_remote_workspace_identity(
         folder_path, remote_name=remote_name, snapshot=snapshot
     )
-    raw = str(folder_path or "").strip()
     local_dir = False
     if raw and "://" not in raw and not remote:
         # Remote workspace roots are never sidecar-local — not even when a

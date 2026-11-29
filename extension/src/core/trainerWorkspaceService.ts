@@ -320,11 +320,11 @@ function normalizeManagedProjectIdentity(
   if (!isSafeIdentity(value.rootId) || !isSafeIdentity(value.projectId) || !isSafeIdentity(value.contextId)) {
     throw new Error('Trainer backend returned an invalid stable project identity.');
   }
-  const remote = isRemoteWorkspaceIdentity(expectedProjectPath);
+  const virtual = isVirtualWorkspaceIdentity(expectedProjectPath);
   const rawProjectPath = typeof value.canonicalProjectPath === 'string' ? value.canonicalProjectPath : '';
-  const canonicalProjectPath = remote ? normalizeRemoteWorkspaceIdentity(rawProjectPath)
+  const canonicalProjectPath = virtual ? normalizeVirtualWorkspaceIdentity(rawProjectPath)
     : normalizeRequiredDirectoryPath(rawProjectPath);
-  const matches = remote ? canonicalProjectPath === normalizeRemoteWorkspaceIdentity(canonicalRemoteProjectUri ?? expectedProjectPath)
+  const matches = virtual ? canonicalProjectPath === normalizeVirtualWorkspaceIdentity(canonicalRemoteProjectUri ?? expectedProjectPath)
     : pathsEqual(canonicalProjectPath, expectedProjectPath);
   if (!matches) {
     throw new Error('Trainer backend project identity does not match the current project path.');
@@ -360,8 +360,28 @@ function identityRequiresReconciliation(identity: TrainerManagedProjectIdentity)
   return false;
 }
 
+export function isStudyWorkspaceIdentity(value: string | undefined): boolean {
+  return Boolean(value?.trim().toLowerCase().startsWith('study://'));
+}
+
+export function normalizeStudyWorkspaceIdentity(value: string): string {
+  const trimmed = value.trim();
+  if (!isStudyWorkspaceIdentity(trimmed)) {
+    throw new Error('A study:// workspace URI is required.');
+  }
+  const slug = trimmed.slice('study://'.length).trim().replace(/^\/+|\/+$/g, '').toLowerCase();
+  if (!slug || slug.includes('..') || slug.includes('\\') || !/^[a-z0-9][a-z0-9._/-]*$/.test(slug)) {
+    throw new Error('The study:// workspace URI is invalid.');
+  }
+  return `study://${slug}`;
+}
+
 function isRemoteWorkspaceIdentity(value: string | undefined): boolean {
-  return Boolean(value?.trim().includes('://'));
+  return Boolean(value?.trim().includes('://')) && !isStudyWorkspaceIdentity(value);
+}
+
+function isVirtualWorkspaceIdentity(value: string | undefined): boolean {
+  return isRemoteWorkspaceIdentity(value) || isStudyWorkspaceIdentity(value);
 }
 
 export function normalizeRemoteWorkspaceIdentity(value: string): string {
@@ -380,6 +400,12 @@ export function normalizeRemoteWorkspaceIdentity(value: string): string {
   } catch (error) {
     throw new Error('The remote workspace URI is invalid.', { cause: error });
   }
+}
+
+function normalizeVirtualWorkspaceIdentity(value: string): string {
+  return isStudyWorkspaceIdentity(value)
+    ? normalizeStudyWorkspaceIdentity(value)
+    : normalizeRemoteWorkspaceIdentity(value);
 }
 
 function remoteWorkspaceProjectState(
@@ -425,8 +451,8 @@ function chooseNewestProjectState(
 }
 
 export function fingerprintTrainerProjectPath(projectPath: string): string {
-  if (isRemoteWorkspaceIdentity(projectPath)) {
-    return crypto.createHash('sha256').update(normalizeRemoteWorkspaceIdentity(projectPath)).digest('hex');
+  if (isVirtualWorkspaceIdentity(projectPath)) {
+    return crypto.createHash('sha256').update(normalizeVirtualWorkspaceIdentity(projectPath)).digest('hex');
   }
   const normalizedPath = normalizeRequiredDirectoryPath(projectPath);
   return crypto.createHash('sha256').update(canonicalPathForComparison(normalizedPath)).digest('hex');
@@ -649,7 +675,7 @@ export class TrainerWorkspaceService {
   }
 
   async getProjectState(projectPath: string): Promise<TrainerWorkspaceProjectState | undefined> {
-    if (isRemoteWorkspaceIdentity(projectPath)) {
+    if (isVirtualWorkspaceIdentity(projectPath)) {
       const rootPath = this.getWorkspaceRoot();
       if (!rootPath) {
         return undefined;
@@ -660,7 +686,7 @@ export class TrainerWorkspaceService {
       const inRoot = (state: TrainerWorkspaceProjectState | undefined) =>
         state && pathsEqual(state.workspaceRoot, rootPath) ? state : undefined;
       const state = chooseNewestProjectState(inRoot(manifestState), inRoot(registryState));
-      return state && state.projectPath === normalizeRemoteWorkspaceIdentity(projectPath) &&
+      return state && state.projectPath === normalizeVirtualWorkspaceIdentity(projectPath) &&
         pathsEqual(state.workspaceRoot, this.getWorkspaceRoot() ?? '')
         ? { ...state }
         : undefined;
@@ -702,8 +728,8 @@ export class TrainerWorkspaceService {
     if (!isAdoptionMode(adoptionMode)) {
       throw new Error(`Unsupported Trainer project adoption mode: ${String(adoptionMode)}.`);
     }
-    if (isRemoteWorkspaceIdentity(projectPath)) {
-      const normalizedProjectUri = normalizeRemoteWorkspaceIdentity(projectPath);
+    if (isVirtualWorkspaceIdentity(projectPath)) {
+      const normalizedProjectUri = normalizeVirtualWorkspaceIdentity(projectPath);
       const rootPath = this.getWorkspaceRoot();
       if (!rootPath) {
         throw new Error('Configure a valid Trainer workspace root before registering a project.');
@@ -1013,9 +1039,9 @@ export class TrainerWorkspaceService {
     currentWorkspacePath?: string,
     options: TrainerWorkspaceSnapshotOptions = {},
   ): Promise<TrainerWorkspaceSnapshot> {
-    if (options.remote || isRemoteWorkspaceIdentity(currentWorkspacePath)) {
+    if (options.remote || isVirtualWorkspaceIdentity(currentWorkspacePath)) {
       const projectPath = currentWorkspacePath
-        ? normalizeRemoteWorkspaceIdentity(currentWorkspacePath)
+        ? normalizeVirtualWorkspaceIdentity(currentWorkspacePath)
         : undefined;
       const currentProject = projectPath ? await this.getProjectState(projectPath) : undefined;
       return {
@@ -1873,10 +1899,10 @@ export class TrainerWorkspaceService {
       return undefined;
     }
 
-    const projectPath = isRemoteWorkspaceIdentity(value.projectPath)
+    const projectPath = isVirtualWorkspaceIdentity(value.projectPath)
       ? (() => {
           try {
-            return normalizeRemoteWorkspaceIdentity(value.projectPath);
+            return normalizeVirtualWorkspaceIdentity(value.projectPath);
           } catch {
             return undefined;
           }
@@ -1886,10 +1912,10 @@ export class TrainerWorkspaceService {
     if (!projectPath || !workspaceRoot || value.fingerprint !== fingerprintTrainerProjectPath(projectPath)) {
       return undefined;
     }
-    const canonicalProjectPath = isRemoteWorkspaceIdentity(projectPath)
+    const canonicalProjectPath = isVirtualWorkspaceIdentity(projectPath)
       ? (() => {
           try {
-            return normalizeRemoteWorkspaceIdentity(
+            return normalizeVirtualWorkspaceIdentity(
               typeof value.canonicalProjectPath === 'string' ? value.canonicalProjectPath : projectPath,
             );
           } catch {

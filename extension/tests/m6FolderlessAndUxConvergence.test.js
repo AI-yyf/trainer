@@ -1,0 +1,209 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const Module = require('node:module');
+const { build, buildSync } = require('../webview/node_modules/esbuild');
+
+const repoRoot = path.resolve(__dirname, '../..');
+const webviewRoot = path.resolve(__dirname, '../webview/src');
+const runtime = Module.createRequire(path.join(webviewRoot, '../package.json'));
+const React = runtime('react');
+const { renderToStaticMarkup } = runtime('react-dom/server');
+
+async function loadTs(relativePath) {
+  const filename = path.join(repoRoot, relativePath);
+  const { outputFiles } = await build({
+    entryPoints: [filename],
+    bundle: true,
+    platform: 'node',
+    format: 'cjs',
+    write: false,
+    external: ['vscode', 'react', 'react-dom', 'react/jsx-runtime'],
+    plugins: [
+      {
+        name: 'stub-svg-url',
+        setup(pluginBuild) {
+          pluginBuild.onResolve({ filter: /\.svg(\?url)?$/ }, (args) => ({
+            path: args.path,
+            namespace: 'svg-url-stub',
+          }));
+          pluginBuild.onLoad({ filter: /.*/, namespace: 'svg-url-stub' }, (args) => ({
+            contents: `export default ${JSON.stringify(args.path)};`,
+            loader: 'js',
+          }));
+        },
+      },
+    ],
+  });
+  const mod = new Module(filename, module);
+  mod.filename = filename;
+  mod.paths = Module._nodeModulePaths(path.dirname(filename));
+  const originalRequire = mod.require.bind(mod);
+  mod.require = (request) => (request === 'vscode' ? {} : originalRequire(request));
+  mod._compile(outputFiles[0].text, filename);
+  return mod.exports;
+}
+
+function withFakeWindow(fn) {
+  const prevWindow = globalThis.window;
+  const hadWindow = Object.prototype.hasOwnProperty.call(globalThis, 'window');
+  globalThis.window = {
+    location: { href: 'http://localhost/', search: '', hash: '', origin: 'http://localhost' },
+    localStorage: { getItem() { return null; }, setItem() {} },
+    addEventListener() {},
+    removeEventListener() {},
+  };
+  try {
+    return fn();
+  } finally {
+    if (!hadWindow) {
+      delete globalThis.window;
+    } else {
+      globalThis.window = prevWindow;
+    }
+  }
+}
+
+test('folderless study:// workspace identities fingerprint cleanly without a filesystem directory', async () => {
+  const service = await loadTs('extension/src/core/trainerWorkspaceService.ts');
+  assert.equal(service.isStudyWorkspaceIdentity('study://english-reading'), true);
+  assert.equal(service.isStudyWorkspaceIdentity('vscode-remote://ssh-remote+box/app'), false);
+  assert.equal(service.isStudyWorkspaceIdentity('/tmp/project'), false);
+  assert.equal(
+    service.normalizeStudyWorkspaceIdentity('  study:///English-Reading/  '),
+    'study://english-reading',
+  );
+  assert.throws(() => service.normalizeStudyWorkspaceIdentity('study://../escape'), /invalid/i);
+
+  const fpA = service.fingerprintTrainerProjectPath('study://english-reading');
+  const fpB = service.fingerprintTrainerProjectPath('study://transformer-math');
+  assert.equal(fpA.length, 64);
+  assert.equal(fpB.length, 64);
+  assert.notEqual(fpA, fpB);
+});
+
+test('FocusedPractice omits visible 1/5..5/5 stage counters while keeping data-training-phase', async () => {
+  const { FocusedPractice } = await loadTs('extension/webview/src/templates/FocusedPractice.tsx');
+  for (const phase of ['learn', 'try', 'verify', 'reflect', 'return']) {
+    const html = renderToStaticMarkup(
+      React.createElement(FocusedPractice, {
+        parent: 'Learning',
+        title: 'Trace state transition',
+        phase,
+        phaseLabel: 'Practice',
+        children: React.createElement('p', null, 'body'),
+      }),
+    );
+    assert.ok(html.includes(`data-training-phase="${phase}"`));
+    assert.ok(!html.includes('/5'));
+  }
+});
+
+test('LearningDrawer renders concept-level portfolio rows with honest labels', async () => {
+  const { LearningDrawer } = await loadTs('extension/webview/src/components/learning/LearningDrawer.tsx');
+  const html = withFakeWindow(() =>
+    renderToStaticMarkup(
+      React.createElement(LearningDrawer, {
+        language: 'zh-CN',
+        section: 'progress',
+        progress: {
+          rows: [
+            { label: '理解', state: '已辅助', stateKey: 'assisted', level: 1, evidenceCount: 1 },
+          ],
+          concepts: [
+            { concept: 'Attention Scaling', status: 'independent_verified' },
+            { concept: 'Loss Function', status: 'guided' },
+            { concept: 'LayerNorm', status: 'learning' },
+          ],
+          evidenceCount: 1,
+        },
+      }),
+    ),
+  );
+  assert.ok(html.includes('data-learning-drawer-concepts="true"'));
+  assert.ok(html.includes('Attention Scaling'));
+  assert.ok(html.includes('独立验证'));
+  assert.ok(html.includes('引导完成'));
+  assert.ok(html.includes('学习中'));
+});
+
+test('AdvancedSettingsSection collapses Internal identifiers by default and coachFirst copy matches locales', async () => {
+  const { AdvancedSettingsSection } = await loadTs(
+    'extension/webview/src/components/settings/sections/AdvancedSettingsSection.tsx',
+  );
+  const zhText = await loadTs('extension/webview/src/lib/i18n/locales/zh-CN.ts');
+  const enText = await loadTs('extension/webview/src/lib/i18n/locales/en-US.ts');
+  const inlineText = fs.readFileSync(
+    path.join(webviewRoot, 'lib/i18n/segments/settingsInlineText.ts'),
+    'utf8',
+  );
+  assert.equal(zhText.zhCN.coachFirst, '引导');
+  assert.equal(enText.enUS.coachFirst, 'Guided');
+  assert.ok(!inlineText.includes('教练优先'));
+  assert.ok(!inlineText.includes('Coach-first'));
+
+  const html = withFakeWindow(() => {
+    const filename = path.join(webviewRoot, 'advanced-settings-test.tsx');
+    const { outputFiles } = buildSync({
+      stdin: {
+        resolveDir: webviewRoot,
+        contents:
+          'export { AdvancedSettingsSection } from "./components/settings/sections/AdvancedSettingsSection";',
+        loader: 'tsx',
+      },
+      bundle: true,
+      platform: 'node',
+      format: 'cjs',
+      write: false,
+      external: ['react', 'react-dom', 'react/jsx-runtime'],
+    });
+    const mod = new Module(filename, module);
+    mod.filename = filename;
+    mod.paths = Module._nodeModulePaths(webviewRoot);
+    mod._compile(outputFiles[0].text, filename);
+    const Section = mod.exports.AdvancedSettingsSection || AdvancedSettingsSection;
+    return renderToStaticMarkup(
+      React.createElement(Section, {
+        controller: {
+          workspaceId: 'context-1234',
+          provider: { profileId: 'prof-99' },
+          language: 'en-US',
+          followCurrentFile: true,
+          contextDetail: 'balanced',
+          onFollowCurrentFileChange() {},
+          onContextDetailChange() {},
+          copy: {
+            followCurrentFile: 'Follow active file',
+            contextDetail: 'Context detail',
+            focused: 'Focused',
+            balancedContext: 'Standard',
+            fullContext: 'Expanded',
+          },
+          settingsGlobalCopy: {
+            settingsAdvancedContext: 'Advanced',
+          },
+          advancedContextPinned: false,
+          setAdvancedContextPinned() {},
+          usageInsightsPinned: false,
+          usageInsights: null,
+          usageInsightsError: '',
+          usageInsightsLoading: false,
+          usageWindowDays: 7,
+          loadUsageInsights() {},
+          handleUsageInsightsToggle() {},
+          handleUsageWindowChange() {},
+          answerStyle: null,
+          tuneAdvancedContextKnob() {},
+          contextRows: [],
+          attachedContextSummaryText: '',
+          contextBehaviorSummary: '',
+        },
+      }),
+    );
+  });
+  assert.ok(html.includes('Internal identifiers'));
+  assert.ok(html.includes('aria-expanded="false"'));
+});

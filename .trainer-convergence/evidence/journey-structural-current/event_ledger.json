@@ -6,6 +6,8 @@
     "goal_activity_recorded": 1,
     "goal_started": 1,
     "resource_indexed": 1,
+    "resource_uploaded": 1,
+    "review_scheduled": 3,
     "sandbox_resource_synced": 1,
     "training_evidence_recorded": 1
   },

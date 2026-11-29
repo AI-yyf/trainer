@@ -98,7 +98,8 @@ html, body {
 
 .row { display: flex; align-items: center; gap: 8px; min-width: 0; }
 
-.row--action {
+.row--action,
+.row--pair {
   width: 100%;
   padding: 8px 10px;
   border: 0;
@@ -110,9 +111,12 @@ html, body {
   cursor: pointer;
   transition: background var(--dur) ease, transform var(--dur) ease;
 }
-.row--action:hover:not(:disabled) { background: var(--hover); }
-.row--action:active:not(:disabled) { transform: scale(0.99); }
-.row--action:disabled { opacity: 0.5; cursor: default; }
+.row--action:hover:not(:disabled),
+.row--pair:hover:not(:disabled) { background: var(--hover); }
+.row--action:active:not(:disabled),
+.row--pair:active:not(:disabled) { transform: scale(0.99); }
+.row--action:disabled,
+.row--pair:disabled { opacity: 0.5; cursor: default; }
 
 .row__title {
   flex: 1;

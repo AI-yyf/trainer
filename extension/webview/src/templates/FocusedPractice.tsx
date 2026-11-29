@@ -2,7 +2,6 @@ import type { ReactNode } from "react";
 import { ActivityHeader } from "./ActivityHeader";
 
 export type PracticePhase = "learn" | "try" | "verify" | "reflect" | "return";
-const PHASE_ORDER: PracticePhase[] = ["learn", "try", "verify", "reflect", "return"];
 
 /** The current governed phase owns the content and its action, never all five. */
 export function FocusedPractice({ parent, title, label, phase, phaseLabel, onBack, children, details }: {
@@ -16,7 +15,7 @@ export function FocusedPractice({ parent, title, label, phase, phaseLabel, onBac
   details?: ReactNode;
 }) {
   return <section className="template-focused-practice" role="group" aria-label={label ?? title} data-template="FocusedPractice" data-training-phase={phase}>
-    <ActivityHeader parent={parent} title={title} phase={`${phaseLabel} · ${PHASE_ORDER.indexOf(phase) + 1}/5`} onBack={onBack} />
+    <ActivityHeader parent={parent} title={title} phase={phaseLabel} onBack={onBack} />
     <div className="template-focused-practice__phase">{children}</div>
     {details}
   </section>;

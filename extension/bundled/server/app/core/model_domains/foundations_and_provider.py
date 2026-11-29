@@ -281,7 +281,14 @@ FolderRole = Literal[
 ]
 
 
-WorkspaceSubjectFamily = Literal["code", "literature"]
+WorkspaceSubjectFamily = Literal[
+    "code",
+    "literature",
+    "math_theory",
+    "language_study",
+    "research_paper",
+    "general_study",
+]
 
 
 ProjectTypeGuess = Literal[

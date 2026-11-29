@@ -7,9 +7,10 @@ import type {
 } from './types';
 import { basenameFs, resolveSovereignWorkspaceRootPath } from './workspaceRoots';
 import { isRemoteWorkspaceSnapshot, resolveWorkspaceUri } from '../commands/workspaceContext';
-import type {
-  TrainerWorkspacePendingReconciliation,
-  TrainerWorkspaceService,
+import {
+  type TrainerWorkspacePendingReconciliation,
+  type TrainerWorkspaceService,
+  isStudyWorkspaceIdentity,
 } from './trainerWorkspaceService';
 
 export function resolveCurrentTrainerProjectPath(
@@ -18,6 +19,17 @@ export function resolveCurrentTrainerProjectPath(
   return isRemoteWorkspaceSnapshot(workspace)
     ? resolveWorkspaceUri(workspace)
     : resolveSovereignWorkspaceRootPath(workspace);
+}
+
+function displayProjectName(projectPath: string | undefined): string | undefined {
+  if (!projectPath) {
+    return undefined;
+  }
+  if (isStudyWorkspaceIdentity(projectPath)) {
+    const slug = projectPath.slice('study://'.length).trim().replace(/^\/+|\/+$/g, '');
+    return slug.split('/').pop() || projectPath;
+  }
+  return basenameFs(projectPath) || projectPath;
 }
 
 function toReconciliationView(
@@ -42,7 +54,8 @@ export async function resolveTrainerWorkspaceAdmission(
 ): Promise<TrainerWorkspaceAdmissionView | undefined> {
   const projectPath = preferredProjectPath?.trim() || resolveCurrentTrainerProjectPath(workspace);
   const remote =
-    Boolean(projectPath && projectPath.includes('://')) || isRemoteWorkspaceSnapshot(workspace);
+    Boolean(projectPath && projectPath.includes('://') && !isStudyWorkspaceIdentity(projectPath)) ||
+    isRemoteWorkspaceSnapshot(workspace);
   const snapshot = await trainerWorkspace.toSnapshot(projectPath, {
     remote,
   });
@@ -51,7 +64,7 @@ export async function resolveTrainerWorkspaceAdmission(
     return {
       status: 'root-missing',
       rootPath: snapshot.rootPath,
-      projectName: projectPath ? basenameFs(projectPath) || projectPath : undefined,
+      projectName: displayProjectName(projectPath),
       projectPath,
     };
   }
@@ -71,7 +84,7 @@ export async function resolveTrainerWorkspaceAdmission(
     rootId: project?.rootId ?? snapshot.manifest?.rootId,
     projectId: project?.projectId ?? project?.fingerprint,
     contextId: project?.contextId,
-    projectName: basenameFs(projectPath) || projectPath,
+    projectName: displayProjectName(projectPath) ?? projectPath,
     projectPath,
     canonicalProjectPath: project?.canonicalProjectPath,
     identityStatus: project?.identityStatus ?? snapshot.manifest?.identityStatus,

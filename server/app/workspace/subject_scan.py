@@ -13,9 +13,37 @@ never change meaning.
 """
 from __future__ import annotations
 
-from typing import Any, Literal, Mapping
+from typing import Any, Literal, Mapping, cast
 
-WorkspaceSubjectFamily = Literal["code", "literature"]
+WorkspaceSubjectFamily = Literal[
+    "code",
+    "literature",
+    "math_theory",
+    "language_study",
+    "research_paper",
+    "general_study",
+]
+
+STUDY_SUBJECT_FAMILIES: frozenset[str] = frozenset({
+    "code",
+    "literature",
+    "math_theory",
+    "language_study",
+    "research_paper",
+    "general_study",
+})
+
+
+def normalize_subject_family(
+    value: Any,
+    *,
+    default: WorkspaceSubjectFamily = "code",
+) -> WorkspaceSubjectFamily:
+    """Normalize known subject families; fall back safely to ``default``."""
+    cleaned = str(value or "").strip().lower().replace("-", "_")
+    if cleaned in STUDY_SUBJECT_FAMILIES:
+        return cast(WorkspaceSubjectFamily, cleaned)
+    return default
 
 LITERATURE_DIR_MARKERS: frozenset[str] = frozenset({
     "novels",

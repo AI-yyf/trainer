@@ -5,9 +5,13 @@ import type { TrainerOperationMessage } from "../../../../../shared/src/protocol
 import { GOAL_MODE_COPY } from "../../lib/i18n/segments/coachInlineText";
 import { isSameLearningFact,type LearningProgressAchievement,type LearningSummary } from "../../lib/learningSummary";
 import { operationStatusMessageText,type OperationMessageSurface } from "../../lib/operationMessageGovernance";
-import type { ComposerLanguage } from "../../lib/types";
+import type { ComposerLanguage, ReviewQueueItem } from "../../lib/types";
 import { SystemState } from "../../templates/SystemState";
 import { templateCopy } from "../../templates/templateCopy";
+import type {
+  LearningDrawerConceptRow,
+  LearningDrawerConceptStatus,
+} from "./LearningDrawer";
 
 /**
  * The learning drawer's three sections, assembled outside App.
@@ -43,6 +47,9 @@ export interface LearningDrawerSectionsInput {
   operationMessageSurface: OperationMessageSurface;
   goal: LearningDrawerGoalControls;
   reviewItems: LearningDrawerReviewItem[];
+  /** Optional concept-level portfolio rows assembled strictly from honest evidence. */
+  concepts?: LearningDrawerConceptRow[];
+  dueReviews?: ReviewQueueItem[];
   /** The governed review-queue start (recorded by the host). */
   onReviewQueueStart: (payload: {
     concept: string;
@@ -69,6 +76,7 @@ export interface LearningDrawerSections {
   };
   progress: {
     rows: LearningSummary["progressRows"];
+    concepts?: LearningDrawerConceptRow[];
     evidenceCount: number;
     achievement?: LearningProgressAchievement;
   };
@@ -163,8 +171,41 @@ export function useLearningDrawerSections(input: LearningDrawerSectionsInput): L
     },
     progress: {
       rows: summary.progressRows,
+      concepts: input.concepts?.length ? input.concepts : deriveHonestConceptRows(input.dueReviews),
       evidenceCount: summary.evidenceCount,
       achievement: summary.latestAchievement,
     },
   };
+}
+
+function deriveHonestConceptRows(
+  dueReviews: ReviewQueueItem[] | undefined,
+): LearningDrawerConceptRow[] | undefined {
+  if (!dueReviews?.length) {
+    return undefined;
+  }
+  const rows: LearningDrawerConceptRow[] = [];
+  const seen = new Set<string>();
+  for (const item of dueReviews) {
+    const concept = item.concept?.trim();
+    if (!concept) {
+      continue;
+    }
+    const key = concept.toLowerCase();
+    if (seen.has(key)) {
+      continue;
+    }
+    seen.add(key);
+    let status: LearningDrawerConceptStatus = "learning";
+    if (item.evidenceBasis === "fsrs_recall" && (item.masteryScore ?? 0) >= 0.7) {
+      status = "independent_verified";
+    } else if (item.evidenceBasis === "fsrs_recall" && (item.masteryScore ?? 0) > 0) {
+      status = "guided";
+    }
+    rows.push({ concept, status });
+    if (rows.length >= 6) {
+      break;
+    }
+  }
+  return rows.length ? rows : undefined;
 }

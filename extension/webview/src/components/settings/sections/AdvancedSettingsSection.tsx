@@ -48,26 +48,30 @@ export function AdvancedSettingsSection({ controller }: AdvancedSettingsSectionP
             </span>
           </header>
           <div className="settings-sheet__minor-body settings-sheet__defaults-body">
-            <div className="settings-subsection">
-              <span className="eyebrow settings-subsection__title">
-                {settingsText(language, "内部标识", "Internal identifiers")}
-              </span>
-              <div className="settings-sheet__simple-list" role="list">
-                <SimpleInfoRow
-                  label={settingsText(language, "工作区 ID", "Workspace ID")}
-                  value={workspaceId || "—"}
-                />
-                {provider.profileId?.trim() ? (
+            <CollapseSection
+              level={2}
+              defaultOpen={false}
+              persistenceKey="settings-internal-identifiers"
+              title={<span className="eyebrow">{settingsText(language, "内部标识", "Internal identifiers")}</span>}
+            >
+              <div className="settings-subsection">
+                <div className="settings-sheet__simple-list" role="list">
                   <SimpleInfoRow
-                    label={settingsText(language, "配置 ID", "Profile ID")}
-                    value={provider.profileId.trim()}
+                    label={settingsText(language, "工作区 ID", "Workspace ID")}
+                    value={workspaceId || "—"}
                   />
-                ) : null}
+                  {provider.profileId?.trim() ? (
+                    <SimpleInfoRow
+                      label={settingsText(language, "配置 ID", "Profile ID")}
+                      value={provider.profileId.trim()}
+                    />
+                  ) : null}
+                </div>
+                <p className="settings-sheet__note settings-sheet__note--compact">
+                  {settingsText(language, "这些标识用于问题排查；连接诊断在“连接”页。", "Use these identifiers when reporting issues; connection diagnostics live under Connection.")}
+                </p>
               </div>
-              <p className="settings-sheet__note settings-sheet__note--compact">
-                {settingsText(language, "这些标识用于问题排查；连接诊断在“连接”页。", "Use these identifiers when reporting issues; connection diagnostics live under Connection.")}
-              </p>
-            </div>
+            </CollapseSection>
 
             <CollapseSection
               level={2}
