@@ -49,6 +49,12 @@ const USER_LIBRARY_SEARCH_REFERENCE =
   /资料库|资源库|我的资料|已上传|相关(?:论文|资料|文献|资源)|论文|文献|\b(?:my|the|this|our|trainer)\s+(?:resource\s+)?library\b|\b(?:saved|uploaded|linked)\s+(?:resources?|papers?|documents?)\b|\blibrary\s+(?:papers?|resources?|files?|documents?)\b/iu;
 const USER_LIBRARY_TURN_REFERENCE =
   /资料库|资源库|我的资料|这些资料|这几篇|相关论文|\b(?:my|the|this|our|trainer)\s+(?:resource\s+)?library\b|\b(?:saved|uploaded|linked)\s+(?:resources?|papers?|documents?)\b|\blibrary\s+(?:papers?|resources?|files?|documents?|folders?)\b/iu;
+// A short phrase in the Resources view is a search term only when it reads as
+// one. "transformer" names what to look for; "API这个文档有啥" asks about it,
+// and belongs to the coach with the library at hand — as a filter it matched
+// nothing and showed the learner an empty shelf for a fair question.
+const QUESTION_LIKE_TEXT =
+  /啥|什么|怎么|怎样|为什么|为何|如何|吗|呢|有没有|是否|哪些|哪个|哪里|是多少|是什么|区别|介绍|讲解|解释|讲讲|说说|聊聊|告诉|\?|？|\b(?:what|which|who|whose|why|how|when|where|is|are|was|were|do|does|did|can|could|should|would|will|tell|explain|describe|introduce|about|any)\b/iu;
 
 export function unifiedComposerCommands(text: string, language: string): string[] {
   const prefix = text.trim().toLowerCase();
@@ -116,7 +122,7 @@ export function resolveUnifiedComposerIntent(
     if (/归[入类]|移动|重命名|删除|标签|\b(?:move|rename|delete|tag)\b|(?:整理|organize).{0,24}(?:资料库|目录|文件夹|folders?|library)/iu.test(actionText)) return { kind: "resource-turn", mode: "organize" };
     if (/下载|导入|保存|\b(?:download|import|save|ingest)\b/iu.test(actionText)) return { kind: "resource-turn", mode: "download" };
     if (/闪卡|知识卡|\bflashcards?\b/iu.test(actionText)) return { kind: "resource-turn", mode: "cards" };
-    if (view === "resources" && !analysisRequested && /^[\p{L}\p{N} -]{2,48}$/u.test(clean)) return { kind: "resource-search", query: clean };
+    if (view === "resources" && !analysisRequested && !QUESTION_LIKE_TEXT.test(clean) && /^[\p{L}\p{N} -]{2,48}$/u.test(clean)) return { kind: "resource-search", query: clean };
     if (view === "resources" || actionText.length > 0) return { kind: "resource-turn", mode: "locate" };
   }
   return { kind: "message" };

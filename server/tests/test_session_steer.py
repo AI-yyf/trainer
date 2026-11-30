@@ -613,3 +613,32 @@ async def test_an_unread_interjection_does_not_outlive_a_turn_that_breaks_off(tm
         assert runtime.accepts_steer(session_id) is False
         assert runtime.drain_steer_messages(session_id) == []
         assert _steer_records(runtime, session_id) == [(STEER_TEXT, False)]
+
+
+async def test_a_turn_closed_from_another_task_still_closes_its_steering_window(tmp_path: Path) -> None:
+    """A stream the client abandons is closed from another task, so the
+    context variable's token cannot be reset where the generator finishes.
+    That refusal must neither raise nor skip the cleanup: an interjection the
+    turn never read is kept, marked unread, and not handed to the next turn."""
+    with build_client(tmp_path) as client:
+        runtime = _runtime(client)
+        session_id = _start(client, tmp_path)
+        manager = runtime.acquire_session_lock(session_id)
+        await manager.__aenter__()
+        runtime.set_steerable(session_id, True)
+        runtime.enqueue_steer_message(session_id, STEER_TEXT)
+
+        async def close_from_elsewhere() -> None:
+            await manager.__aexit__(None, None, None)
+
+        # A fresh task runs in a copy of this context: to the generator it is
+        # another context, as a cancelled request's cleanup is.
+        await asyncio.create_task(close_from_elsewhere())
+
+        assert runtime.accepts_steer(session_id) is False
+        assert runtime.drain_steer_messages(session_id) == []
+        assert _steer_records(runtime, session_id) == [(STEER_TEXT, False)]
+        assert runtime.is_turn_in_flight(session_id) is False
+        # The window can be opened again for the next turn of this session.
+        async with runtime.acquire_session_lock(session_id):
+            assert runtime.is_turn_in_flight(session_id) is True

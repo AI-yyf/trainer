@@ -1505,86 +1505,105 @@
   min-width: 0;
 }
 
+/* Library tree rows: the one contract for a row.
+   [kind 20px][title 1fr][actions auto]; a file sits one icon in from its
+   folder row, so every Markdown title shares one optical line. Two
+   stylesheets used to declare half of this layout each — four tracks here,
+   three in the collections patch, loaded the other way round — and the
+   cascade merged them: the action column fell to a second line, which made
+   every row two lines tall, and the title, a column flex item told to centre
+   itself for a row layout it was not in, centred. */
 .resources-library-tree__node {
   appearance: none;
   display: grid;
-  /* r1-g2-0: the row renders three children (indent, kind, title) into this
-     five-column contract; the title copy spans columns 3 / -1 (see below) so
-     it owns the whole remaining row instead of slipping into an 18px track. */
-  grid-template-columns: 18px 18px minmax(0, 1fr) auto;
+  grid-template-columns: 20px minmax(0, 1fr) auto;
   align-items: center;
-  gap: var(--space-1);
+  gap: 4px;
   width: 100%;
   min-width: 0;
-  min-height: 38px;
-  padding: 5px var(--space-2);
-  color: var(--fg-1);
-  border: 1px solid transparent;
+  min-height: 28px;
+  padding: 0 8px 0 24px;
+  border: 0;
+  border-radius: 0;
   background: transparent;
+  color: var(--fg-1);
   font-family: inherit;
+  font-size: 12px;
   text-align: left;
   cursor: pointer;
 }
 
-.resources-library-tree__node:hover,
-.resources-library-tree__node:focus-visible {
+.resources-library-tree__node:hover {
   color: var(--fg-0);
-  border-color: color-mix(in srgb, var(--line) 55%, transparent);
-  border-inline-start-color: transparent;
-  background: color-mix(in srgb, var(--bg-1) 72%, transparent);
-  outline: none;
+  background: var(--vscode-list-hoverBackground, color-mix(in srgb, var(--bg-2) 56%, transparent));
 }
 
 .resources-library-tree__node:focus-visible {
-  outline: 2px solid var(--focus-ring);
+  outline: 1px solid var(--focus-ring);
   outline-offset: -1px;
 }
 
-.resources-library-tree__node.is-selected {
-  color: var(--fg-0);
-  border-color: color-mix(in srgb, var(--line) 70%, transparent);
-  border-inline-start-color: transparent;
-  background: var(--bg-2);
+.resources-library-tree__node.is-selected,
+.resources-library-tree__node.is-marked {
+  background: var(--selection-bg);
+  color: var(--selection-fg);
 }
 
 .resources-library-tree__node.is-marked:not(.is-selected) {
-  border-color: color-mix(in srgb, var(--line) 45%, transparent);
-  border-inline-start-color: transparent;
-  background: color-mix(in srgb, var(--bg-1) 72%, transparent);
-}
-
-.resources-library-tree__node--resource {
-  color: var(--fg-1);
-  align-items: start;
+  background: color-mix(in srgb, var(--bg-2) 54%, transparent);
 }
 
 .resources-library-tree__copy {
+  grid-column: 2;
   display: flex;
-  flex-direction: column;
-  gap: 2px;
+  flex-direction: row;
+  align-items: center;
+  justify-content: flex-start;
   min-width: 0;
-  /* The title occupies the flexible track; the hover action owns the last
-     track so a long title never pushes it out of the row. */
-  grid-column: 3 / 4;
-  gap: 1px;
+  gap: 4px;
+  text-align: start;
 }
 
+.resources-library-tree__count,
 .resources-library-tree__meta {
+  display: none;
+}
+
+.resources-library-tree__node strong {
   min-width: 0;
   overflow: hidden;
+  color: inherit;
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.4;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.resources-library-tree__kind,
+.resources-library-tree__icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  min-width: 20px;
   color: var(--fg-muted);
-  font-size: var(--trainer-font-3xs);
-  line-height: 1.3;
+}
+
+.resources-library-tree__kind svg,
+.resources-library-tree__file-icon {
+  width: 18px;
+  height: 18px;
 }
 
 .resources-library-tree__actions {
+  grid-column: 3;
   display: inline-flex;
   align-items: center;
   justify-content: flex-end;
+  justify-self: end;
   gap: 2px;
-  align-self: center;
 }
 
 .resources-library-tree__preview,
@@ -1600,7 +1619,6 @@
   background: transparent;
   color: var(--fg-muted);
   cursor: pointer;
-  align-self: center;
 }
 
 .resources-library-tree__preview {
@@ -1621,7 +1639,6 @@
 }
 
 .resources-library-tree__menu {
-  grid-column: 4;
   font-size: var(--trainer-font-md);
   line-height: 1;
   letter-spacing: 0;
@@ -1646,56 +1663,14 @@
   }
 }
 
-/* The leftover-library caveat is a quiet trust note, not a second heading. */
-.resources-knowledge .resources-knowledge__leftover-note {
-  margin: 0;
-  max-width: none;
-  padding: 0 2px var(--space-1);
-  color: var(--fg-muted);
-  font-size: var(--trainer-font-3xs);
-  line-height: 1.45;
-}
-
-.resources-library-tree__icon {
-  display: inline-flex;
-  width: 18px;
-  height: 18px;
-  align-items: center;
-  justify-content: center;
-  min-width: 18px;
-  color: var(--fg-muted);
-}
-
-.resources-library-tree__kind {
-  display: inline-flex;
-  width: 18px;
-  height: 18px;
-  align-items: center;
-  justify-content: center;
-  color: var(--fg-muted);
-}
-
-.resources-library-tree__node strong {
-  min-width: 0;
-  overflow: visible;
-  color: inherit;
-  font-size: var(--trainer-font-xs);
-  font-weight: 400;
-  line-height: 1.3;
-  overflow-wrap: anywhere;
-  white-space: normal;
-}
-
-.resources-library-tree__count,
 .resources-library-tree__status {
   flex: 0 0 auto;
   min-width: 0;
-  max-width: none;
-  overflow: visible;
+  overflow: hidden;
   color: var(--fg-muted);
   font-size: var(--trainer-font-3xs);
   line-height: 1.25;
-  text-align: right;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 

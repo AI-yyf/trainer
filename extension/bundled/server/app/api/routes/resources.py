@@ -291,6 +291,10 @@ def build_resources_router(runtime: TrainerRuntime, deps: RouterDeps) -> tuple[A
                     "matched_fields": list(getattr(item, "matched_fields", []) or []),
                     "match_summary": str(getattr(item, "match_summary", "") or ""),
                     "updated_at": getattr(item, "updated_at", None),
+                    # The learner's filing, so the tree groups the hit where the
+                    # resource lives for them and not where its bytes do.
+                    "collection_path": str(getattr(item, "collection_path", "") or "") or None,
+                    "collection_root": str(getattr(item, "collection_root", "") or "") or None,
                 }
                 for item in results
             ],

@@ -59,12 +59,16 @@ const LOCALE_KEYED_TABLES = [
   [path.join(WEBVIEW_SRC, "components", "composer", "CoachComposer.tsx"), "COMPOSER_CLOSED_BOOK_COPY"],
   [path.join(WEBVIEW_SRC, "components", "composer", "CoachComposer.tsx"), "COMPOSER_STEER_HINT_COPY"],
   [path.join(WEBVIEW_SRC, "lib", "chromeSidePanelTransport.ts"), "SIDEPANEL_BRIDGE_COPY"],
+  [path.join(WEBVIEW_SRC, "lib", "i18n", "segments", "coachMessageBubbleCopy.ts"), "MESSAGE_TOOL_LABELS"],
   // A flat locale → string record, checked by name below.
+  [path.join(WEBVIEW_SRC, "lib", "i18n", "segments", "coachMessageBubbleCopy.ts"), "USER_MESSAGE_ACTIONS_LABEL"],
   [path.join(SHARED_ROOT, "fileReference.ts"), "OPEN_TITLES"],
 ];
 // Tables that map a locale to a string directly (not to a record of keys).
 const FLAT_LOCALE_RECORDS = new Set(
-  LOCALE_KEYED_TABLES.filter(([, name]) => name === "OPEN_TITLES" || name === "COMPOSER_STEER_HINT_COPY").map(
+  LOCALE_KEYED_TABLES.filter(
+    ([, name]) => name === "OPEN_TITLES" || name === "COMPOSER_STEER_HINT_COPY" || name === "USER_MESSAGE_ACTIONS_LABEL",
+  ).map(
     ([file, name]) => `${file}#${name}`,
   ),
 );

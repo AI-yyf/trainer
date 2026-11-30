@@ -56,6 +56,8 @@ export interface CoachConversationViewProps {
   resources?: ResourceRecord[];
   /** Ask a side question from a message; the next send goes on a branch of the conversation. */
   onBranch?: (message: ConversationMessage) => void;
+  /** Put a sent message back into the composer to be adjusted and asked again. */
+  onEdit?: (message: ConversationMessage) => void;
   /** Anchored message id → the branch opened from it. */
   branchAnchors?: Record<string, string>;
   onOpenBranch?: (sessionId: string) => void;
@@ -93,6 +95,7 @@ function CoachConversationViewImpl({
   liveContentFromStore = false,
   resources,
   onBranch,
+  onEdit,
   branchAnchors,
   onOpenBranch,
 }: CoachConversationViewProps) {
@@ -256,6 +259,7 @@ function CoachConversationViewImpl({
                 }
                 resources={resources}
                 onBranch={onBranch}
+                onEdit={onEdit}
                 branchChildSessionId={branchAnchors?.[item.message.id]}
                 onOpenBranch={onOpenBranch}
                 headNote={

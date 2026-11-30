@@ -21,6 +21,7 @@ import {
   createEmptyTrainerStreamingState,
   deriveTrainerStreamingOperationMessage,
   normalizeTrainerStreamingState,
+  toolResultWasSkipped,
   upsertTrainerToolActivity,
   type TrainerOperationMessage,
   type TrainerToolActivity,
@@ -1824,7 +1825,12 @@ export const useWorkbenchState = create<WorkbenchStore>((set, get) => ({
         const next = upsertTrainerToolActivity(state.streaming.agentActivity, {
           id: message.payload.id,
           name: safeToolName,
-          status: message.payload.ok ? "succeeded" : "failed",
+          // A step the turn was not allowed to run is not a failure to retry.
+          status: message.payload.ok
+            ? "succeeded"
+            : toolResultWasSkipped(message.payload.result)
+              ? "skipped"
+              : "failed",
           result: sanitizeVisibleData(message.payload.result),
           step: message.payload.step,
         });

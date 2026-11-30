@@ -424,6 +424,15 @@ export const APP_UI_TEXT: Record<string, Record<string, string>> = {
     "ko-KR": "이 코치 답변을 클립보드에 복사했습니다.",
     "pt-BR": "Resposta do coach copiada para a área de transferência.",
   },
+  "已复制到剪贴板。": {
+    "en-US": "Copied to clipboard.",
+    "es-ES": "Copiado al portapapeles.",
+    "fr-FR": "Copié dans le presse-papiers.",
+    "de-DE": "In die Zwischenablage kopiert.",
+    "ja-JP": "クリップボードにコピーしました。",
+    "ko-KR": "클립보드에 복사했습니다.",
+    "pt-BR": "Copiado para a área de transferência.",
+  },
   "复制失败,请重试。": {
     "en-US": "Copy failed. Try again.",
     "es-ES": "No se pudo copiar. Inténtalo de nuevo.",

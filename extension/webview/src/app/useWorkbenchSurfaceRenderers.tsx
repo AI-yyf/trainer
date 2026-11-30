@@ -475,6 +475,26 @@ export function useWorkbenchSurfaceRenderers(ctx: WorkbenchCtxAfterK3) {
     },
     [requestCoachComposerFocus],
   );
+  const handleEditMessage = useCallback(
+    (message: ConversationMessage) => {
+      // Adjusting a sent message asks it again from where it was asked: the
+      // conversation before it becomes a branch, the words go back into the
+      // composer, and the main line keeps what it had. A first message has
+      // nothing before it to branch from, so it simply goes back as a draft.
+      const { data, setComposerDraft, startBranchFrom } = useWorkbenchState.getState();
+      const index = data.conversation.findIndex((item) => item.id === message.id);
+      const before = data.conversation.slice(0, index).reverse().find((item) => item.role !== "system");
+      if (before) {
+        startBranchFrom({
+          anchorMessageId: before.id,
+          excerpt: before.body.replace(/\s+/g, " ").trim().slice(0, 40),
+        });
+      }
+      setComposerDraft(message.body);
+      requestCoachComposerFocus();
+    },
+    [requestCoachComposerFocus],
+  );
   const handleOpenBranch = useCallback((sessionId: string) => {
     useWorkbenchState.getState().resetStream();
     postMessage({
@@ -544,6 +564,7 @@ export function useWorkbenchSurfaceRenderers(ctx: WorkbenchCtxAfterK3) {
       onArtifactOpen={stableHandleCoachArtifactOpen}
       onMessageAction={handleCoachMessageAction}
       onBranch={!workspaceSessionBlocked ? handleBranchFrom : undefined}
+      onEdit={!workspaceSessionBlocked && !streaming.isStreaming ? handleEditMessage : undefined}
       branchAnchors={branchAnchors}
       onOpenBranch={handleOpenBranch}
       pendingMessageAction={pendingMessageAction}

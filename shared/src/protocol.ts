@@ -382,7 +382,8 @@ export type ToolResultPart = {
 export type TrainerToolActivity = {
   id: string;
   name: string;
-  status: "running" | "succeeded" | "failed";
+  /** `skipped`: the turn was not allowed to run this step (a gate said no). */
+  status: "running" | "succeeded" | "failed" | "skipped";
   args?: Record<string, unknown>;
   result?: unknown;
   step?: number;
@@ -625,6 +626,11 @@ export function deriveTrainerToolActivity(
   }
 
   return activities;
+}
+
+/** Whether a tool result says the step was not run: the turn was not allowed to. */
+export function toolResultWasSkipped(result: unknown): boolean {
+  return typeof result === "object" && result !== null && (result as { skipped?: unknown }).skipped === true;
 }
 
 export function upsertTrainerToolActivity(

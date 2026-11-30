@@ -590,6 +590,17 @@ def test_nested_finder_group_organization_and_index(tmp_path: Path) -> None:
         assert indexed_body["collection_path"].startswith("Auth/")
         assert str(indexed_body["collection_root"]).replace("\\", "/").endswith("/groups/API/Auth")
 
+        # A search hit carries the same filing: the library tree groups a hit
+        # where the learner put it, never by the storage path it lives at.
+        found = client.post(
+            "/resource/search",
+            json={"workspace_id": workspace_id, "query": "Token verification"},
+        )
+        assert found.status_code == 200, found.text
+        hit = next(item for item in found.json()["hits"] if item["id"] == resource_id)
+        assert hit["collection_path"].startswith("Auth/")
+        assert str(hit["collection_root"]).replace("\\", "/").endswith("/groups/API/Auth")
+
 
 @pytest.mark.asyncio
 async def test_agent_loop_8_locale_recovery_and_prior_tool_empty_response_continuity() -> None:

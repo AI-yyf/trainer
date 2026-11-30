@@ -133,3 +133,16 @@ test('exercise details inside a plan request do not bypass plan confirmation', (
     'Create and save my learning plan, then create an exercise for the first stage.',
   ]) assert.equal(route(text, 'coach').kind, 'plan', text);
 });
+
+test('in the library a short term is a search and a short question is a turn', () => {
+  // A term names what to look for: the list filters to it.
+  assert.deepEqual(route('transformer', 'resources'), { kind: 'resource-search', query: 'transformer' });
+  assert.deepEqual(route('TLS handshake', 'resources'), { kind: 'resource-search', query: 'TLS handshake' });
+  // A question asks about the library. As a filter it matched nothing and
+  // showed an empty shelf for a fair question; it goes to the coach instead,
+  // with the library at hand.
+  for (const text of ['API这个文档有啥', '这个怎么用', 'What is API', 'which ones are indexed', '有没有讲注意力机制的']) {
+    assert.notEqual(route(text, 'resources').kind, 'resource-search', text);
+    assert.equal(route(text, 'resources').kind, 'resource-turn', text);
+  }
+});

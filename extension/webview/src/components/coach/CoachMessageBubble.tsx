@@ -68,6 +68,12 @@ const GLYPH_BRANCH = (
     <path d="M16 11l3 3-3 3" />
   </>
 );
+const GLYPH_EDIT = (
+  <>
+    <path d="M4 20h4l10.5-10.5a2.1 2.1 0 0 0-3-3L5 17v3z" />
+    <path d="M13.5 7.5l3 3" />
+  </>
+);
 const GLYPH_TARGET = (
   <>
     <circle cx="12" cy="12" r="7" />
@@ -91,6 +97,8 @@ import { resolveToolActivityLabel } from "../../lib/i18n/segments/agentActivityS
 import { artifactBlockCopy } from "../../lib/i18n/segments/coachArtifactBlockCopy";
 import {
   COACH_MESSAGE_ACTION_LABELS,
+  MESSAGE_TOOL_LABELS,
+  USER_MESSAGE_ACTIONS_LABEL,
   coachMessageBubbleCopy,
   MORE_ACTIONS_TEXT,
   OPEN_RESEARCH_PREPARATION_TEXT,
@@ -161,6 +169,8 @@ export interface CoachMessageBubbleProps {
   resources?: ResourceRecord[];
   /** Ask a side question from this point: the next send goes on a branch of the conversation. */
   onBranch?: (message: ConversationMessage) => void;
+  /** Put a sent message back into the composer to be adjusted and asked again. */
+  onEdit?: (message: ConversationMessage) => void;
   /** The branch opened from this message, if any: the way into it. */
   branchChildSessionId?: string;
   onOpenBranch?: (sessionId: string) => void;
@@ -416,6 +426,11 @@ function toolTrailHint(
   language: ComposerLanguage,
 ): string {
   const copy = resolveCoachToolResultCopy(language);
+  if (activity.status === "skipped") {
+    // A gate said no to this step; the trail says so instead of asking for a
+    // retry that would be refused the same way.
+    return copy.notRun;
+  }
   if (activity.status === "failed") {
     return copy.needsRetry;
   }
@@ -446,6 +461,7 @@ function CoachMessageBubbleImpl({
   nextStepRequiresConfirmation = false,
   resources,
   onBranch,
+  onEdit,
   branchChildSessionId,
   onOpenBranch,
 }: CoachMessageBubbleProps) {
@@ -579,6 +595,10 @@ function CoachMessageBubbleImpl({
     Boolean(onMessageAction) &&
     (hasBody || messageHasArtifacts || isLatestAssistant);
   const messageActionLabels = COACH_MESSAGE_ACTION_LABELS[language] ?? COACH_MESSAGE_ACTION_LABELS["en-US"];
+  const toolLabels = MESSAGE_TOOL_LABELS[language] ?? MESSAGE_TOOL_LABELS["en-US"];
+  // A sent message keeps the two things a learner does with their own words:
+  // copy them, or adjust and ask them again. Nothing else.
+  const showUserActions = message.role === "user" && !streaming && Boolean(onMessageAction);
   const shouldShowUserContextInline =
     message.role === "user" && !messageHasArtifacts && supportDetails.length === 1 && attachmentCount <= 1;
   const hasParts = (visibleParts?.length ?? 0) > 0;
@@ -797,8 +817,8 @@ function CoachMessageBubbleImpl({
       ) : null}
         nextAction={isLatestAssistant ? null : primaryNextAction}
         tools={showAssistantActions ? (
-          // Keep the persistent reply bar calm: 3 visible actions (copy,
-          // practice, more) and tuck secondary actions into the accessible menu.
+          // Keep the persistent reply bar calm: three visible icons (copy,
+          // branch, more) and the menu that holds the learning actions.
           <div className="message-bubble__tools">
             <div className="message-bubble__quick-tools" role="group" aria-label={coachMessageBubbleCopy(language, "这条回复的快捷操作")}>
               <button
@@ -812,17 +832,21 @@ function CoachMessageBubbleImpl({
               >
                 <ActionGlyph glyphs={GLYPH_COPY} />
               </button>
-              <button
-                type="button"
-                className="message-bubble__icon-action"
-                data-message-quick-action="training-card"
-                data-action-label={messageActionLabels["training-card"]}
-                aria-label={messageActionLabels["training-card"]}
-                disabled={Boolean(pendingAssistantAction)}
-                onClick={() => onMessageAction?.("training-card", message)}
-              >
-                <ActionGlyph glyphs={GLYPH_CARD} />
-              </button>
+              {onBranch ? (
+                // A side question from this point: one icon, beside the reply's
+                // other actions, not a line of its own under the bubble.
+                <button
+                  type="button"
+                  className="message-bubble__icon-action"
+                  data-message-quick-action="branch"
+                  data-testid="message-branch-action"
+                  data-action-label={toolLabels.branch}
+                  aria-label={toolLabels.branch}
+                  onClick={() => onBranch(message)}
+                >
+                  <ActionGlyph glyphs={GLYPH_BRANCH} />
+                </button>
+              ) : null}
               <div className="message-bubble__more-wrap" ref={moreMenuRef}>
                 <button
                   type="button"
@@ -850,6 +874,19 @@ function CoachMessageBubbleImpl({
                     role="menu"
                     aria-label={moreLabel}
                   >
+                    {/* The learning-value actions live here, so the bar under a
+                        reply stays three quiet icons: copy, branch, this menu. */}
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="message-bubble__more-item"
+                      data-message-quick-action="training-card"
+                      disabled={Boolean(pendingAssistantAction)}
+                      onClick={() => { setMoreOpen(false); onMessageAction?.("training-card", message); }}
+                    >
+                      <ActionGlyph glyphs={GLYPH_CARD} />
+                      <span>{messageActionLabels["training-card"]}</span>
+                    </button>
                     <button
                       type="button"
                       role="menuitem"
@@ -941,34 +978,48 @@ function CoachMessageBubbleImpl({
             </div>
             {isLatestAssistant && nextActionRevealed && primaryNextAction ? primaryNextAction : null}
           </div>
+        ) : showUserActions ? (
+          <div className="message-bubble__tools message-bubble__tools--user">
+            <div className="message-bubble__quick-tools" role="group" aria-label={USER_MESSAGE_ACTIONS_LABEL[language] ?? USER_MESSAGE_ACTIONS_LABEL["en-US"]}>
+              <button
+                type="button"
+                className="message-bubble__icon-action"
+                data-message-quick-action="copy"
+                data-action-label={messageActionLabels.copy}
+                aria-label={messageActionLabels.copy}
+                onClick={() => onMessageAction?.("copy", message)}
+              >
+                <ActionGlyph glyphs={GLYPH_COPY} />
+              </button>
+              {onEdit ? (
+                <button
+                  type="button"
+                  className="message-bubble__icon-action"
+                  data-message-quick-action="edit"
+                  data-testid="message-edit-action"
+                  data-action-label={toolLabels.edit}
+                  aria-label={toolLabels.edit}
+                  onClick={() => onEdit(message)}
+                >
+                  <ActionGlyph glyphs={GLYPH_EDIT} />
+                </button>
+              ) : null}
+            </div>
+          </div>
         ) : null}
       />
-      {!streaming && (onBranch || branchChildSessionId) ? (
-        // One quiet line under either side's message: the way into a branch
-        // opened here, and the way to ask a side question from this point.
+      {!streaming && branchChildSessionId ? (
+        // Once a branch was opened from this message, the way into it stays.
         <div className="message-bubble__branch" data-testid="message-branch">
-          {branchChildSessionId ? (
-            <button
-              type="button"
-              className="message-bubble__branch-link"
-              data-testid="message-branch-link"
-              onClick={() => onOpenBranch?.(branchChildSessionId)}
-            >
-              <ActionGlyph glyphs={GLYPH_BRANCH} />
-              <span>{branchCopy(language, "marker")}</span>
-            </button>
-          ) : null}
-          {onBranch && message.role !== "system" ? (
-            <button
-              type="button"
-              className="message-bubble__branch-action"
-              data-testid="message-branch-action"
-              onClick={() => onBranch(message)}
-            >
-              <ActionGlyph glyphs={GLYPH_BRANCH} />
-              <span>{branchCopy(language, "startAction")}</span>
-            </button>
-          ) : null}
+          <button
+            type="button"
+            className="message-bubble__branch-link"
+            data-testid="message-branch-link"
+            onClick={() => onOpenBranch?.(branchChildSessionId)}
+          >
+            <ActionGlyph glyphs={GLYPH_BRANCH} />
+            <span>{branchCopy(language, "marker")}</span>
+          </button>
         </div>
       ) : null}
     </article>

@@ -36,8 +36,10 @@ test("a side question is asked on a branch, and the thread says where the branch
 
   const reply = coachSurface(page).locator('[data-role="assistant"]').last();
   await reply.hover();
-  const start = reply.getByTestId("message-branch-action");
-  await expect(start).toHaveText("从这里开一条支线");
+  // One icon among the reply's actions, not a line of its own.
+  const start = reply.getByRole("button", { name: "从这里开一条支线" });
+  await expect(start).toBeVisible();
+  await expect(reply.locator(".message-bubble__branch-action")).toHaveCount(0);
   await start.click();
 
   // The composer says what the next send will do, and can be talked out of it.
@@ -68,13 +70,24 @@ test("a side question is asked on a branch, and the thread says where the branch
   await expect(coachSurface(page).getByText("那这里的默认值呢？", { exact: true }).first()).toBeVisible();
 });
 
-test("either side's message can be branched from", async ({ page }) => {
+test("a sent message can be adjusted and asked again from where it was asked", async ({ page }) => {
   await openCoachPreview(page);
   await askAndWait(page, "先讲讲闭包");
+  await askAndWait(page, "再举个例子");
 
+  // The learner's own message carries two icons: copy, and adjust-and-resend.
   const question = coachSurface(page).locator('[data-role="user"]').last();
   await question.hover();
-  await expect(question.getByTestId("message-branch-action")).toBeVisible();
+  await expect(question.getByRole("button", { name: "复制" })).toBeVisible();
+  await expect(question.getByRole("button", { name: "调整后重新发送" })).toBeVisible();
+  // Starting a side thread belongs to the reply, not to the learner's message.
+  await expect(question.getByRole("button", { name: "从这里开一条支线" })).toHaveCount(0);
+
+  await question.getByRole("button", { name: "调整后重新发送" }).click();
+  // The words go back into the composer, and the send will branch from the
+  // reply that came before them: the main line keeps what it had.
+  await expect(page.locator("#coach-composer")).toHaveValue("再举个例子");
+  await expect(page.getByTestId("composer-branch")).toBeVisible();
 });
 
 test("a message a branch was opened from points into that branch", async ({ page }) => {

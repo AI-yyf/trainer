@@ -6,7 +6,7 @@ import type { ResourceRecord,SandboxState } from "../../lib/types";
  * grouping used by the tree. Rendering and localization stay in the view.
  */
 export const INTERNAL_LAYOUT_SEGMENT_PATTERN =
-  /^(sources|inbox|context-[0-9a-f]{8,}|resource-[0-9a-f]{6,})$/i;
+  /^(sources|inbox|collections|inline-resources|context-[0-9a-f]{8,}|resource-[0-9a-f]{6,}|[0-9a-f]{32})$/i;
 
 export type SandboxNodePath = {
   normalizedPaths: string[];
@@ -238,8 +238,9 @@ export function resourceTreeSegments(
 
 /**
  * Internal intake layout (`sources/inbox/<resource-id>`, hash context
- * folders) describes where the bytes live, not how the learner filed the
- * material; those segments never become user-visible groups.
+ * folders, the per-file `collections/<uuid>` roots of imported collections)
+ * describes where the bytes live, not how the learner filed the material;
+ * those segments never become user-visible groups.
  */
 export function visibleCollectionSegments(segments: string[]): string[] {
   return segments.filter((segment) => !INTERNAL_LAYOUT_SEGMENT_PATTERN.test(segment.trim()));

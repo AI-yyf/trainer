@@ -5,7 +5,6 @@ import logging
 import re
 import threading
 from contextlib import asynccontextmanager
-from contextvars import ContextVar
 from copy import deepcopy
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -13,6 +12,7 @@ from pathlib import Path
 from threading import Lock
 from typing import TYPE_CHECKING, Any, Callable, Iterable, cast
 from uuid import uuid4
+from weakref import WeakKeyDictionary
 
 from ..affect.service import AffectService
 from ..core.event_ledger import EVENT_AGENT_TURN_CHECKPOINTED, EventLedgerService
@@ -103,9 +103,14 @@ if TYPE_CHECKING:
     from ..sandbox.service import SandboxService
 
 logger = logging.getLogger("trainer.runtime")
-_HELD_SESSION_LOCKS: ContextVar[frozenset[str]] = ContextVar(
-    "_held_session_locks", default=frozenset()
-)
+
+
+class _NoTask:
+    """Stands in for the caller when no task is running (the lock is always
+    taken inside one in practice; this only keeps the bookkeeping total)."""
+
+
+_NO_TASK = _NoTask()
 
 
 
@@ -350,12 +355,36 @@ class TrainerRuntime(RuntimeProviderCacheMixin, RuntimeResourceOrganizerMixin):
     _session_locks_guard: Lock = field(
         default_factory=Lock, init=False, repr=False, compare=False
     )
+    # Sessions whose lock each running task already holds, so a turn that
+    # takes its own session's lock again stays re-entrant. Keyed by task and
+    # not by a ContextVar: a stream the client abandons is closed from
+    # another task, and a ContextVar token may only be reset in the context
+    # that issued it. That reset was refused there; it raised through the
+    # cleanup, and the value it meant to undo stayed behind in the request's
+    # context, where the next acquisition would have read the lock as held.
+    _held_session_locks: WeakKeyDictionary[asyncio.Task[Any] | _NoTask, set[str]] = field(
+        default_factory=WeakKeyDictionary, init=False, repr=False, compare=False
+    )
+    _held_session_locks_guard: Lock = field(
+        default_factory=Lock, init=False, repr=False, compare=False
+    )
+
+    def _session_locks_held_here(self) -> set[str]:
+        """The sessions whose lock the current task holds, created on first use."""
+
+        task: asyncio.Task[Any] | _NoTask = asyncio.current_task() or _NO_TASK
+        with self._held_session_locks_guard:
+            held = self._held_session_locks.get(task)
+            if held is None:
+                held = set()
+                self._held_session_locks[task] = held
+            return held
 
     @asynccontextmanager
     async def acquire_session_lock(self, session_id: str | None):
         """Serialize concurrent turns on the same session while staying task-reentrant."""
         key = str(session_id or "").strip()
-        held = _HELD_SESSION_LOCKS.get()
+        held = self._session_locks_held_here()
         if not key or key in held:
             yield
             return
@@ -365,11 +394,13 @@ class TrainerRuntime(RuntimeProviderCacheMixin, RuntimeResourceOrganizerMixin):
                 lock = asyncio.Lock()
                 self._session_locks[key] = lock
         async with lock:
-            token = _HELD_SESSION_LOCKS.set(held | {key})
+            with self._held_session_locks_guard:
+                held.add(key)
             try:
                 yield
             finally:
-                _HELD_SESSION_LOCKS.reset(token)
+                with self._held_session_locks_guard:
+                    held.discard(key)
                 # A turn that never reached a loop boundary — the plain lane
                 # has none — or one that broke off, must not hand an unread
                 # interjection to the next turn of this session behind the

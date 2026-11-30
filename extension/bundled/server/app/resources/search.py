@@ -76,6 +76,10 @@ class SearchResult:
     stale: bool = False
     current_version_id: str | None = None
     current_content_hash: str | None = None
+    # How the learner filed the resource, carried over from its record by the
+    # service: the tree groups a hit by this, never by where the bytes live.
+    collection_path: str | None = None
+    collection_root: str | None = None
 
 
 @dataclass(slots=True)

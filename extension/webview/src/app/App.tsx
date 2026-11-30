@@ -769,7 +769,10 @@ function useAppFoundation() {
         setOperationMessage({
           tone: copied ? "success" : "error",
           message: copied
-            ? appUiCopy(layout.composerLanguage, "这条教练回复已复制到剪贴板。")
+            ? appUiCopy(
+                layout.composerLanguage,
+                message.role === "user" ? "已复制到剪贴板。" : "这条教练回复已复制到剪贴板。",
+              )
             : appUiCopy(layout.composerLanguage, "复制失败,请重试。"),
         });
         return;

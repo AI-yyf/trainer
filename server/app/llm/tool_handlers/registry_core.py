@@ -27,6 +27,7 @@ import fnmatch
 import inspect
 import json
 import logging
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Iterable, cast
@@ -230,13 +231,10 @@ class ToolRegistry:
         arguments: dict[str, Any] | str | None,
     ) -> dict[str, Any]:
         if name in PROJECT_WRITE_TOOL_NAMES:
-            return {
-                "ok": False,
-                "error": "tool_not_available",
-                "detail": (
-                    "Coach tools must not silently write learner project or business code."
-                ),
-            }
+            return _refusal(
+                "tool_not_available",
+                "Coach tools must not silently write learner project or business code.",
+            )
         allowed = _tool_name_allowlist(context.extra.get("allowed_tool_names"))
         if (
             allowed is not None
@@ -247,69 +245,53 @@ class ToolRegistry:
                 and name.startswith("mcp_")
             )
         ):
-            return {
-                "ok": False,
-                "error": "tool_not_available",
-                "detail": "This tool is not available for the current coaching turn.",
-            }
+            return _refusal(
+                "tool_not_available",
+                "This tool is not available for the current coaching turn.",
+            )
         denied = _tool_name_allowlist(context.extra.get("denied_tool_names")) or set()
         denied.update(PROJECT_WRITE_TOOL_NAMES)
         if name == "generate_training_card" and not _explicit_training_card_request_allowed(context):
-            return {
-                "ok": False,
-                "error": "explicit_training_card_request_required",
-                "detail": (
-                    "generate_training_card is only available when the learner "
-                    "explicitly asked to create or generate a training card."
-                ),
-            }
+            return _refusal(
+                "explicit_training_card_request_required",
+                "generate_training_card is only available when the learner "
+                "explicitly asked to create or generate a training card.",
+            )
         if name in {"specify_task", "next_task"} and not _task_mint_tool_allowed(context):
-            return {
-                "ok": False,
-                "error": "live_formal_plan_required",
-                "detail": (
-                    f"{name} requires a live-bound formal plan and must not invent "
-                    "a TaskSpec, second plan, or training card."
-                ),
-            }
+            return _refusal(
+                "live_formal_plan_required",
+                f"{name} requires a live-bound formal plan and must not invent "
+                "a TaskSpec, second plan, or training card.",
+            )
         if name == "save_formal_plan" and not _formal_plan_mutation_allowed(context):
-            return {
-                "ok": False,
-                "error": "formal_plan_mutation_required",
-                "detail": "This write is only available during an explicit formal plan turn.",
-            }
+            return _refusal(
+                "formal_plan_mutation_required",
+                "This write is only available during an explicit formal plan turn.",
+            )
         if name == "run_rubric_review" and not _rubric_review_allowed(context):
-            return {
-                "ok": False,
-                "error": "rubric_review_not_allowed",
-                "detail": (
-                    "run_rubric_review is only available in a host-gated practice "
-                    "turn with a card rubric attached; it never runs speculatively."
-                ),
-            }
+            return _refusal(
+                "rubric_review_not_allowed",
+                "run_rubric_review is only available in a host-gated practice "
+                "turn with a card rubric attached; it never runs speculatively.",
+            )
         if name in denied:
-            return {
-                "ok": False,
-                "error": "tool_not_available",
-                "detail": "This tool is not available for the current coaching turn.",
-            }
+            return _refusal(
+                "tool_not_available",
+                "This tool is not available for the current coaching turn.",
+            )
         tool = self._tools.get(name)
         if tool is None:
-            return {
-                "ok": False,
-                "error": "unknown_tool",
-                "detail": f"Tool {name!r} is not registered.",
-                "available": list(self._tools.keys()),
-            }
+            return _refusal(
+                "unknown_tool",
+                f"Tool {name!r} is not registered.",
+                available=list(self._tools.keys()),
+            )
         if tool.coach_only and not _coach_only_tools_allowed(context):
-            return {
-                "ok": False,
-                "error": "coach_only_tool_not_allowed",
-                "detail": (
-                    f"Tool {name!r} changes coach memory or training state and is only "
-                    "available in an explicit coach-enabled turn."
-                ),
-            }
+            return _refusal(
+                "coach_only_tool_not_allowed",
+                f"Tool {name!r} changes coach memory or training state and is only "
+                "available in an explicit coach-enabled turn.",
+            )
         if name == "record_learning_note" and not _explicit_learning_note_request_allowed(context):
             return {
                 "ok": False,
@@ -394,7 +376,7 @@ class ToolRegistry:
                     "index_sandbox_file",
                 }:
                     invalidate_sandbox_operations(context.runtime, context.workspace_id)
-            return result
+            return _mark_refusal(result)
         except Exception as exc:  # pragma: no cover - belt and braces
             logger.exception("tool_invocation_failed", extra={"tool": name})
             return {
@@ -402,6 +384,29 @@ class ToolRegistry:
                 "error": exc.__class__.__name__,
                 "detail": str(exc),
             }
+
+
+_REFUSAL_ERROR_PATTERN = re.compile(r"(_required|_not_allowed|_not_available|_disabled)$|^unknown_tool$")
+
+
+def _refusal(error: str, detail: str, **extra: Any) -> dict[str, Any]:
+    """A step the turn was not allowed to run: the gate said no, and will again."""
+
+    return {"ok": False, "error": error, "detail": detail, "skipped": True, **extra}
+
+
+def _mark_refusal(result: dict[str, Any]) -> dict[str, Any]:
+    """Say of a handler's own gate result that the step was not run.
+
+    The trail tells a refusal apart from a step that ran and failed: the
+    learner is never asked to try again what the turn was not permitted to do.
+    """
+
+    if result.get("ok") is False and "skipped" not in result:
+        error = str(result.get("error") or "")
+        if _REFUSAL_ERROR_PATTERN.search(error):
+            result["skipped"] = True
+    return result
 
 
 def _tool_name_allowlist(value: object) -> set[str] | None:

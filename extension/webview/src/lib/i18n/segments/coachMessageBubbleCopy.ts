@@ -111,6 +111,31 @@ export const OPEN_RESEARCH_PREPARATION_TEXT = {
   "pt-BR": "Abrir relatório salvo",
 } satisfies Record<ComposerLanguage, string>;
 
+/** Labels of the two icons that are not coach actions: the branch icon on a
+   reply, and the adjust-and-ask-again icon on a sent message. */
+export const MESSAGE_TOOL_LABELS: Record<ComposerLanguage, { branch: string; edit: string }> = {
+  "zh-CN": { branch: "从这里开一条支线", edit: "调整后重新发送" },
+  "en-US": { branch: "Start a side thread here", edit: "Adjust and send again" },
+  "es-ES": { branch: "Abrir una rama aquí", edit: "Ajustar y volver a enviar" },
+  "fr-FR": { branch: "Ouvrir une branche ici", edit: "Adjuster et renvoyer" },
+  "de-DE": { branch: "Hier einen Nebenzweig beginnen", edit: "Anpassen und erneut senden" },
+  "ja-JP": { branch: "ここから枝分かれする", edit: "修正して再送信" },
+  "ko-KR": { branch: "여기서 가지 치기", edit: "수정 후 다시 보내기" },
+  "pt-BR": { branch: "Abrir uma ramificação aqui", edit: "Ajustar e enviar de novo" },
+};
+
+/** The quick-actions group of the learner's own message. */
+export const USER_MESSAGE_ACTIONS_LABEL: Record<ComposerLanguage, string> = {
+  "zh-CN": "这条消息的快捷操作",
+  "en-US": "This message's actions",
+  "es-ES": "Acciones de este mensaje",
+  "fr-FR": "Actions de ce message",
+  "de-DE": "Aktionen zu dieser Nachricht",
+  "ja-JP": "このメッセージの操作",
+  "ko-KR": "이 메시지의 작업",
+  "pt-BR": "Ações desta mensagem",
+};
+
 export const MORE_ACTIONS_TEXT: Record<ComposerLanguage, string> = {
   "zh-CN": "更多操作",
   "en-US": "More actions",

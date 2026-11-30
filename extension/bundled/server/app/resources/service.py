@@ -1306,9 +1306,27 @@ class ResourceService(
             top_k=max(1, min(top_k, 50)),
         )
         self._enrich_search_locations(workspace_id, response, query)
+        self._enrich_search_filing(workspace_id, response)
         self._mark_stale_search_versions(workspace_id, response)
         self._search_cache[cache_key] = (now, response)
         return response
+
+    def _enrich_search_filing(self, workspace_id: str, response: SearchResponse) -> None:
+        """Carry each hit's filing over from its resource record.
+
+        The search index knows where a hit's bytes live; the library tree
+        groups a hit by how the learner filed it. Left to its storage path, a
+        hit from an imported collection showed the per-file root it was
+        materialised under instead of the folder the learner knows.
+        """
+
+        by_id = {str(record.id): record for record in self.repository.list_resources(workspace_id)}
+        for hit in response.results:
+            record = by_id.get(str(hit.resource_id))
+            if record is None:
+                continue
+            hit.collection_path = str(getattr(record, "collection_path", "") or "") or None
+            hit.collection_root = str(getattr(record, "collection_root", "") or "") or None
 
     def read_canonical_text(
         self,

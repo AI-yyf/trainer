@@ -728,100 +728,10 @@
   color: var(--fg-muted);
 }
 
-.resources-library-tree__node {
-  /* File rows sit under the folder row's icon. One fixed inline inset keeps
-     every Markdown title on the same optical line; the row keeps a dedicated
-     action column so the menu can never create an implicit fourth grid track. */
-  grid-template-columns: 20px minmax(0, 1fr) auto;
-  align-items: center;
-  min-height: 28px;
-  padding-block: 0;
-  padding-inline: 24px 8px;
-  gap: 4px;
-  border: 0;
-  border-radius: 0;
-  color: var(--fg-1);
-  font-size: 12px;
-}
+/* The row layout itself (`.resources-library-tree__node`, `__copy`,
+   `__actions`, `__kind`) lives in views-panes.css, which loads after this
+   file: one contract, one place. It was declared in both for a while. */
 
-.resources-library-tree__node:hover {
-  color: var(--fg-0);
-  border: 0;
-  background: var(--vscode-list-hoverBackground, color-mix(in srgb, var(--bg-2) 56%, transparent));
-  box-shadow: none;
-}
-
-.resources-library-tree__node:focus-visible {
-  outline: 1px solid var(--focus-ring);
-  outline-offset: -1px;
-}
-
-.resources-library-tree__node.is-selected,
-.resources-library-tree__node.is-marked {
-  border: 0;
-  background: var(--selection-bg);
-  color: var(--selection-fg);
-}
-
-.resources-library-tree__node.is-marked:not(.is-selected) {
-  background: color-mix(in srgb, var(--bg-2) 54%, transparent);
-}
-
-.resources-library-tree__copy {
-  grid-column: 2;
-  display: flex;
-  flex-direction: row;
-  align-items: center;
-  justify-content: flex-start;
-  text-align: start;
-  min-width: 0;
-  gap: 0;
-}
-
-.resources-library-tree__node strong {
-  min-width: 0;
-  overflow: hidden;
-  font-size: 12px;
-  line-height: 1.4;
-  font-weight: 400;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.resources-library-tree__kind {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 20px;
-  height: 20px;
-  min-width: 20px;
-}
-
-.resources-library-tree__kind svg,
-.resources-library-tree__file-icon {
-  width: 18px;
-  height: 18px;
-}
-
-.resources-library-tree__actions {
-  grid-column: 3;
-  display: inline-flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 2px;
-  align-self: center;
-  justify-self: end;
-}
-
-.resources-library-tree__menu {
-  grid-column: auto;
-  align-self: center;
-}
-
-.resources-library-tree__count,
-.resources-library-tree__meta {
-  display: none;
-}
 
 .resources-knowledge__folders {
   margin-top: 2px;

@@ -233,10 +233,20 @@ def _resolve_project_resource(
 
 
 async def _handle_list_project_modules(context: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
-    """项目问答: module map of the imported project (deterministic artifact)."""
+    """项目问答: module map of the imported project (deterministic artifact).
+
+    A folder the learner opened directly is not an imported project. Asked for
+    its modules without naming one, the map is drawn from the folder itself:
+    the same read-only listing ``project_read`` uses, grouped by top-level
+    folder. It used to answer ``no_project_imported``, which the trail showed
+    as a failed step for a question the folder could plainly answer.
+    """
 
     resolved = _resolve_project_resource(context, args)
     if not resolved.get("ok"):
+        named_one = str(args.get("resource_id") or args.get("project") or "").strip()
+        if resolved.get("error") in {"no_project_imported", "service_unavailable"} and not named_one:
+            return await _workspace_module_map(context)
         return resolved
     resource = resolved["resource"]
     payload = resolved["payload"]
@@ -269,6 +279,64 @@ async def _handle_list_project_modules(context: ToolContext, args: dict[str, Any
         "summary": (
             f"Project {getattr(resource, 'name', '')}: {payload.get('file_count')} files, "
             f"{payload.get('symbol_count')} symbols across {len(modules)} top-level modules."
+        ),
+    }
+
+
+async def _workspace_module_map(context: ToolContext) -> dict[str, Any]:
+    """Modules of the folder the learner opened: its top-level folders, each with
+    how many files it holds, in which languages, and a few entry files."""
+
+    # Imported here: the listing lives beside the other workspace-file tools,
+    # which import from this module at load time.
+    from .workspace_memory_and_plan import _handle_list_workspace_files
+
+    top = await _handle_list_workspace_files(context, {"pattern": "*/", "limit": 200})
+    if not top.get("ok"):
+        return {**top, "domain": "project_readonly", "action": "modules"}
+    top_items = [item for item in (top.get("items") or []) if isinstance(item, dict)]
+    modules: list[dict[str, Any]] = []
+    for item in top_items:
+        if not item.get("is_dir"):
+            continue
+        # Depth alone: the listing of `*/` reaches folders further down too.
+        name = str(item.get("path") or "").strip("/")
+        if not name or "/" in name or name.startswith("."):
+            continue
+        listed = await _handle_list_workspace_files(context, {"directory": name, "pattern": "**/*", "limit": 400})
+        files = [
+            str(entry.get("path") or "")
+            for entry in (listed.get("items") or []) if isinstance(entry, dict)
+            if not entry.get("is_dir") and entry.get("path")
+        ]
+        if not files:
+            continue
+        languages = sorted({Path(str(entry.get("path") or "")).suffix.lower() for entry in listed.get("items") or [] if Path(str(entry.get("path") or "")).suffix})
+        modules.append(
+            {
+                "module": name,
+                "file_count": len(files),
+                "languages": languages,
+                "top_files": files[:8],
+                "truncated": bool(listed.get("truncated")),
+            }
+        )
+    modules.sort(key=lambda module: (-int(module["file_count"]), str(module["module"])))
+    root_files = [
+        str(entry.get("path") or "")
+        for entry in top_items
+        if not entry.get("is_dir") and entry.get("path") and "/" not in str(entry.get("path") or "")
+    ]
+    return {
+        "ok": True,
+        "source": "workspace_folder",
+        "file_count": sum(int(module["file_count"]) for module in modules) + len(root_files),
+        "module_count": len(modules),
+        "modules": modules[:20],
+        "root_files": root_files[:12],
+        "summary": (
+            f"The open folder has {len(modules)} top-level folders with files "
+            f"({', '.join(module['module'] for module in modules[:8])})."
         ),
     }
 

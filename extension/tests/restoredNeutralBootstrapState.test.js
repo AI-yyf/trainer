@@ -177,6 +177,9 @@ function createProtocolShim() {
   });
   return {
     createEmptyTrainerStreamingState: emptyStreamingState,
+    toolResultWasSkipped(result) {
+      return typeof result === 'object' && result !== null && result.skipped === true;
+    },
     normalizeTrainerStreamingState(value) {
       return {
         ...emptyStreamingState(),
