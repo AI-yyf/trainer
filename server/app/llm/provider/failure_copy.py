@@ -23,10 +23,6 @@ _SUMMARIES: dict[str, tuple[str, str]] = {
         "The provider reached the gateway, but no available channel matched this model.",
         "模型连接可以连通，但当前服务地址下没有可用通道匹配这个模型。",
     ),
-    "language_corruption": (
-        "The provider returned a visibly corrupted coaching reply on this turn.",
-        "模型服务可达，但这一轮返回了肉眼可见的乱码回复。",
-    ),
     "malformed_response": (
         "The endpoint responded, but the payload was not a valid OpenAI-compatible response.",
         "当前服务地址有响应，但返回内容不符合 OpenAI 兼容接口格式。",
@@ -65,10 +61,6 @@ _NEXT_STEPS: dict[str, tuple[str, str]] = {
     "model_not_found": (
         "Pick a channel-backed model at this gateway, retest, and resend this exact turn.",
         "先换成当前服务地址下真实可用的模型，重新测试后再重发这一轮。",
-    ),
-    "language_corruption": (
-        "Switch provider or gateway first, then resend this same turn after the visible corruption disappears.",
-        "先切换模型连接或服务地址，确认乱码消失后再重发这一轮。",
     ),
     "malformed_response": (
         "Check that the endpoint really speaks the OpenAI-compatible protocol, then retest and resend this exact turn.",

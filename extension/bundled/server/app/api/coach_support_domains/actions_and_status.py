@@ -611,7 +611,6 @@ def build_coach_visible_status(deps: CoachSupportDeps,
         not in {
             "completed",
             "empty_response",
-            "language_corruption",
             "no_progress",
             "timeout",
             "provider_error",
@@ -778,43 +777,6 @@ def build_coach_visible_status(deps: CoachSupportDeps,
             "No extra tool lookup was needed.",
             "不需要额外查工具。",
             response_language,
-        )
-    elif stop_reason == "language_corruption":
-        status = "blocked"
-        summary = localized_text(
-            "The provider corrupted Chinese input before the model saw it, so I kept the recovery path explicit.",
-            "provider 在模型看到消息前把中文输入破坏了，所以我把恢复路径直接保留在这里。",
-            response_language,
-        )
-        detail = agent_blocker or summary
-        if not next_step:
-            next_step = localized_text(
-                "Switch provider or gateway, or retry this check in English first.",
-                "先切换 provider / gateway，或先用 English 重试这条链路。",
-                response_language,
-            )
-    elif stop_reason == "language_corruption_recovered":
-        status = "degraded"
-        summary = agent_summary or localized_text(
-            "The provider reply came back degraded, so I kept the lesson moving with a local recovery scaffold.",
-            "这次 provider 的回复不够干净，所以我先用本地恢复脚手架把这轮教学接住。",
-            response_language,
-        )
-        detail = agent_teaching_note or localized_text(
-            "I kept the same coaching lane and turned the next move into a local, verifiable step.",
-            "我把这一轮继续留在原来的教学主线里，并把下一步收束成一个本地可验证的小动作。",
-            response_language,
-        )
-        if not next_step:
-            next_step = localized_text(
-                "Keep going with the next small verifiable move on this same lane.",
-                "继续沿着同一条主线做下一个可验证的小动作。",
-                response_language,
-            )
-        resume_thread = deps.build_resume_thread_text(
-            summary,
-            next_step,
-            response_language=response_language,
         )
     elif stop_reason in provider_stop_reasons:
         status = "blocked"

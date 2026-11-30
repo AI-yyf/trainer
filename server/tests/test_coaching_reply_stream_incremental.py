@@ -120,9 +120,9 @@ async def test_plain_stream_hides_reasoning_and_releases_only_visible_text() -> 
 
 @pytest.mark.asyncio
 async def test_empty_stream_escalates_the_budget_once_and_recovers() -> None:
-    """Reasoning-first models can end the stream with finish_reason=length and
-    no visible text. With nothing emitted, one escalated non-stream retry must
-    recover the reply instead of surfacing an empty/failed turn."""
+    """A model can end the stream with finish_reason=length and no visible
+    text. With nothing emitted, one non-stream retry at the same generous
+    budget must recover the reply instead of surfacing an empty/failed turn."""
     service = ProviderService(config=_config(), api_key="sk-test")
     service._get_client = lambda: object()  # type: ignore[method-assign]
     service._plain_completion_uses_agent_binding = lambda: False  # type: ignore[method-assign]
@@ -157,5 +157,7 @@ async def test_empty_stream_escalates_the_budget_once_and_recovers() -> None:
     yielded = await _collect(service, "解释这个函数")
 
     assert "Recovered visible answer." in "".join(yielded)
-    assert budgets[0] == 1024, budgets
-    assert budgets[1] == 8192, budgets
+    # The runtime default budget is generous (16384); the single retry keeps
+    # that budget instead of inventing a larger one.
+    assert budgets[0] == 16384, budgets
+    assert budgets[1] == 16384, budgets

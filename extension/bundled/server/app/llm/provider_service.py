@@ -8,9 +8,7 @@ import re
 import weakref
 from contextvars import ContextVar
 from importlib import import_module
-from time import monotonic
-from types import SimpleNamespace
-from typing import Any, Callable
+from typing import Any
 from urllib.parse import quote, urlsplit
 
 import httpx
@@ -40,22 +38,18 @@ from .coaching_first_turn import (
 from .coaching_patches import (
     _build_empty_reply_override,
     _compose_principle_followthrough_patch,
-    _compose_scaffold_paragraphs,
     _guided_domain_empty_reply_override,
     _maybe_auto_verify_practice_current_file,
     _normalize_visible_resume_thread_text,
-    _scaffold_next_step,
     _structured_view_visible_reply_needs_repair,
 )
 from .coaching_recovery import (
     _GUIDED_DOMAIN_SCENARIOS,
     _agentic_resume_thread_text,
     _build_active_view_recovery_override,
-    _build_language_corruption_recovery_override,
     _build_provider_error_recovery_override,
     _build_timeout_recovery_override,
     _coaching_active_view_name,
-    _localized_text,
     _prefers_chinese,
     _trim_sentence,
 )
@@ -96,14 +90,8 @@ from .coaching_reply_drafts import (
     _provider_service_onboarding_reply,
     _reanchor_visible_reply_to_current_request,
     _reply_needs_first_turn_reframe,
-    _scaffold_close,
     _should_preserve_visible_reply,
     _strip_generic_lane_prompt_artifacts,
-)
-from .coaching_scaffold import (
-    _scaffold_anchor,
-    _scaffold_diagnosis,
-    _scaffold_teaching_note,
 )
 from .harness import estimate_tokens, extract_provider_usage
 from .library_practice import (
@@ -128,14 +116,9 @@ from .provider.assessment import (
 )
 from .provider.capability import (
     _allows_keyless_local_provider,
-    _flatten_minimax_thinking_for_raw_http,
     _is_loopback_provider_url,
-    _is_minimax_like_provider,
-    _model_looks_reasoning_first,
-    _needs_generous_visible_probe_budget,
     _normalized_provider_request_defaults,
     _should_fingerprint_gateway,
-    _visible_probe_max_tokens,
 )
 from .provider.coaching_reply_mixin import (
     CoachingReplyMixin,
@@ -145,6 +128,7 @@ from .provider.connectivity_and_probes_mixin import ConnectivityAndProbesMixin
 from .provider.context_budget import (
     DEFAULT_COACHING_MAX_OUTPUT_TOKENS,
     ContextBudgetMixin,
+    known_output_token_limit,
 )
 from .provider.context_budget import (
     MIN_CONTEXT_OUTPUT_TOKENS as MIN_CONTEXT_OUTPUT_TOKENS,
@@ -158,18 +142,6 @@ from .provider.errors import (
 from .provider.failure_copy import (
     provider_failure_next_step_text,
     provider_failure_summary_text,
-)
-from .provider.language_probes import (
-    _LANGUAGE_PROBE_VARIANTS as _LANGUAGE_PROBE_VARIANTS,
-)
-from .provider.language_probes import (
-    _NATURAL_LANGUAGE_PROBE_FRAGMENTS as _NATURAL_LANGUAGE_PROBE_FRAGMENTS,
-)
-from .provider.language_probes import (
-    _NATURAL_LANGUAGE_PROBE_PROMPT as _NATURAL_LANGUAGE_PROBE_PROMPT,
-)
-from .provider.language_probes import (
-    LanguageProbeMixin,
 )
 from .provider.model_catalog import (
     _ANTHROPIC_MODELS_PAGE_SIZE as _ANTHROPIC_MODELS_PAGE_SIZE,
@@ -237,17 +209,10 @@ from .provider.streaming import (
     extract_non_sse_json_stream_payload,
 )
 from .provider.text import (
-    _QUESTION_RUN_PATTERN,
     ReasoningBlockFilter,
     _compact_visible_text,
-    _contains_cjk,
     _has_hidden_reasoning,
-    _looks_like_input_corruption_reply,
-    _looks_like_mojibake_text,
-    _mixed_script_reply_corruption_detail,
-    _strip_short_cyrillic_noise,
     _visible_model_text,
-    _wrong_language_cjk_reply_detail,
 )
 from .provider.thinking import (
     DEFAULT_POLICY,
@@ -278,7 +243,6 @@ from .vision_payload import openai_responses_input_image_parts
 
 
 class ProviderService(
-    LanguageProbeMixin,
     ErrorClassificationMixin,
     ContextBudgetMixin,
     ModelCatalogMixin,
@@ -287,7 +251,6 @@ class ProviderService(
     AgenticExecutionMixin,
 ):
     _MODEL_CACHE_TTL_SECONDS = 30.0
-    _LANGUAGE_INTEGRITY_SUCCESS_TTL_SECONDS = 60.0 * 10.0
 
     def __init__(
         self,
@@ -304,10 +267,6 @@ class ProviderService(
         # reasoning. A service instance is per (config, api key), so this is
         # scoped to the connection it was observed on.
         self._reasoning_observed_models: set[str] = set()
-        self._language_integrity_success: dict[str, float] = {}
-        self._shared_language_integrity_resolver: (
-            Callable[[ProviderConfig | None, str | None], dict[str, float] | None] | None
-        ) = None
         self._last_reply_failure: ContextVar[dict[str, Any] | None] = ContextVar(
             f"provider_service_last_reply_failure_{id(self)}",
             default=None,
@@ -353,9 +312,7 @@ class ProviderService(
     def _note_hidden_reasoning(self, provider: ProviderConfig | None) -> None:
         """Remember that this connection's model answered with hidden reasoning.
 
-        The name patterns in ``_needs_generous_visible_probe_budget`` lag behind
-        thinking-by-default model families (glm-4.6, qwen3, kimi-k2, …), so a
-        model whose small probe budget was spent on reasoning is promoted by
+        A model whose small probe budget was spent on reasoning is promoted by
         live evidence: the remaining probes of this and later tests start from
         the generous tier instead of re-paying the same blank attempt.
         """
@@ -367,11 +324,10 @@ class ProviderService(
 
     def _visible_probe_budget(self, provider: ProviderConfig | None, default: int = 96) -> int:
         """Output cap for a probe that must yield one short visible token."""
-        budget = _visible_probe_max_tokens(provider, default)
         model = str(getattr(provider, "model", "") or "").strip().lower()
         if model and model in self._reasoning_observed_models:
-            return max(budget, 1024)
-        return budget
+            return max(default, 1024)
+        return default
 
     def _probe_retry_budget(self, provider: ProviderConfig, base: int) -> int | None:
         """One-shot larger output cap for a probe that reasoning cut short.
@@ -385,6 +341,9 @@ class ProviderService(
         _, max_output_tokens = self._configured_token_limits(provider)
         if isinstance(max_output_tokens, int) and max_output_tokens > 0:
             escalated = min(escalated, max_output_tokens)
+        known_limit = known_output_token_limit(getattr(provider, "model", None))
+        if known_limit is not None:
+            escalated = min(escalated, known_limit)
         return escalated if escalated > base else None
 
     def supports_executable_tools(self) -> bool:
@@ -455,113 +414,6 @@ class ProviderService(
 
     def _clear_agent_provider_context_budget_state(self, provider: object) -> None:
         self._agent_context_budget_states.pop(id(provider), None)
-
-    def _language_integrity_cache_key(
-        self,
-        *,
-        message: str | None = None,
-        response_language: str | None = None,
-    ) -> str | None:
-        normalized_language = str(response_language or "").strip().lower()
-        if normalized_language:
-            if normalized_language.startswith("zh"):
-                return "zh"
-            return normalized_language
-        if _contains_cjk(message):
-            return "cjk"
-        return None
-
-    def bind_language_integrity_store(
-        self,
-        resolver: Callable[[ProviderConfig | None, str | None], dict[str, float] | None] | None,
-    ) -> None:
-        self._shared_language_integrity_resolver = resolver
-
-    def _language_integrity_store(
-        self,
-        *,
-        provider_config: ProviderConfig | None = None,
-        api_key: str | None = None,
-    ) -> dict[str, float]:
-        config = provider_config if provider_config is not None else self._config
-        resolved_key = api_key if api_key is not None else self._api_key
-        if self._shared_language_integrity_resolver is not None:
-            bucket = self._shared_language_integrity_resolver(config, resolved_key)
-            if isinstance(bucket, dict):
-                return bucket
-        return self._language_integrity_success
-
-    def has_recent_language_integrity_success(
-        self,
-        *,
-        message: str | None = None,
-        response_language: str | None = None,
-        provider_config: ProviderConfig | None = None,
-        api_key: str | None = None,
-    ) -> bool:
-        cache_key = self._language_integrity_cache_key(
-            message=message,
-            response_language=response_language,
-        )
-        if not cache_key:
-            return False
-        store = self._language_integrity_store(
-            provider_config=provider_config,
-            api_key=api_key,
-        )
-        cached_at = store.get(cache_key)
-        if cached_at is None:
-            return False
-        if monotonic() - cached_at > self._LANGUAGE_INTEGRITY_SUCCESS_TTL_SECONDS:
-            store.pop(cache_key, None)
-            return False
-        return True
-
-    def mark_language_integrity_success(
-        self,
-        *,
-        message: str | None = None,
-        response_language: str | None = None,
-        provider_config: ProviderConfig | None = None,
-        api_key: str | None = None,
-    ) -> None:
-        cache_key = self._language_integrity_cache_key(
-            message=message,
-            response_language=response_language,
-        )
-        if not cache_key:
-            return
-        store = self._language_integrity_store(
-            provider_config=provider_config,
-            api_key=api_key,
-        )
-        now = monotonic()
-        store[cache_key] = now
-        if cache_key == "zh":
-            store["cjk"] = now
-
-    def clear_language_integrity_success(
-        self,
-        *,
-        message: str | None = None,
-        response_language: str | None = None,
-        provider_config: ProviderConfig | None = None,
-        api_key: str | None = None,
-    ) -> None:
-        cache_key = self._language_integrity_cache_key(
-            message=message,
-            response_language=response_language,
-        )
-        if not cache_key:
-            return
-        store = self._language_integrity_store(
-            provider_config=provider_config,
-            api_key=api_key,
-        )
-        store.pop(cache_key, None)
-        if cache_key in {"zh", "cjk"}:
-            store.pop("zh", None)
-            store.pop("cjk", None)
 
     def peek_last_reply_failure(self) -> dict[str, Any] | None:
         failure = self._last_reply_failure.get()
@@ -901,14 +753,19 @@ class ProviderService(
         return DEFAULT_OPENAI_CLIENT_TIMEOUT_SECONDS
 
     def _agent_loop_timeout_kwargs(self) -> dict[str, float | None]:
-        # Reasoning-first gateways (kimi-k3, MiniMax-M3.x, deepseek-r1, …)
-        # think for as long as the task needs — measured runs blow past every
-        # fixed tier (24s/90s/120s/240s/300s) as a false timeout. Steps carry
-        # no designed wall-clock. Liveness and pace come from the loop's own
-        # guards instead: a stream silent for 60 s is a stall, the first step
-        # must show the learner something within 20 s or is restarted once, and
-        # that second attempt is capped; the user's own cancel still applies.
-        if _needs_generous_visible_probe_budget(self._config):
+        # Thinking-enabled models (declared by the user's capability toggle, or
+        # observed reasoning live on this connection) think for as long as the
+        # task needs — measured runs blow past every fixed tier
+        # (24s/90s/120s/240s/300s) as a false timeout. Steps carry no designed
+        # wall-clock. Liveness and pace come from the loop's own guards
+        # instead: a stream silent for 60 s is a stall, the first step must
+        # show the learner something within 20 s or is restarted once, and that
+        # second attempt is capped; the user's own cancel still applies.
+        model = str(getattr(self._config, "model", "") or "").strip().lower()
+        thinking_declared = bool(
+            getattr(getattr(self._config, "capabilities", None), "thinking", False)
+        )
+        if thinking_declared or (model and model in self._reasoning_observed_models):
             return {"step_timeout": math.inf, "first_step_timeout": math.inf}
         return {}
 
@@ -1195,12 +1052,12 @@ class ProviderService(
         *,
         provider: ProviderConfig | None = None,
     ) -> int:
-        """Reasoning-first or thinking-enabled models can spend the whole default budget on hidden
-        reasoning before any visible content appears, so grant them headroom."""
+        """Thinking-enabled models (declared by the user) can spend the whole
+        default budget on hidden reasoning before any visible content appears,
+        so grant them headroom."""
         target = provider or self._config
-        if target is not None and (
-            _model_looks_reasoning_first(target)
-            or bool(getattr(getattr(target, "capabilities", None), "thinking", False))
+        if target is not None and bool(
+            getattr(getattr(target, "capabilities", None), "thinking", False)
         ):
             return max(default, 8192)
         return default
@@ -1214,10 +1071,11 @@ class ProviderService(
         agent_loop_enabled: bool = False,
     ) -> int | None:
         """Grant sufficient output headroom for deep RethinkFun lectures,
-        formal-plan updates, library analysis, and reasoning-first agentic turns
-        without inflating fast Q&A."""
+        formal-plan updates, library analysis, and thinking-enabled agentic
+        turns without inflating fast Q&A."""
         generous_model = (
-            self._config is not None and _needs_generous_visible_probe_budget(self._config)
+            self._config is not None
+            and bool(getattr(getattr(self._config, "capabilities", None), "thinking", False))
         )
         if (coach_context or {}).get("formal_plan_mutation") is True:
             base = FORMAL_PLAN_OUTPUT_TOKENS
@@ -1245,6 +1103,23 @@ class ProviderService(
         """
         base = _positive_int(requested) or DEFAULT_COACHING_MAX_OUTPUT_TOKENS
         escalated = min(max(int(base) * 4, 8192), 16384)
+        return escalated if escalated > int(base) else None
+
+    def _escalated_reply_budget(self, requested: int | None) -> int | None:
+        """The one-shot larger budget for a reply, within what the model can take.
+
+        None when there is no larger budget to ask for: the model's documented
+        maximum is already in use. A caller that retries at the same budget
+        for a transient cut keeps that decision to itself.
+        """
+
+        escalated = self._escalated_chat_budget(requested)
+        if not escalated:
+            return None
+        known_limit = known_output_token_limit(getattr(self._config, "model", None))
+        if known_limit is not None:
+            escalated = min(escalated, known_limit)
+        base = _positive_int(requested) or DEFAULT_COACHING_MAX_OUTPUT_TOKENS
         return escalated if escalated > int(base) else None
 
     def _plain_completion_protocol(self) -> str | None:
@@ -1359,16 +1234,6 @@ class ProviderService(
     def _native_probe_preview(self, content: object | None) -> str:
         return _compact_visible_text(content, limit=240)
 
-    @staticmethod
-    def _trusted_visible_probe_reply(preview: str) -> bool:
-        visible = _compact_visible_text(preview, limit=240)
-        return bool(
-            visible
-            and not _looks_like_mojibake_text(visible)
-            and not _QUESTION_RUN_PATTERN.search(visible)
-            and not _looks_like_input_corruption_reply(visible)
-        )
-
     def _native_provider_success(
         self,
         *,
@@ -1434,7 +1299,7 @@ class ProviderService(
         system: str | None = None,
         max_tokens: int = 96,
     ) -> str:
-        max_tokens = _visible_probe_max_tokens(provider, max_tokens)
+        max_tokens = self._visible_probe_budget(provider, max_tokens)
         if protocol == "openai_responses":
             client = self._create_sync_client(provider, api_key)
             try:
@@ -1443,8 +1308,7 @@ class ProviderService(
                     "input": prompt,
                     "max_output_tokens": max_tokens,
                 }
-                if not _model_looks_reasoning_first(provider):
-                    payload["temperature"] = 0
+                payload["temperature"] = 0
                 if system:
                     payload["instructions"] = system
                 payload = self._apply_openai_responses_probe_defaults(payload, provider)
@@ -1540,54 +1404,6 @@ class ProviderService(
 
         raise RuntimeError(f"Unsupported native protocol probe for {protocol}.")
 
-    def _native_protocol_language_probe_result_resilient(
-        self,
-        *,
-        protocol: str,
-        provider: ProviderConfig,
-        api_key: str,
-        probe_message: str | None = None,
-        response_language: str | None = None,
-    ) -> dict[str, object]:
-        service = self
-
-        class _NativeProtocolCompletions:
-            def create(self, **kwargs: Any) -> Any:
-                messages = kwargs.get("messages") or []
-                system_parts: list[str] = []
-                user_text = ""
-                for message in messages:
-                    if not isinstance(message, dict):
-                        continue
-                    role = str(message.get("role") or "").strip().lower()
-                    content = str(message.get("content") or "")
-                    if role == "system" and content:
-                        system_parts.append(content)
-                    elif role == "user" and content:
-                        user_text = content
-                preview = service._native_protocol_probe_preview(
-                    protocol=protocol,
-                    provider=provider,
-                    api_key=api_key,
-                    prompt=user_text,
-                    system="\n\n".join(part for part in system_parts if part.strip()) or None,
-                    max_tokens=int(kwargs.get("max_tokens") or 96),
-                )
-                return SimpleNamespace(
-                    choices=[SimpleNamespace(message=SimpleNamespace(content=preview))]
-                )
-
-        native_client = SimpleNamespace(
-            chat=SimpleNamespace(completions=_NativeProtocolCompletions())
-        )
-        return self._language_probe_result_resilient(
-            client=native_client,
-            model=provider.model,
-            provider=provider,
-            probe_message=probe_message,
-            response_language=response_language,
-        )
-
     def _finalize_native_protocol_test(
         self,
         *,
@@ -1598,26 +1414,25 @@ class ProviderService(
         diagnostics: list[str],
         hidden_reasoning_observed: bool = False,
         reasoning_budget_exhausted: bool = False,
-        probe_message: str | None = None,
         response_language: str | None = None,
     ) -> ProviderTestResponse:
         if hidden_reasoning_observed:
             self._note_hidden_reasoning(provider)
-        language_probe: dict[str, object] | None = None
         if not preview:
-            language_probe = self._native_protocol_language_probe_result_resilient(
+            # One visible-text retry at the budget that fits this model's
+            # reasoning: a thinking model can spend the compact probe's small
+            # cap on hidden reasoning before its first visible token.
+            preview = self._native_visible_text_retry(
                 protocol=protocol,
                 provider=provider,
                 api_key=api_key,
-                probe_message=probe_message,
                 response_language=response_language,
             )
-            recovered_preview = str(language_probe.get("preview") or "").strip()
-            if recovered_preview:
+            if preview:
                 diagnostics.append(
-                    "Native visible-text probe returned no visible text, but the language integrity probe recovered usable visible text."
+                    "Native probe returned no visible text on the compact attempts, "
+                    "so Trainer retried once with a larger output budget."
                 )
-                preview = recovered_preview
             else:
                 return self._native_provider_empty_response(
                     protocol=protocol,
@@ -1626,95 +1441,36 @@ class ProviderService(
                     hidden_reasoning_observed=hidden_reasoning_observed,
                     reasoning_budget_exhausted=reasoning_budget_exhausted,
                 )
-
-        if language_probe is None:
-            language_probe = self._native_protocol_language_probe_result_resilient(
-                protocol=protocol,
-                provider=provider,
-                api_key=api_key,
-                probe_message=probe_message,
-                response_language=response_language,
-            )
-        if language_probe.get("ok") is False:
-            probe_category = str(
-                language_probe.get("category") or "language_probe_inconclusive"
-            ).strip() or "language_probe_inconclusive"
-            probe_detail = str(language_probe.get("detail") or "").strip()
-            probe_preview = str(language_probe.get("preview") or "").strip()
-            diagnostics.append(f"Probe response preview: {preview}")
-            if probe_category == "language_corruption":
-                diagnostics.append(
-                    "Language integrity probe failed: the mixed CJK/ASCII probe text was corrupted."
-                )
-            else:
-                diagnostics.append(
-                    "Language integrity probe was inconclusive: the mixed CJK/ASCII probe text was not preserved clearly enough."
-                )
-            if probe_preview:
-                diagnostics.append(f"Language probe preview: {probe_preview}")
-            if (
-                probe_category == "language_probe_inconclusive"
-                and self._trusted_visible_probe_reply(preview)
-            ):
-                diagnostics.append(
-                    "A trusted visible probe reply succeeded, so the inconclusive optional language check is not blocking this connection."
-                )
-                return ProviderTestResponse(
-                    ok=True,
-                    detail=_localized_text(
-                        (
-                            f"Provider reachable. Native {protocol} probe returned a usable visible reply for "
-                            f"model {provider.model}. The optional zh-CN integrity check was inconclusive, "
-                            "so Trainer will keep checking future replies."
-                        ),
-                        (
-                            f"provider 已连通，当前 model「{provider.model}」返回了可用的可见回复。"
-                            "中文完整性补充检查没有得到确定结论，Trainer 会继续检查后续回复。"
-                        ),
-                        response_language,
-                    ),
-                    diagnostics=diagnostics,
-                    provider_reachable=True,
-                    model_supported=True,
-                )
-            return ProviderTestResponse(
-                ok=False,
-                detail=probe_detail
-                or (
-                    "Provider reachable, but Trainer could not fully verify zh-CN input integrity on this connection yet."
-                    if probe_category == "language_probe_inconclusive"
-                    else (
-                        "Provider reachable, but it corrupted Chinese input into question marks "
-                        "before the model saw it. Trainer cannot safely coach in zh-CN on this "
-                        "connection yet."
-                    )
-                ),
-                error_category=probe_category,
-                retryable=False,
-                status_code=200,
-                diagnostics=diagnostics,
-                provider_reachable=True,
-                model_supported=True,
-            )
-
-        probe_detail = str(language_probe.get("detail") or "").strip()
-        if probe_detail:
-            diagnostics.append(probe_detail)
-        success_detail = (
-            probe_detail
-            if language_probe.get("kind") == "natural_language_fallback"
-            else (
-                f"Provider reachable. Native {protocol} probe succeeded with model "
-                f"{provider.model}. Response: {preview}"
-            )
-        )
         return ProviderTestResponse(
             ok=True,
-            detail=success_detail,
+            detail=(
+                f"Provider reachable. Native {protocol} probe succeeded with model "
+                f"{provider.model}. Response: {preview}"
+            ),
             diagnostics=diagnostics,
             provider_reachable=True,
             model_supported=True,
         )
+
+    def _native_visible_text_retry(
+        self,
+        *,
+        protocol: str,
+        provider: ProviderConfig,
+        api_key: str,
+        response_language: str | None = None,
+    ) -> str:
+        try:
+            return self._native_protocol_probe_preview(
+                protocol=protocol,
+                provider=provider,
+                api_key=api_key,
+                prompt=self._native_probe_prompts(response_language)[1],
+                max_tokens=self._probe_retry_budget(provider, 64) or 256,
+            )
+        except Exception as exc:  # noqa: BLE001 - the empty compact reply stays the finding
+            logger.debug("Native visible-text retry failed: %s", exc)
+            return ""
 
     def _native_probe_prompts(self, response_language: str | None = None) -> list[str]:
         if _prefers_chinese(response_language):
@@ -1788,10 +1544,7 @@ class ProviderService(
                     **(dict(existing) if isinstance(existing, dict) else {}),
                     "effort": effort.strip(),
                 }
-        if (
-            _model_looks_reasoning_first(provider)
-            or (isinstance(merged.get("reasoning"), dict) and merged["reasoning"])
-        ):
+        if isinstance(merged.get("reasoning"), dict) and merged["reasoning"]:
             merged.pop("temperature", None)
         return merged
 
@@ -1831,7 +1584,6 @@ class ProviderService(
                     merged["thinking"] = {"type": "enabled", "budget_tokens": thinking_budget}
                 elif isinstance(thinking_budget, str) and thinking_budget.strip().lower() == "disabled":
                     merged.pop("thinking", None)
-        merged = _flatten_minimax_thinking_for_raw_http(merged, provider)
         if isinstance(merged.get("extra_body"), dict):
             raw_extra = merged.pop("extra_body")
             if isinstance(raw_extra.get("thinking"), dict) and "thinking" not in merged:
@@ -1957,6 +1709,16 @@ def _safe_provider_service_error_reply(
     exc: Exception,
     response_language: str | None = None,
 ) -> str:
+    runtime_category = str(getattr(exc, "provider_error_category", "") or "").strip()
+    if runtime_category:
+        # The service answered and the reply itself fell short (cut off,
+        # empty, hidden reasoning only): say so, instead of sending the
+        # learner off to check a connection that is working.
+        return self.provider_failure_reply(
+            runtime_category,
+            redact_provider_error(exc, api_key=self._api_key),
+            response_language,
+        )
     if _prefers_chinese(response_language):
         return "这次没能连上模型服务。请在设置里检查服务地址、模型和 API 密钥后再试一次。"
     return (
@@ -1975,8 +1737,6 @@ __all__ = [
     'math',
     're',
     'import_module',
-    'monotonic',
-    'SimpleNamespace',
     'quote',
     'urlsplit',
     'httpx',
@@ -1998,20 +1758,16 @@ __all__ = [
     '_should_offer_generic_first_turn_lane_prompt',
     '_build_empty_reply_override',
     '_compose_principle_followthrough_patch',
-    '_compose_scaffold_paragraphs',
     '_guided_domain_empty_reply_override',
     '_maybe_auto_verify_practice_current_file',
     '_normalize_visible_resume_thread_text',
-    '_scaffold_next_step',
     '_structured_view_visible_reply_needs_repair',
     '_GUIDED_DOMAIN_SCENARIOS',
     '_agentic_resume_thread_text',
     '_build_active_view_recovery_override',
-    '_build_language_corruption_recovery_override',
     '_build_provider_error_recovery_override',
     '_build_timeout_recovery_override',
     '_coaching_active_view_name',
-    '_localized_text',
     '_prefers_chinese',
     '_trim_sentence',
     '_agentic_completion_continuity',
@@ -2048,12 +1804,8 @@ __all__ = [
     '_provider_service_onboarding_reply',
     '_reanchor_visible_reply_to_current_request',
     '_reply_needs_first_turn_reframe',
-    '_scaffold_close',
     '_should_preserve_visible_reply',
     '_strip_generic_lane_prompt_artifacts',
-    '_scaffold_anchor',
-    '_scaffold_diagnosis',
-    '_scaffold_teaching_note',
     'estimate_tokens',
     'extract_provider_usage',
     'build_library_practice',
@@ -2068,14 +1820,9 @@ __all__ = [
     '_reasoning_budget_exhausted',
     '_unusable_visible_reply_category',
     '_allows_keyless_local_provider',
-    '_flatten_minimax_thinking_for_raw_http',
     '_is_loopback_provider_url',
-    '_is_minimax_like_provider',
-    '_model_looks_reasoning_first',
-    '_needs_generous_visible_probe_budget',
     '_normalized_provider_request_defaults',
     '_should_fingerprint_gateway',
-    '_visible_probe_max_tokens',
     'DEFAULT_COACHING_MAX_OUTPUT_TOKENS',
     'ContextBudgetMixin',
     'MIN_CONTEXT_OUTPUT_TOKENS',
@@ -2085,10 +1832,6 @@ __all__ = [
     'provider_http_failure',
     'provider_failure_next_step_text',
     'provider_failure_summary_text',
-    '_LANGUAGE_PROBE_VARIANTS',
-    '_NATURAL_LANGUAGE_PROBE_FRAGMENTS',
-    '_NATURAL_LANGUAGE_PROBE_PROMPT',
-    'LanguageProbeMixin',
     '_ANTHROPIC_MODELS_PAGE_SIZE',
     '_GEMINI_MODELS_PAGE_SIZE',
     '_NATIVE_MODEL_DISCOVERY_MAX_MODELS',
@@ -2107,17 +1850,10 @@ __all__ = [
     '_iterate_provider_stream_with_cancellation',
     '_stream_cancel_event',
     'extract_non_sse_json_stream_payload',
-    '_QUESTION_RUN_PATTERN',
     'ReasoningBlockFilter',
     '_compact_visible_text',
-    '_contains_cjk',
     '_has_hidden_reasoning',
-    '_looks_like_input_corruption_reply',
-    '_looks_like_mojibake_text',
-    '_mixed_script_reply_corruption_detail',
-    '_strip_short_cyrillic_noise',
     '_visible_model_text',
-    '_wrong_language_cjk_reply_detail',
     'DEFAULT_POLICY',
     'apply_thinking_policy',
     'chat_parameter_repairs',

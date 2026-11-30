@@ -8,7 +8,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from app.core.models import CapabilityFlags, ProviderConfig, ProviderTestResponse
-from app.llm.provider_service import ProviderService, _visible_probe_max_tokens
+from app.llm.provider_service import ProviderService
 from app.llm.vision_challenge import build_vision_challenge
 
 with patch("app.llm.vision_challenge.secrets.randbelow", side_effect=[31, 16, 69]):
@@ -107,7 +107,7 @@ def test_openai_responses_vision_probe_uses_input_image_and_bounded_tokens() -> 
     ]
 
 
-def test_minimax_vision_probe_ignores_think_text_and_disables_thinking() -> None:
+def test_minimax_vision_probe_ignores_think_text_without_injecting_thinking() -> None:
     service = ProviderService()
     provider = ProviderConfig(
         name="MiniMax",
@@ -131,9 +131,10 @@ def test_minimax_vision_probe_ignores_think_text_and_disables_thinking() -> None
     assert observed is not True
     assert "hidden reasoning" in diagnostic or "trustworthy visible" in diagnostic
     assert captured["max_tokens"] == 256
+    # No provider-specific thinking injection: the wire payload carries only
+    # what the profile's request defaults declare.
     extra_body = captured.get("extra_body")
-    assert isinstance(extra_body, dict)
-    assert extra_body["thinking"] == {"type": "disabled"}
+    assert not isinstance(extra_body, dict) or "thinking" not in extra_body
     assert "sk-test-secret" not in diagnostic
 
 
@@ -617,7 +618,7 @@ def test_streaming_probe_returns_after_first_visible_chunk_even_if_stream_never_
     assert stream_closed is True
 
 
-def test_minimax_streaming_probe_uses_generous_visible_budget() -> None:
+def test_streaming_probe_uses_plain_visible_budget_without_vendor_tiers() -> None:
     provider = ProviderConfig(
         name="MiniMax",
         baseUrl="http://minimax.example/v1",
@@ -644,37 +645,28 @@ def test_minimax_streaming_probe_uses_generous_visible_budget() -> None:
         result, _ = service._probe_streaming_capability(provider, "sk-test")
 
     assert result is True
-    # Reasoning-first providers get the same generous visible-token tier as
-    # the thinking/chat probes; 256 can still be consumed by hidden thought.
-    assert observed["max_tokens"] == 1024
+    # No vendor-name tiering: every provider starts from the same small
+    # visible-token budget and escalation happens only on live evidence.
+    assert observed["max_tokens"] == 16
 
 
-def test_reasoning_first_provider_visible_probes_reserve_a_generous_budget() -> None:
-    minimax = ProviderConfig(
-        name="MiniMax",
-        baseUrl="https://api.minimax.example/v1",
-        apiKeyRef="trainer.minimax",
-        model="MiniMax-M2.7",
-    )
-    kimi = ProviderConfig(
-        name="Kimi",
-        baseUrl="https://api.moonshot.example/v1",
-        apiKeyRef="trainer.kimi",
-        model="moonshot-v1-8k",
-    )
-    ordinary = ProviderConfig(
+def test_visible_probe_budget_esclates_only_on_observed_reasoning() -> None:
+    provider = ProviderConfig(
         name="ordinary",
         baseUrl="https://gateway.example/v1",
         apiKeyRef="trainer.ordinary",
         model="ordinary-chat-model",
     )
+    service = ProviderService(config=provider, api_key="sk-test")
 
-    assert _visible_probe_max_tokens(minimax) == 1024
-    assert _visible_probe_max_tokens(kimi) == 1024
-    assert _visible_probe_max_tokens(ordinary) == 96
+    # No vendor-name tiering: the default budget is small until this very
+    # connection has been observed spending it on hidden reasoning.
+    assert service._visible_probe_budget(provider) == 96
+    service._note_hidden_reasoning(provider)
+    assert service._visible_probe_budget(provider) == 1024
 
 
-def test_minimax_tools_and_thinking_are_probed_even_when_undeclared() -> None:
+def test_minimax_tools_are_probed_even_when_undeclared_but_thinking_is_not() -> None:
     provider = ProviderConfig(
         name="MiniMax",
         baseUrl="http://minimax.example/v1",
@@ -731,7 +723,9 @@ def test_minimax_tools_and_thinking_are_probed_even_when_undeclared() -> None:
     assert tools.observed is True
     assert tools.state == "verified"
     assert result.tools_ready is True
-    assert thinking.state in {"verified", "unverified"}
+    # Undeclared thinking is no longer vendor-probed: it stays disabled until
+    # the profile declares it or a live test verifies it.
+    assert thinking.state == "disabled"
     assert "sk-test-secret" not in " ".join(result.diagnostics)
     assert any("newapi_channel_conn" in item for item in result.diagnostics)
 

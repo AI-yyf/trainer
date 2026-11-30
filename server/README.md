@@ -27,3 +27,16 @@ uv sync --frozen --extra dev --python 3.12
 ```
 
 From the repository root, you can also run `npm run test:server` and `npm run verify:server-pyright`.
+
+## Running Without VS Code
+
+The sidecar can run on its own for study that needs no code editor — a paper, a proof, a language. `app/standalone.py` starts the ordinary sidecar bound to one study folder:
+
+```bash
+TRAINER_PROVIDER_API_KEY=… npm run standalone -- --root ~/Trainer/线性代数 --name 线性代数 \
+  --provider-base-url https://api.example.com/v1 --provider-model some-model
+```
+
+- It listens on `127.0.0.1:8765` (the port the browser extension probes first) and prints a pairing code; enter it once in the Trainer browser popup, after which the browser pairs without a code. `--extension-dir <unpacked extension folder>` seeds `bootstrap-pair.json` there so even the first pairing needs no code.
+- The model connection comes from the environment and the command line only (`TRAINER_PROVIDER_API_KEY`, `TRAINER_PROVIDER_BASE_URL`, `TRAINER_PROVIDER_MODEL`, optional `TRAINER_PROVIDER_PROTOCOL`). The key is never written to disk; the connection is tested once at startup, exactly as the editor's Settings do before a first send.
+- The folder is used exactly as an editor would use it: data under `<folder>/.trainer/runtime`, and the workspace is the folder itself. Opening that same folder as the workspace folder in VS Code later shows the same conversations, library and learner state — nothing is merged afterwards because nothing was kept apart. (A Trainer *root* that owns several projects keeps its data under the root instead; standalone mode targets a single folder.) Core routes are guarded by a per-instance token generated at launch, as under the editor.

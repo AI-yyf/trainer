@@ -57,8 +57,10 @@ CLOSED_BOOK_ENTER_PATTERN = re.compile(
     r"quiz me(?: for review)?|closed[- ]book|test me(?: without hints)?)",
     re.IGNORECASE,
 )
+# "直接看答案" is also the label of the composer's reveal button, so a learner
+# who types the button's words is understood the same way.
 REVEAL_ANSWER_PATTERN = re.compile(
-    r"(直接(告诉我|给答案|把答案|讲答案|给代码)|告诉我答案|给我看答案|把答案给我|"
+    r"(直接(告诉我|给答案|看答案|把答案|讲答案|给代码)|告诉我答案|给我看答案|把答案给我|"
     r"我不会|直接讲吧|不考了|"
     r"show me the answer|give me the answer|tell me the answer|reveal the answer|just show the code)",
     re.IGNORECASE,

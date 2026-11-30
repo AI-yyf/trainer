@@ -29,7 +29,7 @@ from .coaching_replies import (
 )
 from .prompts import normalize_answer_policy
 from .provider.redaction import redact_provider_error
-from .provider.text import _contains_cjk, _visible_model_text
+from .provider.text import _visible_model_text
 from .reply_continuity import visible_next_step
 
 
@@ -76,34 +76,6 @@ def _agentic_final_event_from_result(result: Any) -> dict[str, Any]:
         "confidence": getattr(result, "confidence", None),
         "evidence": getattr(result, "evidence", None),
     }
-
-
-def _message_probe_fragment(message: str | None, limit: int = 120) -> str:
-    normalized = " ".join(str(message or "").split()).strip()
-    if not normalized or not _contains_cjk(normalized):
-        return ""
-    if len(normalized) <= limit:
-        return normalized
-    cjk_index = next((index for index, char in enumerate(normalized) if _contains_cjk(char)), 0)
-    start = max(0, min(cjk_index, max(0, len(normalized) - limit)))
-    fragment = normalized[start : start + limit].strip()
-    if not _contains_cjk(fragment):
-        fragment = normalized[:limit].strip()
-    ascii_match = re.search(r"[A-Za-z][A-Za-z0-9._/-]{1,}", normalized)
-    if ascii_match:
-        ascii_token = ascii_match.group(0)
-        if ascii_token not in fragment:
-            remaining = limit - len(fragment) - 1
-            if remaining > 0:
-                fragment = f"{fragment} {ascii_token[:remaining]}".strip()
-    return fragment
-
-
-def _message_probe_variant(message: str | None) -> tuple[str, str] | None:
-    fragment = _message_probe_fragment(message)
-    if not fragment:
-        return None
-    return (f"Repeat exactly: {fragment}", fragment)
 
 
 def _agent_loop_max_steps(
@@ -361,30 +333,6 @@ def _provider_service_missing_api_key_reply(
         "Trainer cannot start working yet because there is no usable API key. "
         "Open Settings, save a provider, model, and API key, and I can continue from there."
     )
-
-
-def _scaffold_close(
-    *,
-    learner_signal: str,
-    mode: str,
-    verbosity_bias: str,
-    chinese: bool,
-) -> str:
-    if chinese:
-        if learner_signal == "blocked":
-            return "如果你一动手又卡住，就把那一小段原样带回来，我帮你再缩一层。"
-        if mode == "direct":
-            return "做完别只说“好了”，告诉我你验证到了什么，我再帮你选下一步。"
-        if verbosity_bias == "short":
-            return "先做这一步，再把结果带回来。"
-        return "先做这一步，再把结果带回来，我们再决定是扩展、复盘，还是继续收紧。"
-    if learner_signal == "blocked":
-        return "If you get stuck again as soon as you start, show me the exact small section you were about to change and I will help you reduce it one step further."
-    if mode == "direct":
-        return "When you finish, do not just say 'done'; tell me what result you verified and I will help you choose the next move."
-    if verbosity_bias == "short":
-        return "Take that one step first, then bring back the result."
-    return "Take that one step first, then bring back the result and we can decide whether to expand, review, or tighten the loop."
 
 
 def _compose_review_tightening_patch(

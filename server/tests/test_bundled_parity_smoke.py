@@ -198,7 +198,7 @@ def test_bundled_session_message_formal_plan_mutation_matches_source_contract() 
     assert json.loads(result.stdout) == {"alias": True, "camel": True, "snake": True}
 
 
-def test_bundled_nonofficial_anthropic_disables_thinking_on_first_request() -> None:
+def test_bundled_nonofficial_anthropic_sends_no_thinking_by_default() -> None:
     result = _run_bundled_script(
         """
         import asyncio
@@ -254,7 +254,7 @@ def test_bundled_nonofficial_anthropic_disables_thinking_on_first_request() -> N
                     {
                         "reply": reply["content"],
                         "request_count": client.post.await_count,
-                        "thinking": payload.get("thinking"),
+                        "has_thinking": "thinking" in payload,
                     },
                     sort_keys=True,
                 )
@@ -268,11 +268,11 @@ def test_bundled_nonofficial_anthropic_disables_thinking_on_first_request() -> N
     assert json.loads(result.stdout) == {
         "reply": "complete reply",
         "request_count": 1,
-        "thinking": {"type": "disabled"},
+        "has_thinking": False,
     }
 
 
-def test_bundled_truncation_fallback_disables_openai_thinking() -> None:
+def test_bundled_truncation_fallback_does_not_inject_thinking() -> None:
     result = _run_bundled_script(
         """
         import asyncio
@@ -347,23 +347,21 @@ def test_bundled_truncation_fallback_disables_openai_thinking() -> None:
                 provider_service=SimpleNamespace(
                     _config=SimpleNamespace(base_url="https://gateway.example/v1"),
                     _provider_request_defaults=lambda: {
-                        "extra_body": {"thinking": {"type": "enabled"}}
+                        "thinking": {"type": "enabled", "budget_tokens": 4096}
                     },
                 ),
                 protocol="anthropic_messages",
             )
             explicit_payload = {"messages": [{"role": "user", "content": "help me"}]}
+            explicit_configured = explicit_binding._apply_anthropic_request_defaults(
+                explicit_payload
+            )
             print(
                 json.dumps(
                     {
                         "reply": reply["content"],
-                        "thinking": kwargs["extra_body"]["thinking"],
-                        "explicit_preserved": (
-                            explicit_binding._apply_compatibility_thinking_disabled(
-                                explicit_payload
-                            )
-                            == explicit_payload
-                        ),
+                        "has_thinking": "thinking" in kwargs.get("extra_body", {}),
+                        "explicit_thinking": explicit_configured.get("thinking"),
                     },
                     sort_keys=True,
                 )
@@ -375,9 +373,9 @@ def test_bundled_truncation_fallback_disables_openai_thinking() -> None:
 
     assert result.returncode == 0, result.stderr
     assert json.loads(result.stdout) == {
-        "explicit_preserved": True,
+        "explicit_thinking": {"type": "enabled", "budget_tokens": 4096},
+        "has_thinking": False,
         "reply": "fallback reply",
-        "thinking": {"type": "disabled"},
     }
 
 
@@ -497,22 +495,19 @@ def test_bundled_session_message_accepts_simple_provider_override_without_api_ke
     assert "Keep the first patch tiny." in result.stdout
 
 
-def test_bundled_strip_short_cyrillic_noise_from_visible_reply() -> None:
+def test_bundled_visible_reply_keeps_mixed_script_text() -> None:
+    """The bundled runtime delivers what the model wrote: no sanitizer edits a
+    reply because it mixes scripts."""
     result = _run_bundled_script(
         """
-        from app.llm.provider_service import _strip_short_cyrillic_noise
+        from app.llm.provider.text import _visible_model_text
 
-        print(
-            _strip_short_cyrillic_noise(
-                "Good \\u0431\\u043a staying tiny and grounded.",
-                message="Help me keep the first training slice very small.",
-            )
-        )
+        print(ascii(_visible_model_text("Good \\u0431\\u043a staying tiny and grounded.")))
         """
     )
 
     assert result.returncode == 0, result.stderr
-    assert result.stdout.strip() == "Good staying tiny and grounded."
+    assert result.stdout.strip() == ascii("Good \u0431\u043a staying tiny and grounded.")
 
 
 def test_bundled_models_accept_auto_coach_defaults() -> None:
@@ -603,37 +598,6 @@ def test_bundled_provider_error_recovery_for_general_non_code_request_stays_lear
     assert "sentence" in payload or "contrast" in payload
     assert "local, visible, verifiable move" not in payload
     assert "learn-first" in payload
-
-
-def test_bundled_language_corruption_recovery_for_general_writing_request_ignores_stale_remote_lane() -> None:
-    result = _run_bundled_script(
-        """
-        import json
-
-        from app.llm.provider_service import _build_language_corruption_recovery_override
-
-        payload = _build_language_corruption_recovery_override(
-            "Help me revise one English project update paragraph. Only fix this paragraph and keep it natural.",
-            current_file=None,
-            coach_context={
-                "scenario": "general",
-                "history_mode": "fresh_lane",
-                "current_focus": "Switch provider or gateway, or continue this remote lesson in English first.",
-                "summary": "I am still keeping this turn in the VS Code remote lane.",
-                "thread_summary": "Teach me VS Code Remote SSH step by step.",
-                "thread_next_step": "Tell me whether the workspace is SSH, tunnels, dev container, WSL, or local.",
-            },
-            response_language="en-US",
-        )
-        print(json.dumps(payload, ensure_ascii=True))
-        """
-    )
-
-    assert result.returncode == 0, result.stderr
-    payload = result.stdout.lower()
-    assert '"scenario": "general"' in payload
-    assert "remote lane" not in payload
-    assert "sentence" in payload or "paragraph" in payload
 
 
 def test_bundled_conversation_gap_generation_switches_active_training_lane(tmp_path: Path) -> None:

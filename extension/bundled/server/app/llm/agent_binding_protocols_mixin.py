@@ -69,7 +69,6 @@ from .agent_binding_helpers import (
 )
 from .provider.capability import (
     _allows_keyless_local_provider,
-    _model_looks_reasoning_first,
 )
 from .provider.streaming import (
     STREAM_IDLE_TIMEOUT_SECONDS,
@@ -80,7 +79,6 @@ from .provider.text import ReasoningBlockFilter
 from .provider.thinking import (
     clamp_anthropic_thinking_budget,
     clamp_wire_thinking_budget,
-    learned_policy,
 )
 from .provider_protocols import (
     _finish_reason_is_truncated,
@@ -88,7 +86,6 @@ from .provider_protocols import (
 )
 from .provider_service import (
     ProviderRuntimeResponseError,
-    _flatten_minimax_thinking_for_raw_http,
     _looks_like_provider_html_shell,
     _malformed_provider_html_shell_detail,
     _visible_model_text,
@@ -131,8 +128,6 @@ class AgentBindingProtocolsMixin:
         self,
         messages: list[dict[str, Any]],
         tools: list[dict[str, Any]] | None,
-        *,
-        compatibility_thinking_disabled: bool = False,
     ) -> AsyncIterator[dict[str, Any]]:
         client = self._provider_service._get_client()  # noqa: SLF001
         formatted = _format_openai_messages(
@@ -149,8 +144,6 @@ class AgentBindingProtocolsMixin:
         }
         kwargs.update(_openai_tool_payload(tools))
         kwargs = self._provider_service._apply_request_defaults(kwargs)  # noqa: SLF001
-        if compatibility_thinking_disabled:
-            kwargs = self._apply_compatibility_thinking_disabled(kwargs)
         model = self._provider_service._resolve_model()  # noqa: SLF001
         last_error: Exception | None = None
         stream = None
@@ -410,8 +403,6 @@ class AgentBindingProtocolsMixin:
             vision_enabled=self._vision_enabled,
         )
         payload = self._apply_anthropic_request_defaults(payload)
-        payload = self._apply_nonofficial_anthropic_thinking_default(payload)
-        payload = self._flatten_raw_http_thinking(payload)
         response = await self._anthropic_post_payload(payload, api_key)
         if response.status_code >= 400:
             fallback_result = await self._anthropic_protocol_mismatch_fallback(
@@ -475,8 +466,6 @@ class AgentBindingProtocolsMixin:
             stream=True,
         )
         payload = self._apply_anthropic_request_defaults(payload)
-        payload = self._apply_nonofficial_anthropic_thinking_default(payload)
-        payload = self._flatten_raw_http_thinking(payload)
         async with self._async_http_client() as client:
             async with client.stream(
                 "POST",
@@ -705,18 +694,11 @@ class AgentBindingProtocolsMixin:
 
     # -- helpers ------------------------------------------------------------
 
-    def _flatten_raw_http_thinking(self, payload: dict[str, Any]) -> dict[str, Any]:
-        return _flatten_minimax_thinking_for_raw_http(
-            payload,
-            getattr(self._provider_service, "_config", None),
-        )
-
     async def _anthropic_post_payload(
         self,
         payload: dict[str, Any],
         api_key: str,
     ) -> _real_httpx.Response:
-        payload = self._flatten_raw_http_thinking(payload)
         async with self._async_http_client() as client:
             return await client.post(
                 f"{self._anthropic_base_url}/v1/messages",
@@ -735,7 +717,6 @@ class AgentBindingProtocolsMixin:
             return await self._openai_chat_call(
                 messages,
                 tools,
-                compatibility_thinking_disabled=self._should_default_compatibility_thinking(),
             )
         except Exception as exc:  # noqa: BLE001 - compatibility fallback is best-effort
             logger.warning(
@@ -759,7 +740,6 @@ class AgentBindingProtocolsMixin:
         async for event in self._openai_chat_stream(
             messages,
             tools,
-            compatibility_thinking_disabled=self._should_default_compatibility_thinking(),
         ):
             yield event
 
@@ -860,107 +840,6 @@ class AgentBindingProtocolsMixin:
                 },
             )
             return None
-
-    def _should_default_compatibility_thinking(self) -> bool:
-        return not _base_url_is_official_anthropic(self._base_url)
-
-    @staticmethod
-    def _thinking_record_enabled(value: Any) -> bool:
-        """A configured thinking record only counts as "on" when it says so —
-        an explicit {type: 'disabled'} marker must not block the disabled
-        injection it is itself producing."""
-        if not isinstance(value, dict):
-            return False
-        marker = value.get("type", value.get("mode"))
-        if isinstance(marker, str) and marker.strip().lower() == "enabled":
-            return True
-        if value.get("enabled") is True:
-            return True
-        budget = value.get("budget_tokens", value.get("budgetTokens"))
-        return isinstance(budget, int) and not isinstance(budget, bool) and budget > 0
-
-    @classmethod
-    def _configured_thinking_explicitly_on(cls, defaults: dict[str, Any]) -> bool:
-        """Detect a user-chosen thinking-ON intent in any supported wire shape —
-        flat reasoning effort, anthropic `thinking`, budgets, or gemini
-        generationConfig.thinkingConfig — so compatibility defaults never
-        contradict it with an injected disabled flag."""
-        effort = defaults.get("reasoning_effort", defaults.get("reasoningEffort"))
-        if isinstance(effort, str) and effort.strip().lower() not in {"", "auto", "off", "none", "disabled"}:
-            return True
-        reasoning = defaults.get("reasoning")
-        if isinstance(reasoning, dict):
-            nested_effort = reasoning.get("effort")
-            if isinstance(nested_effort, str) and nested_effort.strip().lower() not in {"", "auto", "off", "none", "disabled"}:
-                return True
-        if cls._thinking_record_enabled(defaults.get("thinking")):
-            return True
-        extra_body = defaults.get("extra_body")
-        if isinstance(extra_body, dict) and cls._thinking_record_enabled(extra_body.get("thinking")):
-            return True
-        budget = defaults.get("thinking_budget", defaults.get("thinkingBudget"))
-        if isinstance(budget, int) and not isinstance(budget, bool) and budget > 0:
-            return True
-        generation = defaults.get("generationConfig", defaults.get("generation_config"))
-        if isinstance(generation, dict):
-            gemini = generation.get("thinkingConfig", generation.get("thinking_config"))
-            if isinstance(gemini, dict):
-                if gemini.get("includeThoughts") is True or gemini.get("include_thoughts") is True:
-                    return True
-                gemini_budget = gemini.get("thinkingBudget", gemini.get("thinking_budget"))
-                if isinstance(gemini_budget, int) and not isinstance(gemini_budget, bool) and gemini_budget > 0:
-                    return True
-        return False
-
-    def _apply_nonofficial_anthropic_thinking_default(
-        self,
-        payload: dict[str, Any],
-    ) -> dict[str, Any]:
-        configured_defaults = self._request_defaults()
-        configured_extra_body = configured_defaults.get("extra_body")
-        explicit_thinking_budget = configured_defaults.get(
-            "thinking_budget",
-            configured_defaults.get("thinkingBudget"),
-        )
-        config = getattr(self._provider_service, "_config", None)
-        if (
-            not self._should_default_compatibility_thinking()
-            or "thinking" in payload
-            or (isinstance(configured_extra_body, dict) and "thinking" in configured_extra_body)
-            or (isinstance(explicit_thinking_budget, int) and explicit_thinking_budget > 0)
-            or self._configured_thinking_explicitly_on(configured_defaults)
-        ):
-            return payload
-        # Respect a gateway-learned "enabled" policy (mandatory-thinking models),
-        # while keeping third-party Anthropic-compatible gateways defaulting to
-        # disabled when the user did not configure thinking explicitly.
-        if learned_policy(config) == "enabled":
-            return payload
-        return {**payload, "thinking": {"type": "disabled"}}
-
-    def _apply_compatibility_thinking_disabled(
-        self,
-        payload: dict[str, Any],
-    ) -> dict[str, Any]:
-        existing_extra_body = payload.get("extra_body")
-        configured_defaults = self._request_defaults()
-        configured_extra_body = configured_defaults.get("extra_body")
-        # An explicit thinking-on choice in any wire shape means the user
-        # turned thinking on — injecting a disabled flag would contradict it.
-        if (
-            not self._should_default_compatibility_thinking()
-            or self._configured_thinking_explicitly_on(configured_defaults)
-            or (isinstance(existing_extra_body, dict) and "thinking" in existing_extra_body)
-            or (isinstance(configured_extra_body, dict) and "thinking" in configured_extra_body)
-        ):
-            return payload
-        return {
-            **payload,
-            "extra_body": self._merge_record(
-                dict(existing_extra_body) if isinstance(existing_extra_body, dict) else {},
-                {"thinking": {"type": "disabled"}},
-            ),
-        }
 
     def _extra_headers(self) -> dict[str, str]:
         defaults = self._request_defaults()
@@ -1078,10 +957,10 @@ class AgentBindingProtocolsMixin:
             if defaults
             else None
         )
-        config = getattr(self._provider_service, "_config", None)
-        if explicit_temperature is None and (
-            (isinstance(merged.get("reasoning"), dict) and merged["reasoning"])
-            or _model_looks_reasoning_first(config)
+        if (
+            explicit_temperature is None
+            and isinstance(merged.get("reasoning"), dict)
+            and merged["reasoning"]
         ):
             merged.pop("temperature", None)
         return merged
@@ -1162,11 +1041,9 @@ class AgentBindingProtocolsMixin:
         config = getattr(self._provider_service, "_config", None)
         base_url = str(getattr(config, "base_url", "") or "").strip()
         is_official_anthropic = (urlsplit(base_url).hostname or "").lower().endswith("anthropic.com")
-        return self._flatten_raw_http_thinking(
-            clamp_anthropic_thinking_budget(
-                merged,
-                enforce_min_budget=is_official_anthropic,
-            )
+        return clamp_anthropic_thinking_budget(
+            merged,
+            enforce_min_budget=is_official_anthropic,
         )
 
     def _apply_gemini_request_defaults(self, payload: dict[str, Any]) -> dict[str, Any]:

@@ -29,7 +29,6 @@ from ...llm.provider_service import (
 from .. import coach_support
 from .._helpers import (
     GBK_MOJIBAKE_FRAGMENTS,
-    contains_cjk_text,
     localized_text,
     looks_like_mojibake_text,
     prefers_chinese,
@@ -193,9 +192,6 @@ class StreamAndLocksDomainMixin(RouterDomainBase):
             if visible_label:
                 resolved.append(visible_label)
         return resolved
-
-    def should_probe_language_integrity(self, message: str | None, response_language: str | None) -> bool:
-        return prefers_chinese(response_language) or contains_cjk_text(message)
 
     def _resolve_context_tier(self, 
         request: TurnRequest | SessionMessageRequest,
@@ -591,7 +587,6 @@ class StreamAndLocksDomainMixin(RouterDomainBase):
             stop_reason = str(agent_meta.get("stop_reason") or "").strip().lower()
             if stop_reason in {
                 "empty_response",
-                "language_corruption",
                 "truncated",
                 "reasoning_only",
                 "truncated_or_empty",

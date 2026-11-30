@@ -511,7 +511,9 @@ MOJIBAKE_MARKERS = (
 )
 
 
-def test_provider_test_route_forwards_probe_message_and_response_language(tmp_path: Path) -> None:
+def test_provider_test_route_forwards_response_language_and_drops_probe_message(tmp_path: Path) -> None:
+    """A connection test carries the reply language only. ``probe_message`` fed
+    the removed language echo probe; a stale client sending it changes nothing."""
     provider_payload = {
         "name": "mini-max",
         "baseUrl": "https://example.com/v1",
@@ -548,9 +550,7 @@ def test_provider_test_route_forwards_probe_message_and_response_language(tmp_pa
 
     assert response.status_code == 200
     assert test_mock.call_args is not None
-    assert test_mock.call_args.kwargs["probe_message"].startswith(
-        "\u8bf7\u5148\u89e3\u91ca remote workspace boundary"
-    )
+    assert "probe_message" not in test_mock.call_args.kwargs
     assert test_mock.call_args.kwargs["response_language"] == "zh-CN"
 
 
@@ -672,8 +672,6 @@ def test_provider_test_route_hides_mojibake_from_all_chinese_failure_details(
 ) -> None:
     categories = [
         "invalid_key_or_permission",
-        "language_corruption",
-        "language_probe_inconclusive",
         "empty_response",
         "rate_limit",
         "timeout",

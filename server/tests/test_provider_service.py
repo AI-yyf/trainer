@@ -30,20 +30,15 @@ from app.llm.prompts import (
 from app.llm.provider_service import (
     _ANTHROPIC_MODELS_PAGE_SIZE,
     _GEMINI_MODELS_PAGE_SIZE,
-    _LANGUAGE_PROBE_VARIANTS,
     _NATIVE_MODEL_DISCOVERY_MAX_PAGES,
-    _NATURAL_LANGUAGE_PROBE_PROMPT,
     DEFAULT_OPENAI_CLIENT_MAX_RETRIES,
     DEFAULT_OPENAI_CLIENT_TIMEOUT_SECONDS,
     GENERATION_READ_BACKSTOP_SECONDS,
     ProviderService,
     _build_agent_tool_context_extra,
-    _build_language_corruption_recovery_override,
     _build_provider_error_recovery_override,
     _build_timeout_recovery_override,
     _first_turn_guided_lane,
-    _localized_text,
-    _mixed_script_reply_corruption_detail,
     _sanitize_agentic_continuity_text,
     _visible_model_text,
     redact_provider_error,
@@ -86,11 +81,7 @@ def _is_openai_capability_probe_call(kwargs: dict[str, object]) -> bool:
 
 
 def _provider_test_reply_for_prompt(last_user: str, primary_reply: str) -> str:
-    if "Reply with exactly: pong" in last_user or "provider ready" in last_user:
-        return primary_reply
-    for prompt_text, expected_output in _LANGUAGE_PROBE_VARIANTS:
-        if prompt_text in last_user:
-            return expected_output
+    """A connection test never echoes a message back, so every probe gets the plain reply."""
     return primary_reply
 
 
@@ -388,7 +379,8 @@ def test_provider_test_openai_compatible_probe_matches_response_language() -> No
         if not _is_openai_capability_probe_call(kwargs)
     ]
     assert connectivity_calls
-    assert all(kwargs["max_tokens"] == 1024 for kwargs in connectivity_calls)
+    # No vendor tiering: every connectivity probe uses the plain visible budget.
+    assert all(kwargs["max_tokens"] == 96 for kwargs in connectivity_calls)
     assert "只返回一个可见中文短句：provider ready。" in prompts
     assert all("Reply with exactly: pong" not in prompt for prompt in prompts)
 
@@ -405,82 +397,6 @@ def test_native_provider_probe_prompts_are_readable_and_language_aware() -> None
     ]
     assert en_prompts[0] == "Reply with exactly: pong"
     assert all("鍙" not in prompt and "璇" not in prompt for prompt in zh_prompts)
-
-
-def test_provider_test_flags_question_mark_language_corruption_as_unusable_reply() -> None:
-    config = ProviderConfig(
-        name="minimax-provider",
-        baseUrl="https://api.example.com/v1",
-        apiKeyRef="trainer.minimax",
-        model="MiniMax-M3",
-    )
-    service = ProviderService()
-    fake_client = MagicMock()
-
-    def completion_side_effect(*, messages: list[dict[str, str]], **_: object):
-        last_user = messages[-1]["content"]
-        mock_choice = MagicMock()
-        if "Reply with exactly: pong" in last_user:
-            mock_choice.message.content = "pong"
-        else:
-            mock_choice.message.content = (
-                "The message looks garbled and I only saw question marks: ????? ABC123"
-            )
-        mock_response = MagicMock()
-        mock_response.choices = [mock_choice]
-        return mock_response
-
-    fake_client.chat.completions.create.side_effect = completion_side_effect
-
-    with patch.object(service, "_get_sync_openai_class", return_value=MagicMock(return_value=fake_client)):
-        result = service.test(config, "sk-test", response_language="zh-CN")
-
-    assert result.ok is False
-    assert result.error_category == "language_corruption"
-    assert result.provider_reachable is True
-    assert result.model_supported is True
-    assert "问号" in (result.detail or "")
-
-
-def test_provider_test_accepts_natural_zh_probe_when_exact_echo_is_unstable() -> None:
-    config = ProviderConfig(
-        name="minimax-provider",
-        baseUrl="https://api.example.com/v1",
-        apiKeyRef="trainer.minimax",
-        model="MiniMax-M3",
-    )
-    service = ProviderService()
-    fake_client = MagicMock()
-
-    def completion_side_effect(*, messages: list[dict[str, str]], **_: object):
-        last_user = messages[-1]["content"]
-        mock_choice = MagicMock()
-        if "只返回一个可见中文短句：provider ready。" in last_user:
-            mock_choice.message.content = "provider ready。"
-        elif "Reply with exactly: pong" in last_user:
-            mock_choice.message.content = "pong"
-        elif last_user == _NATURAL_LANGUAGE_PROBE_PROMPT:
-            mock_choice.message.content = "先学再测，先确认 VS Code 远程工作区边界。"
-        else:
-            mock_choice.message.content = ""
-        mock_response = MagicMock()
-        mock_response.choices = [mock_choice]
-        return mock_response
-
-    fake_client.chat.completions.create.side_effect = completion_side_effect
-
-    with patch.object(service, "_get_sync_openai_class", return_value=MagicMock(return_value=fake_client)):
-        result = service.test(config, "sk-test", response_language="zh-CN")
-
-    assert result.ok is True
-    assert "自然" in (result.detail or "")
-    assert "zh-CN" in (result.detail or "")
-    prompts = [
-        kwargs["messages"][-1]["content"]
-        for _, kwargs in fake_client.chat.completions.create.call_args_list
-        if isinstance(kwargs.get("messages"), list)
-    ]
-    assert any(prompt == _NATURAL_LANGUAGE_PROBE_PROMPT for prompt in prompts)
 
 
 def test_provider_test_retries_blank_chat_probe_before_reporting_empty_response() -> None:
@@ -560,11 +476,13 @@ def test_provider_test_escalates_the_probe_budget_after_a_blank_reasoning_probe(
         result = service.test(config, "sk-test", response_language="zh-CN")
 
     assert result.ok is True
-    assert budgets[0] == 1024
+    assert budgets[0] == 96
     assert budgets[1] == 8192
 
 
-def test_provider_test_keeps_a_trusted_visible_reply_when_language_probe_is_inconclusive() -> None:
+def test_provider_test_passes_when_the_model_paraphrases_the_probe() -> None:
+    """The connection test asks for a visible reply, not an exact echo: a model
+    that rewords the probe passes, and no request repeats wording back."""
     config = ProviderConfig(
         name="minimax-provider",
         baseUrl="https://api.example.com/v1",
@@ -580,7 +498,7 @@ def test_provider_test_keeps_a_trusted_visible_reply_when_language_probe_is_inco
         if "Reply with exactly: pong" in last_user:
             mock_choice.message.content = "pong"
         else:
-            mock_choice.message.content = "边界判断最小教学步骤"
+            mock_choice.message.content = "边界判断最小教学步骤 VS Code workspace"
         mock_response = MagicMock()
         mock_response.choices = [mock_choice]
         return mock_response
@@ -594,61 +512,13 @@ def test_provider_test_keeps_a_trusted_visible_reply_when_language_probe_is_inco
     assert result.error_category is None
     assert result.provider_reachable is True
     assert result.model_supported is True
-    assert "可用的可见回复" in (result.detail or "")
-    assert any("not blocking this connection" in item for item in result.diagnostics)
-
-
-def test_provider_test_uses_message_derived_probe_for_real_coach_message() -> None:
-    config = ProviderConfig(
-        name="minimax-provider",
-        baseUrl="https://api.example.com/v1",
-        apiKeyRef="trainer.minimax",
-        model="MiniMax-M3",
-    )
-    service = ProviderService()
-    fake_client = MagicMock()
-    coach_message = (
-        "请先解释 VS Code remote workspace boundary"
-        "然后只给我一?tiny verification step ABC123"
-    )
-
-    def completion_side_effect(*, messages: list[dict[str, str]], **_: object):
-        last_user = messages[-1]["content"]
-        mock_choice = MagicMock()
-        if "Reply with exactly: pong" in last_user:
-            mock_choice.message.content = "pong"
-        elif (
-            last_user.startswith("Repeat exactly:")
-            and "remote workspace" in last_user
-            and "ABC123" in last_user
-        ):
-            mock_choice.message.content = "I only saw question marks: ????? ABC123"
-        else:
-            mock_choice.message.content = _provider_test_reply_for_prompt(last_user, "pong")
-        mock_response = MagicMock()
-        mock_response.choices = [mock_choice]
-        return mock_response
-
-    fake_client.chat.completions.create.side_effect = completion_side_effect
-
-    with patch.object(service, "_get_sync_openai_class", return_value=MagicMock(return_value=fake_client)):
-        baseline = service.test(config, "sk-test")
-        result = service.test(
-            config,
-            "sk-test",
-            probe_message=coach_message,
-            response_language="zh-CN",
-        )
-
-    assert baseline.ok is True
-    assert result.ok is False
-    assert result.error_category == "language_corruption"
-    assert any(
-        "remote workspace" in kwargs["messages"][-1]["content"]
-        and "ABC123" in kwargs["messages"][-1]["content"]
+    assert "Chat probe succeeded with model MiniMax-M3" in (result.detail or "")
+    sent_prompts = [
+        kwargs["messages"][-1]["content"]
         for _, kwargs in fake_client.chat.completions.create.call_args_list
         if isinstance(kwargs.get("messages"), list)
-    )
+    ]
+    assert all("Repeat exactly" not in prompt for prompt in sent_prompts)
 
 
 def test_provider_test_skips_cjk_probe_for_english_only_flow() -> None:
@@ -689,7 +559,7 @@ def test_provider_test_skips_cjk_probe_for_english_only_flow() -> None:
     ]
     assert connectivity_prompts == ["Reply with exactly: pong"]
     assert all("只返回" not in prompt and "请只输出" not in prompt for prompt in prompts)
-    assert any("Language integrity probe skipped for this English-only flow." in item for item in result.diagnostics)
+    assert "Probe response preview: pong" in result.diagnostics
 
 
 def test_provider_test_uses_native_anthropic_messages_probe() -> None:
@@ -731,7 +601,8 @@ def test_provider_test_uses_native_anthropic_messages_probe() -> None:
     assert kwargs["headers"]["x-api-key"] == "sk-test"
     assert kwargs["headers"]["anthropic-version"] == "2023-06-01"
     assert kwargs["json"]["model"] == "MiniMax-M3"
-    assert kwargs["json"]["thinking"] == {"type": "disabled"}
+    # No vendor-driven thinking injection on the native probe.
+    assert "thinking" not in kwargs["json"]
     assert kwargs["json"]["gateway_option"] == "keep-me"
     assert "thinkingBudget" not in kwargs["json"]
 
@@ -896,7 +767,10 @@ def test_provider_test_classifies_native_anthropic_thinking_only_reply_without_l
     assert all("private chain of thought" not in item for item in result.diagnostics)
 
 
-def test_provider_test_recovers_native_anthropic_blank_visible_probe_via_language_probe() -> None:
+def test_provider_test_recovers_native_anthropic_blank_visible_probe_with_one_retry() -> None:
+    """A thinking model can spend the compact probe's small cap on hidden
+    reasoning. The native path then retries once with a visible-text prompt at
+    a larger budget instead of failing the connection."""
     config = ProviderConfig(
         name="minimax-anthropic",
         baseUrl="http://minimax-gateway.test",
@@ -910,41 +784,31 @@ def test_provider_test_recovers_native_anthropic_blank_visible_probe_via_languag
         status_code = 200
         text = "{}"
 
+        def __init__(self, visible: str) -> None:
+            self._visible = visible
+
         def json(self) -> dict[str, object]:
-            return {"content": [{"type": "text", "text": ""}]}
+            content: list[dict[str, str]] = []
+            if not self._visible:
+                content.append({"type": "thinking", "thinking": "reasoning only"})
+            else:
+                content.append({"type": "text", "text": self._visible})
+            return {"content": content}
 
     mock_client = MagicMock()
-    mock_client.post.side_effect = [_Response(), _Response()]
+    mock_client.post.side_effect = [_Response(""), _Response(""), _Response("provider ready")]
     mock_cm = MagicMock()
     mock_cm.__enter__.return_value = mock_client
     mock_cm.__exit__.return_value = False
 
-    with (
-        patch("app.llm.provider_service.httpx.Client", return_value=mock_cm),
-        patch.object(
-            service,
-            "_native_protocol_language_probe_result_resilient",
-            return_value={
-                "ok": True,
-                "detail": (
-                    "Language integrity probe preserved the message-derived and mixed "
-                    "CJK/ASCII probe text across all checks."
-                ),
-                "preview": "不要直接考试，先学再测。请判断 VS Code 远程工作区边界。ABC123",
-                "kind": "strict_integrity",
-            },
-        ),
-    ):
-        result = service.test(
-            config,
-            "sk-test",
-            probe_message="请先解释 remote workspace boundary，再给我一个 tiny verification step ABC123。",
-            response_language="zh-CN",
-        )
+    with patch("app.llm.provider_service.httpx.Client", return_value=mock_cm):
+        result = service.test(config, "sk-test", response_language="en-US")
 
     assert result.ok is True
-    assert mock_client.post.call_count == 2
-    assert any("language integrity probe recovered usable visible text" in item.lower() for item in result.diagnostics)
+    assert mock_client.post.call_count == 3
+    budgets = [call.kwargs["json"]["max_tokens"] for call in mock_client.post.call_args_list]
+    assert budgets[2] > budgets[0]
+    assert any("retried once with a larger output budget" in item for item in result.diagnostics)
     assert "MiniMax-M3" in (result.detail or "")
 
 
@@ -982,53 +846,9 @@ def test_provider_test_threads_anthropic_probe_request_defaults() -> None:
     assert "visible text" in payload["system"]
 
 
-def test_provider_test_native_anthropic_probe_catches_language_corruption() -> None:
-    config = ProviderConfig(
-        name="minimax-anthropic",
-        baseUrl="http://minimax-gateway.test",
-        apiKeyRef="trainer.minimax",
-        model="MiniMax-M3",
-        protocol="anthropic_messages",
-    )
-    service = ProviderService()
-
-    class _Response:
-        status_code = 200
-
-        def __init__(self, text: str) -> None:
-            self.text = text
-            self._text = text
-
-        def json(self) -> dict[str, object]:
-            return {"content": [{"type": "text", "text": self._text}]}
-
-    mock_client = MagicMock()
-    mock_client.post.side_effect = [
-        _Response("provider ready。"),
-        _Response("我只看到了 question marks: ????? ABC123"),
-    ]
-    mock_cm = MagicMock()
-    mock_cm.__enter__.return_value = mock_client
-    mock_cm.__exit__.return_value = False
-
-    with patch("app.llm.provider_service.httpx.Client", return_value=mock_cm):
-        result = service.test(
-            config,
-            "sk-test",
-            probe_message="请先解释 remote workspace boundary，再给我一个 tiny verification step ABC123。",
-            response_language="zh-CN",
-        )
-
-    assert result.ok is False
-    assert result.error_category == "language_corruption"
-    assert result.provider_reachable is True
-    assert result.model_supported is True
-    assert "问号" in (result.detail or "")
-    assert any("Language integrity probe failed" in item for item in result.diagnostics)
-    assert any("question marks" in item for item in result.diagnostics)
-
-
-def test_provider_test_native_probe_keeps_visible_reply_when_optional_language_probe_is_inconclusive() -> None:
+def test_provider_test_native_probe_never_echoes_a_learner_message() -> None:
+    """The connection test proves the model answers; it never audits how a
+    gateway preserves Chinese text by echoing wording back."""
     config = ProviderConfig(
         name="minimax-anthropic",
         baseUrl="http://minimax-gateway.test",
@@ -1051,71 +871,13 @@ def test_provider_test_native_probe_keeps_visible_reply_when_optional_language_p
     mock_cm.__enter__.return_value = mock_client
     mock_cm.__exit__.return_value = False
 
-    with (
-        patch("app.llm.provider_service.httpx.Client", return_value=mock_cm),
-        patch.object(
-            service,
-            "_native_protocol_language_probe_result_resilient",
-            return_value={
-                "ok": False,
-                "category": "language_probe_inconclusive",
-                "detail": "Strict echo probe was not preserved exactly.",
-                "preview": "正常中文回复。",
-            },
-        ),
-    ):
+    with patch("app.llm.provider_service.httpx.Client", return_value=mock_cm):
         result = service.test(config, "sk-test", response_language="zh-CN")
 
     assert result.ok is True
-    assert result.error_category is None
-    assert result.provider_reachable is True
-    assert result.model_supported is True
-    assert "可用的可见回复" in (result.detail or "")
-    assert any("not blocking this connection" in item for item in result.diagnostics)
-
-
-def test_provider_test_native_anthropic_requires_every_language_probe_to_pass() -> None:
-    config = ProviderConfig(
-        name="minimax-anthropic",
-        baseUrl="http://minimax-gateway.test",
-        apiKeyRef="trainer.minimax",
-        model="MiniMax-M3",
-        protocol="anthropic_messages",
-    )
-    service = ProviderService()
-    coach_message = "请先解释 remote workspace boundary，再给我一个 tiny verification step ABC123。"
-
-    class _Response:
-        status_code = 200
-
-        def __init__(self, text: str) -> None:
-            self.text = text
-            self._text = text
-
-        def json(self) -> dict[str, object]:
-            return {"content": [{"type": "text", "text": self._text}]}
-
-    mock_client = MagicMock()
-    mock_client.post.side_effect = [
-        _Response("provider ready。"),
-        _Response(coach_message),
-        _Response("I only saw question marks: ????? ABC123"),
-    ]
-    mock_cm = MagicMock()
-    mock_cm.__enter__.return_value = mock_client
-    mock_cm.__exit__.return_value = False
-
-    with patch("app.llm.provider_service.httpx.Client", return_value=mock_cm):
-        result = service.test(
-            config,
-            "sk-test",
-            probe_message=coach_message,
-            response_language="zh-CN",
-        )
-
-    assert result.ok is False
-    assert result.error_category == "language_corruption"
-    assert mock_client.post.call_count == 3
+    assert mock_client.post.call_count == 1
+    sent = " ".join(call.kwargs["json"]["messages"][0]["content"] for call in mock_client.post.call_args_list)
+    assert "Repeat exactly" not in sent
 
 
 def test_provider_test_uses_native_openai_responses_probe() -> None:
@@ -1259,11 +1021,6 @@ def test_provider_test_appends_v1_for_non_google_gemini_gateway_without_version_
 
     with (
         patch.object(service, "_get_sync_openai_class", return_value=_fake_openai_ctor),
-        patch.object(
-            service,
-            "_language_probe_result_resilient",
-            return_value={"ok": True, "detail": "Language probe preserved zh-CN input."},
-        ),
         patch("app.llm.provider_service.httpx.Client", side_effect=AssertionError("native Gemini should not be used")),
     ):
         result = service.test(config, "sk-test", response_language="zh-CN")
@@ -1440,7 +1197,7 @@ async def test_non_agent_coaching_reply_dispatches_to_configured_native_protocol
     assert captured["binding_kwargs"] == {
         "protocol": "anthropic_messages",
         "temperature": 0.7,
-        "max_tokens": 8192,
+        "max_tokens": 16384,
     }
 
 
@@ -1555,7 +1312,7 @@ async def test_non_agent_coaching_stream_dispatches_to_configured_native_protoco
     assert captured["binding_kwargs"] == {
         "protocol": "gemini_generate_content",
         "temperature": 0.7,
-        "max_tokens": 1024,
+        "max_tokens": 16384,
     }
 
 
@@ -1735,8 +1492,9 @@ async def test_minimax_direct_sidecar_config_forces_visible_reply_wire_defaults(
     assert "extra_body" not in captured
 
 
-def test_minimax_undeclared_profile_defaults_to_disabled_thinking() -> None:
-    """With no declared thinking config, keep the short-visible-reply default."""
+def test_undeclared_profile_sends_no_thinking_field() -> None:
+    """With no declared thinking config, nothing is injected: the model's own
+    default governs, on every vendor name."""
     from app.llm.provider.thinking import reset_learned_policies
 
     reset_learned_policies()
@@ -1755,7 +1513,8 @@ def test_minimax_undeclared_profile_defaults_to_disabled_thinking() -> None:
             "max_tokens": 1024,
         }
     )
-    assert payload["extra_body"]["thinking"] == {"type": "disabled"}
+    assert "thinking" not in payload
+    assert "thinking" not in payload.get("extra_body", {})
 
 
 def test_mandatory_thinking_rejection_is_renegotiated_and_remembered() -> None:
@@ -1774,11 +1533,13 @@ def test_mandatory_thinking_rejection_is_renegotiated_and_remembered() -> None:
         apiKeyRef="trainer.minimax",
         model="MiniMax-M3.1-Flash-Preview",
         protocol="openai_chat_completions_compatible",
+        requestDefaults={"extra_body": {"thinking": {"type": "disabled"}}},
     )
     service = ProviderService(config=config, api_key="test-only")
     payload = service._apply_request_defaults(  # noqa: SLF001
         {"model": config.model, "messages": [{"role": "user", "content": "pong"}], "max_tokens": 1024}
     )
+    # The profile itself declares `thinking: disabled`; nothing is invented.
     assert payload["extra_body"]["thinking"] == {"type": "disabled"}
 
     class MandatoryThinkingRejection(Exception):
@@ -1848,7 +1609,9 @@ def test_thinking_policy_never_uses_a_top_level_kwarg() -> None:
 
 
 @pytest.mark.asyncio
-async def test_nonofficial_anthropic_agent_binding_forces_thinking_disabled() -> None:
+async def test_nonofficial_anthropic_agent_binding_does_not_inject_thinking() -> None:
+    """No default thinking intervention on third-party Anthropic-compatible
+    gateways: declared defaults pass through, undeclared sends nothing."""
     from app.llm.agent_binding import ProviderAgentBinding
 
     config = ProviderConfig(
@@ -1874,11 +1637,30 @@ async def test_nonofficial_anthropic_agent_binding_forces_thinking_disabled() ->
             "max_tokens": 256,
         }
     )
-    payload = binding._apply_nonofficial_anthropic_thinking_default(payload)  # noqa: SLF001
 
-    assert binding._should_default_compatibility_thinking() is True  # noqa: SLF001
-    assert payload["thinking"] == {"type": "disabled"}
+    # The declared thinkingBudget is honoured as an explicit enabled budget.
+    assert payload["thinking"] == {"type": "enabled", "budget_tokens": 2048}
     assert payload["gateway_option"] == "keep-me"
+
+    undeclared = ProviderConfig(
+        name="minimax-anthropic",
+        baseUrl="http://minimax-gateway.test",
+        apiKeyRef="trainer.minimax",
+        model="MiniMax-M3",
+        protocol="anthropic_messages",
+    )
+    binding = ProviderAgentBinding(
+        provider_service=ProviderService(config=undeclared, api_key="sk-test"),
+        protocol="anthropic_messages",
+    )
+    payload = binding._apply_anthropic_request_defaults(  # noqa: SLF001
+        {
+            "model": undeclared.model,
+            "messages": [{"role": "user", "content": "Explain one step."}],
+            "max_tokens": 256,
+        }
+    )
+    assert "thinking" not in payload
 
 
 @pytest.mark.asyncio
@@ -3776,28 +3558,6 @@ def test_build_coaching_messages_compacts_runtime_bias() -> None:
     assert messages[1]["content"] == "Please keep going"
 
 
-@pytest.mark.asyncio
-async def test_coaching_reply_uses_structured_next_step_hint_payload() -> None:
-    service = ProviderService()
-    profile = _make_profile()
-
-    reply = await service.coaching_reply(
-        profile,
-        "Help me continue the current thread.",
-        coach_context={
-            "scenario": "general",
-            "summary": "Stay on one async iterator boundary until it is verified.",
-            "next_step_hint": {
-                "title": "Patch the smallest async iterator call site and rerun the focused check.",
-                "summary": "Keep this slice narrow and verify it before widening scope.",
-            },
-        },
-    )
-
-    assert "Patch the smallest async iterator call site and rerun the focused check." in reply
-    assert "Stay on one async iterator boundary until it is verified." in reply
-
-
 def test_build_coaching_messages_includes_exercise_prompt_block() -> None:
     profile = _make_profile()
     messages = build_coaching_messages(
@@ -4157,12 +3917,15 @@ def legacy_postprocess_first_turn_reply_promises_continuity_in_english() -> None
 
 
 @pytest.mark.asyncio
-async def test_no_api_key_returns_high_quality_scaffold_reply() -> None:
+async def test_no_api_key_returns_the_missing_key_notice_only() -> None:
+    """A missing key is reported once; no coaching text is composed around it."""
     service = ProviderService()
     profile = _make_profile()
     reply = await service.coaching_reply(profile, "Help me turn this idea into code")
     assert "cannot start working yet" in reply
     assert "Settings" in reply
+    assert "\n\n" not in reply
+    assert "FastAPI" not in reply
 
 
 @pytest.mark.asyncio
@@ -4329,12 +4092,12 @@ async def test_agentic_reply_keeps_coach_only_tools_off_in_direct_mode(
 
 
 @pytest.mark.asyncio
-async def test_agentic_reply_uses_calm_scaffold_when_agent_loop_returns_empty_response(
+async def test_agentic_reply_says_the_answer_was_empty_when_the_loop_returns_nothing(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     service = ProviderService(config=_make_config(), api_key="sk-test")
     profile = _make_profile()
-    empty_reply_scaffold = "Stay on the live thread and verify one visible move."
+    empty_reply_guidance = "No usable answer came back from the model this time."
 
     async def _fake_call(_messages: list[dict[str, object]], _tools: list[dict[str, object]] | None) -> dict[str, object]:
         return {"content": "", "tool_calls": []}
@@ -4363,7 +4126,7 @@ async def test_agentic_reply_uses_calm_scaffold_when_agent_loop_returns_empty_re
 
     monkeypatch.setattr("app.llm.provider_service.ProviderService.build_agent_provider", _fake_build_agent_provider)
     monkeypatch.setattr("app.llm.agent_loop.CoachAgentLoop", _EmptyLoop)
-    monkeypatch.setattr(service, "_scaffold_reply", lambda *args, **kwargs: empty_reply_scaffold)
+    monkeypatch.setattr(service, "_visible_empty_reply_guidance", lambda **kwargs: empty_reply_guidance)
     monkeypatch.setattr(service, "_llm_reply", AsyncMock(return_value=""))
 
     reply = await service.coaching_reply_agentic(
@@ -4379,7 +4142,7 @@ async def test_agentic_reply_uses_calm_scaffold_when_agent_loop_returns_empty_re
 
     assert reply["fell_back"] is False
     assert reply["stop_reason"] == "empty_response"
-    assert reply["content"] == empty_reply_scaffold
+    assert reply["content"] == empty_reply_guidance
     assert "empty visible answer" not in reply["content"]
     assert reply["summary"] == "The provider returned an empty visible answer."
     assert reply["next_step"] == "Retry with a visible conclusion."
@@ -5372,96 +5135,12 @@ def test_postprocess_first_turn_reply_keeps_project_adaptation_compact_in_chines
     assert "哪条边界要先适配" in reply
 
 
-@pytest.mark.parametrize(
-    ("scenario", "expected_summary_fragment", "expected_step_fragment"),
-    [
-        ("remote_workspace", "VS Code remote lane", "SSH, tunnels, dev container, WSL, or local"),
-        ("debug_loop", "VS Code debug lane", "single value, branch, or stack frame"),
-        ("function_guidance", "function-guidance lane", "function name and one call site"),
-        ("project_adaptation", "existing-project adaptation lane", "must stay stable"),
-    ],
-)
-def test_language_corruption_copy_stays_lane_specific_in_english(
-    scenario: str,
-    expected_summary_fragment: str,
-    expected_step_fragment: str,
-) -> None:
-    service = ProviderService(api_key="sk-test")
-
-    summary = service.language_corruption_summary("en-US", scenario=scenario)
-    next_step = service.language_corruption_next_step("en-US", scenario=scenario)
-    reply = service.language_corruption_reply("en-US", scenario=scenario)
-
-    assert "question marks" in summary
-    assert expected_summary_fragment in summary
-    assert "Switch provider or gateway" in next_step
-    assert expected_step_fragment in next_step
-    assert expected_step_fragment in reply
-
-
-def test_language_corruption_copy_stays_lane_specific_in_chinese() -> None:
-    service = ProviderService(api_key="sk-test")
-
-    summary = service.language_corruption_summary("zh-CN", scenario="project_adaptation")
-    next_step = service.language_corruption_next_step("zh-CN", scenario="project_adaptation")
-    reply = service.language_corruption_reply("zh-CN", scenario="project_adaptation")
-
-    assert "模型服务可以连接" in summary
-    assert "existing-project adaptation" in summary
-    assert "先切换 provider 或 gateway" in next_step
-    assert "什么必须保持稳定" in next_step
-    assert "provider" in reply
-    assert "existing-project adaptation" in reply
-    assert "什么必须保持稳定" in reply
-    assert "为了避免误导你" in reply
-
-
 def test_missing_api_key_reply_is_clear_in_chinese() -> None:
     service = ProviderService(api_key=None)
 
     reply = service._missing_api_key_reply("zh-CN")
 
     assert reply == "还没有设置可用的 API 密钥。请到设置里填写模型服务和密钥，然后就可以开始对话。"
-
-
-def test_language_corruption_recovery_ignores_stale_remote_context_for_fresh_general_lane() -> None:
-    override = _build_language_corruption_recovery_override(
-        "Help me revise one English project update paragraph. Only fix this paragraph and keep it natural.",
-        current_file=None,
-        coach_context={
-            "scenario": "general",
-            "history_mode": "fresh_lane",
-            "current_focus": "Switch provider or gateway, or continue this remote lesson in English first.",
-            "summary": "I am still keeping this turn in the VS Code remote lane.",
-            "thread_summary": "Teach me VS Code Remote SSH step by step.",
-            "thread_next_step": "Tell me whether the workspace is SSH, tunnels, dev container, WSL, or local.",
-        },
-        response_language="en-US",
-    )
-
-    assert override is not None
-    assert override["scenario"] == "general"
-    assert "remote lane" not in str(override["reply"]).lower()
-    assert "revise one sentence" in str(override["next_step"]).lower()
-
-
-def test_language_corruption_recovery_keeps_requested_remote_lane_on_fresh_lane() -> None:
-    override = _build_language_corruption_recovery_override(
-        "请先教我 VS Code Remote SSH 的第一个可验证 checkpoint。",
-        current_file=None,
-        coach_context={
-            "scenario": "remote_workspace",
-            "history_mode": "fresh_lane",
-            "current_focus": "VS Code remote workspace boundary",
-        },
-        response_language="zh-CN",
-    )
-
-    assert override is not None
-    assert override["scenario"] == "remote_workspace"
-    assert "VS Code remote" in str(override["reply"])
-    assert "真实的工作区标签或路径" in str(override["reply"])
-    assert "安全 credential mode" in str(override["next_step"])
 
 
 @pytest.mark.asyncio
@@ -5707,7 +5386,7 @@ async def test_agentic_reply_normalizes_unicode_punctuation_in_final_content(
 
 
 @pytest.mark.asyncio
-async def test_agentic_reply_blocks_visible_mixed_script_corruption(
+async def test_agentic_reply_delivers_mixed_script_text_without_interception(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     service = ProviderService(config=_make_config(), api_key="sk-test")
@@ -5744,48 +5423,14 @@ async def test_agentic_reply_blocks_visible_mixed_script_corruption(
             "session_id": "session-x",
         },
     )
+
+    # Mixed-script text is no longer intercepted: the model's visible reply is
+    # delivered as-is, with no fabricated recovery and no failure record.
     failure = service.consume_last_reply_failure()
-
-    assert failure is not None
-    assert failure["error_category"] == "language_corruption"
-    assert reply["stop_reason"] == "language_corruption_recovered"
-    assert "local recovery scaffold" in reply["content"].lower()
-    assert "\u0431\u043d" not in reply["content"]
-    assert "visibly corrupted coaching reply" not in reply["content"]
-
-
-def test_mixed_script_reply_corruption_detail_flags_unexpected_cjk_fragment_in_english() -> None:
-    detail = _mixed_script_reply_corruption_detail(
-        "Let's build one trustworthy debug loop before we zoom out. Debugging\u95c2? Keep the first breakpoint small.",
-        message="Help me debug Python in VS Code through one verified step.",
-    )
-    assert detail is not None
-    assert "unexpected CJK fragments" in detail
-
-
-def test_mixed_script_reply_corruption_detail_flags_full_wrong_language_reply_in_english() -> None:
-    detail = _mixed_script_reply_corruption_detail(
-        "我们先把这个英语写作任务压到一句话上，再看 tone 和 meaning 的区别。",
-        message="Help me revise one English project update paragraph and keep the reply in English.",
-        response_language="en-US",
-    )
-    assert detail is not None
-    assert "wrong language" in detail
-
-
-def test_mixed_script_reply_corruption_detail_allows_requested_chinese_reply() -> None:
-    detail = _mixed_script_reply_corruption_detail(
-        (
-            "很高兴你把这个主题拉进来，我们先把远程工作区这件事拆成一个真实可验证的小目标。\n\n"
-            "我会继续把这一轮留在 VS Code remote 这条线上：先确认工作区边界和文件实际在哪台机器上，"
-            "再决定 credential mode。\n\n"
-            "下一步：告诉我当前工作区是 SSH、tunnels、dev container、WSL 还是 local，"
-            "再给我一个你能看到的真实路径或主机标签。"
-        ),
-        message="Teach me the VS Code remote workflow for SSH and dev containers.",
-        response_language="zh-CN",
-    )
-    assert detail is None
+    assert failure is None
+    assert reply["stop_reason"] != "language_corruption_recovered"
+    assert "pau\u0431\u043d" in reply["content"]
+    assert "inspect the value." in reply["content"]
 
 
 @pytest.mark.asyncio
@@ -6011,7 +5656,7 @@ async def test_agentic_stream_marks_a_checked_direct_prefix_before_final_for_zh_
 
 
 @pytest.mark.asyncio
-async def test_agentic_stream_blocks_visible_mixed_script_corruption(
+async def test_agentic_stream_delivers_mixed_script_text_without_interception(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     service = ProviderService(config=_make_config(), api_key="sk-test")
@@ -6062,13 +5707,11 @@ async def test_agentic_stream_blocks_visible_mixed_script_corruption(
     failure = service.consume_last_reply_failure()
     final = next(event for event in events if event["type"] == "final")
 
-    assert failure is not None
-    assert failure["error_category"] == "language_corruption"
-    assert final["stop_reason"] == "language_corruption_recovered"
-    assert "local recovery scaffold" in str(final["content"]).lower()
-    assert "\u0431\u043d" not in str(final["content"])
-    assert "visibly corrupted coaching reply" not in str(final["content"])
-    assert not any(event["type"] == "text" for event in events)
+    # No interception: the final content carries the model text verbatim.
+    assert failure is None
+    assert final["stop_reason"] != "language_corruption_recovered"
+    assert "pau\u0431\u043d" in str(final["content"])
+    assert "inspect the value." in str(final["content"])
 
 
 @pytest.mark.asyncio
@@ -6251,20 +5894,6 @@ async def test_agentic_reply_recovers_provider_error_with_function_guidance_visi
 
 
 @pytest.mark.asyncio
-async def test_no_api_key_with_current_file_uses_memory_and_review_context() -> None:
-    service = ProviderService()
-    profile = _make_profile()
-    reply = await service.coaching_reply(
-        profile,
-        "Please review this startup issue",
-        current_file=_make_rich_current_file(),
-    )
-    assert "cannot start working yet" in reply
-    assert "Open Settings" in reply
-    assert "I will help you reduce it one step further" in reply
-
-
-@pytest.mark.asyncio
 async def test_no_api_key_chinese_reply_stays_natural_and_stable() -> None:
     service = ProviderService()
     profile = _make_profile()
@@ -6278,161 +5907,6 @@ async def test_no_api_key_chinese_reply_stays_natural_and_stable() -> None:
     assert "还没有设置可用" in reply
     assert "设置里" in reply
     assert "模型服务和密钥" in reply
-
-
-@pytest.mark.asyncio
-async def test_scaffold_reply_preserves_direct_mode_logic() -> None:
-    service = ProviderService()
-    profile = _make_profile(answer_policy="direct")
-    reply = await service.coaching_reply(
-        profile,
-        "Explain how to patch this directly",
-        current_file=_make_rich_current_file(),
-        answer_mode="direct",
-    )
-    assert "cannot start working yet" in reply
-    assert "Open Settings, save a provider, model, and API key" in reply
-
-
-@pytest.mark.asyncio
-async def test_scaffold_reply_changes_shape_for_concept_teaching() -> None:
-    service = ProviderService()
-    profile = _make_profile()
-    reply = await service.coaching_reply(
-        profile,
-        "Teach me this concept through the current code, not abstract theory.",
-        current_file=_make_rich_current_file(
-            coaching_state={
-                "scenario": "concept_teaching",
-                "learner_signal": "uncertain",
-                "summary": "Tie the concept to the current failing boundary.",
-                "next_step": "Point at the first boundary and explain what fails there.",
-            }
-        ),
-        coach_context={
-            "scenario": "concept_teaching",
-            "principle_note": {
-                "current_principle": "Tie the concept to one boundary before abstracting.",
-                "follow_up_exercise": "Explain the first failing boundary in app.py.",
-                },
-            },
-        )
-    assert "usable API key" in reply
-    assert "Settings" in reply
-
-
-@pytest.mark.asyncio
-async def test_scaffold_reply_changes_shape_for_engineering_challenge() -> None:
-    service = ProviderService()
-    profile = _make_profile()
-    reply = await service.coaching_reply(
-        profile,
-        "Give me a project-backed engineering challenge.",
-        current_file=_make_rich_current_file(
-            coaching_state={
-                "scenario": "engineering_challenge",
-                "learner_signal": "steady",
-                "summary": "Keep the challenge tied to the current project.",
-                "next_step": "Land the first thin slice in app.py.",
-            }
-        ),
-        coach_context={
-            "scenario": "engineering_challenge",
-            "exercise_prompt": {
-                "prompt": "Land one thin project-backed slice in app.py.",
-                "success_signal": "One focused check passes.",
-                },
-            },
-        )
-    assert "usable API key" in reply
-    assert "Settings" in reply
-
-
-@pytest.mark.asyncio
-async def test_scaffold_reply_keeps_project_adaptation_lane_and_review_rhythm_visible() -> None:
-    service = ProviderService()
-    profile = _make_profile()
-    reply = await service.coaching_reply(
-        profile,
-        "Help me reshape this existing trainer without widening scope.",
-        current_file=_make_rich_current_file(
-            coaching_state={
-                "scenario": "project_adaptation",
-                "learner_signal": "steady",
-                "summary": "Keep the migration thread attached to one visible boundary.",
-                "next_step": "Split stable areas from changed interfaces before landing the first patch.",
-            }
-        ),
-        coach_context={
-            "scenario": "project_adaptation",
-            "current_focus": "trainer adaptation lane",
-            "review_rhythm": "2 follow-up reviews are ready or coming due soon.",
-            "coach_defaults": {
-                "working_set_mode": "focused",
-                "review_cadence": "active",
-            },
-            "project_adaptation_guide": {
-                "first_migration_step": "Split stable layers from the first interface that must change.",
-            },
-        },
-    )
-    lowered = reply.lower()
-    assert "usable api key" in lowered
-    assert "settings" in lowered
-
-
-@pytest.mark.asyncio
-async def test_scaffold_reply_for_principle_uses_principle_anchor_and_avoids_implementation_drift() -> None:
-    service = ProviderService()
-    profile = _make_profile()
-    reply = await service.coaching_reply(
-        profile,
-        "Explain the principle behind this boundary first.",
-        current_file=_make_rich_current_file(
-            coaching_state={
-                "scenario": "principle",
-                "learner_signal": "curious",
-                "summary": "Explain the mechanism before asking for a bigger patch.",
-                "next_step": "Point at the first boundary and explain the concrete failure it prevents.",
-            }
-        ),
-        coach_context={
-            "scenario": "principle",
-            "principle_note": {
-                "current_principle": "Tie the rule to one code boundary before abstracting.",
-                "follow_up_exercise": "Name the first boundary and the failure it prevents.",
-            },
-        },
-        response_language="en-US",
-    )
-    lowered = reply.lower()
-    assert "usable api key" in lowered
-    assert "settings" in lowered
-
-
-@pytest.mark.asyncio
-async def test_scaffold_reply_for_project_sourcing_stays_in_discovery_mode() -> None:
-    service = ProviderService()
-    profile = _make_profile()
-    reply = await service.coaching_reply(
-        profile,
-        "Help me find a realistic repo source for long-term coaching practice.",
-        coach_context={
-            "scenario": "project_sourcing",
-            "current_focus": "training repo search",
-            "project_sources": [
-                {
-                    "title": "FastAPI full-stack template",
-                    "repo_hint": "github.com/example/fullstack-fastapi-template",
-                }
-            ],
-            "review_rhythm": "Keep source selection lightweight until one repo is chosen.",
-        },
-        response_language="en-US",
-    )
-    lowered = reply.lower()
-    assert "usable api key" in lowered
-    assert "settings" in lowered
 
 
 # 鈹€鈹€ coaching_reply: with API key (LLM mode) 鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€
@@ -6962,11 +6436,6 @@ def test_provider_failure_reply_uses_visible_zh_fallback_with_detail() -> None:
             "模型名称",
             "真正支持的模型名称",
         ),
-        (
-            "language_corruption",
-            "肉眼可见的乱码回复",
-            "先切换模型连接或服务地址",
-        ),
     ],
 )
 def test_provider_failure_copy_stays_readable_in_chinese(
@@ -6992,6 +6461,8 @@ def test_provider_failure_copy_stays_readable_in_chinese(
 
 
 def test_localized_text_keeps_zh_cn_when_chinese_fallback_is_mojibake() -> None:
+    from app.llm.coaching_recovery import _localized_text
+
     result = _localized_text(
         "Provider test failed. Check API key and protocol.",
         "provider \ue1ec\u9227\u95b8\u9420 API key",
@@ -7003,7 +6474,7 @@ def test_localized_text_keeps_zh_cn_when_chinese_fallback_is_mojibake() -> None:
     assert "Provider test failed" not in result
 
 @pytest.mark.asyncio
-async def test_coaching_reply_blocks_visible_mixed_script_corruption() -> None:
+async def test_coaching_reply_delivers_mixed_script_text_without_interception() -> None:
     config = _make_config()
     service = ProviderService(config=config, api_key="sk-test-key")
     mock_choice = MagicMock()
@@ -7027,15 +6498,12 @@ async def test_coaching_reply_blocks_visible_mixed_script_corruption() -> None:
             response_language="en-US",
         )
         failure = service.consume_last_reply_failure()
-    assert failure is not None
-    assert failure["error_category"] == "language_corruption"
-    assert failure["status_code"] == 200
-    assert failure["provider_reachable"] is True
-    assert failure["model_supported"] is True
-    assert "mixed-script fragments" in failure["detail"]
-    assert reply == "I could not read that reply. Please send the same question again."
-    assert "\u0431\u043a" not in reply
-    assert "confi\u0431\u043d" not in reply
+    # Mixed-script text is no longer intercepted: the reply reaches the
+    # learner unchanged and no failure is recorded.
+    assert failure is None
+    assert "VS Code remote \u0431\u043a" in reply
+    assert "confi\u0431\u043d" in reply
+    assert "stay more stable." in reply
 
 
 @pytest.mark.asyncio
@@ -7073,7 +6541,7 @@ async def test_coaching_reply_records_empty_response_override_for_guided_domain(
 
 
 @pytest.mark.asyncio
-async def test_api_error_falls_back_to_local_coach_scaffold() -> None:
+async def test_api_error_reports_the_failure_and_next_step_only() -> None:
     config = _make_config()
     service = ProviderService(config=config, api_key="sk-test-key")
 
@@ -7090,13 +6558,16 @@ async def test_api_error_falls_back_to_local_coach_scaffold() -> None:
         )
         lowered = reply.lower()
         assert "could not reach the model service" in lowered
-        assert "tighten the fastapi startup feedback loop" in lowered
-        assert "the next move i recommend is this" in lowered
-        assert "one step further" in lowered
+        # The failure and its next step, and nothing composed around them: the
+        # learner's goal and file are not quoted back as coaching.
+        assert "check the provider address" in lowered
+        assert "tighten the fastapi startup feedback loop" not in lowered
+        assert "the next move i recommend is this" not in lowered
+        assert "app.py" not in lowered
 
 
 @pytest.mark.asyncio
-async def test_api_error_stream_falls_back_to_local_coach_scaffold_in_chinese() -> None:
+async def test_api_error_stream_reports_the_failure_once_in_chinese() -> None:
     config = _make_config()
     service = ProviderService(config=config, api_key="sk-test-key")
 
@@ -7118,13 +6589,14 @@ async def test_api_error_stream_falls_back_to_local_coach_scaffold_in_chinese() 
         assert "这次没能连上模型服务" in reply
         assert "Á¬½ÓÒì³£" not in reply
         assert "本地恢复逻辑" not in reply
-        assert "app.py" in reply
-        assert "当前文件里还有" in reply
-        assert "如果你一动手又卡住" in reply
+        # No scaffold paragraphs follow the failure.
+        assert "app.py" not in reply
+        assert "当前文件里还有" not in reply
+        assert "如果你一动手又卡住" not in reply
 
 
 @pytest.mark.asyncio
-async def test_coaching_reply_stream_without_api_key_yields_scaffold_instead_of_raising() -> None:
+async def test_coaching_reply_stream_without_api_key_yields_the_notice_instead_of_raising() -> None:
     service = ProviderService()
     profile = _make_profile()
 
@@ -7140,9 +6612,9 @@ async def test_coaching_reply_stream_without_api_key_yields_scaffold_instead_of_
     reply = "".join(chunks)
     assert "API 密钥" in reply
     assert "设置里" in reply
-    assert "app.py" in reply
-    assert "当前文件里还有" in reply
-    assert "如果你一动手又卡住" in reply
+    assert "app.py" not in reply
+    assert "当前文件里还有" not in reply
+    assert "如果你一动手又卡住" not in reply
 
 
 @pytest.mark.asyncio
@@ -8647,8 +8119,9 @@ def test_minimax_declared_thinking_survives_every_wire_path() -> None:
     assert declared["extra_body"]["thinking"] == {"type": "enabled"}
 
     undeclared = normalized(max_tokens=256)
-    # No declared thinking: the short-visible-reply default still applies.
-    assert undeclared.get("extra_body", {}).get("thinking") == {"type": "disabled"}
+    # No declared thinking: nothing is injected on any wire path.
+    assert "thinking" not in undeclared
+    assert "thinking" not in undeclared.get("extra_body", {})
 
 
 def test_timeout_recovery_content_guard_preserves_substantive_progress() -> None:

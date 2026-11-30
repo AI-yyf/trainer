@@ -18,7 +18,6 @@ from ..coaching_patches import (
 )
 from ..coaching_recovery import (
     _agentic_resume_thread_text,
-    _build_language_corruption_recovery_override,
     _build_provider_error_recovery_override,
     _build_timeout_recovery_override,
     _prefers_chinese,
@@ -59,15 +58,6 @@ from .context_budget import (
 from .errors import (
     ContextBudgetExhaustedError,
 )
-from .language_probes import (
-    _LANGUAGE_PROBE_VARIANTS as _LANGUAGE_PROBE_VARIANTS,
-)
-from .language_probes import (
-    _NATURAL_LANGUAGE_PROBE_FRAGMENTS as _NATURAL_LANGUAGE_PROBE_FRAGMENTS,
-)
-from .language_probes import (
-    _NATURAL_LANGUAGE_PROBE_PROMPT as _NATURAL_LANGUAGE_PROBE_PROMPT,
-)
 from .model_catalog import (
     _ANTHROPIC_MODELS_PAGE_SIZE as _ANTHROPIC_MODELS_PAGE_SIZE,
 )
@@ -98,8 +88,6 @@ from .service_support import (
     timeout_recovery_should_replace_content as _timeout_recovery_should_replace_content,
 )
 from .text import (
-    _mixed_script_reply_corruption_detail,
-    _strip_short_cyrillic_noise,
     _visible_model_text,
 )
 
@@ -140,15 +128,13 @@ class AgenticExecutionMixin:
         _config: Any
         _context_budget_agentic_result: Any
         _context_budget_status_reply: Any
-        _error_reply_with_scaffold: Any
+        _error_reply: Any
         _last_reply_failure: Any
         _llm_reply: Any
         _missing_api_key_reply: Any
         _onboarding_reply: Any
         _prepare_context_budget: Any
-        _record_reply_language_corruption: Any
         _sanitize_agentic_visible_reply: Any
-        _scaffold_reply: Any
         _smart_coaching_history_budget: Any
         _visible_empty_reply_guidance: Any
         build_agent_provider: Any
@@ -731,10 +717,12 @@ class AgenticExecutionMixin:
                 final_text = plain_reply
                 result.stop_reason = "completed"
         if not final_text.strip():
-            final_text = self._scaffold_reply(
-                profile,
-                message,
-                current_file,
+            # No visible answer came back: say so plainly instead of composing
+            # coaching text the model never wrote.
+            final_text = self._visible_empty_reply_guidance(
+                profile=profile,
+                message=message,
+                current_file=current_file,
                 response_language=response_language,
                 answer_mode=answer_mode,
                 coach_context=coach_context,
@@ -749,62 +737,6 @@ class AgenticExecutionMixin:
             coach_context=coach_context,
             tool_events=tool_events,
         )
-        reply_corruption_detail = _mixed_script_reply_corruption_detail(
-            final_text,
-            message=message,
-            response_language=response_language,
-        )
-        if reply_corruption_detail:
-            self._record_reply_language_corruption(reply_corruption_detail)
-            recovery_override = _build_language_corruption_recovery_override(
-                message,
-                current_file=current_file,
-                coach_context=coach_context,
-                response_language=response_language,
-            )
-            if isinstance(recovery_override, dict):
-                result.summary = str(recovery_override.get("summary") or "").strip() or (
-                    self.provider_failure_summary("language_corruption", response_language)
-                )
-                result.next_step = str(recovery_override.get("next_step") or "").strip() or (
-                    self.provider_failure_next_step("language_corruption", response_language)
-                )
-                result.teaching_note = str(recovery_override.get("teaching_note") or "").strip()
-                result.blocker = reply_corruption_detail
-                result.stop_reason = "language_corruption_recovered"
-                result.resume_thread = str(recovery_override.get("resume_thread") or "").strip() or (
-                    _agentic_resume_thread_text(
-                        result.summary,
-                        result.next_step,
-                        response_language=response_language,
-                    )
-                )
-                final_text = str(recovery_override.get("reply") or "").strip() or self.provider_failure_reply(
-                    "language_corruption",
-                    reply_corruption_detail,
-                    response_language,
-                )
-                fell_back = True
-            else:
-                result.summary = self.provider_failure_summary(
-                    "language_corruption",
-                    response_language,
-                )
-                result.next_step = self.provider_failure_next_step(
-                    "language_corruption",
-                    response_language,
-                )
-                result.stop_reason = "language_corruption"
-                result.resume_thread = _agentic_resume_thread_text(
-                    result.summary,
-                    result.next_step,
-                    response_language=response_language,
-                )
-                final_text = self.provider_failure_reply(
-                    "language_corruption",
-                    reply_corruption_detail,
-                    response_language,
-                )
         tool_events.extend(
             await _maybe_auto_verify_practice_current_file(
                 registry=registry,
@@ -1174,20 +1106,8 @@ class AgenticExecutionMixin:
                     cut_idx = visible.find("trainer-image://")
                     bang_idx = visible.rfind("![", 0, cut_idx)
                     visible = visible[: bang_idx if bang_idx >= 0 else cut_idx].rstrip()
-                tail_sample = visible[-256:]
                 if (
                     not visible
-                    or (
-                        any("\u0370" <= ch <= "\u0e7f" for ch in tail_sample)
-                        and (
-                            _mixed_script_reply_corruption_detail(
-                                tail_sample,
-                                message=message,
-                                response_language=response_language,
-                            )
-                            or _strip_short_cyrillic_noise(tail_sample, message=message) != tail_sample
-                        )
-                    )
                     or len(visible) <= holdback_chars
                 ):
                     return ""
@@ -1225,28 +1145,12 @@ class AgenticExecutionMixin:
                     buffered_text += delta
                     if event.get("safe_to_stream") is True:
                         # Native tool-capable streams can expose visible model
-                        # text before the tool decision arrives. Keep the
-                        # guardrails that strip internal metadata and reject
-                        # mixed-script corruption, while preserving single-newline
-                        # fenced code blocks so long lectures stream incrementally.
+                        # text before the tool decision arrives. Internal
+                        # metadata is stripped while single-newline fenced code
+                        # blocks are preserved so long lectures stream
+                        # incrementally.
                         visible = guardable(buffered_text)
-                        tail_sample = visible[-256:]
-                        has_non_latin_tail = any("\u0370" <= ch <= "\u0e7f" for ch in tail_sample)
-                        if (
-                            visible
-                            and (
-                                not has_non_latin_tail
-                                or (
-                                    _strip_short_cyrillic_noise(tail_sample, message=message) == tail_sample
-                                    and not _mixed_script_reply_corruption_detail(
-                                        tail_sample,
-                                        message=message,
-                                        response_language=response_language,
-                                    )
-                                )
-                            )
-                            and visible.startswith(streamed_visible_text)
-                        ):
+                        if visible and visible.startswith(streamed_visible_text):
                             safe_delta = visible[len(streamed_visible_text) :]
                             if safe_delta:
                                 streamed_visible_text = visible
@@ -1437,15 +1341,7 @@ class AgenticExecutionMixin:
             }
         except Exception as exc:
             logger.warning("Agentic stream failed (%s); falling back to error scaffold", exc.__class__.__name__)
-            scaffold = self._error_reply_with_scaffold(
-                exc=exc,
-                profile=profile,
-                message=message,
-                current_file=current_file,
-                response_language=response_language,
-                answer_mode=answer_mode,
-                coach_context=coach_context,
-            )
+            failure_reply = self._error_reply(exc, response_language=response_language)
             fallback_summary, fallback_next_step = _agentic_fallback_continuity(
                 message,
                 current_file=current_file,
@@ -1467,7 +1363,7 @@ class AgenticExecutionMixin:
             }
             yield {
                 "type": "final",
-                "content": scaffold,
+                "content": failure_reply,
                 "summary": fallback_summary,
                 "next_step": fallback_next_step,
                 "resume_thread": fallback_resume_thread,
@@ -1659,69 +1555,6 @@ class AgenticExecutionMixin:
             final_event["resume_thread"] = _visible_model_text(
                 str(final_event.get("resume_thread") or "")
             )
-        reply_corruption_detail = _mixed_script_reply_corruption_detail(
-            content,
-            message=message,
-            response_language=response_language,
-        )
-        if reply_corruption_detail:
-            self._record_reply_language_corruption(reply_corruption_detail)
-            recovery_override = _build_language_corruption_recovery_override(
-                message,
-                current_file=current_file,
-                coach_context=coach_context,
-                response_language=response_language,
-            )
-            if isinstance(recovery_override, dict):
-                summary = str(recovery_override.get("summary") or "").strip() or (
-                    self.provider_failure_summary("language_corruption", response_language)
-                )
-                next_step = str(recovery_override.get("next_step") or "").strip() or (
-                    self.provider_failure_next_step("language_corruption", response_language)
-                )
-                final_event.update(
-                    {
-                        "content": str(recovery_override.get("reply") or "").strip()
-                        or self.provider_failure_reply(
-                            "language_corruption",
-                            reply_corruption_detail,
-                            response_language,
-                        ),
-                        "summary": summary,
-                        "next_step": next_step,
-                        "stop_reason": "language_corruption_recovered",
-                        "teaching_note": str(recovery_override.get("teaching_note") or "").strip(),
-                        "blocker": reply_corruption_detail,
-                        "resume_thread": str(recovery_override.get("resume_thread") or "").strip()
-                        or _agentic_resume_thread_text(
-                            summary,
-                            next_step,
-                            response_language=response_language,
-                        ),
-                        "fell_back": True,
-                    }
-                )
-            else:
-                summary = self.provider_failure_summary("language_corruption", response_language)
-                next_step = self.provider_failure_next_step("language_corruption", response_language)
-                final_event.update(
-                    {
-                        "content": self.provider_failure_reply(
-                            "language_corruption",
-                            reply_corruption_detail,
-                            response_language,
-                        ),
-                        "summary": summary,
-                        "next_step": next_step,
-                        "stop_reason": "language_corruption",
-                        "resume_thread": _agentic_resume_thread_text(
-                            summary,
-                            next_step,
-                            response_language=response_language,
-                        ),
-                    }
-                )
-            return final_event
         guard = _agentic_practice_completion_guard(
             content=content,
             tool_events=tool_events or [],
@@ -1826,10 +1659,10 @@ class AgenticExecutionMixin:
             final_event["content"] = summary_text
             return final_event
 
-        final_event["content"] = self._scaffold_reply(
-            profile,
-            message,
-            current_file,
+        final_event["content"] = self._visible_empty_reply_guidance(
+            profile=profile,
+            message=message,
+            current_file=current_file,
             response_language=response_language,
             answer_mode=answer_mode,
             coach_context=coach_context,

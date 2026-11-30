@@ -14,9 +14,6 @@ from ...core.models import (
     ProviderConfig,
     ProviderTestResponse,
 )
-from ..coaching_recovery import (
-    _localized_text,
-)
 from ..prompts import (
     build_coaching_messages as _real_build_coaching_messages,
 )
@@ -35,27 +32,13 @@ from .assessment import (
     _unusable_visible_reply_category,
 )
 from .capability import (
-    _flatten_minimax_thinking_for_raw_http,
-    _is_minimax_like_provider,
-    _model_looks_reasoning_first,
-    _needs_generous_visible_probe_budget,
     _should_fingerprint_gateway,
-    _visible_probe_max_tokens,
 )
 from .context_budget import (
     MIN_CONTEXT_OUTPUT_TOKENS as MIN_CONTEXT_OUTPUT_TOKENS,
 )
 from .errors import (
     provider_http_failure,
-)
-from .language_probes import (
-    _LANGUAGE_PROBE_VARIANTS as _LANGUAGE_PROBE_VARIANTS,
-)
-from .language_probes import (
-    _NATURAL_LANGUAGE_PROBE_FRAGMENTS as _NATURAL_LANGUAGE_PROBE_FRAGMENTS,
-)
-from .language_probes import (
-    _NATURAL_LANGUAGE_PROBE_PROMPT as _NATURAL_LANGUAGE_PROBE_PROMPT,
 )
 from .model_catalog import (
     _ANTHROPIC_MODELS_PAGE_SIZE as _ANTHROPIC_MODELS_PAGE_SIZE,
@@ -141,7 +124,6 @@ class ConnectivityAndProbesMixin:
         _gemini_base_url_is_google_native: Any
         _gemini_probe_headers: Any
         _is_model_not_supported_error: Any
-        _language_probe_result_resilient: Any
         _model_candidates: Any
         _native_probe_preview: Any
         _native_probe_prompts: Any
@@ -150,12 +132,9 @@ class ConnectivityAndProbesMixin:
         _provider_request_defaults: Any
         _retry_payload_for_thinking: Any
         _thinking_scope: Any
-        _trusted_visible_probe_reply: Any
         _visible_probe_budget: Any
         chat_completion_stream: Any
-        clear_language_integrity_success: Any
         list_models: Any
-        mark_language_integrity_success: Any
 
     async def _create_chat_completion_negotiated_async(
         self,
@@ -226,13 +205,12 @@ class ConnectivityAndProbesMixin:
                 if key in defaults and defaults[key] is not None:
                     generation_config[key] = defaults[key]
             merged["generationConfig"] = generation_config
-        return clamp_wire_thinking_budget(_flatten_minimax_thinking_for_raw_http(merged, provider))
+        return clamp_wire_thinking_budget(merged)
 
     def _test_openai_responses_protocol(
         self,
         provider: ProviderConfig,
         api_key: str,
-        probe_message: str | None = None,
         response_language: str | None = None,
     ) -> ProviderTestResponse:
         diagnostics = ["Using native openai_responses probe."]
@@ -266,8 +244,7 @@ class ConnectivityAndProbesMixin:
                                 "input": prompt,
                                 "max_output_tokens": attempt_budget,
                             }
-                            if not _model_looks_reasoning_first(provider):
-                                request_kwargs["temperature"] = 0
+                            request_kwargs["temperature"] = 0
                             request_kwargs = self._apply_openai_responses_probe_defaults(
                                 request_kwargs, provider
                             )
@@ -320,7 +297,6 @@ class ConnectivityAndProbesMixin:
                 diagnostics=diagnostics,
                 hidden_reasoning_observed=hidden_reasoning_observed,
                 reasoning_budget_exhausted=reasoning_budget_exhausted,
-                probe_message=probe_message,
                 response_language=response_language,
             )
         except Exception as exc:
@@ -347,7 +323,6 @@ class ConnectivityAndProbesMixin:
         self,
         provider: ProviderConfig,
         api_key: str,
-        probe_message: str | None = None,
         response_language: str | None = None,
     ) -> ProviderTestResponse:
         diagnostics = ["Using native anthropic_messages probe."]
@@ -408,7 +383,6 @@ class ConnectivityAndProbesMixin:
                 preview=preview,
                 diagnostics=diagnostics,
                 hidden_reasoning_observed=hidden_reasoning_observed,
-                probe_message=probe_message,
                 response_language=response_language,
             )
         except Exception as exc:
@@ -442,7 +416,6 @@ class ConnectivityAndProbesMixin:
         self,
         provider: ProviderConfig,
         api_key: str,
-        probe_message: str | None = None,
         response_language: str | None = None,
     ) -> ProviderTestResponse:
         diagnostics = ["Using native gemini_generate_content probe."]
@@ -510,7 +483,6 @@ class ConnectivityAndProbesMixin:
                 preview=preview,
                 diagnostics=diagnostics,
                 hidden_reasoning_observed=hidden_reasoning_observed,
-                probe_message=probe_message,
                 response_language=response_language,
             )
         except Exception as exc:
@@ -531,33 +503,17 @@ class ConnectivityAndProbesMixin:
         self,
         provider: ProviderConfig,
         api_key: str,
-        probe_message: str | None = None,
         response_language: str | None = None,
     ) -> ProviderTestResponse | None:
         protocol = self._configured_protocol(provider)
         if protocol == "openai_responses":
-            return self._test_openai_responses_protocol(
-                provider,
-                api_key,
-                probe_message,
-                response_language,
-            )
+            return self._test_openai_responses_protocol(provider, api_key, response_language)
         if protocol == "anthropic_messages":
-            return self._test_anthropic_messages_protocol(
-                provider,
-                api_key,
-                probe_message,
-                response_language,
-            )
+            return self._test_anthropic_messages_protocol(provider, api_key, response_language)
         if protocol == "gemini_generate_content":
             if not self._gemini_base_url_is_google_native(provider):
                 return None
-            return self._test_gemini_generate_content_protocol(
-                provider,
-                api_key,
-                probe_message,
-                response_language,
-            )
+            return self._test_gemini_generate_content_protocol(provider, api_key, response_language)
         return None
 
     def _tool_probe_schema(self) -> dict[str, object]:
@@ -755,7 +711,6 @@ class ConnectivityAndProbesMixin:
                 )
                 client = self._create_sync_client(provider, api_key)
                 try:
-                    vision_max_tokens = 256 if _needs_generous_visible_probe_budget(provider) else 96
                     payload = self._apply_request_defaults(
                         {
                             "model": provider.model,
@@ -764,14 +719,10 @@ class ConnectivityAndProbesMixin:
                                 {"type": "image_url", "image_url": {"url": challenge.image_url}},
                             ]}],
                             "temperature": 0,
-                            "max_tokens": vision_max_tokens,
+                            "max_tokens": self._visible_probe_budget(provider, 256),
                         },
                         provider,
                     )
-                    if _is_minimax_like_provider(provider):
-                        extra_body = dict(payload.get("extra_body") or {})
-                        extra_body["thinking"] = {"type": "disabled"}
-                        payload["extra_body"] = extra_body
                     response = self._create_chat_completion_negotiated(client, payload, provider)
                 finally:
                     self._close_sync_client(client)
@@ -917,17 +868,10 @@ class ConnectivityAndProbesMixin:
                         "model": provider.model,
                         "messages": [{"role": "user", "content": prompt}],
                         "temperature": 0,
-                        "max_tokens": 256 if _is_minimax_like_provider(provider) else 128,
+                        "max_tokens": 128,
                     }
-                    if _is_minimax_like_provider(provider):
-                        payload["extra_body"] = {"thinking": {"type": "enabled"}}
-                    else:
-                        payload["reasoning_effort"] = "low"
+                    payload["reasoning_effort"] = "low"
                     payload = self._apply_request_defaults(payload, provider)
-                    if _is_minimax_like_provider(provider):
-                        extra_body = dict(payload.get("extra_body") or {})
-                        extra_body["thinking"] = {"type": "enabled"}
-                        payload["extra_body"] = extra_body
                     if "reasoning_effort" in payload:
                         payload.pop("temperature", None)
                     response = self._create_chat_completion_negotiated(client, payload, provider)
@@ -1011,10 +955,6 @@ class ConnectivityAndProbesMixin:
                 },
                 provider,
             )
-            if _is_minimax_like_provider(provider):
-                extra_body = dict(payload.get("extra_body") or {})
-                extra_body["thinking"] = {"type": "disabled"}
-                payload["extra_body"] = extra_body
             stream = self._create_chat_completion_negotiated(client, payload, provider)
             reasoning_filter = ReasoningBlockFilter()
             observed = False
@@ -1305,8 +1245,6 @@ class ConnectivityAndProbesMixin:
         result: ProviderTestResponse,
         provider: ProviderConfig,
         api_key: str | None,
-        *,
-        reuse_verified_capabilities: bool = False,
     ) -> ProviderTestResponse:
         protocol = self._configured_protocol(provider)
         openai_chat_family = protocol in {
@@ -1321,15 +1259,10 @@ class ConnectivityAndProbesMixin:
 
         # ``_capability_truth`` is keyed to this exact transport: the runtime
         # overlays its persisted last-test states, and a live test on this
-        # instance writes them. A caller that only needs the language probes
-        # may reuse a verified observation instead of paying for it again.
-        verified_before = dict(self._capability_truth) if reuse_verified_capabilities else {}
-
+        # instance writes them.
         def observe(
             name: str, probe: Callable[[], tuple[bool | None, str]]
         ) -> tuple[bool | None, str]:
-            if verified_before.get(name) == "verified":
-                return True, "Reused the verified observation recorded for this connection."
             return self._retry_indeterminate_capability_probe(probe)
 
         tool_probe_diagnostic: str | None = None
@@ -1356,9 +1289,7 @@ class ConnectivityAndProbesMixin:
                 )
 
         thinking_probe_diagnostic: str | None = None
-        should_probe_thinking = bool(provider.capabilities.thinking) or (
-            openai_chat_family and _is_minimax_like_provider(provider)
-        )
+        should_probe_thinking = bool(provider.capabilities.thinking)
         if should_probe_thinking:
             if result.ok and api_key:
                 observations["thinking"], thinking_probe_diagnostic = observe(
@@ -1474,13 +1405,7 @@ class ConnectivityAndProbesMixin:
             )
         if api_key and openai_chat_family and _should_fingerprint_gateway(provider):
             diagnostics.extend(self._gateway_fingerprint_diagnostics(provider, api_key))
-        transient_preflight_failure = (
-            reuse_verified_capabilities
-            and not result.ok
-            and result.error_category in {"rate_limit", "timeout", "network", "upstream_unavailable"}
-        )
-        if not transient_preflight_failure:
-            self._capability_truth = {item.name: item.state for item in evidence}
+        self._capability_truth = {item.name: item.state for item in evidence}
         return result.model_copy(
             update={
                 "diagnostics": diagnostics,
@@ -1501,30 +1426,12 @@ class ConnectivityAndProbesMixin:
         provider: ProviderConfig,
         api_key: str | None,
         *,
-        probe_message: str | None = None,
         response_language: str | None = None,
-        reuse_verified_capabilities: bool = False,
     ) -> ProviderTestResponse:
-        """Run the connection test.
-
-        ``reuse_verified_capabilities`` is for the turn-time language preflight,
-        which only reads ``ok``/``error_category``: capabilities this exact
-        transport already verified are reused instead of being probed again
-        before every coaching reply. An explicit Settings test keeps live probes.
-        """
-        result = self._test_connectivity(
-            provider,
-            api_key,
-            probe_message=probe_message,
-            response_language=response_language,
-        )
+        """Run the connection test: visible reply, streaming, and declared capabilities."""
+        result = self._test_connectivity(provider, api_key, response_language=response_language)
         effective_key = self._effective_wire_api_key(provider, api_key) or api_key
-        result = self._with_capability_truth(
-            result,
-            provider,
-            effective_key,
-            reuse_verified_capabilities=reuse_verified_capabilities,
-        )
+        result = self._with_capability_truth(result, provider, effective_key)
         protocol = self._configured_protocol(provider)
         return result.model_copy(
             update={
@@ -1544,8 +1451,6 @@ class ConnectivityAndProbesMixin:
         self,
         provider: ProviderConfig,
         api_key: str | None,
-        *,
-        probe_message: str | None = None,
         response_language: str | None = None,
     ) -> ProviderTestResponse:
         effective_key = self._effective_wire_api_key(provider, api_key)
@@ -1558,12 +1463,7 @@ class ConnectivityAndProbesMixin:
                 diagnostics=["No API key supplied for provider test."],
                 provider_reachable=False,
             )
-        native_result = self._test_native_protocol(
-            provider,
-            effective_key,
-            probe_message,
-            response_language,
-        )
+        native_result = self._test_native_protocol(provider, effective_key, response_language)
         if native_result is not None:
             return native_result
         try:
@@ -1574,7 +1474,7 @@ class ConnectivityAndProbesMixin:
                 compact_probe, visible_probe = self._native_probe_prompts(response_language)
                 diagnostics = []
                 hidden_reasoning_observed = False
-                probe_max_tokens = _visible_probe_max_tokens(provider)
+                probe_max_tokens = self._visible_probe_budget(provider)
                 # Reasoning-first models can spend the whole compact-probe
                 # budget on hidden reasoning; retries use the same bounded
                 # escalation as the coaching lanes so a working model is not
@@ -1748,103 +1648,13 @@ class ConnectivityAndProbesMixin:
                 # connection start from a budget that fits its reasoning.
                 if hidden_reasoning_observed:
                     self._note_hidden_reasoning(provider)
-                language_probe = self._language_probe_result_resilient(
-                    client=client,
-                    model=chosen_model or provider.model,
-                    provider=provider,
-                    probe_message=probe_message,
-                    response_language=response_language,
-                )
-                if language_probe.get("ok") is False:
-                    probe_category = str(
-                        language_probe.get("category") or "language_probe_inconclusive"
-                    ).strip() or "language_probe_inconclusive"
-                    probe_detail = str(language_probe.get("detail") or "").strip()
-                    probe_preview = str(language_probe.get("preview") or "").strip()
-                    self.clear_language_integrity_success(
-                        message=probe_message,
-                        response_language=response_language,
-                        provider_config=provider,
-                        api_key=api_key,
-                    )
-                    diagnostics.append(f"Probe response preview: {preview}")
-                    if probe_category == "language_corruption":
-                        diagnostics.append(
-                            "Language integrity probe failed: the mixed CJK/ASCII probe text was corrupted."
-                        )
-                    else:
-                        diagnostics.append(
-                            "Language integrity probe was inconclusive: the mixed CJK/ASCII probe text was not preserved clearly enough."
-                        )
-                    if probe_preview:
-                        diagnostics.append(f"Language probe preview: {probe_preview}")
-                    if (
-                        probe_category == "language_probe_inconclusive"
-                        and self._trusted_visible_probe_reply(preview)
-                    ):
-                        diagnostics.append(
-                            "A trusted visible chat probe succeeded, so the inconclusive optional language check is not blocking this connection."
-                        )
-                        return ProviderTestResponse(
-                            ok=True,
-                            detail=_localized_text(
-                                (
-                                    "Provider reachable and the chat probe returned a usable visible reply. "
-                                    "The optional zh-CN integrity check was inconclusive, so Trainer will keep "
-                                    "checking future replies."
-                                ),
-                                (
-                                    "provider 已连通，chat probe 返回了可用的可见回复。"
-                                    "中文完整性补充检查没有得到确定结论，Trainer 会继续检查后续回复。"
-                                ),
-                                response_language,
-                            ),
-                            diagnostics=diagnostics,
-                            provider_reachable=True,
-                            model_supported=True,
-                            probeUsage=_probe_usage_payload(latest_probe_response),
-                        )
-                    return ProviderTestResponse(
-                        ok=False,
-                        detail=probe_detail
-                        or (
-                            "Provider reachable, but Trainer could not fully verify zh-CN input integrity on this connection yet."
-                            if probe_category == "language_probe_inconclusive"
-                            else (
-                                "Provider reachable, but it corrupted Chinese input into question marks "
-                                "before the model saw it. Trainer cannot safely coach in zh-CN on this "
-                                "connection yet."
-                            )
-                        ),
-                        error_category=probe_category,
-                        retryable=False,
-                        status_code=200,
-                        diagnostics=diagnostics,
-                        provider_reachable=True,
-                        model_supported=True,
-                        probeUsage=_probe_usage_payload(latest_probe_response),
-                    )
                 diagnostics.append(f"Probe response preview: {preview}")
-                probe_detail = str(language_probe.get("detail") or "").strip()
-                if probe_detail:
-                    diagnostics.append(probe_detail)
-                self.mark_language_integrity_success(
-                    message=probe_message,
-                    response_language=response_language,
-                    provider_config=provider,
-                    api_key=api_key,
-                )
-                success_detail = (
-                    probe_detail
-                    if language_probe.get("kind") == "natural_language_fallback"
-                    else (
-                        "Provider reachable. Chat probe succeeded with model "
-                        f"{chosen_model or provider.model}. Response: {preview}"
-                    )
-                )
                 return ProviderTestResponse(
                     ok=True,
-                    detail=success_detail,
+                    detail=(
+                        "Provider reachable. Chat probe succeeded with model "
+                        f"{chosen_model or provider.model}. Response: {preview}"
+                    ),
                     diagnostics=diagnostics,
                     provider_reachable=True,
                     model_supported=True,

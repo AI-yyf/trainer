@@ -22,41 +22,43 @@ from .service_support import (
     positive_int as _positive_int,
 )
 
-DEFAULT_COACHING_MAX_OUTPUT_TOKENS = 1024
+# A generous visible-answer default so normal teaching replies (full
+# derivations, complete code) never hit an artificial cap. It is clamped to a
+# limit the learner configured for the model or the provider (``model_token_limits``,
+# ``max_output_tokens``, request defaults). A model with no configured limit
+# gets this value as it stands: Anthropic rejects a ``max_tokens`` above the
+# model's own maximum instead of clamping, so such a model needs its limit set.
+DEFAULT_COACHING_MAX_OUTPUT_TOKENS = 16384
 MIN_CONTEXT_OUTPUT_TOKENS = 128
 CONTEXT_BUDGET_SAFETY_TOKENS = 256
 
+# Model families whose maker rejects a request above the model's own maximum
+# instead of clamping it, and whose listing API does not say what that maximum
+# is (Anthropic on both counts). Only families below the default belong here:
+# every other model gets the same generous cap. A limit the learner configured
+# for the model or the provider always wins over this table.
+_OUTPUT_MAXIMA_BELOW_DEFAULT: tuple[tuple[str, int], ...] = (
+    ("claude-3-5-sonnet", 8192),
+    ("claude-3-5-haiku", 8192),
+    # Without extended thinking; with it the model takes far more than the default.
+    ("claude-3-7-sonnet", 8192),
+    ("claude-3-opus", 4096),
+    ("claude-3-sonnet", 4096),
+    ("claude-3-haiku", 4096),
+    ("claude-2", 4096),
+    ("claude-instant", 4096),
+)
 
-def configured_thinking_budget_tokens(defaults: dict[str, Any] | None) -> int | None:
-    """Extract an active thinking budget from normalized provider request defaults."""
-    if not isinstance(defaults, dict):
+
+def known_output_token_limit(model: str | None) -> int | None:
+    """A model family's documented output maximum, when it is below the default."""
+
+    name = str(model or "").strip().lower()
+    if not name:
         return None
-    for container in (
-        defaults.get("thinking"),
-        (defaults.get("extra_body") or {}).get("thinking")
-        if isinstance(defaults.get("extra_body"), dict)
-        else None,
-    ):
-        if isinstance(container, dict):
-            mode = str(container.get("type") or container.get("mode") or "").strip().lower()
-            if mode == "disabled":
-                return None
-            budget = _positive_int(container.get("budget_tokens") or container.get("budgetTokens"))
-            if budget is not None:
-                return budget
-    direct = _positive_int(defaults.get("thinking_budget") or defaults.get("thinkingBudget"))
-    if direct is not None:
-        return direct
-    for gen_key in ("generationConfig", "generation_config"):
-        gen = defaults.get(gen_key)
-        if isinstance(gen, dict):
-            tc = gen.get("thinkingConfig") or gen.get("thinking_config")
-            if isinstance(tc, dict):
-                if tc.get("includeThoughts") is False or tc.get("include_thoughts") is False:
-                    return None
-                tc_budget = _positive_int(tc.get("thinkingBudget") or tc.get("thinking_budget"))
-                if tc_budget is not None:
-                    return tc_budget
+    for marker, limit in _OUTPUT_MAXIMA_BELOW_DEFAULT:
+        if marker in name:
+            return limit
     return None
 
 
@@ -213,12 +215,14 @@ class ContextBudgetMixin:
                 or configured_max_output_tokens
                 or default_coaching_budget
             )
-        thinking_budget = configured_thinking_budget_tokens(raw_defaults)
-        if thinking_budget is not None and desired <= thinking_budget:
-            visible_headroom = max(2_048, min(8_192, thinking_budget // 4))
-            desired = thinking_budget + visible_headroom
         if configured_max_output_tokens is not None:
             desired = min(desired, configured_max_output_tokens)
+        else:
+            known_limit = known_output_token_limit(
+                model if isinstance(model, str) and model.strip() else getattr(config, "model", None)
+            )
+            if known_limit is not None:
+                desired = min(desired, known_limit)
         return max(1, desired)
 
     def _smart_coaching_history_budget(

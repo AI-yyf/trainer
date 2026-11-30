@@ -159,78 +159,16 @@ def test_anthropic_defaults_map_native_aliases_and_explicit_thinking_wins() -> N
     assert payload["thinking"] == {"type": "disabled"}
 
 
-def test_raw_http_minimax_thinking_is_flattened_off_extra_body() -> None:
-    from app.llm.provider_service import _flatten_minimax_thinking_for_raw_http
+def test_provider_request_defaults_pass_through_verbatim_regardless_of_vendor_name() -> None:
+    """The runtime neither invents nor strips thinking fields for any vendor.
 
-    provider = ProviderConfig(
-        name="MiniMax",
-        baseUrl="http://gateway.example/v1",
-        apiKeyRef="trainer.test",
-        model="MiniMax-M3",
-        protocol="anthropic_messages",
-    )
-    payload = _flatten_minimax_thinking_for_raw_http(
-        {
-            "model": "MiniMax-M3",
-            "messages": [{"role": "user", "content": "hello"}],
-            "extra_body": {"thinking": {"type": "disabled"}, "keep": "yes"},
-        },
-        provider,
-    )
-    assert payload["thinking"] == {"type": "disabled"}
-    assert payload["extra_body"] == {"keep": "yes"}
-    assert "thinking" not in payload["extra_body"]
-
-
-def test_raw_http_unknown_provider_does_not_invent_thinking() -> None:
-    from app.llm.provider_service import _flatten_minimax_thinking_for_raw_http
-
-    provider = ProviderConfig(
-        name="unknown-gateway",
-        baseUrl="https://llm.example/v1",
-        apiKeyRef="trainer.test",
-        model="mystery-model",
-        protocol="openai_chat_completions_compatible",
-    )
-    payload = {
-        "model": "mystery-model",
-        "extra_body": {"keep": "yes"},
-    }
-    assert _flatten_minimax_thinking_for_raw_http(payload, provider) == payload
-
-
-def test_unknown_minimax_named_model_does_not_invent_thinking() -> None:
-    from app.llm.provider_service import (
-        _flatten_minimax_thinking_for_raw_http,
-        _normalized_provider_request_defaults,
-    )
-
-    provider = ProviderConfig(
-        name="MiniMax",
-        baseUrl="http://minimax-gateway.test/v1",
-        apiKeyRef="trainer.test",
-        model="mystery-custom-7b",
-        protocol="openai_chat_completions_compatible",
-        requestDefaults={"extra_body": {"thinking": {"type": "enabled"}, "keep": "yes"}},
-    )
-    defaults = _normalized_provider_request_defaults(provider)
-    extra_body = defaults.get("extra_body") or {}
-    assert "thinking" not in extra_body
-    assert extra_body.get("keep") == "yes"
-    assert "thinking" not in defaults
-    payload = {
-        "model": "mystery-custom-7b",
-        "extra_body": {"keep": "yes"},
-    }
-    flattened = _flatten_minimax_thinking_for_raw_http(payload, provider)
-    assert "thinking" not in flattened
-    assert flattened["extra_body"]["keep"] == "yes"
-
-
-def test_confirmed_minimax_model_keeps_native_thinking_field() -> None:
+    Whatever the profile declares in ``request_defaults`` is exactly what the
+    normalizer returns — including for MiniMax-named gateways and unknown
+    models.
+    """
     from app.llm.provider_service import _normalized_provider_request_defaults
 
-    provider = ProviderConfig(
+    minimax_named = ProviderConfig(
         name="MiniMax",
         baseUrl="http://minimax-gateway.test/v1",
         apiKeyRef="trainer.test",
@@ -239,12 +177,32 @@ def test_confirmed_minimax_model_keeps_native_thinking_field() -> None:
         capabilities=CapabilityFlags(chat=True, thinking=True),
         requestDefaults={"extra_body": {"thinking": {"type": "enabled"}}},
     )
-    defaults = _normalized_provider_request_defaults(provider)
+    defaults = _normalized_provider_request_defaults(minimax_named)
     assert defaults["extra_body"]["thinking"] == {"type": "enabled"}
-    assert "reasoning_effort" not in defaults
+
+    unknown_model = ProviderConfig(
+        name="MiniMax",
+        baseUrl="http://minimax-gateway.test/v1",
+        apiKeyRef="trainer.test",
+        model="mystery-custom-7b",
+        protocol="openai_chat_completions_compatible",
+        requestDefaults={"extra_body": {"thinking": {"type": "enabled"}, "keep": "yes"}},
+    )
+    defaults = _normalized_provider_request_defaults(unknown_model)
+    assert defaults["extra_body"]["thinking"] == {"type": "enabled"}
+    assert defaults["extra_body"]["keep"] == "yes"
+
+    undeclared = ProviderConfig(
+        name="MiniMax",
+        baseUrl="http://minimax-gateway.test/v1",
+        apiKeyRef="trainer.test",
+        model="MiniMax-M2.7",
+        protocol="openai_chat_completions_compatible",
+    )
+    assert _normalized_provider_request_defaults(undeclared) == {}
 
 
-def test_anthropic_http_defaults_drop_nested_minimax_extra_body_thinking() -> None:
+def test_anthropic_http_defaults_keep_declared_extra_body_thinking() -> None:
     config = ProviderConfig(
         name="MiniMax",
         baseUrl="http://gateway.example/v1",
@@ -265,8 +223,8 @@ def test_anthropic_http_defaults_drop_nested_minimax_extra_body_thinking() -> No
             "extra_body": {"thinking": {"type": "disabled"}},
         }
     )
+    # The declared record is honoured on the wire; nothing invents or drops it.
     assert payload["thinking"] == {"type": "disabled"}
-    assert payload.get("extra_body", {}).get("thinking") is None
 
 
 def test_gemini_defaults_map_snake_and_camel_aliases_into_generation_config() -> None:

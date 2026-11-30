@@ -781,6 +781,11 @@ class WorkbenchSnapshot(BaseModel):
     messages: list[ChatMessage] = Field(default_factory=list)
     stage_materials: dict[str, list[StageMaterialItem]] = Field(default_factory=dict, alias="stageMaterials")
     session_history_restored: bool = Field(default=False, alias="sessionHistoryRestored")
+    # A branch (a side question) is a session of its own that carries this
+    # conversation's history up to the anchored message; the main line is
+    # left as it was.
+    parent_session_id: str | None = Field(default=None, alias="parentSessionId")
+    branch_anchor_message_id: str | None = Field(default=None, alias="branchAnchorMessageId")
     profile: UserProfile | None = None
     plan: LearningPlan | None = None
     goal: GoalSession | None = None

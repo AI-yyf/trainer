@@ -20,6 +20,7 @@ from typing import Any, AsyncIterator
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
+import pytest
 
 from app.llm.agent_binding import (
     DEFAULT_REQUEST_TIMEOUT_SECONDS,
@@ -2512,7 +2513,7 @@ async def test_anthropic_call_strips_reasoning_content() -> None:
     assert "thinking" not in mock_client.post.call_args.kwargs["json"]
 
 
-async def test_nonofficial_anthropic_default_disables_thinking_on_first_request() -> None:
+async def test_nonofficial_anthropic_sends_no_thinking_by_default() -> None:
     service = SimpleNamespace(
         _api_key="sk-test",
         _config=SimpleNamespace(
@@ -2554,7 +2555,8 @@ async def test_nonofficial_anthropic_default_disables_thinking_on_first_request(
 
     assert result["content"] == "Visible coaching reply"
     assert client.post.await_count == 1
-    assert client.post.call_args.kwargs["json"]["thinking"] == {"type": "disabled"}
+    # Undeclared thinking: the wire payload carries no thinking field.
+    assert "thinking" not in client.post.call_args.kwargs["json"]
 
 
 async def test_nonofficial_anthropic_preserves_explicit_thinking_setting() -> None:
@@ -2614,11 +2616,10 @@ def test_nonofficial_anthropic_preserves_explicit_thinking_defaults() -> None:
         binding = ProviderAgentBinding(provider_service=service, protocol="anthropic_messages")
         configured = binding._apply_anthropic_request_defaults({"messages": []})
 
-        assert binding._apply_nonofficial_anthropic_thinking_default(configured) == configured
         assert configured["thinking"] == expected
 
 
-async def test_anthropic_compatible_truncation_fallback_disables_openai_thinking() -> None:
+async def test_anthropic_compatible_truncation_fallback_does_not_inject_thinking() -> None:
     class _Response:
         status_code = 200
 
@@ -2679,98 +2680,41 @@ async def test_anthropic_compatible_truncation_fallback_disables_openai_thinking
 
     assert result["content"] == "OpenAI fallback reply"
     assert native_client.post.await_count == 2
+    # No default thinking intervention on the nonofficial gateway.
     assert all(
-        call.kwargs["json"]["thinking"] == {"type": "disabled"}
-        for call in native_client.post.call_args_list
+        "thinking" not in call.kwargs["json"] for call in native_client.post.call_args_list
     )
     _, kwargs = openai_client.chat.completions.create.call_args
-    assert kwargs["extra_body"]["thinking"] == {"type": "disabled"}
+    assert "thinking" not in kwargs.get("extra_body", {})
 
 
-def test_compatibility_fallback_preserves_explicit_thinking_setting() -> None:
-    service = SimpleNamespace(
+def test_binding_never_invents_a_thinking_field_on_any_gateway() -> None:
+    """The runtime adds no thinking field of its own: declared defaults are
+    carried by the protocol-specific defaults applier, and an undeclared
+    profile sends nothing — whatever the base URL is."""
+    undeclared = SimpleNamespace(
         _config=SimpleNamespace(base_url="https://gateway.example/v1"),
-        _provider_request_defaults=lambda: {"extra_body": {"thinking": {"type": "enabled"}}},
+        _provider_request_defaults=lambda: {},
     )
-    binding = ProviderAgentBinding(provider_service=service, protocol="anthropic_messages")
+    binding = ProviderAgentBinding(provider_service=undeclared, protocol="anthropic_messages")
     payload = {"messages": [{"role": "user", "content": "help me"}]}
+    assert binding._apply_anthropic_request_defaults(dict(payload)) is not None
+    assert "thinking" not in binding._apply_anthropic_request_defaults(dict(payload))
 
-    assert binding._apply_compatibility_thinking_disabled(payload) == payload
-
-
-def test_compatibility_fallback_preserves_explicit_reasoning_effort() -> None:
-    for defaults in (
-        {"reasoning_effort": "high"},
-        {"reasoningEffort": "low"},
-    ):
-        service = SimpleNamespace(
-            _config=SimpleNamespace(base_url="https://gateway.example/v1"),
-            _provider_request_defaults=lambda defaults=defaults: defaults,
-        )
-        binding = ProviderAgentBinding(provider_service=service, protocol="anthropic_messages")
-        payload = {"messages": [{"role": "user", "content": "help me"}]}
-
-        assert binding._apply_compatibility_thinking_disabled(payload) == payload
-
-
-def test_compatibility_fallback_still_disables_thinking_for_auto_effort() -> None:
-    for defaults in ({"reasoning_effort": "auto"}, {}, {"reasoning_effort": ""}):
-        service = SimpleNamespace(
-            _config=SimpleNamespace(base_url="https://gateway.example/v1"),
-            _provider_request_defaults=lambda defaults=defaults: defaults,
-        )
-        binding = ProviderAgentBinding(provider_service=service, protocol="anthropic_messages")
-        payload = {"messages": [{"role": "user", "content": "help me"}]}
-
-        result = binding._apply_compatibility_thinking_disabled(payload)
-        assert result["extra_body"]["thinking"] == {"type": "disabled"}
-
-
-def test_compatibility_fallback_preserves_other_wire_shapes_for_thinking_on() -> None:
-    # Anthropic-shaped markers, budgets, nested reasoning effort, and gemini
-    # thinkingConfig all mean "the user turned thinking on" — none may be
-    # contradicted by an injected extra_body disabled flag on the compat path.
-    cases = (
-        {"thinking": {"type": "enabled", "budget_tokens": 4096}},
-        {"thinking": {"type": "enabled"}},
-        {"thinking": {"enabled": True}},
-        {"thinking_budget": 2048},
-        {"thinkingBudget": 2048},
-        {"reasoning": {"effort": "high"}},
-        {"generationConfig": {"thinkingConfig": {"includeThoughts": True}}},
-        {"generation_config": {"thinking_config": {"include_thoughts": True}}},
-        {"generationConfig": {"thinkingConfig": {"thinkingBudget": 1024}}},
+    declared_cases = (
+        ({"extra_body": {"thinking": {"type": "enabled"}}}, {"type": "enabled"}),
+        ({"thinking": {"type": "enabled", "budget_tokens": 4096}}, {"type": "enabled", "budget_tokens": 4096}),
+        ({"thinking_budget": 2048}, {"type": "enabled", "budget_tokens": 2048}),
     )
-    for defaults in cases:
+    for defaults, expected in declared_cases:
         service = SimpleNamespace(
             _config=SimpleNamespace(base_url="https://gateway.example/v1"),
             _provider_request_defaults=lambda defaults=defaults: defaults,
         )
         binding = ProviderAgentBinding(provider_service=service, protocol="anthropic_messages")
-        payload = {"messages": [{"role": "user", "content": "help me"}]}
-
-        assert binding._apply_compatibility_thinking_disabled(payload) == payload, defaults
-
-
-def test_compatibility_fallback_still_disables_when_thinking_marker_is_off() -> None:
-    # An explicit disabled marker is not an "on" intent — the compatibility
-    # default still applies (and produces the same disabled wire shape).
-    for defaults in (
-        {"thinking": {"type": "disabled"}},
-        {"thinking": {"enabled": False}},
-        {"generationConfig": {"thinkingConfig": {"includeThoughts": False}}},
-        {"thinking_budget": 0},
-        {"reasoning": {"effort": "auto"}},
-    ):
-        service = SimpleNamespace(
-            _config=SimpleNamespace(base_url="https://gateway.example/v1"),
-            _provider_request_defaults=lambda defaults=defaults: defaults,
-        )
-        binding = ProviderAgentBinding(provider_service=service, protocol="anthropic_messages")
-        payload = {"messages": [{"role": "user", "content": "help me"}]}
-
-        result = binding._apply_compatibility_thinking_disabled(payload)
-        assert result["extra_body"]["thinking"] == {"type": "disabled"}, defaults
+        result = binding._apply_anthropic_request_defaults({"messages": [{"role": "user", "content": "help me"}]})
+        # The declared record reaches the wire payload exactly as configured.
+        assert result.get("thinking") == expected, defaults
 
 
 def test_anthropic_request_defaults_lift_max_tokens_above_thinking_budget() -> None:
@@ -2855,7 +2799,7 @@ async def test_anthropic_stream_uses_transport_timeout_after_agent_loop_ceiling(
     assert "thinking" not in client.stream.call_args.kwargs["json"]
 
 
-async def test_nonofficial_anthropic_stream_disables_thinking_on_first_request() -> None:
+async def test_nonofficial_anthropic_stream_sends_no_thinking_by_default() -> None:
     service = SimpleNamespace(
         _api_key="sk-test",
         _config=SimpleNamespace(
@@ -2899,7 +2843,7 @@ async def test_nonofficial_anthropic_stream_disables_thinking_on_first_request()
         ]
 
     assert events[-1]["content"] == "Hello"
-    assert client.stream.call_args.kwargs["json"]["thinking"] == {"type": "disabled"}
+    assert "thinking" not in client.stream.call_args.kwargs["json"]
 
 
 async def test_nonofficial_anthropic_stream_uses_openai_stream_fallback_for_visible_deltas() -> None:
@@ -2968,10 +2912,10 @@ async def test_nonofficial_anthropic_stream_uses_openai_stream_fallback_for_visi
     assert deltas == ["Open", "AI"]
     assert finals[0]["content"] == "OpenAI"
     assert finals[0]["stop_reason"] == "stop"
-    assert client.stream.call_args.kwargs["json"]["thinking"] == {"type": "disabled"}
+    assert "thinking" not in client.stream.call_args.kwargs["json"]
     _, kwargs = openai_client.chat.completions.create.call_args
     assert kwargs["stream"] is True
-    assert kwargs["extra_body"]["thinking"] == {"type": "disabled"}
+    assert "thinking" not in kwargs.get("extra_body", {})
 
 
 async def test_anthropic_binding_defers_cancellation_to_agent_step_timeout() -> None:
@@ -3575,9 +3519,12 @@ async def test_openai_chat_call_escalates_the_budget_after_a_truncated_reply() -
 
     assert result["content"] == "Recovered visible coaching reply."
     first_call, second_call = mock_client.chat.completions.create.await_args_list
-    assert first_call.kwargs["max_tokens"] == 1024
+    # A binding built without a budget gets the same generous default as every
+    # other coaching request — never the old 1024 cap.
+    assert first_call.kwargs["max_tokens"] == 16384
     # Reasoning-first models can exhaust even 16k on hidden thought after tool
-    # results; the single truncation retry now grants 32k.
+    # results; the single truncation retry grants 32k, because that is real
+    # headroom. (With none available the retry is skipped, not repeated.)
     assert second_call.kwargs["max_tokens"] == 32768
 
 
@@ -4208,3 +4155,420 @@ def test_agent_binding_async_client_sets_trust_env_false_only_for_loopback_stubs
     with patch("app.llm.agent_binding.httpx.AsyncClient") as async_client:
         remote_binding._async_http_client()  # noqa: SLF001
     async_client.assert_called_once_with(timeout=DEFAULT_REQUEST_TIMEOUT_SECONDS)
+
+
+# ---------------------------------------------------------------------------
+# CoachAgentLoop — an interjection that lands on a finished answer
+# ---------------------------------------------------------------------------
+
+
+class _SteerRuntime:
+    """The steering surface of ``TrainerRuntime``, as the loop sees it."""
+
+    def __init__(self) -> None:
+        self.queued: list[str] = []
+        self.recorded: list[tuple[list[str], bool]] = []
+        self.unread: list[str] = []
+        self.steerable = False
+        self.steerable_history: list[bool] = []
+
+    def drain_steer_messages(self, session_id: str) -> list[str]:
+        drained, self.queued = self.queued, []
+        return drained
+
+    def record_steered_messages(self, session_id: str, texts: list[str], *, consumed: bool) -> None:
+        self.recorded.append((list(texts), consumed))
+
+    def set_steerable(self, session_id: str, steerable: bool) -> None:
+        self.steerable = steerable
+        self.steerable_history.append(steerable)
+
+    def mark_steered_unread(self, session_id: str, texts: list[str]) -> None:
+        self.unread.extend(texts)
+
+
+def _raise(_: dict[str, Any]) -> dict[str, Any]:
+    raise RuntimeError("provider down")
+
+
+async def _provider_interjected_at(scripted: list[Any], runtime: _SteerRuntime, interjections: dict[int, str]):
+    """A scripted provider and its stream; ``interjections`` types a message
+    while that call is being answered.
+
+    A response of ``_raise`` makes that call fail, as a provider would.
+    """
+
+    calls = 0
+
+    async def _call(messages: list[dict[str, Any]], tools: list[dict[str, Any]] | None) -> dict[str, Any]:
+        nonlocal calls
+        index = calls
+        calls += 1
+        response = scripted[index]
+        if response is _raise:
+            _raise({})
+        if index in interjections:
+            runtime.queued.append(interjections[index])
+        return dict(response)
+
+    async def _call_stream(messages: list[dict[str, Any]], tools: list[dict[str, Any]] | None):
+        response = await _call(messages, tools)
+        content = str(response.get("content") or "")
+        tool_calls = list(response.get("tool_calls") or [])
+        if content:
+            yield {"type": "delta", "delta": content, "safe_to_stream": True}
+        yield {
+            "type": "final",
+            "content": content,
+            "tool_calls": tool_calls,
+            "stop_reason": "tool_calls" if tool_calls else "stop",
+        }
+
+    return AgentProvider(protocol="openai_chat_completions", call=_call, call_stream=_call_stream)
+
+
+ANSWER = "The boundary is here: `retries` is read before the loop runs."
+CONTINUATION = "Right, line 42 only: `retries` is read there."
+INTERJECTION = "Skip the derivation, just line 42."
+
+_ECHO_CALL = {"content": "", "tool_calls": [{"id": "c0", "name": "echo", "arguments": {"text": "x"}}]}
+
+
+async def _turn(loop: CoachAgentLoop, *, streaming: bool) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """Run one turn: its stream events (none when not streaming) and the final frame."""
+    messages = [{"role": "user", "content": "why KeyError?"}]
+    if not streaming:
+        result = await loop.run(messages)
+        return [], {"stop_reason": result.stop_reason, "content": result.final_content}
+    events = [event async for event in loop.run_stream(messages)]
+    return events, next(event for event in events if event["type"] == "final")
+
+
+def _outcome(final: dict[str, Any]) -> dict[str, Any]:
+    """What the learner is left with: how the turn ended, and the reply."""
+    return {"stop_reason": final["stop_reason"], "content": final["content"]}
+
+
+@pytest.mark.parametrize("streaming", [False, True])
+async def test_an_interjection_on_the_last_step_does_not_turn_a_finished_answer_into_a_step_limit(
+    streaming: bool,
+) -> None:
+    """The answer was complete when the learner interjected. With no step left
+    for the exchange it opens, the turn ends on that answer — not on the
+    step-limit recovery — and the interjection is kept, marked unread."""
+    runtime = _SteerRuntime()
+    provider = await _provider_interjected_at([{"content": ANSWER, "tool_calls": []}], runtime, {0: INTERJECTION})
+    loop = CoachAgentLoop(provider=provider, registry=_toy_registry(), context=_context(runtime), max_steps=1)
+
+    events, final = await _turn(loop, streaming=streaming)
+
+    assert _outcome(final) == {"stop_reason": "completed", "content": ANSWER}
+    # Shown as it was written; the step-limit recovery never appears.
+    assert [event["delta"] for event in events if event["type"] == "text"] == ([ANSWER] if streaming else [])
+    assert runtime.recorded == [([INTERJECTION], True)]
+    assert runtime.unread == [INTERJECTION]
+
+
+@pytest.mark.parametrize("streaming", [False, True])
+async def test_a_failed_exchange_after_an_interjection_keeps_the_answer_that_was_complete(
+    streaming: bool,
+) -> None:
+    runtime = _SteerRuntime()
+    provider = await _provider_interjected_at(
+        [{"content": ANSWER, "tool_calls": []}, _raise], runtime, {0: INTERJECTION}
+    )
+    loop = CoachAgentLoop(provider=provider, registry=_toy_registry(), context=_context(runtime))
+
+    events, final = await _turn(loop, streaming=streaming)
+
+    assert _outcome(final) == {"stop_reason": "completed", "content": ANSWER}
+    # The route closes a stream on an error event; this turn did not fail.
+    assert "error" not in [event["type"] for event in events]
+    assert runtime.unread == [INTERJECTION]
+    assert runtime.steerable is False
+
+
+@pytest.mark.parametrize("streaming", [False, True])
+async def test_a_timed_out_exchange_after_an_interjection_keeps_the_answer_that_was_complete(
+    streaming: bool,
+) -> None:
+    runtime = _SteerRuntime()
+
+    async def _stall(messages: list[dict[str, Any]], tools: list[dict[str, Any]] | None) -> dict[str, Any]:
+        await asyncio.sleep(2.5)
+        return {"content": CONTINUATION, "tool_calls": []}
+
+    async def _stall_stream_provider(messages: list[dict[str, Any]], tools: list[dict[str, Any]] | None):
+        await asyncio.sleep(2.5)
+        yield {"type": "final", "content": CONTINUATION, "tool_calls": [], "stop_reason": "stop"}
+
+    first = await _provider_interjected_at([{"content": ANSWER, "tool_calls": []}], runtime, {0: INTERJECTION})
+    first_stream = first.call_stream
+    assert first_stream is not None
+    calls = 0
+
+    async def _call(messages: list[dict[str, Any]], tools: list[dict[str, Any]] | None) -> dict[str, Any]:
+        nonlocal calls
+        calls += 1
+        return await (first.call(messages, tools) if calls == 1 else _stall(messages, tools))
+
+    async def _call_stream(messages: list[dict[str, Any]], tools: list[dict[str, Any]] | None):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            async for event in first_stream(messages, tools):
+                yield event
+            return
+        async for event in _stall_stream_provider(messages, tools):
+            yield event
+
+    provider = AgentProvider(protocol="openai_chat_completions", call=_call, call_stream=_call_stream)
+    loop = CoachAgentLoop(
+        provider=provider,
+        registry=_toy_registry(),
+        context=_context(runtime),
+        step_timeout=1.0,
+        stream_idle_timeout=1.0,
+    )
+
+    _, final = await _turn(loop, streaming=streaming)
+
+    assert _outcome(final) == {"stop_reason": "completed", "content": ANSWER}
+    assert runtime.unread == [INTERJECTION]
+
+
+@pytest.mark.parametrize("streaming", [False, True])
+async def test_once_the_model_has_read_an_interjection_a_later_failure_is_an_ordinary_one(
+    streaming: bool,
+) -> None:
+    """The interjection was answered by the model's next call (it chose a tool
+    for it). A failure after that is the turn's own, not the interjection's."""
+    runtime = _SteerRuntime()
+    provider = await _provider_interjected_at(
+        [{"content": ANSWER, "tool_calls": []}, _ECHO_CALL, _raise], runtime, {0: INTERJECTION}
+    )
+    loop = CoachAgentLoop(provider=provider, registry=_toy_registry(), context=_context(runtime))
+
+    events, final = await _turn(loop, streaming=streaming)
+
+    assert final["stop_reason"] == "provider_error"
+    assert runtime.unread == []
+
+
+@pytest.mark.parametrize("streaming", [False, True])
+async def test_each_interjection_belongs_to_the_answer_that_follows_it(streaming: bool) -> None:
+    """Two interjections, two exchanges. The first was answered; the second
+    opened an exchange that failed, so only it is unread, under both answers."""
+    runtime = _SteerRuntime()
+    provider = await _provider_interjected_at(
+        [{"content": ANSWER, "tool_calls": []}, {"content": CONTINUATION, "tool_calls": []}, _raise],
+        runtime,
+        {0: INTERJECTION, 1: "And the retry count?"},
+    )
+    loop = CoachAgentLoop(provider=provider, registry=_toy_registry(), context=_context(runtime))
+
+    _, final = await _turn(loop, streaming=streaming)
+
+    assert _outcome(final) == {"stop_reason": "completed", "content": f"{ANSWER}\n\n{CONTINUATION}"}
+    assert runtime.recorded == [([INTERJECTION], True), (["And the retry count?"], True)]
+    assert runtime.unread == ["And the retry count?"]
+
+
+def _assert_every_tool_call_is_answered_before_the_next_word(messages: list[dict[str, Any]]) -> None:
+    """The shape every protocol accepts: a turn of tool calls is followed by
+    exactly its results, and nothing else comes between the two."""
+
+    for index, message in enumerate(messages):
+        if message.get("role") != "tool":
+            continue
+        previous = messages[index - 1]
+        assert previous.get("role") in {"assistant", "tool"}, previous
+        if previous.get("role") == "assistant":
+            assert previous.get("tool_calls"), previous
+    for index, message in enumerate(messages):
+        calls = message.get("tool_calls") if message.get("role") == "assistant" else None
+        if not calls:
+            continue
+        answered = 0
+        for following in messages[index + 1 :]:
+            if following.get("role") != "tool":
+                break
+            answered += 1
+        assert answered == len(calls), messages[index:]
+
+
+@pytest.mark.parametrize("inside_batch", [False, True])
+async def test_a_steer_that_skips_a_tool_batch_keeps_the_next_request_well_formed(inside_batch: bool) -> None:
+    """The calls the model chose get their (skipped) results before the
+    interjection, whether it was typed while the model chose the calls or
+    while the first of them ran: on every protocol, a message between a tool
+    call and its result is a malformed request, which would end the steered
+    turn in an error instead of a reply."""
+
+    runtime = _SteerRuntime()
+    registry = ToolRegistry()
+    ran = 0
+
+    async def _step(context: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
+        nonlocal ran
+        ran += 1
+        if inside_batch and ran == 1:
+            runtime.queued.append(INTERJECTION)
+        return {"ok": True}
+
+    registry.register(
+        ToolDefinition(
+            name="step",
+            description="One step of the reply.",
+            parameters={"type": "object", "properties": {}},
+            handler=_step,
+        )
+    )
+    first_call = {"id": "c0", "name": "step", "arguments": {}}
+    chosen = [first_call, {"id": "c1", "name": "step", "arguments": {}}] if inside_batch else [first_call]
+    provider = await _provider_interjected_at(
+        [{"content": "", "tool_calls": chosen}, {"content": ANSWER, "tool_calls": []}],
+        runtime,
+        {} if inside_batch else {0: INTERJECTION},
+    )
+    sent: list[list[dict[str, Any]]] = []
+    answer = provider.call
+
+    async def _call(messages: list[dict[str, Any]], tools: list[dict[str, Any]] | None) -> dict[str, Any]:
+        sent.append([dict(message) for message in messages])
+        return await answer(messages, tools)
+
+    loop = CoachAgentLoop(
+        provider=AgentProvider(protocol="openai_chat_completions", call=_call, call_stream=None),
+        registry=registry,
+        context=_context(runtime),
+    )
+
+    result = await loop.run([{"role": "user", "content": "why KeyError?"}])
+
+    assert result.stop_reason == "completed", result.stop_reason
+    assert result.final_content == ANSWER
+    assert len(sent) == 2
+    _assert_every_tool_call_is_answered_before_the_next_word(sent[1])
+    last_result = max(index for index, message in enumerate(sent[1]) if message.get("role") == "tool")
+    steer = [index for index, message in enumerate(sent[1]) if message.get("content") == INTERJECTION]
+    assert steer == [last_result + 1], [message.get("role") for message in sent[1]]
+
+
+@pytest.mark.parametrize("streaming", [False, True])
+async def test_the_answer_before_an_interjection_stays_whatever_the_exchange_does_next(streaming: bool) -> None:
+    """The model may answer the interjection with a tool step and then a reply.
+    The answer the learner read before typing is still part of the reply — in
+    the stream and in what the turn returns, not only when the exchange is a
+    plain reply."""
+    runtime = _SteerRuntime()
+    provider = await _provider_interjected_at(
+        [{"content": ANSWER, "tool_calls": []}, _ECHO_CALL, {"content": CONTINUATION, "tool_calls": []}],
+        runtime,
+        {0: INTERJECTION},
+    )
+    loop = CoachAgentLoop(provider=provider, registry=_toy_registry(), context=_context(runtime))
+
+    events, final = await _turn(loop, streaming=streaming)
+
+    assert _outcome(final) == {"stop_reason": "completed", "content": f"{ANSWER}\n\n{CONTINUATION}"}
+    assert runtime.unread == []
+    assert "tool_call" in [event["type"] for event in events] or not streaming
+
+
+@pytest.mark.parametrize("streaming", [False, True])
+async def test_a_failure_after_the_interjection_was_answered_keeps_the_answer_before_it(
+    streaming: bool,
+) -> None:
+    """The model took the interjection and chose a tool for it; the next call
+    fails. That is the turn's own failure — and the complete answer shown
+    before the interjection is not lost to the failure notice."""
+    runtime = _SteerRuntime()
+    provider = await _provider_interjected_at(
+        [{"content": ANSWER, "tool_calls": []}, _ECHO_CALL, _raise], runtime, {0: INTERJECTION}
+    )
+    loop = CoachAgentLoop(provider=provider, registry=_toy_registry(), context=_context(runtime))
+
+    events, final = await _turn(loop, streaming=streaming)
+
+    assert final["stop_reason"] == "provider_error"
+    assert final["content"].startswith(ANSWER)
+    assert runtime.unread == []
+
+
+@pytest.mark.parametrize("streaming", [False, True])
+async def test_an_exchange_that_showed_text_and_then_failed_is_the_reply_s_own_failure(streaming: bool) -> None:
+    """Half an answer to the interjection was read before the model stalled.
+    Calling that "completed" would save a cut-off sentence as a whole reply:
+    it is a timeout, with the answer before the interjection kept in front."""
+    runtime = _SteerRuntime()
+
+    async def _stall(messages: list[dict[str, Any]], tools: list[dict[str, Any]] | None) -> dict[str, Any]:
+        raise RuntimeError("provider down")
+
+    async def _stall_stream(messages: list[dict[str, Any]], tools: list[dict[str, Any]] | None):
+        yield {"type": "delta", "delta": "PARTIAL-C: here is line 42, as", "safe_to_stream": True}
+        raise asyncio.TimeoutError()
+
+    first = await _provider_interjected_at([{"content": ANSWER, "tool_calls": []}], runtime, {0: INTERJECTION})
+    first_stream = first.call_stream
+    assert first_stream is not None
+    calls = 0
+
+    async def _call(messages: list[dict[str, Any]], tools: list[dict[str, Any]] | None) -> dict[str, Any]:
+        nonlocal calls
+        calls += 1
+        return await (first.call(messages, tools) if calls == 1 else _stall(messages, tools))
+
+    async def _call_stream(messages: list[dict[str, Any]], tools: list[dict[str, Any]] | None):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            async for event in first_stream(messages, tools):
+                yield event
+            return
+        async for event in _stall_stream(messages, tools):
+            yield event
+
+    loop = CoachAgentLoop(
+        provider=AgentProvider(protocol="openai_chat_completions", call=_call, call_stream=_call_stream),
+        registry=_toy_registry(),
+        context=_context(runtime),
+    )
+
+    events, final = await _turn(loop, streaming=streaming)
+
+    if streaming:
+        # What was read is the reply's, in front; the turn says it was cut.
+        assert final["stop_reason"] == "timeout"
+        assert final["content"] == f"{ANSWER}\n\nPARTIAL-C: here is line 42, as"
+        assert [event["delta"] for event in events if event["type"] == "text"] == [ANSWER, "PARTIAL-C: here is line 42, as"]
+        assert runtime.unread == []
+    else:
+        # Nothing of the exchange existed to be shown: the answer stands.
+        assert _outcome(final) == {"stop_reason": "completed", "content": ANSWER}
+        assert runtime.unread == [INTERJECTION]
+
+
+@pytest.mark.parametrize("streaming", [False, True])
+async def test_a_closed_book_turn_is_never_open_to_an_interjection(streaming: bool) -> None:
+    """Whether an answer may be shown is decided per turn. A recall turn is
+    never open to an interjection: the route refuses one typed into it, so it
+    goes out as the next turn, where that decision is made for it."""
+    runtime = _SteerRuntime()
+    provider = await _provider_interjected_at([{"content": ANSWER, "tool_calls": []}], runtime, {})
+    context = _context(runtime)
+    context.extra["closed_book_assessment"] = True
+    loop = CoachAgentLoop(provider=provider, registry=_toy_registry(), context=context)
+
+    _, final = await _turn(loop, streaming=streaming)
+
+    assert _outcome(final) == {"stop_reason": "completed", "content": ANSWER}
+    # An ordinary turn opens while the model works; this one never did.
+    assert True not in runtime.steerable_history
+
+    allowed = _context(runtime)
+    allowed.extra.update({"closed_book_assessment": True, "assessment_revealed_answer": True})
+    runtime.steerable_history.clear()
+    await _turn(CoachAgentLoop(provider=provider, registry=_toy_registry(), context=allowed), streaming=streaming)
+    assert True in runtime.steerable_history, "once the answer is allowed, the turn takes interjections again"

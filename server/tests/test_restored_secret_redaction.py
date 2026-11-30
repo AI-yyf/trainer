@@ -189,7 +189,6 @@ CATEGORIES = (
     "invalid_key_or_permission",
     "model_unsupported",
     "model_not_found",
-    "language_corruption",
     "malformed_response",
     "truncated_or_empty",
     "streaming_unavailable",

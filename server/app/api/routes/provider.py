@@ -270,18 +270,6 @@ def build_provider_router(runtime: TrainerRuntime, deps: RouterDeps) -> APIRoute
                 "provider 拒绝了 API key 或 permission。请检查 key、scope 和 model access。",
                 response_language,
             )
-        if error_category == "language_corruption":
-            return localized_text(
-                "Provider reachable, but Chinese input or reply text was visibly corrupted on this connection.",
-                "provider 可达，但这条连接上的中文输入或回复文本出现了可见乱码。",
-                response_language,
-            )
-        if error_category == "language_probe_inconclusive":
-            return localized_text(
-                "Provider reachable, but Trainer could not fully verify zh-CN input integrity on this connection yet.",
-                "provider 可达，但 Trainer 还不能完整验证这条连接的 zh-CN 输入保真度。",
-                response_language,
-            )
         if error_category == "empty_response":
             return localized_text(
                 "Provider reachable, but the reply was unusable or contained no visible text.",
@@ -397,14 +385,6 @@ def build_provider_router(runtime: TrainerRuntime, deps: RouterDeps) -> APIRoute
             return "compact chat probe 没拿到可见文本，所以 Trainer 改用 visible-text probe 重试。"
         if text == "Visible-text probe also returned no usable text.":
             return "visible-text probe 也没有拿到可用文本。"
-        if text == "Language integrity probe failed: the mixed CJK/ASCII probe text was corrupted.":
-            return "language integrity probe 失败：混合 CJK/ASCII 的 probe 文本被破坏了。"
-        if (
-            text
-            == "Language integrity probe was inconclusive: the mixed CJK/ASCII probe text was not preserved clearly enough."
-        ):
-            return "language integrity probe 结果不确定：混合 CJK/ASCII 的 probe 文本没有被足够清晰地保留下来。"
-
         attempt_match = re.fullmatch(
             r"Trainer retried the compact chat probe after blank visible text \(attempt (\d+)\)\.",
             text,
@@ -419,10 +399,6 @@ def build_provider_router(runtime: TrainerRuntime, deps: RouterDeps) -> APIRoute
         probe_preview_match = re.fullmatch(r"Probe response preview:\s*(.+)", text)
         if probe_preview_match:
             return f"probe 响应预览：{probe_preview_match.group(1)}"
-
-        language_probe_preview_match = re.fullmatch(r"Language probe preview:\s*(.+)", text)
-        if language_probe_preview_match:
-            return f"language probe 预览：{language_probe_preview_match.group(1)}"
 
         gemini_gateway_match = re.fullmatch(
             r"Using OpenAI-compatible chat probe for a Gemini-compatible non-Google gateway\.",
@@ -518,17 +494,6 @@ def build_provider_router(runtime: TrainerRuntime, deps: RouterDeps) -> APIRoute
         )
         if native_probe_endpoint_match:
             return "Anthropic Messages probe 已经命中 /v1/messages。"
-
-        if (
-            text
-            == "Provider reachable, but Trainer could not fully verify zh-CN input integrity on this connection yet."
-        ):
-            return "provider 可达，但 Trainer 还不能完整验证这条连接的 zh-CN 输入保真度。"
-        if (
-            text
-            == "Provider reachable, but it corrupted Chinese input into question marks before the model saw it. Trainer cannot safely coach in zh-CN on this connection yet."
-        ):
-            return "provider 可达，但它会在模型看到内容前把中文输入破坏成问号；这条连接暂时不能安全地做 zh-CN 教练。"
 
         no_channel_match = re.fullmatch(r"No available channel for model (.+)", text)
         if no_channel_match:
@@ -685,8 +650,6 @@ def build_provider_router(runtime: TrainerRuntime, deps: RouterDeps) -> APIRoute
         api_key = provider_api_key_from_payload(payload)
         provider_protocol = provider_protocol_from_payload(provider_payload)
         connection_type = provider_connection_type_from_payload(provider_payload)
-        probe_message_raw = payload.get("probe_message") or payload.get("probeMessage")
-        probe_message = probe_message_raw.strip() if isinstance(probe_message_raw, str) else None
         response_language_raw = payload.get("response_language") or payload.get("responseLanguage")
         response_language = (
             response_language_raw.strip() if isinstance(response_language_raw, str) else None
@@ -872,12 +835,7 @@ def build_provider_router(runtime: TrainerRuntime, deps: RouterDeps) -> APIRoute
             return policy_response
 
         provider_service = runtime.provider_service_for(provider, api_key)
-        result = provider_service.test(
-            provider,
-            api_key,
-            probe_message=probe_message,
-            response_language=response_language,
-        )
+        result = provider_service.test(provider, api_key, response_language=response_language)
         runtime.remember_provider_capability_test(provider, api_key, result)
         result_status = result.error_category or "failed"
 
@@ -917,18 +875,6 @@ def build_provider_router(runtime: TrainerRuntime, deps: RouterDeps) -> APIRoute
             return missing_key_response
 
         if result.ok:
-            # A passed test is the same language-integrity evidence the
-            # turn-time preflight collects (it marks success on exactly this
-            # condition). Record it here too: without it, a connection whose
-            # optional zh-CN probe was inconclusive is probed again in full —
-            # tools, streaming, listing — right before the next coaching reply.
-            if not result.error_category:
-                provider_service.mark_language_integrity_success(
-                    message=probe_message,
-                    response_language=response_language,
-                    provider_config=provider,
-                    api_key=api_key,
-                )
             diagnostics.append("live connectivity check succeeded")
             diagnostics.extend(result.diagnostics)
             if result.detail and result.detail not in diagnostics:

@@ -987,8 +987,41 @@ def drain_steering_messages(context: Any) -> list[str]:
             logger.exception("steer_drain_failed")
             queued = []
         if isinstance(queued, list):
-            texts.extend(str(item).strip() for item in queued if str(item).strip())
+            read = [str(item).strip() for item in queued if str(item).strip()]
+            texts.extend(read)
+            # Read here, so the transcript gets it here: by the turn that
+            # actually uses it, from its own thread, never from the request.
+            record = getattr(runtime, "record_steered_messages", None)
+            if read and callable(record):
+                try:
+                    record(session_id, read, consumed=True)
+                except Exception:
+                    logger.exception("steer_record_failed")
     return [item for item in texts if item]
+
+
+def mark_steerable(context: Any, steerable: bool) -> None:
+    """Open or close the window in which this turn reads queued interjections."""
+
+    runtime = getattr(context, "runtime", None)
+    session_id = str(getattr(context, "session_id", "") or "").strip()
+    setter = getattr(runtime, "set_steerable", None) if runtime is not None else None
+    if callable(setter) and session_id:
+        setter(session_id, steerable)
+
+
+def mark_steering_unread(context: Any, texts: list[str]) -> None:
+    """Say that interjections this turn read were left without a reply."""
+
+    runtime = getattr(context, "runtime", None)
+    session_id = str(getattr(context, "session_id", "") or "").strip()
+    marker = getattr(runtime, "mark_steered_unread", None) if runtime is not None else None
+    if not callable(marker) or not session_id or not texts:
+        return
+    try:
+        marker(session_id, texts)
+    except Exception:
+        logger.exception("steer_unread_failed")
 
 
 def append_steering_messages(history: list[dict[str, Any]], texts: list[str]) -> int:

@@ -291,8 +291,6 @@ def extract_structured_plan_runtime_facts(agent_meta: Any) -> dict[str, Any] | N
 RESUME_FAILURE_STOP_REASONS = frozenset(
     {
         "empty_response",
-        "language_corruption",
-        "language_corruption_recovered",
         "max_steps",
         "no_progress",
         "provider_error",

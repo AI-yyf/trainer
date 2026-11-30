@@ -32,11 +32,8 @@ from .coaching_replies import (
     _structured_view_has_lane_signal,
 )
 from .coaching_scaffold import (
-    _SENTENCE_END,
     _learner_file_name,
     _practice_verification_arguments,
-    _scenario_step_text,
-    _surface_context_text,
 )
 from .provider.redaction import _compact_text
 from .provider_protocols import normalize_provider_protocol
@@ -186,87 +183,6 @@ def _guided_domain_empty_reply_override(
         domain,
         response_language=response_language,
     )
-
-
-def _join_sentences(first: str, second: str, *, chinese: bool) -> str:
-    """Two sentences of one paragraph are separated by a sentence end, never by a bare space:
-    "先从 `app.py` 开始 我会把解释压短一点" was read under a failure banner."""
-    first, second = first.strip(), second.strip()
-    if not first or not second:
-        return f"{first} {second}".strip()
-    if first.endswith(_SENTENCE_END):
-        return f"{first}{second}" if chinese else f"{first} {second}"
-    return f"{first}。{second}" if chinese else f"{first}. {second}"
-
-
-def _compose_scaffold_paragraphs(
-    *,
-    scenario: str,
-    mode: str,
-    learner_signal: str,
-    anchor: str,
-    diagnosis: str,
-    next_step: str,
-    teaching_note: str,
-    close: str,
-    chinese: bool,
-) -> list[str]:
-    if chinese:
-        if scenario in {"review", "task", "next_task", "engineering_challenge"}:
-            return [
-                anchor,
-                _join_sentences(diagnosis, next_step, chinese=chinese),
-                teaching_note,
-                close,
-            ]
-        if scenario in {"principle", "plan", "concept_teaching"}:
-            return [
-                anchor,
-                diagnosis,
-                _join_sentences(next_step, teaching_note, chinese=chinese),
-                close,
-            ]
-        if learner_signal == "blocked" or mode == "direct":
-            return [
-                anchor,
-                _join_sentences(diagnosis, next_step, chinese=chinese),
-                close,
-            ]
-        return [
-            anchor,
-            diagnosis,
-            next_step,
-            teaching_note,
-            close,
-        ]
-
-    if scenario in {"review", "task", "next_task", "engineering_challenge"}:
-        return [
-            anchor,
-            _join_sentences(diagnosis, next_step, chinese=chinese),
-            teaching_note,
-            close,
-        ]
-    if scenario in {"principle", "plan", "concept_teaching"}:
-        return [
-            anchor,
-            diagnosis,
-            _join_sentences(next_step, teaching_note, chinese=chinese),
-            close,
-        ]
-    if learner_signal == "blocked" or mode == "direct":
-        return [
-            anchor,
-            _join_sentences(diagnosis, next_step, chinese=chinese),
-            close,
-        ]
-    return [
-        anchor,
-        diagnosis,
-        next_step,
-        teaching_note,
-        close,
-    ]
 
 
 def _normalize_visible_resume_thread_text(text: str, *, chinese: bool) -> str:
@@ -452,63 +368,6 @@ def _build_empty_reply_override(
         "stop_reason": "empty_response",
         "fell_back": True,
     }
-
-
-def _mode_style_label(mode: str, chinese: bool) -> str:
-    if chinese:
-        return {
-            "guided": "我先带你把",
-            "balanced": "我们先把",
-            "direct": "先直接把",
-        }.get(mode, "我们先把")
-    return {
-        "guided": "In guided mode,",
-        "balanced": "In balanced mode,",
-        "direct": "In direct mode,",
-    }.get(mode, "In guided mode,")
-
-
-def _scaffold_next_step(
-    *,
-    scenario: str,
-    mode: str,
-    learner_signal: str,
-    file_path: str | None,
-    weak_spots: list[str],
-    next_step_hint: str,
-    chinese: bool,
-) -> str:
-    localized_hint = _surface_context_text(next_step_hint, chinese=chinese)
-    if next_step_hint and (localized_hint or not chinese):
-        visible_hint = localized_hint or next_step_hint
-        if chinese:
-            if scenario in {"project_idea", "engineering_challenge"}:
-                return f"先别把它讲成更大的计划，先做这一步：{visible_hint}"
-            if scenario == "principle":
-                return f"先把这个原理落成动作：{visible_hint}"
-            if learner_signal == "blocked":
-                return f"这一轮先只做这一个动作：{visible_hint}"
-            if mode == "direct":
-                return f"先直接从这一步开始：{visible_hint}"
-            return f"下一步先做这个：{visible_hint}"
-        return f"The next move I recommend is this: {next_step_hint}"
-
-    scenario_step = _scenario_step_text(
-        scenario=scenario,
-        file_path=file_path,
-        weak_spots=weak_spots,
-        chinese=chinese,
-    )
-    mode_prefix = _mode_style_label(mode, chinese)
-    if chinese:
-        if learner_signal == "blocked":
-            return f"先别同时做太多，只做这一步：{scenario_step}"
-        if mode == "direct":
-            return f"先直接从这一步开始：{scenario_step}"
-        return f"{mode_prefix}{scenario_step}。"
-    if learner_signal == "blocked":
-        return f"{mode_prefix} do not do too much at once; start by {scenario_step}"
-    return f"{mode_prefix} the highest-value next move is to {scenario_step}"
 
 
 def _matches_reply_script(text: str, chinese: bool) -> bool:

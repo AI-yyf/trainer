@@ -98,9 +98,8 @@ from app.llm.prompts import (
     infer_learner_signal,
     resolve_smart_history_budget,
 )
-from app.llm.provider.text import _mixed_script_reply_corruption_detail
 from app.llm.provider.thinking import clamp_wire_thinking_budget
-from app.llm.provider_service import ProviderService, _strip_short_cyrillic_noise
+from app.llm.provider_service import ProviderService
 from app.llm.tools import ToolContext, _handle_search_resources, _retrieval_plan, _trim_hit_text
 from app.llm.turn_grounding import TeachingTurnFacts, build_teaching_turn_facts
 from app.llm.vision_challenge import build_vision_challenge
@@ -3231,31 +3230,10 @@ def test_invalid_base64_and_excess_attachment_count_fail_request_validation() ->
 # ---------------------------------------------------------------------------
 
 
-def test_detect_language_corruption_respects_response_language_even_for_english_message() -> None:
-    service = ProviderService()
-
-    detected = service.detect_language_corruption(
-        message="Help me scope the first tiny slice.",
-        reply="The provider only saw question marks: ?????",
-        response_language="zh-CN",
-    )
-
-    assert detected is True
-
-
-def test_detect_language_corruption_rejects_english_only_prose_for_zh_cn() -> None:
-    service = ProviderService()
-
-    detected = service.detect_language_corruption(
-        message="\u8bf7\u89e3\u91ca VS Code remote workspace boundary\u3002",
-        reply="First identify the host that owns the workspace, then verify one real path.",
-        response_language="zh-CN",
-    )
-
-    assert detected is True
-
-
-def test_finalize_coaching_reply_recovers_english_only_zh_cn_prose_in_chinese() -> None:
+def test_finalize_coaching_reply_delivers_model_text_without_language_interception() -> None:
+    """A zh-CN turn whose model reply came back as English prose is delivered
+    as-is: no fabricated recovery, no failure record. Language alignment is
+    taught through the prompt, not enforced by discarding replies."""
     service = ProviderService()
     profile = UserProfile(long_term_goal="\u5b66\u4e60 VS Code remote workflow")
 
@@ -3267,45 +3245,13 @@ def test_finalize_coaching_reply_recovers_english_only_zh_cn_prose_in_chinese() 
         coach_context={"scenario": "remote_workspace"},
     )
 
-    assert any("\u3400" <= char <= "\u9fff" for char in reply)
-    assert "First identify" not in reply
+    assert "First identify the host that owns the workspace, then verify one real path." in reply
     failure = service.peek_last_reply_failure()
-    assert failure is not None
-    assert failure["error_category"] == "language_corruption"
+    assert failure is None
 
 
-def test_detect_language_corruption_flags_mixed_script_junk_in_english_reply() -> None:
-    service = ProviderService()
-
-    detected = service.detect_language_corruption(
-        message="Help me learn VS Code remote workflows first.",
-        reply=(
-            "Glad you want to start with VS Code remote "
-            "\u0431\u043a"
-            " it's a great target because once the model clicks, debugging and run confi"
-            "\u0431\u043d"
-            " stay more stable."
-        ),
-        response_language="en-US",
-    )
-
-    assert detected is True
-
-
-def test_detect_language_corruption_flags_latin1_style_mojibake_for_zh_reply() -> None:
-    service = ProviderService()
-    reply = "先沿着 VS Code 远程工作区 这条主线继续推进。".encode("utf-8").decode("latin-1")
-
-    detected = service.detect_language_corruption(
-        message="请继续",
-        reply=reply,
-        response_language="zh-CN",
-    )
-
-    assert detected is True
-
-
-def test_provider_service_marks_recent_zh_integrity_success_after_clean_visible_reply() -> None:
+def test_clean_zh_reply_is_delivered_unchanged() -> None:
+    """A clean zh-CN coaching reply reaches the learner unchanged."""
     service = ProviderService()
     profile = UserProfile(
         long_term_goal="Keep Chinese coaching reliable",
@@ -3324,10 +3270,6 @@ def test_provider_service_marks_recent_zh_integrity_success_after_clean_visible_
     )
 
     assert "当前 debug" in reply
-    assert service.has_recent_language_integrity_success(
-        message="继续",
-        response_language="zh-CN",
-    )
 
 
 # ---------------------------------------------------------------------------
@@ -3590,15 +3532,16 @@ def test_rethinkfun_deep_lecture_grants_generous_output_token_budget() -> None:
     std_svc = ProviderService(standard_cfg, api_key="sk-test")
     mm_svc = ProviderService(minimax_cfg, api_key="sk-test")
 
-    # Fast Q&A stays on the compact default budget (None -> 1024).
+    # Fast Q&A needs no extra budget request (None -> generous runtime default).
     assert std_svc._coaching_requested_output_tokens("with 退出时会释放锁吗？") is None
     assert mm_svc._coaching_requested_output_tokens("with 退出时会释放锁吗？") is None
 
     # Deep RethinkFun lecture grants headroom so reasoning + derivation + code never truncates.
+    # No vendor-name tiering: every provider gets the same lecture budget.
     lecture_prompt = "请用状态流方式彻底讲明白 Scaled Dot-Product Attention 的公式推导与代码实现"
     assert std_svc._coaching_requested_output_tokens(lecture_prompt) == 4096
-    assert mm_svc._coaching_requested_output_tokens(lecture_prompt) == 8192
-    assert mm_svc._coaching_requested_output_tokens("帮我核查掌握进度的具体证据", agent_loop_enabled=True) == 4096
+    assert mm_svc._coaching_requested_output_tokens(lecture_prompt) == 4096
+    assert mm_svc._coaching_requested_output_tokens("帮我核查掌握进度的具体证据", agent_loop_enabled=True) is None
 
 
 def test_single_composer_truth_and_note_triggers_cover_all_eight_languages() -> None:
@@ -3894,58 +3837,6 @@ def test_plain_turn_does_not_add_attachment_block() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Restored from test_language_short_answer.py (commit df0a3e2a^)
-# ---------------------------------------------------------------------------
-
-
-def test_short_english_technical_answer_is_not_language_corruption() -> None:
-    detail = _mixed_script_reply_corruption_detail(
-        "False. The lock is already held.",
-        message="threading.Lock.acquire(blocking=False) 在锁已被占用时返回什么？",
-        response_language="zh-CN",
-    )
-    assert detail is None
-
-
-def test_prose_length_english_is_still_language_corruption() -> None:
-    detail = _mixed_script_reply_corruption_detail(
-        "First identify the host that owns the workspace, then verify one real path.",
-        message="请解释 VS Code remote workspace boundary。",
-        response_language="zh-CN",
-    )
-    assert detail is not None
-    assert "English-only visible prose" in detail
-
-
-# ---------------------------------------------------------------------------
-# Restored from test_mixed_script_noise_sanitization.py (commit df0a3e2a^)
-# ---------------------------------------------------------------------------
-
-
-def test_strip_short_cyrillic_noise_removes_isolated_token_between_english_words() -> None:
-    reply = "Good бк staying tiny and grounded."
-
-    sanitized = _strip_short_cyrillic_noise(
-        reply,
-        message="Help me keep the first training slice very small.",
-    )
-
-    assert sanitized == "Good staying tiny and grounded."
-
-
-def test_strip_short_cyrillic_noise_removes_short_suffix_inside_english_token() -> None:
-    reply = "Once the model clicks, debugging and run confiбн stay more stable."
-
-    sanitized = _strip_short_cyrillic_noise(
-        reply,
-        message="Help me learn VS Code remote workflows first.",
-    )
-
-    assert "бн" not in sanitized
-    assert "confi" in sanitized
-
-
-# ---------------------------------------------------------------------------
 # Restored from test_smart_budget_and_rich_tools.py (commit df0a3e2a^)
 # ---------------------------------------------------------------------------
 
@@ -3996,7 +3887,7 @@ def test_svg_sanitizer_strips_script_and_foreign_object() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_explicit_zh_explanation_uses_a_direct_answer_even_with_guided_defaults(
+def test_explicit_zh_explanation_skips_preflight_probe_and_answers_directly(
     tmp_path: Path,
 ) -> None:
     workspace_id = "workspace-explicit-explanation-priority"
@@ -4057,7 +3948,8 @@ def test_explicit_zh_explanation_uses_a_direct_answer_even_with_guided_defaults(
 
     assert response.status_code == 200, response.text
     payload = response.json()
-    assert language_probe.call_count == 1
+    # No per-turn language probe: the model reply flows straight to the learner.
+    assert language_probe.call_count == 0
     assert coaching_reply.await_args is not None
     assert coaching_reply.await_args.kwargs["answer_mode"] == "direct"
     assert payload["reply"]["content"] == provider_reply

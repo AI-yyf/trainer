@@ -61,6 +61,9 @@ class StreamExecutionState:
     agent_resume_thread: str | None = None
     agent_confidence: str | None = None
     agent_evidence: list[object] | None = None
+    # Wall-clock of the agent turn in milliseconds, from the host's acceptance
+    # of the request to the loop's final event.
+    agent_duration_ms: int | None = None
     agent_tool_events: list[dict[str, object]] = field(default_factory=list)
     agent_steps: list[dict[str, object]] = field(default_factory=list)
     final_agent_meta: dict[str, object] = field(default_factory=dict)

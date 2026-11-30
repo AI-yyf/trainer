@@ -46,6 +46,7 @@ import math
 from dataclasses import dataclass, field
 from typing import Any, AsyncIterator, Awaitable, Callable, NoReturn, cast
 
+from .agent_loop_replies import ReopenedAnswer, joined_reply, suffix_text_events, unstreamed_suffix
 from .harness import (
     DEFAULT_TOOL_OUTPUT_LIMIT,
     OVERFLOW_KEEP_RECENT_TOKENS,
@@ -55,6 +56,8 @@ from .harness import (
     format_tool_result_for_llm,
     is_prompt_too_long_error,
     is_truncated_stop,
+    mark_steerable,
+    mark_steering_unread,
     prepare_next_turn,
     prune_older_tool_results,
     split_tool_result_channels,
@@ -70,6 +73,7 @@ from .harness import (
 from .harness import (
     RECENT_TOOL_KEEP as HARNESS_RECENT_TOOL_KEEP,
 )
+from .learner_code_guard import is_closed_book_turn
 from .provider_service import redact_provider_error
 from .reply_continuity import closing_action_step, visible_next_step
 from .tools import ToolContext, ToolRegistry
@@ -472,32 +476,48 @@ class CoachAgentLoop:
     # ---- non-streaming -----------------------------------------------------
 
     async def run(self, messages: list[dict[str, Any]]) -> AgentRunResult:
+        # An agent turn is steerable while it runs: every model call is
+        # followed by a boundary that reads queued interjections. The window
+        # closes with the turn, whatever way it ends.
+        try:
+            return await self._run_impl(messages)
+        finally:
+            mark_steerable(self.context, False)
+
+    async def _run_impl(self, messages: list[dict[str, Any]]) -> AgentRunResult:
         history: list[dict[str, Any]] = list(messages)
         steps: list[AgentStep] = []
         last_tool_calls_signature: tuple[tuple[str, str], ...] | None = None
         last_tool_results_signature: tuple[tuple[str, str], ...] | None = None
         identical_call_streak = 0
         index = 0
+        reopened: ReopenedAnswer | None = None
+        steered_prefix = ""
         self._prepare_next_turn(history)
         while True:
             if index >= self.max_steps:
+                if reopened is not None:
+                    return self._end_on_reopened_answer(reopened, steps)
                 summary, next_step = _build_step_limit_recovery(
                     steps[-1] if steps else None,
                     context=self.context,
                     response_language=self.context.response_language,
                 )
                 return AgentRunResult(
-                    final_content=_visible_text_from_steps(steps, summary, next_step),
+                    final_content=_visible_after_interjections(steered_prefix, steps, summary, next_step),
                     steps=steps,
                     summary=summary,
                     next_step=next_step,
                     stop_reason="max_steps",
                 )
             tools_schema = self._tools_schema()
+            mark_steerable(self.context, bool(tools_schema) and not is_closed_book_turn(self.context.extra))
             timeout = self._step_timeout_for(index)
             try:
                 response = await self._call_provider(history, tools_schema, timeout)
             except asyncio.TimeoutError:
+                if reopened is not None:
+                    return self._end_on_reopened_answer(reopened, steps)
                 summary, next_step = _build_runtime_failure_recovery(
                     "timeout",
                     context=self.context,
@@ -505,7 +525,7 @@ class CoachAgentLoop:
                     previous_step=steps[-1] if steps else None,
                 )
                 return AgentRunResult(
-                    final_content=_visible_text_from_steps(steps, summary, next_step),
+                    final_content=_visible_after_interjections(steered_prefix, steps, summary, next_step),
                     steps=steps,
                     summary=summary,
                     next_step=next_step,
@@ -514,6 +534,8 @@ class CoachAgentLoop:
                 )
             except Exception as exc:
                 logger.exception("agent_step_failed", extra={"step": index})
+                if reopened is not None:
+                    return self._end_on_reopened_answer(reopened, steps)
                 summary, next_step = _build_runtime_failure_recovery(
                     "provider_error",
                     context=self.context,
@@ -521,7 +543,7 @@ class CoachAgentLoop:
                     previous_step=steps[-1] if steps else None,
                 )
                 return AgentRunResult(
-                    final_content=_visible_text_from_steps(steps, summary, next_step),
+                    final_content=_visible_after_interjections(steered_prefix, steps, summary, next_step),
                     steps=steps,
                     summary=summary,
                     next_step=next_step,
@@ -553,7 +575,28 @@ class CoachAgentLoop:
                 )
             )
 
+            if assistant_text.strip() or tool_calls:
+                # The model has read the interjections and said or did
+                # something about them: from here they are answered.
+                reopened = None
+
             if not tool_calls:
+                steered = drain_steering_messages(self.context)
+                if steered:
+                    # Typed while this answer was being written: the reply is
+                    # not finished until it has taken the interjection in.
+                    append_steering_messages(history, steered)
+                    # What the learner read before typing is part of the reply
+                    # for good, whatever the exchange that follows does.
+                    steered_prefix = joined_reply(steered_prefix, assistant_text)
+                    step.stop_reason = "steered"
+                    reopened = ReopenedAnswer(
+                        text=steered_prefix,
+                        interjections=steered,
+                        previous_step=steps[-2] if len(steps) >= 2 else None,
+                    )
+                    index += 1
+                    continue
                 if assistant_text.strip() and self._continue_required_plan_save(history, steps):
                     step.stop_reason = "formal_plan_save_pending"
                     self._prepare_next_turn(history)
@@ -561,6 +604,10 @@ class CoachAgentLoop:
                     continue
                 if not assistant_text.strip():
                     step.stop_reason = "empty_response"
+                    if reopened is not None:
+                        # The exchange opened by the interjection came back
+                        # empty: the answer before it stands.
+                        return self._end_on_reopened_answer(reopened, steps)
                     summary, next_step = _build_empty_response_recovery(
                         context=self.context,
                         response_language=self.context.response_language,
@@ -574,14 +621,15 @@ class CoachAgentLoop:
                         stop_reason="empty_response",
                     )
                 step.stop_reason = "final"
+                reply = joined_reply(steered_prefix, assistant_text)
                 summary, next_step = _build_completion_continuity(
-                    assistant_text,
+                    reply,
                     context=self.context,
                     response_language=self.context.response_language,
                     previous_step=steps[-2] if len(steps) >= 2 else None,
                 )
                 return AgentRunResult(
-                    final_content=assistant_text,
+                    final_content=reply,
                     steps=steps,
                     summary=summary,
                     next_step=next_step,
@@ -602,7 +650,7 @@ class CoachAgentLoop:
                     response_language=self.context.response_language,
                 )
                 return AgentRunResult(
-                    final_content=_visible_text_from_steps(steps, summary, next_step),
+                    final_content=_visible_after_interjections(steered_prefix, steps, summary, next_step),
                     steps=steps,
                     summary=summary,
                     next_step=next_step,
@@ -635,7 +683,7 @@ class CoachAgentLoop:
                 )
                 step.stop_reason = "coach_finalize"
                 return AgentRunResult(
-                    final_content=visible_reply,
+                    final_content=joined_reply(steered_prefix, visible_reply),
                     steps=steps,
                     summary=finalize_data["summary"],
                     next_step=finalize_data["next_step"],
@@ -661,7 +709,7 @@ class CoachAgentLoop:
                     response_language=self.context.response_language,
                 )
                 return AgentRunResult(
-                    final_content=_visible_text_from_steps(steps, summary, next_step),
+                    final_content=_visible_after_interjections(steered_prefix, steps, summary, next_step),
                     steps=steps,
                     summary=summary,
                     next_step=next_step,
@@ -675,6 +723,15 @@ class CoachAgentLoop:
     # ---- streaming ---------------------------------------------------------
 
     async def run_stream(self, messages: list[dict[str, Any]]) -> AsyncIterator[dict[str, Any]]:
+        try:
+            async for event in self._run_stream_impl(messages):
+                yield event
+        finally:
+            mark_steerable(self.context, False)
+
+    async def _run_stream_impl(
+        self, messages: list[dict[str, Any]]
+    ) -> AsyncIterator[dict[str, Any]]:
         history: list[dict[str, Any]] = list(messages)
         cancel_event = _stream_cancel_event(self.context)
         last_tool_calls_signature: tuple[tuple[str, str], ...] | None = None
@@ -687,6 +744,8 @@ class CoachAgentLoop:
         restart_step: int | None = None  # the step that was restarted in this turn, if any
         restart_hint_budget = 0.0
         turn_showed_text = False
+        reopened: ReopenedAnswer | None = None
+        steered_prefix = ""
 
         def _has_output() -> bool:
             # Late bound on purpose: read the current step's accumulators.
@@ -695,6 +754,9 @@ class CoachAgentLoop:
         self._prepare_next_turn(history)
         while True:
             if index >= self.max_steps:
+                if reopened is not None:
+                    yield self._reopened_answer_final(reopened)
+                    return
                 summary, next_step = _build_step_limit_recovery(
                     previous_step,
                     context=self.context,
@@ -702,7 +764,7 @@ class CoachAgentLoop:
                 )
                 yield {
                     "type": "final",
-                    "content": _visible_text_from_steps(streamed_steps, summary, next_step),
+                    "content": joined_reply(steered_prefix, _visible_text_from_steps(streamed_steps, summary, next_step)),
                     "summary": summary,
                     "next_step": next_step,
                     "stop_reason": "max_steps",
@@ -711,6 +773,7 @@ class CoachAgentLoop:
             if cancel_event is not None and cancel_event.is_set():
                 raise asyncio.CancelledError
             tools_schema = self._tools_schema()
+            mark_steerable(self.context, bool(tools_schema) and not is_closed_book_turn(self.context.extra))
             # Without a tool schema, a provider cannot validly choose a tool
             # path. Preserve true first-token streaming for that direct path.
             stream_direct_text = not tools_schema
@@ -824,6 +887,12 @@ class CoachAgentLoop:
                     }
                     continue
                 except asyncio.TimeoutError as exc:
+                    if reopened is not None and not assistant_text.strip():
+                        # Nothing of the exchange was shown: the answer before
+                        # it stands. Once part of it was read, the cut is the
+                        # reply's own failure, reported as one.
+                        yield self._reopened_answer_final(reopened)
+                        return
                     summary, next_step = _build_runtime_failure_recovery(
                         "timeout",
                         context=self.context,
@@ -833,7 +902,7 @@ class CoachAgentLoop:
                     stalled = isinstance(exc, ProviderStreamStalledError)
                     yield {
                         "type": "final",
-                        "content": assistant_text or _visible_text_from_steps(streamed_steps, summary, next_step),
+                        "content": joined_reply(steered_prefix, assistant_text or _visible_text_from_steps(streamed_steps, summary, next_step)),
                         "summary": summary,
                         "next_step": next_step,
                         "stop_reason": "timeout",
@@ -858,6 +927,11 @@ class CoachAgentLoop:
                         prune_older_tool_results(history, history_char_budget=40_000)
                         continue
                     logger.exception("agent_stream_failed", extra={"step": index})
+                    if reopened is not None and not assistant_text.strip():
+                        # No error frame: the route closes a stream on one,
+                        # and this turn ends on an answer, not on a failure.
+                        yield self._reopened_answer_final(reopened)
+                        return
                     yield {
                         "type": "error",
                         "detail": redact_provider_error(exc),
@@ -871,7 +945,7 @@ class CoachAgentLoop:
                     )
                     yield {
                         "type": "final",
-                        "content": assistant_text,
+                        "content": joined_reply(steered_prefix, assistant_text),
                         "summary": summary,
                         "next_step": next_step,
                         "stop_reason": "provider_error",
@@ -888,7 +962,34 @@ class CoachAgentLoop:
                 )
             )
 
+            if assistant_text.strip() or tool_calls:
+                # The model has read the interjections and said or did
+                # something about them: from here they are answered.
+                reopened = None
+
             if not tool_calls:
+                suffix_events = suffix_text_events(
+                    unstreamed_suffix(assistant_text, streamed_text),
+                    direct=stream_direct_text,
+                    safe=streamed_text_safe,
+                )
+                steered = drain_steering_messages(self.context)
+                if steered:
+                    # Typed while this answer was being written: the reply is
+                    # not finished until it has taken the interjection in.
+                    for event in suffix_events:
+                        yield event
+                    append_steering_messages(history, steered)
+                    # What the learner read before typing is part of the reply
+                    # for good, whatever the exchange that follows does.
+                    steered_prefix = joined_reply(steered_prefix, assistant_text)
+                    reopened = ReopenedAnswer(
+                        text=steered_prefix,
+                        interjections=steered,
+                        previous_step=previous_step,
+                    )
+                    index += 1
+                    continue
                 if assistant_text.strip() and self._continue_required_plan_save(history, streamed_steps):
                     step = AgentStep(index=index, assistant_content=assistant_text,
                                      stop_reason="formal_plan_save_pending")
@@ -898,6 +999,11 @@ class CoachAgentLoop:
                     index += 1
                     continue
                 if not assistant_text.strip():
+                    if reopened is not None:
+                        # The exchange opened by the interjection came back
+                        # empty: the answer before it stands.
+                        yield self._reopened_answer_final(reopened)
+                        return
                     summary, next_step = _build_empty_response_recovery(
                         context=self.context,
                         response_language=self.context.response_language,
@@ -911,46 +1017,20 @@ class CoachAgentLoop:
                         "stop_reason": "empty_response",
                     }
                     return
-                # The provider may omit a tail in its delta sequence and only
-                # include it in the final frame. Emit that suffix exactly
-                # once, preserving the incremental contract for both direct
-                # and tool-capable streams.
-                if not streamed_text:
-                    missing_text = assistant_text
-                elif assistant_text.startswith(streamed_text):
-                    missing_text = assistant_text[len(streamed_text) :]
-                else:
-                    # A provider may normalize whitespace/punctuation on text
-                    # already streamed. Never duplicate the entire reply; only
-                    # emit a genuine unstreamed suffix if present.
-                    stripped_streamed = streamed_text.strip()
-                    stripped_final = assistant_text.strip()
-                    if stripped_streamed and stripped_final.startswith(stripped_streamed):
-                        idx = assistant_text.find(stripped_streamed)
-                        missing_text = (
-                            assistant_text[idx + len(stripped_streamed) :]
-                            if idx >= 0
-                            else ""
-                        )
-                    else:
-                        missing_text = ""
-                if missing_text:
-                    if stream_direct_text:
-                        yield {"type": "text", "delta": missing_text}
-                    else:
-                        event: dict[str, object] = {"type": "text", "delta": missing_text}
-                        if streamed_text_safe:
-                            event["safe_to_stream"] = True
-                        yield event
+                # Emit an unstreamed tail exactly once, preserving the
+                # incremental contract for both direct and tool-capable streams.
+                for event in suffix_events:
+                    yield event
+                reply = joined_reply(steered_prefix, assistant_text)
                 summary, next_step = _build_completion_continuity(
-                    assistant_text,
+                    reply,
                     context=self.context,
                     response_language=self.context.response_language,
                     previous_step=previous_step,
                 )
                 yield {
                     "type": "final",
-                    "content": assistant_text,
+                    "content": reply,
                     "summary": summary,
                     "next_step": next_step,
                     "stop_reason": "completed",
@@ -971,7 +1051,7 @@ class CoachAgentLoop:
                 )
                 yield {
                     "type": "final",
-                    "content": _visible_text_from_steps(streamed_steps, summary, next_step),
+                    "content": joined_reply(steered_prefix, _visible_text_from_steps(streamed_steps, summary, next_step)),
                     "summary": summary,
                     "next_step": next_step,
                     "stop_reason": "no_progress",
@@ -1042,7 +1122,7 @@ class CoachAgentLoop:
                 )
                 yield {
                     "type": "final",
-                    "content": _visible_text_from_steps(streamed_steps + [step], summary, next_step),
+                    "content": joined_reply(steered_prefix, _visible_text_from_steps(streamed_steps + [step], summary, next_step)),
                     "summary": summary,
                     "next_step": next_step,
                     "stop_reason": "no_progress",
@@ -1204,6 +1284,51 @@ class CoachAgentLoop:
             last_provider_input_tokens=self._last_provider_input_tokens,
         )
 
+    # A closed-book turn takes no interjection: whether an answer may be shown
+    # is decided per turn (``decide_turn``), so a reveal phrase typed into one
+    # is refused and goes out as the next turn, where that decision is made.
+
+    def _end_on_reopened_answer(self, reopened: ReopenedAnswer, steps: list[AgentStep]) -> AgentRunResult:
+        """End the turn on a finished answer an interjection reopened.
+
+        The interjection's exchange did not produce a reply, so the learner
+        keeps the answer that was complete, and the interjection is not passed
+        off as addressed.
+        """
+
+        mark_steering_unread(self.context, reopened.interjections)
+        summary, next_step = _build_completion_continuity(
+            reopened.text,
+            context=self.context,
+            response_language=self.context.response_language,
+            previous_step=reopened.previous_step,
+        )
+        return AgentRunResult(
+            final_content=reopened.text,
+            steps=steps,
+            summary=summary,
+            next_step=next_step,
+            stop_reason="completed",
+        )
+
+    def _reopened_answer_final(self, reopened: ReopenedAnswer) -> dict[str, Any]:
+        """The stream's last frame for a turn that ends on a reopened answer."""
+
+        mark_steering_unread(self.context, reopened.interjections)
+        summary, next_step = _build_completion_continuity(
+            reopened.text,
+            context=self.context,
+            response_language=self.context.response_language,
+            previous_step=reopened.previous_step,
+        )
+        return {
+            "type": "final",
+            "content": reopened.text,
+            "summary": summary,
+            "next_step": next_step,
+            "stop_reason": "completed",
+        }
+
     async def _call_provider(
         self,
         history: list[dict[str, Any]],
@@ -1260,6 +1385,40 @@ class CoachAgentLoop:
         cancel_event: asyncio.Event | None = None,
     ) -> tuple[dict[str, Any] | None, Any, list[dict[str, Any]]]:
         events: list[dict[str, Any]] = []
+        if tool_calls and not truncated:
+            # A boundary in its own right: an interjection typed while the
+            # model chose these calls is read before any of them runs — the
+            # model hears it first, instead of the calls (a finalize among
+            # them) ending the reply without it.
+            steered = drain_steering_messages(self.context)
+            if steered:
+                # Every call gets its result first, so the model's turn with
+                # the calls is still answered on the wire — a message between
+                # a tool call and its result is a malformed request — and the
+                # interjection follows, as the next thing the model reads.
+                for call in tool_calls:
+                    skipped_name = str(call.get("name") or "")
+                    skipped_id = str(call.get("id") or skipped_name)
+                    skipped_result = {
+                        "ok": False,
+                        "skipped": True,
+                        "detail": "Skipped because the learner sent a steering message.",
+                    }
+                    events.append(
+                        {"type": "tool_call", "id": skipped_id, "name": skipped_name, "arguments": call.get("arguments")}
+                    )
+                    events.append(
+                        {
+                            "type": "tool_result",
+                            "id": skipped_id,
+                            "name": skipped_name,
+                            "ok": False,
+                            "result": skipped_result,
+                        }
+                    )
+                    history.append(_tool_message(skipped_id, skipped_name, skipped_result))
+                append_steering_messages(history, steered)
+                return None, None, events
         if truncated and tool_calls:
             for call in tool_calls:
                 tool_name = str(call.get("name") or "")
@@ -1440,6 +1599,20 @@ def _shrink_older_tool_history(history: list[dict[str, Any]]) -> None:
         kept_chars=CoachAgentLoop.MAX_KEPT_TOOL_RESULT_CHARS,
         history_char_budget=CoachAgentLoop.MAX_TURN_HISTORY_CHARS,
     )
+
+
+def _visible_after_interjections(
+    prefix: str, steps: list[AgentStep], summary: str | None, next_step: str | None
+) -> str:
+    """What the learner keeps when a turn stops without a final reply.
+
+    An answer an interjection reopened was complete when it was shown: it
+    stays, in front of whatever the steps after it showed, instead of being
+    replaced by a failure notice.
+    """
+
+    later = [step for step in steps if step.stop_reason != "steered"]
+    return joined_reply(prefix, _visible_text_from_steps(later, summary, next_step))
 
 
 def _visible_text_from_steps(

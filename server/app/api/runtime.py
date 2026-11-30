@@ -20,6 +20,7 @@ from uuid import uuid4
 from ..affect.service import AffectService
 from ..core.event_ledger import EVENT_AGENT_TURN_CHECKPOINTED, EventLedgerService
 from ..core.models import (
+    ChatMessage,
     ProjectProvisioning,
     ProviderConfig,
     ResourceIndexRequest,
@@ -485,7 +486,6 @@ class TrainerRuntime:
     # Capability observations are request-gating truth, not provider declarations.
     # Keys include only a serialized provider config and a one-way API-key digest.
     provider_capability_cache: dict[str, dict[str, str]] = field(default_factory=dict)
-    provider_language_integrity_cache: dict[str, dict[str, float]] = field(default_factory=dict)
     workspace_paths: dict[str, str] = field(default_factory=dict)
     workspace_authorities: dict[str, "WorkspaceAuthority"] = field(default_factory=dict)
     library_authorities: dict[str, "WorkspaceAuthority"] = field(default_factory=dict)
@@ -508,6 +508,12 @@ class TrainerRuntime:
     # by ``create_app`` from the sidecar data directory; None in test doubles.
     browser_bridge: "BrowserBridgeService | None" = None
     steer_queues: dict[str, list[str]] = field(default_factory=dict)
+    # Sessions whose running agent loop will read the queue before its next
+    # model call: the only window in which an interjection is accepted, so a
+    # queued one is always read by the turn that accepted it.
+    steerable_sessions: set[str] = field(default_factory=set)
+    # The stream an accepted interjection was typed against, for its record.
+    steer_stream_ids: dict[str, str] = field(default_factory=dict)
     sandbox_operation_log: dict[str, dict[str, Any]] = field(default_factory=dict)
     requested_workspace_files: dict[str, list[str]] = field(default_factory=dict)
     generated_images: dict[str, dict[str, Any]] = field(default_factory=dict)
@@ -538,6 +544,21 @@ class TrainerRuntime:
                 yield
             finally:
                 _HELD_SESSION_LOCKS.reset(token)
+                # A turn that never reached a loop boundary — the plain lane
+                # has none — or one that broke off, must not hand an unread
+                # interjection to the next turn of this session behind the
+                # learner's back. It stays in the transcript, marked unread, so
+                # nothing typed is lost and the order is the truth. Done under
+                # the lock, before another turn can take it over.
+                with self._steer_guard:
+                    self.steerable_sessions.discard(key)
+                unread = self.drain_steer_messages(key)
+                self.record_steered_messages(key, unread, consumed=False)
+
+    def is_turn_in_flight(self, session_id: str | None) -> bool:
+        """Whether a turn currently holds this session's lock."""
+        key = str(session_id or "").strip()
+        return bool(key) and self._is_session_locked(key)
 
     def enqueue_steer_message(self, session_id: str, text: str) -> bool:
         key = str(session_id or "").strip()
@@ -547,6 +568,94 @@ class TrainerRuntime:
         with self._steer_guard:
             self.steer_queues.setdefault(key, []).append(cleaned)
         return True
+
+    def set_steerable(self, session_id: str, steerable: bool) -> None:
+        """The agent loop's running tool batch will read the queue before its
+        next model call; only then is an interjection accepted."""
+        key = str(session_id or "").strip()
+        if not key:
+            return
+        with self._steer_guard:
+            if steerable:
+                self.steerable_sessions.add(key)
+            else:
+                self.steerable_sessions.discard(key)
+
+    def accepts_steer(self, session_id: str | None) -> bool:
+        """Whether a turn holds this session and is inside a window that reads the queue."""
+        key = str(session_id or "").strip()
+        if not key:
+            return False
+        with self._steer_guard:
+            steerable = key in self.steerable_sessions
+        return steerable and self._is_session_locked(key)
+
+    def note_steer_stream(self, session_id: str, stream_id: str) -> None:
+        key = str(session_id or "").strip()
+        stream = str(stream_id or "").strip()
+        if not key or not stream:
+            return
+        with self._steer_guard:
+            self.steer_stream_ids[key] = stream
+
+    def record_steered_messages(self, session_id: str, texts: list[str], *, consumed: bool) -> None:
+        """Write interjections into the transcript, in order, from the loop's own thread.
+
+        A consumed one was read before the reply continued; an unread one was
+        accepted but the turn ended first, and says so instead of pretending
+        the reply saw it.
+        """
+        key = str(session_id or "").strip()
+        state = dict.get(self.sessions, key)
+        if state is None:
+            return
+        with self._steer_guard:
+            stream_id = self.steer_stream_ids.pop(key, "")
+        written = False
+        for text in texts:
+            cleaned = str(text or "").strip()
+            if not cleaned:
+                continue
+            state.snapshot.messages.append(
+                ChatMessage(
+                    id=f"message-{uuid4().hex[:10]}",
+                    role="user",
+                    content=cleaned,
+                    timestamp=datetime.now(UTC),
+                    metadata={"steer": True, "consumed": consumed, "stream_id": stream_id or None},
+                )
+            )
+            written = True
+        if written:
+            self.save_session_state(key)
+
+    def mark_steered_unread(self, session_id: str, texts: list[str]) -> None:
+        """Interjections the turn read, but that no reply followed.
+
+        The reply ended on the answer that came before them, so they must not
+        read as addressed. They stay in the transcript, in order, as written.
+        """
+        key = str(session_id or "").strip()
+        state = dict.get(self.sessions, key)
+        if state is None:
+            return
+        pending = {str(text or "").strip() for text in texts if str(text or "").strip()}
+        flipped = False
+        for message in reversed(state.snapshot.messages):
+            if not pending:
+                break
+            content = str(message.content or "").strip()
+            if (
+                message.role == "user"
+                and message.metadata.get("steer") is True
+                and message.metadata.get("consumed") is True
+                and content in pending
+            ):
+                message.metadata["consumed"] = False
+                pending.discard(content)
+                flipped = True
+        if flipped:
+            self.save_session_state(key)
 
     def remember_requested_workspace_file(self, workspace_id: str | None, path: str) -> None:
         key = str(workspace_id or "").strip()
@@ -588,8 +697,7 @@ class TrainerRuntime:
         if not key:
             return []
         with self._steer_guard:
-            queued = self.steer_queues.get(key) or []
-            self.steer_queues[key] = []
+            queued = self.steer_queues.pop(key, None) or []
         return [str(item).strip() for item in queued if str(item).strip()]
 
     def _is_session_locked(self, session_id: str) -> bool:
@@ -627,9 +735,6 @@ class TrainerRuntime:
                 config=self.provider_config,
                 api_key=self.provider_api_key,
             )
-        bind_integrity = getattr(self.provider_service, "bind_language_integrity_store", None)
-        if callable(bind_integrity):
-            bind_integrity(self._language_integrity_bucket_for)
         if self.research_repository is not None:
             self.research_service = ResearchOrchestratorService(
                 repository=self.research_repository,
@@ -1772,22 +1877,6 @@ class TrainerRuntime:
             self.register_workspace_path(context.context_id, updated.project_path)
         return updated
 
-    def _language_integrity_bucket_for(
-        self,
-        provider_config: ProviderConfig | None,
-        api_key: str | None,
-    ) -> dict[str, float]:
-        key = _provider_capability_cache_key(provider_config, api_key)
-        bucket = self.provider_language_integrity_cache.get(key)
-        if bucket is None:
-            bucket = {}
-            self.provider_language_integrity_cache[key] = bucket
-            if len(self.provider_language_integrity_cache) > 32:
-                oldest_key = next(iter(self.provider_language_integrity_cache))
-                if oldest_key != key:
-                    self.provider_language_integrity_cache.pop(oldest_key, None)
-        return bucket
-
     def overlay_last_test_on_service(self, provider_service: ProviderService) -> ProviderService:
         """Stamp last-test capability truth onto a live ProviderService.
 
@@ -1795,9 +1884,6 @@ class TrainerRuntime:
         connection test must overlay that pin on the default runtime service
         used by coach send and generate-card, not only on a cache clone.
         """
-        bind_integrity = getattr(provider_service, "bind_language_integrity_store", None)
-        if callable(bind_integrity):
-            bind_integrity(self._language_integrity_bucket_for)
         config = getattr(provider_service, "_config", None)
         api_key = getattr(provider_service, "_api_key", None)
         states = self.provider_capability_cache.get(
@@ -1952,22 +2038,6 @@ class TrainerRuntime:
                 states["vision_probe_version"] = VISION_PROBE_VERSION
             states["verified_at"] = datetime.now(UTC).isoformat()
         # Failed/unknown/never must not leave sibling transport keys marking tools ready.
-        error_category = str(
-            (result.get("error_category") if isinstance(result, dict) else getattr(result, "error_category", ""))
-            or ""
-        ).strip().lower()
-        if not live_ok or error_category == "language_corruption":
-            base_url, model, api_key_fingerprint = _provider_capability_transport_markers(
-                provider_config, api_key
-            )
-            for integrity_key in list(self.provider_language_integrity_cache):
-                if api_key_fingerprint and api_key_fingerprint not in integrity_key:
-                    continue
-                if base_url and base_url not in integrity_key:
-                    continue
-                if model and model not in integrity_key:
-                    continue
-                self.provider_language_integrity_cache.pop(integrity_key, None)
         if not live_ok:
             base_url, model, api_key_fingerprint = _provider_capability_transport_markers(
                 provider_config, api_key

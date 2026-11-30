@@ -137,7 +137,6 @@ _GUIDED_LANE_CONTINUATION_PATTERN = re.compile(
 
 PROVIDER_REPLY_STOP_REASONS = {
     "invalid_key_or_permission",
-    "language_corruption",
     "model_unsupported",
     "model_not_found",
     "malformed_response",
@@ -161,7 +160,6 @@ DETERMINISTIC_LANE_SCENARIOS = {
 NON_LEARNING_RECOVERY_STOP_REASONS = {
     *PROVIDER_REPLY_STOP_REASONS,
     "empty_response",
-    "language_corruption_recovered",
     "max_steps",
     "no_progress",
     "provider_error",
@@ -170,6 +168,9 @@ NON_LEARNING_RECOVERY_STOP_REASONS = {
 GUIDED_SEQUENCE_SCENARIOS = {"remote_workspace", "debug_loop", "function_guidance"}
 
 _STREAM_STATUS_PHASES = {
+    # The turn runs the agent loop, which reads queued learner
+    # interjections (/session/steer) between its steps.
+    "agent_loop",
     "preparing_context",
     "requesting_model",
     "model_reasoning",

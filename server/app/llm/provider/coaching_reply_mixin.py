@@ -23,23 +23,18 @@ from ..coaching_first_turn import (
 from ..coaching_patches import (
     _build_empty_reply_override,
     _compose_principle_followthrough_patch,
-    _compose_scaffold_paragraphs,
-    _scaffold_next_step,
     _structured_view_visible_reply_needs_repair,
 )
 from ..coaching_recovery import (
     _GUIDED_DOMAIN_SCENARIOS,
     _build_active_view_recovery_override,
-    _build_language_corruption_recovery_override,
     _coaching_active_view_name,
     _localized_text,
     _prefers_chinese,
     _trim_sentence,
 )
 from ..coaching_replies import (
-    _extract_next_step_hint_text,
     _fresh_lane_marker_map,
-    _prefer_structured_next_step,
     _reply_has_guided_lane_signal,
     _stream_holdback_chars,
     _strip_fresh_lane_cross_lane_carryover,
@@ -55,15 +50,11 @@ from ..coaching_reply_drafts import (
     _guided_domain_empty_reply,
     _reanchor_visible_reply_to_current_request,
     _reply_needs_first_turn_reframe,
-    _scaffold_close,
     _should_preserve_visible_reply,
     _strip_generic_lane_prompt_artifacts,
 )
 from ..coaching_scaffold import (
     _learner_file_name,
-    _scaffold_anchor,
-    _scaffold_diagnosis,
-    _scaffold_teaching_note,
 )
 from ..learner_code_guard import (
     LearnerCode,
@@ -83,16 +74,12 @@ from ..prompts import (
 from ..prompts import (
     extract_coaching_context,
     infer_learner_signal,
-    normalize_answer_policy,
 )
 from ..provider_protocols import (
     normalize_provider_response,
 )
 from ..reply_continuity import visible_next_step
 from ..vision_challenge import build_vision_challenge as _real_build_vision_challenge
-from .assessment import (
-    _as_mapping,
-)
 from .context_budget import (
     DEFAULT_COACHING_MAX_OUTPUT_TOKENS,
 )
@@ -102,15 +89,6 @@ from .context_budget import (
 from .errors import (
     ContextBudgetExhaustedError,
     ProviderRuntimeResponseError,
-)
-from .language_probes import (
-    _LANGUAGE_PROBE_VARIANTS as _LANGUAGE_PROBE_VARIANTS,
-)
-from .language_probes import (
-    _NATURAL_LANGUAGE_PROBE_FRAGMENTS as _NATURAL_LANGUAGE_PROBE_FRAGMENTS,
-)
-from .language_probes import (
-    _NATURAL_LANGUAGE_PROBE_PROMPT as _NATURAL_LANGUAGE_PROBE_PROMPT,
 )
 from .model_catalog import (
     _ANTHROPIC_MODELS_PAGE_SIZE as _ANTHROPIC_MODELS_PAGE_SIZE,
@@ -143,10 +121,6 @@ from .streaming import (
 )
 from .text import (
     ReasoningBlockFilter,
-    _contains_cjk,
-    _mixed_script_reply_corruption_detail,
-    _strip_short_cyrillic_noise,
-    _wrong_language_cjk_reply_detail,
 )
 
 
@@ -186,19 +160,16 @@ class CoachingReplyMixin:
         _create_chat_completion: Any
         _detail_from_category: Any
         _effective_output_token_budget: Any
-        _escalated_chat_budget: Any
+        _escalated_reply_budget: Any
         _get_client: Any
         _plain_completion_uses_agent_binding: Any
         _prepare_context_budget: Any
         _record_last_reply_failure: Any
         _record_last_reply_override: Any
-        _record_reply_language_corruption: Any
         _resolve_model: Any
         _smart_coaching_history_budget: Any
-        clear_language_integrity_success: Any
         clear_last_reply_state: Any
         has_usable_credential: Any
-        mark_language_integrity_success: Any
         peek_last_reply_failure: Any
         provider_failure_reply: Any
         recommended_generation_max_tokens: Any
@@ -216,16 +187,7 @@ class CoachingReplyMixin:
     ) -> str:
         self.clear_last_reply_state()
         if not self.has_usable_credential():
-            if not profile:
-                return self._missing_api_key_reply(response_language)
-            return self._missing_api_key_reply_with_scaffold(
-                profile,
-                message,
-                current_file=current_file,
-                response_language=response_language,
-                answer_mode=answer_mode,
-                coach_context=coach_context,
-            )
+            return self._missing_api_key_reply(response_language)
         if not profile:
             return self._onboarding_reply(response_language)
         return await self._llm_reply(
@@ -301,14 +263,13 @@ class CoachingReplyMixin:
                     allow_local_empty_fallback=True,
                 )
             except ProviderRuntimeResponseError as exc:
-                # Reasoning-first models can exhaust the coaching budget on
-                # hidden reasoning (truncated_or_empty). Escalate once before
-                # falling back; nothing visible was produced yet.
+                # Hidden reasoning can exhaust the coaching budget
+                # (truncated_or_empty). Retry once before falling back; nothing
+                # visible was produced yet. With no escalation headroom left
+                # the same generous budget is retried once for transient cuts.
                 if getattr(exc, "provider_error_category", None) != "truncated_or_empty":
                     raise
-                escalated = self._escalated_chat_budget(max_tokens)
-                if escalated is None:
-                    raise
+                escalated = self._escalated_reply_budget(max_tokens) or max_tokens
                 logger.warning(
                     "[provider] coaching reply truncated; retrying once with max_tokens=%s",
                     escalated,
@@ -365,15 +326,7 @@ class CoachingReplyMixin:
                 model_supported=model_supported,
                 error=exc,
             )
-            return self._error_reply_with_scaffold(
-                exc=exc,
-                profile=profile,
-                message=message,
-                current_file=current_file,
-                response_language=response_language,
-                answer_mode=answer_mode,
-                coach_context=coach_context,
-            )
+            return self._error_reply(exc, response_language=response_language)
 
     def finalize_coaching_reply(
         self,
@@ -501,75 +454,9 @@ class CoachingReplyMixin:
                 coach_context=coach_context,
             )
 
-        raw_reply_corruption_detail = _mixed_script_reply_corruption_detail(
-            reply,
-            message=message,
-            response_language=response_language,
-        )
-        if raw_reply_corruption_detail:
-            self.clear_language_integrity_success(
-                message=message,
-                response_language=response_language,
-            )
-            self._record_reply_language_corruption(raw_reply_corruption_detail)
-            recovery_override = _build_language_corruption_recovery_override(
-                message,
-                current_file=current_file,
-                coach_context=coach_context,
-                response_language=response_language,
-            )
-            if isinstance(recovery_override, dict):
-                reply_override = str(recovery_override.get("reply") or "").strip()
-                if reply_override:
-                    return reply_override
-            return self.provider_failure_reply(
-                "language_corruption",
-                raw_reply_corruption_detail,
-                response_language,
-            )
-
-        reply = _strip_short_cyrillic_noise(reply, message=message)
-        reply_corruption_detail = _mixed_script_reply_corruption_detail(
-            reply,
-            message=message,
-            response_language=response_language,
-        )
-        if reply_corruption_detail:
-            self.clear_language_integrity_success(
-                message=message,
-                response_language=response_language,
-            )
-            self._record_reply_language_corruption(reply_corruption_detail)
-            recovery_override = _build_language_corruption_recovery_override(
-                message,
-                current_file=current_file,
-                coach_context=coach_context,
-                response_language=response_language,
-            )
-            if isinstance(recovery_override, dict):
-                reply_override = str(recovery_override.get("reply") or "").strip()
-                if reply_override:
-                    return reply_override
-            return self.provider_failure_reply(
-                "language_corruption",
-                reply_corruption_detail,
-                response_language,
-            )
-        if _prefers_chinese(response_language):
-            if _contains_cjk(reply):
-                self.mark_language_integrity_success(
-                    message=message,
-                    response_language=response_language,
-                )
-        elif reply.strip() and not _wrong_language_cjk_reply_detail(
-            reply,
-            message=message,
-            response_language=response_language,
-        ):
-            self.mark_language_integrity_success(
-                message=message,
-                response_language=response_language,
-            )
+        # Mixed-script heuristics no longer intercept coaching replies: a
+        # legitimate zh/EN mixed answer used to be discarded wholesale as
+        # "corruption". The model's visible text is shown as it was written.
 
         if _should_preserve_visible_reply(
             message,
@@ -816,21 +703,6 @@ class CoachingReplyMixin:
         if not reply:
             return reply
 
-        if _mixed_script_reply_corruption_detail(
-            reply,
-            message=message,
-            response_language=response_language,
-        ):
-            return reply
-
-        reply = _strip_short_cyrillic_noise(reply, message=message)
-        if _mixed_script_reply_corruption_detail(
-            reply,
-            message=message,
-            response_language=response_language,
-        ):
-            return reply
-
         if _should_preserve_visible_reply(
             message,
             answer_mode=answer_mode,
@@ -1019,133 +891,6 @@ class CoachingReplyMixin:
             "Tell me which lane is closest right now: implementing an idea, adapting an existing project, or shaping the training thread first."
         )
 
-    def _scaffold_reply(
-        self,
-        profile: UserProfile,
-        message: str,
-        current_file: dict[str, object] | None = None,
-        response_language: str | None = None,
-        answer_mode: str | None = None,
-        coach_context: dict[str, Any] | None = None,
-    ) -> str:
-        chinese = _prefers_chinese(response_language)
-        mode = normalize_answer_policy(answer_mode or profile.answer_policy)
-        context = extract_coaching_context(message, current_file, coach_context)
-        scenario = str(context.get("scenario", "idea_implementation"))
-        learner_signal = str(context.get("learner_signal", infer_learner_signal(message, current_file)))
-        file_path = context.get("file_path")
-        diagnostics_count = int(context.get("diagnostics_count", 0) or 0)
-        current_focus = str(context.get("current_focus") or "").strip()
-        recent_wins = [str(item) for item in context.get("recent_wins", []) if str(item).strip()]
-        weak_spots = [str(item) for item in context.get("weak_spots", []) if str(item).strip()]
-        due_reviews = context.get("due_reviews", [])
-        review_rhythm = str(context.get("review_rhythm") or "").strip()
-        teaching_observations = [
-            str(item) for item in context.get("teaching_observations", []) if str(item).strip()
-        ]
-        coach_defaults = _as_mapping(context.get("coach_defaults")) or {}
-        summary = str(context.get("thread_summary") or context.get("summary") or "").strip()
-        next_step_hint = _extract_next_step_hint_text(
-            context.get("thread_next_step") or context.get("resume_hint") or context.get("next_step_hint")
-        )
-        teaching_decision = _as_mapping(context.get("teaching_decision")) or {}
-        tone_decision = _as_mapping(context.get("tone_decision")) or {}
-        implementation_guide = (
-            context.get("implementation_guide") if isinstance(context.get("implementation_guide"), dict) else {}
-        )
-        adaptation_guide = (
-            context.get("project_adaptation_guide")
-            if isinstance(context.get("project_adaptation_guide"), dict)
-            else context.get("adaptation_guide")
-            if isinstance(context.get("adaptation_guide"), dict)
-            else {}
-        )
-        principle_note = (
-            context.get("principle_notes")
-            if isinstance(context.get("principle_notes"), dict)
-            else context.get("principle_note")
-            if isinstance(context.get("principle_note"), dict)
-            else {}
-        )
-        project_ideas = [
-            item for item in context.get("project_ideas", []) if isinstance(item, dict)
-        ] if isinstance(context.get("project_ideas"), list) else []
-        exercise_prompt = (
-            context.get("exercise_prompt") if isinstance(context.get("exercise_prompt"), dict) else {}
-        )
-        verbosity_bias = str(tone_decision.get("verbosity_bias") or "medium").strip()
-        tone_name = str(tone_decision.get("tone") or "").strip()
-
-        goal_line = profile.long_term_goal or (profile.long_term_goals[0] if profile.long_term_goals else "")
-        anchor = _scaffold_anchor(
-            scenario=scenario,
-            goal=goal_line,
-            file_path=str(file_path) if file_path else None,
-            current_focus=current_focus,
-            chinese=chinese,
-        )
-        diagnosis = _scaffold_diagnosis(
-            scenario=scenario,
-            learner_signal=learner_signal,
-            diagnostics_count=diagnostics_count,
-            weak_spots=weak_spots,
-            teaching_observations=teaching_observations,
-            summary=summary,
-            teaching_decision_reason=str(teaching_decision.get("reason") or "").strip(),
-            chinese=chinese,
-        )
-        next_step = _scaffold_next_step(
-            scenario=scenario,
-            mode=mode,
-            learner_signal=learner_signal,
-            file_path=str(file_path) if file_path else None,
-            weak_spots=weak_spots,
-            next_step_hint=_prefer_structured_next_step(
-                scenario=scenario,
-                next_step_hint=next_step_hint,
-                implementation_guide=implementation_guide,
-                adaptation_guide=adaptation_guide,
-                principle_note=principle_note,
-                project_ideas=project_ideas,
-                exercise_prompt=exercise_prompt,
-            ),
-            chinese=chinese,
-        )
-        teaching_note = _scaffold_teaching_note(
-            scenario=scenario,
-            mode=mode,
-            recent_wins=recent_wins,
-            weak_spots=weak_spots,
-            due_reviews=due_reviews,
-            review_rhythm=review_rhythm,
-            coach_defaults=coach_defaults,
-            tone_name=tone_name,
-            verbosity_bias=verbosity_bias,
-            chinese=chinese,
-        )
-        close = _scaffold_close(
-            learner_signal=learner_signal,
-            mode=mode,
-            verbosity_bias=verbosity_bias,
-            chinese=chinese,
-        )
-
-        paragraphs = _compose_scaffold_paragraphs(
-            scenario=scenario,
-            mode=mode,
-            learner_signal=learner_signal,
-            anchor=anchor,
-            diagnosis=diagnosis,
-            next_step=next_step,
-            teaching_note=teaching_note,
-            close=close,
-            chinese=chinese,
-        )
-        resolved = [part for part in paragraphs if part.strip()]
-        if verbosity_bias == "short":
-            resolved = resolved[:3]
-        return "\n\n".join(resolved)
-
     def _onboarding_reply(self, response_language: str | None = None) -> str:
         if _prefers_chinese(response_language):
             return (
@@ -1183,57 +928,10 @@ class CoachingReplyMixin:
             f"Error: {redact_provider_error(exc, api_key=self._api_key)}"
         )
 
-    def _error_reply_with_scaffold(
-        self,
-        *,
-        exc: Exception,
-        profile: UserProfile,
-        message: str,
-        current_file: dict[str, object] | None = None,
-        response_language: str | None = None,
-        answer_mode: str | None = None,
-        coach_context: dict[str, Any] | None = None,
-    ) -> str:
-        error_line = self._error_reply(exc, response_language=response_language).strip()
-        scaffold = self._scaffold_reply(
-            profile,
-            message,
-            current_file=current_file,
-            response_language=response_language,
-            answer_mode=answer_mode,
-            coach_context=coach_context,
-        ).strip()
-        if not scaffold:
-            return error_line
-        return f"{error_line}\n\n{scaffold}"
-
     def _missing_api_key_reply(self, response_language: str | None = None) -> str:
         if _prefers_chinese(response_language):
             return "还没有设置可用的 API 密钥。请到设置里填写模型服务和密钥，然后就可以开始对话。"
         return "Trainer cannot start working yet because there is no usable API key. Save a large-model provider and API key in Settings, then I can properly start coaching."
-
-    def _missing_api_key_reply_with_scaffold(
-        self,
-        profile: UserProfile,
-        message: str,
-        *,
-        current_file: dict[str, object] | None = None,
-        response_language: str | None = None,
-        answer_mode: str | None = None,
-        coach_context: dict[str, Any] | None = None,
-    ) -> str:
-        missing_key_line = self._missing_api_key_reply(response_language=response_language).strip()
-        scaffold = self._scaffold_reply(
-            profile,
-            message,
-            current_file=current_file,
-            response_language=response_language,
-            answer_mode=answer_mode,
-            coach_context=coach_context,
-        ).strip()
-        if not scaffold:
-            return missing_key_line
-        return f"{missing_key_line}\n\n{scaffold}"
 
     def _fallback_empty_reply(
         self,
@@ -1280,18 +978,6 @@ class CoachingReplyMixin:
         )
         if guided_lane_reply:
             return guided_lane_reply
-
-        if profile is not None:
-            scaffold = self._scaffold_reply(
-                profile,
-                message,
-                current_file=current_file,
-                response_language=response_language,
-                answer_mode=answer_mode,
-                coach_context=coach_context,
-            ).strip()
-            if scaffold:
-                return scaffold
 
         file_path = _learner_file_name(str(current_file.get("path") or "")) if current_file else None
         if file_path:
@@ -1355,7 +1041,7 @@ class CoachingReplyMixin:
                 # so non-reasoning models never pay for it.
                 if getattr(exc, "provider_error_category", None) != "truncated_or_empty":
                     raise
-                escalated = self._escalated_chat_budget(effective_max_tokens)
+                escalated = self._escalated_reply_budget(effective_max_tokens)
                 if escalated is None:
                     raise
                 logger.warning(
@@ -1468,34 +1154,34 @@ class CoachingReplyMixin:
                         finish_reason = "stop"
                         yield recovered_json_text
             if not raw_content.strip():
-                # Nothing visible was emitted, so an escalated retry cannot
-                # duplicate content: recover reasoning-first truncation here
-                # instead of surfacing an empty/failed stream.
-                escalated = self._escalated_chat_budget(max_tokens)
-                if escalated is not None:
-                    logger.warning(
-                        "[provider] empty stream; retrying once with max_tokens=%s",
-                        escalated,
+                # Nothing visible was emitted, so a retry cannot duplicate
+                # content: recover hidden-reasoning truncation here instead of
+                # surfacing an empty/failed stream. Without escalation headroom
+                # the same generous budget is retried once.
+                escalated = self._escalated_reply_budget(max_tokens) or max_tokens
+                logger.warning(
+                    "[provider] empty stream; retrying once with max_tokens=%s",
+                    escalated,
+                )
+                try:
+                    retry_response, _ = await self._create_chat_completion(
+                        client=self._get_client(),
+                        model=model,
+                        messages=messages,
+                        temperature=temperature,
+                        max_tokens=escalated,
                     )
-                    try:
-                        retry_response, _ = await self._create_chat_completion(
-                            client=self._get_client(),
-                            model=model,
-                            messages=messages,
-                            temperature=temperature,
-                            max_tokens=escalated,
-                        )
-                        retry_text = _require_provider_runtime_response(
-                            "openai_chat_completions",
-                            retry_response,
-                            api_key=self._api_key,
-                        )
-                    except Exception as exc:  # noqa: BLE001 - fall through to the honest error
-                        logger.debug("Suppressed exception in coaching_reply_mixin: %s", exc)
-                        retry_text = ""
-                    if retry_text.strip():
-                        raw_content = retry_text
-                        yield retry_text
+                    retry_text = _require_provider_runtime_response(
+                        "openai_chat_completions",
+                        retry_response,
+                        api_key=self._api_key,
+                    )
+                except Exception as exc:  # noqa: BLE001 - fall through to the honest error
+                    logger.debug("Suppressed exception in coaching_reply_mixin: %s", exc)
+                    retry_text = ""
+                if retry_text.strip():
+                    raw_content = retry_text
+                    yield retry_text
             _require_provider_runtime_response(
                 "openai_chat_completions",
                 {
@@ -1686,17 +1372,7 @@ async def _provider_service_coaching_reply_stream(
         coach_context.get("stream_cancel_event") if isinstance(coach_context, dict) else None
     )
     if not self.has_usable_credential():
-        if not profile:
-            yield self._missing_api_key_reply(response_language)
-            return
-        yield self._missing_api_key_reply_with_scaffold(
-            profile,
-            message,
-            current_file=current_file,
-            response_language=response_language,
-            answer_mode=answer_mode,
-            coach_context=coach_context,
-        )
+        yield self._missing_api_key_reply(response_language)
         return
     if not profile:
         yield self._onboarding_reply(response_language)
@@ -1760,49 +1436,10 @@ async def _provider_service_coaching_reply_stream(
                 cancel_event=cancel_event,
             ):
                 raw_content += chunk
-                if any("\u0370" <= ch <= "\u0e7f" for ch in chunk):
-                    reply_corruption_detail = _mixed_script_reply_corruption_detail(
-                        raw_content[-256:],
-                        message=message,
-                        response_language=response_language,
-                    )
-                    if reply_corruption_detail:
-                        self._record_reply_language_corruption(reply_corruption_detail)
-                        if not yielded_visible:
-                            recovery_override = _build_language_corruption_recovery_override(
-                                message,
-                                current_file=current_file,
-                                coach_context=coach_context,
-                                response_language=response_language,
-                            )
-                            if isinstance(recovery_override, dict):
-                                reply_override = str(recovery_override.get("reply") or "").strip()
-                                if reply_override:
-                                    yield reply_override
-                        return
                 safe_prefix = emitter.push(raw_content)
                 if safe_prefix:
                     yielded_visible = True
                     yield safe_prefix
-            reply_corruption_detail = _mixed_script_reply_corruption_detail(
-                raw_content,
-                message=message,
-                response_language=response_language,
-            )
-            if reply_corruption_detail:
-                self._record_reply_language_corruption(reply_corruption_detail)
-                if not yielded_visible:
-                    recovery_override = _build_language_corruption_recovery_override(
-                        message,
-                        current_file=current_file,
-                        coach_context=coach_context,
-                        response_language=response_language,
-                    )
-                    if isinstance(recovery_override, dict):
-                        reply_override = str(recovery_override.get("reply") or "").strip()
-                        if reply_override:
-                            yield reply_override
-                return
             rest = emitter.finish(raw_content)
             if rest:
                 yielded_visible = True
@@ -1883,26 +1520,6 @@ async def _provider_service_coaching_reply_stream(
                 if not text:
                     continue
                 raw_content += text
-                if any("\u0370" <= ch <= "\u0e7f" for ch in text):
-                    reply_corruption_detail = _mixed_script_reply_corruption_detail(
-                        raw_content[-256:],
-                        message=message,
-                        response_language=response_language,
-                    )
-                    if reply_corruption_detail:
-                        self._record_reply_language_corruption(reply_corruption_detail)
-                        if not yielded_visible:
-                            recovery_override = _build_language_corruption_recovery_override(
-                                message,
-                                current_file=current_file,
-                                coach_context=coach_context,
-                                response_language=response_language,
-                            )
-                            if isinstance(recovery_override, dict):
-                                reply_override = str(recovery_override.get("reply") or "").strip()
-                                if reply_override:
-                                    yield reply_override
-                        return
                 safe_prefix = emitter.push(raw_content)
                 if safe_prefix:
                     yielded_visible = True
@@ -1923,25 +1540,6 @@ async def _provider_service_coaching_reply_stream(
                     raw_content = recovered_json_text
                     emitter.restart()
                     finish_reason = "stop"
-        reply_corruption_detail = _mixed_script_reply_corruption_detail(
-            raw_content,
-            message=message,
-            response_language=response_language,
-        )
-        if reply_corruption_detail:
-            self._record_reply_language_corruption(reply_corruption_detail)
-            if not yielded_visible:
-                recovery_override = _build_language_corruption_recovery_override(
-                    message,
-                    current_file=current_file,
-                    coach_context=coach_context,
-                    response_language=response_language,
-                )
-                if isinstance(recovery_override, dict):
-                    reply_override = str(recovery_override.get("reply") or "").strip()
-                    if reply_override:
-                        yield reply_override
-            return
         def stream_response() -> dict[str, Any]:
             return {"choices": [{"message": {"content": raw_content}, "finish_reason": finish_reason}]}
 
@@ -1951,48 +1549,39 @@ async def _provider_service_coaching_reply_stream(
         if not yielded_visible and (assessment.truncated or not raw_content.strip()):
             # The held-back prefix has not been emitted. A single retry can
             # replace it without duplicating text in the learner's reply.
-            escalated = self._escalated_chat_budget(max_tokens)
-            if escalated is not None:
-                if cancel_event is not None and cancel_event.is_set():
-                    raise asyncio.CancelledError
-                logger.warning(
-                    "[provider] coaching stream %s; retrying once with max_tokens=%s",
-                    assessment.outcome, escalated,
+            escalated = self._escalated_reply_budget(max_tokens) or max_tokens
+            if cancel_event is not None and cancel_event.is_set():
+                raise asyncio.CancelledError
+            logger.warning(
+                "[provider] coaching stream %s; retrying once with max_tokens=%s",
+                assessment.outcome, escalated,
+            )
+            try:
+                retry_response, _ = await _await_provider_stream_with_cancellation(
+                    self._create_chat_completion(
+                        client=client,
+                        model=model,
+                        messages=messages,
+                        temperature=0.7,
+                        max_tokens=escalated,
+                    ),
+                    cancel_event,
                 )
-                try:
-                    retry_response, _ = await _await_provider_stream_with_cancellation(
-                        self._create_chat_completion(
-                            client=client,
-                            model=model,
-                            messages=messages,
-                            temperature=0.7,
-                            max_tokens=escalated,
-                        ),
-                        cancel_event,
-                    )
-                    retry_text = _require_provider_runtime_response(
-                        "openai_chat_completions",
-                        retry_response,
-                        api_key=self._api_key,
-                        allow_local_empty_fallback=True,
-                    )
-                except Exception as exc:  # noqa: BLE001 - fall through to the honest error
-                    logger.debug("Suppressed exception in coaching_reply_mixin: %s", exc)
-                    retry_text = ""
-                if retry_text.strip():
-                    raw_content = retry_text
-                    emitter.restart()
-                    # The recovered reply is complete: the original stream's
-                    # truncated finish_reason must not mark it as truncated.
-                    finish_reason = "stop"
-                    retry_corruption = _mixed_script_reply_corruption_detail(
-                        raw_content,
-                        message=message,
-                        response_language=response_language,
-                    )
-                    if retry_corruption:
-                        self._record_reply_language_corruption(retry_corruption)
-                        return
+                retry_text = _require_provider_runtime_response(
+                    "openai_chat_completions",
+                    retry_response,
+                    api_key=self._api_key,
+                    allow_local_empty_fallback=True,
+                )
+            except Exception as exc:  # noqa: BLE001 - fall through to the honest error
+                logger.debug("Suppressed exception in coaching_reply_mixin: %s", exc)
+                retry_text = ""
+            if retry_text.strip():
+                raw_content = retry_text
+                emitter.restart()
+                # The recovered reply is complete: the original stream's
+                # truncated finish_reason must not mark it as truncated.
+                finish_reason = "stop"
         _require_provider_runtime_response(
             "openai_chat_completions",
             stream_response(),
@@ -2056,12 +1645,4 @@ async def _provider_service_coaching_reply_stream(
             model_supported=model_supported,
             error=exc,
         )
-        yield self._error_reply_with_scaffold(
-            exc=exc,
-            profile=profile,
-            message=message,
-            current_file=current_file,
-            response_language=response_language,
-            answer_mode=answer_mode,
-            coach_context=coach_context,
-        )
+        yield self._error_reply(exc, response_language=response_language)

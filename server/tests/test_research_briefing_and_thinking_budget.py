@@ -74,7 +74,9 @@ def test_desired_output_token_budget_grants_headroom_for_thinking_models() -> No
         capabilities=CapabilityFlags(chat=True, streaming=True, thinking=False),
     )
     plain_svc = ProviderService(config=plain_cfg, api_key="sk-test")
-    assert plain_svc._desired_output_token_budget(prefer_configured_output=True) == 1024
+    # A generous visible-answer default replaced the old 1024 cap: normal
+    # teaching replies are never truncated by the runtime itself.
+    assert plain_svc._desired_output_token_budget(prefer_configured_output=True) == 16384
 
 
 def test_chat_completion_scales_small_max_tokens_for_thinking_models(

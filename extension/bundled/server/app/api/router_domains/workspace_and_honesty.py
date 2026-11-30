@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 from pathlib import Path
+from uuid import uuid4
 
 from fastapi import HTTPException
 
@@ -421,6 +422,62 @@ class WorkspaceAndHonestyDomainMixin(RouterDomainBase):
                 self.runtime.sessions[restored.session_id] = restored
                 return restored.session_id, restored
         return None, None
+
+    def fork_session(
+        self, *, session_id: str, workspace_id: str, anchor_message_id: str | None
+    ) -> SessionState | None:
+        """Branch a conversation for a side question.
+
+        The branch is a session of its own that carries this conversation's
+        history up to and including the anchored message (the whole history
+        when no message is named). The main line is left exactly as it was, so
+        following a side question never rewrites what was said before.
+        """
+        resolved_session_id, state = self.resolve_session_history_state(
+            session_id=session_id, workspace_id=workspace_id
+        )
+        # Never branch a different conversation than the one that was named.
+        if state is None or resolved_session_id != session_id:
+            return None
+        snapshot = state.snapshot.model_copy(deep=True)
+        branched_earlier = False
+        if anchor_message_id:
+            anchor_index = next(
+                (
+                    index
+                    for index, message in enumerate(snapshot.messages)
+                    if message.id == anchor_message_id
+                ),
+                None,
+            )
+            if anchor_index is None:
+                return None
+            branched_earlier = anchor_index + 1 < len(snapshot.messages)
+            snapshot.messages = snapshot.messages[: anchor_index + 1]
+        if branched_earlier:
+            # What the main line decided after that message does not describe
+            # the branch: a closed-book assessment opened three turns later must
+            # not lock a side question asked from an earlier point. Workspace
+            # state (plan, memory, profile) is the same for both and stays.
+            snapshot.teaching_decision = None
+            snapshot.tone_decision = None
+            snapshot.affect_state = None
+            snapshot.exercise_prompt = None
+        snapshot.parent_session_id = resolved_session_id
+        snapshot.branch_anchor_message_id = (
+            snapshot.messages[-1].id if snapshot.messages else None
+        )
+        snapshot.session_history_restored = True
+        branch_id = f"session-{uuid4().hex[:10]}"
+        branch = SessionState(
+            session_id=branch_id,
+            workspace_id=state.workspace_id,
+            workspace_name=state.workspace_name,
+            snapshot=snapshot,
+        )
+        self.runtime.sessions[branch_id] = branch
+        self.runtime.save_session_state(branch_id)
+        return branch
 
     def summarize_session_state(self, state: object) -> str:
         snapshot = getattr(state, "snapshot", None)
@@ -1136,6 +1193,14 @@ class WorkspaceAndHonestyDomainMixin(RouterDomainBase):
             item["latest_user_message"] = str(latest_user_message.get("content") or "").strip()
         if latest_assistant_message is not None:
             item["latest_assistant_message"] = str(latest_assistant_message.get("content") or "").strip()
+        # A branch names the conversation and the message it was asked from.
+        if isinstance(snapshot, dict):
+            parent_session_id = str(snapshot.get("parentSessionId") or snapshot.get("parent_session_id") or "").strip()
+            if parent_session_id:
+                item["parent_session_id"] = parent_session_id
+                item["branch_anchor_message_id"] = str(
+                    snapshot.get("branchAnchorMessageId") or snapshot.get("branch_anchor_message_id") or ""
+                ).strip() or None
         return item
 
     def read_agent_checkpoint_or_raise(self, 

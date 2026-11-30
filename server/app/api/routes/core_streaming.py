@@ -98,6 +98,9 @@ async def _consume_agentic_coach_events(
     agent_context["session_id"] = state.session_id
     agent_context["stream_cancel_event"] = core.domain.stream_cancellation_events.get(stream_id)
 
+    # Said once, before the first model call: this turn can be steered while it
+    # runs, because the loop reads the session's steer queue at every boundary.
+    yield core.domain.stream_status_event("agent_loop", stream_id)
     async for event in coaching_service.coaching_reply_agentic_stream(
         profile,
         request.message,
@@ -207,6 +210,8 @@ async def _consume_agentic_coach_events(
                 if isinstance(event.get("evidence"), list)
                 else None
             )
+            if st.stream_started_at:
+                st.agent_duration_ms = max(0, int((time.perf_counter() - st.stream_started_at) * 1000))
         elif event_type == "error":
             if event.get("terminal") is False:
                 continue
@@ -552,7 +557,6 @@ async def _run_non_coach_prepared_turn_stream(
     prepared_saved_answer_mode = str(
         preparation.get("saved_answer_mode") or saved_answer_mode
     ).strip()
-    language_corruption_detected = bool(preparation.get("language_corruption_detected"))
     st.provider_failure_detected = bool(preparation.get("provider_failure_detected"))
 
     st.model_requested_at = time.perf_counter()
@@ -640,6 +644,7 @@ async def _run_non_coach_prepared_turn_stream(
                 "evidence": st.agent_evidence,
                 "steps": st.agent_steps,
                 "tool_events": st.agent_tool_events,
+                "duration_ms": st.agent_duration_ms,
                 "agentic": True,
             },
         )
@@ -691,7 +696,7 @@ async def _run_non_coach_prepared_turn_stream(
         )
         or st.final_agent_meta
     )
-    if not language_corruption_detected and not st.provider_failure_detected:
+    if not st.provider_failure_detected:
         _schedule_background_tail(
             core.domain.persist_external_references_as_background,
             workspace_id=workspace_id,

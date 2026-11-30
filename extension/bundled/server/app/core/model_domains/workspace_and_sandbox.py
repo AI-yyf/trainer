@@ -101,7 +101,6 @@ class ProviderTestRequest(BaseModel):
 
     provider: ProviderConfig
     api_key: str | None = Field(default=None, alias="apiKey")
-    probe_message: str | None = Field(default=None, alias="probeMessage")
     response_language: str | None = Field(default=None, alias="responseLanguage")
 
 

@@ -26,13 +26,7 @@ from app.llm.agent_binding import (
 from app.llm.agent_loop import AgentProvider, CoachAgentLoop
 from app.llm.harness import compact_history
 from app.llm.provider.capability import _allows_keyless_local_provider
-from app.llm.provider.text import (
-    _allows_cjk_response_language,
-    _looks_like_input_corruption_reply,
-    _looks_like_mojibake_text,
-    _unexpected_cjk_corruption_fragments,
-    _wrong_language_cjk_reply_detail,
-)
+from app.llm.provider.text import _looks_like_mojibake_text
 from app.llm.provider.thinking import (
     clamp_anthropic_thinking_budget,
     learned_param_repairs,
@@ -313,20 +307,9 @@ def test_context_budget_and_harness_preserve_system_messages_and_tool_call_pairs
             assert history[idx - 1].get("tool_calls")
 
 
-def test_text_helpers_fences_japanese_mojibake_and_encoding_qa() -> None:
-    assert _allows_cjk_response_language("ja-JP") is True
-    assert _wrong_language_cjk_reply_detail(
-        "こんにちは、今日は関数を学びます。", response_language="ja-JP"
-    ) is None
-    # Code fences containing CJK inside an English reply must not trigger corruption.
-    en_with_fence = "Here is an example:\n```python\n# 中文注释：打印问候\nprint('你好世界')\n```\nRun it."
-    assert _unexpected_cjk_corruption_fragments(en_with_fence, response_language="en-US") == []
-
+def test_text_helpers_flag_garbled_text_only() -> None:
     assert _looks_like_mojibake_text("这是一个包含锟字的单独测试") is False
     assert _looks_like_mojibake_text("乱码示例：锟斤拷 烫烫烫") is True
-    assert _looks_like_input_corruption_reply(
-        "What is mojibake and why do garbled characters appear when decoding UTF-8 as Latin-1?"
-    ) is False
 
 
 @pytest.mark.asyncio

@@ -7,7 +7,7 @@ instead of hiding 45 names inside a 25k-line function.
 
 from __future__ import annotations
 
-import asyncio
+import time
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal, cast
@@ -40,7 +40,6 @@ from ...core.workspace_snapshot_overlay import (
 from ...llm.prompts import infer_coaching_scenario as infer_message_coaching_scenario
 from .._helpers import (
     localized_text,
-    looks_like_mojibake_text,
     supported_response_language,
 )
 from ..router_support import (
@@ -99,100 +98,6 @@ def build_session_response(deps: CoachSupportDeps,
             and response_scenario == "general"
         ):
             response_scenario = agent_scenario
-        latest_user_message = ""
-        for message in reversed(snapshot_for_response.messages):
-            role = str(getattr(message, "role", "") or "").strip().lower()
-            if role != "user":
-                continue
-            latest_user_message = str(getattr(message, "content", "") or "").strip()
-            if latest_user_message:
-                break
-        short_continuation_request = latest_user_message in {
-            "continue",
-            "Continue",
-            "\u7ee7\u7eed",
-            "\u8bf7\u7ee7\u7eed",
-            "\u7ee7\u7eed\u5427",
-            "\u63a5\u7740",
-            "\u4e0b\u4e00\u6b65",
-        } or deps.message_requests_lane_continuation(latest_user_message)
-        if (
-            str(agent_meta.get("stop_reason") or "").strip() == "language_corruption"
-            and short_continuation_request
-        ):
-            continuation_active_thread = None
-            if isinstance(coach_turn_data, dict):
-                coach_context = coach_turn_data.get("coach_context")
-                if isinstance(coach_context, dict) and isinstance(coach_context.get("active_thread"), dict):
-                    continuation_active_thread = coach_context.get("active_thread")
-            continuation_scenario = response_scenario
-            if continuation_scenario == "general":
-                continuation_scenario = deps.active_thread_scenario_value(
-                    continuation_active_thread or snapshot_for_response.memory.active_thread
-                ) or response_scenario
-            if continuation_scenario and continuation_scenario != "general":
-                response_scenario = continuation_scenario
-            current_next_step = deps.strip_visible_next_step_prefix(agent_meta.get("next_step") or "")
-            repaired_next_step = current_next_step
-            if looks_like_mojibake_text(current_next_step):
-                repaired_next_step = ""
-            if deps.continuation_step_needs_local_repair(current_next_step) or deps.generic_guided_review_fallback_needs_repair(current_next_step):
-                repaired_next_step = deps.resolve_local_continuation_step(
-                    snapshot=snapshot_for_response,
-                    coach_turn=coach_turn_data if isinstance(coach_turn_data, dict) else {},
-                    fallback_next_step=current_next_step,
-                )
-            if deps.continuation_step_needs_local_repair(repaired_next_step) or deps.generic_guided_review_fallback_needs_repair(repaired_next_step):
-                repaired_next_step = deps.extract_lane_continuation_step(current_next_step)
-            if deps.continuation_step_needs_local_repair(repaired_next_step) or deps.generic_guided_review_fallback_needs_repair(repaired_next_step):
-                repaired_next_step = deps.local_continuation_step_for_scenario(
-                    response_scenario,
-                    request.response_language,
-                )
-            if repaired_next_step and repaired_next_step != current_next_step:
-                repaired_summary = str(agent_meta.get("summary") or "").strip()
-                repaired_blocker = str(agent_meta.get("blocker") or repaired_summary).strip()
-                repaired_teaching_note = localized_text(
-                    "Keep the same learning lane. When a short continuation is corrupted, resume from the saved thread locally and verify the next visible move.",
-                    "\u7ee7\u7eed\u7559\u5728\u540c\u4e00\u6761\u5b66\u4e60\u4e3b\u7ebf\u91cc\u3002\u5f53\u77ed continuation \u88ab\u7834\u574f\u65f6\uff0c\u5148\u4ece\u5df2\u4fdd\u5b58\u7684 thread \u5728\u672c\u5730\u7eed\u4e0a\uff0c\u518d\u9a8c\u8bc1\u4e0b\u4e00\u4e2a\u53ef\u89c1\u52a8\u4f5c\u3002",
-                    request.response_language,
-                )
-                repaired_resume_thread = localized_text(
-                    f"Continue the saved coaching thread. Next: {repaired_next_step}",
-                    f"\u7ee7\u7eed\u6cbf\u7740\u5df2\u4fdd\u5b58\u7684\u4e3b\u7ebf\u63a8\u8fdb\u3002\u4e0b\u4e00\u6b65\uff1a{repaired_next_step}",
-                    request.response_language,
-                )
-                agent_meta = dict(agent_meta)
-                agent_meta["next_step"] = repaired_next_step
-                agent_meta["resume_thread"] = repaired_resume_thread
-                agent_meta["teaching_note"] = repaired_teaching_note
-                if response_scenario and response_scenario != "general":
-                    agent_meta["scenario"] = response_scenario
-                reply_content = localized_text(
-                    f"{repaired_summary}\n\nThe provider did not preserve this short continuation cleanly, so Trainer resumed the saved thread locally instead of repeating the provider setup blocker.\n\nNext step: {repaired_next_step}",
-                    f"{repaired_summary}\n\nprovider \u6ca1\u6709\u7a33\u5b9a\u4fdd\u7559\u8fd9\u6761\u5f88\u77ed\u7684 continuation\uff0c\u6240\u4ee5 Trainer \u5148\u6309\u5df2\u4fdd\u5b58\u7684\u4e3b\u7ebf\u5728\u672c\u5730\u7eed\u4e0a\uff0c\u4e0d\u518d\u91cd\u590d provider \u914d\u7f6e\u963b\u585e\u3002\n\n\u4e0b\u4e00\u6b65\uff1a{repaired_next_step}",
-                    request.response_language,
-                )
-                if snapshot_for_response.coaching_state:
-                    snapshot_for_response.coaching_state = snapshot_for_response.coaching_state.model_copy(
-                        update={
-                            "summary": repaired_summary,
-                            "next_step": repaired_next_step,
-                            "resume_thread": repaired_resume_thread,
-                        }
-                    )
-                if isinstance(coach_turn_data, dict):
-                    coach_turn_data = deps.merge_agent_finalize_into_coach_turn(
-                        {
-                            **coach_turn_data,
-                            "scenario": response_scenario,
-                        },
-                        summary=repaired_summary,
-                        next_step=repaired_next_step,
-                        blocker=repaired_blocker,
-                        resume_thread=repaired_resume_thread,
-                        teaching_note=repaired_teaching_note,
-                    )
     refreshed_coach_turn_data = coach_turn_data
     if isinstance(coach_turn_data, dict):
         original_coach_context = (
@@ -827,7 +732,6 @@ async def execute_turn(deps: CoachSupportDeps,
     assistant_content = ""
     learner_signal = deps.infer_learner_signal(request.message, getattr(request, "current_file", None))
     agent_meta: dict[str, object] = {}
-    language_corruption_detected = False
     provider_failure_detected = False
 
     if request.intent == "coach" and provider_live_usable:
@@ -898,126 +802,112 @@ async def execute_turn(deps: CoachSupportDeps,
             if guided_training_prefers_local_reply
             else None
         )
-        preflight_language_probe = await asyncio.to_thread(
-            deps.detect_provider_language_corruption,
-            coaching_service,
-            message=request.message,
-            response_language=request.response_language,
-            coach_context=dict(coach_turn["coach_context"]),
-        )
-        if preflight_language_probe is not None:
-            language_corruption_detected = True
-            coach_turn = deps.extract_coach_turn_payload(
-                deps.isolate_preflight_language_corruption_turn(
-                    deps.coach_turn_mapping(coach_turn),
-                    message=request.message,
-                    current_file=request.current_file.model_dump() if request.current_file else None,
-                )
-            )
-            assistant_content, updated_coach_turn, agent_meta = deps.apply_language_corruption_override(
-                coaching_service=coaching_service,
-                snapshot=state.snapshot,
+        if guided_training_local_reply is not None:
+            assistant_content, updated_coach_turn, agent_meta = deps.apply_guided_training_visible_fallback(
                 coach_turn=deps.coach_turn_mapping(coach_turn),
-                message=request.message,
-                response_language=request.response_language,
-                allow_guided_recovery=False,
+                fallback=guided_training_local_reply,
             )
             coach_turn = deps.extract_coach_turn_payload(updated_coach_turn)
-            deps.ensure_explicit_training_card_after_language_block(
-                state=state,
-                message=request.message,
-                current_file=request.current_file,
+        elif use_agent_loop and not guided_training_prefers_local_reply:
+            agent_context = dict(coach_turn["coach_context"])
+            agent_context["__runtime__"] = deps.runtime
+            agent_context["workspace_id"] = workspace_id
+            agent_context["session_id"] = state.session_id
+            _stamp_library_sandbox_work(agent_context, request, payload)
+            agent_started_at = time.perf_counter()
+            agent_outcome = await coaching_service.coaching_reply_agentic(
+                profile,
+                request.message,
+                request.current_file.model_dump() if request.current_file else None,
                 response_language=request.response_language,
-                fallback_scenario=str(coach_turn.get("scenario") or scenario),
-                force_training_card=(
-                    deps.auto_preference_requests_training_card(
-                        request.message,
-                        requested_scenario=str(coach_turn.get("scenario") or scenario),
-                        requested_answer_mode=raw_requested_answer_mode,
-                        saved_answer_mode=saved_answer_mode,
-                        profile=profile,
-                    )
-                    or deps.auto_lane_learn_first_force_training_card(
-                        request.message,
-                        requested_scenario=str(coach_turn.get("scenario") or scenario),
-                        requested_answer_mode=raw_requested_answer_mode,
-                        saved_answer_mode=saved_answer_mode,
-                        profile=profile,
-                    )
-            ),
-            provider_service_override=coaching_service,
-        )
-            scenario = str(coach_turn.get("scenario") or scenario)
-            agent_meta["scenario"] = scenario
-        else:
-            if guided_training_local_reply is not None:
-                assistant_content, updated_coach_turn, agent_meta = deps.apply_guided_training_visible_fallback(
-                    coach_turn=deps.coach_turn_mapping(coach_turn),
-                    fallback=guided_training_local_reply,
-                )
-                coach_turn = deps.extract_coach_turn_payload(updated_coach_turn)
-            elif use_agent_loop and not guided_training_prefers_local_reply:
-                agent_context = dict(coach_turn["coach_context"])
-                agent_context["__runtime__"] = deps.runtime
-                agent_context["workspace_id"] = workspace_id
-                agent_context["session_id"] = state.session_id
-                _stamp_library_sandbox_work(agent_context, request, payload)
-                agent_outcome = await coaching_service.coaching_reply_agentic(
-                    profile,
-                    request.message,
-                    request.current_file.model_dump() if request.current_file else None,
+                answer_mode=request.answer_mode,
+                coach_context=agent_context,
+                attachments=attachments_payload,
+                protocol=getattr(coaching_service._config, "protocol", None) if coaching_service._config else None,
+                history=deps.build_conversation_history(
+                    state.snapshot.messages,
+                    active_view=request.active_view,
+                    drop_latest_user=True,
+                ),
+            )
+            assistant_content = str(agent_outcome.get("content") or "").strip()
+            agent_resume_thread = str(agent_outcome.get("resume_thread") or "").strip()
+            if not agent_resume_thread:
+                agent_resume_thread = deps.build_resume_thread_text(
+                    str(agent_outcome.get("summary") or "").strip(),
+                    str(agent_outcome.get("next_step") or "").strip(),
                     response_language=request.response_language,
-                    answer_mode=request.answer_mode,
-                    coach_context=agent_context,
-                    attachments=attachments_payload,
-                    protocol=getattr(coaching_service._config, "protocol", None) if coaching_service._config else None,
-                    history=deps.build_conversation_history(
-                        state.snapshot.messages,
-                        active_view=request.active_view,
-                        drop_latest_user=True,
-                    ),
                 )
-                assistant_content = str(agent_outcome.get("content") or "").strip()
-                agent_resume_thread = str(agent_outcome.get("resume_thread") or "").strip()
-                if not agent_resume_thread:
-                    agent_resume_thread = deps.build_resume_thread_text(
-                        str(agent_outcome.get("summary") or "").strip(),
-                        str(agent_outcome.get("next_step") or "").strip(),
+            agent_meta = {
+                "stop_reason": agent_outcome.get("stop_reason"),
+                "summary": agent_outcome.get("summary"),
+                "next_step": agent_outcome.get("next_step"),
+                "decision": agent_outcome.get("decision"),
+                "blocker": agent_outcome.get("blocker"),
+                "teaching_note": agent_outcome.get("teaching_note"),
+                "resume_thread": agent_resume_thread,
+                "confidence": agent_outcome.get("confidence"),
+                "evidence": agent_outcome.get("evidence"),
+                "steps": agent_outcome.get("steps", []),
+                "tool_events": agent_outcome.get("tool_events", []),
+                "duration_ms": max(0, int((time.perf_counter() - agent_started_at) * 1000)),
+                "fell_back": bool(agent_outcome.get("fell_back")),
+                "recovered_stop_reason": agent_outcome.get("recovered_stop_reason"),
+                "agentic": True,
+            }
+            deps.apply_attachment_delivery_metadata(agent_meta, agent_outcome)
+            original_agent_stop_reason = str(agent_outcome.get("stop_reason") or "").strip()
+            local_sequence_fallback = deps.build_local_sequence_visible_fallback(
+                coach_context=dict(coach_turn["coach_context"]),
+                response_language=request.response_language,
+            )
+            force_local_sequence = bool(
+                local_sequence_fallback is not None
+                and (
+                    original_agent_stop_reason == "empty_response"
+                    or not deps.reply_explicitly_lists_prepared_sequence(
+                        assistant_content,
+                        coach_context=dict(coach_turn["coach_context"]),
+                    )
+                )
+            )
+            if force_local_sequence and local_sequence_fallback is not None:
+                assistant_content = local_sequence_fallback["reply"]
+                coaching_service.clear_last_reply_override()
+                agent_meta["summary"] = (
+                    agent_meta.get("summary") or local_sequence_fallback["summary"]
+                )
+                agent_meta["next_step"] = (
+                    agent_meta.get("next_step") or local_sequence_fallback["next_step"]
+                )
+                agent_meta["teaching_note"] = (
+                    agent_meta.get("teaching_note") or local_sequence_fallback["teaching_note"]
+                )
+                if not str(agent_meta.get("resume_thread") or "").strip():
+                    agent_meta["resume_thread"] = local_sequence_fallback["resume_thread"]
+                if original_agent_stop_reason == "empty_response":
+                    agent_meta["fell_back"] = True
+                    agent_meta["recovered_stop_reason"] = original_agent_stop_reason
+                    agent_meta["stop_reason"] = "completed"
+                else:
+                    agent_meta["grounded_sequence_enforced"] = True
+                agent_meta["local_sequence_fallback"] = True
+            elif not assistant_content:
+                if local_sequence_fallback is None:
+                    assistant_content = await coaching_service.coaching_reply(
+                        profile,
+                        request.message,
+                        request.current_file.model_dump() if request.current_file else None,
                         response_language=request.response_language,
+                        answer_mode=request.answer_mode,
+                        coach_context=dict(coach_turn["coach_context"]),
+                        history=deps.build_conversation_history(
+                            state.snapshot.messages,
+                            active_view=request.active_view,
+                            drop_latest_user=True,
+                        ),
                     )
-                agent_meta = {
-                    "stop_reason": agent_outcome.get("stop_reason"),
-                    "summary": agent_outcome.get("summary"),
-                    "next_step": agent_outcome.get("next_step"),
-                    "decision": agent_outcome.get("decision"),
-                    "blocker": agent_outcome.get("blocker"),
-                    "teaching_note": agent_outcome.get("teaching_note"),
-                    "resume_thread": agent_resume_thread,
-                    "confidence": agent_outcome.get("confidence"),
-                    "evidence": agent_outcome.get("evidence"),
-                    "steps": agent_outcome.get("steps", []),
-                    "tool_events": agent_outcome.get("tool_events", []),
-                    "fell_back": bool(agent_outcome.get("fell_back")),
-                    "recovered_stop_reason": agent_outcome.get("recovered_stop_reason"),
-                    "agentic": True,
-                }
-                deps.apply_attachment_delivery_metadata(agent_meta, agent_outcome)
-                original_agent_stop_reason = str(agent_outcome.get("stop_reason") or "").strip()
-                local_sequence_fallback = deps.build_local_sequence_visible_fallback(
-                    coach_context=dict(coach_turn["coach_context"]),
-                    response_language=request.response_language,
-                )
-                force_local_sequence = bool(
-                    local_sequence_fallback is not None
-                    and (
-                        original_agent_stop_reason == "empty_response"
-                        or not deps.reply_explicitly_lists_prepared_sequence(
-                            assistant_content,
-                            coach_context=dict(coach_turn["coach_context"]),
-                        )
-                    )
-                )
-                if force_local_sequence and local_sequence_fallback is not None:
+                else:
                     assistant_content = local_sequence_fallback["reply"]
                     coaching_service.clear_last_reply_override()
                     agent_meta["summary"] = (
@@ -1031,209 +921,132 @@ async def execute_turn(deps: CoachSupportDeps,
                     )
                     if not str(agent_meta.get("resume_thread") or "").strip():
                         agent_meta["resume_thread"] = local_sequence_fallback["resume_thread"]
-                    if original_agent_stop_reason == "empty_response":
-                        agent_meta["fell_back"] = True
-                        agent_meta["recovered_stop_reason"] = original_agent_stop_reason
-                        agent_meta["stop_reason"] = "completed"
-                    else:
-                        agent_meta["grounded_sequence_enforced"] = True
-                    agent_meta["local_sequence_fallback"] = True
-                elif not assistant_content:
-                    if local_sequence_fallback is None:
-                        assistant_content = await coaching_service.coaching_reply(
-                            profile,
-                            request.message,
-                            request.current_file.model_dump() if request.current_file else None,
-                            response_language=request.response_language,
-                            answer_mode=request.answer_mode,
-                            coach_context=dict(coach_turn["coach_context"]),
-                            history=deps.build_conversation_history(
-                                state.snapshot.messages,
-                                active_view=request.active_view,
-                                drop_latest_user=True,
-                            ),
-                        )
-                    else:
-                        assistant_content = local_sequence_fallback["reply"]
-                        coaching_service.clear_last_reply_override()
-                        agent_meta["summary"] = (
-                            agent_meta.get("summary") or local_sequence_fallback["summary"]
-                        )
-                        agent_meta["next_step"] = (
-                            agent_meta.get("next_step") or local_sequence_fallback["next_step"]
-                        )
-                        agent_meta["teaching_note"] = (
-                            agent_meta.get("teaching_note") or local_sequence_fallback["teaching_note"]
-                        )
-                        if not str(agent_meta.get("resume_thread") or "").strip():
-                            agent_meta["resume_thread"] = local_sequence_fallback["resume_thread"]
-                    agent_meta["fell_back"] = True
-                    if original_agent_stop_reason == "empty_response":
-                        agent_meta["recovered_stop_reason"] = original_agent_stop_reason
-                        agent_meta["stop_reason"] = "completed"
-                    agent_meta["local_sequence_fallback"] = local_sequence_fallback is not None
-                updated_coach_turn = deps.merge_agent_finalize_into_coach_turn(
-                    deps.coach_turn_mapping(coach_turn),
-                    summary=agent_outcome.get("summary")
-                    or (local_sequence_fallback or {}).get("summary"),
-                    next_step=agent_outcome.get("next_step")
-                    or (local_sequence_fallback or {}).get("next_step"),
-                    blocker=agent_outcome.get("blocker"),
-                    resume_thread=agent_resume_thread
-                    or (local_sequence_fallback or {}).get("resume_thread"),
-                    decision=agent_outcome.get("decision"),
-                    teaching_note=agent_outcome.get("teaching_note")
-                    or (local_sequence_fallback or {}).get("teaching_note"),
-                    confidence=agent_outcome.get("confidence"),
-                    evidence=agent_outcome.get("evidence"),
-                )
-                coach_turn = deps.extract_coach_turn_payload(updated_coach_turn)
-            else:
-                assistant_content = await coaching_service.coaching_reply(
-                    profile,
-                    request.message,
-                    request.current_file.model_dump() if request.current_file else None,
-                    response_language=request.response_language,
-                    answer_mode=request.answer_mode,
-                    coach_context=dict(coach_turn["coach_context"]),
-                    history=deps.build_conversation_history(
-                        state.snapshot.messages,
-                        active_view=request.active_view,
-                        drop_latest_user=True,
-                    ),
-                )
-            provider_empty_reply_override = deps.consume_provider_empty_reply_override(
+                agent_meta["fell_back"] = True
+                if original_agent_stop_reason == "empty_response":
+                    agent_meta["recovered_stop_reason"] = original_agent_stop_reason
+                    agent_meta["stop_reason"] = "completed"
+                agent_meta["local_sequence_fallback"] = local_sequence_fallback is not None
+            updated_coach_turn = deps.merge_agent_finalize_into_coach_turn(
+                deps.coach_turn_mapping(coach_turn),
+                summary=agent_outcome.get("summary")
+                or (local_sequence_fallback or {}).get("summary"),
+                next_step=agent_outcome.get("next_step")
+                or (local_sequence_fallback or {}).get("next_step"),
+                blocker=agent_outcome.get("blocker"),
+                resume_thread=agent_resume_thread
+                or (local_sequence_fallback or {}).get("resume_thread"),
+                decision=agent_outcome.get("decision"),
+                teaching_note=agent_outcome.get("teaching_note")
+                or (local_sequence_fallback or {}).get("teaching_note"),
+                confidence=agent_outcome.get("confidence"),
+                evidence=agent_outcome.get("evidence"),
+            )
+            coach_turn = deps.extract_coach_turn_payload(updated_coach_turn)
+        else:
+            assistant_content = await coaching_service.coaching_reply(
+                profile,
+                request.message,
+                request.current_file.model_dump() if request.current_file else None,
+                response_language=request.response_language,
+                answer_mode=request.answer_mode,
+                coach_context=dict(coach_turn["coach_context"]),
+                history=deps.build_conversation_history(
+                    state.snapshot.messages,
+                    active_view=request.active_view,
+                    drop_latest_user=True,
+                ),
+            )
+        provider_empty_reply_override = deps.consume_provider_empty_reply_override(
+            coaching_service=coaching_service,
+            snapshot=state.snapshot,
+            coach_turn=deps.coach_turn_mapping(coach_turn),
+            response_language=request.response_language,
+            assistant_content=assistant_content,
+        )
+        if provider_empty_reply_override is not None:
+            provider_failure_detected = True
+            assistant_content, updated_coach_turn, override_meta = provider_empty_reply_override
+            coach_turn = deps.extract_coach_turn_payload(updated_coach_turn)
+            agent_meta.update(override_meta)
+        else:
+            provider_failure_override = deps.consume_provider_reply_failure_override(
                 coaching_service=coaching_service,
                 snapshot=state.snapshot,
                 coach_turn=deps.coach_turn_mapping(coach_turn),
+                message=request.message,
                 response_language=request.response_language,
-                assistant_content=assistant_content,
+                workspace_id=state.workspace_id,
             )
-            if provider_empty_reply_override is not None:
+            if provider_failure_override is not None:
                 provider_failure_detected = True
-                assistant_content, updated_coach_turn, override_meta = provider_empty_reply_override
+                assistant_content, updated_coach_turn, override_meta = provider_failure_override
                 coach_turn = deps.extract_coach_turn_payload(updated_coach_turn)
                 agent_meta.update(override_meta)
-            else:
-                provider_failure_override = deps.consume_provider_reply_failure_override(
-                    coaching_service=coaching_service,
-                    snapshot=state.snapshot,
-                    coach_turn=deps.coach_turn_mapping(coach_turn),
-                    message=request.message,
-                    response_language=request.response_language,
-                    workspace_id=state.workspace_id,
-                )
-                if provider_failure_override is not None:
-                    provider_failure_detected = True
-                    assistant_content, updated_coach_turn, override_meta = provider_failure_override
-                    coach_turn = deps.extract_coach_turn_payload(updated_coach_turn)
-                    agent_meta.update(override_meta)
-                elif not language_corruption_detected and coaching_service.detect_language_corruption(
-                    message=request.message,
-                    reply=assistant_content,
-                    response_language=request.response_language,
-                ):
-                    language_corruption_detected = True
-                    assistant_content, updated_coach_turn, override_meta = deps.apply_language_corruption_override(
-                        coaching_service=coaching_service,
-                        snapshot=state.snapshot,
-                        coach_turn=deps.coach_turn_mapping(coach_turn),
-                        message=request.message,
-                        response_language=request.response_language,
-                        reply_corruption=True,
-                    )
-                    coach_turn = deps.extract_coach_turn_payload(updated_coach_turn)
-                    deps.ensure_explicit_training_card_after_language_block(
-                        state=state,
-                        message=request.message,
-                        current_file=request.current_file,
-                        response_language=request.response_language,
-                        fallback_scenario=str(coach_turn.get("scenario") or scenario),
-                        force_training_card=(
-                            deps.auto_preference_requests_training_card(
-                                request.message,
-                                requested_scenario=str(coach_turn.get("scenario") or scenario),
-                                requested_answer_mode=raw_requested_answer_mode,
-                                saved_answer_mode=saved_answer_mode,
-                                profile=profile,
-                            )
-                            or deps.auto_lane_learn_first_force_training_card(
-                                request.message,
-                                requested_scenario=str(coach_turn.get("scenario") or scenario),
-                                requested_answer_mode=raw_requested_answer_mode,
-                                saved_answer_mode=saved_answer_mode,
-                                profile=profile,
-                            )
-                        ),
-                        provider_service_override=coaching_service,
-                    )
-                    scenario = str(coach_turn.get("scenario") or scenario)
-                    agent_meta.update(override_meta)
-            if not provider_failure_detected:
-                resource_contract_fallback = None
-                if deps.grounded_resource_contract_needs_repair(
-                    assistant_content,
+        if not provider_failure_detected:
+            resource_contract_fallback = None
+            if deps.grounded_resource_contract_needs_repair(
+                assistant_content,
+                coach_context=dict(coach_turn["coach_context"]),
+            ):
+                resource_contract_fallback = deps.build_grounded_resource_contract_visible_fallback(
+                    workspace_id=workspace_id,
                     coach_context=dict(coach_turn["coach_context"]),
-                ):
-                    resource_contract_fallback = deps.build_grounded_resource_contract_visible_fallback(
-                        workspace_id=workspace_id,
-                        coach_context=dict(coach_turn["coach_context"]),
-                        agent_meta=agent_meta,
-                        response_language=request.response_language,
-                    )
-                if resource_contract_fallback is not None:
-                    assistant_content = resource_contract_fallback["reply"]
-                    agent_meta["summary"] = resource_contract_fallback["summary"]
-                    agent_meta["next_step"] = resource_contract_fallback["next_step"]
-                    agent_meta["teaching_note"] = resource_contract_fallback["teaching_note"]
-                    agent_meta["resume_thread"] = resource_contract_fallback["resume_thread"]
-                    agent_meta["grounded_resource_contract_repaired"] = True
-                    agent_meta["scenario"] = str(coach_turn.get("scenario") or scenario)
-                    updated_coach_turn = deps.merge_agent_finalize_into_coach_turn(
-                        deps.coach_turn_mapping(coach_turn),
-                        summary=resource_contract_fallback["summary"],
-                        next_step=resource_contract_fallback["next_step"],
-                        blocker=agent_meta.get("blocker"),
-                        resume_thread=resource_contract_fallback["resume_thread"],
-                        decision=agent_meta.get("decision"),
-                        teaching_note=resource_contract_fallback["teaching_note"],
-                        confidence=agent_meta.get("confidence"),
-                        evidence=agent_meta.get("evidence"),
-                    )
-                    coach_turn = deps.extract_coach_turn_payload(updated_coach_turn)
-                assistant_content, updated_coach_turn, agent_meta, _guided_lane_repaired = (
-                    deps.apply_guided_lane_visible_fallback(
-                        reply=assistant_content,
-                        scenario=str(coach_turn.get("scenario") or scenario),
-                        learner_message=request.message,
-                        response_language=request.response_language,
-                        coach_turn=deps.coach_turn_mapping(coach_turn),
-                        agent_meta=agent_meta,
-                    )
+                    agent_meta=agent_meta,
+                    response_language=request.response_language,
+                )
+            if resource_contract_fallback is not None:
+                assistant_content = resource_contract_fallback["reply"]
+                agent_meta["summary"] = resource_contract_fallback["summary"]
+                agent_meta["next_step"] = resource_contract_fallback["next_step"]
+                agent_meta["teaching_note"] = resource_contract_fallback["teaching_note"]
+                agent_meta["resume_thread"] = resource_contract_fallback["resume_thread"]
+                agent_meta["grounded_resource_contract_repaired"] = True
+                agent_meta["scenario"] = str(coach_turn.get("scenario") or scenario)
+                updated_coach_turn = deps.merge_agent_finalize_into_coach_turn(
+                    deps.coach_turn_mapping(coach_turn),
+                    summary=resource_contract_fallback["summary"],
+                    next_step=resource_contract_fallback["next_step"],
+                    blocker=agent_meta.get("blocker"),
+                    resume_thread=resource_contract_fallback["resume_thread"],
+                    decision=agent_meta.get("decision"),
+                    teaching_note=resource_contract_fallback["teaching_note"],
+                    confidence=agent_meta.get("confidence"),
+                    evidence=agent_meta.get("evidence"),
                 )
                 coach_turn = deps.extract_coach_turn_payload(updated_coach_turn)
-                deps.ensure_explicit_training_card_after_coach_reply(
-                    state=state,
-                    message=request.message,
-                    current_file=request.current_file,
+            assistant_content, updated_coach_turn, agent_meta, _guided_lane_repaired = (
+                deps.apply_guided_lane_visible_fallback(
+                    reply=assistant_content,
+                    scenario=str(coach_turn.get("scenario") or scenario),
+                    learner_message=request.message,
                     response_language=request.response_language,
-                    fallback_scenario=str(coach_turn.get("scenario") or scenario),
-                    force_training_card=deps.auto_preference_requests_training_card(
-                        request.message,
-                        requested_scenario=str(coach_turn.get("scenario") or scenario),
-                        requested_answer_mode=raw_requested_answer_mode,
-                        saved_answer_mode=saved_answer_mode,
-                        profile=profile,
-                    )
-                    or deps.auto_lane_learn_first_force_training_card(
-                        request.message,
-                        requested_scenario=str(coach_turn.get("scenario") or scenario),
-                        requested_answer_mode=raw_requested_answer_mode,
-                        saved_answer_mode=saved_answer_mode,
-                        profile=profile,
-                    ),
-                    provider_service_override=coaching_service,
+                    coach_turn=deps.coach_turn_mapping(coach_turn),
+                    agent_meta=agent_meta,
                 )
+            )
+            coach_turn = deps.extract_coach_turn_payload(updated_coach_turn)
+            deps.ensure_explicit_training_card_after_coach_reply(
+                state=state,
+                message=request.message,
+                current_file=request.current_file,
+                response_language=request.response_language,
+                fallback_scenario=str(coach_turn.get("scenario") or scenario),
+                force_training_card=deps.auto_preference_requests_training_card(
+                    request.message,
+                    requested_scenario=str(coach_turn.get("scenario") or scenario),
+                    requested_answer_mode=raw_requested_answer_mode,
+                    saved_answer_mode=saved_answer_mode,
+                    profile=profile,
+                )
+                or deps.auto_lane_learn_first_force_training_card(
+                    request.message,
+                    requested_scenario=str(coach_turn.get("scenario") or scenario),
+                    requested_answer_mode=raw_requested_answer_mode,
+                    saved_answer_mode=saved_answer_mode,
+                    profile=profile,
+                ),
+                provider_service_override=coaching_service,
+            )
     elif request.intent == "coach":
         # Remapped task/next_task (no live plan) still uses task honesty copy so
         # the learner hears "did not invent a task" rather than bare coach failure.
@@ -1544,6 +1357,7 @@ async def execute_turn(deps: CoachSupportDeps,
             agent_context["workspace_id"] = workspace_id
             agent_context["session_id"] = state.session_id
             _stamp_library_sandbox_work(agent_context, request, payload)
+            agent_started_at = time.perf_counter()
             agent_outcome = await coaching_service.coaching_reply_agentic(
                 profile,
                 request.message,
@@ -1579,6 +1393,7 @@ async def execute_turn(deps: CoachSupportDeps,
                 "evidence": agent_outcome.get("evidence"),
                 "steps": agent_outcome.get("steps", []),
                 "tool_events": agent_outcome.get("tool_events", []),
+                "duration_ms": max(0, int((time.perf_counter() - agent_started_at) * 1000)),
                 "fell_back": bool(agent_outcome.get("fell_back")),
                 "recovered_stop_reason": agent_outcome.get("recovered_stop_reason"),
                 "agentic": True,
@@ -1751,7 +1566,6 @@ async def execute_turn(deps: CoachSupportDeps,
                 "use_agent_loop": use_agent_loop,
                 "raw_requested_answer_mode": raw_requested_answer_mode,
                 "saved_answer_mode": saved_answer_mode,
-                "language_corruption_detected": language_corruption_detected,
                 "provider_failure_detected": provider_failure_detected,
             },
             artifacts,
@@ -1811,7 +1625,7 @@ async def execute_turn(deps: CoachSupportDeps,
         if isinstance(state.snapshot.plan_runtime_status, dict)
         else None,
     )
-    if not language_corruption_detected and not provider_failure_detected:
+    if not provider_failure_detected:
         deps.persist_external_references_as_background(
             workspace_id=workspace_id,
             scenario=scenario,

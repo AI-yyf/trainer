@@ -548,12 +548,6 @@ def _build_active_view_recovery_override(
             "The provider timed out before finishing",
             "provider 还没讲完就超时了",
         )
-    elif reason == "language_corruption":
-        summary_prefix = (
-            "The provider reply was not trustworthy enough to use directly",
-            "这次回答显示有问题，不能直接拿来用",
-        )
-        reply_prefix = summary_prefix
     elif reason == "reanchor":
         summary_prefix = ("", "")
         reply_prefix = ("", "")
@@ -745,30 +739,6 @@ def _build_general_theory_recovery_override(
             ),
             (
                 "provider 还没讲完就 timeout 了，所以我先用一个很小的 Learn-first 动作把这次学习接住。\n\n"
-                f"下一步：{next_step}"
-            ),
-            response_language,
-        )
-    elif reason == "language_corruption":
-        summary = _localized_text(
-            "The provider reply was not trustworthy enough to use directly, so I kept the lesson on the same learning thread.",
-            "这次回答显示有问题，不能直接拿来用，所以我先把你的问题留在当前进度里。",
-            response_language,
-        )
-        teaching_note = _localized_text(
-            "When the visible reply is corrupted or in the wrong language, keep the lesson alive with one Learn -> Try -> Verify micro-loop in the requested language.",
-            "当回答显示异常或语言不对时，先用你选择的语言补上一小步说明和检查。",
-            response_language,
-        )
-        reply = _localized_text(
-            (
-                "The provider reply was not trustworthy enough to use directly, so I will keep the lesson alive with one tiny Learn-first move.\n\n"
-                "Trainer will not pretend this broken input is normal teaching, because the model never really saw the original sentence.\n\n"
-                f"Next step: {next_step}"
-            ),
-            (
-                "这次回答显示有问题，不能直接拿来用，所以我先用一个很小的步骤把当前问题接住。\n\n"
-                "为了避免误导你，我不会把这段异常内容当成正常回答。\n\n"
                 f"下一步：{next_step}"
             ),
             response_language,
@@ -1229,141 +1199,4 @@ def _build_provider_error_recovery_override(
         "reply": reply,
         "stop_reason": "provider_error",
         "fell_back": True,
-    }
-
-
-def _build_language_corruption_recovery_override(
-    message: str,
-    *,
-    current_file: dict[str, object] | None,
-    coach_context: dict[str, Any] | None,
-    response_language: str | None,
-) -> dict[str, object] | None:
-    domain = _infer_guided_coaching_domain(
-        message,
-        current_file=current_file,
-        coach_context=coach_context,
-    )
-    guided_reply = _clean_guided_domain_empty_reply(
-        domain,
-        response_language=response_language,
-        coach_context=coach_context,
-    ).strip()
-    domain_override = _clean_guided_domain_empty_reply_override(
-        domain,
-        response_language=response_language,
-        coach_context=coach_context,
-    )
-    active_view = _coaching_active_view_name(coach_context)
-    active_view_override = (
-        _build_active_view_recovery_override(
-            active_view=active_view,
-            response_language=response_language,
-            reason="language_corruption",
-        )
-        if active_view
-        else None
-    )
-    general_override = _build_general_theory_recovery_override(
-        message,
-        coach_context=coach_context,
-        response_language=response_language,
-        reason="language_corruption",
-    )
-    if (
-        not guided_reply
-        and not isinstance(domain_override, dict)
-        and not isinstance(general_override, dict)
-    ):
-        summary = _localized_text(
-            "The reply was not readable, so I did not use it as your answer.",
-            "这条回复没有读清，我不会把它当作答案。",
-            response_language,
-        )
-        next_step = _localized_text(
-            "Please send the same question again.",
-            "请把刚才的问题再发一次。",
-            response_language,
-        )
-        reply = _localized_text(
-            "I could not read that reply. Please send the same question again.",
-            "这条回复没有读清。请把刚才的问题再发一次。",
-            response_language,
-        )
-        return {
-            "summary": summary,
-            "next_step": next_step,
-            "teaching_note": "",
-            "reply": reply,
-            "resume_thread": _agentic_resume_thread_text(
-                summary,
-                next_step,
-                response_language=response_language,
-            ),
-            "stop_reason": "language_corruption_recovered",
-            "fell_back": True,
-            "scenario": domain or "general",
-        }
-
-    if isinstance(active_view_override, dict):
-        summary = str(active_view_override.get("summary") or "").strip()
-        next_step = str(active_view_override.get("next_step") or "").strip()
-        teaching_note = str(active_view_override.get("teaching_note") or "").strip()
-        reply = str(active_view_override.get("reply") or "").strip()
-    else:
-        summary = _localized_text(
-            "The provider reply came back degraded, so I kept this lesson moving with a local recovery scaffold.",
-            "这次回答显示有问题，我先用一个可靠的小步骤把这轮学习接住。",
-            response_language,
-        )
-        if isinstance(general_override, dict):
-            summary = str(general_override.get("summary") or "").strip() or summary
-        next_step = (
-            str(domain_override.get("next_step") or "").strip()
-            if isinstance(domain_override, dict)
-            else ""
-        )
-        if not next_step and isinstance(general_override, dict):
-            next_step = str(general_override.get("next_step") or "").strip()
-        teaching_note = (
-            str(domain_override.get("teaching_note") or "").strip()
-            if isinstance(domain_override, dict)
-            else ""
-        )
-        if not teaching_note and isinstance(general_override, dict):
-            teaching_note = str(general_override.get("teaching_note") or "").strip()
-        if not next_step:
-            next_step = _localized_text(
-                "Keep going with the next small verifiable move on this same lane.",
-                "继续沿着同一条主线做下一个可验证的小动作。",
-                response_language,
-            )
-        if not teaching_note:
-            teaching_note = _localized_text(
-                "Keep the lesson narrow, visible, and verifiable until the provider path is stable again.",
-                "先把这一步收窄成一个可见、可验证的小动作，等回答恢复正常后再继续。",
-                response_language,
-            )
-        if not guided_reply:
-            guided_reply = (
-                str(general_override.get("reply") or "").strip()
-                if isinstance(general_override, dict)
-                else ""
-            ) or summary
-        reply = guided_reply if guided_reply.startswith(summary) else f"{summary}\n\n{guided_reply}"
-    resume_thread = _agentic_resume_thread_text(
-        summary,
-        next_step,
-        response_language=response_language,
-    )
-    resolved_scenario = domain or ("general" if isinstance(general_override, dict) else domain)
-    return {
-        "summary": summary,
-        "next_step": next_step,
-        "teaching_note": teaching_note,
-        "reply": reply,
-        "resume_thread": resume_thread,
-        "stop_reason": "language_corruption_recovered",
-        "fell_back": True,
-        "scenario": resolved_scenario,
     }

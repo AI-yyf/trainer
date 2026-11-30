@@ -307,7 +307,12 @@ async def test_coaching_reply_stream_retries_truncation_only_before_visible_text
     visible = "".join(chunks)
     if should_retry:
         assert create.await_count == 2
-        assert create.await_args_list[1].kwargs["max_tokens"] > create.await_args_list[0].kwargs["max_tokens"]
+        # No escalation headroom left at the generous default budget, so the
+        # single recovery retry reuses the same budget.
+        assert (
+            create.await_args_list[1].kwargs["max_tokens"]
+            >= create.await_args_list[0].kwargs["max_tokens"]
+        )
         assert visible.count(complete) == 1
         assert partial not in visible
         assert service.peek_last_reply_failure() is None
@@ -323,7 +328,7 @@ async def test_coaching_reply_stream_retries_truncation_only_before_visible_text
 @pytest.mark.parametrize(("mode", "provider_limit", "expected_tokens"), [
     ("analyze", None, 4096),
     ("analyze", 1536, 1536),
-    ("search", None, 1024),
+    ("search", None, 16384),
 ])
 async def test_resources_analysis_has_room_for_comparisons_within_provider_limit(
     mode: str, provider_limit: int | None, expected_tokens: int,

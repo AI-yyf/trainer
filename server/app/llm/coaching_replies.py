@@ -2010,14 +2010,6 @@ def _clean_provider_failure_summary(
             "The provider reached the gateway, but no available channel matched this model.",
             "模型连接可以连通，但当前服务地址下没有可用通道匹配这个模型。",
         ),
-        "language_corruption": (
-            "The provider returned a visibly corrupted coaching reply on this turn.",
-            "模型服务可达，但这一轮返回了肉眼可见的乱码回复。",
-        ),
-        "language_probe_inconclusive": (
-            "The provider reached the endpoint, but Trainer could not fully verify zh-CN input integrity yet.",
-            "模型服务可达，但 Trainer 还不能完整验证这条连接的中文输入保真度。",
-        ),
         "empty_response": (
             "The provider reached the endpoint, but returned no usable visible reply.",
             "模型服务可达，但没有返回可用的可见回复。",
@@ -2084,14 +2076,6 @@ def _clean_provider_failure_next_step(
             "Pick a channel-backed model at this gateway, retest, and resend this exact turn.",
             "先换成当前服务地址下真实可用的模型，重新测试后再重发这一轮。",
         ),
-        "language_corruption": (
-            "Switch provider or gateway first, then resend this same turn after the visible corruption disappears.",
-            "先切换模型连接或服务地址，确认乱码消失后再重发这一轮。",
-        ),
-        "language_probe_inconclusive": (
-            "Retest with a zh-CN probe before trusting this provider for Chinese coaching turns.",
-            "先重新测试中文连通性，再把这个模型连接用于中文对话。",
-        ),
         "empty_response": (
             "Retest with a visible-text probe or switch to a model that returns visible text.",
             "先在设置里重新测试连接，或切换到会返回可见文本的模型。",
@@ -2132,6 +2116,11 @@ def _clean_provider_failure_next_step(
     return _localized_text(english, chinese, response_language)
 
 
+# Failures where the provider answered and the *reply* fell short, as opposed
+# to the connection being unusable.
+_REPLY_FELL_SHORT_CATEGORIES = frozenset({"truncated_or_empty", "empty_response", "reasoning_leak"})
+
+
 def _clean_provider_failure_reply(
     self,
     category: str,
@@ -2147,9 +2136,14 @@ def _clean_provider_failure_reply(
     )
     summary = self.provider_failure_summary(category, response_language)
     next_step = self.provider_failure_next_step(category, response_language)
+    # The service answered; it is the reply that fell short. The connection is
+    # not what needs fixing, so the headline must not send the learner there.
+    reply_fell_short = category in _REPLY_FELL_SHORT_CATEGORIES
     if _prefers_chinese(response_language):
         lines = [
-            "当前模型连接不可用，这轮对话暂时无法继续。",
+            "模型这次没有给出完整的可见回复，这一轮先停在这里。"
+            if reply_fell_short
+            else "当前模型连接不可用，这轮对话暂时无法继续。",
             "",
             summary,
         ]
@@ -2157,15 +2151,14 @@ def _clean_provider_failure_reply(
             lines.append(f"详情：{detail_text}")
         lines.append(f"下一步：{next_step}")
         return "\n".join(lines)
-    if detail_text:
-        return (
-            "Trainer is blocked on the provider path, so I cannot continue this coaching turn yet.\n\n"
-            f"{summary}\nDetail: {detail_text}\nNext: {next_step}"
-        )
-    return (
-        "Trainer is blocked on the provider path, so I cannot continue this coaching turn yet.\n\n"
-        f"{summary}\nNext: {next_step}"
+    headline = (
+        "The model answered, but not with a complete visible reply, so this turn stops here."
+        if reply_fell_short
+        else "Trainer is blocked on the provider path, so I cannot continue this coaching turn yet."
     )
+    if detail_text:
+        return f"{headline}\n\n{summary}\nDetail: {detail_text}\nNext: {next_step}"
+    return f"{headline}\n\n{summary}\nNext: {next_step}"
 
 
 def _clean_agentic_fallback_continuity(

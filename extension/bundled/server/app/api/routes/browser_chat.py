@@ -69,6 +69,7 @@ _PAGE_CONTEXT_LIMITS = {"url": 2048, "title": 160, "selection": 1200}
 # request body is dropped before it can reach the shared coaching routes.
 _MESSAGE_FIELDS = ("session_id", "message", "response_language", "stream_id", "request_id")
 _CANCEL_FIELDS = ("session_id", "stream_id", "request_id")
+_STEER_FIELDS = ("session_id", "stream_id", "request_id", "message")
 _TRAINING_FIELDS: dict[str, tuple[str, ...]] = {
     "/training/attempt/start": ("card_id", "session_id"),
     "/training/attempt/update": (
@@ -115,6 +116,7 @@ _TRAINING_FIELDS: dict[str, tuple[str, ...]] = {
 
 
 _RESOURCE_SEARCH_FIELDS = ("session_id", "query", "top_k", "trust_state", "index_state")
+_SESSION_FORK_FIELDS = ("session_id", "anchor_message_id")
 
 
 def _redacted_workspace_provider(runtime: TrainerRuntime, workspace_id: str) -> dict[str, Any]:
@@ -154,7 +156,10 @@ class _InvalidPayload(ValueError):
 
 
 def _sidecar_token(request: Request) -> str:
-    return os.getenv("TRAINER_SIDECAR_TOKEN", "").strip()
+    # This app's own token, not whatever the environment says now: two sidecars
+    # in one process must each forward their own.
+    own = str(getattr(request.app.state, "instance_token", "") or "").strip()
+    return own or os.getenv("TRAINER_SIDECAR_TOKEN", "").strip()
 
 
 def _transport(request: Request) -> httpx.ASGITransport:
@@ -365,6 +370,34 @@ def build_browser_chat_router(runtime: TrainerRuntime, deps: RouterDeps) -> APIR
             workspace_id=credential.workspace_id,
             payload=payload,
         )
+        if upstream.status_code == 200:
+            try:
+                data = json.loads(bytes(upstream.body).decode("utf-8"))
+                if isinstance(data, dict):
+                    data["workspace_provider"] = _redacted_workspace_provider(
+                        runtime,
+                        credential.workspace_id,
+                    )
+                    return JSONResponse(data, status_code=200)
+            except ValueError:
+                pass
+        return upstream
+
+    @router.post("/session/fork")
+    async def browser_chat_fork_session(request: Request) -> JSONResponse:
+        """Branch the conversation for a side question (see /session/fork)."""
+        credential = _require_browser_credential(runtime, request)
+        body = await _read_json_object(request)
+        payload = _browser_payload(credential.workspace_id, body, _SESSION_FORK_FIELDS)
+        upstream = await proxy_json(
+            request,
+            method="POST",
+            path="/session/fork",
+            workspace_id=credential.workspace_id,
+            payload=payload,
+        )
+        # The branch opens as a conversation of its own: it carries what the
+        # bootstrap and a new conversation carry, the model's readiness included.
         if upstream.status_code == 200:
             try:
                 data = json.loads(bytes(upstream.body).decode("utf-8"))
@@ -699,6 +732,20 @@ def build_browser_chat_router(runtime: TrainerRuntime, deps: RouterDeps) -> APIR
             request,
             method="POST",
             path="/stream/cancel",
+            workspace_id=credential.workspace_id,
+            payload=payload,
+        )
+
+    @router.post("/steer")
+    async def browser_chat_steer(request: Request) -> JSONResponse:
+        """A side panel interjection for the turn that is running in this session."""
+        credential = _require_browser_credential(runtime, request)
+        body = await _read_json_object(request)
+        payload = _browser_payload(credential.workspace_id, body, _STEER_FIELDS)
+        return await proxy_json(
+            request,
+            method="POST",
+            path="/session/steer",
             workspace_id=credential.workspace_id,
             payload=payload,
         )

@@ -1521,7 +1521,6 @@ def persist_turn_reflection(deps: CoachSupportDeps,
             "timeout",
             "streaming_unavailable",
             "context_budget_exhausted",
-            "language_corruption",
             "empty_response",
         }
         if reply_text.strip() and normalized_stop not in non_evidence_stops:

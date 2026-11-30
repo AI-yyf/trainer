@@ -54,7 +54,6 @@ from app.llm.coaching_first_turn import _resolve_first_turn_guided_lane
 from app.llm.prompts import infer_coaching_scenario
 from app.llm.provider.capability import (
     _allows_keyless_local_provider,
-    _flatten_minimax_thinking_for_raw_http,
 )
 from app.llm.provider.thinking import declared_thinking, resolve_thinking_policy
 from app.llm.tools import ToolContext, ToolDefinition, ToolRegistry
@@ -515,19 +514,6 @@ def test_settings_and_protocol_regressions() -> None:
         model="custom-model",
     )
     assert _allows_keyless_local_provider(generic_local) is False
-
-    minimax = ProviderConfig(
-        name="MiniMax",
-        baseUrl="https://api.minimaxi.com/v1",
-        apiKeyRef="trainer.minimax",
-        model="MiniMax-M3.1-Flash",
-        protocol="openai_chat_completions_compatible",
-    )
-    flat = _flatten_minimax_thinking_for_raw_http(
-        {"model": "MiniMax-M3.1-Flash", "extra_body": {"thinking": {"type": "disabled"}}},
-        minimax,
-    )
-    assert flat["thinking"] == {"type": "disabled"}
 
     assert declared_thinking({"reasoning_effort": "high"}) == "omit"
     resolved_omit = resolve_thinking_policy({"reasoning_effort": "high"}, cfg)

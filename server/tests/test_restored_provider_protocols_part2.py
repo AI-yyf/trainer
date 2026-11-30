@@ -23,7 +23,6 @@ from fastapi.testclient import TestClient
 
 from app.core.models import ProviderConfig
 from app.core.settings import AppSettings
-from app.llm.provider.capability import _model_looks_reasoning_first
 from app.llm.provider_service import ProviderService
 from app.main import create_app
 
@@ -151,22 +150,24 @@ def test_turn_rejects_unknown_resource_composer_mode_as_unprocessable(tmp_path: 
     assert response.status_code != 500
 
 
-def test_minimax_reasoning_first_provider_gets_generous_client_timeout() -> None:
-    """Measured MiniMax-M3.x spends 90s+ on generation-sized prompts; the
-    45s default killed real card authoring as a false timeout (two 45s
+def test_declared_thinking_provider_gets_generous_client_timeout() -> None:
+    """A thinking-enabled model can spend 90s+ on generation-sized prompts;
+    the 45s default killed real card authoring as a false timeout (two 45s
     attempts = the observed 90.06s 400). Reasoning carries no designed
-    read-time wall: the generation client's read timeout is unbounded while
-    connect/write/pool stay bounded, and the agent loop carries no per-step
-    wall either."""
+    read-time wall: the agent loop carries no per-step wall either — keyed on
+    the user-declared thinking capability, never on the vendor name."""
     import math
+
+    from app.core.models import CapabilityFlags
 
     provider = ProviderConfig.model_validate(
         {
-            "name": "minimax-relay",
-            "baseUrl": "http://minimax.example",
-            "apiKeyRef": "trainer.minimax",
-            "model": "MiniMax-M3.1-Flash",
+            "name": "thinking-relay",
+            "baseUrl": "http://relay.example",
+            "apiKeyRef": "trainer.relay",
+            "model": "some-thinking-model",
             "protocol": "openai_chat_completions_compatible",
+            "capabilities": CapabilityFlags(chat=True, thinking=True),
         }
     )
     service = ProviderService(config=provider, api_key="sk-test")
@@ -223,18 +224,20 @@ def _provider(model: str) -> ProviderConfig:
     )
 
 
-def test_minimax_m3_is_reasoning_first_and_gets_headroom() -> None:
-    provider = _provider("MiniMax-M3.1-Flash")
-    assert _model_looks_reasoning_first(provider) is True
-    service = ProviderService(config=provider)
-    assert service.recommended_generation_max_tokens(1024) == 8192
-
-
-def test_minimax_m27_keeps_the_normal_budget() -> None:
-    provider = _provider("MiniMax-M2.7")
-    assert _model_looks_reasoning_first(provider) is False
-    service = ProviderService(config=provider)
+def test_declared_thinking_capability_gets_headroom() -> None:
+    """Headroom follows the user-declared capability flag, not the model name."""
+    undeclared = _provider("MiniMax-M3.1-Flash")
+    service = ProviderService(config=undeclared)
     assert service.recommended_generation_max_tokens(1024) == 1024
+
+    declared = undeclared.model_copy(update={"capabilities": None})
+    from app.core.models import CapabilityFlags
+
+    declared = undeclared.model_copy(
+        update={"capabilities": CapabilityFlags(chat=True, thinking=True)}
+    )
+    service = ProviderService(config=declared)
+    assert service.recommended_generation_max_tokens(1024) == 8192
 
 
 def test_escalation_goes_beyond_the_old_8192_cap() -> None:

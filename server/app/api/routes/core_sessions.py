@@ -266,62 +266,8 @@ async def _generate_session_assistant_reply(
     attachments_payload: list[dict[str, Any]],
     raw_requested_answer_mode: str,
     saved_answer_mode: str,
-) -> tuple[str, CoachTurnPayload, str, dict[str, object], bool]:
+) -> tuple[str, CoachTurnPayload, str, dict[str, object]]:
     agent_meta: dict[str, object] = {}
-    language_corruption_detected = False
-
-    preflight_language_probe = await asyncio.to_thread(
-        core.domain.detect_provider_language_corruption,
-        coaching_service,
-        message=request.message,
-        response_language=request.response_language,
-        coach_context=dict(coach_turn["coach_context"]),
-    )
-    if preflight_language_probe is not None:
-        language_corruption_detected = True
-        coach_turn = core.domain.extract_coach_turn_payload(
-            core.domain.isolate_preflight_language_corruption_turn(
-                core.domain.coach_turn_mapping(coach_turn),
-                message=request.message,
-                current_file=request.current_file.model_dump() if request.current_file else None,
-            )
-        )
-        assistant_content, updated_coach_turn, agent_meta = core.domain.apply_language_corruption_override(
-            coaching_service=coaching_service,
-            snapshot=state.snapshot,
-            coach_turn=core.domain.coach_turn_mapping(coach_turn),
-            message=request.message,
-            response_language=request.response_language,
-            allow_guided_recovery=False,
-        )
-        coach_turn = core.domain.extract_coach_turn_payload(updated_coach_turn)
-        core.domain.ensure_explicit_training_card_after_language_block(
-            state=state,
-            message=request.message,
-            current_file=request.current_file,
-            response_language=request.response_language,
-            fallback_scenario=str(coach_turn.get("scenario") or scenario),
-            force_training_card=(
-                core.domain.auto_preference_requests_training_card(
-                    request.message,
-                    requested_scenario=str(coach_turn.get("scenario") or scenario),
-                    requested_answer_mode=raw_requested_answer_mode,
-                    saved_answer_mode=saved_answer_mode,
-                    profile=profile,
-                )
-                or core.domain.auto_lane_learn_first_force_training_card(
-                    request.message,
-                    requested_scenario=str(coach_turn.get("scenario") or scenario),
-                    requested_answer_mode=raw_requested_answer_mode,
-                    saved_answer_mode=saved_answer_mode,
-                    profile=profile,
-                )
-            ),
-            provider_service_override=coaching_service,
-        )
-        scenario = str(coach_turn.get("scenario") or scenario)
-        agent_meta["scenario"] = scenario
-        return assistant_content, coach_turn, scenario, agent_meta, language_corruption_detected
 
     if guided_training_local_reply is not None:
         assistant_content, updated_coach_turn, agent_meta = core.domain.apply_guided_training_visible_fallback(
@@ -329,7 +275,7 @@ async def _generate_session_assistant_reply(
             fallback=guided_training_local_reply,
         )
         coach_turn = core.domain.extract_coach_turn_payload(updated_coach_turn)
-        return assistant_content, coach_turn, scenario, agent_meta, language_corruption_detected
+        return assistant_content, coach_turn, scenario, agent_meta
 
     if use_agent_loop and not guided_training_prefers_local_reply:
         agent_context = dict(coach_turn["coach_context"])
@@ -470,7 +416,7 @@ async def _generate_session_assistant_reply(
             evidence=agent_outcome.get("evidence"),
         )
         coach_turn = core.domain.extract_coach_turn_payload(updated_coach_turn)
-        return assistant_content, coach_turn, scenario, agent_meta, language_corruption_detected
+        return assistant_content, coach_turn, scenario, agent_meta
 
     assistant_content = await coaching_service.coaching_reply(
         profile,
@@ -496,7 +442,7 @@ async def _generate_session_assistant_reply(
             if coaching_service._config
             else None,
         )
-    return assistant_content, coach_turn, scenario, agent_meta, language_corruption_detected
+    return assistant_content, coach_turn, scenario, agent_meta
 
 
 def _apply_session_reply_overrides_and_fallbacks(
@@ -511,10 +457,9 @@ def _apply_session_reply_overrides_and_fallbacks(
     coach_turn: CoachTurnPayload,
     scenario: str,
     agent_meta: dict[str, object],
-    language_corruption_detected: bool,
     raw_requested_answer_mode: str,
     saved_answer_mode: str,
-) -> tuple[str, CoachTurnPayload, str, dict[str, object], bool, bool]:
+) -> tuple[str, CoachTurnPayload, str, dict[str, object], bool]:
     provider_failure_detected = False
     provider_empty_reply_override = core.domain.consume_provider_empty_reply_override(
         coaching_service=coaching_service,
@@ -541,49 +486,6 @@ def _apply_session_reply_overrides_and_fallbacks(
             provider_failure_detected = True
             assistant_content, updated_coach_turn, override_meta = provider_failure_override
             coach_turn = core.domain.extract_coach_turn_payload(updated_coach_turn)
-            agent_meta.update(override_meta)
-        elif not language_corruption_detected and coaching_service.detect_language_corruption(
-            message=request.message,
-            reply=assistant_content,
-            response_language=request.response_language,
-        ):
-            language_corruption_detected = True
-            assistant_content, updated_coach_turn, override_meta = (
-                core.domain.apply_language_corruption_override(
-                    coaching_service=coaching_service,
-                    snapshot=state.snapshot,
-                    coach_turn=core.domain.coach_turn_mapping(coach_turn),
-                    message=request.message,
-                    response_language=request.response_language,
-                    reply_corruption=True,
-                )
-            )
-            coach_turn = core.domain.extract_coach_turn_payload(updated_coach_turn)
-            core.domain.ensure_explicit_training_card_after_language_block(
-                state=state,
-                message=request.message,
-                current_file=request.current_file,
-                response_language=request.response_language,
-                fallback_scenario=str(coach_turn.get("scenario") or scenario),
-                force_training_card=(
-                    core.domain.auto_preference_requests_training_card(
-                        request.message,
-                        requested_scenario=str(coach_turn.get("scenario") or scenario),
-                        requested_answer_mode=raw_requested_answer_mode,
-                        saved_answer_mode=saved_answer_mode,
-                        profile=profile,
-                    )
-                    or core.domain.auto_lane_learn_first_force_training_card(
-                        request.message,
-                        requested_scenario=str(coach_turn.get("scenario") or scenario),
-                        requested_answer_mode=raw_requested_answer_mode,
-                        saved_answer_mode=saved_answer_mode,
-                        profile=profile,
-                    )
-                ),
-                provider_service_override=coaching_service,
-            )
-            scenario = str(coach_turn.get("scenario") or scenario)
             agent_meta.update(override_meta)
 
     if not provider_failure_detected:
@@ -658,7 +560,6 @@ def _apply_session_reply_overrides_and_fallbacks(
         coach_turn,
         scenario,
         agent_meta,
-        language_corruption_detected,
         provider_failure_detected,
     )
 
@@ -826,7 +727,6 @@ async def _run_session_message_locked(
         coach_turn,
         scenario,
         agent_meta,
-        language_corruption_detected,
     ) = await _generate_session_assistant_reply(
         runtime,
         core,
@@ -851,7 +751,6 @@ async def _run_session_message_locked(
         coach_turn,
         scenario,
         agent_meta,
-        language_corruption_detected,
         provider_failure_detected,
     ) = _apply_session_reply_overrides_and_fallbacks(
         core,
@@ -864,7 +763,6 @@ async def _run_session_message_locked(
         coach_turn=coach_turn,
         scenario=scenario,
         agent_meta=agent_meta,
-        language_corruption_detected=language_corruption_detected,
         raw_requested_answer_mode=raw_requested_answer_mode,
         saved_answer_mode=saved_answer_mode,
     )
@@ -922,7 +820,7 @@ async def _run_session_message_locked(
             if isinstance(state.snapshot.plan_runtime_status, dict)
             else None,
         )
-        if not language_corruption_detected and not provider_failure_detected:
+        if not provider_failure_detected:
             core.domain.persist_external_references_as_background(
                 workspace_id=workspace_id,
                 scenario=str(coach_turn["scenario"]),
@@ -1685,13 +1583,120 @@ def _register_checkpoint_turn_and_control_routes(
 
     @router.post("/session/steer")
     async def session_steer(payload: dict) -> dict[str, object]:
+        """Hand a learner interjection to the turn running in ``session_id``.
+
+        The agent loop reads the queue inside a running tool batch — at the next
+        tool boundary or right before its next model call — so a reply can
+        change direction without being cancelled. An interjection is accepted
+        only in that window, and the turn that reads it writes it to the
+        transcript at that moment, from its own thread: it is never recorded
+        ahead of a reply that did not see it. Outside the window nothing is
+        queued, and the caller sends the text as an ordinary message instead.
+        """
         session_id = str(payload.get("session_id") or payload.get("sessionId") or "").strip()
         text = str(payload.get("message") or payload.get("text") or "").strip()
         if not session_id or not text:
             raise HTTPException(status_code=400, detail="session_id and message are required.")
+        # The credential names the workspace; a session of another project is
+        # not reachable through it, whatever session id it is given.
+        resolved_workspace_id = core.domain.current_workspace_id(
+            session_id=session_id,
+            workspace_id=str(
+                payload.get("workspace_id") or payload.get("workspaceId") or ""
+            ).strip()
+            or None,
+        )
+        resolved_workspace_id = (
+            runtime.repository.resolve_context_id(resolved_workspace_id) or resolved_workspace_id
+        )
+        state = runtime.sessions.get(session_id)
+        if state is None or state.workspace_id != resolved_workspace_id:
+            raise HTTPException(status_code=404, detail="Session was not found for this workspace.")
+        if not runtime.accepts_steer(session_id):
+            return {
+                "ok": False,
+                "session_id": session_id,
+                "queued": False,
+                "reason": (
+                    "turn_cannot_take_an_interjection"
+                    if runtime.is_turn_in_flight(session_id)
+                    else "no_turn_in_flight"
+                ),
+            }
+        stream_id = payload.get("stream_id") or payload.get("streamId")
+        if isinstance(stream_id, str) and stream_id.strip():
+            runtime.note_steer_stream(session_id, stream_id)
         queued = runtime.enqueue_steer_message(session_id, text)
         return {"ok": queued, "session_id": session_id, "queued": queued}
 
+
+def _register_session_branch_route(
+    router: APIRouter,
+    runtime: TrainerRuntime,
+    core: CoreRouteDeps,
+) -> None:
+    """Branch a conversation for a side question (``POST /session/fork``)."""
+
+    @router.post("/session/fork", response_model=None)
+    async def session_fork(payload: dict) -> dict[str, object]:
+        """Branch a conversation at one of its messages, for a side question.
+
+        On the event loop, where a turn also writes the transcript: the
+        in-flight check and the copy of the snapshot are then one step, and a
+        reply cannot be half-written into the branch between the two.
+        """
+        requested_session_id = str(
+            payload.get("session_id") or payload.get("sessionId") or ""
+        ).strip()
+        if not requested_session_id:
+            raise HTTPException(
+                status_code=422,
+                detail="session_id is required to branch a conversation.",
+            )
+        resolved_workspace_id = core.domain.current_workspace_id(
+            session_id=requested_session_id,
+            workspace_id=str(
+                payload.get("workspace_id") or payload.get("workspaceId") or ""
+            ).strip()
+            or None,
+        )
+        resolved_workspace_id = (
+            runtime.repository.resolve_context_id(resolved_workspace_id) or resolved_workspace_id
+        )
+        if runtime.is_turn_in_flight(requested_session_id):
+            raise HTTPException(
+                status_code=409,
+                detail="Wait for the reply to finish before branching the conversation.",
+            )
+        anchor_message_id = str(
+            payload.get("anchor_message_id") or payload.get("anchorMessageId") or ""
+        ).strip() or None
+        state = core.domain.fork_session(
+            session_id=requested_session_id,
+            workspace_id=resolved_workspace_id,
+            anchor_message_id=anchor_message_id,
+        )
+        if state is None:
+            raise HTTPException(
+                status_code=404,
+                detail="The conversation or the message to branch from was not found.",
+            )
+        snapshot = core.domain.current_snapshot(
+            session_id=state.session_id,
+            workspace_id=resolved_workspace_id,
+        )
+        snapshot_dict = snapshot.model_dump(mode="json")
+        projection_dict = resolve_and_apply_workspace_projection(
+            runtime.event_ledger,
+            resolved_workspace_id,
+            snapshot_dict,
+        )
+        return {
+            "session_id": state.session_id,
+            "workspace_id": resolved_workspace_id,
+            "snapshot": snapshot_dict,
+            **({"workspace_projection": projection_dict} if projection_dict is not None else {}),
+        }
 
 def register_core_session_routes(
     router: APIRouter,
@@ -1701,6 +1706,7 @@ def register_core_session_routes(
 ) -> SessionMessageHandler:
     """Register snapshot, health, session, checkpoint, turn, cancel, and steer routes."""
     session_message = _register_snapshot_and_session_lifecycle_routes(router, runtime, core)
+    _register_session_branch_route(router, runtime, core)
     _register_checkpoint_turn_and_control_routes(
         router,
         runtime,

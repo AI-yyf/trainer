@@ -2064,6 +2064,10 @@ class CoachTurnArtifactsDomainMixin(RouterDomainBase):
             agent_parts = [coach_visible_status, *agent_parts]
         if agent_parts:
             metadata["parts"] = agent_parts
+        # How long the agent turn ran, shown beside its tool trail.
+        duration_ms = agent_meta.get("duration_ms") if isinstance(agent_meta, dict) else None
+        if isinstance(duration_ms, int) and not isinstance(duration_ms, bool) and duration_ms >= 0:
+            metadata["duration_ms"] = duration_ms
         if coach_turn:
             coach_context = coach_turn.get("coach_context")
             if isinstance(coach_context, dict):
@@ -2151,8 +2155,6 @@ class CoachTurnArtifactsDomainMixin(RouterDomainBase):
             "coach_finalize",
             "empty_response",
             "formal_plan_commit_missing",
-            "language_corruption",
-            "language_corruption_recovered",
             *PROVIDER_REPLY_STOP_REASONS,
         }:
             return {}

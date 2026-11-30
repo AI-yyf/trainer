@@ -193,6 +193,7 @@ from .agent_loop import AgentProvider
 from .provider.capability import (
     _is_loopback_provider_url,
 )
+from .provider.context_budget import DEFAULT_COACHING_MAX_OUTPUT_TOKENS, known_output_token_limit
 from .provider.errors import ContextBudgetExhaustedError
 from .provider.streaming import (
     STREAM_IDLE_TIMEOUT_SECONDS,
@@ -230,7 +231,7 @@ class ProviderAgentBinding(AgentBindingProtocolsMixin):
         attachments: list[dict[str, Any]] | None = None,
         anthropic_base_url: str | None = None,
         temperature: float = 0.7,
-        max_tokens: int = 1024,
+        max_tokens: int = DEFAULT_COACHING_MAX_OUTPUT_TOKENS,
         emit_activity: bool = False,
     ) -> None:
         self._emit_activity = bool(emit_activity)
@@ -254,8 +255,16 @@ class ProviderAgentBinding(AgentBindingProtocolsMixin):
             anthropic_base_url or self._infer_anthropic_base_url() or "https://api.anthropic.com"
         ).rstrip("/")
         self._temperature = temperature
+        # A caller that names no budget gets the same generous cap as every
+        # other coaching request, never a small one of this binding's own —
+        # and a model whose documented maximum is below that cap gets its
+        # maximum, whatever budget a caller names: its maker would refuse.
+        budget = int(max_tokens)
+        known_limit = known_output_token_limit(getattr(config, "model", None))
+        if known_limit is not None:
+            budget = min(budget, known_limit)
         self._max_tokens = max(
-            1024 if self._protocol == "gemini_generate_content" else 1, int(max_tokens)
+            1024 if self._protocol == "gemini_generate_content" else 1, budget
         )
 
     # -- public --------------------------------------------------------------
@@ -948,8 +957,6 @@ class ProviderAgentBinding(AgentBindingProtocolsMixin):
         self,
         messages: list[dict[str, Any]],
         tools: list[dict[str, Any]] | None,
-        *,
-        compatibility_thinking_disabled: bool = False,
     ) -> dict[str, Any]:
         client = self._provider_service._get_client()  # noqa: SLF001 - intentional
         formatted = _format_openai_messages(
@@ -964,8 +971,6 @@ class ProviderAgentBinding(AgentBindingProtocolsMixin):
         }
         kwargs.update(_openai_tool_payload(tools))
         kwargs = self._provider_service._apply_request_defaults(kwargs)  # noqa: SLF001
-        if compatibility_thinking_disabled:
-            kwargs = self._apply_compatibility_thinking_disabled(kwargs)
         model = self._provider_service._resolve_model()  # noqa: SLF001
         last_error: Exception | None = None
         for candidate in self._provider_service._model_candidates(model):  # noqa: SLF001
@@ -1020,7 +1025,7 @@ def build_agent_provider_for(
     protocol: str | None = None,
     attachments: list[dict[str, Any]] | None = None,
     temperature: float = 0.7,
-    max_tokens: int = 1024,
+    max_tokens: int = DEFAULT_COACHING_MAX_OUTPUT_TOKENS,
     emit_activity: bool = False,
 ) -> tuple[AgentProvider, ProviderAgentBinding]:
     binding = ProviderAgentBinding(

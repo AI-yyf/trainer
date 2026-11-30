@@ -144,12 +144,11 @@ def _plain_turn(client: TestClient, project: Path, session_id: str) -> str:
     return "".join(chunks)
 
 
-async def test_the_local_scaffold_after_a_failure_is_written_in_the_learner_s_language(tmp_path: Path) -> None:
-    """Without the agent loop the coach answers from its local scaffold. That material is English
-    prompt text with Chinese anchors inside — an exercise prompt, a remembered win — and it slipped
-    past a gate that refused only text with no Chinese at all. The learner read
-    "先把这个原理落成动作：Point at one line or branch in /var/folders/…/app.py, explain how 'Anchor 当前聚焦：…'"
-    under "这次没能连上模型服务". A second failure quotes what the first stored in the thread."""
+async def test_a_plain_lane_failure_reports_the_failure_without_a_coaching_scaffold(tmp_path: Path) -> None:
+    """Without the agent loop a failed turn used to be answered from a local scaffold: canned
+    anchor, diagnosis and next step composed from prompt material. The learner read English prompt
+    text and their own absolute paths under "这次没能连上模型服务". A failure now says what happened
+    and the next step, and nothing else."""
     project = tmp_path / "repo"
     project.mkdir()
     (project / "app.py").write_text("print(1)\n", encoding="utf-8")
@@ -159,9 +158,10 @@ async def test_the_local_scaffold_after_a_failure_is_written_in_the_learner_s_la
         visible = "".join(_plain_turn(client, project, session_id) for _ in range(2))
 
     assert visible.startswith(PLAIN_BANNER)
+    assert visible.count(PLAIN_BANNER) == 2
     assert not _english_sentences(visible), _english_sentences(visible)
     assert str(project) not in visible
-    assert "。。" not in visible
+    assert "app.py" not in visible
     assert "当前聚焦：" not in visible
-    # Sentences of one paragraph end with a sentence end, not with a space: "先从 `app.py` 开始 我会把…".
-    assert not re.search("[\u4e00-\u9fff] [\u4e00-\u9fff]", visible), visible
+    # The plain lane's failure line is the whole reply — no paragraph after it.
+    assert visible == PLAIN_BANNER * 2, visible
