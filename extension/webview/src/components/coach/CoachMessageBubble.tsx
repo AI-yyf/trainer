@@ -280,7 +280,7 @@ function shouldShowAvatar(message: ConversationMessage): boolean {
   return message.role === "system";
 }
 
-const FILE_READ_TOOLS = new Set(["project_read", "library_read"]);
+const FILE_READ_TOOLS = new Set(["project_read"]);
 
 function positiveInt(value: unknown): number | undefined {
   return typeof value === "number" && Number.isFinite(value) && value >= 1 ? Math.floor(value) : undefined;

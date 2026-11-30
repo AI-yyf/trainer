@@ -95,7 +95,6 @@ class CoachSupportDeps:
     GUIDED_VISIBLE_REPAIR_SCENARIOS: Any
     PROVIDER_REPLY_STOP_REASONS: Any
     _resolve_context_tier: Callable[..., Any]
-    active_thread_scenario_value: Callable[..., Any]
     advance_plan_after_evaluation: Callable[..., Any]
     answer_mode_preference_for_persistence: Callable[..., Any]
     apply_agent_meta_to_coaching_state: Callable[..., Any]
@@ -133,7 +132,6 @@ class CoachSupportDeps:
     ensure_agent_tools_ready: Callable[..., Any]
     ensure_coach_provider_ready: Callable[..., Any]
     ensure_explicit_training_card_after_coach_reply: Callable[..., Any]
-    ensure_explicit_training_card_after_language_block: Callable[..., Any]
     extract_coach_turn_payload: Callable[..., Any]
     extract_focus_hint_from_message: Callable[..., Any]
     formal_plan_commit_missing_next_step: Callable[..., Any]
@@ -191,7 +189,6 @@ class CoachSupportDeps:
     requires_formal_plan_commit: Callable[..., Any]
     resolve_coach_turn: Callable[..., Any]
     resolve_external_references: Callable[..., Any]
-    resolve_local_continuation_step: Callable[..., Any]
     resolve_turn_grounding_async: Callable[..., Any]
     resolved_profile: Callable[..., Any]
     safe_activate_training_card_from_coach_request: Callable[..., Any]

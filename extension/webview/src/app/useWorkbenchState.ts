@@ -2178,6 +2178,17 @@ export const useWorkbenchState = create<WorkbenchStore>((set, get) => ({
             ?? state.data.memory.workspace?.workspaceId
             ?? state.data.workspaceName}\u0000${state.data.sessionLabel}`,
         );
+        if (message.payload.submit === true) {
+          // An editor command asks its own question directly without
+          // overwriting whatever unsent draft the learner has in the composer.
+          return {
+            layout: persistLayout({
+              ...switchComposerScope(state.layout, coachScope),
+              activeView: "coach",
+              learningDrawerOpen: false,
+            }),
+          };
+        }
         const previousScope = state.layout.composerDraftScope;
         const drafts = previousScope
           ? { ...state.layout.composerDrafts, [previousScope]: state.layout.composerDraft }

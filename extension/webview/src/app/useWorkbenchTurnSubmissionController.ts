@@ -770,9 +770,25 @@ export function createWorkbenchSubmitHandler(ctx: WorkbenchCtxAfterE7) {
     // A question sent from the editor (`steer: false`) is a turn of its own,
     // code and all: while a reply runs it waits for it, as every message did
     // before steering, instead of being poured into the running reply.
+    const inFlight = streaming.isStreaming || isOperationReliabilityInFlight(streaming.reliabilityPhase);
     const maySteer = !overrideSubmission && options?.steer !== false;
-    if (!overrideSubmission && (streaming.isStreaming || isOperationReliabilityInFlight(streaming.reliabilityPhase))) {
+    if (inFlight && (!overrideSubmission || options?.steer === false)) {
       if (!trainingPersistencePending && !composerUsesTrainingFlow) {
+        if (overrideSubmission) {
+          const queuedText = overrideSubmission.text.trim();
+          const queuedAttachments = overrideSubmission.attachments ?? [];
+          if (queuedText || queuedAttachments.length > 0) {
+            ctx.setQueuedFollowUps((current) => [
+              ...current,
+              {
+                id: `queued-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+                text: queuedText,
+                attachments: queuedAttachments,
+              },
+            ]);
+          }
+          return;
+        }
         // A reply that runs the agent loop can be steered while it streams: the
         // loop reads the interjection at its next step. Anything else — a plain
         // stream, an attachment, the training flow — is queued for after it.

@@ -54,16 +54,18 @@ type SubmitRef = {
   ) => Promise<void>) | null;
 };
 
-/** Send a prefilled draft once the composer shows it; gives up quietly if it never lands. */
+/** Send an editor-triggered question directly without overwriting any unsent composer draft. */
 function submitPrefilledDraft(draft: string, handleSubmitRef: SubmitRef): void {
-  const expected = draft.trim();
+  const text = draft.trim();
+  if (!text) {
+    return;
+  }
   let tries = 0;
   const attempt = (): void => {
-    const current = useWorkbenchState.getState().layout.composerDraft?.trim();
-    if (current === expected) {
+    if (handleSubmitRef.current) {
       // Never a steering interjection: a question asked from the editor is a
       // turn of its own, whatever reply happens to be running.
-      void handleSubmitRef.current?.(undefined, undefined, { steer: false });
+      void handleSubmitRef.current(undefined, { text }, { steer: false });
       return;
     }
     if (tries < 40) {
