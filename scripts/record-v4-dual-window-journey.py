@@ -69,7 +69,6 @@ def main() -> int:
                 "provider": provider,
                 "api_key": api_key,
                 "response_language": "zh-CN",
-                "probe_message": "Reply OK.",
             }, timeout=180)
             if status != 200:
                 raise RuntimeError(f"provider test failed: {status} {last_test}")

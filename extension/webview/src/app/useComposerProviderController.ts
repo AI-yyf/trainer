@@ -8,15 +8,6 @@ import {
   providerBaseUrlIsLocalService,
 } from "../../../../shared/src/providerStatus";
 import {
-  classifyProviderThinkingSupport,
-  describeProviderThinking,
-  normalizeProviderThinkingConfig,
-  synthesizeProviderThinkingDescriptor,
-  thinkingProtocolSupportsWire,
-  type ProviderThinkingConfig,
-  type ProviderThinkingDescriptor,
-} from "../../../../shared/src/providerThinking";
-import {
   buildComposerProviderMenuItems,
   compactComposerModelLabel,
   composerModelPolicyHint,
@@ -159,61 +150,6 @@ export function useComposerProviderController({
     filtered: filteredComposerProviderMenuItems,
   } = useComposerModelQuery(composerProviderMenuItems);
 
-  const composerThinkingDescriptor = useMemo<ProviderThinkingDescriptor | undefined>(() => {
-    if (!providerConfig.configured) {
-      return undefined;
-    }
-    const lastTest = providerConfig.lastTestResult as
-      | {
-          capabilityEvidence?: Array<{
-            name?: unknown;
-            state?: unknown;
-            observed?: unknown;
-          }>;
-        }
-      | undefined;
-    const model = providerConfig.resolvedModel ?? providerConfig.model;
-    const context = {
-      protocol: providerConfig.protocol,
-      model,
-      providerName: providerConfig.name,
-      baseUrl: providerConfig.baseUrl,
-      capabilityEvidence: lastTest?.capabilityEvidence,
-      modelCapabilities: model ? providerConfig.modelCapabilities?.[model] : undefined,
-      profileCapabilities: providerConfig.capabilities,
-    };
-    if (!thinkingProtocolSupportsWire(providerConfig.protocol)) {
-      return undefined;
-    }
-    const support = classifyProviderThinkingSupport(context);
-    if (support === "unsupported") {
-      return undefined;
-    }
-    const storedThinking = normalizeProviderThinkingConfig(
-      providerConfig.thinkingConfig,
-      providerConfig.protocol,
-    );
-    const descriptor =
-      describeProviderThinking(context, providerConfig.requestDefaults) ??
-      synthesizeProviderThinkingDescriptor(context, storedThinking ?? { mode: "auto" });
-    if (!descriptor) {
-      return undefined;
-    }
-    return storedThinking ? { ...descriptor, config: storedThinking } : descriptor;
-  }, [
-    providerConfig.baseUrl,
-    providerConfig.capabilities,
-    providerConfig.configured,
-    providerConfig.lastTestResult,
-    providerConfig.model,
-    providerConfig.modelCapabilities,
-    providerConfig.name,
-    providerConfig.protocol,
-    providerConfig.requestDefaults,
-    providerConfig.resolvedModel,
-    providerConfig.thinkingConfig,
-  ]);
-
   const openComposerModelSettings = useCallback(() => {
     setOpenMenu(undefined);
     setComposerModelQuery("");
@@ -285,26 +221,6 @@ export function useComposerProviderController({
     setOperationMessage,
     setPreviewSessionId,
   ]);
-
-  const setComposerThinking = useCallback(
-    (thinking: ProviderThinkingConfig) => {
-      if (isBrowserPreview) {
-        setOperationMessage({
-          tone: "info",
-          message: appUiCopy(composerLanguage, "预览模式不会保存思考强度。"),
-        });
-        return;
-      }
-      postMessage({
-        type: "command/execute",
-        payload: {
-          commandId: trainerCommands.setProviderThinking,
-          payload: { thinking },
-        },
-      });
-    },
-    [composerLanguage, isBrowserPreview, setOperationMessage],
-  );
 
   const switchComposerProviderModel = useCallback(
     (model: string) => {
@@ -445,11 +361,9 @@ export function useComposerProviderController({
     composerModelQuery,
     setComposerModelQuery,
     filteredComposerProviderMenuItems,
-    composerThinkingDescriptor,
     openComposerModelSettings,
     toggleComposerModelMenu,
     refreshComposerProviderModels,
-    setComposerThinking,
     switchComposerProviderModel,
     switchComposerProviderModelForProfile,
   };

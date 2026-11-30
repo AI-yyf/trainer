@@ -54,6 +54,8 @@ import type {
   StageMaterialItem,
   TeachingStyle,
   ThemePreference,
+  CoachSessionSummary,
+  SidePanelProjectsPayload,
 } from "../lib/types";
 import { COACH_DRAFT_APPLIED_LIMIT,normalizeLearningSection,normalizeSidebarView,normalizeTeachingStyle } from "../lib/types";
 import {
@@ -366,6 +368,46 @@ export interface WorkbenchStore {
    */
   operationMessageSurface: OperationMessageSurface;
   streaming: StreamingState;
+  /**
+   * Browser side panel only: the page being read and the selection staged as
+   * the learner's pending question. `includePage` is the learner's toggle for
+   * attaching the page; a staged selection is attached to the next message once.
+   */
+  pageContext: {
+    selection?: string;
+    title?: string;
+    url?: string;
+    includePage: boolean;
+  };
+  setPageContextIncludePage: (includePage: boolean) => void;
+  clearPageSelection: () => void;
+  /**
+   * Browser side panel only: the project this panel answers for — its name,
+   * whether it is reachable and the project it is locked to. Null on every
+   * other surface, which is what keeps the header's project chip out of them.
+   */
+  sidePanelProjects: SidePanelProjectsPayload | null;
+  requestSidePanelProjects: () => void;
+  /** Lock the panel to one project; "" goes back to following the focused window. */
+  pinSidePanelProject: (workspaceId: string) => void;
+  /**
+   * A side question is asked on a branch of the conversation. This is the
+   * record of which main line (and message) each branch came from, keyed by
+   * the branch's session id; the conversation list is its source.
+   */
+  branchLinks: Record<string, { parentSessionId: string; anchorMessageId?: string }>;
+  /** Set when the learner asked to branch from a message: the next send goes on the branch. */
+  branchDraft: { anchorMessageId: string; excerpt: string } | null;
+  /** Interjections the running reply could not take; the composer queues each as the next message. */
+  rejectedSteers: string[];
+  /**
+   * The practice a deep link names (`vscode://…/training?cardId=`), waiting
+   * for the training surface to be the one on screen. Consumed once.
+   */
+  requestedTrainingCardId: string | null;
+  startBranchFrom: (anchor: { anchorMessageId: string; excerpt: string }) => void;
+  cancelBranch: () => void;
+  recordBranchLinks: (sessions: CoachSessionSummary[]) => void;
   /**
    * §3.7 red line 5 (stay mode): the dock surface whose send is waiting on
    * the next non-cancelled stream completion. Transient — never persisted.
@@ -873,6 +915,33 @@ export const useWorkbenchState = create<WorkbenchStore>((set, get) => ({
   trainingReviewQueueRequested: false,
   // Both review entries are authoritative view moves: keep liveActiveView in
   // sync or a reload reopens the previous view (T-0038, T-0024 family).
+  setPageContextIncludePage: (includePage) => set((state) => ({
+    pageContext: { ...(state.pageContext ?? {}), includePage },
+  })),
+  clearPageSelection: () => {
+    postMessage({ type: "ui/dismissPageSelection" });
+    set((state) => {
+      const { selection: _selection, ...rest } = state.pageContext ?? {};
+      return { pageContext: { ...rest, includePage: state.pageContext?.includePage ?? false } };
+    });
+  },
+  requestSidePanelProjects: () => postMessage({ type: "ui/requestSidePanelProjects" }),
+  startBranchFrom: (anchor) => set({
+    branchDraft: { anchorMessageId: anchor.anchorMessageId, excerpt: anchor.excerpt },
+  }),
+  cancelBranch: () => set({ branchDraft: null }),
+  recordBranchLinks: (sessions) => set((state) => {
+    let next = state.branchLinks;
+    for (const session of sessions) {
+      if (!session.parent_session_id) continue;
+      const link = { parentSessionId: session.parent_session_id, ...(session.branch_anchor_message_id ? { anchorMessageId: session.branch_anchor_message_id } : {}) };
+      const existing = next[session.session_id];
+      if (existing && existing.parentSessionId === link.parentSessionId && existing.anchorMessageId === link.anchorMessageId) continue;
+      next = { ...next, [session.session_id]: link };
+    }
+    return next === state.branchLinks ? {} : { branchLinks: next };
+  }),
+  pinSidePanelProject: (workspaceId) => postMessage({ type: "ui/pinSidePanelProject", payload: { workspaceId } }),
   openTrainingReviewQueue: () => set((state) => {
     liveActiveView = "coach";
     return {
@@ -906,6 +975,12 @@ export const useWorkbenchState = create<WorkbenchStore>((set, get) => ({
   pendingComposerLanguage: undefined,
   ...initialOperationBanner,
   streaming: initialStreamingState,
+  pageContext: { includePage: false },
+  sidePanelProjects: null,
+  branchLinks: {},
+  branchDraft: null,
+  rejectedSteers: [],
+  requestedTrainingCardId: null,
   dockStaySendSurface: null,
   dockReturnNotice: null,
   goalMode: false,
@@ -1784,6 +1859,7 @@ export const useWorkbenchState = create<WorkbenchStore>((set, get) => ({
           streaming: {
             ...state.streaming,
             liveStageKind,
+            ...(message.payload.agentic ? { agentic: true } : {}),
           },
         };
       }
@@ -2082,6 +2158,11 @@ export const useWorkbenchState = create<WorkbenchStore>((set, get) => ({
             // Keep liveActiveView in sync so later stale layout persists do
             // not flip the learner back (T-0024).
           }),
+          // A deep link may name the practice to continue with.
+          requestedTrainingCardId:
+            typeof payload.trainingCardId === "string" && payload.trainingCardId.trim()
+              ? payload.trainingCardId.trim()
+              : null,
         };
       }
 
@@ -2112,6 +2193,54 @@ export const useWorkbenchState = create<WorkbenchStore>((set, get) => ({
             composerDraft: draft,
           }),
         };
+      }
+
+      if (message.type === "ui/pageContext") {
+        const selection = message.payload.selection?.trim() || undefined;
+        return {
+          pageContext: {
+            ...(state.pageContext ?? { includePage: false }),
+            selection,
+            ...(message.payload.title ? { title: message.payload.title } : {}),
+            ...(message.payload.url ? { url: message.payload.url } : {}),
+          },
+        };
+      }
+
+      if (message.type === "stream/steerRejected") {
+        const text = message.payload.text.trim();
+        if (!text) {
+          return {};
+        }
+        return { rejectedSteers: [...state.rejectedSteers, text] };
+      }
+
+      if (message.type === "ui/sessionForked") {
+        const { sessionId, parentSessionId, anchorMessageId } = message.payload;
+        return {
+          branchDraft: null,
+          branchLinks: {
+            ...state.branchLinks,
+            [sessionId]: { parentSessionId, ...(anchorMessageId ? { anchorMessageId } : {}) },
+          },
+        };
+      }
+
+      if (message.type === "ui/sidePanelProjects") {
+        // Status updates arrive without a window list; the last list stands
+        // until the learner opens the chip again.
+        return {
+          sidePanelProjects: {
+            ...message.payload,
+            projects: message.payload.projects ?? state.sidePanelProjects?.projects,
+          },
+        };
+      }
+
+      if (message.type === "ui/openReviewQueue") {
+        // The store action sets the queue flag and moves to the coach view.
+        get().openTrainingReviewQueue();
+        return {};
       }
 
       if (message.type === "ui/openResource") {

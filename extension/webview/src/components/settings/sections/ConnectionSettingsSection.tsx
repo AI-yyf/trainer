@@ -116,7 +116,6 @@ export function ConnectionSettingsSectionBody({ controller }: { controller: Coac
     modelPickerRef,
     modelSearchInputRef,
     modelSelectRef,
-    thinkingBudgetInputRef,
     modelPickerAutoOpenRef,
     modelPickerOpen,
     setModelPickerOpen,
@@ -137,13 +136,9 @@ export function ConnectionSettingsSectionBody({ controller }: { controller: Coac
     providerDraftCanReuseSavedApiKey,
     providerDraftReadyForModelDiscovery,
     draftCapabilities,
-    draftThinkingConfig,
-    explicitDraftThinkingEnabled,
     inferredDraftLimits,
     smartTokenProfile,
-    thinkingDescriptor,
     currentDraftModel,
-    modelAdaptation,
     applyModelAdaptation,
     draftModelPolicy,
     currentDraftModelPolicy,
@@ -180,8 +175,6 @@ export function ConnectionSettingsSectionBody({ controller }: { controller: Coac
     thinkingVerificationFact,
     visionCopy,
     visionVerificationFact,
-    updateThinkingConfig,
-    thinkingControl,
     applyProviderSmartPaste,
     providerPasteHintCopy,
     modelDiscoveryGuidance,
@@ -259,14 +252,6 @@ export function ConnectionSettingsSectionBody({ controller }: { controller: Coac
                   <CloseIcon size={16} />
                 </button>
               </header>
-              <label className="settings-field">
-                <span>{providerConnectionNameLabel(language)}</span>
-                <input
-                  value={providerDraft.name}
-                  placeholder={settingsText(language, "给这组连接起个名字(可不填)", "Name this connection (optional)")}
-                  onChange={(event) => onProviderDraftChange({ name: event.target.value })}
-                />
-              </label>
               <div className="settings-grid settings-grid--form">
                 <div className="settings-form-group-label">
                   <strong>{settingsText(language, "服务", "Service")}</strong>
@@ -379,30 +364,6 @@ export function ConnectionSettingsSectionBody({ controller }: { controller: Coac
                 </div>
                 </div>
 
-                <div className="settings-field" data-ignore-system-proxy-toggle="true">
-                  <span>{settingsText(language, "网络代理", "Network proxy")}</span>
-                  <ChoiceList
-                    active={providerDraft.ignoreSystemProxy ? "direct" : "system"}
-                    items={[
-                      {
-                        label: settingsText(language, "跟随系统代理", "Use system proxy"),
-                        value: "system",
-                      },
-                      {
-                        label: settingsText(language, "忽略系统代理（直连）", "Ignore system proxy (Direct)"),
-                        value: "direct",
-                      },
-                    ]}
-                    onChange={(value) => onProviderDraftChange({ ignoreSystemProxy: value === "direct" })}
-                  />
-                  <p className="settings-sheet__note settings-sheet__note--compact">
-                    {settingsText(
-                      language,
-                      "若本机代理环境变量导致 502 或超时，请切换为直连。",
-                      "Switch to direct connection if local proxy variables cause 502 or timeouts.",
-                    )}
-                  </p>
-                </div>
 
                 {providerPasteHint ? (
                   <p className="settings-sheet__note settings-sheet__note--compact settings-sheet__note--warning">
@@ -582,7 +543,46 @@ export function ConnectionSettingsSectionBody({ controller }: { controller: Coac
                 ) : null}
               </div>
 
+              <details className="settings-sheet__minor-panel settings-connection-advanced" data-testid="connection-advanced-settings">
+                <summary>
+                  <span>{settingsText(language, "高级设置", "Advanced settings")}</span>
+                </summary>
+                <div className="settings-sheet__minor-body">
               <div className="settings-advanced-card coach-settings-view__provider-detail">
+              <label className="settings-field">
+                <span>{providerConnectionNameLabel(language)}</span>
+                <input
+                  value={providerDraft.name}
+                  placeholder={settingsText(language, "给这组连接起个名字(可不填)", "Name this connection (optional)")}
+                  onChange={(event) => onProviderDraftChange({ name: event.target.value })}
+                />
+              </label>
+
+                <div className="settings-field" data-ignore-system-proxy-toggle="true">
+                  <span>{settingsText(language, "网络代理", "Network proxy")}</span>
+                  <ChoiceList
+                    active={providerDraft.ignoreSystemProxy ? "direct" : "system"}
+                    items={[
+                      {
+                        label: settingsText(language, "跟随系统代理", "Use system proxy"),
+                        value: "system",
+                      },
+                      {
+                        label: settingsText(language, "忽略系统代理（直连）", "Ignore system proxy (Direct)"),
+                        value: "direct",
+                      },
+                    ]}
+                    onChange={(value) => onProviderDraftChange({ ignoreSystemProxy: value === "direct" })}
+                  />
+                  <p className="settings-sheet__note settings-sheet__note--compact">
+                    {settingsText(
+                      language,
+                      "若本机代理环境变量导致 502 或超时，请切换为直连。",
+                      "Switch to direct connection if local proxy variables cause 502 or timeouts.",
+                    )}
+                  </p>
+                </div>
+
                 <div className="settings-advanced-card__capabilities">
                   <div className="settings-advanced-card__section-heading">
                     <strong>{settingsText(language, "模型能力", "Model capabilities")}</strong>
@@ -624,287 +624,7 @@ export function ConnectionSettingsSectionBody({ controller }: { controller: Coac
                     />
                     <span>{visionCopy.label}</span>
                   </label>
-                  <label className="settings-advanced-toggle">
-                    <input
-                      type="checkbox"
-                      checked={explicitDraftThinkingEnabled}
-                      onChange={(event) =>
-                        updateThinkingConfig({
-                          ...(draftThinkingConfig ?? { mode: "auto" }),
-                          mode: event.target.checked ? "enabled" : "disabled",
-                          ...(event.target.checked &&
-                          thinkingDescriptor?.kind === "thinking_budget" &&
-                          typeof draftThinkingConfig?.budgetTokens !== "number"
-                            ? { budgetTokens: 4096 }
-                            : {}),
-                        })
-                      }
-                    />
-                    <span>{settingsText(language, "思考模式", "Thinking")}</span>
-                  </label>
                 </div>
-                {currentDraftModel &&
-                (modelAdaptation.confidence === "unknown" ||
-                  (modelAdaptation.supportsTools && !draftCapabilities.tools) ||
-                  (modelAdaptation.supportsVision && !draftCapabilities.vision) ||
-                  (modelAdaptation.supportsThinking && !explicitDraftThinkingEnabled)) ? (
-                  <div
-                    className={`settings-model-adaptation settings-model-adaptation--${modelAdaptation.confidence}`}
-                    data-model-adaptation={modelAdaptation.confidence}
-                  >
-                    <div className="settings-model-adaptation__header">
-                      <strong>{settingsText(language, "模型适配", "Model fit")}</strong>
-                      <span>
-                        {modelAdaptation.confidence === "unknown"
-                          ? settingsText(
-                              language,
-                              "未识别模型 · 请测试确认",
-                              "Unknown model · test to confirm",
-                            )
-                          : settingsText(
-                              language,
-                              "按模型族推断 · 测试后以实测为准",
-                              "Inferred from the model family · a real test remains authoritative",
-                            )}
-                      </span>
-                    </div>
-                    <div className="settings-model-adaptation__footer">
-                      <div className="settings-model-adaptation__chips">
-                        {modelAdaptation.supportsTools ? <span>{toolsCopy.label}</span> : null}
-                        {modelAdaptation.supportsVision ? <span>{visionCopy.label}</span> : null}
-                        {modelAdaptation.supportsThinking ? (
-                          <span>
-                            {settingsText(language, "思考", "Thinking")}
-                            {modelAdaptation.suggestedEffort
-                              ? ` · ${
-                                  modelAdaptation.suggestedEffort === "low"
-                                    ? settingsText(language, "低", "Low")
-                                    : modelAdaptation.suggestedEffort === "high"
-                                      ? settingsText(language, "高", "High")
-                                      : settingsText(language, "中", "Medium")
-                                }`
-                              : ""}
-                          </span>
-                        ) : null}
-                        {!modelAdaptation.supportsTools &&
-                        !modelAdaptation.supportsVision &&
-                        !modelAdaptation.supportsThinking ? (
-                          <span>{settingsText(language, "基础对话", "Chat only")}</span>
-                        ) : null}
-                      </div>
-                      {modelAdaptation.confidence === "known" ? (
-                        <button
-                          type="button"
-                          className="button button--ghost button--compact"
-                          onClick={() => applyModelAdaptation(currentDraftModel)}
-                        >
-                          {settingsText(language, "应用推荐能力", "Apply suggested")}
-                        </button>
-                      ) : null}
-                    </div>
-                  </div>
-                ) : null}
-                {thinkingDescriptor &&
-                !thinkingDescriptor.disabled &&
-                draftThinkingConfig?.mode !== "disabled" &&
-                (explicitDraftThinkingEnabled || thinkingDescriptor.kind === "reasoning_effort") ? (() => {
-                  const isBudgetProtocol =
-                    thinkingDescriptor.kind === "thinking_budget" ||
-                    thinkingDescriptor.kind === "gemini_thinking";
-                  const supportsCustomBudget = typeof thinkingDescriptor.budgetMax === "number";
-                  const plan = smartTokenProfile.thinkingBudget;
-                  const effectiveBudgetMax = Math.min(
-                    thinkingDescriptor.budgetMax ?? plan.max,
-                    plan.max,
-                  );
-                  const currentBudget =
-                    typeof draftThinkingConfig?.budgetTokens === "number"
-                      ? draftThinkingConfig.budgetTokens
-                      : undefined;
-                  const activePreset = isBudgetProtocol
-                    ? currentBudget === undefined
-                      ? "auto"
-                      : currentBudget === plan.low
-                        ? "low"
-                        : currentBudget === plan.medium
-                          ? "medium"
-                          : currentBudget === plan.high
-                            ? "high"
-                            : "custom"
-                    : currentBudget !== undefined
-                      ? "custom"
-                      : draftThinkingConfig?.mode === "auto"
-                        ? "auto"
-                        : draftThinkingConfig?.reasoningEffort ?? "auto";
-                  const quickTokenPresets = plan.presets.filter(
-                    (value) => value <= effectiveBudgetMax,
-                  );
-                  const selectThinkingPreset = (
-                    preset: "auto" | "low" | "medium" | "high" | "custom",
-                  ) => {
-                    if (isBudgetProtocol) {
-                      if (preset === "custom") {
-                        updateThinkingConfig({
-                          ...(draftThinkingConfig ?? { mode: "enabled" }),
-                          mode: "enabled",
-                          budgetTokens: currentBudget ?? plan.recommendedCustom,
-                        });
-                        window.requestAnimationFrame(() => thinkingBudgetInputRef.current?.focus());
-                        return;
-                      }
-                      if (preset === "auto") {
-                        updateThinkingConfig({
-                          mode: "auto",
-                          budgetTokens: undefined,
-                        });
-                        return;
-                      }
-                      const presetBudget =
-                        preset === "low"
-                          ? plan.low
-                          : preset === "medium"
-                            ? plan.medium
-                            : plan.high;
-                      updateThinkingConfig({
-                        ...(draftThinkingConfig ?? { mode: "enabled" }),
-                        mode: "enabled",
-                        budgetTokens: presetBudget,
-                      });
-                      return;
-                    }
-                    if (preset === "custom") {
-                      updateThinkingConfig({
-                        ...(draftThinkingConfig ?? { mode: "enabled" }),
-                        mode: "enabled",
-                        reasoningEffort: undefined,
-                        budgetTokens: currentBudget ?? plan.recommendedCustom,
-                      });
-                      window.requestAnimationFrame(() => thinkingBudgetInputRef.current?.focus());
-                      return;
-                    }
-                    if (preset === "auto") {
-                      updateThinkingConfig({
-                        mode: "auto",
-                        reasoningEffort: undefined,
-                        budgetTokens: undefined,
-                      });
-                      return;
-                    }
-                    updateThinkingConfig({
-                      ...(draftThinkingConfig ?? { mode: "enabled" }),
-                      mode: "enabled",
-                      reasoningEffort: preset,
-                      budgetTokens: undefined,
-                    });
-                  };
-                  return (
-                    <div className="settings-thinking-intensity" data-thinking-intensity="true">
-                      <div className="settings-thinking-intensity__row">
-                        <span className="settings-thinking-intensity__label">
-                          {settingsText(language, "思考强度", "Thinking intensity")}
-                        </span>
-                        <div
-                          className="settings-thinking-intensity__pills"
-                          role="group"
-                          aria-label={settingsText(language, "思考强度", "Thinking intensity")}
-                        >
-                          {(
-                            [
-                              ["auto", settingsText(language, "自动", "Auto")],
-                              ["low", settingsText(language, "低", "Low")],
-                              ["medium", settingsText(language, "中", "Medium")],
-                              ["high", settingsText(language, "高", "High")],
-                              ...(supportsCustomBudget
-                                ? ([["custom", settingsText(language, "自定义", "Custom")]] as const)
-                                : []),
-                            ] as const
-                          ).map(([value, label]) => (
-                            <button
-                              key={value}
-                              type="button"
-                              className="settings-thinking-intensity__pill"
-                              data-thinking-preset={value}
-                              aria-pressed={activePreset === value}
-                              onClick={() => selectThinkingPreset(value)}
-                            >
-                              {label}
-                            </button>
-                          ))}
-                        </div>
-                      </div>
-                      {explicitDraftThinkingEnabled && supportsCustomBudget ? (
-                        <div className="settings-thinking-intensity__budget">
-                          <label className="settings-thinking-intensity__budget-field">
-                            <span>{settingsText(language, "自定义预算 (Tokens)", "Custom budget (Tokens)")}</span>
-                            <div className="settings-thinking-intensity__input-wrap">
-                              <input
-                                ref={thinkingBudgetInputRef}
-                                type="number"
-                                min={thinkingDescriptor.budgetMin ?? 1}
-                                max={effectiveBudgetMax}
-                                step={256}
-                                value={currentBudget ?? ""}
-                                placeholder={settingsText(
-                                  language,
-                                  "例如 {n}（安全上限 {max}，留空自动）",
-                                  "e.g. {n} (cap {max}, blank = auto)",
-                                )
-                                  .replace("{n}", String(plan.recommendedCustom))
-                                  .replace("{max}", formatCompactTokenLimit(effectiveBudgetMax))}
-                                onChange={(event) => {
-                                  const nextBudget = parsePositiveIntegerInput(event.target.value);
-                                  updateThinkingConfig({
-                                    ...(draftThinkingConfig ?? { mode: "enabled" }),
-                                    mode: "enabled",
-                                    ...(nextBudget !== undefined ? { reasoningEffort: undefined } : {}),
-                                    budgetTokens: nextBudget,
-                                  });
-                                }}
-                              />
-                              {currentBudget !== undefined ? (
-                                <button
-                                  type="button"
-                                  className="settings-thinking-intensity__clear"
-                                  aria-label={settingsText(language, "清除自定义预算", "Clear custom budget")}
-                                  title={settingsText(language, "清除自定义预算", "Clear custom budget")}
-                                  onClick={() =>
-                                    updateThinkingConfig({
-                                      ...(draftThinkingConfig ?? { mode: "enabled" }),
-                                      mode: "enabled",
-                                      budgetTokens: undefined,
-                                    })
-                                  }
-                                >
-                                  ×
-                                </button>
-                              ) : null}
-                            </div>
-                          </label>
-                          <div className="settings-thinking-intensity__chips">
-                            {quickTokenPresets.map((tokens) => (
-                              <button
-                                key={tokens}
-                                type="button"
-                                className="settings-thinking-intensity__chip"
-                                aria-pressed={currentBudget === tokens}
-                                onClick={() =>
-                                  updateThinkingConfig({
-                                    ...(draftThinkingConfig ?? { mode: "enabled" }),
-                                    mode: "enabled",
-                                    reasoningEffort: undefined,
-                                    budgetTokens: tokens,
-                                  })
-                                }
-                              >
-                                {formatCompactTokenLimit(tokens) || String(tokens)}
-                              </button>
-                            ))}
-                          </div>
-                        </div>
-                      ) : null}
-                    </div>
-                  );
-                })() : null}
                 <label className="settings-field">
                   <span>{settingsSupportPhrase(language, "protocol")}</span>
                   <select
@@ -1014,12 +734,6 @@ export function ConnectionSettingsSectionBody({ controller }: { controller: Coac
                     </div>
                   </div>
                 </details>
-                {thinkingDescriptor?.kind === "reasoning_effort" ||
-                thinkingDescriptor?.kind === "minimax_thinking" ||
-                thinkingDescriptor?.kind === "thinking_budget" ||
-                thinkingDescriptor?.kind === "gemini_thinking"
-                  ? null
-                  : thinkingControl}
                 {!canNestModelLimitsInCatalog ? providerModelLimitsPanel : null}
                 {providerCatalogPanel}
                 <details className="settings-sheet__minor-panel settings-connection-diagnostics">
@@ -1108,6 +822,8 @@ export function ConnectionSettingsSectionBody({ controller }: { controller: Coac
                   </div>
                 </details>
               </div>
+                </div>
+              </details>
 
               {providerPrimaryActions}
             </form>

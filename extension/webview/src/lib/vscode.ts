@@ -183,6 +183,7 @@ const hostMessageSchema = z.discriminatedUnion("type", [
     payload: z.object({
       tone: z.enum(["info", "success", "error"]),
       message: z.string(),
+      openInVsCode: z.string().optional(),
       phase: z.string().optional(),
       surface: z.enum(["global", "stream"]).optional(),
       resourceCapture: z.object({
@@ -251,6 +252,10 @@ const hostMessageSchema = z.discriminatedUnion("type", [
           is_active: z.boolean().optional(),
           latest_user_message: z.string().optional(),
           latest_assistant_message: z.string().optional(),
+          // Which main line a branch was asked from, and at which message:
+          // the thread and the history drawer say so from these two.
+          parent_session_id: z.string().optional(),
+          branch_anchor_message_id: z.string().nullable().optional(),
         }),
       ),
       message: z.string().optional(),
@@ -261,10 +266,54 @@ const hostMessageSchema = z.discriminatedUnion("type", [
     payload: z.any(),
   }),
   z.object({
+    type: z.literal("ui/openReviewQueue"),
+  }),
+  z.object({
+    type: z.literal("ui/pageContext"),
+    payload: z.object({
+      selection: z.string().optional(),
+      title: z.string().optional(),
+      url: z.string().optional(),
+    }),
+  }),
+  z.object({
+    type: z.literal("stream/steerRejected"),
+    payload: z.object({ text: z.string(), reason: z.string().optional() }),
+  }),
+  z.object({
+    type: z.literal("ui/sessionForked"),
+    payload: z.object({
+      sessionId: z.string(),
+      parentSessionId: z.string(),
+      anchorMessageId: z.string().optional(),
+    }),
+  }),
+  z.object({
+    type: z.literal("ui/sidePanelProjects"),
+    payload: z.object({
+      connection: z.enum(["connected", "offline", "needs-pairing"]),
+      workspaceId: z.string(),
+      workspaceName: z.string(),
+      pinnedWorkspaceId: z.string(),
+      projects: z
+        .array(
+          z.object({
+            workspaceId: z.string(),
+            workspaceName: z.string(),
+            focused: z.boolean(),
+          }),
+        )
+        .optional(),
+    }),
+  }),
+  z.object({
     type: z.literal("ui/coachPrompt"),
     payload: z.object({
       draft: z.string(),
       source: z.enum(["commandPalette", "recovery"]).optional(),
+      // An editor selection is a question the learner already asked; it is
+      // sent at once rather than left waiting in the composer.
+      submit: z.boolean().optional(),
     }),
   }),
   z.object({
@@ -352,6 +401,10 @@ const hostMessageSchema = z.discriminatedUnion("type", [
         .nullish()
         .transform((value) => value ?? undefined),
       toolName: z.string().nullish().transform((value) => value ?? undefined),
+      // Said once by the agent loop's first status: the reply can take an
+      // interjection while it streams. Without it here the composer never
+      // offers steering in VS Code — the schema strips what it does not name.
+      agentic: z.boolean().nullish().transform((value) => value ?? undefined),
     }),
   }),
   // Library folder answers (list/create/rename/delete), correlated by the

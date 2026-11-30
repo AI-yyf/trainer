@@ -1,4 +1,5 @@
 import { trainerCommands } from "../../../../shared/src/commands";
+import { continueInVsCodeTarget } from "./continueInVsCode";
 import type { WebviewSyncEnvelope } from "../../../../shared/src/webviewSync";
 
 import {
@@ -18,6 +19,8 @@ import type {
   PersistedWorkbenchState,
   ResourceDetailRecord,
   ResourceSearchState,
+  SidePanelProject,
+  SidePanelProjectsPayload,
   SessionMessageRequest,
   StreamMessageRequest,
   WebviewAction,
@@ -26,6 +29,8 @@ import type {
 const WEBVIEW_STATE_STORAGE_KEY = "trainer:sidepanel:webviewState";
 const SESSION_STORAGE_KEY = "trainer.sidepanel.session";
 const HOST_DEEP_LINK_BASE = "vscode://local.trainer-extension/";
+
+export { continueInVsCodeTarget } from "./continueInVsCode";
 
 export function webviewStateStorageKey(workspaceId: string): string {
   const cleaned = String(workspaceId || "").trim();
@@ -70,7 +75,12 @@ const AUTH_KEYS = {
   credential: "trainerCapture.credential",
   workspaceId: "trainerCapture.workspaceId",
   workspaceName: "trainerCapture.workspaceName",
+  pinnedWorkspaceId: "trainerCapture.pinnedWorkspaceId",
+  pinnedWorkspaceName: "trainerCapture.pinnedWorkspaceName",
 } as const;
+
+/** Where the service worker stages a question sent from a page's context menu. */
+const PENDING_QUESTION_KEY = "trainerCapture.pendingQuestion";
 
 interface BrowserPairedAuth {
   baseUrl: string;
@@ -245,6 +255,8 @@ interface SidePanelBridgeCopy {
   notConnected: string;
   unsupportedTrainingInBrowser: string;
   unsupportedActionInBrowser: string;
+  /** A side question could not be asked on a branch. */
+  branchUnavailable: string;
 }
 
 const SIDEPANEL_BRIDGE_COPY: Record<ComposerLanguage, SidePanelBridgeCopy> = {
@@ -256,6 +268,8 @@ const SIDEPANEL_BRIDGE_COPY: Record<ComposerLanguage, SidePanelBridgeCopy> = {
       "此练习操作需要在 VS Code 中完成并验证结果，当前未保存。请切回 VS Code 继续。",
     unsupportedActionInBrowser:
       "此操作需要在 VS Code 中完成，请切回 VS Code 继续。",
+    branchUnavailable:
+      "这条支线没有开成：请等当前回复结束，或稍后再试。",
   },
   "en-US": {
     connectInVsCode: "Open Trainer in VS Code first to connect this workspace.",
@@ -265,6 +279,8 @@ const SIDEPANEL_BRIDGE_COPY: Record<ComposerLanguage, SidePanelBridgeCopy> = {
       "This practice step must be completed and verified in VS Code; nothing was saved. Continue in VS Code.",
     unsupportedActionInBrowser:
       "This action is only available in VS Code. Open Trainer in VS Code to continue.",
+    branchUnavailable:
+      "The side thread could not be opened: wait for the reply to finish, then try again.",
   },
   "es-ES": {
     connectInVsCode: "Abre primero Trainer en VS Code para conectar este espacio de trabajo.",
@@ -274,6 +290,8 @@ const SIDEPANEL_BRIDGE_COPY: Record<ComposerLanguage, SidePanelBridgeCopy> = {
       "Este paso de práctica debe completarse y verificarse en VS Code; no se guardó nada. Continúa en VS Code.",
     unsupportedActionInBrowser:
       "Esta acción solo está disponible en VS Code. Abre Trainer en VS Code para continuar.",
+    branchUnavailable:
+      "No se pudo abrir el hilo aparte: espera a que termine la respuesta y vuelve a intentarlo.",
   },
   "fr-FR": {
     connectInVsCode: "Ouvrez d'abord Trainer dans VS Code pour connecter cet espace de travail.",
@@ -283,6 +301,8 @@ const SIDEPANEL_BRIDGE_COPY: Record<ComposerLanguage, SidePanelBridgeCopy> = {
       "Cette étape pratique doit être effectuée et vérifiée dans VS Code ; rien n'a été enregistré. Continuez dans VS Code.",
     unsupportedActionInBrowser:
       "Cette action est uniquement disponible dans VS Code. Ouvrez Trainer dans VS Code pour continuer.",
+    branchUnavailable:
+      "Le fil à part n’a pas pu être ouvert : attendez la fin de la réponse, puis réessayez.",
   },
   "de-DE": {
     connectInVsCode: "Öffne zuerst Trainer in VS Code, um diesen Arbeitsbereich zu verbinden.",
@@ -292,6 +312,8 @@ const SIDEPANEL_BRIDGE_COPY: Record<ComposerLanguage, SidePanelBridgeCopy> = {
       "Dieser Übungsschritt muss in VS Code abgeschlossen und geprüft werden; nichts wurde gespeichert. Fahre in VS Code fort.",
     unsupportedActionInBrowser:
       "Diese Aktion ist nur in VS Code verfügbar. Öffne Trainer in VS Code, um fortzufahren.",
+    branchUnavailable:
+      "Der Seitenfaden konnte nicht geöffnet werden: warte, bis die Antwort fertig ist, und versuche es dann erneut.",
   },
   "ja-JP": {
     connectInVsCode: "先に VS Code で Trainer を開いて接続してください。",
@@ -301,6 +323,8 @@ const SIDEPANEL_BRIDGE_COPY: Record<ComposerLanguage, SidePanelBridgeCopy> = {
       "この練習ステップは VS Code で完了・検証する必要があります（保存されていません）。VS Code に戻って続けてください。",
     unsupportedActionInBrowser:
       "この操作は VS Code でのみ利用できます。VS Code で Trainer を開いて続けてください。",
+    branchUnavailable:
+      "この脇線を開けませんでした。回答が終わってからもう一度お試しください。",
   },
   "ko-KR": {
     connectInVsCode: "먼저 VS Code에서 Trainer를 열어 연결을 완료하세요.",
@@ -310,6 +334,8 @@ const SIDEPANEL_BRIDGE_COPY: Record<ComposerLanguage, SidePanelBridgeCopy> = {
       "이 연습 단계는 VS Code에서 완료하고 검증해야 하며 저장되지 않았습니다. VS Code에서 계속하세요.",
     unsupportedActionInBrowser:
       "이 작업은 VS Code에서만 사용할 수 있습니다. VS Code에서 Trainer를 열어 계속하세요.",
+    branchUnavailable:
+      "이 가지 대화를 열지 못했습니다. 답변이 끝난 뒤 다시 시도하세요.",
   },
   "pt-BR": {
     connectInVsCode: "Abra primeiro o Trainer no VS Code para conectar este espaço de trabalho.",
@@ -319,6 +345,8 @@ const SIDEPANEL_BRIDGE_COPY: Record<ComposerLanguage, SidePanelBridgeCopy> = {
       "Esta etapa prática precisa ser concluída e verificada no VS Code; nada foi salvo. Continue no VS Code.",
     unsupportedActionInBrowser:
       "Esta ação está disponível apenas no VS Code. Abra o Trainer no VS Code para continuar.",
+    branchUnavailable:
+      "Não foi possível abrir o ramo: aguarde o fim da resposta e tente de novo.",
   },
 };
 
@@ -461,33 +489,99 @@ export function createChromeSidePanelTransport(
     };
   };
 
+  // A selection staged by the context menu or the shortcut is the learner's
+  // pending question: shown as a reference they can drop, attached once.
+  let stagedSelection: { selection: string; url?: string; title?: string } | null = null;
+
+  const emitPageContext = (): void => {
+    emitHostMessage({
+      type: "ui/pageContext",
+      payload: {
+        ...(stagedSelection ? { selection: stagedSelection.selection } : {}),
+        ...(activeTabMeta ? { title: activeTabMeta.title, url: activeTabMeta.url } : {}),
+      },
+    });
+  };
+
+  const takeStagedSelection = async (): Promise<void> => {
+    try {
+      const taken = (await sendToRuntime({ type: "trainer:take-pending-question" })) as
+        | { question?: { selection?: unknown; url?: unknown; title?: unknown } }
+        | undefined;
+      const question = taken?.question;
+      if (question && typeof question.selection === "string" && question.selection.trim()) {
+        stagedSelection = {
+          selection: question.selection.trim(),
+          ...(typeof question.url === "string" ? { url: question.url } : {}),
+          ...(typeof question.title === "string" ? { title: question.title } : {}),
+        };
+      }
+    } catch {
+      // Without a runtime the panel reads the page on demand, as before.
+    }
+  };
+
+  // What the header's project chip shows: which project this panel answers
+  // for, whether it is reachable, and the project it is locked to ("" = it
+  // follows the VS Code window focused last). The window list is only looked
+  // up when the learner opens the chip.
+  const sidePanelStatus: SidePanelProjectsPayload = {
+    connection: "offline",
+    workspaceId: "",
+    workspaceName: "",
+    pinnedWorkspaceId: "",
+  };
+  let sidePanelProjects: SidePanelProject[] | undefined;
+  let pinnedWorkspaceName = "";
+
+  const emitSidePanelProjects = (patch: Partial<SidePanelProjectsPayload>): void => {
+    Object.assign(sidePanelStatus, patch);
+    emitHostMessage({
+      type: "ui/sidePanelProjects",
+      payload: { ...sidePanelStatus, ...(sidePanelProjects ? { projects: sidePanelProjects } : {}) },
+    });
+  };
+
+  const pinnedProjectName = (pinnedWorkspaceId: string): string =>
+    sidePanelProjects?.find((project) => project.workspaceId === pinnedWorkspaceId)?.workspaceName ??
+    pinnedWorkspaceName;
+
   const loadPairedAuth = async (allowAutoPair = true): Promise<{
     auth: BrowserPairedAuth | null;
     needsPairing: boolean;
+    pinnedWorkspaceId: string;
   }> => {
-    const readStored = async (): Promise<BrowserPairedAuth | null> => {
+    const readStored = async (): Promise<{ auth: BrowserPairedAuth | null; pinnedWorkspaceId: string }> => {
       const stored = await getFromStorage({
         [AUTH_KEYS.baseUrl]: "",
         [AUTH_KEYS.credential]: "",
         [AUTH_KEYS.workspaceId]: "",
         [AUTH_KEYS.workspaceName]: "",
+        [AUTH_KEYS.pinnedWorkspaceId]: "",
+        [AUTH_KEYS.pinnedWorkspaceName]: "",
       });
+      const pinnedWorkspaceId = String(stored[AUTH_KEYS.pinnedWorkspaceId] ?? "").trim();
+      pinnedWorkspaceName = String(stored[AUTH_KEYS.pinnedWorkspaceName] ?? "").trim();
       const baseUrl = String(stored[AUTH_KEYS.baseUrl] ?? "").trim().replace(/\/+$/, "");
       const credential = String(stored[AUTH_KEYS.credential] ?? "").trim();
       if (!baseUrl || !credential) {
-        return null;
+        return { auth: null, pinnedWorkspaceId };
       }
       const workspaceId = String(stored[AUTH_KEYS.workspaceId] ?? "").trim() || "browser-workspace";
+      // A locked project is the only one this panel may talk to.
+      if (pinnedWorkspaceId && workspaceId !== pinnedWorkspaceId) {
+        return { auth: null, pinnedWorkspaceId };
+      }
       const workspaceName = String(stored[AUTH_KEYS.workspaceName] ?? "").trim() || workspaceId;
-      return { baseUrl, credential, workspaceId, workspaceName };
+      return { auth: { baseUrl, credential, workspaceId, workspaceName }, pinnedWorkspaceId };
     };
 
-    let auth = await readStored();
+    let { auth, pinnedWorkspaceId } = await readStored();
     let needsPairing = false;
     if (!auth && allowAutoPair) {
       const auto = await sendToRuntime({ type: "trainer:auto-pair" });
       needsPairing = auto.needsPairing === true;
-      auth = await readStored();
+      ({ auth, pinnedWorkspaceId } = await readStored());
     }
     if (auth) {
       const stateInfo = await sendToRuntime({ type: "trainer:state" });
@@ -496,7 +590,7 @@ export function createChromeSidePanelTransport(
       }
     }
     currentAuth = auth;
-    return { auth, needsPairing };
+    return { auth, needsPairing, pinnedWorkspaceId };
   };
 
   const loadStoredSessionId = async (workspaceId = activeWorkspaceId): Promise<string> => {
@@ -520,13 +614,13 @@ export function createChromeSidePanelTransport(
     eventStreamRefreshPending = false;
   };
 
-  const emitOfflineBootstrap = async (needsPairing: boolean): Promise<void> => {
+  const emitOfflineBootstrap = async (needsPairing: boolean, pinnedWorkspaceId = ""): Promise<void> => {
     const tab = await readPassiveActiveTab();
     const payload = mapSidecarSnapshotToBootstrapData(
       {},
       {
-        workspaceId: activeWorkspaceId,
-        workspaceName: currentAuth?.workspaceName || "Trainer",
+        workspaceId: pinnedWorkspaceId || activeWorkspaceId,
+        workspaceName: (pinnedWorkspaceId && pinnedProjectName(pinnedWorkspaceId)) || currentAuth?.workspaceName || "Trainer",
         paired: false,
         needsPairing,
         activeTab: tab,
@@ -538,15 +632,58 @@ export function createChromeSidePanelTransport(
       sync: nextSyncEnvelope(activeWorkspaceId, activeSessionId || "offline"),
       payload,
     });
+    emitSidePanelProjects({
+      connection: needsPairing ? "needs-pairing" : "offline",
+      workspaceId: pinnedWorkspaceId || activeWorkspaceId,
+      workspaceName: pinnedWorkspaceId ? pinnedProjectName(pinnedWorkspaceId) : "",
+      pinnedWorkspaceId,
+    });
+  };
+
+  // While no project is locked the panel follows the VS Code window focused
+  // last, so it opens on the project the learner is working in right now. The
+  // bootstrap is already on screen by then; a moved focus re-runs it once.
+  let followInFlight = false;
+  const followFocusedProject = async (): Promise<void> => {
+    if (followInFlight || activeStreamAbort) {
+      return;
+    }
+    followInFlight = true;
+    try {
+      const followed = await sendToRuntime({ type: "trainer:follow-focus" });
+      if (followed.changed !== true) {
+        return;
+      }
+      // With a storage listener the changed pairing re-runs the bootstrap by
+      // itself; without one (a test platform) it has to be asked for.
+      if (!getChromeApi()?.storage?.onChanged) {
+        await fetchBootstrapSnapshot(undefined, { follow: false });
+      }
+    } catch {
+      // Following focus is a convenience: failing to look changes nothing.
+    } finally {
+      followInFlight = false;
+    }
   };
 
   const fetchBootstrapSnapshot = async (
     requestedSessionId?: string,
+    optionsOverride?: { createNewSession?: boolean; follow?: boolean },
+  ): Promise<BootstrapData | undefined> => {
+    const snapshot = await loadBootstrapSnapshot(requestedSessionId, optionsOverride);
+    if (optionsOverride?.follow !== false) {
+      void followFocusedProject();
+    }
+    return snapshot;
+  };
+
+  const loadBootstrapSnapshot = async (
+    requestedSessionId?: string,
     optionsOverride?: { createNewSession?: boolean },
   ): Promise<BootstrapData | undefined> => {
-    const { auth, needsPairing } = await loadPairedAuth(true);
+    const { auth, needsPairing, pinnedWorkspaceId } = await loadPairedAuth(true);
     if (!auth) {
-      await emitOfflineBootstrap(needsPairing);
+      await emitOfflineBootstrap(needsPairing, pinnedWorkspaceId);
       return undefined;
     }
 
@@ -610,14 +747,14 @@ export function createChromeSidePanelTransport(
         const retryAuth = await sendToRuntime({ type: "trainer:auto-pair" });
         const refreshed = await loadPairedAuth(false);
         if (!refreshed.auth) {
-          await emitOfflineBootstrap(retryAuth.needsPairing === true);
+          await emitOfflineBootstrap(retryAuth.needsPairing === true, refreshed.pinnedWorkspaceId);
           return undefined;
         }
-        return fetchBootstrapSnapshot(targetSession, optionsOverride);
+        return loadBootstrapSnapshot(targetSession, optionsOverride);
       }
 
       if (!response.ok) {
-        await emitOfflineBootstrap(false);
+        await emitOfflineBootstrap(false, pinnedWorkspaceId);
         return undefined;
       }
 
@@ -633,11 +770,12 @@ export function createChromeSidePanelTransport(
           ? (snapshot.workspace_provider as RedactedWorkspaceProviderSummary)
           : undefined;
 
+      await takeStagedSelection();
       const payload = mapSidecarSnapshotToBootstrapData(snapshot, {
         workspaceId: auth.workspaceId,
         workspaceName: auth.workspaceName,
         paired: true,
-        activeTab: tab,
+        activeTab: stagedSelection && tab ? { ...tab, selection: stagedSelection.selection } : tab,
         workspaceProvider,
       });
       latestBootstrap = payload;
@@ -646,12 +784,58 @@ export function createChromeSidePanelTransport(
         sync: nextSyncEnvelope(auth.workspaceId, resolvedSession || "default"),
         payload,
       });
+      emitSidePanelProjects({
+        connection: "connected",
+        workspaceId: auth.workspaceId,
+        workspaceName: auth.workspaceName,
+        pinnedWorkspaceId,
+      });
+      emitPageContext();
       ensureWorkspaceEventStream(auth);
       return payload;
     } catch {
-      await emitOfflineBootstrap(false);
+      await emitOfflineBootstrap(false, pinnedWorkspaceId);
       return undefined;
     }
+  };
+
+  /** Ask the worker which Trainer windows are open, for the chip's list. */
+  const refreshSidePanelProjects = async (): Promise<void> => {
+    const listed = await sendToRuntime({ type: "trainer:projects" });
+    const raw: unknown[] = Array.isArray(listed.projects) ? listed.projects : [];
+    sidePanelProjects = raw
+      .filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === "object")
+      .map((item) => ({
+        workspaceId: String(item.workspaceId ?? ""),
+        workspaceName: String(item.workspaceName || item.workspaceId || ""),
+        focused: item.focused === true,
+      }))
+      .filter((project) => project.workspaceId);
+    emitSidePanelProjects({
+      // The panel's own bootstrap is the better reachability signal; a listing
+      // only ever upgrades it.
+      connection: listed.connected === true ? "connected" : sidePanelStatus.connection,
+      pinnedWorkspaceId: String(listed.pinnedWorkspaceId ?? sidePanelStatus.pinnedWorkspaceId),
+      workspaceName: String(listed.workspaceName || "") || sidePanelStatus.workspaceName,
+    });
+  };
+
+  /** Lock this panel to one project ("" goes back to following the focused window). */
+  const pinSidePanelProject = async (workspaceId: string): Promise<void> => {
+    const target = String(workspaceId || "").trim();
+    await sendToRuntime({
+      type: "trainer:pin-project",
+      workspaceId: target,
+      workspaceName: sidePanelProjects?.find((project) => project.workspaceId === target)?.workspaceName ?? "",
+    });
+    pinnedWorkspaceName = target ? pinnedProjectName(target) : "";
+    emitSidePanelProjects({
+      pinnedWorkspaceId: target,
+      ...(target && pinnedWorkspaceName ? { workspaceId: target, workspaceName: pinnedWorkspaceName } : {}),
+    });
+    // Unlocking resumes following the focused window right away.
+    await fetchBootstrapSnapshot(undefined, { follow: target === "" });
+    await refreshSidePanelProjects();
   };
 
   const ensureWorkspaceEventStream = (auth: BrowserPairedAuth): void => {
@@ -715,6 +899,55 @@ export function createChromeSidePanelTransport(
     })();
   };
 
+  /** Branch the conversation for a side question, and open the branch. */
+  const forkBrowserSession = async (
+    auth: BrowserPairedAuth,
+    branchFrom: { anchorMessageId?: string },
+  ): Promise<boolean> => {
+    // The conversation on screen is the one being branched.
+    const parentSessionId = activeSessionId;
+    if (!parentSessionId) {
+      return false;
+    }
+    try {
+      const response = await doFetch(`${auth.baseUrl}/browser/chat/session/fork`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${auth.credential}`,
+        },
+        body: JSON.stringify({
+          session_id: parentSessionId,
+          ...(branchFrom.anchorMessageId ? { anchor_message_id: branchFrom.anchorMessageId } : {}),
+        }),
+        cache: "no-store",
+      });
+      if (!response.ok) {
+        return false;
+      }
+      const forked = (await response.json()) as { session_id?: unknown };
+      const branchSessionId = String(forked?.session_id ?? "").trim();
+      if (!branchSessionId) {
+        return false;
+      }
+      // The branch opens on the history it carries, exactly as activating it
+      // would; the fork's own answer names the session the question goes to.
+      await fetchBootstrapSnapshot(branchSessionId, { follow: false });
+      await saveStoredSessionId(branchSessionId);
+      emitHostMessage({
+        type: "ui/sessionForked",
+        payload: {
+          sessionId: branchSessionId,
+          parentSessionId,
+          ...(branchFrom.anchorMessageId ? { anchorMessageId: branchFrom.anchorMessageId } : {}),
+        },
+      });
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
   const handleStreamingSend = async (
     request: StreamMessageRequest | SessionMessageRequest,
   ): Promise<void> => {
@@ -731,6 +964,19 @@ export function createChromeSidePanelTransport(
       return;
     }
 
+    // A side question is asked on a branch of the conversation: branch it at
+    // the anchored message and open the branch before this message goes out.
+    if (request.branchFrom) {
+      const branched = await forkBrowserSession(auth, request.branchFrom);
+      if (!branched) {
+        emitHostMessage({
+          type: "operation/status",
+          payload: { tone: "error", message: activeBridgeCopy().branchUnavailable },
+        });
+        return;
+      }
+    }
+
     const messageId = `browser-stream-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
     activeStreamId = messageId;
     activeStreamAbort?.abort();
@@ -742,12 +988,27 @@ export function createChromeSidePanelTransport(
       payload: { messageId },
     });
 
-    // Strictly on-demand webpage context extraction: read selection ONLY when
-    // the user explicitly sends a turn with current-file/page context enabled.
-    const pageContext =
-      request.includeCurrentFile !== false
+    // A staged selection is this turn's page context, read once and then
+    // dropped. Otherwise the page is read strictly on demand: only when the
+    // learner sends with page context enabled.
+    // The composer consumes its staged reference before posting the send,
+    // so the request carries it; the copy staged here is only the fallback.
+    const carried = request.pageContext?.selection?.trim()
+      ? { selection: request.pageContext.selection.trim(), url: request.pageContext.url, title: request.pageContext.title }
+      : stagedSelection;
+    const pageContext = carried
+      ? {
+          url: carried.url ?? activeTabMeta?.url,
+          title: carried.title ?? activeTabMeta?.title,
+          selection: carried.selection,
+        }
+      : request.includeCurrentFile !== false
         ? await extractTabContextOnDemand()
         : undefined;
+    if (carried) {
+      stagedSelection = null;
+      emitPageContext();
+    }
 
     const body: Record<string, unknown> = {
       ...(activeSessionId ? { session_id: activeSessionId } : {}),
@@ -829,6 +1090,13 @@ export function createChromeSidePanelTransport(
                   | undefined,
                 toolName: typeof parsed.tool_name === "string" ? parsed.tool_name : undefined,
               },
+            });
+          } else if (frameType === "status" && parsed.phase === "agent_loop") {
+            // The sidecar runs the agent loop: a learner interjection is read
+            // at its next step, so the composer offers steering while it runs.
+            emitHostMessage({
+              type: "stream/stage",
+              payload: { messageId, agentic: true },
             });
           } else if (frameType === "tool_call") {
             emitHostMessage({
@@ -980,6 +1248,51 @@ export function createChromeSidePanelTransport(
     }
   };
 
+  const handleSteerStream = async (text: string): Promise<void> => {
+    const streamId = activeStreamId;
+    // With no live request behind the reply on screen — the panel is not
+    // paired, or the stream was restored after a reload — there is nothing to
+    // hand the text to. The webview has already shown it, so it takes the
+    // same road as an interjection the reply could not take; it is never
+    // dropped here.
+    const queued =
+      !currentAuth || !streamId
+        ? undefined
+        : await doFetch(`${currentAuth.baseUrl}/browser/chat/steer`, {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              Authorization: `Bearer ${currentAuth.credential}`,
+            },
+            body: JSON.stringify({
+              ...(activeSessionId ? { session_id: activeSessionId } : {}),
+              stream_id: streamId,
+              message: text,
+            }),
+          })
+            .then(
+              (response) =>
+                (response.ok ? response.json() : undefined) as Promise<
+                  { queued?: unknown; reason?: unknown } | undefined
+                >,
+            )
+            .catch(() => undefined);
+    if (queued?.queued === true) {
+      return;
+    }
+    if (activeStreamAbort) {
+      // Still streaming, with no boundary left that would read the text. A
+      // send now would cancel the reply; the webview queues it as the next
+      // message instead, so nothing the learner typed is dropped.
+      const reason = typeof queued?.reason === "string" ? queued.reason : undefined;
+      emitHostMessage({ type: "stream/steerRejected", payload: { text, ...(reason ? { reason } : {}) } });
+      return;
+    }
+    // The reply had already finished: an interjection typed against it is an
+    // ordinary follow-up, so nothing the learner wrote is dropped.
+    await handleStreamingSend({ text, responseLanguage: resolveCurrentLanguage(persistedState) });
+  };
+
   const openInVsCode = async (targetPath = "coach"): Promise<void> => {
     await sendToRuntime({
       type: "trainer:open",
@@ -1050,6 +1363,9 @@ export function createChromeSidePanelTransport(
     // response below. A command without a browser lane was not sent anywhere,
     // so it is answered as a failure — never as a saved acknowledgement.
     if (!lanePath) {
+      // The step writes or tests local code, which the browser cannot do. The
+      // caller is holding a promise only the acknowledgement settles, so that
+      // comes first; the banner with the way back follows it.
       emitHostMessage({
         type: "training/persistenceAck",
         payload: {
@@ -1057,6 +1373,17 @@ export function createChromeSidePanelTransport(
           commandId,
           ok: false,
           message: activeBridgeCopy().unsupportedTrainingInBrowser,
+          continueInVsCode: true,
+        },
+      });
+      // Then the one line that says why, with the way back to VS Code — to
+      // this practice, and to the file it touches when it names one.
+      emitHostMessage({
+        type: "operation/status",
+        payload: {
+          tone: "info",
+          message: activeBridgeCopy().unsupportedTrainingInBrowser,
+          openInVsCode: continueInVsCodeTarget(rawPayload),
         },
       });
       return;
@@ -1311,6 +1638,32 @@ export function createChromeSidePanelTransport(
           (action as { payload?: { messageId?: string } }).payload?.messageId,
         );
         return;
+      case "ui/openInVsCode": {
+        await openInVsCode((action as { payload?: { target?: string } }).payload?.target ?? "coach");
+        return;
+      }
+      case "ui/dismissPageSelection": {
+        stagedSelection = null;
+        emitPageContext();
+        return;
+      }
+      case "ui/requestSidePanelProjects": {
+        await refreshSidePanelProjects();
+        return;
+      }
+      case "ui/pinSidePanelProject": {
+        await pinSidePanelProject(
+          String((action as { payload?: { workspaceId?: unknown } }).payload?.workspaceId ?? ""),
+        );
+        return;
+      }
+      case "session/steerStreamMessage": {
+        const steerText = (action as { payload?: { text?: string } }).payload?.text?.trim();
+        if (steerText) {
+          await handleSteerStream(steerText);
+        }
+        return;
+      }
       case "command/execute": {
         const cmd = (action as { payload?: { commandId?: unknown; payload?: unknown } }).payload;
         await handleCommandExecute(cmd?.commandId, cmd?.payload);
@@ -1362,6 +1715,10 @@ export function createChromeSidePanelTransport(
 
       const handleTabSwitch = () => {
         void readPassiveActiveTab().then((tab) => {
+          if (stagedSelection && tab && stagedSelection.url && stagedSelection.url !== tab.url) {
+            stagedSelection = null;
+          }
+          emitPageContext();
           if (!latestBootstrap) return;
           const activeFile = tab
             ? (() => {
@@ -1398,6 +1755,15 @@ export function createChromeSidePanelTransport(
         areaName: string,
       ) => {
         if (areaName !== "local") return;
+        if (changes[PENDING_QUESTION_KEY]?.newValue) {
+          // "Ask Trainer" on a page while this panel is open: nothing reopens
+          // the panel, so nothing would take the staged question into the
+          // composer. The bootstrap does, exactly as it does on a panel open.
+          if (typeof document === "undefined" || document.visibilityState === "visible") {
+            void fetchBootstrapSnapshot(undefined, { follow: false });
+          }
+          return;
+        }
         if (
           changes[AUTH_KEYS.credential] ||
           changes[AUTH_KEYS.baseUrl] ||

@@ -184,7 +184,7 @@ export interface ProviderThinkingNormalization {
 
 export interface ProviderThinkingDescriptor {
   protocol: ProviderProtocol;
-  kind: 'reasoning_effort' | 'thinking_budget' | 'gemini_thinking' | 'minimax_thinking';
+  kind: 'reasoning_effort' | 'thinking_budget' | 'gemini_thinking';
   config: ProviderThinkingConfig;
   effortOptions?: readonly ('low' | 'medium' | 'high')[];
   budgetMin?: number;
@@ -305,21 +305,6 @@ export function removeThinkingFields(target: Record<string, unknown>): void {
   }
 }
 
-function emitMiniMaxThinking(target: Record<string, unknown>, config: ProviderThinkingConfig): void {
-  const extra = record(target.extra_body) ?? {};
-  const thinking: Record<string, unknown> = {
-    type: config.mode === 'enabled' ? 'enabled' : 'disabled',
-  };
-  if (config.mode === 'enabled' && typeof config.budgetTokens === 'number') {
-    thinking.budget_tokens = config.budgetTokens;
-  }
-  extra.thinking = thinking;
-  target.extra_body = extra;
-  if (config.mode === 'enabled' && config.reasoningEffort) {
-    target.reasoning_effort = config.reasoningEffort;
-  }
-}
-
 // Anthropic rejects thinking.type=enabled without budget_tokens, so an explicit
 // "on" must always carry a concrete budget.
 const ANTHROPIC_DEFAULT_THINKING_BUDGET = 4096;
@@ -392,20 +377,6 @@ export function normalizeProviderThinking(
   const parsed = readConfig(source);
   removeThinkingFields(target);
   const protocol = normalizeProviderProtocol(context.protocol);
-  const minimax = /minimax/i.test(`${context.providerName ?? ''} ${context.baseUrl ?? ''} ${context.model ?? ''}`);
-  if (minimax) {
-    const requested = parsed.config ?? { mode: 'disabled' as const };
-    const enable = requested.mode === 'enabled' && providerThinkingMayEmit(context);
-    const config: ProviderThinkingConfig = { ...requested, mode: enable ? 'enabled' : 'disabled' };
-    emitMiniMaxThinking(target, config);
-    return {
-      config,
-      requestDefaults: target,
-      migrated: parsed.migrated,
-      emitted: true,
-      reason: enable ? 'emitted' : requested.mode === 'enabled' ? 'unknown_model' : 'disabled',
-    };
-  }
   if (!protocol) {
     return {
       config: parsed.config,
@@ -475,20 +446,6 @@ export function describeProviderThinking(
 ): ProviderThinkingDescriptor | undefined {
   const normalized = normalizeProviderThinking(requestDefaults, context);
   const protocol = normalizeProviderProtocol(context.protocol);
-  const minimax = /minimax/i.test(`${context.providerName ?? ''} ${context.baseUrl ?? ''} ${context.model ?? ''}`);
-  if (minimax) {
-    const config = normalized.config ?? { mode: 'disabled' as const };
-    return {
-      protocol: protocol ?? 'openai_chat_completions_compatible',
-      kind: 'minimax_thinking',
-      config,
-      effortOptions: ['low', 'medium', 'high'],
-      budgetMin: 1,
-      budgetMax: resolvedSmartThinkingCap(context, 262_144),
-      advanced: true,
-      disabled: false,
-    };
-  }
   if (!protocol || !normalized.config || normalized.reason === 'unknown_model' || normalized.reason === 'unsupported_protocol') return undefined;
   if (protocol === 'openai_responses') {
     return { protocol, kind: 'reasoning_effort', config: normalized.config, effortOptions: ['low', 'medium', 'high'], advanced: true };
@@ -517,19 +474,6 @@ export function synthesizeProviderThinkingDescriptor(
   config: ProviderThinkingConfig = { mode: 'auto' },
 ): ProviderThinkingDescriptor | undefined {
   const protocol = normalizeProviderProtocol(context.protocol);
-  const minimax = /minimax/i.test(`${context.providerName ?? ''} ${context.baseUrl ?? ''} ${context.model ?? ''}`);
-  if (minimax) {
-    return {
-      protocol: protocol ?? 'openai_chat_completions_compatible',
-      kind: 'minimax_thinking',
-      config,
-      effortOptions: ['low', 'medium', 'high'],
-      budgetMin: 1,
-      budgetMax: resolvedSmartThinkingCap(context, 262_144),
-      advanced: true,
-      disabled: false,
-    };
-  }
   if (!protocol || !thinkingProtocolSupportsWire(protocol)) return undefined;
   if (protocol === 'anthropic_messages') {
     return { protocol, kind: 'thinking_budget', config, budgetMin: 1, budgetMax: resolvedSmartThinkingCap(context, 262_144), advanced: true };
@@ -552,15 +496,6 @@ export function updateProviderThinking(
   const next = clone(current) as Record<string, unknown>;
   removeThinkingFields(next);
   const protocol = normalizeProviderProtocol(context.protocol);
-  const minimax = /minimax/i.test(`${context.providerName ?? ''} ${context.baseUrl ?? ''} ${context.model ?? ''}`);
-  if (minimax) {
-    if (config.mode === 'auto') {
-      return next;
-    }
-    const enable = config.mode === 'enabled' && providerThinkingMayEmit(context);
-    emitMiniMaxThinking(next, { ...config, mode: enable ? 'enabled' : 'disabled' });
-    return next;
-  }
   if (!protocol || !providerThinkingMayEmit(context)) return next;
   if (config.mode === 'auto') return next;
   if (config.mode === 'disabled') {

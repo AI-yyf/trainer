@@ -712,18 +712,6 @@ export function providerErrorHint(
     return undefined;
   }
 
-  if (category === 'language_corruption') {
-    return language === 'zh-CN'
-      ? '中文消息没有正常送达。请在“设置”更换连接，或暂时用英文继续。'
-      : 'Chinese messages are not arriving intact. In Settings, switch connections or use English for now.';
-  }
-
-  if (category === 'language_probe_inconclusive') {
-    return language === 'zh-CN'
-      ? '这条连接可以使用，但中文消息还没有完全确认。请重新测试。'
-      : 'This connection can work, but Chinese messages are not fully confirmed yet. Test again.';
-  }
-
   if (category === 'empty_response' || category === 'reasoning_leak' || category === 'reasoning_budget_exhausted') {
     return visibleCoachingTextRecovery(language);
   }

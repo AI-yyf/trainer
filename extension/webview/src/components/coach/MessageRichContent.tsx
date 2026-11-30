@@ -1,7 +1,15 @@
 import type { Element } from "hast";
-import { createContext,lazy,memo,Suspense,useContext,useEffect,useId,useMemo,useState } from "react";
+import { cloneElement,createContext,Fragment,isValidElement,lazy,memo,Suspense,useContext,useEffect,useId,useMemo,useState,type ReactNode } from "react";
 
 import { normalizeLatexDelimiters } from "../../../../../shared/src/latexDelimiters";
+import { useOpenFileReference,type OpenFileReference } from "../../lib/fileReference";
+import {
+  describeFileReference,
+  fileReferenceTitle,
+  parseInlineFileReference,
+  splitFileReferences,
+  type FileReference,
+} from "../../../../../shared/src/fileReference";
 import { messageRichContentCopy } from "../../lib/i18n/segments/messageRichContentCopy";
 import { rehypeChatScripts } from "../../lib/rehypeChatScripts";
 import { remarkChatBreaks } from "../../lib/remarkChatBreaks";
@@ -141,8 +149,104 @@ function MarkdownLoading({ language }: { language: ComposerLanguage }) {
   );
 }
 
+/**
+ * A file the coach named, as a quiet inline control: it reads like code and
+ * opens the file read-only where the surface has an editor.
+ */
+function FileReferenceLink({
+  reference,
+  language,
+  onOpen,
+  children,
+  className,
+}: {
+  reference: FileReference;
+  language: ComposerLanguage;
+  onOpen: OpenFileReference;
+  children: ReactNode;
+  className?: string;
+}) {
+  return (
+    <button
+      type="button"
+      className={className}
+      data-file-reference={describeFileReference(reference)}
+      title={fileReferenceTitle(language, reference)}
+      onClick={(event) => {
+        event.stopPropagation();
+        onOpen(reference);
+      }}
+    >
+      {children}
+    </button>
+  );
+}
+
+/** Split prose into text and file references; nothing changes without an opener. */
+function linkifyProse(text: string, language: ComposerLanguage, onOpen: OpenFileReference): ReactNode {
+  return splitFileReferences(text).map((segment, index) =>
+    typeof segment === "string" ? (
+      segment
+    ) : (
+      <FileReferenceLink
+        key={`${index}-${segment.text}`}
+        reference={segment.reference}
+        language={language}
+        onOpen={onOpen}
+        className="message-markdown__file-ref"
+      >
+        {segment.text}
+      </FileReferenceLink>
+    ),
+  );
+}
+
+/**
+ * Linkify the text of a paragraph, list item or cell. Nested markup the
+ * renderer already owns (code, links, tables) is left alone.
+ */
+function linkifyChildren(children: ReactNode, language: ComposerLanguage, onOpen: OpenFileReference): ReactNode {
+  if (typeof children === "string") {
+    return linkifyProse(children, language, onOpen);
+  }
+  if (Array.isArray(children)) {
+    return children.map((child, index) => (
+      <Fragment key={index}>{linkifyChildren(child, language, onOpen)}</Fragment>
+    ));
+  }
+  if (isValidElement<{ children?: ReactNode }>(children)) {
+    const { type, props } = children;
+    if (typeof type === "string" && !["a", "code", "pre", "button", "svg", "math"].includes(type)) {
+      return cloneElement(children, undefined, linkifyChildren(props.children, language, onOpen));
+    }
+  }
+  return children;
+}
+
 // 行内代码组件
-function InlineCode({ children }: { children: React.ReactNode }) {
+function InlineCode({
+  children,
+  language,
+  onOpen,
+}: {
+  children: ReactNode;
+  language: ComposerLanguage;
+  onOpen: OpenFileReference | undefined;
+}) {
+  const value = String(children ?? "");
+  const reference = onOpen ? parseInlineFileReference(value) : undefined;
+  if (reference && onOpen) {
+    return (
+      <FileReferenceLink
+        reference={reference}
+        language={language}
+        onOpen={onOpen}
+        className="message-markdown__inline-code message-markdown__inline-code--file"
+      >
+        {value}
+      </FileReferenceLink>
+    );
+  }
   return <code className="message-markdown__inline-code">{children}</code>;
 }
 
@@ -400,6 +504,7 @@ function RichMarkdownRenderer({
     remarkMath: RemarkMathPlugin;
   }>();
   const copy = labels(language);
+  const openFile = useOpenFileReference();
 
   useEffect(() => {
     let cancelled = false;
@@ -452,7 +557,11 @@ function RichMarkdownRenderer({
           const isInline = !languageId && !value.includes("\n");
 
           if (isInline) {
-            return <InlineCode>{value}</InlineCode>;
+            return (
+              <InlineCode language={language} onOpen={openFile}>
+                {value}
+              </InlineCode>
+            );
           }
 
           // Mermaid 图表
@@ -490,6 +599,12 @@ function RichMarkdownRenderer({
               {children}
             </a>
           );
+        },
+        p({ node, children, ...props }) {
+          return openFile ? <p {...props}>{linkifyChildren(children, language, openFile)}</p> : <p {...props}>{children}</p>;
+        },
+        li({ node, children, ...props }) {
+          return openFile ? <li {...props}>{linkifyChildren(children, language, openFile)}</li> : <li {...props}>{children}</li>;
         },
         // 处理 pre 元素 - 防止嵌套问题
         pre({ children }) {
@@ -536,7 +651,7 @@ function RichMarkdownRenderer({
               data-column-index={column ? column.index + 1 : undefined}
               data-column-label={column?.label}
             >
-              {children}
+              {openFile ? linkifyChildren(children, language, openFile) : children}
             </th>
           );
         },
@@ -550,7 +665,7 @@ function RichMarkdownRenderer({
               data-column-index={column ? column.index + 1 : undefined}
               data-column-label={column?.label}
             >
-              {children}
+              {openFile ? linkifyChildren(children, language, openFile) : children}
             </td>
           );
         },

@@ -3,7 +3,9 @@
 //
 // Coverage: Browser-capture shared module: URL normalization, pairing, queue, payloads, localization, and the compiled host copy.
 //
-// Restoration: partial - 59 of 76 original test definitions kept, their code and assertions unchanged.
+// Restoration: partial - 59 of 76 original test definitions kept. Their code and assertions are
+// unchanged except where the capture contract itself retired a field (focus binding, the GitHub
+// docs/ variant, the submenu copy): those assertions now describe the current contract.
 // Omitted original tests:
 //   - "the host copy source declares the eight-language table and the pinned English guide"
 //       source-text guard: reads extension/src/browserCapture/hostCopy.ts and asserts on its text (out
@@ -165,15 +167,16 @@ test('buildDedupKey collapses cosmetic URL variants', () => {
   );
 });
 
-test('buildDedupKey separates kinds and GitHub capture variants', () => {
+test('buildDedupKey separates kinds; a repository is one identity whatever flags ride along', () => {
   const readme = TrainerCapture.buildDedupKey({ url: 'https://github.com/acme/tool', kind: 'github_repo' });
-  const docs = TrainerCapture.buildDedupKey({
+  // One repository, one identity: there is no separate docs/ capture any more.
+  const flagged = TrainerCapture.buildDedupKey({
     url: 'https://github.com/acme/tool',
     kind: 'github_repo',
-    includeDocs: true
+    includeDocs: true,
+    focusId: 'focus-1'
   });
-  assert.notEqual(readme, docs);
-  assert.ok(docs.includes('|docs|'));
+  assert.equal(flagged, readme);
   assert.ok(readme.includes('|base|'));
   assert.notEqual(readme, TrainerCapture.buildDedupKey({ url: 'https://github.com/acme/tool', kind: 'web' }));
   assert.equal(TrainerCapture.buildDedupKey({ url: 'chrome://x', kind: 'web' }), '');
@@ -424,18 +427,15 @@ test('createQueueItem normalizes fields and fills idempotency defaults', () => {
   const item = TrainerCapture.createQueueItem({
     url: 'https://Example.com/a/?utm_source=x#y',
     kind: 'WEB',
-    title: '  Example  ',
-    focusId: 'focus-1'
+    title: '  Example  '
   });
   assert.equal(item.url, 'https://example.com/a');
   assert.equal(item.kind, 'web');
   assert.equal(item.title, 'Example');
-  assert.equal(item.focusId, 'focus-1');
-  assert.equal(item.includeDocs, false);
   assert.match(item.clientCaptureId, /^bc-/);
   assert.equal(
     item.dedupKey,
-    TrainerCapture.buildDedupKey({ url: 'https://example.com/a', kind: 'web', focusId: 'focus-1' })
+    TrainerCapture.buildDedupKey({ url: 'https://example.com/a', kind: 'web' })
   );
   assert.equal(item.attempts, 0);
   assert.ok(item.createdAt);
@@ -559,8 +559,6 @@ test('buildCapturePayload follows the sidecar contract', () => {
     kind: 'github_repo',
     title: ' acme/tool ',
     selection: 'quoted text',
-    focusId: 'focus-9',
-    includeDocs: true,
     clientCaptureId: 'bc-2'
   });
   assert.deepEqual(full, {
@@ -568,20 +566,22 @@ test('buildCapturePayload follows the sidecar contract', () => {
     kind: 'github_repo',
     client_capture_id: 'bc-2',
     title: 'acme/tool',
-    selection: 'quoted text',
-    bind_focus_id: 'focus-9',
-    include_docs: true
+    selection: 'quoted text'
   });
 });
 
-test('buildCapturePayload never sends include_docs for non-repo kinds', () => {
-  const payload = TrainerCapture.buildCapturePayload({
-    url: 'https://example.com/a',
-    kind: 'web',
-    includeDocs: true,
-    clientCaptureId: 'bc-3'
-  });
-  assert.equal('include_docs' in payload, false);
+test('buildCapturePayload never sends the retired focus and docs fields, for any kind', () => {
+  for (const kind of ['web', 'pdf', 'github_repo']) {
+    const payload = TrainerCapture.buildCapturePayload({
+      url: 'https://github.com/acme/tool',
+      kind,
+      focusId: 'focus-3',
+      includeDocs: true,
+      clientCaptureId: 'bc-3'
+    });
+    assert.equal('bind_focus_id' in payload, false, kind);
+    assert.equal('include_docs' in payload, false, kind);
+  }
 });
 
 test('browser draft payload preserves the source location and retry identity', () => {
@@ -717,43 +717,33 @@ test('normalizeCaptureResponse prefers the server deep link and reads saved_path
   );
 });
 
-test('normalizeStatusPayload maps /browser/status and filters bad focus options', () => {
+test('normalizeStatusPayload maps /browser/status and ignores fields it does not use', () => {
   assert.deepEqual(
     TrainerCapture.normalizeStatusPayload({
       workspace_name: ' Trainer Repo ',
       library_count: 12,
-      focus_options: [
-        { id: 'f1', label: 'Async Rust' },
-        { id: '', label: 'broken' },
-        { id: 'f2' },
-        { id: 'f3', label: 'FSRS' }
-      ]
+      // Retired by the sidecar contract; a stale field is dropped, not carried.
+      focus_options: [{ id: 'f1', label: 'Async Rust' }]
     }),
     {
       workspaceId: '',
       workspaceName: 'Trainer Repo',
       downloadTarget: '',
-      libraryCount: 12,
-      focusOptions: [
-        { id: 'f1', label: 'Async Rust' },
-        { id: 'f3', label: 'FSRS' }
-      ]
+      libraryCount: 12
     }
   );
   assert.deepEqual(TrainerCapture.normalizeStatusPayload(null), {
     workspaceId: '',
     workspaceName: '',
     downloadTarget: '',
-    libraryCount: 0,
-    focusOptions: []
+    libraryCount: 0
   });
 });
 
 test('normalizeStatusPayload is idempotent so caching cannot strip values', () => {
   const raw = {
     workspace_name: ' Trainer Repo ',
-    library_count: 7,
-    focus_options: [{ id: 'f1', label: 'Async Rust' }]
+    library_count: 7
   };
   const once = TrainerCapture.normalizeStatusPayload(raw);
   assert.deepEqual(TrainerCapture.normalizeStatusPayload(once), once);
@@ -868,14 +858,14 @@ test('copyFor returns the selected language and falls back to English per key', 
   assert.equal(TrainerCapture.copyFor('sv-SE').pairAction, 'Pair');
   // A few marker keys per language, to catch copy blocks pasted from English.
   const markers = {
-    zh: { pdfButton: '加入 Trainer', menuLink: '加入资料库（链接）', statusOk: '成功' },
-    en: { pdfButton: 'Add to Trainer', menuLink: 'Add to library (link)', statusOk: 'Added' },
-    es: { pdfButton: 'Añadir a Trainer', menuLink: 'Añadir a la biblioteca (enlace)', statusOk: 'Añadido' },
-    fr: { pdfButton: 'Ajouter à Trainer', menuLink: 'Ajouter à la bibliothèque (lien)', statusOk: 'Ajouté' },
-    de: { pdfButton: 'Zu Trainer hinzufügen', menuLink: 'Zur Bibliothek hinzufügen (Link)', statusOk: 'Hinzugefügt' },
-    ja: { pdfButton: 'Trainer に追加', menuLink: 'ライブラリに追加（リンク）', statusOk: '追加済み' },
-    ko: { pdfButton: 'Trainer에 추가', menuLink: '라이브러리에 추가(링크)', statusOk: '추가됨' },
-    pt: { pdfButton: 'Adicionar ao Trainer', menuLink: 'Adicionar à biblioteca (link)', statusOk: 'Adicionado' }
+    zh: { pdfButton: '加入 Trainer', menuSave: '收录到学习资料库', statusOk: '成功' },
+    en: { pdfButton: 'Add to Trainer', menuSave: 'Save to learning library', statusOk: 'Added' },
+    es: { pdfButton: 'Añadir a Trainer', menuSave: 'Guardar en la biblioteca de aprendizaje', statusOk: 'Añadido' },
+    fr: { pdfButton: 'Ajouter à Trainer', menuSave: 'Enregistrer dans la bibliothèque d’apprentissage', statusOk: 'Ajouté' },
+    de: { pdfButton: 'Zu Trainer hinzufügen', menuSave: 'In die Lernbibliothek aufnehmen', statusOk: 'Hinzugefügt' },
+    ja: { pdfButton: 'Trainer に追加', menuSave: '学習ライブラリに収録', statusOk: '追加済み' },
+    ko: { pdfButton: 'Trainer에 추가', menuSave: '학습 라이브러리에 수록', statusOk: '추가됨' },
+    pt: { pdfButton: 'Adicionar ao Trainer', menuSave: 'Salvar na biblioteca de aprendizado', statusOk: 'Adicionado' }
   };
   for (const [locale, expected] of Object.entries(markers)) {
     const dict = TrainerCapture.copyFor(locale);
@@ -1086,14 +1076,13 @@ test('buildDedupKey keeps download and library actions apart', () => {
     TrainerCapture.buildDedupKey({ url: 'https://example.com/page', kind: 'web' })
   );
 
-  // The GitHub docs variant composes with the download variant.
-  const docsDownload = TrainerCapture.buildDedupKey({
+  // A repository download is the download variant of the one repository identity.
+  const repoDownload = TrainerCapture.buildDedupKey({
     url: 'https://github.com/acme/tool',
     kind: 'github_repo',
-    includeDocs: true,
     download: true
   });
-  assert.ok(docsDownload.startsWith('github_repo|docs+download+'));
+  assert.ok(repoDownload.startsWith('github_repo|download+'));
 });
 
 test('queue items carry the download fields and stay deduplicated per folder', () => {
@@ -1193,11 +1182,10 @@ test('buildCapturePayload sends download and target_dir only for supported kinds
     url: 'https://github.com/acme/tool',
     kind: 'github_repo',
     clientCaptureId: 'bc-5',
-    includeDocs: true,
     download: true,
     targetDir: 'vendor/'
   });
-  assert.equal(githubDocsDownload.include_docs, true);
+  assert.equal('include_docs' in githubDocsDownload, false);
   assert.equal(githubDocsDownload.download, true);
   assert.equal(githubDocsDownload.target_dir, 'vendor/');
 });
@@ -1227,10 +1215,10 @@ test('historySavedPath reads the recorded download path defensively', () => {
 
 test('every download/offline/queue copy key exists in all eight languages', () => {
   const keys = [
-    'menuPdfGroup',
-    'menuPdfLibrary',
-    'menuPdfDownload',
-    'menuGithubDownload',
+    // The three context-menu actions (one level, no submenus any more).
+    'menuAsk',
+    'menuSave',
+    'menuArchive',
     'downloadHeading',
     'downloadLabel',
     'downloadAction',
@@ -1252,14 +1240,14 @@ test('every download/offline/queue copy key exists in all eight languages', () =
     'queueAttempts'
   ];
   const markers = {
-    zh: { menuPdfDownload: '下载 PDF 到资料库', statusOffline: 'Trainer 未运行', queueClear: '清空队列' },
-    en: { menuPdfDownload: 'Download PDF to library', statusOffline: 'Trainer is not running', queueClear: 'Clear queue' },
-    es: { menuPdfDownload: 'Descargar el PDF a la biblioteca', statusOffline: 'Trainer no está en ejecución', queueClear: 'Vaciar la cola' },
-    fr: { menuPdfDownload: 'Télécharger le PDF dans la bibliothèque', statusOffline: 'Trainer n’est pas démarré', queueClear: 'Vider la file' },
-    de: { menuPdfDownload: 'PDF in die Bibliothek laden', statusOffline: 'Trainer läuft nicht', queueClear: 'Warteschlange leeren' },
-    ja: { menuPdfDownload: 'PDF をライブラリにダウンロード', statusOffline: 'Trainer が起動していません', queueClear: 'キューを空にする' },
-    ko: { menuPdfDownload: 'PDF를 라이브러리로 다운로드', statusOffline: 'Trainer가 실행 중이 아닙니다', queueClear: '대기열 비우기' },
-    pt: { menuPdfDownload: 'Baixar o PDF para a biblioteca', statusOffline: 'O Trainer não está em execução', queueClear: 'Limpar a fila' }
+    zh: { menuArchive: '归档 PDF / 仓库文档', statusOffline: 'Trainer 未运行', queueClear: '清空队列' },
+    en: { menuArchive: 'Archive PDF / repository files', statusOffline: 'Trainer is not running', queueClear: 'Clear queue' },
+    es: { menuArchive: 'Archivar PDF / archivos del repositorio', statusOffline: 'Trainer no está en ejecución', queueClear: 'Vaciar la cola' },
+    fr: { menuArchive: 'Archiver le PDF / les fichiers du dépôt', statusOffline: 'Trainer n’est pas démarré', queueClear: 'Vider la file' },
+    de: { menuArchive: 'PDF / Repository-Dateien archivieren', statusOffline: 'Trainer läuft nicht', queueClear: 'Warteschlange leeren' },
+    ja: { menuArchive: 'PDF / リポジトリ文書をアーカイブ', statusOffline: 'Trainer が起動していません', queueClear: 'キューを空にする' },
+    ko: { menuArchive: 'PDF / 리포지토리 문서 보관', statusOffline: 'Trainer가 실행 중이 아닙니다', queueClear: '대기열 비우기' },
+    pt: { menuArchive: 'Arquivar PDF / arquivos do repositório', statusOffline: 'O Trainer não está em execução', queueClear: 'Limpar a fila' }
   };
   // Keys that may legitimately equal English in a given locale: the folder
   // placeholder is a literal path, and pt-BR keeps the webview glossary's

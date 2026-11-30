@@ -105,6 +105,8 @@ export interface BrowserPreviewAdapter {
     request: SessionMessageRequest,
     sessionId?: string,
   ): Promise<{ sessionId: string; message: HostMessage }>;
+  /** Hand a learner interjection to the scripted reply that is streaming. */
+  steerBrowserPreviewStream(text: string): boolean;
   streamBrowserPreviewMessage(
     request: SessionMessageRequest,
     sessionId: string,

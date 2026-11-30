@@ -1,9 +1,5 @@
 import { filterProviderModelOptions } from "../../../../../shared/src/providerModelPolicy";
 import { providerBaseUrlIsLocalService } from "../../../../../shared/src/providerStatus";
-import type {
-  ProviderThinkingConfig,
-  ProviderThinkingDescriptor,
-} from "../../../../../shared/src/providerThinking";
 import {
   formatCompactTokenLimit,
   resolveEffectiveTokenBudgetProfile,
@@ -32,7 +28,6 @@ export interface ComposerModelMenuProps {
   };
   composerLanguage: ComposerLanguage;
   localize: (language: ComposerLanguage, text: string) => string;
-  localizeAlt: (language: ComposerLanguage, text: string) => string;
   providerConfig: ProviderConfigView;
   /** buildComposerProviderMenuItems 的完整列表（未过滤）。 */
   menuItems: ComposerProviderMenuItem[];
@@ -42,8 +37,6 @@ export interface ComposerModelMenuProps {
   modelQuery: string;
   onModelQueryChange: (query: string) => void;
   modelSearchRef: { current: HTMLInputElement | null };
-  thinkingDescriptor: ProviderThinkingDescriptor | undefined;
-  onThinkingChange: (config: ProviderThinkingConfig) => void;
   onRefreshModels: () => void;
   onSwitchModel: (model: string) => void;
   onSwitchProviderModel: (profileId: string, model: string) => void;
@@ -61,54 +54,18 @@ const VISION_LABEL: Record<ComposerLanguage, string> = {
   "pt-BR": "Visão",
 };
 
-const EFFORT_LABEL: Record<"low" | "medium" | "high", Record<ComposerLanguage, string>> = {
-  low: {
-    "zh-CN": "低",
-    "en-US": "Low",
-    "es-ES": "Bajo",
-    "fr-FR": "Faible",
-    "de-DE": "Niedrig",
-    "ja-JP": "低",
-    "ko-KR": "낮음",
-    "pt-BR": "Baixo",
-  },
-  medium: {
-    "zh-CN": "中",
-    "en-US": "Medium",
-    "es-ES": "Medio",
-    "fr-FR": "Moyen",
-    "de-DE": "Mittel",
-    "ja-JP": "中",
-    "ko-KR": "중간",
-    "pt-BR": "Médio",
-  },
-  high: {
-    "zh-CN": "最高",
-    "en-US": "Max",
-    "es-ES": "Máximo",
-    "fr-FR": "Max",
-    "de-DE": "Maximal",
-    "ja-JP": "最高",
-    "ko-KR": "최고",
-    "pt-BR": "Máximo",
-  },
-};
-
-
 /**
  * Composer 的“切换模型”菜单面板。
  *
- * One calm list: provider identity, search, flat model rows and a single
- * thinking-intensity control. The active row carries a check; a verified
- * vision capability gets a small eye badge. Thinking sits at the bottom and
- * reads as a slider, not a second navigation surface.
+ * One calm list: provider identity, search and flat model rows. The active
+ * row carries a check; a verified vision capability gets a small eye badge.
+ * There is no thinking control: the model's own default governs.
  */
 export function ComposerModelMenu({
   copy,
   providerCopy,
   composerLanguage,
   localize,
-  localizeAlt,
   providerConfig,
   menuItems,
   filteredMenuItems,
@@ -116,8 +73,6 @@ export function ComposerModelMenu({
   modelQuery,
   onModelQueryChange,
   modelSearchRef,
-  thinkingDescriptor,
-  onThinkingChange,
   onRefreshModels,
   onSwitchModel,
   onSwitchProviderModel,
@@ -302,72 +257,6 @@ export function ComposerModelMenu({
     }
     return providerConfig.capabilities.vision === true;
   };
-  const effortOptions: readonly ("low" | "medium" | "high")[] | undefined =
-    thinkingDescriptor?.kind === "reasoning_effort"
-      ? thinkingDescriptor.effortOptions ?? ["low", "medium", "high"]
-      : undefined;
-  const modeStops = ["disabled", "auto", "enabled"] as const;
-  const thinkingStops = effortOptions ?? (thinkingDescriptor ? modeStops : undefined);
-  const thinkingIndex = (() => {
-    if (!thinkingDescriptor || !thinkingStops) return 0;
-    if (effortOptions) {
-      if (thinkingDescriptor.config.mode === "disabled") {
-        return 0;
-      }
-      const effort = thinkingDescriptor.config.reasoningEffort ?? "medium";
-      return Math.max(0, effortOptions.indexOf(effort));
-    }
-    return Math.max(0, modeStops.indexOf(thinkingDescriptor.config.mode));
-  })();
-  const thinkingValueLabel = (() => {
-    if (!thinkingDescriptor || !thinkingStops) return "";
-    if (effortOptions) {
-      if (thinkingDescriptor.config.mode === "disabled") {
-        return localize(composerLanguage, "关闭");
-      }
-      if (thinkingDescriptor.config.mode === "auto") {
-        return localize(composerLanguage, "自动");
-      }
-      const effort = thinkingDescriptor.config.reasoningEffort ?? "medium";
-      return EFFORT_LABEL[effort][composerLanguage];
-    }
-    return thinkingIndex === 0
-      ? localize(composerLanguage, "关闭")
-      : thinkingIndex === 1
-        ? localize(composerLanguage, "自动")
-        : localize(composerLanguage, "开启");
-  })();
-  const onThinkingIndexChange = (index: number) => {
-    if (!thinkingDescriptor || !thinkingStops) return;
-    if (effortOptions) {
-      const effort = effortOptions[index] ?? "medium";
-      onThinkingChange({
-        mode: "enabled",
-        reasoningEffort: effort,
-      });
-      return;
-    }
-    const mode = modeStops[index] ?? "auto";
-    onThinkingChange({
-      ...thinkingDescriptor.config,
-      mode,
-      ...(mode !== "enabled" ? { budgetTokens: undefined, reasoningEffort: undefined } : {}),
-    });
-  };
-  const onCycleEffortMode = () => {
-    if (!thinkingDescriptor || !effortOptions || thinkingDescriptor.disabled) return;
-    const nextMode =
-      thinkingDescriptor.config.mode === "enabled"
-        ? "auto"
-        : thinkingDescriptor.config.mode === "auto"
-          ? "disabled"
-          : "enabled";
-    onThinkingChange(
-      nextMode === "enabled"
-        ? { mode: "enabled", reasoningEffort: thinkingDescriptor.config.reasoningEffort ?? "medium" }
-        : { mode: nextMode },
-    );
-  };
 
   return (
     <section className="composer-menu-panel composer-menu-panel--provider composer-model-menu">
@@ -521,47 +410,6 @@ export function ComposerModelMenu({
           )
         ) : null}
       </div>
-
-      {thinkingDescriptor && thinkingStops ? (
-        <footer className="composer-model-menu__thinking">
-          <div className="composer-model-menu__thinking-header">
-            <span>{localize(composerLanguage, "思考强度")}</span>
-            {effortOptions && !thinkingDescriptor.disabled ? (
-              <button
-                type="button"
-                className="composer-model-menu__thinking-value"
-                title={localize(composerLanguage, "点击在 自动 / 关闭 / 开启 之间切换")}
-                onClick={onCycleEffortMode}
-              >
-                {thinkingValueLabel}
-              </button>
-            ) : (
-              <span className="composer-model-menu__thinking-value">
-                {thinkingDescriptor.disabled ? localize(composerLanguage, "关闭") : thinkingValueLabel}
-              </span>
-            )}
-          </div>
-          <input
-            className="composer-model-menu__thinking-range"
-            type="range"
-            min={0}
-            max={Math.max(0, thinkingStops.length - 1)}
-            step={1}
-            value={thinkingIndex}
-            disabled={thinkingDescriptor.disabled === true}
-            aria-label={localizeAlt(composerLanguage, "思考强度")}
-            aria-valuetext={
-              thinkingDescriptor.disabled ? localize(composerLanguage, "关闭") : thinkingValueLabel
-            }
-            onChange={(event) => onThinkingIndexChange(Number(event.target.value))}
-            onClick={(event) => {
-              if (effortOptions && thinkingDescriptor.config.mode !== "enabled") {
-                onThinkingIndexChange(Number(event.currentTarget.value));
-              }
-            }}
-          />
-        </footer>
-      ) : null}
     </section>
   );
 }

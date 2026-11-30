@@ -24,6 +24,8 @@ export interface AppShellProps {
   direction: "ltr" | "rtl";
   activeView: ActiveWorkbenchView;
   context?: string;
+  /** Replaces the static context label when the context is something to act on. */
+  contextControl?: ReactNode;
   historyOpen: boolean;
   onHistory: () => void;
   learningOpen?: boolean;
@@ -38,14 +40,14 @@ export interface AppShellProps {
 }
 
 /** One identity row, three stable destinations, then the owning surface. */
-export function AppShell({ language, direction, activeView, context, historyOpen, onHistory, learningOpen, onLearning, onNavigate, surfaceControl, children }: AppShellProps) {
+export function AppShell({ language, direction, activeView, context, contextControl, historyOpen, onHistory, learningOpen, onLearning, onNavigate, surfaceControl, children }: AppShellProps) {
   const selected = primaryDestinationForRoute(activeView);
   const trimmedContext = context?.trim();
   return (
     <div className="trainer-shell" lang={language} dir={direction} data-text-direction={direction} data-template="AppShell">
       <header className="app-shell-header">
         <div className="app-shell-header__identity">
-          {trimmedContext ? <span className="app-shell-header__context" title={trimmedContext}>{trimmedContext}</span> : null}
+          {contextControl ?? (trimmedContext ? <span className="app-shell-header__context" title={trimmedContext}>{trimmedContext}</span> : null)}
           <div className="app-shell-header__utilities">
             {onLearning ? (
               <button

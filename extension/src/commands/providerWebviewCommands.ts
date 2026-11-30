@@ -488,8 +488,7 @@ function isHardBlockingProviderError(category?: string): boolean {
   return (
     category === 'invalid_key_or_permission' ||
     category === 'model_unsupported' ||
-    category === 'model_not_found' ||
-    category === 'language_corruption'
+    category === 'model_not_found'
   );
 }
 

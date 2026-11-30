@@ -141,6 +141,66 @@ export function releaseBrowserPreviewStream(messageId: string): void {
   activeBrowserPreviewStreams.delete(messageId);
 }
 
+const previewSteerQueue: string[] = [];
+const PREVIEW_STEER_WINDOW_MS = 6000;
+
+/** The preview page opted into a scripted reply that can be steered (`?steer=1`). */
+function browserPreviewSteerable(): boolean {
+  try {
+    return new URLSearchParams(window.location.search).get("steer") === "1";
+  } catch {
+    return false;
+  }
+}
+
+/** `?steerHoldMs=<n>`: once steered, the scripted reply keeps running for n ms,
+ *  as a slow model's next step would, before it goes on. */
+function browserPreviewSteerHoldMs(): number {
+  try {
+    const raw = Number(new URLSearchParams(window.location.search).get("steerHoldMs"));
+    return Number.isFinite(raw) && raw > 0 ? Math.min(raw, 600_000) : 0;
+  } catch {
+    return 0;
+  }
+}
+
+/** The transcript a steered scripted turn leaves behind: the interjection sits
+ *  between the learner's request and the reply, exactly where the sidecar
+ *  records a real one, so the local echo is confirmed like a real turn's. */
+function steeredFixtureTranscript(
+  patch: FixturePreviewStatePatch,
+  request: SessionMessageRequest,
+  steerText: string,
+  replyBody: string,
+): ConversationMessage[] {
+  const conversation = (patch.conversation ?? []).map((message) => ({ ...message }));
+  const replyIndex = conversation.map((message) => message.role).lastIndexOf("assistant");
+  if (replyIndex < 1) {
+    return conversation;
+  }
+  const requestMessage = conversation[replyIndex - 1];
+  conversation[replyIndex] = { ...conversation[replyIndex], body: replyBody };
+  conversation.splice(replyIndex, 0, {
+    id: `${requestMessage.id}-steer`,
+    role: "user",
+    author: requestMessage.author,
+    body: steerText,
+    sourceView: request.activeView,
+    timestamp: requestMessage.timestamp,
+  });
+  return conversation;
+}
+
+/** Hand a learner interjection to the scripted reply that is streaming. */
+export function steerBrowserPreviewStream(text: string): boolean {
+  const cleaned = text.trim();
+  if (!cleaned || !browserPreviewSteerable() || activeBrowserPreviewStreams.size === 0) {
+    return false;
+  }
+  previewSteerQueue.push(cleaned);
+  return true;
+}
+
 export function cancelBrowserPreviewStream(messageId?: string): boolean {
   const active = messageId
     ? activeBrowserPreviewStreams.get(messageId)
@@ -595,8 +655,6 @@ const SAFE_PREVIEW_PROVIDER_ERROR_CATEGORIES = new Set([
   "model_not_found",
   "workspace_trust",
   "sidecar_unavailable",
-  "language_corruption",
-  "language_probe_inconclusive",
   "empty_response",
   "reasoning_leak",
   "reasoning_budget_exhausted",
@@ -3900,6 +3958,8 @@ function previewStreamStatusMessage(
     : undefined;
 }
 
+let previewBranchCount = 0;
+
 export async function streamBrowserPreviewMessage(
   request: SessionMessageRequest,
   sessionId: string,
@@ -3915,6 +3975,27 @@ export async function streamBrowserPreviewMessage(
   const messageId = `stream-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
   const controller = new AbortController();
   registerBrowserPreviewStream(messageId, controller);
+  // The preview has no host to log the wire request; keep the last ones so a
+  // test can read what a turn actually sent.
+  if (window.__TRAINER_BROWSER_PREVIEW__ === true) {
+    const holder = window as typeof window & { __TRAINER_PREVIEW_TURN_REQUESTS__?: unknown[] };
+    (holder.__TRAINER_PREVIEW_TURN_REQUESTS__ ??= []).push(request);
+  }
+
+  // A side question is asked on a branch: the preview opens one the way the
+  // host does, so the thread can say where it came from and offer the way back.
+  if (request.branchFrom) {
+    const branchSessionId = `preview-branch-${(previewBranchCount += 1)}`;
+    callbacks.onStart({
+      type: "ui/sessionForked",
+      payload: {
+        sessionId: branchSessionId,
+        parentSessionId: "preview-main-line",
+        ...(request.branchFrom.anchorMessageId ? { anchorMessageId: request.branchFrom.anchorMessageId } : {}),
+      },
+    });
+    callbacks.onStart({ type: "state/patch", payload: { sessionLabel: branchSessionId } });
+  }
 
   try {
     callbacks.onStart({ type: "stream/start", payload: { messageId } });
@@ -3939,6 +4020,13 @@ export async function streamBrowserPreviewMessage(
     }
     const fixture = fixturePreviewConversation(request, resolvedSessionId);
     const splitAt = Math.max(1, Math.ceil(fixture.reply.body.length / 2));
+    // `?steer=1` scripts a reply that can be steered while it streams, the way
+    // an agent-loop turn can: the turn says so, then leaves a window — as a
+    // slow model would — in which an interjection can arrive.
+    const steerable = browserPreviewSteerable();
+    if (steerable) {
+      callbacks.onStart({ type: "stream/stage", payload: { messageId, agentic: true } });
+    }
     callbacks.onChunk({
       type: "stream/chunk",
       payload: { messageId, chunk: fixture.reply.body.slice(0, splitAt) },
@@ -3947,16 +4035,45 @@ export async function streamBrowserPreviewMessage(
       emitStreamCancelled();
       return;
     }
+    if (steerable) {
+      const deadline = Date.now() + PREVIEW_STEER_WINDOW_MS;
+      while (Date.now() < deadline && previewSteerQueue.length === 0 && !controller.signal.aborted) {
+        await new Promise((resolve) => window.setTimeout(resolve, 50));
+      }
+      if (controller.signal.aborted) {
+        emitStreamCancelled();
+        return;
+      }
+    }
+    const steered = previewSteerQueue.splice(0).join("\n");
+    const steerHoldMs = browserPreviewSteerHoldMs();
+    if (steered && steerHoldMs) {
+      await new Promise((resolve) => window.setTimeout(resolve, steerHoldMs));
+      if (controller.signal.aborted) {
+        emitStreamCancelled();
+        return;
+      }
+    }
+    const secondHalf = steered
+      ? `好的，按你的插话调整：${steered}`
+      : fixture.reply.body.slice(splitAt);
     callbacks.onChunk({
       type: "stream/chunk",
-      payload: { messageId, chunk: fixture.reply.body.slice(splitAt) },
+      payload: { messageId, chunk: secondHalf },
     });
+    const replyBody = `${fixture.reply.body.slice(0, splitAt)}${secondHalf}`;
+    const steeredConversation = steered
+      ? steeredFixtureTranscript(fixture.patch, request, steered, replyBody)
+      : undefined;
+    if (steeredConversation) {
+      previewFixtureConversationsBySession.set(resolvedSessionId, steeredConversation);
+    }
     callbacks.onComplete(
       {
         type: "stream/complete",
         payload: {
           messageId,
-          tokens: fixture.reply.body.length,
+          tokens: replyBody.length,
           summary: fixture.reply.summary,
           nextStep: fixture.reply.nextStep,
         },
@@ -3966,7 +4083,7 @@ export async function streamBrowserPreviewMessage(
     callbacks.onComplete(
       {
         type: "state/patch",
-        payload: fixture.patch,
+        payload: steeredConversation ? { ...fixture.patch, conversation: steeredConversation } : fixture.patch,
       },
       resolvedSessionId,
     );

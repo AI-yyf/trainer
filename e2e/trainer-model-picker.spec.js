@@ -140,9 +140,8 @@ test("the context ring opens the flat provider/model list", async ({ page }) => 
   const active = page.locator(".composer-provider-list__item.is-active").first();
   await expect(active).toContainText("deepseek-v4.1-flash");
   await expect(page.locator(".composer-model-menu__vision").first()).toBeVisible();
-  // Thinking intensity is one provider-level slider at the bottom of the menu
-  // (f4713414 replaced the per-model thinking badges with it).
-  await expect(page.locator(".composer-model-menu__thinking-range").first()).toBeVisible();
+  // No thinking control anywhere in the menu: the model's own default governs.
+  await expect(page.locator(".composer-model-menu__thinking")).toHaveCount(0);
 
   // Other saved providers are groups, not a hidden "saved connections" fold.
   await expect(page.locator(".composer-model-menu__provider-group")).toHaveCount(2);
@@ -156,11 +155,6 @@ test("the context ring opens the flat provider/model list", async ({ page }) => 
   await expect(
     page.locator(".composer-model-menu__group-name").filter({ hasText: "GLM Workspace" }),
   ).toBeVisible();
-
-  // Thinking intensity is one slider with the current effort on the right.
-  await expect(page.locator(".composer-model-menu__thinking")).toBeVisible();
-  await expect(page.locator(".composer-model-menu__thinking-value")).toHaveText("最高");
-  await expect(page.locator(".composer-model-menu__thinking-range")).toHaveValue("2");
 });
 
 test("search filters every provider group from one field", async ({ page }) => {
@@ -188,7 +182,7 @@ test("the model picker fits a narrow sidebar without horizontal overflow", async
   expect(box.width).toBeLessThanOrEqual(340);
   const overflow = await panel.evaluate((element) => element.scrollWidth - element.clientWidth);
   expect(overflow).toBeLessThanOrEqual(1);
-  await expect(page.locator(".composer-model-menu__thinking-range")).toBeVisible();
+  await expect(page.locator(".composer-model-menu__thinking")).toHaveCount(0);
 });
 
 test("the model picker keeps its provider identity at 200% zoom width", async ({ page }) => {
@@ -200,7 +194,7 @@ test("the model picker keeps its provider identity at 200% zoom width", async ({
   expect(await panel.evaluate((element) => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1);
   await expect(page.locator(".composer-model-menu__provider-name")).toBeVisible();
   await expect(page.locator(".composer-model-menu__provider-name")).not.toHaveText("");
-  await expect(page.locator(".composer-model-menu__thinking-range")).toBeVisible();
+  await expect(page.locator(".composer-model-menu__thinking")).toHaveCount(0);
 });
 
 test("selecting a model in another provider switches the provider too", async ({ page }) => {

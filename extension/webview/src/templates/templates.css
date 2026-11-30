@@ -27,6 +27,130 @@
   white-space: nowrap;
 }
 .app-shell-header__utilities { display: flex; gap: 2px; margin-inline-start: auto; }
+/* Browser side panel: the target project in place of the static context label.
+   One quiet chip — a reachability dot, the name, and a caret; the popover
+   under it names what is wrong before it lists the windows to switch to. */
+.side-panel-project { position: relative; min-width: 0; max-width: 60%; }
+/* Every direct child of the shell is its own layer at the same height, so
+   the body would cover a list opening from the header. While the project
+   list is open the header stands above it. */
+.trainer-shell:has(.side-panel-project__popover) > .app-shell-header { z-index: 12; }
+.side-panel-project__chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  min-height: 26px;
+  padding: 2px 8px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--fg-muted);
+  font: inherit;
+  font-size: var(--trainer-font-xs);
+  cursor: pointer;
+  transition: background var(--motion-fast) var(--motion-ease), color var(--motion-fast) var(--motion-ease);
+}
+.side-panel-project__chip:hover, .side-panel-project__chip[aria-expanded="true"] { background: var(--bg-1); color: var(--fg-0); }
+.side-panel-project__chip:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
+.side-panel-project__dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--fg-muted);
+}
+/* Same tone mixes as the status pill, so "connected / offline / fail" reads
+   the same everywhere in the app. */
+.side-panel-project__chip[data-connection="connected"] .side-panel-project__dot {
+  background: color-mix(in srgb, var(--success) 68%, var(--fg-0));
+}
+.side-panel-project__chip[data-connection="offline"] .side-panel-project__dot {
+  background: color-mix(in srgb, var(--warning) 72%, var(--fg-0));
+}
+.side-panel-project__chip[data-connection="needs-pairing"] .side-panel-project__dot {
+  background: color-mix(in srgb, var(--danger) 72%, var(--fg-0));
+}
+.side-panel-project__name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.side-panel-project__lock {
+  flex: none;
+  padding: 0 5px;
+  border-radius: 4px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: var(--trainer-font-2xs);
+  line-height: 16px;
+}
+.side-panel-project__caret {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  margin-block-start: -3px;
+  border-inline-end: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+  transform: rotate(45deg);
+}
+.side-panel-project__popover {
+  position: absolute;
+  inset-inline-start: 0;
+  top: calc(100% + 4px);
+  z-index: 12;
+  min-width: 220px;
+  max-width: min(320px, 80vw);
+  padding: 6px;
+  border: 1px solid color-mix(in srgb, var(--line) 80%, transparent);
+  border-radius: 10px;
+  background: var(--bg-1);
+  box-shadow: var(--shadow-soft);
+  color: var(--fg-1);
+  font-size: var(--trainer-font-xs);
+  line-height: 1.5;
+}
+.side-panel-project__status, .side-panel-project__hint { margin: 4px 6px 6px; color: var(--fg-muted); }
+.side-panel-project__list { display: flex; flex-direction: column; gap: 2px; margin: 0; padding: 0; list-style: none; }
+.side-panel-project__row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 6px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--fg-1);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+.side-panel-project__row:hover { background: var(--bg-1); }
+.side-panel-project__row:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
+.side-panel-project__row[data-active="true"] .side-panel-project__row-name { color: var(--fg-0); font-weight: 600; }
+.side-panel-project__row-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.side-panel-project__tag {
+  flex: none;
+  padding: 0 5px;
+  border-radius: 4px;
+  background: var(--bg-1);
+  color: var(--fg-muted);
+  font-size: var(--trainer-font-2xs);
+  line-height: 16px;
+}
+.side-panel-project__row[aria-pressed="true"] .side-panel-project__tag:last-child { background: var(--accent-soft); color: var(--accent); }
+.side-panel-project__follow {
+  display: block;
+  width: 100%;
+  margin-top: 4px;
+  padding: 6px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--accent);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+.side-panel-project__follow:hover { background: var(--accent-soft); }
+.side-panel-project__follow:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
 .app-shell-header__utility {
   display: grid;
   place-items: center;

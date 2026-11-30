@@ -987,7 +987,6 @@ export async function testProviderCommand(
   } else if (
     response.status === 'scaffold' ||
     response.status === 'incomplete' ||
-    response.status === 'language_probe_inconclusive' ||
     response.error_category === 'sidecar_unavailable'
   ) {
     vscode.window.showWarningMessage(message);
@@ -2175,25 +2174,6 @@ function formatProviderTestMessage(
 
   if (response.status === 'incomplete' || response.configured === false) {
     return detail ?? copy('testIncomplete');
-  }
-
-  if (
-    response.status === 'language_corruption' ||
-    response.error_category === 'language_corruption' ||
-    (detailRaw && /question marks|corrupted chinese input/i.test(detailRaw))
-  ) {
-    return sanitizeErrorSurfaceText(`${copy('testLanguageCorruption')} ${detail ?? ''}`.trim());
-  }
-
-  if (
-    response.status === 'language_probe_inconclusive' ||
-    response.error_category === 'language_probe_inconclusive' ||
-    (detailRaw &&
-      /language integrity probe was inconclusive|could not fully verify zh-cn input integrity/i.test(
-        detailRaw,
-      ))
-  ) {
-    return sanitizeErrorSurfaceText(`${copy('testLanguageInconclusive')} ${detail ?? ''}`.trim());
   }
 
   if (

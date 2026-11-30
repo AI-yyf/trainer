@@ -300,7 +300,6 @@ def main() -> int:
             {
                 "provider": provider,
                 "api_key": api_key,
-                "probe_message": prompt,
                 "response_language": "zh-CN",
             },
         )

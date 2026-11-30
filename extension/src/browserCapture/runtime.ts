@@ -40,6 +40,8 @@ export interface BrowserCaptureRuntimeDeps {
   intervalMs?: number;
   receiptTimeoutMs?: number;
   refreshLibrary?: () => Promise<void>;
+  /** Opens a project file read-only, for deep links that name one. */
+  openFile?: (target: { path: string; line?: number }) => Promise<void>;
 }
 
 export interface BrowserCaptureRuntime {
@@ -183,7 +185,12 @@ export function createBrowserCaptureRuntime(
     postMessage: (message: unknown) => workbench.postMessage(message),
     isVisible: workbench.isVisible,
   };
-  const uriHandler = createTrainerUriHandler({ workbench: deepLinkWorkbench, outputChannel, language });
+  const uriHandler = createTrainerUriHandler({
+    workbench: deepLinkWorkbench,
+    outputChannel,
+    language,
+    openFile: deps.openFile,
+  });
 
   return {
     pairing,
@@ -193,7 +200,10 @@ export function createBrowserCaptureRuntime(
     notifyDraftApplied: (draftId: string) => receipts.notify(draftId),
     uriHandler,
     handleDeepLink: (uri) =>
-      handleTrainerDeepLink({ workbench: deepLinkWorkbench, outputChannel, language }, uri),
+      handleTrainerDeepLink(
+        { workbench: deepLinkWorkbench, outputChannel, language, openFile: deps.openFile },
+        uri,
+      ),
     dispose: () => {
       events.dispose();
       drafts.dispose();

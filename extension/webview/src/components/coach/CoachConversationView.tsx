@@ -54,6 +54,11 @@ export interface CoachConversationViewProps {
   liveContentFromStore?: boolean;
   /** Current library records for live citation invalidation. */
   resources?: ResourceRecord[];
+  /** Ask a side question from a message; the next send goes on a branch of the conversation. */
+  onBranch?: (message: ConversationMessage) => void;
+  /** Anchored message id → the branch opened from it. */
+  branchAnchors?: Record<string, string>;
+  onOpenBranch?: (sessionId: string) => void;
 }
 
 interface CoachConversationItem {
@@ -87,6 +92,9 @@ function CoachConversationViewImpl({
   turnNextStepRequiresConfirmation = false,
   liveContentFromStore = false,
   resources,
+  onBranch,
+  branchAnchors,
+  onOpenBranch,
 }: CoachConversationViewProps) {
   // Per-chunk streaming content lives here, not in App: the workbench shell
   // stays put while the in-flight reply grows (DESIGN.md §3 R3).
@@ -247,6 +255,9 @@ function CoachConversationViewImpl({
                     : false
                 }
                 resources={resources}
+                onBranch={onBranch}
+                branchChildSessionId={branchAnchors?.[item.message.id]}
+                onOpenBranch={onOpenBranch}
                 headNote={
                   item.streaming && streamingStripVisible ? (
                     <AgentActivityStrip

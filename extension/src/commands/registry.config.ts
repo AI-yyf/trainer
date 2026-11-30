@@ -87,10 +87,14 @@ import {
   sendMessageCommand,
   sendStreamMessageCommand,
   cancelStreamMessageCommand,
+  steerStreamMessageCommand,
   specifyTaskCommand,
   updatePlanCommand,
 } from './sessionCommands';
 import { generateStageMaterialCommand } from './stageMaterialCommands';
+import { openWorkspaceFileCommand } from './workspaceFileCommands';
+import { askCoachAboutEditorSelectionCommand } from './editorSelectionCommands';
+import { openReviewQueueCommand } from './reviewQueueCommands';
 import { installRemoteCompanionCommand } from './remoteCompanionCommands';
 import {
   remoteCompanionStateCommand,
@@ -158,6 +162,7 @@ import {
   chooseTrainerWorkspaceRootCommand,
   trustWorkspaceWindowCommand,
   chooseWorkspaceProjectCommand,
+  connectRemoteProjectCommand,
   createStudyProjectCommand,
   ignoreWorkspaceProjectCommand,
   deleteWorkspaceProjectCommand,
@@ -252,6 +257,10 @@ export function buildCommandRegistrations(context: CommandContext): CommandRegis
       commandId: COMMAND_IDS.cancelStreamMessage,
       register: (ctx, payload) => cancelStreamMessageCommand(ctx, payload),
     },
+    {
+      commandId: COMMAND_IDS.steerStreamMessage,
+      register: (ctx, payload) => steerStreamMessageCommand(ctx, payload),
+    },
     { commandId: COMMAND_IDS.resumeLatestCoachCheckpoint, register: (ctx) => resumeLatestCoachCheckpointCommand(ctx) },
     { commandId: COMMAND_IDS.replayLatestCoachCheckpoint, register: (ctx) => replayLatestCoachCheckpointCommand(ctx) },
     { commandId: COMMAND_IDS.listCoachSessions, register: (ctx) => listCoachSessionsCommand(ctx) },
@@ -320,6 +329,12 @@ export function buildCommandRegistrations(context: CommandContext): CommandRegis
     { commandId: COMMAND_IDS.restoreResource, register: (ctx, payload) => restoreResourceCommand(ctx, payload) },
     { commandId: COMMAND_IDS.refreshResourceTrash, register: (ctx) => refreshResourceTrashCommand(ctx) },
     { commandId: COMMAND_IDS.openResource, register: (ctx, payload) => openResourceCommand(ctx, payload) },
+    { commandId: COMMAND_IDS.openWorkspaceFile, register: (ctx, payload) => openWorkspaceFileCommand(ctx, payload) },
+    { commandId: COMMAND_IDS.editorExplainSelection, register: (ctx) => askCoachAboutEditorSelectionCommand(ctx, 'explain') },
+    { commandId: COMMAND_IDS.editorDiagnoseSelection, register: (ctx) => askCoachAboutEditorSelectionCommand(ctx, 'diagnose') },
+    { commandId: COMMAND_IDS.editorQuizSelection, register: (ctx) => askCoachAboutEditorSelectionCommand(ctx, 'quiz') },
+    { commandId: COMMAND_IDS.openReviewQueue, register: (ctx) => openReviewQueueCommand(ctx) },
+    { commandId: COMMAND_IDS.connectRemoteProject, register: (ctx) => connectRemoteProjectCommand(ctx) },
     { commandId: COMMAND_IDS.createSandboxFile, register: (ctx, payload) => createSandboxFileCommand(ctx, payload) },
     {
       commandId: COMMAND_IDS.createSandboxDirectory,

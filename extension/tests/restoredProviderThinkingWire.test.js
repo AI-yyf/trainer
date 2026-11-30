@@ -254,7 +254,7 @@ test('probe-unsupported model refuses the choice even after a probed verdict', (
   assert.equal(defaults.reasoning_effort, undefined);
 });
 
-test('MiniMax and OpenAI-compatible gateways preserve custom budgetTokens and reasoningEffort across normalization', () => {
+test('OpenAI-compatible gateways preserve custom budgetTokens and reasoningEffort across normalization, whatever the vendor', () => {
   const minimaxCtx = {
     protocol: 'openai_chat_completions_compatible',
     providerName: 'MiniMax',
@@ -286,15 +286,17 @@ test('MiniMax and OpenAI-compatible gateways preserve custom budgetTokens and re
   assert.equal(normalizedMiniMax.reasoning_effort, 'medium');
 
   const descriptorMiniMax = describeProviderThinking(minimaxCtx, normalizedMiniMax);
-  assert.equal(descriptorMiniMax.kind, 'minimax_thinking');
+  assert.equal(descriptorMiniMax.kind, 'reasoning_effort');
   assert.equal(descriptorMiniMax.config.mode, 'enabled');
   assert.equal(descriptorMiniMax.config.reasoningEffort, 'medium');
   assert.equal(descriptorMiniMax.config.budgetTokens, 8192);
   assert.deepEqual(descriptorMiniMax.effortOptions, ['low', 'medium', 'high']);
 
-  // Enabled without custom budget/effort preserves canonical MiniMax `{ type: 'enabled' }`
+  // Enabled without a custom budget falls to the effort field every
+  // OpenAI-compatible gateway understands; no vendor-specific shape exists.
   const defaultEnabledMiniMax = updateProviderThinking(minimaxCtx, {}, { mode: 'enabled' });
-  assert.deepEqual(defaultEnabledMiniMax.extra_body, { thinking: { type: 'enabled' } });
+  assert.equal(defaultEnabledMiniMax.extra_body, undefined);
+  assert.equal(defaultEnabledMiniMax.reasoning_effort, 'medium');
 
   // Generic OpenAI-compatible gateway retains both reasoningEffort and budgetTokens
   const normalizedConfig = normalizeProviderThinkingConfig(

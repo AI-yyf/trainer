@@ -35,9 +35,13 @@ const responseLanguage = (
 const smokeStartedAt = Date.now();
 
 const DEFAULT_PROBE_OUTPUT_TOKENS = 96;
-// Keep in sync with server/app/llm/provider_service.py _visible_probe_max_tokens:
-// reasoning-first gateways can spend 256+ output tokens on hidden reasoning
-// before the first visible token, so the generous tier grants 1024.
+// The app's probe budget is `ProviderService._visible_probe_budget`: 96 by
+// default, 1024 once a model has been *seen* to spend its output on hidden
+// reasoning, with one retry at the larger budget (`_probe_retry_budget`). A
+// smoke run keeps no memory between runs, so it guesses from the model name
+// and the base URL: reasoning-first gateways can spend 256+ output tokens
+// before the first visible token, and a guess wrong either way is a false
+// failure for a model the app itself would pass on the retry.
 const GENEROUS_PROBE_OUTPUT_TOKENS = 1024;
 
 function needsGenerousProbeBudget() {

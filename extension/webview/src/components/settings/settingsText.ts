@@ -2107,6 +2107,15 @@ export const SETTINGS_TEXT: Record<string, Partial<Record<ComposerLanguage, stri
     "ko-KR": "컨텍스트 및 출력 한도",
     "pt-BR": "Limites de contexto e saída",
   },
+  "高级设置\u0000Advanced settings": {
+    "en-US": "Advanced settings",
+    "es-ES": "Ajustes avanzados",
+    "fr-FR": "Paramètres avancés",
+    "de-DE": "Erweiterte Einstellungen",
+    "ja-JP": "詳細設定",
+    "ko-KR": "고급 설정",
+    "pt-BR": "Configurações avançadas",
+  },
   "自动\u0000Auto": {
     "en-US": "Auto",
     "es-ES": "Automático",

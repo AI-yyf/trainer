@@ -183,60 +183,6 @@ function createContext(overrides = {}) {
   };
 }
 
-test('sendMessageCommand degrades provider state when a successful response reports language_corruption', async () => {
-  const vscodeMock = {
-    commands: {
-      async executeCommand() {
-        return undefined;
-      },
-    },
-  };
-  const { sendMessageCommand } = loadWithVscodeMock(sessionCommandsModulePath, vscodeMock);
-  const context = createContext({
-    sidecarClient: {
-      async postJson(port, requestPath) {
-        assert.equal(port, 34891);
-        assert.equal(requestPath, '/session/message');
-        return {
-          session_id: 'session-provider-state-direct',
-          reply: {
-            role: 'assistant',
-            content: 'Trainer blocked this turn because the provider corrupted the input.',
-            metadata: {},
-          },
-          agent_meta: {
-            stop_reason: 'language_corruption',
-            summary:
-              'Provider reachable, but it corrupted Chinese input into question marks before the model saw it.',
-            next_step: 'Switch provider or gateway before resuming the coach thread.',
-          },
-          snapshot: {
-            messages: [],
-            memory: {},
-            plan: { id: 'plan-1', title: 'Plan', frozen: false, stages: [] },
-          },
-        };
-      },
-    },
-  });
-  const result = await sendMessageCommand(context, {
-    text: '继续这一轮训练',
-    intent: 'coach',
-    responseLanguage: 'zh-CN',
-    includeCurrentFile: false,
-  });
-
-  assert.equal(result.ok, true);
-  assert.equal(context.__sessionIds.at(-1), 'session-provider-state-direct');
-  assert.equal(context.__savedResults.at(-1)?.status, 'language_corruption');
-  assert.equal(context.__savedResults.at(-1)?.errorCategory, 'language_corruption');
-  const errorPatch = context.__patches.find(
-    (patch) => patch?.providerConfig?.modelErrorCategory === 'language_corruption',
-  );
-  assert.ok(errorPatch);
-  assert.equal(errorPatch.providerConfig.modelListStatus, 'error');
-});
-
 test('P0 redirect: sendMessageCommand sends directly with no /provider/test preflight — integrity history is a diagnostic, not a gate', async () => {
   const vscodeMock = {
     commands: {

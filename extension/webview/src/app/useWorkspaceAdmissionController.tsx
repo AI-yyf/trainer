@@ -430,6 +430,10 @@ export function useWorkspaceAdmissionFlow({
         runWorkspaceAdmissionCommand(trainerCommands.chooseTrainerWorkspaceRoot)
       }
       onSelectProject={() => runWorkspaceAdmissionCommand(trainerCommands.chooseWorkspaceProject)}
+      onConnectRemoteProject={() =>
+        runWorkspaceAdmissionCommand(trainerCommands.connectRemoteProject)
+      }
+      onCreateStudyProject={() => runWorkspaceAdmissionCommand(trainerCommands.createStudyProject)}
       onAddProject={() =>
         runWorkspaceAdmissionCommand(trainerCommands.adoptWorkspaceProject, {
           responseLanguage: composerLanguage,

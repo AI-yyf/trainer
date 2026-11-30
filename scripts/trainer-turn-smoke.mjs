@@ -56,20 +56,23 @@ function normalizeProtocol(value) {
 }
 
 function providerRequestDefaults() {
-  if (
-    providerProtocol === "openai_responses" ||
-    providerProtocol === "openai_chat_completions" ||
-    providerProtocol === "openai_chat_completions_compatible"
-  ) {
-    return {
-      extra_body: {
-        thinking: {
-          type: "disabled",
-        },
-      },
-    };
+  // The learner's default sends no thinking field at all: the model's own
+  // default decides. A smoke that injected `thinking: disabled` on every turn
+  // would be regressing a path the runtime no longer takes by default. Set
+  // TRAINER_TURN_SMOKE_THINKING=disabled|enabled to exercise a declared one.
+  const thinking = (process.env.TRAINER_TURN_SMOKE_THINKING ?? "").trim();
+  const requestDefaults = {};
+  if (thinking === "disabled" || thinking === "enabled") {
+    requestDefaults.extra_body = { thinking: { type: thinking } };
   }
-  return {};
+  // Headers a gateway in front of the model needs (for example a Host header
+  // when it is reached by address): TRAINER_TURN_SMOKE_PROVIDER_EXTRA_HEADERS,
+  // a JSON object, passed as the learner's own request default.
+  const extraHeaders = (process.env.TRAINER_TURN_SMOKE_PROVIDER_EXTRA_HEADERS ?? "").trim();
+  if (extraHeaders) {
+    requestDefaults.extra_headers = JSON.parse(extraHeaders);
+  }
+  return requestDefaults;
 }
 
 function compact(value) {
@@ -88,9 +91,14 @@ function emitJson(stream, payload) {
   });
 }
 
-async function failure({ step, category, diagnostics, status }) {
+async function failure({ step, category, diagnostics, status, detail }) {
+  // A failure is only actionable if it says which step failed and why: the
+  // diagnostics are the whole point of running this against a real model.
   const report = {
     category,
+    step: step ?? "runtime",
+    ...(detail ? { detail } : {}),
+    ...(status ? { status } : {}),
     providerModel,
     providerProtocol,
     model: providerModel,
@@ -98,6 +106,7 @@ async function failure({ step, category, diagnostics, status }) {
     elapsedMs: elapsedMs(),
     chunkCount: 0,
     ok: false,
+    diagnostics: diagnostics ?? [],
   };
   await emitJson(process.stderr, report);
   process.exitCode = 1;
@@ -573,7 +582,6 @@ async function main() {
     provider: providerPayload(),
     api_key: providerApiKey,
     response_language: responseLanguage,
-    probe_message: "请用一句话确认当前连接可以进行中文教练对话。",
   });
   if (!capabilityTest.response.ok || capabilityTest.json?.ok !== true) {
     return failure({
@@ -1134,7 +1142,10 @@ main().catch(async (error) => {
   await failure({
     step: "runtime",
     category: "unexpected_error",
-    detail: error instanceof Error ? error.message : String(error),
+    detail: [
+      error instanceof Error ? error.message : String(error),
+      error instanceof Error ? (error.stack ?? "").split("\n").slice(1, 4).join(" | ") : "",
+    ].filter(Boolean).join(" | "),
     diagnostics: [],
   });
 });

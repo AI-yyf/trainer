@@ -64,6 +64,15 @@ export const APP_UI_TEXT: Record<string, Record<string, string>> = {
     "ko-KR": "{v} 불러오는 중…",
     "pt-BR": "Carregando {v}…",
   },
+  "在 VS Code 中继续": {
+    "en-US": "Continue in VS Code",
+    "es-ES": "Continuar en VS Code",
+    "fr-FR": "Continuer dans VS Code",
+    "de-DE": "In VS Code fortfahren",
+    "ja-JP": "VS Code で続ける",
+    "ko-KR": "VS Code에서 계속하기",
+    "pt-BR": "Continuar no VS Code",
+  },
   "当前连接已可用，可选 {v} 个模型。": {
     "en-US": "This connection is ready with {v} available models.",
     "es-ES": "La conexión está lista con {v} modelos disponibles.",

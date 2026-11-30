@@ -262,7 +262,11 @@ export function useWorkbenchRuntimeDerivedState(ctx: WorkbenchCtxAfterE2) {
     // Learning replies are no longer a separate lane: every turn belongs to
     // the one conversation. sourceView remains provenance, not a filter.
     const now = Date.now();
-    const pendingTurns = optimisticTurns.filter((entry) => now - entry.createdAt <= 120_000);
+    // An interjection the running reply took stays for as long as that reply
+    // runs: its transcript row only arrives with the snapshot at the end.
+    const pendingTurns = optimisticTurns.filter(
+      (entry) => entry.untilReplyEnds || now - entry.createdAt <= 120_000,
+    );
     const pendingMessages = pendingTurns
       .filter((entry) => {
         // Confirm against the raw server conversation; the localized list may

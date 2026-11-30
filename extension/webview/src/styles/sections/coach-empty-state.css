@@ -182,6 +182,32 @@
   font-family: var(--font-mono);
 }
 
+/* Where to start: the three kinds of project, side by side, quiet until hovered. */
+.workspace-admission__entries {
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
+  margin-bottom: var(--space-2);
+}
+
+.workspace-admission__entries-title {
+  color: var(--fg-muted);
+  font-size: var(--trainer-font-2xs);
+  line-height: 1.4;
+}
+
+.workspace-admission__entry-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.workspace-admission__entry-option {
+  min-height: 28px;
+  white-space: normal;
+  text-align: start;
+}
+
 .workspace-admission__actions {
   display: grid;
   gap: var(--space-2);

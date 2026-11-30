@@ -28,12 +28,52 @@ const HOST_COMMAND_COPY_PATH = path.join(COMMANDS_SRC, "hostCommandCopy.ts");
 const PROVIDER_HOST_COPY_PATH = path.join(COMMANDS_SRC, "providerHostCopy.ts");
 const WORKSPACE_ADMISSION_PATH = path.join(COMMANDS_SRC, "workspaceAdmissionCommands.ts");
 const REMOTE_VERIFICATION_PATH = path.join(COMMANDS_SRC, "remoteVerificationCommands.ts");
+const COACH_STATUS_BAR_PATH = path.join(COMMANDS_SRC, "..", "core", "coachStatusBar.ts");
+const EDITOR_SELECTION_PATH = path.join(COMMANDS_SRC, "editorSelectionCommands.ts");
+const WORKSPACE_FILE_PATH = path.join(COMMANDS_SRC, "workspaceFileCommands.ts");
 const HOST_COMMAND_GUARD_FILES = [
   WORKSPACE_ADMISSION_PATH,
   path.join(COMMANDS_SRC, "resourceCommands.ts"),
   REMOTE_VERIFICATION_PATH,
   path.join(COMMANDS_SRC, "remoteCompanionCommands.ts"),
   path.join(COMMANDS_SRC, "remoteProjectAdmission.ts"),
+  COACH_STATUS_BAR_PATH,
+  EDITOR_SELECTION_PATH,
+  WORKSPACE_FILE_PATH,
+];
+
+// Locale-keyed tables that live outside the two host copy files: each is
+// verified for all eight locales and checked for cross-script leaks. A new
+// table in any of these files is a one-line addition here, not a new gate.
+const SHARED_ROOT = path.join(ROOT, "shared", "src");
+const LOCALE_KEYED_TABLES = [
+  // Host command copy beside the command that shows it.
+  [COACH_STATUS_BAR_PATH, "COACH_STATUS_BAR_COPY"],
+  [EDITOR_SELECTION_PATH, "EDITOR_SELECTION_COPY"],
+  [WORKSPACE_FILE_PATH, "WORKSPACE_FILE_COPY"],
+  // Webview copy that the two call-site tables above do not cover.
+  [path.join(WEBVIEW_SRC, "lib", "i18n", "segments", "branchCopy.ts"), "BRANCH_COPY"],
+  [path.join(WEBVIEW_SRC, "components", "common", "SidePanelProjectChip.tsx"), "PROJECT_CHIP_COPY"],
+  [path.join(WEBVIEW_SRC, "lib", "continueInVsCode.ts"), "CONTINUE_IN_VS_CODE_COPY"],
+  [path.join(WEBVIEW_SRC, "components", "composer", "CoachComposer.tsx"), "PAGE_CONTEXT_COPY"],
+  [path.join(WEBVIEW_SRC, "components", "composer", "CoachComposer.tsx"), "COMPOSER_CLOSED_BOOK_COPY"],
+  [path.join(WEBVIEW_SRC, "components", "composer", "CoachComposer.tsx"), "COMPOSER_STEER_HINT_COPY"],
+  [path.join(WEBVIEW_SRC, "lib", "chromeSidePanelTransport.ts"), "SIDEPANEL_BRIDGE_COPY"],
+  // A flat locale → string record, checked by name below.
+  [path.join(SHARED_ROOT, "fileReference.ts"), "OPEN_TITLES"],
+];
+// Tables that map a locale to a string directly (not to a record of keys).
+const FLAT_LOCALE_RECORDS = new Set(
+  LOCALE_KEYED_TABLES.filter(([, name]) => name === "OPEN_TITLES" || name === "COMPOSER_STEER_HINT_COPY").map(
+    ([file, name]) => `${file}#${name}`,
+  ),
+);
+const COPY_TABLES_TO_STRIP = [
+  "ADMISSION_HOST_COPY",
+  "REMOTE_VERIFICATION_SUMMARY_COPY",
+  "COACH_STATUS_BAR_COPY",
+  "EDITOR_SELECTION_COPY",
+  "WORKSPACE_FILE_COPY",
 ];
 
 const REQUIRED_NON_ZH_LOCALES = [
@@ -410,10 +450,82 @@ const remoteVerifySource = fs.readFileSync(REMOTE_VERIFICATION_PATH, "utf8");
 const remoteVerifyTable = parseLocaleKeyedTable(remoteVerifySource, "REMOTE_VERIFICATION_SUMMARY_COPY");
 verifyLocaleKeyedTable("REMOTE_VERIFICATION_SUMMARY_COPY", remoteVerifyTable);
 
-// 5. Guard the 5 localized host command files against stray hardcoded UI message literals.
+// 4b. Script integrity for locale-keyed tables, and every registered table in
+// all eight locales. A table that only carries zh/en used to pass this gate
+// unnoticed when it lived outside the files listed above.
+function checkLocaleKeyedScriptIntegrity(tableName, byLocale) {
+  for (const [loc, kvMap] of byLocale.entries()) {
+    for (const [key, value] of kvMap.entries()) {
+      if (loc === "ja-JP" && /[\uac00-\ud7af]/.test(value)) {
+        errors.push(`[${tableName}] Hangul leaked into ja-JP for ${key}: ${JSON.stringify(value)}`);
+      }
+      if (LATIN_LOCALES.has(loc) && /[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]/.test(value)) {
+        errors.push(`[${tableName}] CJK/Kana/Hangul leaked into ${loc} for ${key}: ${JSON.stringify(value)}`);
+      }
+    }
+  }
+}
+
+checkLocaleKeyedScriptIntegrity("providerHostCopyTable", providerHostTable);
+checkLocaleKeyedScriptIntegrity("ADMISSION_HOST_COPY", admissionTable);
+checkLocaleKeyedScriptIntegrity("REMOTE_VERIFICATION_SUMMARY_COPY", remoteVerifyTable);
+
+/** A `const NAME = { "zh-CN": "…", … }` record: a string per locale. */
+function parseFlatLocaleRecord(source, varName) {
+  const block = extractObjectLiteralBlock(source, varName);
+  const entries = new Map();
+  const pairRe = /"(zh-CN|en-US|es-ES|fr-FR|de-DE|ja-JP|ko-KR|pt-BR)"\s*:\s*"((?:[^"\\]|\\.)*)"/g;
+  let match;
+  while ((match = pairRe.exec(block)) !== null) {
+    entries.set(match[1], decodeJsString(match[2]));
+  }
+  return entries;
+}
+
+function verifyFlatLocaleRecord(tableName, entries, rel) {
+  if (entries.size === 0) {
+    errors.push(`[${tableName}] No locale entries found in ${rel}.`);
+    return;
+  }
+  for (const loc of allLocales) {
+    const value = entries.get(loc);
+    if (typeof value !== "string" || !value.trim()) {
+      errors.push(`[${tableName}] Missing/empty ${loc} value in ${rel}.`);
+      continue;
+    }
+    if (loc === "ja-JP" && /[\uac00-\ud7af]/.test(value)) {
+      errors.push(`[${tableName}] Hangul leaked into ja-JP: ${JSON.stringify(value)}`);
+    }
+    if (LATIN_LOCALES.has(loc) && /[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]/.test(value)) {
+      errors.push(`[${tableName}] CJK/Kana/Hangul leaked into ${loc}: ${JSON.stringify(value)}`);
+    }
+  }
+}
+
+for (const [file, name] of LOCALE_KEYED_TABLES) {
+  const rel = path.relative(ROOT, file);
+  if (!fs.existsSync(file)) {
+    errors.push(`[${name}] Missing file ${rel}.`);
+    continue;
+  }
+  const source = fs.readFileSync(file, "utf8");
+  if (FLAT_LOCALE_RECORDS.has(`${file}#${name}`)) {
+    verifyFlatLocaleRecord(name, parseFlatLocaleRecord(source, name), rel);
+    continue;
+  }
+  try {
+    const table = parseLocaleKeyedTable(source, name);
+    verifyLocaleKeyedTable(name, table);
+    checkLocaleKeyedScriptIntegrity(name, table);
+  } catch (error) {
+    errors.push(`[${name}] Could not read the table in ${rel}: ${error.message}`);
+  }
+}
+
+// 5. Guard the localized host command files against stray hardcoded UI message literals.
 function stripCopyTablesAndComments(source) {
   let out = source;
-  for (const name of ["ADMISSION_HOST_COPY", "REMOTE_VERIFICATION_SUMMARY_COPY"]) {
+  for (const name of COPY_TABLES_TO_STRIP) {
     try {
       const block = extractObjectLiteralBlock(out, name);
       out = out.replace(block, "/*_COPY_TABLE_STRIPPED_*/".padEnd(block.length, " "));
@@ -461,6 +573,6 @@ if (errors.length > 0) {
 console.log(
   `i18n completeness PASS: ${checkedAppKeys.size} appUiCopy call sites (${appUiEntries.size} table entries), ` +
     `${checkedSettingsKeys.size} settingsText call sites (${settingsEntries.size} table entries), ` +
-    `${checkedHostKeys.size} hostCommandCopy call sites (${hostCopyEntries.size} table entries + provider/admission/remote-verify host tables), ` +
+    `${checkedHostKeys.size} hostCommandCopy call sites (${hostCopyEntries.size} table entries + ${LOCALE_KEYED_TABLES.length + 3} localized host/webview tables), ` +
     `0 missing locales, 0 cross-script leaks, 0 stray host literals.`,
 );

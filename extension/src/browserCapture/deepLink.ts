@@ -26,6 +26,14 @@ export interface TrainerLibraryDeepLink {
 export interface TrainerWorkbenchDeepLink {
   kind: 'workbench';
   activeView: 'coach' | 'plan' | 'training' | 'progress';
+  /**
+   * The practice to continue with, as the browser side panel's "continue in
+   * VS Code" entry names it: the training surface switches to that card.
+   */
+  trainingCardId?: string;
+  /** A project file to open read-only, with the line to land on. */
+  file?: string;
+  line?: number;
 }
 
 export type TrainerDeepLink = TrainerLibraryDeepLink | TrainerWorkbenchDeepLink;
@@ -40,14 +48,64 @@ const WORKBENCH_DEEP_LINKS: Record<string, TrainerWorkbenchDeepLink['activeView'
   progress: 'progress',
 };
 
+/** A project-relative file path: no scheme, nothing absolute, no climbing out. */
+function parseDeepLinkFile(value: string | null): string | undefined {
+  if (!value) {
+    return undefined;
+  }
+  const candidate = value.trim();
+  if (!candidate || candidate.length > 512 || /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(candidate)) {
+    return undefined;
+  }
+  if (candidate.startsWith('/') || candidate.startsWith('\\')) {
+    return undefined;
+  }
+  const segments = candidate.split(/[\\/]+/);
+  if (segments.some((segment) => !segment || segment === '.' || segment === '..')) {
+    return undefined;
+  }
+  return candidate;
+}
+
+function parseDeepLinkLine(value: string | null): number | undefined {
+  if (!value || !/^\d{1,7}$/.test(value)) {
+    return undefined;
+  }
+  const line = Number(value);
+  return line >= 1 ? line : undefined;
+}
+
+/** What a workbench deep link asks for beyond the surface itself. */
+function parseWorkbenchTarget(
+  activeView: TrainerWorkbenchDeepLink['activeView'],
+  query: string,
+): TrainerWorkbenchDeepLink {
+  const params = new URLSearchParams(query);
+  const cardId = (params.get('cardId') ?? '').trim();
+  const file = parseDeepLinkFile(params.get('file'));
+  const line = parseDeepLinkLine(params.get('line'));
+  // A card to continue with is a practice: the training surface is where it
+  // lives. A malformed id names no practice, so it moves nothing.
+  const practiceId = cardId && RESOURCE_ID_PATTERN.test(cardId) ? cardId : '';
+  const view = practiceId ? 'training' : activeView;
+  return {
+    kind: 'workbench',
+    activeView: view,
+    ...(practiceId ? { trainingCardId: practiceId } : {}),
+    ...(file ? { file } : {}),
+    ...(file && line !== undefined ? { line } : {}),
+  };
+}
+
 export function parseTrainerDeepLink(uri: { path?: string; query?: string }): TrainerDeepLink | undefined {
   const rawPath = typeof uri.path === 'string' ? uri.path : '';
+  const query = typeof uri.query === 'string' ? uri.query : '';
   // The capture popup and side panel use this to focus the workbench. Keep the
   // routes as compatibility aliases; the webview turns them into Chat +
   // learning drawer as needed.
   const workbenchMatch = /^\/([a-z]+)\/?$/.exec(rawPath);
   if (workbenchMatch && WORKBENCH_DEEP_LINKS[workbenchMatch[1]]) {
-    return { kind: 'workbench', activeView: WORKBENCH_DEEP_LINKS[workbenchMatch[1]] };
+    return parseWorkbenchTarget(WORKBENCH_DEEP_LINKS[workbenchMatch[1]], query);
   }
   const match = /^\/library\/([^/]+)\/?$/.exec(rawPath);
   let candidate = match?.[1];
@@ -62,7 +120,7 @@ export function parseTrainerDeepLink(uri: { path?: string; query?: string }): Tr
     // capture panel and the side panel mint when they only want to focus
     // Trainer. It opens the workbench, never nothing.
     if (!rawPath || rawPath === "/") {
-      return { kind: "workbench", activeView: "coach" };
+      return parseWorkbenchTarget("coach", query);
     }
     return undefined;
   }
@@ -85,6 +143,8 @@ export interface TrainerUriHandlerDeps {
   language?: ComposerLanguage;
   /** Test seam: awaited between delivery attempts (defaults to a real timer). */
   delayFn?: (milliseconds: number) => Promise<void>;
+  /** Opens a project file read-only in the editor, when the link names one. */
+  openFile?: (target: { path: string; line?: number }) => Promise<void>;
 }
 
 /** Output-channel diagnostics in the caller's language (en-US when unset). */
@@ -155,20 +215,39 @@ export async function handleTrainerDeepLink(
   }
   await deps.workbench.show();
   if (target.kind === 'workbench') {
+    let deliveryAttempts = MAX_DELIVERY_ATTEMPTS;
     // Retry because the webview may still be resolving after show().
     for (let attempt = 0; attempt < MAX_DELIVERY_ATTEMPTS; attempt += 1) {
       await deps.workbench.postMessage({
         type: 'ui/restoreView',
-        payload: { activeView: target.activeView },
+        payload: {
+          activeView: target.activeView,
+          ...(target.trainingCardId ? { trainingCardId: target.trainingCardId } : {}),
+        },
       });
       if (deps.workbench.isVisible?.() !== false) {
-        return { handled: true, deliveryAttempts: attempt + 1 };
+        deliveryAttempts = attempt + 1;
+        break;
       }
       if (attempt < MAX_DELIVERY_ATTEMPTS - 1) {
         await (deps.delayFn ?? delay)(DELIVERY_RETRY_MS);
       }
     }
-    return { handled: true, deliveryAttempts: MAX_DELIVERY_ATTEMPTS };
+    // The file the practice touches, opened read-only beside the coach. A file
+    // that cannot be opened is a note in the log, not a failed link: the
+    // practice itself is already on screen.
+    if (target.file && deps.openFile) {
+      try {
+        await deps.openFile(
+          target.line !== undefined ? { path: target.file, line: target.line } : { path: target.file },
+        );
+      } catch (error) {
+        deps.outputChannel.appendLine(
+          `[browser-capture] could not open ${target.file}: ${error instanceof Error ? error.message : String(error)}`,
+        );
+      }
+    }
+    return { handled: true, deliveryAttempts };
   }
   const deliveryAttempts = await deliverOpenResource(deps, target.resourceId);
   deps.outputChannel.appendLine(

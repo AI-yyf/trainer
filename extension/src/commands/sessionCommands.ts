@@ -763,7 +763,6 @@ async function ensureCoachProviderReady(
   context: CommandContext,
   action: string,
   options?: {
-    probeMessage?: string;
     responseLanguage?: string;
   },
 ): Promise<CommandExecutionResult | undefined> {
@@ -927,13 +926,6 @@ function livePlanTaskGateCommandFailure(error: unknown): CommandExecutionResult 
   };
 }
 
-function detailLooksLikeLanguageCorruption(detail: string | undefined): boolean {
-  const lowered = detail?.toLowerCase() ?? '';
-  return /question marks|corrupted chinese input|trainer cannot safely coach in zh-cn|model never saw your actual sentence/.test(
-    lowered,
-  );
-}
-
 function extractStatusCode(detail: string): number | undefined {
   const match = detail.match(/\((\d{3})\)/);
   if (match) {
@@ -1003,31 +995,6 @@ function classifyProviderFailure(detail: string): ProviderFailureMeta {
     };
   }
 
-  if (
-    /language_probe_inconclusive|language integrity probe was inconclusive|could not fully verify zh-cn input integrity/.test(
-      lowered,
-    )
-  ) {
-    return {
-      category: 'language_probe_inconclusive',
-      statusCode,
-      retryable: false,
-      detail: normalized,
-    };
-  }
-
-  if (
-    /language_corruption|question marks|corrupted chinese input|trainer cannot safely coach in zh-cn/.test(
-      lowered,
-    )
-  ) {
-    return {
-      category: 'language_corruption',
-      statusCode,
-      retryable: false,
-      detail: normalized,
-    };
-  }
 
   if (
     /empty_response|empty content|no final coaching reply content|reasoning-only content|final reply content/.test(
@@ -1181,29 +1148,7 @@ function currentProviderLastTestResult(
   return context.getHostState().bootstrap.providerConfig.lastTestResult;
 }
 
-function usableReplyFailureMessage(
-  detail: string | undefined,
-  categoryOrStatus?: string | undefined,
-  responseLanguage: ComposerLanguage = 'en-US',
-): string {
-  const normalized = detail?.trim();
-  const normalizedCategory = categoryOrStatus?.trim().toLowerCase();
-  if (
-    normalizedCategory === 'language_corruption' ||
-    detailLooksLikeLanguageCorruption(normalized)
-  ) {
-    const localized: Record<ComposerLanguage, string> = {
-      'zh-CN': '这次没有收到可靠的中文回复。请检查模型连接后再试。',
-      'en-US': 'This connection did not return a reliable reply. Check the model connection and try again.',
-      'es-ES': 'Esta conexion no devolvio una respuesta fiable. Revisa la conexion del modelo e intentalo de nuevo.',
-      'fr-FR': 'Cette connexion n a pas renvoye de reponse fiable. Verifiez la connexion du modele, puis reessayez.',
-      'de-DE': 'Diese Verbindung hat keine verlaessliche Antwort geliefert. Pruefen Sie die Modellverbindung und versuchen Sie es erneut.',
-      'ja-JP': 'この接続では信頼できる応答を受け取れませんでした。モデル接続を確認して、もう一度試してください。',
-      'ko-KR': '이 연결에서 신뢰할 수 있는 답변을 받지 못했습니다. 모델 연결을 확인한 뒤 다시 시도해 주세요.',
-      'pt-BR': 'Esta conexao nao retornou uma resposta confiavel. Verifique a conexao do modelo e tente novamente.',
-    };
-    return localized[responseLanguage];
-  }
+function usableReplyFailureMessage(responseLanguage: ComposerLanguage = 'en-US'): string {
   const localized: Record<ComposerLanguage, string> = {
     'zh-CN': '这次没有收到可用回复。请检查连接后再试。',
     'en-US': 'No usable reply arrived this time. Check the connection and try again.',
@@ -1296,9 +1241,8 @@ function friendlyStreamFailureMessage(
   responseLanguage: ComposerLanguage,
 ): string {
   switch (failure.category) {
-    case 'language_corruption':
     case 'empty_response':
-      return usableReplyFailureMessage(failure.detail, failure.category, responseLanguage);
+      return usableReplyFailureMessage(responseLanguage);
     case 'invalid_key_or_permission':
     case 'model_unsupported':
     case 'rate_limit':
@@ -1362,10 +1306,7 @@ async function persistProviderLastTestResult(
   });
 }
 
-function detailForUnusableReply(
-  stopReason: string,
-  completionMeta: StreamAgentCompletionMeta,
-): string {
+function detailForUnusableReply(completionMeta: StreamAgentCompletionMeta): string {
   const summary = completionMeta.summary?.trim();
   const nextStep = completionMeta.nextStep?.trim();
   if (summary && nextStep) {
@@ -1373,9 +1314,6 @@ function detailForUnusableReply(
   }
   if (summary) {
     return summary;
-  }
-  if (stopReason === 'language_corruption') {
-    return 'Provider reachable, but it corrupted Chinese input into question marks before the model saw it.';
   }
   return 'Provider replied with reasoning-only content and no final coaching reply content.';
 }
@@ -1385,7 +1323,6 @@ function unusableReplyFailure(
 ): ProviderFailureMeta | undefined {
   const stopReason = completionMeta.stopReason?.trim().toLowerCase();
   if (
-    stopReason !== 'language_corruption' &&
     stopReason !== 'empty_response' &&
     stopReason !== 'reasoning_only' &&
     stopReason !== 'truncated' &&
@@ -1397,7 +1334,7 @@ function unusableReplyFailure(
     category: stopReason,
     statusCode: 200,
     retryable: false,
-    detail: detailForUnusableReply(stopReason, completionMeta),
+    detail: detailForUnusableReply(completionMeta),
   };
 }
 
@@ -1922,7 +1859,6 @@ export async function sendMessageCommand(
     };
   }
   const providerGuard = await ensureCoachProviderReady(context, 'send messages', {
-    probeMessage: message,
     responseLanguage: sessionPayload?.responseLanguage,
   });
   if (providerGuard) {
@@ -2119,6 +2055,21 @@ export async function sendStreamMessageCommand(
   const streamPayload = extractStreamPayload(payload);
   if (!streamPayload?.text) {
     return { ok: false, message: 'No message provided.' };
+  }
+  // A side question is asked on a branch: the conversation is branched at the
+  // anchored message and the branch adopted, before this message goes out on
+  // it. The main line keeps exactly what it had.
+  const branchFrom = extractBranchFrom(payload);
+  if (branchFrom) {
+    const branched = await branchAndAdoptSession(context, branchFrom);
+    if (!branched.ok) {
+      return branched;
+    }
+    // A newer activation or a workspace switch took the screen while branching:
+    // this message must not go out on whatever conversation they put there.
+    if ('cancelled' in branched) {
+      return { ok: true, message: 'Stream invalidated.' };
+    }
   }
   const responseLanguage = resolveProviderGuardLanguage(context, streamPayload.responseLanguage);
   if (
@@ -2594,6 +2545,18 @@ export async function sendStreamMessageCommand(
         await flushChunkFrame(true);
         const parsed = parseSseJson(event);
         const phase = typeof parsed?.phase === 'string' ? parsed.phase : undefined;
+        if (phase === 'agent_loop') {
+          // The turn runs the agent loop: a learner interjection is read at
+          // its next step, so the composer offers steering instead of queueing.
+          if (!activeCoachStream || !isCurrentCoachStream(context, activeCoachStream)) {
+            return { ok: true, message: 'Stream invalidated.' };
+          }
+          await updateStreamingState(context, (state) => ({ ...state, agentic: true }));
+          await context.workbench.postMessage({
+            type: 'stream/stage',
+            payload: { messageId, agentic: true },
+          });
+        }
         if (phase === 'model_reasoning' || phase === 'tool_intent') {
           if (!activeCoachStream || !isCurrentCoachStream(context, activeCoachStream)) {
             return { ok: true, message: 'Stream invalidated.' };
@@ -2873,8 +2836,64 @@ export async function sendStreamMessageCommand(
   }
 }
 
-export async function cancelStreamMessageCommand(
+export async function steerStreamMessageCommand(
   context: CommandContext,
+  payload?: unknown,
+): Promise<CommandExecutionResult> {
+  const payloadRecord = payload && typeof payload === 'object' && !Array.isArray(payload)
+    ? (payload as Record<string, unknown>)
+    : undefined;
+  const text = [payloadRecord?.text, payloadRecord?.message]
+    .find((value): value is string => typeof value === 'string' && value.trim().length > 0)
+    ?.trim() ?? '';
+  if (!text) {
+    return { ok: false, message: 'Type a message before steering the reply.' };
+  }
+  const active = activeCoachStreams.get(context);
+  const responseLanguage = resolveProviderGuardLanguage(context);
+  if (!active || !currentStreamingState(context).isStreaming) {
+    // The reply already finished: an interjection typed against it is an
+    // ordinary follow-up, so nothing the learner wrote is dropped.
+    return sendMessageCommand(context, { text, responseLanguage, includeCurrentFile: false });
+  }
+  let queued = false;
+  let rejection: { reason?: string } | undefined;
+  try {
+    const result = await context.sidecarClient.postJson(
+      active.sidecarPort,
+      '/session/steer',
+      { session_id: context.getSessionId(), message: text, stream_id: active.messageId },
+      { timeoutMs: 2000 },
+    ) as { queued?: unknown; reason?: unknown } | undefined;
+    queued = result?.queued === true;
+    rejection = result && typeof result.reason === 'string' ? { reason: result.reason } : undefined;
+  } catch {
+    // The local abort is the fallback when the sidecar is unreachable.
+  }
+  if (!queued) {
+    if (currentStreamingState(context).isStreaming) {
+      // The reply is still running and has no boundary left that would read
+      // the text. A send now would be refused, and dropping it would lose
+      // what the learner typed: park it for the moment the reply ends.
+      await context.workbench.postMessage({ type: 'stream/steerRejected', payload: { text, ...(rejection ?? {}) } });
+      return {
+        ok: true,
+        message: responseLanguage === 'zh-CN'
+          ? '这一轮回答已在收尾，这句话会在回复结束后作为新消息发送。'
+          : 'This reply is finishing; the message goes out right after it.',
+      };
+    }
+    return sendMessageCommand(context, { text, responseLanguage, includeCurrentFile: false });
+  }
+  return {
+    ok: true,
+    message: responseLanguage === 'zh-CN'
+      ? '已插入当前回答，下一步就会按你的补充调整。'
+      : 'Added to the running reply; the next step follows your note.',
+  };
+}
+
+export async function cancelStreamMessageCommand(  context: CommandContext,
   payload?: unknown,
 ): Promise<CommandExecutionResult> {
   const active = activeCoachStreams.get(context);
@@ -4038,6 +4057,69 @@ function normalizeAttachments(
   }));
 }
 
+/** The branch a side question is asked on, when the message carries one. */
+function extractBranchFrom(payload: unknown): { anchorMessageId?: string } | undefined {
+  const record = asTrainingRecord(asTrainingRecord(payload)?.branchFrom);
+  if (!record) {
+    return undefined;
+  }
+  return { anchorMessageId: asNonEmptyString(record?.anchorMessageId ?? record?.anchor_message_id) };
+}
+
+async function branchAndAdoptSession(
+  context: CommandContext,
+  branchFrom: { anchorMessageId?: string },
+): Promise<CommandExecutionResult> {
+  // The conversation on screen is the one being branched: the same one this
+  // message would otherwise go to.
+  const parentSessionId = context.getSessionId();
+  if (!parentSessionId) {
+    return { ok: false, message: 'Start a conversation before branching it.' };
+  }
+  const activationGeneration = bumpSessionActivationGeneration(context);
+  const requestedWorkspaceId = getRuntimeWorkspaceContext(context).workspaceId;
+  await invalidateActiveTrainerStreams(context);
+  const status = await context.sidecarManager.ensureRunning();
+  if (status.lifecycle !== 'ready' || !status.port) {
+    return { ok: false, message: status.detail ?? 'Trainer could not reach the Coach service.' };
+  }
+  let forkResponse: unknown;
+  try {
+    forkResponse = await context.sidecarClient.postJson<unknown>(status.port, '/session/fork', {
+      session_id: parentSessionId,
+      workspace_id: requestedWorkspaceId,
+      anchor_message_id: branchFrom.anchorMessageId,
+    });
+  } catch (error) {
+    logCheckpointFailure(context, 'fork', error);
+    return { ok: false, message: 'Trainer could not branch the conversation for that question.' };
+  }
+  const branchSessionId = asNonEmptyString(asTrainingRecord(forkResponse)?.session_id);
+  if (!branchSessionId) {
+    return { ok: false, message: 'Trainer could not branch the conversation for that question.' };
+  }
+  const adopted = await adoptRestoredSession(context, {
+    requestedSessionId: branchSessionId,
+    activationGeneration,
+    requestedWorkspaceId,
+    response: forkResponse,
+  });
+  if (!adopted.ok) {
+    return adopted;
+  }
+  // So the thread can say which main line this branch came from, and the main
+  // line can point at the branch.
+  await context.workbench.postMessage({
+    type: 'ui/sessionForked',
+    payload: {
+      sessionId: branchSessionId,
+      parentSessionId,
+      ...(branchFrom.anchorMessageId ? { anchorMessageId: branchFrom.anchorMessageId } : {}),
+    },
+  });
+  return adopted;
+}
+
 function extractStreamPayload(payload: unknown): ResourceComposerStreamMessagePayload | undefined {
   const sessionPayload = extractSessionPayload(payload);
   if (!sessionPayload) {
@@ -4698,6 +4780,9 @@ export interface CoachSessionSummary {
   is_active?: boolean;
   latest_user_message?: string;
   latest_assistant_message?: string;
+  /** A branch names the conversation and the message its side question was asked from. */
+  parent_session_id?: string;
+  branch_anchor_message_id?: string | null;
 }
 
 function normalizeCoachSessionList(value: unknown): CoachSessionSummary[] {
@@ -4719,6 +4804,8 @@ function normalizeCoachSessionList(value: unknown): CoachSessionSummary[] {
       is_active: record?.is_active === true,
       latest_user_message: asNonEmptyString(record?.latest_user_message),
       latest_assistant_message: asNonEmptyString(record?.latest_assistant_message),
+      parent_session_id: asNonEmptyString(record?.parent_session_id),
+      branch_anchor_message_id: asNonEmptyString(record?.branch_anchor_message_id),
     });
   }
   return sessions;
@@ -4783,6 +4870,25 @@ export async function activateCoachSessionCommand(
     logCheckpointFailure(context, 'activate', error);
     return { ok: false, message: 'Trainer could not open that conversation.' };
   }
+  return adoptRestoredSession(context, {
+    requestedSessionId,
+    activationGeneration,
+    requestedWorkspaceId,
+    response: activateResponse,
+  });
+}
+
+/** Make a restored or freshly branched conversation the one the webview shows. */
+async function adoptRestoredSession(
+  context: CommandContext,
+  state: {
+    requestedSessionId: string;
+    activationGeneration: number;
+    requestedWorkspaceId: string;
+    response: unknown;
+  },
+): Promise<CommandExecutionResult> {
+  const { requestedSessionId, activationGeneration, requestedWorkspaceId, response: activateResponse } = state;
   // Stale-result fence: a newer activation or a workspace switch owns the UI.
   if (
     !isCurrentSessionActivation(context, activationGeneration) ||
@@ -4821,6 +4927,9 @@ export async function activateCoachSessionCommand(
   }
   await context.workbench.show();
   await context.workbench.syncState();
+  // This request just moved the UI to another conversation: what follows is
+  // the new conversation's, or the webview drops it as the old one's.
+  context.workbench.adoptOperationScope?.();
   await context.workbench.postMessage({
     type: 'ui/restoreView',
     payload: { sessionId: resolvedSessionId, activeView: 'coach' },

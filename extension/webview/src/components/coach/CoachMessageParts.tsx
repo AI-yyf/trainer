@@ -371,8 +371,9 @@ function renderPart(
         />
       );
     case "tool_call":
-      // Tool-call bookkeeping is run metadata, not reply content — keep the
-      // feed clean (the activity strip surfaces progress while streaming).
+      // Tool-call bookkeeping is run metadata, not reply content. The bubble
+      // renders it as the collapsed tool-trail capsule under the reply, and the
+      // activity strip names the running step while streaming.
       return null;
     case "tool_result": {
       const toolCopy = resolveCoachToolResultCopy(language);

@@ -247,10 +247,6 @@ def main() -> int:
                 json={
                     "provider": probe_provider,
                     "apiKey": api_key,
-                    "probeMessage": (
-                        "请用中文确认你能处理长程学习任务：先说明会检索和核验来源，"
-                        "再给出一个可验证的下一步。"
-                    ),
                     "responseLanguage": "zh-CN",
                 },
             )

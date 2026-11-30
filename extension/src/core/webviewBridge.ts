@@ -450,9 +450,12 @@ export class WorkbenchSidebarController
       const record = message && typeof message === 'object' ? message as Record<string, unknown> : undefined;
       const operation = this.operationContext.getStore();
       const stateMessage = record?.type === 'bootstrap' || record?.type === 'state/patch' || record?.type === 'state/syncStatus';
+      // The identity is copied: a request may move to another conversation
+      // mid-flight (adoptOperationScope), and frames already posted, or queued
+      // until the webview is ready, keep the identity they were posted with.
       const scopedMessage = record && !stateMessage && (operation || record.scope) ? { ...record,
         scope: record.scope ?? (operation ? { ...operation, ...this.currentScope(), messageId: '' } : this.currentScope()),
-        ...(operation && !record.operation ? { operation } : {}),
+        ...(operation && !record.operation ? { operation: { ...operation } } : {}),
       } : message;
       this.queueRestoreUntilWebviewReady(scopedMessage);
       this.recordOutboundMessage(scopedMessage);
@@ -532,6 +535,23 @@ export class WorkbenchSidebarController
       workspaceId: getRuntimeWorkspaceContext({ getHostState: () => state }).workspaceId,
       sessionId: state.sessionId ?? '',
     };
+  }
+
+  /**
+   * The running request moved the UI to another conversation itself (a
+   * restored or branched one). Every frame it posts from here on belongs to
+   * the conversation it moved to: left stamped with the one the request was
+   * issued against, the webview drops them all as outdated — the reply to a
+   * side question, its errors, and the request's own end.
+   */
+  adoptOperationScope(): void {
+    const operation = this.operationContext.getStore();
+    if (!operation) return;
+    const scope = this.currentScope();
+    operation.generation = scope.generation;
+    operation.revision = scope.revision;
+    operation.workspaceId = scope.workspaceId;
+    operation.sessionId = scope.sessionId;
   }
 
   private async postOperationPhase(identity: WebviewOperationIdentity, phase: WebviewOperationPhase): Promise<void> {

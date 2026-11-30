@@ -34,7 +34,12 @@ import {
   buildWorkspaceFileSnapshot,
   type WorkspaceFileSnapshot,
 } from '../core/workspaceFileSnapshot';
-import type { BootstrapData, CommandExecutionResult, FirstLookSummary } from '../core/types';
+import type {
+  BootstrapData,
+  CommandExecutionResult,
+  FirstLookSummary,
+  TrainerProjectListEntryView,
+} from '../core/types';
 import {
   TRAINER_WORKSPACE_RUNTIME_DATA_DIRECTORY,
   isStudyWorkspaceIdentity,
@@ -199,6 +204,15 @@ type AdmissionHostCopy = {
   projectSameAsRoot: string;
   pickWorkspaceFolderTitle: string;
   pickWorkspaceFolderPlaceholder: string;
+  openProjectTitle: string;
+  openProjectPlaceholder: string;
+  projectGroupLocal: string;
+  projectGroupRemote: string;
+  projectGroupStudy: string;
+  connectRemoteSsh: string;
+  connectRemoteSshDetail: string;
+  remoteSshMissing: string;
+  remoteSshOpenExtension: string;
   browseAnotherFolder: string;
   browseAnotherFolderDetail: string;
   chooseProjectTitle: string;
@@ -238,6 +252,15 @@ const ADMISSION_HOST_COPY: Record<ComposerLanguage, AdmissionHostCopy> = {
     projectSameAsRoot: '当前打开的目录本身就是 Trainer 唯一的学习文件夹（根目录），不能同时作为子项目加入。请选择其他代码或学习项目文件夹。',
     pickWorkspaceFolderTitle: '选择要加入 Trainer 的工作区文件夹',
     pickWorkspaceFolderPlaceholder: '选择一个已打开的文件夹（所有数据仍保存在本机唯一的 Trainer 根目录）',
+    openProjectTitle: "打开 Trainer 项目",
+    openProjectPlaceholder: "本地代码项目、Remote-SSH 项目，或独立学科空间",
+    projectGroupLocal: "本地代码项目",
+    projectGroupRemote: "Remote-SSH 项目",
+    projectGroupStudy: "独立学科空间",
+    connectRemoteSsh: "连接到 Remote-SSH 主机…",
+    connectRemoteSshDetail: "在新窗口里打开远端代码目录后，Trainer 会自动衔接；学习数据仍留在本机。",
+    remoteSshMissing: "还没有安装 Remote-SSH 扩展。安装后即可从远端主机打开代码目录。",
+    remoteSshOpenExtension: "打开扩展页面",
     browseAnotherFolder: '浏览其他文件夹…',
     browseAnotherFolderDetail: '从文件系统选择其他项目目录关联到当前 Trainer 根目录',
     chooseProjectTitle: '选择要加入 Trainer 的项目文件夹',
@@ -275,6 +298,15 @@ const ADMISSION_HOST_COPY: Record<ComposerLanguage, AdmissionHostCopy> = {
     projectSameAsRoot: 'This folder is already your single Trainer learning folder (root) and cannot be added as a project inside itself. Choose a separate project folder instead.',
     pickWorkspaceFolderTitle: 'Choose a workspace folder to add to Trainer',
     pickWorkspaceFolderPlaceholder: 'Pick an open folder (all Trainer data stays inside your single local root)',
+    openProjectTitle: "Open a Trainer project",
+    openProjectPlaceholder: "A local code project, a Remote-SSH project, or a study space",
+    projectGroupLocal: "Local code projects",
+    projectGroupRemote: "Remote-SSH projects",
+    projectGroupStudy: "Study spaces (no folder)",
+    connectRemoteSsh: "Connect to a Remote-SSH host…",
+    connectRemoteSshDetail: "Open the remote code folder in a new window and Trainer follows; learning data stays on this machine.",
+    remoteSshMissing: "The Remote-SSH extension is not installed. Install it to open a code folder on a remote host.",
+    remoteSshOpenExtension: "Open extension page",
     browseAnotherFolder: 'Browse another folder…',
     browseAnotherFolderDetail: 'Pick any other project folder to link into your single Trainer root',
     chooseProjectTitle: 'Choose Trainer Project Folder',
@@ -312,6 +344,15 @@ const ADMISSION_HOST_COPY: Record<ComposerLanguage, AdmissionHostCopy> = {
     projectSameAsRoot: 'Esta carpeta ya es tu carpeta raíz única de Trainer. Elige una carpeta de proyecto distinta.',
     pickWorkspaceFolderTitle: 'Elige una carpeta del espacio de trabajo para agregar a Trainer',
     pickWorkspaceFolderPlaceholder: 'Todos los datos de Trainer se guardan únicamente en tu carpeta raíz local',
+    openProjectTitle: "Abrir un proyecto de Trainer",
+    openProjectPlaceholder: "Un proyecto de código local, un proyecto Remote-SSH o un espacio de estudio",
+    projectGroupLocal: "Proyectos de código locales",
+    projectGroupRemote: "Proyectos Remote-SSH",
+    projectGroupStudy: "Espacios de estudio (sin carpeta)",
+    connectRemoteSsh: "Conectar a un host Remote-SSH…",
+    connectRemoteSshDetail: "Abre la carpeta de código remota en una ventana nueva y Trainer la retoma; los datos de aprendizaje siguen en este equipo.",
+    remoteSshMissing: "La extensión Remote-SSH no está instalada. Instálala para abrir una carpeta de código en un host remoto.",
+    remoteSshOpenExtension: "Abrir la página de la extensión",
     browseAnotherFolder: 'Explorar otra carpeta…',
     browseAnotherFolderDetail: 'Elegir otra carpeta de proyecto para vincularla a tu raíz única de Trainer',
     chooseProjectTitle: 'Elegir carpeta de proyecto de Trainer',
@@ -349,6 +390,15 @@ const ADMISSION_HOST_COPY: Record<ComposerLanguage, AdmissionHostCopy> = {
     projectSameAsRoot: 'Ce dossier est déjà votre dossier racine unique de Trainer. Choisissez un autre dossier de projet.',
     pickWorkspaceFolderTitle: 'Choisir un dossier de l’espace de travail à ajouter à Trainer',
     pickWorkspaceFolderPlaceholder: 'Toutes les données Trainer restent dans votre unique dossier racine local',
+    openProjectTitle: "Ouvrir un projet Trainer",
+    openProjectPlaceholder: "Un projet de code local, un projet Remote-SSH ou un espace d’étude",
+    projectGroupLocal: "Projets de code locaux",
+    projectGroupRemote: "Projets Remote-SSH",
+    projectGroupStudy: "Espaces d’étude (sans dossier)",
+    connectRemoteSsh: "Se connecter à un hôte Remote-SSH…",
+    connectRemoteSshDetail: "Ouvrez le dossier de code distant dans une nouvelle fenêtre et Trainer suit ; les données d’apprentissage restent sur cette machine.",
+    remoteSshMissing: "L’extension Remote-SSH n’est pas installée. Installez-la pour ouvrir un dossier de code sur un hôte distant.",
+    remoteSshOpenExtension: "Ouvrir la page de l’extension",
     browseAnotherFolder: 'Parcourir un autre dossier…',
     browseAnotherFolderDetail: 'Sélectionner un autre dossier de projet à lier à votre racine Trainer',
     chooseProjectTitle: 'Choisir le dossier de projet Trainer',
@@ -386,6 +436,15 @@ const ADMISSION_HOST_COPY: Record<ComposerLanguage, AdmissionHostCopy> = {
     projectSameAsRoot: 'Dieser Ordner ist bereits Ihr einziger Trainer-Stammordner. Bitte wählen Sie einen separaten Projektordner.',
     pickWorkspaceFolderTitle: 'Arbeitsbereichsordner für Trainer auswählen',
     pickWorkspaceFolderPlaceholder: 'Alle Trainer-Daten bleiben ausschließlich in Ihrem lokalen Stammordner',
+    openProjectTitle: "Trainer-Projekt öffnen",
+    openProjectPlaceholder: "Ein lokales Codeprojekt, ein Remote-SSH-Projekt oder ein Lernraum",
+    projectGroupLocal: "Lokale Codeprojekte",
+    projectGroupRemote: "Remote-SSH-Projekte",
+    projectGroupStudy: "Lernräume (ohne Ordner)",
+    connectRemoteSsh: "Mit einem Remote-SSH-Host verbinden…",
+    connectRemoteSshDetail: "Öffne den entfernten Codeordner in einem neuen Fenster, Trainer folgt; Lerndaten bleiben auf diesem Rechner.",
+    remoteSshMissing: "Die Remote-SSH-Erweiterung ist nicht installiert. Installiere sie, um einen Codeordner auf einem entfernten Host zu öffnen.",
+    remoteSshOpenExtension: "Erweiterungsseite öffnen",
     browseAnotherFolder: 'Anderen Ordner durchsuchen…',
     browseAnotherFolderDetail: 'Einen anderen Projektordner mit dem lokalen Trainer-Stammordner verknüpfen',
     chooseProjectTitle: 'Trainer-Projektordner auswählen',
@@ -423,6 +482,15 @@ const ADMISSION_HOST_COPY: Record<ComposerLanguage, AdmissionHostCopy> = {
     projectSameAsRoot: 'このフォルダ自体が Trainer の唯一の学習フォルダ（ルート）です。別のプロジェクトフォルダを選択してください。',
     pickWorkspaceFolderTitle: 'Trainer に追加するワークスペースフォルダを選択',
     pickWorkspaceFolderPlaceholder: 'すべての Trainer データは唯一のローカルルート内に保存されます',
+    openProjectTitle: "Trainer プロジェクトを開く",
+    openProjectPlaceholder: "ローカルのコードプロジェクト、Remote-SSH プロジェクト、または学習スペース",
+    projectGroupLocal: "ローカルのコードプロジェクト",
+    projectGroupRemote: "Remote-SSH プロジェクト",
+    projectGroupStudy: "学習スペース（フォルダなし）",
+    connectRemoteSsh: "Remote-SSH ホストに接続…",
+    connectRemoteSshDetail: "リモートのコードフォルダを新しいウィンドウで開くと Trainer が引き継ぎます。学習データはこの PC に残ります。",
+    remoteSshMissing: "Remote-SSH 拡張がインストールされていません。リモートホストのコードフォルダを開くにはインストールしてください。",
+    remoteSshOpenExtension: "拡張ページを開く",
     browseAnotherFolder: '別のフォルダを参照…',
     browseAnotherFolderDetail: '他のプロジェクトフォルダをローカルの Trainer ルートに紐付けます',
     chooseProjectTitle: 'Trainer プロジェクトフォルダを選択',
@@ -460,6 +528,15 @@ const ADMISSION_HOST_COPY: Record<ComposerLanguage, AdmissionHostCopy> = {
     projectSameAsRoot: '이 폴더는 이미 유일한 Trainer 학습 폴더(루트)입니다. 별도의 프로젝트 폴더를 선택하세요.',
     pickWorkspaceFolderTitle: 'Trainer에 추가할 작업 영역 폴더 선택',
     pickWorkspaceFolderPlaceholder: '모든 Trainer 데이터는 유일한 로컬 루트 폴더에만 저장됩니다',
+    openProjectTitle: "Trainer 프로젝트 열기",
+    openProjectPlaceholder: "로컬 코드 프로젝트, Remote-SSH 프로젝트 또는 학습 공간",
+    projectGroupLocal: "로컬 코드 프로젝트",
+    projectGroupRemote: "Remote-SSH 프로젝트",
+    projectGroupStudy: "학습 공간 (폴더 없음)",
+    connectRemoteSsh: "Remote-SSH 호스트에 연결…",
+    connectRemoteSshDetail: "원격 코드 폴더를 새 창에서 열면 Trainer가 이어받습니다. 학습 데이터는 이 컴퓨터에 남습니다.",
+    remoteSshMissing: "Remote-SSH 확장이 설치되어 있지 않습니다. 원격 호스트의 코드 폴더를 열려면 설치하세요.",
+    remoteSshOpenExtension: "확장 페이지 열기",
     browseAnotherFolder: '다른 폴더 찾아보기…',
     browseAnotherFolderDetail: '다른 프로젝트 폴더를 로컬 Trainer 루트에 연결합니다',
     chooseProjectTitle: 'Trainer 프로젝트 폴더 선택',
@@ -497,6 +574,15 @@ const ADMISSION_HOST_COPY: Record<ComposerLanguage, AdmissionHostCopy> = {
     projectSameAsRoot: 'Esta pasta já é sua pasta raiz única do Trainer. Escolha uma pasta de projeto separada.',
     pickWorkspaceFolderTitle: 'Escolha uma pasta do espaço de trabalho para adicionar ao Trainer',
     pickWorkspaceFolderPlaceholder: 'Todos os dados do Trainer ficam exclusivamente na sua pasta raiz local',
+    openProjectTitle: "Abrir um projeto do Trainer",
+    openProjectPlaceholder: "Um projeto de código local, um projeto Remote-SSH ou um espaço de estudo",
+    projectGroupLocal: "Projetos de código locais",
+    projectGroupRemote: "Projetos Remote-SSH",
+    projectGroupStudy: "Espaços de estudo (sem pasta)",
+    connectRemoteSsh: "Conectar a um host Remote-SSH…",
+    connectRemoteSshDetail: "Abra a pasta de código remota em uma nova janela e o Trainer a retoma; os dados de aprendizado ficam nesta máquina.",
+    remoteSshMissing: "A extensão Remote-SSH não está instalada. Instale-a para abrir uma pasta de código em um host remoto.",
+    remoteSshOpenExtension: "Abrir a página da extensão",
     browseAnotherFolder: 'Procurar outra pasta…',
     browseAnotherFolderDetail: 'Selecionar outra pasta de projeto para vincular à raiz única do Trainer',
     chooseProjectTitle: 'Escolher pasta do projeto Trainer',
@@ -1073,6 +1159,23 @@ function uriToProjectPath(uri: vscode.Uri | undefined): string | undefined {
   return uri.fsPath;
 }
 
+type ProjectPick = vscode.QuickPickItem & {
+  projectPath?: string;
+  action?: 'browse' | 'connect-remote' | 'new-study';
+};
+
+const REMOTE_SSH_EXTENSION_ID = 'ms-vscode-remote.remote-ssh';
+const REMOTE_SSH_MARKETPLACE =
+  'https://marketplace.visualstudio.com/items?itemName=ms-vscode-remote.remote-ssh';
+
+const STUDY_SCHEME = 'study://';
+const REMOTE_SCHEME = 'vscode-remote://';
+
+/**
+ * One entry for every kind of project: a local code folder, a folder on a
+ * Remote-SSH host, or a study space with no folder at all. The three sit side
+ * by side in a single list, each with the way to add a new one.
+ */
 export async function chooseWorkspaceProjectCommand(
   context: CommandContext,
 ): Promise<CommandExecutionResult> {
@@ -1084,39 +1187,98 @@ export async function chooseWorkspaceProjectCommand(
   const copy = admissionHostCopy(language);
 
   let projectPath: string | undefined;
-  const openFolders = vscode.workspace?.workspaceFolders ?? [];
-  if (openFolders.length > 1 && typeof vscode.window?.showQuickPick === 'function') {
-    const BROWSE_SENTINEL = '__trainer_browse_another_folder__';
-    const items = [
-      ...openFolders
-        .map((folder) => {
-          const folderPath = uriToProjectPath(folder.uri);
-          return folderPath
-            ? {
-                label: folder.name || basenameFs(folderPath) || folderPath,
-                description: folderPath,
-                projectPath: folderPath,
-              }
-            : undefined;
-        })
-        .filter((item): item is { label: string; description: string; projectPath: string } => Boolean(item)),
+  const openFolders = (vscode.workspace?.workspaceFolders ?? []).flatMap((folder) => {
+    const folderPath = uriToProjectPath(folder.uri);
+    return folderPath ? [{ name: folder.name || basenameFs(folderPath) || folderPath, folderPath }] : [];
+  });
+
+  if (typeof vscode.window?.showQuickPick === 'function') {
+    let known: TrainerProjectListEntryView[] = [];
+    try {
+      known =
+        (await resolveTrainerProjectsList(context.trainerWorkspace, context.trustGuard.getSnapshot()))?.projects ?? [];
+    } catch {
+      known = [];
+    }
+    const isStudy = (value: string): boolean => value.startsWith(STUDY_SCHEME);
+    const isRemote = (value: string): boolean => value.startsWith(REMOTE_SCHEME);
+    const samePath = (left: string, right: string): boolean =>
+      left.replace(/[\\/]+$/, '').toLowerCase() === right.replace(/[\\/]+$/, '').toLowerCase();
+    const openLocal = openFolders.filter((folder) => !isRemote(folder.folderPath));
+    const openRemote = openFolders.filter((folder) => isRemote(folder.folderPath));
+    const knownLocal = known.filter(
+      (project) =>
+        !isStudy(project.projectPath) &&
+        !isRemote(project.projectPath) &&
+        !openLocal.some((folder) => samePath(folder.folderPath, project.projectPath)),
+    );
+    const knownRemote = known.filter(
+      (project) =>
+        isRemote(project.projectPath) &&
+        !openRemote.some((folder) => samePath(folder.folderPath, project.projectPath)),
+    );
+    const studyProjects = known.filter((project) => isStudy(project.projectPath));
+    const separator = (label: string): vscode.QuickPickItem => ({
+      label,
+      kind: vscode.QuickPickItemKind.Separator,
+    });
+    const folderItem = (folder: { name: string; folderPath: string }): ProjectPick => ({
+      label: folder.name,
+      description: folder.folderPath,
+      projectPath: folder.folderPath,
+    });
+    const projectItem = (project: TrainerProjectListEntryView): ProjectPick => ({
+      label: project.projectName || project.projectPath,
+      description: project.projectPath,
+      projectPath: project.projectPath,
+    });
+    const items: Array<vscode.QuickPickItem | ProjectPick> = [
+      separator(copy.projectGroupLocal),
+      ...openLocal.map(folderItem),
+      ...knownLocal.map(projectItem),
       {
         label: copy.browseAnotherFolder,
         description: '',
         detail: copy.browseAnotherFolderDetail,
-        projectPath: BROWSE_SENTINEL,
+        action: 'browse',
+      },
+      separator(copy.projectGroupRemote),
+      ...openRemote.map(folderItem),
+      ...knownRemote.map(projectItem),
+      {
+        label: copy.connectRemoteSsh,
+        description: '',
+        detail: copy.connectRemoteSshDetail,
+        action: 'connect-remote',
+      },
+      separator(copy.projectGroupStudy),
+      ...studyProjects.map(projectItem),
+      {
+        label: copy.startStudyProjectOption,
+        description: '',
+        detail: copy.startStudyProjectDetail,
+        action: 'new-study',
       },
     ];
     const selected = await vscode.window.showQuickPick(items, {
-      title: copy.pickWorkspaceFolderTitle,
-      placeHolder: copy.pickWorkspaceFolderPlaceholder,
+      title: copy.openProjectTitle,
+      placeHolder: copy.openProjectPlaceholder,
       ignoreFocusOut: true,
+      matchOnDescription: true,
+      matchOnDetail: true,
     });
-    if (!selected) {
+    const pick = selected as ProjectPick | undefined;
+    if (!pick || pick.kind === vscode.QuickPickItemKind.Separator) {
       return { ok: false, cancelled: true, message: copy.projectSelectionCancelled };
     }
-    if (selected.projectPath !== BROWSE_SENTINEL) {
-      projectPath = selected.projectPath;
+    if (pick.action === 'connect-remote') {
+      return connectRemoteProjectCommand(context);
+    }
+    if (pick.action === 'new-study') {
+      return createStudyProjectCommand(context);
+    }
+    if (pick.action !== 'browse') {
+      projectPath = pick.projectPath;
     }
   }
 
@@ -1134,6 +1296,29 @@ export async function chooseWorkspaceProjectCommand(
     return { ok: false, cancelled: true, message: copy.projectSelectionCancelled };
   }
   return setCurrentWorkspaceProjectAdmission(context, 'managed', language, projectPath);
+}
+
+/**
+ * Open a code folder on a remote host. Remote-SSH owns the connection: once
+ * the remote window opens, Trainer's admission there picks the project up, and
+ * every learning asset still stays in the local <LibraryRoot>.
+ */
+export async function connectRemoteProjectCommand(
+  context: CommandContext,
+): Promise<CommandExecutionResult> {
+  const language = resolveWorkspaceAdmissionResponseLanguage(context);
+  const copy = admissionHostCopy(language);
+  const remoteSsh = vscode.extensions?.getExtension?.(REMOTE_SSH_EXTENSION_ID);
+  if (!remoteSsh) {
+    const open = copy.remoteSshOpenExtension;
+    const choice = await vscode.window.showInformationMessage(copy.remoteSshMissing, open);
+    if (choice === open) {
+      void vscode.env.openExternal(vscode.Uri.parse(REMOTE_SSH_MARKETPLACE));
+    }
+    return { ok: false, message: copy.remoteSshMissing };
+  }
+  await vscode.commands.executeCommand('remote-ssh.connect');
+  return { ok: true };
 }
 
 export async function createStudyProjectCommand(

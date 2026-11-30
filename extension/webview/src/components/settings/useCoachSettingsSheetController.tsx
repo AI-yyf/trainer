@@ -10,10 +10,7 @@ import {
   isNewApiConnectionType,
   parseProviderConnectionPaste,
 } from "../../../../../shared/src/providerGateway";
-import {
-  inferProviderModelAdaptation,
-  type ProviderModelAdaptation
-} from "../../../../../shared/src/providerModelAdaptation";
+import { inferProviderModelAdaptation } from "../../../../../shared/src/providerModelAdaptation";
 import {
   evaluateProviderModelPolicy,
   filterProviderModelOptions,
@@ -40,8 +37,7 @@ import {
   providerErrorHint,
   type ProviderSendStateStatus
 } from "../../../../../shared/src/providerStatus";
-import type { ProviderThinkingConfig } from "../../../../../shared/src/providerThinking";
-import { describeProviderThinking,normalizeProviderThinkingConfig,synthesizeProviderThinkingDescriptor,thinkingProtocolSupportsWire,updateProviderThinking } from "../../../../../shared/src/providerThinking";
+import { normalizeProviderThinkingConfig } from "../../../../../shared/src/providerThinking";
 import {
   selectScopedSettingsLastTest,
   settingsCapabilityChipsVisible,
@@ -64,9 +60,6 @@ import {
 } from "../../lib/i18n/segments/providerSettingsCopy";
 import type { LocalUsageInsights } from "../../lib/types";
 import { type SettingsSectionId } from "../../templates/SettingsIndex";
-import {
-  ChoiceList
-} from "./SettingsControls";
 
 import { resolveCopy as resolveWorkbenchCopy } from "../../lib/i18n/copy";
 import {
@@ -99,7 +92,6 @@ import {
   formatRequestDefaultsDraft,
   formatTimestamp,
   formatTokenValue,
-  isMiniMaxLikeProvider,
   learningSurfaceAlignmentCopy,
   localizedSettingsLabels,
   looksLikeProviderApiKeyToken,
@@ -110,7 +102,6 @@ import {
   normalizeComparablePath,
   normalizeProviderBaseUrlDraft,
   normalizeProviderProfileViews,
-  parsePositiveIntegerInput,
   prefersReducedMotion,
   protocolChoiceLabel,
   providerBaseUrlGuidance,
@@ -920,27 +911,7 @@ function useCoachSettingsCoreState({
   const draftRequestDefaults =
     asRecord(providerDraft.requestDefaults) ?? asRecord(provider.requestDefaults) ?? {};
   const draftRequestDefaultsSignature = requestDefaultsKey(draftRequestDefaults);
-  // Probe evidence is only evidence for the model it actually probed: a draft
-  // that switched models must not inherit the previous model's verdict.
-  const draftThinkingProbeApplies =
-    !lastTest?.model?.trim() ||
-    !providerDraft.model.trim() ||
-    lastTest.model.trim().toLowerCase() === providerDraft.model.trim().toLowerCase();
-  const draftThinkingCapabilityEvidence = draftThinkingProbeApplies
-    ? lastTest?.capabilityEvidence
-    : undefined;
   const draftCapabilities = providerDraft.capabilities ?? provider.capabilities;
-  const draftThinkingConfig = normalizeProviderThinkingConfig(
-    providerDraft.thinkingConfig,
-    draftProtocol,
-  );
-  const explicitDraftThinkingEnabled =
-    draftThinkingConfig?.mode === "enabled" ||
-    (draftCapabilities.thinking === true && draftThinkingConfig?.mode !== "disabled");
-  const draftThinkingModelCapabilities =
-    canUseSavedModelMetadata && providerDraft.model.trim()
-      ? provider.modelCapabilities?.[providerDraft.model.trim()]
-      : undefined;
   const draftActiveModelName = providerDraft.model.trim();
   const inferredDraftLimits = useMemo(
     () =>
@@ -978,50 +949,11 @@ function useCoachSettingsCoreState({
       providerDraft.name,
     ],
   );
-  const draftThinkingContext = {
-    protocol: draftProtocol,
-    model: providerDraft.model,
-    providerName: providerDraft.name,
-    baseUrl: providerDraft.baseUrl,
-    contextWindowTokens: smartTokenProfile.effectiveContextWindowTokens,
-    maxOutputTokens: smartTokenProfile.effectiveMaxOutputTokens,
-    capabilityEvidence: explicitDraftThinkingEnabled
-      ? undefined
-      : draftThinkingCapabilityEvidence,
-    modelCapabilities: draftThinkingModelCapabilities,
-    profileCapabilities: draftCapabilities,
-    ...(explicitDraftThinkingEnabled ? { supported: true } : {}),
-  };
-  // Always expose Thinking configuration whenever the selected protocol or vendor
-  // supports wire thinking so users can explicitly toggle or override probe defaults.
-  const draftThinkingIsMiniMax = /minimax/i.test(
-    `${providerDraft.name} ${providerDraft.baseUrl} ${providerDraft.model}`,
-  );
-  const draftThinkingVisible =
-    thinkingProtocolSupportsWire(draftProtocol) || draftThinkingIsMiniMax;
-  const describedThinking = draftThinkingVisible
-    ? describeProviderThinking(draftThinkingContext, draftRequestDefaults)
-    : undefined;
-  const synthesizedThinking = draftThinkingVisible
-    ? synthesizeProviderThinkingDescriptor(draftThinkingContext, draftThinkingConfig ?? { mode: "auto" })
-    : undefined;
-  const thinkingDescriptor = describedThinking
-    ? { ...describedThinking, config: draftThinkingConfig ?? describedThinking.config }
-    : synthesizedThinking
-      ? { ...synthesizedThinking, config: draftThinkingConfig ?? synthesizedThinking.config }
-      : undefined;
   const currentDraftModel = providerDraft.model.trim();
   const currentLiveModel = canUseSavedModelMetadata ? provider.model.trim() : "";
-  const modelAdaptation: ProviderModelAdaptation = useMemo(
-    () =>
-      inferProviderModelAdaptation({
-        model: currentDraftModel,
-        protocol: draftProtocol,
-        baseUrl: normalizedDraftBaseUrl,
-        providerName: providerDraft.name,
-      }),
-    [currentDraftModel, draftProtocol, normalizedDraftBaseUrl, providerDraft.name],
-  );
+  // Picking a model only seeds the capability flags a model family is known
+  // for. Thinking is never set from a model name: the profile keeps whatever the
+  // learner declared, and an undeclared profile sends no thinking field.
   const applyModelAdaptation = useCallback(
     (modelName: string) => {
       const nextAdaptation = inferProviderModelAdaptation({
@@ -1041,43 +973,15 @@ function useCoachSettingsCoreState({
         streaming: true,
         tools: nextAdaptation.supportsTools,
         vision: nextAdaptation.supportsVision,
-        thinking: nextAdaptation.supportsThinking,
         jsonSchema: nextAdaptation.supportsTools ? currentCapabilities.jsonSchema : false,
         structuredOutput: nextAdaptation.supportsTools
           ? currentCapabilities.structuredOutput
           : false,
       };
-      const nextThinking = nextAdaptation.supportsThinking
-        ? {
-            mode: "enabled" as const,
-            ...(nextAdaptation.suggestedEffort
-              ? { reasoningEffort: nextAdaptation.suggestedEffort }
-              : {}),
-          }
-        : { mode: "disabled" as const };
-      const syncedRequestDefaults = updateProviderThinking(
-        {
-          ...draftThinkingContext,
-          model: modelName,
-          capabilityEvidence: undefined,
-          modelCapabilities: undefined,
-          profileCapabilities: nextCapabilities,
-          supported: nextAdaptation.supportsThinking ? true : undefined,
-        },
-        draftRequestDefaults,
-        nextThinking,
-      );
-      onProviderDraftChange({
-        model: modelName,
-        capabilities: nextCapabilities,
-        thinkingConfig: nextThinking,
-        requestDefaults: syncedRequestDefaults,
-      });
+      onProviderDraftChange({ model: modelName, capabilities: nextCapabilities });
     },
     [
       draftProtocol,
-      draftRequestDefaults,
-      draftThinkingContext,
       normalizedDraftBaseUrl,
       onProviderDraftChange,
       provider.capabilities,
@@ -1357,11 +1261,6 @@ function useCoachSettingsCoreState({
     draftChanged: providerHasDraftChanges,
     testReady: providerTestReadiness.ready,
     lastTest,
-    minimax: isMiniMaxLikeProvider({
-      name: providerDraft.name || provider.name,
-      baseUrl: providerDraft.baseUrl || provider.baseUrl,
-      model: providerDraft.model || provider.model,
-    }),
   });
   const visionCopy = visionVerificationCopy(language);
   const visionVerificationFact = describeVisionVerificationFact({
@@ -1603,95 +1502,6 @@ function useCoachSettingsCoreState({
       setDeniedModelsText(draftDeniedModelsSource);
     }
   }, [draftDeniedModelsSource]);
-  const updateThinkingConfig = (config: ProviderThinkingConfig) => {
-    const nextThinkingEnabled = config.mode !== "disabled";
-    const nextCapabilities = {
-      ...draftCapabilities,
-      thinking: nextThinkingEnabled,
-    };
-    const next = updateProviderThinking(
-      {
-        ...draftThinkingContext,
-        profileCapabilities: nextCapabilities,
-        capabilityEvidence: nextThinkingEnabled
-          ? undefined
-          : draftThinkingContext.capabilityEvidence,
-        ...(nextThinkingEnabled ? { supported: true } : {}),
-      },
-      draftRequestDefaults,
-      config,
-    );
-    onProviderDraftChange({
-      requestDefaults: next,
-      thinkingConfig: config,
-      capabilities: nextCapabilities,
-    });
-  };
-  const thinkingFieldLabel = thinkingDescriptor?.kind === "reasoning_effort"
-    ? labels?.thinkingEffort ?? copy.thinkingEffort
-    : thinkingDescriptor?.kind === "thinking_budget"
-      ? labels?.thinkingBudget ?? copy.thinkingBudget
-      : thinkingDescriptor?.kind === "gemini_thinking"
-        ? copy.thinkingBudget
-        : copy.thinkingBudget;
-  const thinkingControl = thinkingDescriptor ? (
-    <details className="settings-sheet__minor-panel" data-testid="native-thinking-control">
-      <summary>{labels?.thinking ?? copy.thinking} · {thinkingFieldLabel}</summary>
-      <div className="settings-sheet__minor-body settings-sheet__stack settings-sheet__stack--tight">
-        <p className="settings-sheet__note settings-sheet__note--compact">{labels?.thinkingDetail ?? copy.thinkingDetail}</p>
-        {thinkingDescriptor.disabled ? (
-          <p className="settings-sheet__note settings-sheet__note--compact">{labels?.thinkingUnsupported ?? copy.thinkingUnsupported}</p>
-        ) : (
-          <ChoiceList
-            active={thinkingDescriptor.config.mode}
-            items={[
-            { label: labels?.thinkingOff ?? copy.thinkingOff, value: "disabled" },
-            { label: labels?.thinkingAuto ?? copy.thinkingAuto, value: "auto" },
-            { label: labels?.thinkingOn ?? copy.thinkingOn, value: "enabled" },
-          ]}
-          onChange={(value) => updateThinkingConfig({
-            ...thinkingDescriptor.config,
-            mode: value as ProviderThinkingConfig["mode"],
-            // "On" must carry a concrete effort or nothing is emitted and the
-            // choice falls back to "auto".
-            ...(value === "enabled" &&
-            thinkingDescriptor.kind === "reasoning_effort" &&
-            !thinkingDescriptor.config.reasoningEffort
-              ? { reasoningEffort: "medium" as const }
-              : {}),
-          })}
-          />
-        )}
-        <details>
-          <summary>{labels?.thinkingAdvanced ?? copy.thinkingAdvanced}</summary>
-          <div className="settings-grid settings-grid--form">
-            {thinkingDescriptor.kind === "reasoning_effort" ? (
-              <label className="settings-field">
-                <span>{labels?.thinkingEffort ?? copy.thinkingEffort}</span>
-                <select
-                  value={thinkingDescriptor.config.reasoningEffort ?? "medium"}
-                  onChange={(event) => updateThinkingConfig({ ...thinkingDescriptor.config, mode: "enabled", reasoningEffort: event.target.value as ProviderThinkingConfig["reasoningEffort"] })}
-                >
-                  {thinkingDescriptor.effortOptions?.map((option) => <option key={option} value={option}>{option}</option>)}
-                </select>
-              </label>
-            ) : (
-              <label className="settings-field">
-                <span>{labels?.thinkingBudget ?? copy.thinkingBudget}</span>
-                <input
-                  type="number"
-                  min={thinkingDescriptor.budgetMin}
-                  max={thinkingDescriptor.budgetMax}
-                  value={typeof thinkingDescriptor.config.budgetTokens === "number" ? thinkingDescriptor.config.budgetTokens : ""}
-                  onChange={(event) => updateThinkingConfig({ ...thinkingDescriptor.config, mode: "enabled", budgetTokens: parsePositiveIntegerInput(event.target.value) })}
-                />
-              </label>
-            )}
-          </div>
-        </details>
-      </div>
-    </details>
-  ) : null;
   const handleRequestDefaultsTextChange = (value: string) => {
     setRequestDefaultsText(value);
     // Thinking intent only clears when the edit removes markers that were
@@ -2706,14 +2516,10 @@ function useCoachSettingsCoreState({
     draftCatalogModels,
     draftRequestDefaults,
     draftCapabilities,
-    draftThinkingConfig,
-    explicitDraftThinkingEnabled,
     inferredDraftLimits,
     smartTokenProfile,
-    thinkingDescriptor,
     currentDraftModel,
     currentLiveModel,
-    modelAdaptation,
     applyModelAdaptation,
     draftModelPolicy,
     currentDraftModelPolicy,
@@ -2820,8 +2626,6 @@ function useCoachSettingsCoreState({
     deniedModelsText,
     setDeniedModelsText,
     deniedModelsFocusedRef,
-    updateThinkingConfig,
-    thinkingControl,
     handleRequestDefaultsTextChange,
     applyProviderSmartPaste,
     providerPasteHintCopy,

@@ -3,6 +3,7 @@ import { useMemo,useState } from "react";
 import { SystemState } from "../../templates/SystemState";
 
 import { HISTORY_COPY } from "../../lib/i18n/segments/coachInlineText";
+import { branchCopy } from "../../lib/i18n/segments/branchCopy";
 import type { CoachSessionSummary,ComposerLanguage } from "../../lib/types";
 import { PlusIcon,SearchIcon } from "../icons";
 
@@ -191,7 +192,9 @@ export function CoachHistoryDrawer({
                             {title}
                           </span>
                           <span className="composer-provider-list__label">
-                            {[messageCountLabel(session.message_count), time].filter(Boolean).join(" · ")}
+                            {[messageCountLabel(session.message_count), time, session.parent_session_id ? branchCopy(language, "historyTag") : ""]
+                              .filter(Boolean)
+                              .join(" · ")}
                           </span>
                         </span>
                         {active ? <span className="sr-only">{copy.current}</span> : null}

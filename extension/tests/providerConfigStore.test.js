@@ -229,17 +229,8 @@ test('ProviderConfigStore preserves OpenAI-compatible model token limits across 
     assert.ok(managedPath);
     fs.mkdirSync(path.dirname(managedPath), { recursive: true });
     fs.writeFileSync(managedPath, '{}\n', 'utf8');
-    const expectedRequestDefaults =
-      modelCase.name === 'MiniMax'
-        ? {
-            max_tokens: 65536,
-            extra_body: {
-              thinking: {
-                type: 'disabled',
-              },
-            },
-          }
-        : { max_tokens: 65536 };
+    // No vendor seeding: every family keeps exactly the declared defaults.
+    const expectedRequestDefaults = { max_tokens: 65536 };
     const config = {
       name: modelCase.name,
       label: modelCase.name,
@@ -878,11 +869,11 @@ test('ProviderConfigStore creates and activates a reusable profile from a config
   assert.equal(registry.profiles[0].model, 'MiniMax-M3');
   assert.equal(workspaceConfig.provider.profileId, created?.profileId);
   assert.equal(workspaceConfig.provider.model, 'MiniMax-M3');
+  // The declared disabled intent is kept as the profile's top-level marker; the
+  // sidecar reads it as policy and keeps it off the chat wire's keyword args.
   assert.deepEqual(workspaceConfig.provider.requestDefaults, {
-    extra_body: {
-      thinking: {
-        type: 'disabled',
-      },
+    thinking: {
+      type: 'disabled',
     },
   });
   assert.equal((await store.getApiKey())?.trim(), 'sk-minimax');
@@ -989,7 +980,7 @@ test('ProviderConfigStore leaves a standalone provider untouched when clearing a
   assert.equal(extensionContext.secrets._store.has('trainer.provider.apiKey.standalone.default'), true);
 });
 
-test('ProviderConfigStore seeds stable MiniMax requestDefaults for custom gateway configs', async () => {
+test('ProviderConfigStore keeps a declared thinking intent verbatim for a custom gateway, with no vendor seeding', async () => {
   const workspaceRoot = createWorkspaceRoot();
   const { ProviderConfigStore } = loadWithVscodeMock(
     providerConfigStoreModulePath,
@@ -1038,25 +1029,15 @@ test('ProviderConfigStore seeds stable MiniMax requestDefaults for custom gatewa
   const workspaceConfig = JSON.parse(fs.readFileSync(managedPath, 'utf8'));
 
   assert.ok(config);
-  // A declared MiniMax thinking intent is honoured verbatim now — the store
-  // no longer rewrites an explicit "enabled" into "disabled" behind a probe
-  // gate; the gateway-side negotiated replay handles real rejections.
-  assert.deepEqual(config.requestDefaults, {
-    extra_body: {
-      thinking: {
-        type: 'enabled',
-      },
-      gateway_option: 'keep-me',
-    },
-  });
-  assert.deepEqual(workspaceConfig.provider.requestDefaults, {
-    extra_body: {
-      thinking: {
-        type: 'enabled',
-      },
-      gateway_option: 'keep-me',
-    },
-  });
+  // A declared enabled intent is honoured in the OpenAI-compatible wire shape.
+  // Nothing vendor-specific is invented for the "minimax" in the name, and
+  // unrelated extra_body options survive untouched.
+  const expectedRequestDefaults = {
+    extra_body: { gateway_option: 'keep-me' },
+    reasoning_effort: 'medium',
+  };
+  assert.deepEqual(config.requestDefaults, expectedRequestDefaults);
+  assert.deepEqual(workspaceConfig.provider.requestDefaults, expectedRequestDefaults);
 });
 
 test('ProviderConfigStore gives distinct profiles opaque key refs even when Chinese labels share a legacy slug', async () => {

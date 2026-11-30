@@ -226,6 +226,19 @@ function projectFileBeingRead(activity: ActivityLike): string {
   return name;
 }
 
+function projectFileLineRange(activity: ActivityLike): string {
+  const args = activity.args;
+  if (!args || typeof args !== "object") {
+    return "";
+  }
+  const start = args.start_line ?? args.startLine;
+  if (typeof start !== "number" || !Number.isFinite(start) || start < 1) {
+    return "";
+  }
+  const end = args.end_line ?? args.endLine;
+  return typeof end === "number" && Number.isFinite(end) && end > start ? `:${start}-${end}` : `:${start}`;
+}
+
 export function currentTrainerStage(
   activities: readonly ActivityLike[] | undefined,
   language: ComposerLanguage,
@@ -239,8 +252,12 @@ export function currentTrainerStage(
     : (fallbackKind ?? "think");
   // Real progress beats a generic stage (contract §5): while a project file is being read, say which.
   const file = running ? projectFileBeingRead(running) : "";
-  if (file) {
-    return { kind, label: trainerStageLabel("inspect_file", language).replace("{file}", file) };
+  if (running && file) {
+    // The 1-based line range a read asked for rides along: "payments.py:40-92".
+    return {
+      kind,
+      label: trainerStageLabel("inspect_file", language).replace("{file}", `${file}${projectFileLineRange(running)}`),
+    };
   }
   return { kind, label: trainerStageLabel(kind, language) };
 }

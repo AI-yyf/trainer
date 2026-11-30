@@ -127,7 +127,7 @@ if __name__ == "__main__":
                 port,
                 "POST",
                 "/provider/test",
-                {"provider": flat_provider, "api_key": api_key, "response_language": "zh-CN", "probe_message": "Reply OK."},
+                {"provider": flat_provider, "api_key": api_key, "response_language": "zh-CN"},
                 timeout=180,
             )
             report["stages"]["provider_test"] = {"status": status, "ok": status == 200}

@@ -32,6 +32,12 @@ export interface WorkbenchHost {
   collapseToSidebar?(): Promise<void>;
   /** True while any workbench surface (sidebar or editor panel) is visible. */
   isVisible?(): boolean;
+  /**
+   * Call right after this request moved the UI to another conversation
+   * (restore, new chat, branch): what it posts from then on is stamped with
+   * the conversation it moved to, so the webview does not drop it as outdated.
+   */
+  adoptOperationScope?(): void;
 }
 
 export interface CommandContext {

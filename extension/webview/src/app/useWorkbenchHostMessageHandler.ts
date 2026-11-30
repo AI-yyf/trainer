@@ -46,9 +46,38 @@ import {
   waitForResourceInSnapshot
 } from "./appHelpers";
 
+type SubmitRef = {
+  current: ((
+    confirmedActionKey?: string,
+    overrideSubmission?: { text: string; attachments?: MessageAttachment[] },
+    options?: { steer?: boolean },
+  ) => Promise<void>) | null;
+};
+
+/** Send a prefilled draft once the composer shows it; gives up quietly if it never lands. */
+function submitPrefilledDraft(draft: string, handleSubmitRef: SubmitRef): void {
+  const expected = draft.trim();
+  let tries = 0;
+  const attempt = (): void => {
+    const current = useWorkbenchState.getState().layout.composerDraft?.trim();
+    if (current === expected) {
+      // Never a steering interjection: a question asked from the editor is a
+      // turn of its own, whatever reply happens to be running.
+      void handleSubmitRef.current?.(undefined, undefined, { steer: false });
+      return;
+    }
+    if (tries < 40) {
+      tries += 1;
+      window.setTimeout(attempt, 16);
+    }
+  };
+  window.setTimeout(attempt, 0);
+}
+
 export function useWorkbenchHostMessageHandler(ctx: WorkbenchCtxAfterK0) {
   const {
     data,
+    handleSubmitRef,
     layout,
     hasReceivedHostState,
     setActiveView,
@@ -66,6 +95,7 @@ export function useWorkbenchHostMessageHandler(ctx: WorkbenchCtxAfterK0) {
     handleProviderSpeedTestMessage,
     requestProviderApiKeyFocus,
     clearOptimisticTurns,
+    dropOptimisticTurn,
     clearPendingMessageActionUnless,
     pendingPlanComposerDraftReplacement,
     setPendingPlanComposerDraftReplacement,
@@ -210,6 +240,12 @@ export function useWorkbenchHostMessageHandler(ctx: WorkbenchCtxAfterK0) {
       if (resolvedMessage.type === "stream/error") {
         clearOptimisticTurns();
       }
+      if (resolvedMessage.type === "stream/steerRejected") {
+        // The reply never took this interjection, so it is not in the
+        // transcript: its echo goes now, and the text shows once when it is
+        // sent as the next message.
+        dropOptimisticTurn?.(resolvedMessage.payload.text);
+      }
       if (
         resolvedMessage.type === "operation/status" &&
         resolvedMessage.payload.tone === "error" &&
@@ -231,6 +267,12 @@ export function useWorkbenchHostMessageHandler(ctx: WorkbenchCtxAfterK0) {
       }
       if (resolvedMessage.type === "ui/coachPrompt" && typeof window !== "undefined") {
         requestCoachComposerFocus();
+        if (resolvedMessage.payload.submit === true) {
+          // A selection the learner asked about from the editor is a question
+          // already asked: send it as soon as the composer holds it, the way
+          // typing it and pressing Enter would.
+          submitPrefilledDraft(resolvedMessage.payload.draft, handleSubmitRef);
+        }
       }
       // Browser-captured drafts land in the same composer (prefilled, not sent).
       // Focus follows only when the user is not typing somewhere else.
@@ -248,6 +290,7 @@ export function useWorkbenchHostMessageHandler(ctx: WorkbenchCtxAfterK0) {
       handleProviderSpeedTestMessage,
       handleRemoteVerificationCommandFailure,
       handleRemoteVerificationHostMessage,
+      handleSubmitRef,
       layout.composerLanguage,
       localizedResourceOperationFallback,
       requestCoachComposerFocus,

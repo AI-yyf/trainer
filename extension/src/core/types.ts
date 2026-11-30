@@ -448,6 +448,10 @@ export interface TeachingDecisionView {
     | 'review_loop'
     | 'concise_rescue';
   focusArea?: string;
+  /** A closed-book assessment is running: the coach withholds the answer until asked. */
+  closedBookAssessment?: boolean;
+  /** The learner asked for the answer during an assessment; the reply explains in full. */
+  assessmentRevealedAnswer?: boolean;
 }
 
 export interface ImplementationGuideView {
@@ -1812,6 +1816,11 @@ export interface SessionMessagePayload {
   goalMode?: boolean;
   /** GoalBar title; the sidecar persists it as the server-owned GoalSession. */
   goalText?: string;
+  /**
+   * A side question: branch the named conversation at one of its messages
+   * and send this message on the branch. The main line is left as it was.
+   */
+  branchFrom?: { anchorMessageId?: string };
   teachingStyle?: 'auto' | 'guided' | 'concept-first' | 'hands-on' | 'challenging';
   coachDefaults?: {
     memoryScope?: 'project' | 'personal' | 'session';
@@ -1901,9 +1910,14 @@ type TrainerWebviewMessageBody =
   | { type: 'session/sendMessage'; payload: SessionMessagePayload }
   | { type: 'session/sendStreamMessage'; payload: StreamMessagePayload }
   | { type: 'session/cancelStreamMessage'; payload?: { messageId?: string } }
+  /** Open a project file the coach named, read-only, at a line; the host highlights it briefly. */
+  | { type: 'workspace/openFile'; payload: { path: string; line?: number; endLine?: number } }
+  /** A learner interjection for the reply that is streaming; read at the next loop step. */
+  | { type: 'session/steerStreamMessage'; payload?: { text?: string; messageId?: string } }
   | { type: 'settings/saveCoach'; payload: CoachSettingsPayload }
   | { type: 'ui/liveFollow'; payload: { enabled: boolean } }
   | { type: 'ui/collapseToSidebar' }
+  | { type: 'ui/openInVsCode'; payload?: { target?: string } }
   | { type: 'plan/generate' }
   | { type: 'plan/freeze'; payload: { frozen: boolean } }
   | { type: 'task/specify'; payload: { text?: string } }
@@ -1991,6 +2005,8 @@ export interface RestoreViewPayload {
   focusProviderApiKey?: boolean;
   trainingSubmode?: string;
   trainingRestoreTarget?: 'theory_drill' | 'scenario_lab' | 'review_artifact' | 'next_hop';
+  /** A deep link's practice to continue with: the training surface switches to this card. */
+  trainingCardId?: string;
   theoryDrillId?: string;
   scenarioLabId?: string;
   reviewArtifactId?: string;
@@ -2110,9 +2126,20 @@ type HostMessageBody =
   | { type: 'training/resourceHandoff'; payload: ResourceTrainingHandoffResult }
   | { type: 'training/persistenceAck'; payload: TrainingPersistenceAck }
   | { type: 'ui/restoreView'; payload: RestoreViewPayload }
+  /** Browser side panel: open the coach in VS Code, where local code can be written and tested. */
+  | { type: 'ui/openInVsCode'; payload?: { target?: string } }
+  /** The page and selection the browser side panel can attach to the next message. */
+  | { type: 'ui/pageContext'; payload: { selection?: string; title?: string; url?: string } }
+  /** Open the coach on its review queue (the status bar's due-review entry). */
+  | { type: 'ui/openReviewQueue' }
+  /** A conversation was branched for a side question; the branch is now the one on screen. */
+  | { type: 'ui/sessionForked'; payload: { sessionId: string; parentSessionId: string; anchorMessageId?: string } }
+  /** The running reply cannot take this interjection; the webview queues it as the next message. */
+  | { type: 'stream/steerRejected'; payload: { text: string; reason?: string } }
   | {
       type: 'ui/coachPrompt';
-      payload: { draft: string; source?: 'commandPalette' | 'recovery' };
+      /** `submit` sends the drafted message at once instead of only prefilled the composer. */
+      payload: { draft: string; source?: 'commandPalette' | 'recovery'; submit?: boolean };
     }
   // Streaming messages
   | { type: 'stream/start'; payload: { messageId: string } }

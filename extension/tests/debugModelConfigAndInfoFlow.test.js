@@ -154,14 +154,15 @@ test('providerModelAdaptation gates Claude thinking to 3.7 and 4+ generations', 
   assert.equal(claude4.supportsThinking, true);
 });
 
-test('MiniMax defaults to thinking disabled but respects explicit auto mode in updateProviderThinking', () => {
+test('an undeclared profile sends no thinking field, whatever the vendor name', () => {
   const ctx = {
     protocol: 'anthropic_messages',
     baseUrl: 'https://api.minimax.chat/anthropic',
     model: 'MiniMax-M2.7',
   };
   const normalized = normalizeProviderThinking({}, ctx);
-  assert.equal(normalized.config?.mode, 'disabled');
+  assert.equal(normalized.config, undefined);
+  assert.deepEqual(normalized.requestDefaults, {});
 
   const updated = updateProviderThinking(ctx, { thinking: { type: 'disabled' } }, { mode: 'auto' });
   assert.equal(updated.thinking, undefined);

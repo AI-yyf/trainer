@@ -405,7 +405,6 @@ def main() -> int:
                 "provider": provider,
                 "api_key": api_key,
                 "response_language": "zh-CN",
-                "probe_message": remote_prompt,
             },
         )
         _require(

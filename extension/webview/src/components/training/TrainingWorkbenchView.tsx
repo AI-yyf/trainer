@@ -158,6 +158,11 @@ export interface TrainingWorkbenchViewProps {
   response?: ReactNode;
   /** Card-owned verification affordance (preview/workspace verify flow). */
   onVerifyCurrentFile?: () => void;
+  /**
+   * Where verification cannot run here (the browser side panel), the single
+   * way to continue the practice in the editor, shown in its place.
+   */
+  continueInVsCode?: { title: string; label: string; run: () => void };
   /** §八: remote identity + streaming verification panel state. */
   remoteVerification?: {
     running: boolean;
@@ -612,6 +617,7 @@ export function TrainingWorkbenchView({
   onMergeDuplicates,
   response,
   onVerifyCurrentFile,
+  continueInVsCode,
   remoteVerification,
   onStopRemoteVerification,
   onHintReveal,
@@ -1106,7 +1112,16 @@ export function TrainingWorkbenchView({
                   ) : (
                     <>
                       {!isFlashCard && practiceVerificationMode === "file" ? (
-                        <NextAction label="" title="" detail={deliverablesListNode ? <><span className="template-metadata">{templateCopy[language].complete}: </span>{deliverablesListNode}</> : `${templateCopy[language].complete}: ${cardOnlyDeliverable}`} action={{ label: remoteName ? remoteVerifyCopy(language).verifyOn(remoteName) : trainingSurfaceLabel(language, "verifyCurrentFile"), disabled: !onVerifyCurrentFile || Boolean(remoteVerification?.running) || reliabilityInFlight, onClick: () => onVerifyCurrentFile?.() }} />
+                        <NextAction label="" title="" detail={deliverablesListNode ? <><span className="template-metadata">{templateCopy[language].complete}: </span>{deliverablesListNode}</> : `${templateCopy[language].complete}: ${cardOnlyDeliverable}`} action={
+                          continueInVsCode
+                            ? { label: continueInVsCode.label, onClick: continueInVsCode.run }
+                            : {
+                                label: remoteName ? remoteVerifyCopy(language).verifyOn(remoteName) : trainingSurfaceLabel(language, "verifyCurrentFile"),
+                                disabled: !onVerifyCurrentFile || Boolean(remoteVerification?.running) || reliabilityInFlight,
+                                onClick: () => onVerifyCurrentFile?.(),
+                              }
+                        }
+                      />
                       ) : null}
                       {response}
                     </>
@@ -1116,7 +1131,18 @@ export function TrainingWorkbenchView({
                   {trainingExecutionState.verified || trainingExecutionState.blocked ? (
                     <VerificationResult language={language} verdict={trainingExecutionState.verified ? "passed" : "failed"} summary={latestVerifiedResult || latestLearningBlocker} />
                   ) : <MessageRichContent body={cardOnlyVerification || practiceSectionNote} language={language} />}
-                  {onVerifyCurrentFile ? <NextAction label={templateCopy[language].nextAction} title={trainingSurfaceLabel(language, "verifyStepTitle")} action={{ label: trainingSurfaceLabel(language, "verifyCurrentFile"), disabled: Boolean(remoteVerification?.running) || reliabilityInFlight, onClick: onVerifyCurrentFile }} /> : response}
+                  {onVerifyCurrentFile ? (
+                    continueInVsCode ? (
+                      // One honest entry instead of a control that cannot run here.
+                      <NextAction
+                        label={continueInVsCode.title}
+                        title={continueInVsCode.title}
+                        action={{ label: continueInVsCode.label, onClick: continueInVsCode.run }}
+                      />
+                    ) : (
+                      <NextAction label={templateCopy[language].nextAction} title={trainingSurfaceLabel(language, "verifyStepTitle")} action={{ label: trainingSurfaceLabel(language, "verifyCurrentFile"), disabled: Boolean(remoteVerification?.running) || reliabilityInFlight, onClick: onVerifyCurrentFile }} />
+                    )
+                  ) : response}
                 </> : trainingExecutionState.composerPhase === "reflect" ? <>
                   {trainingExecutionState.verified ? (
                     <VerificationResult language={language} verdict="passed" summary={latestVerifiedResult} />

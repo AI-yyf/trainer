@@ -17,6 +17,7 @@ import {
   browserPreviewProviderRequestOverride,
   browserUploadLimit,
   cancelBrowserPreviewStream,
+  steerBrowserPreviewStream,
   clearBrowserPreviewProvider,
   ensureBrowserPreviewSidecar,
   fetchBrowserPreviewBootstrap,
@@ -53,6 +54,7 @@ import type {
   PersistedWorkbenchState,
   ResourceTrainingHandoffResult,
   SessionMessageRequest,
+  SidePanelProjectsPayload,
   WebviewAction,
 } from "./types";
 import { sanitizeVisibleData,sanitizeVisibleText } from "./visibleText";
@@ -149,6 +151,45 @@ function isWebviewAction(value: unknown): value is WebviewAction {
       value.type !== "debug/visibleFacts" &&
       value.type !== "debug/error",
   );
+}
+
+/**
+ * The browser side panel's project chip, answered the way the Chrome
+ * transport's worker would. `?sidepanel=1` previews it on a reachable project,
+ * `?sidepanel=offline` on one whose Trainer window is closed; the second
+ * window in the list is the one to switch to or lock.
+ */
+const PREVIEW_OTHER_PROJECT = {
+  workspaceId: "preview-other-project",
+  workspaceName: "Algorithms project",
+  focused: true,
+};
+let previewPinnedWorkspaceId = "";
+
+function browserPreviewSidePanelMode(): "connected" | "offline" | undefined {
+  const value = new URLSearchParams(window.location.search).get("sidepanel");
+  return value === "offline" ? "offline" : value ? "connected" : undefined;
+}
+
+function previewSidePanelStatus(): SidePanelProjectsPayload {
+  const bootstrap = currentBrowserPreviewBootstrap();
+  const own = {
+    workspaceId: bootstrap.memory?.workspace?.workspaceId || "preview-workspace",
+    workspaceName: bootstrap.workspaceName || "Preview project",
+    focused: false,
+  };
+  const pinned = previewPinnedWorkspaceId === PREVIEW_OTHER_PROJECT.workspaceId;
+  return {
+    connection: browserPreviewSidePanelMode() === "offline" ? "offline" : "connected",
+    workspaceId: pinned ? PREVIEW_OTHER_PROJECT.workspaceId : own.workspaceId,
+    workspaceName: pinned ? PREVIEW_OTHER_PROJECT.workspaceName : own.workspaceName,
+    pinnedWorkspaceId: previewPinnedWorkspaceId,
+    projects: [own, PREVIEW_OTHER_PROJECT],
+  };
+}
+
+function emitBrowserPreviewSidePanelProjects(): void {
+  emitBrowserPreviewHostMessage({ type: "ui/sidePanelProjects", payload: previewSidePanelStatus() });
 }
 
 function currentBrowserPreviewBootstrap(): BrowserPreviewBootstrap {
@@ -1851,6 +1892,18 @@ function runBrowserPreviewWebviewAction(
       type: "bootstrap",
       payload: currentBrowserPreviewBootstrap(),
     });
+    // The side panel announces its target project right after the bootstrap.
+    if (browserPreviewSidePanelMode()) {
+      emitBrowserPreviewSidePanelProjects();
+    }
+    return;
+  }
+
+  if (action.type === "ui/requestSidePanelProjects" || action.type === "ui/pinSidePanelProject") {
+    if (action.type === "ui/pinSidePanelProject") {
+      previewPinnedWorkspaceId = String(action.payload?.workspaceId ?? "");
+    }
+    emitBrowserPreviewSidePanelProjects();
     return;
   }
 
@@ -5549,6 +5602,7 @@ export function createBrowserPreviewSidecarAdapter(): BrowserPreviewAdapter {
     saveBrowserPreviewResearchBrief,
     searchBrowserPreviewResources,
     sendBrowserPreviewMessage,
+    steerBrowserPreviewStream,
     streamBrowserPreviewMessage,
     switchBrowserPreviewProviderModel,
     switchBrowserPreviewProviderProfile,
@@ -5588,6 +5642,10 @@ function configureBrowserPreviewEnvironment(state: BrowserPreviewState): void {
         });
       } else {
         void refreshLiveBrowserPreviewBootstrap();
+      }
+      // The side panel announces its target project right after the bootstrap.
+      if (browserPreviewSidePanelMode()) {
+        emitBrowserPreviewSidePanelProjects();
       }
       return;
     }
@@ -5646,6 +5704,17 @@ function configureBrowserPreviewEnvironment(state: BrowserPreviewState): void {
         onError: emitBrowserPreviewHostMessage,
         onCancelled: emitBrowserPreviewHostMessage,
       });
+      return;
+    }
+    if (action.type === "session/steerStreamMessage") {
+      steerBrowserPreviewStream(action.payload?.text ?? "");
+      return;
+    }
+    if (action.type === "ui/requestSidePanelProjects" || action.type === "ui/pinSidePanelProject") {
+      if (action.type === "ui/pinSidePanelProject") {
+        previewPinnedWorkspaceId = String(action.payload?.workspaceId ?? "");
+      }
+      emitBrowserPreviewSidePanelProjects();
       return;
     }
     void runBrowserPreviewLiveAction(action, state.composerLanguage);
@@ -6858,6 +6927,12 @@ export function installBrowserPreviewHarness(): void {
     },
     postMessage(message) {
       console.debug("[trainer:browser-preview]", message);
+      // Keep the actions the app posted, so a test can read what a click asked
+      // the host for (the turn requests seam covers only sends).
+      if (window.__TRAINER_BROWSER_PREVIEW__ === true) {
+        const holder = window as typeof window & { __TRAINER_PREVIEW_ACTIONS__?: unknown[] };
+        (holder.__TRAINER_PREVIEW_ACTIONS__ ??= []).push(message);
+      }
       if (isWebviewAction(message)) {
         if (handleBrowserPreviewResourceOpen(message, state.composerLanguage) || handleBrowserPreviewStreamCancel(message)) {
           return;

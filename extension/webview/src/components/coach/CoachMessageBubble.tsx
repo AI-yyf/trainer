@@ -60,6 +60,14 @@ const GLYPH_RETRY = (
   </>
 );
 const GLYPH_NEXT = <path d="M5 12h14" />;
+// A line that splits off to one side: a side question branching from here.
+const GLYPH_BRANCH = (
+  <>
+    <path d="M7 4v16" />
+    <path d="M7 9c4 0 5 5 9 5h3" />
+    <path d="M16 11l3 3-3 3" />
+  </>
+);
 const GLYPH_TARGET = (
   <>
     <circle cx="12" cy="12" r="7" />
@@ -93,8 +101,12 @@ import {
   resolveNextStepConfirmationOwner,
   statusNextStepPartIndex,
 } from "../../lib/nextStepConfirmation";
+import { useOpenFileReference,type FileReference } from "../../lib/fileReference";
+import { describeFileReference,fileReferenceTitle,formatTrailDuration } from "../../../../../shared/src/fileReference";
+import { branchCopy } from "../../lib/i18n/segments/branchCopy";
 import { currentTrainerStage } from "../../lib/trainerStage";
 import type { ComposerLanguage,ConversationMessage,ResourceRecord } from "../../lib/types";
+import { postMessage } from "../../lib/vscode";
 import { CoachArtifactBlock,type CoachArtifactBlockData } from "./CoachArtifactBlock";
 import { CoachMessageParts } from "./CoachMessageParts";
 import {
@@ -147,6 +159,11 @@ export interface CoachMessageBubbleProps {
   nextStepRequiresConfirmation?: boolean;
   /** Current library records for live citation invalidation. */
   resources?: ResourceRecord[];
+  /** Ask a side question from this point: the next send goes on a branch of the conversation. */
+  onBranch?: (message: ConversationMessage) => void;
+  /** The branch opened from this message, if any: the way into it. */
+  branchChildSessionId?: string;
+  onOpenBranch?: (sessionId: string) => void;
 }
 
 const ROLE_FALLBACK_COPY: Record<ComposerLanguage, { you: string; system: string }> = {
@@ -263,24 +280,74 @@ function shouldShowAvatar(message: ConversationMessage): boolean {
   return message.role === "system";
 }
 
+const FILE_READ_TOOLS = new Set(["project_read", "library_read"]);
+
+function positiveInt(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) && value >= 1 ? Math.floor(value) : undefined;
+}
+
+/** The project file a trail row read, as something the learner can open where it was read. */
+function activityFileReference(activity: { name: string; args?: Record<string, unknown> }): FileReference | undefined {
+  if (!FILE_READ_TOOLS.has(activity.name)) {
+    return undefined;
+  }
+  const path = typeof activity.args?.path === "string" ? activity.args.path.trim() : "";
+  if (!path) {
+    return undefined;
+  }
+  const line = positiveInt(activity.args?.start_line ?? activity.args?.startLine);
+  const endLine = positiveInt(activity.args?.end_line ?? activity.args?.endLine);
+  return {
+    path,
+    ...(line !== undefined ? { line } : {}),
+    ...(line !== undefined && endLine !== undefined && endLine >= line ? { endLine } : {}),
+  };
+}
+
+function activityResourceId(activity: { args?: Record<string, unknown> }): string | undefined {
+  const raw = activity.args?.resource_id ?? activity.args?.resourceId;
+  return typeof raw === "string" && raw.trim() ? raw.trim() : undefined;
+}
+
+function activityUrl(activity: { args?: Record<string, unknown> }): string | undefined {
+  const raw = activity.args?.url;
+  return typeof raw === "string" && /^https?:\/\//i.test(raw.trim()) ? raw.trim() : undefined;
+}
+
 /** Quiet one-line summary for the post-run tool trail. */
 function toolTrailSummary(
-  activities: Array<{ status: string }>,
+  activities: Array<{ name: string; status: string; args?: Record<string, unknown> }>,
   language: ComposerLanguage,
+  durationMs?: number,
 ): string {
   const failed = activities.filter(
     (activity) => activity.status === "failed" || activity.status === "running",
   ).length;
-  const base = coachMessageBubbleCopy(language, "已核对 {n} 项上下文")
-    .replace("{n}", String(activities.length))
-    .replace("{s}", activities.length === 1 ? "" : "s");
+  const filesRead = new Set(
+    activities.map((activity) => activityFileReference(activity)?.path).filter(Boolean),
+  ).size;
+  const fileReads = activities.filter((activity) => activityFileReference(activity)).length;
+  const others = activities.length - fileReads;
+  let base = filesRead > 0
+    ? coachMessageBubbleCopy(language, "已查阅 {n} 个文件")
+      .replace("{n}", String(filesRead))
+      .replace("{s}", filesRead === 1 ? "" : "s")
+    : coachMessageBubbleCopy(language, "已核对 {n} 项上下文")
+      .replace("{n}", String(activities.length))
+      .replace("{s}", activities.length === 1 ? "" : "s");
+  if (filesRead > 0 && others > 0) {
+    base += coachMessageBubbleCopy(language, "，另核对 {k} 项上下文")
+      .replace("{k}", String(others))
+      .replace("{s}", others === 1 ? "" : "s");
+  }
   if (failed > 0) {
-    return (
-      base +
+    base +=
       coachMessageBubbleCopy(language, "，其中 {f} 步需要重试")
         .replace("{f}", String(failed))
-        .replace("{s}", failed === 1 ? "s" : "")
-    );
+        .replace("{s}", failed === 1 ? "s" : "");
+  }
+  if (durationMs !== undefined && durationMs >= 500) {
+    base += ` · ${formatTrailDuration(durationMs)}`;
   }
   return base;
 }
@@ -378,7 +445,11 @@ function CoachMessageBubbleImpl({
   pendingMessageAction,
   nextStepRequiresConfirmation = false,
   resources,
+  onBranch,
+  branchChildSessionId,
+  onOpenBranch,
 }: CoachMessageBubbleProps) {
+  const openFile = useOpenFileReference();
   const resolvedRoleLabel =
     roleLabel ??
     (message.role === "user" ? userLabel : message.role === "system" ? systemLabel : assistantLabel) ??
@@ -587,16 +658,51 @@ function CoachMessageBubbleImpl({
         ) : null}
         {!streaming && toolTrailActivities.length > 0 ? (
           <details className="coach-work-trail">
-            <summary>{toolTrailSummary(toolTrailActivities, language)}</summary>
+            <summary data-testid="coach-work-trail-summary">
+              {toolTrailSummary(toolTrailActivities, language, message.durationMs)}
+            </summary>
             <ul className="coach-work-trail__rows">
               {toolTrailActivities.map((activity) => {
                 const target = toolTrailTarget(activity);
+                // A row goes where the step went: the project file at the line
+                // read, the library source, or the page that was fetched.
+                const fileReference = activityFileReference(activity);
+                const resourceId = activityResourceId(activity);
+                const url = activityUrl(activity);
+                const openFileReference =
+                  fileReference && openFile ? () => openFile(fileReference) : undefined;
+                const openResource = resourceId
+                  ? () => postMessage({ type: "resource/open", payload: { resourceId } })
+                  : undefined;
+                const open = openFileReference ?? openResource;
+                const content = (
+                  <>
+                    <span>{toolTrailLabel(activity, language)}</span>
+                    {target ? (
+                      <code className="coach-work-trail__target" data-file-target={fileReference ? describeFileReference(fileReference) : undefined}>
+                        {target}
+                      </code>
+                    ) : null}
+                  </>
+                );
                 return (
                   <li key={activity.id} className="coach-work-trail__row">
-                    <span>
-                      <span>{toolTrailLabel(activity, language)}</span>
-                      {target ? <code className="coach-work-trail__target">{target}</code> : null}
-                    </span>
+                    {open ? (
+                      <button
+                        type="button"
+                        className="coach-work-trail__jump"
+                        title={fileReference ? fileReferenceTitle(language, fileReference) : undefined}
+                        onClick={open}
+                      >
+                        {content}
+                      </button>
+                    ) : url ? (
+                      <a className="coach-work-trail__jump" href={url} target="_blank" rel="noopener noreferrer">
+                        {content}
+                      </a>
+                    ) : (
+                      <span>{content}</span>
+                    )}
                     <span className="coach-work-trail__hint">
                       {toolTrailHint(activity, language)}
                     </span>
@@ -837,6 +943,34 @@ function CoachMessageBubbleImpl({
           </div>
         ) : null}
       />
+      {!streaming && (onBranch || branchChildSessionId) ? (
+        // One quiet line under either side's message: the way into a branch
+        // opened here, and the way to ask a side question from this point.
+        <div className="message-bubble__branch" data-testid="message-branch">
+          {branchChildSessionId ? (
+            <button
+              type="button"
+              className="message-bubble__branch-link"
+              data-testid="message-branch-link"
+              onClick={() => onOpenBranch?.(branchChildSessionId)}
+            >
+              <ActionGlyph glyphs={GLYPH_BRANCH} />
+              <span>{branchCopy(language, "marker")}</span>
+            </button>
+          ) : null}
+          {onBranch && message.role !== "system" ? (
+            <button
+              type="button"
+              className="message-bubble__branch-action"
+              data-testid="message-branch-action"
+              onClick={() => onBranch(message)}
+            >
+              <ActionGlyph glyphs={GLYPH_BRANCH} />
+              <span>{branchCopy(language, "startAction")}</span>
+            </button>
+          ) : null}
+        </div>
+      ) : null}
     </article>
   );
 }

@@ -657,13 +657,12 @@ test('testProviderCommand distinguishes reachable empty replies from unreachable
           api_key_supplied: true,
           reachable: true,
           success: false,
-          status: 'language_corruption',
+          status: 'empty_response',
           provider_name: 'Local Compatible',
-          detail:
-            'Provider reachable, but it corrupted Chinese input into question marks before the model saw it.',
-          diagnostics: ['Language integrity probe failed.'],
-          error_category: 'language_corruption',
-          retryable: false,
+          detail: 'Provider reachable, but returned no usable visible reply.',
+          diagnostics: ['Compact chat probe returned no visible text.'],
+          error_category: 'empty_response',
+          retryable: true,
           status_code: 200,
         };
       }
@@ -673,7 +672,7 @@ test('testProviderCommand distinguishes reachable empty replies from unreachable
 
   const result = await testProviderCommand(context);
   assert.equal(result.ok, false);
-  assert.match(result.message ?? '', /reachable, but chinese input was corrupted/i);
+  assert.match(result.message ?? '', /reachable, but the reply was unusable/i);
 });
 
 test('testProviderCommand keeps a temporary sidecar failure recoverable', async () => {
@@ -948,51 +947,6 @@ test('testProviderCommand uses the managed workspace context for the sidecar pro
 
   assert.equal(result.ok, true);
   assert.equal(requestBody.workspace_id, managedContextId);
-});
-
-test('testProviderCommand keeps inconclusive zh-CN integrity as a warning instead of a fake green state', async () => {
-  const vscodeMock = {
-    window: {
-      async showWarningMessage() {
-        return undefined;
-      },
-      async showInformationMessage() {
-        return undefined;
-      },
-      async showErrorMessage() {
-        return undefined;
-      },
-    },
-  };
-  const { testProviderCommand } = loadWithVscodeMock(providerCommandsModulePath, vscodeMock);
-  const context = createContext();
-  context.sidecarClient = {
-    async postJson(port, requestPath) {
-      if (requestPath === '/provider/test') {
-        return {
-          ok: false,
-          configured: true,
-          api_key_supplied: true,
-          reachable: true,
-          success: false,
-          status: 'language_probe_inconclusive',
-          provider_name: 'Local Compatible',
-          detail:
-            'Language integrity probe was inconclusive. The provider replied, but it did not preserve the mixed CJK/ASCII probe text exactly enough for Trainer to trust it.',
-          diagnostics: ['Language integrity probe was inconclusive.'],
-          error_category: 'language_probe_inconclusive',
-          retryable: false,
-          status_code: 200,
-        };
-      }
-      throw new Error(`Unexpected POST ${requestPath}`);
-    },
-  };
-
-  const result = await testProviderCommand(context);
-  assert.equal(result.ok, false);
-  assert.match(result.message ?? '', /zh-cn integrity is not fully verified yet/i);
-  assert.doesNotMatch(result.message ?? '', /connected\./i);
 });
 
 test('testProviderCommand keeps reachable auth failures distinct from network failures', async () => {

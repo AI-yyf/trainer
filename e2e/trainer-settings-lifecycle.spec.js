@@ -77,7 +77,28 @@ async function openProviderDetails(page) {
   }
   const connectionFields = providerConnectionFields(page);
   await expect(connectionFields.getByLabel("Service root")).toBeVisible();
+  await openAdvancedSettings(page);
   return page;
+}
+
+// The form opens with the three things a connection needs — service address,
+// API key, model. Everything else (name, network proxy, protocol, limits,
+// diagnostics) sits behind one collapsed disclosure.
+async function openAdvancedSettings(page) {
+  const disclosure = page.getByTestId("connection-advanced-settings");
+  if (!(await disclosure.count())) {
+    return;
+  }
+  // A re-render right after the form opens can re-mount the disclosure
+  // closed; open it again until it stays open.
+  for (let attempt = 0; attempt < 4; attempt += 1) {
+    if (await disclosure.evaluate((node) => node.open)) {
+      return;
+    }
+    await disclosure.locator(":scope > summary").click();
+    await page.waitForTimeout(150);
+  }
+  await expect(disclosure).toHaveAttribute("open", "");
 }
 
 async function setProviderConnectionName(page, name) {
@@ -296,9 +317,12 @@ test.describe("Trainer Settings provider lifecycle", () => {
     const editButton = page.getByRole("button", { name: "Edit configuration", exact: true });
     await expect(editButton).toBeVisible();
     await editButton.click();
-    await expect(page.locator(".settings-advanced-card")).toBeVisible();
+    // The advanced card now sits behind the collapsed "Advanced settings"
+    // disclosure; openProviderDetails opens it.
+    await expect(page.locator(".settings-advanced-card")).toBeHidden();
 
     const detail = await openProviderDetails(page);
+    await expect(page.locator(".settings-advanced-card")).toBeVisible();
     await setProviderConnectionName(page, providerName);
     await providerConnectionFields(detail).getByLabel("Service root").fill(providerBaseUrl);
     await setProviderModel(detail, rejectedModel);

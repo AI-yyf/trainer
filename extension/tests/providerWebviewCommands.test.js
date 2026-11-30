@@ -924,7 +924,7 @@ test('saveProviderFromWebviewCommand keeps the model list ready when zh-CN integ
   assert.equal(patches[0].providerConfig.resolvedModel, 'MiniMax-M3');
 });
 
-test('saveProviderFromWebviewCommand injects stable MiniMax defaults for custom MiniMax-like gateways', async () => {
+test('saveProviderFromWebviewCommand saves only the declared request defaults, with no vendor seeding', async () => {
   let savedConfig;
   const patches = [];
   const syncs = [];
@@ -1015,20 +1015,10 @@ test('saveProviderFromWebviewCommand injects stable MiniMax defaults for custom 
 
   assert.equal(result.ok, true);
   assert.ok(savedConfig);
-  assert.deepEqual(savedConfig.requestDefaults, {
-    extra_body: {
-      thinking: {
-        type: 'disabled',
-      },
-    },
-  });
-  assert.deepEqual(patches[0].providerConfig.requestDefaults, {
-    extra_body: {
-      thinking: {
-        type: 'disabled',
-      },
-    },
-  });
+  // The payload declared nothing, so nothing is stored: the "minimax" in the
+  // name no longer seeds a `thinking: disabled` default.
+  assert.deepEqual(savedConfig.requestDefaults, {});
+  assert.deepEqual(patches[0].providerConfig.requestDefaults, {});
   assert.equal(syncs.length, 1);
 });
 

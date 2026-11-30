@@ -12,6 +12,7 @@ import {
 } from "react";
 
 import { composerAddCopy,composerLocaleCopy } from "../../lib/i18n/segments/coachInlineText";
+import { branchCopy } from "../../lib/i18n/segments/branchCopy";
 import type { ComposerLanguage,MessageAttachment } from "../../lib/types";
 import { useImageAttachmentStaging } from "../../lib/useImageAttachmentStaging";
 import { SystemState } from "../../templates/SystemState";
@@ -80,6 +81,26 @@ export interface CoachComposerProps {
   disabled?: boolean;
   submitDisabled?: boolean;
   busy?: boolean;
+  /** The running reply is an agent loop: sending now steers it instead of queueing. */
+  steerable?: boolean;
+  /** A closed-book assessment is running: the input shows it and offers the answer. */
+  closedBook?: boolean;
+  onRevealAnswer?: () => void;
+  /** The next send goes on a branch of the conversation, from this message. */
+  branchDraft?: { excerpt: string } | null;
+  onCancelBranch?: () => void;
+  /**
+   * Browser side panel: what the next message will carry from the page. A
+   * staged selection is shown as a reference the learner can drop; the page
+   * itself is a toggle.
+   */
+  pageContextCapsule?: {
+    selection?: string;
+    pageTitle?: string;
+    includePage: boolean;
+    onTogglePage: () => void;
+    onDismissSelection: () => void;
+  };
   busyLabel?: string;
   textareaId?: string;
   minRows?: number;
@@ -132,6 +153,54 @@ const COMPOSER_QUEUE_BUTTON_COPY: Record<
   "ko-KR": { ariaLabel: "대기열에 추가 (완료 후 자동 전송)", title: "대기열 전송 (Enter)" },
   "pt-BR": { ariaLabel: "Enfileirar mensagem para enviar depois", title: "Enfileirar (Enter)" },
 };
+// While the running reply can be steered, Enter steers it; the queue button
+// is then the explicit way to park a message for after the reply.
+const COMPOSER_QUEUE_BUTTON_PARKED_COPY: Record<
+  ComposerLanguage,
+  { ariaLabel: string; title: string }
+> = {
+  "zh-CN": { ariaLabel: "排队发送（完成后自动发出）", title: "排队发送" },
+  "en-US": { ariaLabel: "Queue message to send next", title: "Queue message" },
+  "es-ES": { ariaLabel: "Poner en cola para enviar después", title: "Enviar en cola" },
+  "fr-FR": { ariaLabel: "Mettre en file d'attente pour envoi suivant", title: "Mettre en file" },
+  "de-DE": { ariaLabel: "Als Nächstes in Warteschlange senden", title: "In Warteschlange" },
+  "ja-JP": { ariaLabel: "キューに追加（返信完了後に送信）", title: "キュー送信" },
+  "ko-KR": { ariaLabel: "대기열에 추가 (완료 후 자동 전송)", title: "대기열 전송" },
+  "pt-BR": { ariaLabel: "Enfileirar mensagem para enviar depois", title: "Enfileirar" },
+};
+
+const COMPOSER_CLOSED_BOOK_COPY: Record<ComposerLanguage, { label: string; reveal: string }> = {
+  "zh-CN": { label: "闭卷考核中 · 先凭记忆作答，答案先收着", reveal: "直接看答案" },
+  "en-US": { label: "Closed-book check — answer from memory; the answer stays hidden", reveal: "Show the answer" },
+  "es-ES": { label: "Repaso a libro cerrado: responde de memoria; la respuesta permanece oculta", reveal: "Ver la respuesta" },
+  "fr-FR": { label: "Interrogation à livre fermé — répondez de mémoire ; la réponse reste masquée", reveal: "Voir la réponse" },
+  "de-DE": { label: "Geschlossener Test – antworte aus dem Gedächtnis; die Antwort bleibt verborgen", reveal: "Antwort anzeigen" },
+  "ja-JP": { label: "閉巻テスト中 − 先に自分で答えてください。答えはまだ見せません", reveal: "答えを見る" },
+  "ko-KR": { label: "닫힌 책 평가 중 — 기억으로 답하세요. 정답은 아직 숨겨져 있습니다", reveal: "정답 보기" },
+  "pt-BR": { label: "Verificação a livro fechado — responda de memória; a resposta continua oculta", reveal: "Ver a resposta" },
+};
+
+const PAGE_CONTEXT_COPY: Record<ComposerLanguage, { selection: string; page: string; dismiss: string }> = {
+  "zh-CN": { selection: "引用当前选区（{n} 字）", page: "结合当前页面", dismiss: "取消引用选区" },
+  "en-US": { selection: "Quote the selected passage ({n} chars)", page: "Use this page", dismiss: "Drop the selected passage" },
+  "es-ES": { selection: "Citar el pasaje seleccionado ({n} caracteres)", page: "Usar esta página", dismiss: "Quitar el pasaje seleccionado" },
+  "fr-FR": { selection: "Citer le passage sélectionné ({n} caractères)", page: "Utiliser cette page", dismiss: "Retirer le passage sélectionné" },
+  "de-DE": { selection: "Auswahl zitieren ({n} Zeichen)", page: "Diese Seite verwenden", dismiss: "Auswahl entfernen" },
+  "ja-JP": { selection: "選択した文章を引用（{n} 文字）", page: "このページを参照", dismiss: "選択した文章を外す" },
+  "ko-KR": { selection: "선택한 문단 인용 ({n}자)", page: "이 페이지 사용", dismiss: "선택한 문단 제거" },
+  "pt-BR": { selection: "Citar o trecho selecionado ({n} caracteres)", page: "Usar esta página", dismiss: "Remover o trecho selecionado" },
+};
+
+const COMPOSER_STEER_HINT_COPY: Record<ComposerLanguage, string> = {
+  "zh-CN": "回答进行中 · 现在发送会直接插入，调整这一轮的回答",
+  "en-US": "Reply in progress — sending now steers it",
+  "es-ES": "Respuesta en curso: enviar ahora la reorienta",
+  "fr-FR": "Réponse en cours : l’envoyer maintenant la réoriente",
+  "de-DE": "Antwort läuft – senden steuert sie jetzt",
+  "ja-JP": "回答中 · 今送るとこの回答に割り込めます",
+  "ko-KR": "답변 진행 중 · 지금 보내면 이 답변을 바로 조정합니다",
+  "pt-BR": "Resposta em andamento — enviar agora a reorienta",
+};
 
 export function CoachComposer({
   value,
@@ -143,6 +212,12 @@ export function CoachComposer({
   disabled = false,
   submitDisabled = false,
   busy = false,
+  steerable = false,
+  closedBook = false,
+  onRevealAnswer,
+  branchDraft,
+  onCancelBranch,
+  pageContextCapsule,
   busyLabel,
   textareaId = "coach-composer",
   minRows = 2,
@@ -433,6 +508,15 @@ export function CoachComposer({
   const plusMenuId = `${textareaId}-plus-menu`;
   const plusMenuAriaLabel = addCopy.heading;
   const showToolbarDivider = hasPlusMenu || hasSecondaryActions || hasModeControl;
+  // Quiet until the learner starts typing against a steerable reply; then one
+  // line says what Enter does now.
+  const steerHint = steerable && busy && hasSubmissionContent
+    ? (COMPOSER_STEER_HINT_COPY[language] ?? COMPOSER_STEER_HINT_COPY["en-US"])
+    : "";
+  const showSteerHint = steerHint.length > 0;
+  const queueButtonCopy = steerable
+    ? (COMPOSER_QUEUE_BUTTON_PARKED_COPY[language] ?? COMPOSER_QUEUE_BUTTON_PARKED_COPY["en-US"])
+    : (COMPOSER_QUEUE_BUTTON_COPY[language] ?? COMPOSER_QUEUE_BUTTON_COPY["en-US"]);
   const showHelperText = Boolean(
     resolvedSummary ||
       (resolvedHintText && trimmedValue.length > 0 && trimmedValue.length < 24) ||
@@ -441,7 +525,7 @@ export function CoachComposer({
   const classes = [
     "composer",
     compactMode ? "composer--compact" : "",
-    primaryHelperText || resolvedShortcutHint ? "composer--with-helper" : "composer--quiet",
+    primaryHelperText || resolvedShortcutHint || showSteerHint ? "composer--with-helper" : "composer--quiet",
     hasPlusMenu ? "composer--with-leading-actions" : "",
     hasSecondaryActions ? "composer--with-secondary-actions" : "",
   ]
@@ -922,12 +1006,83 @@ export function CoachComposer({
           className={`composer__frame ${showCharCount ? "composer__frame--with-count" : ""} ${
             isDragActive ? "composer__frame--drop-target" : ""
           } ${isDragActive && !attachmentsInteractive ? "composer__frame--drop-unavailable" : ""
-          }`.trim()}
+          } ${closedBook ? "composer__frame--closed-book" : ""}`.trim()}
           onDragEnter={handleDragEnter}
           onDragOver={handleDragOver}
           onDragLeave={handleDragLeave}
           onDrop={handleDrop}
         >
+          {pageContextCapsule && (pageContextCapsule.selection || pageContextCapsule.pageTitle) ? (
+            // Quiet by default: one line says what the next message will carry.
+            <div className="composer__page-context" data-testid="composer-page-context">
+              {pageContextCapsule.selection ? (
+                <>
+                  <span className="composer__page-context-chip composer__page-context-chip--on">
+                    {(PAGE_CONTEXT_COPY[language] ?? PAGE_CONTEXT_COPY["en-US"]).selection.replace(
+                      "{n}",
+                      String(pageContextCapsule.selection.length),
+                    )}
+                  </span>
+                  <button
+                    type="button"
+                    className="composer__page-context-dismiss"
+                    aria-label={(PAGE_CONTEXT_COPY[language] ?? PAGE_CONTEXT_COPY["en-US"]).dismiss}
+                    title={(PAGE_CONTEXT_COPY[language] ?? PAGE_CONTEXT_COPY["en-US"]).dismiss}
+                    onClick={pageContextCapsule.onDismissSelection}
+                  >
+                    ×
+                  </button>
+                </>
+              ) : null}
+              <button
+                type="button"
+                className={`composer__page-context-chip composer__page-context-toggle ${
+                  pageContextCapsule.includePage ? "composer__page-context-chip--on" : ""
+                }`.trim()}
+                aria-pressed={pageContextCapsule.includePage}
+                onClick={pageContextCapsule.onTogglePage}
+              >
+                {(PAGE_CONTEXT_COPY[language] ?? PAGE_CONTEXT_COPY["en-US"]).page}
+              </button>
+            </div>
+          ) : null}
+          {branchDraft ? (
+            // The next send goes on a branch: one line says from where and that
+            // the main line stays as it is, with the way to change one's mind.
+            <div className="composer__branch" role="status" data-testid="composer-branch">
+              <span className="composer__branch-label">
+                {branchCopy(language, "composerBanner", { excerpt: branchDraft.excerpt })}
+              </span>
+              {onCancelBranch ? (
+                <button
+                  type="button"
+                  className="composer__branch-cancel button button--ghost button--compact"
+                  data-testid="composer-branch-cancel"
+                  onClick={onCancelBranch}
+                >
+                  {branchCopy(language, "cancel")}
+                </button>
+              ) : null}
+            </div>
+          ) : null}
+          {closedBook ? (
+            // One restrained line says the coach is withholding the answer, and
+            // offers the way out; asking for it is an honest, recorded choice.
+            <div className="composer__closed-book" role="status" data-testid="composer-closed-book">
+              <span className="composer__closed-book-label">
+                {(COMPOSER_CLOSED_BOOK_COPY[language] ?? COMPOSER_CLOSED_BOOK_COPY["en-US"]).label}
+              </span>
+              {onRevealAnswer ? (
+                <button
+                  type="button"
+                  className="composer__closed-book-reveal button button--ghost button--compact"
+                  onClick={onRevealAnswer}
+                >
+                  {(COMPOSER_CLOSED_BOOK_COPY[language] ?? COMPOSER_CLOSED_BOOK_COPY["en-US"]).reveal}
+                </button>
+              ) : null}
+            </div>
+          ) : null}
           {mentionMenu ? (
             <div
               className="composer__mention-menu"
@@ -1045,6 +1200,13 @@ export function CoachComposer({
         </div>
       </div>
       <div className="composer__footer">
+        {showSteerHint ? (
+          <div className="composer__summary" data-testid="composer-steer-hint">
+            <span className="composer__summary-main">
+              <span className="composer__hint">{steerHint}</span>
+            </span>
+          </div>
+        ) : null}
         {showHelperText ? (
           <div className="composer__summary" aria-live={busy ? "polite" : undefined}>
             <span className="composer__summary-main">
@@ -1256,8 +1418,8 @@ export function CoachComposer({
           <div className="composer__send-wrap">
             {canQueueWhileBusy ? (
               <button
-                aria-label={(COMPOSER_QUEUE_BUTTON_COPY[language] ?? COMPOSER_QUEUE_BUTTON_COPY["en-US"]).ariaLabel}
-                title={(COMPOSER_QUEUE_BUTTON_COPY[language] ?? COMPOSER_QUEUE_BUTTON_COPY["en-US"]).title}
+                aria-label={queueButtonCopy.ariaLabel}
+                title={queueButtonCopy.title}
                 className="composer__queue-btn button button--ghost button--compact"
                 onClick={onQueueSubmit}
                 type="button"

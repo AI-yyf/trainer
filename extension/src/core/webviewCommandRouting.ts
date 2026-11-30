@@ -30,6 +30,12 @@ export function resolveWebviewCommand(
       return { commandId: COMMAND_IDS.sendStreamMessage, payload: message.payload };
     case 'session/cancelStreamMessage':
       return { commandId: COMMAND_IDS.cancelStreamMessage, payload: message.payload };
+    case 'ui/openInVsCode':
+      return { commandId: COMMAND_IDS.openWorkbench };
+    case 'workspace/openFile':
+      return { commandId: COMMAND_IDS.openWorkspaceFile, payload: message.payload };
+    case 'session/steerStreamMessage':
+      return { commandId: COMMAND_IDS.steerStreamMessage, payload: message.payload };
     case 'settings/saveCoach':
       return { commandId: COMMAND_IDS.saveCoachSettings, payload: message.payload };
     case 'plan/generate':

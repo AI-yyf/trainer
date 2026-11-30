@@ -204,7 +204,7 @@
       },
       {
         "command": "trainer.workspace.chooseProject",
-        "title": "Trainer: Choose Project Folder"
+        "title": "Trainer: Open Project…"
       },
       {
         "command": "trainer.workspace.createStudyProject",
@@ -361,6 +361,26 @@
       {
         "command": "trainer.project.structure",
         "title": "Trainer: Project Structure"
+      },
+      {
+        "command": "trainer.editor.explainSelection",
+        "title": "Trainer: Explain Selected Code"
+      },
+      {
+        "command": "trainer.editor.diagnoseSelection",
+        "title": "Trainer: Diagnose Selection or Current Line"
+      },
+      {
+        "command": "trainer.editor.quizSelection",
+        "title": "Trainer: Quiz Me on Selected Code (Closed Book)"
+      },
+      {
+        "command": "trainer.reviewQueue.open",
+        "title": "Trainer: Open Due Reviews"
+      },
+      {
+        "command": "trainer.workspace.connectRemote",
+        "title": "Trainer: Connect to a Remote-SSH Project"
       }
     ],
     "viewsContainers": {
@@ -405,7 +425,371 @@
           "description": "Allow Trainer to fetch public web sources for learning-material research. Controlled fetch blocks private and local network targets. Restart the Trainer sidecar after changing this setting."
         }
       }
-    }
+    },
+    "menus": {
+      "commandPalette": [
+        {
+          "command": "trainer.skills.generateDraft",
+          "when": "false"
+        },
+        {
+          "command": "trainer.view.openInEditor",
+          "when": "false"
+        },
+        {
+          "command": "trainer.memory.refresh",
+          "when": "false"
+        },
+        {
+          "command": "trainer.plan.generate",
+          "when": "false"
+        },
+        {
+          "command": "trainer.plan.global.create",
+          "when": "false"
+        },
+        {
+          "command": "trainer.plan.global.linkCurrentProject",
+          "when": "false"
+        },
+        {
+          "command": "trainer.task.specify",
+          "when": "false"
+        },
+        {
+          "command": "trainer.task.next",
+          "when": "false"
+        },
+        {
+          "command": "trainer.provider.clear",
+          "when": "false"
+        },
+        {
+          "command": "trainer.provider.test",
+          "when": "false"
+        },
+        {
+          "command": "trainer.session.sendMessage",
+          "when": "false"
+        },
+        {
+          "command": "trainer.session.sendStreamMessage",
+          "when": "false"
+        },
+        {
+          "command": "trainer.session.resumeLatestCoachCheckpoint",
+          "when": "false"
+        },
+        {
+          "command": "trainer.session.replayLatestCoachCheckpoint",
+          "when": "false"
+        },
+        {
+          "command": "trainer.coach.remoteBoundary",
+          "when": "false"
+        },
+        {
+          "command": "trainer.remote.verify",
+          "when": "false"
+        },
+        {
+          "command": "trainer.coach.debugLoop",
+          "when": "false"
+        },
+        {
+          "command": "trainer.coach.functionContract",
+          "when": "false"
+        },
+        {
+          "command": "trainer.coach.conceptMastery",
+          "when": "false"
+        },
+        {
+          "command": "trainer.coach.vocabularyRecall",
+          "when": "false"
+        },
+        {
+          "command": "trainer.coach.mathDerivation",
+          "when": "false"
+        },
+        {
+          "command": "trainer.coach.writingRevision",
+          "when": "false"
+        },
+        {
+          "command": "trainer.coach.readingTransfer",
+          "when": "false"
+        },
+        {
+          "command": "trainer.plan.update",
+          "when": "false"
+        },
+        {
+          "command": "trainer.resource.upload",
+          "when": "false"
+        },
+        {
+          "command": "trainer.resource.capture",
+          "when": "false"
+        },
+        {
+          "command": "trainer.resource.organize",
+          "when": "false"
+        },
+        {
+          "command": "trainer.resource.export",
+          "when": "false"
+        },
+        {
+          "command": "trainer.resource.markdownOnlyMigration",
+          "when": "false"
+        },
+        {
+          "command": "trainer.resource.index",
+          "when": "false"
+        },
+        {
+          "command": "trainer.resource.confirmOrganization",
+          "when": "false"
+        },
+        {
+          "command": "trainer.resource.cancelOrganization",
+          "when": "false"
+        },
+        {
+          "command": "trainer.resource.chooseManagedDataFolder",
+          "when": "false"
+        },
+        {
+          "command": "trainer.resource.resetManagedDataFolder",
+          "when": "false"
+        },
+        {
+          "command": "trainer.resource.dataUnderRoot",
+          "when": "false"
+        },
+        {
+          "command": "trainer.workspace.chooseRoot",
+          "when": "false"
+        },
+        {
+          "command": "trainer.workspace.migrateRoot",
+          "when": "false"
+        },
+        {
+          "command": "trainer.workspace.backup",
+          "when": "false"
+        },
+        {
+          "command": "trainer.workspace.restore",
+          "when": "false"
+        },
+        {
+          "command": "trainer.workspace.adoptProject",
+          "when": "false"
+        },
+        {
+          "command": "trainer.workspace.browseProject",
+          "when": "false"
+        },
+        {
+          "command": "trainer.workspace.ignoreProject",
+          "when": "false"
+        },
+        {
+          "command": "trainer.workspace.deleteProject",
+          "when": "false"
+        },
+        {
+          "command": "trainer.workspace.retryAdmission",
+          "when": "false"
+        },
+        {
+          "command": "trainer.workspace.continueAdmission",
+          "when": "false"
+        },
+        {
+          "command": "trainer.workspace.abandonAdmission",
+          "when": "false"
+        },
+        {
+          "command": "trainer.sandbox.refresh",
+          "when": "false"
+        },
+        {
+          "command": "trainer.evaluate.selection",
+          "when": "false"
+        },
+        {
+          "command": "trainer.evidence.enqueue",
+          "when": "false"
+        },
+        {
+          "command": "trainer.evidence.adopt",
+          "when": "false"
+        },
+        {
+          "command": "trainer.evidence.reject",
+          "when": "false"
+        },
+        {
+          "command": "trainer.evidence.defer",
+          "when": "false"
+        },
+        {
+          "command": "trainer.evidence.refreshQueue",
+          "when": "false"
+        },
+        {
+          "command": "trainer.sidecar.stop",
+          "when": "false"
+        },
+        {
+          "command": "trainer.research.create",
+          "when": "false"
+        },
+        {
+          "command": "trainer.research.theme.add",
+          "when": "false"
+        },
+        {
+          "command": "trainer.research.theme.activate",
+          "when": "false"
+        },
+        {
+          "command": "trainer.research.advance",
+          "when": "false"
+        },
+        {
+          "command": "trainer.research.message",
+          "when": "false"
+        },
+        {
+          "command": "trainer.research.messageStream",
+          "when": "false"
+        },
+        {
+          "command": "trainer.research.approve",
+          "when": "false"
+        },
+        {
+          "command": "trainer.research.status",
+          "when": "false"
+        },
+        {
+          "command": "trainer.remote.verifyActiveFile",
+          "when": "false"
+        },
+        {
+          "command": "trainer.remote.verifyCancel",
+          "when": "false"
+        },
+        {
+          "command": "trainer.remote.companionState",
+          "when": "false"
+        },
+        {
+          "command": "trainer.browserCapture.launch",
+          "when": "false"
+        },
+        {
+          "command": "trainer.browserCapture.install",
+          "when": "false"
+        },
+        {
+          "command": "trainer.browserCapture.installForBrowser",
+          "when": "false"
+        },
+        {
+          "command": "trainer.browserCapture.openExtensionsPage",
+          "when": "false"
+        },
+        {
+          "command": "trainer.browserCapture.status",
+          "when": "false"
+        },
+        {
+          "command": "trainer.browserCapture.revokePairing",
+          "when": "false"
+        },
+        {
+          "command": "trainer.library.folders.list",
+          "when": "false"
+        },
+        {
+          "command": "trainer.library.folders.create",
+          "when": "false"
+        },
+        {
+          "command": "trainer.library.folders.rename",
+          "when": "false"
+        },
+        {
+          "command": "trainer.library.folders.delete",
+          "when": "false"
+        },
+        {
+          "command": "trainer.project.structure",
+          "when": "false"
+        },
+        {
+          "command": "trainer.editor.explainSelection",
+          "when": "editorTextFocus"
+        },
+        {
+          "command": "trainer.editor.diagnoseSelection",
+          "when": "editorTextFocus"
+        },
+        {
+          "command": "trainer.editor.quizSelection",
+          "when": "editorTextFocus"
+        },
+        {
+          "command": "trainer.workspace.connectRemote",
+          "when": "false"
+        }
+      ],
+      "editor/context": [
+        {
+          "command": "trainer.editor.explainSelection",
+          "when": "editorTextFocus",
+          "group": "trainer",
+          "order": 1
+        },
+        {
+          "command": "trainer.editor.diagnoseSelection",
+          "when": "editorTextFocus",
+          "group": "trainer",
+          "order": 2
+        },
+        {
+          "command": "trainer.editor.quizSelection",
+          "when": "editorTextFocus",
+          "group": "trainer",
+          "order": 3
+        }
+      ]
+    },
+    "keybindings": [
+      {
+        "key": "ctrl+alt+t e",
+        "mac": "cmd+alt+t e",
+        "command": "trainer.editor.explainSelection",
+        "when": "editorTextFocus"
+      },
+      {
+        "key": "ctrl+alt+t d",
+        "mac": "cmd+alt+t d",
+        "command": "trainer.editor.diagnoseSelection",
+        "when": "editorTextFocus"
+      },
+      {
+        "key": "ctrl+alt+t q",
+        "mac": "cmd+alt+t q",
+        "command": "trainer.editor.quizSelection",
+        "when": "editorTextFocus"
+      }
+    ]
   },
   "scripts": {
     "clean": "node -e \"require('fs').rmSync('dist', { recursive: true, force: true })\"",

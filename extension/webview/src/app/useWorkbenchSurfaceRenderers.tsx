@@ -1,6 +1,7 @@
 import {
   Suspense,
   useCallback,
+  useEffect,
   useMemo,
   useRef,
   type ReactNode
@@ -11,6 +12,9 @@ import { InlineProgressCard } from "../components/learning/InlineProgressCard";
 import { LearningStrip } from "../components/learning/LearningStrip";
 import { readTrainingCardList,readTrainingCardText } from "../lib/boundTrainingCardFacts";
 import { resourceVersionCopy } from "../lib/i18n/resourceVersionCopy";
+import { CONTINUE_IN_VS_CODE_COPY, continueInVsCodeTarget } from "../lib/continueInVsCode";
+import { isBrowserSidePanelSurface } from "../lib/hostTransport";
+import { branchCopy } from "../lib/i18n/segments/branchCopy";
 import { unifiedComposerCopy } from "../lib/i18n/unifiedComposerCopy";
 import {
   executeLearningPrimaryAction,
@@ -41,6 +45,7 @@ import {
 } from "../lib/i18n/appUiCopy";
 import { resolvePlanComposerCopy } from "../lib/i18n/planComposerCopy";
 import { COACH_MESSAGE_ACTION_LABELS } from "../lib/i18n/segments/coachMessageBubbleCopy";
+import type { ConversationMessage } from "../lib/types";
 import { deriveLearningSummary } from "../lib/learningSummary";
 import { coachViewLabel,planViewLabel,resourcesViewLabel,settingsViewLabel,trainingViewLabel } from "../lib/viewLabels";
 import {
@@ -447,6 +452,66 @@ export function useWorkbenchSurfaceRenderers(ctx: WorkbenchCtxAfterK3) {
     [],
   );
 
+  // A side question is asked on a branch. The conversation on screen is either
+  // a branch (it says which main line it came from) or a main line with
+  // branches opened from some of its messages (each points into its branch).
+  const branchLinks = useWorkbenchState((state) => state.branchLinks);
+  const currentSessionId = data.sessionLabel;
+  const parentBranch = currentSessionId ? branchLinks[currentSessionId] : undefined;
+  const branchAnchors = useMemo(() => {
+    const anchors: Record<string, string> = {};
+    for (const [branchSessionId, link] of Object.entries(branchLinks)) {
+      if (link.parentSessionId === currentSessionId && link.anchorMessageId) {
+        anchors[link.anchorMessageId] = branchSessionId;
+      }
+    }
+    return anchors;
+  }, [branchLinks, currentSessionId]);
+  const handleBranchFrom = useCallback(
+    (message: ConversationMessage) => {
+      const excerpt = message.body.replace(/\s+/g, " ").trim().slice(0, 40);
+      useWorkbenchState.getState().startBranchFrom({ anchorMessageId: message.id, excerpt });
+      requestCoachComposerFocus();
+    },
+    [requestCoachComposerFocus],
+  );
+  const handleOpenBranch = useCallback((sessionId: string) => {
+    useWorkbenchState.getState().resetStream();
+    postMessage({
+      type: "command/execute",
+      payload: { commandId: trainerCommands.activateCoachSession, payload: { sessionId } },
+    });
+  }, []);
+  // A deep link (`vscode://…/training?cardId=`) names the practice to continue
+  // with — the browser side panel's "continue in VS Code". "training" is the
+  // coach view with the practice drawer open, and the restore that names the
+  // card has already put that on screen; switch to the card exactly as the
+  // surface's own "switch to this card" does, and only once.
+  const requestedTrainingCardId = useWorkbenchState((state) => state.requestedTrainingCardId);
+  useEffect(() => {
+    if (!requestedTrainingCardId) {
+      return;
+    }
+    useWorkbenchState.setState({ requestedTrainingCardId: null });
+    if (requestedTrainingCardId !== activeTrainingCardId) {
+      handleTrainingCardStatusTransition(requestedTrainingCardId, "active", "continue_in_vs_code");
+    }
+  }, [requestedTrainingCardId, activeTrainingCardId, handleTrainingCardStatusTransition]);
+
+  const branchBanner = parentBranch ? (
+    <div className="coach-branch-banner" data-testid="coach-branch-banner" role="status">
+      <span className="coach-branch-banner__label">{branchCopy(layout.composerLanguage, "threadBanner")}</span>
+      <button
+        type="button"
+        className="coach-branch-banner__back"
+        data-testid="coach-branch-back"
+        onClick={() => handleOpenBranch(parentBranch.parentSessionId)}
+      >
+        {branchCopy(layout.composerLanguage, "backToMain")}
+      </button>
+    </div>
+  ) : undefined;
+
   const renderCoachConversationPane = (className: string, embedded = false) => (
     <CoachConversationView
       messages={coachRenderConversation}
@@ -475,8 +540,12 @@ export function useWorkbenchSurfaceRenderers(ctx: WorkbenchCtxAfterK3) {
           : null
       }
       liveContentFromStore
+      listHead={branchBanner}
       onArtifactOpen={stableHandleCoachArtifactOpen}
       onMessageAction={handleCoachMessageAction}
+      onBranch={!workspaceSessionBlocked ? handleBranchFrom : undefined}
+      branchAnchors={branchAnchors}
+      onOpenBranch={handleOpenBranch}
       pendingMessageAction={pendingMessageAction}
       turnNextStepRequiresConfirmation={coachTurnNextStepRequiresConfirmation}
       resources={data.resources}
@@ -1566,6 +1635,24 @@ export function useWorkbenchSurfaceRenderers(ctx: WorkbenchCtxAfterK3) {
           onSetPriority={inline ? undefined : handleSetCandidatePriority}
           onMergeDuplicates={inline ? undefined : handleMergeCandidateDuplicates}
           onVerifyCurrentFile={reviewArtifactForeground ? undefined : handleVerifyCurrentFileFromCard}
+          // In the browser side panel the check cannot run: one way back into
+          // the editor stands in for it, landing on this practice and its file.
+          continueInVsCode={
+            isBrowserSidePanelSurface() && !reviewArtifactForeground
+              ? {
+                  ...CONTINUE_IN_VS_CODE_COPY[layout.composerLanguage],
+                  run: () => postMessage({
+                    type: "ui/openInVsCode",
+                    payload: {
+                      target: continueInVsCodeTarget({
+                        cardId: activeTrainingCardId,
+                        filesToTouch: selectedTrainingCardCandidate?.filesToTouch,
+                      }),
+                    },
+                  }),
+                }
+              : undefined
+          }
           remoteVerification={remoteVerification}
           onStopRemoteVerification={handleStopRemoteVerification}
           onHintReveal={handleTrainingHintReveal}

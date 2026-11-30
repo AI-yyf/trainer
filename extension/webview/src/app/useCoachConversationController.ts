@@ -21,6 +21,13 @@ export interface OptimisticTurn {
   baseLength: number;
   sourceView: ActiveWorkbenchView;
   createdAt: number;
+  /**
+   * An interjection the running reply took. The transcript gets it only when
+   * the reply reads it, and the snapshot reaches this webview only when the
+   * reply ends — a slow model can take minutes — so it is not let go by the
+   * ordinary echo lifetime, which would make it vanish and come back.
+   */
+  untilReplyEnds?: boolean;
 }
 
 export interface CoachContextTransition {
@@ -30,9 +37,12 @@ export interface CoachContextTransition {
 
 export function useCoachConversationController({
   conversation,
+  replyInFlight = false,
   onOptimisticTurnAppended,
 }: {
   conversation: ConversationMessage[];
+  /** A reply is streaming: echoes bound to it stay for as long as it runs. */
+  replyInFlight?: boolean;
   /** App keeps its own scroll pin; an echo re-pins the conversation. */
   onOptimisticTurnAppended?: () => void;
 }) {
@@ -45,6 +55,7 @@ export function useCoachConversationController({
     body: string,
     sourceView: ActiveWorkbenchView = "coach",
     imagePreviews?: ConversationMessage["imagePreviews"],
+    options?: { untilReplyEnds?: boolean },
   ) => {
     const trimmed = body.trim();
     const previews = imagePreviews?.length ? imagePreviews : undefined;
@@ -60,6 +71,7 @@ export function useCoachConversationController({
         ...(previews ? { imagePreviews: previews } : {}),
         baseLength: conversationLengthRef.current,
         createdAt: Date.now(),
+        ...(options?.untilReplyEnds ? { untilReplyEnds: true } : {}),
       },
     ]);
     onOptimisticTurnAppended?.();
@@ -67,6 +79,15 @@ export function useCoachConversationController({
 
   const clearOptimisticTurns = useCallback(() => {
     setOptimisticTurns([]);
+  }, []);
+
+  /** Drop the echo of one message: an interjection the reply could not take never reaches the transcript. */
+  const dropOptimisticTurn = useCallback((body: string) => {
+    const trimmed = body.trim();
+    if (!trimmed) {
+      return;
+    }
+    setOptimisticTurns((current) => current.filter((entry) => entry.body.trim() !== trimmed));
   }, []);
 
   // Drop echoes once the server-confirmed turn lands at the same position (or
@@ -78,7 +99,7 @@ export function useCoachConversationController({
       }
       const now = Date.now();
       const next = current.filter((entry) => {
-        if (now - entry.createdAt > OPTIMISTIC_TURN_TTL_MS) {
+        if (!entry.untilReplyEnds && now - entry.createdAt > OPTIMISTIC_TURN_TTL_MS) {
           return false;
         }
         if (entry.baseLength >= conversation.length) {
@@ -102,21 +123,54 @@ export function useCoachConversationController({
     const now = Date.now();
     let earliestExpiry = Number.POSITIVE_INFINITY;
     for (const entry of optimisticTurns) {
+      if (entry.untilReplyEnds) {
+        continue;
+      }
       const expiresAt = entry.createdAt + OPTIMISTIC_TURN_TTL_MS;
       if (expiresAt < earliestExpiry) {
         earliestExpiry = expiresAt;
       }
     }
+    if (!Number.isFinite(earliestExpiry)) {
+      return;
+    }
     const delayMs = Math.max(0, earliestExpiry - now + 50);
     const timer = window.setTimeout(() => {
       const cutoff = Date.now();
       setOptimisticTurns((current) => {
-        const next = current.filter((entry) => cutoff - entry.createdAt <= OPTIMISTIC_TURN_TTL_MS);
+        const next = current.filter(
+          (entry) => entry.untilReplyEnds || cutoff - entry.createdAt <= OPTIMISTIC_TURN_TTL_MS,
+        );
         return next.length === current.length ? current : next;
       });
     }, delayMs);
     return () => window.clearTimeout(timer);
   }, [optimisticTurns]);
+
+  // The reply that took an interjection has ended: its snapshot has reached
+  // this webview, so the interjection is in the conversation now, or was never
+  // taken (a rejected one was dropped on the spot). The echo goes back to the
+  // ordinary rule, which lets it go at once in the first case.
+  const replyWasInFlight = useRef(false);
+  useEffect(() => {
+    if (replyInFlight) {
+      replyWasInFlight.current = true;
+      return;
+    }
+    if (!replyWasInFlight.current) {
+      return;
+    }
+    replyWasInFlight.current = false;
+    setOptimisticTurns((current) => {
+      if (!current.some((entry) => entry.untilReplyEnds)) {
+        return current;
+      }
+      const now = Date.now();
+      return current.map((entry) =>
+        entry.untilReplyEnds ? { ...entry, untilReplyEnds: false, createdAt: now } : entry,
+      );
+    });
+  }, [replyInFlight]);
 
   const [pendingMessageAction, setPendingMessageAction] = useState<string | null>(null);
   const pendingMessageActionRef = useRef<string | null>(null);
@@ -189,6 +243,7 @@ export function useCoachConversationController({
   return {
     optimisticTurns,
     clearOptimisticTurns,
+    dropOptimisticTurn,
     appendOptimisticTurn,
     pendingMessageAction,
     beginPendingMessageAction,

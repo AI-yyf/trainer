@@ -21,7 +21,6 @@ test('describeTrainerStopReason keeps coach stop labels human and strips error s
   assert.equal(describeTrainerStopReason('coach_finalize', 'en-US'), 'Coach wrapped up');
   assert.equal(describeTrainerStopReason('no_progress', 'en-US'), 'No new evidence');
   assert.equal(describeTrainerStopReason('agent_error: RuntimeError', 'en-US'), 'Execution error');
-  assert.equal(describeTrainerStopReason('language_corruption', 'en-US'), 'Input corrupted');
   assert.equal(describeTrainerStopReason('invalid_key_or_permission', 'en-US'), 'API key blocked');
   assert.equal(describeTrainerStopReason('model_not_found', 'en-US'), 'Model unavailable');
   assert.equal(describeTrainerStopReason('timeout', 'zh-CN'), '超时');

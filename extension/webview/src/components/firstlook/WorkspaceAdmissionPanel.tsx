@@ -17,6 +17,10 @@ export interface WorkspaceAdmissionPanelProps {
   subjectFamily?: "code" | "literature";
   onSelectWorkspaceRoot?: () => void;
   onSelectProject?: () => void;
+  /** Open a code folder on a Remote-SSH host; Remote-SSH owns the connection. */
+  onConnectRemoteProject?: () => void;
+  /** Start a study space that has no folder (study://). */
+  onCreateStudyProject?: () => void;
   onAddProject?: () => void;
   onBrowseProject?: () => void;
   onIgnoreProject?: () => void;
@@ -161,6 +165,12 @@ export function WorkspaceAdmissionPanel(props: WorkspaceAdmissionPanelProps) {
   const titleId = useId();
   const stateCopy = STATUS_COPY[props.status];
   const actions = resolveActions(props);
+  // The entry strip is for choosing where to work: it shows while no project
+  // is admitted yet, not while one is being set up or reconciled.
+  const showProjectEntries =
+    !props.reconciliation &&
+    props.status !== "managed" &&
+    Boolean(props.onSelectProject || props.onConnectRemoteProject || props.onCreateStudyProject);
   const projectName = props.projectName?.trim();
   const projectPath = props.projectPath?.trim();
   const reconciliationCopy = props.reconciliation
@@ -214,6 +224,32 @@ export function WorkspaceAdmissionPanel(props: WorkspaceAdmissionPanelProps) {
             </div>
           ) : null}
         </dl>
+      ) : null}
+
+      {showProjectEntries ? (
+        // The three kinds of project sit side by side, each one step away.
+        <div className="workspace-admission__entries" data-testid="workspace-admission-entries">
+          <span className="workspace-admission__entries-title">{t("workspaceAdmissionEntryTitle")}</span>
+          <div className="workspace-admission__entry-options">
+            {[
+              ["workspaceAdmissionEntryLocal", props.onSelectProject],
+              ["workspaceAdmissionEntryRemote", props.onConnectRemoteProject],
+              ["workspaceAdmissionEntryStudy", props.onCreateStudyProject],
+            ].map(([key, handler]) =>
+              handler ? (
+                <button
+                  key={key as CopyKey}
+                  type="button"
+                  className="button button--ghost workspace-admission__entry-option"
+                  onClick={handler as () => void}
+                  disabled={props.disabled}
+                >
+                  {t(key as CopyKey)}
+                </button>
+              ) : null,
+            )}
+          </div>
+        </div>
       ) : null}
 
       {actions.primary || actions.secondary.length > 0 ? (

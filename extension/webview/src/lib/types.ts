@@ -498,6 +498,10 @@ export interface TeachingDecision {
     | "review_loop"
     | "concise_rescue";
   focusArea?: string;
+  /** A closed-book assessment is running: the coach withholds the answer until asked. */
+  closedBookAssessment?: boolean;
+  /** The learner asked for the answer during an assessment; the reply explains in full. */
+  assessmentRevealedAnswer?: boolean;
 }
 
 export interface ToneDecision {
@@ -1525,6 +1529,8 @@ export interface ConversationMessage {
   timestamp: string;
   sourceView?: ActiveWorkbenchView;
   sourceResourceIds?: string[];
+  /** Wall-clock of the agent turn that wrote this reply, in milliseconds. */
+  durationMs?: number;
   researchPreparation?: ResearchPreparation;
   parts?: TrainerMessagePart[];
   attachments?: Array<{
@@ -1728,6 +1734,17 @@ export interface SessionMessageRequest {
   attachments?: MessageAttachment[];
   useAgentLoop?: boolean;
   requestId?: string;
+  /**
+   * A side question: branch the named conversation at one of its messages and
+   * send this message on the branch. The main line is left as it was.
+   */
+  branchFrom?: { anchorMessageId?: string };
+  /**
+   * Browser side panel: the reference this one message carries. The composer
+   * consumes its staged copy before the request leaves, so the reference has
+   * to travel with the request rather than be looked up later.
+   */
+  pageContext?: { selection: string; url?: string; title?: string };
   planRuntimeRecovery?: {
     action: "continue_step" | "clear_blocker";
     recovered: true;
@@ -1776,6 +1793,9 @@ export interface CoachSessionSummary {
   is_active?: boolean;
   latest_user_message?: string;
   latest_assistant_message?: string;
+  /** A branch names the conversation and the message its side question was asked from. */
+  parent_session_id?: string;
+  branch_anchor_message_id?: string | null;
 }
 
 export interface TrainingPersistenceAck {
@@ -1784,6 +1804,8 @@ export interface TrainingPersistenceAck {
   ok: boolean;
   data?: unknown;
   message?: string;
+  /** The step belongs in VS Code; the way back is offered as a button. */
+  continueInVsCode?: boolean;
 }
 
 export interface StreamChunkEvent {
@@ -2089,6 +2111,8 @@ export interface RestoreViewPayload {
   focusProviderApiKey?: boolean;
   trainingSubmode?: string;
   trainingRestoreTarget?: "theory_drill" | "scenario_lab" | "review_artifact" | "next_hop";
+  /** A deep link's practice to continue with: the training surface switches to this card. */
+  trainingCardId?: string;
   theoryDrillId?: string;
   scenarioLabId?: string;
   reviewArtifactId?: string;
@@ -2185,6 +2209,25 @@ export interface DebugVisibleWorkbenchFacts {
   resources?: DebugVisibleResourcesFacts;
 }
 
+/** One Trainer window (one project) the browser side panel could target. */
+export interface SidePanelProject {
+  workspaceId: string;
+  workspaceName: string;
+  /** The VS Code window that had focus last. */
+  focused: boolean;
+}
+
+/** What the side panel's project chip shows. `projects` is present only after a lookup. */
+export interface SidePanelProjectsPayload {
+  connection: "connected" | "offline" | "needs-pairing";
+  /** The project this panel answers for right now. */
+  workspaceId: string;
+  workspaceName: string;
+  /** The project the panel is locked to; "" means it follows the focused window. */
+  pinnedWorkspaceId: string;
+  projects?: SidePanelProject[];
+}
+
 export type WebviewAction = WebviewActionBody & { operation?: WebviewOperationIdentity };
 type WebviewActionBody =
   | { type: "state/ack"; payload: WebviewSyncAck }
@@ -2195,6 +2238,13 @@ type WebviewActionBody =
   | { type: "session/sendMessage"; payload: SessionMessageRequest }
   | { type: "session/sendStreamMessage"; payload: StreamMessageRequest }
   | { type: "session/cancelStreamMessage"; payload?: { messageId?: string } }
+  | { type: "session/steerStreamMessage"; payload?: { text: string } }
+  | { type: "ui/dismissPageSelection" }
+  | { type: "ui/openInVsCode"; payload?: { target?: string } }
+  /** Browser side panel: ask which Trainer windows are open, and lock to one project. */
+  | { type: "ui/requestSidePanelProjects" }
+  | { type: "ui/pinSidePanelProject"; payload?: { workspaceId?: string } }
+  | { type: "workspace/openFile"; payload: { path: string; line?: number; endLine?: number } }
   | { type: "settings/saveCoach"; payload: CoachSettingsRequest }
   | { type: "ui/liveFollow"; payload: { enabled: boolean } }
   /**
@@ -2302,6 +2352,8 @@ type HostMessageBody =
         phase?: string;
         surface?: "global" | "stream";
         providerTest?: HostProviderTestSummary;
+        /** A coach path to open in VS Code; the banner offers it as a button. */
+        openInVsCode?: string;
         resourceCapture?: import("../../../../shared/src/models").ResourceCaptureReceipt;
         resourceVersionResults?: ResourceVersionCheckResult[];
       };
@@ -2314,9 +2366,23 @@ type HostMessageBody =
       payload: { ok: boolean; sessions: CoachSessionSummary[]; message?: string };
     }
   | { type: "ui/restoreView"; payload: RestoreViewPayload }
+  /** Open the coach on its review queue (the status bar's due-review entry). */
+  | { type: "ui/openReviewQueue" }
+  /** The page and selection the browser side panel can attach to the next message. */
+  | { type: "ui/pageContext"; payload: { selection?: string; title?: string; url?: string } }
+  /** A conversation was branched for a side question; the branch is now the one on screen. */
+  | { type: "ui/sessionForked"; payload: { sessionId: string; parentSessionId: string; anchorMessageId?: string } }
+  /** The browser side panel's target project: which one, whether it is reachable, and the lock. */
+  | { type: "ui/sidePanelProjects"; payload: SidePanelProjectsPayload }
+  /**
+   * The running reply cannot take this interjection (it has no boundary left
+   * that would read it). The text is sent as the next message once the reply
+   * ends, so nothing the learner typed is dropped.
+   */
+  | { type: "stream/steerRejected"; payload: { text: string; reason?: string } }
   | {
       type: "ui/coachPrompt";
-      payload: { draft: string; source?: "commandPalette" | "recovery" };
+      payload: { draft: string; source?: "commandPalette" | "recovery"; submit?: boolean };
     }
   /**
    * Deep link (`vscode://local.trainer-extension/library/<id>`) landed by the
@@ -2379,6 +2445,8 @@ type HostMessageBody =
         messageId?: string;
         kind?: "think" | "reason" | "retrieve" | "download" | "organize" | "cards" | "finalize";
         toolName?: string;
+        /** The running turn is an agent loop: it can be steered while it runs. */
+        agentic?: boolean;
       };
     }
   | {

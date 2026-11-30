@@ -155,9 +155,12 @@ export function useWorkbenchTurnSenderAndHistory(ctx: WorkbenchCtxAfterK2) {
     attachments,
     goalMode: turnGoalMode,
     goalText: turnGoalText,
+    answerMode: answerModeOverride,
   }: {
     text: string;
     intent: "coach" | "next_task" | "review" | "plan" | "task";
+    /** "direct" asks for the answer itself this turn, whatever the saved mode is. */
+    answerMode?: "direct";
     intentSource?: "explicit" | "inferred" | "none";
     goals?: string[];
     stream?: boolean;
@@ -236,6 +239,14 @@ export function useWorkbenchTurnSenderAndHistory(ctx: WorkbenchCtxAfterK2) {
       (layout.includeCurrentFile && (shouldAttachCurrentFile(text, intent) || /@current-file\b/i.test(text) ||
         (layout.includeSelection && selectionRequested)));
     const effectiveStream = stream;
+    // In the browser side panel, a staged selection is attached to this one
+    // message, and the page rides along only while the learner has it on.
+    // A side question is asked on a branch of the conversation: the host
+    // branches it at the anchored message before this message goes out.
+    const branchDraft = useWorkbenchState.getState().branchDraft;
+    const pageContext = useWorkbenchState.getState().pageContext;
+    const stagedSelection = pageContext?.selection?.trim() || "";
+    const attachPage = Boolean(stagedSelection) || pageContext?.includePage === true;
     const payload = {
       text,
       intent,
@@ -243,14 +254,16 @@ export function useWorkbenchTurnSenderAndHistory(ctx: WorkbenchCtxAfterK2) {
       goals,
       resourceIds,
       resourceComposerIntent: resolvedResourceComposerIntent,
-      includeCurrentFile: resolvedIncludeCurrentFile,
-      includeSelection: resolvedIncludeCurrentFile && layout.includeSelection && selectionRequested,
+      includeCurrentFile: resolvedIncludeCurrentFile || attachPage,
+      includeSelection:
+        (resolvedIncludeCurrentFile && layout.includeSelection && selectionRequested) ||
+        Boolean(stagedSelection),
       includeDiagnostics: includeDiagnostics ?? layout.includeDiagnostics,
       includeRelatedFiles: layout.includeRelatedFiles &&
         ((contextDetail ?? layout.contextDetail) === "full" || /相关文件|related files|surrounding files/i.test(text)),
       contextDetail: contextDetail ?? layout.contextDetail,
       responseLanguage: layout.composerLanguage,
-      answerMode: layout.composerAnswerMode,
+      answerMode: answerModeOverride ?? layout.composerAnswerMode,
       goalMode: turnGoalMode === true,
       goalText:
         turnGoalMode === true
@@ -264,6 +277,20 @@ export function useWorkbenchTurnSenderAndHistory(ctx: WorkbenchCtxAfterK2) {
         turnActiveView === "plan" ? planComposerMode ?? resolvedPlanComposerMode : undefined,
       planRuntimeRecovery: recoveredResume,
       attachments: attachments?.length ? attachments : undefined,
+      // The staged reference is consumed below, before this request is read
+      // back by the side panel transport, so it travels with the request.
+      ...(branchDraft
+        ? { branchFrom: { anchorMessageId: branchDraft.anchorMessageId } }
+        : {}),
+      ...(stagedSelection
+        ? {
+            pageContext: {
+              selection: stagedSelection,
+              ...(pageContext?.url ? { url: pageContext.url } : {}),
+              ...(pageContext?.title ? { title: pageContext.title } : {}),
+            },
+          }
+        : {}),
       useAgentLoop:
         resolvedResourceComposerIntent?.mode === "analyze" || providerToolsExplicitlyUnsupported
           ? false
@@ -298,6 +325,14 @@ export function useWorkbenchTurnSenderAndHistory(ctx: WorkbenchCtxAfterK2) {
         })),
     );
     useWorkbenchState.getState().beginOptimisticStream();
+    if (stagedSelection) {
+      // One question, one attachment: the reference is consumed by this turn.
+      useWorkbenchState.getState().clearPageSelection();
+    }
+    if (branchDraft) {
+      // One send, one branch: the banner is consumed by the turn that opened it.
+      useWorkbenchState.getState().cancelBranch();
+    }
 
     if (isBrowserPreview) {
       if (stream) {
@@ -472,6 +507,23 @@ export function useWorkbenchTurnSenderAndHistory(ctx: WorkbenchCtxAfterK2) {
   const { items: queuedFollowUps, setItems: setQueuedFollowUps } = useComposerQueue(composerSessionKey,
     streaming.isStreaming || isOperationReliabilityInFlight(streaming.reliabilityPhase) ||
     trainingPersistencePending || Boolean(composerActionPreview), handleSubmitRef);
+  // An interjection the running reply could not take is not lost and does not
+  // cancel the reply: it waits here and goes out as the next message after it.
+  const rejectedSteers = useWorkbenchState((state) => state.rejectedSteers);
+  useEffect(() => {
+    if (rejectedSteers.length === 0) {
+      return;
+    }
+    useWorkbenchState.setState({ rejectedSteers: [] });
+    setQueuedFollowUps((current) => [
+      ...current,
+      ...rejectedSteers.map((text) => ({
+        id: `steer-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+        text,
+        attachments: [],
+      })),
+    ]);
+  }, [rejectedSteers, setQueuedFollowUps]);
   const queueCurrentComposerDraft = useCallback(() => {
     if (composerUsesTrainingFlow) {
       return;
@@ -533,6 +585,9 @@ export function useWorkbenchTurnSenderAndHistory(ctx: WorkbenchCtxAfterK2) {
 
   const handleNewChatStart = useCallback(() => {
     clearOptimisticTurns();
+    // A side thread is opened on a message of the conversation being left:
+    // it does not carry into the new one.
+    useWorkbenchState.getState().cancelBranch();
     useWorkbenchState.getState().resetStream();
   }, [clearOptimisticTurns]);
 
@@ -614,6 +669,7 @@ export function createWorkbenchSubmitHandler(ctx: WorkbenchCtxAfterE7) {
     captureResourceIntoLibrary,
     organizeLibraryResource,
     streaming,
+    appendOptimisticTurn,
     setDismissedComposerDeck,
     isBrowserPreview,
     activeView,
@@ -709,9 +765,38 @@ export function createWorkbenchSubmitHandler(ctx: WorkbenchCtxAfterE7) {
   const handleSubmit = async (
     confirmedActionKey?: string,
     overrideSubmission?: { text: string; attachments?: MessageAttachment[] },
+    options?: { steer?: boolean },
   ) => {
+    // A question sent from the editor (`steer: false`) is a turn of its own,
+    // code and all: while a reply runs it waits for it, as every message did
+    // before steering, instead of being poured into the running reply.
+    const maySteer = !overrideSubmission && options?.steer !== false;
     if (!overrideSubmission && (streaming.isStreaming || isOperationReliabilityInFlight(streaming.reliabilityPhase))) {
       if (!trainingPersistencePending && !composerUsesTrainingFlow) {
+        // A reply that runs the agent loop can be steered while it streams: the
+        // loop reads the interjection at its next step. Anything else — a plain
+        // stream, an attachment, the training flow — is queued for after it.
+        const steerText = draft.trim();
+        if (maySteer && steerText && streaming.isStreaming && streaming.agentic === true && composerAttachments.length === 0) {
+          // Its transcript row arrives with the snapshot at the end of this
+          // reply, however long the reply runs: the echo stays for it.
+          appendOptimisticTurn(steerText, "coach", undefined, { untilReplyEnds: true });
+          const { layout: current } = useWorkbenchState.getState();
+          const currentDraft = current.composerDraftScope === composerDraftScope
+            ? current.composerDraft
+            : current.composerDrafts?.[composerDraftScope];
+          if ((currentDraft ?? "").trim() === steerText) setComposerDraft("", composerDraftScope);
+          if (isBrowserPreview) {
+            // The preview streams straight through its adapter, without a
+            // transport, so the interjection takes the same road.
+            void requireBrowserPreviewAdapter()
+              .then((browserPreview) => browserPreview.steerBrowserPreviewStream(steerText))
+              .catch(() => undefined);
+            return;
+          }
+          postMessage({ type: "session/steerStreamMessage", payload: { text: steerText } });
+          return;
+        }
         queueCurrentComposerDraft();
       }
       return;

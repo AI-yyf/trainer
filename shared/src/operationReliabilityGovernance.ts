@@ -28,7 +28,6 @@ const RELIABILITY_PHASES = new Set<OperationReliabilityPhase>([
 const IN_FLIGHT_PHASES = new Set<OperationReliabilityPhase>(["intent", "pending", "executing"]);
 const FAILURE_STOP_REASONS = new Set([
   "empty_response",
-  "language_corruption",
   "truncated",
   "reasoning_only",
   "truncated_or_empty",

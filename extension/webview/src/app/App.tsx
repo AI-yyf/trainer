@@ -6,6 +6,7 @@ import {
   useState
 } from "react";
 import { researchBriefResourceIds,upsertResearchBrief } from "../../../../shared/src/researchBrief";
+import { SidePanelProjectChip } from "../components/common/SidePanelProjectChip";
 import { LearningDrawer } from "../components/learning/LearningDrawer";
 import { useLearningDrawerSections } from "../components/learning/useLearningDrawerSections";
 import { goalTitleFromConversation } from "../lib/coachGoalTitle";
@@ -49,6 +50,7 @@ import {
   WarningIcon
 } from "../components/icons";
 import { isBrowserPreviewFixtureMode } from "../lib/browserPreviewMode";
+import { FileReferenceOpenContext,type FileReference } from "../lib/fileReference";
 import { formatTokenCount } from "../lib/formatUtils";
 import {
   appUiCopy
@@ -220,6 +222,7 @@ export interface WorkbenchSendTurnInput {
   activeView?: ActiveWorkbenchView;
   includeCurrentFile?: boolean;
   includeDiagnostics?: boolean;
+  answerMode?: "direct";
   contextDetail?: "focused" | "balanced" | "full";
   formalPlanMutation?: boolean;
   planComposerMode?: "explain" | "generate" | "evidence" | "blocker";
@@ -274,6 +277,7 @@ function useAppFoundation() {
     streamingReliabilityPhase,
     streamingReliabilityOutcome,
     streamingCompletionNextStepRequiresConfirmation,
+    streamingAgentic,
     streamingContentBucket,
   } = useWorkbenchState(
     useShallow((state) => ({
@@ -317,6 +321,8 @@ function useAppFoundation() {
       streamingReliabilityOutcome: state.streaming.reliabilityOutcome,
       streamingCompletionNextStepRequiresConfirmation:
         state.streaming.completionNextStepRequiresConfirmation === true,
+      // True only while the running turn is an agent loop, which can be steered.
+      streamingAgentic: state.streaming.agentic === true,
       // Activity presence is a per-tool-event boolean, not per-chunk content.
       // Coarse progress for the preview surfaces (context ring, view rail,
       // per-view reply banner). The full text subscribes in the conversation.
@@ -333,10 +339,12 @@ function useAppFoundation() {
       reliabilityPhase: streamingReliabilityPhase,
       reliabilityOutcome: streamingReliabilityOutcome,
       completionNextStepRequiresConfirmation: streamingCompletionNextStepRequiresConfirmation,
+      agentic: streamingAgentic,
     }),
     [
       streamingCompletionNextStepRequiresConfirmation,
       streamingCompletionStopReason,
+      streamingAgentic,
       streamingIsStreaming,
       streamingReliabilityOutcome,
       streamingReliabilityPhase,
@@ -482,9 +490,23 @@ function useAppFoundation() {
   };
   const hostMessageSequenceRef = useRef(0);
   const handleSubmitRef = useRef<
-    ((confirmedActionKey?: string, overrideSubmission?: { text: string; attachments?: MessageAttachment[] }) => Promise<void>) | null
+    ((confirmedActionKey?: string, overrideSubmission?: { text: string; attachments?: MessageAttachment[] }, options?: { steer?: boolean }) => Promise<void>) | null
   >(null);
   const sendTurnRef = useRef<(input: WorkbenchSendTurnInput) => void>(() => undefined);
+  // The composer's 「直接看答案」 button sends a direct-answer turn. That ends the
+  // running closed-book assessment, and the server records the learner's open
+  // attempt as demonstrated — it can never be counted as independent work.
+  const revealClosedBookAnswer = useCallback(() => {
+    const language = useWorkbenchState.getState().layout.composerLanguage;
+    sendTurnRef.current({
+      text: language === "zh-CN" ? "直接看答案" : "Show me the answer",
+      intent: "coach",
+      activeView: "coach",
+      stream: true,
+      includeCurrentFile: false,
+      answerMode: "direct",
+    });
+  }, []);
   const coachRuntimeContextSignatureRef = useRef<string | undefined>(undefined);
   const composerModelSearchRef = useRef<HTMLInputElement | null>(null);
   const viewContentRef = useRef<HTMLElement | null>(null);
@@ -502,6 +524,7 @@ function useAppFoundation() {
   const {
     optimisticTurns,
     clearOptimisticTurns,
+    dropOptimisticTurn,
     appendOptimisticTurn,
     pendingMessageAction,
     beginPendingMessageAction,
@@ -515,6 +538,7 @@ function useAppFoundation() {
     setCoachContextTransition,
   } = useCoachConversationController({
     conversation: data.conversation,
+    replyInFlight: streaming.isStreaming,
     onOptimisticTurnAppended: pinCoachScrollToBottom,
   });
   // A new chat / restored session replaces the conversation identity. The
@@ -526,6 +550,10 @@ function useAppFoundation() {
     const previous = coachSessionIdentityRef.current;
     if (previous !== undefined && previous !== nextSessionId) {
       clearOptimisticTurns();
+      // A side thread is opened on one conversation's message. In another
+      // conversation that message is not here to branch from, so the next
+      // send there is an ordinary turn, not a failed fork.
+      useWorkbenchState.getState().cancelBranch();
     }
     coachSessionIdentityRef.current = nextSessionId;
     if (nextSessionId) {
@@ -964,6 +992,7 @@ function useAppFoundation() {
     requestProviderApiKeyFocus,
     optimisticTurns,
     clearOptimisticTurns,
+    dropOptimisticTurn,
     appendOptimisticTurn,
     pendingMessageAction,
     clearPendingMessageActionUnless,
@@ -1040,6 +1069,7 @@ function useAppFoundation() {
     hostMessageSequenceRef,
     handleSubmitRef,
     sendTurnRef,
+    revealClosedBookAnswer,
     coachRuntimeContextSignatureRef,
     composerModelSearchRef,
     viewContentRef,
@@ -1142,10 +1172,8 @@ function useAppProviderComposerSetup(ctx: WorkbenchCtxAfterE1) {
     composerModelQuery,
     setComposerModelQuery,
     filteredComposerProviderMenuItems,
-    composerThinkingDescriptor,
     toggleComposerModelMenu,
     refreshComposerProviderModels,
-    setComposerThinking,
     switchComposerProviderModel,
     switchComposerProviderModelForProfile,
   } = useComposerProviderController({
@@ -1184,10 +1212,8 @@ function useAppProviderComposerSetup(ctx: WorkbenchCtxAfterE1) {
     composerModelQuery,
     setComposerModelQuery,
     filteredComposerProviderMenuItems,
-    composerThinkingDescriptor,
     toggleComposerModelMenu,
     refreshComposerProviderModels,
-    setComposerThinking,
     switchComposerProviderModel,
     switchComposerProviderModelForProfile,
     shouldShowNeutralEmptyState,
@@ -1689,6 +1715,16 @@ export type WorkbenchCtxAfterK3 = WorkbenchCtxAfterE6 & ReturnType<typeof useApp
 export type WorkbenchCtxAfterE7 = WorkbenchCtxAfterK3 & ReturnType<typeof useWorkbenchSurfaceRenderers>;
 
 export function App() {
+  // Browser side panel: the page and staged selection the next message can carry.
+  const pageContext = useWorkbenchState((state) => state.pageContext);
+  // Top level, like every selector: a hook called only from the composer's
+  // JSX would change the hook count whenever another view replaces it.
+  const branchDraft = useWorkbenchState((state) => state.branchDraft);
+  const cancelBranch = useWorkbenchState((state) => state.cancelBranch);
+  // Browser side panel only; null on every other surface.
+  const sidePanelProjects = useWorkbenchState((state) => state.sidePanelProjects);
+  const requestSidePanelProjects = useWorkbenchState((state) => state.requestSidePanelProjects);
+  const pinSidePanelProject = useWorkbenchState((state) => state.pinSidePanelProject);
   const ctxK0 = useAppFoundation();
   const ctxE1 = { ...ctxK0, ...useWorkbenchHostMessageHandler(ctxK0) };
   const ctxK1 = { ...ctxE1, ...useAppProviderComposerSetup(ctxE1) };
@@ -1808,6 +1844,7 @@ export function App() {
     providerSettingsActions,
     cancelProviderTest,
     composerUsesTrainingFlow,
+    revealClosedBookAnswer,
     matchingLocalSkills,
     matchingLocalCommands,
     composerSendBlocked,
@@ -1934,6 +1971,17 @@ export function App() {
         direction={uiDirection}
         activeView={activeView}
         context={data.workspaceName}
+        contextControl={
+          sidePanelProjects ? (
+            <SidePanelProjectChip
+              language={layout.composerLanguage}
+              status={sidePanelProjects}
+              onRequestProjects={requestSidePanelProjects}
+              onPinProject={pinSidePanelProject}
+              onOpenInVsCode={() => postMessage({ type: "ui/openInVsCode", payload: { target: "coach" } })}
+            />
+          ) : undefined
+        }
         historyOpen={openMenu === "history"}
         onHistory={() => {
           // One utility surface at a time: the history drawer and the learning
@@ -2020,6 +2068,16 @@ export function App() {
         <div className="template-global-state">
           <SystemState kind={operationMessage.tone === "error" ? "recoverable-error" : operationMessage.tone === "success" ? "success" : "information"}
             title={sanitizeErrorSurfaceText(operationStatusMessageText(operationMessage, layout.composerLanguage), layout.composerLanguage)}>
+            {operationMessage.openInVsCode ? (
+              <button
+                type="button"
+                className="button button--ghost button--compact"
+                data-testid="operation-open-in-vscode"
+                onClick={() => postMessage({ type: "ui/openInVsCode", payload: { target: operationMessage.openInVsCode } })}
+              >
+                {appUiCopy(layout.composerLanguage, "在 VS Code 中继续")}
+              </button>
+            ) : null}
             {operationMessage.tone === "error" ? <button type="button" className="template-back" aria-label={appUiCopy(layout.composerLanguage, "关闭提示")} onClick={dismissOperationMessage}>×</button> : null}
           </SystemState>
         </div>
@@ -2213,6 +2271,28 @@ export function App() {
                 isOperationReliabilityInFlight(streaming.reliabilityPhase) ||
                 trainingPersistencePending
               }
+              steerable={streaming.isStreaming && streaming.agentic === true && !trainingPersistencePending}
+              pageContextCapsule={
+                isBrowserSidePanelSurface()
+                  ? {
+                      selection: pageContext?.selection,
+                      pageTitle: data.liveContext.activeFile,
+                      includePage: pageContext?.includePage === true,
+                      onTogglePage: () =>
+                        useWorkbenchState.setState((state) => ({
+                          pageContext: { ...(state.pageContext ?? {}), includePage: !(state.pageContext?.includePage ?? false) },
+                        })),
+                      onDismissSelection: () => useWorkbenchState.getState().clearPageSelection(),
+                    }
+                  : undefined
+              }
+              closedBook={
+                !composerUsesTrainingFlow &&
+                (data.teachingDecision?.closedBookAssessment ?? false) === true
+              }
+              onRevealAnswer={revealClosedBookAnswer}
+              branchDraft={branchDraft}
+              onCancelBranch={cancelBranch}
               busyLabel={
                 trainingPersistencePending
                   ? appUiCopy(layout.composerLanguage, "保存中")
@@ -2528,8 +2608,20 @@ export function App() {
       </AppShell>
   );
 
+  // A file the coach names opens read-only where there is an editor to open it
+  // in; the browser side panel and the preview keep the reference as plain text.
+  const openFileReference = useCallback((reference: FileReference) => {
+    if (isBrowserPreview) {
+      // No editor here: the preview records the jump so a reference can be checked.
+      const holder = window as typeof window & { __TRAINER_PREVIEW_FILE_OPENS__?: FileReference[] };
+      (holder.__TRAINER_PREVIEW_FILE_OPENS__ ??= []).push(reference);
+      return;
+    }
+    postMessage({ type: "workspace/openFile", payload: reference });
+  }, [isBrowserPreview]);
   return (
     <I18nProvider language={layout.composerLanguage} direction={uiDirection}>
+      <FileReferenceOpenContext.Provider value={ctxK3.canOpenInEditor || isBrowserPreview ? openFileReference : undefined}>
       <ProviderConnectionContext.Provider value={providerConnection}>
         {isBrowserPreview ? (
           <div className="trainer-preview-workbench" data-preview-frame="sidebar">
@@ -2543,6 +2635,7 @@ export function App() {
           workbenchShell
         )}
       </ProviderConnectionContext.Provider>
+      </FileReferenceOpenContext.Provider>
     </I18nProvider>
   );
 }

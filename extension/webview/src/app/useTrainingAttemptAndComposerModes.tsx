@@ -23,10 +23,7 @@ import {
 import {
   SkillCubeIcon
 } from "../components/icons";
-import {
-  appUiAltCopy,
-  appUiCopy,
-} from "../lib/i18n/appUiCopy";
+import { appUiCopy } from "../lib/i18n/appUiCopy";
 import { resolvePlanComposerCopy } from "../lib/i18n/planComposerCopy";
 import { PLAN_COPY } from "../lib/i18n/segments/planInlineText";
 import { unifiedComposerCommands } from "../lib/unifiedComposerIntent";
@@ -95,9 +92,7 @@ export function useTrainingAttemptAndComposerModes(ctx: WorkbenchCtxAfterE5a) {
     composerModelQuery,
     setComposerModelQuery,
     filteredComposerProviderMenuItems,
-    composerThinkingDescriptor,
     refreshComposerProviderModels,
-    setComposerThinking,
     switchComposerProviderModel,
     switchComposerProviderModelForProfile,
     hasFormalPlan,
@@ -711,7 +706,6 @@ export function useTrainingAttemptAndComposerModes(ctx: WorkbenchCtxAfterE5a) {
           providerCopy={composerProviderCopy}
           composerLanguage={layout.composerLanguage}
           localize={appUiCopy}
-          localizeAlt={appUiAltCopy}
           providerConfig={data.providerConfig}
           menuItems={composerProviderMenuItems}
           filteredMenuItems={filteredComposerProviderMenuItems}
@@ -719,8 +713,6 @@ export function useTrainingAttemptAndComposerModes(ctx: WorkbenchCtxAfterE5a) {
           modelQuery={composerModelQuery}
           onModelQueryChange={setComposerModelQuery}
           modelSearchRef={composerModelSearchRef}
-          thinkingDescriptor={composerThinkingDescriptor}
-          onThinkingChange={setComposerThinking}
           onRefreshModels={refreshComposerProviderModels}
           onSwitchModel={switchComposerProviderModel}
           onSwitchProviderModel={switchComposerProviderModelForProfile}

@@ -106,18 +106,26 @@ test('round trips effort and budget fields', () => {
   );
 });
 
-test('keeps MiniMax thinking disabled until live evidence', () => {
-  const result = normalizeProviderThinking({}, { providerName: 'MiniMax', model: 'MiniMax-M3' });
-  assert.deepEqual(result.requestDefaults, { extra_body: { thinking: { type: 'disabled' } } });
-  assert.equal(result.reason, 'disabled');
+test('a vendor name alone never produces a thinking field', () => {
+  const result = normalizeProviderThinking(
+    {},
+    { protocol: 'openai_chat_completions_compatible', providerName: 'MiniMax', model: 'MiniMax-M3' },
+  );
+  assert.deepEqual(result.requestDefaults, {});
+  assert.equal(result.config, undefined);
+
+  const withLiveEvidence = normalizeProviderThinking(
+    {},
+    { protocol: 'openai_chat_completions_compatible', providerName: 'MiniMax', model: 'MiniMax-M3', liveEvidence: true },
+  );
+  assert.deepEqual(withLiveEvidence.requestDefaults, {});
 });
 
-test('emits MiniMax extra_body.thinking enabled only with live evidence', () => {
+test('a declared enabled intent reaches the wire with live evidence, in the protocol shape', () => {
   const result = normalizeProviderThinking(
     { thinking: { mode: 'enabled' } },
-    { providerName: 'MiniMax', model: 'MiniMax-M2.7', liveEvidence: true },
+    { protocol: 'openai_chat_completions_compatible', providerName: 'MiniMax', model: 'MiniMax-M2.7', liveEvidence: true },
   );
-  assert.deepEqual(result.requestDefaults, { extra_body: { thinking: { type: 'enabled' } } });
+  assert.deepEqual(result.requestDefaults, { reasoning_effort: 'medium' });
   assert.equal(result.reason, 'emitted');
-  assert.equal(result.requestDefaults.reasoning_effort, undefined);
 });

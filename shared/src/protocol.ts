@@ -262,7 +262,6 @@ export type SessionMessageRequest = {
 export type ProviderTestRequest = {
   provider: ProviderConfig;
   apiKey?: string;
-  probeMessage?: string;
   responseLanguage?: string;
 };
 
@@ -446,6 +445,11 @@ export type TrainerOperationMessage = {
     statusCode?: number;
     retryable?: boolean;
   };
+  /**
+   * Browser side panel: a step that writes or tests local code belongs in VS
+   * Code. The banner offers one button that opens the coach there.
+   */
+  openInVsCode?: string;
 };
 
 export type ReasoningPart = {
@@ -784,8 +788,6 @@ export function describeTrainerStopReason(
     malformed_response: { en: "Protocol mismatch", zh: "protocol 不匹配" },
     rate_limit: { en: "Rate limited", zh: "rate limit" },
     network: { en: "Network issue", zh: "网络问题" },
-    language_corruption: { en: "Input corrupted", zh: "\u8f93\u5165\u5df2\u635f\u574f" },
-    language_corruption_recovered: { en: "Recovered locally", zh: "已本地接住" },
     agent_error: { en: "Execution error", zh: "执行错误" },
     max_steps: { en: "Step cap reached", zh: "步数上限" },
     local_guided_training: {
@@ -804,7 +806,6 @@ export function describeTrainerStopReason(
     model_not_found: "模型无通道",
     malformed_response: "protocol 不匹配",
     network: "网络问题",
-    language_corruption_recovered: "已在本地接住",
     agent_error: "执行错误",
     max_steps: "步数上限",
     local_guided_training: "本地引导训练（未调用模型）",
@@ -1038,7 +1039,7 @@ export function deriveTrainerStreamingOperationMessage(
   // own confirmation in the conversation thread; summary, next step, and tool
   // trail render inline inside the reply card. Surface a top banner only when
   // reliability failed or the turn stopped for a non-nominal reason (e.g.
-  // max_steps, no_progress, local_guided_training, language_corruption_recovered).
+  // max_steps, no_progress, local_guided_training).
   if (!reliabilityLooksFailed && nominalStop) {
     return undefined;
   }

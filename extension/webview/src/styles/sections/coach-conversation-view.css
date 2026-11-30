@@ -163,6 +163,76 @@
   flex: none;
 }
 
+/* A conversation that is itself a branch says so above its first message,
+   with the way back to the main line. */
+.coach-conversation-view .coach-branch-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  margin-bottom: var(--space-2);
+  padding: 6px 10px;
+  border: 1px solid color-mix(in srgb, var(--accent) 22%, var(--line));
+  border-radius: 8px;
+  background: var(--accent-soft);
+  color: var(--fg-muted);
+  font-size: var(--trainer-font-2xs);
+  line-height: 1.4;
+}
+.coach-conversation-view .coach-branch-banner__label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.coach-conversation-view .coach-branch-banner__back {
+  flex: none;
+  padding: 2px 6px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--accent);
+  font: inherit;
+  cursor: pointer;
+}
+.coach-conversation-view .coach-branch-banner__back:hover { background: var(--bg-1); color: var(--fg-0); }
+.coach-conversation-view .coach-branch-banner__back:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
+
+/* A side question branches from a message: one quiet line under either
+   side's bubble, dimmed at rest and raised on hover or keyboard focus, like
+   the reply's quick tools. Once a branch exists the link into it stays up. */
+.coach-conversation-view .message-bubble__branch {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 8px;
+  margin-top: 2px;
+  opacity: 0;
+  transition: opacity var(--motion-fast) var(--motion-ease);
+}
+.coach-conversation-view .message-bubble:hover .message-bubble__branch,
+.coach-conversation-view .message-bubble:focus-within .message-bubble__branch,
+.coach-conversation-view .message-bubble__branch:has(.message-bubble__branch-link) {
+  opacity: 1; }
+@media (hover: none) {
+  .coach-conversation-view .message-bubble__branch { opacity: 1; }
+}
+.coach-conversation-view .message-bubble__branch-link,
+.coach-conversation-view .message-bubble__branch-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 6px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--fg-muted);
+  font: inherit;
+  font-size: var(--trainer-font-2xs);
+  cursor: pointer;
+  transition: color var(--motion-fast) var(--motion-ease), background-color var(--motion-fast) var(--motion-ease);
+}
+.coach-conversation-view .message-bubble__branch-link { color: var(--accent); }
+.coach-conversation-view .message-bubble__branch-link:hover,
+.coach-conversation-view .message-bubble__branch-action:hover { background: var(--bg-1); color: var(--fg-0); }
+.coach-conversation-view .message-bubble__branch-link:focus-visible,
+.coach-conversation-view .message-bubble__branch-action:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
+
 .coach-conversation-view .message-bubble__tools .artifact-next-slim {
   min-width: 0;
   max-width: 100%;

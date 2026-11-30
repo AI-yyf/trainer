@@ -633,6 +633,10 @@ export type TeachingDecision = {
   shouldFocusOnImplementationSteps: boolean;
   toneProfile: ToneProfile;
   focusArea?: string;
+  /** A closed-book assessment is running: the coach withholds the answer until asked. */
+  closedBookAssessment?: boolean;
+  /** The learner asked for the answer during an assessment; the reply explains in full. */
+  assessmentRevealedAnswer?: boolean;
 };
 
 export type ImplementationGuide = {

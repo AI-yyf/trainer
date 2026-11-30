@@ -38,16 +38,26 @@ test('normalizeProviderThinking migrates legacy fields onto the wire for unknown
   assert.equal(result.migrated, true);
 });
 
-test('normalizeProviderThinking honours the MiniMax enabled wire contract', () => {
+test('normalizeProviderThinking carries a declared enabled intent on the OpenAI-compatible wire', () => {
   const { normalizeProviderThinking } = require(modulePath);
+  // No vendor branch: a MiniMax-named profile takes the same wire shape as any
+  // other OpenAI-compatible gateway, and an undeclared one sends nothing.
   const result = normalizeProviderThinking(
     { thinking: { mode: 'enabled' }, extra_body: { option: 'keep' } },
     { protocol: 'openai_chat_completions_compatible', providerName: 'MiniMax', model: 'MiniMax-M3' },
   );
   assert.deepEqual(result.requestDefaults, {
-    extra_body: { option: 'keep', thinking: { type: 'enabled' } },
+    extra_body: { option: 'keep' },
+    reasoning_effort: 'medium',
   });
   assert.equal(result.emitted, true);
+
+  const undeclared = normalizeProviderThinking(
+    { extra_body: { option: 'keep' } },
+    { protocol: 'openai_chat_completions_compatible', providerName: 'MiniMax', model: 'MiniMax-M3' },
+  );
+  assert.deepEqual(undeclared.requestDefaults, { extra_body: { option: 'keep' } });
+  assert.equal(undeclared.emitted, false);
 });
 
 test('normalizeProviderThinking does not mutate the input defaults', () => {

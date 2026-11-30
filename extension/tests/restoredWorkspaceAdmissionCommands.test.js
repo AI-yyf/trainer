@@ -1782,10 +1782,12 @@ test('multi-root QuickPick chooses an open folder, records preferred project, an
   let quickPickItems = [];
   const vscodeMock = {
     Uri: { file: (value) => ({ scheme: 'file', fsPath: value, toString: () => `file://${value}` }) },
+    QuickPickItemKind: { Separator: -1, Default: 0 },
+    extensions: { getExtension: () => undefined },
     window: {
       async showQuickPick(items) {
         quickPickItems = items;
-        return items[1]; // Pick folderB
+        return items.find((item) => item.label === 'repo-b');
       },
       async showOpenDialog() {
         throw new Error('showOpenDialog should not be called when QuickPick chose an open folder');
@@ -1812,7 +1814,17 @@ test('multi-root QuickPick chooses an open folder, records preferred project, an
   const result = await chooseWorkspaceProjectCommand(context);
 
   assert.equal(result.ok, true, result.message);
-  assert.equal(quickPickItems.length, 3); // repo-a, repo-b, Browse another folder...
+  // One list for every kind of project: local folders with a way to browse,
+  // the Remote-SSH entry, and study spaces with a way to start one.
+  const labels = quickPickItems.map((item) => item.label);
+  assert.equal(labels[0], 'Local code projects');
+  assert.deepEqual(labels.slice(1, 4), ['repo-a', 'repo-b', 'Browse another folder…']);
+  assert.equal(labels[4], 'Remote-SSH projects');
+  assert.equal(labels[5], 'Connect to a Remote-SSH host…');
+  assert.equal(labels[6], 'Study spaces (no folder)');
+  assert.equal(quickPickItems.length, 8);
+  assert.equal(quickPickItems.filter((item) => item.action === 'new-study').length, 1);
+  assert.equal(quickPickItems.filter((item) => item.kind === -1).length, 3);
   assert.equal(preferredProject, folderB);
   const classifyCall = context.__runtimeCalls.find(
     (call) => call.kind === 'post' && call.requestPath === '/workspace/classify',
@@ -1915,4 +1927,68 @@ test('unresolvable project folder errors localize cleanly without hardcoded Engl
     assert.match(result.message, expectedPattern);
     assert.doesNotMatch(result.message, /Reopen a single project folder/);
   }
+});
+
+test('the project picker hands Remote-SSH to the Remote-SSH extension', async () => {
+  const executed = [];
+  const base = createVscodeMock();
+  const vscodeMock = {
+    ...base,
+    QuickPickItemKind: { Separator: -1, Default: 0 },
+    extensions: { getExtension: () => ({ id: 'ms-vscode-remote.remote-ssh' }) },
+    commands: {
+      async executeCommand(id) {
+        executed.push(id);
+      },
+    },
+    window: {
+      ...base.window,
+      async showQuickPick(items) {
+        return items.find((item) => item.action === 'connect-remote');
+      },
+    },
+  };
+  const { chooseWorkspaceProjectCommand } = loadWithVscodeMock(commandsModulePath, vscodeMock);
+  const context = createContext();
+
+  const result = await chooseWorkspaceProjectCommand(context);
+
+  assert.equal(result.ok, true);
+  // The connection belongs to Remote-SSH; Trainer picks the project up in the
+  // remote window that follows, and admits nothing here.
+  assert.deepEqual(executed, ['remote-ssh.connect']);
+  assert.equal(
+    context.__runtimeCalls.filter((call) => call.requestPath === '/workspace/classify').length,
+    0,
+  );
+});
+
+test('connecting without the Remote-SSH extension explains and offers the extension page', async () => {
+  const opened = [];
+  const base = createVscodeMock();
+  const vscodeMock = {
+    ...base,
+    Uri: { file: (value) => ({ fsPath: value }), parse: (value) => ({ toString: () => value }) },
+    extensions: { getExtension: () => undefined },
+    env: {
+      async openExternal(uri) {
+        opened.push(uri.toString());
+      },
+    },
+    window: {
+      async showInformationMessage(_message, ...actions) {
+        return actions[0];
+      },
+    },
+  };
+  const { connectRemoteProjectCommand } = loadWithVscodeMock(commandsModulePath, vscodeMock);
+  const context = createContext();
+
+  const result = await connectRemoteProjectCommand(context);
+
+  assert.equal(result.ok, false);
+  assert.match(result.message, /Remote-SSH/);
+  assert.deepEqual(opened, [
+    'https://marketplace.visualstudio.com/items?itemName=ms-vscode-remote.remote-ssh',
+  ]);
 });

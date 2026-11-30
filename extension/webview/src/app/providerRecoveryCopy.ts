@@ -46,14 +46,6 @@ function providerCoachBanner(
   }
 
   const sendState = describeProviderSendState(provider, language);
-  const lastCategory = provider.lastTestResult?.errorCategory ?? provider.modelErrorCategory;
-
-  if (lastCategory === "language_corruption") {
-    return {
-      tone: sendState.blocked ? "error" : "info",
-      message: blockedMessage ?? providerRecoveryLocale(language).languageIntegrityDetail,
-    };
-  }
 
   if (sendState.blocked) {
     return {
@@ -91,7 +83,6 @@ type ProviderRecoveryLocale = {
   summary: Record<ProviderRecoveryScenario, ProviderRecoverySummary>;
   status: Record<ProviderRecoveryScenario, string>;
   stillAvailableDetail: string;
-  languageIntegrityDetail: string;
   draftWhilePaused: string;
   connectionStillWorks: string;
 };
@@ -145,7 +136,6 @@ const providerRecoveryCopy: Record<ComposerLanguage, ProviderRecoveryLocale> = {
       needs_attention: "需处理",
     },
     stillAvailableDetail: "仍可查看设置、资料和当前计划；新的教练回合会暂停。",
-    languageIntegrityDetail: "消息没有正常送达。请在“设置”更换连接后重新测试。",
     draftWhilePaused: "连接恢复前，先把想法记在这里。",
     connectionStillWorks: "当前连接仍可继续",
   },
@@ -197,7 +187,6 @@ const providerRecoveryCopy: Record<ComposerLanguage, ProviderRecoveryLocale> = {
       needs_attention: "Needs attention",
     },
     stillAvailableDetail: "You can still review Settings, resources, and the current plan. New coach turns stay paused.",
-    languageIntegrityDetail: "Messages did not arrive intact. In Settings, switch connections and test again.",
     draftWhilePaused: "Keep drafting while setup finishes.",
     connectionStillWorks: "Current connection still works",
   },
@@ -249,7 +238,6 @@ const providerRecoveryCopy: Record<ComposerLanguage, ProviderRecoveryLocale> = {
       needs_attention: "Revisar conexión",
     },
     stillAvailableDetail: "Aún puedes revisar Ajustes, recursos y el plan actual. Los nuevos turnos del coach quedan en pausa.",
-    languageIntegrityDetail: "Los mensajes no llegaron correctamente. Cambia de conexión en Ajustes y vuelve a probar.",
     draftWhilePaused: "Puedes seguir escribiendo mientras termina la configuración.",
     connectionStillWorks: "La conexión actual sigue funcionando",
   },
@@ -301,7 +289,6 @@ const providerRecoveryCopy: Record<ComposerLanguage, ProviderRecoveryLocale> = {
       needs_attention: "À vérifier",
     },
     stillAvailableDetail: "Vous pouvez encore consulter Paramètres, les ressources et le plan actuel. Les nouveaux tours du coach restent en pause.",
-    languageIntegrityDetail: "Les messages ne sont pas arrivés correctement. Changez de connexion dans Paramètres et testez à nouveau.",
     draftWhilePaused: "Vous pouvez continuer à écrire pendant la préparation.",
     connectionStillWorks: "La connexion actuelle fonctionne encore",
   },
@@ -353,7 +340,6 @@ const providerRecoveryCopy: Record<ComposerLanguage, ProviderRecoveryLocale> = {
       needs_attention: "Prüfung nötig",
     },
     stillAvailableDetail: "Du kannst weiterhin Einstellungen, Materialien und den aktuellen Plan ansehen. Neue Coach-Runden bleiben pausiert.",
-    languageIntegrityDetail: "Nachrichten kamen nicht vollständig an. Wechsle die Verbindung in Einstellungen und teste erneut.",
     draftWhilePaused: "Du kannst weiter schreiben, während die Einrichtung fertig wird.",
     connectionStillWorks: "Die aktuelle Verbindung funktioniert weiter",
   },
@@ -405,7 +391,6 @@ const providerRecoveryCopy: Record<ComposerLanguage, ProviderRecoveryLocale> = {
       needs_attention: "要確認",
     },
     stillAvailableDetail: "設定、資料、現在の計画は引き続き確認できます。新しいコーチ対話は一時停止します。",
-    languageIntegrityDetail: "メッセージが正しく届きませんでした。設定で接続を切り替えて、もう一度テストしてください。",
     draftWhilePaused: "設定が終わるまで、ここに考えを書き続けられます。",
     connectionStillWorks: "現在の接続は引き続き使えます",
   },
@@ -457,7 +442,6 @@ const providerRecoveryCopy: Record<ComposerLanguage, ProviderRecoveryLocale> = {
       needs_attention: "확인 필요",
     },
     stillAvailableDetail: "설정, 자료, 현재 계획은 계속 볼 수 있습니다. 새 코치 대화는 잠시 멈춥니다.",
-    languageIntegrityDetail: "메시지가 정상적으로 도착하지 않았습니다. 설정에서 연결을 바꾼 뒤 다시 테스트하세요.",
     draftWhilePaused: "설정이 끝날 때까지 여기에서 계속 작성할 수 있습니다.",
     connectionStillWorks: "현재 연결은 계속 사용할 수 있습니다",
   },
@@ -509,7 +493,6 @@ const providerRecoveryCopy: Record<ComposerLanguage, ProviderRecoveryLocale> = {
       needs_attention: "Verificar conexão",
     },
     stillAvailableDetail: "Você ainda pode revisar Configurações, recursos e o plano atual. Novos turnos do coach ficam pausados.",
-    languageIntegrityDetail: "As mensagens não chegaram corretamente. Troque a conexão em Configurações e teste novamente.",
     draftWhilePaused: "Você pode continuar escrevendo enquanto a configuração termina.",
     connectionStillWorks: "A conexão atual continua funcionando",
   },
@@ -588,16 +571,6 @@ function blockedComposerPresenceMessage(
 ): string {
   if (connectionState === "offline" || connectionState === "starting") {
     return providerRecoverySummary(provider, language, connectionState).title;
-  }
-
-  const sendState = describeProviderSendState(provider, language);
-  const lastCategory = provider.lastTestResult?.errorCategory ?? provider.modelErrorCategory;
-
-  if (
-    sendState.status === "ready" &&
-    lastCategory === "language_corruption"
-  ) {
-    return providerRecoveryLocale(language).languageIntegrityDetail;
   }
 
   return providerRecoverySummary(provider, language, connectionState).title;

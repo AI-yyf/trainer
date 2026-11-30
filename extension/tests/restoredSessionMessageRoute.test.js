@@ -770,3 +770,76 @@ test('sendMessageCommand forwards a caller-owned request id for idempotent repla
   assert.equal(result.ok, true);
   assert.equal(context.__postCalls[0][2].request_id, 'coach-replay-123');
 });
+
+test('steerStreamMessageCommand hands the interjection to the turn that is running', async () => {
+  const vscodeMock = { window: { activeTextEditor: undefined } };
+  const { sendStreamMessageCommand, steerStreamMessageCommand, cancelStreamMessageCommand } = loadWithVscodeMock(
+    sessionCommandsModulePath,
+    vscodeMock,
+  );
+  const context = createContext();
+  const streamCalls = context.__streamCalls;
+  context.sidecarClient.fetchSSE = async function* (_port, _path, _body, options) {
+    streamCalls.push([_port, _path, _body, options]);
+    await new Promise((resolve) => options.signal.addEventListener('abort', resolve, { once: true }));
+    throw new Error('request aborted by test');
+  };
+  const postJson = context.sidecarClient.postJson.bind(context.sidecarClient);
+  context.sidecarClient.postJson = async (port, requestPath, body, options) => {
+    if (requestPath === '/session/steer') {
+      context.__postCalls.push([port, requestPath, body, options]);
+      return { ok: true, session_id: body.session_id, queued: true };
+    }
+    return postJson(port, requestPath, body, options);
+  };
+
+  const running = sendStreamMessageCommand(context, {
+    text: 'Explain this from first principles.',
+    stream: true,
+    responseLanguage: 'en-US',
+  });
+  while (streamCalls.length === 0) {
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+
+  const result = await steerStreamMessageCommand(context, { text: '  Skip the derivation; go straight to line 42. ' });
+
+  assert.equal(result.ok, true);
+  const steerCalls = context.__postCalls.filter(([, requestPath]) => requestPath === '/session/steer');
+  assert.equal(steerCalls.length, 1);
+  const [, , body] = steerCalls[0];
+  assert.equal(body.session_id, 'session-route-test');
+  assert.equal(body.message, 'Skip the derivation; go straight to line 42.');
+  assert.equal(body.stream_id, context.getStreamingState().streamMessageId);
+  // The running reply is neither cancelled nor restarted by the interjection.
+  assert.equal(context.getStreamingState().isStreaming, true);
+  assert.equal(streamCalls.length, 1);
+
+  await cancelStreamMessageCommand(context, {});
+  await running;
+});
+
+test('steerStreamMessageCommand sends the text as an ordinary follow-up when no reply is running', async () => {
+  const vscodeMock = { window: { activeTextEditor: undefined } };
+  const { steerStreamMessageCommand } = loadWithVscodeMock(sessionCommandsModulePath, vscodeMock);
+  const context = createContext();
+
+  const result = await steerStreamMessageCommand(context, { text: 'And what about line 43?' });
+
+  assert.equal(result.ok, true);
+  assert.equal(context.__postCalls.some(([, requestPath]) => requestPath === '/session/steer'), false);
+  const [, requestPath, body] = context.__postCalls[0];
+  assert.equal(requestPath, '/session/message');
+  assert.equal(body.message, 'And what about line 43?');
+});
+
+test('steerStreamMessageCommand refuses a blank interjection', async () => {
+  const vscodeMock = { window: { activeTextEditor: undefined } };
+  const { steerStreamMessageCommand } = loadWithVscodeMock(sessionCommandsModulePath, vscodeMock);
+  const context = createContext();
+
+  const result = await steerStreamMessageCommand(context, { text: '   ' });
+
+  assert.equal(result.ok, false);
+  assert.equal(context.__postCalls.length, 0);
+});

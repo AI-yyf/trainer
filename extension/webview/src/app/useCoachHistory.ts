@@ -221,6 +221,12 @@ export function useCoachHistory(input: UseCoachHistoryInput): CoachHistoryContro
     });
   }, [conversationCount, isBrowserPreview, markRequestStarted, previewSessionId, zh]);
 
+  // The list is the record of which main line each branch was asked from, so
+  // the thread can say where a branch came from and the main line can point at it.
+  useEffect(() => {
+    useWorkbenchState.getState().recordBranchLinks(coachSessions);
+  }, [coachSessions]);
+
   // Reset hydrated cache and prefetch guard whenever the active workspace scope
   // changes so history never leaks sessions from a previous workspace.
   useEffect(() => {

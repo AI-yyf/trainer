@@ -12,10 +12,7 @@ import {
   normalizeProviderBaseUrl,
   providerProtocolCompletionLabel
 } from "../../../../../shared/src/providerProtocols";
-import {
-  type ProviderImageInputState,
-  type ProviderSendState
-} from "../../../../../shared/src/providerStatus";
+import type { ProviderImageInputState } from "../../../../../shared/src/providerStatus";
 import {
   type ProviderTemplateGroup
 } from "../../../../../shared/src/providerTemplateCatalog";
@@ -58,7 +55,6 @@ import type {
   ProviderProbeUsage,
   WorkspaceAuthority
 } from "../../lib/types";
-import { languageIntegrityText } from "./languageIntegrityCopy";
 import { settingsText } from "./settingsText";
 
 export type AnswerMode = CoachAnswerMode;
@@ -1716,7 +1712,6 @@ export function describeThinkingVerificationFact(input: {
   draftChanged: boolean;
   testReady: boolean;
   lastTest: ProviderConfigView["lastTestResult"] | undefined;
-  minimax: boolean;
 }): {
   value: string;
   tone: "connected" | "pending" | "warn" | "offline";
@@ -1740,9 +1735,6 @@ export function describeThinkingVerificationFact(input: {
     thinkingEvidence.observed === true
   ) {
     return { value: copy.verified, tone: "connected", detail: copy.verifiedDetail };
-  }
-  if (input.minimax) {
-    return { value: copy.notVerified, tone: "pending", detail: copy.disabledDetail };
   }
   return { value: copy.notVerified, tone: "pending", detail: copy.needsVerification };
 }
@@ -1833,88 +1825,4 @@ export function protocolChoiceLabel(protocol: ProviderProtocol | undefined, lang
   }
 
   return providerProtocolCompletionLabel(protocol);
-}
-
-
-export function isMiniMaxLikeProvider(provider: Pick<ProviderConfigView, "name" | "baseUrl" | "model">): boolean {
-  return /minimax/i.test(`${provider.name} ${provider.baseUrl} ${provider.model}`);
-}
-
-
-export function describeLanguageIntegrityFact(input: {
-  language: ComposerLanguage;
-  provider: ProviderConfigView;
-  coachSendState: ProviderSendState;
-}): {
-  value: string;
-  tone: "connected" | "pending" | "warn" | "offline";
-  detail: string;
-} {
-  const { language, provider, coachSendState } = input;
-  const integrity = (zh: string, en: string) => languageIntegrityText(language, zh, en);
-  const lastTest = provider.lastTestResult;
-  const lastCategory = provider.modelErrorCategory ?? lastTest?.errorCategory ?? lastTest?.status;
-  const lastTestWasZh = Boolean(lastTest?.responseLanguage?.toLowerCase().startsWith("zh"));
-
-  if (!provider.configured) {
-    return {
-      value: integrity("待设置", "Setup"),
-      tone: "offline",
-      detail: integrity("先保存一组 connection，然后再跑 zh-CN 输入检查。", "Save a connection first, then run a zh-CN integrity check."),
-    };
-  }
-
-  if (!provider.apiKeyConfigured) {
-    return {
-      value: integrity("缺 API key", "Add API key"),
-      tone: "offline",
-      detail: integrity("补上 API key 后，再验证 zh-CN 输入是否完整。", "Add an API key before checking zh-CN input integrity."),
-    };
-  }
-
-  if (lastCategory === "language_corruption") {
-    return {
-      value: integrity("请先换服务", "Chinese blocked"),
-      tone: "warn",
-      detail: integrity("这条连接在发送中文时出了问题。请更换模型服务或访问地址，或者暂时用英文继续。", "This connection corrupts zh-CN input before the model sees it. Switch provider or gateway, or use English for now."),
-    };
-  }
-
-  if (lastCategory === "language_probe_inconclusive") {
-    return {
-      value: integrity("待验证", "Needs zh-CN test"),
-      tone: "warn",
-      detail: integrity("连接可以使用，但中文内容还没有验证完成。请先重新测试；必要时可暂时用英文继续。", "The connection is reachable, but zh-CN input is not fully verified yet. English fallback is safer until you retest."),
-    };
-  }
-
-  if (lastTest?.ok && lastTestWasZh) {
-    return {
-      value: integrity("已验证", "Verified"),
-      tone: "connected",
-      detail: integrity("最近一次测试已经确认 zh-CN 输入能完整到达模型。", "The latest test confirmed zh-CN input reaches the model intact."),
-    };
-  }
-
-  if (coachSendState.blocked) {
-    return {
-      value: integrity("待恢复", "Unavailable"),
-      tone: "warn",
-      detail: integrity("先把 chat connection 恢复到可用，然后再检查 zh-CN 输入完整性。", "Recover the chat connection first, then verify zh-CN input integrity."),
-    };
-  }
-
-  if (lastTest?.ok) {
-    return {
-      value: integrity("未测 zh-CN", "zh-CN not tested"),
-      tone: "pending",
-      detail: integrity("这条 connection 已通过测试，但最近一次还不是 zh-CN 输入。如果你要用中文教练，请再跑一次 zh-CN 测试。", "This connection passed a test, but not with zh-CN input. Run one zh-CN test before relying on Chinese coaching."),
-    };
-  }
-
-  return {
-    value: integrity("待测试", "Run test"),
-    tone: "pending",
-    detail: integrity("连接已可用，但 zh-CN 输入还没有真正验证过。", "The connection can work, but zh-CN input has not been verified yet."),
-  };
 }

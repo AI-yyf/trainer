@@ -16,8 +16,6 @@ export type ProviderTestErrorCategory =
   | "model_not_supported"
   | "model_not_found"
   | "context_length_exceeded"
-  | "language_corruption"
-  | "language_probe_inconclusive"
   | "empty_response"
   | "timeout"
   | "network_error"

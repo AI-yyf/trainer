@@ -10,6 +10,7 @@ import { COMMAND_IDS, CONTEXT_KEYS, OUTPUT_CHANNEL_NAME, STORAGE_KEYS } from './
 import type { CommandContext } from './core/commandContext';
 import { BootstrapSnapshotCache } from './core/bootstrapSnapshotCache';
 import { CodingGapTracker } from './core/codingGapTracker';
+import { CoachStatusBar } from './core/coachStatusBar';
 import { SidecarHttpClient } from './core/httpClient';
 import { SidecarProcessManager } from './core/sidecarProcessManager';
 import type { TrainerHostState } from './core/types';
@@ -60,6 +61,9 @@ export async function activate(
   extensionContext: vscode.ExtensionContext,
 ): Promise<TrainerExtensionDebugApi> {
   const outputChannel = vscode.window.createOutputChannel(OUTPUT_CHANNEL_NAME);
+  // Silent unless a practice waits to be verified or reviews are due.
+  const coachStatusBar = new CoachStatusBar();
+  extensionContext.subscriptions.push(coachStatusBar);
   const providerStore = new ProviderConfigStore(extensionContext);
   const sidecarClient = new SidecarHttpClient();
   const sidecarManager = new SidecarProcessManager(extensionContext, outputChannel);
@@ -240,6 +244,7 @@ export async function activate(
         hostState.sessionId,
       );
     }
+    coachStatusBar.refresh(hostState.bootstrap);
   };
 
   const restoreProviderModelCache = async (): Promise<void> => {
@@ -367,6 +372,9 @@ export async function activate(
       await editorPanel.postHostMessage(message);
     },
     setRefreshHandler: (handler) => workbench.setRefreshHandler(handler),
+    // Only the sidebar stamps frames with a request's conversation; the editor
+    // panel has no such identity, so it has nothing to move.
+    adoptOperationScope: () => workbench.adoptOperationScope(),
     resolveWebviewUriForPath: (filePath) => workbench.resolveWebviewUriForPath(filePath),
     openInEditor: (view) => editorPanel.open(view),
     collapseToSidebar: () => editorPanel.collapseToSidebar(),
@@ -435,6 +443,14 @@ export async function activate(
     },
     workbench: workbenchHost,
     outputChannel,
+    // A deep link may name the file a practice touches (see deepLink.ts). The
+    // command reports a file it cannot open; the link's log note needs it thrown.
+    openFile: async (target) => {
+      const opened = await registry.execute(COMMAND_IDS.openWorkspaceFile, target);
+      if (opened && opened.ok === false) {
+        throw new Error(opened.message ?? 'the command could not open it');
+      }
+    },
   });
   commandContext.browserCapture = browserCapture;
   // A forwarded draft is acknowledged to the sidecar only after the workbench
@@ -456,6 +472,13 @@ export async function activate(
     evaluateFile: uri => evaluatePublishedFileCommand(commandContext, uri),
     outputChannel,
   });
+  // Reviews become due with time, not only with activity: re-read the state
+  // now and then so the status bar does not wait for the next keystroke.
+  const coachStatusBarRefreshTimer = setInterval(() => {
+    void updateDerivedHostState();
+  }, 30 * 60_000);
+  extensionContext.subscriptions.push({ dispose: () => clearInterval(coachStatusBarRefreshTimer) });
+
   workbench.setRefreshHandler(async () => {
     // Visibility/refresh must never re-initialize the runtime: the Trainer
     // Engine keeps session, memory, and the provider session alive behind the

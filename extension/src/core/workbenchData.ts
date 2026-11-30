@@ -6425,6 +6425,9 @@ function mapTeachingDecision(
       asString(record.focusArea) ??
       (useFallback ? fallback?.focusArea : undefined) ??
       '',
+    // A new turn always states its own assessment flags; an older value is never carried over.
+    closedBookAssessment: asBoolean(record.closed_book_assessment) ?? false,
+    assessmentRevealedAnswer: asBoolean(record.assessment_revealed_answer) ?? false,
   } satisfies TeachingDecisionView;
 }
 
@@ -6961,6 +6964,7 @@ function mapConversation(
       timestamp: formatTimestamp(asString(record?.timestamp)),
       sourceView: normalizeConversationSourceView(metadata?.active_view),
       sourceResourceIds: asStringArray(metadata?.resource_ids),
+      ...(typeof asNumber(metadata?.duration_ms) === "number" ? { durationMs: asNumber(metadata?.duration_ms) } : {}),
       researchPreparation: mapResearchPreparation(metadata?.research_preparation),
       parts: mapConversationParts(metadata),
       ...(imagePreviews ? { imagePreviews } : {}),

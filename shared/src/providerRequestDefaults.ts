@@ -18,14 +18,6 @@ export interface ProviderRequestDefaultsIdentity {
   capabilityEvidence?: readonly { name?: unknown; observed?: unknown; state?: unknown }[];
 }
 
-const MINIMAX_PROVIDER_REQUEST_DEFAULTS: Record<string, unknown> = {
-  extra_body: {
-    thinking: {
-      type: "disabled",
-    },
-  },
-};
-
 function asRecord(value: unknown): Record<string, unknown> | undefined {
   return value && typeof value === "object" && !Array.isArray(value)
     ? (value as Record<string, unknown>)
@@ -39,10 +31,6 @@ function cloneRequestDefaults(value: Record<string, unknown>): Record<string, un
     cloned[key] = record ? cloneRequestDefaults(record) : entry;
   }
   return cloned;
-}
-
-export function isMiniMaxLikeProvider(identity: ProviderRequestDefaultsIdentity): boolean {
-  return /minimax/i.test(`${identity.name ?? ""} ${identity.baseUrl ?? ""} ${identity.model ?? ""}`);
 }
 
 export function mergeProviderRequestDefaults(
@@ -79,26 +67,11 @@ export function normalizeProviderRequestDefaults(
     modelCapabilities: identity.modelCapabilities,
     profileCapabilities: identity.capabilities,
   });
-  if (!isMiniMaxLikeProvider(identity) && !identity.protocol) {
+  // Whatever the profile declared is what reaches the wire. Nothing is added
+  // for a vendor or model name, so an undeclared profile sends no thinking
+  // field and the model's own default applies.
+  if (!identity.protocol) {
     return cloneRequestDefaults(normalized);
   }
-  if (!isMiniMaxLikeProvider(identity)) {
-    return thinking.requestDefaults;
-  }
-
-  const merged = mergeProviderRequestDefaults(MINIMAX_PROVIDER_REQUEST_DEFAULTS, thinking.requestDefaults);
-  const extraBody = asRecord(merged.extra_body);
-  const existingThinking = asRecord(extraBody?.thinking);
-  const thinkingType = existingThinking?.type;
-  merged.extra_body = {
-    ...(extraBody ? cloneRequestDefaults(extraBody) : {}),
-    thinking:
-      thinkingType === "enabled"
-        ? {
-            ...existingThinking,
-            type: "enabled",
-          }
-        : { type: "disabled" },
-  };
-  return merged;
+  return thinking.requestDefaults;
 }

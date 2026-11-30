@@ -212,6 +212,116 @@
   position: relative;
 }
 
+/* Page context in the browser side panel: the staged selection and the page
+   toggle read as small chips above the text. */
+.composer__page-context {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px 0;
+  color: var(--fg-muted);
+  font-size: var(--trainer-font-2xs);
+  line-height: 1.4;
+}
+
+.composer__page-context-chip {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  padding: 1px 8px;
+  border: 1px solid color-mix(in srgb, var(--line) 60%, transparent);
+  border-radius: 999px;
+  background: none;
+  color: var(--fg-muted);
+  font: inherit;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.composer__page-context-chip--on {
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--line));
+  color: var(--fg-1);
+  background: color-mix(in srgb, var(--accent) 9%, transparent);
+}
+
+button.composer__page-context-chip {
+  cursor: pointer;
+}
+
+button.composer__page-context-chip:hover,
+button.composer__page-context-chip:focus-visible {
+  color: var(--accent);
+}
+
+.composer__page-context-dismiss {
+  padding: 0 2px;
+  font: inherit;
+  color: var(--fg-muted);
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+
+.composer__page-context-dismiss:hover,
+.composer__page-context-dismiss:focus-visible {
+  color: var(--accent);
+}
+
+/* Closed-book assessment: the frame says so with a tinted edge, and one line
+   inside it names the state and offers the answer. */
+.composer__frame--closed-book {
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--line));
+  box-shadow: inset 3px 0 0 0 var(--accent);
+}
+
+.composer__closed-book {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: 6px 10px;
+  border-bottom: 1px solid color-mix(in srgb, var(--line) 60%, transparent);
+  color: var(--fg-muted);
+  font-size: var(--trainer-font-2xs);
+  line-height: 1.4;
+}
+
+.composer__closed-book-label {
+  min-width: 0;
+}
+
+/* A side question is asked on a branch: the same one-line banner grammar as
+   the closed-book bar, above it. */
+.composer__branch {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: 6px 10px;
+  border-bottom: 1px solid color-mix(in srgb, var(--line) 60%, transparent);
+  color: var(--fg-muted);
+  font-size: var(--trainer-font-2xs);
+  line-height: 1.4;
+}
+.composer__branch-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.composer__closed-book-reveal {
+  flex: none;
+  color: var(--fg-1);
+}
+
+.composer__closed-book-reveal:hover,
+.composer__closed-book-reveal:focus-visible {
+  color: var(--accent);
+}
+
 .composer__accessory {
   position: absolute;
   z-index: 20;
@@ -2063,74 +2173,6 @@
   color: var(--fg-0);
 }
 
-.composer-model-menu__thinking {
-  flex: none;
-  display: flex;
-  flex-direction: column;
-  gap: 7px;
-  padding: 9px 12px 12px;
-  border-top: 1px solid color-mix(in srgb, var(--line) 28%, transparent);
-}
-
-.composer-model-menu__thinking-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  color: var(--fg-muted);
-  font-size: var(--trainer-font-2xs);
-  line-height: 1.35;
-}
-
-.composer-model-menu__thinking-value {
-  color: var(--fg-0);
-  font-weight: 400;
-}
-
-.composer-model-menu__thinking-range {
-  appearance: none;
-  -webkit-appearance: none;
-  inline-size: 100%;
-  block-size: 6px;
-  border-radius: 999px;
-  background: linear-gradient(
-    90deg,
-    var(--vscode-charts-green, var(--success, var(--accent))),
-    var(--vscode-charts-blue, var(--accent))
-  );
-  outline: none;
-  cursor: pointer;
-}
-
-.composer-model-menu__thinking-range::-webkit-slider-thumb {
-  appearance: none;
-  -webkit-appearance: none;
-  inline-size: 16px;
-  block-size: 16px;
-  border-radius: 50%;
-  border: 2px solid var(--bg-1);
-  background: var(--fg-0);
-  box-shadow: 0 1px 4px color-mix(in srgb, var(--bg-0) 45%, transparent);
-}
-
-.composer-model-menu__thinking-range::-moz-range-thumb {
-  inline-size: 16px;
-  block-size: 16px;
-  border-radius: 50%;
-  border: 2px solid var(--bg-1);
-  background: var(--fg-0);
-  box-shadow: 0 1px 4px color-mix(in srgb, var(--bg-0) 45%, transparent);
-}
-
-.composer-model-menu__thinking-range:focus-visible {
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 40%, transparent);
-}
-
-.composer-model-menu__thinking-range:disabled {
-  opacity: 0.45;
-  cursor: not-allowed;
-}
-
 .composer-model-menu__provider-group {
   display: flex;
   flex-direction: column;
@@ -2175,24 +2217,9 @@
   line-height: 1.35;
 }
 
-.composer-model-menu__thinking-badge {
-  display: inline-flex;
-  align-items: center;
-  flex: none;
-  padding: 1px 5px;
-  border-radius: 999px;
-  border: 1px solid color-mix(in srgb, var(--accent) 26%, transparent);
-  background: color-mix(in srgb, var(--accent) 9%, transparent);
-  color: var(--fg-muted);
-  font-size: var(--trainer-font-3xs);
-  line-height: 1.4;
-  white-space: nowrap;
-}
-
 /* 200% zoom leaves ~133px for the panel. Keep the provider name readable:
    drop the decorative API pill and row badges, and tighten the identity row
-   instead of ellipsising the name to nothing. The footer still names the
-   active model's thinking intensity. */
+   instead of ellipsising the name to nothing. */
 @container trainer (max-width: 220px) {
   .composer-model-menu__provider {
     gap: 5px;
@@ -2205,8 +2232,7 @@
   }
 
   .composer-model-menu__provider-pill,
-  .composer-model-menu__vision,
-  .composer-model-menu__thinking-badge {
+  .composer-model-menu__vision {
     display: none;
   }
 

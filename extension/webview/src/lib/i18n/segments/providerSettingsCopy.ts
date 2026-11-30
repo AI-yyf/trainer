@@ -172,28 +172,6 @@ function providerFailureCopy(
         "ko-KR": { statusLabel: "잠시 기다려 주세요", headline: "현재 사용량이 많습니다. 잠시 후 다시 시도하세요" },
         "pt-BR": { statusLabel: "Aguarde um momento", headline: "Há muito movimento agora. Tente novamente em instantes" },
       });
-    case "language_probe_inconclusive":
-      return localized({
-        "zh-CN": { statusLabel: "\u4ecd\u5f85\u9a8c\u8bc1", headline: "zh-CN \u5b8c\u6574\u6027\u4ecd\u5f85\u9a8c\u8bc1" },
-        "en-US": { statusLabel: "Not fully verified", headline: "zh-CN integrity still needs verification" },
-        "es-ES": { statusLabel: "Aun sin verificar", headline: "La integridad zh-CN a\u00fan necesita verificaci\u00f3n" },
-        "fr-FR": { statusLabel: "Encore \u00e0 v\u00e9rifier", headline: "L'int\u00e9grit\u00e9 zh-CN doit encore \u00eatre v\u00e9rifi\u00e9e" },
-        "de-DE": { statusLabel: "Noch unbest\u00e4tigt", headline: "Die zh-CN-Integrit\u00e4t muss noch gepr\u00fcft werden" },
-        "ja-JP": { statusLabel: "\u672a\u691c\u8a3c", headline: "zh-CN \u306e\u5b8c\u6574\u6027\u306f\u307e\u3060\u691c\u8a3c\u4e2d\u3067\u3059" },
-        "ko-KR": { statusLabel: "\ubbf8\uac80\uc99d", headline: "zh-CN \ubb34\uacb0\uc131\uc740 \uc544\uc9c1 \uac80\uc99d\uc774 \ud544\uc694\ud569\ub2c8\ub2e4" },
-        "pt-BR": { statusLabel: "Ainda n\u00e3o verificado", headline: "A integridade zh-CN ainda precisa de verifica\u00e7\u00e3o" },
-      });
-    case "language_corruption":
-      return localized({
-        "zh-CN": { statusLabel: "中文未正常送达", headline: "中文内容没有正常送到模型" },
-        "en-US": { statusLabel: "Input corrupted", headline: "Chinese input is being corrupted" },
-        "es-ES": { statusLabel: "Entrada dañada", headline: "La entrada en chino se está corrompiendo" },
-        "fr-FR": { statusLabel: "Entrée altérée", headline: "La saisie chinoise est altérée" },
-        "de-DE": { statusLabel: "Eingabe beschädigt", headline: "Chinesische Eingaben werden beschädigt" },
-        "ja-JP": { statusLabel: "入力破損", headline: "中国語入力が壊れています" },
-        "ko-KR": { statusLabel: "입력 손상", headline: "중국어 입력이 손상되고 있습니다" },
-        "pt-BR": { statusLabel: "Entrada corrompida", headline: "A entrada em chinês está sendo corrompida" },
-      });
     case "reasoning_budget_exhausted":
       return localized({
         "zh-CN": { statusLabel: "思考耗尽预算", headline: "模型隐藏推理消耗了输出预算，可重试或换非思考模型" },

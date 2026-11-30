@@ -741,118 +741,39 @@ test('P0 redirect: a reasoning-leak history warns even when the model list is re
   assert.doesNotMatch(state.warning ?? '', /think|diagnostic/i);
 });
 
-test('P0 redirect: English coaching stays available and informed when the zh-CN integrity probe failed', () => {
-  const { describeProviderSendState } = require(providerStatusModulePath);
+// `language_corruption` and `language_probe_inconclusive` were removed with the
+// language echo probe. A last-test result stored by an older build may still
+// carry one; it must neither block coaching nor surface a stale warning.
+for (const category of ['language_corruption', 'language_probe_inconclusive']) {
+  for (const language of ['en-US', 'zh-CN']) {
+    test(`a stored ${category} result never blocks coaching (${language})`, () => {
+      const { describeProviderSendState } = require(providerStatusModulePath);
 
-  const state = describeProviderSendState(
-    {
-      configured: true,
-      apiKeyConfigured: true,
-      model: 'MiniMax-M3',
-      availableModels: ['MiniMax-M3'],
-      modelListStatus: 'ready',
-      lastTestResult: {
-        ok: false,
-        status: 'language_corruption',
-        errorCategory: 'language_corruption',
-        detail:
-          'Provider reachable, but it corrupted Chinese input into question marks before the model saw it.',
-        retryable: false,
-        responseLanguage: 'zh-CN',
-      },
-    },
-    'en-US',
-  );
+      const state = describeProviderSendState(
+        {
+          configured: true,
+          apiKeyConfigured: true,
+          model: 'MiniMax-M3',
+          availableModels: ['MiniMax-M3'],
+          modelListStatus: 'ready',
+          lastTestResult: {
+            ok: false,
+            status: category,
+            errorCategory: category,
+            detail: 'Language integrity probe failed.',
+            retryable: false,
+            responseLanguage: 'zh-CN',
+          },
+        },
+        language,
+      );
 
-  assert.equal(state.blocked, false);
-  assert.equal(state.status, 'ready');
-  assert.match(state.warning ?? '', /english can still work|switch connections/i);
-});
-
-test('P0 redirect: zh-CN coaching stays available (with a warning) when the zh-CN integrity probe failed', () => {
-  const { describeProviderSendState } = require(providerStatusModulePath);
-
-  const state = describeProviderSendState(
-    {
-      configured: true,
-      apiKeyConfigured: true,
-      model: 'MiniMax-M3',
-      availableModels: ['MiniMax-M3'],
-      modelListStatus: 'ready',
-      lastTestResult: {
-        ok: false,
-        status: 'language_corruption',
-        errorCategory: 'language_corruption',
-        detail:
-          'Provider reachable, but it corrupted Chinese input into question marks before the model saw it.',
-        retryable: false,
-        responseLanguage: 'zh-CN',
-      },
-    },
-    'zh-CN',
-  );
-
-  assert.equal(state.blocked, false);
-  assert.equal(state.status, 'ready');
-  assert.ok((state.warning ?? '').length > 0);
-  assert.match(state.warning ?? '', /更换连接|用英文继续/);
-});
-
-test('P0 redirect: coaching stays available when zh-CN integrity is not fully verified yet', () => {
-  const { describeProviderSendState } = require(providerStatusModulePath);
-
-  const state = describeProviderSendState(
-    {
-      configured: true,
-      apiKeyConfigured: true,
-      model: 'MiniMax-M3',
-      availableModels: ['MiniMax-M3'],
-      modelListStatus: 'ready',
-      lastTestResult: {
-        ok: false,
-        status: 'language_probe_inconclusive',
-        errorCategory: 'language_probe_inconclusive',
-        detail:
-          'Language integrity probe was inconclusive. The provider replied, but it did not preserve the mixed CJK/ASCII probe text exactly enough for Trainer to trust it.',
-        retryable: false,
-        responseLanguage: 'zh-CN',
-      },
-    },
-    'en-US',
-  );
-
-  assert.equal(state.blocked, false);
-  assert.equal(state.status, 'ready');
-  assert.match(state.warning ?? '', /chinese messages are not fully confirmed|test again/i);
-});
-
-test('P0 redirect: zh-CN coaching keeps the inconclusive-integrity warning without blocking', () => {
-  const { describeProviderSendState } = require(providerStatusModulePath);
-
-  const state = describeProviderSendState(
-    {
-      configured: true,
-      apiKeyConfigured: true,
-      model: 'MiniMax-M3',
-      availableModels: ['MiniMax-M3'],
-      modelListStatus: 'ready',
-      lastTestResult: {
-        ok: false,
-        status: 'language_probe_inconclusive',
-        errorCategory: 'language_probe_inconclusive',
-        detail:
-          'Language integrity probe was inconclusive. The provider replied, but it did not preserve the mixed CJK/ASCII probe text exactly enough for Trainer to trust it.',
-        retryable: false,
-        responseLanguage: 'zh-CN',
-      },
-    },
-    'zh-CN',
-  );
-
-  assert.equal(state.blocked, false);
-  assert.equal(state.status, 'ready');
-  assert.ok((state.warning ?? '').length > 0);
-});
+      assert.equal(state.blocked, false);
+      assert.equal(state.status, 'ready');
+      assert.equal(state.warning, undefined);
+    });
+  }
+}
 
 test('P0 redirect: connectivity-failure history reads as a diagnostic warning, not a block', () => {
   const { describeProviderSendState } = require(providerStatusModulePath);

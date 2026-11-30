@@ -14,8 +14,6 @@ export type ProviderHostCopyKey =
   | 'testCheckInterrupted'
   | 'testContextChanged'
   | 'testIncomplete'
-  | 'testLanguageCorruption'
-  | 'testLanguageInconclusive'
   | 'testEmptyReply'
   | 'testRespondedUnusable'
   | 'testUnreachable'
@@ -69,8 +67,6 @@ const providerHostCopyTable: Record<ComposerLanguage, ProviderHostCopyTable> = {
     testMissingKey: '{name} 已保存,但还没有存放 API 密钥。补上密钥后 Trainer 才能工作。',
     testCheckInterrupted: 'Trainer 没能完成这次连接检查,请稍后再试。',
     testIncomplete: '{name} 还缺必要配置。请先保存连接名称、服务地址和模型。',
-    testLanguageCorruption: '{name} 可以连通,但中文消息在到达模型前已损坏。',
-    testLanguageInconclusive: '{name} 可以连通,但中文完整性还没有完全确认。',
     testEmptyReply: '{name} 可以连通,但回复内容无法使用。',
     testRespondedUnusable: '{name} 有响应,但 Trainer 暂时无法使用。',
     testUnreachable: '无法连通 {name}。',
@@ -121,8 +117,6 @@ const providerHostCopyTable: Record<ComposerLanguage, ProviderHostCopyTable> = {
     testMissingKey: '{name} is saved, but no API key is stored yet. Trainer cannot work until you add one.',
     testCheckInterrupted: 'Trainer could not finish the connection check. Try again in a moment.',
     testIncomplete: '{name} is missing required settings. Save the provider name, base URL, and model first.',
-    testLanguageCorruption: '{name} is reachable, but Chinese input was corrupted before the model saw it.',
-    testLanguageInconclusive: '{name} is reachable, but zh-CN integrity is not fully verified yet.',
     testEmptyReply: '{name} is reachable, but the reply was unusable.',
     testRespondedUnusable: '{name} responded, but Trainer still cannot use it yet.',
     testUnreachable: '{name} could not be reached.',
@@ -182,10 +176,6 @@ const providerHostCopyTable: Record<ComposerLanguage, ProviderHostCopyTable> = {
     testCheckInterrupted: 'Trainer no pudo terminar la comprobación de conexión. Inténtalo de nuevo en un momento.',
     testIncomplete:
       'A {name} le faltan ajustes obligatorios. Guarda primero el nombre, la URL base y el modelo.',
-    testLanguageCorruption:
-      '{name} responde, pero el texto en chino se corrompió antes de llegar al modelo.',
-    testLanguageInconclusive:
-      '{name} responde, pero la integridad del chino (zh-CN) aún no está totalmente verificada.',
     testEmptyReply: '{name} responde, pero la respuesta no se puede usar.',
     testRespondedUnusable: '{name} respondió, pero Trainer todavía no puede usarlo.',
     testUnreachable: 'No se pudo conectar con {name}.',
@@ -248,10 +238,6 @@ const providerHostCopyTable: Record<ComposerLanguage, ProviderHostCopyTable> = {
     testCheckInterrupted: "Trainer n'a pas pu terminer la vérification de connexion. Réessayez dans un instant.",
     testIncomplete:
       '{name} manque de réglages requis. Enregistrez d’abord le nom, l’URL de base et le modèle.',
-    testLanguageCorruption:
-      '{name} est joignable, mais le texte chinois a été corrompu avant d’arriver au modèle.',
-    testLanguageInconclusive:
-      '{name} est joignable, mais l’intégrité du chinois (zh-CN) n’est pas encore totalement vérifiée.',
     testEmptyReply: '{name} est joignable, mais la réponse est inutilisable.',
     testRespondedUnusable: '{name} a répondu, mais Trainer ne peut pas encore l’utiliser.',
     testUnreachable: 'Impossible de joindre {name}.',
@@ -318,10 +304,6 @@ const providerHostCopyTable: Record<ComposerLanguage, ProviderHostCopyTable> = {
       'Trainer konnte die Verbindungsprüfung nicht abschließen. Versuchen Sie es gleich noch einmal.',
     testIncomplete:
       '{name} fehlen erforderliche Einstellungen. Speichern Sie zuerst Name, Basis-URL und Modell.',
-    testLanguageCorruption:
-      '{name} ist erreichbar, aber der chinesische Text wurde beschädigt, bevor ihn das Modell sah.',
-    testLanguageInconclusive:
-      '{name} ist erreichbar, aber die chinesische Integrität (zh-CN) ist noch nicht vollständig bestätigt.',
     testEmptyReply: '{name} ist erreichbar, aber die Antwort war unbrauchbar.',
     testRespondedUnusable: '{name} hat geantwortet, aber Trainer kann es noch nicht verwenden.',
     testUnreachable: '{name} konnte nicht erreicht werden.',
@@ -387,10 +369,6 @@ const providerHostCopyTable: Record<ComposerLanguage, ProviderHostCopyTable> = {
     testCheckInterrupted: 'Trainer は接続確認を完了できませんでした。しばらくしてからもう一度お試しください。',
     testIncomplete:
       '{name} には必要な設定が不足しています。先に接続名・ベース URL・モデルを保存してください。',
-    testLanguageCorruption:
-      '{name} に到達できますが、中国語のテキストがモデルに届く前に壊れました。',
-    testLanguageInconclusive:
-      '{name} に到達できますが、中国語 (zh-CN) の整合性はまだ完全には確認されていません。',
     testEmptyReply: '{name} に到達できますが、応答は使用できませんでした。',
     testRespondedUnusable: '{name} は応答しましたが、Trainer はまだ使用できません。',
     testUnreachable: '{name} に接続できませんでした。',
@@ -453,9 +431,6 @@ const providerHostCopyTable: Record<ComposerLanguage, ProviderHostCopyTable> = {
     testCheckInterrupted: 'Trainer가 연결 확인을 마치지 못했습니다. 잠시 후 다시 시도하세요.',
     testIncomplete:
       '{name}에 필수 설정이 없습니다. 연결 이름, 베이스 URL, 모델을 먼저 저장하세요.',
-    testLanguageCorruption: '{name}에 연결되지만, 중국어 텍스트가 모델에 도달하기 전에 손상되었습니다.',
-    testLanguageInconclusive:
-      '{name}에 연결되지만, 중국어(zh-CN) 무결성이 아직 완전히 확인되지 않았습니다.',
     testEmptyReply: '{name}에 연결되지만, 응답을 사용할 수 없습니다.',
     testRespondedUnusable: '{name}이(가) 응답했지만 Trainer가 아직 사용할 수 없습니다.',
     testUnreachable: '{name}에 연결할 수 없습니다.',
@@ -518,10 +493,6 @@ const providerHostCopyTable: Record<ComposerLanguage, ProviderHostCopyTable> = {
     testCheckInterrupted: 'O Trainer não conseguiu concluir a verificação de conexão. Tente novamente em instantes.',
     testIncomplete:
       '{name} está sem configurações obrigatórias. Salve antes o nome, a URL base e o modelo.',
-    testLanguageCorruption:
-      '{name} responde, mas o texto em chinês foi corrompido antes de chegar ao modelo.',
-    testLanguageInconclusive:
-      '{name} responde, mas a integridade do chinês (zh-CN) ainda não está totalmente verificada.',
     testEmptyReply: '{name} responde, mas a resposta não pôde ser usada.',
     testRespondedUnusable: '{name} respondeu, mas o Trainer ainda não consegue usá-lo.',
     testUnreachable: 'Não foi possível conectar a {name}.',
