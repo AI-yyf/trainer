@@ -25,19 +25,10 @@ importScripts('shared.js');
 const TrainerCapture = self.TrainerCapture;
 
 const MENU_IDS = {
-  page: 'trainer-capture-page',
-  link: 'trainer-capture-link',
-  pdfPage: 'trainer-capture-pdf-page',
-  pdfPageLibrary: 'trainer-capture-pdf-page-library',
-  pdfPageDownload: 'trainer-capture-pdf-page-download',
-  pdfLink: 'trainer-capture-pdf-link',
-  pdfLinkLibrary: 'trainer-capture-pdf-link-library',
-  pdfLinkDownload: 'trainer-capture-pdf-link-download',
-  github: 'trainer-capture-github',
-  githubReadme: 'trainer-capture-github-readme',
-  githubDocs: 'trainer-capture-github-docs',
-  githubDownload: 'trainer-capture-github-download',
-  selectionCoach: 'trainer-coach-selection'
+  ask: 'trainer-ask',
+  save: 'trainer-save',
+  archive: 'trainer-archive',
+  archiveLink: 'trainer-archive-link'
 };
 
 const FLUSH_ALARM = 'trainer-capture-flush';
@@ -72,89 +63,36 @@ function dict() {
 async function ensureMenus() {
   await chrome.contextMenus.removeAll();
   const copy = dict();
+  // Three natural actions, one level deep. "Ask" carries a selection into the
+  // side panel; "Save" adds the page or link under the pointer to the library
+  // (a PDF is imported, a GitHub repository as README + structure); "Archive"
+  // downloads the original of a PDF or repository into the library, so it is
+  // offered only where there is one.
   chrome.contextMenus.create({
-    id: MENU_IDS.page,
-    title: copy.menuPage,
-    contexts: ['page']
-  });
-  // PDF (page and link): a submenu carrying both actions — add to the library
-  // stays the base action, download is the additional one (task 二).
-  chrome.contextMenus.create({
-    id: MENU_IDS.pdfPage,
-    title: copy.menuPdfGroup,
-    contexts: ['page'],
-    documentUrlPatterns: PDF_PATTERNS
-  });
-  chrome.contextMenus.create({
-    id: MENU_IDS.pdfPageLibrary,
-    parentId: MENU_IDS.pdfPage,
-    title: copy.menuPdfLibrary,
-    contexts: ['page'],
-    documentUrlPatterns: PDF_PATTERNS
-  });
-  chrome.contextMenus.create({
-    id: MENU_IDS.pdfPageDownload,
-    parentId: MENU_IDS.pdfPage,
-    title: copy.menuPdfDownload,
-    contexts: ['page'],
-    documentUrlPatterns: PDF_PATTERNS
-  });
-  chrome.contextMenus.create({
-    id: MENU_IDS.link,
-    title: copy.menuLink,
-    contexts: ['link']
-  });
-  chrome.contextMenus.create({
-    id: MENU_IDS.pdfLink,
-    title: copy.menuPdfGroup,
-    contexts: ['link'],
-    targetUrlPatterns: PDF_PATTERNS
-  });
-  chrome.contextMenus.create({
-    id: MENU_IDS.pdfLinkLibrary,
-    parentId: MENU_IDS.pdfLink,
-    title: copy.menuPdfLibrary,
-    contexts: ['link'],
-    targetUrlPatterns: PDF_PATTERNS
-  });
-  chrome.contextMenus.create({
-    id: MENU_IDS.pdfLinkDownload,
-    parentId: MENU_IDS.pdfLink,
-    title: copy.menuPdfDownload,
-    contexts: ['link'],
-    targetUrlPatterns: PDF_PATTERNS
-  });
-  chrome.contextMenus.create({
-    id: MENU_IDS.github,
-    title: copy.menuGithubGroup,
-    contexts: ['page'],
-    documentUrlPatterns: GITHUB_PAGE_PATTERNS
-  });
-  chrome.contextMenus.create({
-    id: MENU_IDS.githubReadme,
-    parentId: MENU_IDS.github,
-    title: copy.menuGithubReadme,
-    contexts: ['page'],
-    documentUrlPatterns: GITHUB_PAGE_PATTERNS
-  });
-  chrome.contextMenus.create({
-    id: MENU_IDS.githubDocs,
-    parentId: MENU_IDS.github,
-    title: copy.menuGithubDocs,
-    contexts: ['page'],
-    documentUrlPatterns: GITHUB_PAGE_PATTERNS
-  });
-  chrome.contextMenus.create({
-    id: MENU_IDS.githubDownload,
-    parentId: MENU_IDS.github,
-    title: copy.menuGithubDownload,
-    contexts: ['page'],
-    documentUrlPatterns: GITHUB_PAGE_PATTERNS
-  });
-  chrome.contextMenus.create({
-    id: MENU_IDS.selectionCoach,
-    title: copy.coachMenu,
+    id: MENU_IDS.ask,
+    title: copy.menuAsk,
     contexts: ['selection']
+  });
+  chrome.contextMenus.create({
+    id: MENU_IDS.save,
+    title: copy.menuSave,
+    contexts: ['page', 'link']
+  });
+  // "Archive" has the original of a PDF or a repository, so it is offered only
+  // where there is one. A page and a link are two items: Chrome matches target
+  // patterns against the link (or media source) under the pointer alone, so a
+  // single item carrying them would never show on the page itself.
+  chrome.contextMenus.create({
+    id: MENU_IDS.archive,
+    title: copy.menuArchive,
+    contexts: ['page'],
+    documentUrlPatterns: [...PDF_PATTERNS, ...GITHUB_PAGE_PATTERNS]
+  });
+  chrome.contextMenus.create({
+    id: MENU_IDS.archiveLink,
+    title: copy.menuArchive,
+    contexts: ['link'],
+    targetUrlPatterns: [...PDF_PATTERNS, ...GITHUB_PAGE_PATTERNS]
   });
 }
 
@@ -239,72 +177,44 @@ async function updateBadge() {
 
 // --------------------------------------------------------------- targets ----
 
-const DOWNLOAD_MENU_IDS = new Set([
-  MENU_IDS.pdfPageDownload,
-  MENU_IDS.pdfLinkDownload,
-  MENU_IDS.githubDownload
-]);
-
 function resolveCaptureTarget(menuId, info, tab) {
   const pageUrl = String(info.pageUrl || (tab && tab.url) || '').trim();
   const tabTitle = tab && tab.title ? String(tab.title).trim() : '';
-  const download = DOWNLOAD_MENU_IDS.has(menuId);
-
-  if (menuId === MENU_IDS.link || menuId === MENU_IDS.pdfLinkLibrary || menuId === MENU_IDS.pdfLinkDownload) {
-    const url = String(info.linkUrl || '').trim();
-    if (!TrainerCapture.httpUrlOnly(url)) {
-      return null;
-    }
-    const kind = menuId === MENU_IDS.link ? TrainerCapture.detectKind(url) : 'pdf';
-    return {
-      url,
-      kind,
-      title: String(info.linkText || '').trim() || null,
-      download,
-      source: 'menu-link'
-    };
-  }
-
-  if (!TrainerCapture.httpUrlOnly(pageUrl)) {
+  const archive = menuId === MENU_IDS.archive || menuId === MENU_IDS.archiveLink;
+  if (menuId !== MENU_IDS.save && !archive) {
     return null;
   }
+  const download = archive;
 
-  if (menuId === MENU_IDS.pdfPageLibrary || menuId === MENU_IDS.pdfPageDownload) {
-    if (!TrainerCapture.isPdfUrl(pageUrl)) {
-      return null;
-    }
-    return {
-      url: pageUrl,
-      kind: 'pdf',
-      title: tabTitle || null,
-      download,
-      source: 'menu-pdf'
-    };
+  // A click on a link saves the link; everywhere else the page is the target.
+  const linkUrl = String(info.linkUrl || '').trim();
+  const sourceUrl = linkUrl || pageUrl;
+  if (!TrainerCapture.httpUrlOnly(sourceUrl)) {
+    return null;
   }
-
-  if (
-    menuId === MENU_IDS.githubReadme ||
-    menuId === MENU_IDS.githubDocs ||
-    menuId === MENU_IDS.githubDownload
-  ) {
-    if (!TrainerCapture.githubRepoLabel(pageUrl)) {
+  const kind = TrainerCapture.detectKind(sourceUrl);
+  const isLink = Boolean(linkUrl);
+  const title = isLink
+    ? String(info.linkText || '').trim() || null
+    : tabTitle || null;
+  if (kind === 'github_repo') {
+    if (!TrainerCapture.githubRepoLabel(sourceUrl)) {
       return { invalid: 'github' };
     }
     return {
-      url: pageUrl,
-      kind: 'github_repo',
+      url: sourceUrl,
+      kind,
       title: null,
-      includeDocs: menuId === MENU_IDS.githubDocs,
       download,
-      source: 'menu-github'
+      source: isLink ? 'menu-link' : 'menu-github'
     };
   }
-
   return {
-    url: pageUrl,
-    kind: TrainerCapture.detectKind(pageUrl),
-    title: tabTitle || null,
-    source: 'menu-page'
+    url: sourceUrl,
+    kind,
+    title,
+    download,
+    source: isLink ? 'menu-link' : 'menu-page'
   };
 }
 
@@ -348,7 +258,6 @@ function trainerDedupKey(target) {
   return TrainerCapture.buildDedupKey({
     url: target.url,
     kind: target.kind,
-    includeDocs: target.includeDocs,
     download: target.download,
     targetDir: target.targetDir
   });
@@ -391,16 +300,14 @@ async function runCapture(target, options) {
     kind,
     title: target.title || '',
     selection: target.selection || '',
-    includeDocs: kind === 'github_repo' && target.includeDocs === true,
     download,
     targetDir: download ? String(target.targetDir || '') : ''
   };
 
-  let [auth, history, queue, storedFocusId, storedTargetDir] = await Promise.all([
+  let [auth, history, queue, storedTargetDir] = await Promise.all([
     TrainerCapture.loadAuth(),
     TrainerCapture.loadHistory(),
     TrainerCapture.loadQueue(),
-    TrainerCapture.loadFocusId(),
     TrainerCapture.loadTargetDir()
   ]);
   // A user action must land in the window they are using right now.
@@ -408,6 +315,7 @@ async function runCapture(target, options) {
   if (auto.ok) {
     auth = auto.auth;
   }
+  auth = await usableAuth(auth);
 
   // A right-click download carries no folder of its own: it uses the folder the
   // popup last saved. Resolve it *before* the dedup key, so a menu download and
@@ -416,10 +324,6 @@ async function runCapture(target, options) {
     normalizedTarget.targetDir = storedTargetDir || TrainerCapture.DEFAULT_TARGET_DIR;
   }
   const dedupKey = trainerDedupKey(normalizedTarget);
-  const focusId =
-    target.focusId !== undefined && target.focusId !== null
-      ? String(target.focusId)
-      : storedFocusId;
   const clientCaptureId = TrainerCapture.createClientCaptureId();
 
   const label = TrainerCapture.captureLabel(normalizedTarget) || url;
@@ -460,8 +364,6 @@ async function runCapture(target, options) {
       kind,
       title: normalizedTarget.title,
       selection: normalizedTarget.selection,
-      focusId,
-      includeDocs: normalizedTarget.includeDocs,
       download: normalizedTarget.download,
       targetDir: normalizedTarget.targetDir,
       clientCaptureId,
@@ -507,8 +409,6 @@ async function runCapture(target, options) {
     kind,
     title: normalizedTarget.title,
     selection: normalizedTarget.selection,
-    focusId,
-    includeDocs: normalizedTarget.includeDocs,
     download: normalizedTarget.download,
     targetDir: normalizedTarget.targetDir,
     clientCaptureId,
@@ -588,8 +488,6 @@ async function runCapture(target, options) {
     kind,
     title: normalizedTarget.title,
     selection: normalizedTarget.selection,
-    focusId,
-    includeDocs: normalizedTarget.includeDocs,
     download: normalizedTarget.download,
     targetDir: normalizedTarget.targetDir,
     clientCaptureId,
@@ -645,11 +543,11 @@ async function flushQueue(options) {
 async function flushQueueLocked(options) {
   const settings = options || {};
   const copy = dict();
-  let auth = await TrainerCapture.loadAuth();
+  let auth = await usableAuth(await TrainerCapture.loadAuth());
   if (!auth.credential || !auth.baseUrl) {
     const auto = await ensureAutoPair();
     if (auto.ok) {
-      auth = auto.auth;
+      auth = await usableAuth(auto.auth);
     }
   }
   let queue = await TrainerCapture.loadQueue();
@@ -731,7 +629,6 @@ async function flushQueueLocked(options) {
             url: item.url,
             kind: item.kind,
             title: item.title,
-            includeDocs: item.includeDocs,
             download: item.download,
             targetDir: item.targetDir
           },
@@ -782,7 +679,6 @@ async function flushQueueLocked(options) {
           url: item.url,
           kind: item.kind,
           title: item.title,
-          includeDocs: item.includeDocs,
           download: item.download,
           targetDir: item.targetDir
         },
@@ -947,9 +843,6 @@ function resetAutoPairCache() {
  * zero-code via `/browser/auto-pair`.
  */
 async function redeemBootstrapSeed(candidateUrls) {
-  if (typeof TrainerCapture.readBootstrapPairSeed !== 'function') {
-    return null;
-  }
   const seed = await TrainerCapture.readBootstrapPairSeed();
   if (!seed) {
     return null;
@@ -994,6 +887,74 @@ async function redeemBootstrapSeed(candidateUrls) {
     }
   }
   return null;
+}
+
+// --------------------------------------------------------------- pin ----
+
+/**
+ * The learner can lock this browser to one Trainer project, so the side panel
+ * and every capture stay on it instead of following whichever VS Code window
+ * was focused last. Empty means "follow the focused window" (the default).
+ */
+async function loadPinnedWorkspaceId() {
+  const stored = await chrome.storage.local.get({
+    [TrainerCapture.STORAGE_KEYS.pinnedWorkspaceId]: ''
+  });
+  return String(stored[TrainerCapture.STORAGE_KEYS.pinnedWorkspaceId] || '').trim();
+}
+
+async function savePinnedWorkspaceId(workspaceId, workspaceName) {
+  const value = String(workspaceId || '').trim();
+  await chrome.storage.local.set({
+    [TrainerCapture.STORAGE_KEYS.pinnedWorkspaceId]: value,
+    [TrainerCapture.STORAGE_KEYS.pinnedWorkspaceName]: value ? String(workspaceName || '').trim() : ''
+  });
+  return value;
+}
+
+async function loadPinnedWorkspaceName() {
+  const stored = await chrome.storage.local.get({
+    [TrainerCapture.STORAGE_KEYS.pinnedWorkspaceName]: ''
+  });
+  return String(stored[TrainerCapture.STORAGE_KEYS.pinnedWorkspaceName] || '').trim();
+}
+
+/**
+ * The auth a capture may use. While a project is locked, a pairing with a
+ * different project is never used: the capture waits in the queue instead of
+ * landing somewhere the learner did not choose.
+ */
+async function usableAuth(auth) {
+  const pinnedWorkspaceId = await loadPinnedWorkspaceId();
+  if (!pinnedWorkspaceId || String(auth.workspaceId || '') === pinnedWorkspaceId) {
+    return auth;
+  }
+  return { baseUrl: '', credential: '', workspaceId: pinnedWorkspaceId, workspaceFocusAt: 0 };
+}
+
+/** The Trainer windows open right now, most recently focused first. */
+async function listProjects() {
+  const existing = await TrainerCapture.loadAuth();
+  const discovered = await TrainerCapture.discoverSidecar({ storedBaseUrl: existing.baseUrl });
+  const urls = Array.isArray(discovered.baseUrls) ? discovered.baseUrls : [];
+  const candidates = urls.length
+    ? (await Promise.all(urls.map((baseUrl) => TrainerCapture.fetchAutoPairCandidate(baseUrl)))).filter(Boolean)
+    : [];
+  const newestFocus = candidates.reduce((newest, candidate) => Math.max(newest, candidate.focusAt || 0), 0);
+  const seen = new Set();
+  const projects = [];
+  for (const candidate of TrainerCapture.rankAutoPairCandidates(candidates)) {
+    if (seen.has(candidate.workspaceId)) {
+      continue;
+    }
+    seen.add(candidate.workspaceId);
+    projects.push({
+      workspaceId: candidate.workspaceId,
+      workspaceName: candidate.workspaceName || candidate.workspaceId,
+      focused: newestFocus > 0 && (candidate.focusAt || 0) === newestFocus
+    });
+  }
+  return { existing, projects };
 }
 
 /**
@@ -1071,8 +1032,34 @@ async function ensureAutoPair(options) {
       ).filter(Boolean);
       ranked = TrainerCapture.rankAutoPairCandidates(candidates);
     }
+    const pinnedWorkspaceId = await loadPinnedWorkspaceId();
+    const pinnedCandidates = pinnedWorkspaceId
+      ? ranked.filter((candidate) => candidate.workspaceId === pinnedWorkspaceId)
+      : [];
     let candidateUrls = discoveredUrls;
-    if (existing.credential && existing.baseUrl) {
+    if (pinnedWorkspaceId) {
+      // Locked: the pinned project's window is the only candidate (the
+      // instance this browser already used first). A window that was
+      // focused more recently never takes over.
+      const alreadyWithPinned = Boolean(
+        existing.credential &&
+        existing.workspaceId === pinnedWorkspaceId &&
+        pinnedCandidates.some((candidate) => candidate.baseUrl === existing.baseUrl)
+      );
+      if (alreadyWithPinned) {
+        // Already paired with the pinned project's sidecar, and it is up:
+        // keep that pairing. Every capture asks afresh (force), and pairing
+        // again each time minted a new credential per capture — which
+        // re-bootstrapped every open panel and reopened its event stream.
+        return { ok: true, auth: existing };
+      }
+      candidateUrls = [
+        ...(existing.baseUrl && pinnedCandidates.some((candidate) => candidate.baseUrl === existing.baseUrl)
+          ? [existing.baseUrl]
+          : []),
+        ...pinnedCandidates.map((candidate) => candidate.baseUrl)
+      ].filter((url, index, all) => all.indexOf(url) === index);
+    } else if (existing.credential && existing.baseUrl) {
       const existingReachable = discoveredUrls.includes(existing.baseUrl);
       const current = ranked.find((candidate) =>
         candidate.baseUrl === existing.baseUrl && candidate.workspaceId === existing.workspaceId);
@@ -1134,6 +1121,19 @@ async function ensureAutoPair(options) {
         pairingNeededUrl = pairingNeededUrl || baseUrl;
       }
     }
+    if (pinnedWorkspaceId) {
+      // The lock holds even while the pinned project's window is closed:
+      // no other window and no bootstrap seed stands in for it.
+      if (existing.credential && existing.baseUrl && existing.workspaceId === pinnedWorkspaceId) {
+        return { ok: true, auth: existing, pinnedMissing: pinnedCandidates.length === 0 };
+      }
+      if (pairingNeededUrl) {
+        await rememberPairingNeededUrl(pairingNeededUrl);
+        return { ok: false, needsPairing: true, pairingBaseUrl: pairingNeededUrl, message: dict().pairCodeHint };
+      }
+      await recordConnection('offline');
+      return { ok: false, message: dict().autoPairFailed, pinnedMissing: true };
+    }
     if (existing.credential && existing.baseUrl) {
       return { ok: true, auth: existing };
     }
@@ -1174,9 +1174,7 @@ async function ensureAutoPair(options) {
  * so every later connection is zero-code.
  */
 async function pairWithCode(rawCode) {
-  const secret = TrainerCapture.normalizePairSecret
-    ? TrainerCapture.normalizePairSecret(rawCode)
-    : TrainerCapture.normalizePairCode(rawCode);
+  const secret = TrainerCapture.normalizePairSecret(rawCode);
   if (!secret) {
     return { ok: false, reason: 'invalid_code', message: dict().pairInvalidCode };
   }
@@ -1237,13 +1235,12 @@ async function buildState() {
       auth = auto.auth;
     }
   }
-  const [cached, queue, drafts, history, focusId, targetDir, notice, connection, storedWorkspaceName] =
+  const [cached, queue, drafts, history, targetDir, notice, connection, storedWorkspaceName] =
     await Promise.all([
       TrainerCapture.loadStatusCache(),
       TrainerCapture.loadQueue(),
       TrainerCapture.loadDraftQueue(),
       TrainerCapture.loadHistory(),
-      TrainerCapture.loadFocusId(),
       TrainerCapture.loadTargetDir(),
       TrainerCapture.loadNotice(),
       TrainerCapture.loadConnection(),
@@ -1263,6 +1260,8 @@ async function buildState() {
     paired,
     needsPairing,
     autoPairDisabled,
+    pinnedWorkspaceId: await loadPinnedWorkspaceId(),
+    pinnedWorkspaceName: await loadPinnedWorkspaceName(),
     // 'connected' is only asserted from an actual sidecar answer.
     connected: paired && connection === 'ok',
     offline: !paired || connection === 'offline',
@@ -1276,8 +1275,6 @@ async function buildState() {
     // The sidecar owns the download target: the library folder that belongs
     // to this project. The popup never types a path.
     downloadTarget: (cached && cached.downloadTarget) || '',
-    focusOptions: cached.focusOptions,
-    focusId,
     targetDir: targetDir || TrainerCapture.DEFAULT_TARGET_DIR,
     queueCount: queue.length + drafts.length,
     queue: queue.slice(),
@@ -1424,35 +1421,6 @@ async function revokePairing() {
 }
 
 /** Queue manager: drop one pending capture (task 三). */
-async function removeQueueEntry(clientCaptureId) {
-  const id = String(clientCaptureId || '').trim();
-  if (!id) {
-    return { ok: false, message: dict().queueNothing };
-  }
-  const next = await withQueueLock(async () => {
-    const queue = TrainerCapture.removeQueueItem(await TrainerCapture.loadQueue(), id);
-    const drafts = TrainerCapture.dequeueDraft(await TrainerCapture.loadDraftQueue(), id);
-    await TrainerCapture.saveQueue(queue);
-    await TrainerCapture.saveDraftQueue(drafts);
-    return { queue, drafts };
-  });
-  await updateBadge();
-  return {
-    ok: true,
-    remaining: next.queue.length + next.drafts.length,
-    state: await buildState()
-  };
-}
-
-async function clearQueueEntries() {
-  await withQueueLock(async () => {
-    await TrainerCapture.saveQueue([]);
-    await TrainerCapture.saveDraftQueue([]);
-  });
-  await updateBadge();
-  return { ok: true, remaining: 0, state: await buildState() };
-}
-
 async function queueCoachDraft(payload, workspaceId) {
   const copy = dict();
   const item = TrainerCapture.createDraftQueueItem({
@@ -1483,6 +1451,78 @@ async function queueCoachDraft(payload, workspaceId) {
   return { status: 'queued', message, queueLength: enqueued.queue.length };
 }
 
+/**
+ * Ask the coach about a selection: the text is staged as the side panel's
+ * pending question and the panel opens on the page it came from. The learner
+ * sees it as a reference they can drop, and it is attached to their next
+ * message. Where the panel cannot be opened, the selection still reaches the
+ * coach through the composer draft.
+ */
+async function askCoach(info, tab) {
+  const copy = dict();
+  const selection = String(info.selectionText || '').trim();
+  const pageUrl = String(info.pageUrl || (tab && tab.url) || '');
+  if (!selection) {
+    await notifyResult(copy.notifyDraftTitle, copy.coachEmptySelection, '');
+    return { status: 'failed', message: copy.coachEmptySelection };
+  }
+  const opened = await stageQuestionAndOpenPanel({
+    selection,
+    url: pageUrl,
+    title: tab && tab.title ? String(tab.title) : '',
+    tabId: tab && Number.isInteger(tab.id) ? tab.id : undefined
+  });
+  if (opened) {
+    return { status: 'staged' };
+  }
+  // The panel could not open, so the question goes out as a draft instead. The
+  // staged copy must not wait an hour to resurface as a reference to a
+  // question that was already asked.
+  await chrome.storage.local.remove(TrainerCapture.STORAGE_KEYS.pendingQuestion);
+  return coachDraft(info, tab);
+}
+
+async function stageQuestionAndOpenPanel(question) {
+  await chrome.storage.local.set({
+    [TrainerCapture.STORAGE_KEYS.pendingQuestion]: {
+      ...question,
+      sourceKind: TrainerCapture.detectKind(question.url),
+      stagedAt: Date.now()
+    }
+  });
+  if (!question.tabId || !chrome.sidePanel || typeof chrome.sidePanel.open !== 'function') {
+    return false;
+  }
+  try {
+    await chrome.sidePanel.setOptions({
+      tabId: question.tabId,
+      path: 'sidepanel/sidepanel.html',
+      enabled: true
+    });
+    await chrome.sidePanel.open({ tabId: question.tabId });
+    return true;
+  } catch (_error) {
+    // sidePanel.open needs a user gesture; a stale tab or a scripted call
+    // lands here and the staged question waits for the next panel open.
+    return false;
+  }
+}
+
+/** The panel takes the staged question once; a question older than an hour is dropped. */
+async function takePendingQuestion() {
+  const key = TrainerCapture.STORAGE_KEYS.pendingQuestion;
+  const stored = await chrome.storage.local.get({ [key]: null });
+  const question = stored[key];
+  await chrome.storage.local.remove(key);
+  if (!question || typeof question !== 'object' || !String(question.selection || '').trim()) {
+    return null;
+  }
+  if (!question.stagedAt || Date.now() - Number(question.stagedAt) > 60 * 60 * 1000) {
+    return null;
+  }
+  return question;
+}
+
 async function coachDraft(info, tab) {
   const copy = dict();
   const selection = String(info.selectionText || '').trim();
@@ -1496,6 +1536,7 @@ async function coachDraft(info, tab) {
   if (auto.ok) {
     auth = auto.auth;
   }
+  auth = await usableAuth(auth);
   const pageUrl = String(info.pageUrl || (tab && tab.url) || '');
   const payload = TrainerCapture.buildCoachDraftPayload({
     selection,
@@ -1540,8 +1581,8 @@ async function coachDraft(info, tab) {
 
 async function handleMenuClick(info, tab) {
   const menuId = String(info.menuItemId || '');
-  if (menuId === MENU_IDS.selectionCoach) {
-    await coachDraft(info, tab);
+  if (menuId === MENU_IDS.ask) {
+    await askCoach(info, tab);
     return;
   }
   const target = resolveCaptureTarget(menuId, info, tab);
@@ -1618,36 +1659,59 @@ const MESSAGE_HANDLERS = {
     };
   },
   'trainer:refresh': async () => ({ ok: true, state: await refreshState() }),
-  'trainer:send-tab-context': async (message) => {
-    const { tabId, url } = message;
-    const copy = dict();
-    if (!Number.isInteger(tabId) || typeof url !== 'string' || !TrainerCapture.httpUrlOnly(url)) {
-      return { status: 'failed', message: copy.captureNoUrl };
+  // The side panel's project list: every Trainer window open right now.
+  'trainer:projects': async () => {
+    const { existing, projects } = await listProjects();
+    const connection = await TrainerCapture.loadConnection();
+    return {
+      ok: true,
+      projects,
+      pinnedWorkspaceId: await loadPinnedWorkspaceId(),
+      pinnedWorkspaceName: await loadPinnedWorkspaceName(),
+      activeWorkspaceId: existing.credential && existing.baseUrl ? existing.workspaceId : '',
+      workspaceName: (await TrainerCapture.loadWorkspaceName()) || '',
+      connected: Boolean(existing.credential && existing.baseUrl && connection === 'ok'),
+      paired: Boolean(existing.credential && existing.baseUrl)
+    };
+  },
+  // Lock this browser to one project ('' goes back to following the focused
+  // window). Locking to another project drops that pairing at once, so
+  // nothing is sent to the project the learner just left.
+  'trainer:pin-project': async (message) => {
+    const workspaceId = String((message && message.workspaceId) || '').trim();
+    const existing = await TrainerCapture.loadAuth();
+    if (workspaceId && existing.workspaceId !== workspaceId) {
+      await TrainerCapture.clearAuth();
+      resetAutoPairCache();
     }
-    const tab = await chrome.tabs.get(tabId).catch(() => undefined);
-    if (!tab?.active || tab.url !== url) {
-      return { status: 'failed', message: copy.askPanelPageChanged };
-    }
-    // On-demand webpage selection extraction via chrome.scripting.executeScript
-    // (zero persistent content-script overhead on regular web pages).
-    const context = await extractTabSelectionOnDemand(tabId, url);
-    const current = await chrome.tabs.get(tabId).catch(() => undefined);
-    if (!current?.active || current.url !== url) {
-      return { status: 'failed', message: copy.askPanelPageChanged };
-    }
-    const source = new URL(url);
-    if (!source.hash && typeof context?.anchor === 'string' && context.anchor) {
-      source.hash = encodeURIComponent(context.anchor);
-    }
-    return coachDraft(
-      {
-        selectionText: typeof context?.selection === 'string' ? context.selection : '',
-        pageContext: true,
-        pageUrl: source.href,
-        question: typeof message.question === 'string' ? message.question : ''
-      },
-      tab
+    await savePinnedWorkspaceId(
+      workspaceId,
+      // The name comes from the window list; a lock on the project already
+      // paired keeps the name that pairing stored.
+      String((message && message.workspaceName) || '') ||
+        (existing.workspaceId === workspaceId ? await TrainerCapture.loadWorkspaceName() : '')
     );
+    const result = workspaceId ? await ensureAutoPair({ force: true }) : { ok: true };
+    return {
+      ok: true,
+      pairedToPinned: Boolean(workspaceId && result.ok && result.auth && result.auth.workspaceId === workspaceId),
+      needsPairing: result.needsPairing === true,
+      state: await buildState()
+    };
+  },
+  // Follow the VS Code window that was focused last (the default while no
+  // project is locked). The panel asks for this when it opens.
+  'trainer:follow-focus': async () => {
+    if (await loadPinnedWorkspaceId()) {
+      return { ok: true, changed: false, pinned: true };
+    }
+    const before = await TrainerCapture.loadAuth();
+    const result = await ensureAutoPair({ force: true });
+    const after = await TrainerCapture.loadAuth();
+    return {
+      ok: result.ok,
+      changed: Boolean(after.workspaceId && after.workspaceId !== before.workspaceId)
+    };
   },
   'trainer:extract-tab-context': async (message) => {
     const { tabId, url } = message || {};
@@ -1706,30 +1770,16 @@ const MESSAGE_HANDLERS = {
       url: message.url,
       kind,
       title: message.title || '',
-      includeDocs: message.includeDocs === true,
       captureMode: typeof message.captureMode === 'string' ? message.captureMode : undefined,
       download,
       targetDir: download ? String(message.targetDir || '') : ''
     });
   },
-  'trainer:flush': async () => {
-    const result = await flushQueue({ notify: true, allowUnscopedBind: true });
-    return Object.assign({}, result, { state: await buildState() });
-  },
-  'trainer:queue-remove': async (message) => removeQueueEntry(message && message.clientCaptureId),
-  'trainer:queue-clear': async () => clearQueueEntries(),
   'trainer:revoke': async () => revokePairing(),
-  'trainer:set-focus': async (message) => {
-    const focusId = await TrainerCapture.saveFocusId(message.focusId);
-    return { ok: true, focusId };
-  },
-  'trainer:set-target-dir': async (message) => {
-    const raw = message && message.targetDir !== undefined ? String(message.targetDir) : '';
-    if (!TrainerCapture.targetDirIsValid(raw)) {
-      return { ok: false, invalid: true, message: dict().downloadInvalidFolder };
-    }
-    const targetDir = await TrainerCapture.saveTargetDir(raw);
-    return { ok: true, targetDir };
+  // The side panel takes the selection a context menu or shortcut staged.
+  'trainer:take-pending-question': async () => {
+    const question = await takePendingQuestion();
+    return { ok: true, question };
   },
   'trainer:open': async (message) => ({ ok: await openDeepLink(message.url) }),
   'trainer:pdf-capture': async (message) =>
@@ -1800,3 +1850,90 @@ chrome.runtime.onStartup.addListener(() => {
 // so make sure the periodic flush and the badge state exist either way.
 void ensureAlarm();
 void updateBadge();
+
+// -------------------------------------------------------------- command ----
+
+/**
+ * One shortcut (Alt+Shift+T by default): open the side panel on the page being
+ * read, or close it when it is already open. A selection on the page is read
+ * on the way in and staged as the pending question, so a highlighted passage
+ * is a question the moment the panel appears.
+ */
+// The tab whose panel this shortcut last opened. It lives in session storage,
+// not in a variable: the worker is discarded after half a minute of idleness and
+// the next press must still know the panel is already open.
+const SIDE_PANEL_TAB_KEY = 'trainerCapture.sidePanelTab';
+
+async function rememberSidePanelTab(tabId) {
+  try {
+    if (tabId === null) {
+      await chrome.storage.session.remove(SIDE_PANEL_TAB_KEY);
+    } else {
+      await chrome.storage.session.set({ [SIDE_PANEL_TAB_KEY]: tabId });
+    }
+  } catch (_error) {
+    // Unreachable outside a real browser; the panel itself is unaffected.
+  }
+}
+
+async function recallSidePanelTab() {
+  try {
+    const stored = await chrome.storage.session.get({ [SIDE_PANEL_TAB_KEY]: null });
+    const tabId = stored[SIDE_PANEL_TAB_KEY];
+    return Number.isInteger(tabId) ? tabId : null;
+  } catch (_error) {
+    return null;
+  }
+}
+
+async function toggleSidePanel() {
+  const tab = await activeTab();
+  if (!tab || !Number.isInteger(tab.id) || !chrome.sidePanel) {
+    return;
+  }
+  const openFor = await recallSidePanelTab();
+  if (openFor === tab.id && typeof chrome.sidePanel.close === 'function') {
+    let closed = true;
+    try {
+      await chrome.sidePanel.close({ tabId: tab.id });
+    } catch (_error) {
+      // The learner closed it by hand since: open it again below.
+      closed = false;
+    }
+    if (closed) {
+      await rememberSidePanelTab(null);
+      return;
+    }
+  }
+  const url = String(tab.url || '');
+  const selection = TrainerCapture.httpUrlOnly(url)
+    ? String((await extractTabSelectionOnDemand(tab.id, url))?.selection || '').trim()
+    : '';
+  if (selection) {
+    await chrome.storage.local.set({
+      [TrainerCapture.STORAGE_KEYS.pendingQuestion]: {
+        selection,
+        url,
+        title: String(tab.title || ''),
+        sourceKind: TrainerCapture.detectKind(url),
+        stagedAt: Date.now()
+      }
+    });
+  }
+  try {
+    await chrome.sidePanel.setOptions({ tabId: tab.id, path: 'sidepanel/sidepanel.html', enabled: true });
+    await chrome.sidePanel.open({ tabId: tab.id });
+    await rememberSidePanelTab(tab.id);
+  } catch (_error) {
+    // The command may arrive without the gesture Chrome requires; nothing is lost:
+    // a staged selection waits for the next panel open.
+  }
+}
+
+if (chrome.commands && typeof chrome.commands.onCommand !== 'undefined') {
+  chrome.commands.onCommand.addListener((command) => {
+    if (command === 'toggle-side-panel') {
+      void toggleSidePanel();
+    }
+  });
+}

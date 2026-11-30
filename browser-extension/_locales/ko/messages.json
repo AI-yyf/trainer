@@ -6,5 +6,9 @@
   "appDescription": {
     "message": "현재 페이지, PDF, GitHub 리포지토리를 클릭 한 번으로 Trainer 라이브러리에 추가하거나 프로젝트 폴더로 다운로드합니다. 설정 없는 페어링, 오프라인 대기열, 선택한 텍스트에 대한 코치 질문을 지원합니다. 로컬 Trainer sidecar와만 통신하는 순수 데이터 채널입니다.",
     "description": "브라우저에 표시되는 설명."
+  },
+  "toggleSidePanel": {
+    "message": "Trainer 사이드 패널을 열거나 닫습니다. 선택한 문단이 질문이 됩니다.",
+    "description": "Description of the keyboard command that toggles the side panel."
   }
 }

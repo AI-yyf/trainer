@@ -220,6 +220,12 @@ input[aria-invalid="true"] { outline-color: var(--danger); }
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* The capture's destination project sits tight under the capture row. */
+.dl__target--destination {
+  flex: none;
+  margin: -4px 0 0;
+  padding-inline-start: 2px;
+}
 
 /* -------------------------------------------------------------- feedback */
 

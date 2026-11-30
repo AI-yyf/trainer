@@ -23,6 +23,7 @@ const TrainerCapture = self.TrainerCapture;
 const elements = {
   capturePanel: document.getElementById('capture-panel'),
   pageLine: document.getElementById('page-line'),
+  destination: document.getElementById('capture-destination'),
   capturePage: document.getElementById('capture-page'),
   captureResult: document.getElementById('capture-result'),
   downloadBlock: document.getElementById('download-block'),
@@ -188,6 +189,17 @@ function renderState(state) {
   // The sidecar owns the destination: the library folder that belongs to this
   // project. The popup only shows it.
   elements.downloadTarget.textContent = String((state && state.downloadTarget) || '');
+
+  // Which project a capture lands in. A locked browser says so, because it
+  // will not follow the VS Code window the learner is in right now.
+  const pinned = Boolean(state && state.pinnedWorkspaceId);
+  const project = String(
+    (state && (pinned ? state.pinnedWorkspaceName : state.workspaceName)) || ''
+  ).trim();
+  elements.destination.hidden = !project;
+  elements.destination.textContent = project
+    ? t(pinned ? 'captureDestinationLocked' : 'captureDestination', { name: project })
+    : '';
 
   if (state && state.notice) {
     elements.notice.hidden = false;

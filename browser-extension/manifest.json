@@ -12,10 +12,19 @@
     "storage",
     "alarms",
     "notifications",
-    "sidePanel"
+    "sidePanel",
+    "commands"
   ],
   "side_panel": {
     "default_path": "sidepanel/sidepanel.html"
+  },
+  "commands": {
+    "toggle-side-panel": {
+      "suggested_key": {
+        "default": "Alt+Shift+T"
+      },
+      "description": "__MSG_toggleSidePanel__"
+    }
   },
   "host_permissions": [
     "http://127.0.0.1/*",

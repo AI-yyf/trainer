@@ -6,5 +6,9 @@
   "appDescription": {
     "message": "Ajoutez la page actuelle, un PDF ou un dépôt GitHub à la bibliothèque Trainer en un clic, ou téléchargez-le dans le dossier du projet : association sans configuration, file d’attente hors ligne et questions au coach sur la sélection. Canal de données uniquement, réservé au sidecar Trainer local.",
     "description": "Description affichée par le navigateur."
+  },
+  "toggleSidePanel": {
+    "message": "Ouvrir ou fermer le panneau latéral Trainer ; le passage sélectionné devient votre question.",
+    "description": "Description of the keyboard command that toggles the side panel."
   }
 }

@@ -6,5 +6,9 @@
   "appDescription": {
     "message": "Añade la página actual, un PDF o un repositorio de GitHub a la biblioteca de Trainer con un clic, o descárgalo en la carpeta del proyecto: emparejamiento sin configuración, cola sin conexión y preguntas al entrenador sobre el texto seleccionado. Canal solo de datos: habla únicamente con el sidecar local de Trainer.",
     "description": "Descripción que muestra el navegador."
+  },
+  "toggleSidePanel": {
+    "message": "Abrir o cerrar el panel lateral de Trainer; el pasaje seleccionado se convierte en tu pregunta.",
+    "description": "Description of the keyboard command that toggles the side panel."
   }
 }

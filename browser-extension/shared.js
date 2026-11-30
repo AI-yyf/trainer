@@ -70,9 +70,13 @@
     draftQueue: 'trainerCapture.draftQueue',
     workspaceName: 'trainerCapture.workspaceName',
     autoPairDisabled: 'trainerCapture.autoPairDisabled',
-    focusId: 'trainerCapture.focusId',
+    pendingQuestion: 'trainerCapture.pendingQuestion',
     workspaceId: 'trainerCapture.workspaceId',
     workspaceFocusAt: 'trainerCapture.workspaceFocusAt',
+    // The project this browser is locked to ('' = follow the focused window).
+    pinnedWorkspaceId: 'trainerCapture.pinnedWorkspaceId',
+    // Its display name, so the lock can be named while its window is closed.
+    pinnedWorkspaceName: 'trainerCapture.pinnedWorkspaceName',
     targetDir: 'trainerCapture.targetDir',
     connection: 'trainerCapture.connection',
     statusCache: 'trainerCapture.statusCache',
@@ -186,6 +190,8 @@
       openTrainer: '打开 Trainer',
       close: '关闭',
       captureHeading: '加入资料库',
+      captureDestination: '收录到 {name}',
+      captureDestinationLocked: '收录到 {name} · 已锁定',
       capturePage: '将当前页面加入资料库',      
       scanQr: '读取二维码',
       
@@ -285,12 +291,9 @@
       kindPdf: 'PDF',
       kindGithub: 'GitHub 仓库',
       kindUnknown: '来源',
-      menuPage: '加入 Trainer 资料库',
-      menuLink: '加入资料库（链接）',
-      menuGithubGroup: '加入资料库（GitHub 仓库）',
-      menuGithubReadme: '加入资料库（README+结构）',
-      menuGithubDocs: '加入资料库（含 docs/）',
-      coachMenu: '问 Trainer 教练',
+      menuAsk: '问 Trainer',
+      menuSave: '收录到学习资料库',
+      menuArchive: '归档 PDF / 仓库文档',
       captureSuccess: '已加入资料库：{title}',
       captureDeduped: '已在资料库：{title}',
       captureDuplicateLocal: '已在资料库（本地记录）：{title}',
@@ -326,10 +329,6 @@
       pdfNeedsPair: '请先配对',
       pdfFailed: '失败，点击重试',
       // Download-to-project-folder entries (task 二).
-      menuPdfGroup: 'PDF 选项',
-      menuPdfLibrary: '加入资料库（PDF）',
-      menuPdfDownload: '下载 PDF 到资料库',
-      menuGithubDownload: '下载项目到资料库',
       downloadHeading: '下载到资料库',
       downloadLabel: '目标文件夹',
       downloadAction: '下载到资料库',
@@ -390,6 +389,8 @@
       openTrainer: 'Open Trainer',
       close: 'Close',
       captureHeading: 'Add to library',
+      captureDestination: 'Goes to {name}',
+      captureDestinationLocked: 'Goes to {name} · locked',
       capturePage: 'Add this page to the library',
       scanQr: 'Read the QR code',
       
@@ -437,12 +438,9 @@
       kindPdf: 'PDF',
       kindGithub: 'GitHub repo',
       kindUnknown: 'Source',
-      menuPage: 'Add to Trainer library',
-      menuLink: 'Add to library (link)',
-      menuGithubGroup: 'Add to library (GitHub repo)',
-      menuGithubReadme: 'Add to library (README + structure)',
-      menuGithubDocs: 'Add to library (with docs/)',
-      coachMenu: 'Ask the Trainer coach',
+      menuAsk: 'Ask Trainer',
+      menuSave: 'Save to learning library',
+      menuArchive: 'Archive PDF / repository files',
       captureSuccess: 'Added to the library: {title}',
       captureDeduped: 'Already in the library: {title}',
       captureDuplicateLocal: 'Already in your library (local record): {title}',
@@ -478,10 +476,6 @@
       pdfNeedsPair: 'Pair first',
       pdfFailed: 'Failed — click to retry',
       // Download-to-project-folder entries (task 二).
-      menuPdfGroup: 'PDF actions',
-      menuPdfLibrary: 'Add to library (PDF)',
-      menuPdfDownload: 'Download PDF to library',
-      menuGithubDownload: 'Download repo to library',
       downloadHeading: 'Download to library',
       downloadLabel: 'Target folder',
       downloadAction: 'Download to library',
@@ -542,6 +536,8 @@
       openTrainer: 'Abrir Trainer',
       close: 'Cerrar',
       captureHeading: 'Añadir a la biblioteca',
+      captureDestination: 'Se guarda en {name}',
+      captureDestinationLocked: 'Se guarda en {name} · fijado',
       capturePage: 'Añadir esta página a la biblioteca',
       scanQr: 'Leer el código QR',
       
@@ -589,12 +585,9 @@
       kindPdf: 'PDF',
       kindGithub: 'Repositorio de GitHub',
       kindUnknown: 'Origen',
-      menuPage: 'Añadir a la biblioteca de Trainer',
-      menuLink: 'Añadir a la biblioteca (enlace)',
-      menuGithubGroup: 'Añadir a la biblioteca (repositorio de GitHub)',
-      menuGithubReadme: 'Añadir a la biblioteca (README + estructura)',
-      menuGithubDocs: 'Añadir a la biblioteca (con docs/)',
-      coachMenu: 'Preguntar al entrenador de Trainer',
+      menuAsk: 'Preguntar a Trainer',
+      menuSave: 'Guardar en la biblioteca de aprendizaje',
+      menuArchive: 'Archivar PDF / archivos del repositorio',
       captureSuccess: 'Añadido a la biblioteca: {title}',
       captureDeduped: 'Ya está en la biblioteca: {title}',
       captureDuplicateLocal: 'Ya está en tu biblioteca (registro local): {title}',
@@ -630,10 +623,6 @@
       pdfNeedsPair: 'Empareja primero',
       pdfFailed: 'Error; haz clic para reintentar',
       // Download-to-project-folder entries (task 二).
-      menuPdfGroup: 'Acciones de PDF',
-      menuPdfLibrary: 'Añadir a la biblioteca (PDF)',
-      menuPdfDownload: 'Descargar el PDF a la biblioteca',
-      menuGithubDownload: 'Descargar el repositorio a la biblioteca',
       downloadHeading: 'Descargar a la biblioteca',
       downloadLabel: 'Carpeta de destino',
       downloadAction: 'Descargar a la biblioteca',
@@ -694,6 +683,8 @@
       openTrainer: 'Ouvrir Trainer',
       close: 'Fermer',
       captureHeading: 'Ajouter à la bibliothèque',
+      captureDestination: 'Vers {name}',
+      captureDestinationLocked: 'Vers {name} · verrouillé',
       capturePage: 'Ajouter cette page à la bibliothèque',
       scanQr: 'Lire le code QR',
       
@@ -741,12 +732,9 @@
       kindPdf: 'PDF',
       kindGithub: 'Dépôt GitHub',
       kindUnknown: 'Source',
-      menuPage: 'Ajouter à la bibliothèque Trainer',
-      menuLink: 'Ajouter à la bibliothèque (lien)',
-      menuGithubGroup: 'Ajouter à la bibliothèque (dépôt GitHub)',
-      menuGithubReadme: 'Ajouter à la bibliothèque (README + structure)',
-      menuGithubDocs: 'Ajouter à la bibliothèque (avec docs/)',
-      coachMenu: 'Demander au coach Trainer',
+      menuAsk: 'Demander à Trainer',
+      menuSave: 'Enregistrer dans la bibliothèque d’apprentissage',
+      menuArchive: 'Archiver le PDF / les fichiers du dépôt',
       captureSuccess: 'Ajouté à la bibliothèque : {title}',
       captureDeduped: 'Déjà dans la bibliothèque : {title}',
       captureDuplicateLocal: 'Déjà dans votre bibliothèque (enregistrement local) : {title}',
@@ -782,10 +770,6 @@
       pdfNeedsPair: 'Associez d’abord',
       pdfFailed: 'Échec — cliquez pour réessayer',
       // Download-to-project-folder entries (task 二).
-      menuPdfGroup: 'Actions PDF',
-      menuPdfLibrary: 'Ajouter à la bibliothèque (PDF)',
-      menuPdfDownload: 'Télécharger le PDF dans la bibliothèque',
-      menuGithubDownload: 'Télécharger le dépôt dans la bibliothèque',
       downloadHeading: 'Télécharger dans la bibliothèque',
       downloadLabel: 'Dossier de destination',
       downloadAction: 'Télécharger dans la bibliothèque',
@@ -846,6 +830,8 @@
       openTrainer: 'Trainer öffnen',
       close: 'Schließen',
       captureHeading: 'Zur Bibliothek hinzufügen',
+      captureDestination: 'Nach {name}',
+      captureDestinationLocked: 'Nach {name} · festgelegt',
       capturePage: 'Diese Seite zur Bibliothek hinzufügen',
       scanQr: 'QR-Code lesen',
       
@@ -893,12 +879,9 @@
       kindPdf: 'PDF',
       kindGithub: 'GitHub-Repository',
       kindUnknown: 'Quelle',
-      menuPage: 'Zur Trainer-Bibliothek hinzufügen',
-      menuLink: 'Zur Bibliothek hinzufügen (Link)',
-      menuGithubGroup: 'Zur Bibliothek hinzufügen (GitHub-Repository)',
-      menuGithubReadme: 'Zur Bibliothek hinzufügen (README + Struktur)',
-      menuGithubDocs: 'Zur Bibliothek hinzufügen (mit docs/)',
-      coachMenu: 'Trainer-Coach fragen',
+      menuAsk: 'Trainer fragen',
+      menuSave: 'In die Lernbibliothek aufnehmen',
+      menuArchive: 'PDF / Repository-Dateien archivieren',
       captureSuccess: 'Zur Bibliothek hinzugefügt: {title}',
       captureDeduped: 'Bereits in der Bibliothek: {title}',
       captureDuplicateLocal: 'Bereits in deiner Bibliothek (lokaler Eintrag): {title}',
@@ -934,10 +917,6 @@
       pdfNeedsPair: 'Zuerst koppeln',
       pdfFailed: 'Fehlgeschlagen – zum Wiederholen klicken',
       // Download-to-project-folder entries (task 二).
-      menuPdfGroup: 'PDF-Aktionen',
-      menuPdfLibrary: 'Zur Bibliothek hinzufügen (PDF)',
-      menuPdfDownload: 'PDF in die Bibliothek laden',
-      menuGithubDownload: 'Repository in die Bibliothek laden',
       downloadHeading: 'In die Bibliothek laden',
       downloadLabel: 'Zielordner',
       downloadAction: 'In die Bibliothek laden',
@@ -998,6 +977,8 @@
       openTrainer: 'Trainer を開く',
       close: '閉じる',
       captureHeading: 'ライブラリに追加',
+      captureDestination: '{name} に収録',
+      captureDestinationLocked: '{name} に収録 · ロック中',
       capturePage: 'このページをライブラリに追加',
       scanQr: 'QRコード を読む',
       
@@ -1045,12 +1026,9 @@
       kindPdf: 'PDF',
       kindGithub: 'GitHub リポジトリ',
       kindUnknown: 'ソース',
-      menuPage: 'Trainer ライブラリに追加',
-      menuLink: 'ライブラリに追加（リンク）',
-      menuGithubGroup: 'ライブラリに追加（GitHub リポジトリ）',
-      menuGithubReadme: 'ライブラリに追加（README + 構成）',
-      menuGithubDocs: 'ライブラリに追加（docs/ を含む）',
-      coachMenu: 'Trainer コーチに質問',
+      menuAsk: 'Trainer に質問',
+      menuSave: '学習ライブラリに収録',
+      menuArchive: 'PDF / リポジトリ文書をアーカイブ',
       captureSuccess: 'ライブラリに追加しました：{title}',
       captureDeduped: 'すでにライブラリにあります：{title}',
       captureDuplicateLocal: 'すでにライブラリにあります（ローカル記録）：{title}',
@@ -1086,10 +1064,6 @@
       pdfNeedsPair: '先にペアリングしてください',
       pdfFailed: '失敗しました。クリックで再試行',
       // Download-to-project-folder entries (task 二).
-      menuPdfGroup: 'PDF の操作',
-      menuPdfLibrary: 'ライブラリに追加（PDF）',
-      menuPdfDownload: 'PDF をライブラリにダウンロード',
-      menuGithubDownload: 'リポジトリをライブラリにダウンロード',
       downloadHeading: 'ライブラリにダウンロード',
       downloadLabel: '保存先フォルダー',
       downloadAction: 'ライブラリにダウンロード',
@@ -1150,6 +1124,8 @@
       openTrainer: 'Trainer 열기',
       close: '닫기',
       captureHeading: '라이브러리에 추가',
+      captureDestination: '{name}에 수록',
+      captureDestinationLocked: '{name}에 수록 · 고정됨',
       capturePage: '이 페이지를 라이브러리에 추가',
       scanQr: 'QR 코드 읽기',
       
@@ -1197,12 +1173,9 @@
       kindPdf: 'PDF',
       kindGithub: 'GitHub 리포지토리',
       kindUnknown: '출처',
-      menuPage: 'Trainer 라이브러리에 추가',
-      menuLink: '라이브러리에 추가(링크)',
-      menuGithubGroup: '라이브러리에 추가(GitHub 리포지토리)',
-      menuGithubReadme: '라이브러리에 추가(README + 구조)',
-      menuGithubDocs: '라이브러리에 추가(docs/ 포함)',
-      coachMenu: 'Trainer 코치에게 질문',
+      menuAsk: 'Trainer에게 질문',
+      menuSave: '학습 라이브러리에 수록',
+      menuArchive: 'PDF / 리포지토리 문서 보관',
       captureSuccess: '라이브러리에 추가했습니다: {title}',
       captureDeduped: '이미 라이브러리에 있습니다: {title}',
       captureDuplicateLocal: '이미 라이브러리에 있습니다(로컬 기록): {title}',
@@ -1238,10 +1211,6 @@
       pdfNeedsPair: '먼저 페어링하세요',
       pdfFailed: '실패 — 클릭하여 다시 시도',
       // Download-to-project-folder entries (task 二).
-      menuPdfGroup: 'PDF 작업',
-      menuPdfLibrary: '라이브러리에 추가(PDF)',
-      menuPdfDownload: 'PDF를 라이브러리로 다운로드',
-      menuGithubDownload: '리포지토리를 라이브러리로 다운로드',
       downloadHeading: '라이브러리로 다운로드',
       downloadLabel: '대상 폴더',
       downloadAction: '라이브러리로 다운로드',
@@ -1302,6 +1271,8 @@
       openTrainer: 'Abrir Trainer',
       close: 'Fechar',
       captureHeading: 'Adicionar à biblioteca',
+      captureDestination: 'Vai para {name}',
+      captureDestinationLocked: 'Vai para {name} · fixado',
       capturePage: 'Adicionar esta página à biblioteca',
       scanQr: 'Ler o código QR',
       
@@ -1349,12 +1320,9 @@
       kindPdf: 'PDF',
       kindGithub: 'Repositório do GitHub',
       kindUnknown: 'Fonte',
-      menuPage: 'Adicionar à biblioteca do Trainer',
-      menuLink: 'Adicionar à biblioteca (link)',
-      menuGithubGroup: 'Adicionar à biblioteca (repositório do GitHub)',
-      menuGithubReadme: 'Adicionar à biblioteca (README + estrutura)',
-      menuGithubDocs: 'Adicionar à biblioteca (com docs/)',
-      coachMenu: 'Perguntar ao treinador do Trainer',
+      menuAsk: 'Perguntar ao Trainer',
+      menuSave: 'Salvar na biblioteca de aprendizado',
+      menuArchive: 'Arquivar PDF / arquivos do repositório',
       captureSuccess: 'Adicionado à biblioteca: {title}',
       captureDeduped: 'Já está na biblioteca: {title}',
       captureDuplicateLocal: 'Já está na sua biblioteca (registro local): {title}',
@@ -1390,10 +1358,6 @@
       pdfNeedsPair: 'Emparelhe primeiro',
       pdfFailed: 'Falha — clique para tentar novamente',
       // Download-to-project-folder entries (task 二).
-      menuPdfGroup: 'Ações de PDF',
-      menuPdfLibrary: 'Adicionar à biblioteca (PDF)',
-      menuPdfDownload: 'Baixar o PDF para a biblioteca',
-      menuGithubDownload: 'Baixar o repositório para a biblioteca',
       downloadHeading: 'Baixar para a biblioteca',
       downloadLabel: 'Pasta de destino',
       downloadAction: 'Baixar para a biblioteca',
@@ -1576,15 +1540,12 @@
     } catch (_error) {
       canonical = normalized;
     }
-    const scope = [target && target.workspaceId || '', target && target.focusId || '', target && target.captureMode || 'snapshot', target && target.selection || ''];
+    const scope = [target && target.workspaceId || '', target && target.captureMode || 'snapshot', target && target.selection || ''];
     return `${kind}|${variant}|${canonical}|${JSON.stringify(scope)}`;
   }
 
   function buildDedupVariant(kind, target) {
     const parts = [];
-    if (kind === 'github_repo' && target && target.includeDocs === true) {
-      parts.push('docs');
-    }
     if (isDownloadTarget(target)) {
       parts.push('download');
       parts.push(normalizeTargetDir(target && target.targetDir).toLowerCase());
@@ -1729,28 +1690,6 @@
    * Read a QR code from an image file with the browser's own detector. The
    * platform API needs no extra dependency and never sends the image anywhere.
    */
-  async function readQrCode(file) {
-    const Detector = globalThis.BarcodeDetector;
-    if (!Detector) {
-      throw new Error('qr_unsupported');
-    }
-    const bitmap = await createImageBitmap(file);
-    try {
-      const codes = await new Detector({ formats: ['qr_code'] }).detect(bitmap);
-      const value = codes
-        .map((code) => (code && typeof code.rawValue === 'string' ? code.rawValue.trim() : ''))
-        .find((item) => item);
-      if (!value) {
-        throw new Error('qr_empty');
-      }
-      return value;
-    } finally {
-      if (bitmap && typeof bitmap.close === 'function') {
-        bitmap.close();
-      }
-    }
-  }
-
   function buildDeepLink(resourceId) {
     const id = String(resourceId || '').trim();
     return id ? `${DEEP_LINK_PREFIX}${encodeURIComponent(id)}` : '';
@@ -1887,7 +1826,6 @@
             ...source,
             url,
             kind,
-            includeDocs: source.includeDocs,
             download,
             targetDir: source.targetDir
           })
@@ -1899,8 +1837,6 @@
       captureMode: ['link', 'selection'].includes(source.captureMode) ? source.captureMode : 'snapshot',
       title: source.title ? String(source.title).trim() : '',
       selection: source.selection ? String(source.selection) : '',
-      focusId: source.focusId ? String(source.focusId) : '',
-      includeDocs: kind === 'github_repo' && source.includeDocs === true,
       download,
       targetDir: download ? normalizeTargetDir(source.targetDir) : '',
       createdAt: String(source.createdAt || new Date().toISOString()),
@@ -2132,13 +2068,6 @@
     if (selection) {
       payload.selection = selection;
     }
-    const focusId = String(source.focusId || '').trim();
-    if (focusId) {
-      payload.bind_focus_id = focusId;
-    }
-    if (kind === 'github_repo' && source.includeDocs === true) {
-      payload.include_docs = true;
-    }
     // Download-to-project-folder variant (task 二): the sidecar both indexes
     // the source and saves it under the workspace-relative target folder.
     if (isDownloadTarget({ download: source.download, kind })) {
@@ -2184,24 +2113,13 @@
    */
   function normalizeStatusPayload(body) {
     const source = body && typeof body === 'object' ? body : {};
-    const rawOptions = Array.isArray(source.focus_options)
-      ? source.focus_options
-      : Array.isArray(source.focusOptions)
-        ? source.focusOptions
-        : [];
     const rawCount = source.library_count !== undefined ? source.library_count : source.libraryCount;
     const count = Number(rawCount);
     return {
       workspaceId: String(source.workspace_id || source.workspaceId || '').trim(),
       workspaceName: String(source.workspace_name || source.workspaceName || '').trim(),
       downloadTarget: String(source.download_target || source.downloadTarget || '').trim(),
-      libraryCount: Number.isFinite(count) ? count : 0,
-      focusOptions: rawOptions
-        .map((option) => ({
-          id: String((option && option.id) || ''),
-          label: String((option && option.label) || '')
-        }))
-        .filter((option) => option.id && option.label)
+      libraryCount: Number.isFinite(count) ? count : 0
     };
   }
 
@@ -2771,17 +2689,6 @@
     return value;
   }
 
-  async function loadFocusId() {
-    const stored = await chrome.storage.local.get({ [STORAGE_KEYS.focusId]: '' });
-    return String(stored[STORAGE_KEYS.focusId] || '').trim();
-  }
-
-  async function saveFocusId(focusId) {
-    const value = String(focusId || '').trim();
-    await chrome.storage.local.set({ [STORAGE_KEYS.focusId]: value });
-    return value;
-  }
-
   /** Download folder: stored normalized, empty input falls back to the default. */
   async function loadTargetDir() {
     const stored = await chrome.storage.local.get({ [STORAGE_KEYS.targetDir]: '' });
@@ -2884,7 +2791,6 @@
     STORAGE_KEYS,
     DEFAULT_TARGET_DIR,
     DOWNLOAD_KINDS,
-    readQrCode,
     DEEP_LINK_PREFIX,
     HOST_DEEP_LINK,
     resolveLocale,
@@ -2972,8 +2878,6 @@
     saveDraftQueue,
     loadWorkspaceName,
     saveWorkspaceName,
-    loadFocusId,
-    saveFocusId,
     loadTargetDir,
     saveTargetDir,
     loadConnection,
