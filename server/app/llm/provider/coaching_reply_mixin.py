@@ -416,10 +416,12 @@ class CoachingReplyMixin:
                 redact_provider_error(exc, api_key=self._api_key),
                 response_language,
             )
-        detail = redact_provider_error(exc, api_key=self._api_key)
         if _prefers_chinese(response_language):
-            return f"模型连接暂时失败（{detail}）。请检查设置里的服务配置后重试。"
-        return f"Could not reach the coaching provider ({detail}). Please check your provider settings and try again."
+            return "这次没能连上模型服务。请在设置里检查服务地址、模型和 API 密钥后再试一次。"
+        return (
+            "I could not reach the model service for this reply. "
+            "Check the provider address, model, and API key in Settings, then try again."
+        )
 
     def _missing_api_key_reply(self, response_language: str | None = None) -> str:
         if _prefers_chinese(response_language):

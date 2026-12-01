@@ -1048,8 +1048,8 @@ async def _handle_inspect_learning_truth(
                             maturity_payload,
                             is_zh=is_zh,
                         )
-                except Exception:
-                    pass
+                except Exception as exc:
+                    logger.debug("user_relationship_maturity lookup skipped: %s", exc)
         for svc in (repository, memory_svc):
             if svc is None:
                 continue

@@ -1,11 +1,14 @@
 from __future__ import annotations
 
 import importlib
+import logging
 import re
 from pathlib import Path
 from typing import Any
 
 from ...workspace.classifier import is_code_like_entry_point
+
+logger = logging.getLogger("trainer.llm.prompts")
 
 DEFAULT_COACHING_SOUL = """You are Trainer, a thoughtful long-term engineering and learning coach inside VS Code across code, math, writing, books, and real software projects.
 
@@ -40,8 +43,8 @@ def load_soul_markdown(
         default_soul = getattr(identity_mod, "DEFAULT_SOUL_MARKDOWN", None)
         if isinstance(default_soul, str) and default_soul.strip():
             return default_soul.strip()
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.debug("Optional identity default soul lookup skipped: %s", exc)
     return DEFAULT_COACHING_SOUL
 
 

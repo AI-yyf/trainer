@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 from typing import Any
 
@@ -41,6 +42,8 @@ from .templates_and_system import (
     _truncate_coaching_history_content,
     first_look_recommended_next_from_context,
 )
+
+logger = logging.getLogger("trainer.llm.prompts")
 
 
 def _coerce_requested_resources(value: object | None) -> list[dict[str, str]]:
@@ -837,8 +840,8 @@ def _resolve_runtime_soul_and_cognition(
                             text = soul_path.read_text(encoding="utf-8", errors="replace").strip()
                             if text:
                                 resolved_soul = text
-                except Exception:
-                    pass
+                except Exception as exc:
+                    logger.debug("Runtime Identity/SOUL.md lookup skipped: %s", exc)
         if resolved_soul is None and memory_svc is not None:
             get_soul_fn = getattr(memory_svc, "get_soul", None)
             if callable(get_soul_fn):
@@ -846,8 +849,8 @@ def _resolve_runtime_soul_and_cognition(
                     candidate_soul = get_soul_fn(workspace_id)
                     if isinstance(candidate_soul, str) and candidate_soul.strip():
                         resolved_soul = candidate_soul.strip()
-                except Exception:
-                    pass
+                except Exception as exc:
+                    logger.debug("memory_service.get_soul lookup skipped: %s", exc)
 
     if memory_svc is not None:
         if (
@@ -866,8 +869,8 @@ def _resolve_runtime_soul_and_cognition(
                         or isinstance(getattr(gp, "long_term_goal", None), str)
                     ):
                         hydrated_ctx["global_user_profile"] = gp
-                except Exception:
-                    pass
+                except Exception as exc:
+                    logger.debug("global_user_profile lookup skipped: %s", exc)
         if (
             hydrated_ctx.get("user_relationship_maturity") is None
             and hydrated_ctx.get("userRelationshipMaturity") is None
@@ -881,8 +884,8 @@ def _resolve_runtime_soul_and_cognition(
                         or isinstance(getattr(rm, "tier", None), str)
                     ):
                         hydrated_ctx["user_relationship_maturity"] = rm
-                except Exception:
-                    pass
+                except Exception as exc:
+                    logger.debug("user_relationship_maturity lookup skipped: %s", exc)
         if (
             hydrated_ctx.get("confirmed_habits") is None
             and hydrated_ctx.get("confirmedHabits") is None
@@ -909,8 +912,8 @@ def _resolve_runtime_soul_and_cognition(
                         ]
                         if stable_items:
                             hydrated_ctx["confirmed_habits"] = stable_items
-                except Exception:
-                    pass
+                except Exception as exc:
+                    logger.debug("list_personal_memories lookup skipped: %s", exc)
 
     return resolved_soul, resolved_library_root, hydrated_ctx
 
