@@ -33,26 +33,8 @@ const {
   liveTrainingWhyNow,
   liveTrainingCoachSummary,
   formalTaskIsLiveRuntimeIdentity,
-  leftoverTaskGuideFocusIsNotLive,
-  leftoverCoachTurnChromeIsNotLive,
-  leftoverCoachConversationIsNotLive,
-  leftoverSuggestedActionsIsNotLive,
-  leftoverMintingSuggestedActionsAreNotLive,
   leftoverBoundPlanCompetingIdentityLabels,
-  leftoverFirstLookHeadlineIsNotLive,
-  leftoverEvaluationHeadlineIsNotLive,
-  leftoverStreamingCheckpointIsNotLive,
-  leftoverTransferSkillIsNotLive,
-  leftoverTransferSkillHasRealMultiSceneProof,
   preferRecoveredTransferSkill,
-  leftoverTrainingFocusChromeIsNotLive,
-  leftoverTrainingHandoffChromeIsNotLive,
-  leftoverResourceSelectedDetailIsNotLive,
-  leftoverResourceSandboxPreviewIsNotLive,
-  leftoverResourceSandboxStateIsNotLive,
-  leftoverResourceLibraryListIsNotLive,
-  leftoverSettingsProfileRhythmIsNotLive,
-  leftoverSettingsLearnerProjectOnboardingIsNotLive,
   streakAdaptsWithoutInventingLiveObjects,
   pressureAdaptsWithoutInventingLiveObjects,
   preferRecoveredCoachTaskChrome,
@@ -65,6 +47,8 @@ const {
   lockRecoveredPlanVerifyItems,
   normalizeRecoveredPlanResumeTurn,
   preferRecoveredPlanRuntimeFacts,
+  recoveredHandoffIsNotLive,
+  recoveredRuntimeIsNotLive,
   scopeEvidenceQueueToRuntimeStep,
   recoveredPlanResumeMessage,
   resolveLivePlanStageChrome,
@@ -633,7 +617,7 @@ test('leftover current_task and Coach chrome are not live when recovered current
     nextStep: leftoverGuide,
     activeStage: leftoverFocus,
   };
-  assert.equal(leftoverTaskGuideFocusIsNotLive(emptyRecovered), true);
+  assert.equal(recoveredRuntimeIsNotLive(emptyRecovered), true);
   assert.equal(
     formalTaskIsLiveRuntimeIdentity({
       recovered: true,
@@ -711,7 +695,7 @@ test('leftover coachTurn coachingState and evaluation nextStep are not live when
     coachJudgmentSummary: leftoverJudgment,
     coachJudgmentTeachingGoal: leftoverJudgmentGoal,
   };
-  assert.equal(leftoverCoachTurnChromeIsNotLive(emptyRecovered), true);
+  assert.equal(recoveredRuntimeIsNotLive(emptyRecovered), true);
   const emptyChrome = preferRecoveredCoachTurnChrome(emptyRecovered);
   assert.equal(emptyChrome.coachTurnNextStep, undefined);
   assert.equal(emptyChrome.coachingStateNextStep, undefined);
@@ -803,7 +787,7 @@ test('leftover teachingDecision.focusArea and learnerState.activeFocus are not l
     latestLearningFocusArea: leftoverLearning,
     cardFocusArea: leftoverCard,
   };
-  assert.equal(leftoverTrainingFocusChromeIsNotLive(emptyRecovered), true);
+  assert.equal(recoveredRuntimeIsNotLive(emptyRecovered), true);
   const emptyChrome = preferRecoveredTrainingFocusChrome(emptyRecovered);
   assert.equal(emptyChrome.teachingDecisionFocusArea, undefined);
   assert.equal(emptyChrome.learnerStateActiveFocus, undefined);
@@ -849,7 +833,6 @@ test('leftover one-scene transferable is not live when recovered current_step is
     why: leftoverWhy,
     next: leftoverNext,
   };
-  assert.equal(leftoverTransferSkillHasRealMultiSceneProof(leftover), false);
   const empty = preferRecoveredTransferSkill({
     recovered: true,
     runtimeCurrentStep: '',
@@ -866,27 +849,30 @@ test('leftover one-scene transferable is not live when recovered current_step is
     workspaceIds: ['workspace-a', 'workspace-a'],
     sceneKeys: ['default', 'default'],
   };
-  assert.equal(leftoverTransferSkillHasRealMultiSceneProof(fakeMulti), false);
   const fakeSceneKeys = {
     ...leftover,
     sceneCount: 2,
     workspaceIds: ['workspace-a'],
     sceneKeys: ['default', 'transfer:docs sandbox'],
   };
-  assert.equal(leftoverTransferSkillHasRealMultiSceneProof(fakeSceneKeys), false);
   const demotedFake = preferRecoveredTransferSkill({
     recovered: true,
     runtimeCurrentStep: '',
     transfer: fakeMulti,
   });
   assert.equal(demotedFake?.state, 'awaiting_second_scene');
+  const demotedFakeSceneKeys = preferRecoveredTransferSkill({
+    recovered: true,
+    runtimeCurrentStep: '',
+    transfer: fakeSceneKeys,
+  });
+  assert.equal(demotedFakeSceneKeys?.state, 'awaiting_second_scene');
   const multi = {
     ...leftover,
     sceneCount: 2,
     workspaceIds: ['workspace-a', 'workspace-c'],
     sceneKeys: ['default', 'workspace:workspace-c'],
   };
-  assert.equal(leftoverTransferSkillHasRealMultiSceneProof(multi), true);
   const kept = preferRecoveredTransferSkill({
     recovered: true,
     runtimeCurrentStep: '',

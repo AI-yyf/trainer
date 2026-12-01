@@ -1,25 +1,14 @@
-// Restored behavioral regression test. Original file: extension/tests/boundTrainingCardFacts.test.js at df0a3e2a^
-// (removed in df0a3e2a; restored against the current compiled extension/dist build).
-//
-// Coverage: Bound training card facts: identity matching, same-ID field readers, snapshot immutability, lazy legacy path.
-//
-// Restoration: whole - all 12 original test definitions, code and assertions unchanged.
-// Target: webview sources bundled in memory with esbuild (same mechanism as templateAssertions.load).
-
 'use strict';
+
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const path = require('node:path');
-const Module = require('node:module');
-const runtime = Module.createRequire(path.resolve(__dirname, '../webview/package.json'));
-const entry = path.resolve(__dirname, '../webview/src/lib/boundTrainingCardFacts.ts');
-const compiled = runtime('esbuild').buildSync({ entryPoints: [entry], bundle: true,
-  platform: 'node', format: 'cjs', write: false });
-const mod = { exports: {} };
-const evaluate = new Function('module', 'exports', 'require',
-  `${compiled.outputFiles[0].text}\nreturn module.exports;`);
-const { resolveBoundTrainingCardFacts: resolve, readTrainingCardText, readTrainingCardList } =
-  evaluate(mod, mod.exports, runtime);
+const { loadWebviewModule } = require('./helpers/loadWebviewModule');
+
+const {
+  resolveBoundTrainingCardFacts: resolve,
+  readTrainingCardText,
+  readTrainingCardList,
+} = loadWebviewModule('lib/boundTrainingCardFacts.ts');
 
 const authored = { cardId: 'active', title: '练习 workspace_id isolation',
   problemStatement: '比较原始 workspace_id。', suggestedWorkspaceAction: '先写一次边界断言。',

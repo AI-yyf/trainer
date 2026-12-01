@@ -1,26 +1,14 @@
-// Restored behavioral regression test. Original file: extension/tests/learningActionResolver.test.js at df0a3e2a^
-// (removed in df0a3e2a; restored against the current compiled extension/dist build).
-//
-// Coverage: Learning primary-action resolver: priority combinations, click-time validation, evidence actions, eight-language copy and rendered NextAction state.
-//
-// Restoration: whole - all 7 original test definitions, code and assertions unchanged.
-// Target: webview components rendered to static markup through templateAssertions.render.
-
 'use strict';
+
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const path = require('node:path');
-const Module = require('node:module');
-const runtime = Module.createRequire(path.resolve(__dirname, '../webview/package.json'));
-const entry = path.resolve(__dirname, '../webview/src/lib/learningActionResolver.ts');
-const compiled = runtime('esbuild').buildSync({ entryPoints: [entry], bundle: true,
-  platform: 'node', format: 'cjs', write: false });
-const mod = new Module(entry, module);
-mod.filename = entry;
-mod.paths = Module._nodeModulePaths(path.dirname(entry));
-mod._compile(compiled.outputFiles[0].text, entry);
-const { resolveLearningPrimaryAction: resolve, executeLearningPrimaryAction: execute,
-  learningActionIsCurrent } = mod.exports;
+const { loadWebviewModule } = require('./helpers/loadWebviewModule');
+
+const {
+  resolveLearningPrimaryAction: resolve,
+  executeLearningPrimaryAction: execute,
+  learningActionIsCurrent,
+} = loadWebviewModule('lib/learningActionResolver.ts');
 
 function facts(overrides = {}) {
   const base = { scope: { workspaceId: 'ws', sessionId: 'session', generation: 'generation-1' },
@@ -91,7 +79,7 @@ test('priority combinations keep recovery, current work, and genuine blockers ho
 });
 
 test('button copy, rendered disabled state, and dispatch agree in all eight languages', () => {
-  const { render } = require('./templateAssertions');
+  const { renderWebviewComponent } = require('./helpers/loadWebviewModule');
   const handlerNames = ['chooseWorkspace','configureProvider','restoreState','openTraining','resumePlan',
     'resolveBlocker','adoptEvidence','continueStep','continueWithoutPlan','startReview','returnToCoach','generatePlan','confirmStep'];
   const languages = ['zh-CN','en-US','es-ES','fr-FR','de-DE','ja-JP','ko-KR','pt-BR'];
@@ -110,7 +98,7 @@ test('button copy, rendered disabled state, and dispatch agree in all eight lang
       const descriptor = resolve(input);
       assert.ok(descriptor.title && descriptor.detail && descriptor.label);
       assert.equal(/\{\w+\}/.test(descriptor.label + descriptor.detail), false, 'no unresolved placeholder');
-      const html = render('templates/NextAction.tsx', 'NextAction', { label: 'Next', title: descriptor.title,
+      const html = renderWebviewComponent('templates/NextAction.tsx', 'NextAction', { label: 'Next', title: descriptor.title,
         detail: descriptor.detail, action: { ...descriptor, onClick() {} } });
       assert.equal(html.includes('disabled=""'), descriptor.disabled);
       assert.equal((html.match(/data-primary-action="true"/g) || []).length, 1);

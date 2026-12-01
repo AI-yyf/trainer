@@ -1159,7 +1159,7 @@ def test_p0_6_backend_structural_governance_invariants() -> None:
     server_app = Path(__file__).resolve().parents[1] / "app"
     routers_path = server_app / "api" / "routers.py"
     core_path = server_app / "api" / "routes" / "core.py"
-    domains_dir = server_app / "api" / "router_domains"
+    domains_dir = server_app / "api" / "domains"
 
     routers_src = routers_path.read_text(encoding="utf-8")
     core_src = core_path.read_text(encoding="utf-8")
@@ -1186,7 +1186,18 @@ def test_p0_6_backend_structural_governance_invariants() -> None:
         text = py_file.read_text(encoding="utf-8")
         assert "reportGeneralTypeIssues" not in text, f"Found complexity exemption in {py_file}"
 
-    # 4. Decomposed core route modules and router_domains modules exist and stay bounded
+    # 4. Decomposed core route modules and flat api/domains modules exist and retired shells are gone
+    for retired_path in (
+        server_app / "api" / "router_domains",
+        server_app / "api" / "coach_support_domains",
+        server_app / "api" / "coach_support.py",
+        server_app / "api" / "routes" / "_deps.py",
+        server_app / "affect",
+        server_app / "benchmarks",
+        server_app / "llm" / "explanation_quality.py",
+    ):
+        assert not retired_path.exists(), f"Retired path still exists: {retired_path}"
+
     expected_core_modules = (
         "core_shared.py",
         "core_sessions.py",
@@ -1204,19 +1215,29 @@ def test_p0_6_backend_structural_governance_invariants() -> None:
                 assert span <= 500, f"{mod_name}:{node.name} is {span} lines (> 500 limit)"
 
     expected_domain_modules = (
-        "stream_and_locks.py",
+        "coach_context.py",
+        "common.py",
+        "constants.py",
+        "continuity.py",
+        "evaluation.py",
+        "grounding.py",
         "guided_focus.py",
+        "plan_status.py",
         "provider_recovery.py",
-        "resource_grounding.py",
-        "coach_turn_artifacts.py",
-        "turn_grounding.py",
-        "workspace_and_honesty.py",
-        "training_cards.py",
-        "pedagogy_and_evaluation.py",
-        "context.py",
+        "resources.py",
+        "session_snapshot.py",
+        "session_turn.py",
+        "state.py",
+        "stream_ops.py",
+        "training.py",
+        "training_activation.py",
+        "turn_artifacts.py",
+        "turn_metadata.py",
+        "turn_summary.py",
+        "workspace.py",
     )
     for dom_name in expected_domain_modules:
-        assert (domains_dir / dom_name).is_file(), f"Missing router_domains/{dom_name}"
+        assert (domains_dir / dom_name).is_file(), f"Missing domains/{dom_name}"
 
 
 @pytest.mark.asyncio

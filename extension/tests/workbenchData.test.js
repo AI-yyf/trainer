@@ -23,7 +23,6 @@ const sharedProtocolModulePath = path.resolve(
 const {
   applyDerivedHostState,
   createDefaultBootstrapData,
-  mergeEvaluationResult,
   mergeMemorySummary,
   mapResourceTrash,
   mergePlanResult,
@@ -38,7 +37,7 @@ const {
   mergeTaskResultSnapshot,
   mergeEvaluationResultSnapshot,
   patchHostState,
-  toHostBootstrapMessage,
+  toBootstrapPayload,
   toOperationStatus,
 } = require(workbenchDataModulePath);
 const {
@@ -441,13 +440,13 @@ test('host bootstrap payload carries the current recoverable streaming snapshot'
   };
 
   const nextHostState = patchHostState(hostState, { streamingState });
-  const bootstrapMessage = toHostBootstrapMessage(nextHostState);
+  const bootstrapPayload = toBootstrapPayload(nextHostState);
 
   assert.equal(nextHostState.streamingState.isStreaming, true);
   assert.equal(nextHostState.bootstrap.streamingState.streamMessageId, 'msg-stream-1');
-  assert.equal(bootstrapMessage.payload.streamingState.streamedContent, 'Checking the current workspace context...');
-  assert.equal(bootstrapMessage.payload.streamingState.agentActivity[0].name, 'inspect_plan');
-  assert.deepEqual(bootstrapMessage.payload.streamingState.agentActivity[0].args, {
+  assert.equal(bootstrapPayload.streamingState.streamedContent, 'Checking the current workspace context...');
+  assert.equal(bootstrapPayload.streamingState.agentActivity[0].name, 'inspect_plan');
+  assert.deepEqual(bootstrapPayload.streamingState.agentActivity[0].args, {
     focus: 'message flow',
   });
 });
@@ -1709,16 +1708,21 @@ test('mergeMemorySummary derives trust state for legacy resource snapshots', () 
   assert.equal(flagged.resources[0].trustState, 'unknown');
 });
 
-test('mergeEvaluationResult falls back to pending for unknown check states', () => {
+test('mergeEvaluationResultSnapshot falls back to pending for unknown check states', () => {
   const bootstrap = createBootstrap();
 
-  const patch = mergeEvaluationResult(bootstrap, {
-    summary: 'Evaluation completed with mixed signal.',
-    static_checks: [{ id: 'a', label: 'A', status: 'mystery', detail: 'unknown' }],
-    dynamic_checks: [{ id: 'b', label: 'B', status: 'passed', detail: 'ok' }],
-    semantic_checks: [],
-    next_step: 'Review the odd status mapping.',
-  });
+  const patch = mergeEvaluationResultSnapshot(
+    bootstrap,
+    {
+      workspace_id: 'ws-eval-pending',
+      summary: 'Evaluation completed with mixed signal.',
+      static_checks: [{ id: 'a', label: 'A', status: 'mystery', detail: 'unknown' }],
+      dynamic_checks: [{ id: 'b', label: 'B', status: 'passed', detail: 'ok' }],
+      semantic_checks: [],
+      next_step: 'Review the odd status mapping.',
+    },
+    'ws-eval-pending',
+  );
 
   assert.equal(patch.evaluation.headline, '1 of 2 checks passed');
   assert.equal(patch.evaluation.checks[0].status, 'pending');

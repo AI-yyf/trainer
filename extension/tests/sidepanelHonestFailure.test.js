@@ -13,50 +13,12 @@
 // nothing is written to disk.
 
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
 const test = require('node:test');
-const esbuild = require(
-  fs.existsSync(path.resolve(__dirname, '../webview/node_modules/esbuild'))
-    ? path.resolve(__dirname, '../webview/node_modules/esbuild')
-    : 'esbuild',
-);
+const { loadWebviewModuleAsync } = require('./helpers/loadWebviewModule');
 
-const repoRoot = path.resolve(__dirname, '../..');
-const webviewRoot = path.join(repoRoot, 'extension', 'webview');
-
-async function loadWebviewModule(entryRelativePath) {
-  const entryPath = path.join(webviewRoot, entryRelativePath);
-  const bundled = await esbuild.build({
-    entryPoints: [entryPath],
-    bundle: true,
-    platform: 'node',
-    format: 'cjs',
-    write: false,
-    logLevel: 'silent',
-    tsconfig: path.join(webviewRoot, 'tsconfig.json'),
-  });
-  const mod = { exports: {} };
-  const fn = new Function('require', 'module', 'exports', '__filename', '__dirname', bundled.outputFiles[0].text);
-  fn(require, mod, mod.exports, entryPath, path.dirname(entryPath));
-  return mod.exports;
-}
-
-const moduleCache = new Map();
-function loadOnce(entryRelativePath) {
-  if (!moduleCache.has(entryRelativePath)) {
-    moduleCache.set(entryRelativePath, loadWebviewModule(entryRelativePath));
-  }
-  return moduleCache.get(entryRelativePath);
-}
+const loadOnce = (entryRelativePath) => loadWebviewModuleAsync(entryRelativePath);
 
 const WAIT_MS = 2000;
-
-// Mirrors RESOURCE_OPERATION_STATUS_PATTERN in
-// extension/webview/src/app/appHelpers.tsx: the marker the webview needs to
-// settle a pending search.
-const RESOURCE_SEARCH_STATUS_PATTERN =
-  /^\[\[trainer-resource-operation:search:([a-z0-9-]{1,96})\]\]\s*/i;
 
 // The only training commands with a real browser lane
 // (`/browser/chat/training/...` on the sidecar).
@@ -489,10 +451,12 @@ test('a resource search that does not run settles as a failed search for its own
 
     assert.equal(reply.type, 'operation/status', `${scenario.name}: the search must be answered`);
     assert.equal(reply.payload.tone, 'error', `${scenario.name}: a search that did not run is a failed search`);
-    const marker = RESOURCE_SEARCH_STATUS_PATTERN.exec(reply.payload.message);
-    assert.ok(marker, `${scenario.name}: the status must carry the search marker the webview settles on`);
-    assert.equal(marker[1].toLowerCase(), scenario.payload.requestId);
-    assert.ok(reply.payload.message.slice(marker[0].length).trim().length > 0, `${scenario.name}: a reason is given`);
+    assert.deepEqual(
+      reply.payload.resourceOperation,
+      { kind: 'search', requestId: scenario.payload.requestId },
+      `${scenario.name}: the status must carry structured search operation correlation`,
+    );
+    assert.ok(reply.payload.message.trim().length > 0 && !reply.payload.message.includes('[['), `${scenario.name}: a clean reason is given`);
     assert.deepEqual(
       harness.events.slice(before).filter((event) => event.message && event.message.type === 'state/patch'),
       [],
@@ -515,7 +479,7 @@ test('a successful resource search still publishes its results and a success sta
   const settled = await status;
 
   assert.equal(settled.payload.tone, 'success');
-  assert.equal(RESOURCE_SEARCH_STATUS_PATTERN.exec(settled.payload.message)[1], 'resource-search-ok');
+  assert.deepEqual(settled.payload.resourceOperation, { kind: 'search', requestId: 'resource-search-ok' });
   const patch = harness.events.find((event) => event.message && event.message.type === 'state/patch');
   assert.ok(patch, 'the results are published as a state patch');
   assert.deepEqual(patch.message.payload.resourceSearch.hits, [hit]);

@@ -5,31 +5,10 @@ const fs = require('node:fs');
 const path = require('node:path');
 const test = require('node:test');
 const vm = require('node:vm');
-const esbuild = require(
-  fs.existsSync(path.resolve(__dirname, '../webview/node_modules/esbuild'))
-    ? path.resolve(__dirname, '../webview/node_modules/esbuild')
-    : 'esbuild',
-);
+const { loadWebviewModuleAsync } = require('./helpers/loadWebviewModule');
 
 const repoRoot = path.resolve(__dirname, '../..');
-const webviewRoot = path.join(repoRoot, 'extension', 'webview');
-
-async function loadSidePanelModule() {
-  const entryPath = path.join(webviewRoot, 'src/lib/chromeSidePanelTransport.ts');
-  const bundled = await esbuild.build({
-    entryPoints: [entryPath],
-    bundle: true,
-    platform: 'node',
-    format: 'cjs',
-    write: false,
-    logLevel: 'silent',
-    tsconfig: path.join(webviewRoot, 'tsconfig.json'),
-  });
-  const mod = { exports: {} };
-  const fn = new Function('require', 'module', 'exports', '__filename', '__dirname', bundled.outputFiles[0].text);
-  fn(require, mod, mod.exports, entryPath, path.dirname(entryPath));
-  return mod.exports;
-}
+const loadSidePanelModule = () => loadWebviewModuleAsync('src/lib/chromeSidePanelTransport.ts');
 
 test('chromeSidePanelTransport isolates session_id and persisted drafts across workspace switches', async () => {
   const { createChromeSidePanelTransport, webviewStateStorageKey } = await loadSidePanelModule();

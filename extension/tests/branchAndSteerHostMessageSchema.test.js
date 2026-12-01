@@ -9,45 +9,14 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const Module = require('node:module');
-const path = require('node:path');
-
-const webviewNodeModules = path.resolve(__dirname, '..', 'webview', 'node_modules');
-if (!process.env.NODE_PATH?.split(path.delimiter).includes(webviewNodeModules)) {
-  process.env.NODE_PATH = process.env.NODE_PATH
-    ? `${webviewNodeModules}${path.delimiter}${process.env.NODE_PATH}`
-    : webviewNodeModules;
-  Module._initPaths();
-}
-
-const typescript = require(path.join(webviewNodeModules, 'typescript'));
-for (const extension of ['.ts', '.tsx']) {
-  if (!require.extensions[extension]) {
-    require.extensions[extension] = (module, filename) => {
-      const { outputText } = typescript.transpileModule(fs.readFileSync(filename, 'utf8'), {
-        compilerOptions: {
-          module: typescript.ModuleKind.CommonJS,
-          target: typescript.ScriptTarget.ES2020,
-          jsx: typescript.JsxEmit.ReactJSX,
-          esModuleInterop: true,
-        },
-        fileName: filename,
-      });
-      module._compile(outputText, filename);
-    };
-  }
-}
-
-const vscodeModulePath = path.resolve(__dirname, '..', 'webview', 'src', 'lib', 'vscode.ts');
+const { loadWebviewModule } = require('./helpers/loadWebviewModule');
 
 function deliver(messages) {
   const previous = Object.prototype.hasOwnProperty.call(globalThis, 'window') ? globalThis.window : undefined;
   const window = new EventTarget();
   globalThis.window = window;
   try {
-    delete require.cache[require.resolve(vscodeModulePath)];
-    const { subscribeToHostMessages } = require(vscodeModulePath);
+    const { subscribeToHostMessages } = loadWebviewModule('lib/vscode.ts', { cache: false });
     const received = [];
     subscribeToHostMessages((message) => received.push(message));
     for (const data of messages) {

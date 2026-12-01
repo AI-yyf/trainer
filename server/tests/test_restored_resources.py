@@ -64,6 +64,7 @@ from app.skills.runtime import record_skill_usage, select_active_skills
 from app.training.attempt_store import AttemptStore
 from app.training.skill_projection import project_skills
 from app.workspace.authority import PermissionLevel, WorkspaceAuthority
+from tests.client_fixtures import make_app_settings
 
 # ---------------------------------------------------------------------------
 # Restored from test_canonical_markdown.py (commit df0a3e2a^)
@@ -1237,19 +1238,6 @@ async def test_agent_tools_cannot_write_outside_sandbox_into_project_sentinel(
 WORKSPACE_ID = "ws-teaching-digest"
 
 
-def _settings(data_dir: Path) -> AppSettings:
-    return AppSettings(
-        app_name="Trainer teaching digest",
-        host="127.0.0.1",
-        port=8765,
-        data_dir=data_dir,
-        database_name="trainer-teaching-digest.db",
-        default_session_stage="intake",
-        summary_message_limit=6,
-        enable_network_fetch=False,
-    )
-
-
 class StubProviderService:
     has_api_key = True
 
@@ -1304,7 +1292,13 @@ def _indexed_resource(client: TestClient) -> dict:
 
 
 def test_digest_skips_without_provider_or_unindexed_resource(tmp_path: Path) -> None:
-    app = create_app(_settings(tmp_path / "data"))
+    app = create_app(
+        make_app_settings(
+            tmp_path / "data",
+            app_name="Trainer teaching digest",
+            database_name="trainer-teaching-digest.db",
+        )
+    )
     runtime = app.state.runtime
     record = _indexed_resource(TestClient(app))
 

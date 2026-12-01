@@ -31,29 +31,15 @@ from typing import Any
 import pymupdf
 import pytest
 from canonical_doc_fixtures import _docx_bytes, _pdf_bytes, _pptx_bytes
-from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from app.api.runtime import TrainerRuntime
-from app.core.settings import AppSettings
 from app.main import create_app
 from app.resources.canonical import read_front_matter
 from app.resources.canonical_store import managed_workspace_root
+from tests.client_fixtures import make_app_settings
+from tests.client_fixtures import runtime_of as _runtime
 
 LAYOUTS = pytest.mark.parametrize("bound", [False, True], ids=["cold-start", "bound-library"])
-
-
-def _runtime(client: TestClient) -> TrainerRuntime:
-    """The sidecar runtime behind a test client.
-
-    Starlette declares ``TestClient.app`` as the ``ASGIApp`` callable union, so the
-    ``FastAPI`` (and runtime) narrowing has to happen at runtime before ``.state``.
-    """
-    application = client.app
-    assert isinstance(application, FastAPI), "test client must wrap the Trainer FastAPI app"
-    runtime = application.state.runtime
-    assert isinstance(runtime, TrainerRuntime), "FastAPI app must expose a TrainerRuntime"
-    return runtime
 
 
 def data_dir_for(tmp_path: Path, *, bound: bool) -> Path:
@@ -75,14 +61,10 @@ def carrier_root_for(tmp_path: Path, workspace_id: str, *, bound: bool) -> Path:
 
 
 def build_client(tmp_path: Path, *, bound: bool = False) -> TestClient:
-    settings = AppSettings(
+    settings = make_app_settings(
+        data_dir_for(tmp_path, bound=bound),
         app_name="Trainer Canonical Pipeline Tests",
-        host="127.0.0.1",
-        port=8765,
-        data_dir=data_dir_for(tmp_path, bound=bound),
         database_name="trainer-canonical.db",
-        default_session_stage="intake",
-        summary_message_limit=6,
         enable_network_fetch=False,
     )
     return TestClient(create_app(settings))

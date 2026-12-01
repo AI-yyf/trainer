@@ -7,9 +7,6 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from fastapi import FastAPI
-
-from app.api.runtime import TrainerRuntime
 from app.core.models import (
     EvaluateCurrentFileRequest,
     EvaluationCheck,
@@ -27,12 +24,7 @@ from app.training.assistance import (
 from app.training.attempt_store import AttemptStore
 from app.training.skill_projection import project_skills
 from tests.client_fixtures import build_client
-
-
-def _runtime(client) -> TrainerRuntime:
-    app = client.app
-    assert isinstance(app, FastAPI)
-    return app.state.runtime
+from tests.client_fixtures import runtime_of as _runtime
 
 
 def test_canonical_assistance_normalization_and_monotonic_anti_downgrade(tmp_path: Path) -> None:

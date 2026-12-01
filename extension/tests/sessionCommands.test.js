@@ -5900,7 +5900,9 @@ test('updatePlanCommand turns a 409 plan revision conflict into the localized ma
   const result = await updatePlanCommand(context, { instructions: 'Rename the plan.' });
 
   assert.equal(result.ok, false);
-  assert.match(String(result.message), /\[\[trainer-plan-revision-conflict:5\]\]/);
+  assert.equal(result.code, 'plan_revision_conflict');
+  assert.equal(result.currentRevision, '5');
+  assert.equal(result.message, '');
   assert.equal(result.data.plan_revision_conflict, true);
   assert.equal(result.data.current_revision, 5);
 });

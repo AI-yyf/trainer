@@ -14,10 +14,8 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
 const path = require('node:path');
 
-const providerTestSourcePath = path.resolve(__dirname, '..', '..', 'shared', 'src', 'providerTest.ts');
 const providerTestModulePath = path.resolve(__dirname, '..', 'dist', 'shared', 'src', 'providerTest.js');
 
 test('provider capability truth requires observed structured tool evidence', () => {

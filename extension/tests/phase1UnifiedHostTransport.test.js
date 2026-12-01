@@ -2,58 +2,10 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
-const esbuild = require(
-  fs.existsSync(path.resolve(__dirname, "../webview/node_modules/esbuild"))
-    ? path.resolve(__dirname, "../webview/node_modules/esbuild")
-    : "esbuild",
-);
+const { loadWebviewModuleAsync: loadWebviewModule } = require("./helpers/loadWebviewModule");
 
 const repoRoot = path.resolve(__dirname, "../..");
 const webviewRoot = path.join(repoRoot, "extension/webview");
-
-async function loadWebviewModule(entryRelativePath) {
-  const entryPath = path.join(webviewRoot, entryRelativePath);
-  const bundled = await esbuild.build({
-    entryPoints: [entryPath],
-    bundle: true,
-    platform: "node",
-    format: "cjs",
-    write: false,
-    logLevel: "silent",
-    tsconfig: path.join(webviewRoot, "tsconfig.json"),
-    loader: {
-      ".svg": "text",
-      ".png": "text",
-    },
-    plugins: [
-      {
-        name: "stub-vite-asset-urls",
-        setup(build) {
-          build.onResolve({ filter: /\?(url|raw)$/ }, (args) => ({
-            path: args.path,
-            namespace: "vite-asset-stub",
-          }));
-          build.onLoad({ filter: /.*/, namespace: "vite-asset-stub" }, () => ({
-            contents: 'module.exports = "stub-asset-url";',
-            loader: "js",
-          }));
-        },
-      },
-    ],
-  });
-  const code = bundled.outputFiles[0].text;
-  const mod = { exports: {} };
-  const fn = new Function(
-    "require",
-    "module",
-    "exports",
-    "__filename",
-    "__dirname",
-    code,
-  );
-  fn(require, mod, mod.exports, entryPath, path.dirname(entryPath));
-  return mod.exports;
-}
 
 test("HostTransport resolves VS Code, Browser Side Panel, and DOM preview hosts cleanly", async () => {
   const originalWindow = global.window;

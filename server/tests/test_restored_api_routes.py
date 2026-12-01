@@ -69,6 +69,7 @@ from app.training.card_generator import (
     _fallback_provenance_copy,
     _localized_why_now,
 )
+from tests.client_fixtures import make_app_settings
 
 # ---------------------------------------------------------------------------
 # Restored from test_training_endpoints_integration.py (commit df0a3e2a^)
@@ -779,15 +780,11 @@ def test_training_card_generator_8_locale_provenance_and_why_now() -> None:
 # ---------------------------------------------------------------------------
 
 
-def _settings(data_dir: Path) -> AppSettings:
-    return AppSettings(
+def _settings(data_dir: Path):
+    return make_app_settings(
+        data_dir,
         app_name="Trainer handoff action test",
-        host="127.0.0.1",
-        port=8765,
-        data_dir=data_dir,
         database_name="trainer.db",
-        default_session_stage="intake",
-        summary_message_limit=6,
     )
 
 

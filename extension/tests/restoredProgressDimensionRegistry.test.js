@@ -1,37 +1,13 @@
-// Restored behavioral regression test. Original file: extension/tests/progressDimensionRegistry.test.js at df0a3e2a^
-// (removed in df0a3e2a; restored against the current compiled extension/dist build).
-//
-// Coverage: Progress dimension registry: subject-scoped order, projection rows, eight-language labels.
-//
-// Restoration: whole - all 6 original test definitions, code and assertions unchanged.
-// Target: webview sources bundled in memory with esbuild (same mechanism as templateAssertions.load).
-
 'use strict';
+
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const Module = require('node:module');
+const { loadWebviewModule } = require('./helpers/loadWebviewModule');
 
-const webviewRoot = path.resolve(__dirname, '..', 'webview', 'src');
-const esbuild = require('../webview/node_modules/esbuild');
-
-function compileAndLoad(entryPoint) {
-  const compiled = esbuild.buildSync({
-    entryPoints: [entryPoint], bundle: true, platform: 'node', format: 'cjs', write: false,
-  });
-  const mod = new Module(entryPoint, module);
-  mod.filename = entryPoint;
-  mod.paths = Module._nodeModulePaths(path.dirname(entryPoint));
-  mod._compile(compiled.outputFiles[0].text, entryPoint);
-  return mod.exports;
-}
-
-// P2 #21: the dimension registry module is pure and behavior-tested.
-const progressDims = compileAndLoad(path.join(webviewRoot, 'lib', 'progressDimensions.ts'));
-
-// Copy tables compile too — label completeness is a data contract.
-const progressCopy = compileAndLoad(path.join(webviewRoot, 'lib', 'i18n', 'segments', 'progressInlineText.ts'));
+const progressDims = loadWebviewModule('lib/progressDimensions.ts');
+const progressCopy = loadWebviewModule('lib/i18n/segments/progressInlineText.ts');
 
 const LANGUAGES = ['zh-CN', 'en-US', 'es-ES', 'fr-FR', 'de-DE', 'ja-JP', 'ko-KR', 'pt-BR'];
 const REGISTRY_KEYS = ['comprehension', 'implementation', 'debugging', 'expression', 'appreciation', 'transfer', 'delayed_recall'];

@@ -5,11 +5,9 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const Module = require('node:module');
 const { pathToFileURL } = require('node:url');
-const { buildSync } = require('../webview/node_modules/esbuild');
+const { loadWebviewModule } = require('./helpers/loadWebviewModule');
 
-const root = path.resolve(__dirname, '../..');
 const fixture = fs.mkdtempSync(path.join(os.tmpdir(), 'trainer-remote-guard-'));
 fs.writeFileSync(path.join(fixture, 'sample.py'), 'def add(a, b):\n    return a + b\n');
 const workspaceRoot = pathToFileURL(fixture).href;
@@ -26,22 +24,7 @@ function uri(value) {
 }
 
 function load(source, vscode) {
-  const filename = path.join(root, source);
-  const { outputFiles } = buildSync({
-    entryPoints: [filename],
-    bundle: true,
-    platform: 'node',
-    format: 'cjs',
-    write: false,
-    external: ['vscode'],
-  });
-  const mod = new Module(filename, module);
-  mod.filename = filename;
-  mod.paths = Module._nodeModulePaths(path.dirname(filename));
-  const originalRequire = mod.require.bind(mod);
-  mod.require = (request) => (request === 'vscode' ? vscode : originalRequire(request));
-  mod._compile(outputFiles[0].text, filename);
-  return mod.exports;
+  return loadWebviewModule(source, { vscodeMock: vscode });
 }
 
 const handlers = new Map();

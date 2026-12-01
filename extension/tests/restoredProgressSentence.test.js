@@ -1,89 +1,10 @@
-// Restored behavioral regression test. Original file: extension/tests/progressSentence.test.js at df0a3e2a^
-// (removed in df0a3e2a; restored against the current compiled extension/dist build).
-//
-// Coverage: Progress sentence composition for every projection state and all eight languages.
-//
-// Restoration: whole - all 6 original test definitions, code and assertions unchanged.
-// Target: webview TypeScript loaded through the inlined loadTsModule helper (in-memory transpile).
-// Note: extension/tests/helpers/loadTsModule.js (deleted in df0a3e2a) is inlined above the tests: same in-memory TypeScript loader, logic unchanged.
+'use strict';
 
-"use strict";
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { loadWebviewModule } = require('./helpers/loadWebviewModule');
 
-const test = require("node:test");
-const assert = require("node:assert/strict");
-const path = require("node:path");
-
-// Inlined replacement for the deleted test helper extension/tests/helpers/loadTsModule.js:
-// minimal CommonJS loader for the webview's TypeScript sources. Resolves relative
-// imports recursively and delegates everything else to Node's require.
-const { loadTsModule } = (() => {
-  const fs = require('node:fs');
-  const path = require('node:path');
-  const vm = require('node:vm');
-
-  const typescript = require(require.resolve('typescript', {
-    paths: [path.resolve(__dirname, '..', 'webview')], // helpers/ depth removed: this file lives in extension/tests
-  }));
-
-  const WEBVIEW_ROOT = path.resolve(__dirname, '..', 'webview');
-
-  function resolveRelative(fromDirectory, specifier) {
-    const base = path.resolve(fromDirectory, specifier);
-    const candidates = [
-      `${base}.ts`,
-      `${base}.tsx`,
-      path.join(base, 'index.ts'),
-      path.join(base, 'index.tsx'),
-    ];
-    const found = candidates.find((candidate) => fs.existsSync(candidate));
-    if (!found) {
-      throw new Error(`cannot resolve ${specifier} from ${fromDirectory}`);
-    }
-    return found;
-  }
-
-  function loadTsModule(entryPath, cache = new Map()) {
-    const resolved = path.resolve(entryPath);
-    const cached = cache.get(resolved);
-    if (cached) {
-      return cached.exports;
-    }
-
-    const source = fs.readFileSync(resolved, 'utf8');
-    const output = typescript.transpileModule(source, {
-      compilerOptions: {
-        module: typescript.ModuleKind.CommonJS,
-        target: typescript.ScriptTarget.ES2020,
-        jsx: typescript.JsxEmit.ReactJSX,
-      },
-    }).outputText;
-
-    const module = { exports: {} };
-    cache.set(resolved, module);
-    const localRequire = (specifier) => {
-      if (specifier.startsWith('.')) {
-        return loadTsModule(resolveRelative(path.dirname(resolved), specifier), cache);
-      }
-      return require(specifier);
-    };
-
-    vm.runInNewContext(
-      output,
-      { exports: module.exports, module, require: localRequire },
-      { filename: resolved },
-    );
-    return module.exports;
-  }
-
-  return { loadTsModule, WEBVIEW_ROOT };
-})();
-const learningSummaryPath = path.resolve(__dirname, "..", "webview", "src", "lib", "learningSummary.ts");
-
-let modulePromise = null;
-function loadSummary() {
-  modulePromise ??= loadTsModule(learningSummaryPath);
-  return modulePromise;
-}
+const loadSummary = () => loadWebviewModule('lib/learningSummary.ts');
 
 const ALL_LANGUAGES = ["zh-CN", "en-US", "es-ES", "fr-FR", "de-DE", "ja-JP", "ko-KR", "pt-BR"];
 

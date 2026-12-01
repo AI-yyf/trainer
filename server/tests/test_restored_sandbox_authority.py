@@ -41,11 +41,8 @@ from app.core.models import (
     AssetRevision,
     LibraryAsset,
     LocalOwner,
-    MemorySnapshot,
     SourceIntakeDeclaration,
     SourceIntakeGovernance,
-    TurnRequest,
-    UserProfile,
 )
 from app.core.process_env import SIDECAR_SECRET_ENV_VARS, child_process_environment
 from app.core.settings import AppSettings
@@ -68,6 +65,7 @@ from app.resources.source_governance import (
     is_external_reference_source,
 )
 from app.workspace.remote_identity import canonical_remote_project_uri
+from tests.client_fixtures import make_app_settings
 
 # ---------------------------------------------------------------------------
 # Restored from test_source_intake_governance.py (commit df0a3e2a^)
@@ -325,30 +323,6 @@ def test_url_index_persists_governance_without_bypassing_controlled_provenance(t
     assert promoted_reference["commercial_reuse_status"] == "eligible"
     assert "commercial_reuse_eligible" in promoted_reference["quality_flags"]
     assert "controlled_source" in promoted_reference["quality_flags"]
-
-    from app.pedagogy.project_source_scout import ProjectSourceScoutService
-
-    scout_req = TurnRequest(
-        message="Find a public project source for source governance practice.",
-        focus_area="source governance",
-    )
-    suggestions = ProjectSourceScoutService().suggest_sources(
-        request=scout_req,
-        focus_area="source governance",
-        profile=UserProfile(
-            long_term_goal="Practice safe source reuse",
-            weekly_hours=4,
-            teaching_style="guided",
-            answer_policy="guided",
-        ),
-        memory_snapshot=MemorySnapshot(),
-        external_references=merged_references,
-    )
-    source_suggestion = next(
-        item for item in suggestions if item.source_url == promoted_reference["source"]
-    )
-    assert "commercial_reuse_eligible" in source_suggestion.quality_flags
-    assert "controlled_source" in source_suggestion.quality_flags
 
     review_required = SourceIntakeGovernance(
         source_provenance_status="fetched",
@@ -815,16 +789,11 @@ def test_evaluator_runner_starts_children_without_the_token(
 WORKSPACE_ID = "ws-bg-organizer"
 
 
-def _settings(data_dir: Path) -> AppSettings:
-    return AppSettings(
+def _settings(data_dir: Path):
+    return make_app_settings(
+        data_dir,
         app_name="Trainer background organizer",
-        host="127.0.0.1",
-        port=8765,
-        data_dir=data_dir,
         database_name="trainer-bg-organizer.db",
-        default_session_stage="intake",
-        summary_message_limit=6,
-        enable_network_fetch=False,
     )
 
 

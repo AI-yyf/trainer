@@ -30,10 +30,9 @@ from typing import Any
 from unittest.mock import AsyncMock, patch
 
 import pytest
-from fastapi import FastAPI, HTTPException
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
-from app.api.runtime import TrainerRuntime
 from app.core.models import (
     CapabilityFlags,
     EvidenceAdoptResponse,
@@ -70,7 +69,8 @@ from app.pedagogy.evidence_controls import (
 from app.planner.service import PlannerService
 from app.training.attempt_store import AttemptStore
 from app.training.skill_projection import project_skills
-from tests.client_fixtures import build_client
+from tests.client_fixtures import build_client, make_app_settings
+from tests.client_fixtures import runtime_of as _runtime
 
 # ---------------------------------------------------------------------------
 # Restored from test_evidence_queue.py (commit df0a3e2a^)
@@ -82,19 +82,6 @@ def _cleanup_db(path: Path) -> None:
         path.unlink(missing_ok=True)
     except PermissionError:
         pass
-
-
-def _runtime(client: TestClient) -> TrainerRuntime:
-    """The sidecar runtime behind a test client.
-
-    Starlette declares ``TestClient.app`` as the ``ASGIApp`` callable union, so the
-    ``FastAPI`` (and runtime) narrowing has to happen at runtime before ``.state``.
-    """
-    application = client.app
-    assert isinstance(application, FastAPI), "test client must wrap the Trainer FastAPI app"
-    runtime = application.state.runtime
-    assert isinstance(runtime, TrainerRuntime), "FastAPI app must expose a TrainerRuntime"
-    return runtime
 
 
 class EvidenceEnqueueTests(unittest.TestCase):
@@ -829,7 +816,9 @@ class TrainingEvidenceProvenanceTests(unittest.TestCase):
 
         assert reflected["latest_training_handoff"]["learning_phase"] == "reflect"
         assert reflected["latest_training_handoff"]["return_mode"] == "return_required"
-        assert self.service.get_card(self.workspace_id, card.card_id).status == "active"
+        active_card = self.service.get_card(self.workspace_id, card.card_id)
+        assert active_card is not None
+        assert active_card.status == "active"
         assert self.service.evidence_queue(self.workspace_id).pending == []
 
         returned = self.service.return_training_handoff(
@@ -892,7 +881,9 @@ class TrainingEvidenceProvenanceTests(unittest.TestCase):
         ]
         assert len(persisted_live) == 1
         assert persisted_live[0].verified is True
-        assert restarted.get_card(self.workspace_id, card.card_id).status == "implemented"
+        restarted_card = restarted.get_card(self.workspace_id, card.card_id)
+        assert restarted_card is not None
+        assert restarted_card.status == "implemented"
 
     def test_failed_return_evidence_write_stays_unverified(self) -> None:
         card = _make_card(card_id="card-evidence-unverified")
@@ -933,7 +924,9 @@ class TrainingEvidenceProvenanceTests(unittest.TestCase):
             handoff_id=handoff_id,
         )
         retried_queue = self.service.evidence_queue(self.workspace_id)
-        assert self.service.get_card(self.workspace_id, card.card_id).status == "implemented"
+        retried_card = self.service.get_card(self.workspace_id, card.card_id)
+        assert retried_card is not None
+        assert retried_card.status == "implemented"
         assert retried["latest_training_handoff"]["return_mode"] == "result"
         assert retried["latest_learning_outcome"] == "tests_passed"
         assert len(retried_queue.pending) == 1
@@ -1971,21 +1964,14 @@ The ladder is intentionally strict:
 WORKSPACE_ID = "ws-attest-idempotency"
 
 
-def _settings(data_dir: Path) -> AppSettings:
-    return AppSettings(
-        app_name="Trainer attestation idempotency",
-        host="127.0.0.1",
-        port=8765,
-        data_dir=data_dir,
-        database_name="trainer-attest-idempotency.db",
-        default_session_stage="intake",
-        summary_message_limit=6,
-        enable_network_fetch=False,
-    )
-
-
 def _client(tmp_path: Path) -> TestClient:
-    app = create_app(_settings(tmp_path / "data"))
+    app = create_app(
+        make_app_settings(
+            tmp_path / "data",
+            app_name="Trainer attestation idempotency",
+            database_name="trainer-attest-idempotency.db",
+        )
+    )
     card = TrainingCardCandidateSnapshot(
         card_id="card-attest-idem",
         card_type="practice",

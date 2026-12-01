@@ -20,7 +20,6 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from provider_fixtures import seed_verified_capabilities
 
@@ -28,6 +27,7 @@ from app.api.runtime import TrainerRuntime
 from app.core.models import CapabilityFlags, ProviderConfig
 from app.llm.provider_service import ProviderService
 from tests.client_fixtures import build_client
+from tests.client_fixtures import runtime_of as _runtime
 
 STEER_TEXT = "别展开推导，直接看第 42 行。"
 STEERED_REPLY = "好，直接看第 42 行：`retries` 在这里被读走。"
@@ -39,14 +39,6 @@ _PROFILE = {
     "teaching_style": "guided",
     "answer_policy": "guided",
 }
-
-
-def _runtime(client: TestClient) -> TrainerRuntime:
-    application = client.app
-    assert isinstance(application, FastAPI), "test client must wrap the Trainer FastAPI app"
-    runtime = application.state.runtime
-    assert isinstance(runtime, TrainerRuntime), "FastAPI app must expose a TrainerRuntime"
-    return runtime
 
 
 def _provider() -> ProviderConfig:

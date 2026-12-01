@@ -19,15 +19,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const Module = require('node:module');
-const path = require('node:path');
-const ts = require('typescript');
-
-const vscodeSourcePath = path.resolve(__dirname, '..', 'webview', 'src', 'lib', 'vscode.ts');
-const webviewTypesPath = path.resolve(__dirname, '..', 'webview', 'src', 'lib', 'types.ts');
-const sharedTypesPath = path.resolve(__dirname, '..', '..', 'shared', 'src', 'types.ts');
-const supportedLanguages = ['zh-CN', 'en-US', 'es-ES', 'fr-FR', 'de-DE', 'ja-JP', 'ko-KR', 'pt-BR'];
+const { loadWebviewModule } = require('./helpers/loadWebviewModule');
 
 test('native skill requests match acknowledgement IDs and clear their listeners', async () => {
   const listeners = new Map();
@@ -72,52 +64,20 @@ test('native skill timeouts reject and detach before a late response', async () 
   } finally { loaded.restore(); }
 });
 
-function compileTypeScript(sourcePath) {
-  return ts.transpileModule(fs.readFileSync(sourcePath, 'utf8'), {
-    compilerOptions: {
-      module: ts.ModuleKind.CommonJS,
-      target: ts.ScriptTarget.ES2022,
-      esModuleInterop: true,
-    },
-    fileName: sourcePath,
-  }).outputText;
-}
-
 function loadVscodeModule(windowShim) {
   const previousWindow = global.window;
-  const previousTsLoader = Module._extensions['.ts'];
-  delete require.cache[webviewTypesPath];
-  delete require.cache[sharedTypesPath];
   global.window = windowShim;
-  Module._extensions['.ts'] = (target, filename) => {
-    target._compile(compileTypeScript(filename), filename);
-  };
-
-  function restoreEnvironment() {
+  const restoreEnvironment = () => {
     if (previousWindow === undefined) {
       delete global.window;
     } else {
       global.window = previousWindow;
     }
-    if (previousTsLoader === undefined) {
-      delete Module._extensions['.ts'];
-    } else {
-      Module._extensions['.ts'] = previousTsLoader;
-    }
-    delete require.cache[webviewTypesPath];
-    delete require.cache[sharedTypesPath];
-  }
-
+  };
   try {
-    const target = new Module(vscodeSourcePath, module);
-    target.filename = vscodeSourcePath;
-    target.paths = Module._nodeModulePaths(path.dirname(vscodeSourcePath));
-    target._compile(compileTypeScript(vscodeSourcePath), vscodeSourcePath);
     return {
-      module: target.exports,
-      restore() {
-        restoreEnvironment();
-      },
+      module: loadWebviewModule('lib/vscode.ts', { cache: false }),
+      restore: restoreEnvironment,
     };
   } catch (error) {
     restoreEnvironment();

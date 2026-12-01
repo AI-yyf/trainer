@@ -64,59 +64,70 @@ SOURCE_PAIRS = (
         / "core_streaming.py",
     ),
     (
-        SERVER_ROOT / "app" / "api" / "router_domains" / "context.py",
+        SERVER_ROOT / "app" / "api" / "domains" / "state.py",
         REPOSITORY_ROOT
         / "extension"
         / "bundled"
         / "server"
         / "app"
         / "api"
-        / "router_domains"
-        / "context.py",
+        / "domains"
+        / "state.py",
+    ),
+    (
+        SERVER_ROOT / "app" / "api" / "domains" / "coach_context.py",
+        REPOSITORY_ROOT
+        / "extension"
+        / "bundled"
+        / "server"
+        / "app"
+        / "api"
+        / "domains"
+        / "coach_context.py",
     ),
     (
         SERVER_ROOT / "app" / "api" / "_singleflight.py",
         REPOSITORY_ROOT / "extension" / "bundled" / "server" / "app" / "api" / "_singleflight.py",
     ),
     (
-        SERVER_ROOT / "app" / "memory" / "coaching_adaptation_mixin.py",
+        SERVER_ROOT / "app" / "memory" / "snapshot_derivation.py",
         REPOSITORY_ROOT
         / "extension"
         / "bundled"
         / "server"
         / "app"
         / "memory"
-        / "coaching_adaptation_mixin.py",
+        / "snapshot_derivation.py",
     ),
     (
-        SERVER_ROOT / "app" / "memory" / "training_handoff_return_mixin.py",
+        SERVER_ROOT / "app" / "memory" / "training_handoff_return.py",
         REPOSITORY_ROOT
         / "extension"
         / "bundled"
         / "server"
         / "app"
         / "memory"
-        / "training_handoff_return_mixin.py",
+        / "training_handoff_return.py",
     ),
     (
-        SERVER_ROOT / "app" / "memory" / "training_reliability_mixin.py",
+        SERVER_ROOT / "app" / "memory" / "training_reliability.py",
         REPOSITORY_ROOT
         / "extension"
         / "bundled"
         / "server"
         / "app"
         / "memory"
-        / "training_reliability_mixin.py",
+        / "training_reliability.py",
     ),
     (
-        SERVER_ROOT / "app" / "memory" / "teaching_asset_catalog_mixin.py",
+        SERVER_ROOT / "app" / "memory" / "teaching_asset_catalog.py",
         REPOSITORY_ROOT
         / "extension"
         / "bundled"
         / "server"
         / "app"
         / "memory"
-        / "teaching_asset_catalog_mixin.py",
+        / "teaching_asset_catalog.py",
     ),
     PROVIDER_SOURCES,
     COACHING_RECOVERY_SOURCES,
@@ -140,14 +151,14 @@ SOURCE_PAIRS = (
         / "adoption_index.py",
     ),
     (
-        SERVER_ROOT / "app" / "pedagogy" / "implementation_coach.py",
+        SERVER_ROOT / "app" / "pedagogy" / "workspace_understanding.py",
         REPOSITORY_ROOT
         / "extension"
         / "bundled"
         / "server"
         / "app"
         / "pedagogy"
-        / "implementation_coach.py",
+        / "workspace_understanding.py",
     ),
     (
         SERVER_ROOT / "app" / "pedagogy" / "service.py",

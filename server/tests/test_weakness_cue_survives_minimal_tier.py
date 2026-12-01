@@ -17,7 +17,6 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
-from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from app.core.config import Settings
@@ -31,17 +30,11 @@ from app.core.models import (
 from app.llm.provider_service import ProviderService
 from app.main import create_app
 from app.memory.proactive_budget import match_diagnostic_to_weakness
+from tests.client_fixtures import runtime_of as _runtime
 
 
 def _client(tmp_path: Path) -> TestClient:
     return TestClient(create_app(Settings(data_dir=tmp_path / "trainer_data")))
-
-
-def _runtime(client: TestClient) -> Any:
-    """Starlette types ``TestClient.app`` as the ASGI callable union; narrow it at runtime."""
-    application = client.app
-    assert isinstance(application, FastAPI), "test client must wrap the Trainer FastAPI app"
-    return application.state.runtime
 
 
 def _prepare(client: TestClient, workspace_id: str, *, typing_now: bool) -> tuple[Any, str]:

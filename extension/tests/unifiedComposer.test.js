@@ -1,8 +1,8 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
-const { load } = require('./templateAssertions');
+const { loadWebviewModule } = require('./helpers/loadWebviewModule');
 
-const { resolveLinkedPracticeSource, resolveUnifiedComposerIntent: route, unifiedComposerCommands } = load('lib/unifiedComposerIntent.ts');
+const { resolveLinkedPracticeSource, resolveUnifiedComposerIntent: route, unifiedComposerCommands } = loadWebviewModule('lib/unifiedComposerIntent.ts');
 
 test('one input distinguishes activities, verification, help and resource requests', () => {
   for (const [text, view, kind] of [

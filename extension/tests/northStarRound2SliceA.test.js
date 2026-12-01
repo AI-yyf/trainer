@@ -206,7 +206,7 @@ test("App.tsx delegates workspace admission & coach settings controllers and dro
     );
   }
 
-  // Verify all 5 templateAssertions.js contracts remain preserved in App.tsx.
+  // Verify core workbench composer and settings wiring remain preserved in App.tsx.
   assert.match(source, /activityDrafts\?\.\[activityDraftKey\]/);
   assert.match(source, /<CoachComposer[\s\S]*?composerUsesTrainingFlow \? activityDraft : draft/);
   assert.match(source, /triggerToken === "\$" \? 6 : 10/);

@@ -21,11 +21,10 @@ from pathlib import Path
 
 import pytest
 from client_fixtures import build_client
-from fastapi import FastAPI
+from client_fixtures import runtime_of as _runtime
 from fastapi.testclient import TestClient
 from provider_fixtures import seed_verified_capabilities
 
-from app.api.runtime import TrainerRuntime
 from app.core.models import CapabilityFlags, ProviderConfig
 
 pytestmark = pytest.mark.asyncio
@@ -44,15 +43,6 @@ def _provider() -> ProviderConfig:
         model="minimax-m2",
         capabilities=CapabilityFlags(chat=True, streaming=True, tools=True),
     )
-
-
-def _runtime(client: TestClient) -> TrainerRuntime:
-    """Starlette types ``TestClient.app`` as the ASGI callable; the app behind it is FastAPI."""
-    application = client.app
-    assert isinstance(application, FastAPI), "test client must wrap the Trainer FastAPI app"
-    runtime = application.state.runtime
-    assert isinstance(runtime, TrainerRuntime), "FastAPI app must expose a TrainerRuntime"
-    return runtime
 
 
 def _start(client: TestClient, project: Path) -> dict[str, object]:

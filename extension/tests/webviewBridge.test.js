@@ -696,7 +696,8 @@ test('operation identity deduplicates execution and prevents a late result resto
   await flushAsyncBridgeWork();
   assert.equal(calls, 1, 'stale origin scope cannot execute a new command');
   const rejection = harness.postedMessages.find(item => item.type === 'operation/status');
-  assert.equal(rejection.payload.message, '[[trainer-operation-scope-changed]]');
+  assert.equal(rejection.payload.code, 'operation_scope_changed');
+  assert.equal(rejection.payload.message, '');
   assert.equal(rejection.payload.tone, 'error');
   assert.equal(rejection.operation.requestId, 'another-old-request');
   assert.equal(rejection.operation.sessionId, message.operation.sessionId);
@@ -876,8 +877,11 @@ test('resource mutations echo their operation id in success and failure status m
     type: 'operation/status',
     payload: {
       tone: 'error',
-      message:
-        '[[trainer-resource-operation:delete:resource-operation-test-1]] Could not delete the selected resource.',
+      message: 'Could not delete the selected resource.',
+      resourceOperation: {
+        kind: 'delete',
+        requestId: 'resource-operation-test-1',
+      },
     },
   });
   assert.equal(harness.postedMessages.length, 1, 'unchanged state does not need another payload');
@@ -915,8 +919,11 @@ test('resource indexing echoes its operation id so the webview can release its b
     type: 'operation/status',
     payload: {
       tone: 'success',
-      message:
-        '[[trainer-resource-operation:index:resource-index-bridge-1]] Resource index refreshed.',
+      message: 'Resource index refreshed.',
+      resourceOperation: {
+        kind: 'index',
+        requestId: 'resource-index-bridge-1',
+      },
     },
   });
   assert.equal(harness.postedMessages.length, 1, 'unchanged state does not need another payload');
@@ -957,8 +964,11 @@ test('resource search statuses echo their request id', async () => {
     type: 'operation/status',
     payload: {
       tone: 'success',
-      message:
-        '[[trainer-resource-operation:search:resource-search-bridge-1]] Found 1 ranked resource.',
+      message: 'Found 1 ranked resource.',
+      resourceOperation: {
+        kind: 'search',
+        requestId: 'resource-search-bridge-1',
+      },
     },
   });
   assert.equal(harness.postedMessages.length, 1, 'unchanged state does not need another payload');
@@ -999,8 +1009,11 @@ test('resource search failures echo their request id', async () => {
     type: 'operation/status',
     payload: {
       tone: 'error',
-      message:
-        '[[trainer-resource-operation:search:resource-search-failure-1]] Workspace trust is required to search resources.',
+      message: 'Workspace trust is required to search resources.',
+      resourceOperation: {
+        kind: 'search',
+        requestId: 'resource-search-failure-1',
+      },
     },
   });
 });
@@ -1151,8 +1164,11 @@ test('resource command exceptions return a correlated safe failure status', asyn
     type: 'operation/status',
     payload: {
       tone: 'error',
-      message:
-        '[[trainer-resource-operation:delete:resource-operation-exception-1]] Trainer could not complete this action. Try again.',
+      message: 'Trainer could not complete this action. Try again.',
+      resourceOperation: {
+        kind: 'delete',
+        requestId: 'resource-operation-exception-1',
+      },
     },
   });
   assert.equal(harness.postedMessages.length, 1, 'unchanged state does not need another payload');
@@ -1304,7 +1320,9 @@ test('resource delete and restore messages reach the sidecar and return reconcil
 
   const deleteStatus = harness.postedMessages.find(
     (message) =>
-      message.type === 'operation/status' && /trainer-resource-operation:delete:resource-delete-1/.test(message.payload.message),
+      message.type === 'operation/status' &&
+      message.payload.resourceOperation?.kind === 'delete' &&
+      message.payload.resourceOperation?.requestId === 'resource-delete-1',
   );
   const deleteSnapshot = harness.postedMessages.find(
     (message) =>
@@ -1328,7 +1346,9 @@ test('resource delete and restore messages reach the sidecar and return reconcil
 
   const restoreStatus = harness.postedMessages.find(
     (message) =>
-      message.type === 'operation/status' && /trainer-resource-operation:restore:resource-restore-1/.test(message.payload.message),
+      message.type === 'operation/status' &&
+      message.payload.resourceOperation?.kind === 'restore' &&
+      message.payload.resourceOperation?.requestId === 'resource-restore-1',
   );
   const restoredSnapshot = [...harness.postedMessages]
     .reverse()

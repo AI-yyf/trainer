@@ -1,38 +1,10 @@
-// Restored behavioral regression test. Original file: extension/tests/courseTemplatesPacks.test.js at df0a3e2a^
-// (removed in df0a3e2a; restored against the current compiled extension/dist build).
-//
-// Coverage: Course template packs: starter packs, three verifiable stages in eight languages, subject-family lookup, legacy export.
-//
-// Restoration: whole - all 5 original test definitions, code and assertions unchanged.
-// Target: webview sources bundled in memory with esbuild (same mechanism as templateAssertions.load).
-
 'use strict';
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const path = require('node:path');
-const Module = require('node:module');
+const { loadWebviewModule } = require('./helpers/loadWebviewModule');
 
-const webviewRoot = path.resolve(__dirname, '..', 'webview', 'src');
-const entryPoint = path.join(webviewRoot, 'lib', 'courseTemplates.ts');
-const esbuild = require('../webview/node_modules/esbuild');
-
-function compileToFile(modPath) {
-  const compiled = esbuild.buildSync({
-    entryPoints: [modPath],
-    bundle: true,
-    platform: 'node',
-    format: 'cjs',
-    write: false,
-  });
-  const mod = new Module(modPath, module);
-  mod.filename = modPath;
-  mod.paths = Module._nodeModulePaths(path.dirname(modPath));
-  mod._compile(compiled.outputFiles[0].text, modPath);
-  return mod.exports;
-}
-
-const templates = compileToFile(entryPoint);
+const templates = loadWebviewModule('lib/courseTemplates.ts');
 
 const LANGUAGES = ['zh-CN', 'en-US', 'es-ES', 'fr-FR', 'de-DE', 'ja-JP', 'ko-KR', 'pt-BR'];
 

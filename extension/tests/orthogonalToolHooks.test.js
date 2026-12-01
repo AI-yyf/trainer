@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const path = require('node:path');
 
 const { loadWithVscodeMock } = require('./helpers/loadWithVscodeMock');
-const { load } = require('./templateAssertions');
+const { loadWebviewModule } = require('./helpers/loadWebviewModule');
 
 const workspaceSnapshotModulePath = path.resolve(
   __dirname,
@@ -28,9 +28,8 @@ const sessionCommandsModulePath = path.resolve(
 );
 
 const { requestsLearningPlanChange } = require('../dist/shared/src/learnerInstructions');
-const { parseAcceptanceFeedbackFromToolResult } = require('../dist/shared/src/acceptanceFeedback');
-const { currentTrainerStage, trainerStageKindForTool } = load('lib/trainerStage.ts');
-const { resolveToolActivityLabel } = load('lib/i18n/segments/agentActivityStripCopy.ts');
+const { currentTrainerStage, trainerStageKindForTool } = loadWebviewModule('lib/trainerStage.ts');
+const { resolveToolActivityLabel } = loadWebviewModule('lib/i18n/segments/agentActivityStripCopy.ts');
 
 test('workspaceFileSnapshot captures missing snapshot paths from project_read and library_write', () => {
   const vscodeMock = {
@@ -150,24 +149,4 @@ test('webview stage and activity labels cover all 8 orthogonal primitives and su
     requestsLearningPlanChange('请立即调用 learning_action 保存正式学习计划。'),
     true,
   );
-  const feedback = parseAcceptanceFeedbackFromToolResult(
-    {
-      ok: true,
-      tool: 'project_verify',
-      action: 'verify_practice',
-      criteria: [
-        { text: 'handles empty input', status: 'matched' },
-        { text: 'raises ValueError on negative depth', status: 'missing' },
-      ],
-      next_step: 'Add the negative-depth guard.',
-    },
-    'project_verify',
-  );
-  assert.deepEqual(feedback, {
-    matched: 1,
-    total: 2,
-    matchedItems: ['handles empty input'],
-    missingItems: ['raises ValueError on negative depth'],
-    nextStep: 'Add the negative-depth guard.',
-  });
 });

@@ -24,83 +24,26 @@ from pathlib import Path
 
 from fastapi.testclient import TestClient
 
-from app.affect.service import AffectService
 from app.core.models import (
     EvidenceItem,
-    LearnerState,
-    MemorySnapshot,
     ReviewQueueAction,
     ReviewQueueItem,
 )
-from app.core.settings import AppSettings
 from app.main import create_app
 from app.memory.models import WeaknessRecord, utc_now
 from app.memory.review_queue import visible_review_queue_items
-
-# ---------------------------------------------------------------------------
-# Restored from test_affect.py (commit df0a3e2a^)
-# ---------------------------------------------------------------------------
-
-
-NEUTRAL_MESSAGE = "Can you explain how the queue lock protects the write path?"
-
-
-def _infer(*, message: str = NEUTRAL_MESSAGE, learner: LearnerState | None = None, memory: MemorySnapshot | None = None):
-    return AffectService().infer_state(
-        message=message,
-        learner_state=learner or LearnerState(),
-        memory_snapshot=memory or MemorySnapshot(),
-    )
-
-
-def test_due_review_backlog_does_not_infer_frustration_or_urgency() -> None:
-    baseline = _infer(memory=MemorySnapshot(due_review_count=0))
-    backlog = _infer(memory=MemorySnapshot(due_review_count=12))
-
-    assert backlog.frustration_level == baseline.frustration_level
-    assert backlog.confidence_level == baseline.confidence_level
-    assert backlog.momentum_level == baseline.momentum_level
-    assert backlog.urgency_level == baseline.urgency_level
-    assert backlog.recovery_signal == baseline.recovery_signal
-    assert backlog.needs_reassurance == baseline.needs_reassurance
-    assert backlog.recovery_signal == "steady"
-
-
-def test_affect_service_stays_neutral_on_rescue_signals_and_outcomes() -> None:
-    overloaded = _infer(message="I am stuck and overwhelmed; nothing is working.")
-    assert overloaded.recovery_signal == "steady"
-    assert overloaded.frustration_level == 0.0
-    assert overloaded.needs_reassurance is False
-
-    learner = LearnerState(needs_rescue=True)
-    with_backlog = _infer(learner=learner, memory=MemorySnapshot(due_review_count=9))
-    assert with_backlog.recovery_signal == "steady"
-    assert with_backlog.frustration_level == 0.0
-
-    outcome = MemorySnapshot(
-        due_review_count=12,
-        learning_outcomes=[{"outcome": "tests_passed", "repetition_count": 1}],
-    )
-    state = _infer(memory=outcome)
-    assert state.recovery_signal == "steady"
-    assert state.frustration_level < 0.58
-
+from tests.client_fixtures import make_app_settings
 
 # ---------------------------------------------------------------------------
 # Restored from test_evidence_unification.py (commit df0a3e2a^)
 # ---------------------------------------------------------------------------
 
 
-def _settings(data_dir: Path) -> AppSettings:
-    return AppSettings(
+def _settings(data_dir: Path):
+    return make_app_settings(
+        data_dir,
         app_name="Trainer unified evidence",
-        host="127.0.0.1",
-        port=8765,
-        data_dir=data_dir,
         database_name="trainer-evidence.db",
-        default_session_stage="intake",
-        summary_message_limit=6,
-        enable_network_fetch=False,
     )
 
 

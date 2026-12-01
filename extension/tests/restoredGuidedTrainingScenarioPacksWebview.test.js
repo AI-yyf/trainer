@@ -1,35 +1,10 @@
-// Restored behavioral regression test. Original file: extension/tests/guidedTrainingScenarioPacksWebview.test.js at df0a3e2a^
-// (removed in df0a3e2a; restored against the current compiled extension/dist build).
-//
-// Coverage: Guided training scenario packs in the webview: scenario list, zh/en inline copy, fallback interpolation.
-//
-// Restoration: whole - all 4 original test definitions, code and assertions unchanged.
-// Target: webview sources bundled in memory with esbuild (same mechanism as templateAssertions.load).
-
 'use strict';
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const path = require('node:path');
-const Module = require('node:module');
+const { loadWebviewModule } = require('./helpers/loadWebviewModule');
 
-const webviewRoot = path.resolve(__dirname, '..', 'webview', 'src');
-const entryPoint = path.join(webviewRoot, 'lib', 'guidedTrainingScenarioPacks.ts');
-const esbuild = require('../webview/node_modules/esbuild');
-
-const compiled = esbuild.buildSync({
-  entryPoints: [entryPoint],
-  bundle: true,
-  platform: 'node',
-  format: 'cjs',
-  write: false,
-  loader: { '.json': 'json' },
-});
-const mod = new Module(entryPoint, module);
-mod.filename = entryPoint;
-mod.paths = Module._nodeModulePaths(path.dirname(entryPoint));
-mod._compile(compiled.outputFiles[0].text, entryPoint);
-const packs = mod.exports;
+const packs = loadWebviewModule('lib/guidedTrainingScenarioPacks.ts');
 
 // P2 #16: the two literature scenario packs resolve through the same preview
 // machinery as the engineering packs, including non-zh/en fallback copy.

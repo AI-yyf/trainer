@@ -12,7 +12,6 @@ BUNDLED_APP = REPO_ROOT / "extension" / "bundled" / "server" / "app"
 
 FORMER_MONOLITH_CEILINGS = {
     "memory/service.py": 2000,
-    "api/coach_support.py": 350,
     "llm/provider_service.py": 2250,
     "sandbox/service.py": 2200,
     "llm/tools.py": 900,
@@ -22,7 +21,7 @@ FORMER_MONOLITH_CEILINGS = {
     "llm/prompts.py": 2000,
     "llm/agent_binding.py": 2000,
     "db/repository.py": 2000,
-    "api/router_domains/training_cards.py": 2000,
+    "api/domains/training.py": 2000,
     "pedagogy/service.py": 2000,
 }
 
@@ -46,8 +45,9 @@ STRICT_2K_MODULES = (
     "llm/agent_binding_helpers.py",
     "llm/agent_binding_protocols_mixin.py",
     "db/repository_assets_and_transfer_mixin.py",
-    "api/router_domains/training_cards_activation_mixin.py",
-    "pedagogy/goal_and_adaptation_mixin.py",
+    "api/domains/training_activation.py",
+    "memory/snapshot_derivation.py",
+    "memory/cards_and_evidence.py",
 )
 
 

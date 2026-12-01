@@ -30,10 +30,9 @@ from types import SimpleNamespace
 from typing import Literal, cast
 
 import pytest
-from fastapi import FastAPI, HTTPException
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
-from app.api.runtime import TrainerRuntime
 from app.api.training_card_identity import require_live_selected_card_for_status
 from app.core.config import Settings
 from app.core.models import (
@@ -61,23 +60,11 @@ from app.training.skill_projection import project_skills
 from app.workspace.provisioning import ProjectProvisioningService
 from app.workspace.root_scope_recovery import recover_legacy_root_registrations
 from app.workspace.runtime_path_recovery import recover_runtime_paths
+from tests.client_fixtures import runtime_of as _runtime
 
 # ---------------------------------------------------------------------------
 # Restored from test_memory_scope_isolation.py (commit df0a3e2a^)
 # ---------------------------------------------------------------------------
-
-
-def _runtime(client: TestClient) -> TrainerRuntime:
-    """The sidecar runtime behind a test client.
-
-    Starlette declares ``TestClient.app`` as the ``ASGIApp`` callable union, so the
-    ``FastAPI`` (and runtime) narrowing has to happen at runtime before ``.state``.
-    """
-    application = client.app
-    assert isinstance(application, FastAPI), "test client must wrap the Trainer FastAPI app"
-    runtime = application.state.runtime
-    assert isinstance(runtime, TrainerRuntime), "FastAPI app must expose a TrainerRuntime"
-    return runtime
 
 
 def build_memory_service(tmp_path: Path) -> MemoryService:
@@ -262,7 +249,13 @@ def _success_outcome(
     workspace_id: str,
     concept: str,
     summary: str,
-    **extra: object,
+    *,
+    scenario: str | None = None,
+    transfer_source_workspace_id: str | None = None,
+    transfer_target_workspace_id: str | None = None,
+    transfer_source_context: str | None = None,
+    transfer_target_context: str | None = None,
+    transfer_evidence_summary: str | None = None,
 ) -> None:
     service.record_learning_outcome(
         workspace_id=workspace_id,
@@ -272,7 +265,12 @@ def _success_outcome(
         verified_result=summary,
         verified_by_evaluator=True,
         focus_area=concept,
-        **extra,
+        scenario=scenario,
+        transfer_source_workspace_id=transfer_source_workspace_id,
+        transfer_target_workspace_id=transfer_target_workspace_id,
+        transfer_source_context=transfer_source_context,
+        transfer_target_context=transfer_target_context,
+        transfer_evidence_summary=transfer_evidence_summary,
     )
 
 
@@ -1324,7 +1322,7 @@ def test_provider_recovery_sentence_never_becomes_a_review_card() -> None:
     reviews = service._derive_due_reviews(
         plan=None,
         # Duck-typed test double standing in for LaneMemorySnapshot (an import
-        # alias of MemorySnapshot in app.memory.coaching_adaptation_mixin).
+        # alias of MemorySnapshot in app.memory.snapshot_derivation).
         lane_snapshot=cast(MemorySnapshot, lane),
         weakness_records=[],
     )

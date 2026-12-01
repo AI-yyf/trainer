@@ -35,11 +35,9 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from provider_fixtures import seed_verified_capabilities
 
-from app.api.runtime import TrainerRuntime
 from app.core.config import Settings
 from app.core.models import (
     EvaluateCurrentFileRequest,
@@ -68,25 +66,13 @@ from app.llm.tools import (
 from app.main import create_app
 from app.specs.models import RequirementItem, TaskSpec
 from tests.client_fixtures import build_client
+from tests.client_fixtures import runtime_of as _runtime
 
 # ---------------------------------------------------------------------------
 # Restored from test_coach_no_silent_project_write.py (commit df0a3e2a^)
 # ---------------------------------------------------------------------------
 
 SENTINEL = "TRAINER_PROJECT_SENTINEL_UNCHANGED_v1\n"
-
-
-def _runtime(client: TestClient) -> TrainerRuntime:
-    """The sidecar runtime behind a test client.
-
-    Starlette declares ``TestClient.app`` as the ``ASGIApp`` callable union, so the
-    ``FastAPI`` (and runtime) narrowing has to happen at runtime before ``.state``.
-    """
-    application = client.app
-    assert isinstance(application, FastAPI), "test client must wrap the Trainer FastAPI app"
-    runtime = application.state.runtime
-    assert isinstance(runtime, TrainerRuntime), "FastAPI app must expose a TrainerRuntime"
-    return runtime
 
 
 def _training_provider_payload() -> dict[str, object]:

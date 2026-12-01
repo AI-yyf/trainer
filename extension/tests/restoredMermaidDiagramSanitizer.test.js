@@ -1,98 +1,10 @@
-// Restored behavioral regression test. Original file: extension/tests/mermaidDiagramSanitizer.test.js at df0a3e2a^
-// (removed in df0a3e2a; restored against the current compiled extension/dist build).
-//
-// Coverage: undefined
-//
-// Restoration: partial - 10 of 11 original test definitions kept, their code and assertions unchanged.
-// Omitted original tests:
-//   - "the shadow stylesheet is part of the module, not the page stylesheet"
-//       CSS source-text guard: reads extension/webview/src/styles/sections/mermaid-block.css and asserts
-//       on the stylesheet text (out of scope by rule).
-// Target: webview TypeScript loaded through the inlined loadTsModule helper (in-memory transpile).
-// Note: extension/tests/helpers/loadTsModule.js (deleted in df0a3e2a) is inlined above the tests: same in-memory TypeScript loader, logic unchanged.
-
 'use strict';
-
-/**
- * Mermaid output is model-controlled markup that ends up on the page. The
- * renderer rebuilds it from an allowlist before it reaches the DOM
- * (webview/src/lib/mermaidDiagram.ts). These tests feed it diagrams that try
- * the things a hostile chart would try, and check what survives.
- *
- * linkedom stands in for the browser DOM; its lack of an XML serializer is
- * covered by the small serializer below, behind the module's DOM adapter.
- */
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const path = require('node:path');
-
 const { DOMParser, parseHTML } = require('linkedom');
+const { loadWebviewModule } = require('./helpers/loadWebviewModule');
 
-// Inlined replacement for the deleted test helper extension/tests/helpers/loadTsModule.js:
-// minimal CommonJS loader for the webview's TypeScript sources. Resolves relative
-// imports recursively and delegates everything else to Node's require.
-const { loadTsModule, WEBVIEW_ROOT } = (() => {
-  const fs = require('node:fs');
-  const path = require('node:path');
-  const vm = require('node:vm');
-
-  const typescript = require(require.resolve('typescript', {
-    paths: [path.resolve(__dirname, '..', 'webview')], // helpers/ depth removed: this file lives in extension/tests
-  }));
-
-  const WEBVIEW_ROOT = path.resolve(__dirname, '..', 'webview');
-
-  function resolveRelative(fromDirectory, specifier) {
-    const base = path.resolve(fromDirectory, specifier);
-    const candidates = [
-      `${base}.ts`,
-      `${base}.tsx`,
-      path.join(base, 'index.ts'),
-      path.join(base, 'index.tsx'),
-    ];
-    const found = candidates.find((candidate) => fs.existsSync(candidate));
-    if (!found) {
-      throw new Error(`cannot resolve ${specifier} from ${fromDirectory}`);
-    }
-    return found;
-  }
-
-  function loadTsModule(entryPath, cache = new Map()) {
-    const resolved = path.resolve(entryPath);
-    const cached = cache.get(resolved);
-    if (cached) {
-      return cached.exports;
-    }
-
-    const source = fs.readFileSync(resolved, 'utf8');
-    const output = typescript.transpileModule(source, {
-      compilerOptions: {
-        module: typescript.ModuleKind.CommonJS,
-        target: typescript.ScriptTarget.ES2020,
-        jsx: typescript.JsxEmit.ReactJSX,
-      },
-    }).outputText;
-
-    const module = { exports: {} };
-    cache.set(resolved, module);
-    const localRequire = (specifier) => {
-      if (specifier.startsWith('.')) {
-        return loadTsModule(resolveRelative(path.dirname(resolved), specifier), cache);
-      }
-      return require(specifier);
-    };
-
-    vm.runInNewContext(
-      output,
-      { exports: module.exports, module, require: localRequire },
-      { filename: resolved },
-    );
-    return module.exports;
-  }
-
-  return { loadTsModule, WEBVIEW_ROOT };
-})();
 const { document } = parseHTML('<!doctype html><html><body></body></html>');
 
 function escapeText(value) {
@@ -115,13 +27,11 @@ function serializeElement(element) {
   const attributes = Array.from(element.attributes)
     .map((attribute) => ` ${attribute.name.toLowerCase()}="${escapeText(attribute.value).replace(/"/g, '&quot;')}"`)
     .join('');
-  // Names are folded to lower case: linkedom reports element names in upper
-  // case and attribute case is not what these tests are about.
   const name = element.localName.toLowerCase();
   return `<${name}${attributes}>${serializeChildren(element)}</${name}>`;
 }
 
-const mermaid = loadTsModule(path.join(WEBVIEW_ROOT, 'src', 'lib', 'mermaidDiagram.ts'));
+const mermaid = loadWebviewModule('lib/mermaidDiagram.ts');
 
 // The adapter is the seam between the pure scrubbing logic and a DOM.
 // Mermaid writes for the HTML parser (void elements in labels are not

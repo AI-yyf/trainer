@@ -1,38 +1,6 @@
-// Restored behavioral regression test. Original file: extension/tests/themeBridgeSource.test.js at df0a3e2a^
-// (removed in df0a3e2a; restored against the current compiled extension/dist build).
-//
-// Coverage: undefined
-//
-// Restoration: partial - 3 of 6 original test definitions kept, their code and assertions unchanged.
-// Omitted original tests:
-//   - "theme bridge preserves host variable indirection and writes no colours"
-//       CSS source-text guard: reads the webview stylesheet sections and asserts on the stylesheet text
-//       (out of scope by rule). and theme source text.
-//   - "host-themed interactive states avoid fixed white and retain visible keyboard focus"
-//       CSS source-text guard: reads the webview stylesheet sections and asserts on the stylesheet text
-//       (out of scope by rule).
-//   - "startup installs host theme observation for VS Code family theme changes"
-//       fails at HEAD: The input did not match the regular expression
-//       /installWorkbenchHostThemeBridge\(\)/. Input: / import { mountWorkbenchApp,renderStartupFailure
-//       } from "./bootstrapWorkbench";\n' +
-// Target: webview TypeScript transpiled in memory with typescript.transpileModule.
-
 'use strict';
 
 const test = require('node:test');
-
-// PR-7: styles.css is an @import aggregator; rules live in styles/sections/*.
-function readStylesSource() {
-  const fsMod = require('node:fs');
-  const pathMod = require('node:path');
-  const root = pathMod.resolve(__dirname, '..', 'webview', 'src');
-  const manifest = JSON.parse(fsMod.readFileSync(
-    pathMod.join(root, 'styles', 'sections', 'manifest.json'), 'utf8'));
-  return manifest.map(
-    (entry) => fsMod.readFileSync(pathMod.join(root, entry.file), 'utf8'),
-  ).join('');
-}
-
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -42,16 +10,6 @@ const typescript = require(require.resolve('typescript', {
 }));
 
 const themeSourcePath = path.resolve(__dirname, '..', 'webview', 'src', 'lib', 'theme.ts');
-const mainSourcePath = path.resolve(__dirname, '..', 'webview', 'src', 'main.tsx');
-const stylesSourcePath = path.resolve(__dirname, '..', 'webview', 'src', 'styles.css');
-
-function readSource(sourcePath) {
-  // PR-7: styles.css is an @import aggregator — read the split sections.
-  if (sourcePath === stylesSourcePath) {
-    return readStylesSource();
-  }
-  return fs.readFileSync(sourcePath, 'utf8');
-}
 
 function createThemeFixture() {
   const observers = [];
@@ -119,7 +77,7 @@ function createThemeFixture() {
     disconnect() {}
   }
   const module = { exports: {} };
-  const compiledTheme = typescript.transpileModule(readSource(themeSourcePath), {
+  const compiledTheme = typescript.transpileModule(fs.readFileSync(themeSourcePath, 'utf8'), {
     compilerOptions: {
       module: typescript.ModuleKind.CommonJS,
       target: typescript.ScriptTarget.ES2020,

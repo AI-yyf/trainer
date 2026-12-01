@@ -134,8 +134,11 @@ test('an ambiguous attestation response never claims recorded evidence or auto-r
   assert.equal(result.ok, true, 'the real process verdict remains a pass');
   assert.equal(result.data.attestation, 'undelivered');
   assert.equal(requests, 1);
-  assert.match(result.message, /trainer-attestation-undelivered/);
-  assert.equal(messages.filter(message => message.type === 'operation/status').length, 1);
+  assert.equal(result.code, 'attestation_undelivered');
+  assert.equal(result.message, '');
+  const statusMessages = messages.filter(message => message.type === 'operation/status');
+  assert.equal(statusMessages.length, 1);
+  assert.equal(statusMessages[0].payload.code, 'attestation_undelivered');
 });
 
 test('active-file verification reserves the run before onStart and a second click cannot start another process', async () => {
@@ -415,7 +418,8 @@ test('active-file UI target assertions reject malformed or different IDs before 
     context.workspaceGateway.capabilities = async () => { gatewayCalls += 1; return { companionAvailable: true, verify: true }; };
     const result = await remoteVerifyActiveFileCommand(context, { expectedCardId });
     assert.equal(result.ok, false, String(expectedCardId));
-    assert.equal(result.message, '[[trainer-training-verification-target-mismatch]]');
+    assert.equal(result.code, 'training_verification_target_mismatch');
+    assert.equal(result.message, '');
     assert.equal(trustCalls, 0);
     assert.equal(gatewayCalls, 0);
     assert.deepEqual(posts, []);

@@ -4,68 +4,15 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const Module = require('node:module');
-const { build, buildSync } = require('../webview/node_modules/esbuild');
+const {
+  React,
+  renderToStaticMarkup,
+  loadWebviewModuleAsync: loadTs,
+  withFakeWindow,
+} = require('./helpers/loadWebviewModule');
 
 const repoRoot = path.resolve(__dirname, '../..');
 const webviewRoot = path.resolve(__dirname, '../webview/src');
-const runtime = Module.createRequire(path.join(webviewRoot, '../package.json'));
-const React = runtime('react');
-const { renderToStaticMarkup } = runtime('react-dom/server');
-
-async function loadTs(relativePath) {
-  const filename = path.join(repoRoot, relativePath);
-  const { outputFiles } = await build({
-    entryPoints: [filename],
-    bundle: true,
-    platform: 'node',
-    format: 'cjs',
-    write: false,
-    external: ['vscode', 'react', 'react-dom', 'react/jsx-runtime'],
-    plugins: [
-      {
-        name: 'stub-svg-url',
-        setup(pluginBuild) {
-          pluginBuild.onResolve({ filter: /\.svg(\?url)?$/ }, (args) => ({
-            path: args.path,
-            namespace: 'svg-url-stub',
-          }));
-          pluginBuild.onLoad({ filter: /.*/, namespace: 'svg-url-stub' }, (args) => ({
-            contents: `export default ${JSON.stringify(args.path)};`,
-            loader: 'js',
-          }));
-        },
-      },
-    ],
-  });
-  const mod = new Module(filename, module);
-  mod.filename = filename;
-  mod.paths = Module._nodeModulePaths(path.dirname(filename));
-  const originalRequire = mod.require.bind(mod);
-  mod.require = (request) => (request === 'vscode' ? {} : originalRequire(request));
-  mod._compile(outputFiles[0].text, filename);
-  return mod.exports;
-}
-
-function withFakeWindow(fn) {
-  const prevWindow = globalThis.window;
-  const hadWindow = Object.prototype.hasOwnProperty.call(globalThis, 'window');
-  globalThis.window = {
-    location: { href: 'http://localhost/', search: '', hash: '', origin: 'http://localhost' },
-    localStorage: { getItem() { return null; }, setItem() {} },
-    addEventListener() {},
-    removeEventListener() {},
-  };
-  try {
-    return fn();
-  } finally {
-    if (!hadWindow) {
-      delete globalThis.window;
-    } else {
-      globalThis.window = prevWindow;
-    }
-  }
-}
 
 test('folderless study:// workspace identities fingerprint cleanly without a filesystem directory', async () => {
   const service = await loadTs('extension/src/core/trainerWorkspaceService.ts');
@@ -145,28 +92,9 @@ test('AdvancedSettingsSection collapses Internal identifiers by default and coac
   assert.ok(!inlineText.includes('教练优先'));
   assert.ok(!inlineText.includes('Coach-first'));
 
-  const html = withFakeWindow(() => {
-    const filename = path.join(webviewRoot, 'advanced-settings-test.tsx');
-    const { outputFiles } = buildSync({
-      stdin: {
-        resolveDir: webviewRoot,
-        contents:
-          'export { AdvancedSettingsSection } from "./components/settings/sections/AdvancedSettingsSection";',
-        loader: 'tsx',
-      },
-      bundle: true,
-      platform: 'node',
-      format: 'cjs',
-      write: false,
-      external: ['react', 'react-dom', 'react/jsx-runtime'],
-    });
-    const mod = new Module(filename, module);
-    mod.filename = filename;
-    mod.paths = Module._nodeModulePaths(webviewRoot);
-    mod._compile(outputFiles[0].text, filename);
-    const Section = mod.exports.AdvancedSettingsSection || AdvancedSettingsSection;
-    return renderToStaticMarkup(
-      React.createElement(Section, {
+  const html = withFakeWindow(() =>
+    renderToStaticMarkup(
+      React.createElement(AdvancedSettingsSection, {
         controller: {
           workspaceId: 'context-1234',
           provider: { profileId: 'prof-99' },
@@ -202,8 +130,8 @@ test('AdvancedSettingsSection collapses Internal identifiers by default and coac
           contextBehaviorSummary: '',
         },
       }),
-    );
-  });
+    ),
+  );
   assert.ok(html.includes('Internal identifiers'));
   assert.ok(html.includes('aria-expanded="false"'));
 });

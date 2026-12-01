@@ -1,19 +1,11 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const path = require('node:path');
-const Module = require('node:module');
-const esbuild = require('../webview/node_modules/esbuild');
+const { loadWebviewModule } = require('./helpers/loadWebviewModule');
 
-const modulePath = path.resolve(__dirname, '..', '..', 'shared', 'src', 'providerModelAdaptation.ts');
-const compiled = esbuild.buildSync({
-  entryPoints: [modulePath], bundle: true, platform: 'node', format: 'cjs', write: false,
-});
-const mod = new Module(modulePath, module);
-mod.filename = modulePath;
-mod.paths = Module._nodeModulePaths(path.dirname(modulePath));
-mod._compile(compiled.outputFiles[0].text, modulePath);
-const { inferProviderModelAdaptation, recommendProviderModel } = mod.exports;
+const { inferProviderModelAdaptation, recommendProviderModel } = loadWebviewModule(
+  'shared/src/providerModelAdaptation.ts',
+);
 
 test('known model families get conservative starting capabilities', () => {
   const deepseek = inferProviderModelAdaptation({ model: 'deepseek-v4.1-flash' });

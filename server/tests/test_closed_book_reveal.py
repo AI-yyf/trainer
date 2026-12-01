@@ -12,13 +12,12 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock, patch
 
-from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from app.api.runtime import TrainerRuntime
 from app.llm.provider_service import ProviderService
 from app.pedagogy.turn_decision import TurnFacts, decide_turn
 from tests.client_fixtures import build_client
+from tests.client_fixtures import runtime_of as _runtime
 
 QUESTION_REPLY = "先不看代码：你觉得 KeyError 是在哪一步被抛出的？说出你的判断。"
 REVEALED_REPLY = "好，直接看答案：`payments.py:42` 在重试前没有判断键是否存在，所以抛出了 KeyError。"
@@ -45,14 +44,6 @@ def test_an_ordinary_follow_up_stays_in_closed_book() -> None:
 
     assert decision.closed_book_assessment is True
     assert decision.assessment_revealed_answer is False
-
-
-def _runtime(client: TestClient) -> TrainerRuntime:
-    application = client.app
-    assert isinstance(application, FastAPI), "test client must wrap the Trainer FastAPI app"
-    runtime = application.state.runtime
-    assert isinstance(runtime, TrainerRuntime), "FastAPI app must expose a TrainerRuntime"
-    return runtime
 
 
 def _turn(client: TestClient, session_id: str, workspace_id: str, message: str) -> dict[str, Any]:

@@ -4,23 +4,18 @@ from __future__ import annotations
 
 import asyncio
 from pathlib import Path
-from typing import Any, cast
+from typing import Any
 from unittest.mock import patch
 
-from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from app.api.runtime import TrainerRuntime
 from app.core.identity import DEFAULT_SOUL_MARKDOWN
 from app.core.models import TrainerRoot, UserProfile
 from app.llm.prompts import build_coaching_messages
 from app.llm.provider_service import ProviderService
 from app.llm.tools import ToolContext, build_default_tool_registry
 from tests.client_fixtures import build_client
-
-
-def _runtime(client: TestClient) -> TrainerRuntime:
-    return cast(TrainerRuntime, cast(FastAPI, client.app).state.runtime)
+from tests.client_fixtures import runtime_of as _runtime
 
 
 def _register_default_library_root(client: TestClient, library_root: Path) -> None:

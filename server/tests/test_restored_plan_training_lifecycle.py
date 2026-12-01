@@ -133,7 +133,7 @@ from app.training.reliability import (
 )
 from app.training.skill_projection import project_skills
 from app.training.subject_taxonomy import classify_learning_subject, verifier_subject_family
-from tests.client_fixtures import build_client
+from tests.client_fixtures import build_client, make_app_settings
 
 # ---------------------------------------------------------------------------
 # Restored from test_card_status_transition.py (commit df0a3e2a^)
@@ -552,7 +552,9 @@ class CardStatusTransitionUnitTests(unittest.TestCase):
         assert snapshot.active_training_card_routing is None
         assert not snapshot.workspace.get("latest_training_next_hop")
         assert not snapshot.workspace.get("latest_training_handoff")
-        assert self.service.get_card(self.workspace_id, "card-skip").status == "skipped"
+        skipped_card = self.service.get_card(self.workspace_id, "card-skip")
+        assert skipped_card is not None
+        assert skipped_card.status == "skipped"
 
     def test_skipping_unselected_card_keeps_live_selection(self) -> None:
         selected = _make_card(card_id="card-keep", status="candidate")
@@ -4000,16 +4002,11 @@ def test_chat_card_ask_keeps_growth_honesty_without_pressure() -> None:
 # ---------------------------------------------------------------------------
 
 
-def _settings(data_dir: Path) -> AppSettings:
-    return AppSettings(
+def _settings(data_dir: Path):
+    return make_app_settings(
+        data_dir,
         app_name="Trainer plan-update live-plan gate",
-        host="127.0.0.1",
-        port=8765,
-        data_dir=data_dir,
         database_name="trainer-plan-update-gate.db",
-        default_session_stage="intake",
-        summary_message_limit=6,
-        enable_network_fetch=False,
     )
 
 

@@ -17,21 +17,17 @@ from __future__ import annotations
 
 import pytest
 
-from app.api.router_domains.guided_focus import GuidedFocusDomainMixin
+from app.api.domains.guided_focus import extract_focus_hint_from_message
 from app.specs.service import TaskSpecGenerator
 
 THURSDAY_TURN = "我在 refunds.py 里也碰到类似的超时重试问题，这次我想自己修，只给我一句提示就好。"
-
-
-def _focus_domain() -> GuidedFocusDomainMixin:
-    return object.__new__(GuidedFocusDomainMixin)
 
 
 # --- the stored focus & task title ------------------------------------------------
 
 
 def test_the_focus_hint_keeps_a_file_name_whole() -> None:
-    focus = _focus_domain().extract_focus_hint_from_message(THURSDAY_TURN)
+    focus = extract_focus_hint_from_message(THURSDAY_TURN)
 
     assert focus == "refunds.py 里也碰到类似的超时重试问题"
 
@@ -48,7 +44,7 @@ def test_the_focus_hint_keeps_a_file_name_whole() -> None:
     ],
 )
 def test_a_dot_inside_a_word_is_not_the_end_of_the_clause(message: str, expected: str) -> None:
-    assert _focus_domain().extract_focus_hint_from_message(message) == expected
+    assert extract_focus_hint_from_message(message) == expected
 
 
 def test_a_task_title_keeps_a_file_name_whole() -> None:

@@ -4,13 +4,13 @@
 // Coverage: Research brief: a brief uses the sources of its own reply; citation body lines resolve through Markdown front matter.
 //
 // Restoration: whole - all 2 original test definitions, code and assertions unchanged.
-// Target: shared/src/researchBrief.ts bundled in memory with esbuild (templateAssertions.load).
+// Target: shared/src/researchBrief.ts bundled in memory with esbuild (loadWebviewModule).
 
 const assert = require('node:assert/strict');
 const test = require('node:test');
-const { load } = require('./templateAssertions');
+const { loadWebviewModule } = require('./helpers/loadWebviewModule');
 
-const { researchBriefResourceIds, resolveResearchCitationLine } = load('../../../shared/src/researchBrief.ts');
+const { researchBriefResourceIds, resolveResearchCitationLine } = loadWebviewModule('shared/src/researchBrief.ts');
 
 test('a brief uses the sources of its own reply', () => {
   const sourceResourceIds = ['attached', 'cited'];

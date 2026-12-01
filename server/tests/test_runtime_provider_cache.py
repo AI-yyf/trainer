@@ -1,7 +1,6 @@
 from hashlib import sha256
 from typing import TypedDict
 
-from app.affect.service import AffectService
 from app.api.runtime import (
     TrainerRuntime,
     _provider_capability_cache_key,
@@ -52,7 +51,6 @@ def _make_runtime(tmp_path):
         spec_service=SpecService(),
         evaluator_service=EvaluatorService(),
         pedagogy_service=PedagogyService(),
-        affect_service=AffectService(),
     )
 
 

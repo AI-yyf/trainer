@@ -11,14 +11,13 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const test = require('node:test');
-const Module = require('node:module');
 const path = require('node:path');
 
-const { load } = require('./templateAssertions');
+const { loadWebviewModule } = require('./helpers/loadWebviewModule');
 
-const libraryPaths = load('components/resources/libraryPaths.ts');
-const { toolResultWasSkipped } = load('../../../shared/src/protocol.ts');
-const { hasCoachToolResultFailure } = load('components/coach/coachToolResultCopy.ts');
+const libraryPaths = loadWebviewModule('components/resources/libraryPaths.ts');
+const { toolResultWasSkipped } = loadWebviewModule('shared/src/protocol.ts');
+const { hasCoachToolResultFailure } = loadWebviewModule('components/coach/coachToolResultCopy.ts');
 
 const uuid = '12688a88580940c988517349e2bb7f01';
 const stored = `/Users/me/Documents/study/.trainer/runtime/inline-resources/context-dc06c8ad26dd458581024dcc9f086c11/collections/${uuid}/API/9.accelerate.md`;

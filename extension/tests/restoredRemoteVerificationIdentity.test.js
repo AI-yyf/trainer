@@ -4,13 +4,13 @@
 // Coverage: Remote verification identity: results shown only on their authoritative displayed card.
 //
 // Restoration: whole - all 3 original test definitions, code and assertions unchanged.
-// Target: webview sources bundled in memory with esbuild (same mechanism as templateAssertions.load).
+// Target: webview sources bundled in memory with esbuild (loadWebviewModule).
 
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { load } = require('./templateAssertions');
-const { remoteVerificationEventMatchesDisplayedCard } = load('lib/remoteVerificationIdentity.ts');
+const { loadWebviewModule } = require('./helpers/loadWebviewModule');
+const { remoteVerificationEventMatchesDisplayedCard } = loadWebviewModule('lib/remoteVerificationIdentity.ts');
 
 test('remote results can appear only on their authoritative displayed card', () => {
   assert.equal(remoteVerificationEventMatchesDisplayedCard('live-card', 'live-card'), true);

@@ -64,7 +64,7 @@ from app.llm.provider_service import (
 )
 from app.llm.vision_challenge import VISION_PROBE_VERSION, build_vision_challenge
 from app.main import create_app
-from tests.client_fixtures import build_client
+from tests.client_fixtures import build_client, make_app_settings
 from tests.test_runtime_provider_cache import _make_runtime
 
 # ---------------------------------------------------------------------------
@@ -882,17 +882,8 @@ def test_provider_test_unknown_protocol_overwrites_prior_success(tmp_path: Path)
 # ---------------------------------------------------------------------------
 
 
-def _settings(tmp_path: Path) -> AppSettings:
-    return AppSettings(
-        app_name="Trainer Test Server",
-        host="127.0.0.1",
-        port=8765,
-        data_dir=tmp_path,
-        database_name="trainer-test.db",
-        default_session_stage="intake",
-        summary_message_limit=6,
-        enable_network_fetch=True,
-    )
+def _settings(tmp_path: Path):
+    return make_app_settings(tmp_path, enable_network_fetch=True)
 
 
 def _provider() -> ProviderConfig:

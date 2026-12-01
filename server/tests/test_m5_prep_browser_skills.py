@@ -12,11 +12,9 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from app.api.coach_support_domains.context_and_resolution import build_coach_context
-from app.api.router_domains.context import RouterDomainContext, build_coach_support_deps
+from app.api.domains.coach_context import build_coach_context
 from app.api.router_support import _normalize_resource_turn_request, _resolve_agent_loop_enabled
 from app.api.routes.research import build_research_router
-from app.api.runtime import TrainerRuntime
 from app.core.models import (
     CapabilityFlags,
     LibraryAssetUpsertRequest,
@@ -37,13 +35,8 @@ from app.resources.service_support import classify_resource_provenance
 from app.skills.registry import SkillRegistry
 from app.skills.runtime import select_active_skills
 from tests.client_fixtures import build_client
+from tests.client_fixtures import runtime_of as _runtime
 from tests.test_browser_chat import _pair_browser, seed_verified_capabilities
-
-
-def _runtime(client: TestClient) -> TrainerRuntime:
-    app = client.app
-    assert isinstance(app, FastAPI)
-    return app.state.runtime
 
 
 def test_lesson_prep_keeps_agent_tools_and_dynamically_binds_provider() -> None:
@@ -131,12 +124,10 @@ def test_prepared_brief_feeds_coach_context_and_resource_provenance(
         )
         assert brief_asset.id
 
-        domain = RouterDomainContext(runtime)
-        deps = build_coach_support_deps(domain)
         state = runtime.ensure_session(None, workspace_id=ws_id)
         state.snapshot.memory = runtime.memory_service.snapshot(ws_id)
         ctx = build_coach_context(
-            deps,
+            runtime,
             snapshot=state.snapshot,
             message="按刚才的备课讲稿继续讲",
             current_file=None,

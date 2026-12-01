@@ -14,14 +14,12 @@ from pathlib import Path
 from unittest.mock import patch
 
 import pytest
-from fastapi import FastAPI
-from fastapi.testclient import TestClient
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from app.api.runtime import TrainerRuntime
 from app.llm.provider_service import ProviderService
 from tests.client_fixtures import build_client
+from tests.client_fixtures import runtime_of as _runtime
 
 WORKSPACE = "workspace-session-fork"
 
@@ -57,14 +55,6 @@ def _say(client, session_id: str, text: str) -> None:
             },
         )
     assert response.status_code == 200, response.text
-
-
-def _runtime(client: TestClient) -> TrainerRuntime:
-    application = client.app
-    assert isinstance(application, FastAPI), "test client must wrap the Trainer FastAPI app"
-    runtime = application.state.runtime
-    assert isinstance(runtime, TrainerRuntime), "FastAPI app must expose a TrainerRuntime"
-    return runtime
 
 
 def _message_ids(client, session_id: str) -> list[str]:

@@ -1,85 +1,12 @@
-// Restored behavioral regression test. Original file: extension/tests/coachMessageConfirmationAllocation.test.js at df0a3e2a^
-// (removed in df0a3e2a; restored against the current compiled extension/dist build).
-//
-// Coverage: undefined
-//
-// Restoration: partial - 7 of 10 original test definitions kept, their code and assertions unchanged.
-// Omitted original tests:
-//   - "the quick-action icons feed a CSS label instead of a title tooltip"
-//       CSS source-text guard: reads the webview stylesheet sections and asserts on the stylesheet text
-//       (out of scope by rule).
-//   - "icon labels are one delayed line that the reduced-motion fallback keeps"
-//       CSS source-text guard: reads the webview stylesheet sections and asserts on the stylesheet text
-//       (out of scope by rule).
-//   - "the icon row never wraps or shrinks and the next-action bar wraps instead"
-//       CSS source-text guard: reads the webview stylesheet sections and asserts on the stylesheet text
-//       (out of scope by rule).
-// Target: webview sources bundled in memory with esbuild and rendered to static markup.
-
 'use strict';
 
-// Message UX convergence (2026-10-14), behaviour guard.
-//
-// The grounding downgrade (DESIGN.md §2.5) must stay visible — but the user
-// rejected a "confirm before acting" marker trailing every text of the turn
-// ("没有必要每一个文字末尾都要放"). These tests render the real bubble and
-// count the marker: per message there is at most one badge and exactly one
-// confirmation note, and a turn without the downgrade renders none at all.
-//
-// The icon-label and narrow-sidebar rules are pinned as CSS contracts (the
-// regression they guard is layout, which only the geometry probe can measure;
-// these assertions keep the declarations from drifting away).
-
-function readStylesSource() {
-  const fsMod = require('node:fs');
-  const pathMod = require('node:path');
-  const root = pathMod.resolve(__dirname, '..', 'webview', 'src');
-  const manifest = JSON.parse(fsMod.readFileSync(
-    pathMod.join(root, 'styles', 'sections', 'manifest.json'), 'utf8'));
-  return manifest.map(
-    (entry) => fsMod.readFileSync(pathMod.join(root, entry.file), 'utf8'),
-  ).join('');
-}
-
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
 const test = require('node:test');
-const Module = require('node:module');
-
-const webviewRoot = path.resolve(__dirname, '..', 'webview');
-const srcRoot = path.join(webviewRoot, 'src');
-const runtime = Module.createRequire(path.join(webviewRoot, 'package.json'));
-const React = runtime('react');
-const { renderToStaticMarkup } = runtime('react-dom/server');
-const { buildSync } = runtime('esbuild');
-
-const cache = new Map();
-
-function load(relativePath) {
-  if (cache.has(relativePath)) {
-    return cache.get(relativePath);
-  }
-  const filename = path.join(srcRoot, relativePath);
-  const { outputFiles } = buildSync({
-    entryPoints: [filename],
-    bundle: true,
-    platform: 'node',
-    format: 'cjs',
-    write: false,
-    external: ['react', 'react-dom', 'react/jsx-runtime', '*?worker&inline'],
-  });
-  const mod = new Module(filename, module);
-  mod.filename = filename;
-  mod.paths = Module._nodeModulePaths(path.dirname(filename));
-  const requireModule = mod.require.bind(mod);
-  mod.require = (id) => id.endsWith('?worker&inline')
-    ? class BrowserWorkerOnly { constructor() { throw new Error('browser-only worker'); } }
-    : requireModule(id);
-  mod._compile(outputFiles[0].text, filename);
-  cache.set(relativePath, mod.exports);
-  return mod.exports;
-}
+const {
+  React,
+  renderToStaticMarkup,
+  loadWebviewModule: load,
+} = require('./helpers/loadWebviewModule');
 
 function renderBubble(props) {
   const { CoachMessageBubble } = load('components/coach/CoachMessageBubble.tsx');

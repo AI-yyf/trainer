@@ -5,9 +5,9 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 
-const { load } = require('./templateAssertions');
+const { loadWebviewModule } = require('./helpers/loadWebviewModule');
 
-const { currentTrainerStage, trainerStageLabel } = load('lib/trainerStage.ts');
+const { currentTrainerStage, trainerStageLabel } = loadWebviewModule('lib/trainerStage.ts');
 const PRODUCT_LANGUAGES = ['zh-CN', 'en-US', 'es-ES', 'fr-FR', 'de-DE', 'ja-JP', 'ko-KR', 'pt-BR'];
 
 test('a running project read names the file being looked at', () => {

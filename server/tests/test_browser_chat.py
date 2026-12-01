@@ -7,43 +7,25 @@ from pathlib import Path
 from typing import Any, AsyncIterator
 
 import pytest
-from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from provider_fixtures import seed_verified_capabilities
 
-from app.api.runtime import TrainerRuntime
 from app.core.models import CapabilityFlags, ProviderConfig, TrainingCardCandidateSnapshot
-from app.core.settings import AppSettings
 from app.llm.provider_service import ProviderService
 from app.main import create_app
+from tests.client_fixtures import make_app_settings
+from tests.client_fixtures import runtime_of as _runtime
 from tests.training_card_fixtures import open_generated_training_card
 
 
 def build_client(tmp_path: Path) -> TestClient:
-    settings = AppSettings(
+    settings = make_app_settings(
+        tmp_path,
         app_name="Trainer browser chat",
-        host="127.0.0.1",
-        port=8765,
-        data_dir=tmp_path,
         database_name="trainer-browser-chat.db",
-        default_session_stage="intake",
-        summary_message_limit=6,
         enable_network_fetch=False,
     )
     return TestClient(create_app(settings))
-
-
-def _runtime(client: TestClient) -> TrainerRuntime:
-    """The sidecar runtime behind a test client.
-
-    Starlette declares ``TestClient.app`` as the ``ASGIApp`` callable union, so the
-    ``FastAPI`` (and runtime) narrowing has to happen at runtime before ``.state``.
-    """
-    application = client.app
-    assert isinstance(application, FastAPI), "test client must wrap the Trainer FastAPI app"
-    runtime = application.state.runtime
-    assert isinstance(runtime, TrainerRuntime), "FastAPI app must expose a TrainerRuntime"
-    return runtime
 
 
 def _pair_browser(client: TestClient, workspace_id: str, code: str = "135790") -> str:

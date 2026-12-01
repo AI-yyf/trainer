@@ -9,13 +9,9 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const path = require('node:path');
-const Module = require('node:module');
-const { buildSync } = require('../webview/node_modules/esbuild');
+const { loadWebviewModule } = require('./helpers/loadWebviewModule');
 
 function fixture({ cancelFails = false, firstStatusFails = false, laterStatusFails = false } = {}) {
-  const filename = path.resolve(__dirname, '../src/workspace/remoteWorkspaceGateway.ts');
-  const { outputFiles } = buildSync({ entryPoints: [filename], bundle: true, platform: 'node', format: 'cjs', write: false, external: ['vscode'] });
   const remoteEnvironment = { os: 'remote-test-linux', arch: 'remote-test-x64', node_version: 'remote-test-node' };
   let polls = 0;
   const uri = value => { const u = new URL(value); return { scheme: u.protocol.slice(0,-1), authority: decodeURIComponent(u.host), path: u.pathname, toString: () => value }; };
@@ -35,11 +31,10 @@ function fixture({ cancelFails = false, firstStatusFails = false, laterStatusFai
       throw new Error('unexpected request '+request.operation);
     },
   } };
-  const mod = new Module(filename, module); mod.filename = filename; mod.paths = Module._nodeModulePaths(path.dirname(filename));
-  const originalRequire = mod.require.bind(mod);
-  mod.require = name => name === 'vscode' ? vscode : originalRequire(name);
-  mod._compile(outputFiles[0].text, filename);
-  return { gateway: new mod.exports.RemoteWorkspaceGateway('ssh-remote'), remoteEnvironment };
+  const { RemoteWorkspaceGateway } = loadWebviewModule('extension/src/workspace/remoteWorkspaceGateway.ts', {
+    vscodeMock: vscode,
+  });
+  return { gateway: new RemoteWorkspaceGateway('ssh-remote'), remoteEnvironment };
 }
 const spec = { executable: 'owned-explicit-command', args: [] };
 

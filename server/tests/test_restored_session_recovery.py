@@ -4155,7 +4155,9 @@ def test_adopt_return_evidence_advances_in_progress_without_clobbering_leftover_
     )
     assert orientation["object_label"] == "Review the refresh path"
     assert "Keep the current stage" not in orientation["object_label"]
-    assert service.repository.get_latest_plan(workspace_id).id == "plan-formal-old"
+    persisted_plan = service.repository.get_latest_plan(workspace_id)
+    assert persisted_plan is not None
+    assert persisted_plan.id == "plan-formal-old"
     global_memory = service.global_memory()
     assert "Keep the current stage" not in global_memory.capability_profile
     assert all("error handling" not in record.concepts for record in global_memory.growth_history)

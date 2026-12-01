@@ -17,36 +17,24 @@ from __future__ import annotations
 import base64
 import json
 from pathlib import Path
-from typing import Any
 
-from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from app.core.settings import AppSettings
 from app.main import create_app
 from app.network_fetch import ControlledFetchError, ControlledFetchResponse
+from tests.client_fixtures import make_app_settings
+from tests.client_fixtures import runtime_of as _runtime
 
 # ---------------------------------------------------------------------------
 # Restored from test_browser_capture.py (commit df0a3e2a^)
 # ---------------------------------------------------------------------------
 
 
-def _runtime(client: TestClient) -> Any:
-    """Starlette types ``TestClient.app`` as the ASGI callable union; narrow it at runtime."""
-    application = client.app
-    assert isinstance(application, FastAPI), "test client must wrap the Trainer FastAPI app"
-    return application.state.runtime
-
-
 def build_client(tmp_path: Path, *, enable_network_fetch: bool = True) -> TestClient:
-    settings = AppSettings(
+    settings = make_app_settings(
+        tmp_path,
         app_name="Trainer browser capture",
-        host="127.0.0.1",
-        port=8765,
-        data_dir=tmp_path,
         database_name="trainer-browser-capture.db",
-        default_session_stage="intake",
-        summary_message_limit=6,
         enable_network_fetch=enable_network_fetch,
     )
     return TestClient(create_app(settings))
@@ -141,6 +129,7 @@ def test_github_repo_capture_records_repo_url_and_reads_readme(tmp_path, monkeyp
         # still the resource's file, otherwise in the canonical Markdown that replaced it.
         service = _runtime(client).resource_service
         record = _runtime(client).repository.get_resource(workspace_id, str(payload["id"]))
+        assert record is not None
         document = service._canonical_markdown_path(workspace_id, record) or Path(payload["source"])
         assert "Rotate signing keys" in document.read_text(encoding="utf-8")
 

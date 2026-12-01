@@ -1,38 +1,10 @@
-// Restored behavioral regression test. Original file: extension/tests/composerDockGovernance.test.js at df0a3e2a^
-// (removed in df0a3e2a; restored against the current compiled extension/dist build).
-//
-// Coverage: undefined
-//
-// Restoration: partial - 7 of 8 original test definitions kept, their code and assertions unchanged.
-// Omitted original tests:
-//   - "the shared composer writes scoped drafts and leaves results in the originating workspace"
-//       fails at HEAD: The input did not match the regular expression /showComposerShell =
-//       docksComposer\(activeView\)/. Input: / import {\n' +
-// Target: webview sources bundled in memory with esbuild (same mechanism as templateAssertions.load).
-
 'use strict';
+
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
-const Module = require('node:module');
+const { loadWebviewModule } = require('./helpers/loadWebviewModule');
 
-const webviewRoot = path.resolve(__dirname, '..', 'webview', 'src');
-
-function read(relativePath) {
-  return fs.readFileSync(path.join(webviewRoot, relativePath), 'utf8');
-}
-
-// Compile the pure dock governance module and exercise its contract.
-const dockEntry = path.join(webviewRoot, 'lib', 'composerDock.ts');
-const compiled = require('../webview/node_modules/esbuild').buildSync({
-  entryPoints: [dockEntry], bundle: true, platform: 'node', format: 'cjs', write: false,
-});
-const mod = new Module(dockEntry, module);
-mod.filename = dockEntry;
-mod.paths = Module._nodeModulePaths(path.dirname(dockEntry));
-mod._compile(compiled.outputFiles[0].text, dockEntry);
-const dock = mod.exports;
+const dock = loadWebviewModule('lib/composerDock.ts');
 
 test('dock composer mounts only in the two primary destinations', () => {
   assert.deepEqual(dock.DOCK_SURFACES, ['coach', 'resources']);

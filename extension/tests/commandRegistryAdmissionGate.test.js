@@ -11,7 +11,6 @@ const { trainerCommands } = require(
   path.resolve(__dirname, '..', 'dist', 'shared', 'src', 'commands.js'),
 );
 
-const MARKER = '[[trainer-resource-failure]] ';
 const ROOT = 'F:\\trainer\\workspace-a';
 
 // `trainerSessionBlockReason` reports a missing root first, so statuses other than
@@ -73,7 +72,7 @@ async function gateResult(commandId, context) {
   return { direct, toasts, calls };
 }
 
-test('a blocked resource change reports its reason in resource terms and marked for the webview', async () => {
+test('a blocked resource change reports its curated reason in resource terms without protocol markers', async () => {
   const upload = uploadedCommandId();
   const cases = [
     { name: 'no trainer workspace', options: { withRoot: false }, pattern: /choose how trainer should work with this project/i },
@@ -85,29 +84,28 @@ test('a blocked resource change reports its reason in resource terms and marked 
     const { direct, toasts, calls } = await gateResult(upload, createContext(options));
 
     assert.equal(direct.ok, false, name);
-    assert.ok(
-      typeof direct.message === 'string' && direct.message.startsWith(MARKER),
-      `${name}: expected marked host copy, got ${JSON.stringify(direct.message)}`,
-    );
+    assert.equal(direct.curated, true, name);
+    assert.ok(typeof direct.message === 'string' && direct.message.length > 0, name);
+    assert.ok(!direct.message.includes('[['), `${name}: must not use bracket markers: ${direct.message}`);
     assert.match(direct.message, pattern, `${name}: the reason should fit a resource change`);
     assert.deepEqual(calls, [], `${name}: the handler must not run`);
     assert.equal(toasts.length, 1, name);
     assert.ok(!toasts[0].includes('[['), `${name}: the toast must not show protocol markers: ${toasts[0]}`);
     assert.ok(
-      toasts[0].endsWith(direct.message.slice(MARKER.length)),
+      toasts[0].endsWith(direct.message),
       `${name}: the toast should carry the same reason as the webview copy`,
     );
   }
 });
 
-test('the marked resource reason follows the workspace language', async () => {
+test('the curated resource reason follows the workspace language', async () => {
   const { direct } = await gateResult(uploadedCommandId(), createContext({ language: 'zh-CN', withRoot: false }));
 
-  assert.ok(direct.message.startsWith(MARKER), direct.message);
-  assert.match(direct.message.slice(MARKER.length), /再变更资料/);
+  assert.equal(direct.curated, true);
+  assert.match(direct.message, /再变更资料/);
 });
 
-test('every resource change the gate covers gets the resource reason, not the conversation one', async () => {
+test('every resource change the gate covers gets the curated resource reason, not the conversation one', async () => {
   const resourceCommands = [
     COMMAND_IDS.uploadResource,
     COMMAND_IDS.indexResources,
@@ -123,7 +121,8 @@ test('every resource change the gate covers gets the resource reason, not the co
   for (const commandId of resourceCommands) {
     const { direct, calls } = await gateResult(commandId, createContext({ withRoot: false }));
     assert.equal(direct.ok, false, commandId);
-    assert.ok(direct.message.startsWith(MARKER), `${commandId}: ${direct.message}`);
+    assert.equal(direct.curated, true, commandId);
+    assert.doesNotMatch(direct.message, /\[\[/, commandId);
     assert.doesNotMatch(direct.message, /before starting a conversation/i, commandId);
     assert.deepEqual(calls, [], commandId);
   }
@@ -133,8 +132,8 @@ test('commands that are not resource changes keep the session-level reason unmar
   const { direct, calls } = await gateResult(COMMAND_IDS.generatePlan, createContext({ withRoot: false }));
 
   assert.equal(direct.ok, false);
+  assert.equal(direct.curated, undefined);
   assert.equal(typeof direct.message, 'string');
-  assert.ok(!direct.message.startsWith(MARKER), direct.message);
   assert.match(direct.message, /choose a trainer workspace before starting a conversation/i);
   assert.deepEqual(calls, []);
 });

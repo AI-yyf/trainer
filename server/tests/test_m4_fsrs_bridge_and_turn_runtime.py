@@ -11,11 +11,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch
 
-from fastapi import FastAPI
-
-from app.api.router_domains.context import RouterDomainContext
-from app.api.router_domains.provider_recovery import ProviderRecoveryDomainMixin
-from app.api.runtime import TrainerRuntime
+from app.api.domains.grounding import resolve_turn_grounding_async
 from app.core.event_ledger import EVENT_COACH_TURN_RECORDED, EVENT_REVIEW_SCHEDULED
 from app.core.models import (
     CoachTurnSummary,
@@ -28,12 +24,7 @@ from app.memory.proactive_budget import decide_proactive_timing
 from app.memory.review_scheduler import ReviewScheduler
 from app.memory.structured_memory_service import StructuredMemoryService
 from tests.client_fixtures import build_client
-
-
-def _runtime(client) -> TrainerRuntime:
-    app = client.app
-    assert isinstance(app, FastAPI)
-    return app.state.runtime
+from tests.client_fixtures import runtime_of as _runtime
 
 
 def test_fsrs_schedule_initializes_missing_mastery_and_bridges_due_reviews() -> None:
@@ -202,7 +193,6 @@ def test_turn_grounding_defaults_zero_llm_retries_and_trims_deterministically(
 ) -> None:
     with build_client(tmp_path) as client:
         runtime = _runtime(client)
-        domain = RouterDomainContext(runtime)
 
         calls: list[str] = []
 
@@ -226,9 +216,10 @@ def test_turn_grounding_defaults_zero_llm_retries_and_trims_deterministically(
             intent="coach",
         )
         provider = ProviderService()
-        with patch.object(domain, "request_grounding_regeneration", _fail_if_called):
+        with patch("app.api.domains.grounding.request_grounding_regeneration", _fail_if_called):
             decision = asyncio.run(
-                domain.resolve_turn_grounding_async(
+                resolve_turn_grounding_async(
+                    runtime,
                     coach_turn_payload=coach_turn,
                     reply_content="Let's trace `row` directly in Python.",
                     request=req,
@@ -295,11 +286,8 @@ def test_sync_and_stream_turns_use_single_llm_call_log_cost_and_populate_bridge(
         sync_session_id = start_sync.json()["session_id"]
 
         with (
-            patch.object(
-                ProviderRecoveryDomainMixin,
-                "provider_is_live_usable",
-                return_value=True,
-            ),
+            patch("app.api.routes.core_sessions.provider_is_live_usable", return_value=True),
+            patch("app.api.domains.session_turn.provider_is_live_usable", return_value=True),
             patch.object(ProviderService, "has_usable_credential", return_value=True),
             patch.object(ProviderService, "coaching_reply", _fake_sync_reply),
         ):
@@ -342,16 +330,8 @@ def test_sync_and_stream_turns_use_single_llm_call_log_cost_and_populate_bridge(
         assert start_stream.status_code == 200
         stream_session_id = start_stream.json()["session_id"]
         with (
-            patch.object(
-                ProviderRecoveryDomainMixin,
-                "provider_is_live_usable",
-                return_value=True,
-            ),
-            patch.object(
-                ProviderRecoveryDomainMixin,
-                "ensure_streaming_ready",
-                return_value=None,
-            ),
+            patch("app.api.routes.core_streaming.provider_is_live_usable", return_value=True),
+            patch("app.api.routes.core_streaming.ensure_streaming_ready", return_value=None),
             patch(
                 "app.api.routes.core_streaming._resolve_agent_loop_enabled",
                 return_value=True,

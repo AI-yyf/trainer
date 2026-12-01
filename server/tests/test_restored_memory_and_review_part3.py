@@ -19,30 +19,22 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from app.core.settings import AppSettings
 from app.main import create_app
+from tests.client_fixtures import make_app_settings
 
 # ---------------------------------------------------------------------------
 # Restored from test_evidence_ledger_bridge.py (commit df0a3e2a^)
 # ---------------------------------------------------------------------------
 
 
-def _settings(data_dir: Path) -> AppSettings:
-    return AppSettings(
-        app_name="Trainer Evidence Ledger Test",
-        host="127.0.0.1",
-        port=8765,
-        data_dir=data_dir,
-        database_name="evidence-ledger.db",
-        default_session_stage="intake",
-        summary_message_limit=6,
-        enable_network_fetch=False,
-    )
-
-
 def test_reversal_persists_across_app_restart(tmp_path: Path) -> None:
     data_dir = tmp_path / "data"
-    first = create_app(_settings(data_dir))
+    settings = make_app_settings(
+        data_dir,
+        app_name="Trainer Evidence Ledger Test",
+        database_name="evidence-ledger.db",
+    )
+    first = create_app(settings)
     store = first.state.runtime.attempt_store
     attempt = store.start_attempt(workspace_id="w-ev", card_id="card-1")
     stale = store.record_evidence(
@@ -58,7 +50,7 @@ def test_reversal_persists_across_app_restart(tmp_path: Path) -> None:
         trust_level="controlled_check",
     )
 
-    restarted = create_app(_settings(data_dir))
+    restarted = create_app(settings)
     stale_ledger_event_id = next(
         entry.event_id
         for entry in restarted.state.runtime.event_ledger.all_entries()

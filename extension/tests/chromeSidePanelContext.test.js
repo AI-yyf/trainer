@@ -1,32 +1,10 @@
 'use strict';
 
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
 const test = require('node:test');
+const { loadWebviewModuleAsync } = require('./helpers/loadWebviewModule');
 
-const esbuild = require(
-  fs.existsSync(path.resolve(__dirname, '../webview/node_modules/esbuild'))
-    ? path.resolve(__dirname, '../webview/node_modules/esbuild')
-    : 'esbuild',
-);
-
-const webviewRoot = path.resolve(__dirname, '..', 'webview');
-
-async function loadTransportModule() {
-  const bundled = await esbuild.build({
-    entryPoints: [path.join(webviewRoot, 'src/lib/chromeSidePanelTransport.ts')],
-    bundle: true,
-    platform: 'node',
-    format: 'cjs',
-    write: false,
-    logLevel: 'silent',
-    tsconfig: path.join(webviewRoot, 'tsconfig.json'),
-  });
-  const mod = { exports: {} };
-  new Function('require', 'module', 'exports', bundled.outputFiles[0].text)(require, mod, mod.exports);
-  return mod.exports;
-}
+const loadTransportModule = () => loadWebviewModuleAsync('src/lib/chromeSidePanelTransport.ts');
 
 const AUTH = {
   'trainerCapture.baseUrl': 'http://127.0.0.1:34891',

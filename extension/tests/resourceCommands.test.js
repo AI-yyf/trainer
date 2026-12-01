@@ -2254,13 +2254,9 @@ test('browse and ignored admissions stop every resource mutation before it reach
   }
 });
 
-test('admission blocks carry the resource-failure marker so the webview keeps the real reason', async () => {
-  // The webview replaces unmarked host prose with a generic recovery message. A blocked
-  // resource mutation must therefore arrive marked, or "choose how Trainer manages this
-  // project" turns into "the import did not finish; refresh to retry".
+test('admission blocks carry curated=true so the webview keeps the real reason', async () => {
   const vscodeMock = {};
   const { uploadResourceCommand } = loadWithVscodeMock(resourceCommandsModulePath, vscodeMock);
-  const marker = '[[trainer-resource-failure]] ';
 
   const expected = {
     browse: /browse-only.*cannot add, index, or change/i,
@@ -2281,14 +2277,12 @@ test('admission blocks carry the resource-failure marker so the webview keeps th
     const result = await uploadResourceCommand(context, { mode: 'files' });
 
     assert.equal(result.ok, false, status);
-    assert.ok(
-      typeof result.message === 'string' && result.message.startsWith(marker),
-      `${status}: expected the marked reason, got ${JSON.stringify(result.message)}`,
-    );
+    assert.equal(result.curated, true, status);
+    assert.ok(typeof result.message === 'string' && !result.message.includes('[['), status);
     assert.match(
-      result.message.slice(marker.length),
+      result.message,
       pattern,
-      `${status}: the marked text should be the specific admission reason`,
+      `${status}: the curated text should be the specific admission reason`,
     );
   }
 });

@@ -13,11 +13,9 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const Module = require('node:module');
 const { pathToFileURL, fileURLToPath } = require('node:url');
-const { buildSync } = require('../webview/node_modules/esbuild');
+const { loadWebviewModule } = require('./helpers/loadWebviewModule');
 
-const root = path.resolve(__dirname, '../..');
 const fixture = fs.mkdtempSync(path.join(os.tmpdir(), 'trainer-companion-bridge-'));
 fs.writeFileSync(path.join(fixture, 'notes.md'), 'Keep the quiet fix in this workspace.\n');
 const outsideFixture = fs.mkdtempSync(path.join(os.tmpdir(), 'trainer-companion-outside-'));
@@ -52,15 +50,7 @@ function uri(value) {
 }
 const Uri = { parse: uri, file: value => uri(pathToFileURL(value).href), joinPath: (base, relative) => uri(`${base.scheme}://${base.authority}${path.posix.join(base.path, relative)}`) };
 function load(source, vscode) {
-  const filename = path.join(root, source);
-  const { outputFiles } = buildSync({ entryPoints: [filename], bundle: true, platform: 'node', format: 'cjs', write: false, external: ['vscode'] });
-  const mod = new Module(filename, module);
-  mod.filename = filename;
-  mod.paths = Module._nodeModulePaths(path.dirname(filename));
-  const originalRequire = mod.require.bind(mod);
-  mod.require = request => request === 'vscode' ? vscode : originalRequire(request);
-  mod._compile(outputFiles[0].text, filename);
-  return mod.exports;
+  return loadWebviewModule(source, { vscodeMock: vscode });
 }
 const handlers = new Map();
 const companionVscode = {

@@ -62,18 +62,18 @@ from app.core.models import (
     TrainingCardCandidateSnapshot,
     UserProfile,
 )
-from app.core.settings import AppSettings
 from app.db.repository import TrainerRepository
 from app.goal.service import detect_goal_candidate
 from app.main import create_app
-from app.memory.coaching_adaptation_mixin import CoachingAdaptationMixin
 from app.memory.models import MemorySnapshot, PreferenceRecord
 from app.memory.review_intervention import derive_review_budget, review_refusal_signal
 from app.memory.review_scheduler import ReviewScheduler
 from app.memory.service import MemoryService, StructuredMemoryService
+from app.memory.snapshot_derivation import CoachingAdaptation
 from app.pedagogy.turn_decision import TurnFacts, decide_turn
 from app.training.fsrs_scheduler import FSRSTrainerCardScheduler, TrainingRating
 from app.training.recall_evidence import recall_rating_for
+from tests.client_fixtures import make_app_settings
 
 # ---------------------------------------------------------------------------
 # Restored from test_event_ledger.py (commit df0a3e2a^)
@@ -720,8 +720,8 @@ def test_legacy_preference_payload_restores_safe_defaults() -> None:
     assert record.superseded_value == ""
 
 
-class _PreferenceProbe(CoachingAdaptationMixin):
-    """Bare mixin probe: _preferred_preference only reads the snapshot."""
+class _PreferenceProbe(CoachingAdaptation):
+    """Bare helper probe: _preferred_preference only reads the snapshot."""
 
 
 def _snapshot(*preferences: PreferenceRecord) -> MemorySnapshot:
@@ -1004,16 +1004,11 @@ def test_recall_rating_maps_evidence_never_missing_assistance_to_independent() -
 # ---------------------------------------------------------------------------
 
 
-def _settings(data_dir: Path) -> AppSettings:
-    return AppSettings(
+def _settings(data_dir: Path):
+    return make_app_settings(
+        data_dir,
         app_name="Trainer goal sessions",
-        host="127.0.0.1",
-        port=8765,
-        data_dir=data_dir,
         database_name="trainer-goal.db",
-        default_session_stage="intake",
-        summary_message_limit=6,
-        enable_network_fetch=False,
     )
 
 
@@ -1862,3 +1857,28 @@ def test_goal_mode_prompt_is_opt_in() -> None:
 
     assert "Goal Mode" not in messages[0]["content"]
     assert "Goal Mode" not in messages[-1]["content"]
+
+
+def test_memory_service_readonly_snapshot_prevents_cache_taint(tmp_path: Path) -> None:
+    """``readonly=True`` shares frozen cached containers while isolating mutable callers."""
+    import pytest
+
+    repo = TrainerRepository(tmp_path / "readonly-snapshot.db")
+    service = MemoryService(repo)
+    ws_id = "ws-readonly-snapshot"
+    service.update_workspace_state(ws_id, current_focus="cache integrity")
+
+    ro_snap = service.snapshot(ws_id, readonly=True)
+    assert isinstance(ro_snap.workspace, dict)
+    assert isinstance(ro_snap.due_reviews, list)
+    assert ro_snap.workspace["current_focus"] == "cache integrity"
+
+    with pytest.raises(TypeError):
+        ro_snap.workspace["injected"] = "should_fail"
+    with pytest.raises(TypeError):
+        ro_snap.recent_wins.append("should_fail")
+
+    rw_snap = service.snapshot(ws_id, readonly=False)
+    assert "injected" not in rw_snap.workspace
+    rw_snap.workspace["caller_only"] = "isolated"
+    assert "caller_only" not in service.snapshot(ws_id, readonly=True).workspace

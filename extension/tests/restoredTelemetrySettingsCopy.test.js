@@ -1,41 +1,10 @@
-// Restored behavioral regression test. Original file: extension/tests/telemetrySettingsCopy.test.js at df0a3e2a^
-// (removed in df0a3e2a; restored against the current compiled extension/dist build).
-//
-// Coverage: Telemetry consent copy complete and translated in all eight languages.
-//
-// Restoration: whole - all 3 original test definitions, code and assertions unchanged.
-// Target: webview sources bundled in memory with esbuild (same mechanism as templateAssertions.load).
-
 'use strict';
-
-/**
- * P2 #18: the telemetry consent surface's copy contract.
- *
- * All six strings exist in all eight languages, and no non-Chinese locale
- * silently falls back to the zh source (a missing translation would ship
- * Chinese into a foreign locale's Settings sheet).
- */
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const path = require('node:path');
-const Module = require('node:module');
+const { loadWebviewModule } = require('./helpers/loadWebviewModule');
 
-const webviewRoot = path.resolve(__dirname, '..', 'webview', 'src');
-const esbuild = require('../webview/node_modules/esbuild');
-
-function compileAndLoad(entryPoint) {
-  const compiled = esbuild.buildSync({
-    entryPoints: [entryPoint], bundle: true, platform: 'node', format: 'cjs', write: false,
-  });
-  const mod = new Module(entryPoint, module);
-  mod.filename = entryPoint;
-  mod.paths = Module._nodeModulePaths(path.dirname(entryPoint));
-  mod._compile(compiled.outputFiles[0].text, entryPoint);
-  return mod.exports;
-}
-
-const copyModule = compileAndLoad(path.join(webviewRoot, 'components', 'settings', 'telemetrySettingsCopy.ts'));
+const copyModule = loadWebviewModule('components/settings/telemetrySettingsCopy.ts');
 
 const LANGUAGES = ['zh-CN', 'en-US', 'es-ES', 'fr-FR', 'de-DE', 'ja-JP', 'ko-KR', 'pt-BR'];
 const KEYS = ['title', 'detail', 'rowLabel', 'stateOn', 'stateOff', 'stateUnknown'];

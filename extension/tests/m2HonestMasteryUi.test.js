@@ -2,58 +2,9 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const path = require('node:path');
-const Module = require('node:module');
-const { build } = require('../webview/node_modules/esbuild');
+const { loadWebviewModuleAsync, withFakeWindow } = require('./helpers/loadWebviewModule');
 
-const root = path.resolve(__dirname, '../..');
-
-async function loadTs(source) {
-  const filename = path.join(root, source);
-  const { outputFiles } = await build({
-    entryPoints: [filename],
-    bundle: true,
-    platform: 'node',
-    format: 'cjs',
-    write: false,
-    external: ['vscode'],
-    plugins: [
-      {
-        name: 'stub-svg-url',
-        setup(pluginBuild) {
-          pluginBuild.onResolve({ filter: /\.svg(\?url)?$/ }, (args) => ({
-            path: args.path,
-            namespace: 'svg-url-stub',
-          }));
-          pluginBuild.onLoad({ filter: /.*/, namespace: 'svg-url-stub' }, (args) => ({
-            contents: `export default ${JSON.stringify(args.path)};`,
-            loader: 'js',
-          }));
-        },
-      },
-    ],
-  });
-  const mod = new Module(filename, module);
-  mod.filename = filename;
-  mod.paths = Module._nodeModulePaths(path.dirname(filename));
-  const originalRequire = mod.require.bind(mod);
-  mod.require = (request) => (request === 'vscode' ? {} : originalRequire(request));
-  const prevWindow = globalThis.window;
-  const hadWindow = Object.prototype.hasOwnProperty.call(globalThis, 'window');
-  if (!hadWindow) {
-    globalThis.window = { location: { href: 'http://localhost/' }, addEventListener() {}, removeEventListener() {} };
-  }
-  try {
-    mod._compile(outputFiles[0].text, filename);
-  } finally {
-    if (!hadWindow) {
-      delete globalThis.window;
-    } else {
-      globalThis.window = prevWindow;
-    }
-  }
-  return mod.exports;
-}
+const loadTs = (source) => withFakeWindow(() => loadWebviewModuleAsync(source));
 
 test('formatMasteryScore never displays independent without independentVerified attestation', async () => {
   const { formatMasteryScore } = await loadTs('extension/webview/src/app/appHelpers.tsx');

@@ -11,9 +11,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import pytest
-from fastapi import FastAPI
 
-from app.api.runtime import TrainerRuntime
 from app.core.event_ledger import (
     EVENT_ACTIVE_CARD_SELECTED,
     EVENT_COACH_TURN_RECORDED,
@@ -35,12 +33,7 @@ from app.db.repository import TrainerRepository
 from app.llm.provider_service import ProviderService
 from app.training.card_router import CardRouterService
 from tests.client_fixtures import build_client
-
-
-def _runtime(client) -> TrainerRuntime:
-    app = client.app
-    assert isinstance(app, FastAPI)
-    return app.state.runtime
+from tests.client_fixtures import runtime_of as _runtime
 
 
 def test_event_ledger_store_concurrent_append_and_legacy_duplicate_seq_repair(tmp_path: Path) -> None:
