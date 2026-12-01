@@ -5,8 +5,9 @@ import { spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 
-const repoRoot = "/Users/Apple/Desktop/trainer";
+const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const serverDir = path.join(repoRoot, "server");
 const python = path.join(serverDir, ".venv", "bin", "python");
 const baseUrl = "http://127.0.0.1:34978";

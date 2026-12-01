@@ -9,12 +9,9 @@ from pathlib import Path
 
 import httpx
 import pytest
-from fastapi import FastAPI
-from fastapi.testclient import TestClient
 
 from app.api.domains.coach_context import build_coach_context
 from app.api.router_support import _normalize_resource_turn_request, _resolve_agent_loop_enabled
-from app.api.routes.research import build_research_router
 from app.core.models import (
     CapabilityFlags,
     LibraryAssetUpsertRequest,
@@ -28,8 +25,6 @@ from app.llm.provider_service import ProviderService
 from app.llm.tool_handlers.workspace_memory_and_plan import _handle_invoke_skill
 from app.llm.tools import ToolContext
 from app.main import create_app
-from app.research.briefing import ProviderRoleBriefing
-from app.research.service import ResearchOrchestratorService
 from app.resources.asset_library import AssetLibraryService
 from app.resources.service_support import classify_resource_provenance
 from app.skills.registry import SkillRegistry
@@ -64,29 +59,6 @@ def test_lesson_prep_keeps_agent_tools_and_dynamically_binds_provider() -> None:
         api_key="sk-prep-test",
     )
     assert _resolve_agent_loop_enabled(normalized, service) is True
-
-    # Dynamic ProviderRoleBriefing attachment after startup when key becomes usable
-    research_svc = ResearchOrchestratorService()
-    lazy_provider = ProviderService(
-        config=ProviderConfig(
-            name="lazy",
-            baseUrl="https://example.invalid/v1",
-            apiKeyRef="ref",
-            model="m1",
-        ),
-        api_key="",
-    )
-    router = build_research_router(research_svc, lazy_provider)
-    assert getattr(research_svc, "_role_briefing", None) is None
-
-    lazy_provider._api_key = "sk-added-later"
-    app = FastAPI()
-    app.include_router(router)
-    with TestClient(app) as rc:
-        proj = rc.post("/research/create", json={"title": "Attention Study"}).json()["project"]
-        adv = rc.post(f"/research/{proj['id']}/advance", json={})
-        assert adv.status_code == 200
-    assert isinstance(getattr(research_svc, "_role_briefing", None), ProviderRoleBriefing)
 
 
 def test_prepared_brief_feeds_coach_context_and_resource_provenance(

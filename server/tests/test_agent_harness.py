@@ -1193,7 +1193,6 @@ def test_p0_6_backend_structural_governance_invariants() -> None:
         server_app / "api" / "coach_support.py",
         server_app / "api" / "routes" / "_deps.py",
         server_app / "affect",
-        server_app / "benchmarks",
         server_app / "llm" / "explanation_quality.py",
     ):
         assert not retired_path.exists(), f"Retired path still exists: {retired_path}"

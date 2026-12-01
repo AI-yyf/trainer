@@ -7,6 +7,7 @@ conversation and message it came from, and it is continued like any other
 conversation.
 """
 
+import asyncio
 import sys
 import threading
 from concurrent.futures import ThreadPoolExecutor
@@ -177,9 +178,9 @@ def test_a_branch_is_not_taken_while_a_reply_is_in_flight(tmp_path: Path) -> Non
         started = threading.Event()
         release = threading.Event()
 
-        def slow_reply(*_args: object, **_kwargs: object) -> str:
+        async def slow_reply(*_args: object, **_kwargs: object) -> str:
             started.set()
-            release.wait(10)
+            await asyncio.to_thread(release.wait, 10)
             return "教练回复：慢"
 
         with patch.object(ProviderService, "coaching_reply", autospec=True) as coaching_reply:
