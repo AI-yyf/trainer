@@ -22,7 +22,7 @@ type ProviderSavePayload = Parameters<
   BrowserPreviewAdapter["saveBrowserPreviewProviderProfile"]
 >[0];
 
-export interface ProviderSettingsActionsDeps {
+interface ProviderSettingsActionsDeps {
   language: ComposerLanguage;
   isBrowserPreview: boolean;
   previewSessionId?: string;

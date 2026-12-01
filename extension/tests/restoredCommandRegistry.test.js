@@ -74,7 +74,6 @@ const WORKSPACE_WORKFLOW_COMMANDS = [
   'trainer.sandbox.write',
   'trainer.evidence.enqueue',
   'trainer.training.generateCard',
-  'trainer.research.create',
 ];
 
 const RESOURCE_MUTATION_COMMANDS = [

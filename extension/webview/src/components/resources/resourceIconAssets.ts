@@ -29,7 +29,7 @@ import xmlIcon from "../../assets/resource-icons/xml.svg?url";
 import yamlIcon from "../../assets/resource-icons/yaml.svg?url";
 import zipIcon from "../../assets/resource-icons/zip.svg?url";
 
-export type ResourceIconKey =
+type ResourceIconKey =
   | "file"
   | "document"
   | "markdown"

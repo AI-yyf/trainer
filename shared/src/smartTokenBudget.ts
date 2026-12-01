@@ -26,14 +26,14 @@ export const SMART_MAX_OUTPUT_PRESETS = [
   262_144,
 ] as const;
 
-export interface SmartModelTokenDefaults {
+interface SmartModelTokenDefaults {
   family: ProviderModelFamily;
   contextWindowTokens: number;
   maxOutputTokens: number;
   inferredFromModel: boolean;
 }
 
-export interface SmartThinkingBudgetPlan {
+interface SmartThinkingBudgetPlan {
   min: number;
   max: number;
   low: number;
@@ -45,7 +45,7 @@ export interface SmartThinkingBudgetPlan {
   cappedBy: "output" | "context" | "protocol";
 }
 
-export interface SmartTokenBudgetProfile {
+interface SmartTokenBudgetProfile {
   family: ProviderModelFamily;
   effectiveContextWindowTokens: number;
   effectiveMaxOutputTokens: number;

@@ -61,7 +61,7 @@ type RawGuidedTrainingPack = {
   flash: RawGuidedTrainingCard;
 };
 
-export interface GuidedTrainingPreviewCard {
+interface GuidedTrainingPreviewCard {
   cardId: string;
   type: "practice" | "flash";
   title: string;
@@ -95,7 +95,7 @@ export interface GuidedTrainingPreviewCard {
   feedback?: Record<string, string>;
 }
 
-export interface GuidedTrainingPreviewScenarioData {
+interface GuidedTrainingPreviewScenarioData {
   id: string;
   previewScenario: GuidedTrainingPreviewScenario;
   sourceChain: string[];

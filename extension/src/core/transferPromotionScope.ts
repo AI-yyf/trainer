@@ -3,7 +3,7 @@ import type { CommandContext } from './commandContext';
 import { STORAGE_KEYS } from './constants';
 import type { BootstrapData } from './types';
 
-export type PendingTransferPromotionScope = {
+type PendingTransferPromotionScope = {
   excludeWorkspaceIds: string[];
   includeWorkspaceIds: string[];
 };
@@ -33,7 +33,7 @@ function asStringArray(value: unknown): string[] {
   return uniqueIds(value.filter((item): item is string => typeof item === 'string'));
 }
 
-export function readPendingTransferPromotionScope(
+function readPendingTransferPromotionScope(
   context: CommandContext,
 ): PendingTransferPromotionScope {
   const raw = context.extensionContext?.globalState?.get<unknown>(STORAGE_KEYS.pendingTransferPromotionScope);
@@ -65,7 +65,7 @@ async function writePendingTransferPromotionScope(
   });
 }
 
-export async function queuePendingTransferPromotionScope(
+async function queuePendingTransferPromotionScope(
   context: CommandContext,
   action: 'exclude' | 'include',
   workspaceIds: readonly string[],

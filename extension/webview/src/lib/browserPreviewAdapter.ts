@@ -9,12 +9,12 @@ import type {
   SessionMessageRequest,
 } from "./types";
 
-export type PreviewProviderActionResult = {
+type PreviewProviderActionResult = {
   sessionId: string;
   messages: HostMessage[];
 };
 
-export type PreviewProviderDraftInput = {
+type PreviewProviderDraftInput = {
   name?: string;
   protocol?: string;
   baseUrl?: string;
@@ -36,7 +36,7 @@ export type PreviewProviderDraftInput = {
   thinkingConfig?: ProviderConfigView["thinkingConfig"];
 };
 
-export interface BrowserPreviewResourceSearchRequest {
+interface BrowserPreviewResourceSearchRequest {
   query: string;
   requestId: string;
   mode?: ResourceSearchMode;

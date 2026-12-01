@@ -10,9 +10,9 @@
  * four-row layout. Pure data + pure function — no React, no VS Code.
  */
 
-export type DimensionKey = import("./types").TrainingSkillDimensionKey;
+type DimensionKey = import("./types").TrainingSkillDimensionKey;
 
-export interface ProjectionDimensionsCarrier {
+interface ProjectionDimensionsCarrier {
   dimensions?: Record<string, unknown>;
 }
 

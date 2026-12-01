@@ -3,21 +3,21 @@ import { useCallback,useEffect,useMemo,useRef,useState,type Dispatch,type SetSta
 import { trainerCommands } from "../../../../shared/src/commands";
 import type { CoachSessionSummary } from "../lib/types";
 import { postMessage } from "../lib/vscode";
-import type { ContextMenu } from "./useMenuState";
+import type { ContextMenu } from "./composerHooks";
 import { useWorkbenchState } from "./useWorkbenchState";
 
-export type CoachHistoryStatus = "idle" | "loading" | "ready" | "error";
+type CoachHistoryStatus = "idle" | "loading" | "ready" | "error";
 
-export type ComposerContextMenu = ContextMenu;
+type ComposerContextMenu = ContextMenu;
 
-export interface CoachSessionListPayload {
+interface CoachSessionListPayload {
   sessions: CoachSessionSummary[];
   ok?: boolean;
   message?: string;
 }
 
 const HISTORY_CACHE_PREFIX = "trainer.coachHistory.v1.";
-export const LIVE_SESSION_ID = "__live__";
+const LIVE_SESSION_ID = "__live__";
 
 function historyCacheKey(cacheScope: string): string {
   return `${HISTORY_CACHE_PREFIX}${cacheScope.trim() || "default"}`;
@@ -48,7 +48,7 @@ function writeCachedSessions(cacheScope: string, sessions: CoachSessionSummary[]
 }
 
 /** Pure: the live conversation is a history entry before the network answers. */
-export function buildLiveSessionEntry(input: {
+function buildLiveSessionEntry(input: {
   zh: boolean;
   conversationCount: number;
 }): CoachSessionSummary {
@@ -62,7 +62,7 @@ export function buildLiveSessionEntry(input: {
 }
 
 /** Pure: the synthetic entry the browser preview shows for the live chat. */
-export function buildPreviewSessionEntry(input: {
+function buildPreviewSessionEntry(input: {
   previewSessionId: string | undefined;
   zh: boolean;
   conversationCount: number;
@@ -77,7 +77,7 @@ export function buildPreviewSessionEntry(input: {
 }
 
 /** Pure: reduce a host "session/list" message into the list state. */
-export function applySessionListPayload(
+function applySessionListPayload(
   payload: CoachSessionListPayload | undefined,
 ): {
   sessions: CoachSessionSummary[];
@@ -92,7 +92,7 @@ export function applySessionListPayload(
   };
 }
 
-export interface UseCoachHistoryInput {
+interface UseCoachHistoryInput {
   isBrowserPreview: boolean;
   composerLanguage: "zh-CN" | string;
   previewSessionId: string | undefined;
@@ -108,7 +108,7 @@ export interface UseCoachHistoryInput {
   onNewChatStart?: () => void;
 }
 
-export interface CoachHistoryController {
+interface CoachHistoryController {
   coachSessions: CoachSessionSummary[];
   coachSessionsStatus: CoachHistoryStatus;
   coachSessionsMessage: string | undefined;

@@ -2,47 +2,13 @@ import * as path from "node:path";
 import type { ResourceVersionCheckResult } from "../../../../shared/src/models";
 import { trainerCommandCatalog } from "../../../../shared/src/commands";
 import { createEmptyTrainerStreamingState, type TrainerOperationMessage } from "../../../../shared/src/protocol";
-import { defaultCapabilitiesForProtocol, normalizeProviderProtocol, providerProtocolFamily } from "../../../../shared/src/providerProtocols";
+import { defaultCapabilitiesForProtocol, normalizeProviderProtocol, providerEndpointIdentity, providerProtocolFamily } from "../../../../shared/src/providerProtocols";
 import { providerTransportIsConfigured } from "../../../../shared/src/providerStatus";
-import { providerEndpointIdentity } from "../../../../shared/src/providerConnectionIdentity";
+import { looksLikeCoachSurfaceNoise } from "../../../../shared/src/snapshotMapper";
 import { stripHostLastTestSecrets } from "../../../../shared/src/hostLastTestGovernance";
 import type { RecoveryScope } from "../../../../shared/src/workspaceRecoveryGovernance";
 import type { AffectStateView, BootstrapData, CapabilityFlags, EvaluationReportView, ImplementationGuideView, LearnerStateView, HostMessage, LiveContextView, LearningPlanView, NextStepHintView, PrincipleNoteView, ProviderConfig, ProviderSummary, ProviderConfigView, ProjectAdaptationGuideView, SidecarStatus, TaskSpecView, TeachingDecisionView, TrainerHostState, ToneDecisionView, WorkspaceSnapshot, ProviderTestOutcomeSummary } from "../types";
 import { asString, truncateText } from "./coercion";
-
-const COACH_SURFACE_NOISE_MARKERS = [
-  '\uFFFD',
-  '\u9227',
-  '\u5053',
-  '\u95B8',
-  '\u9420',
-  '\u5A11',
-  '\u7F02',
-  '\u6FDE',
-  '\u745C',
-  '\u7EF1',
-  '\u9852',
-  '\u9350',
-] as const;
-
-function looksLikeCoachSurfaceNoise(value: string): boolean {
-  if (!value) {
-    return false;
-  }
-  if (/[\uE000-\uF8FF]/u.test(value)) {
-    return true;
-  }
-  let markerHits = 0;
-  for (const marker of COACH_SURFACE_NOISE_MARKERS) {
-    if (value.includes(marker)) {
-      markerHits += 1;
-      if (markerHits >= 2) {
-        return true;
-      }
-    }
-  }
-  return false;
-}
 
 export function coachSurfaceText(value: unknown): string | undefined {
   const text = asString(value);

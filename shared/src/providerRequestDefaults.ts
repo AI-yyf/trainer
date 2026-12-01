@@ -1,7 +1,7 @@
 import type { ProviderProtocol } from './models';
 import { normalizeProviderThinking } from './providerThinking';
 
-export interface ProviderRequestDefaultsIdentity {
+interface ProviderRequestDefaultsIdentity {
   name?: string;
   baseUrl?: string;
   model?: string;

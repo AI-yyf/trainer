@@ -24,7 +24,7 @@ import {
   type WorkspaceTrustState
 } from "../../../../../shared/src/workspaceTrustState";
 import type { ProviderEndpointSpeedTestResult } from "../../lib/types";
-import { type SettingsSectionId } from "../../templates/SettingsIndex";
+import { type SettingsSectionId } from "./SettingsLayout";
 
 import { resolveCopy as resolveWorkbenchCopy } from "../../lib/i18n/copy";
 import {
@@ -56,9 +56,9 @@ import type {
 } from "../../lib/types";
 import { settingsText } from "./settingsText";
 
-export type SaveState = "saved" | "unsaved" | "empty";
+type SaveState = "saved" | "unsaved" | "empty";
 
-export type CapabilityVerdictKey =
+type CapabilityVerdictKey =
   | "chat"
   | "streaming"
   | "tools"
@@ -138,11 +138,11 @@ export const DEFAULT_PROVIDER_CONNECTION_NAME = "custom-openai-compatible";
 // select scrolls. The only remaining cap is a defensive guard against an
 // absurd catalog (>= 200 entries), never a UI truncation of real data.
 export const MODEL_PICKER_DEFENSIVE_OPTION_LIMIT = 200;
-export const ANSWER_STYLE_STORAGE_KEY = "trainer.settings.answerStyle";
+const ANSWER_STYLE_STORAGE_KEY = "trainer.settings.answerStyle";
 /** Flash highlight lifetime for status-bar jumps (ms). Skipped under reduced motion. */
 export const SETTINGS_SECTION_FLASH_MS = 600;
 
-export interface AnswerStyleValues {
+interface AnswerStyleValues {
   contextDetail: "focused" | "balanced" | "full";
   includeCurrentFile: boolean;
   includeSelection: boolean;
@@ -339,7 +339,7 @@ export function browserCaptureSettingsCopy(language: ComposerLanguage): {
   }
 }
 
-export interface ProviderProfileView {
+interface ProviderProfileView {
   id: string;
   label: string;
   model: string;
@@ -370,7 +370,7 @@ export function asStringArray(value: unknown): string[] {
     : [];
 }
 
-export function asNumber(value: unknown): number | undefined {
+function asNumber(value: unknown): number | undefined {
   return typeof value === "number" && Number.isFinite(value) ? value : undefined;
 }
 
@@ -553,7 +553,7 @@ export function normalizeComparablePath(value: string | undefined | null): strin
   return trimmed.replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
 }
 
-export function normalizeProviderProfileView(
+function normalizeProviderProfileView(
   value: unknown,
   activeProfileId?: string,
 ): ProviderProfileView | undefined {
@@ -1235,7 +1235,7 @@ export function formatTokenValue(value: number | undefined): string {
   return new Intl.NumberFormat("en-US").format(Math.round(value));
 }
 
-export function formatProbeCostValue(value: number | undefined): string {
+function formatProbeCostValue(value: number | undefined): string {
   if (typeof value !== "number" || !Number.isFinite(value)) {
     return "-";
   }
@@ -1367,7 +1367,7 @@ export function stringArrayKey(value: string[] | undefined): string {
   );
 }
 
-export function canonicalJsonValue(value: unknown): unknown {
+function canonicalJsonValue(value: unknown): unknown {
   if (Array.isArray(value)) {
     return value.map(canonicalJsonValue);
   }

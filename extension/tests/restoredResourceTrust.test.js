@@ -14,7 +14,7 @@ const path = require('node:path');
 
 const compiledRoot = process.env.TRAINER_EXTENSION_DIST_ROOT ?? path.resolve(__dirname, '..', 'dist');
 const { deriveResourceTrustState } = require(
-  path.resolve(compiledRoot, 'shared', 'src', 'resourceTrust.js'),
+  path.resolve(compiledRoot, 'shared', 'src', 'resourcesOrientationGovernance.js'),
 );
 
 test('deriveResourceTrustState matches the resource training contract', () => {

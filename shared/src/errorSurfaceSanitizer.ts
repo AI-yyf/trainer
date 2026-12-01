@@ -1,4 +1,4 @@
-export type ErrorSurfaceKind =
+type ErrorSurfaceKind =
   | "safe"
   | "secret"
   | "traceback"
@@ -10,7 +10,7 @@ export type ErrorSurfaceKind =
   | "connection"
   | "timeout";
 
-export interface ErrorSurfaceRecord {
+interface ErrorSurfaceRecord {
   kind: ErrorSurfaceKind;
   message: string;
   why: string;
@@ -18,7 +18,7 @@ export interface ErrorSurfaceRecord {
   authoritative: boolean;
 }
 
-export interface SanitizeErrorSurfaceOptions {
+interface SanitizeErrorSurfaceOptions {
   language?: string;
   acknowledged?: boolean;
   fallback?: string;

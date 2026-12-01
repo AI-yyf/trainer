@@ -19,7 +19,7 @@ import {
 
 import { ChevronLeftIcon,ChevronRightIcon,CloseIcon,EyeIcon } from "../../icons";
 import { ReloadIcon } from "../../icons/inline";
-import { StatusPill } from "../../StatusPill";
+import { StatusPill } from "../../common/WorkbenchStateBlocks";
 import {
   CAPABILITY_VERDICT_LABELS,
   DEFAULT_PROVIDER_CONNECTION_NAME,

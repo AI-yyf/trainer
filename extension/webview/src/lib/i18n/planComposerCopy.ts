@@ -1,6 +1,6 @@
 import type { ComposerLanguage } from "../types";
 
-export type PlanComposerCopyMode = "explain" | "generate" | "evidence" | "blocker";
+type PlanComposerCopyMode = "explain" | "generate" | "evidence" | "blocker";
 
 type PlanComposerPromptCopy = {
   label: string;
@@ -17,7 +17,7 @@ type PlanComposerModeCopy = {
   secondaryPrompt: PlanComposerPromptCopy;
 };
 
-export type PlanComposerCopy = {
+type PlanComposerCopy = {
   currentThread: string;
   planLabel: string;
   modes: Record<PlanComposerCopyMode, PlanComposerModeCopy>;

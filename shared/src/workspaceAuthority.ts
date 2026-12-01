@@ -1,8 +1,10 @@
-export type WorkspaceAuthoritySurfaceLanguage = "zh-CN" | "en-US" | "es-ES" | "fr-FR" | "de-DE" | "ja-JP" | "ko-KR" | "pt-BR";
+import { learnerActionText } from "./learnerInstructions";
+
+type WorkspaceAuthoritySurfaceLanguage = "zh-CN" | "en-US" | "es-ES" | "fr-FR" | "de-DE" | "ja-JP" | "ko-KR" | "pt-BR";
 
 export type PermissionLevel = "inspect" | "annotate" | "reorganize" | "generate" | "apply" | "destructive";
 
-export const PERMISSION_LEVELS: PermissionLevel[] = [
+const PERMISSION_LEVELS: PermissionLevel[] = [
   "inspect",
   "annotate",
   "reorganize",
@@ -205,14 +207,14 @@ function formatPermissionBadge(
   return permissionLabel || permissionLevel || workspaceAuthorityPhrase(language, "unconfigured");
 }
 
-export function getPermissionLabel(
+function getPermissionLabel(
   level: PermissionLevel,
   language: WorkspaceAuthoritySurfaceLanguage,
 ): string {
   return LOCALIZED_PERMISSION_LEVEL_LABELS[level][language];
 }
 
-export interface WorkspaceAuthoritySurfaceInput {
+interface WorkspaceAuthoritySurfaceInput {
   activeWorkspaceRoot?: string | null;
   rootUri?: string | null;
   workspaceRootFallback?: string | null;
@@ -232,7 +234,7 @@ export interface WorkspaceAuthoritySurfaceInput {
   enabledPermissions?: PermissionLevel[] | null;
 }
 
-export interface WorkspaceAuthoritySummaryView {
+interface WorkspaceAuthoritySummaryView {
   hasWorkspaceRoot: boolean;
   root: string;
   rootDetail: string;
@@ -426,4 +428,24 @@ export function describeWorkspaceAuthoritySummary(
     nextSafeAction: nextSafeActionOverride || deriveNextSafeAction(input, resolvedAllowedOperations, root, language),
     summaryText: joinParts([root, permission, source]),
   };
+}
+
+export function canConverseBeforeAdmission(status: string | undefined, payload: unknown): boolean {
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) return false;
+  const request = payload as Record<string, unknown>;
+  if (typeof request.text !== "string" || !request.text.trim()) return false;
+  if (request.formalPlanMutation === true) return false;
+  if (request.intent === "plan" || request.intent === "task") return false;
+  if (request.resourceComposerIntent && typeof request.resourceComposerIntent === "object") {
+    const mode = (request.resourceComposerIntent as Record<string, unknown>).mode;
+    if (mode === "download" || mode === "organize" || mode === "cards") return false;
+  }
+  if (status === "managed") return true;
+  if (request.goalMode === true) return false;
+  if (request.activeView === "resources") {
+    return !/保存|存下|落盘|写入|记录|\b(?:save|persist|record|write)\b/iu.test(
+      learnerActionText(request.text),
+    );
+  }
+  return true;
 }

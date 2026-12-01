@@ -4,11 +4,10 @@ import {
   resolveProviderModelTokenState
 } from "../../../../../shared/src/providerModelTokenLimits";
 import { normalizeProviderProtocol } from "../../../../../shared/src/providerProtocols";
-import { useProviderConnection } from "../../app/providerConnectionContext";
+import { useProviderConnection } from "../../app/useProviderConnectionController";
 import { postMessage as postWebviewMessage } from "../../lib/vscode";
-import { SettingsDetail } from "../../templates/SettingsDetail";
-import { SettingsIndex } from "../../templates/SettingsIndex";
-import { SystemState } from "../../templates/SystemState";
+import { SettingsDetail, SettingsIndex } from "./SettingsLayout";
+import { SystemState } from "../common/WorkbenchStateBlocks";
 import {
   settingsPhrase,
   type CoachSettingsLabels,
@@ -33,13 +32,7 @@ import { settingsText } from "./settingsText";
 import { useCoachSettingsSheetController } from "./useCoachSettingsSheetController";
 import { useCoachSettingsHostFacts } from "./useCoachSettingsViewState";
 
-export type {
-  CoachSettingsLabels,
-  CoachSettingsViewProps,
-  ProviderDraft,
-  SettingsActionFeedback,
-  SettingsSectionStatus
-};
+export type { CoachSettingsLabels, ProviderDraft, SettingsActionFeedback, SettingsSectionStatus };
 
 /**
  * Settings shell (the exported, lazily loaded view). Derives the sunk values

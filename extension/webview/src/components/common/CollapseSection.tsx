@@ -13,7 +13,7 @@ import { ChevronRightIcon } from '../icons';
  * grid-template-rows 0fr→1fr technique (no height JS, no layout thrash).
  * `prefers-reduced-motion: reduce` collapses the transitions to instant.
  */
-export interface CollapseSectionProps {
+interface CollapseSectionProps {
   title: React.ReactNode;
   subtitle?: React.ReactNode;
   badge?: React.ReactNode;

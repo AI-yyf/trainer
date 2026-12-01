@@ -1,15 +1,15 @@
 import { useMemo,useState } from "react";
 
-import { SystemState } from "../../templates/SystemState";
+import { SystemState } from "../common/WorkbenchStateBlocks";
 
 import { HISTORY_COPY } from "../../lib/i18n/segments/coachInlineText";
 import { branchCopy } from "../../lib/i18n/segments/branchCopy";
 import type { CoachSessionSummary,ComposerLanguage } from "../../lib/types";
 import { PlusIcon,SearchIcon } from "../icons";
 
-export type CoachHistoryGroupKey = "today" | "yesterday" | "last7" | "earlier";
+type CoachHistoryGroupKey = "today" | "yesterday" | "last7" | "earlier";
 
-export interface CoachHistoryGroup {
+interface CoachHistoryGroup {
   key: CoachHistoryGroupKey;
   label: string;
   sessions: CoachSessionSummary[];
@@ -26,7 +26,7 @@ function dayStart(value: Date): number {
  * Earlier. Sessions without a parseable timestamp land in "earlier" so nothing
  * silently disappears.
  */
-export function groupSessionsByRecency(
+function groupSessionsByRecency(
   sessions: CoachSessionSummary[],
   zh: boolean,
   now: Date = new Date(),
@@ -64,7 +64,7 @@ export function groupSessionsByRecency(
 }
 
 /** Case-insensitive substring match over the user-visible session text. */
-export function filterSessions(
+function filterSessions(
   sessions: CoachSessionSummary[],
   query: string,
   untitledLabel: string,
@@ -81,13 +81,13 @@ export function filterSessions(
   });
 }
 
-export function sessionTitle(session: CoachSessionSummary, untitledLabel: string): string {
+function sessionTitle(session: CoachSessionSummary, untitledLabel: string): string {
   return (
     session.summary?.trim() || session.latest_user_message?.trim() || untitledLabel
   );
 }
 
-export interface CoachHistoryDrawerProps {
+interface CoachHistoryDrawerProps {
   zh: boolean;
   language?: ComposerLanguage;
   sessions: CoachSessionSummary[];

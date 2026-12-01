@@ -1,163 +1,5 @@
 import type { CompanionInstallState } from "../../../../shared/src/companionInstallState";
-import {
-  COACH_FIRST_SIDEBAR_VIEWS,
-  normalizeLearningSection,
-  normalizeSidebarView,
-  normalizeTeachingStyle,
-  WORKBENCH_ROUTES,
-  type ActiveThread,
-  type ActiveTrainingCardRouting,
-  type ActiveWorkbenchView,
-  type AffectState,
-  type AgentRole,
-  type AgentState,
-  type BootstrapData,
-  type CapabilityFlags,
-  type CapabilityGrowthEvent,
-  type CapabilityProfileEntry,
-  type CoachAction,
-  type CoachAnswerMode,
-  type CoachDefaults,
-  type CoachFocusView,
-  type CoachingAdaptationProfile,
-  type CoachingState,
-  type CoachMemoryScope,
-  type CoachOrientationView,
-  type CoachTurnSummary,
-  type ComposerLanguage,
-  type ConnectionStatus,
-  type ConversationArtifact,
-  type ConversationArtifactKind,
-  type ConversationAttachment,
-  type ConversationMessage,
-  type CrossDomainCapabilityOverview,
-  type DeletedResource,
-  type EvaluationCheck,
-  type EvaluationReport,
-  type EvidenceItem,
-  type EvidenceQueue,
-  type FirstLookSummary,
-  type GlobalMemoryProjection,
-  type GlobalPlan,
-  type GlobalPlanProjectLink,
-  type GlobalUserProfile,
-  type GoalSession,
-  type ImplementationGuide,
-  type LearnerState,
-  type LearningActivity,
-  type LearningPlan,
-  type LearningSection,
-  type LiveContext,
-  type ManagedDataFolder,
-  type MemoryLayerView,
-  type MemorySnapshot,
-  type NextStepHint,
-  type PersonalMemoryItem,
-  type PersonalMemoryKind,
-  type PersonalMemoryProvenance,
-  type PersonalMemorySearchHit,
-  type PersonalMemoryStatus,
-  type PlanChangeCandidate,
-  type PlanRuntimeReviewPoint,
-  type PlanRuntimeStatus,
-  type PlanStage,
-  type PrincipleNote,
-  type ProjectAdaptationGuide,
-  type ProjectIdea,
-  type ProjectProfileOverride,
-  type ProjectSourceSuggestion,
-  type ProviderCapabilityEvidence,
-  type ProviderCapabilityVerificationState,
-  type ProviderConfig,
-  type ProviderConfigView,
-  type ProviderLastTestResult,
-  type ProviderModelTokenLimit,
-  type ProviderProtocol,
-  type ProviderSummary,
-  type ProviderThinkingConfig,
-  type RelationshipMaturityTier,
-  type ResearchApproval,
-  type ResearchBriefView,
-  type ResearchCheckpoint,
-  type ResearchCitationPin,
-  type ResearchPreparation,
-  type ResearchProject,
-  type ResearchSchedule,
-  type ResearchScheduleStatus,
-  type ResearchScheduleThemeStatus,
-  type ResearchState,
-  type ResearchTheme,
-  type ResearchThread,
-  type ResourceCaptureReceipt,
-  type ResourceDetailRecord,
-  type ResourceRecord,
-  type ResourceSearchMode,
-  type ResourceSearchState,
-  type ResourceTrainingHandoffOutcome,
-  type ResourceTrainingHandoffReason,
-  type ResourceTrainingHandoffResult,
-  type ResourceVersionCheckResult,
-  type ReviewArtifactSummary,
-  type ReviewCadence,
-  type ReviewQueueItem,
-  type ReviewReminderMode,
-  type SandboxPreview,
-  type SandboxState,
-  type ScenarioLabSummary,
-  type ScheduleCadence,
-  type SidebarView,
-  type StageMaterialItem,
-  type SubPlan,
-  type SuggestedAction,
-  type TaskSpec,
-  type TeachingDecision,
-  type TeachingStyle,
-  type ThemeStatus,
-  type TheoryDrillQuestion,
-  type TheoryDrillSummary,
-  type ThinkingEntry,
-  type ToneDecision,
-  type TopicThreadState,
-  type TrainerCommandCatalogItem,
-  type TrainerCustomSkill,
-  type TrainerMessagePart,
-  type TrainerProjectAdmissionStatus,
-  type TrainerProjectListEntry,
-  type TrainerProjectsList,
-  type TrainerStreamingState,
-  type TrainerWorkspaceAdmission,
-  type TrainerWorkspaceReconciliation,
-  type TrainerWorkspaceReconciliationAction,
-  type TrainerWorkspaceReconciliationState,
-  type TrainingBlockedCardCandidate,
-  type TrainingCardCandidate,
-  type TrainingCardType,
-  type TrainingConversationCandidateType,
-  type TrainingEventLedgerEntry,
-  type TrainingHandoff,
-  type TrainingLearningFamily,
-  type TrainingLearningSubtype,
-  type TrainingNextHop,
-  type TrainingNextHopCandidateType,
-  type TrainingProjectScope,
-  type TrainingReliability,
-  type TrainingSkillDimensionKey,
-  type TrainingSkillDimensionState,
-  type TrainingSkillEvidenceRow,
-  type TrainingSkillProjection,
-  type TransferSkillState,
-  type TransferSkillStateRecord,
-  type UserIdentityFileInfo,
-  type UserIdentityFilesSnapshot,
-  type UserProfile,
-  type UserRelationshipMaturity,
-  type WorkingSetMode,
-  type WorkspaceAuthority,
-  type WorkspaceMemoryToggles,
-  type WorkspaceProjectionRecord,
-  type WorkspaceTrainingState,
-  type WorkspaceUnderstandingSnapshot,
-} from "../../../../shared/src/models";
+import { normalizeLearningSection, normalizeSidebarView, normalizeTeachingStyle, type ActiveWorkbenchView, type AffectState, type BootstrapData, type CapabilityFlags, type CoachAnswerMode, type CoachDefaults, type CoachFocusView, type CoachingAdaptationProfile, type CoachingState, type CoachMemoryScope, type CoachTurnSummary, type ComposerLanguage, type ConversationArtifactKind, type ConversationMessage, type DeletedResource, type EvaluationCheck, type EvaluationReport, type EvidenceItem, type EvidenceQueue, type FirstLookSummary, type GlobalPlan, type GlobalPlanProjectLink, type GlobalUserProfile, type GoalSession, type ImplementationGuide, type LearnerState, type LearningPlan, type LearningSection, type ManagedDataFolder, type MemorySnapshot, type PersonalMemoryItem, type PersonalMemoryKind, type PersonalMemoryProvenance, type PersonalMemorySearchHit, type PersonalMemoryStatus, type PlanChangeCandidate, type PlanRuntimeReviewPoint, type PlanRuntimeStatus, type PlanStage, type PrincipleNote, type ProjectAdaptationGuide, type ProjectIdea, type ProjectProfileOverride, type ProjectSourceSuggestion, type ProviderCapabilityEvidence, type ProviderConfig, type ProviderConfigView, type ProviderLastTestResult, type ProviderModelTokenLimit, type ProviderProtocol, type ProviderSummary, type RelationshipMaturityTier, type ResearchCitationPin, type ResourceCaptureReceipt, type ResourceDetailRecord, type ResourceRecord, type ResourceSearchMode, type ResourceSearchState, type ResourceTrainingHandoffResult, type ResourceVersionCheckResult, type ReviewCadence, type ReviewQueueItem, type ReviewReminderMode, type SandboxPreview, type SandboxState, type SidebarView, type StageMaterialItem, type SubPlan, type SuggestedAction, type TaskSpec, type TeachingDecision, type TeachingStyle, type TheoryDrillQuestion, type ToneDecision, type TopicThreadState, type TrainerProjectsList, type TrainerWorkspaceAdmission, type TrainingCardCandidate, type TrainingCardType, type TrainingLearningFamily, type TrainingNextHop, type TrainingReliability, type TrainingSkillDimensionKey, type TrainingSkillDimensionState, type TrainingSkillProjection, type UserIdentityFileInfo, type UserIdentityFilesSnapshot, type UserProfile, type UserRelationshipMaturity, type WorkingSetMode, type WorkspaceAuthority, type WorkspaceMemoryToggles, type WorkspaceTrainingState, type WorkspaceUnderstandingSnapshot } from "../../../../shared/src/models";
 import type {
   TrainerOperationCode,
   TrainerResourceOperationKind,
@@ -172,180 +14,23 @@ import type {
   WebviewSyncStatus,
 } from "../../../../shared/src/webviewSync";
 
-export {
-  COACH_FIRST_SIDEBAR_VIEWS,
-  normalizeLearningSection,
-  normalizeSidebarView,
-  normalizeTeachingStyle,
-  WORKBENCH_ROUTES,
-};
+export { normalizeLearningSection, normalizeSidebarView, normalizeTeachingStyle };
 
-export type {
-  ActiveThread,
-  ActiveTrainingCardRouting,
-  ActiveWorkbenchView,
-  AffectState,
-  AgentRole,
-  AgentState,
-  BootstrapData,
-  CapabilityFlags,
-  CapabilityGrowthEvent,
-  CapabilityProfileEntry,
-  CoachAction,
-  CoachAnswerMode,
-  CoachDefaults,
-  CoachFocusView,
-  CoachingAdaptationProfile,
-  CoachingState,
-  CoachMemoryScope,
-  CoachOrientationView,
-  CoachTurnSummary,
-  ComposerLanguage,
-  ConnectionStatus,
-  ConversationArtifact,
-  ConversationArtifactKind,
-  ConversationAttachment,
-  ConversationMessage,
-  CrossDomainCapabilityOverview,
-  DeletedResource,
-  EvaluationCheck,
-  EvaluationReport,
-  EvidenceItem,
-  EvidenceQueue,
-  FirstLookSummary,
-  GlobalMemoryProjection,
-  GlobalPlan,
-  GlobalPlanProjectLink,
-  GlobalUserProfile,
-  GoalSession,
-  ImplementationGuide,
-  LearnerState,
-  LearningActivity,
-  LearningPlan,
-  LearningSection,
-  LiveContext,
-  ManagedDataFolder,
-  MemoryLayerView,
-  MemorySnapshot,
-  NextStepHint,
-  PersonalMemoryItem,
-  PersonalMemoryKind,
-  PersonalMemoryProvenance,
-  PersonalMemorySearchHit,
-  PersonalMemoryStatus,
-  PlanChangeCandidate,
-  PlanRuntimeReviewPoint,
-  PlanRuntimeStatus,
-  PlanStage,
-  PrincipleNote,
-  ProjectAdaptationGuide,
-  ProjectIdea,
-  ProjectProfileOverride,
-  ProjectSourceSuggestion,
-  ProviderCapabilityEvidence,
-  ProviderCapabilityVerificationState,
-  ProviderConfig,
-  ProviderConfigView,
-  ProviderLastTestResult,
-  ProviderModelTokenLimit,
-  ProviderProbeUsage,
-  ProviderProtocol,
-  ProviderSummary,
-  ProviderThinkingConfig,
-  RelationshipMaturityTier,
-  ResearchApproval,
-  ResearchBriefView,
-  ResearchCheckpoint,
-  ResearchCitationPin,
-  ResearchPreparation,
-  ResearchProject,
-  ResearchSchedule,
-  ResearchScheduleStatus,
-  ResearchScheduleThemeStatus,
-  ResearchState,
-  ResearchTheme,
-  ResearchThread,
-  ResourceCaptureReceipt,
-  ResourceDetailRecord,
-  ResourceRecord,
-  ResourceSearchMode,
-  ResourceSearchState,
-  ResourceTrainingHandoffOutcome,
-  ResourceTrainingHandoffReason,
-  ResourceTrainingHandoffResult,
-  ResourceVersionCheckResult,
-  ReviewArtifactSummary,
-  ReviewCadence,
-  ReviewQueueItem,
-  ReviewReminderMode,
-  SandboxPreview,
-  SandboxState,
-  ScenarioLabSummary,
-  ScheduleCadence,
-  SidebarView,
-  StageMaterialItem,
-  SubPlan,
-  SuggestedAction,
-  TaskSpec,
-  TeachingDecision,
-  TeachingStyle,
-  ThemeStatus,
-  TheoryDrillQuestion,
-  TheoryDrillSummary,
-  ThinkingEntry,
-  ToneDecision,
-  TopicThreadState,
-  TrainerCommandCatalogItem,
-  TrainerCustomSkill,
-  TrainerMessagePart,
-  TrainerProjectAdmissionStatus,
-  TrainerProjectListEntry,
-  TrainerProjectsList,
-  TrainerStreamingState,
-  TrainerWorkspaceAdmission,
-  TrainerWorkspaceReconciliation,
-  TrainerWorkspaceReconciliationAction,
-  TrainerWorkspaceReconciliationState,
-  TrainingBlockedCardCandidate,
-  TrainingCardCandidate,
-  TrainingCardType,
-  TrainingConversationCandidateType,
-  TrainingEventLedgerEntry,
-  TrainingHandoff,
-  TrainingLearningFamily,
-  TrainingLearningSubtype,
-  TrainingNextHop,
-  TrainingNextHopCandidateType,
-  TrainingProjectScope,
-  TrainingReliability,
-  TrainingSkillDimensionKey,
-  TrainingSkillDimensionState,
-  TrainingSkillEvidenceRow,
-  TrainingSkillProjection,
-  TransferSkillState,
-  TransferSkillStateRecord,
-  UserIdentityFileInfo,
-  UserIdentityFilesSnapshot,
-  UserProfile,
-  UserRelationshipMaturity,
-  WorkingSetMode,
-  WorkspaceAuthority,
-  WorkspaceMemoryToggles,
-  WorkspaceProjectionRecord,
-  WorkspaceTrainingState,
-  WorkspaceUnderstandingSnapshot,
-};
+export type { ActiveWorkbenchView, AffectState, BootstrapData, CapabilityFlags, CoachAnswerMode, CoachDefaults, CoachFocusView, CoachingAdaptationProfile, CoachingState, CoachMemoryScope, CoachTurnSummary, ComposerLanguage, ConversationArtifactKind, ConversationMessage, DeletedResource, EvaluationCheck, EvaluationReport, EvidenceItem, FirstLookSummary, GlobalPlan, GlobalPlanProjectLink, GlobalUserProfile, GoalSession, ImplementationGuide, LearnerState, LearningPlan, LearningSection, ManagedDataFolder, MemorySnapshot, PersonalMemoryItem, PersonalMemoryKind, PersonalMemoryProvenance, PersonalMemorySearchHit, PersonalMemoryStatus, PlanChangeCandidate, PlanRuntimeReviewPoint, PlanRuntimeStatus, PlanStage, PrincipleNote, ProjectAdaptationGuide, ProjectIdea, ProjectProfileOverride, ProjectSourceSuggestion, ProviderCapabilityEvidence, ProviderConfig, ProviderConfigView, ProviderLastTestResult, ProviderModelTokenLimit, ProviderProbeUsage, ProviderProtocol, ProviderSummary, RelationshipMaturityTier, ResourceDetailRecord, ResourceRecord, ResourceSearchState, ResourceTrainingHandoffResult, ResourceVersionCheckResult, ReviewCadence, ReviewQueueItem, ReviewReminderMode, SandboxPreview, SandboxState, SidebarView, StageMaterialItem, SubPlan, SuggestedAction, TaskSpec, TeachingDecision, TeachingStyle, TheoryDrillQuestion, ToneDecision, TopicThreadState, TrainerProjectsList, TrainerWorkspaceAdmission, TrainingCardCandidate, TrainingCardType, TrainingLearningFamily, TrainingReliability, TrainingSkillDimensionKey, TrainingSkillDimensionState, TrainingSkillProjection, UserIdentityFileInfo, UserIdentityFilesSnapshot, UserProfile, UserRelationshipMaturity, WorkingSetMode, WorkspaceAuthority, WorkspaceMemoryToggles, WorkspaceTrainingState, WorkspaceUnderstandingSnapshot };
 
 // Webview compatibility aliases pointing to SSOT types.
-export type TransferSkillStateView = TransferSkillStateRecord;
-export type CoachingAdaptationView = CoachingAdaptationProfile;
-export type ActiveThreadView = ActiveThread;
-export type CoachTurnSummaryView = CoachTurnSummary;
-export type EvidenceItemView = EvidenceItem;
 export type EvidenceQueueView = EvidenceQueue;
 export type PlanChangeCandidateView = PlanChangeCandidate;
 
 export type ThemePreference = "system" | "light" | "dark";
+
+export type UserFeedbackKind =
+  | "too_hard"
+  | "too_simple"
+  | "misunderstood"
+  | "resource_incorrect"
+  | "plan_mismatch"
+  | "card_unrealistic";
 export type LearningSurfaceAlignment = "left" | "right";
 
 /** Local usage insights payload from GET /insights/local-usage (P1 #12, §6.1). */
@@ -368,7 +53,7 @@ export interface LocalUsageInsights {
   last_activity_at: string | null;
 }
 
-export const RESOURCE_COMPOSER_INTENT_MODES = [
+const RESOURCE_COMPOSER_INTENT_MODES = [
   "locate",
   "analyze",
   "download",
@@ -467,7 +152,7 @@ export interface CoachSessionSummary {
   branch_anchor_message_id?: string | null;
 }
 
-export interface TrainingPersistenceAck {
+interface TrainingPersistenceAck {
   requestId: string;
   commandId: string;
   ok: boolean;
@@ -476,7 +161,7 @@ export interface TrainingPersistenceAck {
   continueInVsCode?: boolean;
 }
 
-export interface StreamChunkEvent {
+interface StreamChunkEvent {
   messageId?: string;
   chunk: string;
 }
@@ -504,7 +189,7 @@ export interface StreamErrorEvent {
   reliabilityOutcome?: string;
 }
 
-export interface StreamAgentToolCallEvent {
+interface StreamAgentToolCallEvent {
   messageId?: string;
   id: string;
   name: string;
@@ -512,7 +197,7 @@ export interface StreamAgentToolCallEvent {
   step?: number;
 }
 
-export interface StreamAgentToolResultEvent {
+interface StreamAgentToolResultEvent {
   messageId?: string;
   id: string;
   name: string;
@@ -521,13 +206,13 @@ export interface StreamAgentToolResultEvent {
   step?: number;
 }
 
-export interface StreamAgentStepEvent {
+interface StreamAgentStepEvent {
   messageId?: string;
   index: number;
   stop_reason?: string | null;
 }
 
-export interface UiLayoutState {
+interface UiLayoutState {
   themePreference: ThemePreference;
   learningSurfaceAlignment: LearningSurfaceAlignment;
   activeView: ActiveWorkbenchView;
@@ -559,7 +244,7 @@ export interface PersistedWorkbenchState extends UiLayoutState {
   previewProviderConfig?: Partial<ProviderConfigView>;
 }
 
-export interface BrowserComposerSource {
+interface BrowserComposerSource {
   id: string;
   url: string;
   title: string;
@@ -569,7 +254,7 @@ export interface BrowserComposerSource {
 
 export const COACH_DRAFT_APPLIED_LIMIT = 64;
 
-export interface RestoreViewPayload {
+interface RestoreViewPayload {
   sessionId?: string;
   activeView?: string;
   focusProviderApiKey?: boolean;
@@ -727,15 +412,7 @@ type WebviewActionBody =
       };
     }
   | { type: "ui/focus"; payload: { target: "conversation" | "task" | "evaluation" } }
-  | { type: "ui/collapseToSidebar" }
-  | { type: "research/create"; payload: { title: string; description: string } }
-  | { type: "research/addTheme"; payload: { projectId: string; title: string; description: string; duration_weeks?: number; cadence?: string } }
-  | { type: "research/activateTheme"; payload: { projectId: string; themeId: string } }
-  | { type: "research/advance"; payload: { projectId: string; themeId?: string } }
-  | { type: "research/message"; payload: { projectId: string; message: string } }
-  | { type: "research/streamMessage"; payload: { projectId: string; message: string } }
-  | { type: "research/approve"; payload: { projectId: string; approvalId: string; approved: boolean } }
-  | { type: "research/getStatus"; payload: { projectId: string } };
+  | { type: "ui/collapseToSidebar" };
 
 export interface ProviderEndpointSpeedTestResult {
   url: string;

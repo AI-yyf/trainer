@@ -17,7 +17,7 @@ export type OpenWorkspaceEventStreamFn = (
   options?: { signal?: AbortSignal; connectTimeoutMs?: number },
 ) => AsyncIterable<SSEMessage>;
 
-export interface BrowserWorkspaceEventStreamOptions {
+interface BrowserWorkspaceEventStreamOptions {
   openEventStream?: OpenWorkspaceEventStreamFn;
   getSidecarPort: () => number | undefined;
   isWorkbenchVisible: () => boolean;

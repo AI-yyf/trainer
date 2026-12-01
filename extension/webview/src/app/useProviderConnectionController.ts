@@ -1,13 +1,33 @@
 import type { MutableRefObject } from "react";
-import { useCallback,useEffect,useMemo,useRef,useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 
 import { trainerCommands } from "../../../../shared/src/commands";
 import { providerModelTokenLimitsKey } from "../../../../shared/src/providerModelTokenLimits";
 import { normalizeProviderProtocol } from "../../../../shared/src/providerProtocols";
 import type { ProviderDraft } from "../components/settings/CoachSettingsView";
-import { providerDraftStringArrayKey,providerRequestDefaultsKey } from "../lib/formatUtils";
-import type { HostMessage,ProviderConfigView,ProviderEndpointSpeedTestResult } from "../lib/types";
+import type { HostMessage, ProviderConfigView, ProviderEndpointSpeedTestResult } from "../lib/types";
 import { postMessage } from "../lib/vscode";
+
+function providerDraftStringArrayKey(values: string[] | undefined): string {
+  return JSON.stringify(
+    Array.from(
+      new Set(
+        (values ?? [])
+          .map((value) => value.trim())
+          .filter(Boolean)
+          .map((value) => value.toLowerCase()),
+      ),
+    ),
+  );
+}
+
+function providerRequestDefaultsKey(value: Record<string, unknown> | undefined): string {
+  try {
+    return JSON.stringify(value ?? {});
+  } catch {
+    return "{}";
+  }
+}
 
 /**
  * Provider-connection controller (DESIGN.md §3, round 2).
@@ -150,7 +170,7 @@ const DRAFT_FIELDS: readonly DraftFieldDescriptor[] = [
 ];
 
 /** The draft starts from the facts projection with an empty key field. */
-export function providerDraftFromFacts(facts: ProviderConfigView): ProviderDraft {
+function providerDraftFromFacts(facts: ProviderConfigView): ProviderDraft {
   const draft: ProviderDraft = {
     name: "",
     protocol: "openai_chat_completions_compatible",
@@ -173,7 +193,7 @@ export function providerDraftFromFacts(facts: ProviderConfigView): ProviderDraft
   return draft;
 }
 
-export interface ProviderConnectionControllerOptions {
+interface ProviderConnectionControllerOptions {
   /** The one ProviderFacts record (store-owned). */
   facts: ProviderConfigView;
   /** In-flight settings action; a save/clear keeps an unsaved draft. */
@@ -183,7 +203,7 @@ export interface ProviderConnectionControllerOptions {
   settingsActionScopeRef: MutableRefObject<string>;
 }
 
-export interface ProviderConnectionController {
+interface ProviderConnectionController {
   providerDraft: ProviderDraft;
   /** User edit: marks the draft dirty so host refreshes cannot overwrite it. */
   setProviderDraft: (update: ProviderDraft | ((current: ProviderDraft) => ProviderDraft)) => void;
@@ -365,4 +385,15 @@ export function useProviderConnectionController({
     providerApiKeyFocusRequest,
     requestProviderApiKeyFocus,
   };
+}
+
+export const ProviderConnectionContext = createContext<ProviderConnectionController | undefined>(undefined);
+
+/** Reads the App-owned connection controller (throws on a missing provider). */
+export function useProviderConnection(): ProviderConnectionController {
+  const connection = useContext(ProviderConnectionContext);
+  if (!connection) {
+    throw new Error("ProviderConnectionContext is missing the App-owned provider-connection controller.");
+  }
+  return connection;
 }

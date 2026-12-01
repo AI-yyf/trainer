@@ -20,7 +20,6 @@ const LONG_RUNNING_COMMANDS: Record<string, string> = {
   [COMMAND_IDS.trainingGenerateCard]: 'Trainer is generating a training card…',
   [COMMAND_IDS.trainingFlashcardAnswer]: 'Trainer is evaluating the answer…',
   [COMMAND_IDS.trainingTheoryDrillAnswer]: 'Trainer is evaluating the answer…',
-  [COMMAND_IDS.advanceResearch]: 'Trainer is advancing the research…',
 };
 
 const WORKSPACE_ADMISSION_REQUIRED_COMMAND_IDS = new Set<string>([
@@ -66,13 +65,6 @@ const WORKSPACE_ADMISSION_REQUIRED_COMMAND_IDS = new Set<string>([
   COMMAND_IDS.theoryDrillSubmitAnswer,
   COMMAND_IDS.reviewQueueAction,
   COMMAND_IDS.scenarioLabAction,
-  COMMAND_IDS.createResearch,
-  COMMAND_IDS.addResearchTheme,
-  COMMAND_IDS.activateResearchTheme,
-  COMMAND_IDS.advanceResearch,
-  COMMAND_IDS.researchMessage,
-  COMMAND_IDS.researchStreamMessage,
-  COMMAND_IDS.approveResearchDecision,
 ]);
 
 /** Resource changes name their admission block in resource terms (see workspaceAdmissionGate). */

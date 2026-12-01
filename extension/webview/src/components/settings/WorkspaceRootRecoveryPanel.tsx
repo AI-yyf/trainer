@@ -1,9 +1,9 @@
-import { useTranslation } from "../../lib/i18n/useTranslation";
+import { useTranslation } from "../../lib/i18n/context";
 import type { TrainerWorkspaceAdmission } from "../../lib/types";
-import { ActionButton } from "../common";
+import { ActionButton } from "../common/ActionButton";
 import { FolderIcon } from "../icons";
 
-export interface WorkspaceRootRecoveryPanelProps {
+interface WorkspaceRootRecoveryPanelProps {
   trainerWorkspace?: TrainerWorkspaceAdmission;
   onChooseRoot?: () => void;
 }

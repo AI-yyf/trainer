@@ -1,6 +1,6 @@
 import * as vscode from 'vscode';
 
-export interface TrainerTestVerificationRuntime {
+interface TrainerTestVerificationRuntime {
   evaluateFile(uri: vscode.Uri): Promise<unknown>;
   outputChannel: Pick<vscode.OutputChannel, 'appendLine'>;
 }

@@ -1,10 +1,5 @@
 [
  {
-  "file": "styles/sections/preamble.css",
-  "title": "Preamble",
-  "lines": 21
- },
- {
   "file": "styles/sections/trainer-design-tokens-base-styles.css",
   "title": "Trainer Design Tokens & Base Styles",
   "lines": 113
@@ -30,7 +25,7 @@
   "lines": 184
  },
  {
-  "file": "templates/templates.css",
+  "file": "styles/sections/templates.css",
   "title": "Design templates",
   "lines": 111
  },
@@ -73,11 +68,6 @@
   "file": "styles/sections/code-block-with-copy-button.css",
   "title": "Code Block (with copy button)",
   "lines": 107
- },
- {
-  "file": "styles/sections/message-rich-content.css",
-  "title": "Message Rich Content",
-  "lines": 60
  },
  {
   "file": "styles/sections/message-support-lines.css",
@@ -158,16 +148,6 @@
   "file": "styles/sections/suggested-actions.css",
   "title": "Suggested Actions",
   "lines": 35
- },
- {
-  "file": "styles/sections/research-cards.css",
-  "title": "Research Cards",
-  "lines": 32
- },
- {
-  "file": "styles/sections/coach-deep-analysis.css",
-  "title": "Coach Deep Analysis",
-  "lines": 12
  },
  {
   "file": "styles/sections/composer-enhancements.css",

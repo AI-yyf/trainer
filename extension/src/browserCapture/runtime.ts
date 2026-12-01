@@ -20,14 +20,13 @@ import { BrowserLibraryPoller } from './libraryPoller';
 import {
   createTrainerUriHandler,
   handleTrainerDeepLink,
-  type TrainerLibraryDeepLink,
 } from './deepLink';
 
-export interface BrowserCaptureWorkbench extends Pick<WorkbenchHost, 'show' | 'postMessage'> {
+interface BrowserCaptureWorkbench extends Pick<WorkbenchHost, 'show' | 'postMessage'> {
   isVisible?: () => boolean;
 }
 
-export interface BrowserCaptureRuntimeDeps {
+interface BrowserCaptureRuntimeDeps {
   sidecarClient: Pick<SidecarHttpClient, 'getJson' | 'postJson' | 'deleteJson'> & {
     openEventStream?: OpenWorkspaceEventStreamFn;
   };
@@ -212,4 +211,3 @@ export function createBrowserCaptureRuntime(
   };
 }
 
-export type { TrainerLibraryDeepLink };

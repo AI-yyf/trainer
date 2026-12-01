@@ -12,20 +12,6 @@ import { TrainerIconBase,type TrainerIconProps } from "../TrainerIconBase";
 
 type NavIconProps = Omit<TrainerIconProps, "active"> & { active?: boolean };
 
-export function ResourcesNavIcon({ active, ...props }: NavIconProps) {
-  return (
-    <TrainerIconBase {...props} active={active}>
-      {/* Layered knowledge pages: offset rectangles suggesting stacked layers */}
-      <path d="M6 3.5h8v9H6z" />
-      <path d="M4 5.5v9h8" opacity={0.55} />
-      {active ? <path d="M8.5 6h3v3h-3z" fill="currentColor" stroke="none" /> : <path d="M8.5 6h3v3h-3z" />}
-    </TrainerIconBase>
-  );
-}
-
-/** Rewind-clock history glyph (20-box): counter-clockwise arc out of a
-  corner bracket, clock hands at the center. Replaces the old plain-clock
-  sketch from the previous icon grammar. */
 export function HistoryIcon({ active, ...props }: NavIconProps) {
   return (
     <TrainerIconBase {...props} active={active}>
@@ -35,6 +21,42 @@ export function HistoryIcon({ active, ...props }: NavIconProps) {
       <path d="M2.6 2.7v3.9h3.9" />
       {/* Clock hands */}
       <path d="M10 5.9v4.1l3.2 1.6" />
+    </TrainerIconBase>
+  );
+}
+
+export function CoachNavIcon({ active, ...props }: NavIconProps) {
+  return (
+    <TrainerIconBase {...props} active={active}>
+      <path d="M4 4.2h12A1.8 1.8 0 0 1 17.8 6v5.8a1.8 1.8 0 0 1-1.8 1.8H9.2l-3.9 2.8v-2.8H4a1.8 1.8 0 0 1-1.8-1.8V6A1.8 1.8 0 0 1 4 4.2z" />
+      {active ? (
+        <circle cx="10" cy="8.9" r="1.5" fill="currentColor" stroke="none" />
+      ) : (
+        <path d="M7.2 8.9h5.6" />
+      )}
+    </TrainerIconBase>
+  );
+}
+
+export function LearningNavIcon({ active, ...props }: NavIconProps) {
+  return (
+    <TrainerIconBase {...props} active={active}>
+      <path d="M10 5.2C8.5 4 6.6 3.5 4 3.5v10.2c2.6 0 4.5.5 6 1.7 1.5-1.2 3.4-1.7 6-1.7V3.5c-2.6 0-4.5.5-6 1.7z" />
+      <path d="M10 5.2v10.2" />
+      {active ? (
+        <path d="M10 5.2c-1.5-1.2-3.4-1.7-6-1.7v10.2c2.6 0 4.5.5 6 1.7z" fill="currentColor" stroke="none" opacity={0.18} />
+      ) : null}
+    </TrainerIconBase>
+  );
+}
+
+export function RemoteIcon({ active, ...props }: TrainerIconProps & { active?: boolean }) {
+  return (
+    <TrainerIconBase {...props} active={active}>
+      <rect x="2" y="12" width="6" height="5" rx="1" />
+      <rect x="12" y="3" width="6" height="5" rx="1" />
+      <path d="M5 12V8a3 3 0 0 1 3-3h4" />
+      {active ? <circle cx="10" cy="5" r="1.2" fill="currentColor" stroke="none" /> : null}
     </TrainerIconBase>
   );
 }

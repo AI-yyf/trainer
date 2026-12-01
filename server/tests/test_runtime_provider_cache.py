@@ -1,6 +1,8 @@
 from hashlib import sha256
 from typing import TypedDict
 
+from app.training.specs import SpecService
+
 from app.api.runtime import (
     TrainerRuntime,
     _provider_capability_cache_key,
@@ -19,7 +21,6 @@ from app.memory.service import MemoryService
 from app.pedagogy.service import PedagogyService
 from app.planner.service import PlannerService
 from app.resources.service import ResourceService
-from app.specs.service import SpecService
 
 
 class _DummyResourceService(ResourceService):

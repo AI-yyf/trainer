@@ -1,11 +1,10 @@
-import { normalizeStageMaterials } from "../../../../shared/src/stageMaterials";
+import { normalizeStageMaterials } from "../../../../shared/src/models";
 import { normalizeNextStepHint } from "../../../../shared/src/protocol";
 import { normalizeCoachOrientationRecord } from "../../../../shared/src/coachOrientationGovernance";
 import { mergeCanonicalUserProfile } from "../../../../shared/src/snapshotMapper";
 import { normalizePlanRuntimeResumeState, selectPlanRuntimeForScope, planRuntimeStatusFromRecovery, selectNextStepHintForScope, selectCoachingAdaptationForScope, isCurrentForWorkspace, trainingRecordMatchesWorkspace } from "../../../../shared/src/workspaceRecoveryGovernance";
 import type { AffectStateView, BootstrapData, EvaluationReportView, GlobalPlanProjectLinkView, GlobalPlanView, ImplementationGuideView, LearnerStateView, LearningPlanView, NextStepHintView, PlanRuntimeStatusView, PrincipleNoteView, ProjectAdaptationGuideView, ProjectIdeaView, ProjectSourceSuggestion, SubPlanView, TaskSpecView, TeachingDecisionView, ToneDecisionView, UserProfileView } from "../types";
-import type { UnknownRecord } from "./types";
-import { asRecord, asString, asText, asNumber, asBoolean, asStringArray, asRecordArray, formatTimestamp, toLinkedContext, toAnswerPolicy, toReviewSeverity, toReviewSurfaceMode, toCoachingScenario, toCoachingMode, toTeachingMode, toLearnerSignal, toToneProfile, toTone, toVerbosityBias, toUrgencyLevel, toProjectIdeaKind, mapArtifactKinds, mapSuggestedActionTypes } from "./coercion";
+import { asRecord, asString, asText, asNumber, asBoolean, asStringArray, asRecordArray, formatTimestamp, toLinkedContext, toAnswerPolicy, toReviewSeverity, toReviewSurfaceMode, toCoachingScenario, toCoachingMode, toTeachingMode, toLearnerSignal, toToneProfile, toTone, toVerbosityBias, toUrgencyLevel, toProjectIdeaKind, mapArtifactKinds, mapSuggestedActionTypes, type UnknownRecord } from "./coercion";
 import { coachSurfaceText, workspaceIdsChanged, emptyLivePlan, emptyLiveCoachingState, emptyLiveEvaluation, emptyLiveLearnerState, emptyLiveTeachingDecision, emptyLiveAffectState, emptyLiveToneDecision, emptyLiveImplementationGuide, emptyLiveAdaptationGuide, emptyLivePrincipleNotes, emptyLiveCoachTurn, emptyLiveCoachFocus, emptyLiveTask, emptyLiveNextStepHint, emptyLiveCoachingAdaptation } from "./defaults";
 import { recoveredPlanRuntimeFromSnapshot } from "./recovery";
 

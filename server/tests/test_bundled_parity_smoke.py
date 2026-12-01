@@ -33,7 +33,7 @@ def _run_bundled_script(script: str, *args: str) -> subprocess.CompletedProcess[
 
 def _bundled_stream_error_payload(endpoint: str, failure_kind: str) -> dict[str, object]:
     # Some library imports print to stdout on POSIX (e.g. PyMuPDF >= 1.28 emits
-    # "warning: The `fitz` API is deprecated..." when `app.ingest` imports
+    # "warning: The `fitz` API is deprecated..." when `app.resources.ingest` imports
     # `fitz`). The child therefore prints a unique sentinel line before the
     # JSON payload and the parent slices on it, so startup noise can never
     # corrupt the parity payload.
@@ -51,7 +51,7 @@ def _bundled_stream_error_payload(endpoint: str, failure_kind: str) -> dict[str,
 
         from app.api import routers
         from app.core.models import ProviderConfig
-        from app.core.settings import AppSettings
+        from app.core.config import AppSettings
         from app.llm.provider_service import ProviderService
         from app.main import create_app
         from provider_fixtures import seed_verified_capabilities
@@ -418,7 +418,7 @@ def test_bundled_session_message_accepts_simple_provider_override_without_api_ke
 
         from fastapi.testclient import TestClient
 
-        from app.core.settings import AppSettings
+        from app.core.config import AppSettings
         from app.main import create_app
 
         async def fake_create_chat_completion(
@@ -609,7 +609,7 @@ def test_bundled_conversation_gap_generation_switches_active_training_lane(tmp_p
         from fastapi.testclient import TestClient
 
         from app.core.models import ProviderConfig
-        from app.core.settings import AppSettings
+        from app.core.config import AppSettings
         from app.llm.provider_service import ProviderService
         from app.main import create_app
         from provider_fixtures import seed_verified_capabilities

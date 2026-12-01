@@ -1,5 +1,25 @@
 import type { ActiveWorkbenchView } from "./types";
-import { primaryDestinationForRoute } from "./workbenchDestinations";
+
+export const PRIMARY_DESTINATIONS = ["coach", "resources"] as const;
+type PrimaryDestination = (typeof PRIMARY_DESTINATIONS)[number];
+
+type WorkbenchSurfaceTemplate = "Conversation" | "Library" | "SettingsIndex";
+
+const WORKBENCH_DESTINATIONS: Record<ActiveWorkbenchView, {
+  primary: PrimaryDestination | null;
+  template: WorkbenchSurfaceTemplate;
+}> = {
+  coach: { primary: "coach", template: "Conversation" },
+  plan: { primary: "coach", template: "Conversation" },
+  resources: { primary: "resources", template: "Library" },
+  training: { primary: "coach", template: "Conversation" },
+  progress: { primary: "coach", template: "Conversation" },
+  settings: { primary: null, template: "SettingsIndex" },
+};
+
+export function primaryDestinationForRoute(route: ActiveWorkbenchView): PrimaryDestination | null {
+  return WORKBENCH_DESTINATIONS[route].primary;
+}
 
 /**
  * The persistent composer belongs to the two primary destinations. Learning
@@ -8,7 +28,7 @@ import { primaryDestinationForRoute } from "./workbenchDestinations";
  */
 
 export const DOCK_SURFACES = ["coach", "resources"] as const;
-export type ComposerDockSurface = (typeof DOCK_SURFACES)[number];
+type ComposerDockSurface = (typeof DOCK_SURFACES)[number];
 
 /** True when the persistent dock composer is mounted for this route. */
 export function docksComposer(route: ActiveWorkbenchView): boolean {
@@ -34,7 +54,7 @@ export function composerDockDraftScope(
 }
 
 /** Send-and-jump (default) versus send-and-stay, per §3.7 red line 5. */
-export type DockSendPreference = "jump" | "stay";
+type DockSendPreference = "jump" | "stay";
 
 export function normalizeDockSendPreference(value: unknown): DockSendPreference {
   return value === "stay" ? "stay" : "jump";
@@ -55,7 +75,7 @@ export function dockSendNavigation(
   return "jump_to_coach";
 }
 
-export interface DockContextAnchor {
+interface DockContextAnchor {
   /** Stable identity for the chip (dedupe/keys). */
   id: string;
   /** Short chip label shown in the dock strip. */
@@ -64,7 +84,7 @@ export interface DockContextAnchor {
   text: string;
 }
 
-export interface DockAnchorContext {
+interface DockAnchorContext {
   /** Learning: active stage title (resolved by the caller from the live plan). */
   stageTitle?: string | null;
   /** Learning: "step i / n" progress label, already localized. */

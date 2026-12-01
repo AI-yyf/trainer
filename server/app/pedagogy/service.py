@@ -1,7 +1,8 @@
 from __future__ import annotations
 
 import re
-from typing import Any
+from dataclasses import dataclass, field
+from typing import Any, Literal
 
 from ..core.models import (
     CurrentFilePayload,
@@ -11,27 +12,101 @@ from ..core.models import (
     UserProfile,
     WorkspaceUnderstandingSnapshot,
 )
-from .service_types import (
-    GENERIC_FOCUS_LABEL,
+from .turn_decision import (
+    TurnFacts,
+    decide_turn,
+    is_casual_greeting_or_smalltalk,
+    is_exploratory_or_research_query,
+    resolve_teaching_depth,
+    resolve_teaching_depth_skill_state,
 )
-from .service_types import (
-    LearnerState as LearnerState,
-)
-from .service_types import (
-    PedagogyArtifacts as PedagogyArtifacts,
-)
-from .service_types import (
-    TeachingDecision as TeachingDecision,
-)
-from .service_types import (
-    TeachingMode as TeachingMode,
-)
-from .smalltalk import is_casual_greeting_or_smalltalk, is_exploratory_or_research_query
-from .teaching_depth import resolve_teaching_depth, resolve_teaching_depth_skill_state
-from .turn_decision import TurnFacts, decide_turn
 from .workspace_understanding import (
     build_workspace_understanding as _build_workspace_understanding,
 )
+
+GENERIC_FOCUS_LABEL = "current task"
+
+TeachingMode = Literal[
+    "onboarding",
+    "idea_implementation",
+    "project_idea_mining",
+    "project_adaptation",
+    "planning",
+    "concept_teaching",
+    "engineering_challenge",
+    "review_reflection",
+    "project_sourcing",
+    "principle_explanation",
+    "guided",
+    "scaffold",
+    "balanced",
+    "direct_rescue",
+    "challenge",
+    "reflection",
+]
+
+
+@dataclass(slots=True)
+class LearnerState:
+    current_confidence: float
+    frustration_level: float
+    attempt_count_recent: int
+    needs_rescue: bool
+    needs_review: bool
+    preferred_hint_depth: str
+    learner_signal: str
+    active_focus: str
+    evidence: list[str] = field(default_factory=list)
+
+
+@dataclass(slots=True)
+class TeachingDecision:
+    mode: TeachingMode = "guided"
+    reason: str = ""
+    primary_goal: str = ""
+    lesson_shape: str = ""
+    exercise_shape: str = ""
+    teaching_strategy: str = ""
+    closing_move: str = ""
+    artifact_priority: list[str] = field(default_factory=list)
+    should_end_with_question: bool = False
+    should_generate_exercise: bool = False
+    should_reveal_code: bool = False
+    should_produce_plan_artifact: bool = False
+    should_trigger_deep_analysis: bool = False
+    should_focus_on_implementation_steps: bool = False
+    tone_profile: str = "steady"
+    scenario: str = "guided"
+    focus_area: str = ""
+    depth_level: int = 1
+    depth_label: str = ""
+    direct_answer_override: bool = False
+    offer_light_practice: bool = False
+    turn_mode: str = "chat"
+    turn_source: str = "unknown"
+    turn_confidence: str = "unknown"
+    turn_allow_question: bool = False
+    turn_allow_formal_task: bool = False
+    turn_allow_formal_plan: bool = False
+    turn_allow_review: bool = False
+    turn_may_interrupt: bool = False
+    closed_book_assessment: bool = False
+    assessment_revealed_answer: bool = False
+    evidence: list[str] = field(default_factory=list)
+
+
+@dataclass(slots=True)
+class PedagogyArtifacts:
+    selected_teaching_assets: list[TeachingKnowledgeAsset] = field(default_factory=list)
+
+    def to_payload(self) -> dict[str, Any]:
+        if not self.selected_teaching_assets:
+            return {}
+        return {
+            "selected_teaching_assets": [
+                item.model_dump() for item in self.selected_teaching_assets
+            ],
+        }
 
 _EXPLICIT_SCENARIO_MAP: dict[str, TeachingMode] = {
     "project_sourcing": "project_sourcing",
@@ -414,6 +489,21 @@ class PedagogyService:
                     return True
         return False
 
+    @staticmethod
+    def _profile_ready(profile: UserProfile | None, *, include_weekly_hours: bool) -> bool:
+        return bool(
+            profile
+            and (
+                (
+                    profile.long_term_goal
+                    and profile.long_term_goal.strip().lower() != "build stronger implementation habits"
+                )
+                or profile.background
+                or profile.target_project
+                or (include_weekly_hours and profile.weekly_hours != 4)
+            )
+        )
+
     def _needs_onboarding_turn(
         self,
         *,
@@ -449,19 +539,7 @@ class PedagogyService:
                 return False
             if (memory_snapshot.current_focus or memory_snapshot.coach_anchor) and not synthetic_focus:
                 return False
-        profile_ready = bool(
-            profile
-            and (
-                (
-                    profile.long_term_goal
-                    and profile.long_term_goal.strip().lower() != "build stronger implementation habits"
-                )
-                or profile.background
-                or profile.weekly_hours != 4
-                or profile.target_project
-            )
-        )
-        if profile_ready:
+        if self._profile_ready(profile, include_weekly_hours=True):
             return False
         if request.current_file is not None and not extracted:
             return False
@@ -494,7 +572,7 @@ class PedagogyService:
         profile: UserProfile | None,
         has_current_file: bool,
     ) -> bool:
-        if has_current_file:
+        if has_current_file or self._profile_ready(profile, include_weekly_hours=False):
             return False
         synthetic_bootstrap = bool(
             memory_snapshot is not None
@@ -514,19 +592,6 @@ class PedagogyService:
             (memory_snapshot.current_focus or memory_snapshot.coach_anchor)
             and not self._looks_like_synthetic_focus(memory_snapshot)
         ):
-            return False
-        profile_ready = bool(
-            profile
-            and (
-                (
-                    profile.long_term_goal
-                    and profile.long_term_goal.strip().lower() != "build stronger implementation habits"
-                )
-                or profile.background
-                or profile.target_project
-            )
-        )
-        if profile_ready:
             return False
         lowered = message.lower()
         return any(token in lowered for token in _RELATIONSHIP_OPENERS)

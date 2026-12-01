@@ -422,7 +422,7 @@ export const workspaceAuthoritySummaryCopy: Record<
   },
 };
 
-export const MAX_STAGED_ATTACHMENTS = 4;
+const MAX_STAGED_ATTACHMENTS = 4;
 
 type ComposerLocaleCopy = {
   placeholder: string;

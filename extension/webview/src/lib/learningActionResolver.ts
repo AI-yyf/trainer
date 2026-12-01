@@ -1,7 +1,7 @@
 import { learningActionCopy } from "./i18n/learningActionCopy";
 import type { ComposerLanguage } from "./types";
 
-export interface LearningScope {
+interface LearningScope {
   workspaceId: string;
   sessionId: string;
   generation: string;
@@ -43,13 +43,13 @@ export interface LearningFacts {
   operationPending?: boolean;
 }
 
-export type LearningActionIntent =
+type LearningActionIntent =
   | "choose_workspace" | "configure_provider" | "restore_state" | "wait_for_restore"
   | "resume_training" | "finish_training" | "resume_plan" | "resolve_blocker"
   | "adopt_evidence" | "continue_step" | "continue_without_plan" | "start_review"
   | "return_to_coach" | "generate_plan" | "confirm_step";
 
-export interface ActionDescriptor {
+interface ActionDescriptor {
   intent: LearningActionIntent;
   scope: LearningScope;
   target: { planId?: string; revision?: number; step?: string; cardId?: string; evidenceId?: string; reviewId?: string };
@@ -183,7 +183,7 @@ export function learningActionIsCurrent(action: ActionDescriptor, facts: Learnin
     action.target.reviewId === current.target.reviewId;
 }
 
-export interface LearningActionHandlers {
+interface LearningActionHandlers {
   chooseWorkspace(): void;
   configureProvider(): void;
   restoreState(): void;

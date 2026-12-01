@@ -17,7 +17,7 @@ export interface LearningProgressRow {
   evidenceCount: number;
 }
 
-export type CapabilityState = TrainingSkillDimensionState["state"];
+type CapabilityState = TrainingSkillDimensionState["state"];
 
 /**
  * Capability bands, one entry per state the server projection can emit
@@ -75,7 +75,7 @@ export interface LearningSummary {
   latestAchievement?: LearningProgressAchievement;
 }
 
-export interface LearningSummaryInput {
+interface LearningSummaryInput {
   language: ComposerLanguage;
   planTitle?: string;
   currentStep?: string;

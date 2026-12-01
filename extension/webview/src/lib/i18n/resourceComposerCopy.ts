@@ -1,6 +1,6 @@
 import type { ComposerLanguage } from "../types";
 
-export type ResourceOrganizationConfirmCopy = {
+type ResourceOrganizationConfirmCopy = {
   message: string;
   messageWithCount: string;
   confirm: string;

@@ -6,7 +6,7 @@ import {
 } from "../../../../shared/src/imageAttachmentPolicy";
 import type { MessageAttachment } from "./types";
 
-export interface ImageAttachmentWorkerRequest { files: File[]; remainingBytes: number }
+interface ImageAttachmentWorkerRequest { files: File[]; remainingBytes: number }
 export type ImageAttachmentWorkerReply = { ok: true; attachments: MessageAttachment[] } | { ok: false; code: ImageAttachmentErrorCode };
 declare const FileReaderSync: { new(): { readAsDataURL(blob: Blob): string } };
 const port = self as unknown as { onmessage: ((event: MessageEvent<ImageAttachmentWorkerRequest>) => void) | null; postMessage: (reply: ImageAttachmentWorkerReply) => void };

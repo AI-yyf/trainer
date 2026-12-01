@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 
-export interface ComposerIconButtonProps {
+interface ComposerIconButtonProps {
   label: string;
   icon: ReactNode;
   active?: boolean;

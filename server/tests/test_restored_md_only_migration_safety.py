@@ -36,7 +36,7 @@ from pathlib import Path
 from canonical_doc_fixtures import _docx_bytes
 from fastapi.testclient import TestClient
 
-from app.core.settings import AppSettings
+from app.core.config import AppSettings
 from app.main import create_app
 from app.resources.canonical_store import original_dir_for
 from tests.test_restored_canonical_pipeline import (

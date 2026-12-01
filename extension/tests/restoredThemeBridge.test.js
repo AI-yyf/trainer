@@ -92,7 +92,7 @@ function createThemeFixture() {
     module,
     exports: module.exports,
     require: (specifier) => {
-      if (specifier.includes('shared/src/tokens')) {
+      if (specifier.includes('shared/src/types')) {
         return { workbenchTokens };
       }
       throw new Error(`Unexpected module request: ${specifier}`);

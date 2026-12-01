@@ -19,8 +19,10 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
+from app.core.telemetry import CONSENT_FILE_NAME
 from fastapi.testclient import TestClient
 
+from app.core.config import AppSettings
 from app.core.event_ledger import (
     EVENT_CARD_CANDIDATE_CREATED,
     EVENT_EVIDENCE_ADOPTED,
@@ -30,11 +32,9 @@ from app.core.event_ledger import (
     EVENT_RESOURCE_UPLOADED,
     EventLedgerEntry,
 )
-from app.core.settings import AppSettings
 from app.core.usage_insights import build_local_usage_insights
 from app.llm.cost_ledger import CostLedger
 from app.main import create_app
-from app.telemetry.service import CONSENT_FILE_NAME
 
 # ---------------------------------------------------------------------------
 # Restored from test_usage_insights.py (commit df0a3e2a^)

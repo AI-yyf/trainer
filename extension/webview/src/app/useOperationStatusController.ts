@@ -28,7 +28,7 @@ import { useWorkbenchState } from "./useWorkbenchState";
 
 type OperationMessage = TrainerOperationMessage;
 
-export interface OperationStatusController {
+interface OperationStatusController {
   operationMessage?: OperationMessage;
   operationMessageSurface: OperationMessageSurface;
   /** True while the banner belongs to the active view ("global" always shows). */

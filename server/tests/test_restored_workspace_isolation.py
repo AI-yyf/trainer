@@ -34,7 +34,7 @@ from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
 from app.api.training_card_identity import require_live_selected_card_for_status
-from app.core.config import Settings
+from app.core.config import AppSettings, Settings
 from app.core.models import (
     ActiveCardSelectionResult,
     CapabilityFlags,
@@ -48,7 +48,6 @@ from app.core.models import (
     UserProfile,
     utc_now_iso,
 )
-from app.core.settings import AppSettings
 from app.db.repository import TrainerRepository
 from app.main import create_app
 from app.memory.models import MemorySnapshot
@@ -450,8 +449,8 @@ def test_http_two_workspace_roots_keep_plan_resources_cards_and_evidence_isolate
     from fastapi.testclient import TestClient
     from provider_fixtures import seed_verified_capabilities
 
+    from app.core.config import AppSettings
     from app.core.models import ProviderConfig
-    from app.core.settings import AppSettings
     from app.llm.provider_service import ProviderService
     from app.main import create_app
 
@@ -591,7 +590,7 @@ def test_http_two_workspace_roots_keep_plan_resources_cards_and_evidence_isolate
 def test_exclude_workspace_route_does_not_invent_a_plan(tmp_path: Path) -> None:
     from fastapi.testclient import TestClient
 
-    from app.core.settings import AppSettings
+    from app.core.config import AppSettings
     from app.main import create_app
 
     client = TestClient(

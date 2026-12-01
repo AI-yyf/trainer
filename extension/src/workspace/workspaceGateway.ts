@@ -70,8 +70,8 @@ export type WorkspaceFileStat = RemoteFileStat;
 export type WorkspaceDirectoryEntry = RemoteDirectoryEntry;
 export type WorkspaceSearchMatch = RemoteSearchMatch;
 export type WorkspaceEnvironment = RemoteEnvironment;
-export type WorkspaceVerificationSpec = RemoteProcessSpec;
-export type WorkspaceVerificationResult = RemoteVerificationResult;
+type WorkspaceVerificationSpec = RemoteProcessSpec;
+type WorkspaceVerificationResult = RemoteVerificationResult;
 export type WorkspaceDiagnostic = RemoteDiagnostic;
 
 export type WorkspaceReadOptions = {
@@ -80,7 +80,7 @@ export type WorkspaceReadOptions = {
 };
 
 /** Strict serializable gateway API used by the local workspace implementation. */
-export interface WorkspaceProtocolGateway {
+interface WorkspaceProtocolGateway {
   readonly protocolCapabilities: ProtocolWorkspaceGatewayCapabilities;
   statDto(uri: WorkspaceUriInput): Promise<WorkspaceStatDto>;
   readDto(uri: WorkspaceUriInput, options?: WorkspaceReadOptions): Promise<WorkspaceReadDto>;
@@ -157,7 +157,7 @@ export function companionCapabilitiesToWorkspaceCapabilities(
   };
 }
 
-export function workspaceGatewaySuccess<T extends WorkspaceGatewayResult>(
+function workspaceGatewaySuccess<T extends WorkspaceGatewayResult>(
   request: WorkspaceGatewayRequest,
   result: T,
 ): WorkspaceGatewayResponse<T> {
@@ -169,7 +169,7 @@ export function workspaceGatewaySuccess<T extends WorkspaceGatewayResult>(
   };
 }
 
-export function workspaceGatewayFailure(
+function workspaceGatewayFailure(
   request: Pick<WorkspaceGatewayRequest, 'requestId' | 'operation'>,
   code: string,
   message: string,

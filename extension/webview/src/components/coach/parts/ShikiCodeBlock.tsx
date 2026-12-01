@@ -123,7 +123,7 @@ async function highlightCode(code: string, languageId: string, themeName: ThemeN
   return html;
 }
 
-export interface ShikiCodeBlockProps {
+interface ShikiCodeBlockProps {
   code: string;
   languageId?: string;
   /** Live tail of a streaming reply: skip re-highlighting long growing code. */

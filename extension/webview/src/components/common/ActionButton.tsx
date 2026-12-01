@@ -2,7 +2,7 @@ import type { ButtonHTMLAttributes,ReactNode } from "react";
 
 import { ArrowRightIcon } from "../icons";
 
-export interface ActionButtonProps
+interface ActionButtonProps
   extends Pick<ButtonHTMLAttributes<HTMLButtonElement>, "disabled" | "type" | "onClick" | "title"> {
   icon?: ReactNode;
   label: string;

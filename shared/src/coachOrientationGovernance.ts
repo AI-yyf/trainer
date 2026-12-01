@@ -5,7 +5,29 @@ import {
   type UserRelationshipMaturity,
 } from "./models";
 
-export type CoachOrientationObject =
+export const ORIENTATION_LOCALES = [
+  "zh-CN",
+  "en-US",
+  "es-ES",
+  "fr-FR",
+  "de-DE",
+  "ja-JP",
+  "ko-KR",
+  "pt-BR",
+] as const;
+
+export type OrientationLocale = (typeof ORIENTATION_LOCALES)[number];
+
+export function resolveOrientationLocale(language?: string): OrientationLocale {
+  for (const locale of ORIENTATION_LOCALES) {
+    if (locale === language) {
+      return locale;
+    }
+  }
+  return "en-US";
+}
+
+type CoachOrientationObject =
   | "provider"
   | "workspace"
   | "conversation"
@@ -20,7 +42,7 @@ export type CoachOrientationState =
   | "ready"
   | "interrupted";
 
-export type CoachOrientationAction =
+type CoachOrientationAction =
   | "open_settings"
   | "open_plan"
   | "open_training"
@@ -29,7 +51,7 @@ export type CoachOrientationAction =
   | "retry"
   | "resume_checkpoint";
 
-export interface CoachOrientationRecord {
+interface CoachOrientationRecord {
   objectKind: CoachOrientationObject;
   objectLabel: string;
   state: CoachOrientationState;

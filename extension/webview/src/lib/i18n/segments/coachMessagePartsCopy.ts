@@ -6,7 +6,7 @@ import type { ComposerLanguage } from "../../types";
  * Copy for the legacy part switch renderer (CoachMessageParts.tsx). The
  * zh-CN source string is the record key.
  */
-export const COACH_MESSAGE_PARTS_TEXT: Record<string, Record<string, string>> = {
+const COACH_MESSAGE_PARTS_TEXT: Record<string, Record<string, string>> = {
   "核对中": {
     "en-US": "Checking",
     "es-ES": "Comprobando",

@@ -1,4 +1,4 @@
-export interface SearchHitTeachingSummary {
+interface SearchHitTeachingSummary {
   title: string;
   source?: string;
   projectScope?: string;
@@ -22,7 +22,7 @@ export interface SearchHitTeachingSummary {
 
 export type ResourceSearchMode = "lexical" | "trusted";
 
-export interface ResourceSearchModeRequest {
+interface ResourceSearchModeRequest {
   trustState?: string;
   indexState?: string;
 }

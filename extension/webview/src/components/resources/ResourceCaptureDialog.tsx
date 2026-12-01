@@ -17,9 +17,7 @@ import type { ComposerLanguage } from "../../lib/types";
  * owner, which owns the sidecar call and the honest outcome.
  */
 
-export type ResourceCaptureSourceKind = "web" | "pdf" | "pdf_scan" | "github" | "gitee" | "gitlab";
-
-export interface ResourceCaptureDialogRequest {
+interface ResourceCaptureDialogRequest {
   /** The kind the sidecar understands ("web" / "pdf" / the repo kinds). */
   kind: "web" | "pdf" | "github_repo" | "gitee_repo" | "gitlab_repo";
   url: string;
@@ -30,7 +28,7 @@ export interface ResourceCaptureDialogRequest {
   targetDir: string;
 }
 
-export interface ResourceCaptureDialogProps {
+interface ResourceCaptureDialogProps {
   language: ComposerLanguage;
   /** The library's knowledge bases (folders), already loaded by the owner. */
   knowledgeBases: LibraryFolderNode[];

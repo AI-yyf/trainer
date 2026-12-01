@@ -6,7 +6,7 @@ import {
 import { TelemetryOptInPanel } from "../TelemetryOptInPanel";
 
 import { LANGUAGE_LABELS, SUPPORTED_LANGUAGES } from "../../../../../../shared/src/types";
-import { ActionButton } from "../../common";
+import { ActionButton } from "../../common/ActionButton";
 import { ReloadIcon } from "../../icons/inline";
 import { SettingsSkillsIcon } from "../../icons/navigation/settingsNav";
 import { IdentityAndMemoryPanel } from "../IdentityAndMemoryPanel";
@@ -104,7 +104,7 @@ export function TeachingSettingsSection({ controller }: { controller: CoachSetti
   );
 }
 
-export interface PreferencesSettingsSectionProps {
+interface PreferencesSettingsSectionProps {
   controller: CoachSettingsSheetController;
   onLaunchBrowserCapture: () => void;
   onInstallBrowserCapture: () => void;

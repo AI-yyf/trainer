@@ -33,7 +33,7 @@ test('folderless study:// workspace identities fingerprint cleanly without a fil
 });
 
 test('FocusedPractice omits visible 1/5..5/5 stage counters while keeping data-training-phase', async () => {
-  const { FocusedPractice } = await loadTs('extension/webview/src/templates/FocusedPractice.tsx');
+  const { FocusedPractice } = await loadTs('extension/webview/src/components/training/TrainingWorkbenchView.tsx');
   for (const phase of ['learn', 'try', 'verify', 'reflect', 'return']) {
     const html = renderToStaticMarkup(
       React.createElement(FocusedPractice, {

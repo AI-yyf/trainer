@@ -15,7 +15,8 @@ import type {
   ProviderConfig,
   ProviderCredentialMode,
 } from '../core/types';
-import { defaultProviderCredentialMode, normalizeProviderRequestDefaults } from '../core/providerDefaults';
+import { normalizeProviderRequestDefaults } from '../../../shared/src/providerRequestDefaults';
+import { defaultProviderCredentialMode } from '../provider/providerProfileRegistry';
 import { recordModelCatalogRequest } from '../core/runtimeMetrics';
 import { toOperationStatus } from '../core/workbenchData';
 import { resolveProviderApiKeyRef, sameProviderVendorHost } from '../provider/providerConfigStore';
@@ -50,6 +51,13 @@ import {
   resolveProviderHostLanguage,
   type ProviderHostCopyKey,
 } from './providerHostCopy';
+import {
+  asNumber,
+  asRecord,
+  asString,
+  asStringArray as asOptionalStringArray,
+  hasOwn,
+} from '../../../shared/src/snapshotMapper';
 import { normalizeProviderThinkingConfig, updateProviderThinking } from '../../../shared/src/providerThinking';
 import type { ProviderThinkingConfig } from '../../../shared/src/providerThinking';
 import { sanitizeErrorSurfaceText } from '../../../shared/src/errorSurfaceSanitizer';
@@ -95,7 +103,7 @@ type ProviderModelDiscoveryDraft = {
   requestDefaults?: Record<string, unknown>;
 };
 
-export type RefreshProviderModelsPayload = {
+type RefreshProviderModelsPayload = {
   draft?: ProviderModelDiscoveryDraft;
 };
 
@@ -202,7 +210,7 @@ function providerModelPolicyMessage(evaluation: ProviderModelPolicyEvaluation): 
   return 'Choose a model before continuing.';
 }
 
-function providerModelPolicyFailure<T>(
+export function providerModelPolicyFailure<T>(
   evaluation: ProviderModelPolicyEvaluation,
   unchangedSuffix?: string,
 ): CommandExecutionResult<T> {
@@ -258,7 +266,7 @@ function mergeAvailableModels(
   );
 }
 
-function mergeCatalogModels(...groups: Array<string[] | string | undefined>): string[] {
+export function mergeCatalogModels(...groups: Array<string[] | string | undefined>): string[] {
   const next: string[] = [];
   const seen = new Set<string>();
 
@@ -319,10 +327,6 @@ function providerCatalogConfigDiffers(left: ProviderConfig, right: ProviderConfi
   );
 }
 
-function hasOwn(value: unknown, key: PropertyKey): boolean {
-  return Boolean(value) && Object.prototype.hasOwnProperty.call(value, key);
-}
-
 type ProviderModelLookupTarget = {
   name: string;
   baseUrl: string;
@@ -344,7 +348,7 @@ function providerModelLookupTarget(config: ProviderConfig): ProviderModelLookupT
   };
 }
 
-function sameProviderModelLookupTarget(left: ProviderConfig, right: ProviderConfig): boolean {
+export function sameProviderModelLookupTarget(left: ProviderConfig, right: ProviderConfig): boolean {
   const expected = providerModelLookupTarget(left);
   const current = providerModelLookupTarget(right);
   return (
@@ -357,7 +361,7 @@ function sameProviderModelLookupTarget(left: ProviderConfig, right: ProviderConf
   );
 }
 
-function activeProfileId(context: CommandContext): string | undefined {
+export function activeProfileId(context: CommandContext): string | undefined {
   const store = context.providerStore as typeof context.providerStore & {
     getProfileRegistrySnapshot?: () => { activeProfileId?: unknown };
   };
@@ -365,7 +369,7 @@ function activeProfileId(context: CommandContext): string | undefined {
   return typeof value === 'string' ? value.trim() : undefined;
 }
 
-function activeProfileStillMatches(context: CommandContext, config: ProviderConfig): boolean {
+export function activeProfileStillMatches(context: CommandContext, config: ProviderConfig): boolean {
   const expectedProfileId = config.profileId?.trim();
   if (!expectedProfileId) {
     return true;
@@ -492,7 +496,7 @@ function isHardBlockingProviderError(category?: string): boolean {
   );
 }
 
-function resolveProviderResponseLanguage(
+export function resolveProviderResponseLanguage(
   context: CommandContext,
   requestedLanguage?: ComposerLanguage,
 ): ComposerLanguage | undefined {
@@ -502,7 +506,7 @@ function resolveProviderResponseLanguage(
   );
 }
 
-function preferPersistedProviderConfig(
+export function preferPersistedProviderConfig(
   persisted: ProviderConfig | undefined,
   requested: ProviderConfig,
 ): ProviderConfig {
@@ -539,7 +543,7 @@ function protocolPatch(config: Pick<ProviderConfig, 'protocol'>): {
   };
 }
 
-function providerConnectionPatch(config: ProviderConfig) {
+export function providerConnectionPatch(config: ProviderConfig) {
   return {
     name: config.name,
     model: config.model,
@@ -1275,26 +1279,7 @@ function normalizeProtocolCatalog(value: unknown): Array<Record<string, unknown>
   return normalized;
 }
 
-function asRecord(value: unknown): Record<string, unknown> | undefined {
-  return value && typeof value === 'object' ? (value as Record<string, unknown>) : undefined;
-}
-
-function asString(value: unknown): string | undefined {
-  return typeof value === 'string' && value.trim() ? value.trim() : undefined;
-}
-
-function asStringArray(value: unknown): string[] {
-  return Array.isArray(value)
-    ? value
-        .filter((entry): entry is string => typeof entry === 'string')
-        .map((entry) => entry.trim())
-        .filter(Boolean)
-    : [];
-}
-
-function asNumber(value: unknown): number | undefined {
-  return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
-}
+const asStringArray = (value: unknown): string[] => asOptionalStringArray(value) ?? [];
 
 function draftCapabilities(
   protocol: ProviderConfig['protocol'] | undefined,

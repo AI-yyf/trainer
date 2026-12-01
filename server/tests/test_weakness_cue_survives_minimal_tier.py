@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
+from app.memory.proactive_review import match_diagnostic_to_weakness
 from fastapi.testclient import TestClient
 
 from app.core.config import Settings
@@ -29,7 +30,6 @@ from app.core.models import (
 )
 from app.llm.provider_service import ProviderService
 from app.main import create_app
-from app.memory.proactive_budget import match_diagnostic_to_weakness
 from tests.client_fixtures import runtime_of as _runtime
 
 

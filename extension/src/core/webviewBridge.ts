@@ -57,7 +57,7 @@ const TRAINING_PERSISTENCE_COMMAND_IDS = new Set<string>([
   COMMAND_IDS.trainingCardStatusTransition,
 ]);
 
-export function resourceOperationMeta(
+function resourceOperationMeta(
   commandId: string,
   payload: unknown,
 ): TrainerOperationMessage['resourceOperation'] {
@@ -146,7 +146,7 @@ function readNonEmptyString(value: unknown): string | undefined {
   return typeof value === 'string' && value.trim() ? value.trim() : undefined;
 }
 
-export function captureReceipt(commandId: string, data: unknown) {
+function captureReceipt(commandId: string, data: unknown) {
   if (commandId !== COMMAND_IDS.captureResource || !data || typeof data !== 'object') return undefined;
   const record = data as Record<string, unknown>;
   const resourceId = readNonEmptyString(record.resource_id);
@@ -160,7 +160,7 @@ export function captureReceipt(commandId: string, data: unknown) {
     ...(versionId ? { versionId } : {}), ...(contentHash ? { contentHash } : {}) };
 }
 
-export function resourceVersionResults(commandId: string, data: unknown) {
+function resourceVersionResults(commandId: string, data: unknown) {
   return commandId === COMMAND_IDS.checkResourceVersions && Array.isArray(data)
     ? data as import('../../../shared/src/models').ResourceVersionCheckResult[]
     : undefined;

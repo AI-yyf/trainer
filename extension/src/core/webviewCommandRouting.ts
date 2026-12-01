@@ -1,7 +1,7 @@
 import { COMMAND_IDS } from './constants';
 import type { TrainerWebviewMessage } from './types';
 
-export interface ResolvedWebviewCommand {
+interface ResolvedWebviewCommand {
   commandId: string;
   payload?: unknown;
 }
@@ -68,31 +68,6 @@ export function resolveWebviewCommand(
     case 'ui/focus':
     case 'ui/collapseToSidebar':
       return undefined;
-    default:
-      return resolveResearchCompatibilityCommand(message);
-  }
-}
-
-function resolveResearchCompatibilityCommand(
-  message: TrainerWebviewMessage,
-): ResolvedWebviewCommand | undefined {
-  switch (message.type) {
-    case 'research/create':
-      return { commandId: COMMAND_IDS.createResearch, payload: message.payload };
-    case 'research/addTheme':
-      return { commandId: COMMAND_IDS.addResearchTheme, payload: message.payload };
-    case 'research/activateTheme':
-      return { commandId: COMMAND_IDS.activateResearchTheme, payload: message.payload };
-    case 'research/advance':
-      return { commandId: COMMAND_IDS.advanceResearch, payload: message.payload };
-    case 'research/message':
-      return { commandId: COMMAND_IDS.researchMessage, payload: message.payload };
-    case 'research/streamMessage':
-      return { commandId: COMMAND_IDS.researchStreamMessage, payload: message.payload };
-    case 'research/approve':
-      return { commandId: COMMAND_IDS.approveResearchDecision, payload: message.payload };
-    case 'research/getStatus':
-      return { commandId: COMMAND_IDS.getResearchStatus, payload: message.payload };
     default:
       return undefined;
   }

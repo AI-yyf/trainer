@@ -1,15 +1,35 @@
-import { useEffect,useId,useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 
 import {
+  MERMAID_SHADOW_CSS,
   renderMermaidDiagram,
   resolveMermaidTheme,
   type MermaidThemeName,
 } from "../../lib/mermaidDiagram";
-import { MermaidDiagramView } from "../common/MermaidDiagramView";
-import { TrainerSpinner } from "../common/TrainerSpinner";
+import { TrainerSpinner } from "../common/WorkbenchStateBlocks";
 import { ShikiCodeBlock } from "./parts/ShikiCodeBlock";
 
-export interface MermaidBlockProps {
+function MermaidDiagramView({ svg, className }: { svg: string; className?: string }) {
+  const hostRef = useRef<HTMLDivElement>(null);
+  const rootRef = useRef<ShadowRoot | null>(null);
+
+  useEffect(() => {
+    const host = hostRef.current;
+    if (!host) return;
+    const root = rootRef.current ?? host.attachShadow({ mode: "closed" });
+    rootRef.current = root;
+    const sheet = document.createElement("style");
+    sheet.textContent = MERMAID_SHADOW_CSS;
+    const holder = document.createElement("div");
+    holder.innerHTML = svg;
+    root.replaceChildren(sheet, holder);
+    host.dataset.rendered = "true";
+  }, [svg]);
+
+  return <div ref={hostRef} className={className ?? "mermaid-diagram"} data-mermaid-host="true" />;
+}
+
+interface MermaidBlockProps {
   chart: string;
   summaryLabel: string;
   errorLabel: string;

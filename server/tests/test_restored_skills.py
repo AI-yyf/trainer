@@ -23,8 +23,8 @@ from unittest.mock import AsyncMock, patch
 import pytest
 from fastapi.testclient import TestClient
 
+from app.core.config import AppSettings
 from app.core.models import ProviderConfig
-from app.core.settings import AppSettings
 from app.llm.provider_service import ProviderService
 from app.main import create_app
 from app.skills.registry import MAX_CONSECUTIVE_FAILURES, SkillRegistry, parse_skill_md

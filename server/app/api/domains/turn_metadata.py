@@ -31,19 +31,17 @@ from ..coach_text_sanitizer import (
 )
 from ..runtime import SessionState
 from .common import (
+    GUIDED_VISIBLE_REPAIR_SCENARIOS,
+    PROVIDER_REPLY_STOP_REASONS,
     apply_attachment_delivery_metadata,
     attachment_delivery_line,
+    coach_summary_scenarios,
     first_look_recommended_next_from_snapshot,
     fresh_lane_keeps_review_signals,
     live_stage_object_label,
     message_requests_explicit_explanation_or_example,
     request_resource_ids,
     structured_plan_progress_signal,
-)
-from .constants import (
-    GUIDED_VISIBLE_REPAIR_SCENARIOS,
-    PROVIDER_REPLY_STOP_REASONS,
-    coach_summary_scenarios,
 )
 from .guided_focus import build_guided_lane_visible_fallback, text_contaminates_guided_lane
 from .plan_status import build_coach_visible_status

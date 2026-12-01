@@ -8,7 +8,7 @@ import { CollapseSection } from "../../common/CollapseSection";
 import { settingsText } from "../settingsText";
 import type { CoachSettingsSheetController } from "../useCoachSettingsSheetController";
 
-export interface AdvancedSettingsSectionProps {
+interface AdvancedSettingsSectionProps {
   controller: CoachSettingsSheetController;
 }
 

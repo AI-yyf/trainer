@@ -33,8 +33,7 @@ from app.evaluator.hooks import (
 )
 from app.evaluator.models import CheckStatus
 from app.evaluator.verifiers import VERIFIER_REGISTRY
-from app.ingest.models import IngestionRequest
-from app.ingest.service import IngestService
+from app.resources.ingest import IngestionRequest, IngestService
 from app.resources.models import ResourceKind
 from app.training.subject_profile import (
     get_subject_profile,

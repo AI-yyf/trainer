@@ -1,8 +1,8 @@
 import type { ComposerLanguage } from "./types";
 
 // Re-export ComposerLanguage with domain-specific aliases for type safety
-export type TrainingCardCopyLanguage = ComposerLanguage;
-export type NarrowSidebarCopyLanguage = ComposerLanguage;
+type TrainingCardCopyLanguage = ComposerLanguage;
+type NarrowSidebarCopyLanguage = ComposerLanguage;
 
 type TrainingCardCopyOptions = {
   maxLength?: number;

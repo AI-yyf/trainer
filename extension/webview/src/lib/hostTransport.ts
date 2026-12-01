@@ -1,6 +1,6 @@
 import type { PersistedWorkbenchState } from "./types";
 
-export type WorkbenchHostSurface = "sidebar" | "editor" | "browser-sidepanel";
+type WorkbenchHostSurface = "sidebar" | "editor" | "browser-sidepanel";
 
 /**
  * Minimal host transport contract shared by the VS Code Webview, the Browser

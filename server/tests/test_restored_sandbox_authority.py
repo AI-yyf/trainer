@@ -34,8 +34,18 @@ from typing import Any
 from unittest.mock import patch
 
 import pytest
+from app.resources.governance import (
+    AssetGovernanceDisposition,
+    AssetGovernanceOperation,
+    commercial_reuse_eligibility_reason_codes,
+    evaluate_asset_governance,
+    evaluate_source_intake_governance,
+    is_commercial_reuse_eligible,
+    is_external_reference_source,
+)
 from fastapi.testclient import TestClient
 
+from app.core.config import SIDECAR_SECRET_ENV_VARS, AppSettings, child_process_environment
 from app.core.models import (
     AssetLink,
     AssetRevision,
@@ -44,26 +54,13 @@ from app.core.models import (
     SourceIntakeDeclaration,
     SourceIntakeGovernance,
 )
-from app.core.process_env import SIDECAR_SECRET_ENV_VARS, child_process_environment
-from app.core.settings import AppSettings
 from app.db.repository import TrainerRepository
 from app.llm.agent_loop import CoachAgentLoop, _shrink_older_tool_history, _tool_message
 from app.llm.harness import tool_output_limit
 from app.llm.provider_service import _agent_loop_max_steps
 from app.main import create_app
 from app.network_fetch import ControlledFetchResponse
-from app.resources.asset_governance import (
-    AssetGovernanceDisposition,
-    AssetGovernanceOperation,
-    evaluate_asset_governance,
-)
 from app.resources.ingest import ExtractedContent
-from app.resources.source_governance import (
-    commercial_reuse_eligibility_reason_codes,
-    evaluate_source_intake_governance,
-    is_commercial_reuse_eligible,
-    is_external_reference_source,
-)
 from app.workspace.remote_identity import canonical_remote_project_uri
 from tests.client_fixtures import make_app_settings
 
@@ -260,7 +257,7 @@ def test_url_index_persists_governance_without_bypassing_controlled_provenance(t
     app = create_app(settings)
     resource_service = app.state.runtime.resource_service
 
-    with patch("app.ingest.service.fetch_url", return_value=fetched):
+    with patch("app.resources.ingest.fetch_url", return_value=fetched):
         with TestClient(app) as client:
             uploaded = client.post(
                 "/resource/upload",
@@ -859,9 +856,9 @@ def test_event_sweep_indexes_on_arrival_single_flight(tmp_path: Path, monkeypatc
     timer exists to wake an idle Trainer."""
     import asyncio
 
-    from app.api import runtime as runtime_module
+    from app.api import runtime_resource_organizer as organizer_module
 
-    monkeypatch.setattr(runtime_module, "BACKGROUND_ORGANIZER_DEBOUNCE_SECONDS", 0.05)
+    monkeypatch.setattr(organizer_module, "BACKGROUND_ORGANIZER_DEBOUNCE_SECONDS", 0.05)
     app = create_app(_settings(tmp_path / "data"))
     runtime = app.state.runtime
     record = _upload_inline_markdown(TestClient(app))

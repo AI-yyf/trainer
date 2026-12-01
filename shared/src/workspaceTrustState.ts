@@ -1,6 +1,6 @@
 export type WorkspaceTrustState = "unknown" | "untrusted" | "remote" | "trusted";
 
-export type WorkspaceTrustSurfaceLanguage =
+type WorkspaceTrustSurfaceLanguage =
   | "zh-CN"
   | "en-US"
   | "es-ES"

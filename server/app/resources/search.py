@@ -9,9 +9,16 @@ import sqlite3
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Callable, cast
+from typing import TYPE_CHECKING, Any, Callable, cast
 
+from ..core.models import ResourceRecord as ApiResourceRecord
 from ..db.sqlite import open_sqlite_connection
+from .canonical import strip_front_matter
+from .governance import BLOCKING_QUALITY_FLAGS, source_extension
+from .models import ResourceChunk
+
+if TYPE_CHECKING:
+    from .versioning import ResourceVersionStore
 
 logger = logging.getLogger(__name__)
 
@@ -1293,3 +1300,387 @@ class SearchIndex:
 
 # Backward compatibility alias
 FullTextSearchIndex = SearchIndex
+
+
+def _best_match_position(content: str, terms: list[str]) -> int:
+    """Return a character offset inside the section that best covers query terms."""
+    lines = str(content or "").splitlines()
+    if not lines or not terms:
+        return -1
+    normalized_terms = [term.lower() for term in terms if len(term) >= 2]
+    if not normalized_terms:
+        return -1
+
+    heading_pattern = re.compile(r"^#{1,6}\s+(.+?)\s*$")
+    headings = [
+        (index, match.group(1).strip())
+        for index, line in enumerate(lines)
+        if (match := heading_pattern.match(line.strip()))
+    ]
+    sections: list[tuple[int, int, str]] = []
+    if headings:
+        if headings[0][0] > 0:
+            sections.append((0, headings[0][0] - 1, ""))
+        for pos, (start, title) in enumerate(headings):
+            end = headings[pos + 1][0] - 1 if pos + 1 < len(headings) else len(lines) - 1
+            sections.append((start, end, title))
+    else:
+        sections.append((0, len(lines) - 1, ""))
+
+    best_section: tuple[int, int, str] | None = None
+    best_section_score = -1
+    for section in sections:
+        start, end, title = section
+        section_text = "\n".join(lines[start : end + 1]).lower()
+        covered = sum(1 for term in normalized_terms if term in section_text)
+        if covered == 0:
+            continue
+        heading_match = bool(title) and any(term in title.lower() for term in normalized_terms)
+        score = covered * 10 + (20 if heading_match else 0)
+        if score > best_section_score:
+            best_section_score = score
+            best_section = section
+    if best_section is None:
+        return -1
+
+    start, end, _title = best_section
+    best_line = start
+    best_line_score = -1
+    for index in range(start, end + 1):
+        line_lower = lines[index].lower()
+        line_score = sum(1 for term in normalized_terms if term in line_lower)
+        if line_score > best_line_score:
+            best_line = index
+            best_line_score = line_score
+    if best_line_score <= 0:
+        best_line = start
+    return sum(len(line) + 1 for line in lines[:best_line])
+
+
+def _resolve_document_location(anchors: list[dict[str, Any]], line: int) -> dict[str, Any]:
+    """Resolve a Markdown line to the nearest page, slide, or heading anchor."""
+    resolved: dict[str, Any] = {}
+    for kind in ("page", "slide", "heading"):
+        best: dict[str, Any] | None = None
+        for anchor in anchors:
+            if str(anchor.get("kind") or "") != kind:
+                continue
+            try:
+                anchor_line = int(anchor.get("line") or 0)
+            except (TypeError, ValueError):
+                continue
+            if anchor_line <= line:
+                best = anchor
+            else:
+                break
+        if best is None:
+            continue
+        if kind == "page":
+            resolved["page"] = best.get("index")
+            resolved["anchor_id"] = f"¶page{best.get('index')}@{line}"
+        elif kind == "slide":
+            resolved["slide"] = best.get("index")
+            if best.get("label"):
+                resolved["slide_title"] = best.get("label")
+            resolved.setdefault("anchor_id", f"¶slide{best.get('index')}@{line}")
+        else:
+            resolved["heading"] = best.get("label") or ""
+            resolved.setdefault("anchor_id", f"¶h{best.get('index')}@{line}")
+        resolved["line_start"] = line
+    return resolved
+
+
+def compact_anchors(chunks: list[ResourceChunk]) -> list[dict[str, Any]]:
+    anchors: list[dict[str, Any]] = []
+    for chunk in chunks:
+        metadata = chunk.metadata if isinstance(chunk.metadata, dict) else {}
+        if not metadata:
+            continue
+        compact = {
+            key: metadata[key]
+            for key in (
+                "anchor_id",
+                "page",
+                "slide",
+                "slide_title",
+                "heading",
+                "markdown_path",
+                "line_start",
+                "line_end",
+            )
+            if metadata.get(key) not in {None, ""}
+        }
+        if compact:
+            anchors.append(compact)
+    return anchors
+
+
+def search_file_type(resource: ApiResourceRecord) -> str:
+    if resource.canonical_markdown_path:
+        return "md"
+    suffix = source_extension(resource.sandbox_path or resource.source)
+    return suffix.lstrip(".") if suffix else resource.kind
+
+
+def search_trust_state(resource: ApiResourceRecord) -> str:
+    if resource.index_status == "failed" or any(flag in BLOCKING_QUALITY_FLAGS for flag in resource.quality_flags):
+        return "blocked"
+    if resource.trust_score >= 0.7:
+        return "trusted"
+    if resource.trust_score >= 0.35:
+        return "review"
+    return "unverified"
+
+
+def search_preview_metadata(resource: ApiResourceRecord) -> tuple[str, str, str]:
+    if resource.canonical_markdown_path:
+        return "rich", "markdown", ".md"
+    suffix = source_extension(resource.source)
+    preview_kind = "text"
+    preview_tier = "rich"
+    if suffix in {".csv", ".tsv", ".xlsx", ".xls", ".xlsm", ".ods"}:
+        preview_kind = "table"
+    elif suffix in {".pdf", ".docx", ".docm", ".pptx", ".pptm", ".epub", ".eml", ".odt", ".odp", ".rtf"}:
+        preview_kind = "document"
+        preview_tier = "converted"
+    elif suffix in {".zip", ".tar", ".tar.gz", ".tar.bz2", ".tar.xz", ".tgz", ".tbz2", ".txz", ".7z", ".rar"}:
+        preview_kind = "archive"
+        preview_tier = "converted"
+    elif suffix == ".ipynb":
+        preview_kind = "notebook"
+    elif suffix in {".html", ".htm", ".xml"}:
+        preview_kind = "markup"
+    elif resource.kind == "image":
+        preview_kind = "image"
+        preview_tier = "metadata"
+    elif resource.kind in {"markdown", "code"}:
+        preview_kind = resource.kind
+    elif resource.kind == "url":
+        preview_kind = "document"
+        preview_tier = "converted"
+    return preview_tier, preview_kind, suffix
+
+
+def index_search_resource(
+    *,
+    search_index: SearchIndex,
+    version_store: ResourceVersionStore,
+    workspace_id: str,
+    resource: ApiResourceRecord,
+    combined_text: str,
+    chunks: list[ResourceChunk],
+    document_anchors: list[dict[str, Any]] | None = None,
+    canonical_body: str | None = None,
+) -> None:
+    """Write or update one resource inside the unified SQLite FTS5 search index."""
+    preview_tier, preview_kind, suffix = search_preview_metadata(resource)
+    if canonical_body is None and document_anchors is None:
+        previous, metadata = search_index.indexed_document(resource.id)
+        length = metadata.get("content_length")
+        if (
+            metadata.get("canonical_text") is True
+            and metadata.get("version_id") == resource.version_id
+            and metadata.get("content_hash") == resource.content_hash
+            and isinstance(length, int)
+            and 0 < length <= len(previous)
+        ):
+            canonical_body = previous[:length]
+            previous_anchors = metadata.get("document_anchors")
+            if isinstance(previous_anchors, list):
+                document_anchors = previous_anchors
+    content = (
+        canonical_body
+        or combined_text.strip()
+        or "\n\n".join(chunk.text for chunk in chunks if chunk.text).strip()
+        or resource.summary
+        or resource.name
+    )
+    search_path = str(resource.canonical_markdown_path or resource.sandbox_path or resource.source or "")
+    current_version = version_store.current_version(workspace_id, resource.id)
+    version_id = current_version.get("version_id") if current_version else ""
+    search_index.index_document(
+        path=search_path,
+        title=resource.name,
+        content=content,
+        resource_id=resource.id,
+        metadata={
+            "workspace_id": workspace_id,
+            "project_id": "",
+            "project_scope": workspace_id,
+            "trust_score": resource.trust_score,
+            "trust_state": search_trust_state(resource),
+            "file_type": search_file_type(resource),
+            "source_type": resource.source_type,
+            "index_state": resource.index_status,
+            "summary": resource.summary,
+            "source": resource.canonical_source or resource.source,
+            "sandbox_path": resource.sandbox_path or "",
+            "kind": resource.kind,
+            "symbols": [],
+            "updated_at": resource.fetched_at or datetime.now(timezone.utc).isoformat(),
+            "freshness": resource.freshness,
+            "resource_freshness": resource.freshness,
+            "resource_preview_tier": preview_tier,
+            "resource_preview_kind": preview_kind,
+            "resource_source_extension": suffix,
+            "version_id": version_id,
+            "content_hash": resource.content_hash or "",
+            "content_length": len(content),
+            "canonical_text": bool(canonical_body),
+            "canonical_anchors": compact_anchors(chunks),
+            "document_anchors": list(document_anchors or []),
+            "location": {
+                "path": search_path,
+                "resource_id": resource.id,
+                "markdown_path": resource.canonical_markdown_path or "",
+                "version_id": version_id,
+                "content_hash": resource.content_hash or "",
+            },
+        },
+    )
+
+
+def enrich_search_locations(search_index: SearchIndex, response: SearchResponse, query: str) -> None:
+    """Resolve matched page/slide/heading anchors for search hits."""
+    terms = [term.lower() for term in re.split(r"\W+", str(query or "")) if len(term) >= 2][:8]
+    if not terms:
+        return
+    for hit in response.results:
+        metadata = search_index.document_metadata(hit.resource_id)
+        doc_anchors = metadata.get("document_anchors")
+        anchors = (
+            doc_anchors
+            if isinstance(doc_anchors, list) and doc_anchors
+            else metadata.get("canonical_anchors")
+        )
+        if not isinstance(anchors, list) or not anchors:
+            continue
+        content = search_index.document_content(hit.resource_id)
+        content_length = metadata.get("content_length")
+        if isinstance(content_length, int) and content_length > 0:
+            content = content[:content_length]
+        position = _best_match_position(content, terms)
+        if position < 0:
+            continue
+        line = content.count("\n", 0, position) + 1
+        resolved = _resolve_document_location([item for item in anchors if isinstance(item, dict)], line)
+        if resolved:
+            location = dict(hit.location or {})
+            location.update(resolved)
+            hit.location = location
+
+
+def enrich_search_filing(all_resources: list[ApiResourceRecord], response: SearchResponse) -> None:
+    """Carry collection_path and collection_root filing over onto each hit."""
+    by_id = {str(record.id): record for record in all_resources}
+    for hit in response.results:
+        record = by_id.get(str(hit.resource_id))
+        if record is None:
+            continue
+        hit.collection_path = str(getattr(record, "collection_path", "") or "") or None
+        hit.collection_root = str(getattr(record, "collection_root", "") or "") or None
+
+
+def mark_stale_search_versions(
+    workspace_id: str,
+    version_store: ResourceVersionStore,
+    response: SearchResponse,
+) -> None:
+    """Flag indexed hits whose indexed version no longer matches current head."""
+    for hit in response.results:
+        indexed_version = str(hit.version_id or "").strip()
+        if not indexed_version:
+            continue
+        hit_workspace = str(hit.workspace_id or hit.project_scope or workspace_id).strip() or workspace_id
+        try:
+            current = version_store.current_version(hit_workspace, hit.resource_id) or {}
+        except Exception as exc:
+            logger.debug("Failed to fetch current version for %s: %s", hit.resource_id, exc)
+            current = {}
+        current_version = str(current.get("version_id") or "").strip()
+        if current_version and current_version != indexed_version:
+            hit.stale = True
+            hit.current_version_id = current_version
+            hit.current_content_hash = str(current.get("content_hash") or "") or None
+
+
+def read_indexed_fragment_text(
+    search_index: SearchIndex,
+    resource: ApiResourceRecord,
+    fragment: dict[str, Any],
+) -> str:
+    """Return the version-verified indexed span for a fragment citation."""
+    location = fragment.get("location")
+    if not isinstance(location, dict) or not resource.version_id or not resource.content_hash:
+        return ""
+    start, end = location.get("line_start"), location.get("line_end")
+    if not isinstance(start, int) or start < 1:
+        return ""
+    if end is not None and (not isinstance(end, int) or end < start):
+        return ""
+    metadata = search_index.document_metadata(resource.id)
+    if metadata.get("version_id") != resource.version_id or metadata.get("content_hash") != resource.content_hash:
+        return ""
+    if fragment.get("version_id") != resource.version_id or fragment.get("content_hash") != resource.content_hash:
+        return ""
+    content = search_index.document_content(resource.id)
+    content_length = metadata.get("content_length")
+    if isinstance(content_length, int) and content_length > 0:
+        content = content[:content_length]
+    lines = content.splitlines()
+    if end is None:
+        raw_anchors = metadata.get("canonical_anchors")
+        enclosing_ends = [
+            anchor["line_end"]
+            for anchor in raw_anchors
+            if isinstance(anchor, dict)
+            and isinstance(anchor.get("line_start"), int)
+            and isinstance(anchor.get("line_end"), int)
+            and anchor["line_start"] <= start <= anchor["line_end"]
+        ] if isinstance(raw_anchors, list) else []
+        end = min(min(enclosing_ends, default=start), start + 11, len(lines))
+    return "\n".join(lines[start - 1 : end]).strip()[:1600]
+
+
+def indexed_source_text(
+    search_index: SearchIndex,
+    version_store: ResourceVersionStore,
+    workspace_id: str,
+    resource: ApiResourceRecord,
+    *,
+    read_canonical_fn: Callable[[], str | None] | None = None,
+) -> tuple[str, list[dict[str, Any]]]:
+    """Read version-verified indexed Markdown body and document anchors."""
+    if resource.index_status != "indexed" or not resource.version_id or not resource.content_hash:
+        return "", []
+    version = version_store.current_version(workspace_id, resource.id) or {}
+    if version.get("version_id") != resource.version_id or version.get("content_hash") != resource.content_hash:
+        return "", []
+    content, metadata = search_index.indexed_document(resource.id)
+    if metadata.get("version_id") != resource.version_id or metadata.get("content_hash") != resource.content_hash:
+        return "", []
+    length = metadata.get("content_length")
+    if not isinstance(length, int) or length <= 0 or length > len(content):
+        return "", []
+    raw_anchors = metadata.get("document_anchors")
+    anchors = [anchor for anchor in raw_anchors if isinstance(anchor, dict)] if isinstance(raw_anchors, list) else []
+    if metadata.get("canonical_text") is not True:
+        canonical = read_canonical_fn() if read_canonical_fn and resource.canonical_markdown_path else None
+        if not canonical or not content[:length].startswith(canonical.strip()):
+            return "", []
+        return canonical.strip(), anchors
+    return content[:length], anchors
+
+
+def read_canonical_text_from_disk_or_index(
+    search_index: SearchIndex,
+    markdown_path: Path | None,
+    resource_id: str,
+) -> str | None:
+    if markdown_path is not None:
+        try:
+            return strip_front_matter(markdown_path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError) as exc:
+            logger.debug("Canonical Markdown read fallback to search index for %s: %s", resource_id, exc)
+    content = search_index.document_content(resource_id)
+    return content or None

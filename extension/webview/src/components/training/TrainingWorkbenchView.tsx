@@ -1,11 +1,9 @@
 import { memo,useEffect,useMemo,useRef,type ReactNode } from "react";
-import { FocusedPractice } from "../../templates/FocusedPractice";
-import { NextAction } from "../../templates/NextAction";
-import { VerificationResult } from "../../templates/VerificationResult";
-import { templateCopy } from "../../templates/templateCopy";
+import { NextAction, VerificationResult } from "../common/WorkbenchStateBlocks";
+import { templateCopy } from "../../lib/i18n/appUiCopy";
 
-import { groupReviewQueueByFocusArea } from "../../../../../shared/src/reviewQueueGovernance";
-import type { TrainingCardStatus } from "../../../../../shared/src/trainingCardRouting";
+import { groupReviewQueueByFocusArea } from "../../../../../shared/src/trainingExecutionGovernance";
+import type { TrainingCardStatus } from "../../../../../shared/src/trainingExecutionGovernance";
 import {
   deriveTrainingExecutionState,
   type TrainingExecutionState,
@@ -29,12 +27,11 @@ import {
 } from "../../lib/i18n/segments/trainingInlineText";
 import type { ComposerLanguage,TrainingCardCandidate,TrainingCardType,TrainingReliability } from "../../lib/types";
 import { MessageRichContent } from "../coach/MessageRichContent";
-import { ArrowRightIcon } from "../icons";
+import { ArrowRightIcon, ChevronLeftIcon } from "../icons";
 import { RemoteVerificationPanel } from "./RemoteVerificationPanel";
 import { remoteVerifyCopy } from "./remoteVerificationCopy";
-import { useTrainingWorkbenchViewState } from "./useTrainingWorkbenchViewState";
 
-export type TrainingReviewAction = "accept" | "snooze" | "reset" | "skip" | "done";
+type TrainingReviewAction = "accept" | "snooze" | "reset" | "skip" | "done";
 
 
 export interface TrainingReviewItem {
@@ -61,24 +58,13 @@ export interface TrainingSummaryCard {
 
 export type FlashVerificationMode = "choice" | "fill" | "short";
 
-export interface FlashAnswerPayload {
-  cardId?: string;
-  theoryDrillId?: string;
-  questionId?: string;
-  mode: FlashVerificationMode;
-  answer: string;
-  selectedOptionIndex?: number;
-  title: string;
-  prompt?: string;
-}
-
 /**
  * Governed facts of the currently rendered card, derived in App under source
  * guards (boundTrainingCardFacts reads, language-aligned fallbacks, restore /
  * review-foreground / leftover gating) and wired as one descriptor — the same
  * bundling `LearningFacts.training` and the card parts registry already use.
  */
-export interface TrainingCardFacts {
+interface TrainingCardFacts {
   title: string;
   currentStep: string;
   learningFamily?: "code" | "theory";
@@ -119,7 +105,7 @@ export interface TrainingCardFacts {
  * derived in App from the workspace training snapshot under the same gating as
  * `TrainingCardFacts`.
  */
-export interface TrainingHandoffFacts {
+interface TrainingHandoffFacts {
   latestTrainingHandoffStatus?: string;
   latestTrainingVerificationState?: string;
   latestTrainingLearningPhase?: string;
@@ -134,7 +120,7 @@ export interface TrainingHandoffFacts {
   latestLearningFollowup?: string;
 }
 
-export interface TrainingWorkbenchViewProps {
+interface TrainingWorkbenchViewProps {
   /** Governed facts of the card on the card face (see `TrainingCardFacts`). */
   card: TrainingCardFacts;
   /** Live handoff / verification status of the active attempt (see `TrainingHandoffFacts`). */
@@ -194,12 +180,12 @@ export interface TrainingWorkbenchViewProps {
 const CARD_HANDOFF_MISMATCH_PATTERN =
   /handoff belongs to a different card|leftover-not-live/i;
 
-export interface TrainingCardMismatchRecovery {
+interface TrainingCardMismatchRecovery {
   /** The card that owns the live handoff; activating it is the governed recovery move. */
   cardId: string;
 }
 
-export function resolveTrainingCardMismatchRecovery(input: {
+function resolveTrainingCardMismatchRecovery(input: {
   operationMessage?: { tone: "info" | "success" | "error"; message: string };
   handoffOwnerCardId?: string;
   selectedCardId?: string;
@@ -218,13 +204,6 @@ export function resolveTrainingCardMismatchRecovery(input: {
 
 
 
-export {
-  applyTrainingCardGrade,
-  applyTrainingCardSkip,
-  interpretTrainingComposerCardCommand,
-  type TrainingCardGrade,
-  type TrainingComposerCardCommand
-} from "../../lib/i18n/segments/trainingCardActions";
 
 function normalizeCardText(value: string | undefined): string {
   return (value ?? "").replace(/\s+/g, " ").trim().toLowerCase();
@@ -631,7 +610,8 @@ export const TrainingWorkbenchView = memo(function TrainingWorkbenchView({
   onReviewQueueAction,
   reviewSummary,
 }: TrainingWorkbenchViewProps) {
-  const { remoteName, reviewQueueOpenRequest } = useTrainingWorkbenchViewState();
+  const remoteName = useWorkbenchState((state) => state.data.workspace?.remoteName);
+  const reviewQueueOpenRequest = useWorkbenchState((state) => state.trainingReviewQueueRequested);
   const {
     title,
     currentStep,
@@ -1349,5 +1329,48 @@ function HintLadderReveal({
         </button>
       ) : null}
     </div>
+  );
+}
+
+/** Exported for training-card phase rendering and unit checks. */
+export function FocusedPractice({
+  parent,
+  title,
+  label,
+  phase,
+  phaseLabel: _phaseLabel,
+  onBack,
+  children,
+  details,
+}: {
+  parent: string;
+  title: string;
+  label?: string;
+  phase: "learn" | "try" | "verify" | "reflect" | "return";
+  phaseLabel: string;
+  onBack?: () => void;
+  children: ReactNode;
+  details?: ReactNode;
+}) {
+  return (
+    <section
+      className="template-focused-practice"
+      role="group"
+      aria-label={label ?? title}
+      data-template="FocusedPractice"
+      data-training-phase={phase}
+    >
+      <header className="template-activity-header">
+        {onBack ? (
+          <button type="button" className="template-back" onClick={onBack}>
+            <ChevronLeftIcon size={14} />
+            <span>{parent}</span>
+          </button>
+        ) : null}
+        <h2>{title}</h2>
+      </header>
+      <div className="template-focused-practice__phase">{children}</div>
+      {details}
+    </section>
   );
 }

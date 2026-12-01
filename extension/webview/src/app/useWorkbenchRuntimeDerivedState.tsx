@@ -55,9 +55,7 @@ import { resolveTurnNextStepRequiresConfirmation } from "../lib/nextStepConfirma
 import {
   postMessage
 } from "../lib/vscode";
-import {
-  type PlanComposerMode
-} from "./useLearningPlanController";
+import { type PlanComposerMode } from "./composerHooks";
 
 // ContextMenu type imported from useMenuState
 import {

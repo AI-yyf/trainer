@@ -1,7 +1,7 @@
 /** Fail-closed transferable-skill promotion after multi-scene evidence.
  * A scene is a distinct project/workspace. One project success is never global mastery.
  */
-export type TransferSkillState = "project_only" | "awaiting_second_scene" | "transferable";
+type TransferSkillState = "project_only" | "awaiting_second_scene" | "transferable";
 
 export type TransferSkillStateRecord = {
   concept: string;
@@ -13,7 +13,7 @@ export type TransferSkillStateRecord = {
   next: string;
 };
 
-export type TransferSkillCopy = {
+type TransferSkillCopy = {
   why: string;
   next: string;
   label: string;
@@ -35,7 +35,7 @@ function casefold(value: string | undefined): string {
   return text(value).toLowerCase();
 }
 
-export function normalizeTransferSkillState(value: string | undefined): TransferSkillState | undefined {
+function normalizeTransferSkillState(value: string | undefined): TransferSkillState | undefined {
   const normalized = casefold(value).replace(/-/g, "_");
   if (STATES.has(normalized as TransferSkillState)) {
     return normalized as TransferSkillState;

@@ -2744,7 +2744,7 @@ export const HOST_COMMAND_COPY = {
   },
 } as const satisfies Record<string, Record<ComposerLanguage, string>>;
 
-export type HostCommandCopyKey = keyof typeof HOST_COMMAND_COPY;
+type HostCommandCopyKey = keyof typeof HOST_COMMAND_COPY;
 
 function readSettingResponseLanguage(): string | undefined {
   try {

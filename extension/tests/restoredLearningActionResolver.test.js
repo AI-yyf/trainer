@@ -98,7 +98,7 @@ test('button copy, rendered disabled state, and dispatch agree in all eight lang
       const descriptor = resolve(input);
       assert.ok(descriptor.title && descriptor.detail && descriptor.label);
       assert.equal(/\{\w+\}/.test(descriptor.label + descriptor.detail), false, 'no unresolved placeholder');
-      const html = renderWebviewComponent('templates/NextAction.tsx', 'NextAction', { label: 'Next', title: descriptor.title,
+      const html = renderWebviewComponent('components/common/WorkbenchStateBlocks.tsx', 'NextAction', { label: 'Next', title: descriptor.title,
         detail: descriptor.detail, action: { ...descriptor, onClick() {} } });
       assert.equal(html.includes('disabled=""'), descriptor.disabled);
       assert.equal((html.match(/data-primary-action="true"/g) || []).length, 1);

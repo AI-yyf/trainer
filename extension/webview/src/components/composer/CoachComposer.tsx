@@ -16,11 +16,11 @@ import { composerAddCopy,composerLocaleCopy } from "../../lib/i18n/segments/coac
 import { branchCopy } from "../../lib/i18n/segments/branchCopy";
 import type { ComposerLanguage,MessageAttachment } from "../../lib/types";
 import { useImageAttachmentStaging } from "../../lib/useImageAttachmentStaging";
-import { SystemState } from "../../templates/SystemState";
+import { SystemState } from "../common/WorkbenchStateBlocks";
 import { AttachmentIcon,CheckMarkIcon,CloseIcon,PlusIcon,SendIcon,SquareIcon } from "../icons";
 import { ComposerIconButton } from "./ComposerIconButton";
 
-export interface ComposerActionItem {
+interface ComposerActionItem {
   id: string;
   label: string;
   icon: ReactNode;
@@ -32,7 +32,7 @@ export interface ComposerActionItem {
   onClick?: () => void;
 }
 
-export interface ComposerSecondaryAction {
+interface ComposerSecondaryAction {
   id: string;
   label: string;
   title?: string;
@@ -46,7 +46,7 @@ export interface ComposerSecondaryAction {
   render?: (disabled: boolean) => ReactNode;
 }
 
-export interface ComposerModeControl {
+interface ComposerModeControl {
   id: string;
   label: string;
   value: string;
@@ -59,7 +59,7 @@ export interface ComposerModeControl {
   onChange: (value: string) => void;
 }
 
-export type ComposerMentionKind = "resource" | "file" | "context";
+type ComposerMentionKind = "resource" | "file" | "context";
 
 export interface ComposerMentionItem {
   id: string;
@@ -81,7 +81,7 @@ export interface ComposerContextChipItem {
   onRemove?: () => void;
 }
 
-export interface CoachComposerProps {
+interface CoachComposerProps {
   value: string;
   onChange: (value: string) => void;
   onSubmit: () => void;

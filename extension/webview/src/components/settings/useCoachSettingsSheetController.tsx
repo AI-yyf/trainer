@@ -59,7 +59,7 @@ import {
   sidecarRestartCopy
 } from "../../lib/i18n/segments/providerSettingsCopy";
 import type { LocalUsageInsights } from "../../lib/types";
-import { type SettingsSectionId } from "../../templates/SettingsIndex";
+import { type SettingsSectionId } from "./SettingsLayout";
 
 import { resolveCopy as resolveWorkbenchCopy } from "../../lib/i18n/copy";
 import {

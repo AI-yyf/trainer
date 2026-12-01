@@ -17,12 +17,12 @@ import { BROWSER_CAPTURE } from '../core/constants';
  * displayed again.
  */
 
-export const PAIRING_CODE_LENGTH = 6;
+const PAIRING_CODE_LENGTH = 6;
 export const BOOTSTRAP_PAIR_PREFIX = 'trbp-';
 
-export type BrowserPairingState = 'idle' | 'active' | 'expired' | 'consumed' | 'revoked';
+type BrowserPairingState = 'idle' | 'active' | 'expired' | 'consumed' | 'revoked';
 
-export interface RegisterPairingCodeRequest {
+interface RegisterPairingCodeRequest {
   code: string;
   expires_in: number;
 }
@@ -78,7 +78,7 @@ interface PairingLedgerEntry {
   expiresAt: number;
 }
 
-export interface BrowserPairingSessionOptions {
+interface BrowserPairingSessionOptions {
   transport: BrowserPairingTransport;
   now?: () => number;
   generateCode?: () => string;

@@ -10,13 +10,13 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from app.api.runtime import TrainerRuntime
+from app.core.config import AppSettings
 from app.core.models import (
     CapabilityFlags,
     ProviderCapabilityEvidence,
     ProviderConfig,
     ProviderTestResponse,
 )
-from app.core.settings import AppSettings
 from app.llm.prompts import build_coaching_messages
 from app.llm.provider_service import ProviderService
 from app.main import create_app

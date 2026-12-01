@@ -1,7 +1,7 @@
 import * as path from "node:path";
 import * as vscode from "vscode";
 import type { CommandContext } from "../../core/commandContext";
-import { bumpSessionActivationGeneration, isCurrentSessionActivation } from "../../core/sessionActivationFence";
+import { bumpSessionActivationGeneration, isCurrentSessionActivation } from "../../core/runtimeRehydration";
 import type { CommandExecutionResult } from "../../core/types";
 import { mergeMemorySummary, mergeMemorySummarySnapshot, mergeSessionStartSnapshot } from "../../core/workbenchData";
 import { getRuntimeWorkspaceContext, getWorkspaceId } from "../workspaceContext";
@@ -728,7 +728,7 @@ export async function branchAndAdoptSession(
   return adopted;
 }
 
-export interface CoachSessionSummary {
+interface CoachSessionSummary {
   session_id: string;
   summary: string;
   message_count: number;

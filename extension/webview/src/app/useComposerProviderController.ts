@@ -25,11 +25,10 @@ import type {
 } from "../lib/types";
 import { postMessage } from "../lib/vscode";
 import { providerSettingsLocale,requireBrowserPreviewAdapter } from "./appHelpers";
-import { useComposerModelQuery } from "./useComposerModelQuery";
-import type { ContextMenu } from "./useMenuState";
+import { type ContextMenu, useComposerModelQuery } from "./composerHooks";
 import { useWorkbenchState } from "./useWorkbenchState";
 
-export interface UseComposerProviderControllerParams {
+interface UseComposerProviderControllerParams {
   providerConfig: ProviderConfigView;
   composerLanguage: ComposerLanguage;
   composerModelActionDensity: "compact" | "default";

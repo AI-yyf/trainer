@@ -1,8 +1,9 @@
+import { lazy, Suspense } from "react";
 import {
   sanitizeErrorSurface,
   sanitizeErrorSurfaceText,
 } from "../../../../../shared/src/errorSurfaceSanitizer";
-import { isDocxPreviewPath } from "../../../../../shared/src/previewAssets";
+import { isDocxPreviewPath } from "../../../../../shared/src/resourceOpen";
 import {
   type CitationPart,
   type TrainerMessagePart
@@ -13,14 +14,14 @@ import type { ComposerLanguage,ResourceRecord } from "../../lib/types";
 import { postMessage } from "../../lib/vscode";
 
 import { coachMessagePartsCopy } from "../../lib/i18n/segments/coachMessagePartsCopy";
-import { DocxPreview } from "../preview/DocxPreview";
+import type { DocxPreviewContentProps } from "../preview/DocxPreviewContent";
 import { MermaidBlock } from "./MermaidBlock";
 import { MessageRichContent } from "./MessageRichContent";
 import { RichCodeBlock } from "./RichCodeBlock";
 import { hasCoachToolResultFailure,resolveCoachToolResultCopy } from "./coachToolResultCopy";
 import { StructuredTable } from "./parts/StructuredTable";
 
-export interface CoachMessagePartsProps {
+interface CoachMessagePartsProps {
   parts: TrainerMessagePart[];
   language?: ComposerLanguage;
   /**
@@ -35,6 +36,19 @@ export interface CoachMessagePartsProps {
   nextStepRequiresConfirmation?: boolean;
   /** Current library records, used to invalidate stale citations live. */
   resources?: ResourceRecord[];
+}
+
+const LazyDocxPreviewContent = lazy(() => import("../preview/DocxPreviewContent"));
+
+function DocxPreview({
+  fallbackLabel = "Loading DOCX preview...",
+  ...props
+}: DocxPreviewContentProps & { fallbackLabel?: string }) {
+  return (
+    <Suspense fallback={<div className="docx-preview__status">{fallbackLabel}</div>}>
+      <LazyDocxPreviewContent {...props} />
+    </Suspense>
+  );
 }
 
 function copy(

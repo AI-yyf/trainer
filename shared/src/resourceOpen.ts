@@ -1,4 +1,4 @@
-export type ResourceOpenTarget =
+type ResourceOpenTarget =
   | { kind: "vscode"; source: string }
   | { kind: "unavailable"; reason: "missing_source" | "capture_required" };
 
@@ -71,4 +71,24 @@ function editorTarget(resource: ResourceOpenRecord, source: string | undefined):
     kind: "unavailable",
     reason: hasWebSource ? "capture_required" : "missing_source",
   };
+}
+
+const PDF_EXTENSIONS = new Set([".pdf"]);
+const DOCX_EXTENSIONS = new Set([".docx", ".docm"]);
+
+function hasPreviewSuffix(value: string | undefined, suffixes: Iterable<string>): boolean {
+  const normalized = typeof value === "string" ? value.trim().toLowerCase() : "";
+  if (!normalized) return false;
+  for (const suffix of suffixes) {
+    if (normalized.endsWith(suffix)) return true;
+  }
+  return false;
+}
+
+export function isPdfPreviewPath(value: string | undefined): boolean {
+  return hasPreviewSuffix(value, PDF_EXTENSIONS);
+}
+
+export function isDocxPreviewPath(value: string | undefined): boolean {
+  return hasPreviewSuffix(value, DOCX_EXTENSIONS);
 }

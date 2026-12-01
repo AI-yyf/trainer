@@ -1,14 +1,12 @@
 import { memo, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
-import { Library } from "../../templates/Library";
-import { SystemState } from "../../templates/SystemState";
-import { templateCopy } from "../../templates/templateCopy";
+import { SystemState, WorkbenchSurfaceButton } from "../common/WorkbenchStateBlocks";
+import { templateCopy } from "../../lib/i18n/appUiCopy";
 import { coachOrientationTone } from "../../../../../shared/src/coachOrientationGovernance";
 import { resolveResourceOpenTarget } from "../../../../../shared/src/resourceOpen";
 import { resolveResourceOrganizationConfirmCopy } from "../../lib/i18n/resourceComposerCopy";
-import { useTranslation } from "../../lib/i18n/useTranslation";
+import { useTranslation } from "../../lib/i18n/context";
 import { addLibraryFolderPath, flattenLibraryFolders, libraryFolderName, libraryFolderParentPath, libraryFolderTreeFromResources, mergeLibraryFolderTrees, normalizeLibraryFolderPath, removeLibraryFolderPath, renameLibraryFolderPath, type LibraryFolderNode } from "../../lib/libraryFolders";
 import type { LibraryMigrationSummary, ResourceRecord } from "../../lib/types";
-import { WorkbenchSurfaceButton } from "../common/WorkbenchSurfaceButton";
 import { CheckMarkIcon, EditRenameIcon, FolderIcon, LinkIcon, PageIcon, PlusIcon, RefreshIcon, TrashIcon, UploadIcon, XMarkIcon } from "../icons";
 import { ResearchBriefLibrary } from "./ResearchBriefLibrary";
 import { ResourceCaptureDialog } from "./ResourceCaptureDialog";
@@ -16,8 +14,7 @@ import { compactResourceSearchPlaceholder, resourceLibraryText as localize, reso
 import { deletedResourceId, ResourcesTrashPanel } from "./ResourcesTrashPanel";
 import { type ResourcesWorkbenchViewProps, type ResourceOrganizeInput, type ResourceMutationOutcome, RESOURCE_SEARCH_SCOPE_LABELS, resourceReadOnlyNotice, localizeCount, localizeValue, localizeTemplate, thrownReasonText, readPersistedExpandedCollectionIds, normalizeSearchText, type ResourceProvenanceFilter, classifyResourceProvenance, PROVENANCE_FILTER_LABELS, sourceChain, resourceCanStartTraining, type ResourceMutationKind, type ResourceMutationResult, type ResourceSearchRequestState, collectionLabel, buildResourceTree, findTreeNodeByFolderPath, filterResourceTree, findResourceAncestorCollectionIds, firstResourceAncestorCollectionIds, collectionIds, visibleTreeItemIds, formatLibraryResourceTitle, resourceCurrentFolderPath, orientationStateLabel } from "./resourceWorkbenchHelpers";
 import { selectRenameInputText, ResourceTreeItem } from "./ResourceTreeItem";
-export type { DeletedResource } from "../../lib/types";
-export type { ResourceWriteAccess, ResourcesWorkbenchViewProps, ResourceRestoreContext, ResourceCaptureInput, ResourceCaptureFocusOption, ResourceOrganizeInput, ResourceMutationOutcome, ResourceSearchRequest } from "./resourceWorkbenchHelpers";
+export type { ResourceCaptureInput, ResourceCaptureFocusOption, ResourceOrganizeInput, ResourceMutationOutcome, ResourceSearchRequest } from "./resourceWorkbenchHelpers";
 
 export const ResourcesWorkbenchView = memo(function ResourcesWorkbenchView({
   language,
@@ -1611,7 +1608,7 @@ export const ResourcesWorkbenchView = memo(function ResourcesWorkbenchView({
       </div>
       {/* The orientation card owns the only import CTA on an empty library, so
           the search/expand toolbar would be dead chrome until content exists. */}
-      <Library hidden={false} toolbar={omitLeftoverLibrary ? null : (
+      <section className="template-library" data-template="Library" data-resource-library-shell="true"><div>{omitLeftoverLibrary ? null : (
       <div className="resources-source-shelf">
       <div className="resources-knowledge__toolbar">
         <div className="resources-knowledge__search">
@@ -1768,7 +1765,7 @@ export const ResourcesWorkbenchView = memo(function ResourcesWorkbenchView({
         </div>
       ) : null}
       </div>
-      )}>
+      )}</div><div>
 
       {migrationState ? (
         <section
@@ -2613,7 +2610,7 @@ export const ResourcesWorkbenchView = memo(function ResourcesWorkbenchView({
       </div>
       )}
 
-      </Library>
+      </div></section>
       {conversationSlot ? (
         <div className="resources-conversation-stage" data-resources-conversation-stage="true">
           {conversationSlot}
@@ -2952,4 +2949,3 @@ export const ResourcesWorkbenchView = memo(function ResourcesWorkbenchView({
   );
 });
 
-export { compactResourceSearchPlaceholder, localize as resourceLibraryText };

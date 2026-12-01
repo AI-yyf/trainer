@@ -32,7 +32,7 @@ export type BrowserPreviewPatch = Partial<BootstrapData> & {
   hasFormalPlan?: boolean;
 };
 
-export type BrowserPreviewActionResult = {
+type BrowserPreviewActionResult = {
   patch?: BrowserPreviewPatch;
   tone: "info" | "success" | "error";
   message: string;
@@ -205,7 +205,7 @@ function browserPreviewFlashCopy(language: ComposerLanguage, key: string): strin
   );
 }
 
-export type BrowserPreviewCoachCopy = Pick<
+type BrowserPreviewCoachCopy = Pick<
   PreviewActionCopy,
   | "planSummary"
   | "generateSucceeded"
@@ -245,7 +245,7 @@ export function resolveBrowserPreviewGoal(
   return copyFor(language).fallbackGoal;
 }
 
-export function buildGoalAwarePreviewPlan(
+function buildGoalAwarePreviewPlan(
   goal: string,
   language: ComposerLanguage,
 ): LearningPlan {
@@ -1717,4 +1717,12 @@ export function runBrowserPreviewAction(
   }
 
   return { tone: "info", message: copy.unsupported };
+}
+
+export function isCompletedBrowserPreviewResourceIndex(value: unknown): boolean {
+  const record = asRecord(value);
+  return (
+    (record?.parse_status ?? record?.parseStatus) === "parsed" &&
+    (record?.index_status ?? record?.indexStatus) === "indexed"
+  );
 }

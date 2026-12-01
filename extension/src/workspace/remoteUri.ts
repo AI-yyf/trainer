@@ -9,7 +9,7 @@ import type { WorkspaceUriDto } from "../../../shared/src/remoteProtocol";
 /** Values accepted by the workspace gateway at an API boundary. */
 export type WorkspaceUriInput = vscode.Uri | string | WorkspaceUriDto;
 
-export function isWorkspaceUri(value: unknown): value is vscode.Uri {
+function isWorkspaceUri(value: unknown): value is vscode.Uri {
   return Boolean(
     value &&
       typeof value === "object" &&
@@ -20,7 +20,7 @@ export function isWorkspaceUri(value: unknown): value is vscode.Uri {
   );
 }
 
-export function isWorkspaceUriDto(value: unknown): value is WorkspaceUriDto {
+function isWorkspaceUriDto(value: unknown): value is WorkspaceUriDto {
   return Boolean(
     value &&
       typeof value === "object" &&
@@ -55,7 +55,7 @@ export function toWorkspaceUri(value: WorkspaceUriInput): vscode.Uri {
   throw new TypeError("Unsupported workspace URI value.");
 }
 
-export function workspaceUriToDto(uri: vscode.Uri): WorkspaceUriDto {
+function workspaceUriToDto(uri: vscode.Uri): WorkspaceUriDto {
   return {
     scheme: uri.scheme,
     authority: uri.authority,

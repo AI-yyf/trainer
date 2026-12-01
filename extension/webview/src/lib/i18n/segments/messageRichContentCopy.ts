@@ -6,7 +6,7 @@ import type { ComposerLanguage } from "../../types";
  * Labels around markdown rendering (tables, diagrams, fallback notices).
  * The zh-CN source string is the record key.
  */
-export const MESSAGE_RICH_CONTENT_TEXT: Record<string, Record<string, string>> = {
+const MESSAGE_RICH_CONTENT_TEXT: Record<string, Record<string, string>> = {
   "图表": {
     "en-US": "Diagram",
     "es-ES": "Diagrama",

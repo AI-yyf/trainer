@@ -31,12 +31,13 @@ import unittest
 from pathlib import Path
 
 import pytest
+from app.training.specs import RequirementItem, TaskSpec
 from fastapi.testclient import TestClient
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
 import app.workspace.adoption_index as adoption_index
-from app.core.settings import AppSettings
+from app.core.config import AppSettings
 from app.evaluator import CheckResult, CheckStatus, EvaluationPipeline, EvaluationRequest
 from app.evaluator.models import CheckCommand, SemanticReview
 from app.evaluator.service import EvaluatorService
@@ -45,8 +46,6 @@ from app.main import create_app
 from app.project.analysis_adapter import LspScipProvider
 from app.project.importer import parse_github_url
 from app.project.symbols import RepoIndex, build_repo_index
-from app.specs import TaskSpec
-from app.specs.models import RequirementItem
 from app.workspace.adoption_index import ProjectAdoptionIndexService
 
 # ---------------------------------------------------------------------------

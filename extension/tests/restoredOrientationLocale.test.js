@@ -20,14 +20,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 
-const {
-  ORIENTATION_LOCALES,
-  coachOrientationCopy,
-  planOrientationCopy,
-  resourcesOrientationCopy,
-} = require('../dist/shared/src/orientationCopy.js');
-const { deriveCoachOrientation } = require('../dist/shared/src/coachOrientationGovernance.js');
-const { derivePlanOrientation } = require('../dist/shared/src/planOrientationGovernance.js');
+const { ORIENTATION_LOCALES } = require('../dist/shared/src/coachOrientationGovernance.js');
 const { deriveResourcesOrientation } = require('../dist/shared/src/resourcesOrientationGovernance.js');
 
 const LATIN_LOCALES = ['en-US', 'es-ES', 'fr-FR', 'de-DE', 'pt-BR'];

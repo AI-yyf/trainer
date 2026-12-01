@@ -1,7 +1,329 @@
 import { applyTransferSkillToCoachOrientation, describeTransferSkillState, type TransferSkillStateRecord } from "./transferSkillGovernance";
-import { type CoachOrientationState } from "./coachOrientationGovernance";
-import { planOrientationCopy } from "./orientationCopy";
+import { resolveOrientationLocale, type CoachOrientationState, type OrientationLocale } from "./coachOrientationGovernance";
 import type { PlanRuntimeResumeState } from "./workspaceRecoveryGovernance";
+
+interface PlanOrientationCopy {
+  learningPlan: string;
+  noFormalPlan: string;
+  generatePlan: string;
+  generateMainline: string;
+  continueWithoutPlan: string;
+  continueWithoutPlanWhy: string;
+  planFirstLook: string;
+  planEmpty: string;
+  currentPlan: string;
+  clearBlocker: string;
+  clearBlockerThenReturn: (step: string) => string;
+  clearThisBlocker: string;
+  planEvidenceBlockers: string;
+  frozenPlan: string;
+  planFrozen: string;
+  unfreeze: string;
+  frozenReviewOnly: string;
+  planFrozenWhere: string;
+  pendingEvidence: (count: number) => string;
+  reviewEvidence: string;
+  confirmEvidence: (binding: string) => string;
+  confirmEvidenceThenStep: string;
+  planEvidenceQueue: string;
+  waitForStep: string;
+  wait: string;
+  noAuthoritativeStep: string;
+  waitRuntimeStep: string;
+  planRuntime: string;
+  currentMainlineStep: string;
+  continueThisStep: string;
+  thenVerify: (method: string) => string;
+  finishThenVerify: string;
+  planCurrentStep: string;
+}
+
+const PLAN_COPY: Record<OrientationLocale, PlanOrientationCopy> = {
+  "zh-CN": {
+    learningPlan: "学习计划",
+    noFormalPlan: "还没有可执行的正式计划。",
+    generatePlan: "生成计划",
+    generateMainline: "先生成一条主线，再决定当前步骤。",
+    continueWithoutPlan: "先不生成计划",
+    continueWithoutPlanWhy: "这个工作区已有第一眼下一步，先不要发明计划。",
+    planFirstLook: "计划 · 第一眼",
+    planEmpty: "计划 · 空状态",
+    currentPlan: "当前计划",
+    clearBlocker: "处理卡点",
+    clearBlockerThenReturn: (step) => `先处理卡点，再回到：${step}`,
+    clearThisBlocker: "先处理这个 blocker。",
+    planEvidenceBlockers: "计划 · 证据与阻碍",
+    frozenPlan: "已锁定计划",
+    planFrozen: "正式计划已锁定，对话不会默默改写它。",
+    unfreeze: "解除锁定",
+    frozenReviewOnly: "锁定期间只核对证据，不改主线。",
+    planFrozenWhere: "计划 · 锁定",
+    pendingEvidence: (count) => `有 ${count} 条证据还没被采纳，计划尚未改写。`,
+    reviewEvidence: "核对证据",
+    confirmEvidence: (binding) => `先确认：${binding}`,
+    confirmEvidenceThenStep: "先确认证据，再推进当前步骤。",
+    planEvidenceQueue: "计划 · 证据队列",
+    waitForStep: "等待步骤",
+    wait: "等待步骤",
+    noAuthoritativeStep: "计划在，但还没有权威的当前步骤。",
+    waitRuntimeStep: "等计划运行时写出当前步骤，再继续。",
+    planRuntime: "计划 · 运行时",
+    currentMainlineStep: "这是当前主线步骤。",
+    continueThisStep: "继续这一步",
+    thenVerify: (method) => `做完后验证：${method}`,
+    finishThenVerify: "完成这一步，再带回验证结果。",
+    planCurrentStep: "计划 · 当前步骤",
+  },
+  "en-US": {
+    learningPlan: "Learning plan",
+    noFormalPlan: "There is no formal plan to follow yet.",
+    generatePlan: "Generate plan",
+    generateMainline: "Generate a mainline before choosing the current step.",
+    continueWithoutPlan: "Continue without a plan",
+    continueWithoutPlanWhy: "This workspace already has a first-look next. Do not invent a plan yet.",
+    planFirstLook: "Plan · first look",
+    planEmpty: "Plan · empty",
+    currentPlan: "Current plan",
+    clearBlocker: "Clear blocker",
+    clearBlockerThenReturn: (step) => `Clear the blocker, then return to: ${step}`,
+    clearThisBlocker: "Clear this blocker first.",
+    planEvidenceBlockers: "Plan · evidence and blockers",
+    frozenPlan: "Frozen plan",
+    planFrozen: "The formal plan is frozen. Chat will not silently rewrite it.",
+    unfreeze: "Unfreeze",
+    frozenReviewOnly: "While frozen, review evidence without changing the mainline.",
+    planFrozenWhere: "Plan · frozen",
+    pendingEvidence: (count) => `${count} evidence item(s) are waiting. The plan has not changed.`,
+    reviewEvidence: "Review evidence",
+    confirmEvidence: (binding) => `Confirm: ${binding}`,
+    confirmEvidenceThenStep: "Confirm evidence before moving the current step.",
+    planEvidenceQueue: "Plan · evidence queue",
+    waitForStep: "Wait",
+    wait: "Wait",
+    noAuthoritativeStep: "A plan exists, but no authoritative current step is persisted.",
+    waitRuntimeStep: "Wait for plan runtime to persist the current step.",
+    planRuntime: "Plan · runtime",
+    currentMainlineStep: "This is the current mainline step.",
+    continueThisStep: "Continue this step",
+    thenVerify: (method) => `Then verify: ${method}`,
+    finishThenVerify: "Finish this step, then return with verification.",
+    planCurrentStep: "Plan · current step",
+  },
+  "es-ES": {
+    learningPlan: "Plan de aprendizaje",
+    noFormalPlan: "Aún no hay un plan formal que seguir.",
+    generatePlan: "Generar plan",
+    generateMainline: "Genera una línea principal antes de elegir el paso actual.",
+    continueWithoutPlan: "Continuar sin un plan",
+    continueWithoutPlanWhy: "Este espacio ya tiene un siguiente paso del primer vistazo. No inventes un plan todavía.",
+    planFirstLook: "Plan · primer vistazo",
+    planEmpty: "Plan · vacío",
+    currentPlan: "Plan actual",
+    clearBlocker: "Quitar bloqueo",
+    clearBlockerThenReturn: (step) => `Quita el bloqueo y vuelve a: ${step}`,
+    clearThisBlocker: "Quita primero este bloqueo.",
+    planEvidenceBlockers: "Plan · evidencia y bloqueos",
+    frozenPlan: "Plan bloqueado",
+    planFrozen: "El plan formal está bloqueado. El chat no lo reescribe en silencio.",
+    unfreeze: "Desbloquear",
+    frozenReviewOnly: "Mientras esté bloqueado, revisa evidencia sin cambiar la línea.",
+    planFrozenWhere: "Plan · bloqueado",
+    pendingEvidence: (count) => `Hay ${count} evidencia(s) en espera. El plan no ha cambiado.`,
+    reviewEvidence: "Revisar evidencia",
+    confirmEvidence: (binding) => `Confirma: ${binding}`,
+    confirmEvidenceThenStep: "Confirma la evidencia antes de avanzar el paso.",
+    planEvidenceQueue: "Plan · cola de evidencia",
+    waitForStep: "Esperar",
+    wait: "Esperar",
+    noAuthoritativeStep: "Hay un plan, pero no hay un paso actual persistido.",
+    waitRuntimeStep: "Espera a que el runtime del plan persista el paso actual.",
+    planRuntime: "Plan · runtime",
+    currentMainlineStep: "Este es el paso actual de la línea.",
+    continueThisStep: "Continuar este paso",
+    thenVerify: (method) => `Luego verifica: ${method}`,
+    finishThenVerify: "Termina este paso y vuelve con la verificación.",
+    planCurrentStep: "Plan · paso actual",
+  },
+  "fr-FR": {
+    learningPlan: "Plan d'apprentissage",
+    noFormalPlan: "Il n'y a pas encore de plan formel à suivre.",
+    generatePlan: "Générer le plan",
+    generateMainline: "Générez une ligne principale avant de choisir l'étape actuelle.",
+    continueWithoutPlan: "Continuer sans plan",
+    continueWithoutPlanWhy: "Cet espace a déjà une suite du premier regard. N'inventez pas encore un plan.",
+    planFirstLook: "Plan · premier regard",
+    planEmpty: "Plan · vide",
+    currentPlan: "Plan actuel",
+    clearBlocker: "Lever le blocage",
+    clearBlockerThenReturn: (step) => `Levez le blocage, puis revenez à : ${step}`,
+    clearThisBlocker: "Levez d'abord ce blocage.",
+    planEvidenceBlockers: "Plan · preuves et blocages",
+    frozenPlan: "Plan figé",
+    planFrozen: "Le plan formel est figé. Le chat ne le réécrit pas en silence.",
+    unfreeze: "Dégeler",
+    frozenReviewOnly: "Tant qu'il est figé, relisez les preuves sans changer la ligne.",
+    planFrozenWhere: "Plan · figé",
+    pendingEvidence: (count) => `${count} preuve(s) attendent. Le plan n'a pas changé.`,
+    reviewEvidence: "Relire les preuves",
+    confirmEvidence: (binding) => `Confirmez : ${binding}`,
+    confirmEvidenceThenStep: "Confirmez les preuves avant d'avancer l'étape.",
+    planEvidenceQueue: "Plan · file de preuves",
+    waitForStep: "Attendre",
+    wait: "Attendre",
+    noAuthoritativeStep: "Un plan existe, mais aucune étape actuelle n'est persistée.",
+    waitRuntimeStep: "Attendez que le runtime du plan persiste l'étape actuelle.",
+    planRuntime: "Plan · runtime",
+    currentMainlineStep: "C'est l'étape actuelle de la ligne.",
+    continueThisStep: "Continuer cette étape",
+    thenVerify: (method) => `Puis vérifiez : ${method}`,
+    finishThenVerify: "Terminez cette étape, puis revenez avec la vérification.",
+    planCurrentStep: "Plan · étape actuelle",
+  },
+  "de-DE": {
+    learningPlan: "Lernplan",
+    noFormalPlan: "Es gibt noch keinen formalen Plan zum Folgen.",
+    generatePlan: "Plan erzeugen",
+    generateMainline: "Erzeuge zuerst eine Hauptlinie, dann wähle den aktuellen Schritt.",
+    continueWithoutPlan: "Ohne Plan weitermachen",
+    continueWithoutPlanWhy: "Dieser Workspace hat schon einen First-Look-Nächsten Schritt. Erfinde noch keinen Plan.",
+    planFirstLook: "Plan · erster Blick",
+    planEmpty: "Plan · leer",
+    currentPlan: "Aktueller Plan",
+    clearBlocker: "Blocker räumen",
+    clearBlockerThenReturn: (step) => `Räume den Blocker, dann zurück zu: ${step}`,
+    clearThisBlocker: "Räume zuerst diesen Blocker.",
+    planEvidenceBlockers: "Plan · Evidenz und Blocker",
+    frozenPlan: "Gesperrter Plan",
+    planFrozen: "Der formale Plan ist gesperrt. Der Chat schreibt ihn nicht still um.",
+    unfreeze: "Entsperren",
+    frozenReviewOnly: "Solange er gesperrt ist, prüfe Evidenz ohne die Linie zu ändern.",
+    planFrozenWhere: "Plan · gesperrt",
+    pendingEvidence: (count) => `${count} Evidenzstück(e) warten. Der Plan hat sich nicht geändert.`,
+    reviewEvidence: "Evidenz prüfen",
+    confirmEvidence: (binding) => `Bestätige: ${binding}`,
+    confirmEvidenceThenStep: "Bestätige die Evidenz, bevor der Schritt weitergeht.",
+    planEvidenceQueue: "Plan · Evidenzwarteschlange",
+    waitForStep: "Warten",
+    wait: "Warten",
+    noAuthoritativeStep: "Ein Plan existiert, aber kein aktueller Schritt ist gespeichert.",
+    waitRuntimeStep: "Warte, bis die Plan-Runtime den aktuellen Schritt speichert.",
+    planRuntime: "Plan · Runtime",
+    currentMainlineStep: "Das ist der aktuelle Hauptschritt.",
+    continueThisStep: "Diesen Schritt fortsetzen",
+    thenVerify: (method) => `Dann prüfen: ${method}`,
+    finishThenVerify: "Beende diesen Schritt und komm mit der Prüfung zurück.",
+    planCurrentStep: "Plan · aktueller Schritt",
+  },
+  "ja-JP": {
+    learningPlan: "学習計画",
+    noFormalPlan: "まだ従える正式な計画がありません。",
+    generatePlan: "計画を生成",
+    generateMainline: "本線を作ってから、現在の手順を決めてください。",
+    continueWithoutPlan: "計画を作らず進む",
+    continueWithoutPlanWhy: "このワークスペースには第一印象の次の一歩がすでにある。計画を発明しない。",
+    planFirstLook: "計画 · 第一印象",
+    planEmpty: "計画 · 空",
+    currentPlan: "現在の計画",
+    clearBlocker: "阻害を解消",
+    clearBlockerThenReturn: (step) => `先に阻害を解消し、戻る：${step}`,
+    clearThisBlocker: "先にこの阻害を解消してください。",
+    planEvidenceBlockers: "計画 · 証拠と阻害",
+    frozenPlan: "ロック中の計画",
+    planFrozen: "正式計画はロックされています。対話は黙って書き換えません。",
+    unfreeze: "ロック解除",
+    frozenReviewOnly: "ロック中は証拠だけ確認し、本線は変えません。",
+    planFrozenWhere: "計画 · ロック",
+    pendingEvidence: (count) => `証拠が ${count} 件まだ未採用です。計画は変わっていません。`,
+    reviewEvidence: "証拠を確認",
+    confirmEvidence: (binding) => `先に確認：${binding}`,
+    confirmEvidenceThenStep: "証拠を確認してから、現在の手順を進めてください。",
+    planEvidenceQueue: "計画 · 証拠キュー",
+    waitForStep: "待つ",
+    wait: "待つ",
+    noAuthoritativeStep: "計画はありますが、権威ある現在の手順はまだありません。",
+    waitRuntimeStep: "計画ランタイムが現在の手順を書いてから続けてください。",
+    planRuntime: "計画 · ランタイム",
+    currentMainlineStep: "これが現在の本線手順です。",
+    continueThisStep: "この手順を続ける",
+    thenVerify: (method) => `終わったら検証：${method}`,
+    finishThenVerify: "この手順を終えてから、検証結果を戻してください。",
+    planCurrentStep: "計画 · 現在の手順",
+  },
+  "ko-KR": {
+    learningPlan: "학습 계획",
+    noFormalPlan: "아직 따를 수 있는 정식 계획이 없습니다.",
+    generatePlan: "계획 만들기",
+    generateMainline: "본선을 만든 뒤에 현재 단계를 정하세요.",
+    continueWithoutPlan: "계획 없이 계속",
+    continueWithoutPlanWhy: "이 작업공간에는 이미 첫인상 다음 단계가 있다. 계획을 만들지 마세요.",
+    planFirstLook: "계획 · 첫인상",
+    planEmpty: "계획 · 비어 있음",
+    currentPlan: "현재 계획",
+    clearBlocker: "차단 해제",
+    clearBlockerThenReturn: (step) => `먼저 차단을 해제한 뒤 돌아가기: ${step}`,
+    clearThisBlocker: "먼저 이 차단을 해결하세요.",
+    planEvidenceBlockers: "계획 · 증거와 차단",
+    frozenPlan: "잠긴 계획",
+    planFrozen: "정식 계획이 잠겨 있습니다. 대화가 몰래 바꾸지 않습니다.",
+    unfreeze: "잠금 해제",
+    frozenReviewOnly: "잠겨 있는 동안 증거만 확인하고 본선은 바꾸지 마세요.",
+    planFrozenWhere: "계획 · 잠김",
+    pendingEvidence: (count) => `증거 ${count}개가 아직 채택되지 않았습니다. 계획은 바뀌지 않았습니다.`,
+    reviewEvidence: "증거 확인",
+    confirmEvidence: (binding) => `먼저 확인: ${binding}`,
+    confirmEvidenceThenStep: "증거를 확인한 뒤에 현재 단계를 진행하세요.",
+    planEvidenceQueue: "계획 · 증거 대기열",
+    waitForStep: "기다리기",
+    wait: "기다리기",
+    noAuthoritativeStep: "계획은 있지만 권위 있는 현재 단계는 아직 없습니다.",
+    waitRuntimeStep: "계획 런타임이 현재 단계를 기록할 때까지 기다리세요.",
+    planRuntime: "계획 · 런타임",
+    currentMainlineStep: "이것이 현재 본선 단계입니다.",
+    continueThisStep: "이 단계 이어가기",
+    thenVerify: (method) => `끝난 뒤 검증: ${method}`,
+    finishThenVerify: "이 단계를 끝낸 뒤 검증 결과를 가져오세요.",
+    planCurrentStep: "계획 · 현재 단계",
+  },
+  "pt-BR": {
+    learningPlan: "Plano de aprendizado",
+    noFormalPlan: "Ainda não há um plano formal para seguir.",
+    generatePlan: "Gerar plano",
+    generateMainline: "Gere uma linha principal antes de escolher o passo atual.",
+    continueWithoutPlan: "Continuar sem um plano",
+    continueWithoutPlanWhy: "Este espaço já tem o próximo passo do primeiro olhar. Não invente um plano ainda.",
+    planFirstLook: "Plano · primeiro olhar",
+    planEmpty: "Plano · vazio",
+    currentPlan: "Plano atual",
+    clearBlocker: "Resolver bloqueio",
+    clearBlockerThenReturn: (step) => `Resolva o bloqueio e volte para: ${step}`,
+    clearThisBlocker: "Resolva primeiro este bloqueio.",
+    planEvidenceBlockers: "Plano · evidência e bloqueios",
+    frozenPlan: "Plano congelado",
+    planFrozen: "O plano formal está congelado. O chat não o reescreve em silêncio.",
+    unfreeze: "Descongelar",
+    frozenReviewOnly: "Enquanto estiver congelado, revise evidência sem mudar a linha.",
+    planFrozenWhere: "Plano · congelado",
+    pendingEvidence: (count) => `${count} evidência(s) aguardam. O plano não mudou.`,
+    reviewEvidence: "Revisar evidência",
+    confirmEvidence: (binding) => `Confirme: ${binding}`,
+    confirmEvidenceThenStep: "Confirme a evidência antes de avançar o passo.",
+    planEvidenceQueue: "Plano · fila de evidência",
+    waitForStep: "Esperar",
+    wait: "Esperar",
+    noAuthoritativeStep: "Há um plano, mas nenhum passo atual persistido.",
+    waitRuntimeStep: "Espere o runtime do plano persistir o passo atual.",
+    planRuntime: "Plano · runtime",
+    currentMainlineStep: "Este é o passo atual da linha.",
+    continueThisStep: "Continuar este passo",
+    thenVerify: (method) => `Depois verifique: ${method}`,
+    finishThenVerify: "Termine este passo e volte com a verificação.",
+    planCurrentStep: "Plano · passo atual",
+  },
+};
+
+function planOrientationCopy(language?: string): PlanOrientationCopy {
+  return PLAN_COPY[resolveOrientationLocale(language)];
+}
 
 export type PlanOrientationAction =
   | "generate_plan"
@@ -13,7 +335,7 @@ export type PlanOrientationAction =
   | "unfreeze_plan"
   | "wait";
 
-export interface PlanOrientationInput {
+interface PlanOrientationInput {
   hasFormalPlan?: boolean;
   frozen?: boolean;
   planCurrentStep?: string;
@@ -35,7 +357,7 @@ export interface PlanOrientationInput {
   language?: string;
 }
 
-export type PlanRuntimeDisplayFacts = {
+type PlanRuntimeDisplayFacts = {
   currentStep?: string;
   whyNow?: string;
   nextAfterCurrent?: string;
@@ -43,7 +365,7 @@ export type PlanRuntimeDisplayFacts = {
   verifyMethod?: string[];
 };
 
-export interface PlanOrientationRecord {
+interface PlanOrientationRecord {
   objectKind: "plan";
   objectLabel: string;
   state: CoachOrientationState;
@@ -56,7 +378,7 @@ export interface PlanOrientationRecord {
   revision: number;
 }
 
-export type EvidenceQueueBuckets<T extends { id?: string; concepts?: string[] }> = {
+type EvidenceQueueBuckets<T extends { id?: string; concepts?: string[] }> = {
   pending: T[];
   deferred: T[];
   adopted: T[];
@@ -66,7 +388,7 @@ export type EvidenceQueueBuckets<T extends { id?: string; concepts?: string[] }>
   totalCount?: number;
 };
 
-export type LivePlanStageChrome = {
+type LivePlanStageChrome = {
   liveCurrent: string;
   stageIsCurrent: boolean;
 };
@@ -813,9 +1135,9 @@ function derivePlanOrientationBase(input: PlanOrientationInput): PlanOrientation
   });
 }
 
-export type RecoveredPlanResumeAction = "continue_step" | "clear_blocker";
+type RecoveredPlanResumeAction = "continue_step" | "clear_blocker";
 
-export interface RecoveredPlanRuntimeFacts {
+interface RecoveredPlanRuntimeFacts {
   recovered?: boolean;
   formalPlanMutation?: boolean;
   currentStep?: string;

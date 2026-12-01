@@ -20,7 +20,7 @@
  * snake_case server keys plus the camelCase mirrors so the flag survives
  * whichever mapping hop populates it first.
  */
-export function nextStepRequiresConfirmationFromMetadata(
+function nextStepRequiresConfirmationFromMetadata(
   metadata: Record<string, unknown> | undefined,
 ): boolean {
   if (!metadata) {
@@ -80,7 +80,7 @@ export function resolveTurnNextStepRequiresConfirmation(input: {
  *   mark (and nothing that could be misread as verified guidance: no step is
  *   rendered either).
  */
-export type NextStepConfirmationOwner = "status-line" | "artifact" | null;
+type NextStepConfirmationOwner = "status-line" | "artifact" | null;
 
 export function resolveNextStepConfirmationOwner(input: {
   requiresConfirmation: boolean;

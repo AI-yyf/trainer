@@ -32,6 +32,7 @@ from app.api.coach_text_sanitizer import (
     sanitize_visible_coach_reply_content,
     strip_visible_next_step_prefix,
 )
+from app.core.config import AppSettings
 from app.core.models import (
     CapabilityFlags,
     ChatMessage,
@@ -40,12 +41,11 @@ from app.core.models import (
     ProviderTestResponse,
     WorkbenchSnapshot,
 )
-from app.core.settings import AppSettings
 from app.llm.provider.failure_copy import (
     provider_failure_next_step_text,
     provider_failure_summary_text,
+    provider_quota_copy,
 )
-from app.llm.provider.quota_copy import provider_quota_copy
 from app.llm.provider_gateway import (
     NEWAPI_CONNECTION_TYPE,
     catalog_endpoint_type_claims,

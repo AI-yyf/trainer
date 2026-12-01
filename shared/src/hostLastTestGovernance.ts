@@ -25,7 +25,7 @@ function asRecord(value: unknown): Record<string, unknown> | undefined {
     : undefined;
 }
 
-export function hostLastTestStorageKey(scope: HostLastTestScope, fingerprint: string): string {
+function hostLastTestStorageKey(scope: HostLastTestScope, fingerprint: string): string {
   const workspaceId = text(scope.workspaceId);
   const profileId = text(scope.providerProfileId) || "_";
   const fp = text(fingerprint);
@@ -65,7 +65,7 @@ export function stripProviderSnapshotSecrets<T>(value: T): T {
   return cleaned as T;
 }
 
-export function isHostLastTestCurrentForScope(
+function isHostLastTestCurrentForScope(
   record: unknown,
   scope: HostLastTestScope,
 ): boolean {

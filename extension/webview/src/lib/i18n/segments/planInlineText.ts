@@ -5,7 +5,7 @@
  * constant names unchanged. Source-text guard tests slice PLAN_COPY here.
  */
 
-import type { useTranslation } from "../useTranslation";
+import type { useTranslation } from "../context";
 
 export type PlanLanguage = ReturnType<typeof useTranslation>["language"];
 

@@ -54,8 +54,10 @@ const workbenchDataModulePath = path.resolve(
 const vscodeMock = { workspace: { name: 'trainer' }, env: { language: 'zh-cn' } };
 
 const { createDefaultBootstrapData } = loadWithVscodeMock(workbenchDataModulePath, vscodeMock);
-const { rehydrateWorkbenchRuntime } = loadWithVscodeMock(runtimeRehydrationModulePath, vscodeMock);
-const { bumpSessionActivationGeneration } = require('../dist/extension/src/core/sessionActivationFence.js');
+const { bumpSessionActivationGeneration, rehydrateWorkbenchRuntime } = loadWithVscodeMock(
+  runtimeRehydrationModulePath,
+  vscodeMock,
+);
 
 // The host derives the runtime workspace id from the sovereign project path
 // and normalizes it with the host platform's path rules (on Windows the same

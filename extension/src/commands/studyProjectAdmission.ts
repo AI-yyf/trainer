@@ -15,7 +15,7 @@ export const STUDY_SUBJECT_FAMILIES = [
   'code',
 ] as const;
 
-export type StudySubjectFamily = (typeof STUDY_SUBJECT_FAMILIES)[number];
+type StudySubjectFamily = (typeof STUDY_SUBJECT_FAMILIES)[number];
 
 export function normalizeStudySubjectFamily(value: unknown): StudySubjectFamily {
   const cleaned = typeof value === 'string' ? value.trim().toLowerCase() : '';

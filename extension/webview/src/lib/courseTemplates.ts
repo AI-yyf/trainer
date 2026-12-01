@@ -7,12 +7,12 @@ import type { ComposerLanguage } from "./types";
  * 文案八语言齐全；内容结构抽取自 mockData.ts 的三阶段切片并转正。
  */
 
-export interface StarterTemplateStage {
+interface StarterTemplateStage {
   title: string;
   objective: string;
 }
 
-export interface StarterTemplate {
+interface StarterTemplate {
   title: string;
   summary: string;
   stages: StarterTemplateStage[];

@@ -39,8 +39,7 @@ from app.resources.preview import (
     get_structured_preview_data,
     get_structured_preview_markdown,
 )
-from app.resources.search import SearchFilters, SearchIndex
-from app.resources.service import _best_match_position
+from app.resources.search import SearchFilters, SearchIndex, _best_match_position
 
 # ---------------------------------------------------------------------------
 # Restored from test_resource_message_parts.py (commit df0a3e2a^)

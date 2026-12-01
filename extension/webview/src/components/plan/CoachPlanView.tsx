@@ -15,24 +15,22 @@ import {
 } from "../../lib/i18n/segments/progressInlineText";
 import { isVerifiedTrainingReturn } from "../../lib/learningActionResolver";
 import { trainingViewLabel } from "../../lib/viewLabels";
-import { LearningHome } from "../../templates/LearningHome";
-import { NextAction,type NextActionProps } from "../../templates/NextAction";
-import { SystemState,type SystemStateKind } from "../../templates/SystemState";
-import { templateCopy } from "../../templates/templateCopy";
+import { LearningHome } from "./LearningHome";
+import { NextAction, type NextActionProps, SystemState, type SystemStateKind } from "../common/WorkbenchStateBlocks";
+import { templateCopy } from "../../lib/i18n/appUiCopy";
 
 import {
   sanitizeErrorSurfaceText,
 } from "../../../../../shared/src/errorSurfaceSanitizer";
 
 import { useWorkbenchState } from "../../app/useWorkbenchState";
-import { resolvePlanViewCopy } from "../../lib/i18n/planViewCopy";
-import { resolveLearningTodayCopy } from "../../lib/i18n/segments/learningTodayCopy";
+import { resolveLearningTodayCopy, resolvePlanViewCopy } from "../../lib/i18n/planViewCopy";
 import {
   PLAN_COPY,
   type PlanCopyKey,
   type PlanLanguage,
 } from "../../lib/i18n/segments/planInlineText";
-import { useTranslation } from "../../lib/i18n/useTranslation";
+import { useTranslation } from "../../lib/i18n/context";
 import type {
   EvidenceQueueView,
   GlobalPlan,
@@ -43,7 +41,8 @@ import type {
   TrainingSkillProjection
 } from "../../lib/types";
 import { MessageRichContent } from "../coach/MessageRichContent";
-import { ActionButton,WorkbenchSurfaceButton } from "../common";
+import { ActionButton } from "../common/ActionButton";
+import { WorkbenchSurfaceButton } from "../common/WorkbenchStateBlocks";
 import {
   CheckMarkIcon,
   LinkIcon,
@@ -63,7 +62,7 @@ export interface PlanReviewItem {
   masteryScore?: number;
 }
 
-export interface PlanActionItem {
+interface PlanActionItem {
   id: string;
   label: string;
   detail?: ReactNode;
@@ -73,7 +72,7 @@ export interface PlanActionItem {
   onClick?: () => void;
 }
 
-export interface PlanComposerDraftReplacementPrompt {
+interface PlanComposerDraftReplacementPrompt {
   source: "stage" | "project-subplan";
   title: string;
   detail: string;
@@ -83,7 +82,7 @@ export interface PlanComposerDraftReplacementPrompt {
   onCancel: () => void;
 }
 
-export interface PlanGovernanceItem {
+interface PlanGovernanceItem {
   id: string;
   label: string;
   value: ReactNode;
@@ -91,13 +90,13 @@ export interface PlanGovernanceItem {
   tone?: "neutral" | "good" | "warning" | "danger" | "muted";
 }
 
-export type ProjectSubplanStatus = "active" | "pending" | "blocked" | "frozen";
+type ProjectSubplanStatus = "active" | "pending" | "blocked" | "frozen";
 
 /**
  * A concise projection of a project subplan. Keep detailed stages and backend metadata
  * out of this view; selecting a row lets the owning surface open the fuller context.
  */
-export interface ProjectSubplanView {
+interface ProjectSubplanView {
   id: string;
   title: string;
   status: ProjectSubplanStatus;
@@ -106,7 +105,7 @@ export interface ProjectSubplanView {
   frozenReason?: string;
 }
 
-export interface EvidenceQueueActionHandlers {
+interface EvidenceQueueActionHandlers {
   onRefreshQueue?: () => void;
   onAdoptEvidence?: (evidenceId: string) => void;
   onRejectEvidence?: (evidenceId: string, reason?: string) => void;
@@ -114,7 +113,7 @@ export interface EvidenceQueueActionHandlers {
 }
 
 
-export interface CoachPlanViewProps {
+interface CoachPlanViewProps {
   plan: LearningPlan | null;
   showRoadmap?: boolean;
   /**

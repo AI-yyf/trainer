@@ -1,6 +1,12 @@
-export type ExplicitRestoreTarget = 'theory_drill' | 'scenario_lab' | 'review_artifact';
+import {
+  asNumber,
+  asRecord,
+  asString as asNonEmptyString,
+} from '../../../shared/src/snapshotMapper';
 
-export type ExplicitRestoreStep = {
+type ExplicitRestoreTarget = 'theory_drill' | 'scenario_lab' | 'review_artifact';
+
+type ExplicitRestoreStep = {
   target: ExplicitRestoreTarget;
   requestPath:
     | '/training/theory-drill/restore'
@@ -9,7 +15,7 @@ export type ExplicitRestoreStep = {
   body: Record<string, unknown>;
 };
 
-export type TrainingNextHopView = {
+type TrainingNextHopView = {
   candidateId?: string;
   candidateType?: string;
   continueIn?: string;
@@ -22,17 +28,7 @@ export type TrainingNextHopView = {
   summary?: string;
 };
 
-export function asRecord(value: unknown): Record<string, unknown> | undefined {
-  return value && typeof value === 'object' ? (value as Record<string, unknown>) : undefined;
-}
-
-export function asNonEmptyString(value: unknown): string | undefined {
-  return typeof value === 'string' && value.trim() ? value.trim() : undefined;
-}
-
-export function asNumber(value: unknown): number | undefined {
-  return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
-}
+export { asNonEmptyString, asNumber, asRecord };
 
 export function buildMemorySummaryQueryPath(workspaceId: string, sessionId?: string): string {
   const params = new URLSearchParams();

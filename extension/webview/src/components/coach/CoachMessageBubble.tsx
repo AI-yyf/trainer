@@ -1,7 +1,6 @@
 import { memo,useEffect,useRef,useState,type ReactNode } from "react";
 import { resolveCopy } from "../../lib/i18n/copy";
 import { viewLabels } from "../../lib/viewLabels";
-import { CoachReply } from "../../templates/CoachReply";
 
 import { TrainerIconBase } from "../icons/TrainerIconBase";
 
@@ -106,8 +105,8 @@ import {
   resolveNextStepConfirmationOwner,
   statusNextStepPartIndex,
 } from "../../lib/nextStepConfirmation";
-import { useOpenFileReference,type FileReference } from "../../lib/fileReference";
-import { describeFileReference,fileReferenceTitle,formatTrailDuration } from "../../../../../shared/src/fileReference";
+import { useOpenFileReference } from "./MessageRichContent";
+import { describeFileReference, fileReferenceTitle, formatTrailDuration, type FileReference } from "../../../../../shared/src/fileReference";
 import { branchCopy } from "../../lib/i18n/segments/branchCopy";
 import { currentTrainerStage } from "../../lib/trainerStage";
 import type { ComposerLanguage,ConversationMessage,ResourceRecord } from "../../lib/types";
@@ -135,7 +134,7 @@ export type CoachMessageAction =
   | "set-goal"
   | "retry";
 
-export interface CoachMessageBubbleProps {
+interface CoachMessageBubbleProps {
   message: ConversationMessage;
   className?: string;
   userLabel?: string;
@@ -730,8 +729,8 @@ function CoachMessageBubbleImpl({
         </div>
       ) : null}
 
-      <CoachReply
-        body={(
+      <div data-template="CoachReply">
+        {(
       <div className="message-bubble__body">
         {liveStreamFromStore && streaming && message.role === "assistant" ? (
           headNote ? (
@@ -884,7 +883,7 @@ function CoachMessageBubbleImpl({
         )}
       </div>
         )}
-        evidence={hasSupplementMaterial ? (
+        {hasSupplementMaterial ? (
         shouldShowUserContextInline ? (
           <p className={`message-bubble__context ${message.role === "user" ? "message-bubble__context--user" : ""}`}>
             {supportDetails[0]}
@@ -895,8 +894,8 @@ function CoachMessageBubbleImpl({
           </div>
         )
       ) : null}
-        nextAction={isLatestAssistant ? null : primaryNextAction}
-        tools={showAssistantActions ? (
+        {isLatestAssistant ? null : primaryNextAction}
+        {showAssistantActions ? (
           <div className={`message-bubble__tools${moreOpen ? " is-menu-open" : ""}`}>
             <div className="message-bubble__quick-tools" role="group" aria-label={coachMessageBubbleCopy(language, "这条回复的快捷操作")}>
               <button
@@ -1081,7 +1080,7 @@ function CoachMessageBubbleImpl({
             </div>
           </div>
         ) : null}
-      />
+      </div>
       {!streaming && branchChildSessionId ? (
         <div className="message-bubble__branch" data-testid="message-branch">
           <button

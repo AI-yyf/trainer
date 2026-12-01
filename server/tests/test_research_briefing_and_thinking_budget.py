@@ -1,5 +1,5 @@
-"""Regression tests for research briefing loop isolation, dynamic workspace
-provider resolution, cross-loop client safety, and thinking output budgets.
+"""Regression tests for thinking output budgets, cross-loop client safety,
+and executed practice capability dimension evidence.
 """
 
 from __future__ import annotations
@@ -11,9 +11,7 @@ from typing import Any
 
 import pytest
 from fastapi import FastAPI
-from fastapi.testclient import TestClient
 
-from app.api.routes.research import build_research_router
 from app.api.training_skill_evidence import (
     _card_capability_dimension,
     record_executed_training_evidence,
@@ -27,9 +25,6 @@ from app.core.models import (
     TrainingCardCandidateSnapshot,
 )
 from app.llm.provider_service import ProviderService
-from app.research.briefing import ProviderRoleBriefing
-from app.research.models import AgentRole
-from app.research.service import ResearchOrchestratorService
 from tests.client_fixtures import build_client
 
 
@@ -141,128 +136,6 @@ def test_provider_service_recreates_client_across_different_event_loops(
     second = asyncio.run(grab_client())
     assert first is not second
     assert len(created_clients) == 2
-
-
-def test_provider_role_briefing_isolates_shared_provider_client_in_worker_thread(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    shared_service = ProviderService(config=_make_thinking_config(), api_key="sk-test")
-    closed_clients: list[int] = []
-    seen_max_tokens: list[int | None] = []
-
-    class FakeHttpClient:
-        def __init__(self, marker: int) -> None:
-            self.marker = marker
-
-        async def aclose(self) -> None:
-            closed_clients.append(self.marker)
-
-    def fake_get_client(self: ProviderService) -> FakeHttpClient:
-        if self._client is None:
-            self._client = FakeHttpClient(1 if self is shared_service else 2)
-        return self._client
-
-    async def fake_chat_completion(
-        self: ProviderService,
-        messages: list[dict[str, str]],
-        model: str | None = None,
-        temperature: float = 0.7,
-        max_tokens: int | None = None,
-    ) -> str:
-        seen_max_tokens.append(max_tokens)
-        self._get_client()
-        return "Grounded research briefing from isolated ephemeral client."
-
-    monkeypatch.setattr(ProviderService, "_get_client", fake_get_client)
-    monkeypatch.setattr(ProviderService, "chat_completion", fake_chat_completion)
-
-    async def run_check() -> tuple[str | None, bool, FakeHttpClient]:
-        main_client = shared_service._get_client()
-        briefing = ProviderRoleBriefing(shared_service)
-        result = await asyncio.to_thread(
-            briefing.brief,
-            role=AgentRole.RESEARCHER,
-            theme_title="Attention Scaling",
-            theme_description="Variance stabilization",
-            findings=["Var(q.k) = d_k"],
-            language="en-US",
-        )
-        assert shared_service._get_client() is main_client
-        return result, 1 not in closed_clients and 2 in closed_clients, main_client
-
-    brief_text, main_untouched_and_ephemeral_closed, _main_client = asyncio.run(run_check())
-    assert brief_text == "Grounded research briefing from isolated ephemeral client."
-    assert main_untouched_and_ephemeral_closed is True
-    assert seen_max_tokens == [8192]
-
-
-def test_research_router_resolves_workspace_scoped_provider_dynamically(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    brief_calls: list[str] = []
-
-    async def fake_chat_completion(
-        self: ProviderService,
-        messages: list[dict[str, str]],
-        model: str | None = None,
-        temperature: float = 0.7,
-        max_tokens: int | None = None,
-    ) -> str:
-        brief_calls.append(self._api_key or "")
-        return "Dynamic workspace provider briefing."
-
-    monkeypatch.setattr(ProviderService, "chat_completion", fake_chat_completion)
-
-    with build_client(tmp_path) as client:
-        app = client.app
-        assert isinstance(app, FastAPI)
-        runtime = app.state.runtime
-        assert getattr(runtime.research_service, "_role_briefing", None) is None
-
-        runtime.remember_workspace_provider(
-            "ws-dynamic-research",
-            _make_thinking_config(),
-            "sk-workspace-dynamic",
-        )
-
-        proj = client.post("/research/create", json={"title": "Dynamic Prep"}).json()["project"]
-        theme = client.post(
-            f"/research/{proj['id']}/theme",
-            json={"title": "Variance Scaling", "description": "Stability check"},
-        ).json()["theme"]
-        assert client.post(f"/research/{proj['id']}/theme/{theme['id']}/activate").status_code == 200
-        assert (
-            client.post(
-                f"/research/{proj['id']}/theme/{theme['id']}/thread",
-                json={"angle": "Dot-product variance"},
-            ).status_code
-            == 200
-        )
-        res = client.post(
-            f"/research/{proj['id']}/advance",
-            json={"theme_id": theme["id"]},
-        )
-        assert res.status_code == 200
-        assert brief_calls == ["sk-workspace-dynamic"]
-
-
-def test_build_research_router_with_custom_provider_resolver() -> None:
-    svc = ResearchOrchestratorService()
-    late_provider = ProviderService(config=_make_thinking_config(), api_key="")
-    router = build_research_router(
-        svc,
-        late_provider,
-        provider_resolver=lambda: late_provider if late_provider.has_usable_credential() else None,
-    )
-    app = FastAPI()
-    app.include_router(router)
-    late_provider._api_key = "sk-hot-swapped"
-    with TestClient(app) as tc:
-        proj = tc.post("/research/create", json={"title": "Resolver Test"}).json()["project"]
-        adv = tc.post(f"/research/{proj['id']}/advance", json={})
-        assert adv.status_code == 200
-    assert isinstance(getattr(svc, "_role_briefing", None), ProviderRoleBriefing)
 
 
 def test_card_capability_dimension_and_executed_practice_evidence(tmp_path: Path) -> None:

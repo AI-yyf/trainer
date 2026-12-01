@@ -2,8 +2,8 @@ import type { ProviderProtocol } from './models';
 import { normalizeProviderProtocol, providerProtocolFamily } from './providerProtocols';
 import { resolveEffectiveTokenBudgetProfile } from './smartTokenBudget';
 
-export type ProviderThinkingMode = 'disabled' | 'enabled' | 'auto';
-export type ProviderThinkingBudget = number | 'auto';
+type ProviderThinkingMode = 'disabled' | 'enabled' | 'auto';
+type ProviderThinkingBudget = number | 'auto';
 
 /** Protocol-neutral thinking intent stored in a profile. */
 export interface ProviderThinkingConfig {
@@ -60,14 +60,14 @@ export function normalizeProviderThinkingConfig(
   return normalized;
 }
 
-export interface ProviderThinkingEvidenceEntry {
+interface ProviderThinkingEvidenceEntry {
   name?: unknown;
   declared?: unknown;
   observed?: unknown;
   state?: unknown;
 }
 
-export interface ProviderThinkingNormalizationContext {
+interface ProviderThinkingNormalizationContext {
   protocol?: ProviderProtocol | string;
   model?: string;
   providerName?: string;
@@ -108,7 +108,7 @@ export interface ProviderThinkingNormalizationContext {
  * the profile flags, `provider.py:110`). Those are absence of evidence, not a
  * verdict.
  */
-export type ProviderThinkingSupport = 'supported' | 'unsupported' | 'unknown';
+type ProviderThinkingSupport = 'supported' | 'unsupported' | 'unknown';
 
 function thinkingEvidenceEntry(
   context: ProviderThinkingNormalizationContext,
@@ -174,7 +174,7 @@ export function providerThinkingMayEmit(
   return classifyProviderThinkingSupport(context) !== 'unsupported';
 }
 
-export interface ProviderThinkingNormalization {
+interface ProviderThinkingNormalization {
   config?: ProviderThinkingConfig;
   requestDefaults: Record<string, unknown>;
   migrated: boolean;
@@ -182,7 +182,7 @@ export interface ProviderThinkingNormalization {
   reason: 'emitted' | 'disabled' | 'unknown_model' | 'unsupported_protocol' | 'invalid';
 }
 
-export interface ProviderThinkingDescriptor {
+interface ProviderThinkingDescriptor {
   protocol: ProviderProtocol;
   kind: 'reasoning_effort' | 'thinking_budget' | 'gemini_thinking';
   config: ProviderThinkingConfig;
@@ -313,7 +313,7 @@ const ANTHROPIC_DEFAULT_THINKING_BUDGET = 4096;
 // anthropic, where {type:'disabled'} is the documented explicit-disable — so
 // the marker doubles as intent persistence and (on anthropic/gemini) the
 // correct wire shape.
-export function applyDisabledThinkingMarker(
+function applyDisabledThinkingMarker(
   target: Record<string, unknown>,
   protocol?: ProviderProtocol | string,
 ): void {

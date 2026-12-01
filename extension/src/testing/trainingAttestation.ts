@@ -6,19 +6,19 @@ import type { SidecarHttpClient } from '../core/httpClient';
 import type { SidecarProcessManager } from '../core/sidecarProcessManager';
 import type { TrainerHostState } from '../core/types';
 import { getRuntimeWorkspaceContext } from '../commands/workspaceContext';
-import type { RemoteVerificationArtifact } from '../../../shared/src/trainingVerification';
+import type { RemoteVerificationArtifact } from '../../../shared/src/remoteProtocol';
 
 /** Sidecar endpoint that records a trusted host-side training verification. */
-export const TRAINING_ATTESTATION_PATH = '/training/verification/attest';
+const TRAINING_ATTESTATION_PATH = '/training/verification/attest';
 
 /** Evidence source the sidecar treats as host-trusted for test-runner attestations. */
-export const TEST_RUNNER_EVIDENCE_SOURCE = 'test_runner';
+const TEST_RUNNER_EVIDENCE_SOURCE = 'test_runner';
 
 /** Hard cap for the tests_output echo so training ledgers stay small. */
 export const TEST_RUNNER_ATTESTATION_OUTPUT_LIMIT = 500;
 
 /** Whether a verification result reached the training ledger. */
-export type AttestationDeliveryOutcome = 'delivered' | 'undelivered';
+type AttestationDeliveryOutcome = 'delivered' | 'undelivered';
 
 /**
  * `not_arrived`: the request provably never reached the sidecar (pre-send
@@ -26,7 +26,7 @@ export type AttestationDeliveryOutcome = 'delivered' | 'undelivered';
  * double-record and is attempted once. `ambiguous`: timeout, lost response,
  * HTTP-level failure — the outcome is unknown, so no automatic resend.
  */
-export type AttestationDeliveryFailureKind = 'not_arrived' | 'ambiguous';
+type AttestationDeliveryFailureKind = 'not_arrived' | 'ambiguous';
 
 /**
  * Narrow slice of {@link CommandContext} the attestation flow needs. The
@@ -49,14 +49,14 @@ export interface TrainingAttestationRuntime {
 }
 
 /** A practice card that is currently live (selected and not yet closed out). */
-export interface LivePracticeCard {
+interface LivePracticeCard {
   cardId: string;
   cardTitle?: string;
   focusArea?: string;
 }
 
 /** Snake_case body the sidecar `POST /training/verification/attest` expects. */
-export interface TrainingVerificationAttestationBody {
+interface TrainingVerificationAttestationBody {
   card_id: string;
   passed: boolean;
   evidence_source: typeof TEST_RUNNER_EVIDENCE_SOURCE;
@@ -104,7 +104,7 @@ function asOptionalText(value: unknown): string | undefined {
  * closed out (fed back / archived / reviewed / skipped), or when the selected
  * card is a flash card — attestation only applies to practice cards.
  */
-export function resolveLivePracticeCard(hostState: TrainerHostState | undefined): LivePracticeCard | undefined {
+function resolveLivePracticeCard(hostState: TrainerHostState | undefined): LivePracticeCard | undefined {
   const trainingState = hostState?.bootstrap?.workspaceTrainingState;
   if (!trainingState) {
     return undefined;
@@ -195,7 +195,7 @@ export function buildTestRunAttestationBody(input: {
  * callers that fire-and-forget must attach a catch (see
  * {@link dispatchTestRunAttestation}).
  */
-export async function postTrainingVerificationAttestation(
+async function postTrainingVerificationAttestation(
   runtime: TrainingAttestationRuntime,
   body: TrainingVerificationAttestationBody,
 ): Promise<void> {
@@ -235,7 +235,7 @@ export function attestationIdempotencyKey(input: { cardId: string; runId: string
  * double-record and classifies as {@link AttestationDeliveryFailureKind}'s
  * `not_arrived` regardless of the status detail text.
  */
-export class AttestationNotArrivedError extends Error {
+class AttestationNotArrivedError extends Error {
   constructor(message: string) {
     super(message);
     this.name = 'AttestationNotArrivedError';
@@ -264,7 +264,7 @@ function errorCodeOf(error: unknown): string | undefined {
  * the single automatic resend; everything else stays ambiguous and is
  * surfaced instead.
  */
-export function classifyAttestationDeliveryFailure(error: unknown): AttestationDeliveryFailureKind {
+function classifyAttestationDeliveryFailure(error: unknown): AttestationDeliveryFailureKind {
   if (error instanceof AttestationNotArrivedError) {
     return 'not_arrived';
   }

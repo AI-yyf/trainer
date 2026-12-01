@@ -7,7 +7,7 @@ import * as vscode from 'vscode';
 import type { TrainerHostState } from './types';
 import { toBootstrapPayload } from './workbenchData';
 
-export type WorkbenchWebviewSurface = 'sidebar' | 'editor';
+type WorkbenchWebviewSurface = 'sidebar' | 'editor';
 
 export async function buildWorkbenchHtml(
   extensionContext: vscode.ExtensionContext,

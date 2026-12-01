@@ -22,7 +22,7 @@ export interface ChromiumBrowser {
   launchKind: 'mac-app' | 'executable';
 }
 
-export interface DetectBrowserOptions {
+interface DetectBrowserOptions {
   platform?: NodeJS.Platform;
   homeDir?: string;
   env?: NodeJS.ProcessEnv;
@@ -245,7 +245,7 @@ export function openBrowserExtensionsPage(
 }
 
 
-export interface LaunchBrowserWithExtensionOptions {
+interface LaunchBrowserWithExtensionOptions {
   extensionDir: string;
   profileDir: string;
   initialUrl?: string;

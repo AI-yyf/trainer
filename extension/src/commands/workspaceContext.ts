@@ -97,7 +97,7 @@ export function getRuntimeWorkspaceContext(
  * before committing the result. A slow fetch for workspace A must never
  * re-stamp its conversation/memory into workspace B after the user switches.
  */
-export type RuntimeIdentitySnapshot = {
+type RuntimeIdentitySnapshot = {
   generation: string | undefined;
   workspaceId: string;
   sessionId: string | undefined;

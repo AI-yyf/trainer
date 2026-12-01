@@ -53,7 +53,7 @@ function inBrowserPreviewEnvironment(): boolean {
   );
 }
 
-export interface CoachSettingsViewStateOptions {
+interface CoachSettingsViewStateOptions {
   /**
    * App-owned debounced persist trigger (`queueCoachSettingsSave`). The
    * setters below apply each change to the store immediately; App alone
@@ -62,7 +62,7 @@ export interface CoachSettingsViewStateOptions {
   onCoachSettingsMutated?: () => void;
 }
 
-export interface CoachSettingsViewState {
+interface CoachSettingsViewState {
   // §store facts
   provider: ProviderConfigView;
   backendConnectionState: "starting" | "connected" | "offline";
@@ -431,7 +431,7 @@ export function useCoachSettingsViewState({
  * store with the exact same helpers App uses, so both surfaces can never
  * drift). No copy changed — only the home of the two helpers.
  */
-export function learnerSignalLabel(
+function learnerSignalLabel(
   value: NonNullable<ReturnType<typeof useWorkbenchState.getState>["data"]["coachingState"]>["learnerSignal"] | undefined,
   language: ComposerLanguage,
 ): string {
@@ -480,7 +480,7 @@ export function formatReviewDueLabel(value: string | undefined, language: Compos
  * App's inline computation — and App keeps its own copies for the surfaces it
  * still owns (send gating, onboarding wizard, plan rail).
  */
-export interface CoachSettingsHostFacts {
+interface CoachSettingsHostFacts {
   /** Session-scoped settings identity (App parity: `settingsWorkspaceId`). */
   settingsWorkspaceId: string | undefined;
   /** Leftover-gated sandbox state (App parity: `liveSandboxState`). */

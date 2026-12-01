@@ -1,21 +1,21 @@
 import { normalizeProviderProtocol } from "./providerProtocols";
 import { stripHostLastTestSecrets } from "./hostLastTestGovernance";
 
-export type SettingsCapabilityName = "tools" | "streaming" | "thinking" | "vision";
+type SettingsCapabilityName = "tools" | "streaming" | "thinking" | "vision";
 
-export type SettingsLastTestScope = {
+type SettingsLastTestScope = {
   workspaceId?: string;
   providerProfileId?: string;
 };
 
-export type SettingsCapabilityEvidenceLike = {
+type SettingsCapabilityEvidenceLike = {
   name?: string;
   declared?: boolean;
   observed?: boolean | null;
   state?: string;
 };
 
-export type SettingsLastTestLike = {
+type SettingsLastTestLike = {
   workspaceId?: string;
   profileId?: string;
   providerProfileId?: string;
@@ -41,14 +41,14 @@ export type SettingsLastTestLike = {
   protocol?: string;
 };
 
-export type SettingsCapabilityTruth = {
+type SettingsCapabilityTruth = {
   toolsReady: boolean;
   streamingReady: boolean;
   thinkingReady: boolean;
   visionReady: boolean;
 };
 
-export type SettingsCapabilitySurfaceStatus =
+type SettingsCapabilitySurfaceStatus =
   | "never_tested"
   | "failed"
   | "unknown_protocol"

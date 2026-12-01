@@ -26,7 +26,7 @@ export function normalizeHostText(value: unknown): string | undefined {
 }
 
 /** The training-state fields that carry free text from the host. */
-export interface HostTrainingTextFields {
+interface HostTrainingTextFields {
   latestTrainingSubmode?: string;
   latestLearningFocusArea?: string;
   latestLearningFollowup?: string;

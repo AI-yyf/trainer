@@ -138,7 +138,7 @@ const PROJECT_CHIP_COPY: Record<
   },
 };
 
-export interface SidePanelProjectChipProps {
+interface SidePanelProjectChipProps {
   language: ComposerLanguage;
   status: SidePanelProjectsPayload;
   /** Ask the host which Trainer windows are open right now. */

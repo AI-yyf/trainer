@@ -12,7 +12,7 @@ const COPY: Record<ComposerLanguage, { title: string; evidence: string; open: st
   "pt-BR": { title: "Domínio", evidence: "{n} verificadas", open: "Detalhes" },
 };
 
-export interface InlineProgressCardProps {
+interface InlineProgressCardProps {
   language: ComposerLanguage;
   rows: LearningProgressRow[];
   evidenceCount: number;

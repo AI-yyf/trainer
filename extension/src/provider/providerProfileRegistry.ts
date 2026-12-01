@@ -2,7 +2,6 @@ import * as crypto from 'node:crypto';
 import * as vscode from 'vscode';
 
 import { SECRET_KEYS, STORAGE_KEYS } from '../core/constants';
-import { defaultProviderCredentialMode } from '../core/providerDefaults';
 import {
   defaultCapabilitiesForProtocol,
   defaultTaskBindingRequiredCapabilities,
@@ -14,7 +13,14 @@ import type {
   ProviderTaskBinding,
   ProviderRequestDefaults,
   ProviderConfig,
+  WorkspaceSnapshot,
 } from '../core/types';
+
+export function defaultProviderCredentialMode(
+  _workspace: Pick<WorkspaceSnapshot, 'remoteName' | 'isRemoteWorkspace'> | undefined,
+): ProviderCredentialMode {
+  return 'ui_proxy';
+}
 
 /**
  * Provider v2 Profile Registry
@@ -57,7 +63,7 @@ export interface ProviderProfileConfig {
   modelTokenLimits?: Record<string, { contextWindowTokens?: number; maxOutputTokens?: number }>;
 }
 
-export interface ProviderProfileSwitchHistoryEntry {
+interface ProviderProfileSwitchHistoryEntry {
   entryId: string;
   fromProfileId: string;
   toProfileId: string;

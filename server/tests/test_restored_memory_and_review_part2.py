@@ -31,7 +31,7 @@ from app.core.models import (
 )
 from app.main import create_app
 from app.memory.models import WeaknessRecord, utc_now
-from app.memory.review_queue import visible_review_queue_items
+from app.memory.review_scheduler import visible_review_queue_items
 from tests.client_fixtures import make_app_settings
 
 # ---------------------------------------------------------------------------

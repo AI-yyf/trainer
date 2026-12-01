@@ -1,4 +1,4 @@
-import type { StageMaterialItem } from './stageMaterials';
+import type { StageMaterialItem } from './models';
 import type { AffectState, CoachingState, EvaluationReport, GlobalPlan, GlobalPlanProjectLink, ImplementationGuide, LearnerState, LearningPlan, MemorySnapshot, PlanRuntimeStatus, PrincipleNote, ProviderConfig, ProjectAdaptationGuide, ProjectIdea, ProjectSourceSuggestion, TaskSpec, TeachingDecision, ToneDecision, UserProfile } from "./models";
 import type { ComposerLanguage } from "./types";
 import { providerQuotaRecovery } from "./providerStatus";
@@ -8,7 +8,7 @@ import {
   operationReliabilityLooksSuccessful,
 } from "./operationReliabilityGovernance";
 
-export type WorkbenchPanel = "coach" | "plan" | "settings";
+type WorkbenchPanel = "coach" | "plan" | "settings";
 
 export type CoachActionType =
   | "plan"
@@ -39,7 +39,7 @@ export type ChatMessage = {
   timestamp: string;
 };
 
-export type NextStepHintSource =
+type NextStepHintSource =
   | "agent_loop"
   | "coach_turn"
   | "active_thread"
@@ -50,9 +50,9 @@ export type NextStepHintSource =
   | "task"
   | "review";
 
-export type NextStepHintContinueIn = "coach" | "plan" | "training";
+type NextStepHintContinueIn = "coach" | "plan" | "training";
 
-export type NextStepHint = {
+type NextStepHint = {
   title: string;
   summary?: string;
   recommendedAction?: CoachActionType;
@@ -64,111 +64,7 @@ export type NextStepHint = {
   verification?: string[];
 };
 
-/**
- * Research compatibility surface
- *
- * These protocol types remain exported for legacy/internal research flows.
- * They are intentionally grouped away from the primary coach-first protocol
- * so the main reading path stays centered on coach / plan / task traffic.
- */
-
-export type ScheduleCadence = "daily" | "weekly" | "biweekly" | "monthly";
-
-export type AgentRole = "researcher" | "editor" | "critic" | "synthesizer";
-
-export type ThemeStatus = "planning" | "active" | "paused" | "completed";
-
-export type ThreadDepth = "shallow" | "medium" | "deep";
-
-/**
- * Kept for compatibility with older research scheduling payloads.
- */
-export type ResearchCheckpoint = {
-  id: string;
-  label: string;
-  due_date: string;
-  completed: boolean;
-};
-
-export type ResearchSchedule = {
-  start_date: string | null;
-  end_date: string | null;
-  cadence: ScheduleCadence | null;
-  checkpoints: ResearchCheckpoint[];
-};
-
-export type ResearchThread = {
-  id: string;
-  angle: string;
-  depth: ThreadDepth;
-  status: string;
-  findings_count: number;
-};
-
-export type ResearchTheme = {
-  id: string;
-  title: string;
-  description: string;
-  duration_weeks: number;
-  status: ThemeStatus;
-  schedule: ResearchSchedule;
-  threads: ResearchThread[];
-  artifacts_count: number;
-  created_at: string;
-  updated_at: string;
-};
-
-export type ThinkingEntry = {
-  id: string;
-  role: AgentRole;
-  question: string;
-  conclusion: string;
-  created_at: string;
-};
-
-export type AgentState = {
-  current_role: AgentRole;
-  thinking_log: ThinkingEntry[];
-  pending_questions: string[];
-  self_review_count: number;
-  current_iteration: number;
-  max_review_rounds: number;
-};
-
-export type ResearchApproval = {
-  id: string;
-  title: string;
-  description: string;
-  created_at: string;
-  agent_context: Record<string, unknown>;
-};
-
-/**
- * Compatibility-only gate shape for the older research workbench flow.
- */
-export type WorkbenchGate = {
-  messages: ChatMessage[];
-  /** Messages loaded from the requested workspace's persisted session. */
-  sessionHistoryRestored?: boolean;
-  pending_approvals: string[];
-  notifications: string[];
-};
-
-export type ResearchProject = {
-  id: string;
-  title: string;
-  description: string;
-  themes: ResearchTheme[];
-  agent_state: AgentState;
-  gate: WorkbenchGate;
-  active_themes_count: number;
-  created_at: string;
-  updated_at: string;
-};
-
-// End research compatibility surface
-
-export type WorkbenchSuggestedAction = {
+type WorkbenchSuggestedAction = {
   id: string;
   label: string;
   action: string;
@@ -204,24 +100,6 @@ export type WorkbenchSnapshot = {
   planRuntimeStatus?: PlanRuntimeStatus;
   suggestedActions?: WorkbenchSuggestedAction[];
   stageMaterials?: Record<string, StageMaterialItem[]>;
-};
-
-export type ViewNodeKind =
-  | "plan"
-  | "memory"
-  | "resource"
-  | "weakness"
-  | "review"
-  | "session";
-
-export type TreeNode = {
-  id: string;
-  kind: ViewNodeKind;
-  label: string;
-  description?: string;
-  collapsible?: boolean;
-  children?: TreeNode[];
-  command?: string;
 };
 
 export type SessionMessageRequest = {
@@ -269,7 +147,7 @@ export type ProviderTestRequest = {
 // Typed message parts
 // =============================================================================
 
-export const trainerMessagePartTypes = [
+const trainerMessagePartTypes = [
   "markdown",
   "code",
   "diff",
@@ -289,38 +167,38 @@ export const trainerMessagePartTypes = [
   "alert",
 ] as const;
 
-export type TrainerMessagePartType = (typeof trainerMessagePartTypes)[number];
+type TrainerMessagePartType = (typeof trainerMessagePartTypes)[number];
 
-export type MarkdownPart = {
+type MarkdownPart = {
   type: "markdown";
   content: string;
 };
 
-export type CodePart = {
+type CodePart = {
   type: "code";
   code: string;
   language?: string;
   path?: string;
 };
 
-export type DiffPart = {
+type DiffPart = {
   type: "diff";
   patch: string;
   language?: string;
 };
 
-export type MathPart = {
+type MathPart = {
   type: "math";
   tex: string;
   display?: boolean;
 };
 
-export type MermaidPart = {
+type MermaidPart = {
   type: "mermaid";
   source: string;
 };
 
-export type TablePart = {
+type TablePart = {
   type: "table";
   columns: string[];
   rows: Array<Array<string | number | boolean | null>>;
@@ -354,7 +232,7 @@ export type CitationPart = {
   currentContentHash?: string;
 };
 
-export type ToolCallPart = {
+type ToolCallPart = {
   type: "tool_call";
   id: string;
   name: string;
@@ -363,7 +241,7 @@ export type ToolCallPart = {
   step?: number;
 };
 
-export type ToolResultPart = {
+type ToolResultPart = {
   type: "tool_result";
   callId: string;
   name?: string;
@@ -389,7 +267,7 @@ export type TrainerToolActivity = {
   step?: number;
 };
 
-export type TrainerToolActivityUpdate = {
+type TrainerToolActivityUpdate = {
   id: string;
   name?: string;
   status: TrainerToolActivity["status"];
@@ -484,7 +362,7 @@ export type TrainerOperationMessage = {
   openInVsCode?: string;
 };
 
-export type ReasoningPart = {
+type ReasoningPart = {
   type: "reasoning";
   summary: string;
   detail?: string;
@@ -494,7 +372,7 @@ export type ReasoningPart = {
   verificationSteps?: string[];
 };
 
-export type CoachVisibleStatusPart = {
+type CoachVisibleStatusPart = {
   type: "coach_visible_status";
   status: "working" | "done" | "blocked" | "degraded";
   summary: string;
@@ -513,7 +391,7 @@ export type CoachVisibleStatusPart = {
   evidence?: string[];
 };
 
-export type TrainingCardPart = {
+type TrainingCardPart = {
   type: "training_card";
   cardId: string;
   cardType?: "practice" | "flash";
@@ -543,13 +421,13 @@ export type TrainingCardPart = {
   sourceChain?: string[];
 };
 
-export type PlanUpdatePart = {
+type PlanUpdatePart = {
   type: "plan_update";
   planId: string;
   changes: unknown[];
 };
 
-export type TestResultPart = {
+type TestResultPart = {
   type: "test_result";
   command: string;
   status: "pass" | "fail" | "unknown";
@@ -572,12 +450,12 @@ export type FilePreviewPart = {
   truncated?: boolean;
 };
 
-export type ChecklistPart = {
+type ChecklistPart = {
   type: "checklist";
   items: Array<{ label: string; done: boolean }>;
 };
 
-export type AlertPart = {
+type AlertPart = {
   type: "alert";
   level: "info" | "warn" | "error";
   title: string;
@@ -889,7 +767,7 @@ function hasRecoverableTrainerStreamingCompletion(state: TrainerStreamingState):
   );
 }
 
-export function buildTrainerStreamingCompletionMessage(
+function buildTrainerStreamingCompletionMessage(
   language: ComposerLanguage,
   payload: {
     tokens?: number;

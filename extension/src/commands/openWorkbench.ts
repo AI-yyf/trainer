@@ -2,6 +2,7 @@ import * as vscode from 'vscode';
 
 import type { CommandContext } from '../core/commandContext';
 import { COMMAND_IDS } from '../core/constants';
+import { normalizeWorkbenchPanelView } from '../core/workbenchPanel';
 import type { CommandExecutionResult } from '../core/types';
 
 export async function openWorkbenchCommand(context: CommandContext): Promise<CommandExecutionResult> {
@@ -35,5 +36,24 @@ export async function openWorkbenchCommand(context: CommandContext): Promise<Com
   return {
     ok: true,
     message: 'Trainer coach sidebar opened.',
+  };
+}
+
+export async function openViewInEditorCommand(
+  context: CommandContext,
+  payload?: unknown,
+): Promise<CommandExecutionResult> {
+  const rawView = payload && typeof payload === 'object' ? (payload as { view?: unknown }).view : undefined;
+  const view = normalizeWorkbenchPanelView(rawView) ?? 'coach';
+  if (!context.workbench.openInEditor) {
+    return {
+      ok: false,
+      message: 'Trainer cannot open an editor panel in this host.',
+    };
+  }
+  await context.workbench.openInEditor(view);
+  return {
+    ok: true,
+    message: 'Trainer opened the view full width in an editor tab.',
   };
 }

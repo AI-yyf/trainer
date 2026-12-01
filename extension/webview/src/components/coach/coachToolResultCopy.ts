@@ -75,7 +75,7 @@ export function resolveCoachToolResultCopy(language: ComposerLanguage): CoachToo
   return copy[language] ?? copy["en-US"];
 }
 
-export function safeCoachResultText(value: unknown, maxLength = 120): string | undefined {
+function safeCoachResultText(value: unknown, maxLength = 120): string | undefined {
   if (typeof value !== "string") {
     return undefined;
   }

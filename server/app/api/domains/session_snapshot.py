@@ -54,8 +54,13 @@ from ...llm.turn_grounding import (
 from .._helpers import (
     localized_text,
 )
-from .common import display_focus_label, structured_suggested_actions, summarize_review_queue
-from .constants import GROUNDING_MEMORY_PROVENANCE_CACHE_KEY, GUIDED_LANE_SCENARIOS
+from .common import (
+    GROUNDING_MEMORY_PROVENANCE_CACHE_KEY,
+    GUIDED_LANE_SCENARIOS,
+    display_focus_label,
+    structured_suggested_actions,
+    summarize_review_queue,
+)
 from .guided_focus import (
     continuation_step_needs_local_repair,
     extract_lane_continuation_step,
@@ -118,7 +123,7 @@ def current_snapshot(domain: DomainState, session_id: str | None = None, workspa
     )
     # Hydration may rebuild card routing; a recovered runtime step remains
     # authoritative for the visible training next hop.
-    from ...pedagogy.smalltalk import is_bogus_smalltalk_step
+    from ...pedagogy.turn_decision import is_bogus_smalltalk_step
 
     workspace = snapshot.memory.workspace if snapshot.memory is not None else {}
     runtime_record = workspace.get("latest_plan_runtime") if isinstance(workspace, dict) else None
@@ -1001,7 +1006,7 @@ def hydrate_snapshot(domain: DomainState,
         "userRelationshipMaturity": continuity_probe["maturity_tier"],
         "topicThreadState": continuity_probe["topic_thread_state"],
     }
-    from ...pedagogy.stage_material_state import stage_material_state
+    from ...pedagogy.stage_material_composer import stage_material_state
 
     snapshot.stage_materials = stage_material_state(
         snapshot.plan,

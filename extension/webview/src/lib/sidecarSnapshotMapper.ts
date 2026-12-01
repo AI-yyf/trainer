@@ -8,11 +8,7 @@ import {
 import { createNeutralBootstrapData } from "./neutralBootstrap";
 import type { BootstrapData } from "./types";
 
-export type {
-  BrowserTabLiveSummary,
-  MapSidecarSnapshotOptions,
-  RedactedWorkspaceProviderSummary,
-};
+export type { BrowserTabLiveSummary, RedactedWorkspaceProviderSummary };
 
 /**
  * Maps a real Sidecar `/browser/chat/bootstrap` (or SSE inline `snapshot`)

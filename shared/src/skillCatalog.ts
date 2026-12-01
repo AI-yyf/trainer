@@ -38,13 +38,13 @@ export interface TrainerSkillCatalogItem {
   when?: (context: TrainerSkillContext) => boolean;
 }
 
-export interface TrainerSkillSource {
+interface TrainerSkillSource {
   repo: string;
   license: string;
   note: string;
 }
 
-export type TrainerSkillText = Partial<Record<ComposerLanguage, string>>;
+type TrainerSkillText = Partial<Record<ComposerLanguage, string>>;
 
 export function resolveTrainerSkillText(
   value: TrainerSkillText | undefined,
@@ -844,7 +844,7 @@ function scoreSkill(skill: TrainerSkillCatalogItem, normalizedQuery: string): nu
 // pasting that blob back.
 // ---------------------------------------------------------------------------
 
-export const TRAINER_SKILL_SHARE_TYPE = "trainer_skill_share";
+const TRAINER_SKILL_SHARE_TYPE = "trainer_skill_share";
 export const TRAINER_CUSTOM_SKILL_LIMIT = 24;
 
 export interface TrainerCustomSkill {
@@ -926,7 +926,7 @@ export function normalizeTrainerCustomSkills(raw: unknown): TrainerCustomSkill[]
  * Project a custom skill into the catalog item shape the composer already
  * understands. Custom skills always stream their prompt as a coach message.
  */
-export function customSkillToCatalogItem(skill: TrainerCustomSkill): TrainerSkillCatalogItem {
+function customSkillToCatalogItem(skill: TrainerCustomSkill): TrainerSkillCatalogItem {
   return {
     id: skill.id,
     trigger: skill.trigger,

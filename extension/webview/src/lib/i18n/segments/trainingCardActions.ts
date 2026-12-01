@@ -5,16 +5,16 @@
  * statically without pinning the whole TrainingWorkbenchView into the first
  * bundle — the view itself is lazy (§十四).
  */
-import type { TrainingCardStatus } from "../../../../../../shared/src/trainingCardRouting";
+import type { TrainingCardStatus } from "../../../../../../shared/src/trainingExecutionGovernance";
 import type { ComposerLanguage } from "../../types";
 
-export type TrainingCardGrade = "again" | "hard" | "good" | "easy";
+type TrainingCardGrade = "again" | "hard" | "good" | "easy";
 
-export type TrainingComposerCardCommand =
+type TrainingComposerCardCommand =
   | { kind: "skip" }
   | { kind: "grade"; grade: TrainingCardGrade };
 
-export type CardStatusTransition = (
+type CardStatusTransition = (
   cardId: string,
   newStatus: TrainingCardStatus,
   reason?: string,

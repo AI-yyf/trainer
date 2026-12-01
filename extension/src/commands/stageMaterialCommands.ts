@@ -1,6 +1,6 @@
 import type { CommandContext } from '../core/commandContext';
 import type { CommandExecutionResult, StageMaterialItem } from '../core/types';
-import { normalizeStageMaterials } from '../../../shared/src/stageMaterials';
+import { normalizeStageMaterials } from '../../../shared/src/models';
 import { getRuntimeWorkspaceId } from './workspaceContext';
 
 function readNonEmptyString(value: unknown): string {

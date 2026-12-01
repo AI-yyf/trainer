@@ -381,7 +381,7 @@ function scrubChildren(
   }
 }
 
-export interface MermaidDomAdapter {
+interface MermaidDomAdapter {
   /** Parse markup as an SVG document and return its root element, or null. */
   parseSvgRoot(markup: string): Element | null;
   serialize(element: Element): string;

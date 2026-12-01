@@ -10,7 +10,7 @@ import type { ComposerLanguage } from "../../types";
  * are positional slots and the en-US "{s}" slot keeps the historical plural
  * marker (empty for singular counts).
  */
-export const COACH_MESSAGE_BUBBLE_TEXT: Record<string, Record<string, string>> = {
+const COACH_MESSAGE_BUBBLE_TEXT: Record<string, Record<string, string>> = {
   "正在核对上下文…": {
     "en-US": "Checking context…",
     "es-ES": "Comprobando el contexto…",

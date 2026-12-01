@@ -50,7 +50,7 @@ export function webviewStateStorageKey(workspaceId: string): string {
     : WEBVIEW_STATE_STORAGE_KEY;
 }
 
-export function sessionStorageKey(workspaceId: string): string {
+function sessionStorageKey(workspaceId: string): string {
   const cleaned = String(workspaceId || "").trim();
   return cleaned && cleaned !== "browser-workspace"
     ? `${SESSION_STORAGE_KEY}:${cleaned}`
@@ -367,7 +367,7 @@ function resolveCurrentLanguage(persisted: PersistedWorkbenchState | undefined):
   return "en-US";
 }
 
-export interface ChromeSidePanelPlatformAdapter {
+interface ChromeSidePanelPlatformAdapter {
   storageGet?: (defaults: Record<string, unknown>) => Promise<Record<string, unknown>>;
   storageSet?: (items: Record<string, unknown>) => Promise<void>;
   sendRuntimeMessage?: (message: Record<string, unknown>) => Promise<Record<string, unknown>>;
@@ -375,7 +375,7 @@ export interface ChromeSidePanelPlatformAdapter {
   fetchFn?: typeof fetch;
 }
 
-export interface CreateChromeSidePanelTransportOptions {
+interface CreateChromeSidePanelTransportOptions {
   initialPersistedState?: PersistedWorkbenchState;
   platform?: ChromeSidePanelPlatformAdapter;
   enableEventStream?: boolean;

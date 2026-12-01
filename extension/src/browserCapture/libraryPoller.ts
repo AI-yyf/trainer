@@ -8,14 +8,14 @@ import { BROWSER_CAPTURE } from '../core/constants';
  * fallback safety net and skips every tick while SSE is actively connected.
  */
 
-export interface BrowserLibraryRevision {
+interface BrowserLibraryRevision {
   workspaceId: string;
   requestedWorkspaceId: string;
   count: number;
   revision: string;
 }
 
-export interface BrowserLibraryPollerOptions {
+interface BrowserLibraryPollerOptions {
   getSidecarPort: () => number | undefined;
   isWorkbenchVisible: () => boolean;
   getWorkspaceId: () => string;
@@ -29,7 +29,7 @@ export interface BrowserLibraryPollerOptions {
   clearIntervalFn?: (timer: ReturnType<typeof setInterval>) => void;
 }
 
-export type BrowserLibraryPollState =
+type BrowserLibraryPollState =
   | 'idle'
   | 'hidden'
   | 'no-sidecar'
@@ -38,7 +38,7 @@ export type BrowserLibraryPollState =
   | 'changed'
   | 'error';
 
-export interface BrowserLibraryPollResult {
+interface BrowserLibraryPollResult {
   state: BrowserLibraryPollState;
   workspaceId?: string;
   count?: number;

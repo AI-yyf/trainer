@@ -14,7 +14,7 @@ import time
 from collections.abc import AsyncIterator, Awaitable, Callable
 from typing import TYPE_CHECKING, Any, cast
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import StreamingResponse
 
 from ...core.models import (
@@ -28,16 +28,14 @@ from ...core.workspace_live_identity import is_formal_plan_live_for_fill
 from ...llm.coaching_replies import preserve_streamed_reply_prefix
 from ...llm.provider.service_support import has_successful_agent_tool_result
 from ...llm.provider_service import ProviderService, redact_provider_error
-from ...llm.stream_agent_metadata import merge_stream_agent_metadata
 from ...resources.research_brief import preparation_requested
 from .._helpers import normalized_object_mapping
-from ..domains.coach_context import resolve_coach_turn, with_runtime_coach_context
+from ..domains.coach_context import with_runtime_coach_context
 from ..domains.common import (
     build_resume_thread_text,
     describe_request_attachment_delivery,
     normalize_attachment_delivery_payload,
 )
-from ..domains.evaluation import update_snapshot_plan_from_turn
 from ..domains.grounding import (
     apply_grounding_decision,
     formal_plan_commit_tool_succeeded,
@@ -68,10 +66,12 @@ from ..domains.session_snapshot import hydrate_snapshot, persist_turn_reflection
 from ..domains.session_turn import (
     build_session_response,
     execute_turn,
-    honest_unusable_provider_stream,
+    prepare_request_defaults_and_profile,
+    resolve_and_prepare_coach_turn,
 )
 from ..domains.state import CoachTurnPayload, scoped_turn_memory_cache, turn_memory_snapshot
 from ..domains.stream_ops import (
+    attach_operation_reliability,
     build_conversation_history,
     coach_turn_mapping,
     extract_coach_turn_payload,
@@ -85,15 +85,8 @@ from ..domains.stream_ops import (
 )
 from ..domains.training import (
     answer_mode_preference_for_persistence,
-    profile_with_teaching_style,
-    request_with_workspace_defaults,
-    resolved_profile,
-    workspace_preferences,
 )
 from ..domains.training_activation import (
-    build_guided_training_visible_fallback,
-    guarantee_guided_learn_first_training_card,
-    should_bypass_agent_loop_for_guided_training,
     sync_live_selected_training_card_snapshot,
 )
 from ..domains.turn_metadata import (
@@ -118,7 +111,6 @@ from ..domains.workspace import (
 from ..router_support import (
     _normalize_resource_turn_request,
     _resolve_agent_loop_enabled,
-    register_request_workspace_path,
 )
 from ..routes.resources import PrepareResearchTurn
 from ..runtime import SessionState, TrainerRuntime
@@ -128,6 +120,7 @@ from ..turn_runtime import (
     StreamPublishFn,
     TurnRuntime,
 )
+from .core_evaluation import update_snapshot_plan_from_turn
 from .core_sessions import SessionMessageHandler
 from .core_shared import (
     _schedule_background_tail,
@@ -139,6 +132,37 @@ if TYPE_CHECKING:
     from .core import CoreRouteDeps
 
 logger = logging.getLogger(__name__)
+
+
+def merge_stream_agent_metadata(
+    prepared: dict[str, Any], live: dict[str, Any], *, preserve_failure: bool = False,
+) -> dict[str, Any]:
+    """Merge live agent evidence without losing it to preparation metadata."""
+    merged = {**prepared, **live}
+    if preserve_failure:
+        merged.update(prepared)
+    else:
+        for key, value in live.items():
+            if value is None and key in prepared:
+                merged[key] = prepared[key]
+    events: list[dict[str, Any]] = []
+    seen: set[tuple[str, str, str, str]] = set()
+    for source in (prepared, live):
+        for event in source.get("tool_events") or []:
+            if not isinstance(event, dict):
+                continue
+            identity = (
+                str(event.get("type") or ""),
+                str(event.get("id") or ""),
+                str(event.get("name") or ""),
+                str(event.get("step") or ""),
+            )
+            if identity not in seen:
+                seen.add(identity)
+                events.append(dict(event))
+    merged["tool_events"] = events
+    merged["steps"] = live.get("steps") or prepared.get("steps") or []
+    return merged
 
 
 def _make_stream_cancelled_checker(
@@ -640,30 +664,18 @@ async def _finalize_and_build_stream_response(
         )
         state.snapshot.memory = turn_memory_snapshot(runtime, workspace_id, refresh=True)
         state.snapshot.profile = runtime.memory_service.effective_profile(workspace_id) or profile
-        if include_file_in_hydrate:
-            hydrate_snapshot(
-                core.domain,
-                state.snapshot,
-                response_language=request.response_language,
-                answer_mode=request.answer_mode or (profile.answer_policy if profile else None),
-                scenario=scenario,
-                learner_signal=learner_signal,
-                message=request.message,
-                current_file=request.current_file,
-                active_view=request.active_view,
-                session_workspace_id=workspace_id,
-            )
-        else:
-            hydrate_snapshot(
-                core.domain,
-                state.snapshot,
-                response_language=request.response_language,
-                answer_mode=request.answer_mode or (profile.answer_policy if profile else None),
-                scenario=scenario,
-                learner_signal=learner_signal,
-                message=request.message,
-                session_workspace_id=workspace_id,
-            )
+        hydrate_snapshot(
+            core.domain,
+            state.snapshot,
+            response_language=request.response_language,
+            answer_mode=request.answer_mode or (profile.answer_policy if profile else None),
+            scenario=scenario,
+            learner_signal=learner_signal,
+            message=request.message,
+            current_file=request.current_file if include_file_in_hydrate else None,
+            active_view=request.active_view if include_file_in_hydrate else None,
+            session_workspace_id=workspace_id,
+        )
         if pre_build_hook is not None:
             pre_build_hook(coach_turn_data)
         built = build_session_response(
@@ -1002,49 +1014,16 @@ async def _run_coach_lane_stream(
         list[dict[str, object]],
     ]:
         state.snapshot.memory = turn_memory_snapshot(runtime, state.workspace_id)
-        resolved_turn: CoachTurnPayload = resolve_coach_turn(
-            core.domain,
-            state=state,
-            profile=profile,
-            request=request,
-            message=request.message,
-            coaching_service=coaching_service,
-            current_task=state.snapshot.current_task,
-            current_plan=state.snapshot.plan,
-            current_evaluation=state.snapshot.evaluation,
-        )
-        resolved_scenario = str(resolved_turn.get("scenario") or "general")
-        if guarantee_guided_learn_first_training_card(
-            runtime,
-            workspace_id=state.workspace_id,
-            scenario=str(resolved_turn["scenario"] or ""),
-            message=request.message,
-            current_file=request.current_file,
-            response_language=request.response_language,
-            active_thread=state.snapshot.memory.active_thread,
-            requested_answer_mode=raw_requested_answer_mode,
-            saved_answer_mode=saved_answer_mode,
-            profile=profile,
-        ):
-            state.snapshot.memory = turn_memory_snapshot(runtime, state.workspace_id, refresh=True)
-        prefers_local = should_bypass_agent_loop_for_guided_training(
-            runtime,
-            workspace_id=state.workspace_id,
-            scenario=str(resolved_turn["scenario"] or resolved_scenario),
-            message=request.message,
-            active_view=request.active_view,
-            requested_answer_mode=raw_requested_answer_mode,
-            saved_answer_mode=saved_answer_mode,
-            profile=profile,
-        )
-        local_reply = (
-            build_guided_training_visible_fallback(
-                runtime,
-                workspace_id=state.workspace_id,
-                response_language=request.response_language,
+        resolved_turn, resolved_scenario, prefers_local, local_reply = (
+            resolve_and_prepare_coach_turn(
+                core.domain,
+                state=state,
+                profile=profile,
+                request=request,
+                coaching_service=coaching_service,
+                raw_requested_answer_mode=raw_requested_answer_mode,
+                saved_answer_mode=saved_answer_mode,
             )
-            if prefers_local
-            else None
         )
         res_events = auto_resource_lookup_tool_events(
             dict(resolved_turn["coach_context"]),
@@ -1395,556 +1374,426 @@ def _stream_finish_kwargs(
     }
 
 
-def _register_session_message_stream_route(
-    router: APIRouter,
-    runtime: TrainerRuntime,
-    core: CoreRouteDeps,
+def _normalize_recovered_stream_payload(response_data: object) -> dict[str, object]:
+    response_payload = (
+        {str(key): value for key, value in response_data.items()}
+        if isinstance(response_data, dict)
+        else json_object_payload(response_data)
+    )
+    if "agent" not in response_payload and isinstance(response_payload.get("agent_meta"), dict):
+        response_payload["agent"] = response_payload["agent_meta"]
+    return response_payload
+
+
+async def honest_unusable_provider_stream(
+    domain: Any,
+    request: TurnRequest,
+    payload: dict[str, Any],
     *,
-    session_message_handler: SessionMessageHandler,
-) -> None:
-    """Register /session/message/stream."""
+    stream_id: str,
+    original_intent: str,
+    http_request: Request,
+    publish_complete: Callable[[dict[str, object]], dict[str, object]] | None = None,
+    fail_inflight: Callable[[BaseException], None] | None = None,
+) -> AsyncIterator[str]:
+    """Local honest completion: no model call, no invented objects, visible timeline."""
+    stream_committed = False
+    stream_failed = False
+    stream_singleflight_published = False
+    request_id = str(request.request_id or "").strip() or None
 
-    @router.post("/session/message/stream")
-    async def session_message_stream(payload: dict, http_request: Request) -> StreamingResponse:
-        with scoped_turn_memory_cache():
-            core.domain.stream_snapshot_fields.set(
-                "slim" if str(payload.get("fields") or "") == "slim" else "full"
-            )
-            stream_id = resolve_stream_id(payload)
-            request = SessionMessageRequest.model_validate(payload)
-            workspace_id = current_workspace_id(
-                runtime,
-                session_id=request.session_id,
-                workspace_id=request.workspace_id,
-            )
-            apply_host_workspace_trust_attestation(runtime, workspace_id, payload)
-            observe_goal_for_request(runtime, request, workspace_id)
-            state = runtime.ensure_session(request.session_id, workspace_id=workspace_id)
-            register_request_workspace_path(runtime, state.workspace_id, payload, request)
-            profile = resolved_profile(runtime, state.workspace_id)
-            raw_requested_answer_mode = str(
-                payload.get("answer_mode") or payload.get("answerMode") or ""
-            ).strip()
-            saved_answer_mode = str(
-                workspace_preferences(runtime, workspace_id).get("answer_mode") or ""
-            ).strip()
-            request = request_with_workspace_defaults(
-                runtime,
-                request,
-                workspace_id=workspace_id,
-                profile=profile,
-            )
-            profile = profile_with_teaching_style(profile, request.teaching_style)
-            turn_rt = TurnRuntime(runtime, core)
-            coaching_service = turn_rt.resolve_coaching_service(
-                payload,
-                workspace_id=state.workspace_id,
-                request=request,
-                prefer_session_provider=True,
-                ensure_ready=True,
-            )
-
-            request_id = str(request.request_id or "").strip()
-            request_key = (workspace_id, str(request.session_id or "").strip(), request_id)
-            publish_kwargs = _stream_finish_kwargs(
-                workspace_id=workspace_id,
-                session_id=str(request.session_id or ""),
-                request_id=request_id,
-                message=request.message,
-            )
-
-            def _publish_stream_session_response(
-                payload_map: dict[str, object],
-            ) -> dict[str, object]:
-                return turn_rt.publish_singleflight(
-                    request_key, payload_map, **publish_kwargs
-                )
-
-            def _fail_stream_session_singleflight(error: BaseException) -> None:
-                if request_id:
-                    turn_rt.fail_singleflight(
-                        request_key, error, default_message="session message failed"
-                    )
-
-            if request_id:
-                kind, cached_response, shared_future = turn_rt.claim_singleflight(request_key)
-                if kind in ("wait", "cached"):
-                    return StreamingResponse(
-                        turn_rt.build_singleflight_waiter_stream(
-                            kind=kind,
-                            cached_response=cached_response,
-                            shared_future=shared_future,
-                            stream_id=stream_id,
-                            request_id=request_id,
-                            workspace_id=workspace_id,
-                            session_id=request.session_id,
-                            message=request.message,
-                            request_key=request_key,
-                            coaching_service=coaching_service,
-                        ),
-                        media_type="text/event-stream",
-                    )
-
-            if coaching_service is not None:
-                runtime.adopt_request_provider_evidence(request, coaching_service)
-            if not provider_is_live_usable(runtime, coaching_service, payload):
-                turn_request = turn_request_from_stream_payload(payload, intent="coach")
-                core.domain.register_stream_cancellation(stream_id)
-                return StreamingResponse(
-                    honest_unusable_provider_stream(
-                        core.domain,
-                        turn_request,
-                        payload,
-                        stream_id=stream_id,
-                        original_intent="coach",
-                        http_request=http_request,
-                        publish_complete=_publish_stream_session_response if request_id else None,
-                        fail_inflight=_fail_stream_session_singleflight if request_id else None,
-                    ),
-                    media_type="text/event-stream",
-                )
-
-            try:
-                ensure_streaming_ready(runtime, coaching_service, request.response_language)
-                ensure_agent_tools_ready(runtime, request, coaching_service)
-                active_service = cast(ProviderService, coaching_service)
-                use_agent_stream = _resolve_agent_loop_enabled(
-                    request,
-                    active_service,
-                    stream=True,
-                    payload=payload,
-                )
-                attachment_delivery = describe_request_attachment_delivery(
-                    request,
-                    active_service,
-                    use_agent_loop=use_agent_stream,
-                )
-                attachments_payload = [a.model_dump() for a in request.attachments]
-                stream_recovery_requested = _stream_recovery_requested_for_turn(
-                    runtime, workspace_id=state.workspace_id, message=request.message
-                )
-            except BaseException as exc:
-                _fail_stream_session_singleflight(exc)
-                raise
-
-        stream_cancelled = _make_stream_cancelled_checker(
-            core,
+    async def _abort_fail_closed(
+        *,
+        error_detail: object | None = None,
+        status_code: int | None = None,
+    ) -> AsyncIterator[str]:
+        nonlocal stream_failed, stream_singleflight_published
+        stream_failed = True
+        failure_payload: dict[str, object] = attach_operation_reliability(
+            {},
+            phase="acked",
+            outcome="failure",
+            request_id=request_id,
+        )
+        if publish_complete is not None and not stream_singleflight_published:
+            failure_payload = publish_complete(failure_payload)
+            stream_singleflight_published = True
+        yield stream_status_event("failed", stream_id)
+        if error_detail is not None:
+            error_payload: dict[str, object] = {
+                "error": error_detail,
+                "stream_id": stream_id,
+                "terminal": True,
+            }
+            if status_code is not None:
+                error_payload["status_code"] = status_code
+            yield f"event: error\ndata: {json.dumps(error_payload)}\n\n"
+        yield stream_status_event("acked", stream_id)
+        yield sse_complete_frame(
+            domain,
+            tokens=0,
+            response_data=failure_payload,
             stream_id=stream_id,
-            http_request=http_request,
+            outcome="failure",
+            request_id=request_id,
+            provider_live_usable=False,
         )
 
-        async def _recover_session_stream() -> dict[str, object]:
-            nested_payload = dict(payload)
-            nested_payload["_skip_singleflight_claim"] = True
-            response_data = await session_message_handler(nested_payload)
-            response_payload = (
-                {str(key): value for key, value in response_data.items()}
-                if isinstance(response_data, dict)
-                else json_object_payload(response_data)
-            )
-            if "agent" not in response_payload and isinstance(
-                response_payload.get("agent_meta"),
-                dict,
-            ):
-                response_payload["agent"] = response_payload["agent_meta"]
-            return response_payload
-
-        async def _generate_session_stream() -> AsyncIterator[str]:
-            with scoped_turn_memory_cache():
-                st = StreamExecutionState(stream_started_at=time.perf_counter())
-                session_lock_cm = runtime.acquire_session_lock(state.session_id)
-                session_lock_entered = False
-                try:
-                    await session_lock_cm.__aenter__()
-                    session_lock_entered = True
-                    if await stream_cancelled():
-                        async for abort_frame in TurnRuntime.emit_abort_for_cancellation(
-                            core,
-                            st,
-                            stream_id=stream_id,
-                            request_id=request_id,
-                            publish_fn=_publish_stream_session_response,
-                        ):
-                            yield abort_frame
-                        return
-                    yield stream_status_event("preparing_context", stream_id)
-                    async for frame in _run_coach_lane_stream(
-                        runtime,
-                        core,
-                        st,
-                        state=state,
-                        profile=profile,
-                        request=request,
-                        workspace_id=workspace_id,
-                        coaching_service=active_service,
-                        use_agent_stream=use_agent_stream,
-                        attachment_delivery=attachment_delivery,
-                        attachments_payload=attachments_payload,
-                        stream_recovery_requested=stream_recovery_requested,
-                        raw_requested_answer_mode=raw_requested_answer_mode,
-                        saved_answer_mode=saved_answer_mode,
-                        stream_id=stream_id,
-                        request_id=request_id,
-                        stream_cancelled=stream_cancelled,
-                        publish_fn=_publish_stream_session_response,
-                        recover_plain_stream_fn=_recover_session_stream,
-                        synthesize_resume_thread=True,
-                        include_resume_thread_in_stream_meta=True,
-                        update_plan_on_turn=False,
-                    ):
-                        yield frame
-                except asyncio.CancelledError:
-                    logger.info("trainer_stream_cancelled", extra={"stream_id": stream_id})
-                    async for abort_frame in TurnRuntime.emit_abort_for_cancellation(
-                        core,
-                        st,
-                        stream_id=stream_id,
-                        request_id=request_id,
-                        publish_fn=_publish_stream_session_response,
-                    ):
-                        yield abort_frame
+    try:
+        yield stream_status_event("pending", stream_id)
+        yield stream_status_event("executing", stream_id)
+        try:
+            if domain.stream_cancellation_requested(stream_id):
+                async for _abort_frame in _abort_fail_closed():
+                    yield _abort_frame
+                return
+            try:
+                if await http_request.is_disconnected():
+                    async for _abort_frame in _abort_fail_closed():
+                        yield _abort_frame
                     return
-                except Exception as exc:
-                    logger.debug("Suppressed exception in core_streaming: %s", exc)
-                    async for abort_frame in TurnRuntime.emit_abort_fail_closed(
-                        core,
-                        st,
-                        stream_id=stream_id,
-                        request_id=request_id,
-                        publish_fn=_publish_stream_session_response,
-                        error_detail=redact_provider_error(
-                            exc,
-                            api_key=getattr(active_service, "_api_key", None),
-                        ),
-                    ):
-                        yield abort_frame
-                finally:
-                    if request_id and not st.stream_singleflight_published:
-                        turn_rt.fail_singleflight(
-                            request_key,
-                            RuntimeError(
-                                "session stream failed"
-                                if st.stream_failed
-                                else "session stream completed without publishing a payload"
-                            ),
-                        )
-                    finalize_stream_persistence(
-                        runtime,
-                        state=state,
-                        user_message=st.stream_user_message,
-                        stream_id=stream_id,
-                        committed=st.stream_committed,
-                        assistant_message_ids=st.stream_assistant_message_ids,
-                        stream_state=(
-                            "completed"
-                            if st.stream_committed
-                            else ("failed" if st.stream_failed else "interrupted")
-                        ),
-                    )
-                    core.domain.unregister_stream_cancellation(stream_id)
-                    if session_lock_entered:
-                        await session_lock_cm.__aexit__(None, None, None)
-
-        core.domain.register_stream_cancellation(stream_id)
-        return StreamingResponse(_generate_session_stream(), media_type="text/event-stream")
-
-
-def _register_turn_stream_route(
-    router: APIRouter,
-    runtime: TrainerRuntime,
-    core: CoreRouteDeps,
-    prepare_research_turn: PrepareResearchTurn,
-) -> None:
-    """Register /turn/stream."""
-
-    @router.post("/turn/stream")
-    async def turn_stream(payload: dict, http_request: Request) -> StreamingResponse:
-        with scoped_turn_memory_cache():
-            core.domain.stream_snapshot_fields.set(
-                "slim" if str(payload.get("fields") or "") == "slim" else "full"
-            )
-            stream_id = resolve_stream_id(payload)
-            parsed_request = TurnRequest.model_validate(payload)
-            reject_blank_coach_message(parsed_request)
-            request: TurnRequest = _normalize_resource_turn_request(parsed_request)
-            original_intent = parsed_request.intent
-            workspace_id = current_workspace_id(
-                runtime,
-                session_id=request.session_id,
-                workspace_id=request.workspace_id,
-            )
-            apply_host_workspace_trust_attestation(runtime, workspace_id, payload)
-            observe_goal_for_request(runtime, request, workspace_id)
-            state = runtime.ensure_session(request.session_id, workspace_id=workspace_id)
-            register_request_workspace_path(runtime, state.workspace_id, payload, request)
-            profile = resolved_profile(runtime, state.workspace_id)
-            raw_requested_answer_mode = str(
-                payload.get("answer_mode") or payload.get("answerMode") or ""
-            ).strip()
-            saved_answer_mode = str(
-                workspace_preferences(runtime, workspace_id).get("answer_mode") or ""
-            ).strip()
-            request_with_defaults = request_with_workspace_defaults(
-                runtime,
-                request,
-                workspace_id=workspace_id,
-                profile=profile,
-            )
-            if not isinstance(request_with_defaults, TurnRequest):
-                raise TypeError("Workspace defaults did not produce a TurnRequest.")
-            request = request_with_defaults
-            profile = profile_with_teaching_style(profile, request.teaching_style)
-            turn_rt = TurnRuntime(runtime, core)
-            coaching_service = turn_rt.resolve_coaching_service(
-                payload,
-                workspace_id=workspace_id,
-                request=request,
-                prefer_session_provider=False,
-                ensure_ready=True,
-            )
-
-            request_id = str(request.request_id or "").strip()
-            request_key = (workspace_id, str(request.session_id or "").strip(), request_id)
-            publish_kwargs = _stream_finish_kwargs(
-                workspace_id=workspace_id,
-                session_id=str(request.session_id or ""),
-                request_id=request_id,
-                message=request.message,
-            )
-
-            def _publish_stream_turn_response(
-                payload_map: dict[str, object],
-            ) -> dict[str, object]:
-                return turn_rt.publish_singleflight(
-                    request_key, payload_map, **publish_kwargs
-                )
-
-            def _fail_stream_turn_singleflight(error: BaseException) -> None:
-                if request_id:
-                    turn_rt.fail_singleflight(
-                        request_key, error, default_message="training turn failed"
-                    )
-
-            if request_id:
-                kind, cached_response, shared_future = turn_rt.claim_singleflight(request_key)
-                if kind in ("wait", "cached"):
-                    return StreamingResponse(
-                        turn_rt.build_singleflight_waiter_stream(
-                            kind=kind,
-                            cached_response=cached_response,
-                            shared_future=shared_future,
-                            stream_id=stream_id,
-                            request_id=request_id,
-                            workspace_id=workspace_id,
-                            session_id=request.session_id,
-                            message=request.message,
-                            request_key=request_key,
-                            coaching_service=coaching_service,
-                        ),
-                        media_type="text/event-stream",
-                    )
-
-            if coaching_service is not None:
-                runtime.adopt_request_provider_evidence(request, coaching_service)
-            if not provider_is_live_usable(runtime, coaching_service, payload):
-                core.domain.register_stream_cancellation(stream_id)
-                return StreamingResponse(
-                    honest_unusable_provider_stream(
-                        core.domain,
-                        request,
-                        payload,
-                        stream_id=stream_id,
-                        original_intent=original_intent,
-                        http_request=http_request,
-                        publish_complete=_publish_stream_turn_response if request_id else None,
-                        fail_inflight=_fail_stream_turn_singleflight if request_id else None,
-                    ),
-                    media_type="text/event-stream",
-                )
-
-            try:
-                ensure_streaming_ready(runtime, coaching_service, request.response_language)
-                ensure_agent_tools_ready(runtime, request, coaching_service)
-                active_service = cast(ProviderService, coaching_service)
-                use_agent_stream = _resolve_agent_loop_enabled(
-                    request,
-                    active_service,
-                    stream=True,
-                    payload=payload,
-                )
-                stream_recovery_requested = _stream_recovery_requested_for_turn(
-                    runtime, workspace_id=state.workspace_id, message=request.message
-                )
-            except BaseException as exc:
-                _fail_stream_turn_singleflight(exc)
-                raise
-
-        stream_cancelled = _make_stream_cancelled_checker(
-            core,
-            stream_id=stream_id,
-            http_request=http_request,
-        )
-
-        async def _recover_turn_coach_stream() -> dict[str, object]:
-            fallback_response, fallback_artifacts, _ = await execute_turn(
-                core.domain,
+            except RuntimeError:
+                pass
+            response, artifacts, _service = await execute_turn(
+                domain,
                 request,
                 payload,
                 stream=False,
             )
-            response_data = json_object_payload(fallback_response)
-            response_data["artifacts"] = fallback_artifacts
-            response_data["intent"] = original_intent
-            if "agent" not in response_data and isinstance(
-                response_data.get("agent_meta"),
-                dict,
+        except HTTPException as exc:
+            detail = exc.detail if isinstance(exc.detail, str) else str(exc.detail)
+            async for _abort_frame in _abort_fail_closed(
+                error_detail=redact_provider_error(detail),
+                status_code=exc.status_code,
             ):
-                response_data["agent"] = response_data["agent_meta"]
-            return response_data
+                yield _abort_frame
+            return
+        response_data = json_object_payload(response)
+        if artifacts:
+            response_data["artifacts"] = artifacts
+        response_data["intent"] = original_intent
+        response_data = attach_operation_reliability(
+            response_data,
+            phase="acked",
+            outcome="failure",
+            request_id=request_id,
+        )
+        reply_record = response_data.get("reply")
+        visible_content = (
+            str(reply_record.get("content") or "").strip()
+            if isinstance(reply_record, dict)
+            else ""
+        )
+        token_count = 0
+        if visible_content:
+            token_count = 1
+            yield f"data: {json.dumps({'chunk': visible_content})}\n\n"
+        yield stream_status_event("failed", stream_id)
+        yield stream_status_event("acked", stream_id)
+        stream_committed = True
+        if publish_complete is not None:
+            response_data = publish_complete(response_data)
+            stream_singleflight_published = True
+        yield sse_complete_frame(
+            domain,
+            tokens=token_count,
+            response_data=response_data,
+            stream_id=stream_id,
+            outcome="failure",
+            request_id=request_id,
+            provider_live_usable=False,
+        )
+    except asyncio.CancelledError:
+        async for _abort_frame in _abort_fail_closed():
+            yield _abort_frame
+        return
+    except GeneratorExit:
+        if not stream_committed and not stream_failed:
+            return
+        raise
+    except Exception as exc:
+        redacted = redact_provider_error(exc)
+        logger.warning("Stream aborted fail-closed due to error: %s", redacted)
+        async for _abort_frame in _abort_fail_closed(error_detail=redacted):
+            yield _abort_frame
+    finally:
+        if fail_inflight is not None and not stream_singleflight_published:
+            fail_inflight(
+                RuntimeError(
+                    "unusable provider stream failed"
+                    if stream_failed
+                    else "unusable provider stream completed without publishing a payload"
+                )
+            )
+        domain.unregister_stream_cancellation(stream_id)
 
-        async def _generate_turn_stream() -> AsyncIterator[str]:
-            with scoped_turn_memory_cache():
-                st = StreamExecutionState(stream_started_at=time.perf_counter())
-                resolved_state: SessionState = state
-                resolved_service: ProviderService = active_service
 
-                def _update_resolved(new_state: SessionState, new_service: ProviderService) -> None:
-                    nonlocal resolved_state, resolved_service
-                    resolved_state = new_state
-                    resolved_service = new_service
+async def _serve_streaming_turn(
+    runtime: TrainerRuntime,
+    core: CoreRouteDeps,
+    *,
+    payload: dict[str, Any],
+    http_request: Request,
+    parsed_request: SessionMessageRequest | TurnRequest,
+    original_intent: str,
+    prefer_session_provider: bool,
+    singleflight_fail_message: str,
+    stream_label: str,
+    recover_fn: Callable[[dict[str, Any], SessionMessageRequest | TurnRequest], Awaitable[dict[str, object]]],
+    turn_intent_route: bool,
+    prepare_research_turn: PrepareResearchTurn | None = None,
+) -> StreamingResponse:
+    with scoped_turn_memory_cache():
+        core.domain.stream_snapshot_fields.set(
+            "slim" if str(payload.get("fields") or "") == "slim" else "full"
+        )
+        stream_id = resolve_stream_id(payload)
+        workspace_id = current_workspace_id(
+            runtime,
+            session_id=parsed_request.session_id,
+            workspace_id=parsed_request.workspace_id,
+        )
+        apply_host_workspace_trust_attestation(runtime, workspace_id, payload)
+        observe_goal_for_request(runtime, parsed_request, workspace_id)
+        state = runtime.ensure_session(parsed_request.session_id, workspace_id=workspace_id)
+        request, profile, raw_requested_answer_mode, saved_answer_mode = (
+            prepare_request_defaults_and_profile(
+                runtime, parsed_request, payload, workspace_id=workspace_id
+            )
+        )
+        if turn_intent_route and not isinstance(request, TurnRequest):
+            raise TypeError("Workspace defaults did not produce a TurnRequest.")
+        turn_rt = TurnRuntime(runtime, core)
+        coaching_service = turn_rt.resolve_coaching_service(
+            payload,
+            workspace_id=state.workspace_id,
+            request=request,
+            prefer_session_provider=prefer_session_provider,
+            ensure_ready=True,
+        )
+        request_id = str(request.request_id or "").strip()
+        request_key = (workspace_id, str(request.session_id or "").strip(), request_id)
+        publish_kwargs = _stream_finish_kwargs(
+            workspace_id=workspace_id,
+            session_id=str(request.session_id or ""),
+            request_id=request_id,
+            message=request.message,
+        )
 
-                session_lock_cm = runtime.acquire_session_lock(state.session_id)
-                session_lock_entered = False
-                try:
-                    await session_lock_cm.__aenter__()
-                    session_lock_entered = True
-                    if await stream_cancelled():
-                        async for abort_frame in TurnRuntime.emit_abort_for_cancellation(
-                            core,
-                            st,
-                            stream_id=stream_id,
-                            request_id=request_id,
-                            publish_fn=_publish_stream_turn_response,
-                        ):
-                            yield abort_frame
-                        return
-                    yield stream_status_event("preparing_context", stream_id)
-                    if request.intent != "coach":
-                        async for frame in _run_non_coach_prepared_turn_stream(
-                            runtime,
-                            core,
-                            st,
-                            request=request,
-                            payload=payload,
-                            original_intent=original_intent,
-                            workspace_id=workspace_id,
-                            raw_requested_answer_mode=raw_requested_answer_mode,
-                            saved_answer_mode=saved_answer_mode,
-                            stream_id=stream_id,
-                            request_id=request_id,
-                            stream_cancelled=stream_cancelled,
-                            publish_fn=_publish_stream_turn_response,
-                            set_resolved_state=_update_resolved,
-                        ):
-                            yield frame
-                        return
+        def _publish_response(payload_map: dict[str, object]) -> dict[str, object]:
+            return turn_rt.publish_singleflight(request_key, payload_map, **publish_kwargs)
 
-                    coach_ws_id = current_workspace_id(
-                        runtime,
+        def _fail_singleflight(error: BaseException) -> None:
+            if request_id:
+                turn_rt.fail_singleflight(
+                    request_key, error, default_message=singleflight_fail_message
+                )
+
+        if request_id:
+            kind, cached_response, shared_future = turn_rt.claim_singleflight(request_key)
+            if kind in ("wait", "cached"):
+                return StreamingResponse(
+                    turn_rt.build_singleflight_waiter_stream(
+                        kind=kind,
+                        cached_response=cached_response,
+                        shared_future=shared_future,
+                        stream_id=stream_id,
+                        request_id=request_id,
+                        workspace_id=workspace_id,
                         session_id=request.session_id,
-                        workspace_id=request.workspace_id,
-                    )
-                    coach_service = cast(
-                        ProviderService, build_coaching_service(runtime, payload)
-                    )
-                    resolved_service = coach_service
-                    attachment_delivery = describe_request_attachment_delivery(
-                        request,
-                        coach_service,
-                        use_agent_loop=use_agent_stream,
-                    )
-                    attachments_payload = [a.model_dump() for a in request.attachments]
-                    async for frame in _run_coach_lane_stream(
+                        message=request.message,
+                        request_key=request_key,
+                        coaching_service=coaching_service,
+                    ),
+                    media_type="text/event-stream",
+                )
+
+        if coaching_service is not None:
+            runtime.adopt_request_provider_evidence(request, coaching_service)
+        if not provider_is_live_usable(runtime, coaching_service, payload):
+            unusable_req = (
+                request
+                if isinstance(request, TurnRequest)
+                else turn_request_from_stream_payload(payload, intent="coach")
+            )
+            core.domain.register_stream_cancellation(stream_id)
+            return StreamingResponse(
+                honest_unusable_provider_stream(
+                    core.domain,
+                    unusable_req,
+                    payload,
+                    stream_id=stream_id,
+                    original_intent=original_intent,
+                    http_request=http_request,
+                    publish_complete=_publish_response if request_id else None,
+                    fail_inflight=_fail_singleflight if request_id else None,
+                ),
+                media_type="text/event-stream",
+            )
+
+        try:
+            ensure_streaming_ready(runtime, coaching_service, request.response_language)
+            ensure_agent_tools_ready(runtime, request, coaching_service)
+            active_service = cast(ProviderService, coaching_service)
+            use_agent_stream = _resolve_agent_loop_enabled(
+                request,
+                active_service,
+                stream=True,
+                payload=payload,
+            )
+            attachment_delivery = describe_request_attachment_delivery(
+                request,
+                active_service,
+                use_agent_loop=use_agent_stream,
+            )
+            attachments_payload = [a.model_dump() for a in request.attachments]
+            stream_recovery_requested = _stream_recovery_requested_for_turn(
+                runtime, workspace_id=state.workspace_id, message=request.message
+            )
+        except BaseException as exc:
+            _fail_singleflight(exc)
+            raise
+
+    stream_cancelled = _make_stream_cancelled_checker(
+        core, stream_id=stream_id, http_request=http_request
+    )
+
+    async def _recover_plain() -> dict[str, object]:
+        return _normalize_recovered_stream_payload(await recover_fn(payload, request))
+
+    async def _generate_stream() -> AsyncIterator[str]:
+        with scoped_turn_memory_cache():
+            st = StreamExecutionState(stream_started_at=time.perf_counter())
+            resolved_state: SessionState = state
+            resolved_service: ProviderService = active_service
+
+            def _update_resolved(new_state: SessionState, new_service: ProviderService) -> None:
+                nonlocal resolved_state, resolved_service
+                resolved_state = new_state
+                resolved_service = new_service
+
+            session_lock_cm = runtime.acquire_session_lock(state.session_id)
+            session_lock_entered = False
+            try:
+                await session_lock_cm.__aenter__()
+                session_lock_entered = True
+                if await stream_cancelled():
+                    async for abort_frame in TurnRuntime.emit_abort_for_cancellation(
+                        core, st, stream_id=stream_id, request_id=request_id, publish_fn=_publish_response
+                    ):
+                        yield abort_frame
+                    return
+                yield stream_status_event("preparing_context", stream_id)
+                if turn_intent_route and isinstance(request, TurnRequest) and request.intent != "coach":
+                    async for frame in _run_non_coach_prepared_turn_stream(
                         runtime,
                         core,
                         st,
-                        state=resolved_state,
-                        profile=profile,
                         request=request,
-                        workspace_id=coach_ws_id,
-                        coaching_service=coach_service,
-                        use_agent_stream=use_agent_stream,
-                        attachment_delivery=attachment_delivery,
-                        attachments_payload=attachments_payload,
-                        stream_recovery_requested=stream_recovery_requested,
+                        payload=payload,
+                        original_intent=original_intent,
+                        workspace_id=workspace_id,
                         raw_requested_answer_mode=raw_requested_answer_mode,
                         saved_answer_mode=saved_answer_mode,
                         stream_id=stream_id,
                         request_id=request_id,
                         stream_cancelled=stream_cancelled,
-                        publish_fn=_publish_stream_turn_response,
-                        recover_plain_stream_fn=_recover_turn_coach_stream,
-                        synthesize_resume_thread=False,
-                        include_resume_thread_in_stream_meta=False,
-                        update_plan_on_turn=True,
-                        original_intent=original_intent,
-                        prepare_research_turn=prepare_research_turn,
+                        publish_fn=_publish_response,
+                        set_resolved_state=_update_resolved,
                     ):
                         yield frame
-                except asyncio.CancelledError:
-                    logger.info("trainer_stream_cancelled", extra={"stream_id": stream_id})
-                    async for abort_frame in TurnRuntime.emit_abort_for_cancellation(
-                        core,
-                        st,
-                        stream_id=stream_id,
-                        request_id=request_id,
-                        publish_fn=_publish_stream_turn_response,
-                    ):
-                        yield abort_frame
                     return
-                except Exception as exc:
-                    logger.debug("Suppressed exception in core_streaming: %s", exc)
-                    async for abort_frame in TurnRuntime.emit_abort_fail_closed(
-                        core,
-                        st,
-                        stream_id=stream_id,
-                        request_id=request_id,
-                        publish_fn=_publish_stream_turn_response,
-                        error_detail=redact_provider_error(
-                            exc,
-                            api_key=getattr(resolved_service, "_api_key", None),
-                        ),
-                    ):
-                        yield abort_frame
-                finally:
-                    if request_id and not st.stream_singleflight_published:
-                        turn_rt.fail_singleflight(
-                            request_key,
-                            RuntimeError(
-                                "turn stream failed"
-                                if st.stream_failed
-                                else "turn stream completed without publishing a payload"
-                            ),
-                        )
-                    finalize_stream_persistence(
+
+                lane_ws_id = workspace_id
+                lane_service = active_service
+                lane_delivery = attachment_delivery
+                if turn_intent_route:
+                    lane_ws_id = current_workspace_id(
                         runtime,
-                        state=resolved_state,
-                        user_message=st.stream_user_message,
-                        stream_id=stream_id,
-                        committed=st.stream_committed,
-                        assistant_message_ids=st.stream_assistant_message_ids,
-                        stream_state=(
-                            "completed"
-                            if st.stream_committed
-                            else ("failed" if st.stream_failed else "interrupted")
+                        session_id=request.session_id,
+                        workspace_id=request.workspace_id,
+                    )
+                    lane_service = cast(ProviderService, build_coaching_service(runtime, payload))
+                    resolved_service = lane_service
+                    lane_delivery = describe_request_attachment_delivery(
+                        request, lane_service, use_agent_loop=use_agent_stream
+                    )
+                async for frame in _run_coach_lane_stream(
+                    runtime,
+                    core,
+                    st,
+                    state=resolved_state,
+                    profile=profile,
+                    request=request,
+                    workspace_id=lane_ws_id,
+                    coaching_service=lane_service,
+                    use_agent_stream=use_agent_stream,
+                    attachment_delivery=lane_delivery,
+                    attachments_payload=attachments_payload,
+                    stream_recovery_requested=stream_recovery_requested,
+                    raw_requested_answer_mode=raw_requested_answer_mode,
+                    saved_answer_mode=saved_answer_mode,
+                    stream_id=stream_id,
+                    request_id=request_id,
+                    stream_cancelled=stream_cancelled,
+                    publish_fn=_publish_response,
+                    recover_plain_stream_fn=_recover_plain,
+                    synthesize_resume_thread=not turn_intent_route,
+                    include_resume_thread_in_stream_meta=not turn_intent_route,
+                    update_plan_on_turn=turn_intent_route,
+                    original_intent=original_intent if turn_intent_route else None,
+                    prepare_research_turn=prepare_research_turn if turn_intent_route else None,
+                ):
+                    yield frame
+            except asyncio.CancelledError:
+                logger.info("trainer_stream_cancelled", extra={"stream_id": stream_id})
+                async for abort_frame in TurnRuntime.emit_abort_for_cancellation(
+                    core, st, stream_id=stream_id, request_id=request_id, publish_fn=_publish_response
+                ):
+                    yield abort_frame
+                return
+            except Exception as exc:
+                logger.debug("Suppressed exception in core_streaming: %s", exc)
+                async for abort_frame in TurnRuntime.emit_abort_fail_closed(
+                    core,
+                    st,
+                    stream_id=stream_id,
+                    request_id=request_id,
+                    publish_fn=_publish_response,
+                    error_detail=redact_provider_error(
+                        exc, api_key=getattr(resolved_service, "_api_key", None)
+                    ),
+                ):
+                    yield abort_frame
+            finally:
+                if request_id and not st.stream_singleflight_published:
+                    turn_rt.fail_singleflight(
+                        request_key,
+                        RuntimeError(
+                            f"{stream_label} failed"
+                            if st.stream_failed
+                            else f"{stream_label} completed without publishing a payload"
                         ),
                     )
-                    core.domain.unregister_stream_cancellation(stream_id)
-                    if session_lock_entered:
-                        await session_lock_cm.__aexit__(None, None, None)
+                finalize_stream_persistence(
+                    runtime,
+                    state=resolved_state,
+                    user_message=st.stream_user_message,
+                    stream_id=stream_id,
+                    committed=st.stream_committed,
+                    assistant_message_ids=st.stream_assistant_message_ids,
+                    stream_state=(
+                        "completed"
+                        if st.stream_committed
+                        else ("failed" if st.stream_failed else "interrupted")
+                    ),
+                )
+                core.domain.unregister_stream_cancellation(stream_id)
+                if session_lock_entered:
+                    await session_lock_cm.__aexit__(None, None, None)
 
-        core.domain.register_stream_cancellation(stream_id)
-        return StreamingResponse(_generate_turn_stream(), media_type="text/event-stream")
+    core.domain.register_stream_cancellation(stream_id)
+    return StreamingResponse(_generate_stream(), media_type="text/event-stream")
 
 
 def register_core_stream_routes(
@@ -1956,10 +1805,57 @@ def register_core_stream_routes(
     session_message_handler: SessionMessageHandler,
 ) -> None:
     """Register /session/message/stream and /turn/stream in exact historical order."""
-    _register_session_message_stream_route(
-        router,
-        runtime,
-        core,
-        session_message_handler=session_message_handler,
-    )
-    _register_turn_stream_route(router, runtime, core, prepare_research_turn)
+
+    @router.post("/session/message/stream")
+    async def session_message_stream(payload: dict, http_request: Request) -> StreamingResponse:
+        request = SessionMessageRequest.model_validate(payload)
+
+        async def _recover(req_payload: dict[str, Any], _req: SessionMessageRequest | TurnRequest) -> dict[str, object]:
+            nested_payload = {**req_payload, "_skip_singleflight_claim": True}
+            result = await session_message_handler(nested_payload)
+            return result if isinstance(result, dict) else json_object_payload(result)
+
+        return await _serve_streaming_turn(
+            runtime,
+            core,
+            payload=payload,
+            http_request=http_request,
+            parsed_request=request,
+            original_intent="coach",
+            prefer_session_provider=True,
+            singleflight_fail_message="session message failed",
+            stream_label="session stream",
+            recover_fn=_recover,
+            turn_intent_route=False,
+        )
+
+    @router.post("/turn/stream")
+    async def turn_stream(payload: dict, http_request: Request) -> StreamingResponse:
+        parsed_request = TurnRequest.model_validate(payload)
+        reject_blank_coach_message(parsed_request)
+        normalized = _normalize_resource_turn_request(parsed_request)
+
+        async def _recover(req_payload: dict[str, Any], req: SessionMessageRequest | TurnRequest) -> dict[str, object]:
+            assert isinstance(req, TurnRequest)
+            fallback_response, fallback_artifacts, _ = await execute_turn(
+                core.domain, req, req_payload, stream=False
+            )
+            response_data = json_object_payload(fallback_response)
+            response_data["artifacts"] = fallback_artifacts
+            response_data["intent"] = parsed_request.intent
+            return response_data
+
+        return await _serve_streaming_turn(
+            runtime,
+            core,
+            payload=payload,
+            http_request=http_request,
+            parsed_request=normalized,
+            original_intent=parsed_request.intent,
+            prefer_session_provider=False,
+            singleflight_fail_message="training turn failed",
+            stream_label="turn stream",
+            recover_fn=_recover,
+            turn_intent_route=True,
+            prepare_research_turn=prepare_research_turn,
+        )

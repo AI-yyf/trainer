@@ -1,8 +1,8 @@
 import type { Element } from "hast";
+import type { Break, Parent, Root, Text } from "mdast";
 import { cloneElement,createContext,Fragment,isValidElement,lazy,memo,Suspense,useContext,useEffect,useId,useMemo,useState,type ReactNode } from "react";
 
 import { normalizeLatexDelimiters } from "../../../../../shared/src/latexDelimiters";
-import { useOpenFileReference,type OpenFileReference } from "../../lib/fileReference";
 import {
   describeFileReference,
   fileReferenceTitle,
@@ -12,12 +12,43 @@ import {
 } from "../../../../../shared/src/fileReference";
 import { messageRichContentCopy } from "../../lib/i18n/segments/messageRichContentCopy";
 import { rehypeChatScripts } from "../../lib/rehypeChatScripts";
-import { remarkChatBreaks } from "../../lib/remarkChatBreaks";
 import { classifyImageUrl,describeRemoteImageHost,remoteImageLabels } from "../../lib/remoteImages";
 import type { ComposerLanguage } from "../../lib/types";
 import { MermaidBlock } from "./MermaidBlock";
 import { RichCodeBlock } from "./RichCodeBlock";
 import { resolveCodeBlockCopy } from "./codeBlockCopy";
+
+type OpenFileReference = (reference: FileReference) => void;
+
+export const FileReferenceOpenContext = createContext<OpenFileReference | undefined>(undefined);
+
+export function useOpenFileReference(): OpenFileReference | undefined {
+  return useContext(FileReferenceOpenContext);
+}
+
+function remarkChatBreaks() {
+  return (tree: Root): void => {
+    const visit = (node: Root | Parent): void => {
+      const children = node.children;
+      if (!Array.isArray(children)) return;
+      const next: Parent["children"] = [];
+      for (const child of children) {
+        if (child.type === "text" && child.value.includes("\n")) {
+          const parts = child.value.split("\n");
+          for (const [index, part] of parts.entries()) {
+            if (index > 0) next.push({ type: "break" } as Break);
+            if (part) next.push({ ...(child as Text), value: part });
+          }
+          continue;
+        }
+        visit(child as Parent);
+        next.push(child);
+      }
+      node.children = next;
+    };
+    visit(tree);
+  };
+}
 
 const ReactMarkdown = lazy(async () => {
   const module = await import("react-markdown");
@@ -346,7 +377,7 @@ function ImageLightbox({
   );
 }
 
-export function RichMarkdownImage({
+function RichMarkdownImage({
   src,
   alt,
   language,
@@ -676,7 +707,7 @@ function RichMarkdownRenderer({
   );
 }
 
-export interface MessageRichContentProps {
+interface MessageRichContentProps {
   body: string;
   language: ComposerLanguage;
   streaming?: boolean;

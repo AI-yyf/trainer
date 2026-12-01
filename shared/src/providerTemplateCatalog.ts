@@ -127,7 +127,7 @@ export const PROVIDER_TEMPLATE_GROUP_ORDER: readonly ProviderTemplateGroup[] = [
   'custom',
 ];
 
-export type ProviderTemplatePreset = {
+type ProviderTemplatePreset = {
   protocol: string;
   baseUrl: string;
   model: string;

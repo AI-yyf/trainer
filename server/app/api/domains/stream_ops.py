@@ -14,7 +14,6 @@ from ...core.models import (
     CoachTurnSummary,
     TurnRequest,
 )
-from ...llm.conversation_scope import composer_conversation_scope
 from .._helpers import (
     GBK_MOJIBAKE_FRAGMENTS,
     looks_like_mojibake_text,
@@ -26,7 +25,7 @@ from ..router_support import (
     _normalize_resource_turn_request,
 )
 from ..runtime import SessionState
-from .constants import (
+from .common import (
     _STREAM_STATUS_PHASES,
 )
 from .state import CoachTurnPayload
@@ -131,13 +130,8 @@ def build_conversation_history(
     drop_latest_user: bool = False,
     active_view: str | None = None,
 ) -> list[dict[str, str]]:
-    scope = composer_conversation_scope(active_view) if active_view else None
-    history_source = [
-        item
-        for item in messages
-        if not scope
-        or composer_conversation_scope((item.metadata or {}).get("active_view")) == scope
-    ]
+    _ = active_view
+    history_source = list(messages)
     if (
         drop_latest_user
         and history_source

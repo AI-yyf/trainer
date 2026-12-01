@@ -1,14 +1,14 @@
 import { describeWorkspaceAuthoritySummary } from "../../../../../../shared/src/workspaceAuthority";
 import { workspaceAuthoritySummaryCopy } from "../../../lib/i18n/segments/coachInlineText";
 import type { ComposerLanguage,WorkspaceAuthority } from "../../../lib/types";
-import { StatusPill } from "../../StatusPill";
+import { StatusPill } from "../../common/WorkbenchStateBlocks";
 
 
 function summaryCopy(language: ComposerLanguage) {
   return workspaceAuthoritySummaryCopy[language] ?? workspaceAuthoritySummaryCopy["en-US"];
 }
 
-export interface WorkspaceAuthoritySummaryProps {
+interface WorkspaceAuthoritySummaryProps {
   language: ComposerLanguage;
   authority?: WorkspaceAuthority | null;
   className?: string;

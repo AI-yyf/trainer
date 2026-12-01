@@ -9,8 +9,9 @@ const SCAN_TARGETS = [
   "extension/webview/src/lib/i18n",
   "extension/webview/src/components/learning",
   "extension/webview/src/components/training",
+  "extension/webview/src/components/common/WorkbenchStateBlocks.tsx",
+  "extension/webview/src/app/AppShell.tsx",
   "extension/webview/src/components/settings/settingsText.ts",
-  "extension/webview/src/templates/templateCopy.ts",
   "extension/webview/src/lib/chromeSidePanelTransport.ts",
 ];
 
@@ -40,7 +41,6 @@ const COPY_ONLY_BANNED_TERMS = [
 const COPY_TABLE_PATHS = [
   "extension/webview/src/lib/i18n",
   "extension/webview/src/components/settings/settingsText.ts",
-  "extension/webview/src/templates/templateCopy.ts",
   "extension/src/commands/hostCommandCopy.ts",
   "extension/src/commands/providerHostCopy.ts",
   "extension/webview/src/lib/chromeSidePanelTransport.ts",

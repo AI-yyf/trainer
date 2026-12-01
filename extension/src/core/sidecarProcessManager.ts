@@ -33,7 +33,7 @@ export interface ManagedDataFolderChangeResult {
     | 'skipped_nested_target';
 }
 
-export interface ManagedDataFolderConfigureOptions {
+interface ManagedDataFolderConfigureOptions {
   /**
    * Root migration and backup restore prepare a verified snapshot before the
    * data-folder pointer changes. Ordinary folder picking must never take over
@@ -44,7 +44,7 @@ export interface ManagedDataFolderConfigureOptions {
   copyExistingData?: boolean;
 }
 
-export interface ManagedDataRootScope {
+interface ManagedDataRootScope {
   rootId?: string;
   rootPath?: string;
   legacyWorkspaceFolder?: string;

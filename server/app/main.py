@@ -15,12 +15,9 @@ from starlette.responses import JSONResponse, Response
 
 from .api.admission import browse_only_rejection
 from .api.routers import build_router
-from .api.routes.insights import build_insights_router
-from .api.routes.research import build_research_router
+from .api.routes.core_training import build_training_handoff_router
 from .api.routes.skills import build_skills_router
-from .api.routes.telemetry import build_telemetry_router
 from .api.routes.training_attempts import build_training_attempts_router
-from .api.routes.training_handoff import build_training_handoff_router
 from .api.runtime import TrainerRuntime
 from .browser_bridge import BrowserBridgeService
 from .core.config import Settings
@@ -52,8 +49,8 @@ from .workspace.runtime_path_recovery import recover_runtime_paths
 
 def create_app(settings_override: Settings | AppSettings | None = None) -> FastAPI:
     settings = settings_override or Settings()
-    data_dir = settings.data_dir  # type: ignore[attr-defined]
-    database_path = settings.database_path  # type: ignore[attr-defined]
+    data_dir = settings.data_dir
+    database_path = settings.database_path
     data_dir.mkdir(parents=True, exist_ok=True)
 
     repository = TrainerRepository(database_path)
@@ -277,31 +274,10 @@ def create_app(settings_override: Settings | AppSettings | None = None) -> FastA
         allow_methods=["*"],
         allow_headers=["*"],
     )
-    def _resolve_research_provider():
-        for candidate in reversed(list(runtime.workspace_provider_services.values())):
-            if candidate is not None and (
-                (
-                    callable(getattr(candidate, "has_usable_credential", None))
-                    and candidate.has_usable_credential()
-                )
-                or getattr(candidate, "has_api_key", False)
-            ):
-                return candidate
-        return runtime.provider_service
-
     app.include_router(build_router(runtime))
-    app.include_router(
-        build_research_router(
-            runtime.research_service,
-            runtime.provider_service,
-            provider_resolver=_resolve_research_provider,
-        )
-    )
     app.include_router(build_training_handoff_router(runtime))
     app.include_router(build_training_attempts_router(runtime))
     app.include_router(build_skills_router(runtime))
-    app.include_router(build_insights_router(runtime))
-    app.include_router(build_telemetry_router(runtime))
     app.state.runtime = runtime
     app.state.settings = settings
     return app

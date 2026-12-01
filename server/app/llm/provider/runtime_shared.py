@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import logging
 import re
+import sys as _sys
+from typing import Any
 
 import httpx
 
@@ -31,9 +33,13 @@ from .model_catalog import (
     _NATIVE_MODEL_DISCOVERY_MAX_PAGES as _NATIVE_MODEL_DISCOVERY_MAX_PAGES,
 )
 
-logger = logging.getLogger(__name__)
-
 logger = logging.getLogger("trainer.provider")
+
+
+def provider_service_attr(name: str, default: Any) -> Any:
+    """Resolve an attribute off ``app.llm.provider_service`` when monkeypatched in tests."""
+    ps_mod = _sys.modules.get("app.llm.provider_service")
+    return getattr(ps_mod, name, default) if ps_mod is not None else default
 
 
 def _looks_like_tools_unsupported_error(detail: object) -> bool:

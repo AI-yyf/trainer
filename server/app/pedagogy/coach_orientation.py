@@ -147,259 +147,69 @@ def derive_coach_orientation(
     leftover_training_not_live_for_bound_plan = bool(plan_step) and not card_title
 
     def record(
-        *,
         object_kind: str,
-        object_label: str,
+        object_label_pair: tuple[str, str] | str,
         state: str,
-        why: str,
+        why_pair: tuple[str, str] | str,
         primary_action: str,
-        primary_action_label: str,
-        next_step: str,
-        advanced_where: str,
+        action_label_pair: tuple[str, str],
+        next_pair: tuple[str, str] | str,
+        where_pair: tuple[str, str],
     ) -> dict[str, Any]:
+        def pick(v: tuple[str, str] | str) -> str:
+            return v[1 if zh else 0] if isinstance(v, tuple) else v
+
         payload = {
             "object_kind": object_kind,
-            "object_label": object_label,
+            "object_label": pick(object_label_pair),
             "state": state,
-            "why": why,
+            "why": pick(why_pair),
             "primary_action": primary_action,
-            "primary_action_label": primary_action_label,
-            "next_step": next_step,
-            "advanced_where": advanced_where,
+            "primary_action_label": pick(action_label_pair),
+            "next_step": pick(next_pair),
+            "advanced_where": pick(where_pair),
             "source": "snapshot",
             "revision": 1,
         }
         return apply_transfer_skill_to_coach_orientation(payload, transfer_state)
 
     if sidecar == "error":
-        return record(
-            object_kind="workspace",
-            object_label="运行时" if zh else "Runtime",
-            state="blocked",
-            why="Sidecar 当前不可用。" if zh else "The sidecar is not available.",
-            primary_action="open_settings",
-            primary_action_label="查看设置" if zh else "Open Settings",
-            next_step="先恢复 sidecar，再继续对话。" if zh else "Restore the sidecar, then continue.",
-            advanced_where="设置 · 运行状态" if zh else "Settings · runtime",
-        )
+        return record("workspace", ("Runtime", "运行时"), "blocked", ("The sidecar is not available.", "Sidecar 当前不可用。"), "open_settings", ("Open Settings", "查看设置"), ("Restore the sidecar, then continue.", "先恢复 sidecar，再继续对话。"), ("Settings · runtime", "设置 · 运行状态"))
     if sidecar in {"starting", "unknown"}:
-        return record(
-            object_kind="workspace",
-            object_label="运行时" if zh else "Runtime",
-            state="waiting",
-            why="Sidecar 还在启动或状态未确认。" if zh else "The sidecar is still starting or unconfirmed.",
-            primary_action="wait",
-            primary_action_label="等待就绪" if zh else "Wait",
-            next_step="等运行时就绪后再发送。" if zh else "Wait until runtime is ready before sending.",
-            advanced_where="设置 · 运行状态" if zh else "Settings · runtime",
-        )
+        return record("workspace", ("Runtime", "运行时"), "waiting", ("The sidecar is still starting or unconfirmed.", "Sidecar 还在启动或状态未确认。"), "wait", ("Wait", "等待就绪"), ("Wait until runtime is ready before sending.", "等运行时就绪后再发送。"), ("Settings · runtime", "设置 · 运行状态"))
     if not has_provider_model or provider_send_blocked:
-        return record(
-            object_kind="provider",
-            object_label="模型连接" if zh else "Provider",
-            state="needs_setup",
-            why=provider_block_reason
-            or ("还没有可用的模型连接。" if zh else "No usable model connection is available."),
-            primary_action="open_settings",
-            primary_action_label="去设置" if zh else "Open Settings",
-            next_step="先保存并测试 provider。" if zh else "Save and test a provider first.",
-            advanced_where="设置 · Provider" if zh else "Settings · provider",
-        )
+        return record("provider", ("Provider", "模型连接"), "needs_setup", provider_block_reason or ("No usable model connection is available." if not zh else "还没有可用的模型连接。"), "open_settings", ("Open Settings", "去设置"), ("Save and test a provider first.", "先保存并测试 provider。"), ("Settings · provider", "设置 · Provider"))
     if workspace_blocked:
-        return record(
-            object_kind="workspace",
-            object_label="当前工作区" if zh else "Workspace",
-            state="blocked",
-            why=workspace_block_reason
-            or ("当前工作区还不能开始教练回合。" if zh else "This workspace cannot start a coaching turn yet."),
-            primary_action="open_settings",
-            primary_action_label="查看工作区" if zh else "Open Settings",
-            next_step="先处理工作区限制。" if zh else "Resolve the workspace restriction first.",
-            advanced_where="设置 · 工作区" if zh else "Settings · workspace",
-        )
+        return record("workspace", ("Workspace", "当前工作区"), "blocked", workspace_block_reason or ("This workspace cannot start a coaching turn yet." if not zh else "当前工作区还不能开始教练回合。"), "open_settings", ("Open Settings", "查看工作区"), ("Resolve the workspace restriction first.", "先处理工作区限制。"), ("Settings · workspace", "设置 · 工作区"))
     if checkpoint_recovery:
-        return record(
-            object_kind="conversation",
-            object_label="本轮对话" if zh else "This turn",
-            state="interrupted",
-            why="这一轮已中断，但进度已保存。" if zh else "This turn was interrupted, and progress was saved.",
-            primary_action="resume_checkpoint",
-            primary_action_label="恢复进度" if zh else "Resume",
-            next_step="从已保存进度继续，或查看记录。" if zh else "Resume the saved progress, or review the record.",
-            advanced_where="对话 · checkpoint" if zh else "Coach · checkpoint",
-        )
+        return record("conversation", ("This turn", "本轮对话"), "interrupted", ("This turn was interrupted, and progress was saved.", "这一轮已中断，但进度已保存。"), "resume_checkpoint", ("Resume", "恢复进度"), ("Resume the saved progress, or review the record.", "从已保存进度继续，或查看记录。"), ("Coach · checkpoint", "对话 · checkpoint"))
     if streaming:
-        return record(
-            object_kind="conversation",
-            object_label=thread_focus or ("本轮对话" if zh else "This turn"),
-            state="working",
-            why="教练正在处理这一轮。" if zh else "The coach is working on this turn.",
-            primary_action="wait",
-            primary_action_label="等待回复" if zh else "Wait",
-            next_step="等这轮结束后再决定下一步。" if zh else "Wait for this turn to finish before the next move.",
-            advanced_where="对话流" if zh else "Conversation",
-        )
-    if not leftover_training_not_live_for_bound_plan and reliability_phase in {
-        "intent",
-        "pending",
-        "executing",
-    }:
-        return record(
-            object_kind="training",
-            object_label=card_title or ("当前训练卡" if zh else "Current training card"),
-            state="waiting",
-            why="训练步骤还在等待 sidecar 确认。" if zh else "The training step is waiting for sidecar acknowledgement.",
-            primary_action="wait",
-            primary_action_label="等待确认" if zh else "Wait",
-            next_step="先等快照回来，不要重复提交。" if zh else "Wait for the snapshot. Do not submit again yet.",
-            advanced_where="训练 · 保存状态" if zh else "Training · save status",
-        )
-    if not leftover_training_not_live_for_bound_plan and reliability_phase in {
-        "failed",
-        "cancelled",
-    }:
-        return record(
-            object_kind="training",
-            object_label=card_title or ("当前训练卡" if zh else "Current training card"),
-            state="blocked",
-            why="这次训练保存还没有被权威快照确认。" if zh else "This training save was not accepted by the snapshot.",
-            primary_action="retry",
-            primary_action_label="去训练重试" if zh else "Retry in Training",
-            next_step="回到训练再提交一次。" if zh else "Return to Training and submit again.",
-            advanced_where="训练 · 保存状态" if zh else "Training · save status",
-        )
-    if not leftover_training_not_live_for_bound_plan and (
-        handoff_status == "ready_to_return" or learning_phase == "return"
-    ):
-        return record(
-            object_kind="training",
-            object_label=card_title or ("当前训练卡" if zh else "Current training card"),
-            state="ready",
-            why="验证和复盘已在卡上，还差回流转正。" if zh else "Verification and reflection are on the card; return is still due.",
-            primary_action="open_training",
-            primary_action_label="去完成回落" if zh else "Complete return",
-            next_step="在训练里完成 Return。" if zh else "Complete Return in Training.",
-            advanced_where="训练 · 回落" if zh else "Training · return",
-        )
-    if not leftover_training_not_live_for_bound_plan and (
-        learning_phase == "reflect" or handoff_status == "needs_reflection"
-    ):
-        return record(
-            object_kind="training",
-            object_label=card_title or ("当前训练卡" if zh else "Current training card"),
-            state="ready",
-            why="可信验证已在，还差一条复盘。" if zh else "Trusted verification is in; reflection is still missing.",
-            primary_action="open_training",
-            primary_action_label="去复盘" if zh else "Open Training",
-            next_step="先写下这条证据说明了什么。" if zh else "Write what this evidence proves.",
-            advanced_where="训练 · 复盘" if zh else "Training · reflect",
-        )
-    if not leftover_training_not_live_for_bound_plan and (
-        learning_phase == "verify" or handoff_status == "needs_verification"
-    ):
-        return record(
-            object_kind="training",
-            object_label=card_title or ("当前训练卡" if zh else "Current training card"),
-            state="waiting",
-            why="这张卡还在等可信验证。" if zh else "This card is still waiting for trusted verification.",
-            primary_action="open_training",
-            primary_action_label="去验证" if zh else "Open Training",
-            next_step="先验证当前结果，再复盘。" if zh else "Verify the current result, then reflect.",
-            advanced_where="训练 · 验证" if zh else "Training · verify",
-        )
+        return record("conversation", thread_focus or ("This turn" if not zh else "本轮对话"), "working", ("The coach is working on this turn.", "教练正在处理这一轮。"), "wait", ("Wait", "等待回复"), ("Wait for this turn to finish before the next move.", "等这轮结束后再决定下一步。"), ("Conversation", "对话流"))
+    card_label = card_title or ("Current training card" if not zh else "当前训练卡")
+    if not leftover_training_not_live_for_bound_plan and reliability_phase in {"intent", "pending", "executing"}:
+        return record("training", card_label, "waiting", ("The training step is waiting for sidecar acknowledgement.", "训练步骤还在等待 sidecar 确认。"), "wait", ("Wait", "等待确认"), ("Wait for the snapshot. Do not submit again yet.", "先等快照回来，不要重复提交。"), ("Training · save status", "训练 · 保存状态"))
+    if not leftover_training_not_live_for_bound_plan and reliability_phase in {"failed", "cancelled"}:
+        return record("training", card_label, "blocked", ("This training save was not accepted by the snapshot.", "这次训练保存还没有被权威快照确认。"), "retry", ("Retry in Training", "去训练重试"), ("Return to Training and submit again.", "回到训练再提交一次。"), ("Training · save status", "训练 · 保存状态"))
+    if not leftover_training_not_live_for_bound_plan and (handoff_status == "ready_to_return" or learning_phase == "return"):
+        return record("training", card_label, "ready", ("Verification and reflection are on the card; return is still due.", "验证和复盘已在卡上，还差回流转正。"), "open_training", ("Complete return", "去完成回落"), ("Complete Return in Training.", "在训练里完成 Return。"), ("Training · return", "训练 · 回落"))
+    if not leftover_training_not_live_for_bound_plan and (learning_phase == "reflect" or handoff_status == "needs_reflection"):
+        return record("training", card_label, "ready", ("Trusted verification is in; reflection is still missing.", "可信验证已在，还差一条复盘。"), "open_training", ("Open Training", "去复盘"), ("Write what this evidence proves.", "先写下这条证据说明了什么。"), ("Training · reflect", "训练 · 复盘"))
+    if not leftover_training_not_live_for_bound_plan and (learning_phase == "verify" or handoff_status == "needs_verification"):
+        return record("training", card_label, "waiting", ("This card is still waiting for trusted verification.", "这张卡还在等可信验证。"), "open_training", ("Open Training", "去验证"), ("Verify the current result, then reflect.", "先验证当前结果，再复盘。"), ("Training · verify", "训练 · 验证"))
     if plan_blocked:
-        return record(
-            object_kind="plan",
-            object_label=plan_step or thread_focus or ("当前计划" if zh else "Current plan"),
-            state="blocked",
-            why=plan_blocked,
-            primary_action="open_plan",
-            primary_action_label="查看计划" if zh else "Open Plan",
-            next_step="先处理这个 blocker。" if zh else "Clear this blocker first.",
-            advanced_where="计划 · 证据与阻碍" if zh else "Plan · evidence and blockers",
-        )
+        return record("plan", plan_step or thread_focus or ("Current plan" if not zh else "当前计划"), "blocked", plan_blocked, "open_plan", ("Open Plan", "查看计划"), ("Clear this blocker first.", "先处理这个 blocker。"), ("Plan · evidence and blockers", "计划 · 证据与阻碍"))
     if not leftover_training_not_live_for_bound_plan and learning_phase in {"try", "learn"}:
-        return record(
-            object_kind="training",
-            object_label=card_title or ("当前训练卡" if zh else "Current training card"),
-            state="ready",
-            why=(
-                "当前对象是这张训练卡的学习步骤。"
-                if zh and learning_phase == "learn"
-                else "The current object is this card's learn step."
-                if learning_phase == "learn"
-                else "当前对象是这张训练卡的尝试步骤。"
-                if zh
-                else "The current object is this card's try step."
-            ),
-            primary_action="open_training",
-            primary_action_label="打开训练" if zh else "Open Training",
-            next_step=(
-                "先看清任务，再开始做。"
-                if zh and learning_phase == "learn"
-                else "Read the task, then start."
-                if learning_phase == "learn"
-                else "做最小改动，然后验证。"
-                if zh
-                else "Make the smallest change, then verify."
-            ),
-            advanced_where="训练 · 当前卡" if zh else "Training · current card",
-        )
+        is_learn = learning_phase == "learn"
+        return record("training", card_label, "ready", ("The current object is this card's learn step.", "当前对象是这张训练卡的学习步骤。") if is_learn else ("The current object is this card's try step.", "当前对象是这张训练卡的尝试步骤。"), "open_training", ("Open Training", "打开训练"), ("Read the task, then start.", "先看清任务，再开始做。") if is_learn else ("Make the smallest change, then verify.", "做最小改动，然后验证。"), ("Training · current card", "训练 · 当前卡"))
     if plan_step:
-        return record(
-            object_kind="plan",
-            object_label=plan_step,
-            state="ready",
-            why=plan_why or ("这是当前主线。" if zh else "This is the current thread."),
-            primary_action="open_plan",
-            primary_action_label="打开计划" if zh else "Open Plan",
-            next_step="围绕这个对象继续，或先核对计划。" if zh else "Continue on this object, or check Plan.",
-            advanced_where="计划 · 当前步骤" if zh else "Plan · current step",
-        )
+        return record("plan", plan_step, "ready", plan_why or ("This is the current thread." if not zh else "这是当前主线。"), "open_plan", ("Open Plan", "打开计划"), ("Continue on this object, or check Plan.", "围绕这个对象继续，或先核对计划。"), ("Plan · current step", "计划 · 当前步骤"))
     if first_look_next:
-        return record(
-            object_kind="conversation",
-            object_label="当前项目" if zh else "This project",
-            state="ready",
-            why=first_look_why
-            or ("这是对这个工作区的第一眼判断。" if zh else "This is the first-look next for this workspace."),
-            primary_action="compose",
-            primary_action_label="开始说" if zh else "Start",
-            next_step=first_look_next,
-            advanced_where="对话 · 第一眼" if zh else "Coach · first look",
-        )
+        return record("conversation", ("This project", "当前项目"), "ready", first_look_why or ("This is the first-look next for this workspace." if not zh else "这是对这个工作区的第一眼判断。"), "compose", ("Start", "开始说"), first_look_next, ("Coach · first look", "对话 · 第一眼"))
     if thread_focus:
-        return record(
-            object_kind="conversation",
-            object_label=thread_focus,
-            state="ready",
-            why="这是当前主线。" if zh else "This is the current thread.",
-            primary_action="compose",
-            primary_action_label="继续说" if zh else "Continue",
-            next_step="围绕这个对象继续，或先核对计划。" if zh else "Continue on this object, or check Plan.",
-            advanced_where="对话；细节在计划" if zh else "Coach; details in Plan",
-        )
+        return record("conversation", thread_focus, "ready", ("This is the current thread.", "这是当前主线。"), "compose", ("Continue", "继续说"), ("Continue on this object, or check Plan.", "围绕这个对象继续，或先核对计划。"), ("Coach; details in Plan", "对话；细节在计划"))
     if conversation_count == 0:
-        return record(
-            object_kind="conversation",
-            object_label="教练对话" if zh else "Coach conversation",
-            state="ready",
-            why="还没有当前回合。" if zh else "There is no current turn yet.",
-            primary_action="compose",
-            primary_action_label="开始说" if zh else "Start",
-            next_step="在下方输入你现在想学或想做的事。" if zh else "Say what you want to learn or do next.",
-            advanced_where="计划 / 训练会在有对象后出现" if zh else "Plan / Training appear after there is an object",
-        )
-    return record(
-        object_kind="conversation",
-        object_label="本轮对话" if zh else "This conversation",
-        state="ready",
-        why="当前对象是这场教练对话。" if zh else "The current object is this coaching conversation.",
-        primary_action="compose",
-        primary_action_label="继续说" if zh else "Continue",
-        next_step="接着问，或把结果带回计划 / 训练。" if zh else "Ask the next question, or return a result to Plan / Training.",
-        advanced_where="计划 / 训练" if zh else "Plan / Training",
-    )
+        return record("conversation", ("Coach conversation", "教练对话"), "ready", ("There is no current turn yet.", "还没有当前回合。"), "compose", ("Start", "开始说"), ("Say what you want to learn or do next.", "在下方输入你现在想学或想做的事。"), ("Plan / Training appear after there is an object", "计划 / 训练会在有对象后出现"))
+    return record("conversation", ("This conversation", "本轮对话"), "ready", ("The current object is this coaching conversation.", "当前对象是这场教练对话。"), "compose", ("Continue", "继续说"), ("Ask the next question, or return a result to Plan / Training.", "接着问，或把结果带回计划 / 训练。"), ("Plan / Training", "计划 / 训练"))
 
 
 def build_coach_orientation_from_snapshot(

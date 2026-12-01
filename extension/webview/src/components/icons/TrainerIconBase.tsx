@@ -11,7 +11,7 @@ import type { ReactNode,SVGProps } from "react";
  * Off-scale sizes (11, 13, 15, …) read as accidents next to their neighbours,
  * so the icon contract test rejects them.
  */
-export const TRAINER_ICON_SIZES = {
+const TRAINER_ICON_SIZES = {
   micro: 12,
   inline: 14,
   control: 16,
@@ -19,7 +19,7 @@ export const TRAINER_ICON_SIZES = {
   nav: 20,
 } as const;
 
-export type TrainerIconSize = (typeof TRAINER_ICON_SIZES)[keyof typeof TRAINER_ICON_SIZES];
+type TrainerIconSize = (typeof TRAINER_ICON_SIZES)[keyof typeof TRAINER_ICON_SIZES];
 
 export interface TrainerIconProps extends Omit<SVGProps<SVGSVGElement>, "children"> {
   children?: ReactNode;

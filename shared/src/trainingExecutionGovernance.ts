@@ -1,8 +1,47 @@
-export type TrainingComposerPhase = "learn" | "answer" | "try" | "verify" | "reflect" | "return";
+import type { ReviewQueueItem } from "./models";
+
+export type TrainingCardCreatedFrom =
+  | "conversation"
+  | "plan"
+  | "resource"
+  | "practice_feedback"
+  | "dependency_mastery"
+  | "review_due"
+  | "recovery";
+
+export type TrainingCardTrustState = "trusted" | "fresh" | "unknown" | "stale" | "untrusted";
+
+export type TrainingCardStatus =
+  | "candidate"
+  | "active"
+  | "needs_primer"
+  | "answered"
+  | "implemented"
+  | "completed"
+  | "reviewed"
+  | "fed_back"
+  | "archived"
+  | "skipped"
+  | "blocked";
+
+export interface TrainingCardScoreFactors {
+  planRelevance: number;
+  blockingPower: number;
+  evidenceGap: number;
+  recencyNeed: number;
+  resourceTrust: number;
+  difficultyFit: number;
+  projectFit: number;
+  transferValue: number;
+  recoveryPriority: number;
+  repeatedWeaknessPriority: number;
+}
+
+type TrainingComposerPhase = "learn" | "answer" | "try" | "verify" | "reflect" | "return";
 
 export type TrainingLearningPhase = "learn" | "try" | "verify" | "reflect" | "return";
 
-export type TrainingReflectReason =
+type TrainingReflectReason =
   | "blocked"
   | "skipped"
   | "flash_answered"
@@ -10,13 +49,13 @@ export type TrainingReflectReason =
   | "verification_passed"
   | "self_reported";
 
-export type TrainingVerificationReason =
+type TrainingVerificationReason =
   | "practice_completed"
   | "flash_answered"
   | "evidence_recorded"
   | "self_reported";
 
-export type TrainingVerificationStatus =
+type TrainingVerificationStatus =
   | "not_started"
   | "awaiting_evidence"
   | "passed"
@@ -24,7 +63,7 @@ export type TrainingVerificationStatus =
   | "evidence_missing"
   | "self_reported";
 
-export type TrainingVerificationSource =
+type TrainingVerificationSource =
   | "none"
   | "card_status"
   | "flash_answer"
@@ -33,14 +72,14 @@ export type TrainingVerificationSource =
   | "next_hop"
   | "blocker";
 
-export interface TrainingVerificationLifecycle {
+interface TrainingVerificationLifecycle {
   status: TrainingVerificationStatus;
   source: TrainingVerificationSource;
   /** True when training evidence has been recorded, including a failed result. */
   evidenceRecorded: boolean;
 }
 
-export interface DeriveTrainingExecutionStateInput {
+interface DeriveTrainingExecutionStateInput {
   cardType: "practice" | "flash";
   trainingSubmode?: string;
   selectedCardStatus?: string;
@@ -81,7 +120,7 @@ export function normalizeTrainingSubmode(value: string | undefined): string {
   return value?.trim().toLowerCase().replace(/_/g, "-") ?? "";
 }
 
-export function normalizeTrainingLearningPhase(
+function normalizeTrainingLearningPhase(
   value: string | undefined,
 ): TrainingLearningPhase | undefined {
   const normalized = value?.trim().toLowerCase().replace(/-/g, "_");
@@ -97,7 +136,7 @@ export function normalizeTrainingLearningPhase(
   return undefined;
 }
 
-export function isTrainingPrimerLike(input: {
+function isTrainingPrimerLike(input: {
   trainingSubmode?: string;
   selectedCardStatus?: string;
   latestTrainingHandoffStatus?: string;
@@ -116,7 +155,7 @@ function hasTrainingText(value: string | undefined): boolean {
   return Boolean(value?.trim());
 }
 
-export function deriveTrainingVerificationLifecycle(
+function deriveTrainingVerificationLifecycle(
   input: DeriveTrainingExecutionStateInput,
 ): TrainingVerificationLifecycle {
   const selectedStatus = normalizeTrainingStatus(input.selectedCardStatus);
@@ -348,4 +387,110 @@ export function deriveTrainingExecutionState(
     reflectReason,
     composerPhase,
   };
+}
+
+type ReviewQueueSource = NonNullable<ReviewQueueItem["source"]>;
+type ReviewQueueSeverity = NonNullable<ReviewQueueItem["severity"]>;
+type ReviewQueueSurfaceMode = NonNullable<ReviewQueueItem["surfaceMode"]>;
+
+interface SharedReviewQueueItemLike {
+  concept: string;
+  reason: string;
+  dueAt?: string;
+  source?: ReviewQueueSource;
+  severity?: ReviewQueueSeverity;
+  surfaceMode?: ReviewQueueSurfaceMode;
+  taskHint?: string;
+  focusArea?: string;
+  linkedContext?: string[];
+  intervalDays?: number;
+  masteryScore?: number;
+  stability?: number;
+  difficulty?: number;
+  retrievability?: number;
+  fsrsState?: string;
+}
+
+interface SharedReviewQueueFocusGroup<T extends SharedReviewQueueItemLike = SharedReviewQueueItemLike> {
+  focusArea: string;
+  items: T[];
+  topItem: T;
+  highCount: number;
+  dueCount: number;
+  weaknessCount: number;
+  recoveryScore: number;
+}
+
+const REVIEW_SOURCE_PRIORITY: Record<ReviewQueueSource, number> = {
+  weakness: 0,
+  reflection: 1,
+  mastery: 2,
+  plan: 3,
+};
+
+function itemFocusArea<T extends SharedReviewQueueItemLike>(item: T, fallbackFocusLabel: string): string {
+  return item.focusArea?.trim() || item.concept.trim() || fallbackFocusLabel;
+}
+
+function compareTuple(left: readonly (number | string)[], right: readonly (number | string)[]): number {
+  for (let index = 0; index < Math.max(left.length, right.length); index += 1) {
+    const leftValue = left[index];
+    const rightValue = right[index];
+    if (leftValue === rightValue) continue;
+    if (typeof leftValue === "number" && typeof rightValue === "number") {
+      return leftValue - rightValue;
+    }
+    return String(leftValue ?? "").localeCompare(String(rightValue ?? ""));
+  }
+  return 0;
+}
+
+export function groupReviewQueueByFocusArea<T extends SharedReviewQueueItemLike>(
+  items: readonly T[],
+  fallbackFocusLabel = "Ungrouped",
+): SharedReviewQueueFocusGroup<T>[] {
+  const grouped = new Map<string, T[]>();
+  for (const item of items) {
+    const focusArea = itemFocusArea(item, fallbackFocusLabel);
+    const current = grouped.get(focusArea) ?? [];
+    current.push(item);
+    grouped.set(focusArea, current);
+  }
+
+  return [...grouped.entries()]
+    .map(([focusArea, groupItems]) => {
+      const top = groupItems[0];
+      const highCount = groupItems.filter((item) => item.severity === "high").length;
+      const dueCount = groupItems.filter((item) => item.surfaceMode === "due").length;
+      const weaknessCount = groupItems.filter((item) => item.source === "weakness").length;
+      return {
+        focusArea,
+        items: groupItems,
+        topItem: top,
+        highCount,
+        dueCount,
+        weaknessCount,
+        recoveryScore:
+          (top.surfaceMode === "due" ? 6 : top.surfaceMode === "ahead" ? 3 : 1) +
+          (top.severity === "high" ? 5 : top.severity === "medium" ? 3 : 1) +
+          dueCount * 2 +
+          highCount * 2 +
+          weaknessCount,
+      };
+    })
+    .sort((left, right) => {
+      if (left.recoveryScore !== right.recoveryScore) {
+        return right.recoveryScore - left.recoveryScore;
+      }
+      const key = (item: T): [number, number, number, number, string, string, string] => [
+        item.surfaceMode === "due" ? 0 : item.surfaceMode === "ahead" ? 1 : 2,
+        item.severity === "high" ? 0 : item.severity === "medium" ? 1 : 2,
+        typeof item.masteryScore === "number" && !Number.isNaN(item.masteryScore) ? item.masteryScore : 1.1,
+        item.source ? REVIEW_SOURCE_PRIORITY[item.source] : REVIEW_SOURCE_PRIORITY.plan + 1,
+        item.dueAt?.trim() || "9999-12-31T00:00:00+00:00",
+        itemFocusArea(item, fallbackFocusLabel).toLowerCase(),
+        item.concept.toLowerCase(),
+      ];
+      return compareTuple(key(left.topItem), key(right.topItem));
+    });
 }

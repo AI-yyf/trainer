@@ -280,8 +280,8 @@ export async function confirmResourceOrganizationCommand(
   const {
     armResourceOrganizationConfirm,
     markResourceOrganizationConfirmInFlight,
-    sendStreamMessageCommand,
-  } = await import('./sessionCommands');
+  } = await import('./session/organizationHooks');
+  const { sendStreamMessageCommand } = await import('./sessionCommands');
   const record =
     payload && typeof payload === 'object' && !Array.isArray(payload)
       ? (payload as Record<string, unknown>)
@@ -321,9 +321,9 @@ export async function cancelResourceOrganizationCommand(
 ): Promise<CommandExecutionResult> {
   const {
     cancelResourceOrganizationConfirm,
-    cancelStreamMessageCommand,
     isResourceOrganizationConfirmInFlight,
-  } = await import('./sessionCommands');
+  } = await import('./session/organizationHooks');
+  const { cancelStreamMessageCommand } = await import('./sessionCommands');
   const abortConfirmTurn = isResourceOrganizationConfirmInFlight(context);
   cancelResourceOrganizationConfirm(context);
   await context.workbench.postMessage({

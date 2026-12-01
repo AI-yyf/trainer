@@ -27,7 +27,7 @@ export function emptyWebviewSyncCursor(): WebviewSyncCursor {
   return { generation: 0, revision: 0, messageId: "", workspaceId: "", sessionId: "" };
 }
 
-export type WebviewSyncDecision = "apply" | "duplicate" | "ignore" | "recover";
+type WebviewSyncDecision = "apply" | "duplicate" | "ignore" | "recover";
 
 /** A full snapshot may advance generation; a delta can only extend its exact base. */
 export function decideWebviewSync(
@@ -76,4 +76,17 @@ export function operationMatchesWebviewScope(
 
 export function webviewOperationTargetKey(operation: WebviewOperationIdentity): string {
   return `${operation.commandId ?? "operation"}\u0000${operation.targetId ?? ""}`;
+}
+
+export function isCurrentStreamEvent(
+  streaming: { isStreaming: boolean; streamMessageId?: string },
+  messageId: string | undefined,
+): boolean {
+  if (messageId === undefined) {
+    return true;
+  }
+  if (!streaming.streamMessageId) {
+    return streaming.isStreaming;
+  }
+  return messageId === streaming.streamMessageId;
 }

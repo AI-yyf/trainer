@@ -3,7 +3,7 @@ import * as vscode from 'vscode';
 import type { CommandContext } from '../core/commandContext';
 import { recordProviderHttpRequest } from '../core/runtimeMetrics';
 import { SIDECAR_DEFAULTS } from '../core/constants';
-import { defaultProviderCredentialMode, normalizeProviderRequestDefaults } from '../core/providerDefaults';
+import { normalizeProviderRequestDefaults } from '../../../shared/src/providerRequestDefaults';
 import type {
   CapabilityFlags,
   CommandExecutionResult,
@@ -16,14 +16,33 @@ import type {
 } from '../core/types';
 import { applyDerivedHostState } from '../core/workbenchData';
 import { getRuntimeWorkspaceId, withWorkspaceQuery } from './workspaceContext';
-import { fetchProviderModels } from './providerWebviewCommands';
+import {
+  activeProfileId as currentActiveProfileId,
+  activeProfileStillMatches,
+  fetchProviderModels,
+  mergeCatalogModels,
+  preferPersistedProviderConfig,
+  providerConnectionPatch,
+  providerModelPolicyFailure,
+  resolveProviderResponseLanguage,
+  sameProviderModelLookupTarget,
+} from './providerWebviewCommands';
+import {
+  asBoolean as toBoolean,
+  asNumber as toOptionalNumber,
+  asRawStringArray,
+  asRecord,
+  asRecordArray,
+  asString as toOptionalString,
+  hasOwn,
+} from '../../../shared/src/snapshotMapper';
 import {
   createProviderApiKeyRef,
   providerConnectionMatches,
   resolveProviderApiKeyRef,
   sameProviderVendorHost,
 } from '../provider/providerConfigStore';
-import { PROVIDER_PROFILE_TEMPLATES } from '../provider/providerProfileRegistry';
+import { defaultProviderCredentialMode, PROVIDER_PROFILE_TEMPLATES } from '../provider/providerProfileRegistry';
 import {
   ensureTrialProviderServer,
   TRIAL_PROVIDER_MODEL_ID,
@@ -39,7 +58,6 @@ import {
 import { providerBaseUrlIsLocalService } from '../../../shared/src/providerStatus';
 import {
   providerHostCopy,
-  resolveProviderHostLanguage,
   type ProviderHostCopyKey,
 } from './providerHostCopy';
 import {
@@ -69,26 +87,6 @@ const capabilityOrder: Array<keyof CapabilityFlags> = [
 ];
 
 const DEFAULT_PROVIDER_PROTOCOL: ProviderProtocol = OPENAI_COMPATIBLE_PROTOCOL;
-
-function providerModelPolicyMessage(evaluation: ProviderModelPolicyEvaluation): string {
-  if (evaluation.reason === 'denied') {
-    return `Model '${evaluation.model}' is blocked for this connection. Choose another model, or remove it from the blocked-model list.`;
-  }
-  if (evaluation.reason === 'not_allowed') {
-    return `Model '${evaluation.model}' is not enabled for this connection. Choose a model from the allowed list, or add it there.`;
-  }
-  return 'Choose a model before continuing.';
-}
-
-function providerModelPolicyFailure<T>(
-  evaluation: ProviderModelPolicyEvaluation,
-  unchangedSuffix?: string,
-): CommandExecutionResult<T> {
-  return {
-    ok: false,
-    message: `${providerModelPolicyMessage(evaluation)}${unchangedSuffix ? ` ${unchangedSuffix}` : ''}`,
-  };
-}
 
 type CreateProviderProfileFromDraftPayload = {
   name?: string;
@@ -142,7 +140,7 @@ type ProviderDraftTestInput = {
  * `draft` probes an unsaved Settings form without changing the active
  * provider, its SecretStorage entry, its cache, or its test history.
  */
-export type ProviderTestCommandPayload = {
+type ProviderTestCommandPayload = {
   protocol?: string;
   responseLanguage?: ComposerLanguage;
   draft?: ProviderDraftTestInput;
@@ -214,50 +212,8 @@ type ProviderTestResponse = {
   probeUsage?: unknown;
 };
 
-function asRecord(value: unknown): Record<string, unknown> | undefined {
-  return value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : undefined;
-}
-
-function toStringArray(value: unknown): string[] {
-  return Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : [];
-}
-
-function mergeCatalogModels(...groups: Array<string[] | string | undefined>): string[] {
-  const next: string[] = [];
-  const seen = new Set<string>();
-
-  for (const group of groups) {
-    const values = Array.isArray(group) ? group : [group];
-    for (const rawValue of values) {
-      const value = typeof rawValue === 'string' ? rawValue.trim() : '';
-      if (!value) {
-        continue;
-      }
-      const key = value.toLowerCase();
-      if (seen.has(key)) {
-        continue;
-      }
-      seen.add(key);
-      next.push(value);
-    }
-  }
-
-  return next;
-}
-
-function toRecordArray(value: unknown): Array<Record<string, unknown>> {
-  return Array.isArray(value)
-    ? value.filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === 'object' && !Array.isArray(item))
-    : [];
-}
-
-function toBoolean(value: unknown): boolean | undefined {
-  return typeof value === 'boolean' ? value : undefined;
-}
-
-function toOptionalNumber(value: unknown): number | undefined {
-  return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
-}
+const toStringArray = (value: unknown): string[] => asRawStringArray(value) ?? [];
+const toRecordArray = (value: unknown): Array<Record<string, unknown>> => asRecordArray(value) ?? [];
 
 /**
  * §二十一: normalize the provider-reported probe usage (snake_case or camelCase).
@@ -281,20 +237,8 @@ function normalizeProviderProbeUsage(value: unknown): ProviderProbeUsage | undef
   return hasReportedField ? normalized : undefined;
 }
 
-function toOptionalString(value: unknown): string | undefined {
-  if (typeof value !== 'string') {
-    return undefined;
-  }
-  const trimmed = value.trim();
-  return trimmed || undefined;
-}
-
 function resolveProviderName(value: unknown, fallback?: string): string {
   return toOptionalString(value) ?? toOptionalString(fallback) ?? 'custom-openai-compatible';
-}
-
-function hasOwn(value: unknown, key: PropertyKey): boolean {
-  return Boolean(value) && Object.prototype.hasOwnProperty.call(value, key);
 }
 
 function toTaskBindingDiagnostics(value: unknown): Array<Record<string, unknown>> {
@@ -473,23 +417,6 @@ function toProviderDiagnostics(value: unknown): Array<Record<string, unknown>> {
     }
     return normalized;
   });
-}
-
-function preferPersistedProviderConfig(
-  persisted: ProviderConfig | undefined,
-  requested: ProviderConfig,
-): ProviderConfig {
-  if (!persisted) {
-    return requested;
-  }
-
-  const sameProvider =
-    persisted.name.trim() === requested.name.trim() &&
-    persisted.baseUrl.trim() === requested.baseUrl.trim() &&
-    persisted.model.trim() === requested.model.trim() &&
-    normalizeProviderProtocol(persisted.protocol) === normalizeProviderProtocol(requested.protocol);
-
-  return sameProvider ? persisted : requested;
 }
 
 async function resolveProviderApiKey(
@@ -1031,16 +958,6 @@ function providerTransportConfig(
   return provider;
 }
 
-function resolveProviderResponseLanguage(
-  context: CommandContext,
-  requestedLanguage?: ComposerLanguage,
-): ComposerLanguage | undefined {
-  return resolveProviderHostLanguage(
-    requestedLanguage,
-    context.getHostState().bootstrap.memory.workspace?.responseLanguage,
-  );
-}
-
 async function resolveProviderConfig(context: CommandContext): Promise<ProviderConfig | undefined> {
   const store = context.providerStore as typeof context.providerStore & {
     getActiveProfileConfig?: () => ProviderConfig | undefined | Promise<ProviderConfig | undefined>;
@@ -1078,32 +995,6 @@ function resolveProfileIdentifier(config: ProviderConfig | undefined): string | 
     }
   }
   return undefined;
-}
-
-function sameProviderModelLookupTarget(left: ProviderConfig, right: ProviderConfig): boolean {
-  return (
-    left.name.trim().toLowerCase() === right.name.trim().toLowerCase() &&
-    providerConnectionMatches(left, right) &&
-    left.model.trim() === right.model.trim() &&
-    left.apiKeyRef.trim() === right.apiKeyRef.trim() &&
-    (left.profileId?.trim() ?? '') === (right.profileId?.trim() ?? '')
-  );
-}
-
-function currentActiveProfileId(context: CommandContext): string | undefined {
-  const store = context.providerStore as typeof context.providerStore & {
-    getProfileRegistrySnapshot?: () => { activeProfileId?: unknown };
-  };
-  return toOptionalString(store.getProfileRegistrySnapshot?.().activeProfileId);
-}
-
-function activeProfileStillMatches(context: CommandContext, config: ProviderConfig): boolean {
-  const expectedProfileId = config.profileId?.trim();
-  if (!expectedProfileId) {
-    return true;
-  }
-  const activeProfileId = currentActiveProfileId(context);
-  return activeProfileId === undefined || activeProfileId === expectedProfileId;
 }
 
 async function isCurrentProviderProfileModelLookup(
@@ -1285,17 +1176,6 @@ function buildProviderDiagnosticsPatch(
       } as Record<string, unknown>),
     diagnostics,
     warnings,
-  };
-}
-
-function providerConnectionPatch(config: ProviderConfig) {
-  const protocol = normalizeProviderProtocol(config.protocol);
-  return {
-    name: config.name,
-    model: config.model,
-    capabilities: config.capabilities,
-    protocol,
-    protocolFamily: providerProtocolFamily(protocol),
   };
 }
 

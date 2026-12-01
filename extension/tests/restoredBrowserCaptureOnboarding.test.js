@@ -24,7 +24,7 @@ const modulePath = (...parts) =>
   path.resolve(__dirname, '..', 'dist', 'extension', 'src', 'browserCapture', ...parts);
 
 function loadOnboarding() {
-  return loadWithVscodeMock(modulePath('onboarding.js'), {});
+  return loadWithVscodeMock(modulePath('installBundle.js'), {});
 }
 
 function loadHostCopy() {

@@ -34,8 +34,7 @@ import {
   userSkillsSaveCommand,
   userSoulSaveCommand,
 } from './memoryCommands';
-import { openWorkbenchCommand } from './openWorkbench';
-import { openViewInEditorCommand } from './viewLayoutCommands';
+import { openViewInEditorCommand, openWorkbenchCommand } from './openWorkbench';
 import { generateSkillDraftCommand } from './skillCommands';
 import { refreshLocalUsageCommand } from './insightsCommands';
 import { openCoachScenarioCommand } from './coachScenarioCommands';
@@ -86,6 +85,7 @@ import {
   activateCoachSessionCommand,
   listCoachSessionsCommand,
   restartSessionCommand,
+  restartSidecarCommand,
   replayLatestCoachCheckpointCommand,
   resumeLatestCoachCheckpointCommand,
   saveCoachSettingsCommand,
@@ -94,12 +94,13 @@ import {
   cancelStreamMessageCommand,
   steerStreamMessageCommand,
   specifyTaskCommand,
+  stopSidecarCommand,
   updatePlanCommand,
 } from './sessionCommands';
 import { generateStageMaterialCommand } from './stageMaterialCommands';
 import { openWorkspaceFileCommand } from './workspaceFileCommands';
 import { askCoachAboutEditorSelectionCommand } from './editorSelectionCommands';
-import { openReviewQueueCommand } from './reviewQueueCommands';
+import { openReviewQueueCommand } from './trainingCommands';
 import { installRemoteCompanionCommand } from './remoteCompanionCommands';
 import {
   remoteCompanionStateCommand,
@@ -107,7 +108,6 @@ import {
   remoteVerifyCancelCommand,
   remoteVerifyCommand,
 } from './remoteVerificationCommands';
-import { restartSidecarCommand, stopSidecarCommand } from './sidecarCommands';
 import {
   browserCapturePairingCodeCommand,
   launchBrowserCaptureCommand,
@@ -117,16 +117,6 @@ import {
   openBrowserExtensionsPageCommand,
   revokeBrowserCapturePairingCommand,
 } from './browserCaptureCommands';
-import {
-  createResearchHandler,
-  addResearchThemeHandler,
-  activateResearchThemeHandler,
-  advanceResearchHandler,
-  researchMessageHandler,
-  researchStreamMessageHandler,
-  approveResearchDecisionHandler,
-  getResearchStatusHandler,
-} from './researchCommands';
 import {
   flashcardCreateCommand,
   evidenceAdoptCommand,
@@ -178,7 +168,7 @@ import {
   restoreTrainerWorkspaceBackupCommand,
 } from './workspaceAdmissionCommands';
 
-export interface CommandRegistration {
+interface CommandRegistration {
   commandId: string;
   register: (
     ctx: CommandContext,
@@ -191,9 +181,6 @@ export interface CommandRegistration {
  * in array order and must match the historical registration order exactly.
  */
 export function buildCommandRegistrations(context: CommandContext): CommandRegistration[] {
-  const httpClient = context.sidecarClient;
-  const getState = context.getHostState;
-
   return [
     { commandId: COMMAND_IDS.openWorkbench, register: (ctx) => openWorkbenchCommand(ctx) },
     {
@@ -512,19 +499,6 @@ export function buildCommandRegistrations(context: CommandContext): CommandRegis
       commandId: COMMAND_IDS.scenarioLabAction,
       register: (ctx, payload) => trainingScenarioLabActionCommand(ctx, payload),
     },
-    // Research compatibility commands stay registered so legacy bridges still work,
-    // but they are no longer part of the primary coach-first command surface.
-    { commandId: COMMAND_IDS.createResearch, register: createResearchHandler(httpClient, getState) },
-    { commandId: COMMAND_IDS.addResearchTheme, register: addResearchThemeHandler(httpClient, getState) },
-    { commandId: COMMAND_IDS.activateResearchTheme, register: activateResearchThemeHandler(httpClient, getState) },
-    { commandId: COMMAND_IDS.advanceResearch, register: advanceResearchHandler(httpClient, getState) },
-    { commandId: COMMAND_IDS.researchMessage, register: researchMessageHandler(httpClient, getState) },
-    {
-      commandId: COMMAND_IDS.researchStreamMessage,
-      register: researchStreamMessageHandler(httpClient, getState, context.workbench),
-    },
-    { commandId: COMMAND_IDS.approveResearchDecision, register: approveResearchDecisionHandler(httpClient, getState) },
-    { commandId: COMMAND_IDS.getResearchStatus, register: getResearchStatusHandler(httpClient, getState) },
     // Browser capture lane: VSIX-bundled extension install, pairing code
     // issuance, and revocation of the browser-side credential.
     { commandId: COMMAND_IDS.browserCaptureLaunch, register: (ctx, payload) => launchBrowserCaptureCommand(ctx, payload) },

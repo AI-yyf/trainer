@@ -53,16 +53,14 @@ from ..coach_text_sanitizer import (
     strip_visible_next_step_prefix,
 )
 from .common import (
-    build_resume_thread_text,
-    normalize_current_file_payload,
-    normalize_focus_candidate,
-)
-from .constants import (
     _GUIDED_LANE_CONTINUATION_PATTERN,
     GENERIC_FOCUS_LABELS,
     GUIDED_LANE_SCENARIOS,
     GUIDED_SEQUENCE_SCENARIOS,
     GUIDED_VISIBLE_REPAIR_SCENARIOS,
+    build_resume_thread_text,
+    normalize_current_file_payload,
+    normalize_focus_candidate,
 )
 
 logger = logging.getLogger(__name__)

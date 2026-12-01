@@ -1,6 +1,5 @@
 import { memo, useMemo } from "react";
 import { useShallow } from "zustand/react/shallow";
-import { Conversation } from "../../templates/Conversation";
 
 import type { AgentToolActivity } from "../../app/useWorkbenchState";
 import { useWorkbenchState } from "../../app/useWorkbenchState";
@@ -11,7 +10,7 @@ import type { CoachArtifactBlockData } from "./CoachArtifactBlock";
 import { CoachMessageBubble, type CoachMessageAction } from "./CoachMessageBubble";
 import { CoachWorkingIndicator } from "./CoachWorkingIndicator";
 
-export interface StreamingMessageState {
+interface StreamingMessageState {
   body: string;
   author?: string;
   timestamp?: string;
@@ -20,7 +19,7 @@ export interface StreamingMessageState {
   note?: string;
 }
 
-export interface CoachConversationViewProps {
+interface CoachConversationViewProps {
   messages: ConversationMessage[];
   className?: string;
   surfaceTone?: "thread" | "quiet";
@@ -217,7 +216,7 @@ function CoachConversationViewImpl({
     : undefined;
 
   return (
-    <Conversation className={classes} label={title}>
+    <section className={classes} aria-label={title} data-template="Conversation">
       {showHeader ? (
         <div className="section-block__header">
           <div className="coach-conversation-view__heading">
@@ -288,7 +287,7 @@ function CoachConversationViewImpl({
         ))}
         {footer ? <div className="coach-conversation-view__footer">{footer}</div> : null}
       </div>
-    </Conversation>
+    </section>
   );
 }
 

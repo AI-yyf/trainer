@@ -1,16 +1,16 @@
 import { findSidebarControlCommand, type SidebarControlCommandId } from "./sidebarCommands";
 import { learnerActionText, requestsLearningPlanChange } from "./learnerInstructions";
 
-export type SendTarget = "idle" | "local_command" | "trainer";
-export type SendIntentSource = "explicit" | "inferred" | "none";
-export type SendIntent =
+type SendTarget = "idle" | "local_command" | "trainer";
+type SendIntentSource = "explicit" | "inferred" | "none";
+type SendIntent =
   | "coach"
   | "task"
   | "review"
   | "plan"
   | "next_task"
   | "local_command";
-export type ContextDetailLevel = "focused" | "balanced" | "full";
+type ContextDetailLevel = "focused" | "balanced" | "full";
 export type SidebarViewName =
   | "coach"
   | "plan"
@@ -18,12 +18,11 @@ export type SidebarViewName =
   | "training"
   | "progress"
   | "settings";
-export type LegacyIntentHint = "task" | "review" | "memory" | "next_task";
+type LegacyIntentHint = "task" | "review" | "memory" | "next_task";
 
-export interface SendIntelligenceInput {
+interface SendIntelligenceInput {
   draft: string;
   activeView: SidebarViewName;
-  hasResearchProject: boolean;
   activeFile?: string;
   selectionRange?: string;
   relatedFilesCount: number;
@@ -37,7 +36,7 @@ export interface SendIntelligenceInput {
   intentHint?: LegacyIntentHint;
 }
 
-export interface SendWarning {
+interface SendWarning {
   id:
     | "review-needs-file"
     | "review-file-disabled"
@@ -50,7 +49,7 @@ export interface SendWarning {
   severity: "warning" | "info";
 }
 
-export interface SendIntelligence {
+interface SendIntelligence {
   target: SendTarget;
   intent: SendIntent;
   /**

@@ -465,7 +465,7 @@ export const QUICK_SETUP_COPY: Record<QuickSetupLanguage, Record<string, string>
   },
 };
 
-export const defaultLabels: Partial<CoachSettingsLabels> = {
+const defaultLabels: Partial<CoachSettingsLabels> = {
   eyebrow: "设置",
   title: "Trainer 设置",
   intro: "",
@@ -2117,7 +2117,7 @@ export const providerDetailLabelTable: Record<ComposerLanguage, Record<ProviderD
   },
 };
 
-export type ProviderModelDiscoveryCopy = {
+type ProviderModelDiscoveryCopy = {
   findModels: string;
   findModelsDetail: string;
   missingBaseUrl: string;
@@ -2193,7 +2193,7 @@ export const providerModelDiscoveryCopyTable: Record<ComposerLanguage, ProviderM
   },
 };
 
-export type ProviderModelPickerCopy = {
+type ProviderModelPickerCopy = {
   filterPlaceholder: string;
   filterLabel: string;
   noMatches: string;

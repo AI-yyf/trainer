@@ -2,7 +2,7 @@
 
 import type { ComposerLanguage } from "../../types";
 
-export interface BranchCopy {
+interface BranchCopy {
   /** Hover action on a message: ask a side question from this point. */
   startAction: string;
   /** The anchored message points at the branch that was opened from it. */

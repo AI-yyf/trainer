@@ -19,16 +19,36 @@ import json
 import logging
 import posixpath
 import re
+import xml.etree.ElementTree as ET
 import zipfile
+import zlib
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from html.parser import HTMLParser
+from importlib import import_module
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any, Iterable, Sequence
 
 from .ocr import ocr_image_bytes
 
 logger = logging.getLogger(__name__)
+
+_OPTIONAL_UNSET = object()
+_OPTIONAL_MODULES: dict[str, Any] = {}
+
+
+def optional_import(module_name: str) -> Any | None:
+    """Import an optional runtime dependency once without static ignore pragmas."""
+    cached = _OPTIONAL_MODULES.get(module_name, _OPTIONAL_UNSET)
+    if cached is not _OPTIONAL_UNSET:
+        return cached
+    try:
+        loaded = import_module(module_name)
+    except Exception as exc:  # pragma: no cover - optional dependency
+        logger.debug("Optional dependency %s unavailable: %s", module_name, exc)
+        loaded = None
+    _OPTIONAL_MODULES[module_name] = loaded
+    return loaded
 
 CANONICAL_PARSER_VERSION = "1"
 
@@ -479,8 +499,9 @@ def normalize_canonical_body(body: str, title: str = "") -> str:
     # A parser frequently emits the title twice: as H1 and as the first body
     # paragraph. Keep the heading only.
     lines = normalized.split("\n")
-    if lines and _H1_LINE.match(lines[0]):
-        title_text = _H1_LINE.match(lines[0]).group(1).strip()  # type: ignore[union-attr]
+    first_h1 = _H1_LINE.match(lines[0]) if lines else None
+    if first_h1 is not None:
+        title_text = first_h1.group(1).strip()
         cursor = 1
         while cursor < len(lines) and not lines[cursor].strip():
             cursor += 1
@@ -1106,89 +1127,89 @@ def _parse_pdf(
     assets: list[CanonicalAsset] = []
     page_asset_refs: dict[int, list[str]] = {}
     ocr_used = False
-    try:
-        import pymupdf  # type: ignore[import-not-found]
-
-        with pymupdf.open(source) as document:
-            seen_xrefs: dict[int, str] = {}
-            for page_index in range(document.page_count):
-                page = document.load_page(page_index)
-                page_number = page_index + 1
-                pages.append(str(page.get_text("text")))
-                # Preserve embedded page images in the unified Markdown. Text
-                # alone is not the whole document: diagrams, charts and
-                # screenshots carry instructional meaning too.
-                refs: list[str] = []
-                for image_index, image in enumerate(page.get_images(full=True), start=1):
-                    xref = int(image[0])
-                    existing = seen_xrefs.get(xref)
-                    if existing:
-                        refs.append(existing)
-                        continue
-                    try:
-                        extracted = document.extract_image(xref)
-                    except Exception as exc:
-                        logger.debug("Suppressed exception in canonical: %s", exc)
-                        warnings.append(f"Page {page_number}: an embedded image could not be extracted.")
-                        continue
-                    data = extracted.get("image")
-                    extension = str(extracted.get("ext") or "png").lower().lstrip(".")
-                    if not isinstance(data, bytes) or not data:
-                        warnings.append(f"Page {page_number}: an embedded image was empty.")
-                        continue
-                    if extension not in {"png", "jpg", "jpeg", "gif", "webp", "bmp"}:
-                        extension = "png"
-                    filename = f"page-{page_number:03d}-image-{image_index:03d}.{extension}"
-                    assets.append(
-                        CanonicalAsset(
-                            filename=filename,
-                            data=data,
-                            source_part=f"page {page_number}",
-                            media_type=MIME_BY_SUFFIX.get(f".{extension}", "image/png"),
-                        )
-                    )
-                    ref = f"![{filename}](assets/{filename})"
-                    seen_xrefs[xref] = ref
-                    refs.append(ref)
-                if refs:
-                    page_asset_refs[page_number] = refs
-            if not any(page.strip() for page in pages):
-                # Scanned PDF: render a bounded number of pages and OCR them.
-                # The page image is kept as an asset so figures survive OCR.
-                ocr_pages: list[str] = []
-                ocr_limit = min(document.page_count, 20)
-                for page_index in range(ocr_limit):
+    pymupdf = optional_import("pymupdf")
+    if pymupdf is not None:
+        try:
+            with pymupdf.open(source) as document:
+                seen_xrefs: dict[int, str] = {}
+                for page_index in range(document.page_count):
                     page = document.load_page(page_index)
                     page_number = page_index + 1
-                    pixmap = page.get_pixmap(dpi=200)
-                    image_bytes = pixmap.tobytes("png")
-                    filename = f"page-{page_number:03d}.png"
-                    assets.append(
-                        CanonicalAsset(
-                            filename=filename,
-                            data=image_bytes,
-                            source_part=f"page {page_number}",
-                            media_type="image/png",
+                    pages.append(str(page.get_text("text")))
+                    # Preserve embedded page images in the unified Markdown. Text
+                    # alone is not the whole document: diagrams, charts and
+                    # screenshots carry instructional meaning too.
+                    refs: list[str] = []
+                    for image_index, image in enumerate(page.get_images(full=True), start=1):
+                        xref = int(image[0])
+                        existing = seen_xrefs.get(xref)
+                        if existing:
+                            refs.append(existing)
+                            continue
+                        try:
+                            extracted = document.extract_image(xref)
+                        except Exception as exc:
+                            logger.debug("Suppressed exception in canonical: %s", exc)
+                            warnings.append(f"Page {page_number}: an embedded image could not be extracted.")
+                            continue
+                        data = extracted.get("image")
+                        extension = str(extracted.get("ext") or "png").lower().lstrip(".")
+                        if not isinstance(data, bytes) or not data:
+                            warnings.append(f"Page {page_number}: an embedded image was empty.")
+                            continue
+                        if extension not in {"png", "jpg", "jpeg", "gif", "webp", "bmp"}:
+                            extension = "png"
+                        filename = f"page-{page_number:03d}-image-{image_index:03d}.{extension}"
+                        assets.append(
+                            CanonicalAsset(
+                                filename=filename,
+                                data=data,
+                                source_part=f"page {page_number}",
+                                media_type=MIME_BY_SUFFIX.get(f".{extension}", "image/png"),
+                            )
                         )
-                    )
-                    page_asset_refs.setdefault(page_number, []).insert(
-                        0, f"![page {page_number}](assets/{filename})"
-                    )
-                    result = ocr_image_bytes(image_bytes)
-                    warnings.extend(result.warnings)
-                    ocr_pages.append(result.text)
-                    if result.text.strip():
-                        ocr_used = True
-                if ocr_used:
-                    pages = ocr_pages
-                    if document.page_count > ocr_limit:
-                        warnings.append(
-                            f"OCR covered the first {ocr_limit} pages of {document.page_count}; "
-                            "later pages remain untranscribed."
+                        ref = f"![{filename}](assets/{filename})"
+                        seen_xrefs[xref] = ref
+                        refs.append(ref)
+                    if refs:
+                        page_asset_refs[page_number] = refs
+                if not any(page.strip() for page in pages):
+                    # Scanned PDF: render a bounded number of pages and OCR them.
+                    # The page image is kept as an asset so figures survive OCR.
+                    ocr_pages: list[str] = []
+                    ocr_limit = min(document.page_count, 20)
+                    for page_index in range(ocr_limit):
+                        page = document.load_page(page_index)
+                        page_number = page_index + 1
+                        pixmap = page.get_pixmap(dpi=200)
+                        image_bytes = pixmap.tobytes("png")
+                        filename = f"page-{page_number:03d}.png"
+                        assets.append(
+                            CanonicalAsset(
+                                filename=filename,
+                                data=image_bytes,
+                                source_part=f"page {page_number}",
+                                media_type="image/png",
+                            )
                         )
-    except Exception as exc:
-        logger.debug("Suppressed exception in canonical: %s", exc)
-        pages = []
+                        page_asset_refs.setdefault(page_number, []).insert(
+                            0, f"![page {page_number}](assets/{filename})"
+                        )
+                        result = ocr_image_bytes(image_bytes)
+                        warnings.extend(result.warnings)
+                        ocr_pages.append(result.text)
+                        if result.text.strip():
+                            ocr_used = True
+                    if ocr_used:
+                        pages = ocr_pages
+                        if document.page_count > ocr_limit:
+                            warnings.append(
+                                f"OCR covered the first {ocr_limit} pages of {document.page_count}; "
+                                "later pages remain untranscribed."
+                            )
+        except Exception as exc:
+            logger.debug("Suppressed exception in canonical: %s", exc)
+            pages = []
     if not pages:
         pages = _pdf_text_from_bytes(raw)
         if pages:
@@ -1225,14 +1246,102 @@ def _parse_pdf(
     return _join_blocks(blocks), _dedupe(warnings), assets, len(pages), None
 
 
+@dataclass(frozen=True)
+class EpubPackage:
+    """Parsed EPUB container metadata, OPF manifest, and reading spine."""
+
+    opf_path: str
+    opf_dir: str
+    title: str
+    manifest: dict[str, tuple[str, str]]
+    spine: list[str]
+
+    def chapter_entries(self) -> list[tuple[str, str, str]]:
+        """Return ``(idref, chapter_path, media_type)`` tuples in spine order."""
+        entries: list[tuple[str, str, str]] = []
+        for idref in self.spine:
+            manifest_item = self.manifest.get(idref)
+            if manifest_item is None:
+                continue
+            href, media_type = manifest_item
+            chapter_path = posixpath.normpath(posixpath.join(self.opf_dir, href))
+            entries.append((idref, chapter_path, media_type))
+        return entries
+
+
+def read_epub_package(
+    archive: zipfile.ZipFile,
+    *,
+    strict: bool = False,
+) -> EpubPackage | None:
+    """Parse ``META-INF/container.xml`` and the OPF manifest from an EPUB zip."""
+
+    container_raw = _read_zip_part(archive, "META-INF/container.xml")
+    if container_raw is None:
+        if strict:
+            raise CanonicalParseError("EPUB is missing META-INF/container.xml.")
+        return None
+    try:
+        container = ET.fromstring(container_raw)
+    except ET.ParseError as exc:
+        if strict:
+            raise CanonicalParseError(f"EPUB container.xml is invalid: {exc}") from exc
+        logger.debug("Invalid EPUB container.xml: %s", exc)
+        return None
+    opf_path = ""
+    for element in container.iter():
+        if element.tag.split("}")[-1] == "rootfile":
+            opf_path = str(element.attrib.get("full-path") or "").strip()
+            if opf_path:
+                break
+    if not opf_path:
+        if strict:
+            raise CanonicalParseError("EPUB container.xml did not declare a rootfile.")
+        return None
+    opf_raw = _read_zip_part(archive, opf_path)
+    if opf_raw is None:
+        if strict:
+            raise CanonicalParseError(f"EPUB package document {opf_path!r} is missing.")
+        return None
+    try:
+        opf = ET.fromstring(opf_raw)
+    except ET.ParseError as exc:
+        if strict:
+            raise CanonicalParseError(f"EPUB package document {opf_path!r} is invalid: {exc}") from exc
+        logger.debug("Invalid EPUB OPF %s: %s", opf_path, exc)
+        return None
+    manifest: dict[str, tuple[str, str]] = {}
+    spine: list[str] = []
+    title = ""
+    for element in opf.iter():
+        local = element.tag.split("}")[-1]
+        if local == "title" and not title:
+            title = " ".join("".join(element.itertext()).split())
+        elif local == "item":
+            item_id = str(element.attrib.get("id") or "").strip()
+            href = str(element.attrib.get("href") or "").strip()
+            media_type = str(element.attrib.get("media-type") or "").strip()
+            if item_id and href:
+                manifest[item_id] = (href, media_type)
+        elif local == "itemref":
+            idref = str(element.attrib.get("idref") or "").strip()
+            if idref:
+                spine.append(idref)
+    return EpubPackage(
+        opf_path=opf_path,
+        opf_dir=posixpath.dirname(opf_path),
+        title=title,
+        manifest=manifest,
+        spine=spine,
+    )
+
+
 def _parse_epub(
     raw: bytes,
 ) -> tuple[str, list[str], list[CanonicalAsset], int | None, int | None]:
     """Project an EPUB spine into canonical Markdown with tables and images."""
 
     import io
-    import posixpath
-    import zipfile
     from urllib.parse import unquote
 
     from bs4 import BeautifulSoup
@@ -1244,43 +1353,14 @@ def _parse_epub(
     chapter_count = 0
     try:
         with zipfile.ZipFile(io.BytesIO(raw)) as archive:
-            container_raw = _read_zip_part(archive, "META-INF/container.xml")
-            if container_raw is None:
-                raise CanonicalParseError("EPUB is missing META-INF/container.xml.")
-            import xml.etree.ElementTree as ET
-
-            container = ET.fromstring(container_raw)
-            opf_path = ""
-            for element in container.iter():
-                if element.tag.split("}")[-1] == "rootfile":
-                    opf_path = str(element.attrib.get("full-path") or "").strip()
-                    if opf_path:
-                        break
-            if not opf_path:
-                raise CanonicalParseError("EPUB container.xml did not declare a rootfile.")
-            opf_raw = _read_zip_part(archive, opf_path)
-            if opf_raw is None:
-                raise CanonicalParseError(f"EPUB package document {opf_path!r} is missing.")
-            opf = ET.fromstring(opf_raw)
-            manifest: dict[str, str] = {}
-            spine: list[str] = []
-            for element in opf.iter():
-                local = element.tag.split("}")[-1]
-                if local == "item":
-                    item_id = str(element.attrib.get("id") or "").strip()
-                    href = str(element.attrib.get("href") or "").strip()
-                    if item_id and href:
-                        manifest[item_id] = href
-                elif local == "itemref":
-                    idref = str(element.attrib.get("idref") or "").strip()
-                    if idref:
-                        spine.append(idref)
-            opf_dir = posixpath.dirname(opf_path)
-            for idref in spine:
-                href = manifest.get(idref)
-                if not href:
+            package = read_epub_package(archive, strict=True)
+            assert package is not None
+            for idref in package.spine:
+                manifest_entry = package.manifest.get(idref)
+                if not manifest_entry:
                     continue
-                chapter_path = posixpath.normpath(posixpath.join(opf_dir, href))
+                href, _media_type = manifest_entry
+                chapter_path = posixpath.normpath(posixpath.join(package.opf_dir, href))
                 chapter_raw = _read_zip_part(archive, chapter_path)
                 if chapter_raw is None:
                     warnings.append(f"EPUB spine item {idref!r} is missing.")
@@ -1385,32 +1465,89 @@ def _epub_table_markdown(table: Any) -> str:
         rows.append(values)
     if not rows:
         return ""
-    width = max(len(row) for row in rows)
-    normalized = [row + [""] * (width - len(row)) for row in rows]
     if not header_row:
-        normalized.insert(0, [f"Column {index + 1}" for index in range(width)])
-    header = normalized[0]
-    lines = [
-        "| " + " | ".join(header) + " |",
-        "| " + " | ".join("---" for _ in header) + " |",
-    ]
-    for row in normalized[1:]:
-        lines.append("| " + " | ".join(row) + " |")
-    return "\n".join(lines)
+        width = max(len(row) for row in rows)
+        return format_markdown_table(rows, headers=[f"Column {index + 1}" for index in range(width)])
+    return format_markdown_table(rows)
+
+
+def _decode_pdf_literal_string(raw: bytes) -> str:
+    text: list[str] = []
+    index = 0
+    length = len(raw)
+    while index < length:
+        char = raw[index]
+        if char != 0x5C:
+            text.append(chr(char))
+            index += 1
+            continue
+        index += 1
+        if index >= length:
+            break
+        escaped = raw[index]
+        index += 1
+        simple_escapes = {
+            ord("n"): "\n",
+            ord("r"): "\r",
+            ord("t"): "\t",
+            ord("b"): "\b",
+            ord("f"): "\f",
+        }
+        if escaped in simple_escapes:
+            text.append(simple_escapes[escaped])
+        elif escaped in {ord("("), ord(")"), ord("\\"), ord("/")}:
+            text.append(chr(escaped))
+        elif 0x30 <= escaped <= 0x37:
+            octal_digits = [chr(escaped)]
+            while index < length and len(octal_digits) < 3 and 0x30 <= raw[index] <= 0x37:
+                octal_digits.append(chr(raw[index]))
+                index += 1
+            try:
+                text.append(chr(int("".join(octal_digits), 8)))
+            except Exception as exc:
+                logger.debug("Invalid octal literal escape in PDF stream: %s", exc)
+                continue
+        elif escaped in {ord("\n"), ord("\r")}:
+            if escaped == ord("\r") and index < length and raw[index] == ord("\n"):
+                index += 1
+        else:
+            text.append(chr(escaped))
+    return "".join(text)
+
+
+def extract_pdf_literal_text(data: bytes) -> str:
+    """Decode literal text strings ``(...)`` from an uncompressed PDF stream."""
+    if not data:
+        return ""
+    fragments: list[str] = []
+    for match in re.finditer(rb"\((?:\\.|[^\\()])*\)", data):
+        decoded = _decode_pdf_literal_string(match.group(0)[1:-1])
+        if decoded.strip():
+            fragments.append(decoded)
+    return " ".join(fragments)
+
+
+def extract_pdf_stream_texts(data: bytes) -> list[str]:
+    """Extract literal text blocks from PDF ``stream ... endstream`` payloads."""
+    stream_pattern = re.compile(rb"stream\r?\n(.*?)\r?\nendstream", re.DOTALL)
+    texts: list[str] = []
+    for match in stream_pattern.finditer(data):
+        stream = match.group(1)
+        candidates = [stream]
+        try:
+            candidates.append(zlib.decompress(stream))
+        except zlib.error:
+            pass
+        for candidate in candidates:
+            text = extract_pdf_literal_text(candidate)
+            if text.strip():
+                texts.append(text)
+                break
+    return texts
 
 
 def _pdf_text_from_bytes(raw: bytes) -> list[str]:
-    try:
-        from .preview import _extract_pdf_stream_texts  # type: ignore[attr-defined]
-    except Exception as exc:
-        logger.debug("Suppressed exception in canonical: %s", exc)
-        return []
-    try:
-        texts = _extract_pdf_stream_texts(raw)
-    except Exception as exc:
-        logger.debug("Suppressed exception in canonical: %s", exc)
-        return []
-    return [text for text in texts if text.strip()]
+    return [text for text in extract_pdf_stream_texts(raw) if text.strip()]
 
 
 def _normalize_pdf_text(text: str) -> str:
@@ -1434,6 +1571,11 @@ def _normalize_pdf_text(text: str) -> str:
 # --------------------------------------------------------------------------- #
 
 
+def _trafilatura() -> Any | None:
+    """Return optional ``trafilatura`` module without static ignore pragmas."""
+    return optional_import("trafilatura")
+
+
 def html_to_markdown(raw: str, source_url: str = "") -> tuple[str, list[str]]:
     """Convert an HTML page to block-structured Markdown.
 
@@ -1446,22 +1588,22 @@ def html_to_markdown(raw: str, source_url: str = "") -> tuple[str, list[str]]:
     cleaned = _strip_html_noise(raw)
     warnings: list[str] = []
     markdown = ""
-    try:
-        import trafilatura  # type: ignore[import-not-found]
-
-        extracted = trafilatura.extract(
-            cleaned,
-            url=source_url,
-            output_format="markdown",
-            include_links=True,
-            include_tables=True,
-            include_formatting=True,
-        )
-        if isinstance(extracted, str):
-            markdown = extracted.strip()
-    except Exception as exc:
-        logger.debug("Suppressed exception in canonical: %s", exc)
-        markdown = ""
+    trafilatura = _trafilatura()
+    if trafilatura is not None:
+        try:
+            extracted = trafilatura.extract(
+                cleaned,
+                url=source_url,
+                output_format="markdown",
+                include_links=True,
+                include_tables=True,
+                include_formatting=True,
+            )
+            if isinstance(extracted, str):
+                markdown = extracted.strip()
+        except Exception as exc:
+            logger.debug("Suppressed exception in canonical: %s", exc)
+            markdown = ""
     if markdown and "\n" not in markdown and len(markdown) > 120:
         # One long line means blocks were concatenated; the built-in extractor
         # preserves paragraph/heading boundaries, which citations rely on.
@@ -1509,6 +1651,16 @@ def _strip_html_noise(raw: str) -> str:
         )
         cleaned = re.sub(rf"<{tag}\b[^>]*/?>", " ", cleaned, flags=re.IGNORECASE)
     return cleaned
+
+
+def html_to_text(raw: str, *, max_chars: int | None = None) -> str:
+    """Convert HTML markup to collapsed plain text for fallback indexing/preview."""
+    cleaned = _strip_html_noise(raw)
+    stripped = re.sub(r"<[^>]+>", " ", cleaned)
+    normalized = html_module.unescape(re.sub(r"\s+", " ", stripped)).strip()
+    if max_chars is not None and len(normalized) > max_chars:
+        return normalized[:max_chars].strip()
+    return normalized
 
 
 def _html_title(raw: str) -> str:
@@ -1656,20 +1808,50 @@ def _parse_image(
 # --------------------------------------------------------------------------- #
 
 
-def _markdown_table(rows: list[list[str]]) -> str:
-    if not rows:
+def format_markdown_table(
+    rows: Sequence[Sequence[str]],
+    *,
+    headers: Sequence[str] | None = None,
+    fill_empty_headers: bool = False,
+    fixed_width: bool = False,
+    max_rows: int | None = None,
+) -> str:
+    """Render a GFM table from rows (first row as header when ``headers`` is None)."""
+    if headers is None:
+        if not rows:
+            return ""
+        header_cells = [str(cell) for cell in rows[0]]
+        body_rows: Sequence[Sequence[str]] = rows[1:]
+    else:
+        header_cells = [str(cell) for cell in headers]
+        body_rows = rows
+    if max_rows is not None:
+        body_rows = body_rows[:max_rows]
+    if fixed_width:
+        width = len(header_cells)
+    else:
+        width = max([len(header_cells), *(len(row) for row in body_rows)], default=0)
+    if width == 0:
         return ""
-    width = max(len(row) for row in rows)
-    padded = [row + [""] * (width - len(row)) for row in rows]
-    header = padded[0]
-    separator = ["---"] * width
+    padded_header = header_cells[:width] + [""] * max(0, width - len(header_cells))
+    if fill_empty_headers:
+        padded_header = [
+            cell if cell else f"Column {index + 1}"
+            for index, cell in enumerate(padded_header)
+        ]
     lines = [
-        "| " + " | ".join(header) + " |",
-        "| " + " | ".join(separator) + " |",
+        "| " + " | ".join(padded_header) + " |",
+        "| " + " | ".join("---" for _ in range(width)) + " |",
     ]
-    for row in padded[1:]:
-        lines.append("| " + " | ".join(row) + " |")
+    for row in body_rows:
+        cells = [str(cell) for cell in row[:width]]
+        cells.extend([""] * max(0, width - len(cells)))
+        lines.append("| " + " | ".join(cells) + " |")
     return "\n".join(lines)
+
+
+def _markdown_table(rows: list[list[str]]) -> str:
+    return format_markdown_table(rows)
 
 
 def _join_blocks(blocks: Iterable[str]) -> str:

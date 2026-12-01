@@ -1,11 +1,10 @@
 import type { CommandContext } from "../../core/commandContext";
 import { trainerSessionBlockReason } from "../../core/runtimeRehydration";
-import { canConverseBeforeAdmission } from "../../../../shared/src/conversationAdmission";
-import { sameProviderRequestIdentity } from "../../../../shared/src/providerConnectionIdentity";
+import { canConverseBeforeAdmission } from "../../../../shared/src/workspaceAuthority";
 import type { CommandExecutionResult, ProviderConfig } from "../../core/types";
 import { getRuntimeWorkspaceId } from "../workspaceContext";
 import { describeProviderImageInputState, describeProviderSendState, providerBaseUrlIsLocalService, providerTransportIsConfigured } from "../../../../shared/src/providerStatus";
-import { normalizeProviderProtocol, providerProtocolFamily } from "../../../../shared/src/providerProtocols";
+import { normalizeProviderProtocol, providerProtocolFamily, sameProviderRequestIdentity } from "../../../../shared/src/providerProtocols";
 import { stripHostLastTestSecrets } from "../../../../shared/src/hostLastTestGovernance";
 import { evaluateProviderModelPolicy, type ProviderModelPolicyEvaluation } from "../../../../shared/src/providerModelPolicy";
 import { normalizeTrainerStreamingState, type TrainerStreamingState } from "../../../../shared/src/protocol";
