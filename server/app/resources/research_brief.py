@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from ..core.models import AssetSourceReference, ResourceRecord
-from .service import _resolve_document_location
+from .search import _resolve_document_location
 
 PASSAGE_LENGTH = 1800
 PASSAGES_PER_RESOURCE = 3
