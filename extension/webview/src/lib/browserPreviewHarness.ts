@@ -1798,7 +1798,7 @@ async function runBrowserPreviewLiveAction(
       await executeLiveUserMutation(
         `/user/memory/${encodeURIComponent(memoryId)}/confirm`,
         "POST",
-        {},
+        { provenance: "explicit_user" },
         "已确认该条个人记忆。",
         "Confirmed personal memory.",
       );

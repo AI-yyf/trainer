@@ -231,16 +231,35 @@ export function normalizePersonalMemoryItem(value: unknown): PersonalMemoryItem 
     ? (rawStatus as PersonalMemoryStatus)
     : "active";
 
+  const evidenceSummary = asString(
+    record.evidenceSummary ?? record.evidence_summary,
+  );
+  const title = asString(record.title);
+  const supersededById =
+    record.supersededById === null || record.superseded_by_id === null
+      ? null
+      : asString(record.supersededById ?? record.superseded_by_id);
+  const supersededBy =
+    record.supersededBy === null || record.superseded_by === null
+      ? null
+      : asString(record.supersededBy ?? record.superseded_by) ?? supersededById;
+  const confirmedByUser =
+    asBoolean(record.confirmedByUser ?? record.confirmed_by_user) ??
+    (provenance === "explicit_user" ? true : undefined);
+
   return {
     id,
     ownerId: asString(record.ownerId ?? record.owner_id),
+    scope: asString(record.scope),
     kind,
+    ...(title ? { title } : {}),
     content,
-    summary: asString(record.summary),
+    summary: asString(record.summary) ?? evidenceSummary ?? title,
+    ...(evidenceSummary ? { evidenceSummary } : {}),
     provenance,
     status,
     confidence: asNumber(record.confidence),
-    confirmedByUser: asBoolean(record.confirmedByUser ?? record.confirmed_by_user),
+    confirmedByUser,
     sourceSessionId:
       record.sourceSessionId === null || record.source_session_id === null
         ? null
@@ -249,10 +268,8 @@ export function normalizePersonalMemoryItem(value: unknown): PersonalMemoryItem 
       record.sourceWorkspaceId === null || record.source_workspace_id === null
         ? null
         : asString(record.sourceWorkspaceId ?? record.source_workspace_id),
-    supersededBy:
-      record.supersededBy === null || record.superseded_by === null
-        ? null
-        : asString(record.supersededBy ?? record.superseded_by),
+    supersededBy,
+    ...(supersededById !== undefined ? { supersededById } : {}),
     supersedes:
       record.supersedes === null ? null : asString(record.supersedes),
     tags: asStringArray(record.tags),
@@ -275,17 +292,27 @@ export function normalizeIdentityFileInfo(value: unknown): UserIdentityFileInfo 
   if (!record) {
     return undefined;
   }
-  const name = asString(record.name);
+  const fileName = asString(record.filename ?? record.name);
+  const role = asString(record.role);
   const path = asString(record.path) ?? "";
-  if (!name && !path) {
+  if (!fileName && !path) {
     return undefined;
   }
+  const resolvedName = fileName ?? (path.split(/[\\/]/).pop() || "SOUL.md");
+  const readOnly =
+    asBoolean(record.readOnly ?? record.read_only) ??
+    (role ? role === "projected_readonly" : resolvedName !== "SOUL.md");
+  const editable =
+    asBoolean(record.editable) ??
+    (role ? role === "ssot_markdown" : !readOnly);
   return {
-    name: name ?? "SOUL.md",
+    name: resolvedName,
+    ...(fileName ? { filename: fileName } : {}),
+    ...(role ? { role } : {}),
     path,
     exists: asBoolean(record.exists) ?? Boolean(asRawString(record.content)),
-    editable: asBoolean(record.editable) ?? name === "SOUL.md",
-    readOnly: asBoolean(record.readOnly ?? record.read_only) ?? name !== "SOUL.md",
+    editable,
+    readOnly,
     updatedAt: asString(record.updatedAt ?? record.updated_at),
     byteSize: asNumber(record.byteSize ?? record.byte_size),
     content: asRawString(record.content),
@@ -373,6 +400,35 @@ export function normalizeCapabilityGrowthHistory(
   return events;
 }
 
+function extractTeachingInsights(value: unknown): string[] | undefined {
+  if (!Array.isArray(value)) {
+    return undefined;
+  }
+  const items: string[] = [];
+  for (const entry of value) {
+    if (typeof entry === "string") {
+      const trimmed = entry.trim();
+      if (trimmed) {
+        items.push(trimmed);
+      }
+      continue;
+    }
+    const record = asRecord(entry);
+    if (!record) {
+      continue;
+    }
+    const title = asString(record.title);
+    const summary = asString(record.summary ?? record.content);
+    const conceptCard = asString(record.conceptCard ?? record.concept_card);
+    if (title && summary && title !== summary) {
+      items.push(`${title}: ${summary}`);
+    } else if (summary || title || conceptCard) {
+      items.push((summary ?? title ?? conceptCard)!);
+    }
+  }
+  return items;
+}
+
 export function normalizeGlobalMemoryProjection(
   value: unknown,
 ): GlobalMemoryProjection | undefined {
@@ -386,7 +442,7 @@ export function normalizeGlobalMemoryProjection(
   const growthHistory = normalizeCapabilityGrowthHistory(
     record.growthHistory ?? record.growth_history,
   );
-  const teachingInsights = asStringArray(
+  const teachingInsights = extractTeachingInsights(
     record.teachingInsights ?? record.teaching_insights,
   );
   const preferences = asStringArray(record.preferences);
@@ -428,7 +484,7 @@ export function normalizeCrossDomainCapabilityOverview(
     growthHistory:
       normalizeCapabilityGrowthHistory(record.growthHistory ?? record.growth_history) ?? [],
     teachingInsights:
-      asStringArray(record.teachingInsights ?? record.teaching_insights) ?? [],
+      extractTeachingInsights(record.teachingInsights ?? record.teaching_insights) ?? [],
     userRelationshipMaturity: normalizeUserRelationshipMaturity(
       record.userRelationshipMaturity ?? record.user_relationship_maturity,
     ),

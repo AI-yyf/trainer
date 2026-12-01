@@ -926,7 +926,7 @@ export async function userMemoryConfirmCommand(
   const response = await context.sidecarClient.postJson<unknown>(
     guard.port,
     `/user/memory/${encodeURIComponent(id)}/confirm`,
-    {},
+    { provenance: 'explicit_user' },
   );
   await refreshHumanCentricUserState(context, guard.port);
   await context.workbench.syncState();

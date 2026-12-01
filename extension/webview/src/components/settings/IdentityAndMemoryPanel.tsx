@@ -140,6 +140,10 @@ export function IdentityAndMemoryPanel({
 
   const handleSaveProfile = () => {
     const parsedHours = Number.parseFloat(weeklyHours);
+    const clampedWeeklyHours = Number.isFinite(parsedHours)
+      ? Math.round(Math.min(168, Math.max(0, parsedHours)))
+      : 4;
+    setWeeklyHours(String(clampedWeeklyHours));
     setProfileSaveStatus("saving");
     postMessage({
       type: "command/execute",
@@ -150,7 +154,7 @@ export function IdentityAndMemoryPanel({
           background: background.trim(),
           longTermGoals: splitListInput(goalsText),
           learnerInstructions: instructions.trim(),
-          weeklyHours: Number.isFinite(parsedHours) && parsedHours > 0 ? parsedHours : 4,
+          weeklyHours: clampedWeeklyHours,
           preferredLibraries: splitListInput(librariesText),
           teachingStyle,
           answerPolicy: answerMode,
@@ -231,6 +235,9 @@ export function IdentityAndMemoryPanel({
   };
 
   const handleSaveSoul = () => {
+    if (!soulDraft.trim()) {
+      return;
+    }
     setSoulSaveStatus("saving");
     postMessage({
       type: "command/execute",
@@ -595,7 +602,7 @@ export function IdentityAndMemoryPanel({
                 className="button button--accent button--compact"
                 data-identity-save-soul="true"
                 onClick={handleSaveSoul}
-                disabled={soulSaveStatus === "saving"}
+                disabled={soulSaveStatus === "saving" || !soulDraft.trim()}
               >
                 {soulSaveStatus === "saving"
                   ? copy.saving

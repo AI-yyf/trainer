@@ -2157,7 +2157,7 @@ export function createChromeSidePanelTransport(
       }
       await executeUserApi(`/browser/chat/user/memory/${encodeURIComponent(memoryId)}/confirm`, {
         method: "POST",
-        body: {},
+        body: { provenance: "explicit_user" },
         failMessage: "Failed confirming personal memory",
       });
       return;
@@ -2327,13 +2327,14 @@ export function createChromeSidePanelTransport(
             ? { customSkills: settings.coachDefaults.customSkills }
             : {}),
         };
-        if (Object.keys(userProfileUpdates).length > 0) {
-          await doFetch(`${auth.baseUrl}/browser/chat/user/profile`, {
-            method: "PUT",
-            headers,
-            body: JSON.stringify(userProfileUpdates),
-          }).catch(() => null);
-        }
+        const wantsUserProfileUpdate = Object.keys(userProfileUpdates).length > 0;
+        const userProfileRes = wantsUserProfileUpdate
+          ? await doFetch(`${auth.baseUrl}/browser/chat/user/profile`, {
+              method: "PUT",
+              headers,
+              body: JSON.stringify(userProfileUpdates),
+            }).catch(() => null)
+          : null;
         const settingsRes = await doFetch(`${auth.baseUrl}/browser/chat/memory/settings`, {
           method: "POST",
           headers,
@@ -2353,7 +2354,8 @@ export function createChromeSidePanelTransport(
             include_related_files: settings?.includeRelatedFiles,
           }),
         }).catch(() => null);
-        if (settingsRes?.ok || Object.keys(userProfileUpdates).length > 0) {
+        const userProfileOk = !wantsUserProfileUpdate || Boolean(userProfileRes?.ok);
+        if (settingsRes?.ok && userProfileOk) {
           await fetchBootstrapSnapshot(activeSessionId || undefined, { follow: false });
           emitHostMessage({
             type: "operation/status",
@@ -2362,7 +2364,12 @@ export function createChromeSidePanelTransport(
         } else {
           emitHostMessage({
             type: "operation/status",
-            payload: { tone: "error", message: "Failed saving coach settings" },
+            payload: {
+              tone: "error",
+              message: !userProfileOk
+                ? "Failed updating global coaching profile"
+                : "Failed saving coach settings",
+            },
           });
         }
         return;

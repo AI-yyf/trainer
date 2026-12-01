@@ -370,9 +370,12 @@ export type PersonalMemoryStatus = "active" | "superseded" | "deleted";
 export interface PersonalMemoryItem {
   id: string;
   ownerId?: string;
+  scope?: string;
   kind: PersonalMemoryKind;
+  title?: string;
   content: string;
   summary?: string;
+  evidenceSummary?: string;
   provenance: PersonalMemoryProvenance;
   status: PersonalMemoryStatus;
   confidence?: number;
@@ -380,6 +383,7 @@ export interface PersonalMemoryItem {
   sourceSessionId?: string | null;
   sourceWorkspaceId?: string | null;
   supersededBy?: string | null;
+  supersededById?: string | null;
   supersedes?: string | null;
   tags?: string[];
   createdAt?: string;
@@ -421,6 +425,8 @@ export interface ProjectProfileOverride {
 
 export interface UserIdentityFileInfo {
   name: string;
+  filename?: string;
+  role?: string;
   path: string;
   exists: boolean;
   editable: boolean;

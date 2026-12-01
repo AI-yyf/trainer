@@ -3,7 +3,7 @@ import * as vscode from 'vscode';
 
 import type { CommandContext } from '../core/commandContext';
 import { SIDECAR_DEFAULTS } from '../core/constants';
-import { SidecarRequestAbortedError, type SSEMessage } from '../core/httpClient';
+import { SidecarHttpError, SidecarRequestAbortedError, type SSEMessage } from '../core/httpClient';
 import { recordSendFirstTokenMs } from '../core/runtimeMetrics';
 import {
   ensureInitialSession,
@@ -3236,7 +3236,7 @@ export async function saveCoachSettingsCommand(
   };
 
   let userProfileResponse: Record<string, unknown> | undefined;
-  if (Object.keys(userProfileUpdates).length > 0) {
+  if (Object.keys(userProfileUpdates).length > 0 && typeof context.sidecarClient.putJson === 'function') {
     try {
       const savedProfilePayload = await context.sidecarClient.putJson<unknown>(
         status.port,
@@ -3245,11 +3245,18 @@ export async function saveCoachSettingsCommand(
       );
       userProfileResponse = asRecord(savedProfilePayload);
     } catch (error) {
-      context.outputChannel.appendLine(
-        `[user] failed updating /user/profile from settings/saveCoach: ${
-          error instanceof Error ? error.message : String(error)
-        }`,
-      );
+      if (error instanceof SidecarHttpError && error.statusCode === 404) {
+        context.outputChannel.appendLine(
+          `[user] /user/profile unavailable on legacy sidecar; continuing with /memory/settings (${error.message})`,
+        );
+      } else {
+        const message =
+          error instanceof Error ? error.message : 'Failed updating global coaching profile.';
+        context.outputChannel.appendLine(
+          `[user] failed updating /user/profile from settings/saveCoach: ${message}`,
+        );
+        return { ok: false, message };
+      }
     }
   }
 
@@ -3274,7 +3281,9 @@ export async function saveCoachSettingsCommand(
     response,
     getRuntimeWorkspaceId(context),
   );
-  const savedGlobalProfile = normalizeGlobalUserProfile(userProfileResponse?.profile);
+  const savedGlobalProfile = normalizeGlobalUserProfile(
+    userProfileResponse?.profile ?? userProfileResponse,
+  );
   const savedMaturity = normalizeUserRelationshipMaturity(
     userProfileResponse?.userRelationshipMaturity ??
       userProfileResponse?.user_relationship_maturity,
