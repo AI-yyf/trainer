@@ -12,8 +12,8 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from app.resources.web_research import WebResearchService
 
-from app.db.research_repository import ResearchRepository
 from app.evaluator.hooks import (
     BannedPhrasesHook,
     ParagraphStructureHook,
@@ -24,19 +24,17 @@ from app.evaluator.hooks import (
 )
 from app.evaluator.models import CheckStatus
 from app.evaluator.verifiers import LocalRubricReviewer, RubricItem, RubricSpec, combine_verdict
-from app.pedagogy.research_hints import collect_research_hints
-from app.pedagogy.stage_material_composer import StageMaterialComposer
-from app.research.service import ResearchOrchestratorService
+from app.pedagogy.stage_material_composer import StageMaterialComposer, collect_research_hints
 
 
 @pytest.fixture
-def research_service(tmp_path: Path) -> ResearchOrchestratorService:
-    """Create a research service backed by a temporary SQLite database."""
-    return ResearchOrchestratorService(repository=ResearchRepository(tmp_path / "research.db"))
+def research_service(tmp_path: Path) -> WebResearchService:
+    """Create a web research service backed by a temporary SQLite database."""
+    return WebResearchService(database_path=tmp_path / "research.db")
 
 
 class TestBackgroundReferences:
-    def test_background_reference_dedupes_minor_variations(self, research_service: ResearchOrchestratorService) -> None:
+    def test_background_reference_dedupes_minor_variations(self, research_service: WebResearchService) -> None:
         """Test that near-identical grounding is stored once."""
         workspace_id = "workspace-background-dedupe"
         research_service.record_background_reference(
@@ -66,7 +64,7 @@ class TestBackgroundReferences:
         assert len(references) == 1
         assert references[0]["duplicate_key"]
 
-    def test_recent_background_references_exposes_evidence_summary(self, research_service: ResearchOrchestratorService) -> None:
+    def test_recent_background_references_exposes_evidence_summary(self, research_service: WebResearchService) -> None:
         """Test that the first-screen projection can avoid repeating the raw lead."""
         workspace_id = "workspace-background-evidence"
         research_service.record_background_reference(
@@ -91,7 +89,7 @@ class TestBackgroundReferences:
         assert references[0]["evidence_summary"] != references[0]["snippet"]
         assert "proof path" in references[0]["evidence_summary"].lower()
 
-    def test_record_background_reference_upgrades_existing_entry_summary(self, research_service: ResearchOrchestratorService) -> None:
+    def test_record_background_reference_upgrades_existing_entry_summary(self, research_service: WebResearchService) -> None:
         """Test that re-recording an existing grounding entry backfills the summary projection."""
         workspace_id = "workspace-background-upgrade"
         first = research_service.record_background_reference(

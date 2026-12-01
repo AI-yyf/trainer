@@ -21,10 +21,11 @@ from pathlib import Path
 from unittest.mock import patch
 
 import pytest
+from app.resources.web_research import WebResearchService, WebSearchClient
 from fastapi.testclient import TestClient
 
 from app.browser_bridge import BrowserBridgeService, BrowserPairingError, build_coach_draft_text
-from app.core.settings import AppSettings
+from app.core.config import AppSettings
 from app.main import create_app
 from app.network_fetch import (
     ControlledFetchError,
@@ -33,8 +34,6 @@ from app.network_fetch import (
     _ResolvedAddress,
     _ResolvedTarget,
 )
-from app.research.service import ResearchOrchestratorService
-from app.research.web_search import WebSearchClient
 from app.resources.ingest import extract_from_url
 from app.resources.models import IndexStatus, IngestStatus
 
@@ -468,7 +467,7 @@ def test_url_indexing_keeps_original_source_and_records_verified_final_url(tmp_p
     )
     app = create_app(settings)
     resource_service = app.state.runtime.resource_service
-    with patch("app.ingest.service.fetch_url", return_value=fetched):
+    with patch("app.resources.ingest.fetch_url", return_value=fetched):
         with TestClient(app) as client:
             uploaded = client.post(
                 "/resource/upload",
@@ -527,7 +526,7 @@ def test_research_web_search_obeys_the_shared_network_switch(monkeypatch) -> Non
             fetched_at="2026-07-12T00:00:00+00:00",
         )
 
-    monkeypatch.setattr("app.research.web_search.fetch_url", fake_fetch)
+    monkeypatch.setattr("app.resources.web_research.fetch_url", fake_fetch)
     disabled = WebSearchClient(network_enabled=False)
     enabled = WebSearchClient(network_enabled=True)
 
@@ -572,7 +571,7 @@ def test_web_search_falls_back_to_bing_when_duckduckgo_returns_a_challenge(monke
             fetched_at="2026-09-19T00:00:00+00:00",
         )
 
-    monkeypatch.setattr("app.research.web_search.fetch_url", fake_fetch)
+    monkeypatch.setattr("app.resources.web_research.fetch_url", fake_fetch)
     results = WebSearchClient(network_enabled=True).search("verified guide", limit=2)
 
     assert results == [
@@ -611,7 +610,7 @@ def test_web_search_parses_brave_site_constrained_results(monkeypatch) -> None:
             fetched_at="2026-09-19T00:00:00+00:00",
         )
 
-    monkeypatch.setattr("app.research.web_search.fetch_url", fake_fetch)
+    monkeypatch.setattr("app.resources.web_research.fetch_url", fake_fetch)
     results = WebSearchClient(network_enabled=True).search(
         "site:fastapi.tiangolo.com tutorial dependency injection",
         limit=2,
@@ -642,7 +641,7 @@ def test_web_search_prefers_first_party_sitemap_for_site_scoped_docs(monkeypatch
             fetched_at="2026-09-19T00:00:00+00:00",
         )
 
-    monkeypatch.setattr("app.research.web_search.fetch_url", fake_fetch)
+    monkeypatch.setattr("app.resources.web_research.fetch_url", fake_fetch)
     results = WebSearchClient(network_enabled=True).search(
         "site:fastapi.tiangolo.com dependency injection sub-dependencies testing",
         limit=3,
@@ -685,8 +684,8 @@ def test_research_search_reports_page_fetch_failures_without_recording_live_find
             )
         raise ControlledFetchError("blocked_address", "URL host resolved to a non-public address.")
 
-    monkeypatch.setattr("app.research.web_search.fetch_url", fake_fetch)
-    service = ResearchOrchestratorService(network_enabled=True)
+    monkeypatch.setattr("app.resources.web_research.fetch_url", fake_fetch)
+    service = WebResearchService(network_enabled=True)
 
     result = service.search_web("controlled fetch", workspace_id="workspace-research-failure")
 
@@ -717,8 +716,8 @@ def test_research_search_records_verified_page_provenance(monkeypatch) -> None:
             fetched_at="2026-07-12T00:05:00+00:00",
         )
 
-    monkeypatch.setattr("app.research.web_search.fetch_url", fake_fetch)
-    service = ResearchOrchestratorService(network_enabled=True)
+    monkeypatch.setattr("app.resources.web_research.fetch_url", fake_fetch)
+    service = WebResearchService(network_enabled=True)
 
     result = service.search_web("verified fetch", workspace_id="workspace-research-success")
     references = service.recent_background_references(workspace_id="workspace-research-success")

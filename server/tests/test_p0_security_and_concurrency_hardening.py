@@ -304,7 +304,7 @@ def test_p2_provider_scheme_probe_never_blocks_event_loop(monkeypatch: pytest.Mo
 
 
 def test_wave1_anthropic_prompt_caching_markers_and_retry_payload() -> None:
-    from app.llm.agent_binding_helpers import (
+    from app.llm.agent_binding import (
         ANTHROPIC_VISIBLE_REPLY_RETRY_HINT,
         _anthropic_visible_retry_payload,
         _format_anthropic_payload,

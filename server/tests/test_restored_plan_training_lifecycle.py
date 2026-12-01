@@ -53,12 +53,14 @@ from typing import Any
 from uuid import uuid4
 
 import pytest
+from app.memory.turn_memory import message_requests_explicit_learning_note
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 
-from app.api.training_return_feedback import completed_return_feedback
+from app.api.training_card_identity import completed_return_feedback
+from app.core.config import AppSettings
 from app.core.models import (
     ActiveCardSelectionResult,
     CardGenerationContext,
@@ -73,7 +75,6 @@ from app.core.models import (
     TrainingCardType,
     UserProfile,
 )
-from app.core.settings import AppSettings
 from app.core.workspace_scope_runtime import (
     PLAN_RUNTIME_KEY,
     leftover_formal_plan_is_live_for_fill,
@@ -81,13 +82,12 @@ from app.core.workspace_scope_runtime import (
 from app.db.repository import TrainerRepository
 from app.evaluator.service import EvaluatorService
 from app.evaluator.verifiers import verifier_pack_for
-from app.llm.coaching_patches import _practice_verification_requested_or_claimed
+from app.llm.coaching_replies import _practice_verification_requested_or_claimed
 from app.llm.provider_service import _build_agent_tool_context_extra
 from app.llm.tools import _explicit_formal_plan_stage_count
 from app.llm.training_review_context import active_training_review, apply_training_review_context
 from app.main import create_app
 from app.memory.models import MasteryRecord, WeaknessRecord, utc_now
-from app.memory.note_request import message_requests_explicit_learning_note
 from app.memory.service import MemoryService
 from app.memory.transfer_skills import (
     apply_transfer_skill_to_coach_orientation,
@@ -118,7 +118,7 @@ from app.training.handoff import (
     TrainingHandoffGenerator,
     TrainingPhase,
 )
-from app.training.plan_binding import validated_mint_binding
+from app.training.plan_revision import validated_mint_binding
 from app.training.reliability import (
     begin_record,
     can_transition,

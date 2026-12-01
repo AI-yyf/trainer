@@ -45,9 +45,9 @@ from app.core.models import (
     WorkspaceAuthoritySummary,
 )
 from app.db.repository import TrainerRepository
-from app.ingest.service import IngestService
 from app.memory.semantic import SemanticMemory
 from app.resources import library_downloads
+from app.resources.ingest import IngestService
 from app.resources.library_downloads import DownloadError, _extract_repository_archive
 from app.resources.service import ResourceService
 from app.sandbox.service import SandboxService

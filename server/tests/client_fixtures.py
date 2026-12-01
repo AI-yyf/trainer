@@ -9,8 +9,8 @@ from fastapi.testclient import TestClient
 from provider_fixtures import seed_verified_capabilities
 
 from app.api.runtime import TrainerRuntime
+from app.core.config import AppSettings
 from app.core.models import CapabilityFlags, ProviderConfig
-from app.core.settings import AppSettings
 from app.llm.provider_service import ProviderService
 from app.main import create_app
 

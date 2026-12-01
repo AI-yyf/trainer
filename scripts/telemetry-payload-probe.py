@@ -29,7 +29,7 @@ from app.core.event_ledger import (  # noqa: E402
     EVENT_PLAN_STAGE_ADVANCED,
     EVENT_RESOURCE_UPLOADED,
 )
-from app.core.settings import AppSettings  # noqa: E402
+from app.core.config import AppSettings  # noqa: E402
 from app.main import create_app  # noqa: E402
 
 

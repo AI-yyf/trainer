@@ -6,6 +6,8 @@ from pathlib import Path
 
 import pytest
 
+from app.core.models import ProviderConfig
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SERVER_APP = REPO_ROOT / "server" / "app"
 BUNDLED_APP = REPO_ROOT / "extension" / "bundled" / "server" / "app"
@@ -32,9 +34,10 @@ STRICT_2K_MODULES = (
     "core/workspace_runtime_checkpoints.py",
     "core/workspace_runtime_records.py",
     "core/workspace_snapshot_overlay.py",
-    "resources/service_support.py",
-    "resources/canonical_and_collection_mixin.py",
-    "resources/search_and_governance_mixin.py",
+    "resources/governance.py",
+    "resources/preview.py",
+    "resources/search.py",
+    "resources/web_research.py",
     "core/model_domains/foundations_and_provider.py",
     "core/model_domains/resources_and_training.py",
     "core/model_domains/memory_and_coach.py",
@@ -42,12 +45,21 @@ STRICT_2K_MODULES = (
     "llm/prompt_domains/templates_and_system.py",
     "llm/prompt_domains/messages_and_turn_signals.py",
     "llm/prompt_domains/scenario_and_context_blocks.py",
-    "llm/agent_binding_helpers.py",
-    "llm/agent_binding_protocols_mixin.py",
+    "llm/provider/agentic_execution.py",
+    "llm/provider/coaching_reply.py",
+    "llm/provider/connectivity_and_probes.py",
     "db/repository_assets_and_transfer_mixin.py",
     "api/domains/training_activation.py",
+    "memory/proactive_review.py",
     "memory/snapshot_derivation.py",
-    "memory/cards_and_evidence.py",
+    "memory/teaching_assets.py",
+    "memory/turn_memory.py",
+    "training/card_lifecycle.py",
+    "training/card_templates.py",
+    "training/drills_and_labs.py",
+    "training/guided_packs.py",
+    "training/outcomes.py",
+    "training/plan_runtime.py",
 )
 
 
@@ -123,23 +135,39 @@ def test_bundled_server_app_python_mirror_parity() -> None:
     assert mismatched == [], f"Out-of-sync bundled server Python files: {mismatched}"
 
 
-def test_provider_service_monkeypatch_hooks_propagate_to_mixins(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_provider_service_monkeypatch_hooks_propagate_to_submodules(monkeypatch: pytest.MonkeyPatch) -> None:
+    import app.llm.provider.coaching_reply as coaching_mod
+    import app.llm.provider.connectivity_and_probes as conn_mod
+
     import app.llm.agent_binding as ab_mod
-    import app.llm.agent_binding_protocols_mixin as ab_mixin
-    import app.llm.provider.coaching_reply_mixin as coaching_mixin
-    import app.llm.provider.connectivity_and_probes_mixin as conn_mixin
+    import app.llm.provider.runtime_shared as shared_mod
     import app.llm.provider_service as ps_mod
 
-    sentinel_httpx = types.SimpleNamespace(Client="patched_client_sentinel", AsyncClient="patched_async_sentinel")
+    sentinel_httpx = types.SimpleNamespace(
+        Client=lambda **_kw: "patched_client_sentinel",
+        AsyncClient="patched_async_sentinel",
+    )
     monkeypatch.setattr(ps_mod, "httpx", sentinel_httpx)
     monkeypatch.setattr(ps_mod, "build_vision_challenge", lambda *_a, **_kw: "patched_vision")
     monkeypatch.setattr(ps_mod, "build_coaching_messages", lambda *_a, **_kw: ["patched_msg"])
     monkeypatch.setattr(ab_mod, "httpx", sentinel_httpx)
 
-    assert conn_mixin.httpx.Client == "patched_client_sentinel"
-    assert conn_mixin.build_vision_challenge() == "patched_vision"
-    assert coaching_mixin.build_coaching_messages() == ["patched_msg"]
-    assert ab_mixin.httpx.AsyncClient == "patched_async_sentinel"
+    provider = ProviderConfig(
+        name="hook-test",
+        base_url="https://api.example.com/v1",
+        api_key_ref="trainer.hook_test",
+        model="gpt-4o-mini",
+    )
+    assert ps_mod.ProviderService()._direct_http_client(provider, timeout=5.0) == "patched_client_sentinel"
+    assert (
+        shared_mod.provider_service_attr("build_vision_challenge", conn_mod._real_build_vision_challenge)()
+        == "patched_vision"
+    )
+    assert (
+        shared_mod.provider_service_attr("build_coaching_messages", coaching_mod._real_build_coaching_messages)()
+        == ["patched_msg"]
+    )
+    assert ab_mod.httpx.AsyncClient == "patched_async_sentinel"
 
 
 def test_workspace_recovery_retired() -> None:

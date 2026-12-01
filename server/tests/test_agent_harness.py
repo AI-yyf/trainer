@@ -1194,6 +1194,11 @@ def test_p0_6_backend_structural_governance_invariants() -> None:
         server_app / "api" / "routes" / "_deps.py",
         server_app / "affect",
         server_app / "llm" / "explanation_quality.py",
+        server_app / "research",
+        server_app / "ingest",
+        server_app / "specs",
+        server_app / "evidence",
+        server_app / "telemetry",
     ):
         assert not retired_path.exists(), f"Retired path still exists: {retired_path}"
 
@@ -1216,9 +1221,7 @@ def test_p0_6_backend_structural_governance_invariants() -> None:
     expected_domain_modules = (
         "coach_context.py",
         "common.py",
-        "constants.py",
         "continuity.py",
-        "evaluation.py",
         "grounding.py",
         "guided_focus.py",
         "plan_status.py",

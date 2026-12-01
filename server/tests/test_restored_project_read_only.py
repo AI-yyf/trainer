@@ -35,10 +35,11 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from app.training.specs import RequirementItem, TaskSpec
 from fastapi.testclient import TestClient
 from provider_fixtures import seed_verified_capabilities
 
-from app.core.config import Settings
+from app.core.config import AppSettings, Settings
 from app.core.models import (
     EvaluateCurrentFileRequest,
     EvaluateSnippetRequest,
@@ -46,7 +47,6 @@ from app.core.models import (
     PlanStage,
     ProviderConfig,
 )
-from app.core.settings import AppSettings
 from app.evaluator.models import (
     CheckCommand,
     CheckResult,
@@ -64,7 +64,6 @@ from app.llm.tools import (
     build_default_tool_registry,
 )
 from app.main import create_app
-from app.specs.models import RequirementItem, TaskSpec
 from tests.client_fixtures import build_client
 from tests.client_fixtures import runtime_of as _runtime
 

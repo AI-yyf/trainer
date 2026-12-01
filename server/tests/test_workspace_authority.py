@@ -9,8 +9,8 @@ import pytest
 
 from app.core.models import ResourceIndexRequest, ResourceUploadRequest
 from app.db.repository import TrainerRepository
-from app.ingest.service import IngestService
 from app.memory.semantic import SemanticMemory
+from app.resources.ingest import IngestService
 from app.resources.service import ResourceService
 from app.sandbox.service import SandboxService
 from app.workspace.authority import (

@@ -23,21 +23,9 @@ COACHING_REPLIES_SOURCES = (
     SERVER_ROOT / "app" / "llm" / "coaching_replies.py",
     REPOSITORY_ROOT / "extension" / "bundled" / "server" / "app" / "llm" / "coaching_replies.py",
 )
-COACHING_SCAFFOLD_SOURCES = (
-    SERVER_ROOT / "app" / "llm" / "coaching_scaffold.py",
-    REPOSITORY_ROOT / "extension" / "bundled" / "server" / "app" / "llm" / "coaching_scaffold.py",
-)
-COACHING_PATCHES_SOURCES = (
-    SERVER_ROOT / "app" / "llm" / "coaching_patches.py",
-    REPOSITORY_ROOT / "extension" / "bundled" / "server" / "app" / "llm" / "coaching_patches.py",
-)
 AGENT_TOOL_CONTEXT_SOURCES = (
     SERVER_ROOT / "app" / "llm" / "agent_tool_context.py",
     REPOSITORY_ROOT / "extension" / "bundled" / "server" / "app" / "llm" / "agent_tool_context.py",
-)
-COACHING_REPLY_DRAFTS_SOURCES = (
-    SERVER_ROOT / "app" / "llm" / "coaching_reply_drafts.py",
-    REPOSITORY_ROOT / "extension" / "bundled" / "server" / "app" / "llm" / "coaching_reply_drafts.py",
 )
 PYPROJECT_SOURCES = (
     SERVER_ROOT / "pyproject.toml",
@@ -100,42 +88,39 @@ SOURCE_PAIRS = (
         / "snapshot_derivation.py",
     ),
     (
-        SERVER_ROOT / "app" / "memory" / "training_handoff_return.py",
+        SERVER_ROOT / "app" / "training" / "handoff_return.py",
         REPOSITORY_ROOT
         / "extension"
         / "bundled"
         / "server"
         / "app"
-        / "memory"
-        / "training_handoff_return.py",
+        / "training"
+        / "handoff_return.py",
     ),
     (
-        SERVER_ROOT / "app" / "memory" / "training_reliability.py",
+        SERVER_ROOT / "app" / "training" / "reliability.py",
         REPOSITORY_ROOT
         / "extension"
         / "bundled"
         / "server"
         / "app"
-        / "memory"
-        / "training_reliability.py",
+        / "training"
+        / "reliability.py",
     ),
     (
-        SERVER_ROOT / "app" / "memory" / "teaching_asset_catalog.py",
+        SERVER_ROOT / "app" / "memory" / "teaching_assets.py",
         REPOSITORY_ROOT
         / "extension"
         / "bundled"
         / "server"
         / "app"
         / "memory"
-        / "teaching_asset_catalog.py",
+        / "teaching_assets.py",
     ),
     PROVIDER_SOURCES,
     COACHING_RECOVERY_SOURCES,
     COACHING_REPLIES_SOURCES,
-    COACHING_SCAFFOLD_SOURCES,
-    COACHING_PATCHES_SOURCES,
     AGENT_TOOL_CONTEXT_SOURCES,
-    COACHING_REPLY_DRAFTS_SOURCES,
     (
         SERVER_ROOT / "app" / "llm" / "prompts.py",
         REPOSITORY_ROOT / "extension" / "bundled" / "server" / "app" / "llm" / "prompts.py",

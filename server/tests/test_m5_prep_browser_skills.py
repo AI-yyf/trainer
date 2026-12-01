@@ -9,9 +9,11 @@ from pathlib import Path
 
 import httpx
 import pytest
+from app.resources.governance import classify_resource_provenance
 
 from app.api.domains.coach_context import build_coach_context
 from app.api.router_support import _normalize_resource_turn_request, _resolve_agent_loop_enabled
+from app.core.config import AppSettings
 from app.core.models import (
     CapabilityFlags,
     LibraryAssetUpsertRequest,
@@ -20,13 +22,11 @@ from app.core.models import (
     TurnRequest,
     UserProfile,
 )
-from app.core.settings import AppSettings
 from app.llm.provider_service import ProviderService
 from app.llm.tool_handlers.workspace_memory_and_plan import _handle_invoke_skill
 from app.llm.tools import ToolContext
 from app.main import create_app
 from app.resources.asset_library import AssetLibraryService
-from app.resources.service_support import classify_resource_provenance
 from app.skills.registry import SkillRegistry
 from app.skills.runtime import select_active_skills
 from tests.client_fixtures import build_client

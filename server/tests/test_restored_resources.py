@@ -33,9 +33,9 @@ import pytest
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
+from app.core.config import AppSettings
 from app.core.event_ledger import EventLedgerService
 from app.core.models import SessionMessageRequest, UserProfile
-from app.core.settings import AppSettings
 from app.llm.prompts import build_coaching_messages
 from app.llm.provider_service import ProviderService
 from app.llm.tools import ToolContext, build_default_tool_registry
@@ -1131,7 +1131,7 @@ async def test_resource_organization_cancel_route_clears_server_pending(
 ) -> None:
     from fastapi.testclient import TestClient
 
-    from app.core.settings import AppSettings
+    from app.core.config import AppSettings
     from app.main import create_app
 
     settings = AppSettings(

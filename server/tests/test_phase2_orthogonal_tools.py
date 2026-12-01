@@ -553,7 +553,7 @@ async def test_lecture_note_record_note_curate_skill_and_citation_parts(tmp_path
 async def test_line_slicing_excerpt_forwarding_grounding_and_turn_write_gates(
     tmp_path: Path,
 ) -> None:
-    from app.llm.coaching_reply_drafts import _agentic_has_grounded_resource_evidence
+    from app.llm.coaching_replies import _agentic_has_grounded_resource_evidence
 
     _runtime, ctx, project_root, _library_root = _setup_ctx(tmp_path)
     registry = build_default_tool_registry()

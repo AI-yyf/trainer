@@ -26,8 +26,12 @@ from app.llm.agent_tool_context import _build_agent_tool_context_extra
 from app.llm.prompts import _build_learner_context_block, build_coaching_messages
 from app.llm.tools import ToolContext, ToolRegistry, build_default_tool_registry
 from app.pedagogy.service import PedagogyService
-from app.pedagogy.teaching_depth import resolve_teaching_depth, resolve_teaching_depth_skill_state
-from app.pedagogy.turn_decision import TurnFacts, decide_turn
+from app.pedagogy.turn_decision import (
+    TurnFacts,
+    decide_turn,
+    resolve_teaching_depth,
+    resolve_teaching_depth_skill_state,
+)
 from app.resources.models import ResourceChunk, ResourceKind
 from app.resources.models import ResourceRecord as RegistryResourceRecord
 from app.training.card_request import message_requests_rubric_review

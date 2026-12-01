@@ -42,6 +42,7 @@ from openai import APIStatusError
 from app.api import router_support as routers
 from app.api.router_support import looks_like_schemeless_provider_host, resolve_provider_url_scheme
 from app.api.runtime import _provider_capability_cache_key
+from app.core.config import AppSettings
 from app.core.models import (
     CapabilityFlags,
     ProviderCapabilityEvidence,
@@ -50,13 +51,12 @@ from app.core.models import (
     ProviderTestResponse,
     UserProfile,
 )
-from app.core.settings import AppSettings
 from app.llm.agent_binding import _iterate_and_close_provider_stream
 from app.llm.agent_loop import AgentProvider
 from app.llm.provider import streaming
 from app.llm.provider.assessment import _usage_output_tokens
 from app.llm.provider.errors import provider_http_failure, provider_quota_exhausted
-from app.llm.provider.quota_copy import provider_quota_reply
+from app.llm.provider.failure_copy import provider_quota_reply
 from app.llm.provider_service import (
     ProviderService,
     _reasoning_budget_exhausted,

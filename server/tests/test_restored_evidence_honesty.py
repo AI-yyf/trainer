@@ -30,9 +30,11 @@ from typing import Any
 from unittest.mock import AsyncMock, patch
 
 import pytest
+from app.training.evidence import build_evidence_queue_snapshot
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
+from app.core.config import AppSettings
 from app.core.models import (
     CapabilityFlags,
     EvidenceAdoptResponse,
@@ -45,7 +47,6 @@ from app.core.models import (
     TrainingCardStatus,
     TrainingCardType,
 )
-from app.core.settings import AppSettings
 from app.core.workspace_scope_runtime import (
     PLAN_RUNTIME_KEY,
     scope_evidence_queue_to_runtime_step,
@@ -53,7 +54,6 @@ from app.core.workspace_scope_runtime import (
 from app.db.repository import TrainerRepository
 from app.llm.provider_service import ProviderService
 from app.main import create_app
-from app.memory.evidence_view import build_evidence_queue_snapshot
 from app.memory.service import MemoryService
 from app.memory.transfer_skills import should_promote_transferable_skill
 from app.pedagogy.evidence_controls import (
@@ -1863,7 +1863,7 @@ def test_return_card_controlled_pass_counts_as_transfer(
 
 
 def test_unified_evidence_preserves_evidence_kind_and_delay() -> None:
-    from app.evidence.contract import evidence_from_attempt
+    from app.training.evidence import evidence_from_attempt
 
     item = evidence_from_attempt(
         {

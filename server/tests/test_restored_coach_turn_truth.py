@@ -42,6 +42,13 @@ from unittest.mock import AsyncMock, patch
 
 import fitz
 import pytest
+from app.memory.proactive_review import (
+    DAILY_PROACTIVE_BUDGET,
+    MIN_NUDGE_SPACING_MINUTES,
+    derive_review_budget,
+    evaluate_proactive_opportunity,
+    record_proactive_nudge,
+)
 from PIL import Image
 from pydantic import ValidationError
 
@@ -88,13 +95,6 @@ from app.llm.provider.thinking import clamp_wire_thinking_budget
 from app.llm.provider_service import ProviderService
 from app.llm.tools import ToolContext, _handle_search_resources, _retrieval_plan, _trim_hit_text
 from app.llm.vision_challenge import build_vision_challenge
-from app.memory.proactive_budget import (
-    DAILY_PROACTIVE_BUDGET,
-    MIN_NUDGE_SPACING_MINUTES,
-    evaluate_proactive_opportunity,
-    record_proactive_nudge,
-)
-from app.memory.review_intervention import derive_review_budget
 from app.memory.service import MemoryService
 from app.pedagogy import PedagogyService
 from app.pedagogy.coach_orientation import (
@@ -528,48 +528,6 @@ def test_incomplete_orientation_is_not_current_truth() -> None:
         )
         is not None
     )
-
-
-def test_plan_first_look_understand_does_not_make_generate_plan_the_only_next() -> None:
-    from app.pedagogy.plan_orientation import derive_plan_orientation
-
-    first_look_next = "Add a token expiry test"
-    first_look_why = "auth.py already checks expired tokens."
-    ready = derive_plan_orientation(
-        has_formal_plan=False,
-        first_look_recommended_next=first_look_next,
-        first_look_why=first_look_why,
-        language="en-US",
-    )
-    assert ready["primary_action"] != "generate_plan"
-    assert ready["primary_action"] == "continue_without_plan"
-    assert ready["next_step"] == first_look_next
-    assert ready["why"] == first_look_why
-    empty_recovered = derive_plan_orientation(
-        has_formal_plan=False,
-        recovered_runtime=True,
-        current_step="",
-        first_look_recommended_next=first_look_next,
-        first_look_why=first_look_why,
-        language="en-US",
-    )
-    assert empty_recovered["primary_action"] == "wait"
-    assert empty_recovered["primary_action"] != "generate_plan"
-    assert empty_recovered["next_step"] != first_look_next
-    live = derive_plan_orientation(
-        has_formal_plan=False,
-        recovered_runtime=True,
-        resume_state="in_progress",
-        current_step=first_look_next,
-        why_now=first_look_why,
-        first_look_recommended_next="Invent a leftover first-look plan",
-        language="en-US",
-    )
-    assert live["primary_action"] == "continue_step"
-    assert live["primary_action"] != "generate_plan"
-    assert live["primary_action"] != "continue_without_plan"
-    empty = derive_plan_orientation(has_formal_plan=False, language="en-US")
-    assert empty["primary_action"] == "generate_plan"
 
 
 def test_ready_provider_uses_first_look_next_without_inventing_plan() -> None:
@@ -1590,8 +1548,8 @@ def test_verify_mode_keeps_only_verification_ready_hits() -> None:
 
 
 def test_resource_service_exposes_cache_evidence(tmp_path: Path) -> None:
-    from app.ingest.service import IngestService
     from app.memory.semantic import SemanticMemory
+    from app.resources.ingest import IngestService
 
     repository = TrainerRepository(tmp_path / "harness.db")
     service = ResourceService(
@@ -1715,8 +1673,9 @@ def test_rethinkfun_deep_lecture_grants_generous_output_token_budget() -> None:
 
 
 def test_single_composer_truth_and_note_triggers_cover_all_eight_languages() -> None:
+    from app.memory.turn_memory import message_requests_lecture_note_save
+
     from app.api.router_support import _message_requests_single_composer_truth_or_note
-    from app.memory.note_request import message_requests_lecture_note_save
 
     truth_queries = [
         "给我看我的完整学习路线和掌握进度依据",
