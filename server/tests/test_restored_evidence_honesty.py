@@ -30,7 +30,6 @@ from typing import Any
 from unittest.mock import AsyncMock, patch
 
 import pytest
-from app.training.evidence import build_evidence_queue_snapshot
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
@@ -68,6 +67,7 @@ from app.pedagogy.evidence_controls import (
 )
 from app.planner.service import PlannerService
 from app.training.attempt_store import AttemptStore
+from app.training.evidence import build_evidence_queue_snapshot
 from app.training.skill_projection import project_skills
 from tests.client_fixtures import build_client, make_app_settings
 from tests.client_fixtures import runtime_of as _runtime

@@ -24,12 +24,12 @@ SERVER_DIR = REPO_ROOT / "server"
 if str(SERVER_DIR) not in sys.path:
     sys.path.insert(0, str(SERVER_DIR))
 
+from app.core.config import AppSettings  # noqa: E402
 from app.core.event_ledger import (  # noqa: E402
     ALL_EVENT_TYPES,
     EVENT_PLAN_STAGE_ADVANCED,
     EVENT_RESOURCE_UPLOADED,
 )
-from app.core.config import AppSettings  # noqa: E402
 from app.main import create_app  # noqa: E402
 
 

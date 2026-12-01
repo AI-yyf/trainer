@@ -19,7 +19,6 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
-from app.core.telemetry import CONSENT_FILE_NAME
 from fastapi.testclient import TestClient
 
 from app.core.config import AppSettings
@@ -32,6 +31,7 @@ from app.core.event_ledger import (
     EVENT_RESOURCE_UPLOADED,
     EventLedgerEntry,
 )
+from app.core.telemetry import CONSENT_FILE_NAME
 from app.core.usage_insights import build_local_usage_insights
 from app.llm.cost_ledger import CostLedger
 from app.main import create_app

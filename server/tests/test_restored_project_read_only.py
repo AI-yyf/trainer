@@ -35,7 +35,6 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from app.training.specs import RequirementItem, TaskSpec
 from fastapi.testclient import TestClient
 from provider_fixtures import seed_verified_capabilities
 
@@ -64,6 +63,7 @@ from app.llm.tools import (
     build_default_tool_registry,
 )
 from app.main import create_app
+from app.training.specs import RequirementItem, TaskSpec
 from tests.client_fixtures import build_client
 from tests.client_fixtures import runtime_of as _runtime
 

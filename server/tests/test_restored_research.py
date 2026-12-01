@@ -12,7 +12,6 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from app.resources.web_research import WebResearchService
 
 from app.evaluator.hooks import (
     BannedPhrasesHook,
@@ -25,6 +24,7 @@ from app.evaluator.hooks import (
 from app.evaluator.models import CheckStatus
 from app.evaluator.verifiers import LocalRubricReviewer, RubricItem, RubricSpec, combine_verdict
 from app.pedagogy.stage_material_composer import StageMaterialComposer, collect_research_hints
+from app.resources.web_research import WebResearchService
 
 
 @pytest.fixture
