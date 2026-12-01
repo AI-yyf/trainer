@@ -7,7 +7,7 @@ import type { ComposerLanguage, DebugVisibleResourcesFacts, DeletedResource, Lib
 import { collectionPathSegments, collectionSegmentPrefix, resourcePathCandidates, resourceTreeSegments, toSandboxNodePaths, type SandboxNodePath } from "./libraryPaths";
 import { englishSingularResourceMutationText, resourceLibraryText as localize, type ResourceTextKey } from "../../lib/i18n/segments/resourcesInlineText";
 
-export interface ResourceWriteAccess {
+interface ResourceWriteAccess {
   allowed: boolean;
   reason?: string;
 }
@@ -114,7 +114,7 @@ export interface ResourcesWorkbenchViewProps {
   conversationSlot?: React.ReactNode;
 }
 
-export interface ResourceRestoreContext {
+interface ResourceRestoreContext {
   surface: "detail" | "sandbox";
   resourceId?: string;
   focusArea?: string;

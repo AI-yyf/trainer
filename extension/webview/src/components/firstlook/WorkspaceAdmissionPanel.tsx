@@ -1,15 +1,15 @@
 import { useId } from "react";
 import type { CopyKey } from "../../lib/i18n/copy";
-import { useTranslation } from "../../lib/i18n/useTranslation";
+import { useTranslation } from "../../lib/i18n/context";
 
-export type WorkspaceAdmissionStatus =
+type WorkspaceAdmissionStatus =
   | "root-missing"
   | "project-found"
   | "managed"
   | "browse"
   | "ignored";
 
-export interface WorkspaceAdmissionPanelProps {
+interface WorkspaceAdmissionPanelProps {
   status: WorkspaceAdmissionStatus;
   projectName?: string;
   projectPath?: string;

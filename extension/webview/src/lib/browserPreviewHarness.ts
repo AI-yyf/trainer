@@ -1,8 +1,15 @@
 import { trainerCommands } from "../../../../shared/src/commands";
 import { waitingComposerEnqueueFailureText } from "../../../../shared/src/errorSurfaceSanitizer";
 import { stripProviderSnapshotSecrets } from "../../../../shared/src/hostLastTestGovernance";
+import {
+  asNumber,
+  asRawString,
+  asRecord,
+  asStringArray,
+} from "../../../../shared/src/snapshotMapper";
 import { SUPPORTED_LANGUAGES } from "../../../../shared/src/types";
 import {
+  isCompletedBrowserPreviewResourceIndex,
   runBrowserPreviewAction,
   type BrowserPreviewBootstrap,
   type BrowserPreviewPatch,
@@ -418,24 +425,19 @@ function browserPreviewResourceTrainingHandoffSuccess(
   };
 }
 
-function browserPreviewString(value: unknown): string {
-  return typeof value === "string" ? value.trim() : "";
-}
-
-function browserPreviewStringArray(value: unknown): string[] {
-  return Array.isArray(value)
-    ? value.filter((item): item is string => typeof item === "string").map((item) => item.trim()).filter(Boolean)
-    : [];
-}
+const browserPreviewString = (value: unknown): string => asRawString(value)?.trim() ?? "";
+const browserPreviewStringArray = (value: unknown): string[] => asStringArray(value) ?? [];
+const browserPreviewNumber = asNumber;
+const browserPreviewBoolean = (value: unknown): boolean =>
+  typeof value === "boolean" ? value : Boolean(value);
 
 function mapLiveGlobalPlan(value: unknown): BootstrapData["globalPlan"] {
-  if (!value || typeof value !== "object" || Array.isArray(value)) {
-    return undefined;
-  }
-  const record = value as Record<string, unknown>;
+  const record = asRecord(value);
+  if (!record) return undefined;
   const stages = Array.isArray(record.stages)
     ? record.stages
-        .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === "object"))
+        .map((item) => asRecord(item))
+        .filter((item): item is Record<string, unknown> => Boolean(item))
         .map((item, index) => ({
           id: browserPreviewString(item.id) || `global-stage-${index + 1}`,
           title: browserPreviewString(item.title) || `Stage ${index + 1}`,
@@ -464,10 +466,8 @@ function mapLiveGlobalPlan(value: unknown): BootstrapData["globalPlan"] {
 }
 
 function mapLiveGlobalPlanLink(value: unknown): BootstrapData["projectPlanLink"] {
-  if (!value || typeof value !== "object" || Array.isArray(value)) {
-    return undefined;
-  }
-  const record = value as Record<string, unknown>;
+  const record = asRecord(value);
+  if (!record) return undefined;
   return {
     globalPlanId: browserPreviewString(record.global_plan_id ?? record.globalPlanId),
     workspaceId: browserPreviewString(record.workspace_id ?? record.workspaceId),
@@ -475,14 +475,6 @@ function mapLiveGlobalPlanLink(value: unknown): BootstrapData["projectPlanLink"]
     linkedAt: browserPreviewString(record.linked_at ?? record.linkedAt),
     updatedAt: browserPreviewString(record.updated_at ?? record.updatedAt),
   };
-}
-
-function browserPreviewNumber(value: unknown): number | undefined {
-  return typeof value === "number" && Number.isFinite(value) ? value : undefined;
-}
-
-function browserPreviewBoolean(value: unknown): boolean {
-  return typeof value === "boolean" ? value : Boolean(value);
 }
 
 function handleBrowserPreviewStreamCancel(action: WebviewAction): boolean {
@@ -1309,6 +1301,19 @@ async function runBrowserPreviewLiveAction(
       return;
     }
 
+    const emitSidecarRejection = async (
+      response: Response,
+      zhPrefix: string,
+      enPrefix: string,
+    ): Promise<void> => {
+      const detail = (await response.text().catch(() => "")).replace(/\s+/g, " ").trim();
+      emitLivePreviewOperationStatus(
+        action,
+        "error",
+        previewText(language, `${zhPrefix}${detail ? ` ${detail}` : ""}`, `${enPrefix}${detail ? ` ${detail}` : ""}`),
+      );
+    };
+
     if (isGlobalPlanCreate || isGlobalPlanLink) {
       const snapshot = await refreshLiveBrowserPreviewBootstrap();
       const response = await fetch(
@@ -1341,15 +1346,10 @@ async function runBrowserPreviewLiveAction(
         },
       );
       if (!response.ok) {
-        const detail = (await response.text().catch(() => "")).replace(/\s+/g, " ").trim();
-        emitLivePreviewOperationStatus(
-          action,
-          "error",
-          previewText(
-            language,
-            `全局计划操作被真实 Sidecar 拒绝。${detail ? ` ${detail}` : ""}`,
-            `The global-plan operation was rejected by the real Sidecar.${detail ? ` ${detail}` : ""}`,
-          ),
+        await emitSidecarRejection(
+          response,
+          "全局计划操作被真实 Sidecar 拒绝。",
+          "The global-plan operation was rejected by the real Sidecar.",
         );
         return;
       }
@@ -1408,15 +1408,10 @@ async function runBrowserPreviewLiveAction(
         }),
       });
       if (!response.ok) {
-        const detail = (await response.text().catch(() => "")).replace(/\s+/g, " ").trim();
-        emitLivePreviewOperationStatus(
-          action,
-          "error",
-          previewText(
-            language,
-            `计划更新被 Sidecar 拒绝。${detail ? ` ${detail}` : ""}`,
-            `The Sidecar rejected the plan update.${detail ? ` ${detail}` : ""}`,
-          ),
+        await emitSidecarRejection(
+          response,
+          "计划更新被 Sidecar 拒绝。",
+          "The Sidecar rejected the plan update.",
         );
         return;
       }
@@ -1462,15 +1457,10 @@ async function runBrowserPreviewLiveAction(
         ),
       });
       if (!response.ok) {
-        const detail = (await response.text().catch(() => "")).replace(/\s+/g, " ").trim();
-        emitLivePreviewOperationStatus(
-          action,
-          "error",
-          previewText(
-            language,
-            `任务请求被真实 Sidecar 拒绝。${detail ? ` ${detail}` : ""}`,
-            `The task request was rejected by the real Sidecar.${detail ? ` ${detail}` : ""}`,
-          ),
+        await emitSidecarRejection(
+          response,
+          "任务请求被真实 Sidecar 拒绝。",
+          "The task request was rejected by the real Sidecar.",
         );
         return;
       }
@@ -1506,7 +1496,7 @@ async function runBrowserPreviewLiveAction(
         });
         if (response.ok) {
           const indexed = await response.json().catch(() => undefined);
-          if (isCompletedLivePreviewResourceIndex(indexed)) {
+          if (isCompletedBrowserPreviewResourceIndex(indexed)) {
             indexedCount += 1;
           } else {
             failedCount += 1;
@@ -2022,16 +2012,6 @@ async function consumeBrowserPreviewTrainingCardStream(
     }
     reader?.releaseLock();
   }
-}
-
-function isCompletedLivePreviewResourceIndex(value: unknown): boolean {
-  if (!value || typeof value !== "object" || Array.isArray(value)) {
-    return false;
-  }
-  const record = value as Record<string, unknown>;
-  const parseStatus = record.parse_status ?? record.parseStatus;
-  const indexStatus = record.index_status ?? record.indexStatus;
-  return parseStatus === "parsed" && indexStatus === "indexed";
 }
 
 function runBrowserPreviewWebviewAction(
@@ -3578,6 +3558,178 @@ function applyGuidedTrainingPreviewScenario(
   return true;
 }
 
+function applyDoneTrainingLifecycle(
+  bootstrap: typeof mockBootstrapData,
+  language: ComposerLanguage,
+  detailed: boolean,
+): void {
+  applyConnectedProviderBootstrap(bootstrap, language);
+  bootstrap.workspaceTrainingState = {
+    ...bootstrap.workspaceTrainingState,
+    latestLearningVerifiedResult: previewText(
+      language,
+      detailed
+        ? "当前训练轮次已经收口，可以把结果带回 Coach。"
+        : "这一轮训练已经收口，可以把结果带回 Coach。",
+      detailed
+        ? "This training round is closed and the result can go back to Coach."
+        : "This training round is closed and ready to return to Coach.",
+    ),
+    latestLearningPartialProgress: previewText(
+      language,
+      detailed ? "剩余内容已经收进回看区。" : "其余材料已经收回到复盘层，不再和当前卡抢主线。",
+      detailed
+        ? "The remaining material is folded into the review area."
+        : "The remaining material is folded back into review instead of competing with the current card.",
+    ),
+    latestLearningFollowup: previewText(
+      language,
+      detailed ? "把这次结果带回对话，再决定下一张卡。" : "先把结果带回 Coach，再决定下一张卡。",
+      detailed
+        ? "Bring this result back to the conversation, then choose the next card."
+        : "Bring the result back to Coach first, then choose the next card.",
+    ),
+    latestLearningBlocker: undefined,
+    selectedCardStatus: "implemented",
+    latestTrainingHandoff: {
+      ...bootstrap.workspaceTrainingState?.latestTrainingHandoff,
+      handoffStatus: "fed_back",
+      returnMode: "result",
+      returnSummary: previewText(
+        language,
+        detailed ? "结果已回到教练主线。" : "结果已经回到教练主线。",
+        "The result has returned to the coach main line.",
+      ),
+    },
+    latestTrainingNextHop: {
+      ...bootstrap.workspaceTrainingState?.latestTrainingNextHop,
+      status: "accepted",
+      statusReason: previewText(
+        language,
+        detailed ? "当前卡已完成，下一步留给 Coach 决定。" : "当前卡已经完成，下一步交给 Coach 决定。",
+        detailed
+          ? "The current card is complete; the next step is for Coach to decide."
+          : "The current card is complete, so Coach decides the next step.",
+      ),
+    },
+    reviewArtifact: {
+      ...bootstrap.workspaceTrainingState?.reviewArtifact,
+      status: "resolved",
+      verifiedResult: previewText(language, "训练结果已经被验证。", "The training result has been verified."),
+    },
+    theoryDrill: { ...bootstrap.workspaceTrainingState?.theoryDrill, status: "completed" },
+    scenarioLab: { ...bootstrap.workspaceTrainingState?.scenarioLab, status: "done" },
+  };
+  bootstrap.coachTurn = {
+    ...bootstrap.coachTurn,
+    scenario: "task",
+    learnerSignal: "steady",
+    summary: previewText(
+      language,
+      detailed
+        ? "这一轮已经完成，界面应该把结果、验证和下一跳都收得很清楚。"
+        : "这一轮做完了。改动能跑，提示也对得上。",
+      detailed
+        ? "This round is done, and the UI should now make the result, verification, and next hop very clear."
+        : "This round is done, so the UI should make the result, verification, and return path explicit.",
+    ),
+    nextStep: previewText(
+      language,
+      detailed ? "把结果带回 Coach，然后决定是否开新卡。" : "把这次结果带回 Coach，然后再决定下一张卡。",
+      detailed
+        ? "Bring the result back to Coach, then decide whether to open a new card."
+        : "Bring this result back to Coach, then decide on the next card.",
+    ),
+    decision: previewText(
+      language,
+      detailed ? "继续压缩消息流，同时保留最终决策和回续路径。" : "保留收口后的证据，再让教练决定是否继续扩展。",
+      detailed
+        ? "Keep compressing the message flow while preserving the final decision and resume path."
+        : "Keep the closing evidence visible, then let Coach decide whether to expand further.",
+    ),
+    teachingNote: previewText(
+      language,
+      detailed ? "先让用户一眼看见这轮收束，再展开下一跳。" : "先让用户一眼看到这轮已经收束，再展开下一跳。",
+      detailed
+        ? "Make the wrap-up obvious first, then open the next hop."
+        : "Make the closure obvious first, then open the next hop.",
+    ),
+    confidence: "high",
+    ...(detailed
+      ? {
+          evidence: ["App.tsx", "CoachMessageBubble.tsx", "styles.css"],
+          resumeThread: previewText(
+            language,
+            "下一轮从当前文件这一段接着改。",
+            "Pick up from this error-handling block in the current file.",
+          ),
+          encouragement: previewText(
+            language,
+            "完成感要明确，但不要把它做成终点页。",
+            "Completion should feel explicit, but not like a dead-end page.",
+          ),
+          backgroundMode: "embedded" as const,
+        }
+      : {}),
+  };
+}
+
+function setPreviewProviderOffline(
+  bootstrap: typeof mockBootstrapData,
+  language: ComposerLanguage,
+  clearCapabilities: boolean,
+): void {
+  bootstrap.connection = {
+    ...bootstrap.connection,
+    state: "offline",
+    provider: {
+      ...bootstrap.connection.provider,
+      name: previewProviderLabel(language, "browser"),
+      model: "",
+      ...(clearCapabilities
+        ? {
+            capabilities: {
+              chat: false,
+              responses: false,
+              vision: false,
+              embeddings: false,
+              tools: false,
+              jsonSchema: false,
+              structuredOutput: false,
+              streaming: false,
+            },
+          }
+        : {}),
+    },
+  };
+  bootstrap.providerConfig = {
+    ...bootstrap.providerConfig,
+    configured: false,
+    name: "",
+    baseUrl: "",
+    model: "",
+    apiKeyConfigured: false,
+    availableModels: [],
+    resolvedModel: undefined,
+    modelListStatus: "idle",
+    modelListDetail: undefined,
+    cacheFetchedAt: undefined,
+    cacheExpiresAt: undefined,
+    cacheSource: undefined,
+    modelErrorCategory: undefined,
+    modelStatusCode: undefined,
+    modelRetryable: undefined,
+    lastTestResult: undefined,
+    profileId: undefined,
+    profileLabel: undefined,
+    profileMode: undefined,
+    profileCount: 0,
+    profileHistory: [],
+    providerProfiles: [],
+    providerDashboard: undefined,
+  };
+}
+
 function applyTrainingLifecyclePreviewScenario(
   bootstrap: typeof mockBootstrapData,
   state: BrowserPreviewState,
@@ -3589,89 +3741,7 @@ function applyTrainingLifecyclePreviewScenario(
   const language = state.composerLanguage;
 
   if (state.scenario === "done") {
-    applyConnectedProviderBootstrap(bootstrap, language);
-    bootstrap.workspaceTrainingState = {
-      ...bootstrap.workspaceTrainingState,
-      latestLearningVerifiedResult: previewText(
-        language,
-        "这一轮训练已经收口，可以把结果带回 Coach。",
-        "This training round is closed and ready to return to Coach.",
-      ),
-      latestLearningPartialProgress: previewText(
-        language,
-        "其余材料已经收回到复盘层，不再和当前卡抢主线。",
-        "The remaining material is folded back into review instead of competing with the current card.",
-      ),
-      latestLearningFollowup: previewText(
-        language,
-        "先把结果带回 Coach，再决定下一张卡。",
-        "Bring the result back to Coach first, then choose the next card.",
-      ),
-      latestLearningBlocker: undefined,
-      selectedCardStatus: "implemented",
-      latestTrainingHandoff: {
-        ...bootstrap.workspaceTrainingState?.latestTrainingHandoff,
-        handoffStatus: "fed_back",
-        returnMode: "result",
-        returnSummary: previewText(
-          language,
-          "结果已经回到教练主线。",
-          "The result has returned to the coach main line.",
-        ),
-      },
-      latestTrainingNextHop: {
-        ...bootstrap.workspaceTrainingState?.latestTrainingNextHop,
-        status: "accepted",
-        statusReason: previewText(
-          language,
-          "当前卡已经完成，下一步交给 Coach 决定。",
-          "The current card is complete, so Coach decides the next step.",
-        ),
-      },
-      reviewArtifact: {
-        ...bootstrap.workspaceTrainingState?.reviewArtifact,
-        status: "resolved",
-        verifiedResult: previewText(
-          language,
-          "训练结果已经被验证。",
-          "The training result has been verified.",
-        ),
-      },
-      theoryDrill: {
-        ...bootstrap.workspaceTrainingState?.theoryDrill,
-        status: "completed",
-      },
-      scenarioLab: {
-        ...bootstrap.workspaceTrainingState?.scenarioLab,
-        status: "done",
-      },
-    };
-    bootstrap.coachTurn = {
-      ...bootstrap.coachTurn,
-      scenario: "task",
-      learnerSignal: "steady",
-      summary: previewText(
-        language,
-        "这一轮做完了。改动能跑，提示也对得上。",
-        "This round is done, so the UI should make the result, verification, and return path explicit.",
-      ),
-      nextStep: previewText(
-        language,
-        "把这次结果带回 Coach，然后再决定下一张卡。",
-        "Bring this result back to Coach, then decide on the next card.",
-      ),
-      decision: previewText(
-        language,
-        "保留收口后的证据，再让教练决定是否继续扩展。",
-        "Keep the closing evidence visible, then let Coach decide whether to expand further.",
-      ),
-      teachingNote: previewText(
-        language,
-        "先让用户一眼看到这轮已经收束，再展开下一跳。",
-        "Make the closure obvious first, then open the next hop.",
-      ),
-      confidence: "high",
-    };
+    applyDoneTrainingLifecycle(bootstrap, language, false);
     return true;
   }
 
@@ -4426,49 +4496,7 @@ function applyPreviewScenario(bootstrap: typeof mockBootstrapData, state: Browse
   }
 
   if (scenario === "blocked") {
-    bootstrap.connection = {
-      state: "offline",
-      provider: {
-        name: previewProviderLabel(language, "browser"),
-        model: "",
-        capabilities: {
-          chat: false,
-          responses: false,
-          vision: false,
-          embeddings: false,
-          tools: false,
-          jsonSchema: false,
-          structuredOutput: false,
-          streaming: false,
-        },
-      },
-    };
-    bootstrap.providerConfig = {
-      ...bootstrap.providerConfig,
-      configured: false,
-      name: "",
-      baseUrl: "",
-      model: "",
-      apiKeyConfigured: false,
-      availableModels: [],
-      resolvedModel: undefined,
-      modelListStatus: "idle",
-      modelListDetail: undefined,
-      cacheFetchedAt: undefined,
-      cacheExpiresAt: undefined,
-      cacheSource: undefined,
-      modelErrorCategory: undefined,
-      modelStatusCode: undefined,
-      modelRetryable: undefined,
-      lastTestResult: undefined,
-      profileId: undefined,
-      profileLabel: undefined,
-      profileMode: undefined,
-      profileCount: 0,
-      profileHistory: [],
-      providerProfiles: [],
-      providerDashboard: undefined,
-    };
+    setPreviewProviderOffline(bootstrap, language, true);
     bootstrap.coachingState = {
       scenario: "onboarding",
       answerMode: "guided",
@@ -4995,7 +5023,11 @@ function applyPreviewScenario(bootstrap: typeof mockBootstrapData, state: Browse
     return;
   }
 
-  if (scenario === "provider-failure" || scenario === "provider-failure-empty") {
+  const isFailure = scenario === "provider-failure" || scenario === "provider-failure-empty";
+  const isAuthFailure =
+    scenario === "provider-auth-failure" || scenario === "provider-auth-failure-empty";
+  if (isFailure || isAuthFailure) {
+    const empty = scenario === "provider-failure-empty" || scenario === "provider-auth-failure-empty";
     applyConnectedProviderBootstrap(bootstrap, language);
     bootstrap.connection = {
       ...bootstrap.connection,
@@ -5020,62 +5052,89 @@ function applyPreviewScenario(bootstrap: typeof mockBootstrapData, state: Browse
       availableModels: [],
       resolvedModel: undefined,
       modelListStatus: "error",
-      modelListDetail: previewText(
-        language,
-        "当前没有可用模型。请在“设置”换一个模型后重试。",
-        "No model is available right now. Choose another one in Settings and try again.",
-      ),
-      cacheFetchedAt: "2026-06-21T08:45:00.000Z",
-      cacheExpiresAt: "2026-06-22T08:45:00.000Z",
+      modelListDetail: isAuthFailure
+        ? previewText(
+            language,
+            "这组连接暂时不能用。请在“设置”检查密钥后再试。",
+            "This connection cannot be used right now. Check the key in Settings, then try again.",
+          )
+        : previewText(
+            language,
+            "当前没有可用模型。请在“设置”换一个模型后重试。",
+            "No model is available right now. Choose another one in Settings and try again.",
+          ),
+      cacheFetchedAt: isAuthFailure ? "2026-06-21T09:10:00.000Z" : "2026-06-21T08:45:00.000Z",
+      cacheExpiresAt: isAuthFailure ? "2026-06-22T09:10:00.000Z" : "2026-06-22T08:45:00.000Z",
       cacheSource: "live",
-      modelErrorCategory: "model_not_found",
-      modelStatusCode: 503,
+      modelErrorCategory: isAuthFailure ? "invalid_key_or_permission" : "model_not_found",
+      modelStatusCode: isAuthFailure ? 401 : 503,
       modelRetryable: false,
       lastTestResult: {
         ok: false,
-        status: "model_not_found",
-        detail: previewText(
-          language,
-          "连接已保存，但当前模型暂时不能用。请换一个模型后重新测试。",
-          "The connection is saved, but this model cannot be used right now. Choose another model and test again.",
-        ),
-        checkedAt: "2026-06-21T08:52:00.000Z",
+        status: isAuthFailure ? "authentication_failed" : "model_not_found",
+        detail: isAuthFailure
+          ? previewText(
+              language,
+              "连接已保存，但密钥暂时不能用。请更新后重新测试。",
+              "The connection is saved, but its key cannot be used right now. Update it, then test again.",
+            )
+          : previewText(
+              language,
+              "连接已保存，但当前模型暂时不能用。请换一个模型后重新测试。",
+              "The connection is saved, but this model cannot be used right now. Choose another model and test again.",
+            ),
+        checkedAt: isAuthFailure ? "2026-06-21T09:12:00.000Z" : "2026-06-21T08:52:00.000Z",
         workspaceId: bootstrap.memory.workspace?.workspaceId ?? "trainer-preview",
         profileId: "preview-compatible-service",
         providerName: previewProviderLabel(language, "preview"),
         baseUrl: "http://localhost:1234/v1",
         model: "demo-model",
-        protocol: "openai_chat_completions_compatible",
-        protocolFamily: "openai",
-        errorCategory: "model_not_found",
+        ...(!isAuthFailure ? { protocol: "openai_chat_completions_compatible", protocolFamily: "openai" } : {}),
+        errorCategory: isAuthFailure ? "invalid_key_or_permission" : "model_not_found",
         retryable: false,
-        statusCode: 503,
+        statusCode: isAuthFailure ? 401 : 503,
       },
     };
     bootstrap.coachingState = {
       scenario: "project_adaptation",
       answerMode: "guided",
       learnerSignal: "blocked",
-      summary: previewText(
-        language,
-        "当前模型暂时不能用。",
-        "The selected model cannot be used right now.",
-      ),
-      nextStep: previewText(
-        language,
-        "在“设置”中换一个模型，然后重新测试连接。",
-        "Choose another model in Settings, then test the connection again.",
-      ),
-      encouragement: previewText(
-        language,
-        "连接已经保存，下一步换一个模型即可。",
-        "The connection is saved; choose another model to continue.",
-      ),
-      updatedAt: "2026-06-21T08:53:00.000Z",
+      summary: isAuthFailure
+        ? previewText(language, "先在“设置”检查密钥，不要继续发送消息。", "Check the key in Settings before sending more messages.")
+        : previewText(language, "当前模型暂时不能用。", "The selected model cannot be used right now."),
+      nextStep: isAuthFailure
+        ? previewText(language, "先检查密钥，确认连接可用后再继续。", "Check the key and confirm the connection works before continuing.")
+        : previewText(language, "在“设置”中换一个模型，然后重新测试连接。", "Choose another model in Settings, then test the connection again."),
+      ...(isAuthFailure
+        ? {
+            teachingNote: previewText(
+              language,
+              "这组连接暂时不能用。请在“设置”检查密钥后再试。",
+              "This connection cannot be used right now. Check the key in Settings, then try again.",
+            ),
+          }
+        : {}),
+      encouragement: isAuthFailure
+        ? previewText(language, "更新密钥后重新测试即可。", "Update the key, then test again.")
+        : previewText(language, "连接已经保存，下一步换一个模型即可。", "The connection is saved; choose another model to continue."),
+      updatedAt: isAuthFailure ? "2026-06-21T09:13:00.000Z" : "2026-06-21T08:53:00.000Z",
     };
-    bootstrap.conversation =
-      scenario === "provider-failure-empty"
-        ? []
+    bootstrap.conversation = empty
+      ? []
+      : isAuthFailure
+        ? [
+            {
+              id: "preview-provider-auth-failure-1",
+              role: "assistant",
+              author: "Trainer",
+              body: previewText(
+                language,
+                "这组连接暂时不能用。请先在“设置”更新密钥，再回来继续。",
+                "This connection cannot be used right now. Update the key in Settings, then come back to continue.",
+              ),
+              timestamp: "09:13",
+            },
+          ]
         : [
             {
               id: "preview-provider-failure-1",
@@ -5100,145 +5159,29 @@ function applyPreviewScenario(bootstrap: typeof mockBootstrapData, state: Browse
               timestamp: "08:55",
             },
           ];
-    if (scenario === "provider-failure-empty") {
+    if (empty) {
       bootstrap.workspaceTrainingState = undefined;
-      // A true "empty" preview: no durable learner memory of any kind, so the
-      // workbench renders the genuine first-contact recovery state.
-      bootstrap.memory = {
-        ...bootstrap.memory,
-        currentFocus: "",
-        reviewRhythm: "",
-        activeThread: undefined,
-        memoryEvidence: [],
-        recentWins: [],
-        teachingObservations: [],
-        dueReviews: [],
-        dueReviewCount: 0,
-        workspaceUnderstanding: undefined,
-        workspace: {
-          ...bootstrap.memory.workspace,
-          projectContext: "",
-          latestPlanRuntime: undefined,
-        },
-      };
-      bootstrap.profile = {
-        ...bootstrap.profile,
-        goals: [],
-        targetProject: "",
-        projectContext: "",
-      };
-      // "empty" also means no formal plan: the recovery path must present the
-      // honest no-plan state instead of a leftover demo plan. A blank identity
-      // reads as not-live, so the workbench renders the no-plan recovery.
-      bootstrap.plan = bootstrap.plan
-        ? { ...bootstrap.plan, id: "", title: "", summary: "", currentStep: "", stages: [] }
-        : bootstrap.plan;
-    }
-    bootstrap.suggestedActions = [];
-    return;
-  }
-
-  if (scenario === "provider-auth-failure" || scenario === "provider-auth-failure-empty") {
-    applyConnectedProviderBootstrap(bootstrap, language);
-    bootstrap.connection = {
-      ...bootstrap.connection,
-      state: "connected",
-      provider: {
-        ...bootstrap.connection.provider,
-        name: previewProviderLabel(language, "preview"),
-        model: "demo-model",
-        protocol: "openai_chat_completions_compatible",
-        protocolFamily: "openai",
-      },
-    };
-    bootstrap.providerConfig = {
-      ...bootstrap.providerConfig,
-      configured: true,
-      name: previewProviderLabel(language, "preview"),
-      baseUrl: "http://localhost:1234/v1",
-      model: "demo-model",
-      apiKeyConfigured: true,
-      availableModels: [],
-      resolvedModel: undefined,
-      modelListStatus: "error",
-      modelListDetail: previewText(
-        language,
-        "这组连接暂时不能用。请在“设置”检查密钥后再试。",
-        "This connection cannot be used right now. Check the key in Settings, then try again.",
-      ),
-      cacheFetchedAt: "2026-06-21T09:10:00.000Z",
-      cacheExpiresAt: "2026-06-22T09:10:00.000Z",
-      cacheSource: "live",
-      modelErrorCategory: "invalid_key_or_permission",
-      modelStatusCode: 401,
-      modelRetryable: false,
-      lastTestResult: {
-        ok: false,
-        status: "authentication_failed",
-        detail: previewText(
-          language,
-          "连接已保存，但密钥暂时不能用。请更新后重新测试。",
-          "The connection is saved, but its key cannot be used right now. Update it, then test again.",
-        ),
-        checkedAt: "2026-06-21T09:12:00.000Z",
-        workspaceId: bootstrap.memory.workspace?.workspaceId ?? "trainer-preview",
-        profileId: "preview-compatible-service",
-        providerName: previewProviderLabel(language, "preview"),
-        baseUrl: "http://localhost:1234/v1",
-        model: "demo-model",
-        errorCategory: "invalid_key_or_permission",
-        retryable: false,
-        statusCode: 401,
-      },
-    };
-    bootstrap.coachingState = {
-      scenario: "project_adaptation",
-      answerMode: "guided",
-      learnerSignal: "blocked",
-      nextStep: previewText(
-        language,
-        "先检查密钥，确认连接可用后再继续。",
-        "Check the key and confirm the connection works before continuing.",
-      ),
-      summary: previewText(
-        language,
-        "先在“设置”检查密钥，不要继续发送消息。",
-        "Check the key in Settings before sending more messages.",
-      ),
-      teachingNote: previewText(
-        language,
-        "这组连接暂时不能用。请在“设置”检查密钥后再试。",
-        "This connection cannot be used right now. Check the key in Settings, then try again.",
-      ),
-      encouragement: previewText(
-        language,
-        "更新密钥后重新测试即可。",
-        "Update the key, then test again.",
-      ),
-      updatedAt: "2026-06-21T09:13:00.000Z",
-    };
-    bootstrap.conversation =
-      scenario === "provider-auth-failure-empty"
-        ? []
-        : [
-            {
-              id: "preview-provider-auth-failure-1",
-              role: "assistant",
-              author: "Trainer",
-              body: previewText(
-                language,
-                "这组连接暂时不能用。请先在“设置”更新密钥，再回来继续。",
-                "This connection cannot be used right now. Update the key in Settings, then come back to continue.",
-              ),
-              timestamp: "09:13",
-            },
-          ];
-    if (scenario === "provider-auth-failure-empty") {
-      bootstrap.workspaceTrainingState = undefined;
-      bootstrap.memory = {
-        ...bootstrap.memory,
-        currentFocus: "",
-      };
+      bootstrap.memory = isAuthFailure
+        ? { ...bootstrap.memory, currentFocus: "" }
+        : {
+            ...bootstrap.memory,
+            currentFocus: "",
+            reviewRhythm: "",
+            activeThread: undefined,
+            memoryEvidence: [],
+            recentWins: [],
+            teachingObservations: [],
+            dueReviews: [],
+            dueReviewCount: 0,
+            workspaceUnderstanding: undefined,
+            workspace: { ...bootstrap.memory.workspace, projectContext: "", latestPlanRuntime: undefined },
+          };
+      if (!isAuthFailure) {
+        bootstrap.profile = { ...bootstrap.profile, goals: [], targetProject: "", projectContext: "" };
+        bootstrap.plan = bootstrap.plan
+          ? { ...bootstrap.plan, id: "", title: "", summary: "", currentStep: "", stages: [] }
+          : bootstrap.plan;
+      }
     }
     bootstrap.suggestedActions = [];
     return;
@@ -5518,81 +5461,7 @@ function applyPreviewScenario(bootstrap: typeof mockBootstrapData, state: Browse
   }
 
   if (scenario === "done") {
-    applyConnectedProviderBootstrap(bootstrap, language);
-    bootstrap.workspaceTrainingState = {
-      ...bootstrap.workspaceTrainingState,
-      latestLearningVerifiedResult: previewText(
-        language,
-        "当前训练轮次已经收口，可以把结果带回 Coach。",
-        "This training round is closed and the result can go back to Coach.",
-      ),
-      latestLearningPartialProgress: previewText(language, "剩余内容已经收进回看区。", "The remaining material is folded into the review area."),
-      latestLearningFollowup: previewText(language, "把这次结果带回对话，再决定下一张卡。", "Bring this result back to the conversation, then choose the next card."),
-      latestLearningBlocker: undefined,
-      selectedCardStatus: "implemented",
-      latestTrainingHandoff: {
-        ...bootstrap.workspaceTrainingState?.latestTrainingHandoff,
-        handoffStatus: "fed_back",
-        returnMode: "result",
-        returnSummary: previewText(language, "结果已回到教练主线。", "The result has returned to the coach main line."),
-      },
-      latestTrainingNextHop: {
-        ...bootstrap.workspaceTrainingState?.latestTrainingNextHop,
-        status: "accepted",
-        statusReason: previewText(language, "当前卡已完成，下一步留给 Coach 决定。", "The current card is complete; the next step is for Coach to decide."),
-      },
-      reviewArtifact: {
-        ...bootstrap.workspaceTrainingState?.reviewArtifact,
-        status: "resolved",
-        verifiedResult: previewText(language, "训练结果已经被验证。", "The training result has been verified."),
-      },
-      theoryDrill: {
-        ...bootstrap.workspaceTrainingState?.theoryDrill,
-        status: "completed",
-      },
-      scenarioLab: {
-        ...bootstrap.workspaceTrainingState?.scenarioLab,
-        status: "done",
-      },
-    };
-    bootstrap.coachTurn = {
-      ...bootstrap.coachTurn,
-      scenario: "task",
-      learnerSignal: "steady",
-      summary: previewText(
-        language,
-        "这一轮已经完成，界面应该把结果、验证和下一跳都收得很清楚。",
-        "This round is done, and the UI should now make the result, verification, and next hop very clear.",
-      ),
-      nextStep: previewText(
-        language,
-        "把结果带回 Coach，然后决定是否开新卡。",
-        "Bring the result back to Coach, then decide whether to open a new card.",
-      ),
-      decision: previewText(
-        language,
-        "继续压缩消息流，同时保留最终决策和回续路径。",
-        "Keep compressing the message flow while preserving the final decision and resume path.",
-      ),
-      teachingNote: previewText(
-        language,
-        "先让用户一眼看见这轮收束，再展开下一跳。",
-        "Make the wrap-up obvious first, then open the next hop.",
-      ),
-      confidence: "high",
-      evidence: [
-        "App.tsx",
-        "CoachMessageBubble.tsx",
-        "styles.css",
-      ],
-      resumeThread: previewText(
-        language,
-        "下一轮从当前文件这一段接着改。",
-        "Pick up from this error-handling block in the current file.",
-      ),
-      encouragement: previewText(language, "完成感要明确，但不要把它做成终点页。", "Completion should feel explicit, but not like a dead-end page."),
-      backgroundMode: "embedded",
-    };
+    applyDoneTrainingLifecycle(bootstrap, language, true);
     bootstrap.conversation = [
       {
         id: "preview-done-1",
@@ -5737,7 +5606,7 @@ function toPreviewPersistedState(state: BrowserPreviewState): PersistedWorkbench
   };
 }
 
-export function createBrowserPreviewSidecarAdapter(): BrowserPreviewAdapter {
+function createBrowserPreviewSidecarAdapter(): BrowserPreviewAdapter {
   return {
     browserUploadLimit,
     clearBrowserPreviewProvider,
@@ -5919,41 +5788,7 @@ export function installBrowserPreviewHarness(): void {
   const connectionState = state.connectionState ?? "offline";
   const streamingMode = state.streamingMode;
   if (connectionState === "offline") {
-    bootstrap.connection = {
-      ...bootstrap.connection,
-        state: "offline",
-        provider: {
-          ...bootstrap.connection.provider,
-          name: previewProviderLabel(state.composerLanguage, "browser"),
-          model: "",
-      },
-    };
-    bootstrap.providerConfig = {
-      ...bootstrap.providerConfig,
-      configured: false,
-      name: "",
-      baseUrl: "",
-      model: "",
-      apiKeyConfigured: false,
-      availableModels: [],
-      resolvedModel: undefined,
-      modelListStatus: "idle",
-      modelListDetail: undefined,
-      cacheFetchedAt: undefined,
-      cacheExpiresAt: undefined,
-      cacheSource: undefined,
-      modelErrorCategory: undefined,
-      modelStatusCode: undefined,
-      modelRetryable: undefined,
-      lastTestResult: undefined,
-      profileId: undefined,
-      profileLabel: undefined,
-      profileMode: undefined,
-      profileCount: 0,
-      profileHistory: [],
-      providerProfiles: [],
-      providerDashboard: undefined,
-    };
+    setPreviewProviderOffline(bootstrap, state.composerLanguage, false);
   } else {
     applyConnectedProviderBootstrap(bootstrap, state.composerLanguage);
     if (state.previewProviderConfig) {

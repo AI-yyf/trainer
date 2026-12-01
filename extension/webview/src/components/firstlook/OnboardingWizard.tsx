@@ -3,7 +3,7 @@ import type { OnboardingStep } from "../../../../../shared/src/onboarding";
 import { parseProviderConnectionPaste } from "../../../../../shared/src/providerGateway";
 import { providerBaseUrlIsLocalService } from "../../../../../shared/src/providerStatus";
 import type { CopyKey } from "../../lib/i18n/copy";
-import { useTranslation } from "../../lib/i18n/useTranslation";
+import { useTranslation } from "../../lib/i18n/context";
 
 /**
  * §十六 conversation-first cold start (§四十八: extracted component).
@@ -15,7 +15,7 @@ import { useTranslation } from "../../lib/i18n/useTranslation";
  * quiet ✓ as the host patches bootstrap state in.
  */
 
-export interface OnboardingWizardProps {
+interface OnboardingWizardProps {
   steps: OnboardingStep[];
   activeStepId?: OnboardingWizardStepId;
   complete: boolean;
@@ -34,7 +34,7 @@ export interface OnboardingWizardProps {
   onOpenSettings?: () => void;
 }
 
-export type OnboardingWizardStepId = OnboardingStep["id"];
+type OnboardingWizardStepId = OnboardingStep["id"];
 
 const STEP_LABEL_KEY: Record<OnboardingWizardStepId, CopyKey> = {
   workspace_root: "onboardingStepWorkspaceRoot",

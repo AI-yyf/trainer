@@ -15,13 +15,13 @@ import { resourceVersionCopy } from "../lib/i18n/resourceVersionCopy";
 import { CONTINUE_IN_VS_CODE_COPY, continueInVsCodeTarget } from "../lib/continueInVsCode";
 import { isBrowserSidePanelSurface } from "../lib/hostTransport";
 import { branchCopy } from "../lib/i18n/segments/branchCopy";
-import { unifiedComposerCopy } from "../lib/i18n/unifiedComposerCopy";
+import { unifiedComposerCopy } from "../lib/i18n/appUiCopy";
 import {
   executeLearningPrimaryAction,
   resolveLearningPrimaryAction,
   type LearningFacts,
 } from "../lib/learningActionResolver";
-import { SystemState } from "../templates/SystemState";
+import { SystemState } from "../components/common/WorkbenchStateBlocks";
 
 import { trainerCommands } from "../../../../shared/src/commands";
 import {
@@ -30,10 +30,8 @@ import {
 import {
   liveEvidenceBinding
 } from "../../../../shared/src/planOrientationGovernance";
-import {
-  CoachConversationView,
-  type CoachArtifactBlockData
-} from "../components/coach";
+import { type CoachArtifactBlockData } from "../components/coach/CoachArtifactBlock";
+import { CoachConversationView } from "../components/coach/CoachConversationView";
 import {
   ArrowRightIcon,
   ChevronRightIcon
@@ -52,7 +50,7 @@ import {
   postDebugVisibleFacts,
   postMessage
 } from "../lib/vscode";
-import { templateCopy } from "../templates/templateCopy";
+import { templateCopy } from "../lib/i18n/appUiCopy";
 import {
   blockedComposerPresenceMessage,
   providerRecoveryLocale,

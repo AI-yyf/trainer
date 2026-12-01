@@ -6,7 +6,7 @@ import type { TrainerCustomSkill } from "./skillCatalog";
  * narrows the scalars to literal unions and keeps `workspaceMemoryToggles`
  * fully required; server snapshots may carry only a subset.
  */
-export interface CoachDefaultsSnapshot {
+interface CoachDefaultsSnapshot {
   memoryScope?: string;
   workingSetMode?: string;
   reviewCadence?: string;
@@ -25,7 +25,7 @@ export interface CoachDefaultsSnapshot {
  * a payload carrying the neutral value writes nothing new, while a payload
  * carrying any other value must be sent.
  */
-export const NEUTRAL_COACH_DEFAULTS = {
+const NEUTRAL_COACH_DEFAULTS = {
   memoryScope: "personal",
   workingSetMode: "balanced",
   reviewCadence: "steady",

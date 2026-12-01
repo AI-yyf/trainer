@@ -9,7 +9,7 @@ import type { ComposerLanguage } from "../../types";
  * counts). "原理" appears in both records on purpose: as an inline lead it
  * reads "The principle here is", as a kind chip it reads "Principle".
  */
-export const ARTIFACT_BLOCK_TEXT: Record<string, Record<string, string>> = {
+const ARTIFACT_BLOCK_TEXT: Record<string, Record<string, string>> = {
   // Recommended-action button labels
   "打开计划": {
     "en-US": "Open plan",
@@ -311,7 +311,7 @@ export const ARTIFACT_BLOCK_TEXT: Record<string, Record<string, string>> = {
 };
 
 /** Inline lead above an artifact card ("原理" doubles as a kind chip elsewhere). */
-export const ARTIFACT_INLINE_LEAD_TEXT: Record<string, Record<string, string>> = {
+const ARTIFACT_INLINE_LEAD_TEXT: Record<string, Record<string, string>> = {
   "原理": {
     "en-US": "The principle here is",
     "es-ES": "El principio aquí es",

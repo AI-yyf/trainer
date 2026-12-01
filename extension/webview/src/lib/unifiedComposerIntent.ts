@@ -2,7 +2,7 @@ import { learnerActionText,learnerInstructionText,requestsLearningPlanChange } f
 import { preparationRequested } from "../../../../shared/src/researchBrief";
 import type { ActiveWorkbenchView,ResourceComposerIntentMode,ResourceRecord } from "./types";
 
-export type UnifiedComposerIntent =
+type UnifiedComposerIntent =
   | { kind: "continue" | "review" | "verify" | "hint" | "help" | "blocker" }
   | { kind: "practice"; referencesSource?: true }
   | { kind: "resource-search"; query: string }

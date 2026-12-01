@@ -1,10 +1,10 @@
 import { randomUUID } from "node:crypto";
 import type { BootstrapData, ResourceRecordView, TrainerHostState } from "./types";
-import type { UnknownRecord } from "./workbenchData/types";
+import type { UnknownRecord } from "./workbenchData/coercion";
 import { asRecord, asString, asNumber, asStringArray, firstPresentRecordValue } from "./workbenchData/coercion";
 import { createDefaultBootstrapData, recoveryScopeFromProvider, workspaceIdsChanged, emptyLiveCoachingAdaptation } from "./workbenchData/defaults";
 import { mapRecoveredStreamingState, lastTestForRecoveryScope, mapReviewQueueChrome, applyRecoveryScopeToWorkspace, applyLeftoverBoundPlanFiveViewOmit, applyLeftoverNotLiveTaskGuideFocus, leftoverLibraryFallbackIsNotLiveForBoundPlan, applyAuthoritativeWorkspaceProjection } from "./workbenchData/recovery";
-import { mapWorkspaceTrainingState, normalizeGoalSession } from "./workbenchData/trainingMappers";
+import { mapWorkspaceTrainingState, normalizeGoalSession } from "../../../shared/src/snapshotMapper";
 import { mapProfile, applyWorkspaceProfileHints, mapStageMaterials, mapPlan, mapPlanRuntimeStatus, mapNextStepHint, turnRequiresConfirmationFrom, mapTask, mapEvaluation, mapGlobalPlan, mapGlobalPlanProjectLink, mapCoachingState, mapLearnerState, mapAffectState, mapTeachingDecision, mapToneDecision, mapImplementationGuide, mapProjectIdeas, mapProjectAdaptationGuide, mapPrincipleNote, mapCoachTurn, mapProjectSources, mapCoachOrientation, mapCoachFocus, resolveCurrentTaskPayload } from "./workbenchData/planAndCoachingMappers";
 import { mapMemory, mapActiveThread, mapResources, mapResource, mergeDefinedResourceFields, mapConversation, mapSuggestedActions, ensureLiveTurnBodies, createConversationMessage } from "./workbenchData/memoryAndResourceMappers";
 
@@ -871,7 +871,6 @@ export function resetWorkbenchAfterRuntimeDataChange(
     stageMaterials: undefined,
     deletedResources: undefined,
     resourceSearch: undefined,
-    research: undefined,
     connection: current.connection,
     providerConfig: current.providerConfig,
     liveContext: current.liveContext,
@@ -1149,4 +1148,4 @@ export { createDefaultBootstrapData, applyDerivedHostState, toBootstrapPayload, 
 
 export { mapResourceTrash, mapWorkspaceAuthority } from "./workbenchData/memoryAndResourceMappers";
 
-export { normalizeGoalSession } from "./workbenchData/trainingMappers";
+export { normalizeGoalSession } from "../../../shared/src/snapshotMapper";

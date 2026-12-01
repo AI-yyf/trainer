@@ -5,7 +5,7 @@ import {
   useRef
 } from "react";
 import { readTrainingCardList,readTrainingCardText } from "../lib/boundTrainingCardFacts";
-import { CommandPalette } from "../templates/CommandPalette";
+import { CommandPalette } from "../components/composer/CommandPalette";
 
 import { trainerCommands } from "../../../../shared/src/commands";
 import {
@@ -15,11 +15,9 @@ import {
 import {
   composeTrainingCoachBridgeDraft
 } from "../../../../shared/src/trainingCoachBridge";
-import {
-  ComposerContextMenu,
-  ComposerModelMenu,
-  ComposerResourcesMenu
-} from "../components/composer";
+import { ComposerContextMenu } from "../components/composer/ComposerContextMenu";
+import { ComposerModelMenu } from "../components/composer/ComposerModelMenu";
+import { ComposerResourcesMenu } from "../components/composer/ComposerResourcesMenu";
 import {
   SkillCubeIcon
 } from "../components/icons";
@@ -30,10 +28,7 @@ import { unifiedComposerCommands } from "../lib/unifiedComposerIntent";
 import {
   postMessage
 } from "../lib/vscode";
-import { useComposerDockAnchor } from "./useComposerDockAnchor";
-import {
-  type PlanComposerMode
-} from "./useLearningPlanController";
+import { type PlanComposerMode, useComposerDockAnchor } from "./composerHooks";
 import { useTrainingAttemptLifecycle } from "./useTrainingCommands";
 
 // ContextMenu type imported from useMenuState

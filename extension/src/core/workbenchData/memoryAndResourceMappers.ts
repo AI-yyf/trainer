@@ -1,17 +1,15 @@
 import { normalizeTrainerMessageParts } from "../../../../shared/src/protocol";
 import { normalizeResourceSearchMode } from "../../../../shared/src/resourceSearch";
 import { mapResearchBriefCatalog, mapResearchPreparation } from "../../../../shared/src/researchBrief";
-import { deriveResourceTrustState } from "../../../../shared/src/resourceTrust";
+import { deriveResourceTrustState } from "../../../../shared/src/resourcesOrientationGovernance";
 import { describeWorkspaceAuthoritySummary } from "../../../../shared/src/workspaceAuthority";
 import { normalizeTrainerCustomSkills } from "../../../../shared/src/skillCatalog";
-import { extractHumanCentricSnapshotState } from "../../../../shared/src/snapshotMapper";
+import { extractHumanCentricSnapshotState, mapDueReviews, mapSandboxPreview as mapCanonicalSandboxPreview, mapTrainerProjectsList, mapTrainerWorkspaceAdmission, scopedLatestTransferState, scopedTrainingSubmodeValue } from "../../../../shared/src/snapshotMapper";
 import { normalizePlanRuntimeRecovery, normalizeProviderCapabilityRecovery, recoverStreamingCheckpointAfterRestart, selectPlanRuntimeForScope, selectResourcesForScope, isCurrentForWorkspace, trainingRecordMatchesWorkspace } from "../../../../shared/src/workspaceRecoveryGovernance";
 import type { BootstrapData, ConversationArtifactView, ConversationMessageView, ResourceDetailRecordView, ResourceRecordView, SuggestedActionView, EvidenceItemView } from "../types";
-import type { UnknownRecord, SandboxAuthorityView, FirstLookSummaryView } from "./types";
-import { asRecord, asString, asText, asNumber, asBoolean, asStringArray, asRecordArray, canonicalResourceFields, formatTimestamp, inferSuggestedAction, toAnswerPolicy, toComposerLanguage, toArtifactKind, toFirstLookFolderRole, toProjectTypeGuess, toSuggestedAction, toContextDetail, toMemoryScope, toWorkingSetMode, toReviewCadence, toReviewReminderMode, asResourceKind, asResourceStatus, asPreviewTier } from "./coercion";
+import { asRecord, asString, asText, asNumber, asBoolean, asStringArray, asRecordArray, canonicalResourceFields, formatTimestamp, inferSuggestedAction, toAnswerPolicy, toComposerLanguage, toArtifactKind, toFirstLookFolderRole, toProjectTypeGuess, toSuggestedAction, toContextDetail, toMemoryScope, toWorkingSetMode, toReviewCadence, toReviewReminderMode, asResourceKind, asResourceStatus, asPreviewTier, type UnknownRecord, type SandboxAuthorityView, type FirstLookSummaryView } from "./coercion";
 import { workspaceIdsChanged, emptyLiveEvidenceQueue } from "./defaults";
 import { leftoverFallbackTitleIsNotLiveForBoundPlan } from "./recovery";
-import { scopedTrainingSubmodeValue, scopedLatestTransferState, mapTrainerWorkspaceAdmission, mapTrainerProjectsList, mapDueReviews } from "./trainingMappers";
 import { mapCoachingAdaptation, mapSubplans, mapCurrentFocus } from "./planAndCoachingMappers";
 
 export function mapResourceTrash(
@@ -292,38 +290,7 @@ function mapSandboxPreview(
   value: unknown,
   fallback: BootstrapData['memory']['sandboxPreview'],
 ): BootstrapData['memory']['sandboxPreview'] {
-  const record = asRecord(value);
-  if (!record) {
-    return fallback;
-  }
-
-  const path = asText(record.path) ?? fallback?.path;
-  if (!path) {
-    return fallback;
-  }
-
-  const structuredData = asRecord(record.structured_data) ?? asRecord(record.structuredData);
-  const metadata = asRecord(record.metadata) ?? fallback?.metadata;
-
-  return {
-    path,
-    relativePath: asText(record.relative_path) ?? asText(record.relativePath) ?? fallback?.relativePath,
-    title: asText(record.title) ?? fallback?.title,
-    fileKind: asText(record.file_kind) ?? asText(record.fileKind) ?? fallback?.fileKind,
-    previewTier: asText(record.preview_tier) ?? asText(record.previewTier) ?? fallback?.previewTier,
-    previewKind: asText(record.preview_kind) ?? asText(record.previewKind) ?? fallback?.previewKind,
-    languageHint: asText(record.language_hint) ?? asText(record.languageHint) ?? fallback?.languageHint,
-    renderedFrom: asText(record.rendered_from) ?? asText(record.renderedFrom) ?? fallback?.renderedFrom,
-    content: asText(record.content) ?? fallback?.content,
-    excerpt: asText(record.excerpt) ?? fallback?.excerpt,
-    html: asText(record.html) ?? fallback?.html,
-    isBinary: asBoolean(record.is_binary) ?? asBoolean(record.isBinary) ?? fallback?.isBinary,
-    isEditable: asBoolean(record.is_editable) ?? asBoolean(record.isEditable) ?? fallback?.isEditable,
-    canNativeOpen: asBoolean(record.can_native_open) ?? asBoolean(record.canNativeOpen) ?? fallback?.canNativeOpen,
-    structuredData: structuredData ?? fallback?.structuredData,
-    metadata,
-    assetUri: asText(record.asset_uri) ?? asText(record.assetUri) ?? fallback?.assetUri,
-  };
+  return mapCanonicalSandboxPreview(value, fallback, true);
 }
 
 export function mapWorkspaceAuthority(

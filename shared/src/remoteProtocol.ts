@@ -6,7 +6,7 @@
  * JSON-safe DTOs.
  */
 
-export type WorkspaceGatewayKind = "local" | "remote";
+type WorkspaceGatewayKind = "local" | "remote";
 
 export type WorkspaceUriDto = {
   scheme: string;
@@ -16,7 +16,7 @@ export type WorkspaceUriDto = {
   fragment: string;
 };
 
-export type WorkspaceFileType = "file" | "directory" | "unknown";
+type WorkspaceFileType = "file" | "directory" | "unknown";
 
 export type WorkspaceGatewayCapability =
   | "stat"
@@ -62,7 +62,7 @@ export type WorkspaceReadDto = {
   binary: boolean;
 };
 
-export type WorkspaceListEntryDto = {
+type WorkspaceListEntryDto = {
   name: string;
   uri: WorkspaceUriDto;
   type: WorkspaceFileType;
@@ -91,7 +91,7 @@ export type WorkspaceSearchOptions = WorkspaceFindOptions & {
   maxMatchesPerFile?: number;
 };
 
-export type WorkspaceSearchMatchDto = {
+type WorkspaceSearchMatchDto = {
   uri: WorkspaceUriDto;
   line: number;
   column: number;
@@ -113,14 +113,14 @@ export type WorkspaceHashDto = {
   size: number;
 };
 
-export type WorkspaceDiagnosticSeverity =
+type WorkspaceDiagnosticSeverity =
   | "error"
   | "warning"
   | "information"
   | "hint"
   | "unknown";
 
-export type WorkspaceDiagnosticRangeDto = {
+type WorkspaceDiagnosticRangeDto = {
   start: { line: number; character: number };
   end: { line: number; character: number };
 };
@@ -148,19 +148,19 @@ export type WorkspaceEnvironmentDto = {
   platform: "darwin" | "win32" | "linux" | "unknown";
 };
 
-export type WorkspaceVerificationRequest = {
+type WorkspaceVerificationRequest = {
   requestId: string;
   operation: "verify";
   capability: WorkspaceGatewayCapability;
 };
 
-export type WorkspaceStatRequest = {
+type WorkspaceStatRequest = {
   requestId: string;
   operation: "stat";
   uri: WorkspaceUriDto;
 };
 
-export type WorkspaceReadRequest = {
+type WorkspaceReadRequest = {
   requestId: string;
   operation: "read";
   uri: WorkspaceUriDto;
@@ -168,36 +168,36 @@ export type WorkspaceReadRequest = {
   maxBytes?: number;
 };
 
-export type WorkspaceListRequest = {
+type WorkspaceListRequest = {
   requestId: string;
   operation: "list";
   uri: WorkspaceUriDto;
 };
 
-export type WorkspaceFindRequest = WorkspaceFindOptions & {
+type WorkspaceFindRequest = WorkspaceFindOptions & {
   requestId: string;
   operation: "find";
 };
 
-export type WorkspaceSearchRequest = WorkspaceSearchOptions & {
+type WorkspaceSearchRequest = WorkspaceSearchOptions & {
   requestId: string;
   operation: "search";
 };
 
-export type WorkspaceHashRequest = {
+type WorkspaceHashRequest = {
   requestId: string;
   operation: "hash";
   uri: WorkspaceUriDto;
   algorithm?: WorkspaceHashAlgorithm;
 };
 
-export type WorkspaceDiagnosticsRequest = {
+type WorkspaceDiagnosticsRequest = {
   requestId: string;
   operation: "diagnostics";
   uri: WorkspaceUriDto;
 };
 
-export type WorkspaceEnvironmentRequest = {
+type WorkspaceEnvironmentRequest = {
   requestId: string;
   operation: "environment";
 };
@@ -224,7 +224,7 @@ export type WorkspaceGatewayResult =
   | WorkspaceEnvironmentDto
   | WorkspaceGatewayVerificationResult;
 
-export type WorkspaceGatewayError = {
+type WorkspaceGatewayError = {
   code: string;
   message: string;
 };
@@ -246,13 +246,11 @@ export type WorkspaceGatewayVerificationResult = {
   errorCode?: string;
 };
 
-export type WorkspaceVerificationResult = WorkspaceGatewayVerificationResult;
-
 /* ------------------------------------------------------------------------- *
  * Remote workspace companion contract
  * ------------------------------------------------------------------------- */
 
-export type RemoteCompanionCapabilityFlags = {
+type RemoteCompanionCapabilityFlags = {
   stat: boolean;
   read_file: boolean;
   list_directory: boolean;
@@ -388,7 +386,7 @@ export type RemoteSnapshotResult = {
   contents: Array<{ uri: string; content: string }>;
 };
 
-export type RemoteCompanionOperation =
+type RemoteCompanionOperation =
   | "capabilities"
   | "stat"
   | "read_file"
@@ -416,7 +414,7 @@ export type RemoteCompanionRequest = {
   stderr_offset?: number;
 };
 
-export type RemoteCompanionError = {
+type RemoteCompanionError = {
   code: string;
   detail: string;
 };
@@ -460,3 +458,12 @@ export type RemoteVerificationResult = {
   stderr: string;
   environment: RemoteEnvironment;
 };
+
+/** Host-observed remote verification identity, attached only after stable gateway hashes. */
+export interface RemoteVerificationArtifact {
+  workspace_uri: string;
+  artifact_uri: string;
+  sha256: string;
+  companion_session_id: string;
+  execution_location: 'remote';
+}

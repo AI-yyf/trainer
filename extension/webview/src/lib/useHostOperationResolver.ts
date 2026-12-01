@@ -13,7 +13,7 @@ import { useCallback,useEffect,useRef } from "react";
  * handoff all use this pattern, so it lives here instead of being
  * re-implemented per feature inside the app shell.
  */
-export interface HostOperationRequest {
+interface HostOperationRequest {
   /** The correlation id carried by both the request and the host's answer. */
   operationId: string;
   /** How long the answer may take before the operation resolves unconfirmed. */
@@ -22,7 +22,7 @@ export interface HostOperationRequest {
   send: () => void;
 }
 
-export interface HostOperationResolver<T> {
+interface HostOperationResolver<T> {
   /** Ask the host to run something and await its correlated answer. */
   request: (options: HostOperationRequest) => Promise<T>;
   /** Settle one pending operation with the host's answer. */

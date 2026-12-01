@@ -14,11 +14,11 @@ const authoredListFields = [
 type TextField = typeof authoredTextFields[number];
 type ListField = typeof authoredListFields[number];
 
-export type BoundTrainingCardSource = Readonly<{ cardId?: string }> &
+type BoundTrainingCardSource = Readonly<{ cardId?: string }> &
   Readonly<Partial<Record<TextField, string>>> &
   Readonly<Partial<Record<ListField, readonly string[]>>>;
 
-export interface BoundTrainingCardFacts {
+interface BoundTrainingCardFacts {
   readonly cardId: string;
   readonly text: Readonly<Partial<Record<TextField, string>>>;
   readonly lists: Readonly<Partial<Record<ListField, string[]>>>;

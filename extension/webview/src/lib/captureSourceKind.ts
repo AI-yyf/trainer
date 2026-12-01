@@ -11,7 +11,7 @@
 export type CaptureSourceKind = "web" | "pdf" | "github_repo" | "gitee_repo" | "gitlab_repo";
 
 /** True for an address that serves a PDF document. */
-export function isPdfCaptureUrl(rawUrl: string): boolean {
+function isPdfCaptureUrl(rawUrl: string): boolean {
   const url = String(rawUrl || "").trim();
   if (!url) return false;
   const path = url.split(/[?#]/, 1)[0] || "";

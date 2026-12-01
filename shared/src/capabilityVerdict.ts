@@ -10,7 +10,7 @@ export interface TrainerCapabilityVerdict {
   reason: string;
 }
 
-export interface TrainerCapabilityVerdictInput {
+interface TrainerCapabilityVerdictInput {
   /** Informational only — features must not be gated on sidecar health. */
   connectionState?: string;
   providerConfigured?: boolean;

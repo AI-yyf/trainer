@@ -28,7 +28,7 @@ export type SidebarControlCommandId =
 
 import type { ComposerLanguage } from "./types";
 
-export interface SidebarControlCommandDefinition {
+interface SidebarControlCommandDefinition {
   id: SidebarControlCommandId;
   aliases: string[];
   primaryLabel: {

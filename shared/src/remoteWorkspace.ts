@@ -9,7 +9,7 @@ export type RemoteWorkspaceType =
   | "wsl"              // Windows Subsystem for Linux
   | "docker";
 
-export interface RemoteWorkspaceUriContext {
+interface RemoteWorkspaceUriContext {
   uri?: string | {
     scheme?: string | null;
     authority?: string | null;

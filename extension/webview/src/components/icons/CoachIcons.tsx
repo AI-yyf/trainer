@@ -95,16 +95,6 @@ export function PlusIcon(props: CoachIconProps) {
   );
 }
 
-export function DiagnosticsIcon(props: CoachIconProps) {
-  return (
-    <CoachIconBase {...props}>
-      <path d="M8 2.6 13.1 12H2.9L8 2.6z" />
-      <path d="M8 5.9v2.8" />
-      <circle cx="8" cy="10.5" r="0.8" fill="currentColor" stroke="none" />
-    </CoachIconBase>
-  );
-}
-
 export function PlanIcon(props: CoachIconProps) {
   return (
     <CoachIconBase {...props}>
@@ -186,18 +176,6 @@ export function LinkIcon(props: CoachIconProps) {
   );
 }
 
-export function ShareIcon(props: CoachIconProps) {
-  return (
-    <CoachIconBase {...props}>
-      <circle cx="12.4" cy="4" r="1.9" />
-      <circle cx="3.8" cy="8" r="1.9" />
-      <circle cx="12.4" cy="12" r="1.9" />
-      <path d="m5.4 7 5.4-2.3" />
-      <path d="m5.4 9 5.4 2.3" />
-    </CoachIconBase>
-  );
-}
-
 export function TrashIcon(props: CoachIconProps) {
   return (
     <CoachIconBase {...props}>
@@ -210,7 +188,7 @@ export function TrashIcon(props: CoachIconProps) {
   );
 }
 
-export function CheckIcon(props: CoachIconProps) {
+function CheckIcon(props: CoachIconProps) {
   return (
     <CoachIconBase {...props}>
       <path d="m3.5 8.2 2.9 2.9 6.1-6.2" />
@@ -261,18 +239,10 @@ export function SquareIcon(props: CoachIconProps) {
   );
 }
 
-export function BooksIcon(props: CoachIconProps) {
+function BooksIcon(props: CoachIconProps) {
   return (
     <CoachIconBase {...props}>
       <path d="M3 4.4h3.4l1.2 1.3H13v6.8H3z" />
-    </CoachIconBase>
-  );
-}
-
-export function LightningIcon(props: CoachIconProps) {
-  return (
-    <CoachIconBase {...props}>
-      <path d="M8.9 2.8 4.8 8h2.8l-.5 5.2 4.1-5.2H8.4z" />
     </CoachIconBase>
   );
 }
@@ -298,18 +268,6 @@ export function SkillCubeIcon(props: CoachIconProps) {
 
 export function PageIcon(props: CoachIconProps) {
   return <FileIcon {...props} />;
-}
-
-/* Legacy 16-box gear kept for not-yet-migrated surfaces; the canonical
- * gear lives in ../icons/navigation/settingsNav (SettingsIcon /
- * SettingsPreferencesIcon). */
-export function GearIcon(props: CoachIconProps) {
-  return (
-    <CoachIconBase {...props}>
-      <path d="M6.6 1.8h2.8l.4 1.7c.4.1.8.3 1.1.6l1.7-.6 1.2 2.1-1.3 1.1c.1.4.1.8.1 1.3s0 .9-.1 1.3l1.3 1.1-1.2 2.1-1.7-.6c-.3.3-.7.5-1.1.6l-.4 1.7H6.6l-.4-1.7c-.4-.1-.8-.3-1.1-.6l-1.7.6-1.2-2.1 1.3-1.1A5 5 0 0 1 3.4 8c0-.4 0-.9.1-1.3L2.2 5.6 3.4 3.5l1.7.6c.3-.3.7-.5 1.1-.6z" />
-      <circle cx="8" cy="8" r="1.9" />
-    </CoachIconBase>
-  );
 }
 
 export function ResourcesIcon(props: CoachIconProps) {

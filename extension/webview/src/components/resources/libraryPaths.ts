@@ -5,7 +5,7 @@ import type { ResourceRecord,SandboxState } from "../../lib/types";
  * normalization, hidden intake roots, sandbox-relative paths and the fallback
  * grouping used by the tree. Rendering and localization stay in the view.
  */
-export const INTERNAL_LAYOUT_SEGMENT_PATTERN =
+const INTERNAL_LAYOUT_SEGMENT_PATTERN =
   /^(sources|inbox|collections|inline-resources|context-[0-9a-f]{8,}|resource-[0-9a-f]{6,}|[0-9a-f]{32})$/i;
 
 export type SandboxNodePath = {
@@ -16,14 +16,14 @@ export type SandboxNodePath = {
 export const collectionSegmentPrefix = "__collection__:";
 const hiddenCollectionRootSegments = new Set(["trainer", ".trainer", ".trainer-sandbox", "sandbox"]);
 
-export function normalizePath(value: string | undefined): string {
+function normalizePath(value: string | undefined): string {
   return String(value ?? "")
     .trim()
     .replace(/\\/g, "/")
     .replace(/\/+$/g, "");
 }
 
-export function pathSegments(value: string | undefined): string[] {
+function pathSegments(value: string | undefined): string[] {
   return String(value ?? "")
     .trim()
     .replace(/\\/g, "/")
@@ -34,7 +34,7 @@ export function pathSegments(value: string | undefined): string[] {
     .filter((segment) => segment && segment !== "." && segment !== "..");
 }
 
-export function isRelativeFilePath(value: string | undefined): boolean {
+function isRelativeFilePath(value: string | undefined): boolean {
   const path = String(value ?? "").trim().replace(/\\/g, "/");
   return Boolean(path) && !/^(?:[a-z]:\/|\/|[a-z][a-z\d+.-]*:\/\/)/i.test(path);
 }
@@ -59,7 +59,7 @@ export function collectionPathSegments(
   return visibleCollectionSegments(pathSegments(collectionPath));
 }
 
-export function trimHiddenCollectionRoots(segments: string[]): string[] {
+function trimHiddenCollectionRoots(segments: string[]): string[] {
   const privateRootIndex = segments.findIndex((segment) => {
     const normalized = normalizePath(segment);
     return normalized === ".trainer" || normalized === ".trainer-sandbox";
@@ -75,7 +75,7 @@ export function trimHiddenCollectionRoots(segments: string[]): string[] {
   return candidateSegments.slice(firstVisibleSegment);
 }
 
-export function relativeSandboxPath(value: string | undefined, sandboxRoot: string | undefined): string | undefined {
+function relativeSandboxPath(value: string | undefined, sandboxRoot: string | undefined): string | undefined {
   const normalizedValue = normalizePath(value);
   const normalizedRoot = normalizePath(sandboxRoot);
   if (!normalizedValue || !normalizedRoot) {
@@ -119,11 +119,11 @@ export function toSandboxNodePaths(
   });
 }
 
-export function isUrl(value: string | undefined): boolean {
+function isUrl(value: string | undefined): boolean {
   return /^https?:\/\//i.test(String(value ?? "").trim());
 }
 
-export function sourcePathSegments(value: string | undefined, sandboxRoot: string | undefined): string[] {
+function sourcePathSegments(value: string | undefined, sandboxRoot: string | undefined): string[] {
   const sandboxRelative = relativeSandboxPath(value, sandboxRoot);
   if (sandboxRelative !== undefined) {
     return pathSegments(sandboxRelative);
@@ -142,7 +142,7 @@ export function sourcePathSegments(value: string | undefined, sandboxRoot: strin
   return pathSegments(source);
 }
 
-export function fallbackCollectionSegments(
+function fallbackCollectionSegments(
   resource: ResourceRecord,
   sandboxRoot: string | undefined,
 ): string[] {

@@ -16,7 +16,7 @@ import {
 import { getRuntimeWorkspaceContext } from '../commands/workspaceContext';
 
 /** The six internal routes can all surface in the editor panel. */
-export const WORKBENCH_PANEL_VIEWS = [
+const WORKBENCH_PANEL_VIEWS = [
   'coach',
   'plan',
   'resources',
@@ -25,7 +25,7 @@ export const WORKBENCH_PANEL_VIEWS = [
   'settings',
 ] as const;
 
-export type WorkbenchPanelView = (typeof WORKBENCH_PANEL_VIEWS)[number];
+type WorkbenchPanelView = (typeof WORKBENCH_PANEL_VIEWS)[number];
 
 export function normalizeWorkbenchPanelView(value: unknown): WorkbenchPanelView | undefined {
   return typeof value === 'string' && (WORKBENCH_PANEL_VIEWS as readonly string[]).includes(value)

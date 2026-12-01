@@ -8,7 +8,7 @@
 
 import type { ComposerLanguage } from "../../types";
 
-export const TRAINING_FEEDBACK_PROMPT_TEXT: Record<string, Record<string, string>> = {
+const TRAINING_FEEDBACK_PROMPT_TEXT: Record<string, Record<string, string>> = {
   "作答": {
     "en-US": "answer",
     "es-ES": "answer",

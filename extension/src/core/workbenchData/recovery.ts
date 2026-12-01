@@ -1,12 +1,11 @@
 import { createEmptyTrainerStreamingState } from "../../../../shared/src/protocol";
-import { resourceRecordIsAcknowledgedUpload } from "../../../../shared/src/resourceWorkbenchGovernance";
+import { resourceRecordIsAcknowledgedUpload } from "../../../../shared/src/resourcesOrientationGovernance";
 import { normalizeProviderProtocol } from "../../../../shared/src/providerProtocols";
 import { preferRecoveredCoachTaskChrome, preferRecoveredCoachTurnChrome, preferRecoveredTrainingFocusChrome, recoveredRuntimeIsNotLive, recoveredHandoffIsNotLive, independentTrainingSelectionIsLive, leftoverMintingSuggestedActionsAreNotLive, leftoverBoundPlanCompetingIdentityLabels, preferRecoveredTransferSkill, preferRecoveredTrainingHandoffChrome } from "../../../../shared/src/planOrientationGovernance";
 import { sanitizeErrorSurfaceText } from "../../../../shared/src/errorSurfaceSanitizer";
 import { normalizeProviderCapabilityRecovery, normalizeWorkspaceProjection, recoverStreamingCheckpointAfterRestart, selectPlanRuntimeForScope, selectProviderCapabilityForScope, selectStreamingCheckpointForScope, preferAuthoritativeProviderLastTest, isCurrentForWorkspace, trainingRecordMatchesWorkspace, type RecoveryScope } from "../../../../shared/src/workspaceRecoveryGovernance";
 import type { BootstrapData, ProviderCapabilityVerificationState, ResourceRecordView } from "../types";
-import type { UnknownRecord } from "./types";
-import { asRecord, asString, asText } from "./coercion";
+import { asRecord, asString, asText, type UnknownRecord } from "./coercion";
 import { workspaceIdsChanged, emptyLivePlan, emptyLiveTask } from "./defaults";
 
 function clearProjectedCardSelectionChrome(patch: Partial<BootstrapData>): Partial<BootstrapData> {

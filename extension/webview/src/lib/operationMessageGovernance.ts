@@ -7,10 +7,10 @@ import type { ComposerLanguage } from "./types";
 // Domain failures localize to their owning surface: "global" renders on every
 // view, while scoped failures render only while their owning view is active.
 
-export type OperationMessage = TrainerOperationMessage;
+type OperationMessage = TrainerOperationMessage;
 export type OperationMessageSurface = "global" | "training" | "plan" | "resources";
-export type RecoverableFailureKind = "bootstrap" | "send" | "upload" | "provider" | "operation";
-export type LivePlanTaskGateKind = "no_live" | "leftover";
+type RecoverableFailureKind = "bootstrap" | "send" | "upload" | "provider" | "operation";
+type LivePlanTaskGateKind = "no_live" | "leftover";
 
 const OPERATION_COMPLETED_COPY: Record<ComposerLanguage, string> = {
   "zh-CN": "操作已完成。",
@@ -31,7 +31,7 @@ export function operationStatusMessageText(message: OperationMessage, language: 
   return message.message;
 }
 
-export const recoverableFailureCopy: Record<
+const recoverableFailureCopy: Record<
   ComposerLanguage,
   Record<RecoverableFailureKind, string>
 > = {
@@ -196,7 +196,7 @@ export function recoverableFailureMessage(
   return recoverableFailureCopy[language]?.[kind] ?? recoverableFailureCopy["en-US"][kind];
 }
 
-export function livePlanTaskGateFailureMessage(
+function livePlanTaskGateFailureMessage(
   kind: LivePlanTaskGateKind,
   language: ComposerLanguage,
 ): string {
@@ -251,7 +251,7 @@ export function livePlanTaskGateFailureMessage(
   return copy[language]?.[kind] ?? copy["en-US"][kind];
 }
 
-export function planRevisionConflictMessage(
+function planRevisionConflictMessage(
   currentRevision: string | undefined,
   language: ComposerLanguage,
 ): string {
@@ -280,7 +280,7 @@ const trainingCardGenerationFailureCopy: Record<ComposerLanguage, string> = {
   "pt-BR": "O cartão de treinamento não foi gerado: a solicitação ao modelo foi interrompida. Verifique a conexão e tente novamente em Iniciar treinamento.",
 };
 
-export function trainingCardGenerationFailureMessage(language: ComposerLanguage): string {
+function trainingCardGenerationFailureMessage(language: ComposerLanguage): string {
   return trainingCardGenerationFailureCopy[language] ?? trainingCardGenerationFailureCopy["en-US"];
 }
 
@@ -354,7 +354,7 @@ export function sanitizeOperationFailureMessage(
 }
 
 /** Surface attribution for a banner message uses structured domain identity and facts. */
-export interface OperationMessageSurfaceFacts {
+interface OperationMessageSurfaceFacts {
   operationMessage?: OperationMessage;
   explicitSurface?: OperationMessageSurface;
   planStateFailure?: boolean;

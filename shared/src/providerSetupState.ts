@@ -42,7 +42,7 @@ export type ProviderSetupReason =
   | 'fresh_setup'
   | 'ready';
 
-export type ProviderSetupAction =
+type ProviderSetupAction =
   | 'choose_root'
   | 'trust_window'
   | 'enter_key'
@@ -50,21 +50,21 @@ export type ProviderSetupAction =
   | 'save_or_test'
   | 'none';
 
-export type ProviderSetupTone = 'neutral' | 'pending' | 'warning' | 'positive';
+type ProviderSetupTone = 'neutral' | 'pending' | 'warning' | 'positive';
 
-export interface ProviderSetupStateDescriptor {
+interface ProviderSetupStateDescriptor {
   state: ProviderSetupState;
   tone: ProviderSetupTone;
   action: ProviderSetupAction;
 }
 
-export interface ProviderSetupDerivation {
+interface ProviderSetupDerivation {
   state: ProviderSetupState;
   reason: ProviderSetupReason;
   descriptor: ProviderSetupStateDescriptor;
 }
 
-export interface ProviderSetupMachineInput {
+interface ProviderSetupMachineInput {
   workspaceRootMissing: boolean;
   workspaceTrusted: boolean;
   /**

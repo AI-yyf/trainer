@@ -1,4 +1,4 @@
-export interface ProviderModelPolicy {
+interface ProviderModelPolicy {
   allowedModels?: readonly string[];
   deniedModels?: readonly string[];
 }
@@ -11,7 +11,7 @@ export interface ProviderModelPolicyEvaluation {
   reason: ProviderModelPolicyReason;
 }
 
-export interface FilterProviderModelOptionsOptions {
+interface FilterProviderModelOptionsOptions {
   retainModels?: readonly string[];
 }
 

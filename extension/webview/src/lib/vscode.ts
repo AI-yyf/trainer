@@ -10,8 +10,6 @@ import {
   isBrowserSidePanelSurface,
   registerWorkbenchHostTransport,
   resolveWorkbenchHostTransport,
-  type WorkbenchHostSurface,
-  type WorkbenchHostTransport,
 } from "./hostTransport";
 import type {
   CoachDefaults,
@@ -23,13 +21,7 @@ import type {
 } from "./types";
 import { COACH_DRAFT_APPLIED_LIMIT,normalizeSidebarView,normalizeTeachingStyle } from "./types";
 
-export {
-  isBrowserSidePanelSurface,
-  registerWorkbenchHostTransport,
-  resolveWorkbenchHostTransport,
-  type WorkbenchHostSurface,
-  type WorkbenchHostTransport
-};
+export { isBrowserSidePanelSurface, registerWorkbenchHostTransport, resolveWorkbenchHostTransport };
 
 interface VsCodeApi {
   getState(): PersistedWorkbenchState | undefined;

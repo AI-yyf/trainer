@@ -5,7 +5,7 @@ import type {
   RelationshipMaturityTier,
 } from "../../lib/types";
 
-export interface IdentityMemoryLocaleCopy {
+interface IdentityMemoryLocaleCopy {
   panelTitle: string;
   panelSubtitle: string;
   refresh: string;

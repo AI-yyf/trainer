@@ -12,7 +12,7 @@ const COPY: Record<ComposerLanguage, { learning: string; due: string; open: stri
   "pt-BR": { learning: "Aprendizado", due: "{n} pendentes", open: "Abrir resumo de aprendizado" },
 };
 
-export interface LearningStripProps {
+interface LearningStripProps {
   language: ComposerLanguage;
   goalTitle?: string;
   currentStep?: string;

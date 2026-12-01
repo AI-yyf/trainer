@@ -3,6 +3,7 @@ import {
   appliedWebviewSyncCursor,
   decideWebviewSync,
   emptyWebviewSyncCursor,
+  isCurrentStreamEvent,
   operationMatchesWebviewScope,webviewOperationTargetKey,
   type WebviewOperationIdentity,type WebviewOperationPhase,
   type WebviewSyncCursor,type WebviewSyncStatus,
@@ -26,7 +27,6 @@ import {
   type TrainerOperationMessage,
   type TrainerToolActivity,
 } from "../../../../shared/src/protocol";
-import { isCurrentStreamEvent } from "../../../../shared/src/streamEventScope";
 import {
   formalPlanIdentityIsLive,
   normalizeWorkspaceProjection,
@@ -322,7 +322,7 @@ function normalizeBootstrapData(
 }
 
 export type AgentToolActivity = TrainerToolActivity;
-export type StreamingState = ReturnType<typeof normalizeTrainerStreamingState> & {
+type StreamingState = ReturnType<typeof normalizeTrainerStreamingState> & {
   pendingVisibleContent?: string;
   hasRejectedVisibleContent?: boolean;
   /**
@@ -343,7 +343,7 @@ export type StreamingState = ReturnType<typeof normalizeTrainerStreamingState> &
 };
 type OperationMessage = TrainerOperationMessage;
 
-export interface ResourceRestoreContext {
+interface ResourceRestoreContext {
   surface: "detail" | "sandbox";
   resourceId?: string;
   focusArea?: string;
@@ -359,7 +359,7 @@ export interface TrainingRestoreContext {
   reviewArtifactId?: string;
 }
 
-export interface WorkbenchStore {
+interface WorkbenchStore {
   trainingReviewQueueRequested: boolean;
   openTrainingReviewQueue: () => void;
   beginTrainingReview: () => void;

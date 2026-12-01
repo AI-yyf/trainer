@@ -8,7 +8,7 @@ interface Snapshot {
   hostState: unknown;
 }
 
-export interface StateDelivery {
+interface StateDelivery {
   type: 'bootstrap' | 'state/patch';
   payload: Record<string, unknown>;
   sync: WebviewSyncEnvelope;

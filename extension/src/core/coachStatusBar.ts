@@ -9,7 +9,7 @@ import type { BootstrapData } from './types';
  * What the status bar may say about the coach: nothing, unless a practice is
  * waiting to be verified or reviews are due.
  */
-export type CoachStatusBarState = {
+type CoachStatusBarState = {
   awaitingVerification: boolean;
   dueReviews: number;
 };

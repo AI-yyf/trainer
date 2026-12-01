@@ -51,7 +51,7 @@ export type ProviderCapabilityRecoveryRecord = {
   }>;
 };
 
-export type StreamingCheckpointPhase = "streaming" | "interrupted" | "completed" | "cancelled";
+type StreamingCheckpointPhase = "streaming" | "interrupted" | "completed" | "cancelled";
 
 export type StreamingCheckpointRecord = {
   revision: number;
@@ -238,7 +238,7 @@ export function normalizeProviderCapabilityRecovery(
   };
 }
 
-export function normalizeStreamingCheckpoint(value: unknown): StreamingCheckpointRecord | undefined {
+function normalizeStreamingCheckpoint(value: unknown): StreamingCheckpointRecord | undefined {
   const record = asRecord(value);
   if (!record) return undefined;
   const requestId = text(record.requestId ?? record.request_id ?? record.stream_id);
@@ -280,7 +280,7 @@ export function isCurrentForWorkspace(record: { workspaceId?: string } | undefin
   return Boolean(recordWorkspaceId && scopeWorkspaceId && recordWorkspaceId === scopeWorkspaceId);
 }
 
-export function isCurrentForProvider(
+function isCurrentForProvider(
   record: { workspaceId?: string; providerProfileId?: string; providerName?: string; baseUrl?: string; model?: string } | undefined,
   scope: RecoveryScope,
 ): boolean {
@@ -302,7 +302,7 @@ export function isCurrentForProvider(
 export const selectPlanRuntimeForScope = (value: unknown, scope: Pick<RecoveryScope, "workspaceId">) =>
   selectWorkspaceScoped(normalizePlanRuntimeRecovery, value, scope);
 
-export type PlanRuntimeStatusFromRecovery = {
+type PlanRuntimeStatusFromRecovery = {
   currentStep?: string;
   currentStageId?: string;
   whyNow?: string;
@@ -340,7 +340,7 @@ export function planRuntimeStatusFromRecovery(
   };
 }
 
-export type TrainingChromeRecord = {
+type TrainingChromeRecord = {
   workspaceId?: string;
   selectedCardTitle?: string;
   cardTitle?: string;
@@ -394,7 +394,7 @@ export function preferAuthoritativeProviderLastTest<T extends { ok?: boolean; ch
 export const selectStreamingCheckpointForScope = (value: unknown, scope: RecoveryScope) =>
   selectProviderScoped(recoverStreamingCheckpointAfterRestart, value, scope);
 
-export type FormalPlanIdentityRecord = {
+type FormalPlanIdentityRecord = {
   workspaceId?: string;
   id?: string;
   title?: string;
@@ -429,7 +429,7 @@ export function formalPlanIdentityIsLive(value: unknown): boolean {
   return Boolean(record.id || record.title || record.summary || record.currentStep || stageCount);
 }
 
-export type NextStepHintIdentityRecord = {
+type NextStepHintIdentityRecord = {
   workspaceId?: string;
   title?: string;
   summary?: string;
@@ -455,7 +455,7 @@ export function normalizeNextStepHintIdentity(value: unknown): NextStepHintIdent
 export const selectNextStepHintForScope = (value: unknown, scope: Pick<RecoveryScope, "workspaceId">) =>
   selectWorkspaceScoped(normalizeNextStepHintIdentity, value, scope);
 
-export type CoachingAdaptationIdentityRecord = {
+type CoachingAdaptationIdentityRecord = {
   workspaceId?: string;
   summary?: string;
   evidence?: string[];
@@ -533,7 +533,7 @@ export function normalizeWorkspaceProjection(value: unknown): WorkspaceProjectio
   };
 }
 
-export type ResolvedProjectionAuthority = {
+type ResolvedProjectionAuthority = {
   hasProjection: boolean;
   recoveredWithoutLivePlan: boolean;
   formalPlanLiveOverride?: boolean;

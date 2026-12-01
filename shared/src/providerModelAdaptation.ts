@@ -18,9 +18,9 @@ export type ProviderModelFamily =
   | "kimi"
   | "unknown";
 
-export type ProviderModelAdaptationConfidence = "known" | "inferred" | "unknown";
+type ProviderModelAdaptationConfidence = "known" | "inferred" | "unknown";
 
-export interface ProviderModelAdaptation {
+interface ProviderModelAdaptation {
   family: ProviderModelFamily;
   confidence: ProviderModelAdaptationConfidence;
   supportsTools: boolean;
@@ -31,7 +31,7 @@ export interface ProviderModelAdaptation {
   reason: string;
 }
 
-export interface ProviderModelAdaptationInput {
+interface ProviderModelAdaptationInput {
   model: string;
   protocol?: string;
   baseUrl?: string;

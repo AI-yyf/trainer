@@ -1,7 +1,7 @@
 import * as path from "node:path";
 import type { FilePreviewPart, TrainerMessagePart } from "../../../shared/src/protocol";
 import type { BootstrapData, ConversationMessageView, SandboxPreviewView } from "./types";
-import { isDocxPreviewPath, isPdfPreviewPath } from "../../../shared/src/previewAssets";
+import { isDocxPreviewPath, isPdfPreviewPath } from "../../../shared/src/resourceOpen";
 
 const HOST_DOCX_FILE_PREVIEW_MESSAGE_ID = "host-file-preview-docx";
 

@@ -1,7 +1,6 @@
 import * as path from 'node:path';
 import * as vscode from 'vscode';
-import type { RemoteVerificationArtifact } from '../../../shared/src/trainingVerification';
-import type { RemoteVerificationResult } from '../../../shared/src/remoteProtocol';
+import type { RemoteVerificationArtifact, RemoteVerificationResult } from '../../../shared/src/remoteProtocol';
 import type { CommandContext } from '../core/commandContext';
 import { normalizeRemoteWorkspaceIdentity } from '../core/trainerWorkspaceService';
 import { getRuntimeWorkspaceContext, resolveWorkspaceUri } from '../commands/workspaceContext';

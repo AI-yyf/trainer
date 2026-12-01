@@ -7,9 +7,8 @@ import { resolveCopy as resolveWorkbenchCopy } from "../../../lib/i18n/copy";
 import { REMOTE_SUPPORT_COPY,remoteSupportStateView } from "../../../lib/i18n/segments/remoteSupportCopy";
 import { postMessage as postWebviewMessage } from "../../../lib/vscode";
 import { WorkspaceAuthoritySummary } from "../../coach/parts/WorkspaceAuthoritySummary";
-import { ActionButton } from "../../common";
-import { FileIcon,RefreshIcon,UploadIcon } from "../../icons";
-import { RemoteIcon } from "../../icons/brand/trainerBrand";
+import { ActionButton } from "../../common/ActionButton";
+import { FileIcon, RefreshIcon, RemoteIcon, UploadIcon } from "../../icons";
 import { DataFolderIcon,ReloadIcon } from "../../icons/inline";
 import { SettingsPreferencesIcon } from "../../icons/navigation/settingsNav";
 import {
@@ -19,7 +18,7 @@ import { settingsText } from "../settingsText";
 import type { CoachSettingsSheetController } from "../useCoachSettingsSheetController";
 import { WorkspaceRootRecoveryPanel } from "../WorkspaceRootRecoveryPanel";
 
-export interface WorkspaceSettingsSectionProps {
+interface WorkspaceSettingsSectionProps {
   controller: CoachSettingsSheetController;
 }
 

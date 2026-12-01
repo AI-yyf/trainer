@@ -1,8 +1,7 @@
 import * as path from 'node:path';
 import * as vscode from 'vscode';
 
-import type { RemoteProcessSpec } from '../../../shared/src/remoteProtocol';
-import type { RemoteVerificationArtifact } from '../../../shared/src/trainingVerification';
+import type { RemoteProcessSpec, RemoteVerificationArtifact } from '../../../shared/src/remoteProtocol';
 import { assertRemoteVerificationFileScope, captureRemoteVerificationArtifact, finishRemoteVerificationArtifact,
   type CapturedRemoteArtifact } from '../testing/remoteVerificationArtifact';
 import { deriveCompanionInstallState } from '../../../shared/src/companionInstallState';
@@ -53,17 +52,6 @@ function attestationRuntimeWithUndeliveredNotice(context: CommandContext, scope:
       });
     },
   };
-}
-
-export interface RemoteVerificationCommandPayload {
-  /** Structured process spec — protocol v2 has no shell-string path. */
-  executable?: string;
-  args?: string[];
-  cwd?: string;
-  timeoutMs?: number;
-  cardId?: string;
-  /** Explicit file whose stable bytes bind this verification to its project. */
-  artifactUri?: string;
 }
 
 function parseSpec(record: Record<string, unknown>): RemoteProcessSpec | undefined {
@@ -344,11 +332,6 @@ function buildActiveFileVerificationSpec(
     args: ['-m', 'pytest', activeFile.fsPath, '-q', '--no-header'],
     timeout_ms: 10 * 60_000,
   };
-}
-
-/** A UI assertion never selects a card; the host remains the authority. */
-export interface RemoteActiveFileVerificationPayload {
-  expectedCardId?: string;
 }
 
 export async function remoteVerifyActiveFileCommand(context: CommandContext, payload?: unknown): Promise<CommandExecutionResult> {

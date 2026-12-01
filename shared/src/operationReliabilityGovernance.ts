@@ -9,7 +9,7 @@ export type OperationReliabilityPhase =
 
 export type OperationReliabilityOutcome = "success" | "failure" | "cancelled" | "timeout" | "";
 
-export interface OperationReliabilityRecord {
+interface OperationReliabilityRecord {
   phase: OperationReliabilityPhase;
   outcome?: OperationReliabilityOutcome;
   requestId?: string;

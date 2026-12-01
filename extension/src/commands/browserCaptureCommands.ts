@@ -27,6 +27,8 @@ import {
   resolveCaptureInstallDir,
   resolveInstalledCaptureDir,
   resolveManagedBrowserProfileDir,
+  CAPTURE_ONBOARDING_PROMPTED_FLAG,
+  shouldPromptCaptureOnboarding,
   writeBootstrapPairSeed,
   type BootstrapPairSeed,
 } from '../browserCapture/installBundle';
@@ -36,10 +38,6 @@ import {
   openBrowserExtensionsPage,
   type ChromiumBrowser,
 } from '../browserCapture/browserLauncher';
-import {
-  CAPTURE_ONBOARDING_PROMPTED_FLAG,
-  shouldPromptCaptureOnboarding,
-} from '../browserCapture/onboarding';
 
 function resolveHostLanguage(): ComposerLanguage {
   return resolveBrowserCaptureCopyLanguage(vscode.env?.language);
@@ -53,7 +51,7 @@ function hostCopy(
 
 const fallbackSessions = new WeakMap<object, BrowserPairingSession>();
 
-export function resolveBrowserCapturePairingSession(context: CommandContext): BrowserPairingSession {
+function resolveBrowserCapturePairingSession(context: CommandContext): BrowserPairingSession {
   const wired = context.browserCapture?.pairing;
   if (wired) {
     return wired;
@@ -102,7 +100,7 @@ function prepareCaptureBundle(context: CommandContext): PreparedCaptureBundle {
  * write `bootstrap-pair.json` into `~/.trainer/browser-capture` so the browser
  * extension pairs automatically on load with zero 6-digit code entry.
  */
-export async function seedBootstrapHandshake(
+async function seedBootstrapHandshake(
   context: CommandContext,
   targetDir: string,
 ): Promise<BootstrapPairSeed | undefined> {
@@ -402,7 +400,7 @@ export async function maybePromptCaptureOnboarding(context: CommandContext): Pro
   }
 }
 
-export interface BrowserCaptureInstallStatus {
+interface BrowserCaptureInstallStatus {
   prepared: boolean;
   paired: boolean;
   capturedCount: number | null;
@@ -410,7 +408,7 @@ export interface BrowserCaptureInstallStatus {
   installDir: string;
 }
 
-export async function browserCaptureInstallStatus(
+async function browserCaptureInstallStatus(
   context: CommandContext,
 ): Promise<BrowserCaptureInstallStatus> {
   const installDir = resolveInstalledCaptureDir(os.homedir());

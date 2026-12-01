@@ -1,4 +1,5 @@
 import {
+  Suspense,
   useCallback,
   useEffect,
   useMemo,
@@ -9,9 +10,7 @@ import { researchBriefResourceIds,upsertResearchBrief } from "../../../../shared
 import { SidePanelProjectChip } from "../components/common/SidePanelProjectChip";
 import { LearningDrawer } from "../components/learning/LearningDrawer";
 import { useLearningDrawerSections } from "../components/learning/useLearningDrawerSections";
-import { goalTitleFromConversation } from "../lib/coachGoalTitle";
-import { SystemState } from "../templates/SystemState";
-import { SettingsRoute } from "./SettingsRoute";
+import { SystemState, WorkbenchSurfaceButton } from "../components/common/WorkbenchStateBlocks";
 
 import { useShallow } from "zustand/react/shallow";
 import { trainerCommands } from "../../../../shared/src/commands";
@@ -32,17 +31,10 @@ import {
   resolveTrainerSkillText,
   trainerSkillTriggerToken,
 } from "../../../../shared/src/skillCatalog";
-import {
-  type CoachMessageAction
-} from "../components/coach";
+import { type CoachMessageAction } from "../components/coach/CoachMessageBubble";
 import { CoachHistoryDrawer } from "../components/coach/CoachHistoryDrawer";
-import { type UserFeedbackKind } from "../components/common/UserFeedbackDisclosure";
-import { WorkbenchSurfaceButton } from "../components/common/WorkbenchSurfaceButton";
-import {
-  CoachComposer,
-  ComposerModelSwitchButton,
-  type ComposerContextChipItem,
-} from "../components/composer";
+import { CoachComposer, type ComposerContextChipItem } from "../components/composer/CoachComposer";
+import { ComposerModelSwitchButton } from "../components/composer/ComposerContextRing";
 import {
   CheckMarkIcon,
   ChevronRightIcon,
@@ -53,7 +45,8 @@ import {
 } from "../components/icons";
 import { isBrowserPreviewFixtureMode } from "../lib/browserPreviewMode";
 import { composerDockDraftScope } from "../lib/composerDock";
-import { FileReferenceOpenContext,type FileReference } from "../lib/fileReference";
+import type { FileReference } from "../../../../shared/src/fileReference";
+import { FileReferenceOpenContext } from "../components/coach/MessageRichContent";
 import {
   appUiCopy
 } from "../lib/i18n/appUiCopy";
@@ -69,6 +62,7 @@ import type {
   ActiveWorkbenchView,
   ComposerLanguage,
   ConversationMessage,
+  UserFeedbackKind,
   HostMessage,
   MessageAttachment,
   ResourceComposerIntent
@@ -85,11 +79,9 @@ import {
   postMessage,
   requestCollapseToSidebar
 } from "../lib/vscode";
-import { AppShell } from "../templates/AppShell";
-import { UtilityOverlay } from "../templates/UtilityOverlay";
-import { templateCopy } from "../templates/templateCopy";
+import { AppShell, UtilityOverlay } from "./AppShell";
+import { templateCopy } from "../lib/i18n/appUiCopy";
 import { WorkbenchSurfaces } from "./WorkbenchSurfaces";
-import { ProviderConnectionContext } from "./providerConnectionContext";
 import { useCoachConversationController } from "./useCoachConversationController";
 import {
   useCoachSettingsController,
@@ -97,13 +89,10 @@ import {
   useProviderReadinessState,
 } from "./useCoachSettingsController";
 import { useComposerProviderController } from "./useComposerProviderController";
-import {
-  useLearningPlanController
-} from "./useLearningPlanController";
+import { useLearningPlanController, useMenuState } from "./composerHooks";
 import { useLibraryResourceController } from "./useLibraryResourceController";
-import { useMenuState } from "./useMenuState";
 import { useOperationStatusController } from "./useOperationStatusController";
-import { useProviderConnectionController } from "./useProviderConnectionController";
+import { ProviderConnectionContext, useProviderConnectionController } from "./useProviderConnectionController";
 import { useTrainingCardController } from "./useTrainingCardController";
 import { composerSessionKeyFor,useWorkbenchState } from "./useWorkbenchState";
 import {
@@ -114,11 +103,14 @@ import {
 // ContextMenu type imported from useMenuState
 import {
   COACH_REPLY_BODY_MAX_CHARS,
+  CoachSettingsView,
   ComposerDeckKind,
   DirectoryInput,
   LocalSkillSuggestion,
+  ViewFallback,
   composerShortcutHint,
   focusComposerInput,
+  goalTitleFromConversation,
   inBrowserPreviewEnvironment,
   requireBrowserPreviewAdapter,
   resolveCoachBlockingSurface,
@@ -135,10 +127,10 @@ import {
   useWorkbenchTurnSenderAndHistory,
 } from "./useWorkbenchTurnSubmissionController";
 
-export const injectedBootstrapAvailable = Boolean(getInjectedBootstrapState());
+const injectedBootstrapAvailable = Boolean(getInjectedBootstrapState());
 export const RESOURCE_VERSION_CHECK_TIMEOUT_MS = 125_000;
 
-export const QUEUED_BANNER_COPY: Record<
+const QUEUED_BANNER_COPY: Record<
   ComposerLanguage,
   {
     regionLabel: string;
@@ -215,7 +207,7 @@ export const QUEUED_BANNER_COPY: Record<
   },
 };
 
-export interface WorkbenchSendTurnInput {
+interface WorkbenchSendTurnInput {
   text: string;
   intent: "coach" | "next_task" | "review" | "plan" | "task";
   intentSource?: "explicit" | "inferred" | "none";
@@ -1108,7 +1100,7 @@ function useAppFoundation() {
 }
 
 export type WorkbenchCtxAfterK0 = ReturnType<typeof useAppFoundation>;
-export type WorkbenchCtxAfterE1 = WorkbenchCtxAfterK0 & ReturnType<typeof useWorkbenchHostMessageHandler>;
+type WorkbenchCtxAfterE1 = WorkbenchCtxAfterK0 & ReturnType<typeof useWorkbenchHostMessageHandler>;
 
 function useAppProviderComposerSetup(ctx: WorkbenchCtxAfterE1) {
   const {
@@ -1230,7 +1222,7 @@ function useAppProviderComposerSetup(ctx: WorkbenchCtxAfterE1) {
 export type WorkbenchCtxAfterK1 = WorkbenchCtxAfterE1 & ReturnType<typeof useAppProviderComposerSetup>;
 export type WorkbenchCtxAfterE2 = WorkbenchCtxAfterK1 & ReturnType<typeof useWorkbenchLifecycleEffects>;
 export type WorkbenchCtxAfterE3 = WorkbenchCtxAfterE2 & ReturnType<typeof useWorkbenchRuntimeDerivedState>;
-export type WorkbenchCtxAfterE4 = WorkbenchCtxAfterE3 & ReturnType<typeof useTrainingWorkbenchDerivedState>;
+type WorkbenchCtxAfterE4 = WorkbenchCtxAfterE3 & ReturnType<typeof useTrainingWorkbenchDerivedState>;
 
 function useAppSettingsAndArbitration(ctx: WorkbenchCtxAfterE4) {
   const {
@@ -1369,7 +1361,6 @@ function useAppSettingsAndArbitration(ctx: WorkbenchCtxAfterE4) {
       analyzeSendIntent({
         draft: text,
         activeView,
-        hasResearchProject: false,
         activeFile: data.liveContext.activeFile,
         selectionRange: data.liveContext.selectionRange,
         relatedFilesCount: data.liveContext.relatedFiles.length,
@@ -1625,7 +1616,7 @@ function useAppSettingsAndArbitration(ctx: WorkbenchCtxAfterE4) {
 
 export type WorkbenchCtxAfterK2 = WorkbenchCtxAfterE4 & ReturnType<typeof useAppSettingsAndArbitration>;
 export type WorkbenchCtxAfterE5a = WorkbenchCtxAfterK2 & ReturnType<typeof useWorkbenchTurnSenderAndHistory>;
-export type WorkbenchCtxAfterE6 = WorkbenchCtxAfterE5a & ReturnType<typeof useTrainingAttemptAndComposerModes>;
+type WorkbenchCtxAfterE6 = WorkbenchCtxAfterE5a & ReturnType<typeof useTrainingAttemptAndComposerModes>;
 
 function useAppAdmissionAndSkillSharing(ctx: WorkbenchCtxAfterE6) {
   const {
@@ -1715,7 +1706,7 @@ function useAppAdmissionAndSkillSharing(ctx: WorkbenchCtxAfterE6) {
 
 export type WorkbenchCtxAfterK3 = WorkbenchCtxAfterE6 & ReturnType<typeof useAppAdmissionAndSkillSharing>;
 export type WorkbenchCtxAfterE7 = WorkbenchCtxAfterK3 & ReturnType<typeof useWorkbenchSurfaceRenderers>;
-export type WorkbenchRuntime = WorkbenchCtxAfterE7 & ReturnType<typeof createWorkbenchSubmitHandler>;
+type WorkbenchRuntime = WorkbenchCtxAfterE7 & ReturnType<typeof createWorkbenchSubmitHandler>;
 
 function useWorkbenchAppRuntime(): WorkbenchRuntime {
   const ctx = Object.assign({}, useAppFoundation()) as unknown as WorkbenchRuntime;
@@ -1940,12 +1931,12 @@ export function App() {
 
   const renderSettingsView = useCallback(
     () => (
-      <SettingsRoute
-        language={layout.composerLanguage}
-        fallbackLabel={t.settings}
-        settingsProps={settingsProps}
-        contextualRail={renderContextualResultRail("settings")}
-      />
+      <section className="settings-view">
+        <Suspense fallback={<ViewFallback label={t.settings} language={layout.composerLanguage} />}>
+          <CoachSettingsView {...settingsProps} />
+        </Suspense>
+        {renderContextualResultRail("settings")}
+      </section>
     ),
     [layout.composerLanguage, t.settings, settingsProps, renderContextualResultRail],
   );

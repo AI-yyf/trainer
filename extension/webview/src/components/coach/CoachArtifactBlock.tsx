@@ -1,9 +1,9 @@
 import type { ReactNode } from "react";
-import { NextAction } from "../../templates/NextAction";
+import { NextAction } from "../common/WorkbenchStateBlocks";
 
 import { resolveCopy } from "../../lib/i18n/copy";
 import { artifactBlockCopy,artifactInlineLeadCopy } from "../../lib/i18n/segments/coachArtifactBlockCopy";
-import { reviewConceptLabel } from "../../lib/reviewLabel";
+import { reviewConceptLabel } from "../../app/appHelpers";
 import type { ComposerLanguage } from "../../lib/types";
 import { MessageRichContent } from "./MessageRichContent";
 
@@ -28,7 +28,7 @@ export interface CoachArtifactBlockData {
   teaser?: string;
 }
 
-export interface CoachArtifactBlockProps {
+interface CoachArtifactBlockProps {
   artifact: CoachArtifactBlockData;
   /** Replies with a readable body only need an actionable attachment. */
   compact?: boolean;

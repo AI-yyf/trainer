@@ -418,7 +418,7 @@ export type CopyKey =
   | "composerAccessibility";
 
 export type Copy = Record<CopyKey, string>;
-export type LocaleCopy = Partial<Copy>;
+type LocaleCopy = Partial<Copy>;
 export type CopyTable = {
   "en-US": Copy;
 } & Partial<Record<Exclude<ComposerLanguage, "en-US">, LocaleCopy>>;

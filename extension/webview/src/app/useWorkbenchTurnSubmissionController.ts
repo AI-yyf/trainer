@@ -4,10 +4,10 @@ import {
   useRef,
   useState
 } from "react";
-import { unifiedComposerCopy } from "../lib/i18n/unifiedComposerCopy";
+import { unifiedComposerCopy } from "../lib/i18n/appUiCopy";
 
 import { trainerCommands } from "../../../../shared/src/commands";
-import { canConverseBeforeAdmission } from "../../../../shared/src/conversationAdmission";
+import { canConverseBeforeAdmission } from "../../../../shared/src/workspaceAuthority";
 import {
   sanitizeErrorSurfaceText,
   waitingComposerEnqueueFailureText,
@@ -56,10 +56,9 @@ import {
   postMessage,
   resourceVersionResultsSchema
 } from "../lib/vscode";
-import { templateCopy } from "../templates/templateCopy";
+import { templateCopy } from "../lib/i18n/appUiCopy";
 import { useCoachHistory } from "./useCoachHistory";
-import { useComposerActionPreview } from "./useComposerActionPreview";
-import { useComposerQueue } from "./useComposerQueue";
+import { useComposerActionPreview, useComposerQueue } from "./composerHooks";
 import { useWorkbenchState } from "./useWorkbenchState";
 
 // ContextMenu type imported from useMenuState

@@ -7,7 +7,7 @@ export interface SSEMessage {
   data: string;
 }
 
-export interface SidecarRequestOptions {
+interface SidecarRequestOptions {
   /**
    * Applies to this one sidecar request. Values are capped so an upstream
    * provider cannot leave the extension request open indefinitely.
@@ -26,7 +26,7 @@ export class SidecarRequestAbortedError extends Error {
 
 export type SidecarErrorPathState = 'available' | 'missing' | 'unavailable' | 'unknown';
 
-export interface SidecarErrorMetadata {
+interface SidecarErrorMetadata {
   code?: string;
   category?: string;
   pathState?: SidecarErrorPathState;

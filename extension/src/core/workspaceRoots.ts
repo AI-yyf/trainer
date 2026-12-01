@@ -1,7 +1,7 @@
 import * as path from 'node:path';
 import * as vscode from 'vscode';
 
-export interface WorkspaceRootSource {
+interface WorkspaceRootSource {
   activeWorkspaceRoot?: string;
   workspaceFolder?: string;
 }

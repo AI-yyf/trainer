@@ -16,7 +16,8 @@ import {
 } from "../../../../shared/src/onboarding";
 import type { TrainerOperationMessage } from "../../../../shared/src/protocol";
 import { readWorkspaceTrustStateFromCapabilitySummary } from "../../../../shared/src/workspaceTrustState";
-import { OnboardingWizard,WorkspaceAdmissionPanel } from "../components/firstlook";
+import { OnboardingWizard } from "../components/firstlook/OnboardingWizard";
+import { WorkspaceAdmissionPanel } from "../components/firstlook/WorkspaceAdmissionPanel";
 import type { ProviderDraft } from "../components/settings/CoachSettingsView";
 import type { composerDockDraftScope } from "../lib/composerDock";
 import { appUiCopy } from "../lib/i18n/appUiCopy";
@@ -33,9 +34,9 @@ import { postMessage } from "../lib/vscode";
 import { requireBrowserPreviewAdapter,type SettingsActionState } from "./appHelpers";
 import { useWorkbenchState } from "./useWorkbenchState";
 
-export type ComposerDraftScopeKey = ReturnType<typeof composerDockDraftScope>;
+type ComposerDraftScopeKey = ReturnType<typeof composerDockDraftScope>;
 
-export interface PendingPostAdmissionSend {
+interface PendingPostAdmissionSend {
   text: string;
   attachments: MessageAttachment[];
   draftScope: ComposerDraftScopeKey;
@@ -44,7 +45,7 @@ export interface PendingPostAdmissionSend {
   activeView: ActiveWorkbenchView;
 }
 
-export interface UseWorkspaceAdmissionStateParams {
+interface UseWorkspaceAdmissionStateParams {
   data: BootstrapData;
   composerLanguage: ComposerLanguage;
   t: Copy;
@@ -150,7 +151,7 @@ export function useWorkspaceAdmissionState({
   };
 }
 
-export interface UseWorkspaceAdmissionFlowParams {
+interface UseWorkspaceAdmissionFlowParams {
   trainerWorkspaceAdmission: NonNullable<BootstrapData["memory"]["workspace"]>["trainerWorkspace"];
   workspaceSessionBlocked: boolean;
   windowTrusted: boolean;

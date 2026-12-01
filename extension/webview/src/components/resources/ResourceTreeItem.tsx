@@ -1,4 +1,4 @@
-import { templateCopy } from "../../templates/templateCopy";
+import { templateCopy } from "../../lib/i18n/appUiCopy";
 import type { ComposerLanguage, ResourceRecord } from "../../lib/types";
 import { CollapseSection } from "../common/CollapseSection";
 import { ArrowRightIcon, CheckMarkIcon, ComposeIcon, EditRenameIcon, XMarkIcon } from "../icons";

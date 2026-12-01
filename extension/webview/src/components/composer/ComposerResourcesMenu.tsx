@@ -2,16 +2,16 @@ import type { Copy } from "../../lib/i18n/copyTypes";
 import type { ComposerLanguage,ResourceRecord } from "../../lib/types";
 import { FolderIcon,LinkIcon,UploadIcon } from "../icons";
 
-export type ComposerUploadPayloadMode = "files" | "folder" | "url";
+type ComposerUploadPayloadMode = "files" | "folder" | "url";
 
-export interface ComposerUploadInputRefs {
+interface ComposerUploadInputRefs {
   filesInputRef: { current: HTMLInputElement | null };
   folderInputRef: { current: HTMLInputElement | null };
 }
 
 type ResourceChip = Pick<ResourceRecord, "id" | "title" | "status">;
 
-export interface ComposerResourcesMenuProps {
+interface ComposerResourcesMenuProps {
   copy: Copy;
   composerLanguage: ComposerLanguage;
   /** 本地化辅助 (appUiCopy)：与 App 内同一实现，保持文案行为不变。 */

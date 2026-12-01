@@ -21,7 +21,7 @@ export interface PendingBrowserDraft {
 
 export const COACH_DRAFT_PREFILL_MESSAGE = 'ui/coachDraftPrefill';
 
-export interface BrowserDraftPollerOptions {
+interface BrowserDraftPollerOptions {
   /** Resolves the sidecar port, or undefined when the sidecar is not running. */
   getSidecarPort: () => number | undefined;
   /** True while the sidebar or editor workbench surface is visible. */
@@ -45,7 +45,7 @@ export interface BrowserDraftPollerOptions {
   clearIntervalFn?: (timer: ReturnType<typeof setInterval>) => void;
 }
 
-export interface BrowserDraftPollResult {
+interface BrowserDraftPollResult {
   state: 'idle' | 'forwarded' | 'empty' | 'hidden' | 'no-sidecar' | 'unscoped';
   forwarded: number;
   acknowledged: number;

@@ -4,7 +4,7 @@ import type { ComposerLanguage } from "../../lib/types";
 import { resolveCodeBlockCopy } from "./codeBlockCopy";
 import { ShikiCodeBlock } from "./parts/ShikiCodeBlock";
 
-export interface RichCodeBlockProps {
+interface RichCodeBlockProps {
   code: string;
   language: ComposerLanguage;
   languageId?: string;

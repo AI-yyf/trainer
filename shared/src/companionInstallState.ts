@@ -9,7 +9,7 @@
 import type { RemoteCompanionCapabilities } from './remoteProtocol';
 
 /** The protocol version this build of Trainer speaks. */
-export const TRAINER_REMOTE_PROTOCOL_VERSION = 2;
+const TRAINER_REMOTE_PROTOCOL_VERSION = 2;
 
 export type CompanionInstallState =
   | 'not_installed'
@@ -21,7 +21,7 @@ export type CompanionInstallState =
   | 'connection_lost'
   | 'upgrade_available';
 
-export type CompanionInstallFacts = {
+type CompanionInstallFacts = {
   /** Companion capabilities from the last handshake; undefined = none yet. */
   capabilities?: RemoteCompanionCapabilities;
   /** The user asked for an install and VS Code has not finished/asked for reload yet. */

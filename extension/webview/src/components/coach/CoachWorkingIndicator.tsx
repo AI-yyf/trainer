@@ -22,7 +22,7 @@ function elapsedLabel(seconds: number, language: ComposerLanguage): string {
   }
 }
 
-export interface CoachWorkingIndicatorProps {
+interface CoachWorkingIndicatorProps {
   language: ComposerLanguage;
   className?: string;
   /** Stable stream id: remounting the pane must not restart the clock. */

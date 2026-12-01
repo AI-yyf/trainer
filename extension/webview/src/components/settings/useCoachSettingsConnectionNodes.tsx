@@ -12,21 +12,19 @@ import {
   PROVIDER_TEMPLATE_GROUPS,
   PROVIDER_TEMPLATE_LABELS
 } from "../../../../../shared/src/providerTemplateCatalog";
-import { type SettingsSectionId } from "../../templates/SettingsIndex";
-import { SystemState } from "../../templates/SystemState";
-import { templateCopy } from "../../templates/templateCopy";
+import { type SettingsSectionId } from "./SettingsLayout";
+import { StatusPill, SystemState } from "../common/WorkbenchStateBlocks";
+import { templateCopy } from "../../lib/i18n/appUiCopy";
 import {
   ChoiceList,
   SimpleInfoRow
 } from "./SettingsControls";
 
 import { LANGUAGE_LABELS } from "../../../../../shared/src/types";
-import { ActionButton } from "../common";
-import { ChevronDownIcon,ComposeIcon,PlayIcon,PlusIcon,TrashIcon } from "../icons";
+import { ActionButton } from "../common/ActionButton";
+import { ChevronDownIcon, CoachNavIcon, ComposeIcon, PlayIcon, PlusIcon, TrashIcon } from "../icons";
 import { DataFolderIcon,DoneIcon,ReloadIcon } from "../icons/inline";
-import { CoachNavIcon } from "../icons/navigation/primaryNav";
 import { SettingsConnectionIcon,SettingsPreferencesIcon,SettingsTeachingIcon,SettingsWorkspaceIcon } from "../icons/navigation/settingsNav";
-import { StatusPill } from "../StatusPill";
 import {
   adaptiveBehaviorLabel,
   compactSummaryValue,

@@ -17,7 +17,6 @@ import "./styles/sections/buttons.css";
 import "./styles/sections/coach-action-pills.css";
 import "./styles/sections/coach-conversation-polish-w2-additive-coach-classes.css";
 import "./styles/sections/coach-conversation-view.css";
-import "./styles/sections/coach-deep-analysis.css";
 import "./styles/sections/coach-empty-state.css";
 import "./styles/sections/coach-plan-view.css";
 import "./styles/sections/coach-settings-view.css";
@@ -34,7 +33,6 @@ import "./styles/sections/message-bubble-refinement-pass-premium-surfaces-calmer
 import "./styles/sections/message-bubble-v2.css";
 import "./styles/sections/message-bubbles.css";
 import "./styles/sections/message-markdown.css";
-import "./styles/sections/message-rich-content.css";
 import "./styles/sections/message-support-lines.css";
 import "./styles/sections/message-table.css";
 import "./styles/sections/narrow-sidebar-recovery.css";
@@ -42,8 +40,6 @@ import "./styles/sections/panel-surface.css";
 import "./styles/sections/plan-progress-dashboard-plan-view-inner-progress-tab.css";
 import "./styles/sections/plan-stage-learning-materials-f1-training-card-mismatch-recovery-f2.css";
 import "./styles/sections/plan-view-staging-w3-w1-stage-collapsesections-with-the.css";
-import "./styles/sections/preamble.css";
-import "./styles/sections/research-cards.css";
 import "./styles/sections/reset-base.css";
 import "./styles/sections/resources-workbench-w1-collapsesection-collections-row.css";
 import "./styles/sections/section-blocks.css";
@@ -61,7 +57,7 @@ import "./styles/sections/trainer-design-tokens-base-styles.css";
 import "./styles/sections/utilities.css";
 import "./styles/sections/views-panes.css";
 import "./styles/sections/w4-w1-training-unified-card-texture-motion.css";
-import "./templates/templates.css";
+import "./styles/sections/templates.css";
 
 interface StartupErrorBoundaryProps {
   children: ReactNode;

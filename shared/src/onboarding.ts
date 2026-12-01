@@ -7,18 +7,18 @@
  * trusted, so the wizard walks: workspace root → trust window → connect model.
  */
 
-export type OnboardingStepId = "workspace_root" | "trust_window" | "connect_model";
+type OnboardingStepId = "workspace_root" | "trust_window" | "connect_model";
 
-export type OnboardingStepStatus = "done" | "active" | "pending";
+type OnboardingStepStatus = "done" | "active" | "pending";
 
-export type OnboardingTrustState = "unknown" | "untrusted" | "remote" | "trusted";
+type OnboardingTrustState = "unknown" | "untrusted" | "remote" | "trusted";
 
 export interface OnboardingStep {
   id: OnboardingStepId;
   status: OnboardingStepStatus;
 }
 
-export interface OnboardingDerivationInput {
+interface OnboardingDerivationInput {
   /** `memory.workspace.trainerWorkspace.status` from the bootstrap snapshot. */
   workspaceAdmissionStatus?: string;
   /** Trust state resolved from the live capability summary. */
@@ -29,7 +29,7 @@ export interface OnboardingDerivationInput {
   providerSendBlocked?: boolean;
 }
 
-export interface OnboardingDerivation {
+interface OnboardingDerivation {
   steps: OnboardingStep[];
   activeStepId?: OnboardingStepId;
   complete: boolean;

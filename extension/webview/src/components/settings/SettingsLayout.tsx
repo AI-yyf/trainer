@@ -1,8 +1,9 @@
 import type { ReactNode } from "react";
-import { ChevronRightIcon } from "../components/icons";
+import { ChevronLeftIcon, ChevronRightIcon } from "../icons";
 
 export type SettingsSectionId = "connection" | "teaching" | "workspace" | "preferences";
-export interface SettingsIndexItem {
+
+interface SettingsIndexItem {
   id: SettingsSectionId;
   label: string;
   summary?: string;
@@ -14,10 +15,7 @@ export interface SettingsIndexItem {
 
 /**
  * Settings are destinations with factual summaries, not horizontal tabs.
- *
- * ``variant="rail"`` is the same destination list as a persistent wide-screen
- * navigation column; it drops summaries and inline actions so the right-hand
- * detail pane stays the only place for configuration work.
+ * `variant="rail"` drops summaries and inline actions for wide-screen split view.
  */
 export function SettingsIndex({
   title,
@@ -56,7 +54,10 @@ export function SettingsIndex({
                   onClick={() => onSelect(item.id)}
                 >
                   {item.icon ? <span className="template-settings-index__icon" aria-hidden="true">{item.icon}</span> : null}
-                  <span><strong>{item.label}{item.dirty ? " ·" : ""}</strong>{!rail && item.summary ? <small title={item.summaryTitle ?? item.summary}>{item.summary}</small> : null}</span>
+                  <span>
+                    <strong>{item.label}{item.dirty ? " ·" : ""}</strong>
+                    {!rail && item.summary ? <small title={item.summaryTitle ?? item.summary}>{item.summary}</small> : null}
+                  </span>
                   {rail ? null : (
                     <span className="template-settings-index__chevron" aria-hidden="true">
                       <ChevronRightIcon size={14} />
@@ -74,6 +75,46 @@ export function SettingsIndex({
           );
         })}
       </ul>
+    </section>
+  );
+}
+
+export function SettingsDetail({
+  parent,
+  title,
+  section,
+  onBack,
+  nav,
+  children,
+}: {
+  parent: string;
+  title: string;
+  section?: string;
+  onBack: () => void;
+  nav?: ReactNode;
+  children: ReactNode;
+}) {
+  return (
+    <section
+      data-template="SettingsDetail"
+      data-settings-detail={section}
+      className={`template-settings-detail${nav ? " template-settings-detail--split" : ""}`}
+    >
+      {nav ? (
+        <aside className="template-settings-detail__nav" aria-label={parent}>
+          {nav}
+        </aside>
+      ) : null}
+      <div className="template-settings-detail__content">
+        <header className="template-activity-header">
+          <button type="button" className="template-back" onClick={onBack}>
+            <ChevronLeftIcon size={14} />
+            <span>{parent}</span>
+          </button>
+          <h2>{title}</h2>
+        </header>
+        {children}
+      </div>
     </section>
   );
 }

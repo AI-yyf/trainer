@@ -147,14 +147,6 @@ export const trainerCommands = {
   theoryDrillSubmitAnswer: "trainer.theoryDrill.submitAnswer",
   reviewQueueAction: "trainer.reviewQueue.action",
   scenarioLabAction: "trainer.scenarioLab.action",
-  // Research commands
-  createResearch: "trainer.research.create",
-  addResearchTheme: "trainer.research.theme.add",
-  activateResearchTheme: "trainer.research.theme.activate",
-  advanceResearch: "trainer.research.advance",
-  researchMessage: "trainer.research.message",
-  approveResearchDecision: "trainer.research.approve",
-  getResearchStatus: "trainer.research.status",
   stageMaterialGenerate: "trainer.stageMaterial.generate",
   // Human-centric identity, personal memory, SOUL.md, and global skills
   userProfileSave: "trainer.user.profile.save",
@@ -183,8 +175,7 @@ export interface TrainerCommandCatalogItem {
   | "Memory"
   | "Workspace"
   | "Provider"
-  | "Sidecar"
-  | "Research";
+  | "Sidecar";
   detail: string;
   shortcut?: string;
   keywords: string[];

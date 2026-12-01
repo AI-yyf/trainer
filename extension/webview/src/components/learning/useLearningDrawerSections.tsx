@@ -6,8 +6,8 @@ import { GOAL_MODE_COPY } from "../../lib/i18n/segments/coachInlineText";
 import { isSameLearningFact,type LearningProgressAchievement,type LearningSummary } from "../../lib/learningSummary";
 import { operationStatusMessageText,type OperationMessageSurface } from "../../lib/operationMessageGovernance";
 import type { ComposerLanguage, ReviewQueueItem } from "../../lib/types";
-import { SystemState } from "../../templates/SystemState";
-import { templateCopy } from "../../templates/templateCopy";
+import { SystemState } from "../common/WorkbenchStateBlocks";
+import { templateCopy } from "../../lib/i18n/appUiCopy";
 import type {
   LearningDrawerConceptRow,
   LearningDrawerConceptStatus,
@@ -21,7 +21,7 @@ import type {
  * lives here so the shell file keeps shrinking instead of growing.
  */
 
-export interface LearningDrawerGoalControls {
+interface LearningDrawerGoalControls {
   /** True when an explicit goal (Goal mode) is active or being typed. */
   active: boolean;
   paused: boolean;
@@ -30,13 +30,13 @@ export interface LearningDrawerGoalControls {
   onClear: () => void;
 }
 
-export interface LearningDrawerReviewItem {
+interface LearningDrawerReviewItem {
   title?: string;
   focusArea?: string;
   taskHint?: string;
 }
 
-export interface LearningDrawerSectionsInput {
+interface LearningDrawerSectionsInput {
   language: ComposerLanguage;
   summary: LearningSummary;
   /** The primary action title already displayed inside Card 1 ("当前目标"). */
@@ -61,7 +61,7 @@ export interface LearningDrawerSectionsInput {
   onOpenReviewQueue: () => void;
 }
 
-export interface LearningDrawerSections {
+interface LearningDrawerSections {
   goal: {
     detail: ReactNode;
     notice?: ReactNode;

@@ -1657,7 +1657,7 @@ async function patchWorkbenchAfterDeletedLiveProject(context: CommandContext): P
   await context.setSessionId(undefined);
 }
 
-export async function patchTrainerWorkspaceAdmission(
+async function patchTrainerWorkspaceAdmission(
   context: CommandContext,
   preferredProjectPath?: string,
 ): Promise<void> {

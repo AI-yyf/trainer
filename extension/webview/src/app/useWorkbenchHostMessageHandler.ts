@@ -9,7 +9,7 @@ import {
   composeTrainingCoachBridgeDraft
 } from "../../../../shared/src/trainingCoachBridge";
 import { composerDockDraftScope,docksComposer } from "../lib/composerDock";
-import { resolveTextDirection } from "../lib/i18n/direction";
+import { resolveTextDirection } from "../lib/i18n/context";
 import {
   resolveOperationMessageSurface,
   type OperationMessageSurface
@@ -23,9 +23,7 @@ import {
   postMessage
 } from "../lib/vscode";
 import { useComposerHistoryNavigation } from "./useComposerHistoryNavigation";
-import {
-  type PlanComposerDraftReplacement
-} from "./useLearningPlanController";
+import { type PlanComposerDraftReplacement } from "./composerHooks";
 import { useTrainingCommands } from "./useTrainingCommands";
 import { useWorkbenchState } from "./useWorkbenchState";
 

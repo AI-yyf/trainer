@@ -1,9 +1,17 @@
 import { COPY } from "../../lib/i18n/segments/trainingInlineText";
 import type { ComposerLanguage } from "../../lib/types";
-import { SystemState } from "../../templates/SystemState";
-import { VerificationResult } from "../../templates/VerificationResult";
+import { SystemState, VerificationResult } from "../common/WorkbenchStateBlocks";
 
-export type RemoteVerificationViewState = {
+export function remoteVerificationEventMatchesDisplayedCard(
+  eventCardId: string | undefined,
+  displayedCardId: string | undefined,
+): boolean {
+  const authoritative = eventCardId?.trim();
+  const displayed = displayedCardId?.trim();
+  return Boolean(authoritative && displayed && authoritative === displayed);
+}
+
+type RemoteVerificationViewState = {
   running: boolean;
   output: string;
   summary?: string;

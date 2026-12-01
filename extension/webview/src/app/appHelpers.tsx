@@ -2,8 +2,7 @@ import {
   forwardRef,
   lazy
 } from "react";
-import { reviewConceptLabel } from "../lib/reviewLabel";
-import { SystemState } from "../templates/SystemState";
+import { SystemState } from "../components/common/WorkbenchStateBlocks";
 
 import {
   sanitizeErrorSurfaceText
@@ -45,7 +44,7 @@ import {
   appUiCopy
 } from "../lib/i18n/appUiCopy";
 import { type Copy } from "../lib/i18n/copy";
-import { type TextDirection } from "../lib/i18n/direction";
+import { type TextDirection } from "../lib/i18n/context";
 import {
   providerRecoveryMessage,
   sanitizeOperationFailureMessage,
@@ -86,12 +85,12 @@ export const COACH_SETTINGS_AUTOSAVE_DELAY_MS = 250;
 export const RESOURCE_UPLOAD_LIMIT = 100;
 export const RESOURCE_COMPOSER_MAX_IDS = 12;
 export type WorkbenchDataSnapshot = ReturnType<typeof useWorkbenchState.getState>["data"];
-export type WorkspaceSettingsSnapshot = NonNullable<
+type WorkspaceSettingsSnapshot = NonNullable<
   ReturnType<typeof useWorkbenchState.getState>["data"]["memory"]["workspace"]
 >;
 export type DockedView = "plan" | "resources" | "training" | "progress" | "settings";
 export type OperationMessage = TrainerOperationMessage;
-export type ResourceOperationKind = TrainerResourceOperationKind;
+type ResourceOperationKind = TrainerResourceOperationKind;
 export type ResourceMutationOperationKind = "delete" | "restore";
 export type PendingResourceOperation = {
   kind: ResourceOperationKind;
@@ -108,13 +107,13 @@ export type PendingResourceTrainingHandoff = {
   resolve: (result: ResourceTrainingHandoffResult) => void;
   timeoutId: number;
 };
-export type ResourceOperationStatus = {
+type ResourceOperationStatus = {
   kind: ResourceOperationKind;
   requestId: string;
   message: string;
 };
-export type SettingsFeedbackSlot = "provider" | "coachDefaults" | "workspaceControl";
-export type SettingsActionKind =
+type SettingsFeedbackSlot = "provider" | "coachDefaults" | "workspaceControl";
+type SettingsActionKind =
   | "save-provider"
   | "refresh-provider-models"
   | "test-provider"
@@ -213,13 +212,13 @@ export function trainingPersistenceFailureMessage(language: ComposerLanguage): s
   return appUiCopy(language, "训练记录没有保存，因此没有开始教练流式回复。输入已保留，可以重试。");
 }
 
-export type PartialResourceDeletionFailure = {
+type PartialResourceDeletionFailure = {
   deletedCount: number;
   failedCount: number;
   summaryRefreshFailed: boolean;
 };
 
-export function parsePartialResourceDeletionFailure(
+function parsePartialResourceDeletionFailure(
   message: string,
 ): PartialResourceDeletionFailure | undefined {
   const trimmedMessage = message.trim();
@@ -249,7 +248,7 @@ export function parsePartialResourceDeletionFailure(
   return { deletedCount, failedCount, summaryRefreshFailed };
 }
 
-export function partialResourceDeletionFailureMessage(
+function partialResourceDeletionFailureMessage(
   { deletedCount, failedCount, summaryRefreshFailed }: PartialResourceDeletionFailure,
   language: ComposerLanguage,
 ): string {
@@ -264,7 +263,7 @@ export function partialResourceDeletionFailureMessage(
   }`;
 }
 
-export function resourceOperationFailureMessage(
+function resourceOperationFailureMessage(
   kind: ResourceOperationKind | undefined,
   language: ComposerLanguage,
 ): string | undefined {
@@ -312,7 +311,7 @@ export function resourceOperationFailureMessage(
 // Provider failures carry a structured category from the host. Rendering a
 // localized hint from that category keeps the message actionable (wrong key vs.
 // unreachable service vs. unknown model) without ever trusting host error prose.
-export function providerCategoryFailureMessage(
+function providerCategoryFailureMessage(
   summary: HostProviderTestSummary | undefined,
   language: ComposerLanguage,
 ): string | undefined {
@@ -362,7 +361,7 @@ export interface SettingsActionState {
   requestId?: string;
 }
 
-export interface UtilityComposerPrompt {
+interface UtilityComposerPrompt {
   id: string;
   label: string;
   prompt: string;
@@ -382,14 +381,7 @@ export interface UtilityComposerModeOption<TMode extends string> {
 export type SettingsFeedbackState = Partial<Record<SettingsFeedbackSlot, SettingsActionFeedback>>;
 export const DEFAULT_ANSWER_MODE: CoachAnswerMode = "auto";
 export const DEFAULT_TEACHING_STYLE: TeachingStyle = "auto";
-export {
-  getBrowserPreviewAdapter,
-  requireBrowserPreviewAdapter,
-  type BrowserPreviewAdapter,
-  type BrowserPreviewResourceSearchRequest,
-  type PreviewProviderActionResult,
-  type PreviewProviderDraftInput
-} from "../lib/browserPreviewAdapter";
+export { getBrowserPreviewAdapter, requireBrowserPreviewAdapter, type BrowserPreviewAdapter } from "../lib/browserPreviewAdapter";
 export const CoachPlanView = lazy(async () => {
   const module = await import("../components/plan/CoachPlanView");
   return { default: module.CoachPlanView };
@@ -412,7 +404,6 @@ let bootstrapRequestSent = false;
 export function resetBootstrapRequestSent(): void {
   bootstrapRequestSent = false;
 }
-export let lastBootstrapRequestAt = 0;
 
 export function inBrowserPreviewEnvironment(): boolean {
   return (
@@ -463,7 +454,6 @@ export function requestBootstrapOnce(force = false): void {
     return;
   }
   bootstrapRequestSent = true;
-  lastBootstrapRequestAt = Date.now();
   announceReady();
   postMessage({ type: "request/bootstrap" });
 }
@@ -491,7 +481,7 @@ export function ViewFallback({
 
 export const COACH_REPLY_BODY_MAX_CHARS = 4000;
 
-export const trainingFilePracticeCopy: Record<
+const trainingFilePracticeCopy: Record<
   ComposerLanguage,
   {
     resultPlaceholder: string;
@@ -563,7 +553,7 @@ export function trainingFilePracticeText(language: ComposerLanguage) {
   return trainingFilePracticeCopy[language] ?? trainingFilePracticeCopy["en-US"];
 }
 
-export type TrainingComposerModeCopy = {
+type TrainingComposerModeCopy = {
   talkPlaceholder: string;
   talkAccessibilityLabel: string;
   choicePlaceholder: string;
@@ -579,7 +569,7 @@ export type TrainingComposerModeCopy = {
   genericAccessibilityLabel: string;
 };
 
-export const trainingComposerModeCopy: Record<ComposerLanguage, TrainingComposerModeCopy> = {
+const trainingComposerModeCopy: Record<ComposerLanguage, TrainingComposerModeCopy> = {
   "zh-CN": {
     talkPlaceholder: "围绕当前训练卡片直接问教练。",
     talkAccessibilityLabel: "就当前训练卡片向教练提问",
@@ -706,7 +696,7 @@ export function trainingComposerModeText(language: ComposerLanguage): TrainingCo
   return trainingComposerModeCopy[language] ?? trainingComposerModeCopy["en-US"];
 }
 
-export type TrainingHandoffComposerCopy = {
+type TrainingHandoffComposerCopy = {
   reflectAccessibilityLabel: string;
   reflectPlaceholder: string;
   reflectSubmitAriaLabel: string;
@@ -720,7 +710,7 @@ export type TrainingHandoffComposerCopy = {
   coachRouteDescription: string;
 };
 
-export const trainingHandoffComposerCopy: Record<ComposerLanguage, TrainingHandoffComposerCopy> = {
+const trainingHandoffComposerCopy: Record<ComposerLanguage, TrainingHandoffComposerCopy> = {
   "zh-CN": {
     reflectAccessibilityLabel: "记录当前训练复盘",
     reflectPlaceholder: "写下你刚确认的规则，以及下次如何复用它。",
@@ -856,23 +846,23 @@ export function localizeUiViewReferences(
 
 
 
-export function containsChineseText(value: string | undefined): boolean {
+function containsChineseText(value: string | undefined): boolean {
   return /[\u4e00-\u9fff]/u.test(value ?? "");
 }
 
-export function containsJapaneseText(value: string | undefined): boolean {
+function containsJapaneseText(value: string | undefined): boolean {
   return /[\u3040-\u30ff]/u.test(value ?? "");
 }
 
-export function containsKoreanText(value: string | undefined): boolean {
+function containsKoreanText(value: string | undefined): boolean {
   return /[\u1100-\u11ff\u3130-\u318f\uac00-\ud7af]/u.test(value ?? "");
 }
 
-export function looksLikeChineseMojibake(value: string | undefined): boolean {
+function looksLikeChineseMojibake(value: string | undefined): boolean {
   return /(?:[ãäåçèéïð][\u0080-\u00BF]{1,3}){2,}/u.test(value ?? "");
 }
 
-export const SHORT_ZH_TECHNICAL_ENGLISH_TOKENS = new Set([
+const SHORT_ZH_TECHNICAL_ENGLISH_TOKENS = new Set([
   "api",
   "apis",
   "protocol",
@@ -938,11 +928,11 @@ export const SHORT_ZH_TECHNICAL_ENGLISH_TOKENS = new Set([
   "kimi",
 ]);
 
-export function tokenizeAsciiWords(value: string): string[] {
+function tokenizeAsciiWords(value: string): string[] {
   return value.toLowerCase().match(/[a-z]+(?:[/-][a-z0-9]+)*/g) ?? [];
 }
 
-export function isShortTechnicalEnglishText(value: string): boolean {
+function isShortTechnicalEnglishText(value: string): boolean {
   const normalized = value.trim();
   if (!normalized || normalized.length > 48) {
     return false;
@@ -963,7 +953,7 @@ export function isShortTechnicalEnglishText(value: string): boolean {
   return words.every((word) => SHORT_ZH_TECHNICAL_ENGLISH_TOKENS.has(word) || /\d/.test(word));
 }
 
-export function hasExcessiveEnglishProseForChinese(value: string): boolean {
+function hasExcessiveEnglishProseForChinese(value: string): boolean {
   // Code identifiers are part of the exercise, not foreign-language prose.
   // Rejecting any unknown English token hid real Chinese questions containing
   // names such as `pair[0].append(4)`.
@@ -1062,7 +1052,7 @@ export function effectiveConnectionState(
 }
 
 /** §六: the single blocking surface allowed to own the coach pane. */
-export type CoachBlockingSurface =
+type CoachBlockingSurface =
   | "workspace-admission"
   | "provider-setup"
   | "provider-notice"
@@ -1096,7 +1086,7 @@ export function resolveCoachBlockingSurface(input: {
   return null;
 }
 
-export function contextDetailLabel(value: "focused" | "balanced" | "full", t: Copy): string {
+function contextDetailLabel(value: "focused" | "balanced" | "full", t: Copy): string {
   if (value === "focused") {
     return t.detailFocused;
   }
@@ -1106,7 +1096,7 @@ export function contextDetailLabel(value: "focused" | "balanced" | "full", t: Co
   return t.detailBalanced;
 }
 
-export function answerModeLabel(value: CoachAnswerMode, t: Copy): string {
+function answerModeLabel(value: CoachAnswerMode, t: Copy): string {
   if (value === "auto") {
     return t.auto;
   }
@@ -1119,7 +1109,7 @@ export function answerModeLabel(value: CoachAnswerMode, t: Copy): string {
   return t.balanced;
 }
 
-export function teachingStyleLabel(value: TeachingStyle, t: Copy): string {
+function teachingStyleLabel(value: TeachingStyle, t: Copy): string {
   if (value === "auto") {
     return t.auto;
   }
@@ -1135,7 +1125,7 @@ export function teachingStyleLabel(value: TeachingStyle, t: Copy): string {
   return t.teachingGuided;
 }
 
-export function coachDefaultsNoteIntro(
+function coachDefaultsNoteIntro(
   language: ComposerLanguage,
   saveState: "saved" | "unsaved" | "empty",
 ): string {
@@ -1191,7 +1181,7 @@ export function coachDefaultsNoteIntro(
   }
 }
 
-export function autoAnswerModeNote(language: ComposerLanguage, t: Copy): string {
+function autoAnswerModeNote(language: ComposerLanguage, t: Copy): string {
   const balanced = answerModeLabel("balanced", t);
   const direct = answerModeLabel("direct", t);
   switch (language) {
@@ -1214,7 +1204,7 @@ export function autoAnswerModeNote(language: ComposerLanguage, t: Copy): string 
   }
 }
 
-export function autoTeachingStyleNote(language: ComposerLanguage, t: Copy): string {
+function autoTeachingStyleNote(language: ComposerLanguage, t: Copy): string {
   const handsOn = teachingStyleLabel("hands-on", t);
   const conceptFirst = teachingStyleLabel("concept-first", t);
   const challenging = teachingStyleLabel("challenging", t);
@@ -1256,7 +1246,7 @@ export function coachDefaultsStatusNote(input: {
   return details.length > 0 ? [intro, ...details].join(" ") : intro;
 }
 
-export function formatToggleValue(enabled: boolean, t: Copy): string {
+function formatToggleValue(enabled: boolean, t: Copy): string {
   return enabled ? t.on : t.off;
 }
 
@@ -1408,7 +1398,7 @@ export function trainingExpectedSymbols(...groups: Array<string[] | undefined>):
   );
 }
 
-export type TrainingSubjectCard = {
+type TrainingSubjectCard = {
   learningFamily?: TrainingLearningFamily;
   learningSubtype?: string;
   knowledgeType?: string;
@@ -1422,7 +1412,7 @@ export type TrainingSubjectCard = {
   expectedSymbols?: string[];
 };
 
-export function normalizeTrainingLearningFamily(value: string | undefined): TrainingLearningFamily | undefined {
+function normalizeTrainingLearningFamily(value: string | undefined): TrainingLearningFamily | undefined {
   return value === "code" || value === "theory" ? value : undefined;
 }
 
@@ -1761,7 +1751,7 @@ export function providerHasVerifiedToolsProbe(
   );
 }
 
-export type ProviderSettingsLocale = {
+type ProviderSettingsLocale = {
   modelPicker: {
     currentModel: string;
     onlyCurrentModel: string;
@@ -1796,7 +1786,7 @@ export type ProviderSettingsLocale = {
   };
 };
 
-export const providerSettingsCopy: Record<ComposerLanguage, ProviderSettingsLocale> = {
+const providerSettingsCopy: Record<ComposerLanguage, ProviderSettingsLocale> = {
   "zh-CN": {
     modelPicker: {
       currentModel: "\u5f53\u524d\u6a21\u578b",
@@ -2202,7 +2192,7 @@ export function providerBlockingReason(
   return undefined;
 }
 
-export function reviewSurfaceModeLabel(
+function reviewSurfaceModeLabel(
   value: "due" | "ahead" | "digest" | undefined,
   language: ComposerLanguage,
 ): string | undefined {
@@ -2218,7 +2208,7 @@ export function reviewSurfaceModeLabel(
   return undefined;
 }
 
-export function formatIntervalDays(days: number | undefined, language: ComposerLanguage): string | undefined {
+function formatIntervalDays(days: number | undefined, language: ComposerLanguage): string | undefined {
   if (typeof days !== "number" || Number.isNaN(days)) {
     return undefined;
   }
@@ -2288,7 +2278,7 @@ export function toPlanReviewItem(
   };
 }
 
-export function localizeAttachmentLabel(label: string, t: Copy): string {
+function localizeAttachmentLabel(label: string, t: Copy): string {
   const normalized = label.trim().toLowerCase();
   if (normalized === "intent") {
     return t.analysisAction;
@@ -2308,7 +2298,7 @@ export function localizeAttachmentLabel(label: string, t: Copy): string {
   return label;
 }
 
-export function localizeAttachmentValue(value: string, t: Copy): string {
+function localizeAttachmentValue(value: string, t: Copy): string {
   const normalized = value.trim().toLowerCase();
   if (normalized === "coach") {
     return t.coach;
@@ -2325,7 +2315,7 @@ export function localizeAttachmentValue(value: string, t: Copy): string {
   return value;
 }
 
-export function localizeContextNote(value: string | undefined, language: ComposerLanguage): string | undefined {
+function localizeContextNote(value: string | undefined, language: ComposerLanguage): string | undefined {
   if (!value) {
     return value;
   }
@@ -2367,7 +2357,7 @@ export function localizeConversationMessage(
   };
 }
 
-export function normalizeTrainingStatus(value: string | undefined): string {
+function normalizeTrainingStatus(value: string | undefined): string {
   return normalizeSharedTrainingStatus(value);
 }
 
@@ -2400,7 +2390,7 @@ export function compactCoachLine(
     .replace("{value}", () => value);
 }
 
-export function sendContextSummary(
+function sendContextSummary(
   data: ReturnType<typeof useWorkbenchState.getState>["data"],
   layout: ReturnType<typeof useWorkbenchState.getState>["layout"],
   t: Copy,
@@ -2873,7 +2863,7 @@ export function MenuToggleRow({
   );
 }
 
-export type DirectoryInputProps = React.InputHTMLAttributes<HTMLInputElement> & {
+type DirectoryInputProps = React.InputHTMLAttributes<HTMLInputElement> & {
   webkitdirectory?: string;
 };
 
@@ -2960,7 +2950,7 @@ export function triggerLocalDownload(blob: Blob, filename: string): void {
 }
 
 /** Poll cadence while waiting for a host-side library write to land. */
-export const HOST_WRITE_POLL_MS = 500;
+const HOST_WRITE_POLL_MS = 500;
 /** A deep link can land before the capture reaches this webview's snapshot. */
 export const OPEN_RESOURCE_SYNC_TIMEOUT_MS = 4_000;
 /** A capture fetches, cleans and indexes: keep its bounded window generous. */
@@ -2976,7 +2966,7 @@ export const LIBRARY_FOLDER_OPERATION_TIMEOUT_MS = 8_000;
  */
 export const LIBRARY_MIGRATION_TIMEOUT_MS = 120_000;
 
-export function delayHostWritePoll(): Promise<void> {
+function delayHostWritePoll(): Promise<void> {
   return new Promise((resolve) => {
     window.setTimeout(resolve, HOST_WRITE_POLL_MS);
   });
@@ -3052,7 +3042,7 @@ export async function waitForCapturedResource(
  * design: the field is optional in the snapshot contract, so an absent path is
  * reported as "not confirmed" rather than guessed at.
  */
-export function resourceSavedPath(resource: WorkbenchDataSnapshot["resources"][number]): string | undefined {
+function resourceSavedPath(resource: WorkbenchDataSnapshot["resources"][number]): string | undefined {
   const record = resource as unknown as Record<string, unknown>;
   for (const key of ["saved_path", "savedPath", "downloaded_path", "download_path"]) {
     const value = record[key];
@@ -3064,7 +3054,7 @@ export function resourceSavedPath(resource: WorkbenchDataSnapshot["resources"][n
 }
 
 /** True when the refreshed record already reflects the requested organize action. */
-export function organizeOutcomeMatches(
+function organizeOutcomeMatches(
   resource: WorkbenchDataSnapshot["resources"][number],
   request: ResourceOrganizeInput,
   beforeCollectionPath: string,
@@ -3153,7 +3143,7 @@ export function triggerResourceUpload({
   });
 }
 
-export const BROWSER_SUPPORTED_UPLOAD_EXTENSIONS = new Set([
+const BROWSER_SUPPORTED_UPLOAD_EXTENSIONS = new Set([
   "pdf",
   "png",
   "jpg",
@@ -3204,7 +3194,7 @@ export const BROWSER_SUPPORTED_UPLOAD_EXTENSIONS = new Set([
   "sql",
 ]);
 
-export function browserResourceKind(name: string): BrowserUploadResourceInputType["kind"] {
+function browserResourceKind(name: string): BrowserUploadResourceInputType["kind"] {
   const extension = name.split(".").pop()?.toLowerCase() ?? "";
   if (extension === "pdf") {
     return "pdf";
@@ -3266,12 +3256,12 @@ export function browserFileSupported(file: File): boolean {
   return BROWSER_SUPPORTED_UPLOAD_EXTENSIONS.has(extension);
 }
 
-export function isBinaryBrowserFile(file: File): boolean {
+function isBinaryBrowserFile(file: File): boolean {
   const extension = file.name.split(".").pop()?.toLowerCase() ?? "";
   return ["pdf", "png", "jpg", "jpeg", "webp", "gif", "bmp"].includes(extension);
 }
 
-export async function readFileAsDataUrl(file: File): Promise<string> {
+async function readFileAsDataUrl(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onerror = () => {
@@ -3323,5 +3313,48 @@ export async function readBrowserFiles(
 
 export function browserUploadLooksLikeFolder(files: File[]): boolean {
   return files.some((file) => Boolean(file.webkitRelativePath));
+}
+
+/** Display legacy review keys without changing the concept used for grading. */
+export function reviewConceptLabel(concept: string): string {
+  const value = concept.trim();
+  if (!/:next-step$/i.test(value)) {
+    return value;
+  }
+  return value
+    .replace(/:next-step$/i, "")
+    .replace(/^trainer[-:]/i, "")
+    .replace(/-/g, " ")
+    .replace(/\bpython\b/gi, "Python")
+    .trim();
+}
+
+interface GoalTitleConversationItem {
+  id: string;
+  role: string;
+  body?: string;
+}
+
+export function goalTitleFromConversation(
+  conversation: readonly GoalTitleConversationItem[],
+  messageId: string,
+): string {
+  const index = conversation.findIndex((item) => item.id === messageId);
+  let source = (index >= 0 ? conversation[index]?.body : "") ?? "";
+  for (let cursor = index - 1; cursor >= 0; cursor -= 1) {
+    const candidate = conversation[cursor];
+    if (candidate?.role === "user" && (candidate.body ?? "").trim()) {
+      source = candidate.body ?? "";
+      break;
+    }
+  }
+  return (
+    source
+      .split("\n")
+      .map((line) => line.trim())
+      .find(Boolean)
+      ?.replace(/^[#>*\-\s]+/, "")
+      .slice(0, 80) ?? ""
+  );
 }
 

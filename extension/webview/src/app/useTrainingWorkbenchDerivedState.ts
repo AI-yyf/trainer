@@ -5,8 +5,8 @@ import {
   useState
 } from "react";
 import { resolveBoundTrainingCardFacts } from "../lib/boundTrainingCardFacts";
-import { unifiedComposerCopy } from "../lib/i18n/unifiedComposerCopy";
-import { reviewConceptLabel } from "../lib/reviewLabel";
+import { unifiedComposerCopy } from "../lib/i18n/appUiCopy";
+import { reviewConceptLabel } from "./appHelpers";
 
 import {
   formalCardIsLiveRuntimeIdentity,
@@ -20,15 +20,13 @@ import {
 import {
   buildTrainingCoachBridge,
   composeTrainingCoachBridgeDraft,
+  localizeTrainingNextHopLabel,
 } from "../../../../shared/src/trainingCoachBridge";
 import {
   deriveTrainingExecutionState,
   normalizeTrainingSubmode as normalizeSharedTrainingSubmode,
 } from "../../../../shared/src/trainingExecutionGovernance";
-import { localizeTrainingNextHopLabel } from "../../../../shared/src/trainingHandoffGovernance";
-import {
-  type ComposerMentionItem
-} from "../components/composer";
+import { type ComposerMentionItem } from "../components/composer/CoachComposer";
 import type {
   TrainingReviewItem,
   TrainingSummaryCard,

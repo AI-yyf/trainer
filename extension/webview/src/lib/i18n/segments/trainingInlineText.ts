@@ -114,7 +114,7 @@ export const manualPracticeFallbackCopy: Record<ComposerLanguage, ManualPractice
 };
 
 /** §十五: per-subtype manual-practice copy in eight languages (no zh/en binary). */
-export type ManualPracticeSubtypeCopyKey = "derivation" | "writing" | "memorization" | "reading" | "default";
+type ManualPracticeSubtypeCopyKey = "derivation" | "writing" | "memorization" | "reading" | "default";
 
 export const manualPracticeSubtypeCopy: Record<
   ManualPracticeSubtypeCopyKey,

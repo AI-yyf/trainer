@@ -17,7 +17,7 @@ import type {
   ResourceOrganizeInput,
   ResourceSearchRequest,
 } from "../components/resources/ResourcesWorkbenchView";
-import { goalTitleFromConversation } from "../lib/coachGoalTitle";
+import { goalTitleFromConversation } from "./appHelpers";
 import { appUiCopy } from "../lib/i18n/appUiCopy";
 import {
   parseLibraryFolderTree,
@@ -66,7 +66,7 @@ import {
 } from "./appHelpers";
 import { useWorkbenchState } from "./useWorkbenchState";
 
-export interface UseLibraryResourceControllerParams {
+interface UseLibraryResourceControllerParams {
   resources: BootstrapData["resources"];
   planStages: PlanStage[] | undefined;
   workspaceId: string | undefined;

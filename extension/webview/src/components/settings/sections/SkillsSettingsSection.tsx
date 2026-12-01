@@ -1,4 +1,4 @@
-import { templateCopy } from "../../../templates/templateCopy";
+import { templateCopy } from "../../../lib/i18n/appUiCopy";
 
 import {
   normalizeCustomSkillTrigger,
@@ -11,7 +11,7 @@ import {
 import { settingsText } from "../settingsText";
 import type { CoachSettingsSheetController } from "../useCoachSettingsSheetController";
 
-export interface SkillsSettingsSectionProps {
+interface SkillsSettingsSectionProps {
   controller: CoachSettingsSheetController;
 }
 

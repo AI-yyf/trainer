@@ -10,7 +10,7 @@ export const IMAGE_ATTACHMENT_LIMITS = {
 } as const;
 
 export type ImageAttachmentErrorCode = "type" | "size" | "total" | "count" | "decode" | "dimensions" | "unavailable";
-export type ImageMimeType = "image/png" | "image/jpeg" | "image/gif" | "image/webp";
+type ImageMimeType = "image/png" | "image/jpeg" | "image/gif" | "image/webp";
 
 export function imageMimeType(bytes: Uint8Array): ImageMimeType | undefined {
   if (bytes.length >= 8 && [137, 80, 78, 71, 13, 10, 26, 10].every((value, i) => bytes[i] === value)) return "image/png";

@@ -1,14 +1,14 @@
-import type { CSSProperties,ReactNode } from "react";
-import { NextAction,type NextActionProps } from "./NextAction";
+import type { CSSProperties, ReactNode } from "react";
+import { NextAction, type NextActionProps } from "../common/WorkbenchStateBlocks";
 
-export interface LearningHomeSlot {
+interface LearningHomeSlot {
   label: string;
   content: ReactNode;
   /** Optional card count shown in the group label. */
   count?: number;
 }
 
-export interface LearningTodayView {
+interface LearningTodayView {
   eyebrow: string;
   title: string;
   detail?: string;
@@ -21,7 +21,7 @@ export interface LearningTodayView {
   remainingLabel: string;
 }
 
-export interface LearningHomeProps {
+interface LearningHomeProps {
   currentLabel: string;
   title: string;
   stage?: string;
@@ -39,11 +39,6 @@ export interface LearningHomeProps {
   /** Label for the one disclosure that holds non-stage content. */
   moreLabel?: string;
   children?: ReactNode;
-  /**
-   * "drawer" is the compact form used inside the learning drawer: the drawer
-   * owns the growth and due-practice panels, so the card drops its duplicate
-   * growth group and folds its extra disclosures into the one "more" group.
-   */
   variant?: "page" | "drawer";
 }
 
@@ -95,8 +90,7 @@ function LearningCardGroup({
 
 /**
  * Learning is a stack of cards: one current-action card, then compact groups
- * of proof, path and growth cards. There is no board frame around the groups:
- * each item stands on its own, so the sidebar stays quiet and scannable.
+ * of proof, path and growth cards.
  */
 export function LearningHome({
   currentLabel,
@@ -141,17 +135,19 @@ export function LearningHome({
               <span><strong>{today.remaining}</strong>{today.remainingLabel}</span>
             </div>
           </div>
-          {today.total > 0 ? <div
-            className="learning-today__ring"
-            style={{ "--learning-progress": `${today.progress}%` } as CSSProperties}
-            role="meter"
-            aria-label={route?.label ?? currentLabel}
-            aria-valuemin={0}
-            aria-valuemax={today.total}
-            aria-valuenow={today.done}
-          >
-            <span>{today.done}/{today.total}</span>
-          </div> : null}
+          {today.total > 0 ? (
+            <div
+              className="learning-today__ring"
+              style={{ "--learning-progress": `${today.progress}%` } as CSSProperties}
+              role="meter"
+              aria-label={route?.label ?? currentLabel}
+              aria-valuemin={0}
+              aria-valuemax={today.total}
+              aria-valuenow={today.done}
+            >
+              <span>{today.done}/{today.total}</span>
+            </div>
+          ) : null}
         </section>
       ) : (
         <header className="learning-cards__header">
@@ -169,9 +165,11 @@ export function LearningHome({
         </header>
       )}
       <div className="learning-card-stack">
-        {roadmap && route ? <LearningCardGroup id="route" label={route.label} count={route.count}>
-          {route.content}
-        </LearningCardGroup> : null}
+        {roadmap && route ? (
+          <LearningCardGroup id="route" label={route.label} count={route.count}>
+            {route.content}
+          </LearningCardGroup>
+        ) : null}
         <section
           className="learning-card learning-card--now"
           data-learning-section="current"
@@ -181,9 +179,6 @@ export function LearningHome({
           {nextTools}
         </section>
         {variant === "drawer" ? (
-          // Drawer mode: the plan's facts stay readable as plain rows. The
-          // catch-all disclosure is gone — every adjustment starts from the
-          // composer, so the card only carries facts.
           <>
             {proof ? (
               <LearningCardGroup id="reviews" label={proof.label} count={proof.count}>

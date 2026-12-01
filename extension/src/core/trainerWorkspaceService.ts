@@ -11,7 +11,7 @@ export const TRAINER_WORKSPACE_PENDING_RECONCILIATIONS_STORAGE_KEY =
 export const TRAINER_WORKSPACE_MANIFEST_FILE = path.join('.trainer', 'workspace.json');
 export const TRAINER_WORKSPACE_BACKUP_FILE = path.join('.trainer', 'backup.json');
 export const TRAINER_WORKSPACE_RUNTIME_DATA_DIRECTORY = path.join('.trainer', 'runtime');
-export const TRAINER_RUNTIME_LOCATION_FILE = 'runtime-location.json';
+const TRAINER_RUNTIME_LOCATION_FILE = 'runtime-location.json';
 
 export const TRAINER_WORKSPACE_DIRECTORIES = [
   'Projects',
@@ -37,9 +37,9 @@ export const TRAINER_MANAGED_PROJECT_DIRECTORIES = [
 
 export type TrainerProjectAdoptionMode = 'managed' | 'browse' | 'ignored';
 
-export type TrainerWorkspaceIdentityStatus = 'pending' | 'verified' | 'reconcile-required';
+type TrainerWorkspaceIdentityStatus = 'pending' | 'verified' | 'reconcile-required';
 
-export interface TrainerProjectIdentityRevisions {
+interface TrainerProjectIdentityRevisions {
   root?: number;
   project?: number;
   context?: number;
@@ -59,7 +59,7 @@ export interface TrainerManagedProjectIdentity {
   reconcile?: Record<string, unknown>;
 }
 
-export interface TrainerWorkspaceProjectState {
+interface TrainerWorkspaceProjectState {
   /** Legacy path lookup key. It is never treated as the project identity. */
   fingerprint: string;
   projectPath: string;
@@ -95,18 +95,18 @@ export interface TrainerWorkspaceManifest {
   projects: Record<string, TrainerWorkspaceProjectState>;
 }
 
-export interface TrainerWorkspaceSnapshot {
+interface TrainerWorkspaceSnapshot {
   rootPath?: string;
   workspaceReady: boolean;
   manifest?: TrainerWorkspaceManifest;
   currentProject?: TrainerWorkspaceProjectState;
 }
 
-export interface TrainerWorkspaceSnapshotOptions {
+interface TrainerWorkspaceSnapshotOptions {
   remote?: boolean;
 }
 
-export interface TrainerWorkspaceRootTransfer {
+interface TrainerWorkspaceRootTransfer {
   sourceRoot: string;
   targetRoot: string;
   projectCount: number;
@@ -114,7 +114,7 @@ export interface TrainerWorkspaceRootTransfer {
   managedDataRoot?: string;
 }
 
-export interface TrainerWorkspaceRecoveryOptions {
+interface TrainerWorkspaceRecoveryOptions {
   /**
    * The live sidecar data directory. It is usually outside the workspace root,
    * so recovery operations must capture it explicitly instead of treating the
@@ -127,7 +127,7 @@ interface TrainerWorkspaceRuntimeDataSnapshot {
   relativePath: string;
 }
 
-export interface TrainerWorkspaceBackupManifest {
+interface TrainerWorkspaceBackupManifest {
   schemaVersion: 1;
   kind: 'trainer-workspace-backup';
   sourceRoot: string;
@@ -136,7 +136,7 @@ export interface TrainerWorkspaceBackupManifest {
   runtimeData?: TrainerWorkspaceRuntimeDataSnapshot;
 }
 
-export interface TrainerWorkspaceBackup {
+interface TrainerWorkspaceBackup {
   backupRoot: string;
   sourceRoot: string;
   projectCount: number;
@@ -144,14 +144,14 @@ export interface TrainerWorkspaceBackup {
   managedDataRoot?: string;
 }
 
-export type TrainerWorkspacePendingReconciliationState = 'waiting' | 'retry-required';
+type TrainerWorkspacePendingReconciliationState = 'waiting' | 'retry-required';
 
-export type TrainerWorkspacePendingReconciliationAction =
+type TrainerWorkspacePendingReconciliationAction =
   | 'continue-waiting'
   | 'retry'
   | 'abandon';
 
-export interface TrainerWorkspacePendingReconciliationInput {
+interface TrainerWorkspacePendingReconciliationInput {
   /** Stable backend adoption-job identifier, when a background job was started. */
   jobId?: string;
   /**

@@ -271,38 +271,6 @@
         "title": "Trainer: Stop Sidecar"
       },
       {
-        "command": "trainer.research.create",
-        "title": "Trainer: Create Research Project"
-      },
-      {
-        "command": "trainer.research.theme.add",
-        "title": "Trainer: Add Research Theme"
-      },
-      {
-        "command": "trainer.research.theme.activate",
-        "title": "Trainer: Activate Research Theme"
-      },
-      {
-        "command": "trainer.research.advance",
-        "title": "Trainer: Advance Research"
-      },
-      {
-        "command": "trainer.research.message",
-        "title": "Trainer: Send Research Message"
-      },
-      {
-        "command": "trainer.research.messageStream",
-        "title": "Trainer: Stream Research Message"
-      },
-      {
-        "command": "trainer.research.approve",
-        "title": "Trainer: Approve Research Decision"
-      },
-      {
-        "command": "trainer.research.status",
-        "title": "Trainer: Get Research Status"
-      },
-      {
         "command": "trainer.remote.verifyActiveFile",
         "title": "Trainer: Verify Current File on the Remote Machine"
       },
@@ -642,38 +610,6 @@
         },
         {
           "command": "trainer.sidecar.stop",
-          "when": "false"
-        },
-        {
-          "command": "trainer.research.create",
-          "when": "false"
-        },
-        {
-          "command": "trainer.research.theme.add",
-          "when": "false"
-        },
-        {
-          "command": "trainer.research.theme.activate",
-          "when": "false"
-        },
-        {
-          "command": "trainer.research.advance",
-          "when": "false"
-        },
-        {
-          "command": "trainer.research.message",
-          "when": "false"
-        },
-        {
-          "command": "trainer.research.messageStream",
-          "when": "false"
-        },
-        {
-          "command": "trainer.research.approve",
-          "when": "false"
-        },
-        {
-          "command": "trainer.research.status",
           "when": "false"
         },
         {

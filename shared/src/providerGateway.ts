@@ -30,7 +30,7 @@ export function isNewApiConnectionType(value: string | undefined): boolean {
   return normalizeProviderConnectionType(value) === NEWAPI_CONNECTION_TYPE;
 }
 
-export interface ParsedProviderConnectionPaste {
+interface ParsedProviderConnectionPaste {
   baseUrl: string;
   apiKey: string;
   connectionType?: string;

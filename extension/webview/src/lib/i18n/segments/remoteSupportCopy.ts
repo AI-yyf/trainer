@@ -5,7 +5,7 @@
 import type { CompanionInstallState } from "../../../../../../shared/src/companionInstallState";
 import type { ComposerLanguage } from "../../types";
 
-export type RemoteSupportCopy = {
+type RemoteSupportCopy = {
   sectionTitle: string;
   remoteHost: string;
   intro: string;

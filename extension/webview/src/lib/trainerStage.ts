@@ -1,6 +1,6 @@
 import type { ComposerLanguage } from "../lib/types";
 
-export type TrainerStageKind =
+type TrainerStageKind =
   | "retrieve"
   | "download"
   | "organize"

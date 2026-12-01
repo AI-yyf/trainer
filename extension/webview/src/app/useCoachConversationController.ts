@@ -14,7 +14,7 @@ import type { ActiveWorkbenchView,ConversationMessage } from "../lib/types";
 const PENDING_MESSAGE_ACTION_TIMEOUT_MS = 30_000;
 const OPTIMISTIC_TURN_TTL_MS = 120_000;
 
-export interface OptimisticTurn {
+interface OptimisticTurn {
   id: string;
   body: string;
   imagePreviews?: ConversationMessage["imagePreviews"];
@@ -30,7 +30,7 @@ export interface OptimisticTurn {
   untilReplyEnds?: boolean;
 }
 
-export interface CoachContextTransition {
+interface CoachContextTransition {
   signature: string;
   conversationLength: number;
 }

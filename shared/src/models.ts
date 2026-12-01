@@ -6,8 +6,7 @@ import type { RemoteWorkspaceType } from "./remoteWorkspace";
 import type { ResearchBriefView, ResearchCitationPin, ResearchPreparation } from "./researchBrief";
 import type { ResourceSearchMode } from "./resourceSearch";
 import type { TrainerCustomSkill } from "./skillCatalog";
-import type { StageMaterialItem } from "./stageMaterials";
-import type { TransferSkillState, TransferSkillStateRecord } from "./transferSkillGovernance";
+import type { TransferSkillStateRecord } from "./transferSkillGovernance";
 import type { ComposerLanguage } from "./types";
 import type {
   PlanRuntimeRecoveryRecord,
@@ -16,28 +15,7 @@ import type {
   WorkspaceProjectionRecord,
 } from "./workspaceRecoveryGovernance";
 
-export type {
-  ComposerLanguage,
-  PlanRuntimeRecoveryRecord,
-  ProviderCapabilityEvidence,
-  ProviderCapabilityRecoveryRecord,
-  ProviderCapabilityVerificationState,
-  ProviderThinkingConfig,
-  RemoteWorkspaceType,
-  ResearchBriefView,
-  ResearchCitationPin,
-  ResearchPreparation,
-  ResourceSearchMode,
-  StageMaterialItem,
-  StreamingCheckpointRecord,
-  TrainerCommandCatalogItem,
-  TrainerCustomSkill,
-  TrainerMessagePart,
-  TrainerStreamingState,
-  TransferSkillState,
-  TransferSkillStateRecord,
-  WorkspaceProjectionRecord,
-};
+export type { ComposerLanguage, ProviderCapabilityEvidence, ProviderCapabilityVerificationState, RemoteWorkspaceType, ResearchCitationPin, ResourceSearchMode, TrainerCustomSkill, TrainerStreamingState };
 
 export type CoachAnswerMode = "auto" | "coach-first" | "balanced" | "direct";
 export type TeachingStyle = "auto" | "guided" | "concept-first" | "hands-on" | "challenging";
@@ -122,7 +100,7 @@ export interface CoachDefaults {
   customSkills?: TrainerCustomSkill[];
 }
 
-export const WORKBENCH_ROUTES = [
+const WORKBENCH_ROUTES = [
   "coach",
   "plan",
   "resources",
@@ -131,8 +109,6 @@ export const WORKBENCH_ROUTES = [
   "settings",
 ] as const;
 
-/** @deprecated Route compatibility only; primary navigation uses PRIMARY_DESTINATIONS. */
-export const COACH_FIRST_SIDEBAR_VIEWS = WORKBENCH_ROUTES;
 export type SidebarView = (typeof WORKBENCH_ROUTES)[number];
 export type ActiveWorkbenchView = SidebarView;
 
@@ -271,12 +247,6 @@ export interface ProviderConfig {
   providerDashboard?: Record<string, unknown>;
 }
 
-export interface ProviderProfileConfig
-  extends Omit<ProviderConfig, "taskBindings" | "requestDefaults"> {
-  taskBindings?: Record<string, ProviderTaskBinding>;
-  requestDefaults?: ProviderRequestDefaults;
-}
-
 export interface ProviderConfigView {
   configured: boolean;
   name: string;
@@ -332,7 +302,7 @@ export interface ProviderConfigView {
   lastTestResult?: ProviderLastTestResult;
 }
 
-export interface ConnectionStatus {
+interface ConnectionStatus {
   state: "starting" | "connected" | "offline";
   provider: ProviderSummary;
 }
@@ -561,14 +531,14 @@ export interface GlobalPlanProjectLink {
   updatedAt: string;
 }
 
-export interface PlanRuntimeCurrentStage {
+interface PlanRuntimeCurrentStage {
   id?: string;
   title?: string;
   goal?: string;
   status?: string;
 }
 
-export interface PlanRuntimeCurrentThread {
+interface PlanRuntimeCurrentThread {
   scenario?: string;
   focusArea?: string;
   summary?: string;
@@ -670,7 +640,7 @@ export interface PlanRuntimeReviewPoint {
   evidenceBasis?: "fsrs_recall" | "no_recall_evidence";
 }
 
-export interface PlanRuntimeCoachJudgment {
+interface PlanRuntimeCoachJudgment {
   summary?: string;
   teachingGoal?: string;
   interventionStrategy?: string;
@@ -678,7 +648,7 @@ export interface PlanRuntimeCoachJudgment {
   resumeThread?: string;
 }
 
-export type CoachAction =
+type CoachAction =
   | "plan"
   | "next_task"
   | "review"
@@ -714,7 +684,7 @@ export interface ConversationArtifact {
   metadata?: Record<string, unknown>;
 }
 
-export interface ConversationAttachment {
+interface ConversationAttachment {
   label: string;
   value: string;
 }
@@ -886,8 +856,8 @@ export interface ResourceRecord {
 
 export interface ResourceDetailRecord extends ResourceRecord {}
 
-export type ResourceTrainingHandoffOutcome = "ready" | "blocked" | "not-current" | "failed";
-export type ResourceTrainingHandoffReason =
+type ResourceTrainingHandoffOutcome = "ready" | "blocked" | "not-current" | "failed";
+type ResourceTrainingHandoffReason =
   | "resource_missing"
   | "resource_needs_refresh"
   | "connection"
@@ -967,15 +937,15 @@ export interface WorkspaceAuthority {
   sandboxAuthority?: WorkspaceAuthority | null;
 }
 
-export type TrainerProjectAdmissionStatus =
+type TrainerProjectAdmissionStatus =
   | "root-missing"
   | "project-found"
   | "managed"
   | "browse"
   | "ignored";
 
-export type TrainerWorkspaceReconciliationState = "waiting" | "retry-required";
-export type TrainerWorkspaceReconciliationAction = "continue-waiting" | "retry" | "abandon";
+type TrainerWorkspaceReconciliationState = "waiting" | "retry-required";
+type TrainerWorkspaceReconciliationAction = "continue-waiting" | "retry" | "abandon";
 
 export interface TrainerWorkspaceReconciliation {
   reason: string;
@@ -1102,14 +1072,9 @@ export interface ReviewQueueItem {
   evidenceBasis?: "fsrs_recall" | "no_recall_evidence";
 }
 
-export type ReviewQueueActionSnapshot = {
-  action: "accept" | "snooze" | "done" | "skip" | "reset";
-  outcome: "queued" | "completed" | "needs_more_practice" | "deferred" | "dismissed";
-};
-
 export type LearnerSignal = "steady" | "blocked" | "uncertain" | "curious";
 
-export type CoachingScenario =
+type CoachingScenario =
   | "general"
   | "onboarding"
   | "idea_implementation"
@@ -1250,18 +1215,6 @@ export interface CoachingAdaptationProfile {
   streakBlocksLiveObjectMint?: boolean;
   /** Turn stamp from backend `closed_loop_return_blocks_task_mint`. */
   closedLoopReturnBlocksTaskMint?: boolean;
-}
-
-export interface MemoryLayerView {
-  layer: string;
-  title: string;
-  summary: string;
-  status: "active" | "quiet" | "empty";
-  evidenceCount: number;
-  highlights: string[];
-  canInjectTrainingCard?: boolean;
-  resourceSignals?: Array<{ key: string; signal: string; sourceFocus?: string; scenario?: string }>;
-  teachingAssets?: Array<{ id: string; title: string; focusArea?: string; trustScore?: number }>;
 }
 
 export interface EvidenceItem {
@@ -1408,7 +1361,7 @@ export type TeachingMode =
   | "challenge"
   | "reflection";
 
-export type ToneProfile =
+type ToneProfile =
   | "steady"
   | "guided_build"
   | "proactive_coach"
@@ -1478,7 +1431,7 @@ export interface ImplementationGuide {
   fallbackStep?: string;
 }
 
-export type ProjectIdeaKind =
+type ProjectIdeaKind =
   | "feature"
   | "refactor"
   | "test"
@@ -1544,7 +1497,7 @@ export interface PrincipleNote {
 // Training Workbench & Skill Projection
 // ============================================================================
 
-export type TrainingConversationCandidateType =
+type TrainingConversationCandidateType =
   | "project_context_candidate"
   | "resource_import_candidate"
   | "evidence_candidate"
@@ -1556,28 +1509,28 @@ export type TrainingConversationCandidateType =
 
 export type TrainingCardType = "practice" | "flash";
 export type TrainingLearningFamily = "code" | "theory";
-export type TrainingLearningSubtype = string;
+type TrainingLearningSubtype = string;
 
-export type TrainingNextHopCandidateType =
+type TrainingNextHopCandidateType =
   | "evidence_candidate"
   | "flash_candidate"
   | "practice_candidate";
 
-export type TrainingProjectScope =
+type TrainingProjectScope =
   | "global"
   | "current_project"
   | "project_subplan"
   | "sandbox"
   | "unknown";
 
-export interface TrainingBlockedCardCandidate {
+interface TrainingBlockedCardCandidate {
   cardId: string;
   type: TrainingCardType;
   title: string;
   reasons: string[];
 }
 
-export interface TrainingHandoff {
+interface TrainingHandoff {
   handoffId?: string;
   cardId?: string;
   reflection?: string;
@@ -1701,7 +1654,7 @@ export interface TrainingCardCandidate {
   commonMistakes?: string[];
 }
 
-export interface ActiveTrainingCardRouting {
+interface ActiveTrainingCardRouting {
   selectedCardId?: string;
   selectedCard?: {
     cardId?: string;
@@ -1751,7 +1704,7 @@ export interface ActiveTrainingCardRouting {
   eligibleCount?: number;
 }
 
-export interface TrainingEventLedgerEntry {
+interface TrainingEventLedgerEntry {
   eventId?: string;
   eventType?: string;
   candidateId?: string;
@@ -1796,7 +1749,7 @@ export interface TrainingEventLedgerEntry {
   createdAt?: string;
 }
 
-export interface ReviewArtifactSummary {
+interface ReviewArtifactSummary {
   id?: string;
   title?: string;
   focusArea?: string;
@@ -1815,7 +1768,7 @@ export interface ReviewArtifactSummary {
   updatedAt?: string;
 }
 
-export interface ScenarioLabSummary {
+interface ScenarioLabSummary {
   id?: string;
   title?: string;
   summary?: string;
@@ -1845,7 +1798,7 @@ export interface TheoryDrillQuestion {
   explanation?: string;
 }
 
-export interface TheoryDrillSummary {
+interface TheoryDrillSummary {
   id?: string;
   title?: string;
   focusArea?: string;
@@ -1967,8 +1920,8 @@ export interface TrainingPlanBinding {
 }
 
 /** Server-owned continuous capability goal (GoalBar renders, never owns). */
-export type GoalActivityKind = "evaluation" | "training_attempt" | "verification" | "review";
-export type GoalActivityResult = "passed" | "failed" | "pending" | "completed" | "unknown";
+type GoalActivityKind = "evaluation" | "training_attempt" | "verification" | "review";
+type GoalActivityResult = "passed" | "failed" | "pending" | "completed" | "unknown";
 
 export interface GoalActivity {
   activityId: string;
@@ -2003,7 +1956,7 @@ export interface GoalSession {
   completedAt?: string | null;
 }
 
-export interface LearningActivity {
+interface LearningActivity {
   id: string;
   kind: string;
   timestamp: string;
@@ -2064,113 +2017,6 @@ export interface ConversationMessage {
   };
 }
 
-export type AgentRole = "researcher" | "editor" | "critic" | "synthesizer";
-export type ThemeStatus = "planning" | "active" | "paused" | "completed";
-export type ScheduleCadence = "daily" | "weekly" | "biweekly" | "monthly";
-
-export interface ResearchCheckpoint {
-  id: string;
-  label: string;
-  due_date: string;
-  completed: boolean;
-}
-
-export interface ResearchSchedule {
-  start_date: string | null;
-  end_date: string | null;
-  cadence: ScheduleCadence | string | null;
-  checkpoints: ResearchCheckpoint[];
-}
-
-export interface ResearchThread {
-  id: string;
-  angle: string;
-  depth: "shallow" | "medium" | "deep" | string;
-  status: string;
-  findings_count: number;
-}
-
-export interface ResearchTheme {
-  id: string;
-  title: string;
-  description: string;
-  duration_weeks: number;
-  status: ThemeStatus;
-  schedule: ResearchSchedule;
-  threads: ResearchThread[];
-  artifacts_count: number;
-  created_at: string;
-  updated_at: string;
-}
-
-export interface ThinkingEntry {
-  id: string;
-  role: AgentRole;
-  question: string;
-  conclusion: string;
-  created_at: string;
-}
-
-export interface AgentState {
-  current_role: AgentRole;
-  thinking_log: ThinkingEntry[];
-  pending_questions: string[];
-  self_review_count: number;
-  current_iteration: number;
-  max_review_rounds: number;
-}
-
-export interface ResearchApproval {
-  id: string;
-  title: string;
-  description: string;
-  created_at: string;
-}
-
-export interface ResearchScheduleThemeStatus {
-  theme_id: string;
-  theme_title: string;
-  status: ThemeStatus;
-  duration_weeks?: number;
-  progress_percentage: number;
-  time_elapsed_percentage: number;
-  next_checkpoint?: ResearchCheckpoint | null;
-  overdue_checkpoints?: ResearchCheckpoint[];
-  threads_count?: number;
-  artifacts_count?: number;
-}
-
-export interface ResearchScheduleStatus {
-  themes: ResearchScheduleThemeStatus[];
-  themes_needing_advance: string[];
-  total_checkpoints?: number;
-  completed_checkpoints?: number;
-}
-
-export interface ResearchWorkbenchGate {
-  messages: ConversationMessage[];
-  pending_approvals: string[];
-  notifications: string[];
-}
-
-export interface ResearchProject {
-  id: string;
-  title: string;
-  description: string;
-  themes: ResearchTheme[];
-  agent_state: AgentState;
-  gate: ResearchWorkbenchGate;
-  active_themes_count: number;
-  created_at: string;
-  updated_at: string;
-}
-
-export interface ResearchState {
-  project: ResearchProject | null;
-  scheduleStatus?: ResearchScheduleStatus;
-  schedule_status?: ResearchScheduleStatus;
-}
-
 export interface BootstrapData {
   /** Host generation changes when the runtime database is replaced or switched. */
   runtimeDataGeneration?: string;
@@ -2228,6 +2074,49 @@ export interface BootstrapData {
   conversation: ConversationMessage[];
   suggestedActions: SuggestedAction[];
   commands: TrainerCommandCatalogItem[];
-  /** Compatibility-only research state. */
-  research?: ResearchState;
+}
+
+export interface StageMaterialItem {
+  id: string;
+  planStageId: string;
+  kind: string;
+  title: string;
+  summary: string;
+  content: string;
+  focusArea?: string;
+  createdAt?: string;
+  generationSource?: 'model' | 'template';
+}
+
+/** Validate the host boundary while preserving code indentation and newlines. */
+export function normalizeStageMaterials(value: unknown): Record<string, StageMaterialItem[]> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
+  const result: Record<string, StageMaterialItem[]> = {};
+  for (const [stageId, items] of Object.entries(value)) {
+    if (!Array.isArray(items) || !stageId.trim()) continue;
+    result[stageId] = [];
+    for (const item of items.slice(0, 6)) {
+      if (!item || typeof item !== 'object') continue;
+      const record = item as Record<string, unknown>;
+      const id = record.id;
+      const kind = record.kind;
+      const title = record.title;
+      const content = record.content;
+      const owner = record.planStageId ?? record.plan_stage_id;
+      if (typeof id !== 'string' || !id.trim() || typeof kind !== 'string'
+        || !['study_guide', 'cheat_sheet', 'exercise_set', 'code_examples'].includes(kind)
+        || typeof title !== 'string' || !title.trim() || typeof content !== 'string'
+        || !content.trim() || owner !== stageId) continue;
+      const source = record.generationSource ?? record.generation_source;
+      result[stageId].push({ id, kind, title, content, planStageId: stageId,
+        summary: typeof record.summary === 'string' ? record.summary : '',
+        focusArea: typeof (record.focusArea ?? record.focus_area) === 'string'
+          ? String(record.focusArea ?? record.focus_area) : undefined,
+        createdAt: typeof (record.createdAt ?? record.created_at) === 'string'
+          ? String(record.createdAt ?? record.created_at) : undefined,
+        generationSource: source === 'model' || source === 'template' ? source : undefined,
+      });
+    }
+  }
+  return result;
 }

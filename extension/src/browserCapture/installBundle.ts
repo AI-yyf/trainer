@@ -15,7 +15,7 @@ import { browserCaptureHostCopy } from './hostCopy';
  * (information bars, clipboard, error surfacing).
  */
 
-export interface CaptureBundleMarker {
+interface CaptureBundleMarker {
   schemaVersion: number;
   name?: string;
   version?: string;
@@ -86,7 +86,7 @@ function isBundleJunk(name: string): boolean {
 }
 
 /** Relative file paths of one capture bundle tree, junk and stray archives excluded. */
-export function collectCaptureBundleFiles(rootDir: string, prefix = ''): string[] {
+function collectCaptureBundleFiles(rootDir: string, prefix = ''): string[] {
   if (!fs.existsSync(rootDir)) {
     return [];
   }
@@ -283,4 +283,16 @@ export function readBootstrapPairSeedFile(targetDir: string): BootstrapPairSeed 
   } catch {
     return undefined;
   }
+}
+
+export const CAPTURE_ONBOARDING_PROMPTED_FLAG = 'browserCapture.onboardingPrompted';
+
+interface CaptureOnboardingState {
+  prompted: boolean;
+  prepared: boolean;
+  paired: boolean;
+}
+
+export function shouldPromptCaptureOnboarding(state: CaptureOnboardingState): boolean {
+  return !state.prompted && !state.prepared && !state.paired;
 }

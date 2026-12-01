@@ -13,7 +13,7 @@ import type { CommandExecutionResult } from '../core/types';
  * read-only advice — the learner owns every edit in the project.
  */
 
-export type EditorQuestion = 'explain' | 'diagnose' | 'quiz';
+type EditorQuestion = 'explain' | 'diagnose' | 'quiz';
 
 /** A selection longer than this is sent with its head and a note, never a file dump. */
 const MAX_SELECTION_CHARS = 4000;
@@ -144,7 +144,7 @@ function severityLabel(severity: vscode.DiagnosticSeverity | undefined): string 
   return 'Hint';
 }
 
-export function formatEditorQuestion(
+function formatEditorQuestion(
   kind: EditorQuestion,
   input: {
     code: string;

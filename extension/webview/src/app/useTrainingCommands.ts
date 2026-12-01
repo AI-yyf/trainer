@@ -25,7 +25,7 @@ function sendTrainingCommand(commandId: string, payload: Record<string, unknown>
   });
 }
 
-export interface TrainingAttemptLifecycle {
+interface TrainingAttemptLifecycle {
   /** 进入/恢复正式卡片时调用:幂等 start/recover。 */
   startOrRecover: (cardId: string, options?: { filePath?: string; fileHash?: string; fileVersion?: number }) => void;
   /** Try 草稿变化:由调用方节流后调用。 */

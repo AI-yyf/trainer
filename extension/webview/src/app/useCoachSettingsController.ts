@@ -91,7 +91,7 @@ import {
   providerSetupSummary,
 } from "./providerRecoveryCopy";
 import { buildProviderSettingsActions } from "./providerSettingsActions";
-import type { ContextMenu } from "./useMenuState";
+import type { ContextMenu } from "./composerHooks";
 import { useWorkbenchState } from "./useWorkbenchState";
 
 type SyncCursorState = ReturnType<typeof useWorkbenchState.getState>["syncCursor"];
@@ -101,7 +101,7 @@ type ProviderSavePayload = Parameters<
   BrowserPreviewAdapter["saveBrowserPreviewProviderProfile"]
 >[0];
 
-export interface UseCoachSettingsStateParams {
+interface UseCoachSettingsStateParams {
   syncCursor: SyncCursorState;
   activeView: ActiveWorkbenchView;
   isBrowserPreview: boolean;
@@ -183,7 +183,7 @@ export function useCoachSettingsState({
   };
 }
 
-export interface UseProviderReadinessStateParams {
+interface UseProviderReadinessStateParams {
   data: BootstrapData;
   composerLanguage: ComposerLanguage;
   activeView: ActiveWorkbenchView;
@@ -408,7 +408,7 @@ export function useProviderReadinessState({
   };
 }
 
-export interface UseCoachSettingsControllerParams {
+interface UseCoachSettingsControllerParams {
   data: BootstrapData;
   layout: WorkbenchLayoutState;
   activeView: ActiveWorkbenchView;

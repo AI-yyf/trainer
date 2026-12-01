@@ -7,7 +7,7 @@
  * (schema trainer.telemetry.v1), never content, never identifiers.
  */
 
-export const TELEMETRY_SETTINGS_TEXT: Record<string, Record<string, string>> = {
+const TELEMETRY_SETTINGS_TEXT: Record<string, Record<string, string>> = {
   "匿名遥测（可选）": {
     "en-US": "Anonymous telemetry (optional)",
     "es-ES": "Telemetría anónima (opcional)",
@@ -71,7 +71,7 @@ export const TELEMETRY_SETTINGS_TEXT: Record<string, Record<string, string>> = {
   },
 };
 
-export const TELEMETRY_SETTINGS_SOURCE_KEYS = {
+const TELEMETRY_SETTINGS_SOURCE_KEYS = {
   title: "匿名遥测（可选）",
   detail:
     "默认关闭。开启后仅聚合本机事件计数，不含对话内容、文件路径、账号或密钥；随时可以关闭。",
@@ -81,7 +81,7 @@ export const TELEMETRY_SETTINGS_SOURCE_KEYS = {
   stateUnknown: "状态未读取 · 侧边栏未连接时保持关闭",
 } as const;
 
-export type TelemetrySettingsCopy = Record<keyof typeof TELEMETRY_SETTINGS_SOURCE_KEYS, string>;
+type TelemetrySettingsCopy = Record<keyof typeof TELEMETRY_SETTINGS_SOURCE_KEYS, string>;
 
 export function telemetrySettingsCopy(language: string): TelemetrySettingsCopy {
   const from = (zh: string): string => TELEMETRY_SETTINGS_TEXT[zh]?.[language] ?? zh;

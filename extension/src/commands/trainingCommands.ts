@@ -6,7 +6,7 @@ import { SidecarRequestAbortedError, type SSEMessage } from "../core/httpClient"
 import { SIDECAR_DEFAULTS } from "../core/constants";
 import { mergeMemorySummarySnapshot } from "../core/workbenchData";
 import { isComposerLanguage } from "../../../shared/src/types";
-import { deriveResourceTrustState } from "../../../shared/src/resourceTrust";
+import { deriveResourceTrustState } from "../../../shared/src/resourcesOrientationGovernance";
 import {
   createEmptyTrainerStreamingState,
   normalizeTrainerStreamingState,
@@ -19,8 +19,9 @@ import {
   captureRuntimeIdentity,
   getRuntimeWorkspaceId,
   runtimeIdentityChanged,
+  withWorkspaceQuery,
 } from "./workspaceContext";
-import { withWorkspaceQuery } from "./workspaceContext";
+import { collectDocumentLines, diagnosticSeverityLabel } from "./session/contextPayload";
 import { stripHostLastTestSecrets } from "../../../shared/src/hostLastTestGovernance";
 import { normalizeAssistanceLevel } from "../../../shared/src/assistanceLevel";
 import { hostCommandCopy, resolveHostCommandLanguage } from "./hostCommandCopy";
@@ -700,37 +701,6 @@ function buildTrainingLineSpan(
     ? Math.min(totalLines - 1, Math.max(79, Math.min(119, totalLines - 1)))
     : Math.min(totalLines - 1, selection.end.line + 16);
   return `${startLine + 1}-${endLine + 1}`;
-}
-
-function collectDocumentLines(
-  document: vscode.TextDocument,
-  startLine: number,
-  endLine: number,
-  maxChars: number,
-): string {
-  const parts: string[] = [];
-  for (let line = startLine; line <= endLine; line += 1) {
-    parts.push(document.lineAt(line).text);
-  }
-  const value = parts.join("\n");
-  if (value.length <= maxChars) {
-    return value;
-  }
-  return `${value.slice(0, Math.max(0, maxChars - 1))}...`;
-}
-
-function diagnosticSeverityLabel(severity: vscode.DiagnosticSeverity): string {
-  switch (severity) {
-    case vscode.DiagnosticSeverity.Error:
-      return "error";
-    case vscode.DiagnosticSeverity.Warning:
-      return "warning";
-    case vscode.DiagnosticSeverity.Information:
-      return "info";
-    case vscode.DiagnosticSeverity.Hint:
-    default:
-      return "hint";
-  }
 }
 
 function readPayloadRecord(payload: unknown): Record<string, unknown> {
@@ -1919,7 +1889,7 @@ export async function trainingPracticeReturnCommand(
   }
 }
 
-export interface TrainingAttemptCommandPayload {
+interface TrainingAttemptCommandPayload {
   workspaceId?: string;
   cardId?: string;
   attemptId?: string;
@@ -2372,4 +2342,11 @@ export async function trainingScenarioLabActionCommand(
     context.outputChannel.appendLine(`[training] Scenario lab action error: ${error}`);
     return { ok: false, message: String(error) };
   }
+}
+
+export async function openReviewQueueCommand(context: CommandContext): Promise<CommandExecutionResult> {
+  await context.workbench.show();
+  await context.workbench.syncState();
+  await context.workbench.postMessage({ type: 'ui/openReviewQueue' });
+  return { ok: true };
 }

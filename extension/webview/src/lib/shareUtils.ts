@@ -21,7 +21,7 @@ function shareCopy(language: ComposerLanguage) {
   return SHARE_TEXT[language] ?? SHARE_TEXT["en-US"];
 }
 
-export function coachReplyTitle(
+function coachReplyTitle(
   message: ConversationMessage,
   language: ComposerLanguage,
 ): string {

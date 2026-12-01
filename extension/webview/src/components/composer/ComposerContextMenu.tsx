@@ -1,9 +1,9 @@
 import { MenuList,MenuToggleRow } from "../../app/appHelpers";
 import type { Copy } from "../../lib/i18n/copyTypes";
 
-export type ComposerContextDetail = "focused" | "balanced" | "full";
+type ComposerContextDetail = "focused" | "balanced" | "full";
 
-export interface ComposerContextMenuProps {
+interface ComposerContextMenuProps {
   copy: Copy;
   /** sendContextShortSummary(data, layout, t) 的结果；空串表示无摘要。 */
   contextSummary: string;

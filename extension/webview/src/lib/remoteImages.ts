@@ -19,7 +19,7 @@ const LOCAL_IMAGE_HOSTS = new Set(["127.0.0.1", "localhost", "[::1]", "::1"]);
 const LOCAL_IMAGE_HOST_SUFFIX = ".vscode-cdn.net";
 const LOCAL_IMAGE_SCHEMES = ["data:", "blob:", "vscode-resource:", "vscode-webview-resource:"];
 
-export type ImageSourceKind = "local" | "remote";
+type ImageSourceKind = "local" | "remote";
 
 /** `"local"` loads on its own, `"remote"` waits for a click, `null` is not an image address. */
 export function classifyImageUrl(src: string | null | undefined): ImageSourceKind | null {
@@ -71,7 +71,7 @@ export function describeRemoteImageHost(src: string): string {
   }
 }
 
-export interface RemoteImageLabels {
+interface RemoteImageLabels {
   load: string;
   hint: string;
 }
@@ -92,7 +92,7 @@ export function remoteImageLabels(): RemoteImageLabels {
 }
 
 export const REMOTE_IMAGE_ATTRIBUTE = "data-trainer-remote-image";
-export const REMOTE_IMAGE_SOURCE_ATTRIBUTE = "data-remote-src";
+const REMOTE_IMAGE_SOURCE_ATTRIBUTE = "data-remote-src";
 
 /** Build the placeholder an HTML preview shows in place of a remote image. */
 export function createRemoteImagePlaceholder(

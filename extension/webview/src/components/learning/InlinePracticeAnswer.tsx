@@ -45,7 +45,7 @@ const COPY: Record<ComposerLanguage, { cue: string; reflectCue: string; focusAct
   },
 };
 
-export interface InlinePracticeAnswerProps {
+interface InlinePracticeAnswerProps {
   language: ComposerLanguage;
   reflectMode?: boolean;
   prompt?: ReactNode;

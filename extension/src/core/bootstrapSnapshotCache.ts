@@ -50,7 +50,7 @@ interface PendingPersist {
   sessionId?: string;
 }
 
-export interface CachedBootstrapEntry {
+interface CachedBootstrapEntry {
   bootstrap: BootstrapData;
   sessionId?: string;
   savedAt: string;

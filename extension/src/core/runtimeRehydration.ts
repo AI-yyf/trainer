@@ -14,17 +14,29 @@ import { mapResourceTrash, mergeMemorySummary, mergeMemorySummarySnapshot, merge
 import { describeProviderSendState } from '../../../shared/src/providerStatus';
 import { isComposerLanguage, type ComposerLanguage } from '../../../shared/src/types';
 import { buildWorkspaceFileSnapshot } from './workspaceFileSnapshot';
-import {
-  currentSessionActivationGeneration,
-  isCurrentSessionActivation,
-} from './sessionActivationFence';
+const sessionActivationGenerations = new WeakMap<object, { latest: number }>();
 
-export interface RuntimeStatusMessage {
+export function bumpSessionActivationGeneration(context: object): number {
+  const state = sessionActivationGenerations.get(context) ?? { latest: 0 };
+  state.latest += 1;
+  sessionActivationGenerations.set(context, state);
+  return state.latest;
+}
+
+export function currentSessionActivationGeneration(context: object): number {
+  return sessionActivationGenerations.get(context)?.latest ?? 0;
+}
+
+export function isCurrentSessionActivation(context: object, generation: number): boolean {
+  return currentSessionActivationGeneration(context) === generation;
+}
+
+interface RuntimeStatusMessage {
   tone: 'info' | 'success' | 'error';
   message: string;
 }
 
-export interface RehydrateWorkbenchRuntimeOptions {
+interface RehydrateWorkbenchRuntimeOptions {
   ensureSidecar?: boolean;
   syncWorkbench?: boolean;
 }
@@ -219,7 +231,7 @@ function runtimeCopy(context: Pick<CommandContext, 'getHostState'>): RuntimeCopy
   return runtimeCopyByLanguage[resolveRuntimeLanguage(context)];
 }
 
-export function hasTrainerWorkspaceRoot(context: Pick<CommandContext, 'trainerWorkspace'>): boolean {
+function hasTrainerWorkspaceRoot(context: Pick<CommandContext, 'trainerWorkspace'>): boolean {
   return Boolean(context.trainerWorkspace?.getRoot());
 }
 

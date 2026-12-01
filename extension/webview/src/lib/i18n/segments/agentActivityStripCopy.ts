@@ -6,7 +6,7 @@ import type { ComposerLanguage } from "../../types";
  * Sentence templates shared by the agent activity strip. The zh-CN source
  * string is the record key; {label} / {n} / {reason} are positional slots.
  */
-export const AGENT_ACTIVITY_STRIP_TEXT: Record<string, Record<string, string>> = {
+const AGENT_ACTIVITY_STRIP_TEXT: Record<string, Record<string, string>> = {
   "正在核对上下文，同时有一步需要重试": {
     "en-US": "Checking context while one step needs another try",
     "es-ES": "Comprobando el contexto mientras un paso necesita reintentarse",

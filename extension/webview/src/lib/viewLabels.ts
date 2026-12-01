@@ -5,7 +5,7 @@
 
 import type { ComposerLanguage } from "./types";
 
-export type ViewLabelKey =
+type ViewLabelKey =
   | "coach"
   | "plan"
   | "resources"

@@ -8,7 +8,7 @@
  * readable in tests, in the output channel, and from diagnostics.
  */
 
-export interface RuntimeMetricsSnapshot {
+interface RuntimeMetricsSnapshot {
   /** Upstream provider verification/HTTP attempts (never chat content). */
   providerHttpRequests: number;
   providerHttpLastDurationMs: number;

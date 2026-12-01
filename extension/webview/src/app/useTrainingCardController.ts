@@ -4,7 +4,7 @@ import { useCallback,useEffect,useRef,useState } from "react";
 import { trainerCommands } from "../../../../shared/src/commands";
 import { operationMatchesWebviewScope } from "../../../../shared/src/webviewSync";
 import type { FlashVerificationMode } from "../components/training/TrainingWorkbenchView";
-import { remoteVerificationEventMatchesDisplayedCard } from "../lib/remoteVerificationIdentity";
+import { remoteVerificationEventMatchesDisplayedCard } from "../components/training/RemoteVerificationPanel";
 import type { HostMessage } from "../lib/types";
 import { postMessage } from "../lib/vscode";
 import { useWorkbenchState } from "./useWorkbenchState";
@@ -33,10 +33,10 @@ type PendingTrainingPersistence = {
   timeoutId: number;
 };
 
-export type TrainingPracticeReturnMode = "result" | "blocked";
-export type TrainingComposerRoute = "card" | "coach";
+type TrainingPracticeReturnMode = "result" | "blocked";
+type TrainingComposerRoute = "card" | "coach";
 
-export interface RemoteVerificationViewState {
+interface RemoteVerificationViewState {
   sessionId?: string;
   running: boolean;
   output: string;
@@ -45,7 +45,7 @@ export interface RemoteVerificationViewState {
   passed?: boolean;
 }
 
-export interface TrainingCardController {
+interface TrainingCardController {
   trainingComposerFlashMode: FlashVerificationMode;
   setTrainingComposerFlashMode: (mode: FlashVerificationMode) => void;
   trainingComposerVerifyIndex: number;

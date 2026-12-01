@@ -17,11 +17,11 @@ import type {
   ResolvedProviderConfig,
 } from '../core/types';
 import type { ProviderCapabilityEvidence } from '../../../shared/src/providerTest';
-import { normalizeProviderRequestDefaults } from '../core/providerDefaults';
+import { normalizeProviderRequestDefaults } from '../../../shared/src/providerRequestDefaults';
 import { mergeProviderRequestDefaults } from '../../../shared/src/providerRequestDefaults';
 import { defaultCapabilitiesForProtocol, normalizeProviderBaseUrl, normalizeProviderProtocol, OPENAI_COMPATIBLE_PROTOCOL } from '../../../shared/src/providerProtocols';
 import { normalizeProviderConnectionType } from '../../../shared/src/providerGateway';
-import { providerEndpointIdentity } from '../../../shared/src/providerConnectionIdentity';
+import { providerEndpointIdentity } from '../../../shared/src/providerProtocols';
 import { normalizeProviderThinkingConfig, removeThinkingFields, updateProviderThinking } from '../../../shared/src/providerThinking';
 import {
   clearHostLastTest,

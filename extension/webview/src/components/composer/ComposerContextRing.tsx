@@ -3,10 +3,20 @@ import { useShallow } from "zustand/react/shallow";
 
 import { resolveEffectiveTokenBudgetProfile } from "../../../../../shared/src/smartTokenBudget";
 import { useWorkbenchState } from "../../app/useWorkbenchState";
-import { formatTokenCount } from "../../lib/formatUtils";
 import { appUiCopy } from "../../lib/i18n/appUiCopy";
 import type { ComposerLanguage } from "../../lib/types";
 import { ComposerIconButton } from "./ComposerIconButton";
+
+function formatTokenCount(value: number | undefined): string {
+  const tokens = typeof value === "number" && Number.isFinite(value) ? Math.max(0, Math.round(value)) : 0;
+  if (tokens >= 1000000) {
+    return `${(tokens / 1000000).toFixed(tokens >= 10000000 ? 0 : 1)}M`;
+  }
+  if (tokens >= 1000) {
+    return `${(tokens / 1000).toFixed(tokens >= 10000 ? 0 : 1)}k`;
+  }
+  return String(tokens);
+}
 
 interface TallyCache {
   conversation: ReturnType<typeof useWorkbenchState.getState>["data"]["conversation"] | undefined;
@@ -45,7 +55,7 @@ function tallyText(text: string): { cjk: number; other: number } {
   return { cjk, other };
 }
 
-export interface ComposerModelSwitchButtonProps {
+interface ComposerModelSwitchButtonProps {
   compact?: boolean;
   disabled?: boolean;
   label: string;

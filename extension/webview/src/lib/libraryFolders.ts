@@ -60,7 +60,7 @@ export interface LibraryFolderHostAnswer {
   unconfirmed?: boolean;
 }
 
-export interface LibraryFolderFlatEntry {
+interface LibraryFolderFlatEntry {
   path: string;
   name: string;
   depth: number;

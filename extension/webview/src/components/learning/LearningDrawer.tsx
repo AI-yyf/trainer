@@ -100,7 +100,7 @@ const COPY: Record<ComposerLanguage, {
   },
 };
 
-export interface LearningDrawerGoal {
+interface LearningDrawerGoal {
   title?: string;
   step?: string;
   status?: string;
@@ -121,7 +121,7 @@ export interface LearningDrawerGoal {
   controls?: ReactNode;
 }
 
-export interface LearningDrawerPractice {
+interface LearningDrawerPractice {
   dueCount: number;
   /**
    * The current card's title, when it says something the goal card does not
@@ -144,7 +144,7 @@ export interface LearningDrawerPractice {
   notice?: ReactNode;
 }
 
-export interface LearningDrawerProgressRow {
+interface LearningDrawerProgressRow {
   label: string;
   state: string;
   /** The band position on the 0..3 capability scale (0 = unverified/needs review, 3 = repeatedly verified). */
@@ -162,7 +162,7 @@ export interface LearningDrawerConceptRow {
   statusLabel?: string;
 }
 
-export interface LearningDrawerProgress {
+interface LearningDrawerProgress {
   rows: LearningDrawerProgressRow[];
   concepts?: LearningDrawerConceptRow[];
   evidenceCount: number;
@@ -171,7 +171,7 @@ export interface LearningDrawerProgress {
   onAction?: () => void;
 }
 
-export interface LearningDrawerProps {
+interface LearningDrawerProps {
   language: ComposerLanguage;
   section: LearningSection;
   onSectionChange?: (section: LearningSection) => void;

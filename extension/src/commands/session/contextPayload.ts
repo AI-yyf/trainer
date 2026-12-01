@@ -691,7 +691,7 @@ async function buildRelatedFileExcerpt(
   }
 }
 
-function collectDocumentLines(
+export function collectDocumentLines(
   document: vscode.TextDocument,
   startLine: number,
   endLine: number,
@@ -736,7 +736,7 @@ export function usesSessionMessageRoute(
   );
 }
 
-function diagnosticSeverityLabel(severity: vscode.DiagnosticSeverity): string {
+export function diagnosticSeverityLabel(severity: vscode.DiagnosticSeverity): string {
   switch (severity) {
     case vscode.DiagnosticSeverity.Error:
       return 'error';

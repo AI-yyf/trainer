@@ -26,7 +26,7 @@ export function deletedResourceId(resource: DeletedResource): string | undefined
   return resource.resourceId.trim() || undefined;
 }
 
-export function isDeletedResourceRecoverable(resource: DeletedResource): boolean {
+function isDeletedResourceRecoverable(resource: DeletedResource): boolean {
   return Boolean(deletedResourceId(resource)) && resource.recoverable;
 }
 
@@ -34,7 +34,7 @@ function resourceReadOnlyNotice(language: ComposerLanguage): string {
   return localize(language, "readOnlyNotice");
 }
 
-export interface ResourcesTrashPanelProps {
+interface ResourcesTrashPanelProps {
   language: ComposerLanguage;
   /** 已解析的回收站列表（宿主保证 deletedResources ?? []）。 */
   deletedResources: DeletedResource[];

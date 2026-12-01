@@ -8,7 +8,7 @@
 import type { CapabilityFlags, ProviderProtocol } from "./models";
 import type { ProviderProtocolFamily } from "./providerProtocols";
 
-export type ProviderTestErrorCategory =
+type ProviderTestErrorCategory =
   | "missing_api_key"
   | "invalid_api_key"
   | "authentication_failed"

@@ -9,7 +9,7 @@ import {
   summarizeSafeCoachToolResult,
 } from "./coachToolResultCopy";
 
-export interface AgentActivityStripProps {
+interface AgentActivityStripProps {
   activities: AgentToolActivity[];
   /** Kept for host compatibility; the restrained strip no longer prints step numbers. */
   step?: number;

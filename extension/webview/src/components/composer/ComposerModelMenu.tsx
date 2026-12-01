@@ -17,7 +17,7 @@ import {
 } from "../icons";
 import { ComposerIconButton } from "./ComposerIconButton";
 
-export interface ComposerModelMenuProps {
+interface ComposerModelMenuProps {
   copy: Copy;
   /** providerSettingsLocale(layout.composerLanguage) — modelPicker 文案。 */
   providerCopy: {

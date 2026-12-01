@@ -30,7 +30,7 @@ const GBK_MOJIBAKE_FRAGMENTS = [
   "\u741b\u30e4\u7af5",
 ] as const;
 
-export function isLikelyMojibake(value: unknown): boolean {
+function isLikelyMojibake(value: unknown): boolean {
   if (typeof value !== "string") {
     return false;
   }

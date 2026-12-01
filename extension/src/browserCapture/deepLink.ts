@@ -18,12 +18,12 @@ import {
 
 export const OPEN_RESOURCE_MESSAGE = 'ui/openResource';
 
-export interface TrainerLibraryDeepLink {
+interface TrainerLibraryDeepLink {
   kind: 'library';
   resourceId: string;
 }
 
-export interface TrainerWorkbenchDeepLink {
+interface TrainerWorkbenchDeepLink {
   kind: 'workbench';
   activeView: 'coach' | 'plan' | 'training' | 'progress';
   /**
@@ -36,7 +36,7 @@ export interface TrainerWorkbenchDeepLink {
   line?: number;
 }
 
-export type TrainerDeepLink = TrainerLibraryDeepLink | TrainerWorkbenchDeepLink;
+type TrainerDeepLink = TrainerLibraryDeepLink | TrainerWorkbenchDeepLink;
 
 const RESOURCE_ID_PATTERN = /^[A-Za-z0-9._~:@+-]{1,256}$/;
 const WORKBENCH_DEEP_LINKS: Record<string, TrainerWorkbenchDeepLink['activeView']> = {
@@ -136,7 +136,7 @@ export function parseTrainerDeepLink(uri: { path?: string; query?: string }): Tr
   return { kind: 'library', resourceId };
 }
 
-export interface TrainerUriHandlerDeps {
+interface TrainerUriHandlerDeps {
   workbench: Pick<WorkbenchHost, 'show' | 'postMessage'> & { isVisible?: () => boolean };
   outputChannel: Pick<vscode.OutputChannel, 'appendLine'>;
   /** Copy language for the output-channel diagnostics (defaults to en-US). */
