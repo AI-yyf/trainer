@@ -30,7 +30,7 @@ from ..training.handoff import (
     TrainingHandoffGenerator,
     TrainingPhase,
 )
-from ..training.plan_binding import binding_matches_plan
+from ..training.plan_revision import binding_matches_plan
 from ..workspace.remote_identity import validate_remote_verification_artifact
 from .models import utc_now
 

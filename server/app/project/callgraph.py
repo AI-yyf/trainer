@@ -25,7 +25,7 @@ from typing import Any
 
 from app.project.symbols import SOURCE_SUFFIXES, RepoIndex, SymbolLocation
 
-from ..core.process_env import child_process_environment
+from ..core.config import child_process_environment
 
 MAX_CALL_EDGES = 4000
 MAX_AFFECTED_CALLERS = 60

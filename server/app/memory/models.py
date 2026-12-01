@@ -5,8 +5,8 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any
 
-from ..core.clock import utc_now as _system_utc_now
 from ..core.models import TeachingKnowledgeAsset
+from ..core.models import utc_now as _system_utc_now
 
 _last_utc_now: datetime | None = None
 _last_test_now_env: str | None = None

@@ -25,7 +25,7 @@ from typing import Any, Protocol
 
 from app.project.symbols import SOURCE_SUFFIXES, RepoIndex
 
-from ..core.process_env import child_process_environment
+from ..core.config import child_process_environment
 
 logger = logging.getLogger(__name__)
 

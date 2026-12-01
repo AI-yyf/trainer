@@ -1,18 +1,14 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import datetime
 from enum import StrEnum
 from typing import Any
 from uuid import uuid4
 
-from app.core.models import ReviewQueueItem
+from app.core.models import ReviewQueueItem, utc_now
 from app.memory.models import MasteryRecord, WeaknessRecord
 from app.resources.models import ResourceRecord
-
-
-def utc_now() -> datetime:
-    return datetime.now(timezone.utc)
 
 
 class TaskDifficulty(StrEnum):

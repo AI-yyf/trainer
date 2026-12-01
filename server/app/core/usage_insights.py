@@ -28,6 +28,7 @@ from .event_ledger import (
     EVENT_TEACHING_ASSET_UPSERTED,
     EventLedgerEntry,
 )
+from .models import utc_now as _utc_now
 
 DEFAULT_WINDOW_DAYS = 30
 MAX_WINDOW_DAYS = 365
@@ -81,10 +82,6 @@ def _parse_occurred_at(value: Any) -> datetime | None:
     if parsed.tzinfo is None:
         parsed = parsed.replace(tzinfo=timezone.utc)
     return parsed.astimezone(timezone.utc)
-
-
-def _utc_now() -> datetime:
-    return datetime.now(timezone.utc)
 
 
 def build_local_usage_insights(

@@ -4,7 +4,7 @@ Design rules (non-negotiable):
 
 - **Consent is stored durably and append-only audited**: every change goes into
   ``telemetry.json`` (capped history) and into the in-process event ledger, so
-  the audit trail always answerable "when did telemetry start and stop".
+  the audit trail is always answerable ("when did telemetry start and stop").
 - **The export is the only thing that ever leaves the machine**, and it carries
   coarse counters only: event-type names from the ledger's canonical list, a
   UTC day series, nothing else. ``payload_ref``/``audit_note``/scope values and
@@ -24,7 +24,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
-from ..core.event_ledger import ALL_EVENT_TYPES, EventLedgerService
+from .event_ledger import ALL_EVENT_TYPES, EventLedgerService
 
 SCHEMA = "trainer.telemetry.v1"
 CONSENT_SCHEMA = "trainer.telemetry-consent.v1"
@@ -62,8 +62,6 @@ class TelemetryService:
         self._state: dict[str, Any] = {"opted_in": False, "updated_at": None, "history": []}
         self._load()
 
-    # -- consent ------------------------------------------------------------
-
     def _load(self) -> None:
         try:
             raw = json.loads(self._path.read_text(encoding="utf-8"))
@@ -84,16 +82,10 @@ class TelemetryService:
 
     def _normalize_source(self, source: Any) -> str:
         text = str(source or "").strip().lower()
-        if _SOURCE_PATTERN.match(text):
-            return text
-        return "unspecified"
+        return text if _SOURCE_PATTERN.match(text) else "unspecified"
 
     def set_opt_in(self, opted_in: bool, *, source: str | None = None) -> dict[str, Any]:
-        """Record a consent change (append-only, audited, idempotent).
-
-        A no-op consent call does not extend the history: consent state only
-        changes when the answer changes.
-        """
+        """Record a consent change (append-only, audited, idempotent)."""
         normalized = bool(opted_in)
         token = self._normalize_source(source)
         if normalized == self._state["opted_in"]:
@@ -118,8 +110,6 @@ class TelemetryService:
             "consent_updated_at": self._state["updated_at"],
             "consent_changes": len(self._state["history"]),
         }
-
-    # -- aggregation --------------------------------------------------------
 
     def build_export(self, *, window_days: int = DEFAULT_WINDOW_DAYS) -> dict[str, Any]:
         """The exportable anonymous payload (or the empty opt-out payload)."""
@@ -162,10 +152,10 @@ class TelemetryService:
             by_event[event_type] = by_event.get(event_type, 0) + 1
             day = occurred.date().isoformat()
             day_counts[day] = day_counts.get(day, 0) + 1
-        daily = []
-        for offset in range(span):
-            day = (now - timedelta(days=span - 1 - offset)).date().isoformat()
-            daily.append({"date": day, "events": day_counts.get(day, 0)})
+        daily = [
+            {"date": (now - timedelta(days=span - 1 - offset)).date().isoformat(), "events": day_counts.get((now - timedelta(days=span - 1 - offset)).date().isoformat(), 0)}
+            for offset in range(span)
+        ]
         return {
             "schema": SCHEMA,
             "generated_at": generated_at,
@@ -176,3 +166,15 @@ class TelemetryService:
             "unknown_ledger_events_dropped": dropped,
             "total_events": sum(by_event.values()),
         }
+
+
+__all__ = [
+    "CONSENT_FILE_NAME",
+    "CONSENT_HISTORY_CAP",
+    "CONSENT_SCHEMA",
+    "DEFAULT_WINDOW_DAYS",
+    "MAX_WINDOW_DAYS",
+    "SCHEMA",
+    "TelemetryService",
+    "telemetry_export_schema",
+]

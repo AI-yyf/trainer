@@ -1075,7 +1075,7 @@ class CardsAndEvidenceCoordinator:
 
 
     def evidence_queue(self, workspace_id: str) -> EvidenceQueueSnapshot:
-        from .evidence_view import build_evidence_queue_snapshot
+        from ..training.evidence import build_evidence_queue_snapshot
 
         structured = self._memory._structured_for(workspace_id)
         items = list(structured._evidence_items.values())

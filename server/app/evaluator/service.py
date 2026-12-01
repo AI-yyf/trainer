@@ -12,6 +12,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, Callable, Literal, NamedTuple, Protocol
 
+from ..core.config import child_process_environment
 from ..core.models import (
     EvaluateCurrentFileRequest,
     EvaluateSnippetRequest,
@@ -19,9 +20,8 @@ from ..core.models import (
     EvaluationReport,
 )
 from ..core.models import TaskSpec as ApiTaskSpec
-from ..core.process_env import child_process_environment
 from ..core.workspace_live_identity import live_training_card_title
-from ..specs.models import RequirementItem, TaskSpec
+from ..training.specs import RequirementItem, TaskSpec
 from .check_cache import CHECK_RESULT_CACHE
 from .models import CheckCommand, CheckResult, CheckStatus, EvaluationRequest, SemanticReview
 from .models import EvaluationReport as LaneEvaluationReport

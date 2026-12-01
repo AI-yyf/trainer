@@ -19,6 +19,8 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 from typing import Any, Literal
 
+from ..core.models import utc_now
+
 ReliabilityPhase = Literal[
     "intent",
     "pending",
@@ -71,10 +73,6 @@ def busy_marker(workspace: dict[str, Any] | None) -> dict[str, Any] | None:
     if isinstance(marker, dict) and marker.get("busy") is True:
         return dict(marker)
     return None
-
-
-def utc_now() -> datetime:
-    return datetime.now(timezone.utc)
 
 
 def can_transition(current: str, nxt: str) -> bool:

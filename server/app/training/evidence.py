@@ -1,23 +1,38 @@
-"""One Evidence contract shared by AttemptStore, handoff and the memory queue.
+"""Unified evidence normalization, queue projection, and recall evidence recording.
 
-The three stores keep their existing persistence and lifecycle fields. This
-module is the single place that normalizes their trust vocabulary, result
-values, resource-version facts and identity fingerprint, so readers never
-have to interpret three subtly different evidence shapes.
+Folds ``evidence/contract.py``, ``memory/evidence_view.py``, and
+``training/recall_evidence.py`` into one cohesive training evidence module.
 """
 
 from __future__ import annotations
 
 import hashlib
+import logging
 import re
 from datetime import datetime
-from typing import Any, Iterable, Literal
+from typing import TYPE_CHECKING, Any, Iterable, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from ..core.models import EvidenceItem, TrainingCardCandidateSnapshot, utc_now_iso
-from ..training.assistance import normalize_assistance_level
-from ..training.handoff import EvidenceRecord
+from ..core.models import (
+    EvidenceItem,
+    EvidenceQueueSnapshot,
+    TrainingCardCandidateSnapshot,
+    utc_now_iso,
+)
+from ..core.workspace_scope_runtime import (
+    scope_evidence_items_to_workspace,
+    scope_evidence_queue_to_runtime_step,
+)
+from .assistance import fsrs_rating_for_outcome, normalize_assistance_level
+from .attempt_store import content_hash
+from .handoff import EvidenceRecord
+from .skill_projection import DELAYED_RECALL_MIN_DAYS
+
+if TYPE_CHECKING:
+    from ..api.runtime import TrainerRuntime
+
+logger = logging.getLogger(__name__)
 
 EvidenceSourceStore = Literal["attempt", "handoff", "memory"]
 EvidenceTrustLevel = Literal["self_reported", "model_review", "static_analysis", "controlled_check"]
@@ -27,13 +42,13 @@ EvidenceResult = Literal["passed", "failed", "partial", "unknown"]
 def pinned_card_resource(card: TrainingCardCandidateSnapshot | None) -> dict[str, Any]:
     resource_id = getattr(card, "resource_id", "")
     version_id = getattr(card, "resource_version_id", "")
-    content_hash = getattr(card, "resource_content_hash", "")
-    if not (resource_id and version_id and content_hash):
+    content_hash_val = getattr(card, "resource_content_hash", "")
+    if not (resource_id and version_id and content_hash_val):
         return {}
     return {
         "resource_id": resource_id,
         "resource_version_id": version_id,
-        "resource_content_hash": content_hash,
+        "resource_content_hash": content_hash_val,
         "resource_location": getattr(card, "resource_location", {}) or {},
     }
 
@@ -333,3 +348,136 @@ def finalize_unified_evidence(
         reverse=True,
     )
     return materialized[: max(1, min(int(limit), 200))]
+
+
+def build_evidence_queue_snapshot(
+    *,
+    items: list[EvidenceItem],
+    workspace_id: str,
+    recovered: dict[str, Any] | None,
+    recovered_runtime: bool,
+    current_plan_id: str = "",
+    current_stage_id: str = "",
+    current_step: str = "",
+) -> EvidenceQueueSnapshot:
+    pending = [
+        item
+        for item in items
+        if not item.adopted and not item.rejected_at and not item.deferred_at
+    ]
+    deferred = [
+        item
+        for item in items
+        if not item.adopted and not item.rejected_at and bool(item.deferred_at)
+    ]
+    adopted = [item for item in items if item.adopted]
+    rejected = [item for item in items if item.rejected_at]
+    scoped = scope_evidence_queue_to_runtime_step(
+        pending=scope_evidence_items_to_workspace(pending, workspace_id),
+        deferred=scope_evidence_items_to_workspace(deferred, workspace_id),
+        adopted=scope_evidence_items_to_workspace(adopted, workspace_id),
+        rejected=scope_evidence_items_to_workspace(rejected, workspace_id),
+        current_step=current_step,
+        recovered=recovered_runtime,
+        current_plan_id=current_plan_id,
+        current_stage_id=current_stage_id,
+    )
+    return EvidenceQueueSnapshot(
+        pending=list(scoped["pending"]),
+        deferred=list(scoped["deferred"]),
+        adopted=list(scoped["adopted"]),
+        rejected=list(scoped["rejected"]),
+        history=list(scoped["history"]),
+        unscoped=list(scoped.get("unscoped", [])),
+        total_count=len(items),
+    )
+
+
+def recall_rating_for(correct: bool, assistance_level: str) -> str:
+    """Map the observed recall to an FSRS grade, never to independent by default."""
+    return fsrs_rating_for_outcome(correct, assistance_level)
+
+
+def record_recall_evidence(
+    runtime: "TrainerRuntime",
+    *,
+    workspace_id: str,
+    card_id: str,
+    correct: bool,
+    source: str,
+    answer_mode: str = "",
+    detail: str = "",
+    assistance_level: str = "independent",
+    immediate_dimension: str = "comprehension",
+    allow_missing_card: bool = False,
+) -> dict[str, Any] | None:
+    """Persist one answered recall as capability evidence without a parallel store."""
+    workspace = str(workspace_id or "").strip()
+    card = str(card_id or "").strip()
+    if not workspace or not card:
+        return None
+    store = getattr(runtime, "attempt_store", None)
+    memory = getattr(runtime, "memory_service", None)
+    if store is None or memory is None:
+        return None
+    canonical_assistance = normalize_assistance_level(assistance_level)
+    card_record = memory.get_card(workspace, card)
+    scheduled: dict[str, Any] | None = None
+    rating = recall_rating_for(correct, canonical_assistance)
+    if card_record is None:
+        if not allow_missing_card:
+            return None
+        scheduled = None
+    else:
+        try:
+            scheduled = memory.schedule_training_card_recall(
+                workspace,
+                training_card_id=card,
+                passed=correct,
+                rating=rating,
+            )
+        except (RuntimeError, TypeError, ValueError):
+            logger.warning("recall FSRS scheduling failed", exc_info=True)
+    try:
+        delay_days = max(0.0, float((scheduled or {}).get("elapsed_days") or 0.0))
+    except (TypeError, ValueError):
+        delay_days = 0.0
+    delayed = delay_days >= DELAYED_RECALL_MIN_DAYS
+    dimension = "delayed_recall" if delayed else immediate_dimension
+    evidence_kind = "recall" if dimension == "delayed_recall" else f"{source}_check"
+    answer_hash = content_hash(
+        f"recall|{workspace}|{card}|{source}|{answer_mode}|{delay_days:.4f}|{utc_now_iso()}"
+    )
+    attempt = store.start_recall_attempt(
+        workspace_id=workspace,
+        card_id=card,
+        assistance_level=canonical_assistance,
+    )
+    evidence = store.record_evidence(
+        attempt_id=attempt["attempt_id"],
+        caller_workspace_id=workspace,
+        artifact_hash=answer_hash,
+        result="passed" if correct else "failed",
+        trust_level="controlled_check",
+        runner_version=f"trainer-{source}",
+        execution_location="session",
+        dimension=dimension,
+        evidence_kind=evidence_kind,
+        recall_delay_days=delay_days if dimension == "delayed_recall" else None,
+        recall_rating=rating,
+        failure_reason=None if correct else (detail or "The recall answer did not match the answer key."),
+        **pinned_card_resource(card_record),
+    )
+    if evidence is None:
+        return None
+    from ..api.training_skill_evidence import persist_skill_projection
+
+    persist_skill_projection(runtime, workspace, attempt["attempt_id"])
+    return {
+        "evidence_id": evidence.get("evidence_id"),
+        "dimension": dimension,
+        "delay_days": round(delay_days, 4),
+        "delayed_recall": delayed,
+        "rating": rating,
+        "scheduled": scheduled,
+    }

@@ -43,7 +43,7 @@ from ..resources.preview import (
     get_structured_preview_markdown,
 )
 from . import operations as ops
-from .constants import TRAINER_SANDBOX_MANAGED_ROOTS
+from .operations import TRAINER_SANDBOX_MANAGED_ROOTS
 
 if TYPE_CHECKING:
     from ..core.event_ledger import EventLedgerService
