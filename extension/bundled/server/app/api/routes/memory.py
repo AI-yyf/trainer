@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Any
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from ...core.models import (
@@ -17,8 +17,23 @@ from ...core.models import (
     UserProfile,
     WorkbenchSnapshot,
 )
+from ...core.telemetry import (
+    MAX_WINDOW_DAYS as TELEMETRY_MAX_WINDOW_DAYS,
+)
+from ...core.telemetry import (
+    TelemetryService,
+)
+from ...core.usage_insights import (
+    DEFAULT_WINDOW_DAYS as USAGE_DEFAULT_WINDOW_DAYS,
+)
+from ...core.usage_insights import (
+    MAX_WINDOW_DAYS as USAGE_MAX_WINDOW_DAYS,
+)
+from ...core.usage_insights import (
+    build_local_usage_insights,
+)
 from ...learner_state import collect_unified_evidence
-from ...memory.proactive_budget import decide_proactive_timing, evaluate_proactive_opportunity
+from ...memory.proactive_review import decide_proactive_timing, evaluate_proactive_opportunity
 from ..domains.session_snapshot import current_snapshot
 from ..domains.state import DomainState, turn_memory_snapshot
 from ..domains.training import effective_response_language
@@ -387,5 +402,45 @@ def build_memory_router(runtime: TrainerRuntime, domain: DomainState) -> APIRout
             "concept": timing.concept,
         }
         return payload
+
+    def _telemetry_service() -> TelemetryService:
+        service = getattr(runtime, "telemetry_service", None)
+        if not isinstance(service, TelemetryService):
+            raise HTTPException(
+                status_code=503,
+                detail="Telemetry service is not wired on this runtime.",
+            )
+        return service
+
+    @router.get("/insights/local-usage")
+    def local_usage(
+        window_days: int = Query(
+            default=USAGE_DEFAULT_WINDOW_DAYS, ge=1, le=USAGE_MAX_WINDOW_DAYS
+        ),
+    ) -> dict[str, object]:
+        ledger = getattr(runtime, "event_ledger", None)
+        if ledger is None:
+            entries = []
+        elif hasattr(ledger, "effective_entries"):
+            entries = ledger.effective_entries()
+        else:
+            entries = ledger.all_entries()
+        return build_local_usage_insights(entries, window_days=window_days)
+
+    @router.get("/telemetry/status")
+    def telemetry_status() -> dict[str, Any]:
+        return _telemetry_service().status()
+
+    @router.post("/telemetry/consent")
+    def telemetry_consent(payload: dict[str, Any]) -> dict[str, Any]:
+        return _telemetry_service().set_opt_in(
+            bool(payload.get("opt_in", False)), source=payload.get("source")
+        )
+
+    @router.get("/telemetry/export")
+    def telemetry_export(
+        window_days: int = Query(default=7, ge=1, le=TELEMETRY_MAX_WINDOW_DAYS),
+    ) -> dict[str, Any]:
+        return _telemetry_service().build_export(window_days=window_days)
 
     return router

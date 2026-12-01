@@ -6,16 +6,48 @@ from datetime import datetime, timedelta
 from enum import Enum
 from typing import Literal
 
-from ..core.models import LearningPlan, ReviewQueueItem
+from ..core.models import LearningPlan, ReviewQueueAction, ReviewQueueItem
 from ..core.workspace_scope_runtime import (
     PLAN_RUNTIME_KEY,
     live_coach_stage_label,
     select_plan_runtime_for_scope,
 )
-from .chat_review_bridge import normalize_review_concept_key
 from .models import MasteryRecord, ProgressRecord, ReflectionRecord, WeaknessRecord, utc_now
 from .models import MemorySnapshot as LaneMemorySnapshot
-from .review_intervention import curate_review_items, derive_review_budget
+from .proactive_review import (
+    curate_review_items,
+    derive_review_budget,
+    normalize_review_concept_key,
+)
+
+
+def visible_review_queue_items(
+    items: list[ReviewQueueItem],
+    actions: list[ReviewQueueAction],
+    weaknesses: dict[str, WeaknessRecord],
+    *,
+    now: datetime,
+) -> list[ReviewQueueItem]:
+    """Honor durable queue decisions without hiding a later observed failure."""
+    latest = {action.concept.strip(): action for action in actions}
+    deferred: set[str] = set()
+    for concept, action in latest.items():
+        if action.action not in {"snooze", "skip", "done"} or not action.next_review_at:
+            continue
+        try:
+            deadline = datetime.fromisoformat(action.next_review_at)
+            recorded_at = datetime.fromisoformat(action.created_at)
+        except ValueError:
+            # Legacy records with an invalid timestamp remain visible for recovery.
+            continue
+        if deadline.tzinfo is None or recorded_at.tzinfo is None:
+            continue
+        weakness = weaknesses.get(concept)
+        if weakness and weakness.updated_at.tzinfo and weakness.updated_at > recorded_at:
+            continue
+        if deadline > now:
+            deferred.add(concept)
+    return [item for item in items if item.concept.strip() not in deferred]
 
 ReviewQueueSource = Literal["weakness", "mastery", "reflection", "plan"]
 ReviewQueueSeverity = Literal["low", "medium", "high"]

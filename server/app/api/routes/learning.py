@@ -7,7 +7,6 @@ from uuid import uuid4
 from fastapi import APIRouter, HTTPException
 
 from ...core.models import TeachingKnowledgeAsset
-from ...evidence.contract import pinned_card_resource
 from ...pedagogy.stage_material_composer import (
     StageMaterialComposer,
     collect_research_hints,
@@ -15,6 +14,7 @@ from ...pedagogy.stage_material_composer import (
     stage_material_payload,
     stage_material_state,
 )
+from ...training.evidence import pinned_card_resource
 from ...training.reliability import busy_marker
 from ...workspace.remote_identity import validate_remote_verification_artifact
 from ..domains.session_snapshot import current_snapshot

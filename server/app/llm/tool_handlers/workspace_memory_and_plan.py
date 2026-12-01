@@ -140,7 +140,7 @@ async def _handle_web_search(context: ToolContext, args: dict[str, Any]) -> dict
     fetch_excerpts = args.get("fetch_excerpts", True) is not False
 
     from ...network_fetch import ControlledFetchError
-    from ...research.web_search import WebSearchClient
+    from ...resources.web_research import WebSearchClient
 
     client = WebSearchClient(network_enabled=True, timeout=12)
     try:
@@ -241,7 +241,7 @@ async def _handle_fetch_web_page(context: ToolContext, args: dict[str, Any]) -> 
         max_chars = 6000
 
     from ...network_fetch import ControlledFetchError
-    from ...research.web_search import WebSearchClient
+    from ...resources.web_research import WebSearchClient
 
     client = WebSearchClient(network_enabled=True, timeout=15)
     try:
@@ -1626,7 +1626,7 @@ async def _handle_search_academic_papers(
         limit = 5
     include_github = args.get("include_github", False) is True
 
-    from ...research.web_search import WebSearchClient
+    from ...resources.web_research import WebSearchClient
 
     client = WebSearchClient(network_enabled=True, timeout=12)
     try:

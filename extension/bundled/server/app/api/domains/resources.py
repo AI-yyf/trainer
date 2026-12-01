@@ -28,14 +28,12 @@ from .._helpers import (
     prefers_chinese,
 )
 from .common import (
+    GUIDED_SEQUENCE_SCENARIOS,
     active_plan_stage,
     build_resume_thread_text,
     fresh_lane_keeps_review_signals,
     normalize_focus_candidate,
     redact_training_fact_text,
-)
-from .constants import (
-    GUIDED_SEQUENCE_SCENARIOS,
 )
 from .guided_focus import (
     canonical_resource_view_terms,

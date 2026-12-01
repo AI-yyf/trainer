@@ -9,6 +9,7 @@ import secrets
 import struct
 import zlib
 from dataclasses import dataclass
+from typing import Any
 
 VISION_PROBE_VERSION = "random-grid-v2"
 
@@ -98,3 +99,16 @@ def build_vision_challenge() -> VisionChallenge:
         + _chunk(b"IEND", b"")
     )
     return VisionChallenge("data:image/png;base64," + base64.b64encode(png).decode(), expected)
+
+
+def openai_responses_input_image_parts(*, prompt: str, image_url: str) -> list[dict[str, Any]]:
+    """Build the canonical Responses message content for a vision input."""
+    return [
+        {
+            "role": "user",
+            "content": [
+                {"type": "input_text", "text": prompt},
+                {"type": "input_image", "image_url": image_url},
+            ],
+        }
+    ]

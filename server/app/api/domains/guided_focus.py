@@ -7,6 +7,7 @@ import re
 from dataclasses import asdict, is_dataclass
 
 from ...core.models import (
+    CLAUSE_END_PATTERN,
     AffectState,
     ImplementationGuide,
     LearnerState,
@@ -22,7 +23,6 @@ from ...core.models import (
     ToneDecision,
     WorkbenchSnapshot,
 )
-from ...core.text_boundaries import CLAUSE_END_PATTERN
 from ...core.workspace_runtime_checkpoints import coach_focus_runtime_from_snapshot
 from ...core.workspace_snapshot_overlay import (
     live_plan_lane_copy,

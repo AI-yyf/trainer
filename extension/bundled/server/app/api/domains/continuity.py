@@ -192,10 +192,7 @@ def resolve_relationship_and_topic_state(
 
     first_turn_priority = ""
     if relationship_stage == "intake":
-        if onboarding_scenario and snapshot is not None:
-            first_turn_priority = "orient, reassure, clarify learner goal and choose one coaching lane"
-        else:
-            first_turn_priority = "orient, reassure, clarify learner goal and choose one coaching lane"
+        first_turn_priority = "orient, reassure, clarify learner goal and choose one coaching lane"
     elif fresh_lane:
         if resource_fresh_lane:
             first_turn_priority = (

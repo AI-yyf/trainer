@@ -951,7 +951,8 @@ def _parse_extracted_memory_candidates(raw_text: str) -> list[dict[str, Any]]:
     candidate_json = match.group(0) if match else text
     try:
         parsed = json.loads(candidate_json)
-    except Exception:
+    except Exception as exc:
+        logger.debug("Failed parsing extracted memory candidates JSON: %s", exc)
         return []
     if not isinstance(parsed, list):
         return []
@@ -1036,7 +1037,8 @@ async def _default_llm_memory_extraction(
     try:
         if cred_fn() is not True:
             return None
-    except Exception:
+    except Exception as exc:
+        logger.debug("Provider credential probe failed in memory extraction hook: %s", exc)
         return None
 
     if len(_RECENT_EXTRACTED_TURN_DIGESTS) > 256:

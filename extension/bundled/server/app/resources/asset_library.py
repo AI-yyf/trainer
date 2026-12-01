@@ -27,7 +27,7 @@ from ..core.models import (
     utc_now_iso,
 )
 from ..db.repository import TrainerRepository
-from .asset_governance import AssetGovernanceOperation, evaluate_asset_governance
+from .governance import AssetGovernanceOperation, evaluate_asset_governance
 
 
 class AssetLibraryError(ValueError):

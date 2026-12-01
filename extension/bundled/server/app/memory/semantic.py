@@ -365,3 +365,26 @@ class SemanticMemory:
 
 def _match_metadata(actual: dict[str, Any], expected: dict[str, Any]) -> bool:
     return all(actual.get(key) == value for key, value in expected.items())
+
+
+class SemanticMemoryService(SemanticMemory):
+    def __init__(
+        self,
+        storage_path: Path | str | None = None,
+        *,
+        collection_name: str = "trainer_memory",
+    ) -> None:
+        super().__init__(
+            storage_path=storage_path,
+            collection_name=collection_name,
+        )
+
+    def search(
+        self,
+        text: str,
+        limit: int = 5,
+        metadata_filter: dict[str, Any] | None = None,
+        *,
+        top_k: int | None = None,
+    ) -> list[SearchHit]:
+        return self.search_hits(text, top_k=top_k if top_k is not None else limit, metadata_filter=metadata_filter)

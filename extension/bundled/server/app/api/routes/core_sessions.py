@@ -24,7 +24,7 @@ from ...core.workspace_state_projector import resolve_and_apply_workspace_projec
 from ...llm.provider_service import ProviderService
 from ...resources.research_brief import preparation_requested
 from .._helpers import localized_text
-from ..domains.coach_context import resolve_coach_turn, with_runtime_coach_context
+from ..domains.coach_context import with_runtime_coach_context
 from ..domains.common import describe_request_attachment_delivery
 from ..domains.guided_focus import repair_guided_lane_memory_snapshot_for_response
 from ..domains.provider_recovery import (
@@ -45,6 +45,8 @@ from ..domains.session_turn import (
     build_session_response,
     execute_turn,
     persist_and_build_coach_turn,
+    prepare_request_defaults_and_profile,
+    resolve_and_prepare_coach_turn,
     run_agentic_coach_attempt,
 )
 from ..domains.state import CoachTurnPayload, scoped_turn_memory_cache, turn_memory_snapshot
@@ -61,15 +63,6 @@ from ..domains.stream_ops import (
 from ..domains.training import (
     effective_response_language,
     persist_requested_response_language,
-    profile_with_teaching_style,
-    request_with_workspace_defaults,
-    resolved_profile,
-    workspace_preferences,
-)
-from ..domains.training_activation import (
-    build_guided_training_visible_fallback,
-    guarantee_guided_learn_first_training_card,
-    should_bypass_agent_loop_for_guided_training,
 )
 from ..domains.turn_metadata import (
     apply_guided_training_visible_fallback,
@@ -98,7 +91,6 @@ from ..router_support import (
     _normalize_resource_turn_request,
     _resolve_agent_loop_enabled,
     _workspace_snapshot_from_payload,
-    register_request_workspace_path,
 )
 from ..routes.resources import PrepareResearchTurn
 from ..runtime import SessionState, TrainerRuntime
@@ -446,19 +438,11 @@ async def _run_session_message_scoped(
     state: SessionState,
     finish_session_response: Callable[[dict[str, object]], dict[str, object]],
 ) -> object:
-    register_request_workspace_path(runtime, state.workspace_id, payload, request)
-    profile = resolved_profile(runtime, state.workspace_id)
-    raw_requested_answer_mode = str(
-        payload.get("answer_mode") or payload.get("answerMode") or ""
-    ).strip()
-    saved_answer_mode = str(workspace_preferences(runtime, workspace_id).get("answer_mode") or "").strip()
-    request = request_with_workspace_defaults(
-        runtime,
-        request,
-        workspace_id=workspace_id,
-        profile=profile,
+    request, profile, raw_requested_answer_mode, saved_answer_mode = (
+        prepare_request_defaults_and_profile(
+            runtime, request, payload, workspace_id=state.workspace_id
+        )
     )
-    profile = profile_with_teaching_style(profile, request.teaching_style)
 
     turn_rt = TurnRuntime(runtime, core)
     coaching_service = turn_rt.resolve_coaching_service(
@@ -532,53 +516,20 @@ async def _run_session_message_scoped(
         bool,
         dict[str, str] | None,
     ]:
-        resolved_turn: CoachTurnPayload = resolve_coach_turn(
-            core.domain,
-            state=state,
-            profile=profile,
-            request=request,
-            message=request.message,
-            coaching_service=coaching_service,
-            current_task=state.snapshot.current_task,
-            current_plan=state.snapshot.plan,
-            current_evaluation=state.snapshot.evaluation,
+        resolved_turn, resolved_scenario, prefers_local, local_reply = (
+            resolve_and_prepare_coach_turn(
+                core.domain,
+                state=state,
+                profile=profile,
+                request=request,
+                coaching_service=coaching_service,
+                raw_requested_answer_mode=raw_requested_answer_mode,
+                saved_answer_mode=saved_answer_mode,
+            )
         )
-        resolved_scenario = str(resolved_turn.get("scenario") or "general")
-        if guarantee_guided_learn_first_training_card(
-            runtime,
-            workspace_id=state.workspace_id,
-            scenario=str(resolved_turn["scenario"] or ""),
-            message=request.message,
-            current_file=request.current_file,
-            response_language=request.response_language,
-            active_thread=state.snapshot.memory.active_thread,
-            requested_answer_mode=raw_requested_answer_mode,
-            saved_answer_mode=saved_answer_mode,
-            profile=profile,
-        ):
-            state.snapshot.memory = turn_memory_snapshot(runtime, state.workspace_id, refresh=True)
         res_events = auto_resource_lookup_tool_events(
             dict(resolved_turn["coach_context"]),
             request.message,
-        )
-        prefers_local = should_bypass_agent_loop_for_guided_training(
-            runtime,
-            workspace_id=state.workspace_id,
-            scenario=str(resolved_turn["scenario"] or resolved_scenario),
-            message=request.message,
-            active_view=request.active_view,
-            requested_answer_mode=raw_requested_answer_mode,
-            saved_answer_mode=saved_answer_mode,
-            profile=profile,
-        )
-        local_reply = (
-            build_guided_training_visible_fallback(
-                runtime,
-                workspace_id=state.workspace_id,
-                response_language=request.response_language,
-            )
-            if prefers_local
-            else None
         )
         return resolved_turn, resolved_scenario, res_events, prefers_local, local_reply
 

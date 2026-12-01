@@ -17,6 +17,12 @@ from ...core.models import (
     UserProfile,
     WorkbenchSnapshot,
 )
+from ...core.telemetry import (
+    MAX_WINDOW_DAYS as TELEMETRY_MAX_WINDOW_DAYS,
+)
+from ...core.telemetry import (
+    TelemetryService,
+)
 from ...core.usage_insights import (
     DEFAULT_WINDOW_DAYS as USAGE_DEFAULT_WINDOW_DAYS,
 )
@@ -27,13 +33,7 @@ from ...core.usage_insights import (
     build_local_usage_insights,
 )
 from ...learner_state import collect_unified_evidence
-from ...memory.proactive_budget import decide_proactive_timing, evaluate_proactive_opportunity
-from ...telemetry.service import (
-    MAX_WINDOW_DAYS as TELEMETRY_MAX_WINDOW_DAYS,
-)
-from ...telemetry.service import (
-    TelemetryService,
-)
+from ...memory.proactive_review import decide_proactive_timing, evaluate_proactive_opportunity
 from ..domains.session_snapshot import current_snapshot
 from ..domains.state import DomainState, turn_memory_snapshot
 from ..domains.training import effective_response_language

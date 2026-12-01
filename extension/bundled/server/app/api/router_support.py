@@ -34,7 +34,7 @@ from ..learner_state import learner_memory_snapshot
 from ..llm.provider_service import (
     ProviderService,
 )
-from ..memory.note_request import message_requests_lecture_note_save
+from ..memory.turn_memory import message_requests_lecture_note_save
 from ..resources.research_brief import preparation_requested
 from .runtime import TrainerRuntime
 
@@ -601,7 +601,7 @@ def _resolve_agent_loop_enabled(
     ):
         return True
     if not provider_supports_tools and _provider_can_attempt_autonomous_tools(coaching_service):
-        from ..pedagogy.smalltalk import is_exploratory_or_research_query
+        from ..pedagogy.turn_decision import is_exploratory_or_research_query
 
         if is_exploratory_or_research_query(message_text) or _message_requests_single_composer_truth_or_note(
             message_text
@@ -675,7 +675,7 @@ def _provider_can_attempt_autonomous_tools(coaching_service: ProviderService) ->
 
 def _message_benefits_from_autonomous_tools(message: str) -> bool:
     """Enable read-only workspace/web tools for exploratory, codebase, and research turns."""
-    from ..pedagogy.smalltalk import (
+    from ..pedagogy.turn_decision import (
         is_casual_greeting_or_smalltalk,
         is_exploratory_or_research_query,
     )

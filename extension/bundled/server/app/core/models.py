@@ -1,7 +1,13 @@
 from __future__ import annotations
 
 from .model_domains.foundations_and_provider import (
+    CLAUSE_END_PATTERN as CLAUSE_END_PATTERN,
+)
+from .model_domains.foundations_and_provider import (
     RESOURCE_TRAINING_BLOCKING_QUALITY_FLAGS as RESOURCE_TRAINING_BLOCKING_QUALITY_FLAGS,
+)
+from .model_domains.foundations_and_provider import (
+    SENTENCE_END_PATTERN as SENTENCE_END_PATTERN,
 )
 from .model_domains.foundations_and_provider import (
     AssetLink as AssetLink,
@@ -227,6 +233,9 @@ from .model_domains.foundations_and_provider import (
 )
 from .model_domains.foundations_and_provider import (
     derive_resource_trust_state as derive_resource_trust_state,
+)
+from .model_domains.foundations_and_provider import (
+    utc_now as utc_now,
 )
 from .model_domains.foundations_and_provider import (
     utc_now_iso as utc_now_iso,

@@ -5,8 +5,8 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
-from ..evidence.contract import pinned_card_resource
 from ..training.attempt_store import content_hash
+from ..training.evidence import pinned_card_resource
 from ..training.skill_projection import (
     DIMENSION_REGISTRY,
     project_skills,

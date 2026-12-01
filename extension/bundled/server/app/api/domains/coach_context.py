@@ -23,13 +23,16 @@ from ...llm.provider_service import (
     ProviderService,
 )
 from ...llm.training_review_context import active_training_review, apply_training_review_context
-from ...memory.conversation_feedback import explanation_feedback
-from ...memory.note_request import (
+from ...memory.proactive_review import (
+    decide_proactive_timing,
+    derive_review_budget,
+    match_diagnostic_to_weakness,
+)
+from ...memory.turn_memory import (
+    explanation_feedback,
     message_requests_explicit_learning_note,
     message_requests_lecture_note_save,
 )
-from ...memory.proactive_budget import decide_proactive_timing, match_diagnostic_to_weakness
-from ...memory.review_intervention import derive_review_budget
 from ...pedagogy.productivity import (
     assess_conversation_productivity,
     recent_ledger_learning_output,
@@ -52,7 +55,7 @@ from ..coach_text_sanitizer import strip_visible_next_step_prefix
 from ..router_support import (
     _stamp_library_sandbox_work,
 )
-from ..training_return_feedback import completed_return_feedback
+from ..training_card_identity import completed_return_feedback
 from .common import (
     active_plan_stage,
     first_look_recommended_next_from_snapshot,
@@ -62,6 +65,7 @@ from .common import (
     structured_suggested_actions,
 )
 from .continuity import (
+    _extract_global_profile_and_maturity,
     _has_synthetic_due_reviews,
     _strategy_preference_summary_from_memory,
     resolve_relationship_and_topic_state,
@@ -153,41 +157,6 @@ def _dump_model_or_dict(value: Any) -> dict[str, Any] | None:
             if isinstance(dumped, dict):
                 return dumped
     return None
-
-
-def _extract_global_profile_and_maturity(
-    runtime: Any,
-    memory: Any,
-    snapshot: WorkbenchSnapshot | None,
-) -> tuple[Any, Any]:
-    global_profile = (
-        getattr(memory, "global_user_profile", None)
-        or (getattr(snapshot, "global_user_profile", None) if snapshot is not None else None)
-    )
-    maturity = (
-        getattr(memory, "user_relationship_maturity", None)
-        or (
-            getattr(snapshot, "user_relationship_maturity", None)
-            if snapshot is not None
-            else None
-        )
-    )
-    memory_service = getattr(runtime, "memory_service", None) if runtime is not None else None
-    if global_profile is None and memory_service is not None:
-        gp_fn = getattr(memory_service, "global_user_profile", None)
-        if callable(gp_fn):
-            try:
-                global_profile = gp_fn()
-            except Exception:
-                global_profile = None
-    if maturity is None and memory_service is not None:
-        rm_fn = getattr(memory_service, "user_relationship_maturity", None)
-        if callable(rm_fn):
-            try:
-                maturity = rm_fn()
-            except Exception:
-                maturity = None
-    return global_profile, maturity
 
 
 def resolve_continuity_prompt_inputs(

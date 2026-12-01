@@ -11,7 +11,7 @@ import shutil
 import subprocess
 from dataclasses import dataclass, field
 
-from ..core.process_env import child_process_environment
+from ..core.config import child_process_environment
 
 
 @dataclass(slots=True)

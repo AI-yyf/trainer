@@ -41,7 +41,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
-from ..core.process_env import child_process_environment
+from ..core.config import child_process_environment
 
 if TYPE_CHECKING:
     from .tools import ToolContext, ToolDefinition

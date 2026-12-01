@@ -23,6 +23,7 @@ from ..core.models import (
     WorkbenchSnapshot,
     utc_now_iso,
 )
+from ..core.telemetry import TelemetryService
 from ..core.workspace_live_identity import (
     is_formal_plan_live_for_fill as leftover_formal_plan_is_live_for_fill,
 )
@@ -37,23 +38,21 @@ from ..llm.provider_service import ProviderService
 from ..memory.service import MemoryService
 from ..pedagogy.service import PedagogyService
 from ..planner.service import PlannerService
-from ..research.service import ResearchOrchestratorService
 from ..resources.service import ResourceService
 from ..resources.versioning import ResourceVersionStore
-from ..specs.service import SpecService
-from ..telemetry.service import TelemetryService
+from ..resources.web_research import WebResearchService
 from ..training.attempt_store import AttemptStore
 from ..training.card_generator import CardGenerationService
 from ..training.card_router import CardRouterService
 from ..training.plan_revision import PlanRevisionStore
+from ..training.specs import SpecService
 from ..workspace.adoption_index import ProjectAdoptionIndexService, ProjectAdoptionJobRecord
 from ..workspace.authority import PermissionLevel, WorkspaceAuthority
 from ..workspace.provisioning import ProjectProvisioningService
 from ..workspace.remote_identity import RemoteProjectIdentity
+from . import runtime_provider_cache as _provider_cache
+from . import runtime_resource_organizer as _resource_organizer
 from .domains.state import turn_memory_snapshot
-from .runtime_provider_cache import (
-    RuntimeProviderCacheMixin,
-)
 from .runtime_provider_cache import (
     _capability_cache_key_matches_transport as _capability_cache_key_matches_transport,
 )
@@ -72,13 +71,9 @@ from .runtime_provider_cache import (
 from .runtime_resource_organizer import (
     BACKGROUND_ORGANIZER_DEBOUNCE_SECONDS as BACKGROUND_ORGANIZER_DEBOUNCE_SECONDS,
 )
-from .runtime_resource_organizer import (
-    RuntimeResourceOrganizerMixin,
-)
 
 if TYPE_CHECKING:
     from ..browser_bridge import BrowserBridgeService
-    from ..db.research_repository import ResearchRepository
     from ..sandbox.service import SandboxService
 
 logger = logging.getLogger("trainer.runtime")
@@ -252,7 +247,7 @@ class BoundedSessionDict(dict[str, SessionState]):
                     self._on_evict(victim)
 
 @dataclass
-class TrainerRuntime(RuntimeProviderCacheMixin, RuntimeResourceOrganizerMixin):
+class TrainerRuntime:
     repository: TrainerRepository
     provider_service: ProviderService
     planner_service: PlannerService
@@ -266,10 +261,8 @@ class TrainerRuntime(RuntimeProviderCacheMixin, RuntimeResourceOrganizerMixin):
     attempt_store: AttemptStore | None = None
     plan_revision_store: PlanRevisionStore | None = None
     resource_version_store: ResourceVersionStore | None = None
-    research_repository: ResearchRepository | None = None
-    research_service: ResearchOrchestratorService = field(
-        default_factory=ResearchOrchestratorService
-    )
+    research_database_path: Path | None = None
+    research_service: WebResearchService = field(default_factory=WebResearchService)
     research_network_fetch_enabled: bool = False
     sessions: dict[str, SessionState] = field(default_factory=dict)
     #: The provider the UI host last used for each workspace, in memory only.
@@ -571,10 +564,15 @@ class TrainerRuntime(RuntimeProviderCacheMixin, RuntimeResourceOrganizerMixin):
                 config=self.provider_config,
                 api_key=self.provider_api_key,
             )
-        if self.research_repository is not None:
-            self.research_service = ResearchOrchestratorService(
-                repository=self.research_repository,
+        if self.research_database_path is not None:
+            self.research_service = WebResearchService(
+                database_path=self.research_database_path,
                 network_enabled=self.research_network_fetch_enabled,
+            )
+        elif self.research_network_fetch_enabled and not self.research_service.network_enabled:
+            self.research_service = WebResearchService(
+                database_path=getattr(self.research_service, "database_path", None),
+                network_enabled=True,
             )
         if self.project_provisioning_service is None:
             self.project_provisioning_service = ProjectProvisioningService(
@@ -1533,7 +1531,8 @@ class TrainerRuntime(RuntimeProviderCacheMixin, RuntimeResourceOrganizerMixin):
         semantic = getattr(self.resource_service, "semantic_memory", None)
         qdrant_path = getattr(semantic, "storage_path", None) or (data_dir / "qdrant")
         research_db_path = (
-            getattr(self.research_repository, "database_path", None)
+            getattr(self.research_service, "database_path", None)
+            or self.research_database_path
             or (data_dir / "research.db")
         )
         cost_ledger_dir = (
@@ -1646,3 +1645,88 @@ class TrainerRuntime(RuntimeProviderCacheMixin, RuntimeResourceOrganizerMixin):
             if candidate:
                 return candidate
         return None
+
+    # --- Provider cache & capability delegation (runtime_provider_cache.py) ---
+
+    PROVIDER_TEST_EVIDENCE_MAX_AGE_SECONDS = _provider_cache.PROVIDER_TEST_EVIDENCE_MAX_AGE_SECONDS
+
+    def overlay_last_test_on_service(self, provider_service: ProviderService) -> ProviderService:
+        return _provider_cache.overlay_last_test_on_service(self, provider_service)
+
+    def provider_service_for(
+        self, provider_config: Any, api_key: str | None
+    ) -> ProviderService:
+        return _provider_cache.provider_service_for(self, provider_config, api_key)
+
+    def remember_workspace_provider(
+        self, workspace_id: str | None, provider_config: Any, api_key: str | None
+    ) -> None:
+        _provider_cache.remember_workspace_provider(self, workspace_id, provider_config, api_key)
+
+    def workspace_provider_service(self, workspace_id: str | None) -> ProviderService | None:
+        return _provider_cache.workspace_provider_service(self, workspace_id)
+
+    def remember_provider_capability_test(
+        self, provider_config: Any, api_key: str | None, result: Any
+    ) -> None:
+        _provider_cache.remember_provider_capability_test(self, provider_config, api_key, result)
+
+    def mark_provider_live_turn_succeeded(self, provider_service: ProviderService) -> None:
+        _provider_cache.mark_provider_live_turn_succeeded(self, provider_service)
+
+    def adopt_request_provider_evidence(
+        self, request: Any, provider_service: ProviderService
+    ) -> None:
+        _provider_cache.adopt_request_provider_evidence(self, request, provider_service)
+
+    def hydrate_provider_capability_cache(self) -> None:
+        _provider_cache.hydrate_provider_capability_cache(self)
+
+    def rehydrate_last_test(
+        self,
+        provider_config: Any,
+        api_key: str | None,
+        *,
+        last_test: dict[str, Any] | None = None,
+        workspace_id: str | None = None,
+    ) -> None:
+        _provider_cache.rehydrate_last_test(
+            self, provider_config, api_key, last_test=last_test, workspace_id=workspace_id
+        )
+
+    def provider_capability_state_for(self, provider_service: ProviderService, name: str) -> str:
+        return _provider_cache.provider_capability_state_for(self, provider_service, name)
+
+    def provider_connection_verified(self, provider_service: ProviderService) -> bool:
+        return _provider_cache.provider_connection_verified(self, provider_service)
+
+    # --- Background resource organizer delegation (runtime_resource_organizer.py) ---
+
+    def postprocess_indexed_resource(
+        self, workspace_id: str, indexed: Any, *, refresh_sessions: bool = True
+    ) -> tuple[Any, dict[str, Any]]:
+        return _resource_organizer.postprocess_indexed_resource(
+            self, workspace_id, indexed, refresh_sessions=refresh_sessions
+        )
+
+    async def run_background_resource_organizer(self) -> None:
+        await _resource_organizer.run_background_resource_organizer(self)
+
+    async def organize_pending_resources_once(self) -> int:
+        return await _resource_organizer.organize_pending_resources_once(self)
+
+    def bind_organizer_loop(self, loop: asyncio.AbstractEventLoop) -> None:
+        _resource_organizer.bind_organizer_loop(self, loop)
+
+    def request_resource_digestion(self, workspace_id: str, resource_ids: list[str]) -> None:
+        _resource_organizer.request_resource_digestion(self, workspace_id, resource_ids)
+
+    async def digest_resource_for_teaching(
+        self, workspace_id: str, resource_id: str
+    ) -> dict[str, object] | None:
+        return await _resource_organizer.digest_resource_for_teaching(
+            self, workspace_id, resource_id
+        )
+
+    def request_organizer_sweep(self) -> None:
+        _resource_organizer.request_organizer_sweep(self)

@@ -23,13 +23,16 @@ from ...llm.provider_service import (
     ProviderService,
 )
 from ...llm.training_review_context import active_training_review, apply_training_review_context
-from ...memory.conversation_feedback import explanation_feedback
-from ...memory.note_request import (
+from ...memory.proactive_review import (
+    decide_proactive_timing,
+    derive_review_budget,
+    match_diagnostic_to_weakness,
+)
+from ...memory.turn_memory import (
+    explanation_feedback,
     message_requests_explicit_learning_note,
     message_requests_lecture_note_save,
 )
-from ...memory.proactive_budget import decide_proactive_timing, match_diagnostic_to_weakness
-from ...memory.review_intervention import derive_review_budget
 from ...pedagogy.productivity import (
     assess_conversation_productivity,
     recent_ledger_learning_output,

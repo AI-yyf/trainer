@@ -29,12 +29,25 @@ from ..core.workspace_snapshot_overlay import (
     live_plan_snapshot_persist_chrome,
     live_training_card_title,
 )
-from .constants import (
-    ARCHIVE_SUPPORTED_SUFFIXES,
-    TRAINER_SANDBOX_MANAGED_ROOTS,
-    TRAINER_SANDBOX_SCAFFOLD_PATH_SET,
-    TRAINER_SANDBOX_SCAFFOLD_PATHS,
+from ..resources.preview import ARCHIVE_CONVERTED_SUFFIXES
+
+ARCHIVE_SUPPORTED_SUFFIXES = frozenset(ARCHIVE_CONVERTED_SUFFIXES)
+
+TRAINER_SANDBOX_LAYOUT: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("plan", ()),
+    ("cards", ("current", "flash", "practice", "scenario", "review")),
+    ("knowledge", ("remote", "debug", "function-guidance", "apis")),
+    ("sources", ("inbox", "web", "folders")),
+    ("notes", ()),
+    ("outputs", ()),
 )
+TRAINER_SANDBOX_MANAGED_ROOTS = tuple(root for root, _children in TRAINER_SANDBOX_LAYOUT)
+TRAINER_SANDBOX_SCAFFOLD_PATHS = tuple(
+    path
+    for root, children in TRAINER_SANDBOX_LAYOUT
+    for path in (root, *(f"{root}/{child}" for child in children))
+)
+TRAINER_SANDBOX_SCAFFOLD_PATH_SET = frozenset(TRAINER_SANDBOX_SCAFFOLD_PATHS)
 
 if TYPE_CHECKING:
     from .service import SandboxService

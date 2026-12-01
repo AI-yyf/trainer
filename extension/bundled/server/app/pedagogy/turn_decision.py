@@ -469,3 +469,279 @@ def decide_turn(facts: TurnFacts) -> TurnDecision:
         may_interrupt=False,
         evidence=evidence,
     )
+
+
+# ---------------------------------------------------------------------------
+# Teaching depth ladder (L0..L5) with §九 over-teaching suppression
+# ---------------------------------------------------------------------------
+
+SkillState = str | None
+"""One of: needs_review | not_verified | assisted | independent | repeat_verified."""
+
+
+@dataclass(slots=True)
+class TeachingDepthDecision:
+    level: int
+    label: str
+    rationale: str
+    direct_answer_override: bool = False
+    offer_light_practice: bool = False
+    evidence: list[str] = field(default_factory=list)
+
+    def to_payload(self) -> dict[str, object]:
+        return {
+            "level": self.level,
+            "label": self.label,
+            "rationale": self.rationale,
+            "direct_answer_override": self.direct_answer_override,
+            "offer_light_practice": self.offer_light_practice,
+            "evidence": list(self.evidence),
+        }
+
+
+_LEVEL_LABELS: dict[int, str] = {
+    0: "direct answer",
+    1: "explain with an example",
+    2: "explain then check",
+    3: "guided practice",
+    4: "independent practice",
+    5: "transfer to a new problem",
+}
+
+_SKILL_LADDER: dict[str, int] = {
+    "needs_review": 1,
+    "not_verified": 2,
+    "assisted": 3,
+    "independent": 4,
+    "repeat_verified": 5,
+}
+_SKILL_RANKS: dict[str, int] = {
+    "needs_review": 0,
+    "not_verified": 1,
+    "assisted": 2,
+    "independent": 3,
+    "repeat_verified": 4,
+}
+_SCENARIO_DIMENSIONS: tuple[tuple[str, str], ...] = (
+    ("debug", "debugging"),
+    ("debugging", "debugging"),
+    ("implementation", "implementation"),
+    ("idea", "implementation"),
+    ("project_adaptation", "implementation"),
+    ("concept", "comprehension"),
+    ("principle", "comprehension"),
+    ("planning", "comprehension"),
+    ("reading", "comprehension"),
+    ("transfer", "transfer"),
+)
+_DEPTH_DIRECT_CUES = (
+    "直接告诉我", "直接给我", "直接说", "别问我", "只要答案", "把代码给我", "直接给我代码",
+    "just tell me", "just give me", "tell me directly", "give me the answer",
+    "no exercises", "don't quiz me", "stop asking me",
+)
+_URGENT_RESCUE_CUES = (
+    "赶紧", "急", "线上", "生产事故", "帮我定位", "快帮",
+    "urgent", "asap", "production down", "outage", "help me debug", "fix it now",
+)
+_DEFINITION_CUES = (
+    "什么是", "是什么意思", "定义一下",
+    "what is ", "what are ", "define ", "definition of", "meaning of",
+)
+_PRACTICE_REQUEST_CUES = (
+    "带我练", "出一个练习", "给我出题", "练习一下",
+    "give me an exercise", "give me a practice", "let me practice",
+)
+
+
+def resolve_teaching_depth_skill_state(
+    *,
+    skill_projection: object | None,
+    scenario: str | None = None,
+) -> SkillState:
+    """Pick the skill-projection state this turn's depth should anchor on."""
+    if not isinstance(skill_projection, dict):
+        return None
+    dimensions = skill_projection.get("dimensions")
+    if not isinstance(dimensions, dict) or not dimensions:
+        return None
+
+    def _state(name: str) -> str | None:
+        record = dimensions.get(name)
+        if not isinstance(record, dict):
+            return None
+        state = str(record.get("state") or "").strip().lower()
+        return state or None
+
+    normalized_scenario = str(scenario or "").strip().lower()
+    for cue, dimension in _SCENARIO_DIMENSIONS:
+        if cue in normalized_scenario:
+            preferred = _state(dimension)
+            if preferred:
+                return preferred
+            break
+
+    ranked = [
+        (_SKILL_RANKS.get(state, 1), name, state)
+        for name, state in ((name, _state(name)) for name in dimensions)
+        if state
+    ]
+    if not ranked:
+        return None
+    ranked.sort(key=lambda item: (item[0], item[1]))
+    return ranked[0][2]
+
+
+def _match_any_cue(message: str, cues: tuple[str, ...]) -> str | None:
+    lowered = message.lower()
+    for cue in cues:
+        if cue in lowered:
+            return cue
+    return None
+
+
+def resolve_teaching_depth(
+    *,
+    message: str,
+    skill_state: SkillState = None,
+    affect_urgency: str | None = None,
+    needs_rescue: bool = False,
+) -> TeachingDepthDecision:
+    """Resolve the §八 depth level with §九 suppression rules applied."""
+    normalized_message = " ".join(str(message or "").split())
+    evidence: list[str] = []
+
+    if direct_cue := _match_any_cue(normalized_message, _DEPTH_DIRECT_CUES):
+        evidence.append(f"direct_answer_request:{direct_cue}")
+        return TeachingDepthDecision(
+            level=0,
+            label=_LEVEL_LABELS[0],
+            rationale="The learner explicitly asked for the direct answer; quiz-free reply.",
+            direct_answer_override=True,
+            offer_light_practice=False,
+            evidence=evidence,
+        )
+
+    urgent_cue = _match_any_cue(normalized_message, _URGENT_RESCUE_CUES)
+    urgent_affect = (affect_urgency or "").strip().lower() == "high"
+    if urgent_cue or urgent_affect or needs_rescue:
+        if urgent_cue:
+            evidence.append(f"urgent_rescue:{urgent_cue}")
+        if urgent_affect:
+            evidence.append("urgent_rescue:affect_high_urgency")
+        if needs_rescue:
+            evidence.append("urgent_rescue:learner_state_needs_rescue")
+        evidence.append(f"skill_state:{skill_state or 'unknown'}")
+        return TeachingDepthDecision(
+            level=0,
+            label=_LEVEL_LABELS[0],
+            rationale="Fix-first rescue: unblock the learner now; optionally offer one short practice afterwards.",
+            direct_answer_override=False,
+            offer_light_practice=True,
+            evidence=evidence,
+        )
+
+    ladder_state = (skill_state or "").strip().lower()
+    level = _SKILL_LADDER.get(ladder_state, 1)
+    evidence.append(f"skill_state:{ladder_state or 'unknown'}")
+
+    if (floor_cue := _match_any_cue(normalized_message, _PRACTICE_REQUEST_CUES)) and level < 4:
+        evidence.append(f"practice_request:{floor_cue}")
+        level = 4
+
+    if definition_cue := _match_any_cue(normalized_message, _DEFINITION_CUES):
+        evidence.append(f"definition_question:{definition_cue}")
+        if level > 1:
+            level = 1
+
+    return TeachingDepthDecision(
+        level=level,
+        label=_LEVEL_LABELS[level],
+        rationale=f"Skill ladder position for {ladder_state or 'unknown'} evidence.",
+        direct_answer_override=False,
+        offer_light_practice=False,
+        evidence=evidence,
+    )
+
+
+# ---------------------------------------------------------------------------
+# Casual smalltalk, exploratory tour/research detection & step sanitizer
+# ---------------------------------------------------------------------------
+
+_STRIP_EDGE_RE = re.compile(
+    r"[\s`~!@#$%^&*()\-_=+\[\]{};:'\",.<>/?\\|，。！？、；：“”‘’（）【】《》~～·]+"
+)
+_CASUAL_GREETING_EXACT = frozenset({
+    "你好", "您好", "你好呀", "你好啊", "你好哦", "你好吗", "嗨", "哈喽", "哈罗",
+    "早", "早安", "早上好", "上午好", "中午好", "下午好", "晚上好", "晚安",
+    "在吗", "在不在", "谢谢", "多谢", "感谢", "谢谢你", "好的", "好", "嗯", "嗯嗯",
+    "收到", "明白", "了解", "测试", "试试", "hi", "hello", "hey", "yo", "sup",
+    "hi there", "hello there", "hey there", "hi trainer", "hello trainer", "hey trainer",
+    "你好 trainer", "你好教练", "good morning", "good afternoon", "good evening",
+    "thanks", "thank you", "thx", "ok", "okay", "got it", "ping", "test",
+    "你是谁", "你叫什么", "你能做什么", "你是干嘛的", "who are you", "what can you do",
+    "こんにちは", "こんばんは", "ありがとう", "ありがとうございます", "안녕하세요", "감사합니다",
+    "hola", "gracias", "bonjour", "salut", "merci", "hallo", "danke",
+    "olá", "ola", "oi", "obrigado", "obrigada",
+})
+_EXPLORATORY_OR_RESEARCH_TOKENS = (
+    "看看这个项目", "看看这个文件夹", "解释一下这个项目", "解释一下这个文件夹",
+    "整个项目", "项目结构", "目录结构", "仓库结构",
+    "explain this project", "explain this repo", "explain this folder",
+    "overview of this project", "what is this project",
+    "讲解一下这个项目", "讲解一下这个文件夹", "讲解一下这个仓库", "讲解一下整个项目",
+    "讲解下这个项目", "介绍一下这个项目", "介绍一下这个文件夹", "介绍一下这个仓库",
+    "介绍下这个项目", "讲一下这个项目", "讲一下这个文件夹", "讲一下这个仓库",
+    "讲讲这个项目", "讲讲这个文件夹", "讲讲这个仓库", "给我讲讲这个项目",
+    "walk me through this project", "walk me through this repo",
+    "walk me through this folder", "walk me through this codebase",
+    "introduce this project", "introduce this repo",
+    "tell me about this project", "tell me about this repo", "tell me about this codebase",
+    "研究进展", "最新进展", "前沿进展", "联网", "上网", "能联网", "可以联网",
+    "联网搜索", "联网查", "能搜索", "可以搜索", "搜索功能", "在线搜索",
+    "帮我查", "帮我找", "找找", "查一下", "搜一下", "搜索", "查找", "论文", "arxiv",
+    "latest research", "research progress", "web search", "search online",
+    "internet access", "can you search", "go online",
+    "プロジェクト", "構造", "ディレクトリ", "検索", "最新", "研究", "インターネット",
+    "프로젝트", "구조", "폴더", "검색", "최신", "연구", "인터넷",
+    "arquitectura", "estructura", "carpeta", "buscar", "últimos avances", "internet",
+    "structure du projet", "dossier", "rechercher", "dernières recherches",
+    "projektstruktur", "ordner", "suche", "neueste forschung",
+    "estrutura do projeto", "pasta", "pesquisar", "pesquisa recente",
+)
+_RESCUE_OR_PATCH_TOKENS = (
+    "stuck", "blocked", "frustrated", "error", "exception", "traceback", "fix", "patch", "bug",
+    "报错", "卡住", "崩溃", "异常", "修复", "修一下", "打补丁", "补丁",
+)
+_BOGUS_SMALLTALK_STEP_PATTERNS = (
+    re.compile(r"^先把\s+(.+?)\s+压成一个很小的补丁目标(?:[，,]?\s*再继续写[。.]?)?$"),
+    re.compile(r"^先交付一个小而可复盘的\s+(.+?)\s+版本(?:[，,。.]|$)"),
+    re.compile(r"^先找到\s+(.+?)\s+的第一处切口(?:[，,。.]|$)"),
+    re.compile(r"^先用一句话重述\s+(.+?)\s+该表现成什么样[。.]?$"),
+    re.compile(r"^先说出\s+(.+?)\s+的第一个可见行为(?:[，,。.]|$)"),
+    re.compile(r"^围绕[「\"](.+?)[」\"]先做一个小动作"),
+)
+
+
+def is_casual_greeting_or_smalltalk(message: str) -> bool:
+    """True only when the whole learner turn is casual greeting, ack, or smalltalk."""
+    normalized = _STRIP_EDGE_RE.sub(" ", str(message or "").strip().lower()).strip()
+    return bool(normalized and normalized in _CASUAL_GREETING_EXACT)
+
+
+def is_exploratory_or_research_query(message: str) -> bool:
+    """True for project-tour / web-research queries that are not stuck-patch rescues."""
+    raw = str(message or "").strip().lower()
+    if not raw or any(token in raw for token in _RESCUE_OR_PATCH_TOKENS):
+        return False
+    return any(token in raw for token in _EXPLORATORY_OR_RESEARCH_TOKENS)
+
+
+def is_bogus_smalltalk_step(text: str | None) -> bool:
+    """True only when a learning step/task wraps a casual greeting instead of a technical topic."""
+    cleaned = " ".join(str(text or "").split()).strip()
+    if not cleaned:
+        return False
+    return any(
+        (match := pattern.match(cleaned)) and is_casual_greeting_or_smalltalk(match.group(1))
+        for pattern in _BOGUS_SMALLTALK_STEP_PATTERNS
+    )

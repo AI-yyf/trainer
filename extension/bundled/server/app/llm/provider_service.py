@@ -25,10 +25,6 @@ from ..core.models import (
 from .agent_tool_context import (
     _build_agent_tool_context_extra,
 )
-from .coaching_patches import (
-    _maybe_auto_verify_practice_current_file,
-    _normalize_visible_resume_thread_text,
-)
 from .coaching_recovery import (
     _agentic_resume_thread_text,
     _build_provider_error_recovery_override,
@@ -38,22 +34,22 @@ from .coaching_recovery import (
     _trim_sentence,
 )
 from .coaching_replies import (
+    _agent_loop_max_steps,
+    _agent_result_visible_text,
     _agentic_completion_continuity,
     _agentic_fallback_continuity,
+    _agentic_has_grounded_resource_evidence,
     _agentic_practice_completion_guard,
     _current_file_practice_verification_result,
     _extract_next_step_hint_text,
+    _maybe_auto_verify_practice_current_file,
+    _normalize_visible_resume_thread_text,
     _prefer_structured_next_step,
     _sanitize_agentic_continuity_text,
     _stream_holdback_chars,
     _streamable_visible_prefix,
     _strip_internal_coach_meta,
     preserve_streamed_reply_prefix,
-)
-from .coaching_reply_drafts import (
-    _agent_loop_max_steps,
-    _agent_result_visible_text,
-    _agentic_has_grounded_resource_evidence,
 )
 from .harness import estimate_tokens, extract_provider_usage
 from .library_practice import (
@@ -68,8 +64,32 @@ from .prompts import (
     infer_learner_signal,
     normalize_answer_policy,
 )
-from .provider.agentic_execution_mixin import (
-    AgenticExecutionMixin,
+from .provider.agentic_execution import (
+    agent_provider_failure_result as _agent_provider_failure_result_impl,
+)
+from .provider.agentic_execution import (
+    build_agent_provider_with_budget as _build_agent_provider_with_budget_impl,
+)
+from .provider.agentic_execution import (
+    build_agentic_token_usage as _build_agentic_token_usage_impl,
+)
+from .provider.agentic_execution import (
+    record_selected_skill_usage as _record_selected_skill_usage_impl,
+)
+from .provider.agentic_execution import (
+    recover_agentic_stream_final_event as _recover_agentic_stream_final_event_impl,
+)
+from .provider.agentic_execution import (
+    run_coaching_reply_agentic as _run_coaching_reply_agentic_impl,
+)
+from .provider.agentic_execution import (
+    run_coaching_reply_agentic_stream as _run_coaching_reply_agentic_stream_impl,
+)
+from .provider.agentic_execution import (
+    step_to_dict as _step_to_dict_impl,
+)
+from .provider.agentic_execution import (
+    visible_agentic_final_event as _visible_agentic_final_event_impl,
 )
 from .provider.assessment import (
     _as_mapping,
@@ -82,20 +102,163 @@ from .provider.capability import (
     _normalized_provider_request_defaults,
     _should_fingerprint_gateway,
 )
-from .provider.coaching_reply_mixin import (
-    CoachingReplyMixin,
-    _provider_service_coaching_reply_stream,
+from .provider.coaching_reply import (
+    build_agent_provider_for_service as _build_agent_provider_for_service_impl,
 )
-from .provider.connectivity_and_probes_mixin import ConnectivityAndProbesMixin
+from .provider.coaching_reply import (
+    fallback_empty_reply as _fallback_empty_reply_impl,
+)
+from .provider.coaching_reply import (
+    finalize_coaching_reply as _finalize_coaching_reply_impl,
+)
+from .provider.coaching_reply import (
+    missing_api_key_reply_text as _missing_api_key_reply_text_impl,
+)
+from .provider.coaching_reply import (
+    onboarding_reply_text as _onboarding_reply_text_impl,
+)
+from .provider.coaching_reply import (
+    postprocess_coaching_reply as _postprocess_coaching_reply_impl,
+)
+from .provider.coaching_reply import (
+    provider_error_reply_text as _provider_error_reply_text_impl,
+)
+from .provider.coaching_reply import (
+    run_chat_completion as _run_chat_completion_impl,
+)
+from .provider.coaching_reply import (
+    run_chat_completion_stream as _run_chat_completion_stream_impl,
+)
+from .provider.coaching_reply import (
+    run_coaching_reply as _run_coaching_reply_impl,
+)
+from .provider.coaching_reply import (
+    run_coaching_reply_stream as _run_coaching_reply_stream_impl,
+)
+from .provider.coaching_reply import (
+    run_llm_reply as _run_llm_reply_impl,
+)
+from .provider.coaching_reply import (
+    sanitize_agentic_visible_reply as _sanitize_agentic_visible_reply_impl,
+)
+from .provider.coaching_reply import (
+    visible_empty_reply_guidance_text as _visible_empty_reply_guidance_text_impl,
+)
+from .provider.connectivity_and_probes import (
+    anthropic_base_url as _anthropic_base_url_impl,
+)
+from .provider.connectivity_and_probes import (
+    apply_gemini_native_probe_defaults as _apply_gemini_native_probe_defaults_impl,
+)
+from .provider.connectivity_and_probes import (
+    create_chat_completion_negotiated_async as _create_chat_completion_negotiated_async_impl,
+)
+from .provider.connectivity_and_probes import (
+    create_chat_completion_negotiated_sync as _create_chat_completion_negotiated_sync_impl,
+)
+from .provider.connectivity_and_probes import (
+    gemini_endpoint as _gemini_endpoint_impl,
+)
+from .provider.connectivity_and_probes import (
+    probe_embeddings_capability as _probe_embeddings_capability_impl,
+)
+from .provider.connectivity_and_probes import (
+    probe_model_listing_capability as _probe_model_listing_capability_impl,
+)
+from .provider.connectivity_and_probes import (
+    probe_streaming_capability as _probe_streaming_capability_impl,
+)
+from .provider.connectivity_and_probes import (
+    probe_structured_output_capability as _probe_structured_output_capability_impl,
+)
+from .provider.connectivity_and_probes import (
+    probe_thinking_capability as _probe_thinking_capability_impl,
+)
+from .provider.connectivity_and_probes import (
+    probe_tool_capability as _probe_tool_capability_impl,
+)
+from .provider.connectivity_and_probes import (
+    probe_vision_capability as _probe_vision_capability_impl,
+)
+from .provider.connectivity_and_probes import (
+    run_connectivity_test as _run_connectivity_test_impl,
+)
+from .provider.connectivity_and_probes import (
+    run_provider_test as _run_provider_test_impl,
+)
+from .provider.connectivity_and_probes import (
+    test_anthropic_messages_protocol as _test_anthropic_messages_protocol_impl,
+)
+from .provider.connectivity_and_probes import (
+    test_gemini_generate_content_protocol as _test_gemini_generate_content_protocol_impl,
+)
+from .provider.connectivity_and_probes import (
+    test_native_protocol as _test_native_protocol_impl,
+)
+from .provider.connectivity_and_probes import (
+    test_openai_responses_protocol as _test_openai_responses_protocol_impl,
+)
+from .provider.connectivity_and_probes import (
+    with_capability_truth as _with_capability_truth_impl,
+)
 from .provider.context_budget import (
     DEFAULT_COACHING_MAX_OUTPUT_TOKENS,
-    ContextBudgetMixin,
     known_output_token_limit,
 )
 from .provider.context_budget import (
     MIN_CONTEXT_OUTPUT_TOKENS as MIN_CONTEXT_OUTPUT_TOKENS,
 )
-from .provider.error_classification import ErrorClassificationMixin
+from .provider.context_budget import (
+    available_output_token_budget as _available_output_token_budget_impl,
+)
+from .provider.context_budget import (
+    compact_messages_for_context_budget as _compact_messages_for_context_budget_impl,
+)
+from .provider.context_budget import (
+    configured_token_limits as _configured_token_limits_impl,
+)
+from .provider.context_budget import (
+    context_budget_agentic_result as _context_budget_agentic_result_impl,
+)
+from .provider.context_budget import (
+    context_budget_status_reply as _context_budget_status_reply_impl,
+)
+from .provider.context_budget import (
+    desired_output_token_budget as _desired_output_token_budget_impl,
+)
+from .provider.context_budget import (
+    effective_output_token_budget as _effective_output_token_budget_impl,
+)
+from .provider.context_budget import (
+    estimate_request_input_tokens as _estimate_request_input_tokens_impl,
+)
+from .provider.context_budget import (
+    prepare_context_budget as _prepare_context_budget_impl,
+)
+from .provider.context_budget import (
+    selected_model_token_limit as _selected_model_token_limit_impl,
+)
+from .provider.context_budget import (
+    smart_coaching_history_budget as _smart_coaching_history_budget_impl,
+)
+from .provider.error_classification import (
+    classify_provider_error as _classify_provider_error_impl,
+)
+from .provider.error_classification import (
+    error_detail_from_category as _error_detail_from_category_impl,
+)
+from .provider.error_classification import (
+    extract_status_code as _extract_status_code_impl,
+)
+from .provider.error_classification import (
+    is_model_not_found_error as _is_model_not_found_error_impl,
+)
+from .provider.error_classification import (
+    is_model_not_supported_error as _is_model_not_supported_error_impl,
+)
+from .provider.error_classification import (
+    looks_like_protocol_mismatch_error as _looks_like_protocol_mismatch_error_impl,
+)
 from .provider.errors import (
     ContextBudgetExhaustedError,
     ProviderRuntimeResponseError,
@@ -105,6 +268,7 @@ from .provider.failure_copy import (
     provider_failure_next_step_text,
     provider_failure_reply_text,
     provider_failure_summary_text,
+    provider_quota_reply,
 )
 from .provider.model_catalog import (
     _ANTHROPIC_MODELS_PAGE_SIZE as _ANTHROPIC_MODELS_PAGE_SIZE,
@@ -119,9 +283,35 @@ from .provider.model_catalog import (
     _NATIVE_MODEL_DISCOVERY_MAX_PAGES as _NATIVE_MODEL_DISCOVERY_MAX_PAGES,
 )
 from .provider.model_catalog import (
-    ModelCatalogMixin,
+    anthropic_base_url_is_official as _anthropic_base_url_is_official_impl,
 )
-from .provider.quota_copy import provider_quota_reply
+from .provider.model_catalog import (
+    gateway_fingerprint_diagnostics_for as _gateway_fingerprint_diagnostics_impl,
+)
+from .provider.model_catalog import (
+    gemini_base_url_is_google_native as _gemini_base_url_is_google_native_impl,
+)
+from .provider.model_catalog import (
+    get_cached_models as _get_cached_models_impl,
+)
+from .provider.model_catalog import (
+    list_models_for as _list_models_impl,
+)
+from .provider.model_catalog import (
+    model_candidates_for as _model_candidates_impl,
+)
+from .provider.model_catalog import (
+    provider_cache_key as _provider_cache_key_impl,
+)
+from .provider.model_catalog import (
+    resolve_model_from_list as _resolve_model_from_list_impl,
+)
+from .provider.model_catalog import (
+    resolve_model_name as _resolve_model_name_impl,
+)
+from .provider.model_catalog import (
+    store_cached_models as _store_cached_models_impl,
+)
 from .provider.redaction import _compact_text, redact_provider_error
 from .provider.runtime_shared import (
     _NOT_REPAIRED,
@@ -202,18 +392,13 @@ from .provider_protocols import (
     provider_protocol_family,
     provider_protocol_required_capability,
 )
-from .vision_challenge import build_vision_challenge
-from .vision_payload import openai_responses_input_image_parts
+from .vision_challenge import (
+    build_vision_challenge,
+    openai_responses_input_image_parts,
+)
 
 
-class ProviderService(
-    ErrorClassificationMixin,
-    ContextBudgetMixin,
-    ModelCatalogMixin,
-    ConnectivityAndProbesMixin,
-    CoachingReplyMixin,
-    AgenticExecutionMixin,
-):
+class ProviderService:
     _MODEL_CACHE_TTL_SECONDS = 30.0
 
     def __init__(
@@ -1524,52 +1709,312 @@ class ProviderService(
         return provider or self._config
 
     def _create_chat_completion_negotiated(
-        self,
-        client: Any,
-        payload: dict[str, Any],
-        provider: ProviderConfig | None = None,
+        self, client: Any, payload: dict[str, Any], provider: ProviderConfig | None = None
     ) -> Any:
-        """Sync ``chat.completions.create`` with bounded parameter and thinking repair."""
-        scope = self._thinking_scope(provider)
-        current_payload = dict(payload)
-        attempted = (
-            declared_thinking(current_payload)
-            or (learned_policy(scope) if scope else None)
-            or DEFAULT_POLICY
+        return _create_chat_completion_negotiated_sync_impl(self, client, payload, provider)
+
+    # -- Delegations to Mixin-free provider modules -------------------------
+
+    @staticmethod
+    def _is_model_not_supported_error(error: Exception | str) -> bool:
+        return _is_model_not_supported_error_impl(error)
+
+    @staticmethod
+    def _is_model_not_found_error(error: Exception | str) -> bool:
+        return _is_model_not_found_error_impl(error)
+
+    @staticmethod
+    def _looks_like_protocol_mismatch_error(error: Exception | str) -> bool:
+        return _looks_like_protocol_mismatch_error_impl(error)
+
+    @staticmethod
+    def _extract_status_code(error: Exception) -> int | None:
+        return _extract_status_code_impl(error)
+
+    @staticmethod
+    def _classify_error(error: Exception) -> tuple[str, bool, int | None, bool, bool | None]:
+        return _classify_provider_error_impl(error)
+
+    def _detail_from_category(
+        self, category: str, *, provider: ProviderConfig, error: Exception | None = None, response_language: str | None = None
+    ) -> str:
+        return _error_detail_from_category_impl(
+            category,
+            provider=provider,
+            error=error,
+            response_language=response_language,
+            api_key=self._api_key,
+            bypass_system_proxy=self._should_bypass_system_proxy(provider),
         )
-        first_error: Exception | None = None
-        for _ in range(4):
-            try:
-                return client.chat.completions.create(**current_payload)
-            except Exception as exc:
-                if first_error is None:
-                    first_error = exc
-                repairs = chat_parameter_repairs(exc)
-                repaired_payload = (
-                    repair_chat_parameters(current_payload, repairs) if repairs else None
-                )
-                if repaired_payload is not None:
-                    if scope is not None:
-                        remember_param_repairs(scope, repairs)
-                    current_payload = repaired_payload
-                    continue
-                policy = thinking_rejection_policy(exc, attempted)
-                if policy is not None:
-                    retry_payload = self._retry_payload_for_thinking(
-                        current_payload, scope, attempted, policy
-                    )
-                    if retry_payload is not None:
-                        attempted = policy
-                        current_payload = retry_payload
-                        continue
-                if first_error is not exc:
-                    raise first_error from exc
-                raise
-        assert first_error is not None
-        raise first_error
 
+    def _selected_model_token_limit(self, provider: ProviderConfig, model: str | None = None) -> Any:
+        return _selected_model_token_limit_impl(self, provider, model)
 
-ProviderService.coaching_reply_stream = _provider_service_coaching_reply_stream
+    def _configured_token_limits(self, provider: ProviderConfig | None = None, model: str | None = None) -> tuple[int | None, int | None]:
+        return _configured_token_limits_impl(self, provider, model)
+
+    @staticmethod
+    def _estimate_request_input_tokens(messages: list[dict[str, Any]] | None) -> int:
+        return _estimate_request_input_tokens_impl(messages)
+
+    def _desired_output_token_budget(self, **kwargs: Any) -> int:
+        return _desired_output_token_budget_impl(self, **kwargs)
+
+    def _smart_coaching_history_budget(self, **kwargs: Any) -> tuple[int, int]:
+        return _smart_coaching_history_budget_impl(self, **kwargs)
+
+    @staticmethod
+    def _available_output_token_budget(messages: list[dict[str, Any]] | None, *, desired_output_tokens: int, context_window_tokens: int) -> int:
+        return _available_output_token_budget_impl(messages, desired_output_tokens=desired_output_tokens, context_window_tokens=context_window_tokens)
+
+    @staticmethod
+    def _compact_messages_for_context_budget(messages: list[dict[str, Any]], **kwargs: Any) -> list[dict[str, Any]]:
+        return _compact_messages_for_context_budget_impl(messages, **kwargs)
+
+    def _prepare_context_budget(self, messages: list[dict[str, Any]], **kwargs: Any) -> tuple[list[dict[str, Any]], int]:
+        return _prepare_context_budget_impl(self, messages, **kwargs)
+
+    def _effective_output_token_budget(self, messages: list[dict[str, Any]] | None, **kwargs: Any) -> int:
+        return _effective_output_token_budget_impl(self, messages, **kwargs)
+
+    def _context_budget_status_reply(self, response_language: str | None) -> str:
+        return _context_budget_status_reply_impl(response_language)
+
+    def _context_budget_agentic_result(self, *, response_language: str | None, attachment_delivery: dict[str, Any]) -> dict[str, Any]:
+        return _context_budget_agentic_result_impl(response_language=response_language, attachment_delivery=attachment_delivery)
+
+    @staticmethod
+    def _provider_cache_key(provider: ProviderConfig, api_key: str | None) -> tuple[str, str]:
+        return _provider_cache_key_impl(provider, api_key)
+
+    def _get_cached_models(self, provider: ProviderConfig, api_key: str | None) -> ProviderModelsResponse | None:
+        return _get_cached_models_impl(self, provider, api_key)
+
+    def _store_cached_models(self, provider: ProviderConfig, api_key: str | None, response: ProviderModelsResponse) -> None:
+        _store_cached_models_impl(self, provider, api_key, response)
+
+    def _resolve_model(self, override: str | None = None) -> str:
+        return _resolve_model_name_impl(self._config, override)
+
+    def _model_candidates(self, override: str | None = None) -> list[str]:
+        return _model_candidates_impl(self._config, override)
+
+    def _resolve_model_from_list(self, requested_model: str, available_models: list[str]) -> str | None:
+        return _resolve_model_from_list_impl(self._config, requested_model, available_models, candidates_fn=self._model_candidates)
+
+    def _gateway_fingerprint_diagnostics(self, provider: ProviderConfig, api_key: str) -> list[str]:
+        return _gateway_fingerprint_diagnostics_impl(self, provider, api_key)
+
+    def list_models(self, provider: ProviderConfig, api_key: str | None, *, skip_cache: bool = False) -> ProviderModelsResponse:
+        return _list_models_impl(self, provider, api_key, skip_cache=skip_cache)
+
+    async def _create_chat_completion_negotiated_async(self, client: Any, payload: dict[str, Any], provider: ProviderConfig | None = None) -> Any:
+        return await _create_chat_completion_negotiated_async_impl(self, client, payload, provider)
+
+    def _apply_gemini_native_probe_defaults(self, payload: dict[str, Any], provider: ProviderConfig) -> dict[str, Any]:
+        return _apply_gemini_native_probe_defaults_impl(self, payload, provider)
+
+    def _anthropic_base_url(self, provider: ProviderConfig) -> str:
+        return _anthropic_base_url_impl(provider)
+
+    @staticmethod
+    def _anthropic_base_url_is_official(provider: ProviderConfig) -> bool:
+        return _anthropic_base_url_is_official_impl(provider)
+
+    def _gemini_endpoint(self, provider: ProviderConfig) -> str:
+        return _gemini_endpoint_impl(provider)
+
+    @staticmethod
+    def _gemini_base_url_is_google_native(provider: ProviderConfig) -> bool:
+        return _gemini_base_url_is_google_native_impl(provider)
+
+    def _test_openai_responses_protocol(self, provider: ProviderConfig, api_key: str, response_language: str | None = None) -> ProviderTestResponse:
+        return _test_openai_responses_protocol_impl(self, provider, api_key, response_language)
+
+    def _test_anthropic_messages_protocol(self, provider: ProviderConfig, api_key: str, response_language: str | None = None) -> ProviderTestResponse:
+        return _test_anthropic_messages_protocol_impl(self, provider, api_key, response_language)
+
+    def _test_gemini_generate_content_protocol(self, provider: ProviderConfig, api_key: str, response_language: str | None = None) -> ProviderTestResponse:
+        return _test_gemini_generate_content_protocol_impl(self, provider, api_key, response_language)
+
+    def _test_native_protocol(self, provider: ProviderConfig, api_key: str, response_language: str | None = None) -> ProviderTestResponse | None:
+        return _test_native_protocol_impl(self, provider, api_key, response_language)
+
+    def _probe_vision_capability(self, provider: ProviderConfig, api_key: str) -> tuple[bool | None, str]:
+        return _probe_vision_capability_impl(self, provider, api_key)
+
+    def _probe_tool_capability(self, provider: ProviderConfig, api_key: str) -> tuple[bool | None, str]:
+        return _probe_tool_capability_impl(self, provider, api_key)
+
+    def _probe_thinking_capability(self, provider: ProviderConfig, api_key: str) -> tuple[bool | None, str]:
+        return _probe_thinking_capability_impl(self, provider, api_key)
+
+    def _probe_streaming_capability(self, provider: ProviderConfig, api_key: str) -> tuple[bool | None, str]:
+        return _probe_streaming_capability_impl(self, provider, api_key)
+
+    def _probe_embeddings_capability(self, provider: ProviderConfig, api_key: str) -> tuple[bool | None, str]:
+        return _probe_embeddings_capability_impl(self, provider, api_key)
+
+    def _probe_structured_output_capability(self, provider: ProviderConfig, api_key: str) -> tuple[bool | None, str]:
+        return _probe_structured_output_capability_impl(self, provider, api_key)
+
+    def _probe_model_listing_capability(self, provider: ProviderConfig, api_key: str) -> tuple[bool | None, str]:
+        return _probe_model_listing_capability_impl(self, provider, api_key)
+
+    def _with_capability_truth(self, result: ProviderTestResponse, provider: ProviderConfig, api_key: str | None) -> ProviderTestResponse:
+        return _with_capability_truth_impl(self, result, provider, api_key)
+
+    def test(self, provider: ProviderConfig, api_key: str | None, *, response_language: str | None = None) -> ProviderTestResponse:
+        return _run_provider_test_impl(self, provider, api_key, response_language=response_language)
+
+    def _test_connectivity(self, provider: ProviderConfig, api_key: str | None, response_language: str | None = None) -> ProviderTestResponse:
+        return _run_connectivity_test_impl(self, provider, api_key, response_language)
+
+    async def coaching_reply(
+        self, profile: UserProfile | None, message: str, current_file: dict[str, object] | None = None,
+        response_language: str | None = None, answer_mode: str | None = None,
+        coach_context: dict[str, Any] | None = None, history: list[dict[str, str]] | None = None,
+    ) -> str:
+        return await _run_coaching_reply_impl(
+            self, profile, message, current_file, response_language, answer_mode, coach_context, history,
+        )
+
+    async def _llm_reply(
+        self, profile: UserProfile, message: str, current_file: dict[str, object] | None = None,
+        response_language: str | None = None, answer_mode: str | None = None,
+        coach_context: dict[str, Any] | None = None, history: list[dict[str, str]] | None = None,
+    ) -> str:
+        return await _run_llm_reply_impl(
+            self, profile, message, current_file, response_language, answer_mode, coach_context, history,
+        )
+
+    async def coaching_reply_stream(
+        self, profile: UserProfile | None, message: str, current_file: dict[str, object] | None = None,
+        response_language: str | None = None, answer_mode: str | None = None,
+        coach_context: dict[str, Any] | None = None, history: list[dict[str, str]] | None = None,
+        cancel_event: asyncio.Event | None = None,
+    ):
+        async for chunk in _run_coaching_reply_stream_impl(
+            self, profile, message, current_file, response_language, answer_mode, coach_context, history, cancel_event,
+        ):
+            yield chunk
+
+    def finalize_coaching_reply(self, content: str, **kwargs: Any) -> str:
+        return _finalize_coaching_reply_impl(self, content, **kwargs)
+
+    def _postprocess_coaching_reply(self, content: str, **kwargs: Any) -> str:
+        kwargs.pop("grounded_completion", None)
+        return _postprocess_coaching_reply_impl(self, content, **kwargs)
+
+    @staticmethod
+    def _sanitize_agentic_visible_reply(
+        content: str,
+        *,
+        profile: UserProfile | None = None,
+        message: str = "",
+        current_file: dict[str, object] | None = None,
+        response_language: str | None = None,
+        answer_mode: str | None = None,
+        coach_context: dict[str, Any] | None = None,
+        tool_events: list[dict[str, Any]] | None = None,
+    ) -> str:
+        _ = (profile, answer_mode)
+        return _sanitize_agentic_visible_reply_impl(
+            content, message=message, current_file=current_file,
+            response_language=response_language, coach_context=coach_context, tool_events=tool_events,
+        )
+
+    @staticmethod
+    def _onboarding_reply(response_language: str | None = None) -> str:
+        return _onboarding_reply_text_impl(response_language)
+
+    def _error_reply(self, exc: Exception, response_language: str | None = None) -> str:
+        return _provider_error_reply_text_impl(self, exc, response_language)
+
+    @staticmethod
+    def _missing_api_key_reply(response_language: str | None = None) -> str:
+        return _missing_api_key_reply_text_impl(response_language)
+
+    def _fallback_empty_reply(self, **kwargs: Any) -> str:
+        return _fallback_empty_reply_impl(
+            self, current_file=kwargs.get("current_file"), response_language=kwargs.get("response_language"),
+        )
+
+    @staticmethod
+    def _visible_empty_reply_guidance(**kwargs: Any) -> str:
+        return _visible_empty_reply_guidance_text_impl(
+            current_file=kwargs.get("current_file"), response_language=kwargs.get("response_language"),
+        )
+
+    async def chat_completion(
+        self, messages: list[dict[str, str]], model: str | None = None,
+        temperature: float = 0.7, max_tokens: int | None = None,
+    ) -> str:
+        return await _run_chat_completion_impl(self, messages, model=model, temperature=temperature, max_tokens=max_tokens)
+
+    async def chat_completion_stream(
+        self, messages: list[dict[str, str]], model: str | None = None,
+        temperature: float = 0.7, max_tokens: int | None = None, cancel_event: asyncio.Event | None = None,
+    ):
+        async for chunk in _run_chat_completion_stream_impl(
+            self, messages, model=model, temperature=temperature, max_tokens=max_tokens, cancel_event=cancel_event,
+        ):
+            yield chunk
+
+    def build_agent_provider(
+        self, *, attachments: list[dict[str, Any]] | None = None, protocol: str | None = None,
+        temperature: float = 0.7, max_tokens: int | None = None, messages: list[dict[str, Any]] | None = None,
+    ):
+        return _build_agent_provider_for_service_impl(
+            self, attachments=attachments, protocol=protocol, temperature=temperature, max_tokens=max_tokens, messages=messages,
+        )
+
+    @staticmethod
+    def _build_agentic_token_usage(messages: list[dict[str, Any]], final_text: str, tool_events: list[dict[str, Any]] | None) -> dict[str, Any]:
+        return _build_agentic_token_usage_impl(messages, final_text, tool_events)
+
+    @staticmethod
+    def _record_selected_skill_usage(runtime_obj: Any, workspace_id: str, session_id: str | None, selected_skills: list[Any], **kwargs: Any) -> None:
+        _record_selected_skill_usage_impl(runtime_obj, workspace_id, session_id, selected_skills, **kwargs)
+
+    def _agent_provider_failure_result(self, provider: object, **kwargs: Any) -> dict[str, Any] | None:
+        return _agent_provider_failure_result_impl(self, provider, **kwargs)
+
+    def _build_agent_provider_with_budget(self, **kwargs: Any):
+        return _build_agent_provider_with_budget_impl(self, **kwargs)
+
+    @staticmethod
+    def _step_to_dict(step: Any) -> dict[str, Any]:
+        return _step_to_dict_impl(step)
+
+    async def _recover_agentic_stream_final_event(self, event: dict[str, Any], **kwargs: Any) -> dict[str, Any]:
+        return await _recover_agentic_stream_final_event_impl(self, event, **kwargs)
+
+    def _visible_agentic_final_event(self, event: dict[str, Any], **kwargs: Any) -> dict[str, Any]:
+        return _visible_agentic_final_event_impl(self, event, **kwargs)
+
+    async def coaching_reply_agentic(
+        self, profile: UserProfile | None, message: str, current_file: dict[str, object] | None = None,
+        response_language: str | None = None, answer_mode: str | None = None,
+        coach_context: dict[str, Any] | None = None, attachments: list[dict[str, Any]] | None = None,
+        protocol: str | None = None, max_steps: int | None = None, history: list[dict[str, str]] | None = None,
+    ) -> dict[str, Any]:
+        return await _run_coaching_reply_agentic_impl(
+            self, profile, message, current_file, response_language, answer_mode,
+            coach_context, attachments, protocol, max_steps, history,
+        )
+
+    async def coaching_reply_agentic_stream(
+        self, profile: UserProfile | None, message: str, current_file: dict[str, object] | None = None,
+        response_language: str | None = None, answer_mode: str | None = None,
+        coach_context: dict[str, Any] | None = None, attachments: list[dict[str, Any]] | None = None,
+        protocol: str | None = None, max_steps: int | None = None, history: list[dict[str, str]] | None = None,
+    ):
+        async for event in _run_coaching_reply_agentic_stream_impl(
+            self, profile, message, current_file, response_language, answer_mode,
+            coach_context, attachments, protocol, max_steps, history,
+        ):
+            yield event
 
 
 __all__ = [
@@ -1631,9 +2076,7 @@ __all__ = [
     '_normalized_provider_request_defaults',
     '_should_fingerprint_gateway',
     'DEFAULT_COACHING_MAX_OUTPUT_TOKENS',
-    'ContextBudgetMixin',
     'MIN_CONTEXT_OUTPUT_TOKENS',
-    'ErrorClassificationMixin',
     'ContextBudgetExhaustedError',
     'ProviderRuntimeResponseError',
     'provider_http_failure',
@@ -1643,7 +2086,6 @@ __all__ = [
     '_GEMINI_MODELS_PAGE_SIZE',
     '_NATIVE_MODEL_DISCOVERY_MAX_MODELS',
     '_NATIVE_MODEL_DISCOVERY_MAX_PAGES',
-    'ModelCatalogMixin',
     'provider_quota_reply',
     '_compact_text',
     'redact_provider_error',

@@ -1,27 +1,27 @@
+"""Unified ResourceService orchestrating upload, indexing, search, trash recovery, organize, and export."""
+
 from __future__ import annotations
 
-import json
 import logging
-import re
 import time
 from dataclasses import asdict, replace
 from datetime import UTC, datetime
 from hashlib import sha256
 from pathlib import Path, PurePosixPath
-from threading import Lock
+from threading import Lock, RLock
 from typing import Any, Callable, Iterable
 from uuid import uuid4
 
 from ..core.models import (
     ResourceIndexRequest,
     ResourceOrganizeRequest,
+    ResourceTrashItem,
     ResourceUploadRequest,
 )
 from ..core.models import ResourceRecord as ApiResourceRecord
 from ..db.repository import TrainerRepository
-from ..ingest.models import IngestionRequest
-from ..ingest.service import IngestService, ResourceIngestor
 from ..memory.semantic import SemanticMemory
+from . import canonical_store, governance, search
 from .canonical import (
     CANONICAL_PARSER_VERSION,
     CanonicalParseError,
@@ -30,50 +30,45 @@ from .canonical import (
     canonicalizable,
     strip_front_matter,
 )
-from .canonical_and_collection_mixin import CanonicalAndCollectionMixin
-from .canonical_store import original_dir_for
-from .models import (
-    IndexStatus,
-    IngestStatus,
-    ResourceKind,
+from .canonical_store import (
+    analyze_canonical_resources,
+    canonical_local_ingest,
+    canonical_version_bytes,
+    canonical_writable_root,
+    canonicalize_url_ingest,
+    discard_managed_inline_source,
+    has_readable_markdown,
+    inline_resource_root,
+    is_managed_inline_source,
+    is_managed_sandbox_source,
+    managed_workspace_root,
+    materialize_canonical_resources,
+    resolve_canonical_markdown_file,
+    run_markdown_only_migration,
+    url_snapshot_filename,
 )
-from .search import SearchFilters, SearchIndex, SearchResponse
-from .search_and_governance_mixin import SearchAndGovernanceMixin
-from .service_support import (
-    _REFERENCE_STOPWORDS as _REFERENCE_STOPWORDS,
+from .ingest import (
+    MAX_FOLDER_INGEST_ITEMS,
+    IngestionRequest,
+    IngestService,
+    ResourceIngestor,
+    ResourceRegistry,
+    chunk_resource_text,
+    ingest_folder_resource,
 )
-from .service_support import (
-    MAX_FOLDER_INGEST_ITEMS as MAX_FOLDER_INGEST_ITEMS,
-)
-from .service_support import (
-    ResourceRegistry as ResourceRegistry,
-)
-from .service_support import (
-    _best_match_position as _best_match_position,
-)
-from .service_support import (
-    _canonical_version_bytes as _canonical_version_bytes,
-)
-from .service_support import (
-    _captured_pdf_source_url as _captured_pdf_source_url,
-)
-from .service_support import (
-    _compact_anchors as _compact_anchors,
-)
-from .service_support import (
-    _count_markdown_tables as _count_markdown_tables,
-)
-from .service_support import (
-    _last_anchor_before as _last_anchor_before,
-)
-from .service_support import (
-    _original_filename_for as _original_filename_for,
-)
-from .service_support import (
-    _resolve_document_location as _resolve_document_location,
-)
-from .source_governance import (
-    evaluate_source_intake_governance,
+from .models import IndexStatus, IngestStatus, ResourceKind
+from .pdf_export import render_markdown_pdf_bytes
+from .search import (
+    SearchFilters,
+    SearchIndex,
+    SearchResponse,
+    enrich_search_filing,
+    enrich_search_locations,
+    index_search_resource,
+    indexed_source_text,
+    mark_stale_search_versions,
+    read_canonical_text_from_disk_or_index,
+    read_indexed_fragment_text,
 )
 from .version_check import (
     ResourceVersionCheckResult,
@@ -86,11 +81,21 @@ from .versioning import ResourceVersionStore, compute_content_hash
 
 logger = logging.getLogger(__name__)
 
+_INDEX_FAILURE_FLAGS = frozenset(
+    {"fetch_failed", "blocked_source", "network_disabled", "placeholder", "no_content"}
+)
+_RESERVED_GROUP_SEGMENTS = frozenset(
+    {".trainer", ".trainer-sandbox", "collections", "groups", "inline-resources", "sandbox", "trainer"}
+)
 
-class ResourceService(
-    CanonicalAndCollectionMixin,
-    SearchAndGovernanceMixin,
-):
+
+class ResourceService:
+    """Orchestrates workspace resources across ingestion, canonical storage, search, and lifecycle."""
+
+    MAX_RESOURCE_TAGS = 20
+    MAX_RESOURCE_TAG_CHARS = 40
+    MAX_RESOURCE_TITLE_CHARS = 200
+
     def __init__(
         self,
         repository: TrainerRepository,
@@ -111,12 +116,8 @@ class ResourceService(
         self._workspace_path_resolver: Callable[[str], str | None] | None = None
         self._library_root_resolver: Callable[[str], Path | None] | None = None
         self._search_indexes: dict[str, SearchIndex] = {}
-        self._resource_restore_locks: dict[tuple[str, str], Any] = {}
-        # Canonicalize stages (analyze -> materialize -> index) reuse one parse
-        # per resource so each HTTP stage does real work without parsing twice.
+        self._resource_restore_locks: dict[tuple[str, str], RLock] = {}
         self._prepared_canonical: dict[str, dict[str, Any]] = {}
-        # P1 检索复用: identical (workspace, query, filters, top_k) within the
-        # TTL window return the same response instead of re-running FTS5.
         self._search_cache: dict[
             tuple[str, str, int, tuple[tuple[str, Any], ...]],
             tuple[float, SearchResponse],
@@ -143,6 +144,106 @@ class ResourceService(
         if callable(close):
             close()
 
+    # ------------------------------------------------------------------ #
+    # Workspace & storage path resolution
+    # ------------------------------------------------------------------ #
+
+    def _require_workspace_resource(self, workspace_id: str, resource_id: str) -> ApiResourceRecord:
+        for item in self.repository.list_resources(workspace_id):
+            if item.id == resource_id:
+                return item
+        raise KeyError(f"Unknown resource_id: {resource_id}")
+
+    def _resolved_workspace_path(self, workspace_id: str) -> Path | None:
+        if self._workspace_path_resolver is None:
+            return None
+        normalized = str(self._workspace_path_resolver(workspace_id) or "").strip()
+        return Path(normalized).expanduser().resolve(strict=False) if normalized else None
+
+    def _resolved_library_root(self, workspace_id: str) -> Path | None:
+        if self._library_root_resolver is None:
+            return None
+        resolved = self._library_root_resolver(workspace_id)
+        return Path(resolved).expanduser().resolve(strict=False) if resolved is not None else None
+
+    def _canonical_writable_root(self, workspace_id: str) -> Path:
+        return canonical_writable_root(
+            self.data_root, workspace_id, self._resolved_library_root(workspace_id)
+        )
+
+    def _resolve_canonical_markdown_file(
+        self, workspace_id: str, canonical_markdown_path: str | None
+    ) -> Path | None:
+        return resolve_canonical_markdown_file(
+            self.data_root,
+            workspace_id,
+            canonical_markdown_path,
+            library_root_path=self._resolved_library_root(workspace_id),
+            workspace_root_path=self._resolved_workspace_path(workspace_id),
+        )
+
+    def _canonical_markdown_path(
+        self, workspace_id: str, resource: ApiResourceRecord
+    ) -> Path | None:
+        return self._resolve_canonical_markdown_file(
+            workspace_id, resource.canonical_markdown_path
+        )
+
+    def _remove_originals_behind_markdown(
+        self, workspace_root: Path, resource: ApiResourceRecord
+    ) -> tuple[bool, str]:
+        return canonical_store.remove_originals_behind_markdown(workspace_root, resource)
+
+    def _search_index_path(self, workspace_id: str) -> Path:
+        del workspace_id
+        return self.data_root / "search-indexes" / "library" / "index.sqlite3"
+
+    def _inline_resource_root(self, workspace_id: str) -> Path:
+        return inline_resource_root(self.data_root, workspace_id)
+
+    def _discard_managed_inline_source(
+        self, workspace_id: str, resource: ApiResourceRecord
+    ) -> None:
+        discard_managed_inline_source(
+            self.data_root,
+            workspace_id,
+            resource,
+            library_root_path=self._resolved_library_root(workspace_id),
+            workspace_root_path=self._resolved_workspace_path(workspace_id),
+        )
+
+    def _local_source_path(self, source: str) -> Path | None:
+        return governance.local_source_path(source)
+
+    def _safe_slug(self, value: str) -> str:
+        return governance.safe_slug(value)
+
+    def _search_index(self, workspace_id: str) -> SearchIndex:
+        database_path = self._search_index_path(workspace_id)
+        cache_key = str(database_path.resolve(strict=False)).lower()
+        cached = self._search_indexes.get(cache_key)
+        if cached is not None:
+            return cached
+        created = SearchIndex(database_path)
+        indexes_root = self.data_root / "search-indexes"
+        if indexes_root.is_dir():
+            for legacy_db in sorted(indexes_root.glob("*/index.sqlite3")):
+                if legacy_db.parent.name == "library":
+                    continue
+                try:
+                    created.ingest_legacy_index(legacy_db)
+                except Exception as exc:
+                    logger.debug("Skipping legacy search index %s: %s", legacy_db, exc)
+        self._search_indexes[cache_key] = created
+        return created
+
+    def _search_index_for_workspace(self, workspace_id: str) -> SearchIndex:
+        return self._search_index(workspace_id)
+
+    # ------------------------------------------------------------------ #
+    # Versioning & upload
+    # ------------------------------------------------------------------ #
+
     def _record_resource_version(
         self,
         workspace_id: str,
@@ -168,35 +269,32 @@ class ResourceService(
         *,
         workspace_path: str | None = None,
     ) -> ApiResourceRecord:
-        explicit_workspace_root = self._resolved_workspace_root(workspace_path)
-        resolved_workspace_root = explicit_workspace_root or self._resolved_workspace_path(workspace_id)
+        resolved_ws = governance.resolved_workspace_root(workspace_path) or self._resolved_workspace_path(workspace_id)
         allowed_roots = [
             root
-            for root in (resolved_workspace_root, self._resolved_library_root(workspace_id))
+            for root in (resolved_ws, self._resolved_library_root(workspace_id))
             if root is not None
         ]
         original_source = str(request.source or "").strip()
         had_inline_content = bool(request.content)
-        request = self._materialize_inline_content(workspace_id, request)
+        request = governance.materialize_inline_content(
+            request, materialized_dir=self._inline_resource_root(workspace_id)
+        )
         if allowed_roots and original_source and not had_inline_content:
-            self._validate_source_within_allowed_roots(
-                original_source,
-                allowed_roots,
-                source_type=request.source_type,
+            governance.validate_source_within_allowed_roots(
+                original_source, allowed_roots, source_type=request.source_type
             )
-        self._validate_source(request.source, source_type=request.source_type)
-        canonical_source = self._canonical_source(request.source)
-        source_items = self._normalize_source_items(request.source_items)
-        collection_path = self._normalize_collection_path(request.collection_path)
-        collection_root = self._normalize_collection_root(request.collection_root)
-        self._validate_collection_identity(
-            request.source,
-            collection_path=collection_path,
-            collection_root=collection_root,
+        governance.validate_source(request.source, source_type=request.source_type)
+        canonical_src = governance.canonical_source(request.source)
+        source_items = governance.normalize_source_items(request.source_items)
+        collection_path = governance.normalize_collection_path(request.collection_path)
+        collection_root = governance.normalize_collection_root(request.collection_root)
+        governance.validate_collection_identity(
+            request.source, collection_path=collection_path, collection_root=collection_root
         )
         if request.source_type == "folder" or source_items:
-            self._validate_folder_source_items(request.source, source_items)
-        source_governance = evaluate_source_intake_governance(
+            governance.validate_folder_source_items(request.source, source_items)
+        src_governance = governance.evaluate_source_intake_governance(
             source_uri=request.source,
             source_text="",
             declaration=request.source_declaration,
@@ -209,38 +307,34 @@ class ResourceService(
             tags=request.tags,
             content_language=str(request.content_language).strip() if request.content_language else None,
             summary="Registered and waiting for parsing.",
-            source_type=self._source_type(request.kind, request.source),
-            canonical_source=canonical_source,
-            freshness=self._initial_freshness(request.kind, request.source),
+            source_type=governance.source_type_for(request.kind, request.source),
+            canonical_source=canonical_src,
+            freshness=governance.freshness_for(request.kind, request.source, fetched_at=None),
             source_items=source_items,
             collection_path=collection_path,
             collection_root=collection_root,
             source_declaration=request.source_declaration,
-            source_governance=source_governance,
+            source_governance=src_governance,
         )
-        # md-only: pin the same normalized Markdown identity index() will
-        # record, so an upload→index sequence does not create two versions.
-        source_path = self._local_source_path(resource.source)
+        source_path = governance.local_source_path(resource.source)
         if source_path is not None and source_path.is_file():
             try:
                 if canonicalizable(source_path):
                     document = build_canonical_document(
-                        source_path,
-                        resource_id=resource.id,
-                        original_name=source_path.name,
+                        source_path, resource_id=resource.id, original_name=source_path.name
                     )
-                    self._record_resource_version(
-                        workspace_id, resource, _canonical_version_bytes(document)
-                    )
+                    self._record_resource_version(workspace_id, resource, canonical_version_bytes(document))
                 else:
-                    self._record_resource_version(
-                        workspace_id, resource, source_path.read_bytes()
-                    )
-            except (OSError, CanonicalParseError, ValueError):
-                pass
+                    self._record_resource_version(workspace_id, resource, source_path.read_bytes())
+            except (OSError, CanonicalParseError, ValueError) as exc:
+                logger.debug("Initial upload version digest skipped for %s: %s", resource.id, exc)
         self.repository.save_resource(workspace_id, resource)
-        self._ensure_registry_resource(resource)
+        governance.ensure_registry_resource(self.registry, resource)
         return resource
+
+    # ------------------------------------------------------------------ #
+    # Soft-delete trash & atomic restoration
+    # ------------------------------------------------------------------ #
 
     def delete(
         self,
@@ -249,11 +343,222 @@ class ResourceService(
         *,
         sandbox_service: Any | None = None,
     ) -> dict[str, Any]:
-        return self.delete_resource(
-            workspace_id,
-            resource_id,
-            sandbox_service=sandbox_service,
+        return self.delete_resource(workspace_id, resource_id, sandbox_service=sandbox_service)
+
+    def delete_resource(
+        self,
+        workspace_id: str,
+        resource_id: str,
+        *,
+        sandbox_service: Any | None = None,
+    ) -> dict[str, Any]:
+        resource = self._require_workspace_resource(workspace_id, resource_id)
+        if sandbox_service is None and (
+            str(resource.sandbox_path or "").strip() or str(resource.extracted_artifact_path or "").strip()
+        ):
+            raise PermissionError(
+                "Resource is linked to an active workspace sandbox. Trash the workspace artifact first, then retry deletion."
+            )
+        if sandbox_service is not None:
+            removal_result = dict(
+                sandbox_service.remove_resource(
+                    workspace_id, resource, linked_resources=self.repository.list_resources(workspace_id)
+                )
+            )
+        else:
+            removal_result = {
+                "primary_trashed_path": None,
+                "trashed_paths": {},
+                "patch": [],
+                "diff_summary": "",
+                "checkpoint_id": "",
+                "ledger_entry_id": "",
+                "authority_summary": {},
+            }
+        deleted_at = datetime.now(UTC).isoformat()
+        removed = self.repository.archive_and_delete_resource(
+            workspace_id, resource, deletion_payload=removal_result, deleted_at=deleted_at
         )
+        if not removed:
+            return {"removed": False, "detail": "Resource deletion did not complete.", **removal_result}
+        search_index_removed = self._search_index(workspace_id).delete_document(resource_id)
+        semantic_removed = False
+        delete_text = getattr(self.semantic_memory, "delete_text", None)
+        if callable(delete_text):
+            try:
+                semantic_removed = bool(delete_text(resource_id))
+            except Exception as exc:
+                logger.debug("Failed to delete semantic index for resource %s: %s", resource_id, exc)
+        self.registry._resources.pop(resource_id, None)
+        self.registry._chunks.pop(resource_id, None)
+        self.invalidate_search_cache(workspace_id)
+        try:
+            artifact_paths = self._archived_artifact_paths(removal_result)
+        except ValueError:
+            recoverable = False
+        else:
+            recoverable = not artifact_paths or bool(
+                sandbox_service and sandbox_service.can_restore_resource_artifacts(workspace_id, artifact_paths)
+            )
+        return {
+            "removed": removed,
+            "detail": (
+                "Resource removed from workspace and sandbox trash updated."
+                if removal_result.get("patch")
+                else "Resource removed from workspace."
+            ),
+            "search_index_removed": search_index_removed,
+            "semantic_removed": semantic_removed,
+            "recoverable": recoverable,
+            "deleted_at": deleted_at,
+            **removal_result,
+        }
+
+    def restore_resource(
+        self,
+        workspace_id: str,
+        resource_id: str,
+        *,
+        sandbox_service: Any | None = None,
+    ) -> dict[str, Any]:
+        with self._resource_restore_lock(workspace_id, resource_id):
+            archived = self.repository.get_deleted_resource(workspace_id, resource_id)
+            if archived is None:
+                raise KeyError(f"Unknown deleted resource_id: {resource_id}")
+            resource, deletion_payload = archived
+            artifact_paths = self._archived_artifact_paths(deletion_payload)
+            sandbox_state = None
+            artifact_restore: dict[str, Any] | None = None
+            if artifact_paths:
+                if sandbox_service is None:
+                    raise PermissionError("Resource artifacts require the workspace sandbox for restoration.")
+                try:
+                    artifact_restore = sandbox_service.restore_resource_artifacts(workspace_id, artifact_paths)
+                except Exception as exc:
+                    raise ValueError("Resource artifacts could not be restored atomically.") from exc
+            warnings = governance.append_unique(
+                list(resource.warnings),
+                ["Restored from Trash. Re-index this resource before relying on search or mastery evidence."],
+            )
+            restored = resource.model_copy(
+                update={"parse_status": "pending", "index_status": "pending", "fetched_at": None, "warnings": warnings}
+            )
+            try:
+                activated = self.repository.restore_deleted_resource(workspace_id, restored)
+            except Exception as exc:
+                self._compensate_tombstone_activation_failure(
+                    workspace_id, sandbox_service=sandbox_service, artifact_restore=artifact_restore
+                )
+                raise ValueError("Resource record could not be activated from Trash.") from exc
+            if not activated:
+                self._compensate_tombstone_activation_failure(
+                    workspace_id, sandbox_service=sandbox_service, artifact_restore=artifact_restore
+                )
+                raise ValueError("Resource record could not be activated from Trash.")
+            governance.ensure_registry_resource(self.registry, restored)
+            self.registry._chunks.pop(restored.id, None)
+            if sandbox_service is not None:
+                try:
+                    sandbox_state = sandbox_service.list_state(
+                        workspace_id, self.repository.list_resources(workspace_id)
+                    )
+                except Exception:
+                    logger.warning(
+                        "Resource restored but sandbox state refresh failed for %s/%s.",
+                        workspace_id,
+                        resource_id,
+                        exc_info=True,
+                    )
+            return {
+                "restored": True,
+                "resource": restored,
+                "sandbox_state": sandbox_state,
+                "reindex_required": True,
+            }
+
+    def _resource_restore_lock(self, workspace_id: str, resource_id: str) -> RLock:
+        key = (workspace_id, resource_id)
+        with self._resource_restore_locks_guard:
+            lock = self._resource_restore_locks.get(key)
+            if lock is None:
+                lock = RLock()
+                self._resource_restore_locks[key] = lock
+            return lock
+
+    @staticmethod
+    def _compensate_tombstone_activation_failure(
+        workspace_id: str,
+        *,
+        sandbox_service: Any | None,
+        artifact_restore: dict[str, Any] | None,
+    ) -> None:
+        if artifact_restore is None:
+            return
+        if sandbox_service is None:
+            raise ValueError("Resource artifact compensation requires the workspace sandbox.")
+        restore_handle = artifact_restore.get("restore_handle")
+        if not isinstance(restore_handle, list):
+            raise ValueError("Resource artifact restore did not return a valid compensation handle.")
+        try:
+            sandbox_service.compensate_resource_artifact_restore(workspace_id, restore_handle)
+        except Exception as exc:
+            raise ValueError(
+                "Resource artifacts could not be returned to Trash after activation failed."
+            ) from exc
+
+    def list_trash(
+        self,
+        workspace_id: str,
+        *,
+        sandbox_service: Any | None = None,
+    ) -> list[ResourceTrashItem]:
+        items: list[ResourceTrashItem] = []
+        for resource, deleted_at in self.repository.list_deleted_resources(workspace_id):
+            try:
+                col_path = governance.normalize_collection_path(resource.collection_path)
+            except ValueError:
+                col_path = None
+            archived = self.repository.get_deleted_resource(workspace_id, resource.id)
+            if archived is None:
+                recoverable = False
+            else:
+                try:
+                    artifact_paths = self._archived_artifact_paths(archived[1])
+                    recoverable = not artifact_paths or bool(
+                        sandbox_service and sandbox_service.can_restore_resource_artifacts(workspace_id, artifact_paths)
+                    )
+                except ValueError:
+                    recoverable = False
+            items.append(
+                ResourceTrashItem(
+                    resource_id=resource.id,
+                    title=resource.name,
+                    collection_path=col_path,
+                    deleted_at=deleted_at,
+                    recoverable=recoverable,
+                )
+            )
+        return items
+
+    @staticmethod
+    def _archived_artifact_paths(deletion_payload: dict[str, Any]) -> dict[str, str]:
+        raw_paths = deletion_payload.get("trashed_paths")
+        if raw_paths is not None and not isinstance(raw_paths, dict):
+            raise ValueError("Resource Trash metadata contains invalid artifact paths.")
+        artifact_paths: dict[str, str] = {}
+        for raw_dest, raw_src in (raw_paths or {}).items():
+            dest, src = str(raw_dest or "").strip(), str(raw_src or "").strip()
+            if not dest or not src:
+                raise ValueError("Resource Trash metadata contains an incomplete artifact path.")
+            artifact_paths[dest] = src
+        primary_path = str(deletion_payload.get("primary_trashed_path") or "").strip()
+        if primary_path and primary_path not in artifact_paths.values():
+            artifact_paths[""] = primary_path
+        return artifact_paths
+
+    # ------------------------------------------------------------------ #
+    # Version checking & indexing
+    # ------------------------------------------------------------------ #
 
     def check_source_version(
         self,
@@ -264,28 +569,23 @@ class ResourceService(
     ) -> ResourceVersionCheckResult:
         resource = self.repository.get_resource(workspace_id, resource_id)
         result = ResourceVersionCheckResult(
-            resource_id=resource_id,
-            version_id=version_id,
-            content_hash=content_hash,
-            status="missing",
+            resource_id=resource_id, version_id=version_id, content_hash=content_hash, status="missing"
         )
         if resource is None:
             return result
         if (resource.version_id or "", resource.content_hash or "") != (version_id, content_hash):
             result.status = "stale"
             return result
-
         capture_kind = captured_source_kind(resource)
         if capture_kind:
             saved = self._read_captured_snapshot(workspace_id, resource) if capture_kind != "pdf" else ""
             result.status, result.basis = compare_captured_source(
-                resource, capture_kind, saved, network_enabled=self.enable_network_fetch,
+                resource, capture_kind, saved, network_enabled=self.enable_network_fetch
             )
         elif resource.kind == "url":
             result.status, result.basis = self._check_indexed_url(resource), "indexed_url"
         else:
             result.status = "no_source"
-
         current = self.repository.get_resource(workspace_id, resource_id)
         if current is None:
             result.status = "missing"
@@ -294,203 +594,190 @@ class ResourceService(
         return result
 
     def _read_captured_snapshot(self, workspace_id: str, resource: ApiResourceRecord) -> str:
-        """Read the capture baseline.
-
-        The managed inline snapshot is preferred while it still exists. After
-        md-only cleanup, the canonical Markdown file is the durable baseline;
-        the search index is intentionally not used here because its stored
-        content also contains title/path/summary metadata.
-        """
-
-        path = self._local_source_path(resource.source)
+        path = governance.local_source_path(resource.source)
         if path is not None:
             try:
-                path = path.resolve(strict=True)
-                if self._is_managed_inline_source(workspace_id, str(path)):
-                    with path.open("rb") as file:
-                        data = file.read(4 * 1024 * 1024 + 1)
+                resolved = path.resolve(strict=True)
+                if is_managed_inline_source(self.data_root, workspace_id, str(resolved)):
+                    data = resolved.read_bytes()
                     if len(data) <= 4 * 1024 * 1024:
                         return data.decode("utf-8")
-            except (OSError, UnicodeError, ValueError):
-                pass
-        markdown_path = self._resolve_canonical_markdown_file(
-            workspace_id,
-            resource.canonical_markdown_path,
-        )
+            except (OSError, UnicodeError, ValueError) as exc:
+                logger.debug("Snapshot inline read failed for %s: %s", resource.id, exc)
+        markdown_path = self._resolve_canonical_markdown_file(workspace_id, resource.canonical_markdown_path)
         if markdown_path is not None:
             try:
                 return strip_front_matter(markdown_path.read_text(encoding="utf-8"))
-            except (OSError, UnicodeDecodeError):
-                pass
+            except (OSError, UnicodeDecodeError) as exc:
+                logger.debug("Snapshot canonical read failed for %s: %s", resource.id, exc)
         return ""
 
     def _check_indexed_url(self, resource: ApiResourceRecord) -> VersionCheckStatus:
         if (
-            not resource.version_id or not resource.content_hash or not resource.fetched_at
+            not resource.version_id
+            or not resource.content_hash
+            or not resource.fetched_at
             or resource.index_status != "indexed"
-            or (not resource.indexed_source_hash and resource.parser_version
-                and resource.parser_version != CANONICAL_PARSER_VERSION)
+            or (
+                not resource.indexed_source_hash
+                and resource.parser_version
+                and resource.parser_version != CANONICAL_PARSER_VERSION
+            )
         ):
             return "no_baseline"
         if not self.enable_network_fetch:
             return "network_disabled"
-        request = IngestionRequest(
-            source_uri=resource.source, kind=ResourceKind.URL, enable_network=True,
-        )
+        request = IngestionRequest(source_uri=resource.source, kind=ResourceKind.URL, enable_network=True)
         text, _, provenance = self.ingest_service.describe_url(request)
         if provenance.get("status") != "fetched" or not text.strip():
             return "fetch_failed"
         if resource.indexed_source_hash:
             return (
-                "unchanged" if provenance.get("source_content_hash") == resource.indexed_source_hash
+                "unchanged"
+                if provenance.get("source_content_hash") == resource.indexed_source_hash
                 else "changed"
             )
-        chunks = self.ingestor._chunk_text(
-            resource.id, text, request.chunk_size, request.chunk_overlap, kind=ResourceKind.URL,
+        chunks = chunk_resource_text(
+            resource.id, text, request.chunk_size, request.chunk_overlap, kind=ResourceKind.URL
         )
         indexed_text = "\n\n".join(chunk.text for chunk in chunks if chunk.text)
         if resource.parser:
             try:
                 document = build_canonical_from_text(
-                    indexed_text, resource_id=resource.id,
+                    indexed_text,
+                    resource_id=resource.id,
                     original_filename=(
                         PurePosixPath(resource.canonical_original_path).name
-                        if resource.canonical_original_path else self._url_snapshot_filename(resource.name)
+                        if resource.canonical_original_path
+                        else url_snapshot_filename(resource.name)
                     ),
                 )
             except CanonicalParseError:
                 return "fetch_failed"
-            chunks, _ = self._canonical_chunks(resource, document, markdown_path="")
+            chunks, _ = canonical_store.build_canonical_chunks(resource, document, markdown_path="")
             indexed_text = "\n\n".join(chunk.text for chunk in chunks if chunk.text)
         return "unchanged" if compute_content_hash(indexed_text) == resource.content_hash else "changed"
 
     def index(self, workspace_id: str, request: ResourceIndexRequest) -> ApiResourceRecord:
         resource = self._require_workspace_resource(workspace_id, request.resource_id)
-        self._ensure_registry_resource(resource)
-        effective_source_type = "folder" if self._is_folder_resource(resource) else resource.source_type
-        workspace_root = self._resolved_workspace_path(workspace_id)
+        governance.ensure_registry_resource(self.registry, resource)
+        is_folder = governance.is_folder_resource(resource)
+        effective_source_type = "folder" if is_folder else resource.source_type
         allowed_roots = [
             root
-            for root in (workspace_root, self._resolved_library_root(workspace_id))
+            for root in (self._resolved_workspace_path(workspace_id), self._resolved_library_root(workspace_id))
             if root is not None
         ]
-        if allowed_roots and not self._is_managed_inline_source(
-            workspace_id,
-            resource.source,
-        ) and not self._is_managed_sandbox_source(workspace_id, resource.source):
-            self._validate_source_within_allowed_roots(
-                resource.source,
-                allowed_roots,
-                source_type=effective_source_type,
+        if (
+            allowed_roots
+            and not is_managed_inline_source(self.data_root, workspace_id, resource.source)
+            and not is_managed_sandbox_source(self.data_root, workspace_id, resource.source)
+        ):
+            governance.validate_source_within_allowed_roots(
+                resource.source, allowed_roots, source_type=effective_source_type
             )
-        self._validate_source(resource.source, source_type=effective_source_type)
-        if self._is_folder_resource(resource):
-            self._validate_folder_source_items(
-                resource.source,
-                resource.source_items,
-                allow_missing=True,
+        governance.validate_source(resource.source, source_type=effective_source_type)
+        if is_folder:
+            governance.validate_folder_source_items(
+                resource.source, resource.source_items, allow_missing=True
             )
-        network_allowed = self._network_fetch_enabled(request.enable_network)
+        network_allowed = bool(request.enable_network) and self.enable_network_fetch
+        writable_root = self._canonical_writable_root(workspace_id)
         canonical_meta: dict[str, Any] = {}
         initial_source_hash: str | None = None
-        # Capture the original source digest before canonicalization mutates
-        # the record's content_hash to the Markdown body hash.
-        local_source = self._local_source_path(resource.source)
+        local_source = governance.local_source_path(resource.source)
         if local_source is not None and local_source.is_file():
             try:
                 initial_source_hash = compute_content_hash(local_source.read_bytes())
             except OSError:
                 initial_source_hash = None
-        canonical_ingest = self._canonical_local_ingest(workspace_id, resource)
+
+        canonical_ingest = canonical_local_ingest(
+            registry=self.registry,
+            prepared_cache=self._prepared_canonical,
+            writable_root=writable_root,
+            workspace_id=workspace_id,
+            resource=resource,
+            record_version_fn=self._record_resource_version,
+        )
         if canonical_ingest is not None:
             ingest_result, canonical_meta = canonical_ingest
         else:
-            ingest_result = self._ingest_resource_record(
-                resource,
-                network_allowed=network_allowed,
-            )
+            if is_folder:
+                ingest_result = ingest_folder_resource(
+                    self.registry,
+                    self.ingest_service,
+                    resource_id=resource.id,
+                    source=resource.source,
+                    source_items=list(resource.source_items),
+                    kind=ResourceKind(resource.kind),
+                    network_allowed=network_allowed,
+                )
+            else:
+                ingest_result = self.ingestor.ingest(
+                    IngestionRequest(
+                        source_uri=resource.source,
+                        display_name=resource.name,
+                        kind=ResourceKind(resource.kind),
+                        metadata={"tags": list(resource.tags), "source_items": list(resource.source_items)},
+                        enable_network=network_allowed,
+                    ),
+                    vision_enabled=False,
+                )
             source_hash = (ingest_result.source_provenance or {}).get("source_content_hash")
-            initial_source_hash = source_hash if isinstance(source_hash, str) else None
-            if initial_source_hash is None:
-                local_source = self._local_source_path(resource.source)
-                if local_source is not None and local_source.is_file():
-                    try:
-                        initial_source_hash = compute_content_hash(local_source.read_bytes())
-                    except OSError:
-                        initial_source_hash = None
-            url_canonical = self._canonicalize_url_ingest(workspace_id, resource, ingest_result)
+            initial_source_hash = source_hash if isinstance(source_hash, str) else initial_source_hash
+            url_canonical = canonicalize_url_ingest(
+                registry=self.registry,
+                writable_root=writable_root,
+                workspace_id=workspace_id,
+                resource=resource,
+                ingest_result=ingest_result,
+                record_version_fn=self._record_resource_version,
+            )
             if url_canonical is not None:
                 ingest_result, canonical_meta = url_canonical
-
-        def canonical_field(name: str, fallback: Any) -> Any:
-            value = canonical_meta.get(name)
-            return fallback if value in {None, ""} else value
 
         normalized_chunks = [
             replace(chunk, resource_id=resource.id) if chunk.resource_id != resource.id else chunk
             for chunk in ingest_result.chunks
         ]
         combined_text = "\n\n".join(chunk.text for chunk in normalized_chunks if chunk.text)
-        version_content: str | bytes = combined_text
         if ingest_result.canonical_body is not None:
-            # md-only: the Markdown body is the versioned artifact. Asset
-            # references are resource-qualified for storage, so neutralize the
-            # id before hashing two identical imports.
-            version_content = ingest_result.canonical_body.replace(
-                f"assets/{resource.id}/", "assets/"
-            ).encode("utf-8")
-        else:
-            source_path = self._local_source_path(resource.source)
-            if not self._is_folder_resource(resource) and source_path is not None and source_path.is_file():
-                try:
-                    version_content = source_path.read_bytes()
-                except OSError:
-                    pass
-        if ingest_result.canonical_body is not None:
-            # Canonicalization already recorded the Markdown version. Recording
-            # the chunk-joined fallback would create a second, semantically
-            # equivalent version on every reindex.
             current_version = self.version_store.current_version(workspace_id, resource.id)
         else:
-            current_version = self._record_resource_version(
-                workspace_id, resource, version_content
-            )
-        source_provenance = getattr(ingest_result, "source_provenance", {})
-        if not isinstance(source_provenance, dict):
-            source_provenance = {}
-        url_fetch_succeeded = (
-            resource.kind == "url" and source_provenance.get("status") == "fetched"
-        )
-        source_for_canonicalization = (
-            str(source_provenance.get("final_url") or resource.source)
-            if url_fetch_succeeded
-            else resource.source
-        )
-        canonical_source = self._canonical_source(source_for_canonicalization)
+            version_content: str | bytes = combined_text
+            source_path = governance.local_source_path(resource.source)
+            if not is_folder and source_path is not None and source_path.is_file():
+                try:
+                    version_content = source_path.read_bytes()
+                except OSError as exc:
+                    logger.debug("Using extracted text for version digest of %s: %s", resource.id, exc)
+            current_version = self._record_resource_version(workspace_id, resource, version_content)
+
+        source_provenance = ingest_result.source_provenance if isinstance(ingest_result.source_provenance, dict) else {}
+        url_fetch_succeeded = resource.kind == "url" and source_provenance.get("status") == "fetched"
+        source_for_canon = str(source_provenance.get("final_url") or resource.source) if url_fetch_succeeded else resource.source
+        canon_source = governance.canonical_source(source_for_canon)
         fetched_at = (
             str(source_provenance.get("fetched_at") or "").strip() or None
             if resource.kind == "url"
             else datetime.now(UTC).isoformat()
         )
-        freshness = self._freshness(resource.kind, resource.source, fetched_at=fetched_at)
-        duplicate_key = self._duplicate_key(resource.kind, resource.source, normalized_chunks)
+        freshness = governance.freshness_for(resource.kind, resource.source, fetched_at=fetched_at)
+        dup_key = governance.duplicate_key(resource.kind, resource.source, normalized_chunks)
         warnings = list(ingest_result.warnings)
         content_type = str(source_provenance.get("content_type") or "").strip()
         if url_fetch_succeeded and content_type:
-            warnings = self._append_unique(
-                warnings,
-                [
-                    "Source provenance: "
-                    f"final_url={canonical_source}; content_type={content_type}."
-                ],
+            warnings = governance.append_unique(
+                warnings, [f"Source provenance: final_url={canon_source}; content_type={content_type}."]
             )
-        source_governance = evaluate_source_intake_governance(
+        src_governance = governance.evaluate_source_intake_governance(
             source_uri=resource.source,
             source_text=combined_text,
             source_provenance=source_provenance,
             declaration=resource.source_declaration,
         )
-        quality_flags = self._quality_flags(
+        qflags = governance.quality_flags(
             resource.kind,
             warnings,
             network_allowed=network_allowed,
@@ -498,72 +785,51 @@ class ResourceService(
             extracted_characters=ingest_result.summary.extracted_characters,
             chunks=normalized_chunks,
         )
-        canonical_duplicate = self._canonical_resource_for_duplicate_key(
-            workspace_id,
-            duplicate_key,
-            exclude_id=resource.id,
+        workspace_resources = self.repository.list_resources(workspace_id)
+        canonical_duplicate = governance.canonical_resource_for_duplicate_key(
+            workspace_resources, dup_key, exclude_id=resource.id
         )
-        dedupe_content_hash = initial_source_hash or resource.content_hash
-        if canonical_duplicate is None and dedupe_content_hash:
-            # Identical bytes imported under a different path/name are the same
-            # source content; reuse the first indexed copy instead of creating a
-            # second knowledge projection. md-only records keep the source
-            # digest in indexed_source_hash.
-            canonical_duplicate = self._canonical_resource_for_content_hash(
-                workspace_id,
-                dedupe_content_hash,
-                exclude_id=resource.id,
+        dedupe_hash = initial_source_hash or resource.content_hash
+        if canonical_duplicate is None and dedupe_hash:
+            canonical_duplicate = governance.canonical_resource_for_content_hash(
+                workspace_resources, dedupe_hash, exclude_id=resource.id
             )
         if canonical_duplicate is not None:
-            quality_flags = self._append_unique(quality_flags, ["duplicate"])
-        conflicting_resource = self._conflicting_resource_for_source(
-            workspace_id,
+            qflags = governance.append_unique(qflags, ["duplicate"])
+        if governance.conflicting_resource_for_source(
+            workspace_resources,
             kind=resource.kind,
-            canonical_source=canonical_source,
-            duplicate_key=duplicate_key,
+            canonical_src=canon_source,
+            dup_key=dup_key,
             exclude_id=resource.id,
-        )
-        if conflicting_resource is not None:
-            quality_flags = self._append_unique(quality_flags, ["source_conflict"])
-            warnings = self._append_unique(
-                warnings,
-                [f"Source content conflicts with an existing indexed version of {resource.name}."],
+        ):
+            qflags = governance.append_unique(qflags, ["source_conflict"])
+            warnings = governance.append_unique(
+                warnings, [f"Source content conflicts with an existing indexed version of {resource.name}."]
             )
-        trust_score = self._trust_score(resource.kind, quality_flags)
-        paragraph_anchors_raw = source_provenance.get("paragraph_anchors")
-        paragraph_anchors = (
-            list(paragraph_anchors_raw)
-            if isinstance(paragraph_anchors_raw, list)
-            else []
+        score = governance.trust_score(resource.kind, qflags)
+        raw_anchors = source_provenance.get("paragraph_anchors")
+        paragraph_anchors = list(raw_anchors) if isinstance(raw_anchors, list) else []
+        detected_lang = str(resource.content_language or source_provenance.get("content_language") or "").strip() or None
+        knowledge_fragments = (
+            []
+            if canonical_duplicate is not None
+            else governance.build_knowledge_fragments(
+                resource=resource,
+                canonical_src=canon_source,
+                trust=score,
+                freshness=freshness,
+                chunks=normalized_chunks,
+                flags=qflags,
+                dup_key=dup_key,
+                version=current_version,
+                workspace_id=workspace_id,
+                paragraph_anchors=paragraph_anchors,
+                content_language=detected_lang,
+                version_store=self.version_store,
+            )
         )
-        detected_content_language = str(
-            resource.content_language
-            or source_provenance.get("content_language")
-            or ""
-        ).strip() or None
-        knowledge_fragments = self._knowledge_fragments(
-            resource=resource,
-            canonical_source=canonical_source,
-            trust_score=trust_score,
-            freshness=freshness,
-            chunks=normalized_chunks,
-            quality_flags=quality_flags,
-            duplicate_key=duplicate_key,
-            version=current_version,
-            workspace_id=workspace_id,
-            paragraph_anchors=paragraph_anchors,
-            content_language=detected_content_language,
-        )
-        if canonical_duplicate is not None:
-            knowledge_fragments = []
-        failure_flags = {
-            "fetch_failed",
-            "blocked_source",
-            "network_disabled",
-            "placeholder",
-            "no_content",
-        }
-        indexing_failed = any(flag in failure_flags for flag in quality_flags)
+        indexing_failed = any(flag in _INDEX_FAILURE_FLAGS for flag in qflags)
         self.registry.attach_chunks(
             resource.id,
             normalized_chunks,
@@ -576,20 +842,20 @@ class ResourceService(
                 "chunk_count": len(normalized_chunks),
                 "character_count": ingest_result.summary.extracted_characters,
                 "warnings": list(warnings),
-                "duplicate_key": duplicate_key,
-                "trust_score": trust_score,
+                "duplicate_key": dup_key,
+                "trust_score": score,
                 "freshness": freshness,
-                "quality_flags": list(quality_flags),
+                "quality_flags": list(qflags),
                 "knowledge_fragments": list(knowledge_fragments),
-                "source_governance": source_governance.model_dump(mode="json"),
+                "source_governance": src_governance.model_dump(mode="json"),
                 "source_provenance": {
                     "status": str(source_provenance.get("status") or ""),
-                    "final_url": canonical_source if url_fetch_succeeded else "",
+                    "final_url": canon_source if url_fetch_succeeded else "",
                     "fetched_at": fetched_at or "",
                     "content_type": content_type,
                 },
                 "paragraph_anchors": paragraph_anchors[:64],
-                "content_language": detected_content_language or "",
+                "content_language": detected_lang or "",
                 "canonical_markdown_path": str(canonical_meta.get("canonical_markdown_path") or ""),
                 "canonical_original_path": str(canonical_meta.get("canonical_original_path") or ""),
                 "parser": str(canonical_meta.get("parser") or ""),
@@ -599,11 +865,9 @@ class ResourceService(
             },
         )
         self.registry.mark_indexed(
-            resource.id,
-            index_status=IndexStatus.FAILED if indexing_failed else IndexStatus.INDEXED,
+            resource.id, index_status=IndexStatus.FAILED if indexing_failed else IndexStatus.INDEXED
         )
         self.invalidate_search_cache(workspace_id)
-
         if indexing_failed:
             self.semantic_memory.delete_text(resource.id)
         else:
@@ -612,46 +876,46 @@ class ResourceService(
                 combined_text[:4000],
                 {"workspace_id": workspace_id, "kind": resource.kind, "name": resource.name},
             )
-        canonical_markdown_path = str(
-            canonical_field("canonical_markdown_path", resource.canonical_markdown_path) or ""
-        ).strip()
+        def canon_field(name: str, fallback: Any) -> Any:
+            value = canonical_meta.get(name)
+            return fallback if value in {None, ""} else value
+        canonical_markdown_path = str(canon_field("canonical_markdown_path", resource.canonical_markdown_path) or "").strip()
         md_only = bool(canonical_markdown_path)
         updated = resource.model_copy(
             update={
                 "parse_status": "failed" if indexing_failed else "parsed",
                 "index_status": "failed" if indexing_failed else "indexed",
-                "summary": canonical_duplicate.summary if canonical_duplicate and canonical_duplicate.summary else ingest_result.summary.text_preview or resource.summary,
-                # The library's identity is Markdown; the original format is
-                # provenance, not a library artifact.
+                "summary": (
+                    canonical_duplicate.summary
+                    if canonical_duplicate and canonical_duplicate.summary
+                    else ingest_result.summary.text_preview or resource.summary
+                ),
                 "kind": "markdown" if md_only else resource.kind,
-                "source_type": "markdown" if md_only else self._source_type(resource.kind, resource.source),
-                "canonical_source": canonical_source,
+                "source_type": "markdown" if md_only else governance.source_type_for(resource.kind, resource.source),
+                "canonical_source": canon_source,
                 "fetched_at": fetched_at,
-                "trust_score": trust_score,
+                "trust_score": score,
                 "freshness": freshness,
-                "duplicate_key": duplicate_key,
-                "quality_flags": quality_flags,
+                "duplicate_key": dup_key,
+                "quality_flags": qflags,
                 "warnings": list(warnings),
                 "knowledge_fragments": knowledge_fragments,
-                "source_governance": source_governance,
+                "source_governance": src_governance,
                 "content_hash": (current_version or {}).get("content_hash") or resource.content_hash,
-                # Keep the source digest for dedupe/version checks even though
-                # the record's content_hash now identifies the Markdown.
                 "indexed_source_hash": initial_source_hash or resource.indexed_source_hash,
-                "content_language": detected_content_language or resource.content_language,
+                "content_language": detected_lang or resource.content_language,
                 "canonical_markdown_path": canonical_markdown_path,
-                # md-only: the original binary is never a library artifact.
                 "canonical_original_path": "",
-                "parser": canonical_field("parser", resource.parser),
-                "parser_version": canonical_field("parser_version", resource.parser_version),
-                "page_count": canonical_field("page_count", resource.page_count),
-                "slide_count": canonical_field("slide_count", resource.slide_count),
+                "parser": canon_field("parser", resource.parser),
+                "parser_version": canon_field("parser_version", resource.parser_version),
+                "page_count": canon_field("page_count", resource.page_count),
+                "slide_count": canon_field("slide_count", resource.slide_count),
             }
         )
         if canonical_duplicate is not None:
             updated = updated.model_copy(
                 update={
-                    "quality_flags": self._append_unique(updated.quality_flags, ["duplicate"]),
+                    "quality_flags": governance.append_unique(updated.quality_flags, ["duplicate"]),
                     "summary": canonical_duplicate.summary or updated.summary,
                     "knowledge_fragments": [],
                     "trust_score": max(updated.trust_score, canonical_duplicate.trust_score),
@@ -659,277 +923,59 @@ class ResourceService(
             )
         self.repository.save_resource(workspace_id, updated)
         if updated.index_status == "indexed":
-            document_anchors = source_provenance.get("document_anchors")
-            self._index_search_resource(
-                workspace_id,
-                updated,
+            doc_anchors = source_provenance.get("document_anchors")
+            index_search_resource(
+                search_index=self._search_index(workspace_id),
+                version_store=self.version_store,
+                workspace_id=workspace_id,
+                resource=updated,
                 combined_text=combined_text,
                 chunks=normalized_chunks,
                 canonical_body=ingest_result.canonical_body,
-                document_anchors=(
-                    list(document_anchors)
-                    if isinstance(document_anchors, list)
-                    else None
-                ),
+                document_anchors=list(doc_anchors) if isinstance(doc_anchors, list) else None,
             )
         else:
             self._search_index(workspace_id).delete_document(updated.id)
         return updated
 
-    @staticmethod
-    def _has_readable_markdown(markdown_path: Path | None) -> bool:
-        """A canonical document that can stand behind the originals.
+    # ------------------------------------------------------------------ #
+    # Canonical analysis, materialization, migration, organize & export
+    # ------------------------------------------------------------------ #
 
-        A missing or empty file replaces nothing, so the originals it would
-        replace stay.
-        """
-        if markdown_path is None:
-            return False
-        try:
-            return markdown_path.is_file() and markdown_path.stat().st_size > 0
-        except OSError:
-            return False
+    def analyze_canonical(self, workspace_id: str, resource_ids: list[str]) -> list[dict[str, Any]]:
+        return analyze_canonical_resources(
+            repository=self.repository,
+            prepared_cache=self._prepared_canonical,
+            workspace_id=workspace_id,
+            resource_ids=resource_ids,
+        )
 
-    def _remove_originals_behind_markdown(
-        self,
-        workspace_root: Path,
-        resource: ApiResourceRecord,
-    ) -> tuple[bool, str]:
-        """Remove the legacy originals of one resource — behind a document.
-
-        This is the only place the library drops an original, and it refuses
-        unless a readable canonical Markdown stands behind it. The originals
-        are then a leftover duplicate; without one they are the last copy of
-        the learner's file, and they stay.
-
-        Returns ``(removed, reason)``. The caller must not report a clean run
-        when ``removed`` is false.
-        """
-        markdown = str(resource.canonical_markdown_path or "").strip()
-        markdown_path = Path(markdown) if markdown else None
-        if markdown_path is not None and not markdown_path.is_absolute():
-            markdown_path = workspace_root / markdown_path
-        if not self._has_readable_markdown(markdown_path):
-            return False, "The canonical Markdown is missing; the originals were kept."
-        original_dir = original_dir_for(workspace_root, resource.id)
-        if not original_dir.is_dir():
-            return True, ""
-        for path in original_dir.rglob("*"):
-            if path.is_file():
-                path.unlink(missing_ok=True)
-        for path in sorted(original_dir.rglob("*"), reverse=True):
-            if path.is_dir():
-                path.rmdir()
-        original_dir.rmdir()
-        return True, ""
+    def materialize_canonical(self, workspace_id: str, resource_ids: list[str]) -> list[dict[str, Any]]:
+        return materialize_canonical_resources(
+            repository=self.repository,
+            prepared_cache=self._prepared_canonical,
+            writable_root=self._canonical_writable_root(workspace_id),
+            workspace_id=workspace_id,
+            resource_ids=resource_ids,
+            record_version_fn=self._record_resource_version,
+        )
 
     def markdown_only_migration(
-        self,
-        workspace_id: str,
-        *,
-        dry_run: bool = True,
-        confirm: bool = False,
+        self, workspace_id: str, *, dry_run: bool = True, confirm: bool = False
     ) -> dict[str, Any]:
-        """Convert and clean an existing library into the Markdown-only shape.
-
-        Dry-run is the default. The destructive pass requires ``confirm=True``,
-        writes a manifest before deleting anything, and never deletes an
-        original unless a readable canonical Markdown already exists.
-        """
-
-        workspace_root = self._canonical_writable_root(workspace_id)
-        resources = self.repository.list_resources(workspace_id)
-        manifest: list[dict[str, Any]] = []
-        convertible: list[str] = []
-        failures: list[dict[str, str]] = []
-        # Resources whose legacy originals are the only copy of the resource:
-        # no readable canonical Markdown stands behind them, so the migration
-        # keeps them and reports them.
-        unbacked_originals: list[str] = []
-
-        for resource in resources:
-            markdown = str(resource.canonical_markdown_path or "").strip()
-            markdown_path = Path(markdown) if markdown else None
-            if markdown_path is not None and not markdown_path.is_absolute() and workspace_root is not None:
-                markdown_path = workspace_root / markdown_path
-            has_markdown = bool(markdown_path and markdown_path.is_file())
-            if has_markdown:
-                # A readable canonical document: an empty file stands behind
-                # nothing, so it cannot replace the originals.
-                has_markdown = self._has_readable_markdown(markdown_path)
-            if not has_markdown and resource.source_type != "folder":
-                source_path = self._local_source_path(resource.source)
-                if source_path is not None and source_path.is_file() and canonicalizable(source_path):
-                    convertible.append(resource.id)
-            if workspace_root is None:
-                continue
-            original_dir = original_dir_for(workspace_root, resource.id)
-            original_files = (
-                [path for path in original_dir.rglob("*") if path.is_file()]
-                if original_dir.is_dir()
-                else []
-            )
-            if original_files:
-                if has_markdown:
-                    # A readable canonical Markdown stands behind these
-                    # originals, so they are a leftover duplicate. The
-                    # destructive pass still re-checks that document before it
-                    # removes anything (`_remove_originals_behind_markdown`).
-                    manifest.append(
-                        {
-                            "resource_id": resource.id,
-                            "action": "delete_originals",
-                            "files": [
-                                {
-                                    "path": str(path.relative_to(workspace_root)),
-                                    "size": path.stat().st_size,
-                                }
-                                for path in original_files
-                            ],
-                        }
-                    )
-                else:
-                    # Nothing readable stands behind these originals, so they
-                    # are the last copy of the resource. A convertible resource
-                    # replaces them with its canonical Markdown (and only then
-                    # drops them); anything else keeps them and is reported.
-                    unbacked_originals.append(resource.id)
-            if has_markdown and (
-                resource.kind != "markdown"
-                or resource.canonical_original_path
-                or resource.source_type != "markdown"
-            ):
-                manifest.append(
-                    {
-                        "resource_id": resource.id,
-                        "action": "mark_markdown",
-                        "previous_kind": resource.kind,
-                        "previous_source_type": resource.source_type,
-                    }
-                )
-
-        summary = {
-            "workspace_id": workspace_id,
-            "dry_run": dry_run,
-            "resources": len(resources),
-            "originals_to_delete": sum(
-                1 for item in manifest if item["action"] == "delete_originals"
+        return run_markdown_only_migration(
+            repository=self.repository,
+            data_root=self.data_root,
+            writable_root=self._canonical_writable_root(workspace_id),
+            workspace_id=workspace_id,
+            dry_run=dry_run,
+            confirm=confirm,
+            index_fn=lambda rid: self.index(
+                workspace_id, ResourceIndexRequest(resource_id=rid, enable_network=False)
             ),
-            "records_to_mark": sum(
-                1 for item in manifest if item["action"] == "mark_markdown"
-            ),
-            "convertible": len(convertible),
-            "originals_kept": len(unbacked_originals),
-            "kept_originals": unbacked_originals[:200],
-            "manifest": manifest[:200],
-        }
-        if dry_run:
-            return {"status": "preview", **summary}
-        if not confirm:
-            return {"status": "confirmation_required", **summary}
+        )
 
-        if workspace_root is not None and manifest:
-            manifest_dir = (
-                self.data_root
-                / "library-migrations"
-                / (self._safe_slug(workspace_id) or "workspace")
-            )
-            manifest_dir.mkdir(parents=True, exist_ok=True)
-            manifest_path = manifest_dir / f"{datetime.now(UTC).strftime('%Y%m%dT%H%M%SZ')}.json"
-            manifest_path.write_text(
-                json.dumps(manifest, indent=2, ensure_ascii=False),
-                encoding="utf-8",
-            )
-            summary["manifest_path"] = str(manifest_path)
-
-        # Convert first. A conversion writes the canonical Markdown and only
-        # then drops the originals it replaced (the canonical store keeps that
-        # order), so a failed conversion leaves the originals untouched.
-        # Deleting first would destroy the only copy of a resource whose
-        # conversion later fails.
-        converted = 0
-        for resource_id in convertible:
-            try:
-                self.index(
-                    workspace_id,
-                    ResourceIndexRequest(resource_id=resource_id, enable_network=False),
-                )
-                converted += 1
-            except Exception as exc:  # noqa: BLE001 - report per-resource, never abort the batch
-                logger.warning("Batch resource conversion failed for %s: %s", resource_id, exc)
-                failures.append({"resource_id": resource_id, "error": str(exc)})
-        summary["converted"] = converted
-
-        for item in manifest:
-            resource = next(
-                (candidate for candidate in resources if candidate.id == item["resource_id"]),
-                None,
-            )
-            if resource is None:
-                continue
-            if item["action"] == "delete_originals" and workspace_root is not None:
-                # One chokepoint: the originals only go behind a readable
-                # canonical document, and a refusal is reported.
-                removed, reason = self._remove_originals_behind_markdown(
-                    workspace_root, resource
-                )
-                if not removed:
-                    failures.append({"resource_id": resource.id, "error": reason})
-            if item["action"] == "mark_markdown":
-                updated = resource.model_copy(
-                    update={
-                        "kind": "markdown",
-                        "source_type": "markdown",
-                        "canonical_original_path": "",
-                    }
-                )
-                self.repository.save_resource(workspace_id, updated)
-
-        for resource_id in unbacked_originals:
-            failures.append(
-                {
-                    "resource_id": resource_id,
-                    "error": (
-                        "No canonical Markdown and no readable source; "
-                        "the only copy of the original was kept."
-                    ),
-                }
-            )
-        summary["failures"] = failures
-        summary["status"] = "complete" if not failures else "partial"
-        return summary
-
-    # ---------------------------------------------------------------- organize
-
-    MAX_RESOURCE_TAGS = 20
-    MAX_RESOURCE_TAG_CHARS = 40
-    MAX_RESOURCE_TITLE_CHARS = 200
-    _RESERVED_GROUP_SEGMENTS = frozenset(
-        {
-            ".trainer",
-            ".trainer-sandbox",
-            "collections",
-            "groups",
-            "inline-resources",
-            "sandbox",
-            "trainer",
-        }
-    )
-
-    def organize_resource(
-        self,
-        workspace_id: str,
-        request: ResourceOrganizeRequest,
-    ) -> ApiResourceRecord:
-        """Rename, retag or regroup one library resource.
-
-        The three actions only touch the existing resource record structure —
-        ``name``, ``tags`` and the proven ``collection_path``/``collection_root``
-        pair — and never invent a second organizational model. Grouping is a
-        real move inside Trainer's own managed storage; project and sandbox
-        artifacts stay with the existing Coach organize flow.
-        """
-
+    def organize_resource(self, workspace_id: str, request: ResourceOrganizeRequest) -> ApiResourceRecord:
         resource = self._require_workspace_resource(workspace_id, request.resource_id)
         updates: dict[str, Any] = {}
         if request.action == "rename":
@@ -938,34 +984,32 @@ class ResourceService(
             updates["capture_provenance_tags"] = list(effective_capture_tags(resource))
             updates["tags"] = self._normalize_resource_tags(request.tags or [])
         elif request.action == "set_group":
-            group_path, collection_root = self._group_resource_file(
-                workspace_id,
-                resource,
-                request.group or "",
-            )
+            group_path, collection_root = self._group_resource_file(workspace_id, resource, request.group or "")
             updates["source"] = group_path
-            updates["collection_path"] = self._collection_path_for_group(group_path, collection_root)
+            updates["collection_path"] = (
+                f"{Path(collection_root).name}/{Path(group_path).name}" if collection_root is not None else None
+            )
             updates["collection_root"] = collection_root
-        else:  # pragma: no cover - Literal already constrains the action
+        else:  # pragma: no cover
             raise ValueError(f"Unsupported organize action: {request.action}")
 
         updated = resource.model_copy(update=updates)
         self.repository.save_resource(workspace_id, updated)
-        self._ensure_registry_resource(updated)
+        governance.ensure_registry_resource(self.registry, updated)
         if updated.index_status == "indexed":
             chunks = self.registry.list_chunks(updated.id)
-            combined_text = "\n\n".join(
-                chunk.text for chunk in chunks if getattr(chunk, "text", None)
-            )
+            combined_text = "\n\n".join(c.text for c in chunks if getattr(c, "text", None))
             if not combined_text.strip():
                 combined_text = (
                     self._search_index(workspace_id).document_content(updated.id)
                     or updated.summary
                     or updated.name
                 )
-            self._index_search_resource(
-                workspace_id,
-                updated,
+            index_search_resource(
+                search_index=self._search_index(workspace_id),
+                version_store=self.version_store,
+                workspace_id=workspace_id,
+                resource=updated,
                 combined_text=combined_text,
                 chunks=chunks,
             )
@@ -975,56 +1019,31 @@ class ResourceService(
         text = " ".join(str(value or "").split())
         if not text:
             raise ValueError("A resource title cannot be empty.")
-        if any(ord(character) < 32 for character in text):
+        if any(ord(ch) < 32 for ch in text):
             raise ValueError("A resource title cannot contain control characters.")
-        if len(text) > self.MAX_RESOURCE_TITLE_CHARS:
-            text = text[: self.MAX_RESOURCE_TITLE_CHARS - 1].rstrip() + "…"
-        return text
+        return text[: self.MAX_RESOURCE_TITLE_CHARS - 1].rstrip() + "…" if len(text) > self.MAX_RESOURCE_TITLE_CHARS else text
 
     def _normalize_resource_tags(self, values: Iterable[str]) -> list[str]:
         normalized: list[str] = []
         seen: set[str] = set()
         for value in values:
-            text = " ".join(str(value or "").split())
-            if not text:
-                continue
-            text = text[: self.MAX_RESOURCE_TAG_CHARS]
-            key = text.casefold()
-            if key in seen:
-                continue
-            seen.add(key)
-            normalized.append(text)
-            if len(normalized) >= self.MAX_RESOURCE_TAGS:
-                break
+            text = " ".join(str(value or "").split())[: self.MAX_RESOURCE_TAG_CHARS]
+            if text and text.casefold() not in seen:
+                seen.add(text.casefold())
+                normalized.append(text)
+                if len(normalized) >= self.MAX_RESOURCE_TAGS:
+                    break
         return normalized
 
     def _group_resource_file(
-        self,
-        workspace_id: str,
-        resource: ApiResourceRecord,
-        group: str,
+        self, workspace_id: str, resource: ApiResourceRecord, group: str
     ) -> tuple[str, str | None]:
-        """Put an owned snapshot into (or out of) a user-named group directory.
-
-        Only Trainer's own managed snapshots move: the file lives under the
-        workspace's inline-resource root, the project-side sandbox mirror (if
-        any) keeps pointing at the same bytes, and imported folder collections
-        keep their structure. Returns the new local file path and the proven
-        collection root (None when the resource returns to the ungrouped root).
-
-        A resource that already has its canonical document has no snapshot to
-        move: the library replaced the upload with that document. Its group is
-        metadata only — the same ``collection_path`` the folder tree reads.
-        """
-
-        source_path = self._local_source_path(resource.source)
+        source_path = governance.local_source_path(resource.source)
         inline_root = self._inline_resource_root(workspace_id).resolve(strict=False)
         if source_path is None or not source_path.is_file():
-            if self._has_readable_markdown(self._canonical_markdown_path(workspace_id, resource)):
+            if has_readable_markdown(self._resolve_canonical_markdown_file(workspace_id, resource.canonical_markdown_path)):
                 segments = self._normalize_group_segments(group)
-                if not segments:
-                    return str(resource.source), None
-                return str(resource.source), str(inline_root.joinpath("groups", *segments))
+                return str(resource.source), (str(inline_root.joinpath("groups", *segments)) if segments else None)
             raise ValueError("Only local library snapshots can be grouped.")
         resolved_source = source_path.resolve(strict=False)
         try:
@@ -1034,32 +1053,23 @@ class ResourceService(
                 "This resource is not in Trainer's managed library storage; use the Coach organize flow for project files."
             ) from exc
         if relative.parts and relative.parts[0] == "collections":
-            raise PermissionError(
-                "Imported folder collections keep their structure; group a copy instead."
-            )
+            raise PermissionError("Imported folder collections keep their structure; group a copy instead.")
         segments = self._normalize_group_segments(group)
-        target_dir = inline_root
-        if segments:
-            target_dir = inline_root.joinpath("groups", *segments)
+        target_dir = inline_root.joinpath("groups", *segments) if segments else inline_root
         target_dir.mkdir(parents=True, exist_ok=True)
         target_path = target_dir / resolved_source.name
         if target_path.resolve(strict=False) == resolved_source:
-            return str(resolved_source), self._existing_collection_root(resource)
+            return str(resolved_source), str(resource.collection_root or "").strip() or None
         if target_path.exists():
-            stem = target_path.stem
-            suffix = target_path.suffix
-            target_path = target_dir / f"{stem}-{resource.id.rsplit('-', 1)[-1][:8]}{suffix}"
+            target_path = target_dir / f"{target_path.stem}-{resource.id.rsplit('-', 1)[-1][:8]}{target_path.suffix}"
         try:
             resolved_source.replace(target_path)
         except OSError as exc:
             raise ValueError(f"The resource file could not be moved: {exc}") from exc
-        if not segments:
-            return str(target_path), None
-        return str(target_path), str(target_dir)
+        return str(target_path), (str(target_dir) if segments else None)
 
     def _normalize_group_segments(self, group: str) -> list[str]:
-        candidate = str(group or "").strip().replace("\\", "/")
-        candidate = candidate.strip("/")
+        candidate = str(group or "").strip().replace("\\", "/").strip("/")
         if not candidate:
             return []
         parts = [segment.strip() for segment in candidate.split("/")]
@@ -1067,152 +1077,80 @@ class ResourceService(
             raise ValueError("A group name cannot contain empty, current or parent segments.")
         if len(parts) > 3:
             raise ValueError("A group path may have at most three nested levels.")
-        normalized: list[str] = []
         for segment in parts:
             if len(segment) > 60:
                 raise ValueError("Each group segment must be 60 characters or fewer.")
-            if any(ord(character) < 32 for character in segment):
+            if any(ord(ch) < 32 for ch in segment):
                 raise ValueError("Group names cannot contain control characters.")
-            if segment.casefold() in self._RESERVED_GROUP_SEGMENTS:
+            if segment.casefold() in _RESERVED_GROUP_SEGMENTS:
                 raise ValueError(f"'{segment}' is reserved for Trainer storage.")
-            normalized.append(segment)
-        return normalized
-
-    @staticmethod
-    def _collection_path_for_group(
-        group_path: str,
-        collection_root: str | None,
-    ) -> str | None:
-        if collection_root is None:
-            return None
-        root = Path(collection_root)
-        return f"{root.name}/{Path(group_path).name}"
-
-    @staticmethod
-    def _existing_collection_root(resource: ApiResourceRecord) -> str | None:
-        root = str(resource.collection_root or "").strip()
-        return root or None
+        return parts
 
     def export_resource(
-        self,
-        workspace_id: str,
-        resource_id: str,
-        *,
-        export_format: str = "markdown",
+        self, workspace_id: str, resource_id: str, *, export_format: str = "markdown"
     ) -> dict[str, Any]:
-        """Resolve the bytes that "download/export" hands to the user.
-
-        Supports canonical Markdown (``.md``) and paginated PDF (``.pdf``)
-        rendered from the resource's canonical Markdown document. A record with
-        no readable source is refused honestly instead of exporting a binary
-        original.
-        """
-
-        normalized_format = str(export_format or "markdown").strip().lower()
-        if normalized_format in {"md", "markdown"}:
-            normalized_format = "markdown"
-        elif normalized_format != "pdf":
+        fmt = str(export_format or "markdown").strip().lower()
+        if fmt in {"md", "markdown"}:
+            fmt = "markdown"
+        elif fmt != "pdf":
             raise ValueError(f"Unsupported export format: {export_format!r}")
-
         resource = self._require_workspace_resource(workspace_id, resource_id)
         resolved = self._resolve_markdown_export_target(workspace_id, resource)
-        if normalized_format == "markdown":
+        if fmt == "markdown":
             return resolved
-
-        from .pdf_export import render_markdown_pdf_bytes
-
         md_path = Path(str(resolved["path"]))
-        markdown_text = md_path.read_text(encoding="utf-8", errors="replace")
-        pdf_bytes = render_markdown_pdf_bytes(resource.name or md_path.stem, markdown_text)
+        pdf_bytes = render_markdown_pdf_bytes(resource.name or md_path.stem, md_path.read_text(encoding="utf-8", errors="replace"))
         cache_dir = md_path.parent / ".export-cache"
         cache_dir.mkdir(parents=True, exist_ok=True)
-        digest = sha256(pdf_bytes).hexdigest()[:12]
-        pdf_path = cache_dir / f"{resource.id}-{digest}.pdf"
+        pdf_path = cache_dir / f"{resource.id}-{sha256(pdf_bytes).hexdigest()[:12]}.pdf"
         if not pdf_path.is_file():
             pdf_path.write_bytes(pdf_bytes)
         md_name = str(resolved["filename"])
         stem = md_name[:-3] if md_name.lower().endswith(".md") else md_name
-        return {
-            "path": str(pdf_path),
-            "filename": f"{stem}.pdf",
-            "media_type": "application/pdf",
-        }
+        return {"path": str(pdf_path), "filename": f"{stem}.pdf", "media_type": "application/pdf"}
 
-    def _resolve_markdown_export_target(
-        self, workspace_id: str, resource: ApiResourceRecord
-    ) -> dict[str, Any]:
+    def _resolve_markdown_export_target(self, workspace_id: str, resource: ApiResourceRecord) -> dict[str, Any]:
         resolved = self._canonical_export_target(workspace_id, resource)
         if resolved is not None:
             return resolved
-        # A legacy record may still lack its canonical document. Convert it
-        # once, then export the Markdown: the export never hands back a binary
-        # original.
         try:
             self.analyze_canonical(workspace_id, [resource.id])
             self.materialize_canonical(workspace_id, [resource.id])
         except Exception as exc:
             logger.debug("On-demand canonical conversion failed for %s: %s", resource.id, exc)
         refreshed = self._require_workspace_resource(workspace_id, resource.id)
-        resolved = self._canonical_export_target(workspace_id, refreshed)
+        resolved = self._canonical_export_target(workspace_id, refreshed) or self._text_snapshot_export_target(
+            workspace_id, refreshed
+        )
         if resolved is not None:
             return resolved
-        text_snapshot = self._text_snapshot_export_target(workspace_id, refreshed)
-        if text_snapshot is not None:
-            return text_snapshot
-        raise ValueError(
-            "This resource has no canonical Markdown to export; convert or index it first."
-        )
+        raise ValueError("This resource has no canonical Markdown to export; convert or index it first.")
 
-    def _canonical_export_target(
-        self, workspace_id: str, resource: ApiResourceRecord
-    ) -> dict[str, Any] | None:
-        markdown_path = self._resolve_canonical_markdown_file(
-            workspace_id,
-            resource.canonical_markdown_path,
-        )
-        if markdown_path is None:
+    def _canonical_export_target(self, workspace_id: str, resource: ApiResourceRecord) -> dict[str, Any] | None:
+        md_path = self._resolve_canonical_markdown_file(workspace_id, resource.canonical_markdown_path)
+        if md_path is None or not md_path.is_file():
             return None
-        try:
-            if not markdown_path.is_file():
-                return None
-        except OSError:
-            return None
-        stem = self._safe_export_name(resource.name) or markdown_path.stem
-        if not stem.lower().endswith(".md"):
-            stem = f"{stem}.md"
+        stem = self._safe_export_name(resource.name) or md_path.stem
         return {
-            "path": str(markdown_path),
-            "filename": stem,
+            "path": str(md_path),
+            "filename": stem if stem.lower().endswith(".md") else f"{stem}.md",
             "media_type": "text/markdown",
         }
 
-    def _text_snapshot_export_target(
-        self, workspace_id: str, resource: ApiResourceRecord
-    ) -> dict[str, Any] | None:
-        """Export a legacy text snapshot as Markdown.
-
-        A capture taken before the Markdown-only library has no canonical
-        document yet, but its managed snapshot *is* plain Markdown text. It is
-        exported as `.md`; a binary snapshot (a captured PDF) never is.
-        """
-
+    def _text_snapshot_export_target(self, workspace_id: str, resource: ApiResourceRecord) -> dict[str, Any] | None:
         if str(resource.kind or "").strip().lower() == "pdf":
             return None
-        path = self._local_source_path(resource.source)
-        if path is None or not path.is_file():
-            return None
-        if not self._is_managed_inline_source(workspace_id, str(path)):
+        path = governance.local_source_path(resource.source)
+        if path is None or not path.is_file() or not is_managed_inline_source(self.data_root, workspace_id, str(path)):
             return None
         try:
             path.read_text(encoding="utf-8")
         except (OSError, UnicodeDecodeError):
             return None
         stem = self._safe_export_name(resource.name) or path.stem
-        if not stem.lower().endswith(".md"):
-            stem = f"{stem}.md"
         return {
             "path": str(path),
-            "filename": stem,
+            "filename": stem if stem.lower().endswith(".md") else f"{stem}.md",
             "media_type": "text/markdown",
         }
 
@@ -1221,11 +1159,11 @@ class ResourceService(
         text = str(value or "").strip()
         if not text:
             return ""
-        cleaned = "".join(
-            character if (character.isalnum() or character in "._- ") else "-"
-            for character in text
-        ).strip(" .")
-        return cleaned[:120]
+        return "".join(ch if (ch.isalnum() or ch in "._- ") else "-" for ch in text).strip(" .")[:120]
+
+    # ------------------------------------------------------------------ #
+    # Search, reading, curation & grounding contexts
+    # ------------------------------------------------------------------ #
 
     def search_resources(
         self,
@@ -1242,12 +1180,10 @@ class ResourceService(
         kind: str | None = None,
         index_state: str | None = None,
     ) -> SearchResponse:
-        effective_workspace_id = (
-            workspace_id if (workspace_only and not project_scope) else None
-        )
+        effective_ws = workspace_id if (workspace_only and not project_scope) else None
         filters = SearchFilters(
             project_scope=project_scope,
-            workspace_id=effective_workspace_id,
+            workspace_id=effective_ws,
             project_id=project_id,
             trust_state=trust_state,
             file_type=file_type,
@@ -1255,9 +1191,8 @@ class ResourceService(
             kind=kind,
             index_state=index_state,
         )
-        scope_cache_tag = effective_workspace_id or "__library__"
         cache_key = (
-            scope_cache_tag,
+            effective_ws or "__library__",
             query.strip().casefold(),
             max(1, min(top_k, 50)),
             tuple(sorted((k, v) for k, v in asdict(filters).items() if v)),
@@ -1268,135 +1203,41 @@ class ResourceService(
             self._search_cache_hits += 1
             return cached[1]
         self._search_cache_misses += 1
-        response = self._search_index(workspace_id).search(
-            query,
-            filters=filters,
-            top_k=max(1, min(top_k, 50)),
-        )
-        self._enrich_search_locations(workspace_id, response, query)
-        self._enrich_search_filing(workspace_id, response)
-        self._mark_stale_search_versions(workspace_id, response)
+        index = self._search_index(workspace_id)
+        response = index.search(query, filters=filters, top_k=max(1, min(top_k, 50)))
+        enrich_search_locations(index, response, query)
+        enrich_search_filing(self.repository.list_all_resources(), response)
+        mark_stale_search_versions(workspace_id, self.version_store, response)
         self._search_cache[cache_key] = (now, response)
         return response
 
-    def _enrich_search_filing(self, workspace_id: str, response: SearchResponse) -> None:
-        """Carry each hit's filing over from its resource record.
-
-        The search index knows where a hit's bytes live; the library tree
-        groups a hit by how the learner filed it. Left to its storage path, a
-        hit from an imported collection showed the per-file root it was
-        materialised under instead of the folder the learner knows.
-        """
-
-        by_id = {str(record.id): record for record in self.repository.list_all_resources()}
-        for hit in response.results:
-            record = by_id.get(str(hit.resource_id))
-            if record is None:
-                continue
-            hit.collection_path = str(getattr(record, "collection_path", "") or "") or None
-            hit.collection_root = str(getattr(record, "collection_root", "") or "") or None
-
-    def read_canonical_text(
-        self,
-        workspace_id: str,
-        resource_id: str,
-    ) -> str | None:
-        """Return the persisted Markdown body for a resource.
-
-        Chunk lists live in the process registry and disappear on restart; the
-        canonical Markdown (and the search index as a fallback) is durable, so
-        agents can still read the library after a sidecar restart.
-        """
-
-        record = (
-            self.repository.get_resource(workspace_id, resource_id)
-            or self.repository.get_resource_by_id(resource_id)
-        )
+    def read_canonical_text(self, workspace_id: str, resource_id: str) -> str | None:
+        record = self.repository.get_resource(workspace_id, resource_id) or self.repository.get_resource_by_id(resource_id)
         if record is None:
             raise KeyError(f"Unknown resource_id: {resource_id}")
-        meta = self._search_index(workspace_id).document_metadata(record.id)
-        target_workspace = (
-            str(meta.get("workspace_id") or meta.get("project_scope") or "").strip()
-            or workspace_id
-        )
-        path = self._resolve_canonical_markdown_file(
-            target_workspace,
-            record.canonical_markdown_path,
-        )
-        if path is not None:
-            try:
-                return strip_front_matter(path.read_text(encoding="utf-8"))
-            except (OSError, UnicodeDecodeError):
-                pass
-        content = self._search_index(workspace_id).document_content(record.id)
-        return content or None
+        index = self._search_index(workspace_id)
+        meta = index.document_metadata(record.id)
+        target_ws = str(meta.get("workspace_id") or meta.get("project_scope") or "").strip() or workspace_id
+        md_path = self._resolve_canonical_markdown_file(target_ws, record.canonical_markdown_path)
+        return read_canonical_text_from_disk_or_index(index, md_path, record.id)
 
     def read_indexed_fragment_text(
-        self, workspace_id: str, resource: ApiResourceRecord, fragment: dict[str, Any],
+        self, workspace_id: str, resource: ApiResourceRecord, fragment: dict[str, Any]
     ) -> str:
-        """Use the original indexed span for a teaching question, with its version verified."""
-        location = fragment.get("location")
-        if not isinstance(location, dict) or not resource.version_id or not resource.content_hash:
-            return ""
-        start, end = location.get("line_start"), location.get("line_end")
-        if not isinstance(start, int) or start < 1:
-            return ""
-        if end is not None and (not isinstance(end, int) or end < start):
-            return ""
-        index = self._search_index(workspace_id)
-        metadata = index.document_metadata(resource.id)
-        if metadata.get("version_id") != resource.version_id or metadata.get("content_hash") != resource.content_hash:
-            return ""
-        if fragment.get("version_id") != resource.version_id or fragment.get("content_hash") != resource.content_hash:
-            return ""
-        content = index.document_content(resource.id)
-        content_length = metadata.get("content_length")
-        if isinstance(content_length, int) and content_length > 0:
-            content = content[:content_length]
-        lines = content.splitlines()
-        if end is None:
-            # Search locations can point to a single line. Use the indexed
-            # chunk containing that line, bounded to a short excerpt.
-            raw_anchors = metadata.get("canonical_anchors")
-            enclosing_ends = [
-                anchor["line_end"] for anchor in raw_anchors
-                if isinstance(anchor, dict)
-                and isinstance(anchor.get("line_start"), int)
-                and isinstance(anchor.get("line_end"), int)
-                and anchor["line_start"] <= start <= anchor["line_end"]
-            ] if isinstance(raw_anchors, list) else []
-            end = min(min(enclosing_ends, default=start), start + 11, len(lines))
-        return "\n".join(lines[start - 1:end]).strip()[:1600]
+        return read_indexed_fragment_text(self._search_index(workspace_id), resource, fragment)
 
     def indexed_source_text(
-        self, workspace_id: str, resource: ApiResourceRecord,
+        self, workspace_id: str, resource: ApiResourceRecord
     ) -> tuple[str, list[dict[str, Any]]]:
-        """Read the canonical indexed body and its document anchors for the current version."""
-        if resource.index_status != "indexed" or not resource.version_id or not resource.content_hash:
-            return "", []
-        version = self.version_store.current_version(workspace_id, resource.id) or {}
-        if version.get("version_id") != resource.version_id or version.get("content_hash") != resource.content_hash:
-            return "", []
-        content, metadata = self._search_index(workspace_id).indexed_document(resource.id)
-        if metadata.get("version_id") != resource.version_id or metadata.get("content_hash") != resource.content_hash:
-            return "", []
-        length = metadata.get("content_length")
-        if not isinstance(length, int) or length <= 0 or length > len(content):
-            return "", []
-        raw_anchors = metadata.get("document_anchors")
-        anchors = [anchor for anchor in raw_anchors if isinstance(anchor, dict)] if isinstance(raw_anchors, list) else []
-        if metadata.get("canonical_text") is not True:
-            # Older indexes joined overlapping chunks. Reuse a recorded reader
-            # body only when it matches an intact prefix of the pinned index.
-            canonical = self.read_canonical_text(workspace_id, resource.id) if resource.canonical_markdown_path else None
-            if not canonical or not content[:length].startswith(canonical.strip()):
-                return "", []
-            return canonical.strip(), anchors
-        return content[:length], anchors
+        return indexed_source_text(
+            self._search_index(workspace_id),
+            self.version_store,
+            workspace_id,
+            resource,
+            read_canonical_fn=lambda: self.read_canonical_text(workspace_id, resource.id),
+        )
 
     def search_cache_stats(self) -> dict[str, Any]:
-        """Cache evidence for the agent: hits/misses/TTL (token-cost transparency)."""
-
         total = self._search_cache_hits + self._search_cache_misses
         return {
             "hits": self._search_cache_hits,
@@ -1406,78 +1247,85 @@ class ResourceService(
         }
 
     def invalidate_search_cache(self, workspace_id: str | None = None) -> None:
-        """Drop cached search responses after the corpus changes (P1 检索复用)."""
         del workspace_id
         self._search_cache.clear()
 
-    def _enrich_search_locations(
+    def dedupe_resources(self, resources: list[ApiResourceRecord]) -> list[ApiResourceRecord]:
+        return governance.dedupe_resources(resources)
+
+    def top_knowledge_fragments(
+        self, workspace_id: str, *, max_fragments: int = 8
+    ) -> list[dict[str, Any]]:
+        return governance.top_knowledge_fragments(
+            self.repository.list_resources(workspace_id), max_fragments=max_fragments
+        )
+
+    def curated_background_references(
+        self, workspace_id: str, *, max_fragments: int = 6, focus_area: str | None = None
+    ) -> list[dict[str, Any]]:
+        return governance.curated_background_references(
+            self.repository.list_resources(workspace_id), max_fragments=max_fragments, focus_area=focus_area
+        )
+
+    def merge_external_references(
+        self,
+        *,
+        requested_fragments: list[dict[str, object]] | None = None,
+        curated_fragments: list[dict[str, object]] | None = None,
+        research_findings: list[dict[str, object]] | None = None,
+        focus_area: str | None = None,
+        limit: int = 6,
+    ) -> list[dict[str, Any]]:
+        return governance.merge_external_references(
+            requested_fragments=requested_fragments,
+            curated_fragments=curated_fragments,
+            research_findings=research_findings,
+            focus_area=focus_area,
+            limit=limit,
+        )
+
+    def is_curatable_resource(self, resource: ApiResourceRecord) -> bool:
+        return governance.resource_is_curatable(resource)
+
+    def is_commercial_reuse_eligible(self, resource: ApiResourceRecord) -> bool:
+        return governance.is_commercial_reuse_eligible(resource.source_governance)
+
+    def build_requested_resource_context(
         self,
         workspace_id: str,
-        response: SearchResponse,
-        query: str,
-    ) -> None:
-        """Point each hit at the page/slide/heading that matched.
+        resource_ids: list[str],
+        *,
+        max_items: int = 4,
+        summary_chars: int = 220,
+        fragments_per_source: int = 2,
+    ) -> dict[str, object]:
+        return governance.build_requested_resource_context(
+            self.repository.list_resources(workspace_id),
+            resource_ids,
+            max_items=max_items,
+            summary_chars=summary_chars,
+            fragments_per_source=fragments_per_source,
+        )
 
-        Search indexes the whole canonical Markdown body; the first occurrence
-        of a query term is mapped back to the anchor table recorded at index
-        time so the reader can open the exact location instead of the file top.
-        """
-
-        terms = [
-            term.lower()
-            for term in re.split(r"\W+", str(query or ""))
-            if len(term) >= 2
-        ][:8]
-        if not terms:
-            return
-        index = self._search_index(workspace_id)
-        for hit in response.results:
-            metadata = index.document_metadata(hit.resource_id)
-            document_anchors = metadata.get("document_anchors")
-            anchors = (
-                document_anchors
-                if isinstance(document_anchors, list) and document_anchors
-                else metadata.get("canonical_anchors")
-            )
-            if not isinstance(anchors, list) or not anchors:
-                continue
-            content_length = metadata.get("content_length")
-            content = index.document_content(hit.resource_id)
-            if isinstance(content_length, int) and content_length > 0:
-                content = content[:content_length]
-            position = _best_match_position(content, terms)
-            if position < 0:
-                continue
-            line = content.count("\n", 0, position) + 1
-            resolved = _resolve_document_location(
-                [item for item in anchors if isinstance(item, dict)],
-                line,
-            )
-            if not resolved:
-                continue
-            location = dict(hit.location or {})
-            location.update(resolved)
-            hit.location = location
-
-    def _mark_stale_search_versions(
+    def build_workspace_understanding_context(
         self,
         workspace_id: str,
-        response: SearchResponse,
-    ) -> None:
-        """Flag indexed hits that no longer match the resource's current head."""
+        resource_ids: list[str],
+        *,
+        max_items: int = 100,
+    ) -> dict[str, object]:
+        return governance.build_workspace_understanding_context(
+            self.repository.list_resources(workspace_id),
+            resource_ids,
+            max_items=max_items,
+        )
 
-        for hit in response.results:
-            indexed_version = str(hit.version_id or "").strip()
-            if not indexed_version:
-                continue
-            hit_workspace = str(hit.workspace_id or hit.project_scope or workspace_id).strip() or workspace_id
-            try:
-                current = self.version_store.current_version(hit_workspace, hit.resource_id) or {}
-            except Exception as exc:
-                logger.debug("Failed to fetch current version for resource %s: %s", hit.resource_id, exc)
-                current = {}
-            current_version = str(current.get("version_id") or "").strip()
-            if current_version and current_version != indexed_version:
-                hit.stale = True
-                hit.current_version_id = current_version
-                hit.current_content_hash = str(current.get("content_hash") or "") or None
+
+__all__ = [
+    "MAX_FOLDER_INGEST_ITEMS",
+    "ResourceRegistry",
+    "ResourceService",
+    "canonical_store",
+    "managed_workspace_root",
+    "search",
+]

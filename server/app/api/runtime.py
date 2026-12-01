@@ -23,6 +23,7 @@ from ..core.models import (
     WorkbenchSnapshot,
     utc_now_iso,
 )
+from ..core.telemetry import TelemetryService
 from ..core.workspace_live_identity import (
     is_formal_plan_live_for_fill as leftover_formal_plan_is_live_for_fill,
 )
@@ -37,15 +38,14 @@ from ..llm.provider_service import ProviderService
 from ..memory.service import MemoryService
 from ..pedagogy.service import PedagogyService
 from ..planner.service import PlannerService
-from ..research.service import ResearchOrchestratorService
 from ..resources.service import ResourceService
 from ..resources.versioning import ResourceVersionStore
-from ..specs.service import SpecService
-from ..telemetry.service import TelemetryService
+from ..resources.web_research import WebResearchService
 from ..training.attempt_store import AttemptStore
 from ..training.card_generator import CardGenerationService
 from ..training.card_router import CardRouterService
 from ..training.plan_revision import PlanRevisionStore
+from ..training.specs import SpecService
 from ..workspace.adoption_index import ProjectAdoptionIndexService, ProjectAdoptionJobRecord
 from ..workspace.authority import PermissionLevel, WorkspaceAuthority
 from ..workspace.provisioning import ProjectProvisioningService
@@ -74,7 +74,6 @@ from .runtime_resource_organizer import (
 
 if TYPE_CHECKING:
     from ..browser_bridge import BrowserBridgeService
-    from ..db.research_repository import ResearchRepository
     from ..sandbox.service import SandboxService
 
 logger = logging.getLogger("trainer.runtime")
@@ -262,10 +261,8 @@ class TrainerRuntime:
     attempt_store: AttemptStore | None = None
     plan_revision_store: PlanRevisionStore | None = None
     resource_version_store: ResourceVersionStore | None = None
-    research_repository: ResearchRepository | None = None
-    research_service: ResearchOrchestratorService = field(
-        default_factory=ResearchOrchestratorService
-    )
+    research_database_path: Path | None = None
+    research_service: WebResearchService = field(default_factory=WebResearchService)
     research_network_fetch_enabled: bool = False
     sessions: dict[str, SessionState] = field(default_factory=dict)
     #: The provider the UI host last used for each workspace, in memory only.
@@ -567,10 +564,15 @@ class TrainerRuntime:
                 config=self.provider_config,
                 api_key=self.provider_api_key,
             )
-        if self.research_repository is not None:
-            self.research_service = ResearchOrchestratorService(
-                repository=self.research_repository,
+        if self.research_database_path is not None:
+            self.research_service = WebResearchService(
+                database_path=self.research_database_path,
                 network_enabled=self.research_network_fetch_enabled,
+            )
+        elif self.research_network_fetch_enabled and not self.research_service.network_enabled:
+            self.research_service = WebResearchService(
+                database_path=getattr(self.research_service, "database_path", None),
+                network_enabled=True,
             )
         if self.project_provisioning_service is None:
             self.project_provisioning_service = ProjectProvisioningService(
@@ -1529,7 +1531,8 @@ class TrainerRuntime:
         semantic = getattr(self.resource_service, "semantic_memory", None)
         qdrant_path = getattr(semantic, "storage_path", None) or (data_dir / "qdrant")
         research_db_path = (
-            getattr(self.research_repository, "database_path", None)
+            getattr(self.research_service, "database_path", None)
+            or self.research_database_path
             or (data_dir / "research.db")
         )
         cost_ledger_dir = (

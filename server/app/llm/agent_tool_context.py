@@ -207,7 +207,7 @@ def _stamp_explicit_write_tool_flags(
     coach_context: dict[str, Any] | None,
     learner_message: str | None,
 ) -> None:
-    from ..memory.note_request import (
+    from ..memory.turn_memory import (
         message_requests_explicit_learning_note,
         message_requests_lecture_note_save,
     )

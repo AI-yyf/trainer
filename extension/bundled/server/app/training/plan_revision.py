@@ -21,6 +21,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, cast
 
+from ..core.models import LearningPlan, TrainingPlanBinding
+from ..core.workspace_live_identity import formal_plan_is_live_runtime_identity
 from ..db.sqlite import open_sqlite_connection
 
 _SCHEMA = """
@@ -231,3 +233,46 @@ def save_plan_advancing_revision(
     # change instead of silently keeping a stale base.
     repository.save_plan(workspace_id, plan)
     return read_revision(workspace_id, plan.id)
+
+
+def binding_matches_plan(
+    binding: TrainingPlanBinding,
+    plan: LearningPlan | None,
+    runtime: dict[str, Any],
+) -> bool:
+    """Return True when ``binding`` still matches the live plan, active stage, and step."""
+    if plan is None or binding.plan_id != plan.id:
+        return False
+    if not formal_plan_is_live_runtime_identity(plan=plan, runtime=runtime, existing=runtime):
+        return False
+    step = str(runtime.get("current_step") or runtime.get("currentStep") or "").strip()
+    stage = next((stage for stage in plan.stages if stage.id == plan.current_stage_id), None)
+    return bool(
+        stage is not None
+        and stage.status == "active"
+        and binding.stage_id == stage.id
+        and binding.step.strip() == step
+    )
+
+
+def validated_mint_binding(
+    binding: TrainingPlanBinding | None,
+    *,
+    source: str,
+    plan: LearningPlan | None,
+    runtime: dict[str, Any],
+    revision: int,
+) -> TrainingPlanBinding | None:
+    """Validate a practice's formal plan identity before minting or returning evidence."""
+    if binding is None:
+        if source == "formal_plan_step":
+            raise ValueError("The current plan step is required. Refresh the plan before practicing.")
+        return None
+    if (
+        not binding_matches_plan(binding, plan, runtime)
+        or plan is None
+        or plan.frozen
+        or (binding.revision is not None and binding.revision != revision)
+    ):
+        raise ValueError("The plan changed or is frozen. Refresh the current step before practicing.")
+    return binding.model_copy(update={"step": binding.step.strip(), "revision": revision})

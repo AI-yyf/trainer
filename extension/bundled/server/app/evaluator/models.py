@@ -4,7 +4,7 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any
 
-from app.specs.models import TaskSpec
+from ..training.specs import TaskSpec
 
 
 class CheckStatus(StrEnum):

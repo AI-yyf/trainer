@@ -36,7 +36,7 @@ from ...training.card_generator import (
     _make_guided_scenario_pack_card,
 )
 from ...training.card_request import message_requests_explicit_training_card
-from ...training.plan_binding import validated_mint_binding
+from ...training.plan_revision import validated_mint_binding
 from ...training.project_checks import project_python_checks
 from .._helpers import (
     SUPPORTED_RESPONSE_LANGUAGES,
@@ -50,14 +50,12 @@ from ..router_support import (
 )
 from ..runtime import SessionState
 from .common import (
+    GUIDED_SCENARIO_TRAINING_PACKS,
     build_resume_thread_text,
     message_requests_explicit_explanation_or_example,
     normalize_current_file_payload,
     redact_training_fact_text,
     resource_trust_state,
-)
-from .constants import (
-    GUIDED_SCENARIO_TRAINING_PACKS,
 )
 from .guided_focus import (
     active_thread_scenario_value,

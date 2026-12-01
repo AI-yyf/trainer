@@ -20,29 +20,27 @@ from .api.routes.skills import build_skills_router
 from .api.routes.training_attempts import build_training_attempts_router
 from .api.runtime import TrainerRuntime
 from .browser_bridge import BrowserBridgeService
-from .core.config import Settings
+from .core.config import AppSettings, Settings
 from .core.event_ledger import EventLedgerService
 from .core.event_ledger_store import EventLedgerStore
-from .core.settings import AppSettings
+from .core.telemetry import TelemetryService
 from .db.repository import TrainerRepository
-from .db.research_repository import ResearchRepository
 from .evaluator.service import EvaluatorService
-from .ingest.service import IngestService
 from .llm.cost_ledger import CostLedger
 from .llm.provider_service import ProviderService
 from .memory.semantic import SemanticMemory
 from .memory.service import MemoryService
 from .pedagogy.service import PedagogyService
 from .planner.service import PlannerService
+from .resources.ingest import IngestService
 from .resources.service import ResourceService
 from .resources.versioning import ResourceVersionStore
 from .sandbox.service import SandboxService
-from .specs.service import SpecService
-from .telemetry.service import TelemetryService
 from .training.attempt_store import AttemptStore
 from .training.card_generator import CardGenerationService
 from .training.card_router import CardRouterService
 from .training.plan_revision import PlanRevisionStore
+from .training.specs import SpecService
 from .workspace.root_scope_recovery import recover_legacy_root_registrations
 from .workspace.runtime_path_recovery import recover_runtime_paths
 
@@ -110,7 +108,6 @@ def create_app(settings_override: Settings | AppSettings | None = None) -> FastA
     resource_version_store = ResourceVersionStore(database_path)
     recover_runtime_paths(database_path, data_dir)
     research_db_path = data_dir / "research.db"
-    research_repository = ResearchRepository(research_db_path)
     qdrant_path = settings.qdrant_path if isinstance(settings, Settings) else data_dir / "qdrant"
     semantic_memory = SemanticMemory(qdrant_path)
     memory_service = MemoryService(repository, event_ledger=event_ledger)
@@ -132,7 +129,7 @@ def create_app(settings_override: Settings | AppSettings | None = None) -> FastA
         attempt_store=attempt_store,
         plan_revision_store=plan_revision_store,
         resource_version_store=resource_version_store,
-        research_repository=research_repository,
+        research_database_path=research_db_path,
         research_network_fetch_enabled=network_fetch_enabled,
         provider_service=provider_service,
         planner_service=PlannerService(repository=repository),

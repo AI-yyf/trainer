@@ -500,7 +500,7 @@ def _explicit_learning_note_request_allowed(context: ToolContext) -> bool:
     extra = context.extra if isinstance(context.extra, dict) else {}
     if extra.get("explicit_learning_note_request") is True:
         return True
-    from ...memory.note_request import message_requests_explicit_learning_note
+    from ...memory.turn_memory import message_requests_explicit_learning_note
 
     return message_requests_explicit_learning_note(extra.get("learner_message"))
 
@@ -509,7 +509,7 @@ def _explicit_lecture_note_save_allowed(context: ToolContext) -> bool:
     extra = context.extra if isinstance(context.extra, dict) else {}
     if extra.get("explicit_lecture_note_save_request") is True or extra.get("explicit_learning_note_request") is True:
         return True
-    from ...memory.note_request import (
+    from ...memory.turn_memory import (
         message_requests_explicit_learning_note,
         message_requests_lecture_note_save,
     )

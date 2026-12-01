@@ -34,7 +34,7 @@ from ..learner_state import learner_memory_snapshot
 from ..llm.provider_service import (
     ProviderService,
 )
-from ..memory.note_request import message_requests_lecture_note_save
+from ..memory.turn_memory import message_requests_lecture_note_save
 from ..resources.research_brief import preparation_requested
 from .runtime import TrainerRuntime
 

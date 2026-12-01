@@ -26,7 +26,7 @@ from typing import Any
 
 from app.project.symbols import MAX_FILES, build_repo_index
 
-from ..core.process_env import child_process_environment
+from ..core.config import child_process_environment
 
 _GITHUB_URL = re.compile(
     r"^(?:https?://)?github\.com/(?P<owner>[A-Za-z0-9_.-]+)/(?P<repo>[A-Za-z0-9_.-]+?)(?:\.git)?"

@@ -38,9 +38,10 @@ from ..router_support import (
     provider_recovery_resumed_next_step_text,
     provider_recovery_resumed_summary_text,
 )
-from .common import stateful_focus_area, structured_suggested_actions
-from .constants import (
+from .common import (
     NON_LEARNING_RECOVERY_STOP_REASONS,
+    stateful_focus_area,
+    structured_suggested_actions,
 )
 from .state import CoachTurnPayload
 

@@ -1,6 +1,8 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
+import os
+import re
+from datetime import UTC, datetime, timezone
 from typing import Any, Literal
 
 from pydantic import (
@@ -322,8 +324,31 @@ ProviderProtocolFamily = Literal["openai", "anthropic", "gemini"]
 ProviderProtocolTestMode = Literal["openai_chat", "responses", "anthropic", "gemini"]
 
 
+def utc_now() -> datetime:
+    """Test-controllable UTC clock (honors ``TRAINER_TEST_NOW`` when set)."""
+    raw = (os.getenv("TRAINER_TEST_NOW") or "").strip()
+    if raw:
+        normalized = raw[:-1] + "+00:00" if raw.endswith("Z") else raw
+        try:
+            parsed = datetime.fromisoformat(normalized)
+        except ValueError:
+            parsed = None
+        if parsed is not None:
+            return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
+    return datetime.now(UTC)
+
+
 def utc_now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
+
+
+_ASCII_END_AT_A_WORD_EDGE = r"[.!?](?!\w)|(?<!\w)[.!?]"
+
+#: Commas end a clause too: what precedes them is the clause.
+CLAUSE_END_PATTERN = re.compile(f"[，。！？；,\\n]|{_ASCII_END_AT_A_WORD_EDGE}")
+
+#: Only full stops end a sentence.
+SENTENCE_END_PATTERN = re.compile(f"[。！？\\n]|{_ASCII_END_AT_A_WORD_EDGE}")
 
 
 class CapabilityFlags(BaseModel):

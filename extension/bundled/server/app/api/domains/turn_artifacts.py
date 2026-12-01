@@ -977,7 +977,7 @@ def derive_coaching_state(runtime: TrainerRuntime,
 
 def _scrub_bogus_smalltalk_steps(snapshot: WorkbenchSnapshot) -> None:
     """Clear legacy pre-1.5 smalltalk rescue steps that wrapped casual greetings."""
-    from ...pedagogy.smalltalk import is_bogus_smalltalk_step
+    from ...pedagogy.turn_decision import is_bogus_smalltalk_step
 
     if snapshot.coaching_state is not None and is_bogus_smalltalk_step(snapshot.coaching_state.next_step):
         snapshot.coaching_state = snapshot.coaching_state.model_copy(update={"next_step": ""})

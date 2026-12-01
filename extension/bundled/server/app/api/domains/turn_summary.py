@@ -44,6 +44,7 @@ from ..coach_text_sanitizer import (
     strip_visible_next_step_prefix,
 )
 from .common import (
+    PROVIDER_REPLY_STOP_REASONS,
     active_plan_stage,
     attachment_delivery_line,
     build_resume_thread_text,
@@ -53,9 +54,6 @@ from .common import (
     normalize_current_file_payload,
     summarize_support_categories,
     unique_text_items,
-)
-from .constants import (
-    PROVIDER_REPLY_STOP_REASONS,
 )
 from .guided_focus import guided_focus_display_value, should_preserve_active_thread_for_scenario
 

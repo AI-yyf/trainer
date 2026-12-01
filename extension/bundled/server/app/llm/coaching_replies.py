@@ -903,19 +903,7 @@ def _extract_next_step_hint_text(value: object | None) -> str:
     return ""
 
 
-def _sanitize_agentic_continuity_text(
-    value: str,
-    *,
-    scenario: str = "",
-    learner_message: str = "",
-    chinese: bool = False,
-    history_mode: str = "",
-    field_kind: str = "summary",
-    response_language: str | None = None,
-    coach_context: dict[str, Any] | None = None,
-    current_file: dict[str, object] | None = None,
-) -> str:
-    _ = (scenario, learner_message, chinese, history_mode, response_language, coach_context, current_file)
+def _sanitize_agentic_continuity_text(value: str, *, field_kind: str = "summary", **_unused: Any) -> str:
     if field_kind == "resume_thread":
         return _visible_model_text(value).strip()
     return _strip_internal_coach_meta(value).strip()
@@ -961,3 +949,200 @@ def _agentic_fallback_continuity(
             else "先检查模型连接，再从已验证的最小步骤继续。"
         )
     return summary, next_step
+
+
+# ---------------------------------------------------------------------------
+# Absorbed execution-state, practice-verification & resume helpers
+# ---------------------------------------------------------------------------
+
+def _agent_result_visible_text(result: Any) -> str:
+    return _visible_model_text(getattr(result, "final_content", "") or "")
+
+
+def _agentic_has_grounded_resource_evidence(tool_events: list[dict[str, Any]]) -> bool:
+    grounded_tool_names = {
+        "library_read",
+        "project_read",
+        "web_fetch",
+        "search_learning_materials",
+        "search_resources",
+        "read_workspace_file",
+    }
+    for event in tool_events:
+        if not isinstance(event, dict):
+            continue
+        if str(event.get("name") or "").strip() not in grounded_tool_names:
+            continue
+        if str(event.get("type") or "").strip() == "tool_result":
+            if event.get("ok") is False:
+                continue
+            result = event.get("result")
+            if isinstance(result, dict) and result.get("ok") is False:
+                continue
+        return True
+    return False
+
+
+def _agent_loop_max_steps(
+    coach_context: dict[str, Any] | None,
+    requested: int | None = None,
+) -> int:
+    """Resolve the last-resort safety ceiling for one agent turn."""
+    _ = coach_context
+    if requested is not None:
+        return max(1, int(requested))
+    from .agent_loop import SAFETY_MAX_STEPS
+
+    return SAFETY_MAX_STEPS
+
+
+def _practice_verification_arguments(
+    *,
+    current_file: dict[str, object],
+    coach_context: dict[str, Any] | None,
+) -> dict[str, Any]:
+    criteria: list[str] = []
+    expected_symbols: list[str] = []
+
+    def add_unique(target: list[str], value: Any) -> None:
+        text = str(value or "").strip()
+        if text and text not in target:
+            target.append(text)
+
+    def add_list(target: list[str], value: Any) -> None:
+        if isinstance(value, list):
+            for item in value:
+                add_unique(target, item)
+
+    def collect_from_record(record: Any) -> None:
+        if not isinstance(record, dict):
+            return
+        for list_key in (
+            "acceptance_criteria", "acceptanceCriteria",
+            "learner_deliverables", "learnerDeliverables",
+            "verification_steps", "verificationSteps",
+            "self_check", "selfCheck", "constraints",
+        ):
+            add_list(criteria, record.get(list_key))
+        for key in (
+            "success_signal", "successSignal", "deliverable",
+            "problem_statement", "problemStatement",
+            "suggested_workspace_action", "suggestedWorkspaceAction",
+        ):
+            add_unique(criteria, record.get(key))
+        for sym_key in ("expected_symbols", "expectedSymbols", "api_hints", "apiHints"):
+            add_list(expected_symbols, record.get(sym_key))
+
+    collect_from_record(current_file)
+    if isinstance(coach_context, dict):
+        collect_from_record(coach_context.get("exercise_prompt"))
+        collect_from_record(coach_context)
+        routing = coach_context.get("active_training_card_routing") or coach_context.get("activeTrainingCardRouting")
+        if isinstance(routing, dict):
+            collect_from_record(routing.get("selected_card") or routing.get("selectedCard"))
+        memory = coach_context.get("memory")
+        if isinstance(memory, dict):
+            routing = memory.get("active_training_card_routing") or memory.get("activeTrainingCardRouting")
+            if isinstance(routing, dict):
+                collect_from_record(routing.get("selected_card") or routing.get("selectedCard"))
+            ledger = memory.get("training_event_ledger") or memory.get("trainingEventLedger")
+            if isinstance(ledger, list):
+                for item in ledger[-4:]:
+                    collect_from_record(item)
+
+    return {
+        "acceptance_criteria": criteria[:12],
+        "expected_symbols": expected_symbols[:12],
+        "max_evidence": 8,
+    }
+
+
+def _learner_file_name(file_path: str | None) -> str | None:
+    """The file as the learner names it, never the absolute path the host sends."""
+    if not file_path:
+        return None
+    name = file_path.replace("\\", "/").rstrip("/").rsplit("/", 1)[-1].strip()
+    return name or None
+
+
+def _practice_verification_requested_or_claimed(*, message: str, content: str) -> bool:
+    if _claims_verified_practice_completion(content):
+        return True
+    lowered = message.lower()
+    return any(
+        phrase in lowered
+        for phrase in (
+            "can i mark", "mark it", "mark this", "verify", "verification",
+            "passed", "complete", "done", "review my practice",
+            "验证", "核验", "验收", "通过", "完成",
+            "评估我的练习", "评审我的练习", "检查我的训练",
+        )
+    )
+
+
+async def _maybe_auto_verify_practice_current_file(
+    *,
+    registry: Any,
+    context: Any,
+    tool_events: list[dict[str, Any]],
+    message: str,
+    content: str,
+    current_file: dict[str, object] | None,
+    coach_context: dict[str, Any] | None,
+) -> list[dict[str, Any]]:
+    if isinstance(coach_context, dict) and coach_context.get("completed_training_return_feedback") is True:
+        return []
+    if _current_file_practice_verification_result(tool_events) is not None:
+        return []
+    if not _agentic_practice_verification_context_active(
+        message=message,
+        current_file=current_file,
+        coach_context=coach_context,
+    ):
+        return []
+    if not _practice_verification_requested_or_claimed(message=message, content=content):
+        return []
+    if not isinstance(current_file, dict):
+        return []
+    file_content = current_file.get("content") or current_file.get("content_excerpt") or ""
+    if not str(file_content).strip():
+        return []
+    arguments = _practice_verification_arguments(
+        current_file=current_file,
+        coach_context=coach_context,
+    )
+    if not arguments.get("acceptance_criteria") and not arguments.get("expected_symbols"):
+        return []
+
+    tool_id = "auto_project_verify_practice"
+    verify_args = {"action": "verify_practice", **arguments}
+    tool_call = {
+        "type": "tool_call",
+        "id": tool_id,
+        "name": "project_verify",
+        "arguments": verify_args,
+        "step": "auto",
+        "auto": True,
+    }
+    tool_result = await registry.invoke(context, "project_verify", verify_args)
+    return [
+        tool_call,
+        {
+            "type": "tool_result",
+            "id": tool_id,
+            "name": "project_verify",
+            "ok": bool(tool_result.get("ok")) if isinstance(tool_result, dict) else False,
+            "result": tool_result,
+            "step": "auto",
+            "auto": True,
+        },
+    ]
+
+
+def _normalize_visible_resume_thread_text(text: str, *, chinese: bool) -> str:
+    normalized = _strip_internal_coach_meta(text).strip()
+    if not normalized:
+        return ""
+    if chinese:
+        return re.sub(r"(下一步[:：]\s*){2,}", "下一步：", normalized).strip()
+    return re.sub(r"(?i)(Next step:\s*){2,}", "Next step: ", normalized).strip()

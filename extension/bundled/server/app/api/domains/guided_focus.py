@@ -7,6 +7,7 @@ import re
 from dataclasses import asdict, is_dataclass
 
 from ...core.models import (
+    CLAUSE_END_PATTERN,
     AffectState,
     ImplementationGuide,
     LearnerState,
@@ -22,7 +23,6 @@ from ...core.models import (
     ToneDecision,
     WorkbenchSnapshot,
 )
-from ...core.text_boundaries import CLAUSE_END_PATTERN
 from ...core.workspace_runtime_checkpoints import coach_focus_runtime_from_snapshot
 from ...core.workspace_snapshot_overlay import (
     live_plan_lane_copy,
@@ -53,16 +53,14 @@ from ..coach_text_sanitizer import (
     strip_visible_next_step_prefix,
 )
 from .common import (
-    build_resume_thread_text,
-    normalize_current_file_payload,
-    normalize_focus_candidate,
-)
-from .constants import (
     _GUIDED_LANE_CONTINUATION_PATTERN,
     GENERIC_FOCUS_LABELS,
     GUIDED_LANE_SCENARIOS,
     GUIDED_SEQUENCE_SCENARIOS,
     GUIDED_VISIBLE_REPAIR_SCENARIOS,
+    build_resume_thread_text,
+    normalize_current_file_payload,
+    normalize_focus_candidate,
 )
 
 logger = logging.getLogger(__name__)

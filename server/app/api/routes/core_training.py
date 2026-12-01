@@ -41,7 +41,7 @@ from ...core.models import (
 )
 from ...llm.provider_service import ProviderService, redact_provider_error
 from ...training.card_generator import CardGenerationProviderFailure
-from ...training.recall_evidence import record_recall_evidence
+from ...training.evidence import record_recall_evidence
 from ...training.reliability import busy_marker, should_replay
 from .._helpers import localized_text
 from .._singleflight import (

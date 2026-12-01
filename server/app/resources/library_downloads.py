@@ -36,7 +36,7 @@ from pathlib import Path
 
 from app.network_fetch import ControlledFetchError, ControlledFetchResponse, fetch_url
 
-from ..core.process_env import child_process_environment
+from ..core.config import child_process_environment
 
 GITHUB_REPOSITORY_API = "https://api.github.com/repos/{owner}/{repo}"
 GITHUB_ARCHIVE_URL = "https://codeload.github.com/{owner}/{repo}/zip/refs/heads/{ref}"

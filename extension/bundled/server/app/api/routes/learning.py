@@ -7,8 +7,14 @@ from uuid import uuid4
 from fastapi import APIRouter, HTTPException
 
 from ...core.models import TeachingKnowledgeAsset
-from ...evidence.contract import pinned_card_resource
-from ...pedagogy.stage_material_state import stage_material_payload, stage_material_state
+from ...pedagogy.stage_material_composer import (
+    StageMaterialComposer,
+    collect_research_hints,
+    compose_principle_explainer_asset,
+    stage_material_payload,
+    stage_material_state,
+)
+from ...training.evidence import pinned_card_resource
 from ...training.reliability import busy_marker
 from ...workspace.remote_identity import validate_remote_verification_artifact
 from ..domains.session_snapshot import current_snapshot
@@ -93,9 +99,6 @@ def build_learning_router(runtime: TrainerRuntime, domain: DomainState) -> APIRo
             )
             if asset.title
         ]
-        from ...pedagogy.research_hints import collect_research_hints
-        from ...pedagogy.stage_material_composer import StageMaterialComposer
-
         focus_area = str(payload.get("focus_area") or payload.get("focusArea") or "")
         # P1 #13 (§5): the preparation engine's background references for this
         # focus area become stage-material grounding hints. Read-only; an
@@ -153,8 +156,6 @@ def build_learning_router(runtime: TrainerRuntime, domain: DomainState) -> APIRo
         resolved_workspace_id = trusted_write_workspace_id(
             runtime, session_id=payload.get("session_id"), workspace_id=payload.get("workspace_id")
         )
-        from ...pedagogy.stage_material_composer import compose_principle_explainer_asset
-
         asset = compose_principle_explainer_asset(
             workspace_id=resolved_workspace_id,
             principle=principle,

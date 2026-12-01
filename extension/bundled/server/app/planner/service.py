@@ -36,7 +36,47 @@ from ..core.workspace_snapshot_overlay import live_memory_snapshot_overlay
 from ..db.repository import TrainerRepository
 from ..memory.models import MasteryRecord, WeaknessRecord, utc_now
 from .models import LearningPlan, NextTaskContext, NextTaskRecommendation, PlanPhase, TaskDifficulty
-from .subplan_store import delete_subplan, get_subplan, list_subplans, upsert_subplan
+
+_subplan_store: dict[str, list[SubPlan]] = {}
+
+
+def list_subplans(plan_id: str) -> list[SubPlan]:
+    return [item.model_copy(deep=True) for item in _subplan_store.get(plan_id, [])]
+
+
+def get_subplan(plan_id: str, subplan_id: str) -> SubPlan | None:
+    for item in _subplan_store.get(plan_id, []):
+        if item.id == subplan_id:
+            return item.model_copy(deep=True)
+    return None
+
+
+def upsert_subplan(plan_id: str, subplan: SubPlan) -> SubPlan:
+    entries = _subplan_store.setdefault(plan_id, [])
+    updated = subplan.model_copy(deep=True)
+    if not updated.id:
+        updated.id = f"subplan-{len(entries) + 1}"
+    updated.parent_plan_id = updated.parent_plan_id or plan_id
+    updated.updated_at = updated.updated_at or updated.created_at
+    for index, existing in enumerate(entries):
+        if existing.id == updated.id:
+            entries[index] = updated
+            return updated.model_copy(deep=True)
+    entries.append(updated)
+    return updated.model_copy(deep=True)
+
+
+def delete_subplan(plan_id: str, subplan_id: str) -> bool:
+    entries = _subplan_store.get(plan_id)
+    if not entries:
+        return False
+    for index, existing in enumerate(entries):
+        if existing.id == subplan_id:
+            del entries[index]
+            if not entries:
+                _subplan_store.pop(plan_id, None)
+            return True
+    return False
 
 STOPWORDS = {
     "a",
@@ -239,40 +279,15 @@ class TrainingPlannerService:
         return delete_subplan(plan_id, subplan_id)
 
     def evaluate_subplan_progress(self, subplan: SubPlan, evidence_items: list[EvidenceItem]) -> SubPlan:
-        matched_stage_ids: set[str] = set()
-        evidence_tokens = self._evidence_tokens(evidence_items)
-        for stage in subplan.stages:
-            if self._stage_matches_evidence(stage, evidence_items, evidence_tokens):
-                matched_stage_ids.add(stage.id)
-
-        total_stages = len(subplan.stages)
-        if total_stages <= 0:
-            progress_percent = 100.0 if evidence_items else 0.0
-        else:
-            progress_percent = round((len(matched_stage_ids) / total_stages) * 100.0, 1)
-
-        if progress_percent >= 100.0:
-            status = "completed"
-        elif progress_percent > 0.0:
-            status = "active"
-        else:
-            status = subplan.status or "draft"
-
-        return subplan.model_copy(
-            update={
-                "progress_percent": progress_percent,
-                "status": status,
-                "updated_at": utc_now().isoformat(),
-            }
-        )
+        tokens = self._evidence_tokens(evidence_items)
+        matched = sum(1 for stage in subplan.stages if self._stage_matches_evidence(stage, evidence_items, tokens))
+        total = len(subplan.stages)
+        progress = 100.0 if (total <= 0 and evidence_items) else (round((matched / total) * 100.0, 1) if total > 0 else 0.0)
+        status = "completed" if progress >= 100.0 else ("active" if progress > 0.0 else (subplan.status or "draft"))
+        return subplan.model_copy(update={"progress_percent": progress, "status": status, "updated_at": utc_now().isoformat()})
 
     def _normalize_subplan(
-        self,
-        plan_id: str,
-        subplan: SubPlan,
-        *,
-        subplan_id: str | None = None,
-        created_at: str | None = None,
+        self, plan_id: str, subplan: SubPlan, *, subplan_id: str | None = None, created_at: str | None = None,
     ) -> SubPlan:
         normalized = subplan.model_copy(deep=True)
         normalized.id = (subplan_id or normalized.id or f"subplan-{uuid4().hex[:8]}").strip()
@@ -287,99 +302,57 @@ class TrainingPlannerService:
         return normalized
 
     def _stage_matches_evidence(
-        self,
-        stage: PlanStage,
-        evidence_items: list[EvidenceItem],
-        evidence_tokens: list[str],
+        self, stage: PlanStage, evidence_items: list[EvidenceItem], evidence_tokens: list[str],
     ) -> bool:
-        stage_texts = [stage.id, stage.title, stage.goal, *stage.outcomes]
-        normalized_stage_texts = [self._normalize_text(item) for item in stage_texts if item]
-        if not normalized_stage_texts:
+        normalized_stage = [self._normalize_text(v) for v in (stage.id, stage.title, stage.goal, *stage.outcomes) if v]
+        if not normalized_stage:
             return False
-
-        for evidence in evidence_items:
-            evidence_texts = [
-                evidence.target_plan_stage_id,
-                evidence.summary,
-                evidence.outcome,
-                evidence.source_card_id,
-                *evidence.concepts,
-            ]
-            normalized_evidence_texts = [self._normalize_text(item) for item in evidence_texts if item]
-            if evidence.target_plan_stage_id and evidence.target_plan_stage_id.strip() == stage.id.strip():
+        for ev in evidence_items:
+            if ev.target_plan_stage_id and ev.target_plan_stage_id.strip() == stage.id.strip():
                 return True
-            for stage_text in normalized_stage_texts:
-                for evidence_text in normalized_evidence_texts:
-                    if stage_text == evidence_text or stage_text in evidence_text or evidence_text in stage_text:
-                        return True
-                for token in evidence_tokens:
-                    if token and token in stage_text:
-                        return True
+            ev_texts = [self._normalize_text(v) for v in (ev.target_plan_stage_id, ev.summary, ev.outcome, ev.source_card_id, *ev.concepts) if v]
+            for st_txt in normalized_stage:
+                if any(st_txt == et or st_txt in et or et in st_txt for et in ev_texts):
+                    return True
+                if any(tok and tok in st_txt for tok in evidence_tokens):
+                    return True
         return False
 
     def _evidence_tokens(self, evidence_items: list[EvidenceItem]) -> list[str]:
         tokens: list[str] = []
-        for evidence in evidence_items:
-            for value in [
-                evidence.summary,
-                evidence.outcome,
-                evidence.source_card_id,
-                evidence.target_plan_stage_id,
-                *evidence.concepts,
-            ]:
-                normalized = self._normalize_text(value)
-                if not normalized:
-                    continue
-                if normalized not in tokens:
-                    tokens.append(normalized)
+        for ev in evidence_items:
+            for value in (ev.summary, ev.outcome, ev.source_card_id, ev.target_plan_stage_id, *ev.concepts):
+                if (norm := self._normalize_text(value)) and norm not in tokens:
+                    tokens.append(norm)
         return tokens
 
     def _normalize_text(self, value: str) -> str:
         return " ".join(str(value or "").replace("_", " ").replace("-", " ").split()).strip().lower()
 
     def recommend_next_task(self, context: NextTaskContext) -> NextTaskRecommendation:
-        due_review = self._pick_due_review(context.due_reviews, focus_override=context.focus_override)
-        if due_review is not None:
+        if due_review := self._pick_due_review(context.due_reviews, focus_override=context.focus_override):
             return self._review_recommendation_from_due_review(due_review, context)
-
-        due_weakness = self._pick_due_weakness(context.weaknesses, focus_override=context.focus_override)
-        if due_weakness is not None:
+        if due_weakness := self._pick_due_weakness(context.weaknesses, focus_override=context.focus_override):
             return self._review_recommendation_from_weakness(due_weakness, context)
 
         active_phase = self._active_phase(context.plan, context.mastery)
-        target_concepts = self._phase_targets(
-            active_phase,
-            context.mastery,
-            weekly_hours=context.plan.weekly_hours,
-            focus_override=context.focus_override,
-        )
-        difficulty = self._choose_difficulty(
-            context.recent_attempts,
-            target_concepts=target_concepts,
-            mastery=context.mastery,
-            weekly_hours=context.plan.weekly_hours,
-        )
+        targets = self._phase_targets(active_phase, context.mastery, weekly_hours=context.plan.weekly_hours, focus_override=context.focus_override)
+        difficulty = self._choose_difficulty(context.recent_attempts, target_concepts=targets, mastery=context.mastery, weekly_hours=context.plan.weekly_hours)
         title = active_phase.title if active_phase else "Next exercise"
-        acceptance_criteria = self._acceptance_criteria_for_progression(
-            title=title,
-            concepts=target_concepts,
-            difficulty=difficulty,
-        )
-        verification_hints = self._verification_hints_for_progression(target_concepts)
-
+        verification_hints = self._verification_hints_for_progression(targets)
         return NextTaskRecommendation(
             task_id=f"task_{uuid4().hex}",
-            title=f"{title}: {' / '.join(target_concepts[:2])}",
+            title=f"{title}: {' / '.join(targets[:2])}",
             prompt=(
                 f"You are in the '{title}' phase. Write one small, reviewable change that practices "
-                f"{', '.join(target_concepts)}. Stay inside the current project context, keep the slice narrow, "
+                f"{', '.join(targets)}. Stay inside the current project context, keep the slice narrow, "
                 f"and match the teaching style '{context.plan.teaching_style}'."
             ),
-            concepts=target_concepts,
-            acceptance_criteria=acceptance_criteria,
+            concepts=targets,
+            acceptance_criteria=self._acceptance_criteria_for_progression(title=title, concepts=targets, difficulty=difficulty),
             verification_hints=verification_hints,
             difficulty=difficulty,
-            reason=self._progression_reason(active_phase, context, target_concepts),
+            reason=self._progression_reason(active_phase, context, targets),
             review=False,
             metadata={
                 "source": "phase_progression",
@@ -387,11 +360,11 @@ class TrainingPlannerService:
                 "pace": self._pace_label(context.plan.weekly_hours, len(context.due_reviews)),
                 "focus_override": context.focus_override,
                 "phase_ready_to_advance": self._phase_is_complete(active_phase, context.mastery),
-                "current_step": self._current_step_for_phase(active_phase, target_concepts, difficulty),
-                "why_now": self._why_now(active_phase, context, target_concepts),
+                "current_step": self._current_step_for_phase(active_phase, targets, difficulty),
+                "why_now": self._why_now(active_phase, context, targets),
                 "verify_method": verification_hints,
                 "blocked_reason": self._blocked_reason(context),
-                "next_after_current": self._next_after_current(active_phase, context, target_concepts),
+                "next_after_current": self._next_after_current(active_phase, context, targets),
             },
         )
 
@@ -1087,131 +1060,86 @@ class PlannerService:
                 updated.why_now = updated.summary
         return updated
 
+    _PLAN_GOAL_TEMPLATES = (
+        ("Build enough vocabulary and one tiny working slice around ", ".", "先围绕 {arg} 建立必要上下文，再做一个很小的可运行切片。"),
+        ("Repeat ", " through constrained patches with clear feedback.", "围绕 {arg} 通过受限补丁反复练习，并拿到清晰反馈。"),
+        ("Combine ", " into a project-shaped change you can still review easily.", "把 {arg} 组合进一个仍然容易评审的项目形改动里。"),
+        ("Push ", " through one narrow implementation slice before broadening scope.", "围绕 {arg} 推进一个窄实现切片，再决定要不要扩展范围。"),
+    )
+    _PLAN_LINE_PATTERNS = (
+        ("Land the first visible slice around ", ".", "先落地围绕 {arg} 的第一个可见切片。"),
+        ("Focus on ", " first so the learner can verify one small win before expanding.", "先聚焦 {arg}，让学习者先验证一个小成果，再考虑扩展。"),
+        ("After ", " into the existing project boundary.", "完成 {arg} 后，再把后续概念接入现有项目边界。"),
+        ("Connect ", " without broadening into a refactor.", "连接 {arg}，但不要扩展成重构。"),
+        ("Check the concrete behavior around ", " first.", "先检查 {arg} 附近的具体行为。"),
+        ("Implement one narrow patch centered on ", ".", "实现一个围绕 {arg} 的窄补丁。"),
+        ("Implement one visible slice that proves ", ".", "实现一个可见切片来证明 {arg}。"),
+        ("Land one small patch that exercises ", ".", "落地一个围绕 {arg} 的小补丁。"),
+    )
+    _PLAN_LINE_DIRECT = {
+        "Review the result and decide whether to widen scope.": "复核结果，再决定是否扩大范围。",
+        "Verify the slice with at least one concrete check.": "至少用一个具体检查验证这个切片。",
+        "Explain why this still fits the current project boundary.": "说明为什么这仍然符合当前项目边界。",
+        "Write one short reflection about why this is the right next move now.": "写一段简短复盘，说明为什么这是现在正确的下一步。",
+        "Confirm the patch is still reviewable in one pass.": "确认这个补丁仍然能一遍看完。",
+        "Run the smallest relevant check.": "运行最小相关检查。",
+        "Explain why the patch now holds.": "说明为什么这次补丁现在成立。",
+    }
+    _PLAN_LINE_PREFIXES = (
+        ("Connect ", "连接 "),
+        (" without broadening into a refactor.", "，但不要扩展成重构。"),
+        ("Implement one narrow patch centered on ", "实现一个围绕 "),
+    )
+
     def _localize_plan_title(self, title: str, objective: str | None) -> str:
-        objective = objective or ""
         if title.startswith("Trainer plan for "):
-            anchor = objective[:60].strip() or title.removeprefix("Trainer plan for ").strip()
+            anchor = (objective or "")[:60].strip() or title.removeprefix("Trainer plan for ").strip()
             return f"训练计划：{anchor}"
         return self._localize_plan_phase_title(title)
 
     def _localize_plan_summary(self, summary: str, objective: str | None) -> str:
-        objective = objective or ""
-        anchor = objective[:48].strip() or objective.strip() or "当前目标"
-        if summary.startswith("Keep the plan for '") and "land one thin slice, verify it, then expand only after review." in summary:
-            return f"围绕「{anchor}」把计划保持得足够窄：先落地一个薄切片，验证后再扩展。"
-        if summary.startswith("Use the plan for '") and "without losing patch discipline." in summary:
-            return f"围绕「{anchor}」在快速实现、复核和项目化整合之间切换，同时不丢补丁纪律。"
-        if summary.startswith("Move '") and "through thin implementation slices, repeated checks, and staged integration." in summary:
-            return f"围绕「{anchor}」通过薄切片、重复检查和分阶段整合往前推。"
-        if summary.startswith("Refocused on ") and "Keep the next stage narrow, verifiable, and aligned with the learner's latest instruction." in summary:
-            return "围绕最新指令重新聚焦：保持下一阶段足够窄、可验证，并和学习者当前要求一致。"
+        anchor = (objective or "")[:48].strip() or (objective or "").strip() or "当前目标"
+        rules = (
+            ("Keep the plan for '", "land one thin slice, verify it, then expand only after review.", f"围绕「{anchor}」把计划保持得足够窄：先落地一个薄切片，验证后再扩展。"),
+            ("Use the plan for '", "without losing patch discipline.", f"围绕「{anchor}」在快速实现、复核和项目化整合之间切换，同时不丢补丁纪律。"),
+            ("Move '", "through thin implementation slices, repeated checks, and staged integration.", f"围绕「{anchor}」通过薄切片、重复检查和分阶段整合往前推。"),
+            ("Refocused on ", "Keep the next stage narrow, verifiable, and aligned with the learner's latest instruction.", "围绕最新指令重新聚焦：保持下一阶段足够窄、可验证，并和学习者当前要求一致。"),
+        )
+        for prefix, marker, zh in rules:
+            if summary.startswith(prefix) and marker in summary:
+                return zh
         return summary
 
     def _localize_plan_stage(self, stage: PlanStage) -> PlanStage:
-        localized_title = self._localize_plan_phase_title(stage.title)
-        localized_goal = self._localize_plan_goal(stage.goal)
-        localized_outcomes = [self._localize_plan_line(item) for item in stage.outcomes if item]
-        return stage.model_copy(update={"title": localized_title, "goal": localized_goal, "outcomes": localized_outcomes})
+        return stage.model_copy(update={
+            "title": self._localize_plan_phase_title(stage.title),
+            "goal": self._localize_plan_goal(stage.goal),
+            "outcomes": [self._localize_plan_line(item) for item in stage.outcomes if item],
+        })
 
     def _localize_plan_phase_title(self, title: str) -> str:
-        return {
-            "Foundation": "基础",
-            "Practice": "练习",
-            "Integration": "整合",
-            "Next exercise": "下一练习",
-        }.get(title, title)
+        return self._PHASE_ZH_MAP.get(title, title)
+
+    @staticmethod
+    def _match_line_templates(line: str, rules: tuple[tuple[str, str, str], ...]) -> str | None:
+        for prefix, suffix, template in rules:
+            if line.startswith(prefix) and line.endswith(suffix):
+                return template.format(arg=line.removeprefix(prefix).removesuffix(suffix))
+        return None
 
     def _localize_plan_goal(self, goal: str) -> str:
-        if goal.startswith("Build enough vocabulary and one tiny working slice around ") and goal.endswith("."):
-            anchor = goal.removeprefix("Build enough vocabulary and one tiny working slice around ").removesuffix(".")
-            return f"先围绕 {anchor} 建立必要上下文，再做一个很小的可运行切片。"
-        if goal.startswith("Repeat ") and goal.endswith(" through constrained patches with clear feedback."):
-            anchor = goal.removeprefix("Repeat ").removesuffix(" through constrained patches with clear feedback.")
-            return f"围绕 {anchor} 通过受限补丁反复练习，并拿到清晰反馈。"
-        if goal.startswith("Combine ") and goal.endswith(" into a project-shaped change you can still review easily."):
-            anchor = goal.removeprefix("Combine ").removesuffix(" into a project-shaped change you can still review easily.")
-            return f"把 {anchor} 组合进一个仍然容易评审的项目形改动里。"
-        if goal.startswith("Push ") and goal.endswith(" through one narrow implementation slice before broadening scope."):
-            anchor = goal.removeprefix("Push ").removesuffix(" through one narrow implementation slice before broadening scope.")
-            return f"围绕 {anchor} 推进一个窄实现切片，再决定要不要扩展范围。"
-        return goal
+        return self._match_line_templates(goal, self._PLAN_GOAL_TEMPLATES) or goal
 
     def _localize_plan_line(self, line: str) -> str:
-        if line.startswith("Land the first visible slice around ") and line.endswith("."):
-            anchor = line.removeprefix("Land the first visible slice around ").removesuffix(".")
-            return f"先落地围绕 {anchor} 的第一个可见切片。"
-        if line.startswith("Focus on ") and line.endswith(" first so the learner can verify one small win before expanding."):
-            anchor = line.removeprefix("Focus on ").removesuffix(" first so the learner can verify one small win before expanding.")
-            return f"先聚焦 {anchor}，让学习者先验证一个小成果，再考虑扩展。"
-        if line.startswith("After ") and line.endswith(" into the existing project boundary."):
-            anchor = line.removeprefix("After ").removesuffix(" into the existing project boundary.")
-            return f"完成 {anchor} 后，再把后续概念接入现有项目边界。"
-        if line == "Review the result and decide whether to widen scope.":
-            return "复核结果，再决定是否扩大范围。"
-        mappings = {
-            "Implement one visible slice that proves ": "实现一个可见切片来证明 ",
-            "Verify the slice with at least one concrete check.": "至少用一个具体检查验证这个切片。",
-            "Connect ": "连接 ",
-            " without broadening into a refactor.": "，但不要扩展成重构。",
-            "Explain why this still fits the current project boundary.": "说明为什么这仍然符合当前项目边界。",
-            "Implement one narrow patch centered on ": "实现一个围绕 ",
-            "Add or run one check that proves the change, not only a happy path read-through.": "添加或运行一个检查来证明改动成立，而不只是走读 happy path。",
-            "Write one short reflection about why this is the right next move now.": "写一段简短复盘，说明为什么这是现在正确的下一步。",
-            "Check the concrete behavior around ": "先检查 ",
-            " first.": " 附近的具体行为。",
-            "Confirm the patch is still reviewable in one pass.": "确认这个补丁仍然能一遍看完。",
-            "Run the smallest relevant check.": "运行最小相关检查。",
-            "Explain why the patch now holds.": "说明为什么这次补丁现在成立。",
-            "Keep the patch smaller than a refactor.": "把补丁控制在小于一次重构的范围内。",
-            "Run the smallest relevant check or manual verification.": "运行最小相关检查，或者做一次最小手动验证。",
-            "Confirm the specific review reason is now resolved, not merely discussed.": "确认这次真正解决了具体的复习原因，而不只是讨论它。",
-            "Verify the nearby linked context directly, not just the easiest happy path.": "直接验证附近的关联上下文，而不是只看最容易的 happy path。",
-            "Repeat the weak branch once more after the first pass so the concept sticks.": "第一次通过后再把薄弱分支重复一遍，让概念真正留下来。",
-            "Land one small patch that exercises ": "落地一个围绕 ",
-            "Show the exact edge, branch, or boundary that used to fail.": "展示之前会失败的那个精确边缘、分支或边界。",
-            "Explain how the new patch avoids repeating the same mistake.": "说明这次新补丁如何避免重复同一个错误。",
-            "Verify the previously weak path directly.": "直接验证之前薄弱的路径。",
-        }
-        for prefix, localized_prefix in mappings.items():
+        if (direct := self._PLAN_LINE_DIRECT.get(line) or self._TASK_LINE_DIRECT_MAP.get(line)) is not None:
+            return direct
+        if (matched := self._match_line_templates(line, self._PLAN_LINE_PATTERNS)) is not None:
+            return matched
+        for prefix, zh_prefix in self._PLAN_LINE_PREFIXES:
             if line == prefix:
-                return localized_prefix
+                return zh_prefix
             if line.startswith(prefix) and line.endswith(".") and prefix.endswith(" "):
-                return localized_prefix + line.removeprefix(prefix).removesuffix(".") + "。"
-            if line.startswith(prefix) and prefix == "Connect " and " without broadening into a refactor." in line:
-                anchor = line.removeprefix("Connect ").removesuffix(" without broadening into a refactor.")
-                return f"连接 {anchor}，但不要扩展成重构。"
-            if line.startswith(prefix) and prefix == "Implement one narrow patch centered on ":
-                anchor = line.removeprefix(prefix).removesuffix(".")
-                return f"实现一个围绕 {anchor} 的窄补丁。"
-            if line.startswith(prefix) and prefix == "Implement one visible slice that proves ":
-                anchor = line.removeprefix(prefix).removesuffix(".")
-                return f"实现一个可见切片来证明 {anchor}。"
-            if line.startswith(prefix) and prefix == "Verify the slice with at least one concrete check.":
-                return localized_prefix
-            if line.startswith(prefix) and prefix == "Add or run one check that proves the change, not only a happy path read-through.":
-                return localized_prefix
-            if line.startswith(prefix) and prefix == "Write one short reflection about why this is the right next move now.":
-                return localized_prefix
-            if line.startswith(prefix) and prefix == "Check the concrete behavior around " and line.endswith(" first."):
-                anchor = line.removeprefix(prefix).removesuffix(" first.")
-                return f"先检查 {anchor} 附近的具体行为。"
-            if line.startswith(prefix) and prefix == "Run the smallest relevant check or manual verification.":
-                return localized_prefix
-            if line.startswith(prefix) and prefix == "Confirm the specific review reason is now resolved, not merely discussed.":
-                return localized_prefix
-            if line.startswith(prefix) and prefix == "Verify the nearby linked context directly, not just the easiest happy path.":
-                return localized_prefix
-            if line.startswith(prefix) and prefix == "Repeat the weak branch once more after the first pass so the concept sticks.":
-                return localized_prefix
-            if line.startswith(prefix) and prefix == "Land one small patch that exercises ":
-                anchor = line.removeprefix(prefix).removesuffix(".")
-                return f"落地一个围绕 {anchor} 的小补丁。"
-            if line.startswith(prefix) and prefix == "Show the exact edge, branch, or boundary that used to fail.":
-                return localized_prefix
-            if line.startswith(prefix) and prefix == "Explain how the new patch avoids repeating the same mistake.":
-                return localized_prefix
-            if line.startswith(prefix) and prefix == "Verify the previously weak path directly.":
-                return localized_prefix
+                return zh_prefix + line.removeprefix(prefix).removesuffix(".") + "。"
         return line
 
     def refresh_plan_lifecycle(
@@ -1404,6 +1332,42 @@ class PlannerService:
                 "focus_override": recommendation.metadata.get("focus_override"),
             },
         )
+    _PHASE_ZH_MAP = {
+        "Foundation": "基础",
+        "Practice": "练习",
+        "Integration": "整合",
+        "Next exercise": "下一练习",
+    }
+    _TASK_PROMPT_PREFIXES = (
+        ("Use a focused working set and stay inside the smallest local boundary: ", "使用聚焦 working set，并把边界收在最小本地范围内："),
+        ("Use a focused working set while you revisit this review item: ", "复习这个条目时也保持聚焦 working set："),
+        ("It is okay to reference directly connected context while still keeping the slice narrow: ", "可以参考直接相关的上下文，但仍要把切片保持得很窄："),
+        ("Surface this review ahead of the next lane change: ", "在切换到下一条主线前，先把这个复习项提到前面："),
+        ("Bundle this review with adjacent follow-ups rather than interrupting often: ", "把这个复习项和相邻跟进动作打包处理，不要频繁打断："),
+    )
+    _TASK_LINE_DIRECT_MAP = {
+        "Add or run one check that proves the change, not only a happy path read-through.": "添加或运行一个检查来证明这次改动成立，而不只是走读最简单的 happy path。",
+        "State which existing file, feature boundary, or workflow this integrates with.": "说明这次改动接入了哪个现有文件、功能边界或工作流。",
+        "Write one short reflection about why this is the right next move now.": "写一段简短复盘，说明为什么这一步是当前最合适的下一步。",
+        "Confirm the patch is still reviewable in one pass.": "确认这次补丁仍然可以一遍评审完。",
+        "Point at the exact nearby code path, branch, or file context this review is tied to.": "指出这个复习项所对应的精确附近代码路径、分支或文件上下文。",
+        "Keep the patch small enough that nearby review items could still be bundled after this one.": "让补丁保持足够小，这样附近的复习项之后仍然可以继续打包处理。",
+        "Run the smallest relevant check or manual verification.": "运行最小相关检查，或做一次最小手动验证。",
+        "Confirm the specific review reason is now resolved, not merely discussed.": "确认这次真正解决了具体复习原因，而不只是口头讨论。",
+        "Verify the nearby linked context directly, not just the easiest happy path.": "直接验证附近关联上下文，不要只验证最容易的 happy path。",
+        "Repeat the weak branch once more after the first pass so the concept sticks.": "第一遍通过后，把薄弱分支再走一遍，让这个概念真正留下来。",
+        "Show the exact edge, branch, or boundary that used to fail.": "展示过去会失败的那个精确边界、分支或条件。",
+        "Explain how the new patch avoids repeating the same mistake.": "说明这次新补丁是怎样避免重复同一个错误的。",
+        "Verify the previously weak path directly.": "直接验证之前薄弱的那条路径。",
+        "Keep the patch smaller than a refactor.": "把补丁控制在小于一次重构的范围内。",
+    }
+    _TASK_LINE_TEMPLATES = (
+        ("Implement one narrow patch centered on ", ".", "围绕 {arg} 实现一个收口很窄的小补丁。"),
+        ("Connect ", " without losing the narrow slice boundary.", "把 {arg} 连接进来，但不要丢掉这次窄切片的边界。"),
+        ("Check the concrete behavior around ", " first.", "先检查 {arg} 附近的具体行为。"),
+        ("Land one small patch that exercises '", "'.", "落一个围绕「{arg}」的小补丁来完成这次练习。"),
+    )
+
     def _localize_task_title(self, title: str, is_review: bool, language: str | None) -> str:
         if language != "zh-CN":
             return title
@@ -1411,47 +1375,20 @@ class PlannerService:
             return "复习：" + title.removeprefix("Review: ")
         if ": " in title:
             phase, remainder = title.split(": ", 1)
-            phase_map = {
-                "Foundation": "基础",
-                "Practice": "练习",
-                "Integration": "整合",
-                "Next exercise": "下一练习",
-            }
-            localized_phase = phase_map.get(phase)
-            if localized_phase:
+            if localized_phase := self._PHASE_ZH_MAP.get(phase):
                 return f"{localized_phase}：{remainder}"
         return title
 
-    def _localize_task_prompt(
-        self,
-        prompt: str,
-        title: str,
-        language: str | None,
-    ) -> str:
+    def _localize_task_prompt(self, prompt: str, title: str, language: str | None) -> str:
         if language != "zh-CN":
             return prompt
-
         localized = prompt
-        prefix_replacements = {
-            "Use a focused working set and stay inside the smallest local boundary: ": "使用聚焦 working set，并把边界收在最小本地范围内：",
-            "Use a focused working set while you revisit this review item: ": "复习这个条目时也保持聚焦 working set：",
-            "It is okay to reference directly connected context while still keeping the slice narrow: ": "可以参考直接相关的上下文，但仍要把切片保持得很窄：",
-            "Surface this review ahead of the next lane change: ": "在切换到下一条主线前，先把这个复习项提到前面：",
-            "Bundle this review with adjacent follow-ups rather than interrupting often: ": "把这个复习项和相邻跟进动作打包处理，不要频繁打断：",
-        }
-        for english_prefix, chinese_prefix in prefix_replacements.items():
+        for english_prefix, chinese_prefix in self._TASK_PROMPT_PREFIXES:
             if localized.startswith(english_prefix):
                 localized = chinese_prefix + localized.removeprefix(english_prefix)
                 break
-
         title_head = title.split(": ", 1)[0]
-        phase_map = {
-            "Foundation": "基础",
-            "Practice": "练习",
-            "Integration": "整合",
-            "Next exercise": "下一练习",
-        }
-        localized_phase = phase_map.get(title_head, title_head)
+        localized_phase = self._PHASE_ZH_MAP.get(title_head, title_head)
         progression_prefix = f"You are in the '{title_head}' phase. Write one small, reviewable change that practices "
         progression_suffix = ". Stay inside the current project context, keep the slice narrow, and match the teaching style "
         if localized.startswith(progression_prefix) and progression_suffix in localized:
@@ -1461,113 +1398,67 @@ class PlannerService:
                 f"你现在处在「{localized_phase}」阶段。写一个小而可评审的改动来练习 {concepts}。"
                 f"保持在当前项目上下文里，把切片收窄，并遵循「{teaching_style}」的 teaching style。"
             )
-
-        weakness_prefix = "Re-implement a focused exercise on '"
-        weakness_mid = "' and explicitly avoid this failure mode: "
+        weakness_prefix, weakness_mid = "Re-implement a focused exercise on '", "' and explicitly avoid this failure mode: "
         if localized.startswith(weakness_prefix) and weakness_mid in localized:
             concept, _, reason = localized[len(weakness_prefix) :].partition(weakness_mid)
             return f"围绕「{concept}」重新做一个聚焦练习，并明确避开这个失败模式：{reason.rstrip('.')}"
-
         return localized
 
     def _localize_task_line(self, line: str, language: str | None) -> str:
         if language != "zh-CN":
             return line
-
-        direct_map = {
-            "Add or run one check that proves the change, not only a happy path read-through.": "添加或运行一个检查来证明这次改动成立，而不只是走读最简单的 happy path。",
-            "State which existing file, feature boundary, or workflow this integrates with.": "说明这次改动接入了哪个现有文件、功能边界或工作流。",
-            "Write one short reflection about why this is the right next move now.": "写一段简短复盘，说明为什么这一步是当前最合适的下一步。",
-            "Confirm the patch is still reviewable in one pass.": "确认这次补丁仍然可以一遍评审完。",
-            "Point at the exact nearby code path, branch, or file context this review is tied to.": "指出这个复习项所对应的精确附近代码路径、分支或文件上下文。",
-            "Keep the patch small enough that nearby review items could still be bundled after this one.": "让补丁保持足够小，这样附近的复习项之后仍然可以继续打包处理。",
-            "Run the smallest relevant check or manual verification.": "运行最小相关检查，或做一次最小手动验证。",
-            "Confirm the specific review reason is now resolved, not merely discussed.": "确认这次真正解决了具体复习原因，而不只是口头讨论。",
-            "Verify the nearby linked context directly, not just the easiest happy path.": "直接验证附近关联上下文，不要只验证最容易的 happy path。",
-            "Repeat the weak branch once more after the first pass so the concept sticks.": "第一遍通过后，把薄弱分支再走一遍，让这个概念真正留下来。",
-            "Show the exact edge, branch, or boundary that used to fail.": "展示过去会失败的那个精确边界、分支或条件。",
-            "Explain how the new patch avoids repeating the same mistake.": "说明这次新补丁是怎样避免重复同一个错误的。",
-            "Verify the previously weak path directly.": "直接验证之前薄弱的那条路径。",
-            "Keep the patch smaller than a refactor.": "把补丁控制在小于一次重构的范围内。",
-        }
-        if line in direct_map:
-            return direct_map[line]
-
-        if line.startswith("Implement one narrow patch centered on ") and line.endswith("."):
-            concept = line.removeprefix("Implement one narrow patch centered on ").removesuffix(".")
-            return f"围绕 {concept} 实现一个收口很窄的小补丁。"
-
-        if line.startswith("Connect ") and line.endswith(" without losing the narrow slice boundary."):
-            concept = line.removeprefix("Connect ").removesuffix(" without losing the narrow slice boundary.")
-            return f"把 {concept} 连接进来，但不要丢掉这次窄切片的边界。"
-
-        if line.startswith("Check the concrete behavior around ") and line.endswith(" first."):
-            concept = line.removeprefix("Check the concrete behavior around ").removesuffix(" first.")
-            return f"先检查 {concept} 附近的具体行为。"
-
+        if line in self._TASK_LINE_DIRECT_MAP:
+            return self._TASK_LINE_DIRECT_MAP[line]
+        for prefix, suffix, template in self._TASK_LINE_TEMPLATES:
+            if line.startswith(prefix) and line.endswith(suffix):
+                return template.format(arg=line.removeprefix(prefix).removesuffix(suffix))
         if line.startswith("Land the specific review move around '") and "': " in line:
             concept, _, task_hint = line.removeprefix("Land the specific review move around '").partition("': ")
             return f"围绕「{concept}」落下这次明确的复习动作：{task_hint}"
-
-        if line.startswith("Land one small patch that exercises '") and line.endswith("'."):
-            concept = line.removeprefix("Land one small patch that exercises '").removesuffix("'.")
-            return f"落一个围绕「{concept}」的小补丁来完成这次练习。"
-
         return line
 
+    def _build_domain_phase(
+        self, phase_id: str, title: str, objective: str, source_text: str, outcomes: list[str], budget: int,
+    ) -> PlanPhase:
+        extracted = [c for c in self._planner._extract_concepts(source_text) if c not in {"foundation", "practice", "integration"}]
+        return PlanPhase(
+            id=phase_id,
+            title=title,
+            objective=objective,
+            concepts=extracted[: max(1, budget)] or ["implementation"],
+            success_criteria=outcomes,
+        )
+
     def _api_plan_to_domain(self, plan: ApiLearningPlan, profile: UserProfile) -> LearningPlan:
-        phases: list[PlanPhase] = []
-        phase_title_tokens = {"foundation", "practice", "integration"}
+        budget = self._planner._concept_budget(profile.weekly_hours)
         if plan.phases:
-            for index, phase in enumerate(plan.phases):
-                phase_id = plan.stages[index].id if index < len(plan.stages) else f"phase_{index}"
-                source_text = " ".join([phase.title, phase.objective, *phase.exercises]).strip()
-                extracted_concepts = [
-                    concept
-                    for concept in self._planner._extract_concepts(source_text)
-                    if concept not in phase_title_tokens
-                ]
-                phases.append(
-                    PlanPhase(
-                        id=phase_id,
-                        title=phase.title,
-                        objective=phase.objective,
-                        concepts=(
-                            extracted_concepts[: max(1, self._planner._concept_budget(profile.weekly_hours))]
-                            or ["implementation"]
-                        ),
-                        success_criteria=list(phase.exercises or ([phase.completion_signal] if phase.completion_signal else [])),
-                    )
+            phases = [
+                self._build_domain_phase(
+                    plan.stages[i].id if i < len(plan.stages) else f"phase_{i}",
+                    p.title, p.objective,
+                    " ".join([p.title, p.objective, *p.exercises]).strip(),
+                    list(p.exercises or ([p.completion_signal] if p.completion_signal else [])),
+                    budget,
                 )
+                for i, p in enumerate(plan.phases)
+            ]
         elif plan.stages:
-            for stage in plan.stages:
-                source_text = " ".join([stage.title, stage.goal, *stage.outcomes]).strip()
-                extracted_concepts = [
-                    concept
-                    for concept in self._planner._extract_concepts(source_text)
-                    if concept not in phase_title_tokens
-                ]
-                phases.append(
-                    PlanPhase(
-                        id=stage.id,
-                        title=stage.title,
-                        objective=stage.goal,
-                        concepts=(
-                            extracted_concepts[: max(1, self._planner._concept_budget(profile.weekly_hours))]
-                            or ["implementation"]
-                        ),
-                        success_criteria=list(stage.outcomes),
-                    )
+            phases = [
+                self._build_domain_phase(
+                    s.id, s.title, s.goal,
+                    " ".join([s.title, s.goal, *s.outcomes]).strip(),
+                    list(s.outcomes),
+                    budget,
                 )
+                for s in plan.stages
+            ]
         else:
-            regenerated = self._planner.generate_plan(
+            return self._planner.generate_plan(
                 goal=plan.objective or plan.summary or profile.long_term_goal,
                 weekly_hours=profile.weekly_hours,
                 teaching_style=profile.teaching_style,
                 direct_answer_policy=profile.answer_policy,
             )
-            return regenerated
-
         return LearningPlan(
             id=plan.id or plan.plan_id or f"plan_{uuid4().hex}",
             title=plan.title,
@@ -1664,81 +1555,12 @@ class PlannerService:
         )
 
     def _stage_verify_method(
-        self,
-        stage: PlanStage | None,
-        *,
-        fallback: list[str] | None = None,
+        self, stage: PlanStage | None, *, fallback: list[str] | None = None,
     ) -> list[str]:
         stage_outcomes = [item.strip() for item in (stage.outcomes if stage else []) if item and item.strip()]
         if stage_outcomes:
             return stage_outcomes[:3]
-        fallback_lines = [item.strip() for item in (fallback or []) if item and item.strip()]
-        return fallback_lines or ["Run the smallest relevant check."]
-
-    def _normalize_subplan(
-        self,
-        plan_id: str,
-        subplan: SubPlan,
-        *,
-        subplan_id: str | None = None,
-        created_at: str | None = None,
-    ) -> SubPlan:
-        normalized = subplan.model_copy(deep=True)
-        normalized.id = (subplan_id or normalized.id or f"subplan-{uuid4().hex[:8]}").strip()
-        normalized.parent_plan_id = plan_id
-        normalized.title = normalized.title.strip() or "Sub-plan"
-        normalized.description = normalized.description.strip()
-        normalized.stages = [stage.model_copy(deep=True) for stage in normalized.stages]
-        normalized.status = normalized.status or "draft"
-        normalized.progress_percent = max(0.0, min(100.0, float(normalized.progress_percent or 0.0)))
-        normalized.created_at = created_at or normalized.created_at or utc_now().isoformat()
-        normalized.updated_at = utc_now().isoformat()
-        return normalized
-
-    def _stage_matches_evidence(
-        self,
-        stage: PlanStage,
-        evidence_items: list[EvidenceItem],
-        evidence_tokens: list[str],
-    ) -> bool:
-        stage_texts = [stage.id, stage.title, stage.goal, *stage.outcomes]
-        normalized_stage_texts = [self._normalize_text(item) for item in stage_texts if item]
-        if not normalized_stage_texts:
-            return False
-
-        for evidence in evidence_items:
-            evidence_texts = [
-                evidence.target_plan_stage_id,
-                evidence.summary,
-                evidence.outcome,
-                evidence.source_card_id,
-                *evidence.concepts,
-            ]
-            normalized_evidence_texts = [self._normalize_text(item) for item in evidence_texts if item]
-            if evidence.target_plan_stage_id and evidence.target_plan_stage_id.strip() == stage.id.strip():
-                return True
-            for stage_text in normalized_stage_texts:
-                for evidence_text in normalized_evidence_texts:
-                    if stage_text == evidence_text or stage_text in evidence_text or evidence_text in stage_text:
-                        return True
-                for token in evidence_tokens:
-                    if token and token in stage_text:
-                        return True
-        return False
-
-    def _evidence_tokens(self, evidence_items: list[EvidenceItem]) -> list[str]:
-        tokens: list[str] = []
-        for evidence in evidence_items:
-            for value in [evidence.summary, evidence.outcome, evidence.source_card_id, evidence.target_plan_stage_id, *evidence.concepts]:
-                normalized = self._normalize_text(value)
-                if not normalized:
-                    continue
-                if normalized not in tokens:
-                    tokens.append(normalized)
-        return tokens
-
-    def _normalize_text(self, value: str) -> str:
-        return " ".join(str(value or "").replace("_", " ").replace("-", " ").split()).strip().lower()
+        return [item.strip() for item in (fallback or []) if item and item.strip()] or ["Run the smallest relevant check."]
 
     def _default_next_after_current(
         self,
@@ -1748,33 +1570,18 @@ class PlannerService:
         runtime: dict[str, Any] | None = None,
         existing: dict[str, Any] | None = None,
     ) -> str:
-        candidate = ""
-        if plan.stages and stage_index + 1 < len(plan.stages):
-            candidate = plan.stages[stage_index + 1].goal.strip()
+        candidate = plan.stages[stage_index + 1].goal.strip() if plan.stages and stage_index + 1 < len(plan.stages) else ""
         return live_plan_next_after_current(
-            plan=plan,
-            runtime=runtime,
-            existing=existing,
-            next_after_current=candidate,
-            next_stage_goal=candidate,
+            plan=plan, runtime=runtime, existing=existing, next_after_current=candidate, next_stage_goal=candidate,
         )
 
-    def _recovery_verify_method(
-        self,
-        *,
-        blocker: str,
-        fallback: list[str],
-        repeated_failure: bool,
-    ) -> list[str]:
-        lines: list[str] = []
-        if blocker:
-            lines.append(f"Reproduce the blocker directly: {blocker}")
-        lines.append("Run the smallest relevant check before widening again.")
+    def _recovery_verify_method(self, *, blocker: str, fallback: list[str], repeated_failure: bool) -> list[str]:
+        lines = ([f"Reproduce the blocker directly: {blocker}"] if blocker else []) + [
+            "Run the smallest relevant check before widening again.",
+        ]
         if repeated_failure:
             lines.append("Do not broaden the patch until this reduced recovery step passes once.")
-        if not lines:
-            return fallback or ["Run the smallest relevant check."]
-        return list(dict.fromkeys([item for item in lines if item]))[:3]
+        return list(dict.fromkeys(item for item in lines if item))[:3] or fallback or ["Run the smallest relevant check."]
 
     def advance_plan_after_success(
         self,
@@ -1800,29 +1607,20 @@ class PlannerService:
         live_plan = self._formal_plan_is_live(plan=current, runtime=runtime, existing=existing)
 
         for index, stage in enumerate(updated.stages):
-            if index < current_index:
-                stage.status = "completed"
-            elif index == current_index:
-                stage.status = "completed"
-            else:
-                stage.status = "pending"
+            stage.status = "completed" if index <= current_index else "pending"
 
         if current_index < len(updated.stages) - 1:
             next_stage = updated.stages[current_index + 1]
             next_stage.status = "active"
             updated.current_stage_id = next_stage.id
             next_label = live_coach_stage_label(
-                plan=current,
-                runtime=runtime,
-                existing=existing,
-                stage_title=next_stage.title,
+                plan=current, runtime=runtime, existing=existing, stage_title=next_stage.title,
             )
-            if cleaned_next_step:
-                updated.current_step = cleaned_next_step
-            elif not live_plan:
-                updated.current_step = recovered_step or next_stage.goal or ""
-            else:
-                updated.current_step = next_stage.goal or updated.current_step
+            updated.current_step = (
+                cleaned_next_step
+                or (next_stage.goal if live_plan else (recovered_step or next_stage.goal))
+                or (updated.current_step if live_plan else "")
+            )
             updated.why_now = cleaned_summary or (
                 f"The previous slice passed, so move into '{next_label}' through one narrow, reviewable step."
                 if next_label
@@ -1830,10 +1628,7 @@ class PlannerService:
             )
             updated.verify_method = self._stage_verify_method(next_stage, fallback=current.verify_method)
             updated.next_after_current = self._default_next_after_current(
-                current,
-                stage_index=current_index + 1,
-                runtime=runtime,
-                existing=existing,
+                current, stage_index=current_index + 1, runtime=runtime, existing=existing,
             )
         else:
             updated.current_stage_id = current_stage.id
@@ -1845,24 +1640,12 @@ class PlannerService:
                 "The active stage passed, so preserve the verified result before widening the work."
             )
             updated.verify_method = self._stage_verify_method(current_stage, fallback=current.verify_method)
-            updated.next_after_current = (
-                "Review the verified result and decide whether the learner is ready for a fresh stage."
-            )
+            updated.next_after_current = "Review the verified result and decide whether the learner is ready for a fresh stage."
         updated.blocked_reason = ""
         if task and not cleaned_next_step and not updated.current_step:
             updated.current_step = task.title
-        updated.current_step = self._live_chrome_text(
-            plan=current,
-            text=updated.current_step,
-            runtime=runtime,
-            existing=existing,
-        )
-        updated.why_now = self._live_chrome_text(
-            plan=current,
-            text=updated.why_now,
-            runtime=runtime,
-            existing=existing,
-        )
+        updated.current_step = self._live_chrome_text(plan=current, text=updated.current_step, runtime=runtime, existing=existing)
+        updated.why_now = self._live_chrome_text(plan=current, text=updated.why_now, runtime=runtime, existing=existing)
         updated.updated_at = utc_now().isoformat()
         return updated
 
@@ -1886,10 +1669,7 @@ class PlannerService:
         current_index = self._active_stage_index(updated)
         current_stage = updated.stages[current_index] if updated.stages else None
         stage_label = live_coach_stage_label(
-            plan=current,
-            runtime=runtime,
-            existing=existing,
-            stage_title=current_stage.title if current_stage else "",
+            plan=current, runtime=runtime, existing=existing, stage_title=current_stage.title if current_stage else "",
         )
         previous_step = self._live_chrome_text(
             plan=current,
@@ -1936,64 +1716,33 @@ class PlannerService:
             current_stage.status = "active"
             updated.current_stage_id = current_stage.id
 
-        leftover_live = leftover_formal_plan_is_live_for_fill(
-            plan=current,
-            runtime=runtime,
-            existing=existing,
-        )
+        leftover_live = leftover_formal_plan_is_live_for_fill(plan=current, runtime=runtime, existing=existing)
         leftover_formal_block = str(current.blocked_reason or "").strip()
-        if leftover_live:
-            updated.blocked_reason = blocker_text
-        elif blocker_text and blocker_text != leftover_formal_block:
+        if leftover_live or (blocker_text and blocker_text != leftover_formal_block):
             updated.blocked_reason = blocker_text
         else:
             updated.blocked_reason = live_plan_blocked_reason(
-                plan=current,
-                runtime=runtime,
-                existing=existing,
-                blocked_reason="",
+                plan=current, runtime=runtime, existing=existing, blocked_reason="",
             )
-        updated.current_step = self._live_chrome_text(
-            plan=current,
-            text=recovery_step,
-            runtime=runtime,
-            existing=existing,
+        updated.current_step = self._live_chrome_text(plan=current, text=recovery_step, runtime=runtime, existing=existing)
+        why_now_text = (
+            "Repeated failure means the plan should shrink the live move before widening again."
+            if repeated_failure
+            else (summary or "").strip()
+            or (f"Stay inside '{stage_label}' and recover the smallest failing boundary first." if stage_label else "Recover the smallest failing boundary first.")
         )
-        updated.why_now = self._live_chrome_text(
-            plan=current,
-            text=(
-                "Repeated failure means the plan should shrink the live move before widening again."
-                if repeated_failure
-                else (summary or "").strip()
-                or (
-                    f"Stay inside '{stage_label}' and recover the smallest failing boundary first."
-                    if stage_label
-                    else "Recover the smallest failing boundary first."
-                )
-            ),
-            runtime=runtime,
-            existing=existing,
-        )
+        updated.why_now = self._live_chrome_text(plan=current, text=why_now_text, runtime=runtime, existing=existing)
         updated.verify_method = self._recovery_verify_method(
-            blocker=blocker_text,
-            fallback=list(current.verify_method),
-            repeated_failure=repeated_failure,
+            blocker=blocker_text, fallback=list(current.verify_method), repeated_failure=repeated_failure,
         )
-        if previous_step and updated.current_step.strip() != previous_step.strip():
-            updated.next_after_current = f"After this recovery step passes, return to: {previous_step}"
-        else:
-            updated.next_after_current = current.next_after_current or self._default_next_after_current(
-                current,
-                stage_index=current_index,
-                runtime=runtime,
-                existing=existing,
+        next_after = (
+            f"After this recovery step passes, return to: {previous_step}"
+            if previous_step and updated.current_step.strip() != previous_step.strip()
+            else current.next_after_current or self._default_next_after_current(
+                current, stage_index=current_index, runtime=runtime, existing=existing,
             )
-        updated.next_after_current = self._live_chrome_text(
-            plan=current,
-            text=updated.next_after_current,
-            runtime=runtime,
-            existing=existing,
         )
+        updated.next_after_current = self._live_chrome_text(plan=current, text=next_after, runtime=runtime, existing=existing)
         updated.updated_at = utc_now().isoformat()
         return updated
 
@@ -2015,7 +1764,6 @@ class PlannerService:
     ) -> ApiLearningPlan | None:
         if current is None:
             return current
-
         normalized_outcome = outcome.strip().lower()
         cleaned_summary = (summary or "").strip()
         cleaned_verified = (verified_result or "").strip()
@@ -2025,40 +1773,23 @@ class PlannerService:
             or (repetition_count or 0) >= 2
             or (next_step_bias or "").strip().lower() == "shrink"
         )
-
         if normalized_outcome in {"code_landed", "tests_passed"}:
             return self.advance_plan_after_success(
-                current,
-                task,
-                passed=True,
-                verified_result=cleaned_verified,
-                summary=cleaned_summary or cleaned_verified,
-                runtime=runtime,
-                existing=existing,
+                current, task, passed=True, verified_result=cleaned_verified,
+                summary=cleaned_summary or cleaned_verified, runtime=runtime, existing=existing,
             )
-
         if normalized_outcome == "concept_answered_correctly":
             updated = current.model_copy(deep=True)
             updated.blocked_reason = ""
             if cleaned_summary:
                 updated.why_now = cleaned_summary
-            updated.next_after_current = (
-                "Apply this understanding in the next implementation slice, then verify it in code."
-            )
+            updated.next_after_current = "Apply this understanding in the next implementation slice, then verify it in code."
             updated.updated_at = utc_now().isoformat()
             return updated
-
         if normalized_outcome in {"repeated_error", "task_abandoned", "evaluation", "blocked"} or blocker:
             return self.replan_after_failure(
-                current,
-                task,
-                blocker=blocker or cleaned_summary,
-                summary=cleaned_summary,
-                next_step=None,
-                repeated_failure=repeated_failure,
-                focus_area=focus_area,
-                runtime=runtime,
-                existing=existing,
+                current, task, blocker=blocker or cleaned_summary, summary=cleaned_summary,
+                next_step=None, repeated_failure=repeated_failure, focus_area=focus_area,
+                runtime=runtime, existing=existing,
             )
-
         return current
