@@ -37,7 +37,7 @@ from ..core.workspace_scope_runtime import (
 )
 from ..core.workspace_snapshot_overlay import live_memory_snapshot_overlay
 from .models import _contains_chinese, utc_now
-from .review_queue import visible_review_queue_items
+from .review_scheduler import visible_review_queue_items
 from .snapshot_derivation import (
     _localized_memory_text,
     _memory_language_context,
@@ -227,7 +227,7 @@ def build_memory_snapshot(
         resources = service._resource_dedupe_hook(resources)
     resources = select_resources_for_scope(resources, workspace_id)
     structured_service = service._structured_for(workspace_id)
-    service._dependency_skills._sync_dependency_training_views(structured_service)
+    service._drills._sync_dependency_training_views(structured_service)
     lane_snapshot = structured_service.snapshot()
     workspace = lane_snapshot.workspace if isinstance(lane_snapshot.workspace, dict) else {}
     coach_defaults = service._coach_defaults_from_workspace(workspace)
@@ -651,12 +651,12 @@ def build_memory_snapshot(
             not in competing_identity
         ]
     review_artifact_item = structured_service._review_artifact
-    dependency_mastery = service._dependency_skills._dependency_mastery_snapshots(structured_service)
+    dependency_mastery = service._drills._dependency_mastery_snapshots(structured_service)
     flash_deck = structured_service._flash_deck or (
-        service._cards._build_flash_deck_snapshot(structured_service) if dependency_mastery else None
+        service._drills._build_flash_deck_snapshot(structured_service) if dependency_mastery else None
     )
     scenario_lab_item = structured_service._scenario_lab
-    theory_drill = structured_service._theory_drill or service._cards._build_theory_drill_snapshot(structured_service)
+    theory_drill = structured_service._theory_drill or service._drills._build_theory_drill_snapshot(structured_service)
     snapshot_overlay = live_memory_snapshot_overlay(
         plan=plan,
         runtime=recovered,

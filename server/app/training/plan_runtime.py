@@ -1,3 +1,5 @@
+"""Plan runtime recovery, formal plan binding, waiting evidence, and live-card FSRS scheduling."""
+
 from __future__ import annotations
 
 import logging
@@ -11,9 +13,7 @@ from ..core.event_ledger import (
     EVENT_PLAN_UPDATED,
     EVENT_REVIEW_SCHEDULED,
 )
-from ..core.models import (
-    EvidenceItem,
-)
+from ..core.models import EvidenceItem
 from ..core.workspace_live_identity import formal_plan_is_live_runtime_identity
 from ..core.workspace_plan_chrome import (
     COACH_TURN_KEY,
@@ -42,17 +42,24 @@ from ..core.workspace_scope_runtime import (
     normalize_plan_runtime_recovery,
     stamp_workspace_scope,
 )
-from .models import (
-    utc_now,
+from .assistance import is_independent_mastery_eligible, normalize_assistance_level
+from .fsrs_scheduler import (
+    TrainingRating,
+    card_state_from_payload,
+    card_state_to_payload,
+    create_training_scheduler,
 )
+from .plan_revision import save_plan_advancing_revision
 
 logger = logging.getLogger(__name__)
 
 if TYPE_CHECKING:
-    from .service import MemoryService
+    from ..memory.service import MemoryService
 
 
 class PlanRuntimeCoordinator:
+    """Coordinates plan runtime binding, advance persistence, and live-card FSRS scheduling."""
+
     def __init__(self, memory: MemoryService) -> None:
         self._memory = memory
 
@@ -67,12 +74,11 @@ class PlanRuntimeCoordinator:
         replace_evidence_binding: bool = False,
     ) -> dict[str, Any] | None:
         structured = self._memory._structured_for(workspace_id)
+        existing = structured._workspace.get(PLAN_RUNTIME_KEY)
         record = build_plan_runtime_recovery(
             plan=plan,
             plan_runtime=plan_runtime,
-            existing=structured._workspace.get(PLAN_RUNTIME_KEY)
-            if isinstance(structured._workspace.get(PLAN_RUNTIME_KEY), dict)
-            else None,
+            existing=existing if isinstance(existing, dict) else None,
             evidence_binding=evidence_binding,
             request_id=request_id,
             workspace_id=workspace_id,
@@ -87,14 +93,12 @@ class PlanRuntimeCoordinator:
         self._memory._persist_structured(workspace_id)
         return record
 
-
     def bind_explicit_generated_plan(
         self,
         workspace_id: str,
         plan: Any,
     ) -> dict[str, Any] | None:
         """User-visible generate makes this plan live. Do not text-match leftover into it."""
-
         _leftover_plan, leftover_runtime, _leftover_task = self._memory._leftover_persist_context(workspace_id)
         existing = leftover_runtime if isinstance(leftover_runtime, dict) else {}
         structured = self._memory._structured_for(workspace_id)
@@ -139,13 +143,14 @@ class PlanRuntimeCoordinator:
             ],
             leftover_plans=leftover_plans,
         )
-        leftover_training = bound_plan_leftover_training_live_identity_updates(
-            workspace_id=workspace_id,
-            generated_step=str(record.get("current_step") or ""),
-            workspace=structured._workspace if isinstance(structured._workspace, dict) else {},
-            competing_labels=competing_labels,
+        patch.update(
+            bound_plan_leftover_training_live_identity_updates(
+                workspace_id=workspace_id,
+                generated_step=str(record.get("current_step") or ""),
+                workspace=structured._workspace if isinstance(structured._workspace, dict) else {},
+                competing_labels=competing_labels,
+            )
         )
-        patch.update(leftover_training)
         previous_plan_id = str(existing.get("plan_id") or existing.get("planId") or "").strip()
         bound_plan_id = str(record.get("plan_id") or "").strip()
         structured.update_workspace(**patch)
@@ -169,9 +174,7 @@ class PlanRuntimeCoordinator:
                     "plan_id": bound_plan_id,
                     "title": str(getattr(plan, "title", "") or "").strip(),
                     "current_step_id": str(
-                        record.get("current_stage_id")
-                        or getattr(plan, "current_stage_id", "")
-                        or ""
+                        record.get("current_stage_id") or getattr(plan, "current_stage_id", "") or ""
                     ).strip(),
                 },
                 transaction=tx,
@@ -182,7 +185,6 @@ class PlanRuntimeCoordinator:
             in_tx=_record_plan_bound if (self._memory._event_ledger is not None and bound_plan_id) else None,
         )
         return record
-
 
     def clear_workspace_plan(self, workspace_id: str, *, reason: str = "") -> None:
         """Clear the active formal plan binding and emit ``EVENT_PLAN_CLEARED`` atomically."""
@@ -216,7 +218,6 @@ class PlanRuntimeCoordinator:
             in_tx=_record_plan_cleared if self._memory._event_ledger is not None else None,
         )
 
-
     def persist_plan_runtime_resume(
         self,
         workspace_id: str,
@@ -244,7 +245,6 @@ class PlanRuntimeCoordinator:
         self.enqueue_waiting_verify_evidence(workspace_id, record)
         latest = structured._workspace.get(PLAN_RUNTIME_KEY)
         return latest if isinstance(latest, dict) else record
-
 
     def _enqueue_waiting_verify_payload(
         self,
@@ -284,7 +284,6 @@ class PlanRuntimeCoordinator:
             self._memory._persist_structured(workspace_id)
         return item
 
-
     def enqueue_waiting_verify_evidence(
         self,
         workspace_id: str,
@@ -294,7 +293,6 @@ class PlanRuntimeCoordinator:
         if payload is None:
             return None
         return self._enqueue_waiting_verify_payload(workspace_id, runtime, payload)
-
 
     def enqueue_waiting_composer_evidence(
         self,
@@ -341,6 +339,44 @@ class PlanRuntimeCoordinator:
         self._memory._persist_structured(workspace_id)
         return item
 
+    def _finish_runtime_advance(
+        self,
+        workspace_id: str,
+        structured: Any,
+        record: dict[str, Any],
+        *,
+        event_type: str,
+        title: str = "",
+    ) -> dict[str, Any]:
+        structured.update_workspace(**{PLAN_RUNTIME_KEY: record})
+        self._refresh_training_next_challenge_after_runtime_advance(workspace_id, record)
+        bound_plan_id = str(record.get("plan_id") or "").strip()
+
+        def _record_stage_event(tx: Any) -> None:
+            if self._memory._event_ledger is None or not bound_plan_id:
+                return
+            canonical_ws = self._memory._canonical_workspace_id(workspace_id)
+            payload_ref: dict[str, Any] = {
+                "plan_id": bound_plan_id,
+                "current_step_id": str(record.get("current_stage_id") or "").strip(),
+            }
+            if title:
+                payload_ref["title"] = title
+            self._memory._event_ledger.record_event(
+                event_type,
+                actor="system",
+                scope="plan",
+                project_id=canonical_ws,
+                workspace_id=canonical_ws,
+                payload_ref=payload_ref,
+                transaction=tx,
+            )
+
+        self._memory._persist_structured(
+            workspace_id,
+            in_tx=_record_stage_event if (self._memory._event_ledger is not None and bound_plan_id) else None,
+        )
+        return record
 
     def persist_plan_runtime_advance_after_adopt(
         self,
@@ -351,7 +387,6 @@ class PlanRuntimeCoordinator:
     ) -> dict[str, Any] | None:
         structured = self._memory._structured_for(workspace_id)
         existing = structured._workspace.get(PLAN_RUNTIME_KEY)
-        # Capture live id before advance mutates runtime overlay.
         live_id = self.live_selected_training_card_id(workspace_id)
         plan = self._memory.repository.get_latest_plan(workspace_id)
         live_plan = formal_plan_is_live_runtime_identity(plan=plan, runtime=existing, existing=existing)
@@ -365,54 +400,27 @@ class PlanRuntimeCoordinator:
         )
         if record is None:
             return None
-        record = self._stamp_live_selected_card_id_on_advance(
+        record = stamp_workspace_scope(
+            self._stamp_live_selected_card_id_on_advance(workspace_id, record, live_id=live_id),
             workspace_id,
-            record,
-            live_id=live_id,
         )
-        record = stamp_workspace_scope(record, workspace_id)
         if record is None:
             return None
         if live_plan and plan:
-            # Adoption advances the same formal plan. Leaving its old step in
-            # SQLite would make the next hydrate reject the plan as leftover.
             plan.current_step = str(record.get("current_step") or "")
             plan.blocked_reason = str(record.get("blocked_reason") or "")
             plan.why_now = str(record.get("why_now") or "")
             plan.verify_method = list(record.get("verify_method") or [])
             plan.next_after_current = str(record.get("next_after_current") or "")
-            plan.updated_at = utc_now().isoformat()
+            plan.updated_at = self._memory._now().isoformat()
             record["current_stage_id"] = plan.current_stage_id
-            from ..training.plan_revision import save_plan_advancing_revision
-
             save_plan_advancing_revision(self._memory.repository, workspace_id, plan)
-        structured.update_workspace(**{PLAN_RUNTIME_KEY: record})
-        self._refresh_training_next_challenge_after_runtime_advance(workspace_id, record)
-        bound_plan_id = str(record.get("plan_id") or "").strip()
-
-        def _record_stage_advanced(tx: Any) -> None:
-            if self._memory._event_ledger is None or not bound_plan_id:
-                return
-            canonical_ws = self._memory._canonical_workspace_id(workspace_id)
-            self._memory._event_ledger.record_event(
-                EVENT_PLAN_STAGE_ADVANCED,
-                actor="system",
-                scope="plan",
-                project_id=canonical_ws,
-                workspace_id=canonical_ws,
-                payload_ref={
-                    "plan_id": bound_plan_id,
-                    "current_step_id": str(record.get("current_stage_id") or "").strip(),
-                },
-                transaction=tx,
-            )
-
-        self._memory._persist_structured(
+        return self._finish_runtime_advance(
             workspace_id,
-            in_tx=_record_stage_advanced if (self._memory._event_ledger is not None and bound_plan_id) else None,
+            structured,
+            record,
+            event_type=EVENT_PLAN_STAGE_ADVANCED,
         )
-        return record
-
 
     def persist_plan_runtime_advance_after_verify(
         self,
@@ -423,7 +431,6 @@ class PlanRuntimeCoordinator:
         replanned_after_failure: bool = False,
     ) -> dict[str, Any] | None:
         """Keep recovered plan_runtime on the same live plan_id after evaluator verify."""
-
         structured = self._memory._structured_for(workspace_id)
         existing = structured._workspace.get(PLAN_RUNTIME_KEY)
         live_id = self.live_selected_training_card_id(workspace_id)
@@ -435,47 +442,21 @@ class PlanRuntimeCoordinator:
         )
         if record is None:
             return None
-        record = self._stamp_live_selected_card_id_on_advance(
+        record = stamp_workspace_scope(
+            self._stamp_live_selected_card_id_on_advance(workspace_id, record, live_id=live_id),
             workspace_id,
-            record,
-            live_id=live_id,
         )
-        record = stamp_workspace_scope(record, workspace_id)
         if record is None:
             return None
-        structured.update_workspace(**{PLAN_RUNTIME_KEY: record})
-        self._refresh_training_next_challenge_after_runtime_advance(workspace_id, record)
-        bound_plan_id = str(record.get("plan_id") or "").strip()
-        verify_event_type = (
-            EVENT_PLAN_REPLANNED_AFTER_FAILURE
-            if replanned_after_failure
-            else EVENT_PLAN_STAGE_ADVANCED
-        )
-
-        def _record_verify_plan_event(tx: Any) -> None:
-            if self._memory._event_ledger is None or not bound_plan_id:
-                return
-            canonical_ws = self._memory._canonical_workspace_id(workspace_id)
-            self._memory._event_ledger.record_event(
-                verify_event_type,
-                actor="system",
-                scope="plan",
-                project_id=canonical_ws,
-                workspace_id=canonical_ws,
-                payload_ref={
-                    "plan_id": bound_plan_id,
-                    "current_step_id": str(record.get("current_stage_id") or "").strip(),
-                    "title": str(getattr(plan, "title", "") or "").strip(),
-                },
-                transaction=tx,
-            )
-
-        self._memory._persist_structured(
+        return self._finish_runtime_advance(
             workspace_id,
-            in_tx=_record_verify_plan_event if (self._memory._event_ledger is not None and bound_plan_id) else None,
+            structured,
+            record,
+            event_type=(
+                EVENT_PLAN_REPLANNED_AFTER_FAILURE if replanned_after_failure else EVENT_PLAN_STAGE_ADVANCED
+            ),
+            title=str(getattr(plan, "title", "") or "").strip(),
         )
-        return record
-
 
     def _stamp_live_selected_card_id_on_advance(
         self,
@@ -485,17 +466,8 @@ class PlanRuntimeCoordinator:
         live_id: str | None = None,
     ) -> dict[str, Any]:
         """Fail-closed: stamp only live selected_card_id; never leftover title invent."""
-
-        resolved = (
-            live_id
-            if live_id is not None
-            else self.live_selected_training_card_id(workspace_id)
-        )
-        stamped = dict(record)
-        # Preserve live id under every advance builder; clear leftover painted ids.
-        stamped["selected_card_id"] = (resolved or None)
-        return stamped
-
+        resolved = live_id if live_id is not None else self.live_selected_training_card_id(workspace_id)
+        return {**record, "selected_card_id": (resolved or None)}
 
     def persist_verify_plan_advance_stamp(
         self,
@@ -529,15 +501,7 @@ class PlanRuntimeCoordinator:
         self._memory._persist_structured(workspace_id)
         return record["verify_plan_advance"]
 
-
     def _training_handoff_owner_card_id(self, workspace_id: str) -> str:
-        """Return the open handoff owner id when it maps to a stored, actionable card.
-
-        The handoff owner is the one card whose Learn..Return flow is in flight,
-        so it stays live even after a later mint moved the selection elsewhere.
-        Terminal (completed return) handoffs and finished cards never count.
-        """
-
         structured = self._memory._structured_for(workspace_id)
         payload = structured._workspace.get("latest_training_handoff")
         if not isinstance(payload, dict):
@@ -557,48 +521,28 @@ class PlanRuntimeCoordinator:
             return ""
         return owner_id
 
-
     def live_selected_training_card_id(self, workspace_id: str) -> str:
-        """Return the live selected training card id, or empty when none is live.
-
-        Leftover stored card / title / current_step text never counts as live.
-        Same identity rule as plans: live only when recovered runtime still
-        carries a matching card id (not title match).
-        Guard exception: the current ``latest_training_handoff`` owner may pass
-        live checks (reflect/return/grade/activate) so its handoff can finish;
-        unrelated leftover cards stay guarded.
-        """
+        """Return the live selected training card id, or empty when none is live."""
         structured = self._memory._structured_for(workspace_id)
         workspace = structured._workspace if isinstance(structured._workspace, dict) else {}
-        selected = str(
-            workspace.get("selected_card_id") or workspace.get("selectedCardId") or ""
-        ).strip()
+        selected = str(workspace.get("selected_card_id") or workspace.get("selectedCardId") or "").strip()
         routing_selected = ""
         if structured._active_training_card_routing is not None:
-            routing_selected = str(
-                structured._active_training_card_routing.selected_card_id or ""
-            ).strip()
+            routing_selected = str(structured._active_training_card_routing.selected_card_id or "").strip()
         candidate = selected or routing_selected
         handoff_owner = self._training_handoff_owner_card_id(workspace_id)
         if not candidate:
-            # No selection painted: the open handoff owner is the live card.
             return handoff_owner
         card = self._memory.get_card(workspace_id, candidate)
         if card is None:
             return handoff_owner
         if str(getattr(card, "status", "") or "").strip().lower() in {"skipped", "archived"}:
             return ""
-        leftover_plan, leftover_runtime, _leftover_task = self._memory._leftover_persist_context(
-            workspace_id
-        )
+        leftover_plan, leftover_runtime, _leftover_task = self._memory._leftover_persist_context(workspace_id)
         if leftover_runtime:
             carried = str(
-                leftover_runtime.get("selected_card_id")
-                or leftover_runtime.get("selectedCardId")
-                or ""
+                leftover_runtime.get("selected_card_id") or leftover_runtime.get("selectedCardId") or ""
             ).strip()
-            # Live formal plan may still bind via workspace selection when runtime
-            # has not yet stamped selected_card_id; leftover-not-live never does.
             if not carried and leftover_formal_plan_is_live_for_fill(
                 plan=leftover_plan,
                 runtime=leftover_runtime,
@@ -610,13 +554,9 @@ class PlanRuntimeCoordinator:
                 card_id=candidate,
                 selected_card_id=carried,
             ):
-                # Handoff-owner exception: the owner card stays live even when
-                # the recovered runtime carries another (or no) card id.
                 return handoff_owner if handoff_owner == candidate else ""
             return candidate
-        # No recovered runtime overlay: workspace selected id matching stored card is live.
         return candidate
-
 
     def schedule_live_training_card_fsrs_after_verify(
         self,
@@ -629,32 +569,16 @@ class PlanRuntimeCoordinator:
         assistance_level: str = "independent",
     ) -> dict[str, Any] | None:
         """FSRS schedule for the live selected card only. Never mint. No global promote."""
-        from ..training.assistance import (
-            is_independent_mastery_eligible,
-            normalize_assistance_level,
-        )
-        from ..training.fsrs_scheduler import (
-            TrainingRating,
-            card_state_from_payload,
-            card_state_to_payload,
-            create_training_scheduler,
-        )
-
         cleaned_card_id = str(training_card_id or "").strip()
         if not cleaned_card_id:
             return None
-        if require_live:
-            live_id = self.live_selected_training_card_id(workspace_id)
-            # Fail-closed: leftover-not-live / missing selectedCardId must not FSRS.
-            if not live_id or live_id != cleaned_card_id:
-                return None
+        if require_live and self.live_selected_training_card_id(workspace_id) != cleaned_card_id:
+            return None
         card = self._memory.get_card(workspace_id, cleaned_card_id)
         if card is None:
             return None
         canonical_assistance = normalize_assistance_level(assistance_level)
         if passed and not is_independent_mastery_eligible(canonical_assistance):
-            # Contract v3: engineering passes achieved under hint/guided/demonstrated
-            # never earn FSRS GOOD intervals, success streaks, or difficulty increases.
             return {
                 "card_id": cleaned_card_id,
                 "rating": None,
@@ -667,13 +591,8 @@ class PlanRuntimeCoordinator:
 
         structured = self._memory._structured_for(workspace_id)
         workspace = structured._workspace if isinstance(structured._workspace, dict) else {}
-        raw_states = workspace.get("latest_training_fsrs_states") or workspace.get(
-            "latestTrainingFsrsStates"
-        )
+        raw_states = workspace.get("latest_training_fsrs_states") or workspace.get("latestTrainingFsrsStates")
         state_map: dict[str, Any] = dict(raw_states) if isinstance(raw_states, dict) else {}
-        # Fail-closed: never invent sibling cards — only touch this card_id.
-        other_ids = [key for key in state_map if str(key).strip() and str(key).strip() != cleaned_card_id]
-        _ = other_ids  # preserved as-is; we do not mint or wipe siblings
 
         scheduler = create_training_scheduler(deck_id=f"ws:{workspace_id}")
         existing_payload = state_map.get(cleaned_card_id)
@@ -682,9 +601,7 @@ class PlanRuntimeCoordinator:
             if existing_state is not None:
                 scheduler.load_card_states([existing_state])
         concept = str(
-            getattr(card, "target_skill", "")
-            or getattr(card, "focus_area", "")
-            or cleaned_card_id
+            getattr(card, "target_skill", "") or getattr(card, "focus_area", "") or cleaned_card_id
         ).strip()
         if scheduler.get_card_state(cleaned_card_id) is None:
             created = scheduler.create_card(
@@ -701,8 +618,7 @@ class PlanRuntimeCoordinator:
             "good": TrainingRating.GOOD,
             "easy": TrainingRating.EASY,
         }
-        requested_rating = rating_map.get(str(rating or "").strip().lower())
-        rating_enum = requested_rating or (
+        rating_enum = rating_map.get(str(rating or "").strip().lower()) or (
             TrainingRating.GOOD if passed else TrainingRating.AGAIN
         )
         result = scheduler.process_review(cleaned_card_id, rating_enum)
@@ -729,9 +645,7 @@ class PlanRuntimeCoordinator:
         payload["fail_streak"] = fail_streak
         ladder = ("easy", "medium", "hard")
         current_difficulty = str(getattr(card, "difficulty", "") or "medium").strip().lower()
-        if current_difficulty not in ladder:
-            current_difficulty = "medium"
-        index = ladder.index(current_difficulty)
+        index = ladder.index(current_difficulty) if current_difficulty in ladder else 1
         if passed and success_streak >= 2 and index < len(ladder) - 1:
             index += 1
         elif (not passed) and fail_streak >= 2 and index > 0:
@@ -752,33 +666,15 @@ class PlanRuntimeCoordinator:
                 "fail_streak": fail_streak,
             }
         )
-        # One transaction boundary for verify: the card update, FSRS state and
-        # mastery schedule are written by the single _persist_structured call
-        # below. Persisting the card here first could leave a card marked
-        # verified with no schedule if the second write failed.
         self._memory.upsert_card(
             workspace_id,
-            card.model_copy(
-                update={
-                    "difficulty": next_difficulty,
-                    "review_schedule": review_schedule,
-                }
-            ),
+            card.model_copy(update={"difficulty": next_difficulty, "review_schedule": review_schedule}),
             persist=False,
         )
         scheduled_mastery = None
         scheduled_concept = ""
         if result.next_due is not None:
-            # A card's evidence is labelled with its target skill AND its focus
-            # area, and mastery may have been recorded under either. Attach the
-            # schedule to the first of them that already has a record — never
-            # mint one. Trying only the target skill left every card whose
-            # mastery lived under its focus area on the heuristic schedule,
-            # so its recall round never landed as an FSRS row.
-            for candidate in (
-                concept,
-                str(getattr(card, "focus_area", "") or "").strip(),
-            ):
+            for candidate in (concept, str(getattr(card, "focus_area", "") or "").strip()):
                 if not candidate:
                     continue
                 scheduled_mastery = structured.schedule_mastery_review(
@@ -798,6 +694,7 @@ class PlanRuntimeCoordinator:
                 if scheduled_mastery is not None:
                     scheduled_concept = candidate
                     break
+
         def _record_review_scheduled(tx: Any) -> None:
             if result.next_due is None or self._memory._event_ledger is None:
                 return
@@ -840,7 +737,6 @@ class PlanRuntimeCoordinator:
             "mastery_concept": scheduled_concept or None,
         }
 
-
     def schedule_training_card_recall(
         self,
         workspace_id: str,
@@ -849,13 +745,6 @@ class PlanRuntimeCoordinator:
         passed: bool,
         rating: str | None = None,
     ) -> dict[str, Any] | None:
-        """FSRS schedule for a recall answer.
-
-        Unlike Verify, recall is not tied to the selected practice card: a due
-        flashcard can be answered while another card is selected. The card must
-        still exist in this workspace, and the scheduler's ``elapsed_days`` is
-        what decides whether this answer is delayed-retention evidence.
-        """
         return self.schedule_live_training_card_fsrs_after_verify(
             workspace_id,
             training_card_id=training_card_id,
@@ -864,131 +753,16 @@ class PlanRuntimeCoordinator:
             rating=rating,
         )
 
-
-    def record_chat_demonstrated_concepts(
-        self,
-        workspace_id: str,
-        *,
-        user_message: str,
-        reply_content: str,
-        turn_key: str,
-        scenario: str = "",
-        active_focus: str = "",
-        closed_book: bool = False,
-        response_language: str | None = None,
-    ) -> list[dict[str, Any]]:
-        """Extract 1-3 unverified concepts from a substantive explanation and queue for FSRS review.
-
-        Zero LLM calls, idempotent by ``(workspace_id, concept_key)``, never auto-mints
-        formal TrainingCards, and never counts answer display as independent mastery.
-        """
-        if closed_book:
-            return []
-        from datetime import timedelta
-
-        from .chat_review_bridge import (
-            build_pending_verification_concept_entry,
-            extract_unverified_concepts_from_turn,
-            normalize_review_concept_key,
-        )
-
-        extracted = extract_unverified_concepts_from_turn(
-            user_message,
-            reply_content,
-            scenario=scenario,
-            active_focus=active_focus,
-            response_language=response_language,
-            max_concepts=3,
-        )
-        if not extracted:
-            return []
-
-        structured = self._memory._structured_for(workspace_id)
-        canonical_ws = self._memory._canonical_workspace_id(workspace_id)
-        mastered_keys = {
-            normalize_review_concept_key(m.concept)
-            for m in structured._mastery.values()
-            if m.score >= 0.72 and m.confidence >= 0.72
-        }
-        raw_pending = structured._workspace.get("pending_verification_concepts")
-        pending_map: dict[str, Any] = dict(raw_pending) if isinstance(raw_pending, dict) else {}
-
-        due_dt = utc_now() + timedelta(days=1)
-        cleaned_turn = str(turn_key or "").strip()
-        recorded: list[dict[str, Any]] = []
-        for item in extracted:
-            concept_key = str(item["concept_key"])
-            if concept_key in mastered_keys:
-                continue
-            existing_entry = pending_map.get(concept_key)
-            if isinstance(existing_entry, dict) and existing_entry.get("independent_verified") is True:
-                continue
-            entry = build_pending_verification_concept_entry(
-                canonical_ws,
-                concept=str(item["concept"]),
-                concept_key=concept_key,
-                task_hint=str(item["task_hint"]),
-                domain_kind=str(item["domain_kind"]),
-                turn_key=cleaned_turn,
-                existing=existing_entry if isinstance(existing_entry, dict) else None,
-                due_at=due_dt,
-            )
-            pending_map[concept_key] = entry
-            structured.schedule_mastery_review(
-                entry["concept"],
-                next_review_at=due_dt,
-                fsrs_state="new",
-                reps=0,
-            )
-            recorded.append(entry)
-
-        if not recorded:
-            return []
-
-        structured.update_workspace(pending_verification_concepts=pending_map)
-
-        def _record_chat_review_events(tx: Any) -> None:
-            if self._memory._event_ledger is None:
-                return
-            for entry in recorded:
-                ck = str(entry["concept_key"])
-                self._memory._event_ledger.record_event(
-                    EVENT_REVIEW_SCHEDULED,
-                    project_id=canonical_ws,
-                    workspace_id=canonical_ws,
-                    scope="learning",
-                    idempotency_key=f"chat-review:{canonical_ws}:{ck}:{cleaned_turn or 'turn'}",
-                    payload_ref={
-                        "concept": entry["concept"],
-                        "concept_key": ck,
-                        "assistance_level": "demonstrated",
-                        "next_due": entry["next_review_at"],
-                    },
-                    transaction=tx,
-                )
-
-        self._memory._persist_structured(
-            workspace_id,
-            in_tx=_record_chat_review_events if self._memory._event_ledger is not None else None,
-        )
-        return recorded
-
-
     def _refresh_training_next_challenge_after_runtime_advance(
         self,
         workspace_id: str,
         runtime: dict[str, Any] | None,
     ) -> None:
         """Training chrome follows recovered current_step, not leftover formal titles."""
-
         if not isinstance(runtime, dict):
             return
         current_step = str(runtime.get("current_step") or "").strip()
-        persist_chrome = self._memory._live_training_persist_chrome(
-            workspace_id,
-            card_title=current_step,
-        )
-        # A recovered runtime step is authoritative; cleanup must not blank it.
+        persist_chrome = self._memory._live_training_persist_chrome(workspace_id, card_title=current_step)
         live_title = current_step or persist_chrome["selected_card_title"]
         structured = self._memory._structured_for(workspace_id)
         handoff = structured._workspace.get("latest_training_handoff")
@@ -996,10 +770,7 @@ class PlanRuntimeCoordinator:
         recovered_why = str(runtime.get("why_now") or "").strip()
         updates: dict[str, Any] = {
             "selected_card_title": live_title,
-            TRAINING_CHROME_KEY: stamp_workspace_scope(
-                {"selected_card_title": live_title},
-                workspace_id,
-            ),
+            TRAINING_CHROME_KEY: stamp_workspace_scope({"selected_card_title": live_title}, workspace_id),
         }
         if isinstance(handoff, dict):
             updates["latest_training_handoff"] = stamp_workspace_scope(
@@ -1008,18 +779,12 @@ class PlanRuntimeCoordinator:
             )
         hop: dict[str, Any] | None = None
         if current_step:
-            hop = {
-                **(next_hop if isinstance(next_hop, dict) else {}),
-                "title": live_title,
-                "card_title": live_title,
-            }
+            hop = {**(next_hop if isinstance(next_hop, dict) else {}), "title": live_title, "card_title": live_title}
             leftover_why = str(hop.get("why_now") or "").strip()
             if recovered_why:
                 hop["why_now"] = recovered_why
             elif leftover_why:
-                leftover_plan, leftover_runtime, leftover_task = self._memory._leftover_persist_context(
-                    workspace_id
-                )
+                leftover_plan, leftover_runtime, leftover_task = self._memory._leftover_persist_context(workspace_id)
                 live_plan = formal_plan_is_live_runtime_identity(
                     plan=leftover_plan,
                     runtime=leftover_runtime,
@@ -1039,18 +804,10 @@ class PlanRuntimeCoordinator:
             cleared_hop["title"] = ""
             cleared_hop["card_title"] = ""
             cleared_hop.pop("cardTitle", None)
-            updates["latest_training_next_hop"] = stamp_workspace_scope(
-                cleared_hop,
-                workspace_id,
-            )
+            updates["latest_training_next_hop"] = stamp_workspace_scope(cleared_hop, workspace_id)
         structured.update_workspace(**updates)
         if current_step and hop is not None:
-            # Runtime advance is authoritative for the next training hop, even
-            # when leftover-plan cleanup would otherwise blank its title.
-            structured.update_workspace(
-                latest_training_next_hop=stamp_workspace_scope(hop, workspace_id),
-            )
-
+            structured.update_workspace(latest_training_next_hop=stamp_workspace_scope(hop, workspace_id))
 
     def _sync_live_evidence_binding(self, workspace_id: str) -> dict[str, Any] | None:
         structured = self._memory._structured_for(workspace_id)
@@ -1065,8 +822,7 @@ class PlanRuntimeCoordinator:
             recovered=True,
             current_step=str(current.get("current_step") or ""),
         )
-        stored = str(current.get("evidence_binding") or "").strip()
-        if live == stored:
+        if live == str(current.get("evidence_binding") or "").strip():
             return current
         record = build_plan_runtime_recovery(
             plan=None,
@@ -1083,4 +839,3 @@ class PlanRuntimeCoordinator:
         structured.update_workspace(**{PLAN_RUNTIME_KEY: record})
         self._memory._persist_structured(workspace_id)
         return record
-

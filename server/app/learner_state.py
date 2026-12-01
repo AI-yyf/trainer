@@ -21,7 +21,7 @@ from datetime import datetime
 from typing import TYPE_CHECKING, Any, Literal
 
 from .core.models import GoalSession, MemorySnapshot, UserProfile, utc_now_iso
-from .memory.review_intervention import derive_review_budget
+from .memory.proactive_review import derive_review_budget
 
 if TYPE_CHECKING:
     from .db.repository import TrainerRepository
