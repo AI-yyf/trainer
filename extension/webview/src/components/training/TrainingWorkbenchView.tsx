@@ -1,4 +1,4 @@
-import { useEffect,useMemo,useRef,type ReactNode } from "react";
+import { memo,useEffect,useMemo,useRef,type ReactNode } from "react";
 import { FocusedPractice } from "../../templates/FocusedPractice";
 import { NextAction } from "../../templates/NextAction";
 import { VerificationResult } from "../../templates/VerificationResult";
@@ -599,7 +599,7 @@ function resolveVerificationReturnState(input: {
   };
 }
 
-export function TrainingWorkbenchView({
+export const TrainingWorkbenchView = memo(function TrainingWorkbenchView({
   card,
   handoff,
   language,
@@ -690,7 +690,6 @@ export function TrainingWorkbenchView({
           ...item,
           reason: item.detail ?? item.meta ?? item.title,
         })),
-        [],
         trainingWorkbenchText(language, "ungrouped"),
       ),
     [reviewItems, language],
@@ -1305,7 +1304,7 @@ export function TrainingWorkbenchView({
       )}
     </section>
   );
-}
+});
 
 
 function HintLadderReveal({

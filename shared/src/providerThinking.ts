@@ -462,31 +462,6 @@ export function describeProviderThinking(
   return undefined;
 }
 
-/**
- * Build a descriptor for a connection with no thinking fields in its wire
- * defaults — e.g. the user never chose a mode, or capability evidence is
- * absent so nothing could be emitted. Returns undefined when the protocol
- * cannot carry thinking at all, so callers can distinguish "no choice yet"
- * from "unsupported transport".
- */
-export function synthesizeProviderThinkingDescriptor(
-  context: ProviderThinkingNormalizationContext,
-  config: ProviderThinkingConfig = { mode: 'auto' },
-): ProviderThinkingDescriptor | undefined {
-  const protocol = normalizeProviderProtocol(context.protocol);
-  if (!protocol || !thinkingProtocolSupportsWire(protocol)) return undefined;
-  if (protocol === 'anthropic_messages') {
-    return { protocol, kind: 'thinking_budget', config, budgetMin: 1, budgetMax: resolvedSmartThinkingCap(context, 262_144), advanced: true };
-  }
-  if (protocol === 'gemini_generate_content') {
-    return { protocol, kind: 'gemini_thinking', config, budgetMin: 1, budgetMax: resolvedSmartThinkingCap(context, 65_536), advanced: true };
-  }
-  if (protocol === 'openai_responses') {
-    return { protocol, kind: 'reasoning_effort', config, effortOptions: ['low', 'medium', 'high'], advanced: true };
-  }
-  return { protocol, kind: 'reasoning_effort', config, effortOptions: ['low', 'medium', 'high'], budgetMin: 1, budgetMax: resolvedSmartThinkingCap(context, 262_144), advanced: true };
-}
-
 export function updateProviderThinking(
   context: ProviderThinkingNormalizationContext,
   requestDefaults: unknown,

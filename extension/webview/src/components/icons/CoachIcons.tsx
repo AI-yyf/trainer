@@ -105,27 +105,6 @@ export function DiagnosticsIcon(props: CoachIconProps) {
   );
 }
 
-export function ContextLayersIcon(props: CoachIconProps) {
-  return (
-    <CoachIconBase {...props}>
-      <rect x="3.2" y="3.2" width="7.2" height="7.2" rx="1.2" />
-      <path d="M6.6 11.6h5.2a1.2 1.2 0 0 0 1.2-1.2V5.4" />
-    </CoachIconBase>
-  );
-}
-
-export function InsightIcon(props: CoachIconProps) {
-  return (
-    <CoachIconBase {...props}>
-      <path d="M8 2.8 8.8 5.2 11.2 6 8.8 6.8 8 9.2 7.2 6.8 4.8 6 7.2 5.2z" />
-      <path d="M12.4 2.8v1.6" />
-      <path d="M13.2 3.6h-1.6" />
-      <path d="M11.2 10.7v1.4" />
-      <path d="M11.9 11.4h-1.4" />
-    </CoachIconBase>
-  );
-}
-
 export function PlanIcon(props: CoachIconProps) {
   return (
     <CoachIconBase {...props}>
@@ -170,14 +149,6 @@ export function ChevronRightIcon(props: CoachIconProps) {
   );
 }
 
-export function ChevronUpIcon(props: CoachIconProps) {
-  return (
-    <CoachIconBase {...props}>
-      <path d="m4.5 9.5 3.5-3.5 3.5 3.5" />
-    </CoachIconBase>
-  );
-}
-
 export function SearchIcon(props: CoachIconProps) {
   return (
     <CoachIconBase {...props}>
@@ -211,15 +182,6 @@ export function LinkIcon(props: CoachIconProps) {
       <path d="M6.2 9.8 4.9 11a2 2 0 1 1-2.8-2.8L4 6.4a2 2 0 0 1 2.8 0" />
       <path d="m9.8 6.2 1.3-1.3a2 2 0 0 1 2.8 2.8L12 9.6a2 2 0 0 1-2.8 0" />
       <path d="M5.9 10.1 10.1 5.9" />
-    </CoachIconBase>
-  );
-}
-
-export function CopyIcon(props: CoachIconProps) {
-  return (
-    <CoachIconBase {...props}>
-      <rect x="5.7" y="5.7" width="7" height="7" rx="1.2" />
-      <path d="M10.3 3.4H4.6A1.2 1.2 0 0 0 3.4 4.6v5.7" />
     </CoachIconBase>
   );
 }
@@ -299,32 +261,6 @@ export function SquareIcon(props: CoachIconProps) {
   );
 }
 
-export function RadioButtonEmptyIcon(props: CoachIconProps) {
-  return (
-    <CoachIconBase {...props}>
-      <circle cx="8" cy="8" r="4.2" />
-    </CoachIconBase>
-  );
-}
-
-export function RadioButtonIcon(props: CoachIconProps) {
-  return (
-    <CoachIconBase {...props}>
-      <circle cx="8" cy="8" r="4.2" />
-      <circle cx="8" cy="8" r="1.8" fill="currentColor" stroke="none" />
-    </CoachIconBase>
-  );
-}
-
-export function BookOpenIcon(props: CoachIconProps) {
-  return (
-    <CoachIconBase {...props}>
-      <path d="M3.4 4.2h3.3c1 0 1.8.8 1.8 1.8v6.2H5.2c-1 0-1.8-.8-1.8-1.8z" />
-      <path d="M12.6 4.2H9.3c-1 0-1.8.8-1.8 1.8v6.2h3.3c1 0 1.8-.8 1.8-1.8z" />
-    </CoachIconBase>
-  );
-}
-
 export function BooksIcon(props: CoachIconProps) {
   return (
     <CoachIconBase {...props}>
@@ -333,50 +269,10 @@ export function BooksIcon(props: CoachIconProps) {
   );
 }
 
-export function BrainIcon(props: CoachIconProps) {
-  return (
-    <CoachIconBase {...props}>
-      <path d="M6.2 3.2a2.1 2.1 0 0 0-2.9 1.9v.4a2 2 0 0 0-.8 3.2 2.4 2.4 0 0 0 2.3 3.8H7V4.8a1.6 1.6 0 0 0-.8-1.6z" />
-      <path d="M9.8 3.2a2.1 2.1 0 0 1 2.9 1.9v.4a2 2 0 0 1 .8 3.2 2.4 2.4 0 0 1-2.3 3.8H9V4.8c0-.7.3-1.3.8-1.6z" />
-      <path d="M6.4 6.2H4.8" />
-      <path d="M6.4 8.6H4.5" />
-      <path d="M9.6 6.2h1.6" />
-      <path d="M9.6 8.6h1.9" />
-    </CoachIconBase>
-  );
-}
-
-export function LightBulbIcon(props: CoachIconProps) {
-  return (
-    <CoachIconBase {...props}>
-      <path d="M5.4 9.9c-.8-.7-1.3-1.7-1.3-2.8A3.9 3.9 0 0 1 8 3.2a3.9 3.9 0 0 1 3.9 3.9c0 1.1-.5 2.1-1.3 2.8-.4.3-.6.8-.7 1.3H6.1c-.1-.5-.3-1-.7-1.3z" />
-      <path d="M6.3 12.1h3.4" />
-      <path d="M6.8 13.5h2.4" />
-    </CoachIconBase>
-  );
-}
-
 export function LightningIcon(props: CoachIconProps) {
   return (
     <CoachIconBase {...props}>
       <path d="M8.9 2.8 4.8 8h2.8l-.5 5.2 4.1-5.2H8.4z" />
-    </CoachIconBase>
-  );
-}
-
-export function SparklesIcon(props: CoachIconProps) {
-  return <InsightIcon {...props} />;
-}
-
-export function TrophyIcon(props: CoachIconProps) {
-  return (
-    <CoachIconBase {...props}>
-      <path d="M5.2 3.3h5.6v2.6A2.8 2.8 0 0 1 8 8.7a2.8 2.8 0 0 1-2.8-2.8z" />
-      <path d="M5.2 4.1H3.7a1.6 1.6 0 0 0 1.6 1.6H5.7" />
-      <path d="M10.8 4.1h1.5a1.6 1.6 0 0 1-1.6 1.6H10.3" />
-      <path d="M8 8.7v2.3" />
-      <path d="M6.2 13h3.6" />
-      <path d="M6.8 11h2.4" />
     </CoachIconBase>
   );
 }
@@ -400,33 +296,6 @@ export function SkillCubeIcon(props: CoachIconProps) {
   );
 }
 
-export function FireIcon(props: CoachIconProps) {
-  return (
-    <CoachIconBase {...props}>
-      <path d="M8.2 2.8c.4 1.7-.7 2.6-1.4 3.4-.8.9-1.5 1.8-1.5 3a2.7 2.7 0 0 0 5.4 0c0-1.5-.9-2.5-1.8-3.5-.5-.6-1.1-1.3-.7-2.9z" />
-    </CoachIconBase>
-  );
-}
-
-export function CompassIcon(props: CoachIconProps) {
-  return (
-    <CoachIconBase {...props}>
-      <circle cx="8" cy="8" r="4.8" />
-      <path d="m9.9 6.1-1.5 3.8-2.3.8 1.5-3.8z" />
-    </CoachIconBase>
-  );
-}
-
-export function LaptopIcon(props: CoachIconProps) {
-  return (
-    <CoachIconBase {...props}>
-      <rect x="3.4" y="3.4" width="9.2" height="6.1" rx="1.1" />
-      <path d="M2.6 11.3h10.8" />
-      <path d="M5.8 13h4.4" />
-    </CoachIconBase>
-  );
-}
-
 export function PageIcon(props: CoachIconProps) {
   return <FileIcon {...props} />;
 }
@@ -445,10 +314,6 @@ export function GearIcon(props: CoachIconProps) {
 
 export function ResourcesIcon(props: CoachIconProps) {
   return <BooksIcon {...props} />;
-}
-
-export function TrainingIcon(props: CoachIconProps) {
-  return <TargetIcon {...props} />;
 }
 
 /* Surface controls: expand a workbench view into an editor tab, or collapse

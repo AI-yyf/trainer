@@ -577,10 +577,6 @@ export async function ensureBrowserPreviewSidecar(): Promise<string> {
   }
 }
 
-export function browserPreviewSidecarBaseUrl(): string {
-  return baseUrl();
-}
-
 function previewWorkspaceId(): string {
   if (typeof window === "undefined") {
     return DEV_WORKSPACE_ID_PREFIX;
@@ -1716,10 +1712,6 @@ function appendPreviewProfileHistory(
     },
     ...(history ?? []).map((item) => ({ ...item })),
   ].slice(0, 20);
-}
-
-export function inBrowserPreviewMode(): boolean {
-  return typeof window !== "undefined" && !window.acquireVsCodeApi;
 }
 
 import { isBrowserPreviewFixtureMode } from "./browserPreviewMode";

@@ -11,8 +11,6 @@ import {
 import { composerDockDraftScope,docksComposer } from "../lib/composerDock";
 import { resolveTextDirection } from "../lib/i18n/direction";
 import {
-  detectPlanRevisionConflict,
-  parseLivePlanTaskGateMarker,
   resolveOperationMessageSurface,
   type OperationMessageSurface
 } from "../lib/operationMessageGovernance";
@@ -210,8 +208,11 @@ export function useWorkbenchHostMessageHandler(ctx: WorkbenchCtxAfterK0) {
         // The scope is derived from the RAW text (sanitization rewrites the
         // markers) and travels into the store write below, atomically with the
         // message — no separate surface state to go stale.
-        const hostSurfaceScope = resolveOperationMessageSurface({ message: message.payload.message,
-          planStateFailure: Boolean(detectPlanRevisionConflict(message.payload.message) || parseLivePlanTaskGateMarker(message.payload.message)),
+        const hostSurfaceScope = resolveOperationMessageSurface({
+          operationMessage: message.payload,
+          planStateFailure:
+            message.payload.code === "plan_revision_conflict" ||
+            message.payload.code === "live_plan_task_gate",
           resourceOperation: Boolean(resourceOperationStatus && resourceOperationStatus.kind !== "search"),
         });
         if (!(message.payload.surface === "stream" && message.payload.tone !== "error")) {

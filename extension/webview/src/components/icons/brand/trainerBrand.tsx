@@ -8,17 +8,6 @@
  */
 import { TrainerIconBase,type TrainerIconProps } from "../TrainerIconBase";
 
-/** §四十五: Evidence icon — a shield-check suggesting verified truth. */
-export function EvidenceIcon({ active, ...props }: TrainerIconProps & { active?: boolean }) {
-  return (
-    <TrainerIconBase {...props} active={active}>
-      <path d="M10 2.5 4 5v5c0 3.5 2.5 6 6 7.5 3.5-1.5 6-4 6-7.5V5z" />
-      <path d="m7.5 10 2 2 3.5-3.5" />
-      {active ? <path d="M10 2.5 4 5v2l6-2 6 2V5z" fill="currentColor" stroke="none" opacity={0.2} /> : null}
-    </TrainerIconBase>
-  );
-}
-
 /** §四十五: Remote icon — two nodes connected by an arc (local ↔ remote). */
 export function RemoteIcon({ active, ...props }: TrainerIconProps & { active?: boolean }) {
   return (

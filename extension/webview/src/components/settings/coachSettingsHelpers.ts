@@ -49,7 +49,6 @@ import {
 } from "../../lib/i18n/segments/settingsInlineText";
 import type {
   CapabilityFlags,
-  CoachAnswerMode,
   ComposerLanguage,
   ProviderConfigView,
   ProviderProbeUsage,
@@ -57,7 +56,6 @@ import type {
 } from "../../lib/types";
 import { settingsText } from "./settingsText";
 
-export type AnswerMode = CoachAnswerMode;
 export type SaveState = "saved" | "unsaved" | "empty";
 
 export type CapabilityVerdictKey =
@@ -1144,40 +1142,6 @@ export function settingsStatusPhrase(language: ComposerLanguage, key: SettingsSt
 }
 
 
-
-export function capabilityLabels(
-  capabilities: CapabilityFlags | undefined,
-  language: ComposerLanguage,
-): string[] {
-  const labels: string[] = [];
-
-  if (capabilities?.chat) {
-    labels.push(settingsText(language, "对话", "Chat"));
-  }
-  if (capabilities?.responses) {
-    labels.push("Responses");
-  }
-  if (capabilities?.streaming) {
-    labels.push(settingsText(language, "流式", "Streaming"));
-  }
-  if (capabilities?.tools) {
-    labels.push(settingsText(language, "声明工具", "Declared tools"));
-  }
-  if (capabilities?.structuredOutput) {
-    labels.push(settingsText(language, "结构化", "Structured"));
-  }
-  if (capabilities?.jsonSchema) {
-    labels.push("JSON Schema");
-  }
-  if (capabilities?.vision) {
-    labels.push("Vision");
-  }
-  if (capabilities?.embeddings) {
-    labels.push("Embeddings");
-  }
-
-  return labels;
-}
 
 export function stringifyNode(value: ReactNode): string | undefined {
   if (typeof value === "string" || typeof value === "number") {

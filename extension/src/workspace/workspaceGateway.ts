@@ -123,14 +123,6 @@ export interface WorkspaceGateway {
   ): Promise<WorkspaceVerificationResult>;
 }
 
-export function isRemoteWorkspaceLocation(location: WorkspaceLocation | undefined): boolean {
-  return Boolean(location && (location.remoteType !== 'local' || location.scheme !== 'file'));
-}
-
-export function asRemoteRequestUri(uri: vscode.Uri): string {
-  return uri.toString(true);
-}
-
 export function decodeRemoteContent(response: RemoteCompanionResponse): Uint8Array {
   if (!response.ok || typeof response.content_base64 !== 'string') {
     throw new Error(response.error?.detail || 'Remote file content was unavailable.');

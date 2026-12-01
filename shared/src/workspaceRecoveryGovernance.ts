@@ -1,13 +1,5 @@
 export type PlanRuntimeResumeState = "interrupted" | "in_progress" | "waiting";
 
-export function normalizePlanRuntimeResumeState(value: unknown): PlanRuntimeResumeState | undefined {
-  const token = text(value).replace(/-/g, "_");
-  if (token === "in_progress" || token === "waiting" || token === "interrupted") {
-    return token;
-  }
-  return undefined;
-}
-
 export type RecoveryScope = {
   workspaceId: string;
   providerProfileId?: string;
@@ -109,29 +101,53 @@ function asRevision(value: unknown, fallback = 1): number {
   return typeof value === "number" && Number.isFinite(value) && value > 0 ? Math.floor(value) : fallback;
 }
 
-function stripSecrets<T extends Record<string, unknown>>(value: T): T {
-  const cleaned = { ...value };
-  for (const key of Object.keys(cleaned)) {
-    if (SECRET_KEYS.has(key.toLowerCase())) {
-      delete cleaned[key];
-    }
+function asNonNegativeInt(value: unknown, fallback = 0): number {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? Math.floor(value) : fallback;
+}
+
+function cleanIdList(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  const out: string[] = [];
+  for (const item of value) {
+    const cleaned = text(item);
+    if (cleaned && !out.includes(cleaned)) out.push(cleaned);
   }
-  return cleaned;
+  return out;
+}
+
+function selectWorkspaceScoped<T extends { workspaceId?: string }>(
+  normalizer: (value: unknown) => T | undefined,
+  value: unknown,
+  scope: Pick<RecoveryScope, "workspaceId">,
+): T | undefined {
+  const record = normalizer(value);
+  return record && isCurrentForWorkspace(record, scope.workspaceId) ? record : undefined;
+}
+
+function selectProviderScoped<T extends { workspaceId?: string; providerProfileId?: string; providerName?: string; baseUrl?: string; model?: string }>(
+  normalizer: (value: unknown) => T | undefined,
+  value: unknown,
+  scope: RecoveryScope,
+): T | undefined {
+  const record = normalizer(value);
+  return record && isCurrentForProvider(record, scope) ? record : undefined;
+}
+
+export function normalizePlanRuntimeResumeState(value: unknown): PlanRuntimeResumeState | undefined {
+  const token = text(value).replace(/-/g, "_");
+  return token === "in_progress" || token === "waiting" || token === "interrupted" ? token : undefined;
 }
 
 export function normalizePlanRuntimeRecovery(value: unknown): PlanRuntimeRecoveryRecord | undefined {
   const record = asRecord(value);
-  if (!record) {
-    return undefined;
-  }
+  if (!record) return undefined;
   const planId = text(record.planId ?? record.plan_id);
   const currentStageId = text(record.currentStageId ?? record.current_stage_id);
   const currentStep = text(record.currentStep ?? record.current_step);
   const blockedReason = text(record.blockedReason ?? record.blocked_reason);
   const workspaceId = text(record.workspaceId ?? record.workspace_id);
   const resumeState = normalizePlanRuntimeResumeState(record.resumeState ?? record.resume_state) ?? "interrupted";
-  const recoveredWithoutStep =
-    (resumeState === "in_progress" || resumeState === "waiting") && Boolean(workspaceId);
+  const recoveredWithoutStep = (resumeState === "in_progress" || resumeState === "waiting") && Boolean(workspaceId);
   if (!planId && !currentStageId && !currentStep && !blockedReason && !recoveredWithoutStep) {
     return undefined;
   }
@@ -160,47 +176,46 @@ export function normalizeProviderCapabilityRecovery(
   value: unknown,
 ): ProviderCapabilityRecoveryRecord | undefined {
   const record = asRecord(value);
-  if (!record) {
-    return undefined;
+  if (!record) return undefined;
+  const cleaned: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(record)) {
+    if (!SECRET_KEYS.has(k.toLowerCase())) cleaned[k] = v;
   }
-  const cleaned = stripSecrets(record);
   const providerName = text(cleaned.providerName ?? cleaned.provider_name);
   const baseUrl = text(cleaned.baseUrl ?? cleaned.base_url);
   const model = text(cleaned.model);
   const checkedAt = text(cleaned.checkedAt ?? cleaned.checked_at);
-  if (!providerName || !baseUrl || !model || !checkedAt) {
-    return undefined;
-  }
+  if (!providerName || !baseUrl || !model || !checkedAt) return undefined;
+
   const evidenceRaw = cleaned.capabilityEvidence ?? cleaned.capability_evidence;
   const capabilityEvidence = Array.isArray(evidenceRaw)
     ? evidenceRaw.flatMap((item) => {
         const entry = asRecord(item);
         const name = text(entry?.name);
         const state = text(entry?.state);
-        if (!name || !state) {
-          return [];
-        }
-        return [
-          {
-            name,
-            declared: entry?.declared === true,
-            observed: typeof entry?.observed === "boolean" ? entry.observed : null,
-            state,
-          },
-        ];
+        return name && state
+          ? [{ name, declared: entry?.declared === true, observed: typeof entry?.observed === "boolean" ? entry.observed : null, state }]
+          : [];
       })
     : [];
   const liveOk = cleaned.ok === true;
-  const verifiedReady = (readyKey: string, statusKey: string, evidenceName: string): boolean => {
+  const probe = (readyCamel: string, readySnake: string, statusCamel: string, statusSnake: string, evidenceName: string) => {
     const evidence = capabilityEvidence.find((item) => item.name.toLowerCase() === evidenceName);
-    return (
+    const status = text(cleaned[statusCamel] ?? cleaned[statusSnake]) || "unverified";
+    const readyFlag = cleaned[readyCamel] === true || cleaned[readySnake] === true;
+    const ready =
       liveOk &&
-      cleaned[readyKey] === true &&
-      text(cleaned[statusKey]) === "verified" &&
+      readyFlag &&
+      status === "verified" &&
       evidence?.state === "verified" &&
-      evidence.observed === true
-    );
+      evidence.observed === true;
+    return [ready, status] as const;
   };
+  const [toolsReady, toolProbeStatus] = probe("toolsReady", "tools_ready", "toolProbeStatus", "tool_probe_status", "tools");
+  const [streamingReady, streamProbeStatus] = probe("streamingReady", "streaming_ready", "streamProbeStatus", "stream_probe_status", "streaming");
+  const [visionReady, visionProbeStatus] = probe("visionReady", "vision_ready", "visionProbeStatus", "vision_probe_status", "vision");
+  const [thinkingReady, thinkingProbeStatus] = probe("thinkingReady", "thinking_ready", "thinkingProbeStatus", "thinking_probe_status", "thinking");
+
   return {
     revision: asRevision(cleaned.revision),
     workspaceId: text(cleaned.workspaceId ?? cleaned.workspace_id) || undefined,
@@ -209,45 +224,30 @@ export function normalizeProviderCapabilityRecovery(
     baseUrl,
     model,
     protocol: text(cleaned.protocol) || undefined,
-    ok: cleaned.ok === true,
+    ok: liveOk,
     checkedAt,
-    toolsReady: verifiedReady("toolsReady", "toolProbeStatus", "tools") || verifiedReady("tools_ready", "tool_probe_status", "tools"),
-    toolProbeStatus: text(cleaned.toolProbeStatus ?? cleaned.tool_probe_status) || "unverified",
-    streamingReady:
-      verifiedReady("streamingReady", "streamProbeStatus", "streaming") ||
-      verifiedReady("streaming_ready", "stream_probe_status", "streaming"),
-    streamProbeStatus: text(cleaned.streamProbeStatus ?? cleaned.stream_probe_status) || "unverified",
-    visionReady:
-      verifiedReady("visionReady", "visionProbeStatus", "vision") ||
-      verifiedReady("vision_ready", "vision_probe_status", "vision"),
-    visionProbeStatus: text(cleaned.visionProbeStatus ?? cleaned.vision_probe_status) || "unverified",
-    thinkingReady:
-      verifiedReady("thinkingReady", "thinkingProbeStatus", "thinking") ||
-      verifiedReady("thinking_ready", "thinking_probe_status", "thinking"),
-    thinkingProbeStatus: text(cleaned.thinkingProbeStatus ?? cleaned.thinking_probe_status) || "unverified",
+    toolsReady,
+    toolProbeStatus,
+    streamingReady,
+    streamProbeStatus,
+    visionReady,
+    visionProbeStatus,
+    thinkingReady,
+    thinkingProbeStatus,
     capabilityEvidence,
   };
 }
 
 export function normalizeStreamingCheckpoint(value: unknown): StreamingCheckpointRecord | undefined {
   const record = asRecord(value);
-  if (!record) {
-    return undefined;
-  }
+  if (!record) return undefined;
   const requestId = text(record.requestId ?? record.request_id ?? record.stream_id);
   const phaseRaw = text(record.phase).toLowerCase().replace(/-/g, "_");
-  const phase = STREAMING_PHASES.has(phaseRaw as StreamingCheckpointPhase)
-    ? (phaseRaw as StreamingCheckpointPhase)
-    : undefined;
-  if (!requestId || !phase) {
-    return undefined;
-  }
+  if (!requestId || !STREAMING_PHASES.has(phaseRaw as StreamingCheckpointPhase)) return undefined;
   return {
     revision: asRevision(record.revision),
     workspaceId: text(record.workspaceId ?? record.workspace_id) || undefined,
-    providerProfileId:
-      text(record.providerProfileId ?? record.provider_profile_id ?? record.profileId ?? record.profile_id) ||
-      undefined,
+    providerProfileId: text(record.providerProfileId ?? record.provider_profile_id ?? record.profileId ?? record.profile_id) || undefined,
     providerName: text(record.providerName ?? record.provider_name) || undefined,
     baseUrl: text(record.baseUrl ?? record.base_url) || undefined,
     model: text(record.model) || undefined,
@@ -255,29 +255,17 @@ export function normalizeStreamingCheckpoint(value: unknown): StreamingCheckpoin
     checkpointId: text(record.checkpointId ?? record.checkpoint_id) || undefined,
     sessionId: text(record.sessionId ?? record.session_id) || undefined,
     streamMessageId: text(record.streamMessageId ?? record.stream_message_id) || undefined,
-    phase,
+    phase: phaseRaw as StreamingCheckpointPhase,
     stopReason: text(record.stopReason ?? record.stop_reason) || undefined,
     error: text(record.error) || undefined,
     updatedAt: text(record.updatedAt ?? record.updated_at) || undefined,
   };
 }
 
-export function recoverStreamingCheckpointAfterRestart(
-  value: unknown,
-): StreamingCheckpointRecord | undefined {
+export function recoverStreamingCheckpointAfterRestart(value: unknown): StreamingCheckpointRecord | undefined {
   const record = normalizeStreamingCheckpoint(value);
-  if (!record) {
-    return undefined;
-  }
-  if (record.phase !== "streaming") {
-    return record;
-  }
-  return {
-    ...record,
-    phase: "interrupted",
-    stopReason: record.stopReason || "interrupted",
-    revision: record.revision + 1,
-  };
+  if (!record || record.phase !== "streaming") return record;
+  return { ...record, phase: "interrupted", stopReason: record.stopReason || "interrupted", revision: record.revision + 1 };
 }
 
 function sameIdentity(left: string | undefined, right: string | undefined): boolean {
@@ -286,40 +274,21 @@ function sameIdentity(left: string | undefined, right: string | undefined): bool
   return Boolean(a) && a.toLowerCase() === b.toLowerCase();
 }
 
-export function isCurrentForWorkspace(
-  record: { workspaceId?: string } | undefined,
-  workspaceId: string,
-): boolean {
+export function isCurrentForWorkspace(record: { workspaceId?: string } | undefined, workspaceId: string): boolean {
   const recordWorkspaceId = text(record?.workspaceId);
   const scopeWorkspaceId = text(workspaceId);
-  return Boolean(recordWorkspaceId) && Boolean(scopeWorkspaceId) && recordWorkspaceId === scopeWorkspaceId;
+  return Boolean(recordWorkspaceId && scopeWorkspaceId && recordWorkspaceId === scopeWorkspaceId);
 }
 
 export function isCurrentForProvider(
-  record:
-    | {
-        workspaceId?: string;
-        providerProfileId?: string;
-        providerName?: string;
-        baseUrl?: string;
-        model?: string;
-      }
-    | undefined,
+  record: { workspaceId?: string; providerProfileId?: string; providerName?: string; baseUrl?: string; model?: string } | undefined,
   scope: RecoveryScope,
 ): boolean {
-  if (!isCurrentForWorkspace(record, scope.workspaceId)) {
-    return false;
-  }
+  if (!isCurrentForWorkspace(record, scope.workspaceId)) return false;
   const recordProfileId = text(record?.providerProfileId);
   const scopeProfileId = text(scope.providerProfileId);
-  if (scopeProfileId) {
-    return Boolean(recordProfileId) && recordProfileId === scopeProfileId;
-  }
-  if (
-    text(scope.providerName) ||
-    text(scope.baseUrl) ||
-    text(scope.model)
-  ) {
+  if (scopeProfileId) return Boolean(recordProfileId) && recordProfileId === scopeProfileId;
+  if (text(scope.providerName) || text(scope.baseUrl) || text(scope.model)) {
     return (
       !recordProfileId &&
       sameIdentity(record?.providerName, scope.providerName) &&
@@ -330,13 +299,8 @@ export function isCurrentForProvider(
   return true;
 }
 
-export function selectPlanRuntimeForScope(
-  value: unknown,
-  scope: Pick<RecoveryScope, "workspaceId">,
-): PlanRuntimeRecoveryRecord | undefined {
-  const record = normalizePlanRuntimeRecovery(value);
-  return record && isCurrentForWorkspace(record, scope.workspaceId) ? record : undefined;
-}
+export const selectPlanRuntimeForScope = (value: unknown, scope: Pick<RecoveryScope, "workspaceId">) =>
+  selectWorkspaceScoped(normalizePlanRuntimeRecovery, value, scope);
 
 export type PlanRuntimeStatusFromRecovery = {
   currentStep?: string;
@@ -357,37 +321,16 @@ export function planRuntimeStatusFromRecovery(
   workspaceId: string,
 ): PlanRuntimeStatusFromRecovery | undefined {
   const record = selectPlanRuntimeForScope(value, { workspaceId });
-  if (!record) {
-    return undefined;
-  }
+  if (!record) return undefined;
   const hasPressure = Boolean(text(record.blockedReason) || text(record.currentStep));
-  const recoveredWithoutStep =
-    (record.resumeState === "in_progress" || record.resumeState === "waiting") &&
-    Boolean(record.workspaceId);
-  if (!hasPressure && !recoveredWithoutStep) {
-    return undefined;
-  }
-  if (!record.currentStep) {
-    return {
-      currentStep: undefined,
-      currentStageId: undefined,
-      whyNow: undefined,
-      verifyMethod: [],
-      blockedReason: undefined,
-      nextAfterCurrent: record.nextAfterCurrent,
-      recovered: true,
-      currentStage: null,
-      resumeState: record.resumeState,
-      requestId: record.requestId,
-      revision: record.revision,
-    };
-  }
+  const recoveredWithoutStep = (record.resumeState === "in_progress" || record.resumeState === "waiting") && Boolean(record.workspaceId);
+  if (!hasPressure && !recoveredWithoutStep) return undefined;
   return {
-    currentStep: record.currentStep,
-    currentStageId: record.currentStageId,
-    whyNow: record.whyNow,
-    verifyMethod: record.verifyMethod,
-    blockedReason: record.blockedReason,
+    currentStep: record.currentStep || undefined,
+    currentStageId: record.currentStep ? record.currentStageId : undefined,
+    whyNow: record.currentStep ? record.whyNow : undefined,
+    verifyMethod: record.currentStep ? record.verifyMethod : [],
+    blockedReason: record.currentStep ? record.blockedReason : undefined,
     nextAfterCurrent: record.nextAfterCurrent,
     recovered: true,
     currentStage: null,
@@ -406,16 +349,10 @@ export type TrainingChromeRecord = {
 
 export function normalizeTrainingChrome(value: unknown): TrainingChromeRecord | undefined {
   const record = asRecord(value);
-  if (!record) {
-    return undefined;
-  }
+  if (!record) return undefined;
   const workspaceId = text(record.workspaceId ?? record.workspace_id);
-  const selectedCardTitle = text(
-    record.selectedCardTitle ?? record.selected_card_title ?? record.cardTitle ?? record.card_title ?? record.title,
-  );
-  if (!workspaceId && !selectedCardTitle) {
-    return undefined;
-  }
+  const selectedCardTitle = text(record.selectedCardTitle ?? record.selected_card_title ?? record.cardTitle ?? record.card_title ?? record.title);
+  if (!workspaceId && !selectedCardTitle) return undefined;
   return {
     workspaceId: workspaceId || undefined,
     selectedCardTitle: selectedCardTitle || undefined,
@@ -424,72 +361,38 @@ export function normalizeTrainingChrome(value: unknown): TrainingChromeRecord | 
   };
 }
 
-export function selectTrainingChromeForScope(
-  value: unknown,
-  scope: Pick<RecoveryScope, "workspaceId">,
-): TrainingChromeRecord | undefined {
-  const record = normalizeTrainingChrome(value);
-  return record && isCurrentForWorkspace(record, scope.workspaceId) ? record : undefined;
-}
+export const selectTrainingChromeForScope = (value: unknown, scope: Pick<RecoveryScope, "workspaceId">) =>
+  selectWorkspaceScoped(normalizeTrainingChrome, value, scope);
 
-export function trainingRecordMatchesWorkspace(
-  value: unknown,
-  workspaceId: string,
-): boolean {
+export function trainingRecordMatchesWorkspace(value: unknown, workspaceId: string): boolean {
   const record = asRecord(value);
-  if (!record) {
-    return false;
-  }
+  if (!record) return false;
   const stamped = text(record.workspaceId ?? record.workspace_id);
-  if (!stamped) {
-    return true;
-  }
   const scope = text(workspaceId);
-  if (!scope) {
-    return true;
-  }
-  return stamped === scope;
+  return !stamped || !scope || stamped === scope;
 }
 
-export function selectProviderCapabilityForScope(
-  value: unknown,
-  scope: RecoveryScope,
-): ProviderCapabilityRecoveryRecord | undefined {
-  const record = normalizeProviderCapabilityRecovery(value);
-  return record && isCurrentForProvider(record, scope) ? record : undefined;
-}
+export const selectProviderCapabilityForScope = (value: unknown, scope: RecoveryScope) =>
+  selectProviderScoped(normalizeProviderCapabilityRecovery, value, scope);
 
 export function preferAuthoritativeProviderLastTest<T extends { ok?: boolean; checkedAt?: string }>(
   leftover: T | undefined,
   recovered: T | undefined,
 ): T | undefined {
-  if (!leftover) {
-    return recovered;
-  }
-  if (!recovered) {
-    return leftover;
-  }
+  if (!leftover) return recovered;
+  if (!recovered) return leftover;
   const leftoverMs = Date.parse(leftover.checkedAt ?? "");
   const recoveredMs = Date.parse(recovered.checkedAt ?? "");
   if (Number.isFinite(leftoverMs) && Number.isFinite(recoveredMs) && leftoverMs !== recoveredMs) {
     return leftoverMs > recoveredMs ? leftover : recovered;
   }
-  if (leftover.ok !== true) {
-    return leftover;
-  }
-  if (recovered.ok !== true) {
-    return recovered;
-  }
+  if (leftover.ok !== true) return leftover;
+  if (recovered.ok !== true) return recovered;
   return recovered;
 }
 
-export function selectStreamingCheckpointForScope(
-  value: unknown,
-  scope: RecoveryScope,
-): StreamingCheckpointRecord | undefined {
-  const recovered = recoverStreamingCheckpointAfterRestart(value);
-  return recovered && isCurrentForProvider(recovered, scope) ? recovered : undefined;
-}
+export const selectStreamingCheckpointForScope = (value: unknown, scope: RecoveryScope) =>
+  selectProviderScoped(recoverStreamingCheckpointAfterRestart, value, scope);
 
 export type FormalPlanIdentityRecord = {
   workspaceId?: string;
@@ -501,17 +404,13 @@ export type FormalPlanIdentityRecord = {
 
 export function normalizeFormalPlanIdentity(value: unknown): FormalPlanIdentityRecord | undefined {
   const record = asRecord(value);
-  if (!record) {
-    return undefined;
-  }
+  if (!record) return undefined;
   const workspaceId = text(record.workspaceId ?? record.workspace_id);
   const id = text(record.id ?? record.planId ?? record.plan_id);
   const title = text(record.title);
   const summary = text(record.summary ?? record.objective);
   const currentStep = text(record.currentStep ?? record.current_step);
-  if (!workspaceId && !id && !title && !summary && !currentStep) {
-    return undefined;
-  }
+  if (!workspaceId && !id && !title && !summary && !currentStep) return undefined;
   return {
     workspaceId: workspaceId || undefined,
     id: id || undefined,
@@ -522,19 +421,11 @@ export function normalizeFormalPlanIdentity(value: unknown): FormalPlanIdentityR
 }
 
 export function formalPlanIdentityIsLive(value: unknown): boolean {
-  if (value == null) {
-    return false;
-  }
+  if (value == null) return false;
   const record = normalizeFormalPlanIdentity(value);
-  if (!record) {
-    return false;
-  }
+  if (!record) return false;
   const raw = asRecord(value);
-  const stageCount = Array.isArray(raw?.stages)
-    ? raw.stages.length
-    : Array.isArray(raw?.phases)
-      ? raw.phases.length
-      : 0;
+  const stageCount = Array.isArray(raw?.stages) ? raw.stages.length : Array.isArray(raw?.phases) ? raw.phases.length : 0;
   return Boolean(record.id || record.title || record.summary || record.currentStep || stageCount);
 }
 
@@ -547,16 +438,12 @@ export type NextStepHintIdentityRecord = {
 
 export function normalizeNextStepHintIdentity(value: unknown): NextStepHintIdentityRecord | undefined {
   const record = asRecord(value);
-  if (!record) {
-    return undefined;
-  }
+  if (!record) return undefined;
   const workspaceId = text(record.workspaceId ?? record.workspace_id);
   const title = text(record.title ?? record.label ?? record.nextStep ?? record.next_step);
   const summary = text(record.summary ?? record.detail);
   const recommendedAction = text(record.recommendedAction ?? record.recommended_action);
-  if (!workspaceId && !title && !summary && !recommendedAction) {
-    return undefined;
-  }
+  if (!workspaceId && !title && !summary && !recommendedAction) return undefined;
   return {
     workspaceId: workspaceId || undefined,
     title: title || undefined,
@@ -565,13 +452,8 @@ export function normalizeNextStepHintIdentity(value: unknown): NextStepHintIdent
   };
 }
 
-export function selectNextStepHintForScope(
-  value: unknown,
-  scope: Pick<RecoveryScope, "workspaceId">,
-): NextStepHintIdentityRecord | undefined {
-  const record = normalizeNextStepHintIdentity(value);
-  return record && isCurrentForWorkspace(record, scope.workspaceId) ? record : undefined;
-}
+export const selectNextStepHintForScope = (value: unknown, scope: Pick<RecoveryScope, "workspaceId">) =>
+  selectWorkspaceScoped(normalizeNextStepHintIdentity, value, scope);
 
 export type CoachingAdaptationIdentityRecord = {
   workspaceId?: string;
@@ -579,23 +461,15 @@ export type CoachingAdaptationIdentityRecord = {
   evidence?: string[];
 };
 
-export function normalizeCoachingAdaptationIdentity(
-  value: unknown,
-): CoachingAdaptationIdentityRecord | undefined {
+export function normalizeCoachingAdaptationIdentity(value: unknown): CoachingAdaptationIdentityRecord | undefined {
   const record = asRecord(value);
-  if (!record) {
-    return undefined;
-  }
+  if (!record) return undefined;
   const workspaceId = text(record.workspaceId ?? record.workspace_id);
   const summary = text(record.summary);
   const evidence = Array.isArray(record.evidence)
-    ? record.evidence
-        .map((item) => text(item))
-        .filter((item): item is string => Boolean(item))
+    ? record.evidence.map((item) => text(item)).filter((item): item is string => Boolean(item))
     : [];
-  if (!workspaceId && !summary && evidence.length === 0) {
-    return undefined;
-  }
+  if (!workspaceId && !summary && evidence.length === 0) return undefined;
   return {
     workspaceId: workspaceId || undefined,
     summary: summary || undefined,
@@ -603,25 +477,13 @@ export function normalizeCoachingAdaptationIdentity(
   };
 }
 
-export function selectCoachingAdaptationForScope(
-  value: unknown,
-  scope: Pick<RecoveryScope, "workspaceId">,
-): CoachingAdaptationIdentityRecord | undefined {
-  const record = normalizeCoachingAdaptationIdentity(value);
-  return record && isCurrentForWorkspace(record, scope.workspaceId) ? record : undefined;
-}
+export const selectCoachingAdaptationForScope = (value: unknown, scope: Pick<RecoveryScope, "workspaceId">) =>
+  selectWorkspaceScoped(normalizeCoachingAdaptationIdentity, value, scope);
 
-export function selectResourcesForScope(
-  value: unknown,
-  scope: Pick<RecoveryScope, "workspaceId">,
-): Record<string, unknown>[] {
-  if (!Array.isArray(value)) {
-    return [];
-  }
-  return value.filter((item): item is Record<string, unknown> => {
-    const record = asRecord(item);
-    return Boolean(record) && trainingRecordMatchesWorkspace(record, scope.workspaceId);
-  });
+export function selectResourcesForScope(value: unknown, scope: Pick<RecoveryScope, "workspaceId">): Record<string, unknown>[] {
+  return Array.isArray(value)
+    ? value.filter((item): item is Record<string, unknown> => Boolean(asRecord(item)) && trainingRecordMatchesWorkspace(item, scope.workspaceId))
+    : [];
 }
 
 export type WorkspaceProjectionRecord = {
@@ -643,48 +505,19 @@ export type WorkspaceProjectionRecord = {
   hasCardAuthority: boolean;
 };
 
-function cleanIdList(value: unknown): string[] {
-  if (!Array.isArray(value)) {
-    return [];
-  }
-  const out: string[] = [];
-  for (const item of value) {
-    const cleaned = text(item);
-    if (cleaned && !out.includes(cleaned)) {
-      out.push(cleaned);
-    }
-  }
-  return out;
-}
-
-function asNonNegativeInt(value: unknown, fallback = 0): number {
-  return typeof value === "number" && Number.isFinite(value) && value >= 0
-    ? Math.floor(value)
-    : fallback;
-}
-
 export function normalizeWorkspaceProjection(value: unknown): WorkspaceProjectionRecord | undefined {
   const record = asRecord(value);
-  if (!record) {
-    return undefined;
-  }
+  if (!record) return undefined;
   const workspaceId = text(record.workspaceId ?? record.workspace_id);
-  if (!workspaceId) {
-    return undefined;
-  }
+  if (!workspaceId) return undefined;
   const activePlanId = text(record.activePlanId ?? record.active_plan_id) || undefined;
-  const recoveredWithoutLivePlan =
-    record.recoveredWithoutLivePlan === true || record.recovered_without_live_plan === true;
+  const recoveredWithoutLivePlan = record.recoveredWithoutLivePlan === true || record.recovered_without_live_plan === true;
   const rawHasLivePlan = record.hasLivePlan ?? record.has_live_plan;
-  const hasLivePlan =
-    typeof rawHasLivePlan === "boolean"
-      ? rawHasLivePlan
-      : Boolean(activePlanId) && !recoveredWithoutLivePlan;
   return {
     workspaceId,
     workspaceEpoch: asNonNegativeInt(record.workspaceEpoch ?? record.workspace_epoch),
     stateSeq: asNonNegativeInt(record.stateSeq ?? record.state_seq),
-    hasLivePlan,
+    hasLivePlan: typeof rawHasLivePlan === "boolean" ? rawHasLivePlan : Boolean(activePlanId) && !recoveredWithoutLivePlan,
     activePlanId,
     activePlanTitle: text(record.activePlanTitle ?? record.active_plan_title),
     activeStepId: text(record.activeStepId ?? record.active_step_id) || undefined,
@@ -695,10 +528,8 @@ export function normalizeWorkspaceProjection(value: unknown): WorkspaceProjectio
     rejectedEvidenceIds: cleanIdList(record.rejectedEvidenceIds ?? record.rejected_evidence_ids),
     resourceIds: cleanIdList(record.resourceIds ?? record.resource_ids),
     recoveredWithoutLivePlan,
-    hasPlanAuthority:
-      record.hasPlanAuthority === true || record.has_plan_authority === true,
-    hasCardAuthority:
-      record.hasCardAuthority === true || record.has_card_authority === true,
+    hasPlanAuthority: record.hasPlanAuthority === true || record.has_plan_authority === true,
+    hasCardAuthority: record.hasCardAuthority === true || record.has_card_authority === true,
   };
 }
 
@@ -716,12 +547,7 @@ export function resolveProjectionAuthority(input: {
   selectedCardId?: string;
 }): ResolvedProjectionAuthority {
   const projection = input.projection;
-  if (!projection) {
-    return {
-      hasProjection: false,
-      recoveredWithoutLivePlan: false,
-    };
-  }
+  if (!projection) return { hasProjection: false, recoveredWithoutLivePlan: false };
   const normalizedPlanId = text(input.planId);
   const normalizedSelectedCardId = text(input.selectedCardId);
   const projectedPlanId = text(projection.activePlanId);
@@ -731,11 +557,8 @@ export function resolveProjectionAuthority(input: {
   if (projection.recoveredWithoutLivePlan) {
     formalPlanLiveOverride = false;
   } else if (projection.hasPlanAuthority) {
-    if (!projection.hasLivePlan || !projectedPlanId) {
-      formalPlanLiveOverride = false;
-    } else {
-      formalPlanLiveOverride = !normalizedPlanId || normalizedPlanId === projectedPlanId;
-    }
+    formalPlanLiveOverride =
+      projection.hasLivePlan && Boolean(projectedPlanId) && (!normalizedPlanId || normalizedPlanId === projectedPlanId);
   }
 
   let authoritativeCardLiveOverride: boolean | undefined;
@@ -745,8 +568,7 @@ export function resolveProjectionAuthority(input: {
       authoritativeCardLiveOverride = false;
     } else {
       authoritativeSelectedCardId = projectedCardId;
-      authoritativeCardLiveOverride =
-        !normalizedSelectedCardId || normalizedSelectedCardId === projectedCardId;
+      authoritativeCardLiveOverride = !normalizedSelectedCardId || normalizedSelectedCardId === projectedCardId;
     }
   }
 

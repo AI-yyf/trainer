@@ -43,6 +43,58 @@ export type PlanRuntimeDisplayFacts = {
   verifyMethod?: string[];
 };
 
+export interface PlanOrientationRecord {
+  objectKind: "plan";
+  objectLabel: string;
+  state: CoachOrientationState;
+  why: string;
+  primaryAction: PlanOrientationAction;
+  primaryActionLabel: string;
+  nextStep: string;
+  advancedWhere: string;
+  source: "snapshot";
+  revision: number;
+}
+
+export type EvidenceQueueBuckets<T extends { id?: string; concepts?: string[] }> = {
+  pending: T[];
+  deferred: T[];
+  adopted: T[];
+  rejected: T[];
+  history?: T[];
+  unscoped?: T[];
+  totalCount?: number;
+};
+
+export type LivePlanStageChrome = {
+  liveCurrent: string;
+  stageIsCurrent: boolean;
+};
+
+type RecoveredRuntimeScope = {
+  recovered?: boolean;
+  runtimeCurrentStep?: string;
+};
+
+type FormalPlanIdentityInput = RecoveredRuntimeScope & {
+  planCurrentStep?: string;
+  runtimePlanId?: string;
+  planId?: string;
+};
+
+function text(value: unknown): string {
+  return typeof value === "string" ? value.trim() : "";
+}
+
+function cleanStringList(values: readonly string[] | undefined): string[] {
+  return (values ?? []).map((item) => item.trim()).filter(Boolean);
+}
+
+/** True when a recovered runtime snapshot carries no live authoritative current_step. */
+export function recoveredRuntimeIsNotLive(input: RecoveredRuntimeScope): boolean {
+  return Boolean(input.recovered) && !text(input.runtimeCurrentStep);
+}
+
 export function preferRecoveredPlanRuntimeFacts(input: {
   recovered?: boolean;
   runtime?: PlanRuntimeDisplayFacts;
@@ -55,20 +107,14 @@ export function preferRecoveredPlanRuntimeFacts(input: {
       whyNow: text(input.runtime?.whyNow) || undefined,
       nextAfterCurrent: text(input.runtime?.nextAfterCurrent) || undefined,
       blockedReason: text(input.runtime?.blockedReason) || undefined,
-      verifyMethod: (input.runtime?.verifyMethod ?? []).map((item) => item.trim()).filter(Boolean),
+      verifyMethod: cleanStringList(input.runtime?.verifyMethod),
     };
   }
   if (input.recovered) {
-    return {
-      currentStep: undefined,
-      whyNow: undefined,
-      nextAfterCurrent: undefined,
-      blockedReason: undefined,
-      verifyMethod: [],
-    };
+    return { verifyMethod: [] };
   }
-  const planVerify = (input.plan?.verifyMethod ?? []).map((item) => item.trim()).filter(Boolean);
-  const runtimeVerify = (input.runtime?.verifyMethod ?? []).map((item) => item.trim()).filter(Boolean);
+  const planVerify = cleanStringList(input.plan?.verifyMethod);
+  const runtimeVerify = cleanStringList(input.runtime?.verifyMethod);
   return {
     currentStep: runtimeStep || text(input.plan?.currentStep) || undefined,
     whyNow: text(input.runtime?.whyNow) || text(input.plan?.whyNow) || undefined,
@@ -84,29 +130,16 @@ export function lockRecoveredPlanVerifyItems(input: {
   verifyMethod?: string[];
   fallbacks?: string[][];
 }): string[] {
-  const currentStep = text(input.currentStep);
-  const verify = (input.verifyMethod ?? []).map((item) => item.trim()).filter(Boolean);
-  if (input.recovered && currentStep) {
+  const verify = cleanStringList(input.verifyMethod);
+  if (input.recovered && text(input.currentStep)) {
     return verify;
   }
   for (const group of input.fallbacks ?? []) {
-    const items = group.map((item) => item.trim()).filter((item) => Boolean(item));
-    if (items.length) {
-      return items;
-    }
+    const items = cleanStringList(group);
+    if (items.length) return items;
   }
   return verify;
 }
-
-export type EvidenceQueueBuckets<T extends { id?: string; concepts?: string[] }> = {
-  pending: T[];
-  deferred: T[];
-  adopted: T[];
-  rejected: T[];
-  history?: T[];
-  unscoped?: T[];
-  totalCount?: number;
-};
 
 export function scopeEvidenceQueueToRuntimeStep<T extends {
   id?: string; concepts?: string[]; targetPlanStep?: string; targetPlanStageId?: string;
@@ -115,14 +148,7 @@ export function scopeEvidenceQueueToRuntimeStep<T extends {
   recovered?: boolean;
   currentStep?: string;
 }): EvidenceQueueBuckets<T> & { history: T[]; totalCount: number } {
-  const queue = input.queue ?? {
-    pending: [],
-    deferred: [],
-    adopted: [],
-    rejected: [],
-    history: [],
-    totalCount: 0,
-  };
+  const queue = input.queue ?? { pending: [], deferred: [], adopted: [], rejected: [], history: [], totalCount: 0 };
   const currentStep = text(input.currentStep);
   const totalCount =
     queue.totalCount ??
@@ -130,7 +156,8 @@ export function scopeEvidenceQueueToRuntimeStep<T extends {
       queue.deferred.length +
       queue.adopted.length +
       queue.rejected.length +
-      (queue.history?.length ?? 0) + (queue.unscoped?.length ?? 0);
+      (queue.history?.length ?? 0) +
+      (queue.unscoped?.length ?? 0);
   if (!input.recovered || !currentStep) {
     return {
       pending: queue.pending,
@@ -142,16 +169,15 @@ export function scopeEvidenceQueueToRuntimeStep<T extends {
       totalCount,
     };
   }
-  const bound = (item: T) => item.targetPlanStep?.trim()
-    ? item.targetPlanStep.trim() === currentStep
-    : item.targetPlanStageId?.trim() === currentStep ||
-      (item.concepts ?? []).some((concept) => concept.trim() === currentStep);
+  const bound = (item: T) =>
+    item.targetPlanStep?.trim()
+      ? item.targetPlanStep.trim() === currentStep
+      : item.targetPlanStageId?.trim() === currentStep ||
+        (item.concepts ?? []).some((concept) => concept.trim() === currentStep);
   const partition = (items: T[]): [T[], T[]] => {
     const live: T[] = [];
     const historic: T[] = [];
-    for (const item of items) {
-      (bound(item) ? live : historic).push(item);
-    }
+    for (const item of items) (bound(item) ? live : historic).push(item);
     return [live, historic];
   };
   const [pending, pendingHistory] = partition(queue.pending);
@@ -168,12 +194,8 @@ export function scopeEvidenceQueueToRuntimeStep<T extends {
     ...rejectedHistory,
   ]) {
     const itemId = item.id?.trim() ?? "";
-    if (itemId && seen.has(itemId)) {
-      continue;
-    }
-    if (itemId) {
-      seen.add(itemId);
-    }
+    if (itemId && seen.has(itemId)) continue;
+    if (itemId) seen.add(itemId);
     history.push(item);
   }
   return {
@@ -194,47 +216,20 @@ export function liveEvidenceBinding(input: {
   currentStep?: string;
 }): string {
   const binding = text(input.binding);
-  if (!binding) {
-    return "";
-  }
-  const pending = new Set((input.pendingIds ?? []).map((item) => item.trim()).filter(Boolean));
-  if (!pending.has(binding)) {
-    return "";
-  }
-  if (input.recovered && !text(input.currentStep)) {
-    return "";
-  }
-  return binding;
+  if (!binding) return "";
+  if (input.recovered && !text(input.currentStep)) return "";
+  return cleanStringList(input.pendingIds).includes(binding) ? binding : "";
 }
 
-export type LivePlanStageChrome = {
-  liveCurrent: string;
-  stageIsCurrent: boolean;
-};
-
-export function formalPlanIsLiveRuntimeIdentity(input: {
-  recovered?: boolean;
-  runtimeCurrentStep?: string;
-  planCurrentStep?: string;
-  runtimePlanId?: string;
-  planId?: string;
-}): boolean {
+export function formalPlanIsLiveRuntimeIdentity(input: FormalPlanIdentityInput): boolean {
   const runtimeStep = text(input.runtimeCurrentStep);
   const planStep = text(input.planCurrentStep);
   const runtimePlanId = text(input.runtimePlanId);
   const planId = text(input.planId);
-  if (!input.recovered) {
-    return Boolean(planStep || planId);
-  }
-  if (!runtimeStep) {
-    return false;
-  }
-  if (planId) {
-    return runtimePlanId === planId && (!planStep || runtimeStep === planStep);
-  }
-  if (planStep && runtimeStep !== planStep) {
-    return false;
-  }
+  if (!input.recovered) return Boolean(planStep || planId);
+  if (!runtimeStep) return false;
+  if (planId) return runtimePlanId === planId && (!planStep || runtimeStep === planStep);
+  if (planStep && runtimeStep !== planStep) return false;
   return Boolean(planStep);
 }
 
@@ -244,19 +239,9 @@ export function formalCardIsLiveRuntimeIdentity(input: {
   cardTitle?: string;
   runtimeCurrentStep?: string;
 }): boolean {
-  // Leftover stored card is live only when runtime still carries matching card id.
-  // Title / current_step text match must never count as live selectedCardId.
   const formal = text(input.cardId);
   const carried = text(input.selectedCardId);
-  if (!formal || !carried) {
-    return false;
-  }
-  if (formal !== carried) {
-    return false;
-  }
-  void input.cardTitle;
-  void input.runtimeCurrentStep;
-  return true;
+  return Boolean(formal && carried && formal === carried);
 }
 
 export function independentTrainingSelectionIsLive(input: {
@@ -264,193 +249,240 @@ export function independentTrainingSelectionIsLive(input: {
   selectedCardId?: string;
   selection?: { workspaceId?: string; cardId?: string; selectedAt?: string };
 }): boolean {
-  return Boolean(text(input.workspaceId) && text(input.selection?.selectedAt) &&
-    text(input.selection?.workspaceId) === text(input.workspaceId) &&
-    formalCardIsLiveRuntimeIdentity({
-      cardId: input.selectedCardId, selectedCardId: input.selection?.cardId,
-    }));
+  return Boolean(
+    text(input.workspaceId) &&
+      text(input.selection?.selectedAt) &&
+      text(input.selection?.workspaceId) === text(input.workspaceId) &&
+      formalCardIsLiveRuntimeIdentity({ cardId: input.selectedCardId, selectedCardId: input.selection?.cardId }),
+  );
 }
 
-export function liveFormalPlanFrozen(input: {
-  recovered?: boolean;
-  runtimeCurrentStep?: string;
-  planCurrentStep?: string;
-  runtimePlanId?: string;
-  planId?: string;
-  frozen?: boolean;
-}): boolean {
+export function liveFormalPlanFrozen(input: FormalPlanIdentityInput & { frozen?: boolean }): boolean {
   return Boolean(input.frozen) && formalPlanIsLiveRuntimeIdentity(input);
 }
 
-export function liveFormalPlanTitle(input: {
-  recovered?: boolean;
-  runtimeCurrentStep?: string;
-  planCurrentStep?: string;
-  runtimePlanId?: string;
-  planId?: string;
-  planTitle?: string;
-}): string {
+export function liveFormalPlanTitle(input: FormalPlanIdentityInput & { planTitle?: string }): string {
   const runtimeStep = text(input.runtimeCurrentStep);
-  if (!formalPlanIsLiveRuntimeIdentity(input)) {
-    return runtimeStep;
-  }
-  return text(input.planTitle) || runtimeStep;
+  return formalPlanIsLiveRuntimeIdentity(input) ? text(input.planTitle) || runtimeStep : runtimeStep;
 }
 
-export function liveFormalPlanSummary(input: {
-  recovered?: boolean;
-  runtimeCurrentStep?: string;
-  planCurrentStep?: string;
-  runtimePlanId?: string;
-  planId?: string;
-  planSummary?: string;
-  planGoal?: string;
-}): string {
-  if (!formalPlanIsLiveRuntimeIdentity(input)) {
-    return "";
-  }
-  return text(input.planSummary) || text(input.planGoal);
+export function liveFormalPlanSummary(input: FormalPlanIdentityInput & { planSummary?: string; planGoal?: string }): string {
+  return formalPlanIsLiveRuntimeIdentity(input) ? text(input.planSummary) || text(input.planGoal) : "";
 }
 
-export function liveTrainingFormalSummary(input: {
-  recovered?: boolean;
-  runtimeCurrentStep?: string;
-  planCurrentStep?: string;
-  runtimePlanId?: string;
-  planId?: string;
-  planSummary?: string;
-  planGoal?: string;
-}): string {
-  return liveFormalPlanSummary(input);
-}
+export const liveTrainingFormalSummary = liveFormalPlanSummary;
 
-export function liveTrainingSourceFallback(input: {
-  recovered?: boolean;
-  runtimeCurrentStep?: string;
-  planCurrentStep?: string;
-  runtimePlanId?: string;
-  planId?: string;
-  planSummary?: string;
-  planGoal?: string;
-}): string {
+export function liveTrainingSourceFallback(input: FormalPlanIdentityInput & { planSummary?: string; planGoal?: string }): string {
   const liveSummary = liveFormalPlanSummary(input);
-  if (liveSummary) {
-    return liveSummary;
-  }
-  if (formalPlanIsLiveRuntimeIdentity(input)) {
-    return "";
-  }
-  return text(input.runtimeCurrentStep);
+  if (liveSummary) return liveSummary;
+  return formalPlanIsLiveRuntimeIdentity(input) ? "" : text(input.runtimeCurrentStep);
 }
 
-export function formalTaskIsLiveRuntimeIdentity(input: {
-  recovered?: boolean;
-  runtimeCurrentStep?: string;
-  taskTitle?: string;
-}): boolean {
+export function formalTaskIsLiveRuntimeIdentity(input: RecoveredRuntimeScope & { taskTitle?: string }): boolean {
   const runtimeStep = text(input.runtimeCurrentStep);
   const taskTitle = text(input.taskTitle);
-  if (!input.recovered) {
-    return Boolean(taskTitle);
-  }
-  if (!runtimeStep) {
-    return false;
-  }
-  return Boolean(taskTitle) && runtimeStep === taskTitle;
+  if (!input.recovered) return Boolean(taskTitle);
+  return Boolean(runtimeStep && taskTitle && runtimeStep === taskTitle);
 }
 
-export function leftoverTaskGuideFocusIsNotLive(input: {
-  recovered?: boolean;
-  runtimeCurrentStep?: string;
-}): boolean {
-  return Boolean(input.recovered) && !text(input.runtimeCurrentStep);
-}
-
-export type RecoveredCoachTaskChrome = {
-  liveTaskTitle: string;
-  ideaSummary?: string;
-  scopeBoundary?: string;
-  currentStep?: string;
-  teachingGoal?: string;
-  successSignal?: string;
-  fallbackStep?: string;
-  currentFocus?: string;
-  activeTask?: string;
-  nextStep?: string;
-  activeStage?: string;
-};
-
-export function preferRecoveredCoachTaskChrome(input: {
-  recovered?: boolean;
-  runtimeCurrentStep?: string;
-  taskTitle?: string;
-  ideaSummary?: string;
-  scopeBoundary?: string;
-  guideCurrentStep?: string;
-  teachingGoal?: string;
-  successSignal?: string;
-  fallbackStep?: string;
-  currentFocus?: string;
-  activeTask?: string;
-  nextStep?: string;
-  activeStage?: string;
-}): RecoveredCoachTaskChrome {
+function resolveLiveTrainingScope(input: FormalPlanIdentityInput & { taskTitle?: string }) {
   const runtimeStep = text(input.runtimeCurrentStep);
-  const omitLeftover = (value?: string): string => {
-    const candidate = text(value);
-    if (!candidate) {
-      return "";
-    }
-    if (input.recovered && !runtimeStep) {
-      return "";
-    }
-    if (input.recovered && candidate !== runtimeStep) {
-      return "";
-    }
-    return candidate;
-  };
-  if (leftoverTaskGuideFocusIsNotLive(input)) {
-    return { liveTaskTitle: "" };
+  if (input.recovered && !runtimeStep) {
+    return { runtimeStep: "", livePlan: false, liveTask: false, anyLive: false };
   }
+  const livePlan = formalPlanIsLiveRuntimeIdentity(input);
   const liveTask = formalTaskIsLiveRuntimeIdentity({
     recovered: input.recovered,
     runtimeCurrentStep: runtimeStep,
     taskTitle: input.taskTitle,
   });
+  return { runtimeStep, livePlan, liveTask, anyLive: livePlan || liveTask };
+}
+
+/** Suppress recovered chrome fields whose string value doesn't match the live runtime step. */
+function filterRecoveredChromeFields<T extends Record<string, string | undefined>>(
+  scope: RecoveredRuntimeScope,
+  fields: T,
+): T {
+  const runtimeStep = text(scope.runtimeCurrentStep);
+  if (scope.recovered && !runtimeStep) {
+    return {} as T;
+  }
+  const result: Partial<T> = {};
+  for (const [key, raw] of Object.entries(fields) as Array<[keyof T, string | undefined]>) {
+    const candidate = text(raw);
+    if (candidate && (!scope.recovered || candidate === runtimeStep)) {
+      result[key] = candidate as T[keyof T];
+    }
+  }
+  return result as T;
+}
+
+export function recoveredHandoffIsNotLive(input: FormalPlanIdentityInput): boolean {
+  if (recoveredRuntimeIsNotLive(input)) return true;
+  if (!input.recovered) return false;
+  const runtimePlanId = text(input.runtimePlanId);
+  const planId = text(input.planId);
+  return !runtimePlanId || runtimePlanId !== planId || !formalPlanIsLiveRuntimeIdentity(input);
+}
+
+export function preferRecoveredCoachTaskChrome(
+  input: RecoveredRuntimeScope & {
+    taskTitle?: string;
+    ideaSummary?: string;
+    scopeBoundary?: string;
+    guideCurrentStep?: string;
+    teachingGoal?: string;
+    successSignal?: string;
+    fallbackStep?: string;
+    currentFocus?: string;
+    activeTask?: string;
+    nextStep?: string;
+    activeStage?: string;
+  },
+) {
+  if (recoveredRuntimeIsNotLive(input)) {
+    return { liveTaskTitle: "" } as {
+      liveTaskTitle: string;
+      ideaSummary?: string;
+      scopeBoundary?: string;
+      currentStep?: string;
+      teachingGoal?: string;
+      successSignal?: string;
+      fallbackStep?: string;
+      currentFocus?: string;
+      activeTask?: string;
+      nextStep?: string;
+      activeStage?: string;
+    };
+  }
+  const liveTask = formalTaskIsLiveRuntimeIdentity(input);
   return {
     liveTaskTitle: liveTask ? text(input.taskTitle) : "",
-    ideaSummary: omitLeftover(input.ideaSummary) || undefined,
-    scopeBoundary: omitLeftover(input.scopeBoundary) || undefined,
-    currentStep: omitLeftover(input.guideCurrentStep) || undefined,
-    teachingGoal: omitLeftover(input.teachingGoal) || undefined,
-    successSignal: omitLeftover(input.successSignal) || undefined,
-    fallbackStep: omitLeftover(input.fallbackStep) || undefined,
-    currentFocus: omitLeftover(input.currentFocus) || undefined,
-    activeTask: omitLeftover(input.activeTask) || undefined,
-    nextStep: omitLeftover(input.nextStep) || undefined,
-    activeStage: omitLeftover(input.activeStage) || undefined,
+    ...filterRecoveredChromeFields(input, {
+      ideaSummary: input.ideaSummary,
+      scopeBoundary: input.scopeBoundary,
+      currentStep: input.guideCurrentStep,
+      teachingGoal: input.teachingGoal,
+      successSignal: input.successSignal,
+      fallbackStep: input.fallbackStep,
+      currentFocus: input.currentFocus,
+      activeTask: input.activeTask,
+      nextStep: input.nextStep,
+      activeStage: input.activeStage,
+    }),
   };
 }
 
-export function leftoverCoachTurnChromeIsNotLive(input: {
-  recovered?: boolean;
-  runtimeCurrentStep?: string;
-}): boolean {
-  return leftoverTaskGuideFocusIsNotLive(input);
+export function preferRecoveredCoachTurnChrome(
+  input: RecoveredRuntimeScope & {
+    coachTurnNextStep?: string;
+    coachTurnSummary?: string;
+    coachTurnTeachingGoal?: string;
+    coachTurnEncouragement?: string;
+    coachTurnActiveStage?: string;
+    coachingStateNextStep?: string;
+    coachingStateSummary?: string;
+    coachingStateTeachingGoal?: string;
+    coachingStateEncouragement?: string;
+    evaluationNextStep?: string;
+    nextStepHintTitle?: string;
+    nextStepHintSummary?: string;
+    resumeThread?: string;
+    supportStrategy?: string;
+    reviewQueueSummary?: string;
+    artifactTeaser?: string;
+    artifactRationale?: string;
+    continuitySummary?: string;
+    coachJudgmentSummary?: string;
+    coachJudgmentTeachingGoal?: string;
+  },
+) {
+  const { recovered, runtimeCurrentStep, ...fields } = input;
+  return filterRecoveredChromeFields({ recovered, runtimeCurrentStep }, fields);
 }
 
-export function leftoverCoachConversationIsNotLive(input: {
-  recovered?: boolean;
-  runtimeCurrentStep?: string;
-}): boolean {
-  return leftoverCoachTurnChromeIsNotLive(input);
+export function preferRecoveredTrainingFocusChrome(
+  input: FormalPlanIdentityInput & {
+    teachingDecisionFocusArea?: string;
+    learnerStateActiveFocus?: string;
+    latestLearningFocusArea?: string;
+    cardFocusArea?: string;
+    taskFocusOverride?: string;
+  },
+) {
+  if (recoveredHandoffIsNotLive(input)) {
+    return {} as {
+      teachingDecisionFocusArea?: string;
+      learnerStateActiveFocus?: string;
+      latestLearningFocusArea?: string;
+      cardFocusArea?: string;
+      taskFocusOverride?: string;
+    };
+  }
+  return filterRecoveredChromeFields(input, {
+    teachingDecisionFocusArea: input.teachingDecisionFocusArea,
+    learnerStateActiveFocus: input.learnerStateActiveFocus,
+    latestLearningFocusArea: input.latestLearningFocusArea,
+    cardFocusArea: input.cardFocusArea,
+    taskFocusOverride: input.taskFocusOverride,
+  });
 }
 
-export function leftoverSuggestedActionsIsNotLive(input: {
-  recovered?: boolean;
-  runtimeCurrentStep?: string;
-}): boolean {
-  return leftoverCoachConversationIsNotLive(input);
+export function preferRecoveredTrainingHandoffChrome(
+  input: FormalPlanIdentityInput & {
+    successSignal?: string;
+    returnWith?: string;
+    cardTitle?: string;
+    selectedCardTitle?: string;
+    followup?: string;
+    blocker?: string;
+    handoffSummary?: string;
+    nextAfterCompletion?: string;
+    fallbackAction?: string;
+    nextHopTitle?: string;
+    nextHopCardTitle?: string;
+    nextHopHandoffSummary?: string;
+    nextHopNextAfterCompletion?: string;
+    nextHopFallbackAction?: string;
+    routingNextAfterCompletion?: string;
+    routingFallbackAction?: string;
+    whyThisCard?: string;
+    ledgerWhyThisCard?: string;
+    returnSummary?: string;
+    nextHopReturnSummary?: string;
+    nextHopSummary?: string;
+    nextHopWhyNow?: string;
+  },
+) {
+  if (recoveredHandoffIsNotLive(input)) {
+    return {} as {
+      successSignal?: string;
+      returnWith?: string;
+      cardTitle?: string;
+      selectedCardTitle?: string;
+      followup?: string;
+      blocker?: string;
+      handoffSummary?: string;
+      nextAfterCompletion?: string;
+      fallbackAction?: string;
+      nextHopTitle?: string;
+      nextHopCardTitle?: string;
+      nextHopHandoffSummary?: string;
+      nextHopNextAfterCompletion?: string;
+      nextHopFallbackAction?: string;
+      routingNextAfterCompletion?: string;
+      routingFallbackAction?: string;
+      whyThisCard?: string;
+      ledgerWhyThisCard?: string;
+      returnSummary?: string;
+      nextHopReturnSummary?: string;
+      nextHopSummary?: string;
+      nextHopWhyNow?: string;
+    };
+  }
+  const { recovered, runtimeCurrentStep, runtimePlanId: _rId, planId: _pId, planCurrentStep: _pStep, ...fields } = input;
+  return filterRecoveredChromeFields({ recovered, runtimeCurrentStep }, fields);
 }
 
 export function leftoverBoundPlanCompetingIdentityLabels(input: {
@@ -466,122 +498,40 @@ export function leftoverBoundPlanCompetingIdentityLabels(input: {
   const liveStep = text(input.liveCurrentStep);
   const liveTitle = text(input.livePlanTitle);
   const leftoverId = text(input.leftoverPlanId);
-  if (!leftoverId || leftoverId === liveId) {
-    return [];
-  }
+  if (!leftoverId || leftoverId === liveId) return [];
   const labels = new Set<string>();
   const add = (value: string | undefined) => {
     const item = text(value);
-    if (item && item !== liveStep && item !== liveTitle) {
-      labels.add(item);
-    }
+    if (item && item !== liveStep && item !== liveTitle) labels.add(item);
   };
   add(input.leftoverPlanTitle);
   add(input.leftoverPlanStep);
-  for (const title of input.leftoverCardTitles ?? []) {
-    add(title);
-  }
+  for (const title of input.leftoverCardTitles ?? []) add(title);
   return [...labels];
 }
 
-export function leftoverMintingSuggestedActionsAreNotLive(input: {
-  recovered?: boolean;
-  runtimeCurrentStep?: string;
-  planCurrentStep?: string;
-  runtimePlanId?: string;
-  planId?: string;
-  taskTitle?: string;
-}): boolean {
-  if (!input.recovered) {
-    return false;
-  }
-  const livePlan = formalPlanIsLiveRuntimeIdentity({
-    recovered: input.recovered,
-    runtimeCurrentStep: input.runtimeCurrentStep,
-    planCurrentStep: input.planCurrentStep,
-    runtimePlanId: input.runtimePlanId,
-    planId: input.planId,
-  });
-  const liveTask = formalTaskIsLiveRuntimeIdentity({
-    recovered: input.recovered,
-    runtimeCurrentStep: input.runtimeCurrentStep,
-    taskTitle: input.taskTitle,
-  });
-  return !livePlan && !liveTask;
-}
-
-export function leftoverFirstLookHeadlineIsNotLive(input: {
-  recovered?: boolean;
-  runtimeCurrentStep?: string;
-}): boolean {
-  return leftoverCoachConversationIsNotLive(input);
-}
-
-export function leftoverEvaluationHeadlineIsNotLive(input: {
-  recovered?: boolean;
-  runtimeCurrentStep?: string;
-}): boolean {
-  return leftoverCoachConversationIsNotLive(input);
-}
-
-export function leftoverStreamingCheckpointIsNotLive(input: {
-  recovered?: boolean;
-  runtimeCurrentStep?: string;
-}): boolean {
-  return leftoverCoachConversationIsNotLive(input);
-}
-
-export function leftoverTransferSkillIsNotLive(input: {
-  recovered?: boolean;
-  runtimeCurrentStep?: string;
-}): boolean {
-  return leftoverStreamingCheckpointIsNotLive(input);
-}
-
-function uniqueLeftoverTransferIds(values: readonly string[] | undefined): string[] {
-  const seen = new Set<string>();
-  const unique: string[] = [];
-  for (const value of values ?? []) {
-    const trimmed = value.trim();
-    if (!trimmed) {
-      continue;
-    }
-    const key = trimmed.toLowerCase();
-    if (seen.has(key)) {
-      continue;
-    }
-    seen.add(key);
-    unique.push(trimmed);
-  }
-  return unique;
-}
-
-export function leftoverTransferSkillHasRealMultiSceneProof(
-  transfer: TransferSkillStateRecord | undefined,
+export function leftoverMintingSuggestedActionsAreNotLive(
+  input: FormalPlanIdentityInput & { taskTitle?: string },
 ): boolean {
-  if (!transfer) {
-    return false;
-  }
-  const workspaceIds = uniqueLeftoverTransferIds(transfer.workspaceIds);
-  return transfer.sceneCount >= 2 && workspaceIds.length >= 2;
+  return Boolean(input.recovered) && !resolveLiveTrainingScope(input).anyLive;
 }
 
-export function preferRecoveredTransferSkill(input: {
-  recovered?: boolean;
-  runtimeCurrentStep?: string;
-  transfer?: TransferSkillStateRecord;
-}): TransferSkillStateRecord | undefined {
+function hasRealMultiSceneTransferProof(transfer: TransferSkillStateRecord | undefined): boolean {
+  if (!transfer) return false;
+  const seen = new Set<string>();
+  for (const value of transfer.workspaceIds ?? []) {
+    const trimmed = value.trim().toLowerCase();
+    if (trimmed) seen.add(trimmed);
+  }
+  return transfer.sceneCount >= 2 && seen.size >= 2;
+}
+
+export function preferRecoveredTransferSkill(
+  input: RecoveredRuntimeScope & { transfer?: TransferSkillStateRecord },
+): TransferSkillStateRecord | undefined {
   const transfer = input.transfer;
-  if (!transfer) {
-    return undefined;
-  }
-  if (!leftoverTransferSkillIsNotLive(input)) {
-    return transfer;
-  }
-  if (leftoverTransferSkillHasRealMultiSceneProof(transfer)) {
-    return transfer;
-  }
-  if (transfer.state !== "transferable") {
+  if (!transfer) return undefined;
+  if (!recoveredRuntimeIsNotLive(input) || hasRealMultiSceneTransferProof(transfer) || transfer.state !== "transferable") {
     return transfer;
   }
   const copy = describeTransferSkillState("awaiting_second_scene", transfer.concept);
@@ -594,336 +544,9 @@ export function preferRecoveredTransferSkill(input: {
   };
 }
 
-export type RecoveredCoachTurnChrome = {
-  coachTurnNextStep?: string;
-  coachTurnSummary?: string;
-  coachTurnTeachingGoal?: string;
-  coachTurnEncouragement?: string;
-  coachTurnActiveStage?: string;
-  coachingStateNextStep?: string;
-  coachingStateSummary?: string;
-  coachingStateTeachingGoal?: string;
-  coachingStateEncouragement?: string;
-  evaluationNextStep?: string;
-  nextStepHintTitle?: string;
-  nextStepHintSummary?: string;
-  resumeThread?: string;
-  supportStrategy?: string;
-  reviewQueueSummary?: string;
-  artifactTeaser?: string;
-  artifactRationale?: string;
-  continuitySummary?: string;
-  coachJudgmentSummary?: string;
-  coachJudgmentTeachingGoal?: string;
-};
-
-export function preferRecoveredCoachTurnChrome(input: {
-  recovered?: boolean;
-  runtimeCurrentStep?: string;
-  coachTurnNextStep?: string;
-  coachTurnSummary?: string;
-  coachTurnTeachingGoal?: string;
-  coachTurnEncouragement?: string;
-  coachTurnActiveStage?: string;
-  coachingStateNextStep?: string;
-  coachingStateSummary?: string;
-  coachingStateTeachingGoal?: string;
-  coachingStateEncouragement?: string;
-  evaluationNextStep?: string;
-  nextStepHintTitle?: string;
-  nextStepHintSummary?: string;
-  resumeThread?: string;
-  supportStrategy?: string;
-  reviewQueueSummary?: string;
-  artifactTeaser?: string;
-  artifactRationale?: string;
-  continuitySummary?: string;
-  coachJudgmentSummary?: string;
-  coachJudgmentTeachingGoal?: string;
-}): RecoveredCoachTurnChrome {
-  const runtimeStep = text(input.runtimeCurrentStep);
-  const omitLeftover = (value?: string): string => {
-    const candidate = text(value);
-    if (!candidate) {
-      return "";
-    }
-    if (input.recovered && !runtimeStep) {
-      return "";
-    }
-    if (input.recovered && candidate !== runtimeStep) {
-      return "";
-    }
-    return candidate;
-  };
-  if (leftoverCoachTurnChromeIsNotLive(input)) {
-    return {};
-  }
-  return {
-    coachTurnNextStep: omitLeftover(input.coachTurnNextStep) || undefined,
-    coachTurnSummary: omitLeftover(input.coachTurnSummary) || undefined,
-    coachTurnTeachingGoal: omitLeftover(input.coachTurnTeachingGoal) || undefined,
-    coachTurnEncouragement: omitLeftover(input.coachTurnEncouragement) || undefined,
-    coachTurnActiveStage: omitLeftover(input.coachTurnActiveStage) || undefined,
-    coachingStateNextStep: omitLeftover(input.coachingStateNextStep) || undefined,
-    coachingStateSummary: omitLeftover(input.coachingStateSummary) || undefined,
-    coachingStateTeachingGoal: omitLeftover(input.coachingStateTeachingGoal) || undefined,
-    coachingStateEncouragement: omitLeftover(input.coachingStateEncouragement) || undefined,
-    evaluationNextStep: omitLeftover(input.evaluationNextStep) || undefined,
-    nextStepHintTitle: omitLeftover(input.nextStepHintTitle) || undefined,
-    nextStepHintSummary: omitLeftover(input.nextStepHintSummary) || undefined,
-    resumeThread: omitLeftover(input.resumeThread) || undefined,
-    supportStrategy: omitLeftover(input.supportStrategy) || undefined,
-    reviewQueueSummary: omitLeftover(input.reviewQueueSummary) || undefined,
-    artifactTeaser: omitLeftover(input.artifactTeaser) || undefined,
-    artifactRationale: omitLeftover(input.artifactRationale) || undefined,
-    continuitySummary: omitLeftover(input.continuitySummary) || undefined,
-    coachJudgmentSummary: omitLeftover(input.coachJudgmentSummary) || undefined,
-    coachJudgmentTeachingGoal: omitLeftover(input.coachJudgmentTeachingGoal) || undefined,
-  };
-}
-
-export function leftoverTrainingFocusChromeIsNotLive(input: {
-  recovered?: boolean;
-  runtimeCurrentStep?: string;
-  runtimePlanId?: string;
-  planId?: string;
-  planCurrentStep?: string;
-}): boolean {
-  return leftoverTrainingHandoffChromeIsNotLive(input);
-}
-
-export type RecoveredTrainingFocusChrome = {
-  teachingDecisionFocusArea?: string;
-  learnerStateActiveFocus?: string;
-  latestLearningFocusArea?: string;
-  cardFocusArea?: string;
-  taskFocusOverride?: string;
-};
-
-export function preferRecoveredTrainingFocusChrome(input: {
-  recovered?: boolean;
-  runtimeCurrentStep?: string;
-  runtimePlanId?: string;
-  planId?: string;
-  planCurrentStep?: string;
-  teachingDecisionFocusArea?: string;
-  learnerStateActiveFocus?: string;
-  latestLearningFocusArea?: string;
-  cardFocusArea?: string;
-  taskFocusOverride?: string;
-}): RecoveredTrainingFocusChrome {
-  const runtimeStep = text(input.runtimeCurrentStep);
-  const omitLeftover = (value?: string): string => {
-    const candidate = text(value);
-    if (!candidate) {
-      return "";
-    }
-    if (input.recovered && !runtimeStep) {
-      return "";
-    }
-    if (input.recovered && candidate !== runtimeStep) {
-      return "";
-    }
-    return candidate;
-  };
-  if (leftoverTrainingFocusChromeIsNotLive(input)) {
-    return {};
-  }
-  return {
-    teachingDecisionFocusArea: omitLeftover(input.teachingDecisionFocusArea) || undefined,
-    learnerStateActiveFocus: omitLeftover(input.learnerStateActiveFocus) || undefined,
-    latestLearningFocusArea: omitLeftover(input.latestLearningFocusArea) || undefined,
-    cardFocusArea: omitLeftover(input.cardFocusArea) || undefined,
-    taskFocusOverride: omitLeftover(input.taskFocusOverride) || undefined,
-  };
-}
-
-export function leftoverTrainingHandoffChromeIsNotLive(input: {
-  recovered?: boolean;
-  runtimeCurrentStep?: string;
-  runtimePlanId?: string;
-  planId?: string;
-  planCurrentStep?: string;
-}): boolean {
-  if (leftoverTaskGuideFocusIsNotLive(input)) {
-    return true;
-  }
-  if (!input.recovered) {
-    return false;
-  }
-  // Recovered-with-step without live leftover plan identity (carried plan_id)
-  // stays leftover-not-live so leftover card chrome cannot dump as live Training.
-  const runtimePlanId = text(input.runtimePlanId);
-  const planId = text(input.planId);
-  if (!runtimePlanId || runtimePlanId !== planId) {
-    return true;
-  }
-  return !formalPlanIsLiveRuntimeIdentity({
-    recovered: input.recovered,
-    runtimeCurrentStep: input.runtimeCurrentStep,
-    planCurrentStep: input.planCurrentStep,
-    runtimePlanId: input.runtimePlanId,
-    planId: input.planId,
-  });
-}
-
-export type RecoveredTrainingHandoffChrome = {
-  successSignal?: string;
-  returnWith?: string;
-  cardTitle?: string;
-  selectedCardTitle?: string;
-  followup?: string;
-  blocker?: string;
-  handoffSummary?: string;
-  nextAfterCompletion?: string;
-  fallbackAction?: string;
-  nextHopTitle?: string;
-  nextHopCardTitle?: string;
-  nextHopHandoffSummary?: string;
-  nextHopNextAfterCompletion?: string;
-  nextHopFallbackAction?: string;
-  routingNextAfterCompletion?: string;
-  routingFallbackAction?: string;
-  whyThisCard?: string;
-  ledgerWhyThisCard?: string;
-  returnSummary?: string;
-  nextHopReturnSummary?: string;
-  nextHopSummary?: string;
-  nextHopWhyNow?: string;
-};
-
-export function preferRecoveredTrainingHandoffChrome(input: {
-  recovered?: boolean;
-  runtimeCurrentStep?: string;
-  runtimePlanId?: string;
-  planId?: string;
-  planCurrentStep?: string;
-  successSignal?: string;
-  returnWith?: string;
-  cardTitle?: string;
-  selectedCardTitle?: string;
-  followup?: string;
-  blocker?: string;
-  handoffSummary?: string;
-  nextAfterCompletion?: string;
-  fallbackAction?: string;
-  nextHopTitle?: string;
-  nextHopCardTitle?: string;
-  nextHopHandoffSummary?: string;
-  nextHopNextAfterCompletion?: string;
-  nextHopFallbackAction?: string;
-  routingNextAfterCompletion?: string;
-  routingFallbackAction?: string;
-  whyThisCard?: string;
-  ledgerWhyThisCard?: string;
-  returnSummary?: string;
-  nextHopReturnSummary?: string;
-  nextHopSummary?: string;
-  nextHopWhyNow?: string;
-}): RecoveredTrainingHandoffChrome {
-  const runtimeStep = text(input.runtimeCurrentStep);
-  const omitLeftover = (value?: string): string => {
-    const candidate = text(value);
-    if (!candidate) {
-      return "";
-    }
-    if (input.recovered && !runtimeStep) {
-      return "";
-    }
-    if (input.recovered && candidate !== runtimeStep) {
-      return "";
-    }
-    return candidate;
-  };
-  if (leftoverTrainingHandoffChromeIsNotLive(input)) {
-    return {};
-  }
-  return {
-    successSignal: omitLeftover(input.successSignal) || undefined,
-    returnWith: omitLeftover(input.returnWith) || undefined,
-    cardTitle: omitLeftover(input.cardTitle) || undefined,
-    selectedCardTitle: omitLeftover(input.selectedCardTitle) || undefined,
-    followup: omitLeftover(input.followup) || undefined,
-    blocker: omitLeftover(input.blocker) || undefined,
-    handoffSummary: omitLeftover(input.handoffSummary) || undefined,
-    nextAfterCompletion: omitLeftover(input.nextAfterCompletion) || undefined,
-    fallbackAction: omitLeftover(input.fallbackAction) || undefined,
-    nextHopTitle: omitLeftover(input.nextHopTitle) || undefined,
-    nextHopCardTitle: omitLeftover(input.nextHopCardTitle) || undefined,
-    nextHopHandoffSummary: omitLeftover(input.nextHopHandoffSummary) || undefined,
-    nextHopNextAfterCompletion: omitLeftover(input.nextHopNextAfterCompletion) || undefined,
-    nextHopFallbackAction: omitLeftover(input.nextHopFallbackAction) || undefined,
-    routingNextAfterCompletion: omitLeftover(input.routingNextAfterCompletion) || undefined,
-    routingFallbackAction: omitLeftover(input.routingFallbackAction) || undefined,
-    whyThisCard: omitLeftover(input.whyThisCard) || undefined,
-    ledgerWhyThisCard: omitLeftover(input.ledgerWhyThisCard) || undefined,
-    returnSummary: omitLeftover(input.returnSummary) || undefined,
-    nextHopReturnSummary: omitLeftover(input.nextHopReturnSummary) || undefined,
-    nextHopSummary: omitLeftover(input.nextHopSummary) || undefined,
-    nextHopWhyNow: omitLeftover(input.nextHopWhyNow) || undefined,
-  };
-}
-
-export function leftoverResourceSelectedDetailIsNotLive(input: {
-  recovered?: boolean;
-  runtimeCurrentStep?: string;
-  runtimePlanId?: string;
-  planId?: string;
-  planCurrentStep?: string;
-}): boolean {
-  if (leftoverTaskGuideFocusIsNotLive(input)) {
-    return true;
-  }
-  // Recovered-with-step is still leftover-not-live for Resources.
-  // A recovered plan step is Plan identity, not Resources library identity.
-  return Boolean(input.recovered);
-}
-
-export function leftoverResourceSandboxPreviewIsNotLive(input: {
-  recovered?: boolean;
-  runtimeCurrentStep?: string;
-  runtimePlanId?: string;
-  planId?: string;
-  planCurrentStep?: string;
-}): boolean {
-  return leftoverResourceSelectedDetailIsNotLive(input);
-}
-
-export function leftoverResourceSandboxStateIsNotLive(input: {
-  recovered?: boolean;
-  runtimeCurrentStep?: string;
-  runtimePlanId?: string;
-  planId?: string;
-  planCurrentStep?: string;
-}): boolean {
-  return leftoverResourceSandboxPreviewIsNotLive(input);
-}
-
-export function leftoverResourceLibraryListIsNotLive(input: {
-  recovered?: boolean;
-  runtimeCurrentStep?: string;
-  runtimePlanId?: string;
-  planId?: string;
-  planCurrentStep?: string;
-}): boolean {
-  return leftoverResourceSandboxStateIsNotLive(input);
-}
-
-export function leftoverSettingsProfileRhythmIsNotLive(input: {
-  recovered?: boolean;
-  runtimeCurrentStep?: string;
-}): boolean {
-  if (leftoverTaskGuideFocusIsNotLive(input)) {
-    return true;
-  }
-  // Recovered-with-step is still leftover-not-live for per-workspace plan rhythm hints.
-  return Boolean(input.recovered);
-}
-
 export function streakAdaptsWithoutInventingLiveObjects(input: {
   failureStreak?: number;
   successStreak?: number;
-  /** Backend turn stamp (`streak_blocks_live_object_mint`); fail-closed over missing streak fields. */
   streakBlocksLiveObjectMint?: boolean;
   livePlan?: boolean;
   liveTask?: boolean;
@@ -932,21 +555,14 @@ export function streakAdaptsWithoutInventingLiveObjects(input: {
   if (input.streakBlocksLiveObjectMint === true) {
     return !input.livePlan && !input.liveTask && !input.liveCard;
   }
-  const failureStreak = Number(input.failureStreak || 0);
-  const successStreak = Number(input.successStreak || 0);
-  if (failureStreak >= 2 && !input.livePlan && !input.liveTask) {
-    return true;
-  }
-  if (successStreak >= 2 && !input.liveCard) {
-    return true;
-  }
+  if (Number(input.failureStreak || 0) >= 2 && !input.livePlan && !input.liveTask) return true;
+  if (Number(input.successStreak || 0) >= 2 && !input.liveCard) return true;
   return false;
 }
 
 export function pressureAdaptsWithoutInventingLiveObjects(input: {
   timeBudget?: string;
   taskUrgency?: string;
-  /** Backend turn stamp (`pressure_blocks_live_object_mint`); fail-closed over stale urgency. */
   pressureBlocksLiveObjectMint?: boolean;
   livePlan?: boolean;
   liveTask?: boolean;
@@ -954,243 +570,88 @@ export function pressureAdaptsWithoutInventingLiveObjects(input: {
 }): boolean {
   const compressed =
     input.pressureBlocksLiveObjectMint === true ||
-    String(input.timeBudget || "").trim().toLowerCase() === "tight" ||
-    String(input.taskUrgency || "").trim().toLowerCase() === "high";
-  if (!compressed) {
-    return false;
-  }
-  return !input.livePlan && !input.liveTask && !input.liveCard;
+    text(input.timeBudget).toLowerCase() === "tight" ||
+    text(input.taskUrgency).toLowerCase() === "high";
+  return compressed && !input.livePlan && !input.liveTask && !input.liveCard;
 }
 
-export function liveTrainingNextChallengeTitle(input: {
-  recovered?: boolean;
-  runtimeCurrentStep?: string;
-  planCurrentStep?: string;
-  runtimePlanId?: string;
-  planId?: string;
-  planTitle?: string;
-  taskTitle?: string;
-  cardTitle?: string;
-}): string {
-  const runtimeStep = text(input.runtimeCurrentStep);
-  if (input.recovered && !runtimeStep) {
-    return "";
-  }
-  const livePlan = formalPlanIsLiveRuntimeIdentity(input);
-  const liveTask = formalTaskIsLiveRuntimeIdentity({
-    recovered: input.recovered,
-    runtimeCurrentStep: runtimeStep,
-    taskTitle: input.taskTitle,
-  });
-  if (input.recovered && livePlan) {
-    return text(input.cardTitle);
-  }
-  if (input.recovered && !livePlan && !liveTask) {
-    return runtimeStep;
-  }
-  return text(input.cardTitle) || text(input.taskTitle) || text(input.planTitle) || runtimeStep;
+export function liveTrainingNextChallengeTitle(
+  input: FormalPlanIdentityInput & { planTitle?: string; taskTitle?: string; cardTitle?: string },
+): string {
+  const scope = resolveLiveTrainingScope(input);
+  if (input.recovered && !scope.runtimeStep) return "";
+  if (input.recovered && scope.livePlan) return text(input.cardTitle);
+  if (input.recovered && !scope.anyLive) return scope.runtimeStep;
+  return text(input.cardTitle) || text(input.taskTitle) || text(input.planTitle) || scope.runtimeStep;
 }
 
-export function liveTrainingTitleFallback(input: {
-  recovered?: boolean;
-  runtimeCurrentStep?: string;
-  planCurrentStep?: string;
-  runtimePlanId?: string;
-  planId?: string;
-  planTitle?: string;
-  taskTitle?: string;
-}): string {
-  const runtimeStep = text(input.runtimeCurrentStep);
-  if (input.recovered && !runtimeStep) {
-    return "";
-  }
-  const livePlan = formalPlanIsLiveRuntimeIdentity(input);
-  const liveTask = formalTaskIsLiveRuntimeIdentity({
-    recovered: input.recovered,
-    runtimeCurrentStep: runtimeStep,
-    taskTitle: input.taskTitle,
-  });
-  if (!livePlan && !liveTask) {
-    return runtimeStep;
-  }
-  if (liveTask) {
-    return text(input.taskTitle) || runtimeStep;
-  }
-  return text(input.planTitle) || runtimeStep;
+export function liveTrainingTitleFallback(
+  input: FormalPlanIdentityInput & { planTitle?: string; taskTitle?: string },
+): string {
+  const scope = resolveLiveTrainingScope(input);
+  if (input.recovered && !scope.runtimeStep) return "";
+  if (!scope.anyLive) return scope.runtimeStep;
+  if (scope.liveTask) return text(input.taskTitle) || scope.runtimeStep;
+  return text(input.planTitle) || scope.runtimeStep;
 }
 
-export function liveTrainingFocusFallback(input: {
-  recovered?: boolean;
-  runtimeCurrentStep?: string;
-  planCurrentStep?: string;
-  runtimePlanId?: string;
-  planId?: string;
-  taskTitle?: string;
-  coachFocus?: string;
-  memoryFocus?: string;
-}): string {
-  const runtimeStep = text(input.runtimeCurrentStep);
-  if (input.recovered && !runtimeStep) {
-    return "";
-  }
-  const livePlan = formalPlanIsLiveRuntimeIdentity(input);
-  const liveTask = formalTaskIsLiveRuntimeIdentity({
-    recovered: input.recovered,
-    runtimeCurrentStep: runtimeStep,
-    taskTitle: input.taskTitle,
-  });
-  if (!livePlan && !liveTask) {
-    return runtimeStep;
-  }
-  return text(input.coachFocus) || text(input.memoryFocus) || runtimeStep;
+export function liveTrainingFocusFallback(
+  input: FormalPlanIdentityInput & { taskTitle?: string; coachFocus?: string; memoryFocus?: string },
+): string {
+  const scope = resolveLiveTrainingScope(input);
+  if (input.recovered && !scope.runtimeStep) return "";
+  if (!scope.anyLive) return scope.runtimeStep;
+  return text(input.coachFocus) || text(input.memoryFocus) || scope.runtimeStep;
 }
 
-export function liveTrainingTargetSkill(input: {
-  recovered?: boolean;
-  runtimeCurrentStep?: string;
-  planCurrentStep?: string;
-  runtimePlanId?: string;
-  planId?: string;
-  taskTitle?: string;
-  cardSkill?: string;
-  liveFocus?: string;
-}): string {
+export function liveTrainingTargetSkill(
+  input: FormalPlanIdentityInput & { taskTitle?: string; cardSkill?: string; liveFocus?: string },
+): string {
   const cardSkill = text(input.cardSkill);
-  if (cardSkill) {
-    return cardSkill;
-  }
-  const runtimeStep = text(input.runtimeCurrentStep);
-  if (input.recovered && !runtimeStep) {
-    return "";
-  }
-  const livePlan = formalPlanIsLiveRuntimeIdentity(input);
-  const liveTask = formalTaskIsLiveRuntimeIdentity({
-    recovered: input.recovered,
-    runtimeCurrentStep: runtimeStep,
-    taskTitle: input.taskTitle,
-  });
-  if (!livePlan && !liveTask) {
-    return "";
-  }
-  return text(input.liveFocus);
+  if (cardSkill) return cardSkill;
+  const scope = resolveLiveTrainingScope(input);
+  return scope.anyLive ? text(input.liveFocus) : "";
 }
 
-export function liveTrainingWhyNow(input: {
-  recovered?: boolean;
-  runtimeCurrentStep?: string;
-  planCurrentStep?: string;
-  runtimePlanId?: string;
-  planId?: string;
-  taskTitle?: string;
-  cardWhy?: string;
-  liveWhy?: string;
-}): string {
-  const runtimeStep = text(input.runtimeCurrentStep);
-  if (input.recovered && !runtimeStep) {
-    return "";
-  }
+export function liveTrainingWhyNow(
+  input: FormalPlanIdentityInput & { taskTitle?: string; cardWhy?: string; liveWhy?: string },
+): string {
+  const scope = resolveLiveTrainingScope(input);
+  if (input.recovered && !scope.runtimeStep) return "";
   const cardWhy = text(input.cardWhy);
-  if (cardWhy) {
-    return cardWhy;
-  }
-  const livePlan = formalPlanIsLiveRuntimeIdentity(input);
-  const liveTask = formalTaskIsLiveRuntimeIdentity({
-    recovered: input.recovered,
-    runtimeCurrentStep: runtimeStep,
-    taskTitle: input.taskTitle,
-  });
-  if (!livePlan && !liveTask) {
-    return "";
-  }
-  return text(input.liveWhy);
+  if (cardWhy) return cardWhy;
+  return scope.anyLive ? text(input.liveWhy) : "";
 }
 
-export function liveTrainingCoachSummary(input: {
-  recovered?: boolean;
-  runtimeCurrentStep?: string;
-  planCurrentStep?: string;
-  runtimePlanId?: string;
-  planId?: string;
-  taskTitle?: string;
-  coachSummary?: string;
-}): string {
-  const runtimeStep = text(input.runtimeCurrentStep);
-  if (input.recovered && !runtimeStep) {
-    return "";
-  }
-  const livePlan = formalPlanIsLiveRuntimeIdentity(input);
-  const liveTask = formalTaskIsLiveRuntimeIdentity({
-    recovered: input.recovered,
-    runtimeCurrentStep: runtimeStep,
-    taskTitle: input.taskTitle,
-  });
-  if (!livePlan && !liveTask) {
-    return "";
-  }
-  return text(input.coachSummary);
+export function liveTrainingCoachSummary(
+  input: FormalPlanIdentityInput & { taskTitle?: string; coachSummary?: string },
+): string {
+  return resolveLiveTrainingScope(input).anyLive ? text(input.coachSummary) : "";
 }
 
-export function liveFormalPlanStages<T>(input: {
-  recovered?: boolean;
-  runtimeCurrentStep?: string;
-  planCurrentStep?: string;
-  runtimePlanId?: string;
-  planId?: string;
-  stages?: readonly T[];
-}): T[] {
-  if (!formalPlanIsLiveRuntimeIdentity(input)) {
-    return [];
-  }
-  return [...(input.stages ?? [])];
+export function liveFormalPlanStages<T>(input: FormalPlanIdentityInput & { stages?: readonly T[] }): T[] {
+  return formalPlanIsLiveRuntimeIdentity(input) ? [...(input.stages ?? [])] : [];
 }
 
-export function liveFormalPlanCadence(input: {
-  recovered?: boolean;
-  runtimeCurrentStep?: string;
-  planCurrentStep?: string;
-  runtimePlanId?: string;
-  planId?: string;
-  cadence?: string;
-}): string {
-  if (!formalPlanIsLiveRuntimeIdentity(input)) {
-    return "";
-  }
-  return text(input.cadence);
+export function liveFormalPlanCadence(input: FormalPlanIdentityInput & { cadence?: string }): string {
+  return formalPlanIsLiveRuntimeIdentity(input) ? text(input.cadence) : "";
 }
 
-export function resolveLivePlanStageChrome(input: {
-  recovered?: boolean;
-  runtimeCurrentStep?: string;
-  planCurrentStep?: string;
-  planStageTitle?: string;
-  planStageGoal?: string;
-  runtimePlanId?: string;
-  planId?: string;
-}): LivePlanStageChrome {
+export function resolveLivePlanStageChrome(
+  input: FormalPlanIdentityInput & { planStageTitle?: string; planStageGoal?: string },
+): LivePlanStageChrome {
   const runtimeStep = text(input.runtimeCurrentStep);
   const planStep = text(input.planCurrentStep);
   const stageTitle = text(input.planStageTitle);
   const stageGoal = text(input.planStageGoal);
   if (input.recovered && !runtimeStep) {
-    return {
-      liveCurrent: "",
-      stageIsCurrent: false,
-    };
+    return { liveCurrent: "", stageIsCurrent: false };
   }
   if (input.recovered && runtimeStep) {
-    const leftoverFormal = !formalPlanIsLiveRuntimeIdentity({
-      recovered: input.recovered,
-      runtimeCurrentStep: runtimeStep,
-      planCurrentStep: planStep,
-      runtimePlanId: input.runtimePlanId,
-      planId: input.planId,
-    });
-    const stageIsCurrent =
-      !leftoverFormal &&
-      (runtimeStep === planStep || runtimeStep === stageTitle || runtimeStep === stageGoal);
+    const isLive = formalPlanIsLiveRuntimeIdentity(input);
     return {
       liveCurrent: runtimeStep,
-      stageIsCurrent,
+      stageIsCurrent: isLive && (runtimeStep === planStep || runtimeStep === stageTitle || runtimeStep === stageGoal),
     };
   }
   return {
@@ -1199,38 +660,10 @@ export function resolveLivePlanStageChrome(input: {
   };
 }
 
-export interface PlanOrientationRecord {
-  objectKind: "plan";
-  objectLabel: string;
-  state: CoachOrientationState;
-  why: string;
-  primaryAction: PlanOrientationAction;
-  primaryActionLabel: string;
-  nextStep: string;
-  advancedWhere: string;
-  source: "snapshot";
-  revision: number;
-}
-
-function text(value: string | undefined): string {
-  return value?.trim() ?? "";
-}
-
 function record(
   input: Omit<PlanOrientationRecord, "objectKind" | "source" | "revision"> & { revision?: number },
 ): PlanOrientationRecord {
-  return {
-    objectKind: "plan",
-    objectLabel: input.objectLabel,
-    state: input.state,
-    why: input.why,
-    primaryAction: input.primaryAction,
-    primaryActionLabel: input.primaryActionLabel,
-    nextStep: input.nextStep,
-    advancedWhere: input.advancedWhere,
-    source: "snapshot",
-    revision: input.revision ?? 1,
-  };
+  return { objectKind: "plan", source: "snapshot", revision: input.revision ?? 1, ...input };
 }
 
 export function derivePlanOrientation(input: PlanOrientationInput): PlanOrientationRecord {
@@ -1256,26 +689,35 @@ function derivePlanOrientationBase(input: PlanOrientationInput): PlanOrientation
     binding: input.evidenceBinding,
     pendingIds: input.pendingEvidenceIds,
     recovered: input.recoveredRuntime,
-    currentStep: currentStep,
+    currentStep,
   });
-  const verify = (input.verifyMethod ?? []).map((item) => item.trim()).filter(Boolean);
-  const resumed = input.recoveredRuntime && input.resumeState === "in_progress";
-  const waitingVerify = input.recoveredRuntime && input.resumeState === "waiting";
+  const verify = cleanStringList(input.verifyMethod);
+  const verifyNext = verify[0] ? copy.thenVerify(verify[0]) : copy.finishThenVerify;
+  const evidenceNext = evidenceBinding ? copy.confirmEvidence(evidenceBinding) : copy.confirmEvidenceThenStep;
+  const waitingForStep = () =>
+    record({
+      objectLabel: copy.currentPlan,
+      state: "waiting",
+      why: copy.noAuthoritativeStep,
+      primaryAction: "wait",
+      primaryActionLabel: copy.waitForStep,
+      nextStep: copy.waitRuntimeStep,
+      advancedWhere: copy.planRuntime,
+    });
+  const clearBlockerRecord = (state: "working" | "blocked") =>
+    record({
+      objectLabel: currentStep || copy.currentPlan,
+      state,
+      why: blocked,
+      primaryAction: "clear_blocker",
+      primaryActionLabel: copy.clearBlocker,
+      nextStep: currentStep ? copy.clearBlockerThenReturn(currentStep) : copy.clearThisBlocker,
+      advancedWhere: copy.planEvidenceBlockers,
+    });
 
-  if (input.recoveredRuntime && !currentStep) {
-    if (text(input.firstLookRecommendedNext) || input.hasFormalPlan) {
-      return record({
-        objectLabel: copy.currentPlan,
-        state: "waiting",
-        why: copy.noAuthoritativeStep,
-        primaryAction: "wait",
-        primaryActionLabel: copy.waitForStep,
-        nextStep: copy.waitRuntimeStep,
-        advancedWhere: copy.planRuntime,
-      });
-    }
+  if (input.recoveredRuntime && !currentStep && (text(input.firstLookRecommendedNext) || input.hasFormalPlan)) {
+    return waitingForStep();
   }
-
   if (frozen) {
     return record({
       objectLabel: currentStep || copy.frozenPlan,
@@ -1287,81 +729,54 @@ function derivePlanOrientationBase(input: PlanOrientationInput): PlanOrientation
       advancedWhere: copy.planFrozenWhere,
     });
   }
-
-  if (input.recoveredRuntime && blocked && currentStep) {
-    return record({
-      objectLabel: currentStep || copy.currentPlan,
-      state: resumed ? "working" : "blocked",
-      why: blocked,
-      primaryAction: "clear_blocker",
-      primaryActionLabel: copy.clearBlocker,
-      nextStep: currentStep ? copy.clearBlockerThenReturn(currentStep) : copy.clearThisBlocker,
-      advancedWhere: copy.planEvidenceBlockers,
-    });
-  }
-  if (input.recoveredRuntime && waitingVerify && currentStep) {
-    if (pendingEvidence > 0) {
+  if (input.recoveredRuntime && currentStep) {
+    const resumed = input.resumeState === "in_progress";
+    if (blocked) return clearBlockerRecord(resumed ? "working" : "blocked");
+    if (input.resumeState === "waiting") {
       return record({
         objectLabel: currentStep,
         state: "waiting",
         why: whyNow || copy.currentMainlineStep,
-        primaryAction: "adopt_evidence",
-        primaryActionLabel: copy.reviewEvidence,
+        primaryAction: pendingEvidence > 0 ? "adopt_evidence" : "wait",
+        primaryActionLabel: pendingEvidence > 0 ? copy.reviewEvidence : copy.wait,
         nextStep: verify[0] ? copy.thenVerify(verify[0]) : copy.confirmEvidenceThenStep,
         advancedWhere: copy.planEvidenceQueue,
       });
     }
-    return record({
-      objectLabel: currentStep,
-      state: "waiting",
-      why: whyNow || copy.currentMainlineStep,
-      primaryAction: "wait",
-      primaryActionLabel: copy.wait,
-      nextStep: verify[0] ? copy.thenVerify(verify[0]) : copy.confirmEvidenceThenStep,
-      advancedWhere: copy.planEvidenceQueue,
-    });
-  }
-  if (input.recoveredRuntime && currentStep && pendingEvidence > 0) {
-    return record({
-      objectLabel: currentStep,
-      state: "waiting",
-      why: copy.pendingEvidence(pendingEvidence),
-      primaryAction: "adopt_evidence",
-      primaryActionLabel: copy.reviewEvidence,
-      nextStep: evidenceBinding
-        ? copy.confirmEvidence(evidenceBinding)
-        : nextAfter || copy.confirmEvidenceThenStep,
-      advancedWhere: copy.planEvidenceQueue,
-    });
-  }
-  if (input.recoveredRuntime && currentStep) {
+    if (pendingEvidence > 0) {
+      return record({
+        objectLabel: currentStep,
+        state: "waiting",
+        why: copy.pendingEvidence(pendingEvidence),
+        primaryAction: "adopt_evidence",
+        primaryActionLabel: copy.reviewEvidence,
+        nextStep: evidenceBinding ? copy.confirmEvidence(evidenceBinding) : nextAfter || copy.confirmEvidenceThenStep,
+        advancedWhere: copy.planEvidenceQueue,
+      });
+    }
     return record({
       objectLabel: currentStep,
       state: resumed ? "working" : "interrupted",
       why: whyNow || copy.currentMainlineStep,
       primaryAction: "continue_step",
       primaryActionLabel: copy.continueThisStep,
-      nextStep:
-        nextAfter ||
-        (verify[0] ? copy.thenVerify(verify[0]) : copy.finishThenVerify),
+      nextStep: nextAfter || verifyNext,
       advancedWhere: copy.planRuntime,
     });
   }
 
   const firstLookNext = text(input.firstLookRecommendedNext);
-  const firstLookWhy = text(input.firstLookWhy);
   if (!input.hasFormalPlan && firstLookNext) {
     return record({
       objectLabel: copy.currentPlan,
       state: "ready",
-      why: firstLookWhy || copy.continueWithoutPlanWhy,
+      why: text(input.firstLookWhy) || copy.continueWithoutPlanWhy,
       primaryAction: "continue_without_plan",
       primaryActionLabel: copy.continueWithoutPlan,
       nextStep: firstLookNext,
       advancedWhere: copy.planFirstLook,
     });
   }
-
   if (!input.hasFormalPlan) {
     return record({
       objectLabel: copy.learningPlan,
@@ -1373,19 +788,7 @@ function derivePlanOrientationBase(input: PlanOrientationInput): PlanOrientation
       advancedWhere: copy.planEmpty,
     });
   }
-
-  if (blocked) {
-    return record({
-      objectLabel: currentStep || copy.currentPlan,
-      state: "blocked",
-      why: blocked,
-      primaryAction: "clear_blocker",
-      primaryActionLabel: copy.clearBlocker,
-      nextStep: currentStep ? copy.clearBlockerThenReturn(currentStep) : copy.clearThisBlocker,
-      advancedWhere: copy.planEvidenceBlockers,
-    });
-  }
-
+  if (blocked) return clearBlockerRecord("blocked");
   if (pendingEvidence > 0) {
     return record({
       objectLabel: currentStep || copy.reviewEvidence,
@@ -1393,24 +796,11 @@ function derivePlanOrientationBase(input: PlanOrientationInput): PlanOrientation
       why: copy.pendingEvidence(pendingEvidence),
       primaryAction: "adopt_evidence",
       primaryActionLabel: copy.reviewEvidence,
-      nextStep: evidenceBinding
-        ? copy.confirmEvidence(evidenceBinding)
-        : copy.confirmEvidenceThenStep,
+      nextStep: evidenceNext,
       advancedWhere: copy.planEvidenceQueue,
     });
   }
-
-  if (!currentStep) {
-    return record({
-      objectLabel: copy.currentPlan,
-      state: "waiting",
-      why: copy.noAuthoritativeStep,
-      primaryAction: "wait",
-      primaryActionLabel: copy.waitForStep,
-      nextStep: copy.waitRuntimeStep,
-      advancedWhere: copy.planRuntime,
-    });
-  }
+  if (!currentStep) return waitingForStep();
 
   return record({
     objectLabel: currentStep,
@@ -1418,9 +808,7 @@ function derivePlanOrientationBase(input: PlanOrientationInput): PlanOrientation
     why: whyNow || copy.currentMainlineStep,
     primaryAction: "continue_step",
     primaryActionLabel: copy.continueThisStep,
-    nextStep:
-      nextAfter ||
-      (verify[0] ? copy.thenVerify(verify[0]) : copy.finishThenVerify),
+    nextStep: nextAfter || verifyNext,
     advancedWhere: copy.planCurrentStep,
   });
 }
@@ -1446,31 +834,15 @@ export interface RecoveredPlanResumeTurn {
   whyNow?: string;
 }
 
-function resumeText(value: unknown): string {
-  return typeof value === "string" ? value.trim() : "";
-}
-
 export function buildRecoveredPlanResumeTurn(
   action: string,
   facts: RecoveredPlanRuntimeFacts | undefined,
 ): RecoveredPlanResumeTurn | undefined {
-  if (facts?.recovered !== true) {
-    return undefined;
-  }
-  if (facts.formalPlanMutation === true) {
-    return undefined;
-  }
-  if (action !== "continue_step" && action !== "clear_blocker") {
-    return undefined;
-  }
-  const currentStep = resumeText(facts.currentStep);
-  const currentStepId = resumeText(facts.currentStepId);
-  const blockedReason = resumeText(facts.blockedReason);
-  const whyNow = resumeText(facts.whyNow);
-  if (action === "continue_step" && !currentStep) {
-    return undefined;
-  }
-  if (action === "clear_blocker" && !blockedReason) {
+  if (facts?.recovered !== true || facts.formalPlanMutation === true) return undefined;
+  if (action !== "continue_step" && action !== "clear_blocker") return undefined;
+  const currentStep = text(facts.currentStep);
+  const blockedReason = text(facts.blockedReason);
+  if ((action === "continue_step" && !currentStep) || (action === "clear_blocker" && !blockedReason)) {
     return undefined;
   }
   return {
@@ -1478,51 +850,37 @@ export function buildRecoveredPlanResumeTurn(
     recovered: true,
     formalPlanMutation: false,
     currentStep: currentStep || undefined,
-    currentStepId: currentStepId || undefined,
+    currentStepId: text(facts.currentStepId) || undefined,
     blockedReason: blockedReason || undefined,
-    whyNow: whyNow || undefined,
+    whyNow: text(facts.whyNow) || undefined,
   };
 }
 
 export function normalizeRecoveredPlanResumeTurn(value: unknown): RecoveredPlanResumeTurn | undefined {
-  if (!value || typeof value !== "object") {
-    return undefined;
-  }
+  if (!value || typeof value !== "object") return undefined;
   const row = value as Record<string, unknown>;
-  return buildRecoveredPlanResumeTurn(
-    resumeText(row.action),
-    {
-      recovered: row.recovered === true,
-      formalPlanMutation:
-        row.formalPlanMutation === true || row.formal_plan_mutation === true,
-      currentStep: resumeText(row.currentStep ?? row.current_step) || undefined,
-      currentStepId: resumeText(row.currentStepId ?? row.current_step_id) || undefined,
-      blockedReason: resumeText(row.blockedReason ?? row.blocked_reason) || undefined,
-      whyNow: resumeText(row.whyNow ?? row.why_now) || undefined,
-    },
-  );
+  return buildRecoveredPlanResumeTurn(text(row.action), {
+    recovered: row.recovered === true,
+    formalPlanMutation: row.formalPlanMutation === true || row.formal_plan_mutation === true,
+    currentStep: text(row.currentStep ?? row.current_step) || undefined,
+    currentStepId: text(row.currentStepId ?? row.current_step_id) || undefined,
+    blockedReason: text(row.blockedReason ?? row.blocked_reason) || undefined,
+    whyNow: text(row.whyNow ?? row.why_now) || undefined,
+  });
 }
 
-export function recoveredPlanResumeMessage(
-  turn: RecoveredPlanResumeTurn,
-  language?: string,
-): string {
+export function recoveredPlanResumeMessage(turn: RecoveredPlanResumeTurn, language?: string): string {
   const zh = (language ?? "").toLowerCase().startsWith("zh");
   if (turn.action === "clear_blocker") {
-    const blocker = turn.blockedReason ?? "";
     const step = turn.currentStep
-      ? zh
-        ? ` 对应步骤：${turn.currentStep}。`
-        : ` Current step: ${turn.currentStep}.`
+      ? zh ? ` 对应步骤：${turn.currentStep}。` : ` Current step: ${turn.currentStep}.`
       : "";
     return zh
-      ? `继续处理当前卡点：${blocker}。${step}`.trim()
-      : `Help me clear this blocker: ${blocker}.${step}`;
+      ? `继续处理当前卡点：${turn.blockedReason ?? ""}。${step}`.trim()
+      : `Help me clear this blocker: ${turn.blockedReason ?? ""}.${step}`;
   }
   const why = turn.whyNow
-    ? zh
-      ? ` 为什么现在：${turn.whyNow}。`
-      : ` Why now: ${turn.whyNow}.`
+    ? zh ? ` 为什么现在：${turn.whyNow}。` : ` Why now: ${turn.whyNow}.`
     : "";
   return zh
     ? `继续当前步骤：${turn.currentStep}。${why}`.trim()

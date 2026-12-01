@@ -958,7 +958,7 @@ export function useLibraryResourceController({
         const reason = error instanceof Error ? error.message : String(error);
         return {
           ok: false,
-          message: reason.replace("[[trainer-resource-failure]]", "").trim(),
+          message: reason.trim(),
         };
       }
       if (!landed) {
@@ -978,7 +978,7 @@ export function useLibraryResourceController({
                 : String(operationRejected ?? "");
             return {
               ok: false,
-              message: reason.replace("[[trainer-resource-failure]]", "").trim(),
+              message: reason.trim(),
             };
           }
           const refreshed = await waitForCapturedResource(url, new Set(), 2_000);
@@ -1304,7 +1304,7 @@ export function useLibraryResourceController({
         const reason = error instanceof Error ? error.message : String(error);
         return {
           ok: false,
-          message: reason.replace("[[trainer-resource-failure]]", "").trim(),
+          message: reason.trim(),
         };
       }
       if (!confirmed) {
@@ -1381,7 +1381,6 @@ export function useLibraryResourceController({
         await exportWait.done;
         const landedMessage = exportWait
           .statusMessage()
-          .replace("[[trainer-resource-failure]]", "")
           .trim();
         exportWait.settle();
         return { ok: true, requested: true, message: landedMessage, resourceId };
@@ -1390,7 +1389,7 @@ export function useLibraryResourceController({
         const reason = error instanceof Error ? error.message : String(error);
         return {
           ok: false,
-          message: reason.replace("[[trainer-resource-failure]]", "").trim(),
+          message: reason.trim(),
         };
       }
     },

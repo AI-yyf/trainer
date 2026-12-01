@@ -1,6 +1,5 @@
 import type { CommandContext } from '../core/commandContext';
 import type { CommandExecutionResult, StageMaterialItem } from '../core/types';
-import { COMMAND_IDS } from '../core/constants';
 import { normalizeStageMaterials } from '../../../shared/src/stageMaterials';
 import { getRuntimeWorkspaceId } from './workspaceContext';
 
@@ -55,5 +54,3 @@ export async function generateStageMaterialCommand(
     await context.workbench.postMessage({ type: 'stageMaterials/settled', payload: { workspaceId, planId, stageId } });
   }
 }
-
-export const stageMaterialCommandIds = [COMMAND_IDS.stageMaterialGenerate];

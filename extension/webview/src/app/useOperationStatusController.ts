@@ -51,9 +51,7 @@ export function useOperationStatusController(): OperationStatusController {
 
   const setOperationMessage = useCallback(
     (message?: OperationMessage, surface?: OperationMessageSurface) => {
-      // Resolve the scope on the raw text (sanitization rewrites markers), then
-      // hand the explicit surface to the store together with the message.
-      const resolvedSurface = resolveOperationMessageSurface(message?.message, surface);
+      const resolvedSurface = resolveOperationMessageSurface(message, surface);
       useWorkbenchState.getState().setOperationMessage(
         message ? sanitizeOperationFailureMessage(message, composerLanguage) : undefined,
         resolvedSurface,

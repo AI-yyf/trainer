@@ -1,4 +1,5 @@
 import {
+  memo,
   useCallback,
   useEffect,
   useMemo,
@@ -42,6 +43,7 @@ export interface ComposerSecondaryAction {
   tone?: "accent" | "ghost";
   type?: "button" | "submit";
   onClick?: () => void;
+  render?: (disabled: boolean) => ReactNode;
 }
 
 export interface ComposerModeControl {
@@ -211,7 +213,7 @@ const COMPOSER_STEER_HINT_COPY: Record<ComposerLanguage, string> = {
   "pt-BR": "Resposta em andamento — enviar agora a reorienta",
 };
 
-export function CoachComposer({
+export const CoachComposer = memo(function CoachComposer({
   value,
   onChange,
   onSubmit,
@@ -1381,7 +1383,9 @@ export function CoachComposer({
           {hasSecondaryActions ? (
             <div className="composer__buttons">
               {resolvedSecondaryActions.map((action) => (
-                action.compact && action.icon ? (
+                action.render ? (
+                  action.render(Boolean(action.disabled || areActionsDisabled))
+                ) : action.compact && action.icon ? (
                   <ComposerIconButton
                     key={action.id}
                     active={action.tone === "accent"}
@@ -1489,4 +1493,4 @@ export function CoachComposer({
       </div>
     </form>
   );
-}
+});

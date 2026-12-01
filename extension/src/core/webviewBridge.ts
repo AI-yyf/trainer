@@ -1,12 +1,13 @@
 import * as vscode from 'vscode';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import type { WebviewOperationIdentity, WebviewOperationPhase, WebviewSyncCursor } from '../../../shared/src/webviewSync';
-import { TRAINER_OPERATION_COMPLETED_MARKER } from '../../../shared/src/protocol';
+import type { TrainerOperationMessage, TrainerResourceOperationKind } from '../../../shared/src/protocol';
 
 import { COMMAND_IDS, TRAINER_SIDEBAR_VIEW_ID } from './constants';
 import { buildWorkbenchHtml } from './webviewContent';
 import type { CommandRegistry } from './commandRegistry';
 import type {
+  CommandExecutionResult,
   ResourceTrainingHandoffResult,
   TrainerHostState,
   TrainerWebviewMessage,
@@ -56,8 +57,11 @@ const TRAINING_PERSISTENCE_COMMAND_IDS = new Set<string>([
   COMMAND_IDS.trainingCardStatusTransition,
 ]);
 
-export function resourceOperationStatusMessage(commandId: string, payload: unknown, message: string): string {
-  const kind =
+export function resourceOperationMeta(
+  commandId: string,
+  payload: unknown,
+): TrainerOperationMessage['resourceOperation'] {
+  const kind: TrainerResourceOperationKind | undefined =
     commandId === COMMAND_IDS.uploadResource
       ? 'upload'
       : commandId === COMMAND_IDS.saveResearchBrief
@@ -82,7 +86,7 @@ export function resourceOperationStatusMessage(commandId: string, payload: unkno
             ? 'search'
             : undefined;
   if (!kind || !payload || typeof payload !== 'object') {
-    return message;
+    return undefined;
   }
   const payloadRecord = payload as Record<string, unknown>;
   const requestId =
@@ -91,10 +95,36 @@ export function resourceOperationStatusMessage(commandId: string, payload: unkno
         payloadRecord[RESOURCE_OPERATION_REQUEST_ID_KEY]
       : payloadRecord[RESOURCE_OPERATION_REQUEST_ID_KEY];
   const normalizedRequestId = typeof requestId === 'string' ? requestId.trim() : '';
-  if (!/^[a-z0-9-]{1,96}$/i.test(normalizedRequestId)) {
-    return message;
-  }
-  return `[[trainer-resource-operation:${kind}:${normalizedRequestId}]] ${message}`;
+  return /^[a-z0-9-]{1,96}$/i.test(normalizedRequestId)
+    ? { kind, requestId: normalizedRequestId }
+    : undefined;
+}
+
+export function operationStatusFromCommandResult(
+  commandId: string,
+  payload: unknown,
+  result: CommandExecutionResult,
+) {
+  const resourceOperation = resourceOperationMeta(commandId, payload);
+  const message = result.message ?? '';
+  const code = result.code ?? (result.message === undefined && result.ok ? 'operation_completed' : undefined);
+  return toOperationStatus(
+    result.ok,
+    message,
+    result.providerTest,
+    captureReceipt(commandId, result.data),
+    resourceVersionResults(commandId, result.data),
+    {
+      ...(code ? { code } : {}),
+      ...(result.curated ? { curated: true } : {}),
+      ...(result.currentRevision !== undefined ? { currentRevision: result.currentRevision } : {}),
+      ...(result.gateKind ? { gateKind: result.gateKind } : {}),
+      ...(resourceOperation ? { resourceOperation } : {}),
+      ...(result.learningFeedbackRequestId
+        ? { learningFeedbackRequestId: result.learningFeedbackRequestId }
+        : {}),
+    },
+  );
 }
 
 function shouldDeliverOperationStatus(
@@ -599,7 +629,7 @@ export class WorkbenchSidebarController
       }
       await this.deliverMessage({ type: 'operation/status', operation: identity,
         scope: { ...identity, messageId: '' },
-        payload: { tone: 'error', message: '[[trainer-operation-scope-changed]]' },
+        payload: { tone: 'error', code: 'operation_scope_changed', message: '' },
       });
       await this.syncState({ forceFull: true });
       return;
@@ -777,15 +807,7 @@ export class WorkbenchSidebarController
           }
           if (shouldDeliverOperationStatus(command.commandId, result)) {
             await this.postMessage(
-              toOperationStatus(
-                result.ok,
-                resourceOperationStatusMessage(
-                  command.commandId,
-                  command.payload,
-                  result.message ?? TRAINER_OPERATION_COMPLETED_MARKER,
-                ),
-                result.providerTest,
-              ),
+              operationStatusFromCommandResult(command.commandId, command.payload, result),
             );
           }
           return;
@@ -798,32 +820,14 @@ export class WorkbenchSidebarController
           });
           if (shouldDeliverOperationStatus(command.commandId, result)) {
             await this.postMessage(
-              toOperationStatus(
-                result.ok,
-                resourceOperationStatusMessage(
-                  command.commandId,
-                  command.payload,
-                  result.message ?? TRAINER_OPERATION_COMPLETED_MARKER,
-                ),
-                result.providerTest,
-              ),
+              operationStatusFromCommandResult(command.commandId, command.payload, result),
             );
           }
           return;
         }
         if (shouldDeliverOperationStatus(command.commandId, result)) {
           await this.postMessage(
-            toOperationStatus(
-              result.ok,
-              resourceOperationStatusMessage(
-                command.commandId,
-                command.payload,
-                result.message ?? TRAINER_OPERATION_COMPLETED_MARKER,
-              ),
-              result.providerTest,
-              captureReceipt(command.commandId, result.data),
-              resourceVersionResults(command.commandId, result.data),
-            ),
+            operationStatusFromCommandResult(command.commandId, command.payload, result),
           );
         }
         // Speed-test latency rows are data, not an operation status message:
@@ -894,26 +898,18 @@ export class WorkbenchSidebarController
             },
           });
           await this.postMessage(
-            toOperationStatus(
-              false,
-              resourceOperationStatusMessage(
-                command.commandId,
-                command.payload,
-                'Trainer could not complete this action. Try again.',
-              ),
-            ),
+            operationStatusFromCommandResult(command.commandId, command.payload, {
+              ok: false,
+              message: 'Trainer could not complete this action. Try again.',
+            }),
           );
           return;
         }
         await this.postMessage(
-          toOperationStatus(
-            false,
-            resourceOperationStatusMessage(
-              command.commandId,
-              command.payload,
-              'Trainer could not complete this action. Try again.',
-            ),
-          ),
+          operationStatusFromCommandResult(command.commandId, command.payload, {
+            ok: false,
+            message: 'Trainer could not complete this action. Try again.',
+          }),
         );
         await this.syncState();
       }

@@ -1581,15 +1581,24 @@ export function createChromeSidePanelTransport(
     ok: boolean,
     message: string,
   ): void => {
-    const tagged = operationId
-      ? `[[trainer-resource-operation:${operationKind}:${operationId}]] ${message}`
-      : message;
-    if (tagged) {
-      emitHostMessage({
-        type: "operation/status",
-        payload: { tone: ok ? "success" : "error", message: tagged },
-      });
+    if (!message && !operationId) {
+      return;
     }
+    emitHostMessage({
+      type: "operation/status",
+      payload: {
+        tone: ok ? "success" : "error",
+        message,
+        ...(operationId
+          ? {
+              resourceOperation: {
+                kind: operationKind as import("../../../../shared/src/protocol").TrainerResourceOperationKind,
+                requestId: operationId,
+              },
+            }
+          : {}),
+      },
+    });
   };
 
   const answerLibraryFolders = (
@@ -1707,7 +1716,8 @@ export function createChromeSidePanelTransport(
           type: "operation/status",
           payload: {
             tone,
-            message: `[[trainer-resource-operation:search:${operationId}]] ${message}`,
+            message,
+            resourceOperation: { kind: "search", requestId: operationId },
           },
         });
       };
@@ -2014,9 +2024,8 @@ export function createChromeSidePanelTransport(
           type: "operation/status",
           payload: {
             tone: ok ? "success" : "error",
-            message: `[[trainer-resource-operation:capture:${operationId}]] ${
-              String(captureOutcome.message ?? (ok ? "Captured" : "Capture failed"))
-            }`,
+            message: String(captureOutcome.message ?? (ok ? "Captured" : "Capture failed")),
+            resourceOperation: { kind: "capture", requestId: operationId },
           },
         });
       }

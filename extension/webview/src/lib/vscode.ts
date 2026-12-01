@@ -183,6 +183,35 @@ const hostMessageSchema = z.discriminatedUnion("type", [
     payload: z.object({
       tone: z.enum(["info", "success", "error"]),
       message: z.string(),
+      code: z.enum([
+        "operation_completed",
+        "operation_scope_changed",
+        "plan_revision_conflict",
+        "live_plan_task_gate",
+        "training_card_generation_failed",
+        "training_verification_target_mismatch",
+        "attestation_undelivered",
+      ]).optional(),
+      curated: z.boolean().optional(),
+      currentRevision: z.string().optional(),
+      gateKind: z.enum(["no_live", "leftover"]).optional(),
+      resourceOperation: z.object({
+        kind: z.enum([
+          "delete",
+          "restore",
+          "search",
+          "index",
+          "upload",
+          "save-research-brief",
+          "capture",
+          "link-learning",
+          "check-versions",
+          "organize",
+          "export",
+        ]),
+        requestId: z.string(),
+      }).optional(),
+      learningFeedbackRequestId: z.string().optional(),
       openInVsCode: z.string().optional(),
       phase: z.string().optional(),
       surface: z.enum(["global", "stream"]).optional(),
@@ -469,7 +498,7 @@ const DEFAULT_COACH_DEFAULTS: CoachDefaults = {
 };
 
 export function getInjectedBootstrapState<T>(): T | undefined {
-  return window.__TRAINER_BOOTSTRAP__ as T | undefined;
+  return typeof window !== "undefined" ? (window.__TRAINER_BOOTSTRAP__ as T | undefined) : undefined;
 }
 
 export function getPersistedState():
@@ -485,7 +514,7 @@ export function setPersistedState(state: PersistedWorkbenchState): void {
 }
 
 export function persistBrowserPreviewProviderConfig(providerConfig: unknown): void {
-  if (!window.__TRAINER_BROWSER_PREVIEW__ || !window.__TRAINER_PREVIEW_STORAGE_KEY__) {
+  if (typeof window === "undefined" || !window.__TRAINER_BROWSER_PREVIEW__ || !window.__TRAINER_PREVIEW_STORAGE_KEY__) {
     return;
   }
   const safeProviderConfig = stripProviderSnapshotSecrets(providerConfig);
@@ -664,76 +693,6 @@ export function requestLocalUsageInsights(windowDays: number): Promise<LocalUsag
       postMessage({ type: "command/execute", payload: {
         commandId: trainerCommands.refreshLocalUsage, payload: { requestId, windowDays },
       } });
-    } catch (error) {
-      window.clearTimeout(timeoutId);
-      unsubscribe();
-      reject(error);
-    }
-  });
-}
-
-
-
-/** Types for the Resources project-details graph panel (GET /project/summary). */
-export interface ProjectStructureModule {
-  module: string;
-  file_count: number;
-  symbol_count: number;
-  languages?: string[];
-}
-
-export interface ProjectStructureAnalysis {
-  provider: string;
-  available: boolean;
-  reason: string;
-  confidence: string;
-  edge_count: number;
-}
-
-export interface ProjectStructure {
-  resource_id?: string | null;
-  commit_sha?: string | null;
-  branch?: string | null;
-  file_count: number;
-  symbol_count: number;
-  module_count: number;
-  modules: ProjectStructureModule[];
-  entry_points: string[];
-  callgraph: { edge_count: number; unresolved_caller_count: number };
-  analysis: ProjectStructureAnalysis[];
-  limitations: string[];
-}
-
-/**
- * Ask the host for one imported project's structure (module map, entry
- * points, call-graph counts, analysis providers). Read-only; the host
- * proxies GET /project/summary and the sidecar does the analysis.
- */
-export function requestProjectStructure(
-  workspaceId: string,
-  resourceId: string,
-): Promise<ProjectStructure> {
-  const requestId = `project-structure-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
-  return new Promise((resolve, reject) => {
-    const unsubscribe = subscribeToHostMessages((message) => {
-      if (message.type !== "resource/projectStructure" || message.payload.requestId !== requestId) return;
-      window.clearTimeout(timeoutId);
-      unsubscribe();
-      if (message.payload.ok && message.payload.structure) resolve(message.payload.structure as ProjectStructure);
-      else reject(new Error(message.payload.message ?? "Project structure is unavailable."));
-    });
-    const timeoutId = window.setTimeout(() => {
-      unsubscribe();
-      reject(new Error("Project structure timed out. Please retry."));
-    }, 20_000);
-    try {
-      postMessage({
-        type: "command/execute",
-        payload: {
-          commandId: trainerCommands.projectStructure,
-          payload: { requestId, workspaceId, resourceId },
-        },
-      });
     } catch (error) {
       window.clearTimeout(timeoutId);
       unsubscribe();

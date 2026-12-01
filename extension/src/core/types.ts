@@ -159,6 +159,10 @@ import type {
   WorkspaceUnderstandingSnapshot,
 } from '../../../shared/src/models';
 import type {
+  TrainerOperationCode,
+  TrainerResourceOperationKind,
+} from '../../../shared/src/protocol';
+import type {
   WebviewOperationIdentity,
   WebviewOperationPhase,
   WebviewSyncAck,
@@ -506,6 +510,11 @@ export interface CommandExecutionResult<T = unknown> {
   ok: boolean;
   cancelled?: boolean;
   message?: string;
+  code?: TrainerOperationCode;
+  curated?: boolean;
+  currentRevision?: string;
+  gateKind?: 'no_live' | 'leftover';
+  learningFeedbackRequestId?: string;
   surfaced?: boolean;
   data?: T;
   providerTest?: ProviderTestOutcomeSummary;
@@ -886,6 +895,12 @@ type HostMessageBody =
       payload: {
         tone: 'info' | 'success' | 'error';
         message: string;
+        code?: TrainerOperationCode;
+        curated?: boolean;
+        currentRevision?: string;
+        gateKind?: 'no_live' | 'leftover';
+        resourceOperation?: { kind: TrainerResourceOperationKind; requestId: string };
+        learningFeedbackRequestId?: string;
         phase?: string;
         surface?: 'global' | 'stream';
         providerTest?: ProviderTestOutcomeSummary;

@@ -597,10 +597,7 @@ function operationBannerState(
 ): { operationMessage: OperationMessage | undefined; operationMessageSurface: OperationMessageSurface } {
   return {
     operationMessage,
-    // The caller may have resolved the scope from the RAW text (sanitization
-    // rewrites trainer markers into localized copy); an explicit scope wins,
-    // and marker detection still governs the message itself.
-    operationMessageSurface: resolveOperationMessageSurface(operationMessage?.message, surface),
+    operationMessageSurface: resolveOperationMessageSurface(operationMessage, surface),
   };
 }
 

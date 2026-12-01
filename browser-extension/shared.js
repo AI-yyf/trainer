@@ -153,24 +153,10 @@
 
   const COPY = {
     zh: {
-      askPanelHeading: '问 Trainer',
-      askPanelPageLabel: '当前网页',
-      askPanelQuestionPlaceholder: '想问什么？例如：解释这一段。',
-      askPanelSelectionHint: '提问时会一并读取页面上的选中文本。',
-      askPanelSend: '问 Trainer',
-      askPanelBusy: '正在送入 Trainer…',
       askPanelPageChanged: '网页已切换。请核对当前网页后再提问。',
-      askPanelUnavailable: '暂时无法送入 Trainer。请再试一次。',
       appTitle: 'Trainer 采集',
-      checking: '正在检查…',
-      detecting: '正在探测本机 Trainer…',
-      detected: '找到 Trainer：{url}',
-      detectFailed: '未找到本机 Trainer。请先在 VS Code 中打开 Trainer，然后重试。',
-      detectAgain: '重新探测',
       needsPair: '需要先配对',
-      pairHeading: '配对',
       connectHeading: '连接 Trainer',
-      pairCodeLabel: '配对码',
       pairCodePlaceholder: '6 位配对码',
       autoReconnectAction: '一键自动连接',
       pairCodeHint: '在 VS Code 的 Trainer 设置中点击「一键启动适配浏览器」或「安装浏览器扩展」，即可通过预置单次握手自动连接，无需输入配对码。',
@@ -178,12 +164,8 @@
       pairInvalidCode: '配对码应为 6 位数字。',
       pairCodeRejected: '配对码不正确或已过期。',
       pairTransport: '无法连接 Trainer，请确认 VS Code 中的 Trainer 正在运行。',
-      pairQueueWaiting: '已有 {count} 条采集在本地排队，配对后将自动投递；也可在 Trainer 资料库查看。',
       pairSuccess: '配对成功',
-      pairedAs: '已连接 · {workspace}',
-      libraryCountLabel: '资料库 {count} 条',
       pairRevoke: '撤销配对',
-      pairAgain: '重新配对',
       pairRevokeHint: '撤销配对会清空本机凭证、待投递队列与本地采集记录，确定吗？',
       pairRevokeDone: '已撤销配对',
       pairRevokeLocalOnly: '已在本地撤销；未能通知 Trainer（可能已离线）。',
@@ -193,96 +175,17 @@
       captureDestination: '收录到 {name}',
       captureDestinationLocked: '收录到 {name} · 已锁定',
       capturePage: '将当前页面加入资料库',      
-      scanQr: '读取二维码',
-      
-      
-      
-      
-      
-      
-      
-      
-      
-      
-      
-      
-      
-      
-      
-      
-      
-      
-      
-      
-      
-      
-      
-      
-      
-      
-      
-      
-      
-      
-      
-      
-      
-      
-      
-      
-      
-      
-      
-      
-      
-      
-      
-      
-      
-      
-      
-      
-      
-      
-      
-      
-      
-      
-      
-      
-      
-      
-      
-      
-      
-      
-      
-      
-      
-      
       captureBusy: '正在添加…',
-      queueHeading: '待投递',
-      queueCount: '{count} 条等待投递',
-      queueRetry: '立即重试',
-      queueFlushing: '正在投递…',
       queueFlushed: '已投递 {count} 条',
       queueNothing: '没有可投递的采集。',
       queueOffline: 'Trainer 仍不可达，稍后会自动重试。',
       queueUnpaired: '尚未配对，无法投递。',
       queueEmpty: '没有待投递的采集。',
       autoConnecting: '正在连接本地 Trainer…',
-      autoConnected: '已连接',
-      autoRetry: '重试连接',
       autoPairFailed: '未找到正在运行的 Trainer',
-      autoDisconnected: '已断开',
-      autoOfflineHint: '现在采集也会自动排队，Trainer 启动后送达。',
       coachQueued: '已排队，Trainer 启动后自动送入输入框（{count} 条待投递）',
       coachQueueFull: '待投递队列已满（100 条），请先打开 Trainer 完成投递。',
       queueWorkspaceChanged: '这条记录属于另一个工作区，已保留但不会投递到当前项目。',
-      queueDraftLabel: '划词',
-      historyHeading: '最近采集',
-      historyEmpty: '还没有采集记录。',
-      openInTrainer: '在 Trainer 中打开',
       statusOk: '成功',
       statusDuplicated: '已在资料库',
       statusQueued: '待投递',
@@ -300,7 +203,6 @@
       captureDuplicateQueued: '已在待投递队列：{title}',
       captureQueued: 'Trainer 未能完成采集，已排队（{count} 条待投递）',
       captureFailed: '添加失败：{message}',
-      captureUnpaired: '请先点击拓展图标完成配对，再加入资料库。',
       captureNoUrl: '该条目没有可采集的 http/https 地址。',
       captureGithubNeedsRepo: 'GitHub 采集需要仓库地址（github.com/<owner>/<repo>）。',
       coachSent: '已送入 Trainer 输入框（未发送）',
@@ -321,13 +223,6 @@
       notifyDraftTitle: 'Trainer 教练',
       notifyQueueDoneTitle: 'Trainer 待投递完成',
       pdfButton: '加入 Trainer',
-      pdfTitle: '将这篇 PDF 加入 Trainer 资料库',
-      pdfWorking: '添加中…',
-      pdfDone: '已加入资料库',
-      pdfDuplicate: '已在资料库',
-      pdfQueued: '已排队',
-      pdfNeedsPair: '请先配对',
-      pdfFailed: '失败，点击重试',
       // Download-to-project-folder entries (task 二).
       downloadHeading: '下载到资料库',
       downloadLabel: '目标文件夹',
@@ -352,24 +247,10 @@
       queueAttempts: '已尝试 {count} 次'
     },
     en: {
-      askPanelHeading: 'Ask Trainer',
-      askPanelPageLabel: 'Current page',
-      askPanelQuestionPlaceholder: 'What do you want to ask? e.g. explain this part.',
-      askPanelSelectionHint: 'Asking also reads the text you selected on the page.',
-      askPanelSend: 'Ask Trainer',
-      askPanelBusy: 'Sending to Trainer…',
       askPanelPageChanged: 'The page changed. Review the current page, then ask again.',
-      askPanelUnavailable: 'Could not reach Trainer. Try again.',
       appTitle: 'Trainer Capture',
-      checking: 'Checking…',
-      detecting: 'Looking for Trainer on this machine…',
-      detected: 'Found Trainer at {url}',
-      detectFailed: 'Trainer was not found. Open Trainer in VS Code, then try again.',
-      detectAgain: 'Detect again',
       needsPair: 'Pairing required',
-      pairHeading: 'Pairing',
       connectHeading: 'Connect to Trainer',
-      pairCodeLabel: 'Pairing code',
       pairCodePlaceholder: '6-digit code',
       autoReconnectAction: 'Connect automatically',
       pairCodeHint: 'In VS Code Trainer Settings, click Launch Trainer Browser or Install Browser Extension to connect automatically via a pre-seeded handshake — no code needed.',
@@ -377,12 +258,8 @@
       pairInvalidCode: 'The pairing code must be 6 digits.',
       pairCodeRejected: 'That pairing code is wrong or has expired.',
       pairTransport: 'Trainer is unreachable. Make sure Trainer is running in VS Code.',
-      pairQueueWaiting: '{count} captures are queued locally; they deliver automatically once paired, or open Trainer\'s library to review them.',
       pairSuccess: 'Paired',
-      pairedAs: 'Connected · {workspace}',
-      libraryCountLabel: '{count} items in the library',
       pairRevoke: 'Revoke pairing',
-      pairAgain: 'Pair again',
       pairRevokeHint: 'Revoking clears the local credential, the pending queue and the local capture records. Continue?',
       pairRevokeDone: 'Pairing revoked',
       pairRevokeLocalOnly: 'Revoked locally; Trainer could not be notified (probably offline).',
@@ -392,44 +269,17 @@
       captureDestination: 'Goes to {name}',
       captureDestinationLocked: 'Goes to {name} · locked',
       capturePage: 'Add this page to the library',
-      scanQr: 'Read the QR code',
-      
-      
-      
-      
-      
-      
-      
-      
-      
-      
-      
-      
-      
-      
       captureBusy: 'Adding…',
-      queueHeading: 'Pending delivery',
-      queueCount: '{count} waiting to be delivered',
-      queueRetry: 'Retry now',
-      queueFlushing: 'Delivering…',
       queueFlushed: 'Delivered {count} item(s)',
       queueNothing: 'Nothing to deliver.',
       queueOffline: 'Trainer is still unreachable; retrying automatically.',
       queueUnpaired: 'Not paired yet, nothing can be delivered.',
       queueEmpty: 'Nothing waiting to be delivered.',
       autoConnecting: 'Connecting to local Trainer…',
-      autoConnected: 'Connected',
-      autoRetry: 'Retry connection',
       autoPairFailed: 'Trainer is not running yet',
-      autoDisconnected: 'Disconnected',
-      autoOfflineHint: 'Captures are queued automatically and delivered when Trainer starts.',
       coachQueued: 'Queued — it will prefill the coach composer when Trainer starts ({count} pending)',
       coachQueueFull: 'The pending queue is full (100). Open Trainer and let it deliver first.',
       queueWorkspaceChanged: 'This item belongs to another workspace. It is kept but will not be delivered to the current project.',
-      queueDraftLabel: 'Selection',
-      historyHeading: 'Recent captures',
-      historyEmpty: 'No captures yet.',
-      openInTrainer: 'Open in Trainer',
       statusOk: 'Added',
       statusDuplicated: 'Already in library',
       statusQueued: 'Queued',
@@ -447,7 +297,6 @@
       captureDuplicateQueued: 'Already queued for delivery: {title}',
       captureQueued: 'Trainer could not finish the capture; queued ({count} pending)',
       captureFailed: 'Capture failed: {message}',
-      captureUnpaired: 'Pair the extension first (click the toolbar icon), then capture.',
       captureNoUrl: 'This entry has no http/https address to capture.',
       captureGithubNeedsRepo: 'Capturing GitHub needs a repository URL (github.com/<owner>/<repo>).',
       coachSent: 'Sent to the Trainer composer (not sent yet)',
@@ -468,13 +317,6 @@
       notifyDraftTitle: 'Trainer coach',
       notifyQueueDoneTitle: 'Trainer queue delivered',
       pdfButton: 'Add to Trainer',
-      pdfTitle: 'Add this PDF to the Trainer library',
-      pdfWorking: 'Adding…',
-      pdfDone: 'Added to library',
-      pdfDuplicate: 'Already in library',
-      pdfQueued: 'Queued',
-      pdfNeedsPair: 'Pair first',
-      pdfFailed: 'Failed — click to retry',
       // Download-to-project-folder entries (task 二).
       downloadHeading: 'Download to library',
       downloadLabel: 'Target folder',
@@ -499,24 +341,10 @@
       queueAttempts: 'Attempts: {count}'
     },
     es: {
-      askPanelHeading: 'Pregunta a Trainer',
-      askPanelPageLabel: 'Página actual',
-      askPanelQuestionPlaceholder: '¿Qué quieres preguntar? P. ej., explica este fragmento.',
-      askPanelSelectionHint: 'Al preguntar también se lee el texto seleccionado en la página.',
-      askPanelSend: 'Preguntar',
-      askPanelBusy: 'Enviando a Trainer…',
       askPanelPageChanged: 'La página ha cambiado. Revísala y vuelve a preguntar.',
-      askPanelUnavailable: 'No se pudo conectar con Trainer. Inténtalo de nuevo.',
       appTitle: 'Captura de Trainer',
-      checking: 'Comprobando…',
-      detecting: 'Buscando Trainer en este equipo…',
-      detected: 'Trainer encontrado en {url}',
-      detectFailed: 'No se encontró Trainer. Abre Trainer en VS Code y vuelve a intentarlo.',
-      detectAgain: 'Volver a buscar',
       needsPair: 'Se requiere emparejamiento',
-      pairHeading: 'Emparejamiento',
       connectHeading: 'Conectar con Trainer',
-      pairCodeLabel: 'Código de emparejamiento',
       pairCodePlaceholder: 'Código de 6 dígitos',
       autoReconnectAction: 'Conectar automáticamente',
       pairCodeHint: 'En Ajustes de Trainer en VS Code, pulsa Abrir navegador adaptado o Instalar extensión para conectar automáticamente sin código.',
@@ -524,12 +352,8 @@
       pairInvalidCode: 'El código de emparejamiento debe tener 6 dígitos.',
       pairCodeRejected: 'Ese código de emparejamiento es incorrecto o ha caducado.',
       pairTransport: 'No se puede conectar con Trainer. Comprueba que Trainer esté en ejecución en VS Code.',
-      pairQueueWaiting: 'Hay {count} capturas en cola local; se entregarán al emparejar, o abre la biblioteca de Trainer para revisarlas.',
       pairSuccess: 'Emparejado',
-      pairedAs: 'Conectado · {workspace}',
-      libraryCountLabel: '{count} elementos en la biblioteca',
       pairRevoke: 'Anular emparejamiento',
-      pairAgain: 'Volver a emparejar',
       pairRevokeHint: 'Anular el emparejamiento borra la credencial local, la cola de entrega y los registros de captura locales. ¿Continuar?',
       pairRevokeDone: 'Emparejamiento anulado',
       pairRevokeLocalOnly: 'Anulado localmente; no se pudo avisar a Trainer (probablemente sin conexión).',
@@ -539,44 +363,17 @@
       captureDestination: 'Se guarda en {name}',
       captureDestinationLocked: 'Se guarda en {name} · fijado',
       capturePage: 'Añadir esta página a la biblioteca',
-      scanQr: 'Leer el código QR',
-      
-      
-      
-      
-      
-      
-      
-      
-      
-      
-      
-      
-      
-      
       captureBusy: 'Añadiendo…',
-      queueHeading: 'Pendientes de entrega',
-      queueCount: '{count} en espera de entrega',
-      queueRetry: 'Reintentar ahora',
-      queueFlushing: 'Entregando…',
       queueFlushed: 'Se entregaron {count} elemento(s)',
       queueNothing: 'Nada que entregar.',
       queueOffline: 'Trainer sigue inaccesible; se reintentará automáticamente.',
       queueUnpaired: 'Aún no está emparejado; no se puede entregar nada.',
       queueEmpty: 'Nada en espera de entrega.',
       autoConnecting: 'Conectando con Trainer local…',
-      autoConnected: 'Conectado',
-      autoRetry: 'Reintentar conexión',
       autoPairFailed: 'Trainer aún no está en ejecución',
-      autoDisconnected: 'Desconectado',
-      autoOfflineHint: 'Las capturas se guardan en cola y se entregan cuando Trainer inicie.',
       coachQueued: 'En cola: se enviará al compositor cuando Trainer inicie ({count} pendientes)',
       coachQueueFull: 'La cola está llena (100). Abre Trainer para entregarla primero.',
       queueWorkspaceChanged: 'Este elemento pertenece a otro espacio de trabajo. Se conserva pero no se entregará al proyecto actual.',
-      queueDraftLabel: 'Selección',
-      historyHeading: 'Capturas recientes',
-      historyEmpty: 'Aún no hay capturas.',
-      openInTrainer: 'Abrir en Trainer',
       statusOk: 'Añadido',
       statusDuplicated: 'Ya en la biblioteca',
       statusQueued: 'En cola',
@@ -594,7 +391,6 @@
       captureDuplicateQueued: 'Ya está en la cola de entrega: {title}',
       captureQueued: 'Trainer no pudo completar la captura; en cola ({count} pendientes)',
       captureFailed: 'Error al añadir: {message}',
-      captureUnpaired: 'Empareja primero la extensión (haz clic en el icono de la barra de herramientas) y luego captura.',
       captureNoUrl: 'Esta entrada no tiene una dirección http/https que capturar.',
       captureGithubNeedsRepo: 'Capturar GitHub requiere una URL de repositorio (github.com/<owner>/<repo>).',
       coachSent: 'Enviado al cuadro de entrada de Trainer (sin enviar)',
@@ -615,13 +411,6 @@
       notifyDraftTitle: 'Entrenador de Trainer',
       notifyQueueDoneTitle: 'Cola de entrega completada',
       pdfButton: 'Añadir a Trainer',
-      pdfTitle: 'Añadir este PDF a la biblioteca de Trainer',
-      pdfWorking: 'Añadiendo…',
-      pdfDone: 'Añadido a la biblioteca',
-      pdfDuplicate: 'Ya en la biblioteca',
-      pdfQueued: 'En cola',
-      pdfNeedsPair: 'Empareja primero',
-      pdfFailed: 'Error; haz clic para reintentar',
       // Download-to-project-folder entries (task 二).
       downloadHeading: 'Descargar a la biblioteca',
       downloadLabel: 'Carpeta de destino',
@@ -646,24 +435,10 @@
       queueAttempts: 'Intentos: {count}'
     },
     fr: {
-      askPanelHeading: 'Demander à Trainer',
-      askPanelPageLabel: 'Page actuelle',
-      askPanelQuestionPlaceholder: 'Que voulez-vous demander ? Ex. : expliquez ce passage.',
-      askPanelSelectionHint: 'Demander lit aussi le texte sélectionné sur la page.',
-      askPanelSend: 'Demander',
-      askPanelBusy: 'Envoi vers Trainer…',
       askPanelPageChanged: 'La page a changé. Vérifiez la page actuelle, puis posez de nouveau votre question.',
-      askPanelUnavailable: 'Trainer est inaccessible. Réessayez.',
       appTitle: 'Capture Trainer',
-      checking: 'Vérification…',
-      detecting: 'Recherche de Trainer sur cet ordinateur…',
-      detected: 'Trainer trouvé sur {url}',
-      detectFailed: 'Trainer est introuvable. Ouvrez Trainer dans VS Code, puis réessayez.',
-      detectAgain: 'Rechercher à nouveau',
       needsPair: 'Association requise',
-      pairHeading: 'Association',
       connectHeading: 'Connexion à Trainer',
-      pairCodeLabel: 'Code d’association',
       pairCodePlaceholder: 'Code à 6 chiffres',
       autoReconnectAction: 'Connecter automatiquement',
       pairCodeHint: 'Dans les réglages Trainer de VS Code, cliquez sur Lancer le navigateur adapté ou Installer l’extension pour une connexion automatique sans code.',
@@ -671,12 +446,8 @@
       pairInvalidCode: 'Le code d’association doit comporter 6 chiffres.',
       pairCodeRejected: 'Ce code d’association est incorrect ou a expiré.',
       pairTransport: 'Trainer est injoignable. Vérifiez que Trainer est bien démarré dans VS Code.',
-      pairQueueWaiting: '{count} captures en file locale ; elles seront livrées après appariement, ou ouvrez la bibliothèque de Trainer pour les consulter.',
       pairSuccess: 'Associé',
-      pairedAs: 'Connecté · {workspace}',
-      libraryCountLabel: '{count} éléments dans la bibliothèque',
       pairRevoke: 'Dissocier',
-      pairAgain: 'Associer à nouveau',
       pairRevokeHint: 'La dissociation efface l’identifiant local, la file d’attente et les captures locales. Continuer ?',
       pairRevokeDone: 'Association supprimée',
       pairRevokeLocalOnly: 'Révoqué localement ; Trainer n’a pas pu être prévenu (probablement hors ligne).',
@@ -686,44 +457,17 @@
       captureDestination: 'Vers {name}',
       captureDestinationLocked: 'Vers {name} · verrouillé',
       capturePage: 'Ajouter cette page à la bibliothèque',
-      scanQr: 'Lire le code QR',
-      
-      
-      
-      
-      
-      
-      
-      
-      
-      
-      
-      
-      
-      
       captureBusy: 'Ajout…',
-      queueHeading: 'File d’attente',
-      queueCount: '{count} en attente d’envoi',
-      queueRetry: 'Réessayer maintenant',
-      queueFlushing: 'Envoi en cours…',
       queueFlushed: '{count} élément(s) envoyé(s)',
       queueNothing: 'Rien à envoyer.',
       queueOffline: 'Trainer est toujours injoignable ; nouvelle tentative automatique.',
       queueUnpaired: 'Pas encore associé : rien ne peut être envoyé.',
       queueEmpty: 'Rien en attente d’envoi.',
       autoConnecting: 'Connexion à Trainer local…',
-      autoConnected: 'Connecté',
-      autoRetry: 'Réessayer la connexion',
       autoPairFailed: 'Trainer n’est pas encore lancé',
-      autoDisconnected: 'Déconnecté',
-      autoOfflineHint: 'Les captures sont mises en file et livrées au démarrage de Trainer.',
       coachQueued: 'En file — la sélection sera préremplie au démarrage de Trainer ({count} en attente)',
       coachQueueFull: 'La file d’attente est pleine (100). Ouvrez Trainer pour la livrer d’abord.',
       queueWorkspaceChanged: 'Cet élément appartient à un autre espace de travail. Il est conservé mais ne sera pas livré au projet actuel.',
-      queueDraftLabel: 'Sélection',
-      historyHeading: 'Captures récentes',
-      historyEmpty: 'Aucune capture pour le moment.',
-      openInTrainer: 'Ouvrir dans Trainer',
       statusOk: 'Ajouté',
       statusDuplicated: 'Déjà dans la bibliothèque',
       statusQueued: 'En attente',
@@ -741,7 +485,6 @@
       captureDuplicateQueued: 'Déjà dans la file d’envoi : {title}',
       captureQueued: 'Trainer n’a pas pu terminer la capture ; mis en attente ({count} en attente)',
       captureFailed: 'Échec de l’ajout : {message}',
-      captureUnpaired: 'Associez d’abord l’extension (cliquez sur l’icône de la barre d’outils), puis capturez.',
       captureNoUrl: 'Cette entrée n’a pas d’adresse http/https à capturer.',
       captureGithubNeedsRepo: 'La capture GitHub nécessite une URL de dépôt (github.com/<owner>/<repo>).',
       coachSent: 'Envoyé dans la zone de saisie de Trainer (pas encore envoyé)',
@@ -762,13 +505,6 @@
       notifyDraftTitle: 'Coach Trainer',
       notifyQueueDoneTitle: 'File d’attente envoyée',
       pdfButton: 'Ajouter à Trainer',
-      pdfTitle: 'Ajouter ce PDF à la bibliothèque Trainer',
-      pdfWorking: 'Ajout…',
-      pdfDone: 'Ajouté à la bibliothèque',
-      pdfDuplicate: 'Déjà dans la bibliothèque',
-      pdfQueued: 'En attente',
-      pdfNeedsPair: 'Associez d’abord',
-      pdfFailed: 'Échec — cliquez pour réessayer',
       // Download-to-project-folder entries (task 二).
       downloadHeading: 'Télécharger dans la bibliothèque',
       downloadLabel: 'Dossier de destination',
@@ -793,24 +529,10 @@
       queueAttempts: 'Tentatives : {count}'
     },
     de: {
-      askPanelHeading: 'Trainer fragen',
-      askPanelPageLabel: 'Aktuelle Seite',
-      askPanelQuestionPlaceholder: 'Was möchtest du fragen? Z. B. diesen Abschnitt erklären.',
-      askPanelSelectionHint: 'Beim Fragen wird auch der markierte Text der Seite gelesen.',
-      askPanelSend: 'Fragen',
-      askPanelBusy: 'Wird an Trainer gesendet…',
       askPanelPageChanged: 'Die Seite hat gewechselt. Prüfe die aktuelle Seite und frage erneut.',
-      askPanelUnavailable: 'Trainer ist nicht erreichbar. Versuche es erneut.',
       appTitle: 'Trainer-Erfassung',
-      checking: 'Wird geprüft…',
-      detecting: 'Trainer wird auf diesem Rechner gesucht…',
-      detected: 'Trainer gefunden unter {url}',
-      detectFailed: 'Trainer wurde nicht gefunden. Öffne Trainer in VS Code und versuche es erneut.',
-      detectAgain: 'Erneut suchen',
       needsPair: 'Kopplung erforderlich',
-      pairHeading: 'Kopplung',
       connectHeading: 'Mit Trainer verbinden',
-      pairCodeLabel: 'Kopplungscode',
       pairCodePlaceholder: '6-stelliger Code',
       autoReconnectAction: 'Automatisch verbinden',
       pairCodeHint: 'Klicke in den VS-Code-Einstellungen von Trainer auf Trainer-Browser starten oder Erweiterung installieren – die Verbindung erfolgt automatisch ohne Code.',
@@ -818,12 +540,8 @@
       pairInvalidCode: 'Der Kopplungscode muss aus 6 Ziffern bestehen.',
       pairCodeRejected: 'Dieser Kopplungscode ist falsch oder abgelaufen.',
       pairTransport: 'Trainer ist nicht erreichbar. Stelle sicher, dass Trainer in VS Code läuft.',
-      pairQueueWaiting: '{count} Aufnahmen sind lokal in der Warteschlange; sie werden nach dem Koppeln automatisch zugestellt, oder öffne die Trainer-Bibliothek.',
       pairSuccess: 'Gekoppelt',
-      pairedAs: 'Verbunden · {workspace}',
-      libraryCountLabel: '{count} Einträge in der Bibliothek',
       pairRevoke: 'Kopplung aufheben',
-      pairAgain: 'Erneut koppeln',
       pairRevokeHint: 'Beim Aufheben werden die lokale Anmeldeinformation, die Warteschlange und die lokalen Erfassungen gelöscht. Fortfahren?',
       pairRevokeDone: 'Kopplung aufgehoben',
       pairRevokeLocalOnly: 'Lokal aufgehoben; Trainer konnte nicht benachrichtigt werden (wahrscheinlich offline).',
@@ -833,44 +551,17 @@
       captureDestination: 'Nach {name}',
       captureDestinationLocked: 'Nach {name} · festgelegt',
       capturePage: 'Diese Seite zur Bibliothek hinzufügen',
-      scanQr: 'QR-Code lesen',
-      
-      
-      
-      
-      
-      
-      
-      
-      
-      
-      
-      
-      
-      
       captureBusy: 'Wird hinzugefügt…',
-      queueHeading: 'Ausstehende Übertragung',
-      queueCount: '{count} warten auf Übertragung',
-      queueRetry: 'Jetzt erneut versuchen',
-      queueFlushing: 'Wird übertragen…',
       queueFlushed: '{count} Element(e) übertragen',
       queueNothing: 'Nichts zu übertragen.',
       queueOffline: 'Trainer ist weiterhin nicht erreichbar; erneuter Versuch erfolgt automatisch.',
       queueUnpaired: 'Noch nicht gekoppelt; es kann nichts übertragen werden.',
       queueEmpty: 'Nichts wartet auf Übertragung.',
       autoConnecting: 'Verbindung zu lokalem Trainer…',
-      autoConnected: 'Verbunden',
-      autoRetry: 'Verbindung erneut versuchen',
       autoPairFailed: 'Trainer läuft noch nicht',
-      autoDisconnected: 'Getrennt',
-      autoOfflineHint: 'Aufnahmen werden automatisch eingereiht und beim Start von Trainer zugestellt.',
       coachQueued: 'Eingereiht – wird beim Start von Trainer in den Coach-Composer eingesetzt ({count} ausstehend)',
       coachQueueFull: 'Die Warteschlange ist voll (100). Öffne Trainer, um sie zuerst zuzustellen.',
       queueWorkspaceChanged: 'Dieses Element gehört zu einem anderen Arbeitsbereich. Es bleibt erhalten, wird aber nicht an das aktuelle Projekt zugestellt.',
-      queueDraftLabel: 'Auswahl',
-      historyHeading: 'Letzte Erfassungen',
-      historyEmpty: 'Noch keine Erfassungen.',
-      openInTrainer: 'In Trainer öffnen',
       statusOk: 'Hinzugefügt',
       statusDuplicated: 'Bereits in der Bibliothek',
       statusQueued: 'In Warteschlange',
@@ -888,7 +579,6 @@
       captureDuplicateQueued: 'Bereits in der Übertragungswarteschlange: {title}',
       captureQueued: 'Trainer konnte die Erfassung nicht abschließen; in Warteschlange ({count} ausstehend)',
       captureFailed: 'Hinzufügen fehlgeschlagen: {message}',
-      captureUnpaired: 'Koppele zuerst die Erweiterung (auf das Symbol in der Symbolleiste klicken) und erfasse dann.',
       captureNoUrl: 'Dieser Eintrag hat keine http/https-Adresse zum Erfassen.',
       captureGithubNeedsRepo: 'GitHub-Erfassung erfordert eine Repository-URL (github.com/<owner>/<repo>).',
       coachSent: 'In das Trainer-Eingabefeld übernommen (noch nicht gesendet)',
@@ -909,13 +599,6 @@
       notifyDraftTitle: 'Trainer-Coach',
       notifyQueueDoneTitle: 'Warteschlange übertragen',
       pdfButton: 'Zu Trainer hinzufügen',
-      pdfTitle: 'Dieses PDF zur Trainer-Bibliothek hinzufügen',
-      pdfWorking: 'Wird hinzugefügt…',
-      pdfDone: 'Zur Bibliothek hinzugefügt',
-      pdfDuplicate: 'Bereits in der Bibliothek',
-      pdfQueued: 'In Warteschlange',
-      pdfNeedsPair: 'Zuerst koppeln',
-      pdfFailed: 'Fehlgeschlagen – zum Wiederholen klicken',
       // Download-to-project-folder entries (task 二).
       downloadHeading: 'In die Bibliothek laden',
       downloadLabel: 'Zielordner',
@@ -940,24 +623,10 @@
       queueAttempts: 'Versuche: {count}'
     },
     ja: {
-      askPanelHeading: 'Trainer に質問',
-      askPanelPageLabel: '現在のページ',
-      askPanelQuestionPlaceholder: '質問を入力（例：この部分を解説して）',
-      askPanelSelectionHint: '質問時にページ内の選択テキストも読み取ります。',
-      askPanelSend: '質問する',
-      askPanelBusy: 'Trainer に送信中…',
       askPanelPageChanged: 'ページが切り替わりました。現在のページを確認してから、もう一度質問してください。',
-      askPanelUnavailable: 'Trainer に接続できませんでした。もう一度お試しください。',
       appTitle: 'Trainer キャプチャ',
-      checking: '確認中…',
-      detecting: 'この PC 上の Trainer を探しています…',
-      detected: 'Trainer が見つかりました：{url}',
-      detectFailed: 'Trainer が見つかりません。VS Code で Trainer を開いてから、もう一度お試しください。',
-      detectAgain: '再検出',
       needsPair: 'ペアリングが必要です',
-      pairHeading: 'ペアリング',
       connectHeading: 'Trainer に接続',
-      pairCodeLabel: 'ペアリングコード',
       pairCodePlaceholder: '6 桁のコード',
       autoReconnectAction: '自動で接続する',
       pairCodeHint: 'VS Code の Trainer 設定で「専用ブラウザーを起動」または「拡張機能をインストール」をクリックすると、事前ハンドシェイクによりコード不要で自動接続されます。',
@@ -965,12 +634,8 @@
       pairInvalidCode: 'ペアリングコードは 6 桁の数字です。',
       pairCodeRejected: 'そのペアリングコードは正しくないか、有効期限が切れています。',
       pairTransport: 'Trainer に接続できません。VS Code で Trainer が実行中か確認してください。',
-      pairQueueWaiting: '{count} 件のキャプチャがローカルに待機中です。ペアリング後に自動送信されます。Trainer のライブラリからも確認できます。',
       pairSuccess: 'ペアリング完了',
-      pairedAs: '接続済み · {workspace}',
-      libraryCountLabel: 'ライブラリ {count} 件',
       pairRevoke: 'ペアリングを解除',
-      pairAgain: '再ペアリング',
       pairRevokeHint: 'ペアリングを解除すると、ローカル資格情報・配信待ちキュー・ローカルのキャプチャ記録が消去されます。続行しますか？',
       pairRevokeDone: 'ペアリングを解除しました',
       pairRevokeLocalOnly: 'ローカルでは解除しましたが、Trainer に通知できませんでした（オフラインの可能性があります）。',
@@ -980,44 +645,17 @@
       captureDestination: '{name} に収録',
       captureDestinationLocked: '{name} に収録 · ロック中',
       capturePage: 'このページをライブラリに追加',
-      scanQr: 'QRコード を読む',
-      
-      
-      
-      
-      
-      
-      
-      
-      
-      
-      
-      
-      
-      
       captureBusy: '追加中…',
-      queueHeading: '配信待ち',
-      queueCount: '{count} 件が配信待ち',
-      queueRetry: '今すぐ再試行',
-      queueFlushing: '配信中…',
       queueFlushed: '{count} 件を配信しました',
       queueNothing: '配信するものはありません。',
       queueOffline: 'Trainer にまだ接続できません。自動的に再試行します。',
       queueUnpaired: 'まだペアリングされていないため、配信できません。',
       queueEmpty: '配信待ちはありません。',
       autoConnecting: 'ローカル Trainer に接続中…',
-      autoConnected: '接続済み',
-      autoRetry: '接続を再試行',
       autoPairFailed: 'Trainer はまだ起動していません',
-      autoDisconnected: '切断済み',
-      autoOfflineHint: 'キャプチャは自動的にキューに入り、Trainer の起動時に届けられます。',
       coachQueued: 'キューに追加しました。Trainer 起動時にコーチ入力欄へ挿入されます（{count} 件待機）',
       coachQueueFull: '待機キューがいっぱいです（100 件）。先に Trainer を開いて送信してください。',
       queueWorkspaceChanged: 'この項目は別のワークスペースのものです。保持されますが、現在のプロジェクトには送信されません。',
-      queueDraftLabel: '選択範囲',
-      historyHeading: '最近のキャプチャ',
-      historyEmpty: 'まだキャプチャ記録がありません。',
-      openInTrainer: 'Trainer で開く',
       statusOk: '追加済み',
       statusDuplicated: 'ライブラリにあり',
       statusQueued: '配信待ち',
@@ -1035,7 +673,6 @@
       captureDuplicateQueued: 'すでに配信待ちキューにあります：{title}',
       captureQueued: 'Trainer がキャプチャを完了できなかったため、キューに追加しました（{count} 件待ち）',
       captureFailed: '追加に失敗しました：{message}',
-      captureUnpaired: '先に拡張機能をペアリングしてから（ツールバーアイコンをクリック）、キャプチャしてください。',
       captureNoUrl: 'この項目にはキャプチャできる http/https アドレスがありません。',
       captureGithubNeedsRepo: 'GitHub のキャプチャにはリポジトリ URL（github.com/<owner>/<repo>）が必要です。',
       coachSent: 'Trainer の入力欄に送りました（未送信）',
@@ -1056,13 +693,6 @@
       notifyDraftTitle: 'Trainer コーチ',
       notifyQueueDoneTitle: '配信待ちを配信しました',
       pdfButton: 'Trainer に追加',
-      pdfTitle: 'この PDF を Trainer ライブラリに追加',
-      pdfWorking: '追加中…',
-      pdfDone: 'ライブラリに追加しました',
-      pdfDuplicate: 'ライブラリにあります',
-      pdfQueued: '配信待ち',
-      pdfNeedsPair: '先にペアリングしてください',
-      pdfFailed: '失敗しました。クリックで再試行',
       // Download-to-project-folder entries (task 二).
       downloadHeading: 'ライブラリにダウンロード',
       downloadLabel: '保存先フォルダー',
@@ -1087,24 +717,10 @@
       queueAttempts: '試行回数：{count}'
     },
     ko: {
-      askPanelHeading: 'Trainer에게 질문',
-      askPanelPageLabel: '현재 페이지',
-      askPanelQuestionPlaceholder: '궁금한 점을 입력하세요 (예: 이 부분 설명해 줘)',
-      askPanelSelectionHint: '질문 시 페이지에서 선택한 텍스트도 함께 읽어 옵니다.',
-      askPanelSend: '질문하기',
-      askPanelBusy: 'Trainer에 전송 중…',
       askPanelPageChanged: '페이지가 바뀌었습니다. 현재 페이지를 확인하고 다시 질문하세요.',
-      askPanelUnavailable: 'Trainer에 연결하지 못했습니다. 다시 시도하세요.',
       appTitle: 'Trainer 캡처',
-      checking: '확인 중…',
-      detecting: '이 컴퓨터에서 Trainer를 찾는 중…',
-      detected: 'Trainer를 찾았습니다: {url}',
-      detectFailed: 'Trainer를 찾지 못했습니다. VS Code에서 Trainer를 연 뒤 다시 시도하세요.',
-      detectAgain: '다시 찾기',
       needsPair: '페어링 필요',
-      pairHeading: '페어링',
       connectHeading: 'Trainer 연결',
-      pairCodeLabel: '페어링 코드',
       pairCodePlaceholder: '6자리 코드',
       autoReconnectAction: '자동으로 연결',
       pairCodeHint: 'VS Code의 Trainer 설정에서 전용 브라우저 실행 또는 확장 프로그램 설치를 클릭하면 사전 핸드셰이크로 코드 없이 자동 연결됩니다.',
@@ -1112,12 +728,8 @@
       pairInvalidCode: '페어링 코드는 6자리 숫자여야 합니다.',
       pairCodeRejected: '페어링 코드가 잘못되었거나 만료되었습니다.',
       pairTransport: 'Trainer에 연결할 수 없습니다. VS Code에서 Trainer가 실행 중인지 확인하세요.',
-      pairQueueWaiting: '{count}개의 캡처가 로컬 대기열에 있습니다. 페어링 후 자동 전달되며, Trainer 라이브러리에서도 확인할 수 있습니다.',
       pairSuccess: '페어링됨',
-      pairedAs: '연결됨 · {workspace}',
-      libraryCountLabel: '라이브러리 {count}개',
       pairRevoke: '페어링 해제',
-      pairAgain: '다시 페어링',
       pairRevokeHint: '페어링을 해제하면 로컬 자격 증명, 전송 대기 큐, 로컬 캡처 기록이 모두 지워집니다. 계속할까요?',
       pairRevokeDone: '페어링을 해제했습니다',
       pairRevokeLocalOnly: '로컬에서 해제했지만 Trainer에 알리지 못했습니다(오프라인 상태일 수 있습니다).',
@@ -1127,44 +739,17 @@
       captureDestination: '{name}에 수록',
       captureDestinationLocked: '{name}에 수록 · 고정됨',
       capturePage: '이 페이지를 라이브러리에 추가',
-      scanQr: 'QR 코드 읽기',
-      
-      
-      
-      
-      
-      
-      
-      
-      
-      
-      
-      
-      
-      
       captureBusy: '추가 중…',
-      queueHeading: '전송 대기',
-      queueCount: '{count}개 전송 대기 중',
-      queueRetry: '지금 재시도',
-      queueFlushing: '전송 중…',
       queueFlushed: '{count}개를 전송했습니다',
       queueNothing: '전송할 항목이 없습니다.',
       queueOffline: 'Trainer에 아직 연결할 수 없습니다. 자동으로 다시 시도합니다.',
       queueUnpaired: '아직 페어링되지 않아 전송할 수 없습니다.',
       queueEmpty: '전송 대기 중인 항목이 없습니다.',
       autoConnecting: '로컬 Trainer에 연결하는 중…',
-      autoConnected: '연결됨',
-      autoRetry: '연결 다시 시도',
       autoPairFailed: 'Trainer가 아직 실행 중이 아닙니다',
-      autoDisconnected: '연결 해제됨',
-      autoOfflineHint: '캡처는 자동으로 대기열에 저장되고 Trainer가 시작되면 전달됩니다.',
       coachQueued: '대기열에 저장했습니다. Trainer가 시작되면 코치 입력창에 채워집니다({count}개 대기).',
       coachQueueFull: '대기열이 가득 찼습니다(100개). 먼저 Trainer를 열어 전달하세요.',
       queueWorkspaceChanged: '이 항목은 다른 작업 공간의 것입니다. 보관되지만 현재 프로젝트로 전달되지는 않습니다.',
-      queueDraftLabel: '선택',
-      historyHeading: '최근 캡처',
-      historyEmpty: '아직 캡처 기록이 없습니다.',
-      openInTrainer: 'Trainer에서 열기',
       statusOk: '추가됨',
       statusDuplicated: '이미 라이브러리에 있음',
       statusQueued: '대기 중',
@@ -1182,7 +767,6 @@
       captureDuplicateQueued: '이미 전송 대기 큐에 있습니다: {title}',
       captureQueued: 'Trainer가 캡처를 완료하지 못해 대기열에 넣었습니다({count}개 대기)',
       captureFailed: '추가 실패: {message}',
-      captureUnpaired: '먼저 확장 프로그램을 페어링한 뒤(툴바 아이콘 클릭) 캡처하세요.',
       captureNoUrl: '이 항목에는 캡처할 http/https 주소가 없습니다.',
       captureGithubNeedsRepo: 'GitHub 캡처에는 리포지토리 URL(github.com/<owner>/<repo>)이 필요합니다.',
       coachSent: 'Trainer 입력창에 넣었습니다(아직 전송 안 됨)',
@@ -1203,13 +787,6 @@
       notifyDraftTitle: 'Trainer 코치',
       notifyQueueDoneTitle: '전송 대기 전송 완료',
       pdfButton: 'Trainer에 추가',
-      pdfTitle: '이 PDF를 Trainer 라이브러리에 추가',
-      pdfWorking: '추가 중…',
-      pdfDone: '라이브러리에 추가했습니다',
-      pdfDuplicate: '이미 라이브러리에 있습니다',
-      pdfQueued: '대기열에 추가됨',
-      pdfNeedsPair: '먼저 페어링하세요',
-      pdfFailed: '실패 — 클릭하여 다시 시도',
       // Download-to-project-folder entries (task 二).
       downloadHeading: '라이브러리로 다운로드',
       downloadLabel: '대상 폴더',
@@ -1234,24 +811,10 @@
       queueAttempts: '시도 {count}회'
     },
     pt: {
-      askPanelHeading: 'Perguntar ao Trainer',
-      askPanelPageLabel: 'Página atual',
-      askPanelQuestionPlaceholder: 'O que você quer perguntar? Ex.: explique este trecho.',
-      askPanelSelectionHint: 'Ao perguntar, o texto selecionado na página também é lido.',
-      askPanelSend: 'Perguntar',
-      askPanelBusy: 'Enviando ao Trainer…',
       askPanelPageChanged: 'A página mudou. Confira a página atual e pergunte novamente.',
-      askPanelUnavailable: 'Não foi possível acessar o Trainer. Tente novamente.',
       appTitle: 'Captura do Trainer',
-      checking: 'Verificando…',
-      detecting: 'Procurando o Trainer neste computador…',
-      detected: 'Trainer encontrado em {url}',
-      detectFailed: 'O Trainer não foi encontrado. Abra o Trainer no VS Code e tente novamente.',
-      detectAgain: 'Procurar novamente',
       needsPair: 'Emparelhamento necessário',
-      pairHeading: 'Emparelhamento',
       connectHeading: 'Conectar ao Trainer',
-      pairCodeLabel: 'Código de emparelhamento',
       pairCodePlaceholder: 'Código de 6 dígitos',
       autoReconnectAction: 'Conectar automaticamente',
       pairCodeHint: 'Nas Configurações do Trainer no VS Code, clique em Iniciar navegador adaptado ou Instalar extensão para conectar automaticamente sem código.',
@@ -1259,12 +822,8 @@
       pairInvalidCode: 'O código de emparelhamento deve ter 6 dígitos.',
       pairCodeRejected: 'Esse código de emparelhamento está incorreto ou expirou.',
       pairTransport: 'O Trainer está inacessível. Verifique se o Trainer está em execução no VS Code.',
-      pairQueueWaiting: '{count} capturas estão na fila local; serão entregues após o pareamento, ou abra a biblioteca do Trainer para revisá-las.',
       pairSuccess: 'Emparelhado',
-      pairedAs: 'Conectado · {workspace}',
-      libraryCountLabel: '{count} itens na biblioteca',
       pairRevoke: 'Revogar emparelhamento',
-      pairAgain: 'Emparelhar novamente',
       pairRevokeHint: 'Revogar o emparelhamento apaga a credencial local, a fila de entrega e os registros de captura locais. Continuar?',
       pairRevokeDone: 'Emparelhamento revogado',
       pairRevokeLocalOnly: 'Revogado localmente; não foi possível avisar o Trainer (provavelmente offline).',
@@ -1274,44 +833,17 @@
       captureDestination: 'Vai para {name}',
       captureDestinationLocked: 'Vai para {name} · fixado',
       capturePage: 'Adicionar esta página à biblioteca',
-      scanQr: 'Ler o código QR',
-      
-      
-      
-      
-      
-      
-      
-      
-      
-      
-      
-      
-      
-      
       captureBusy: 'Adicionando…',
-      queueHeading: 'Pendentes de entrega',
-      queueCount: '{count} aguardando entrega',
-      queueRetry: 'Tentar novamente',
-      queueFlushing: 'Entregando…',
       queueFlushed: '{count} item(ns) entregue(s)',
       queueNothing: 'Nada a entregar.',
       queueOffline: 'O Trainer continua inacessível; nova tentativa automática.',
       queueUnpaired: 'Ainda não emparelhado; nada pode ser entregue.',
       queueEmpty: 'Nada aguardando entrega.',
       autoConnecting: 'Conectando ao Trainer local…',
-      autoConnected: 'Conectado',
-      autoRetry: 'Tentar conexão novamente',
       autoPairFailed: 'O Trainer ainda não está em execução',
-      autoDisconnected: 'Desconectado',
-      autoOfflineHint: 'As capturas entram na fila e são entregues quando o Trainer iniciar.',
       coachQueued: 'Na fila — será preenchido no compositor quando o Trainer iniciar ({count} pendentes)',
       coachQueueFull: 'A fila está cheia (100). Abra o Trainer para entregá-la primeiro.',
       queueWorkspaceChanged: 'Este item pertence a outro espaço de trabalho. Ele é mantido, mas não será entregue ao projeto atual.',
-      queueDraftLabel: 'Seleção',
-      historyHeading: 'Capturas recentes',
-      historyEmpty: 'Ainda não há capturas.',
-      openInTrainer: 'Abrir no Trainer',
       statusOk: 'Adicionado',
       statusDuplicated: 'Já na biblioteca',
       statusQueued: 'Na fila',
@@ -1329,7 +861,6 @@
       captureDuplicateQueued: 'Já está na fila de entrega: {title}',
       captureQueued: 'O Trainer não conseguiu concluir a captura; na fila ({count} pendentes)',
       captureFailed: 'Falha ao adicionar: {message}',
-      captureUnpaired: 'Emparelhe a extensão primeiro (clique no ícone da barra de ferramentas) e depois capture.',
       captureNoUrl: 'Este item não tem um endereço http/https para capturar.',
       captureGithubNeedsRepo: 'A captura do GitHub exige uma URL de repositório (github.com/<owner>/<repo>).',
       coachSent: 'Enviado para o campo do Trainer (ainda não enviado)',
@@ -1350,13 +881,6 @@
       notifyDraftTitle: 'Treinador do Trainer',
       notifyQueueDoneTitle: 'Fila entregue',
       pdfButton: 'Adicionar ao Trainer',
-      pdfTitle: 'Adicionar este PDF à biblioteca do Trainer',
-      pdfWorking: 'Adicionando…',
-      pdfDone: 'Adicionado à biblioteca',
-      pdfDuplicate: 'Já na biblioteca',
-      pdfQueued: 'Na fila',
-      pdfNeedsPair: 'Emparelhe primeiro',
-      pdfFailed: 'Falha — clique para tentar novamente',
       // Download-to-project-folder entries (task 二).
       downloadHeading: 'Baixar para a biblioteca',
       downloadLabel: 'Pasta de destino',
@@ -1878,26 +1402,14 @@
     return { queue: list, added: true, dropped: [], rejectedFull: false };
   }
 
-  function dequeueCapture(queue, clientCaptureId) {
-    return (Array.isArray(queue) ? queue : []).filter(
-      (entry) => entry.clientCaptureId !== clientCaptureId
-    );
+  function filterById(queue, idKey, id) {
+    return (Array.isArray(queue) ? queue : []).filter((entry) => entry[idKey] !== id);
   }
 
-  /** Pure alias used by the popup queue manager (same semantics as dequeue). */
-  function removeQueueItem(queue, clientCaptureId) {
-    return dequeueCapture(queue, clientCaptureId);
-  }
-
-  /** Pure queue manager "clear": no entries, same as a never-used queue. */
-  function clearQueue() {
-    return [];
-  }
-
-  function markQueueAttempt(queue, clientCaptureId, error, at) {
+  function markAttemptById(queue, idKey, id, error, at) {
     const stamp = String(at || new Date().toISOString());
     return (Array.isArray(queue) ? queue : []).map((entry) => {
-      if (entry.clientCaptureId !== clientCaptureId) {
+      if (entry[idKey] !== id) {
         return entry;
       }
       return Object.assign({}, entry, {
@@ -1908,8 +1420,41 @@
     });
   }
 
-  function takeNextQueueItem(queue) {
+  function takeNextItem(queue) {
     return Array.isArray(queue) && queue.length ? queue[0] : null;
+  }
+
+  function rotateById(queue, idKey, id) {
+    const list = Array.isArray(queue) ? queue.slice() : [];
+    const index = list.findIndex((entry) => entry[idKey] === id);
+    if (index < 0 || index === list.length - 1) {
+      return list;
+    }
+    const [item] = list.splice(index, 1);
+    list.push(item);
+    return list;
+  }
+
+  function dequeueCapture(queue, clientCaptureId) {
+    return filterById(queue, 'clientCaptureId', clientCaptureId);
+  }
+
+  /** Pure alias used by the popup queue manager (same semantics as dequeue). */
+  function removeQueueItem(queue, clientCaptureId) {
+    return filterById(queue, 'clientCaptureId', clientCaptureId);
+  }
+
+  /** Pure queue manager "clear": no entries, same as a never-used queue. */
+  function clearQueue() {
+    return [];
+  }
+
+  function markQueueAttempt(queue, clientCaptureId, error, at) {
+    return markAttemptById(queue, 'clientCaptureId', clientCaptureId, error, at);
+  }
+
+  function takeNextQueueItem(queue) {
+    return takeNextItem(queue);
   }
 
   function summarizeQueue(queue) {
@@ -1918,14 +1463,7 @@
   }
 
   function rotateQueueItem(queue, clientCaptureId) {
-    const list = Array.isArray(queue) ? queue.slice() : [];
-    const index = list.findIndex((entry) => entry.clientCaptureId === clientCaptureId);
-    if (index < 0 || index === list.length - 1) {
-      return list;
-    }
-    const [item] = list.splice(index, 1);
-    list.push(item);
-    return list;
+    return rotateById(queue, 'clientCaptureId', clientCaptureId);
   }
 
   // -------------------------------------------------- coach-draft queue ----
@@ -1973,38 +1511,19 @@
   }
 
   function dequeueDraft(queue, clientDraftId) {
-    return (Array.isArray(queue) ? queue : []).filter(
-      (entry) => entry.clientDraftId !== clientDraftId
-    );
+    return filterById(queue, 'clientDraftId', clientDraftId);
   }
 
   function markDraftAttempt(queue, clientDraftId, error, at) {
-    const stamp = String(at || new Date().toISOString());
-    return (Array.isArray(queue) ? queue : []).map((entry) => {
-      if (entry.clientDraftId !== clientDraftId) {
-        return entry;
-      }
-      return Object.assign({}, entry, {
-        attempts: (Number.isFinite(entry.attempts) ? entry.attempts : 0) + 1,
-        lastAttemptAt: stamp,
-        lastError: error ? String(error) : ''
-      });
-    });
+    return markAttemptById(queue, 'clientDraftId', clientDraftId, error, at);
   }
 
   function takeNextDraft(queue) {
-    return Array.isArray(queue) && queue.length ? queue[0] : null;
+    return takeNextItem(queue);
   }
 
   function rotateDraft(queue, clientDraftId) {
-    const list = Array.isArray(queue) ? queue.slice() : [];
-    const index = list.findIndex((entry) => entry.clientDraftId === clientDraftId);
-    if (index < 0 || index === list.length - 1) {
-      return list;
-    }
-    const [item] = list.splice(index, 1);
-    list.push(item);
-    return list;
+    return rotateById(queue, 'clientDraftId', clientDraftId);
   }
 
   /**
@@ -2647,43 +2166,55 @@
     return next;
   }
 
-  async function loadQueue() {
-    const stored = await chrome.storage.local.get({ [STORAGE_KEYS.queue]: [] });
-    const queue = stored[STORAGE_KEYS.queue];
-    return Array.isArray(queue) ? queue : [];
+  async function loadStoredArray(key) {
+    const stored = await chrome.storage.local.get({ [key]: [] });
+    return Array.isArray(stored[key]) ? stored[key] : [];
   }
 
-  async function saveQueue(queue) {
-    await chrome.storage.local.set({ [STORAGE_KEYS.queue]: Array.isArray(queue) ? queue : [] });
+  async function saveStoredArray(key, items) {
+    await chrome.storage.local.set({ [key]: Array.isArray(items) ? items : [] });
   }
 
-  async function loadDraftQueue() {
-    const stored = await chrome.storage.local.get({ [STORAGE_KEYS.draftQueue]: [] });
-    const queue = stored[STORAGE_KEYS.draftQueue];
-    return Array.isArray(queue) ? queue : [];
+  async function loadStoredString(key, trim = false) {
+    const stored = await chrome.storage.local.get({ [key]: '' });
+    const raw = String(stored[key] || '');
+    return trim ? raw.trim() : raw;
   }
 
-  async function saveDraftQueue(queue) {
-    await chrome.storage.local.set({
-      [STORAGE_KEYS.draftQueue]: Array.isArray(queue) ? queue : []
-    });
+  async function saveStoredString(key, value, trim = false) {
+    const raw = String(value || '');
+    const normalized = trim ? raw.trim() : raw;
+    await chrome.storage.local.set({ [key]: normalized });
+    return normalized;
   }
 
-  async function loadWorkspaceName() {
-    const stored = await chrome.storage.local.get({ [STORAGE_KEYS.workspaceName]: '' });
-    return String(stored[STORAGE_KEYS.workspaceName] || '').trim();
+  function loadQueue() {
+    return loadStoredArray(STORAGE_KEYS.queue);
   }
 
-  async function saveWorkspaceName(name) {
-    const value = String(name || '').trim();
-    await chrome.storage.local.set({ [STORAGE_KEYS.workspaceName]: value });
-    return value;
+  function saveQueue(queue) {
+    return saveStoredArray(STORAGE_KEYS.queue, queue);
+  }
+
+  function loadDraftQueue() {
+    return loadStoredArray(STORAGE_KEYS.draftQueue);
+  }
+
+  function saveDraftQueue(queue) {
+    return saveStoredArray(STORAGE_KEYS.draftQueue, queue);
+  }
+
+  function loadWorkspaceName() {
+    return loadStoredString(STORAGE_KEYS.workspaceName, true);
+  }
+
+  function saveWorkspaceName(name) {
+    return saveStoredString(STORAGE_KEYS.workspaceName, name, true);
   }
 
   /** Download folder: stored normalized, empty input falls back to the default. */
   async function loadTargetDir() {
-    const stored = await chrome.storage.local.get({ [STORAGE_KEYS.targetDir]: '' });
-    return normalizeTargetDir(stored[STORAGE_KEYS.targetDir]);
+    return normalizeTargetDir(await loadStoredString(STORAGE_KEYS.targetDir));
   }
 
   /**
@@ -2692,15 +2223,12 @@
    * needs it to tell "Trainer is not running" apart from "not paired yet".
    */
   async function loadConnection() {
-    const stored = await chrome.storage.local.get({ [STORAGE_KEYS.connection]: 'unknown' });
-    const value = String(stored[STORAGE_KEYS.connection] || '');
+    const value = await loadStoredString(STORAGE_KEYS.connection);
     return value === 'ok' || value === 'offline' ? value : 'unknown';
   }
 
   async function saveConnection(state) {
-    const value = state === 'ok' || state === 'offline' ? state : 'unknown';
-    await chrome.storage.local.set({ [STORAGE_KEYS.connection]: value });
-    return value;
+    return saveStoredString(STORAGE_KEYS.connection, state === 'ok' || state === 'offline' ? state : 'unknown');
   }
 
   async function loadStatusCache() {
@@ -2712,17 +2240,16 @@
     await chrome.storage.local.set({ [STORAGE_KEYS.statusCache]: normalizeStatusPayload(status) });
   }
 
-  async function loadNotice() {
-    const stored = await chrome.storage.local.get({ [STORAGE_KEYS.notice]: '' });
-    return String(stored[STORAGE_KEYS.notice] || '');
+  function loadNotice() {
+    return loadStoredString(STORAGE_KEYS.notice);
   }
 
-  async function saveNotice(message) {
-    await chrome.storage.local.set({ [STORAGE_KEYS.notice]: String(message || '') });
+  function saveNotice(message) {
+    return saveStoredString(STORAGE_KEYS.notice, message);
   }
 
-  async function clearNotice() {
-    await chrome.storage.local.set({ [STORAGE_KEYS.notice]: '' });
+  function clearNotice() {
+    return saveStoredString(STORAGE_KEYS.notice, '');
   }
 
   async function readBootstrapPairSeed() {

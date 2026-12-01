@@ -49,8 +49,3 @@ export function normalizeAssistanceLevel(raw: unknown): AssistanceLevel {
 export function isIndependentAssistance(raw: unknown): boolean {
   return normalizeAssistanceLevel(raw) === 'independent';
 }
-
-export function isAssistedLevel(raw: unknown): boolean {
-  const level = normalizeAssistanceLevel(raw);
-  return level === 'hint' || level === 'guided' || level === 'demonstrated';
-}

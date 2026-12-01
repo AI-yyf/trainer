@@ -3,7 +3,7 @@
  * Pure data + helpers — no React dependencies.
  */
 
-import type { ActiveWorkbenchView,ComposerLanguage } from "./types";
+import type { ComposerLanguage } from "./types";
 
 export type ViewLabelKey =
   | "coach"
@@ -45,16 +45,4 @@ export function trainingViewLabel(language: ComposerLanguage): string {
 
 export function settingsViewLabel(language: ComposerLanguage): string {
   return viewLabels[language].settings;
-}
-
-export function progressViewLabel(language: ComposerLanguage): string {
-  return viewLabels[language].progress;
-}
-
-export function compactSidebarViewLabel(
-  _view: ActiveWorkbenchView,
-  _language: ComposerLanguage,
-  fullLabel: string,
-): string {
-  return fullLabel;
 }

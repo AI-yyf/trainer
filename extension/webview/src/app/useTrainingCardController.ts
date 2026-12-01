@@ -4,7 +4,6 @@ import { useCallback,useEffect,useRef,useState } from "react";
 import { trainerCommands } from "../../../../shared/src/commands";
 import { operationMatchesWebviewScope } from "../../../../shared/src/webviewSync";
 import type { FlashVerificationMode } from "../components/training/TrainingWorkbenchView";
-import { detectTrainingVerificationTargetMismatch } from "../lib/operationMessageGovernance";
 import { remoteVerificationEventMatchesDisplayedCard } from "../lib/remoteVerificationIdentity";
 import type { HostMessage } from "../lib/types";
 import { postMessage } from "../lib/vscode";
@@ -196,7 +195,7 @@ export function useTrainingCardController(): TrainingCardController {
       const pending = remoteVerificationRequestRef.current;
       const remoteCommandFailure = message.payload.tone === "error" &&
         (message.operation?.commandId === trainerCommands.remoteVerifyActiveFile ||
-          detectTrainingVerificationTargetMismatch(message.payload.message));
+          message.payload.code === "training_verification_target_mismatch");
       if (!remoteCommandFailure) {
         return "none";
       }
@@ -206,7 +205,7 @@ export function useTrainingCardController(): TrainingCardController {
           ? pending?.operation?.requestId === message.operation.requestId &&
             message.operation.commandId === trainerCommands.remoteVerifyActiveFile &&
             operationMatchesWebviewScope(message.operation, cursor)
-          : !pending?.operation && detectTrainingVerificationTargetMismatch(message.payload.message));
+          : !pending?.operation && message.payload.code === "training_verification_target_mismatch");
       if (!matchesPending) {
         return "abort";
       }

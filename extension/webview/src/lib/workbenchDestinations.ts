@@ -1,4 +1,4 @@
-import type { ActiveWorkbenchView,LearningSection } from "./types";
+import type { ActiveWorkbenchView } from "./types";
 
 /**
  * Navigation is a product map; routes remain the compatibility contract.
@@ -29,12 +29,4 @@ export const WORKBENCH_DESTINATIONS: Record<ActiveWorkbenchView, {
 
 export function primaryDestinationForRoute(route: ActiveWorkbenchView): PrimaryDestination | null {
   return WORKBENCH_DESTINATIONS[route].primary;
-}
-
-/** Legacy route → learning drawer section. New routes return null. */
-export function learningSectionForRoute(route: ActiveWorkbenchView | string | null | undefined): LearningSection | null {
-  if (route === "plan") return "goal";
-  if (route === "training" || route === "practice") return "practice";
-  if (route === "progress") return "progress";
-  return null;
 }

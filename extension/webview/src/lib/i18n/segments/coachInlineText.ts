@@ -7,18 +7,6 @@
 
 import type { ComposerLanguage } from "../../types";
 
-/** In-message typing label: text carries the state, the dots only decorate it. */
-export const COACH_TYPING_LABELS: Record<ComposerLanguage, string> = {
-  "zh-CN": "教练正在输入…",
-  "en-US": "Coach is typing…",
-  "es-ES": "El entrenador está escribiendo…",
-  "fr-FR": "Le coach écrit…",
-  "de-DE": "Coach schreibt…",
-  "ja-JP": "コーチが入力中…",
-  "ko-KR": "코치가 입력 중…",
-  "pt-BR": "O coach está digitando…",
-};
-
 export const composerAddCopy: Record<ComposerLanguage, { heading: string; attachment: string; skills: string }> = {
   "zh-CN": { heading: "添加", attachment: "附件", skills: "技能" },
   "en-US": { heading: "Add", attachment: "Attachment", skills: "Skills" },

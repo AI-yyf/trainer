@@ -17,14 +17,6 @@ export const TEST_RUNNER_EVIDENCE_SOURCE = 'test_runner';
 /** Hard cap for the tests_output echo so training ledgers stay small. */
 export const TEST_RUNNER_ATTESTATION_OUTPUT_LIMIT = 500;
 
-/**
- * Marker the webview maps to a training-scoped "verified but evidence
- * undelivered, verify again" notice (same protocol as the plan-revision
- * conflict marker). The host never ships localized prose for it — the webview
- * owns the eight-language copy and the surface scoping.
- */
-export const ATTESTATION_UNDELIVERED_MARKER = '[[trainer-attestation-undelivered]]';
-
 /** Whether a verification result reached the training ledger. */
 export type AttestationDeliveryOutcome = 'delivered' | 'undelivered';
 

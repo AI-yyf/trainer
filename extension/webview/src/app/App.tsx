@@ -40,6 +40,7 @@ import { type UserFeedbackKind } from "../components/common/UserFeedbackDisclosu
 import { WorkbenchSurfaceButton } from "../components/common/WorkbenchSurfaceButton";
 import {
   CoachComposer,
+  ComposerModelSwitchButton,
   type ComposerContextChipItem,
 } from "../components/composer";
 import {
@@ -53,7 +54,6 @@ import {
 import { isBrowserPreviewFixtureMode } from "../lib/browserPreviewMode";
 import { composerDockDraftScope } from "../lib/composerDock";
 import { FileReferenceOpenContext,type FileReference } from "../lib/fileReference";
-import { formatTokenCount } from "../lib/formatUtils";
 import {
   appUiCopy
 } from "../lib/i18n/appUiCopy";
@@ -280,7 +280,6 @@ function useAppFoundation() {
     streamingReliabilityOutcome,
     streamingCompletionNextStepRequiresConfirmation,
     streamingAgentic,
-    streamingContentBucket,
   } = useWorkbenchState(
     useShallow((state) => ({
       data: state.data,
@@ -325,10 +324,6 @@ function useAppFoundation() {
         state.streaming.completionNextStepRequiresConfirmation === true,
       // True only while the running turn is an agent loop, which can be steered.
       streamingAgentic: state.streaming.agentic === true,
-      // Activity presence is a per-tool-event boolean, not per-chunk content.
-      // Coarse progress for the preview surfaces (context ring, view rail,
-      // per-view reply banner). The full text subscribes in the conversation.
-      streamingContentBucket: Math.floor((state.streaming.streamedContent?.length ?? 0) / 256),
     })),
   );
   // App only needs the streaming fields it acts on; content stays out.
@@ -947,7 +942,6 @@ function useAppFoundation() {
     setFollowCurrentFile,
     setCoachDefaults,
     applyRawHostMessage,
-    streamingContentBucket,
     operationMessage,
     operationMessageVisible,
     operationMessageSurface,
@@ -1721,6 +1715,23 @@ function useAppAdmissionAndSkillSharing(ctx: WorkbenchCtxAfterE6) {
 
 export type WorkbenchCtxAfterK3 = WorkbenchCtxAfterE6 & ReturnType<typeof useAppAdmissionAndSkillSharing>;
 export type WorkbenchCtxAfterE7 = WorkbenchCtxAfterK3 & ReturnType<typeof useWorkbenchSurfaceRenderers>;
+export type WorkbenchRuntime = WorkbenchCtxAfterE7 & ReturnType<typeof createWorkbenchSubmitHandler>;
+
+function useWorkbenchAppRuntime(): WorkbenchRuntime {
+  const ctx = Object.assign({}, useAppFoundation()) as unknown as WorkbenchRuntime;
+  Object.assign(ctx, useWorkbenchHostMessageHandler(ctx));
+  Object.assign(ctx, useAppProviderComposerSetup(ctx));
+  Object.assign(ctx, useWorkbenchLifecycleEffects(ctx));
+  Object.assign(ctx, useWorkbenchRuntimeDerivedState(ctx));
+  Object.assign(ctx, useTrainingWorkbenchDerivedState(ctx));
+  Object.assign(ctx, useAppSettingsAndArbitration(ctx));
+  Object.assign(ctx, useWorkbenchTurnSenderAndHistory(ctx));
+  Object.assign(ctx, useTrainingAttemptAndComposerModes(ctx));
+  Object.assign(ctx, useAppAdmissionAndSkillSharing(ctx));
+  Object.assign(ctx, useWorkbenchSurfaceRenderers(ctx));
+  Object.assign(ctx, createWorkbenchSubmitHandler(ctx));
+  return ctx;
+}
 
 export function App() {
   // Browser side panel: the page and staged selection the next message can carry.
@@ -1733,18 +1744,7 @@ export function App() {
   const sidePanelProjects = useWorkbenchState((state) => state.sidePanelProjects);
   const requestSidePanelProjects = useWorkbenchState((state) => state.requestSidePanelProjects);
   const pinSidePanelProject = useWorkbenchState((state) => state.pinSidePanelProject);
-  const ctxK0 = useAppFoundation();
-  const ctxE1 = { ...ctxK0, ...useWorkbenchHostMessageHandler(ctxK0) };
-  const ctxK1 = { ...ctxE1, ...useAppProviderComposerSetup(ctxE1) };
-  const ctxE2 = { ...ctxK1, ...useWorkbenchLifecycleEffects(ctxK1) };
-  const ctxE3 = { ...ctxE2, ...useWorkbenchRuntimeDerivedState(ctxE2) };
-  const ctxE4 = { ...ctxE3, ...useTrainingWorkbenchDerivedState(ctxE3) };
-  const ctxK2 = { ...ctxE4, ...useAppSettingsAndArbitration(ctxE4) };
-  const ctxE5a = { ...ctxK2, ...useWorkbenchTurnSenderAndHistory(ctxK2) };
-  const ctxE6 = { ...ctxE5a, ...useTrainingAttemptAndComposerModes(ctxE5a) };
-  const ctxK3 = { ...ctxE6, ...useAppAdmissionAndSkillSharing(ctxE6) };
-  const ctxE7 = { ...ctxK3, ...useWorkbenchSurfaceRenderers(ctxK3) };
-  const ctxAfterE5b = { ...ctxE7, ...createWorkbenchSubmitHandler(ctxE7) };
+  const rt = useWorkbenchAppRuntime();
   const {
     composerActionPreview,
     setComposerActionPreview,
@@ -1817,9 +1817,6 @@ export function App() {
     composerModelButtonDisplayLabel,
     composerModelButtonTitle,
     toggleComposerModelMenu,
-    composerContextUsage,
-    composerContextUsageDetail,
-    composerContextRingNode,
     resolvedCoachReview,
     planReviewItems,
     resolvedCoachStateSummary,
@@ -1898,42 +1895,100 @@ export function App() {
     renderPlanView,
     learningSummary,
     handleSubmit,
-  } = ctxAfterE5b;
+  } = rt;
 
-  const renderSettingsView = () => (
-    <SettingsRoute
-      language={layout.composerLanguage}
-      fallbackLabel={t.settings}
-      settingsProps={{
-        sectionRequest: settingsSectionRequest,
-        skillSharing: renderSkillSharing(),
-        companionInstallState,
-        capabilityVerdict,
-        providerImageInputState,
-        providerStatus,
-        coachDefaultsStatus,
-        workspaceControlStatus,
-        coachStateSummary: resolvedCoachStateSummary,
-        reviewRhythmSummary: resolvedCoachReview,
-        onCoachSettingsMutated: queueCoachSettingsSave,
-        onSaveCoachSettings: () => persistCoachSettings(),
-        onSaveProvider: saveProviderDraft,
-        onUseProviderTemplateLabel: useProviderTemplateByLabel,
-        providerSaveBusy: settingsActionState?.kind === "save-provider",
-        ...providerSettingsActions,
-        onCancelProviderTest: cancelProviderTest,
-      }}
-      contextualRail={renderContextualResultRail("settings")}
-    />
+  const settingsProps = useMemo(
+    () => ({
+      sectionRequest: settingsSectionRequest,
+      skillSharing: renderSkillSharing(),
+      companionInstallState,
+      capabilityVerdict,
+      providerImageInputState,
+      providerStatus,
+      coachDefaultsStatus,
+      workspaceControlStatus,
+      coachStateSummary: resolvedCoachStateSummary,
+      reviewRhythmSummary: resolvedCoachReview,
+      onCoachSettingsMutated: queueCoachSettingsSave,
+      onSaveCoachSettings: () => persistCoachSettings(),
+      onSaveProvider: saveProviderDraft,
+      onUseProviderTemplateLabel: useProviderTemplateByLabel,
+      providerSaveBusy: settingsActionState?.kind === "save-provider",
+      ...providerSettingsActions,
+      onCancelProviderTest: cancelProviderTest,
+    }),
+    [
+      settingsSectionRequest,
+      renderSkillSharing,
+      companionInstallState,
+      capabilityVerdict,
+      providerImageInputState,
+      providerStatus,
+      coachDefaultsStatus,
+      workspaceControlStatus,
+      resolvedCoachStateSummary,
+      resolvedCoachReview,
+      queueCoachSettingsSave,
+      persistCoachSettings,
+      saveProviderDraft,
+      useProviderTemplateByLabel,
+      settingsActionState?.kind,
+      providerSettingsActions,
+      cancelProviderTest,
+    ],
   );
 
-  const renderWorkbenchSurface = (view: ActiveWorkbenchView) => {
-    switch (view) {
-      case "resources": return renderDockedView("resources", renderResourcesView());
-      case "settings": return renderDockedView("settings", renderSettingsView());
-      default: return renderCoachRootView();
-    }
-  };
+  const renderSettingsView = useCallback(
+    () => (
+      <SettingsRoute
+        language={layout.composerLanguage}
+        fallbackLabel={t.settings}
+        settingsProps={settingsProps}
+        contextualRail={renderContextualResultRail("settings")}
+      />
+    ),
+    [layout.composerLanguage, t.settings, settingsProps, renderContextualResultRail],
+  );
+
+  const renderWorkbenchSurface = useCallback(
+    (view: ActiveWorkbenchView) => {
+      switch (view) {
+        case "resources": return renderDockedView("resources", renderResourcesView());
+        case "settings": return renderDockedView("settings", renderSettingsView());
+        default: return renderCoachRootView();
+      }
+    },
+    [renderDockedView, renderResourcesView, renderSettingsView, renderCoachRootView],
+  );
+
+  const composerSecondaryActions = useMemo(
+    () => [
+      {
+        id: "model-switch",
+        compact: composerModelActionDensity === "compact",
+        label: composerModelButtonDisplayLabel,
+        tone: "ghost" as const,
+        render: (actionDisabled: boolean) => (
+          <ComposerModelSwitchButton
+            key="model-switch"
+            compact={composerModelActionDensity === "compact"}
+            disabled={actionDisabled}
+            label={composerModelButtonDisplayLabel}
+            baseTitle={composerModelButtonTitle}
+            language={layout.composerLanguage}
+            onClick={toggleComposerModelMenu}
+          />
+        ),
+      },
+    ],
+    [
+      composerModelActionDensity,
+      composerModelButtonDisplayLabel,
+      composerModelButtonTitle,
+      layout.composerLanguage,
+      toggleComposerModelMenu,
+    ],
+  );
 
   // The learning drawer's content is assembled outside App: the shell file
   // wires the workbench, the drawer owns its own cards.
@@ -2274,10 +2329,10 @@ export function App() {
                       const chips: ComposerContextChipItem[] = [];
                       const pinnedIds =
                         activeView === "resources"
-                          ? ctxK3.activeComposerResourceIds
-                          : ctxK3.activeComposerResourceIds.length > 0
-                            ? ctxK3.activeComposerResourceIds
-                            : ctxK3.selectedResourceContextIds;
+                          ? rt.activeComposerResourceIds
+                          : rt.activeComposerResourceIds.length > 0
+                            ? rt.activeComposerResourceIds
+                            : rt.selectedResourceContextIds;
                       for (const resId of pinnedIds) {
                         const res = data.resources.find((item) => item.id === resId);
                         if (res) {
@@ -2288,8 +2343,8 @@ export function App() {
                             title: res.collectionPath || res.source,
                             onRemove: () => {
                               const next = pinnedIds.filter((id: string) => id !== res.id);
-                              ctxK3.setSelectedResourceContextIds(next);
-                              ctxK3.setResourceConversationContextIds(next);
+                              rt.setSelectedResourceContextIds(next);
+                              rt.setResourceConversationContextIds(next);
                               useWorkbenchState.getState().writeComposerResourceRefs(
                                 composerDockDraftScope("resources", composerSessionKey),
                                 next,
@@ -2314,7 +2369,7 @@ export function App() {
                           kind: "file",
                           label: `${fileLabel}:${data.liveContext.selectionRange}`,
                           title: data.liveContext.activeFile,
-                          onRemove: () => ctxK3.setIncludeSelection(false),
+                          onRemove: () => rt.setIncludeSelection(false),
                         });
                       }
                       return chips.length > 0 ? chips : undefined;
@@ -2390,27 +2445,7 @@ export function App() {
               attachmentsUnavailableReason={
                 providerImageInputState.detail ?? providerImageInputState.reason
               }
-              secondaryActions={[
-                {
-                  // Model + context combined: the ring carries the usage tone,
-                  // the label stays crisp with the model name, and the hover
-                  // tooltip shows exact token estimates.
-                  id: "model-switch",
-                  compact: composerModelActionDensity === "compact",
-                  icon: composerContextRingNode,
-                  label: composerModelButtonDisplayLabel,
-                  tone: "ghost" as const,
-                  title: [
-                    composerModelButtonTitle,
-                    composerContextUsageDetail ||
-                      (composerContextUsage.used ? formatTokenCount(composerContextUsage.used) : ""),
-                  ]
-                    .filter(Boolean)
-                    .join(" · "),
-                  ariaLabel: composerModelButtonTitle,
-                  onClick: toggleComposerModelMenu,
-                },
-              ]}
+              secondaryActions={composerSecondaryActions}
               onKeyDown={(event) => {
                 if (event.nativeEvent.isComposing) {
                   return;
@@ -2643,7 +2678,7 @@ export function App() {
   }, [isBrowserPreview]);
   return (
     <I18nProvider language={layout.composerLanguage} direction={uiDirection}>
-      <FileReferenceOpenContext.Provider value={ctxK3.canOpenInEditor || editorPanelSurface || isBrowserSidePanelSurface() || isBrowserPreview ? openFileReference : undefined}>
+      <FileReferenceOpenContext.Provider value={rt.canOpenInEditor || editorPanelSurface || isBrowserSidePanelSurface() || isBrowserPreview ? openFileReference : undefined}>
       <ProviderConnectionContext.Provider value={providerConnection}>
         {isBrowserPreview ? (
           <div className="trainer-preview-workbench" data-preview-frame="sidebar">

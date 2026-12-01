@@ -1,39 +1,35 @@
-import { TRAINER_OPERATION_COMPLETED_MARKER,type TrainerOperationMessage } from "../../../../shared/src/protocol";
+import type { TrainerOperationMessage } from "../../../../shared/src/protocol";
 import type { ComposerLanguage } from "./types";
 
-// Pure operation-message governance: message parsing markers, localized
-// failure copy, failure sanitization and surface attribution. No React, no
-// store access — App.tsx keeps a thin component-side adapter
-// (setOperationMessage) that calls into this module.
+// Pure operation-message governance: structured status rendering, localized
+// failure copy, failure sanitization, and surface attribution.
 //
-// §四十四: domain failures localize to their owning surface. "global" renders
-// on every view; every other scope renders only while its own view is active.
+// Domain failures localize to their owning surface: "global" renders on every
+// view, while scoped failures render only while their owning view is active.
 
 export type OperationMessage = TrainerOperationMessage;
-
-/** Render the generic acknowledgement in the current locale, keeping facts intact. */
-export function operationStatusMessageText(message: OperationMessage, language: ComposerLanguage): string {
-  if (message.tone !== "success" || message.message !== TRAINER_OPERATION_COMPLETED_MARKER) {
-    return message.message;
-  }
-  const copy: Record<ComposerLanguage, string> = {
-    "zh-CN": "操作已完成。",
-    "en-US": "Action completed.",
-    "es-ES": "Acción completada.",
-    "fr-FR": "Action terminée.",
-    "de-DE": "Aktion abgeschlossen.",
-    "ja-JP": "操作が完了しました。",
-    "ko-KR": "작업이 완료되었습니다.",
-    "pt-BR": "Ação concluída.",
-  };
-  return copy[language];
-}
-
 export type OperationMessageSurface = "global" | "training" | "plan" | "resources";
-
 export type RecoverableFailureKind = "bootstrap" | "send" | "upload" | "provider" | "operation";
-
 export type LivePlanTaskGateKind = "no_live" | "leftover";
+
+const OPERATION_COMPLETED_COPY: Record<ComposerLanguage, string> = {
+  "zh-CN": "操作已完成。",
+  "en-US": "Action completed.",
+  "es-ES": "Acción completada.",
+  "fr-FR": "Action terminée.",
+  "de-DE": "Aktion abgeschlossen.",
+  "ja-JP": "操作が完了しました。",
+  "ko-KR": "작업이 완료되었습니다.",
+  "pt-BR": "Ação concluída.",
+};
+
+/** Render the generic completion acknowledgement in the current locale when message text is empty. */
+export function operationStatusMessageText(message: OperationMessage, language: ComposerLanguage): string {
+  if (message.tone === "success" && message.code === "operation_completed" && !message.message.trim()) {
+    return OPERATION_COMPLETED_COPY[language] ?? OPERATION_COMPLETED_COPY["en-US"];
+  }
+  return message.message;
+}
 
 export const recoverableFailureCopy: Record<
   ComposerLanguage,
@@ -97,33 +93,6 @@ export const recoverableFailureCopy: Record<
   },
 };
 
-export const PLAN_REVISION_CONFLICT_MARKER =
-  /\[\[trainer-plan-revision-conflict(?::(\d+))?\]\](?:\s|$)/i;
-
-export const LIVE_PLAN_TASK_GATE_MARKER =
-  /^\[\[trainer-live-plan-task-gate:(no_live|leftover)\]\](?:\s|$)/i;
-
-// Delivery may have arrived even when the response was lost. This notice
-// records uncertainty; it does not invent a verdict or promise replay success.
-export const ATTESTATION_UNDELIVERED_MARKER = "[[trainer-attestation-undelivered]]";
-
-/** The host rejected this request before dispatch because its scope changed. */
-export const OPERATION_SCOPE_CHANGED_MARKER = "[[trainer-operation-scope-changed]]";
-
-/** The displayed practice did not match the host's live card; no run started. */
-export const TRAINING_VERIFICATION_TARGET_MISMATCH_MARKER = "[[trainer-training-verification-target-mismatch]]";
-
-/**
- * The host marks curated, localized, path-free library failure copy with this
- * marker (resourceCommands.ts `libraryCopy`). It is the ONE host-authored
- * error text the error sanitizer may show: the marker proves the copy was
- * authored for the user (localized, no paths, no internals), so the specific
- * reason replaces the generic "try again" dead-end. Any unmarked host prose
- * still falls back to local recovery copy.
- */
-export const TRAINER_RESOURCE_FAILURE_MARKER = "[[trainer-resource-failure]] ";
-export const TRAINER_CURATED_FAILURE_MARKER = "[[trainer-curated-failure]] ";
-
 const approvedHostFailureTexts = new Set<string>();
 
 function rememberApprovedHostFailureText(value: string): string {
@@ -140,29 +109,6 @@ function rememberApprovedHostFailureText(value: string): string {
   return trimmed;
 }
 
-export function detectTrainerResourceFailure(message: string): boolean {
-  return message.startsWith(TRAINER_RESOURCE_FAILURE_MARKER);
-}
-
-/** The marked copy minus its marker — already localized by the host. */
-export function trainerResourceFailureMessage(message: string): string {
-  return rememberApprovedHostFailureText(message.slice(TRAINER_RESOURCE_FAILURE_MARKER.length));
-}
-
-export function detectTrainerCuratedFailure(message: string): boolean {
-  if (message.startsWith(TRAINER_CURATED_FAILURE_MARKER)) {
-    return true;
-  }
-  return isKnownCuratedHostActionFailure(message);
-}
-
-export function trainerCuratedFailureMessage(message: string): string {
-  const unwrapped = message.startsWith(TRAINER_CURATED_FAILURE_MARKER)
-    ? message.slice(TRAINER_CURATED_FAILURE_MARKER.length)
-    : message;
-  return rememberApprovedHostFailureText(unwrapped);
-}
-
 const KNOWN_CURATED_HOST_FAILURE_PATTERNS: readonly RegExp[] = [
   /^(?:没有指定要打开的文件。|当前项目里没有找到「.+」。|「.+」在当前项目之外，不会打开。|「.+」无法作为文本打开。)$/u,
   /^(?:No file was named to open\.|Could not find ".+" in the current project\.|".+" is outside the current project and will not be opened\.|".+" could not be opened as text\.)$/u,
@@ -173,16 +119,15 @@ const KNOWN_CURATED_HOST_FAILURE_PATTERNS: readonly RegExp[] = [
   /^(?:请先在远程窗口中打开项目|先信任当前工作区|远程验证需要可执行的命令|先安装 Trainer Remote Companion|远程验证已在进行中|请先打开要验证的文件|当前远程快速验证仅支持 Python)/u,
 ];
 
-function isKnownCuratedHostActionFailure(message: string): boolean {
-  const trimmed = message.trim();
-  if (!trimmed || trimmed.length > 240 || /(?:\[\[|https?:\/\/|[A-Za-z]:\\|\/Users\/|\/home\/)/u.test(trimmed)) {
+function isCuratedHostFailure(message: OperationMessage): boolean {
+  if (message.curated && message.message.trim().length > 0) {
+    return true;
+  }
+  const trimmed = message.message.trim();
+  if (!trimmed || trimmed.length > 240 || /(?:https?:\/\/|[A-Za-z]:\\|\/Users\/|\/home\/)/u.test(trimmed)) {
     return false;
   }
   return KNOWN_CURATED_HOST_FAILURE_PATTERNS.some((pattern) => pattern.test(trimmed));
-}
-
-export function detectTrainingVerificationTargetMismatch(message: string): boolean {
-  return message.includes(TRAINING_VERIFICATION_TARGET_MISMATCH_MARKER);
 }
 
 export function trainingVerificationTargetMismatchMessage(language: ComposerLanguage): string {
@@ -196,11 +141,7 @@ export function trainingVerificationTargetMismatchMessage(language: ComposerLang
     "ko-KR": "이 연습은 현재 과제와 일치하지 않습니다. 검증이 시작되지 않았습니다. 현재 연습을 다시 여세요.",
     "pt-BR": "Esta prática não corresponde mais à tarefa atual. A verificação não foi iniciada; reabra a prática atual.",
   };
-  return copy[language];
-}
-
-export function detectOperationScopeChanged(message: string): boolean {
-  return message.includes(OPERATION_SCOPE_CHANGED_MARKER);
+  return copy[language] ?? copy["en-US"];
 }
 
 export function operationScopeChangedMessage(language: ComposerLanguage): string {
@@ -214,33 +155,21 @@ export function operationScopeChangedMessage(language: ComposerLanguage): string
     "ko-KR": "작업 공간이나 대화가 바뀌었습니다. 이 작업은 실행되지 않았습니다. 현재 대화에서 다시 시도하세요.",
     "pt-BR": "O espaço de trabalho ou a conversa mudou. Esta ação não foi executada; tente novamente na conversa atual.",
   };
-  return copy[language];
-}
-
-export function detectAttestationUndelivered(message: string): boolean {
-  return message.includes(ATTESTATION_UNDELIVERED_MARKER);
+  return copy[language] ?? copy["en-US"];
 }
 
 export function attestationUndeliveredMessage(language: ComposerLanguage): string {
   const copy: Record<ComposerLanguage, string> = {
-  "zh-CN": "本次验证结果尚未确认保存。保留当前结果，检查学习状态后再继续。",
-  "en-US": "This verification result has not been confirmed as saved. Keep the current result and check the learning state before continuing.",
-  "es-ES": "No se ha confirmado que este resultado de verificación se haya guardado. Conserva el resultado y comprueba el estado de aprendizaje antes de continuar.",
-  "fr-FR": "L’enregistrement de ce résultat de vérification n’est pas confirmé. Conservez le résultat et vérifiez l’état d’apprentissage avant de continuer.",
-  "de-DE": "Die Speicherung dieses Prüfergebnisses ist unbestätigt. Behalte das Ergebnis und prüfe den Lernstand, bevor du fortfährst.",
-  "ja-JP": "今回の検証結果が保存されたか確認できていません。結果を保持し、学習状態を確認してから続けてください。",
-  "ko-KR": "이번 검증 결과의 저장 여부가 확인되지 않았습니다. 현재 결과를 보관하고 학습 상태를 확인한 뒤 계속하세요.",
-  "pt-BR": "O salvamento deste resultado de verificação não foi confirmado. Mantenha o resultado e confira o estado de aprendizagem antes de continuar.",
-};
-  return copy[language];
-}
-
-/** Delivery uncertainty is a Training notice, never a verification verdict. */
-export function attestationDeliveryNotice(message: string, language: ComposerLanguage):
-  { surface: "training"; message: string } | undefined {
-  return detectAttestationUndelivered(message)
-    ? { surface: "training", message: attestationUndeliveredMessage(language) }
-    : undefined;
+    "zh-CN": "本次验证结果尚未确认保存。保留当前结果，检查学习状态后再继续。",
+    "en-US": "This verification result has not been confirmed as saved. Keep the current result and check the learning state before continuing.",
+    "es-ES": "No se ha confirmado que este resultado de verificación se haya guardado. Conserva el resultado y comprueba el estado de aprendizaje antes de continuar.",
+    "fr-FR": "L’enregistrement de ce résultat de vérification n’est pas confirmé. Conservez le résultat et vérifiez l’état d’apprentissage avant de continuer.",
+    "de-DE": "Die Speicherung dieses Prüfergebnisses ist unbestätigt. Behalte das Ergebnis und prüfe den Lernstand, bevor du fortfährst.",
+    "ja-JP": "今回の検証結果が保存されたか確認できていません。結果を保持し、学習状態を確認してから続けてください。",
+    "ko-KR": "이번 검증 결과의 저장 여부가 확인되지 않았습니다. 현재 결과를 보관하고 학습 상태를 확인한 뒤 계속하세요.",
+    "pt-BR": "O salvamento deste resultado de verificação não foi confirmado. Mantenha o resultado e confira o estado de aprendizagem antes de continuar.",
+  };
+  return copy[language] ?? copy["en-US"];
 }
 
 export function providerRecoveryMessage(language: ComposerLanguage): string {
@@ -331,7 +260,7 @@ export function planRevisionConflictMessage(
     "zh-CN": `计划已被另一个窗口修改（当前版本 ${rev}）。请刷新后重试，系统已阻止覆盖。`,
     "en-US": `The plan was modified in another window (current revision ${rev}). Refresh and retry — the overwrite was blocked.`,
     "es-ES": `El plan fue modificado en otra ventana (revisión actual ${rev}). Actualice y reintente; la sobrescritura fue bloqueada.`,
-    "fr-FR": `Le plan a été modifié dans une autre fenêtre (révision actuelle ${rev}). Actualisez et réessayez ; l'écrasement a été bloqué.`,
+    "fr-FR": `Le plan a été modifié dans une autre fenêtre (révision actuelle ${rev}). Actualisez et réessayez ; l'écrasement a été bloqueado.`,
     "de-DE": `Der Plan wurde in einem anderen Fenster geändert (aktuelle Revision ${rev}). Aktualisieren und wiederholen — die Überschreibung wurde blockiert.`,
     "ja-JP": `プランが別のウィンドウで変更されました（現在のリビジョン ${rev}）。更新して再試行してください。上書きはブロックされました。`,
     "ko-KR": `플랜이 다른 창에서 수정되었습니다 (현재 버전 ${rev}). 새로고침 후 재시도하세요. 덮어쓰기가 차단되었습니다.`,
@@ -339,20 +268,6 @@ export function planRevisionConflictMessage(
   };
   return copy[language] ?? copy["en-US"];
 }
-
-export function detectPlanRevisionConflict(message: string): { revision: string } | undefined {
-  const match = PLAN_REVISION_CONFLICT_MARKER.exec(message.trim());
-  return match ? { revision: match[1] ?? "?" } : undefined;
-}
-
-export function parseLivePlanTaskGateMarker(message: string): LivePlanTaskGateKind | undefined {
-  const match = LIVE_PLAN_TASK_GATE_MARKER.exec(message.trim());
-  const kind = match?.[1]?.toLowerCase();
-  return kind === "no_live" || kind === "leftover" ? kind : undefined;
-}
-
-export const TRAINING_CARD_GENERATION_FAILURE_MARKER =
-  "[[trainer-training-card-generation-failed]]";
 
 const trainingCardGenerationFailureCopy: Record<ComposerLanguage, string> = {
   "zh-CN": "训练卡没有生成成功：模型请求中断。检查连接后点“开始训练”重试。",
@@ -369,93 +284,104 @@ export function trainingCardGenerationFailureMessage(language: ComposerLanguage)
   return trainingCardGenerationFailureCopy[language] ?? trainingCardGenerationFailureCopy["en-US"];
 }
 
+const DIRECT_VERIFICATION_FAILURES = new Set([
+  "验证未通过：当前训练卡片不是实时状态。",
+  "没有可验证的当前文件。",
+  "预览不能验真实工作区文件。请回 VS Code 打开文件后再验证。",
+  "Verification failed: this training card is not live.",
+  "There is no current file to verify.",
+  "Preview cannot verify a real workspace file. Open the file in VS Code, then verify there.",
+]);
+
+function messageForFailureCode(message: OperationMessage, language: ComposerLanguage): string | undefined {
+  switch (message.code) {
+    case "operation_scope_changed":
+      return operationScopeChangedMessage(language);
+    case "training_verification_target_mismatch":
+      return trainingVerificationTargetMismatchMessage(language);
+    case "attestation_undelivered":
+      return attestationUndeliveredMessage(language);
+    case "plan_revision_conflict":
+      return planRevisionConflictMessage(message.currentRevision, language);
+    case "live_plan_task_gate":
+      return livePlanTaskGateFailureMessage(message.gateKind ?? "no_live", language);
+    case "training_card_generation_failed":
+      return trainingCardGenerationFailureMessage(language);
+    default:
+      return undefined;
+  }
+}
+
 export function sanitizeOperationFailureMessage(
   message: OperationMessage,
   language: ComposerLanguage,
+  options?: { resolveFallback?: (message: OperationMessage) => string | undefined },
 ): OperationMessage {
   if (message.tone !== "error") {
     return message;
   }
 
-  if (detectTrainerResourceFailure(message.message)) {
+  if (isCuratedHostFailure(message)) {
     return {
       ...message,
       tone: "error",
-      message: trainerResourceFailureMessage(message.message),
+      message: rememberApprovedHostFailureText(message.message),
     };
   }
-  if (detectTrainerCuratedFailure(message.message)) {
-    return {
-      ...message,
-      tone: "error",
-      message: trainerCuratedFailureMessage(message.message),
-    };
+
+  const coded = messageForFailureCode(message, language);
+  if (coded) {
+    return { ...message, tone: "error", message: coded };
   }
 
   const localRecoveryMessages = Object.values(
     recoverableFailureCopy[language] ?? recoverableFailureCopy["en-US"],
   );
-  localRecoveryMessages.push(providerRecoveryMessage(language));
-  localRecoveryMessages.push(livePlanTaskGateFailureMessage("no_live", language));
-  localRecoveryMessages.push(livePlanTaskGateFailureMessage("leftover", language));
-  localRecoveryMessages.push(trainingCardGenerationFailureMessage(language));
-  localRecoveryMessages.push(operationScopeChangedMessage(language));
-  localRecoveryMessages.push(trainingVerificationTargetMismatchMessage(language));
-  localRecoveryMessages.push(attestationUndeliveredMessage(language));
-  localRecoveryMessages.push(
-    "验证未通过：当前训练卡片不是实时状态。",
-    "没有可验证的当前文件。",
-    "预览不能验真实工作区文件。请回 VS Code 打开文件后再验证。",
-    "Verification failed: this training card is not live.",
-    "There is no current file to verify.",
-    "Preview cannot verify a real workspace file. Open the file in VS Code, then verify there.",
-  );
-  const revisionConflict2 = detectPlanRevisionConflict(message.message);
-  const livePlanGate = parseLivePlanTaskGateMarker(message.message);
+  const customFallback = options?.resolveFallback?.(message);
+  const resolved = customFallback
+    ?? (localRecoveryMessages.includes(message.message)
+      || message.message === providerRecoveryMessage(language)
+      || DIRECT_VERIFICATION_FAILURES.has(message.message)
+      || approvedHostFailureTexts.has(message.message.trim())
+      ? message.message
+      : recoverableFailureMessage("operation", language));
+
   return {
     ...message,
     tone: "error",
-    message: detectTrainingVerificationTargetMismatch(message.message)
-      ? trainingVerificationTargetMismatchMessage(language)
-      : detectOperationScopeChanged(message.message)
-      ? operationScopeChangedMessage(language)
-      : detectAttestationUndelivered(message.message)
-      ? attestationUndeliveredMessage(language)
-      : revisionConflict2
-      ? planRevisionConflictMessage(revisionConflict2.revision, language)
-      : livePlanGate
-      ? livePlanTaskGateFailureMessage(livePlanGate, language)
-      : message.message.includes(TRAINING_CARD_GENERATION_FAILURE_MARKER)
-        ? trainingCardGenerationFailureMessage(language)
-      : localRecoveryMessages.includes(message.message) || approvedHostFailureTexts.has(message.message.trim())
-        ? message.message
-        : recoverableFailureMessage("operation", language),
+    message: resolved,
   };
 }
 
-/** Surface attribution for a banner message uses current domain facts. */
+/** Surface attribution for a banner message uses structured domain identity and facts. */
 export interface OperationMessageSurfaceFacts {
-  message?: string;
+  operationMessage?: OperationMessage;
   explicitSurface?: OperationMessageSurface;
   planStateFailure?: boolean;
   resourceOperation?: boolean;
 }
 
-/** Every new message resolves its own owner; it cannot inherit a prior scope.
- * Keep the earlier string adapter for callers of the extracted helpers.
- * Attestation uncertainty always belongs to Training, including generic relays. */
+/** Every new message resolves its own owner; it cannot inherit a prior scope. */
 export function resolveOperationMessageSurface(
-  input: string | undefined | OperationMessageSurfaceFacts,
+  input: OperationMessage | undefined | OperationMessageSurfaceFacts,
   explicitSurface?: OperationMessageSurface,
 ): OperationMessageSurface {
-  const facts = typeof input === "object" ? input : { message: input, explicitSurface };
-  const message = facts.message;
-  if (!message) return "global";
-  if (detectTrainingVerificationTargetMismatch(message) || detectAttestationUndelivered(message)) {
+  const facts: OperationMessageSurfaceFacts = !input
+    ? {}
+    : "tone" in input
+      ? { operationMessage: input, explicitSurface }
+      : input;
+  const msg = facts.operationMessage;
+  if (!msg) return "global";
+  if (msg.code === "training_verification_target_mismatch" || msg.code === "attestation_undelivered") {
     return "training";
   }
   if (facts.explicitSurface) return facts.explicitSurface;
-  if (facts.planStateFailure || detectPlanRevisionConflict(message) || parseLivePlanTaskGateMarker(message)) return "plan";
-  if (facts.resourceOperation) return "resources";
+  if (facts.planStateFailure || msg.code === "plan_revision_conflict" || msg.code === "live_plan_task_gate") {
+    return "plan";
+  }
+  if (facts.resourceOperation || (msg.resourceOperation && msg.resourceOperation.kind !== "search")) {
+    return "resources";
+  }
   return "global";
 }

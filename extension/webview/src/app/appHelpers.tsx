@@ -9,7 +9,7 @@ import {
   sanitizeErrorSurfaceText
 } from "../../../../shared/src/errorSurfaceSanitizer";
 import type { ResourceCaptureReceipt,ResourceVersionCheckResult } from "../../../../shared/src/models";
-import type { TrainerOperationMessage } from "../../../../shared/src/protocol";
+import type { TrainerOperationMessage, TrainerResourceOperationKind } from "../../../../shared/src/protocol";
 import {
   describeProviderSendState,
   providerErrorHint
@@ -24,9 +24,7 @@ import {
   type TrainerSkillSection
 } from "../../../../shared/src/skillCatalog";
 import {
-  isTrainingPrimerLike as isSharedTrainingPrimerLike,
   normalizeTrainingStatus as normalizeSharedTrainingStatus,
-  normalizeTrainingSubmode as normalizeSharedTrainingSubmode
 } from "../../../../shared/src/trainingExecutionGovernance";
 import { isComposerLanguage } from "../../../../shared/src/types";
 import {
@@ -42,7 +40,6 @@ import type {
 import { formatReviewDueLabel } from "../components/settings/useCoachSettingsViewState";
 import {
   PLAN_DRAFT_REPLACEMENT_COPY,
-  SCENARIO_TEXT,
   TRAINING_CARD_STATUS_TEXT,
   TRAINING_HANDOFF_STATUS_TEXT,
   appUiCopy
@@ -50,24 +47,8 @@ import {
 import { type Copy } from "../lib/i18n/copy";
 import { type TextDirection } from "../lib/i18n/direction";
 import {
-  TRAINING_CARD_GENERATION_FAILURE_MARKER,
-  attestationUndeliveredMessage,
-  detectAttestationUndelivered,
-  detectOperationScopeChanged,
-  detectPlanRevisionConflict,
-  detectTrainerCuratedFailure,
-  detectTrainerResourceFailure,
-  detectTrainingVerificationTargetMismatch,
-  livePlanTaskGateFailureMessage,
-  operationScopeChangedMessage,
-  parseLivePlanTaskGateMarker,
-  planRevisionConflictMessage,
   providerRecoveryMessage,
-  recoverableFailureMessage,
-  trainerCuratedFailureMessage,
-  trainerResourceFailureMessage,
-  trainingCardGenerationFailureMessage,
-  trainingVerificationTargetMismatchMessage
+  sanitizeOperationFailureMessage,
 } from "../lib/operationMessageGovernance";
 import type {
   ActiveWorkbenchView,
@@ -100,8 +81,6 @@ import { useWorkbenchState,type TrainingRestoreContext } from "./useWorkbenchSta
 
 // ContextMenu type imported from useMenuState
 
-export type ComposerModelActionDensity = "default" | "compact";
-export type ResourcesComposerMode = "locate" | "download" | "organize" | "cards";
 export const COMPOSER_MODEL_PICKER_INITIAL_OPTION_LIMIT = 6;
 export const COACH_SETTINGS_AUTOSAVE_DELAY_MS = 250;
 export const RESOURCE_UPLOAD_LIMIT = 100;
@@ -112,25 +91,14 @@ export type WorkspaceSettingsSnapshot = NonNullable<
 >;
 export type DockedView = "plan" | "resources" | "training" | "progress" | "settings";
 export type OperationMessage = TrainerOperationMessage;
-export type ResourceOperationKind =
-  | "delete"
-  | "restore"
-  | "search"
-  | "index"
-  | "upload"
-  | "save-research-brief"
-  | "capture"
-  | "link-learning"
-  | "check-versions"
-  | "organize"
-  | "export";
+export type ResourceOperationKind = TrainerResourceOperationKind;
 export type ResourceMutationOperationKind = "delete" | "restore";
 export type PendingResourceOperation = {
   kind: ResourceOperationKind;
   resolve: () => void;
   reject: (reason?: unknown) => void;
   timeoutId: number;
-  /** The (marker-stripped) status text that settled this operation. */
+  /** The status text that settled this operation. */
   statusMessage?: string;
   onCapture?: (capture: ResourceCaptureReceipt) => void;
   onVersionResults?: (results: ResourceVersionCheckResult[]) => void;
@@ -157,19 +125,6 @@ export type SettingsActionKind =
   | "start-provider-trial";
 
 
-export function isCoachCheckpointRecoveryState(
-  streaming: { isStreaming: boolean; streamError?: string; completionStopReason?: string },
-): boolean {
-  if (streaming.isStreaming) {
-    return false;
-  }
-  if (streaming.streamError?.trim()) {
-    return true;
-  }
-  const stopReason = streaming.completionStopReason?.trim().toLowerCase() ?? "";
-  return /interrupted|aborted|failed|timeout|network|error/.test(stopReason);
-}
-
 export const coachFirstComposerPlaceholder: Record<ComposerLanguage, string> = {
   "zh-CN": "问教练",
   "en-US": "Ask the coach",
@@ -181,12 +136,6 @@ export const coachFirstComposerPlaceholder: Record<ComposerLanguage, string> = {
   "pt-BR": "Comece me contando seu nível, objetivo, projeto ou onde está travado.",
 };
 
-export const RESOURCE_OPERATION_STATUS_PATTERN =
-  /^\[\[trainer-resource-operation:(delete|restore|search|index|upload|save-research-brief|capture|link-learning|check-versions|organize|export):([a-z0-9-]{1,96})\]\]\s*/i;
-// Learning-feedback completion is a protocol acknowledgement, not a text
-// match: the host echoes the request id the UI generated inside a marker.
-export const LEARNING_FEEDBACK_STATUS_PATTERN =
-  /^\[\[trainer-learning-feedback:([a-z0-9-]{1,96})\]\]\s*/i;
 export const RESOURCE_OPERATION_TIMEOUT_MS = 45_000;
 export const RESOURCE_TRAINING_HANDOFF_TIMEOUT_MS = 45_000;
 
@@ -194,36 +143,17 @@ export function parseResourceOperationStatus(
   message: HostMessage,
   fallbackMessage: string,
 ): ResourceOperationStatus | undefined {
-  if (message.type !== "operation/status") {
+  if (message.type !== "operation/status" || !message.payload.resourceOperation) {
     return undefined;
   }
-  const marker = RESOURCE_OPERATION_STATUS_PATTERN.exec(message.payload.message);
-  if (!marker) {
-    return undefined;
-  }
-  const kind = marker[1]?.toLowerCase();
-  const requestId = marker[2];
-  if (
-    (
-      kind !== "delete" &&
-      kind !== "restore" &&
-      kind !== "search" &&
-      kind !== "index" &&
-      kind !== "upload" &&
-      kind !== "capture" &&
-      kind !== "link-learning" &&
-      kind !== "check-versions" &&
-      kind !== "organize" &&
-      kind !== "export"
-    ) ||
-    !requestId
-  ) {
+  const { kind, requestId } = message.payload.resourceOperation;
+  if (kind === "save-research-brief" || !requestId) {
     return undefined;
   }
   return {
     kind,
     requestId,
-    message: message.payload.message.slice(marker[0].length).trim() || fallbackMessage,
+    message: message.payload.message.trim() || fallbackMessage,
   };
 }
 
@@ -233,7 +163,7 @@ export function parseLearningFeedbackStatus(
   if (message.type !== "operation/status") {
     return undefined;
   }
-  const requestId = LEARNING_FEEDBACK_STATUS_PATTERN.exec(message.payload.message)?.[1];
+  const requestId = message.payload.learningFeedbackRequestId?.trim();
   return requestId ? { requestId } : undefined;
 }
 
@@ -405,59 +335,23 @@ export function sanitizeHostFailureMessage(
   if (message.type !== "operation/status" || message.payload.tone !== "error") {
     return message;
   }
-  // The host marks curated, localized, path-free library failure copy with
-  // the resource-failure marker (libraryCopy in resourceCommands.ts). Only
-  // that marked copy may pass through: the specific reason is the whole
-  // point, and a generic "try again" dead-ends. Everything unmarked keeps
-  // the local recovery copy below — arbitrary host prose never passes.
-  if (detectTrainerResourceFailure(message.payload.message)) {
-    return {
-      ...message,
-      payload: {
-        ...message.payload,
-        message: trainerResourceFailureMessage(message.payload.message),
-      },
-    };
-  }
-  if (detectTrainerCuratedFailure(message.payload.message)) {
-    return {
-      ...message,
-      payload: {
-        ...message.payload,
-        message: trainerCuratedFailureMessage(message.payload.message),
-      },
-    };
-  }
-  const partialDeletion = parsePartialResourceDeletionFailure(message.payload.message);
-  const resourceRecovery = resourceOperationFailureMessage(resourceOperationKind, language);
-  const revisionConflict = detectPlanRevisionConflict(message.payload.message);
-  const livePlanGate = parseLivePlanTaskGateMarker(message.payload.message);
-  return {
-    ...message,
-    payload: {
-      ...message.payload,
-      message: detectOperationScopeChanged(message.payload.message)
-        ? operationScopeChangedMessage(language)
-        : detectTrainingVerificationTargetMismatch(message.payload.message)
-        ? trainingVerificationTargetMismatchMessage(language)
-        : detectAttestationUndelivered(message.payload.message)
-        ? attestationUndeliveredMessage(language)
-        : revisionConflict
-        ? planRevisionConflictMessage(revisionConflict.revision, language)
-        : partialDeletion
-          ? partialResourceDeletionFailureMessage(partialDeletion, language)
-          : resourceRecovery
-            ? resourceRecovery
-          : livePlanGate
-          ? livePlanTaskGateFailureMessage(livePlanGate, language)
-          : message.payload.message.includes(TRAINING_CARD_GENERATION_FAILURE_MARKER)
-          ? trainingCardGenerationFailureMessage(language)
-        : isProviderAction
-          ? providerCategoryFailureMessage(message.payload.providerTest, language) ??
-            providerRecoveryMessage(language)
-          : recoverableFailureMessage("operation", language),
+  const sanitized = sanitizeOperationFailureMessage(message.payload, language, {
+    resolveFallback: (op) => {
+      const partialDeletion = parsePartialResourceDeletionFailure(op.message);
+      if (partialDeletion) {
+        return partialResourceDeletionFailureMessage(partialDeletion, language);
+      }
+      const resourceRecovery = resourceOperationFailureMessage(resourceOperationKind, language);
+      if (resourceRecovery) {
+        return resourceRecovery;
+      }
+      if (isProviderAction) {
+        return providerCategoryFailureMessage(op.providerTest, language) ?? providerRecoveryMessage(language);
+      }
+      return undefined;
     },
-  };
+  });
+  return { ...message, payload: sanitized };
 }
 
 export interface SettingsActionState {
@@ -581,11 +475,6 @@ export function syncBootstrapLifecycleOnVisible(hasReceivedHostState: boolean): 
   } else {
     announceReady();
   }
-}
-
-export function normalizeOperationMessageKey(message: OperationMessage | undefined): string | undefined {
-  const normalized = message?.message.trim().toLowerCase();
-  return normalized && normalized.length > 0 ? normalized : undefined;
 }
 
 export function ViewFallback({
@@ -1207,16 +1096,6 @@ export function resolveCoachBlockingSurface(input: {
   return null;
 }
 
-export function planStageStatusLabel(status: PlanStage["status"], t: Copy): string {
-  if (status === "done") {
-    return t.stageDone;
-  }
-  if (status === "active") {
-    return t.stageActive;
-  }
-  return t.stageQueued;
-}
-
 export function contextDetailLabel(value: "focused" | "balanced" | "full", t: Copy): string {
   if (value === "focused") {
     return t.detailFocused;
@@ -1654,13 +1533,6 @@ export function resolveTrainingPracticeVerificationMode(input: {
   return input.learningFamily === "code" ? "file" : "manual";
 }
 
-export function firstTrainingCardOfType<T extends { type?: string }>(
-  cards: readonly T[] | undefined,
-  type: "practice" | "flash",
-): T | undefined {
-  return cards?.find((card) => card.type === type);
-}
-
 export function restoredTrainingCard(
   trainingState: WorkspaceTrainingState | undefined,
   restoreContext: TrainingRestoreContext | undefined,
@@ -1870,30 +1742,6 @@ export function providerModelRuntimeNote(provider: ProviderConfigView, language:
   }
 
   return appUiCopy(language, "当前连接已保存。可以测试连接或更新模型列表。");
-}
-
-export function providerModelMenuNote(provider: ProviderConfigView, language: ComposerLanguage): string {
-  if (!provider.configured) {
-    return providerRecoverySummary(provider, language).title;
-  }
-
-  if (!provider.apiKeyConfigured) {
-    return providerRecoverySummary(provider, language).title;
-  }
-
-  if (provider.modelListStatus === "error") {
-    return providerRecoverySummary(provider, language).title;
-  }
-
-  if (provider.modelListStatus === "loading") {
-    return providerRecoverySummary(provider, language).title;
-  }
-
-  if (provider.availableModels.length > 0) {
-    return appUiCopy(language, "{v} 个可选模型").replace("{v}", String(provider.availableModels.length));
-  }
-
-  return appUiCopy(language, "连接已保存");
 }
 
 export function providerHasVerifiedToolsProbe(
@@ -2519,27 +2367,8 @@ export function localizeConversationMessage(
   };
 }
 
-export function coachingScenarioLabel(
-  value: NonNullable<ReturnType<typeof useWorkbenchState.getState>["data"]["coachingState"]>["scenario"] | undefined,
-  language: ComposerLanguage,
-): string {
-  return SCENARIO_TEXT[value ?? "general"]?.[language] ?? SCENARIO_TEXT.general[language];
-}
-
 export function normalizeTrainingStatus(value: string | undefined): string {
   return normalizeSharedTrainingStatus(value);
-}
-
-export function normalizeTrainingSubmode(value: string | undefined): string {
-  return normalizeSharedTrainingSubmode(value);
-}
-
-export function isTrainingPrimerLike(input: {
-  trainingSubmode?: string;
-  selectedCardStatus?: string;
-  latestTrainingHandoffStatus?: string;
-}): boolean {
-  return isSharedTrainingPrimerLike(input);
 }
 
 export function trainingCardStatusLabel(value: string | undefined, language: ComposerLanguage): string | undefined {
@@ -2569,48 +2398,6 @@ export function compactCoachLine(
   return appUiCopy(language, "{label}：{value}")
     .replace("{label}", () => label)
     .replace("{value}", () => value);
-}
-
-export function coachLaneLabel(
-  scenario:
-    | NonNullable<ReturnType<typeof useWorkbenchState.getState>["data"]["coachingState"]>["scenario"]
-    | undefined,
-  language: ComposerLanguage,
-): string {
-  if (scenario === "project_adaptation") {
-    return appUiCopy(language, "主线：项目适配");
-  }
-  if (scenario === "onboarding") {
-    return appUiCopy(language, "主线：建立训练关系");
-  }
-  if (scenario === "project_sourcing") {
-    return appUiCopy(language, "主线：项目来源");
-  }
-  if (scenario === "remote_workspace") {
-    return appUiCopy(language, "主线：远程工作区");
-  }
-  if (scenario === "debug_loop") {
-    return appUiCopy(language, "主线：调试闭环");
-  }
-  if (scenario === "function_guidance") {
-    return appUiCopy(language, "主线：函数提示");
-  }
-  if (scenario === "idea_implementation") {
-    return appUiCopy(language, "主线：想法落地");
-  }
-  if (scenario === "project_idea") {
-    return appUiCopy(language, "主线：项目提炼");
-  }
-  if (scenario === "principle") {
-    return appUiCopy(language, "主线：原理讲解");
-  }
-  if (scenario === "review") {
-    return appUiCopy(language, "主线：实现评审");
-  }
-  if (scenario === "plan") {
-    return appUiCopy(language, "主线：计划推进");
-  }
-  return appUiCopy(language, "主线：当前训练");
 }
 
 export function sendContextSummary(
@@ -2670,69 +2457,6 @@ export function sendContextShortSummary(
   }
   return activeLabels.join(" · ");
 }
-
-export function sendContextPillItems(
-  data: ReturnType<typeof useWorkbenchState.getState>["data"],
-  layout: ReturnType<typeof useWorkbenchState.getState>["layout"],
-  t: Copy,
-): Array<{ id: string; label: string; value?: string; active: boolean }> {
-  const items: Array<{ id: string; label: string; value?: string; active: boolean }> = [];
-
-  items.push({
-    id: "file",
-    label: t.file,
-    value:
-      layout.includeCurrentFile && data.liveContext.activeFile
-        ? basename(data.liveContext.activeFile)
-        : undefined,
-    active: layout.includeCurrentFile && Boolean(data.liveContext.activeFile),
-  });
-
-  items.push({
-    id: "selection",
-    label: t.selection,
-    value: layout.includeSelection && data.liveContext.selectionRange ? data.liveContext.selectionRange : undefined,
-    active: layout.includeSelection && Boolean(data.liveContext.selectionRange),
-  });
-
-  items.push({
-    id: "diagnostics",
-    label: t.diagnostics,
-    value:
-      layout.includeDiagnostics &&
-      ((data.liveContext.diagnosticErrors ?? 0) > 0 || (data.liveContext.diagnosticWarnings ?? 0) > 0)
-        ? appUiCopy(layout.composerLanguage, "{e} 错误 · {w} 警告")
-            .replace("{e}", String(data.liveContext.diagnosticErrors ?? 0))
-            .replace("{w}", String(data.liveContext.diagnosticWarnings ?? 0))
-        : undefined,
-    active:
-      layout.includeDiagnostics &&
-      ((data.liveContext.diagnosticErrors ?? 0) > 0 || (data.liveContext.diagnosticWarnings ?? 0) > 0),
-  });
-
-  items.push({
-    id: "related",
-    label: t.relatedFiles,
-    value:
-      layout.includeRelatedFiles && data.liveContext.relatedFiles.length > 0
-        ? appUiCopy(layout.composerLanguage, "{v} 个相关文件").replace("{v}", String(data.liveContext.relatedFiles.length))
-        : undefined,
-    active: layout.includeRelatedFiles && data.liveContext.relatedFiles.length > 0,
-  });
-
-  if (data.resources.length > 0) {
-    items.push({
-      id: "resources",
-      label: t.attachments,
-      value:
-        appUiCopy(layout.composerLanguage, "{v} 份资料").replace("{v}", String(data.resources.length)),
-      active: true,
-    });
-  }
-
-  return items.filter((item) => item.active);
-}
-
 
 export function activeStageObjectiveText(stage: PlanStage | undefined, fallback: string): string {
   return stage?.objective?.trim() || stage?.title?.trim() || fallback;

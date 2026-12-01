@@ -1,6 +1,5 @@
 import { resourceTrainingBlockingQualityFlags } from "./resourceTrust";
 import { type CoachOrientationState } from "./coachOrientationGovernance";
-import { resolveMaterialOrientationKey } from "./materialRecommendationGovernance";
 import { resourcesOrientationCopy } from "./orientationCopy";
 import { liveEvidenceBinding } from "./planOrientationGovernance";
 
@@ -177,24 +176,16 @@ function materialNextLine(
   copy: ReturnType<typeof resourcesOrientationCopy>,
   input: ResourcesOrientationInput,
 ): string {
-  const key = resolveMaterialOrientationKey({
-    materialRecommendation: input.materialRecommendation,
-    transferSceneCount: input.transferSceneCount,
-    transferState: input.transferState,
-  });
-  if (key === "simpler") {
-    return copy.materialSimpler;
+  const raw = text(input.materialRecommendation).toLowerCase();
+  if (!raw) return "";
+  if (raw === "simpler") return copy.materialSimpler;
+  if (raw === "transfer") {
+    const canTransfer =
+      Number(input.transferSceneCount ?? 0) >= 2 ||
+      text(input.transferState).toLowerCase().replace(/-/g, "_") === "transferable";
+    return canTransfer ? copy.materialTransfer : copy.materialTransferBlocked;
   }
-  if (key === "current") {
-    return copy.materialCurrent;
-  }
-  if (key === "transfer") {
-    return copy.materialTransfer;
-  }
-  if (key === "transfer_blocked") {
-    return copy.materialTransferBlocked;
-  }
-  return "";
+  return copy.materialCurrent;
 }
 
 export function deriveResourcesOrientation(input: ResourcesOrientationInput): ResourcesOrientationRecord {

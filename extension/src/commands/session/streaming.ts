@@ -1,0 +1,1381 @@
+import * as vscode from "vscode";
+import type { CommandContext } from "../../core/commandContext";
+import { SIDECAR_DEFAULTS } from "../../core/constants";
+import { SidecarRequestAbortedError, type SSEMessage } from "../../core/httpClient";
+import { recordSendFirstTokenMs } from "../../core/runtimeMetrics";
+import { ensureInitialSession } from "../../core/runtimeRehydration";
+import { sameProviderRequestIdentity } from "../../../../shared/src/providerConnectionIdentity";
+import { currentSessionActivationGeneration, isCurrentSessionActivation } from "../../core/sessionActivationFence";
+import type { CommandExecutionResult, ProviderConfig } from "../../core/types";
+import { mergeMemorySummarySnapshot, mergeSessionMessageSnapshot } from "../../core/workbenchData";
+import { getRuntimeWorkspaceContext, getRuntimeWorkspaceId } from "../workspaceContext";
+import { providerBaseUrlIsLocalService } from "../../../../shared/src/providerStatus";
+import { buildWorkspaceFileSnapshot, noteRequestedWorkspaceFileToolResult, noteRequestedWorkspaceFilesFromSessionResponse } from "../../core/workspaceFileSnapshot";
+import { createEmptyTrainerStreamingState, normalizeTrainerStreamingState, upsertTrainerToolActivity } from "../../../../shared/src/protocol";
+import { mapStreamStatusToReliabilityPhase } from "../../../../shared/src/operationReliabilityGovernance";
+import type { ComposerLanguage } from "../../../../shared/src/types";
+import { sanitizeErrorSurfaceText, sanitizeHostToolResult } from "../../../../shared/src/errorSurfaceSanitizer";
+import { asNonEmptyString } from "../trainingRestoreGovernance";
+import { cancelTrainingCardStreamCommand } from "../trainingCommands";
+import { isLibraryMutatingActivity, noteResourceOrganizationToolResult, noteResourceOrganizationFromSessionResponse, consumeResourceOrganizationConfirmed, notifyResourceOrganizationPending } from "./organizationHooks";
+import { type StreamAgentCompletionMeta, extractSessionPayload, resourceComposerIntentWire, normalizeAttachments, extractBranchFrom, extractStreamPayload, getCurrentFilePayload, normalizeAnswerMode, usesSessionMessageRoute } from "./contextPayload";
+import { activeCoachStreamContexts, type ActiveCoachStream, activeCoachStreams, streamGenerations, nextStreamGeneration, isCurrentCoachStream, isWorkspaceInvalidatedCoachStream, trainerWorkspaceSessionGate, providerImageInputGuard, resolveProviderGuardLanguage, streamAlreadyInProgressMessage, ensureCoachProviderReady, currentStreamingState, updateStreamingState, normalizeErrorText, userFacingErrorText, classifyProviderFailure, patchProviderFailureState, providerUsesWorkspaceSecret, buildCoachProviderRequestBody, friendlyStreamFailureMessage, unusableReplyFailure, extractUnusableReplyFailureFromResponse, resolveStreamOperationReliability, markProviderReplyUnusable, isRetryableTimeoutFailure, extractStreamAgentCompletion } from "./guards";
+import { activeWorkspaceRoot, fetchMemorySummaryForWorkspace, branchAndAdoptSession } from "./checkpointsAndSessions";
+
+export async function sendMessageCommand(
+  context: CommandContext,
+  payload?: unknown,
+): Promise<CommandExecutionResult> {
+  if (!(await context.trustGuard.ensureTrusted('send Trainer session messages'))) {
+    return { ok: false, message: 'Workspace trust is required for session messages.' };
+  }
+
+  const workspaceGate = trainerWorkspaceSessionGate(context, payload);
+  if (workspaceGate) {
+    return workspaceGate;
+  }
+  const requestWorkspaceId = getRuntimeWorkspaceId(context);
+  const requestWorkspaceFolder = context.getHostState().workspace.workspaceFolder;
+  const requestIsCurrent = (): boolean =>
+    getRuntimeWorkspaceId(context) === requestWorkspaceId &&
+    context.getHostState().workspace.workspaceFolder === requestWorkspaceFolder;
+  // A session activation during this request invalidates its UI ownership even
+  // when the workspace did not change. Without this fence the late response
+  // would write the old session id and transcript over the newly opened one.
+  const requestActivationGeneration = currentSessionActivationGeneration(context);
+  const responseIsStale = (): boolean =>
+    !requestIsCurrent() ||
+    !isCurrentSessionActivation(context, requestActivationGeneration);
+
+  const message =
+    extractSessionPayload(payload)?.text ??
+    (await vscode.window.showInputBox({
+      title: 'Trainer message',
+      prompt: 'Describe your learning goal, change request, or question.',
+      ignoreFocusOut: true,
+    }));
+
+  if (!message) {
+    return { ok: false, message: 'No message provided.' };
+  }
+
+  const branchFrom = extractBranchFrom(payload);
+  if (branchFrom) {
+    const branched = await branchAndAdoptSession(context, branchFrom);
+    if (!branched.ok) {
+      return branched;
+    }
+    if ('cancelled' in branched) {
+      return {
+        ok: true,
+        message: 'Session response discarded after the workspace changed.',
+      };
+    }
+  }
+
+  const sessionPayload = extractSessionPayload(payload);
+  const providerConfig = context.providerStore.getConfig();
+  const apiKey = await context.providerStore.getApiKey();
+  if (responseIsStale()) {
+    return {
+      ok: true,
+      message: 'Session response discarded after the workspace changed.',
+    };
+  }
+  if (!providerConfig) {
+    return {
+      ok: false,
+      message: 'Trainer needs a saved provider before sending messages.',
+    };
+  }
+  if (
+    !providerUsesWorkspaceSecret(providerConfig) &&
+    !providerBaseUrlIsLocalService(providerConfig.baseUrl) &&
+    !apiKey?.trim()
+  ) {
+    return {
+      ok: false,
+      message: 'Trainer needs a saved provider and API key before sending messages.',
+    };
+  }
+  const providerGuard = await ensureCoachProviderReady(context, 'send messages', {
+    responseLanguage: sessionPayload?.responseLanguage,
+  });
+  if (providerGuard) {
+    return providerGuard;
+  }
+  if (responseIsStale()) {
+    return {
+      ok: true,
+      message: 'Session response discarded after the workspace changed.',
+    };
+  }
+  if (sessionPayload?.attachments?.length) {
+    const imageGuard = providerImageInputGuard(
+      context,
+      providerConfig,
+      apiKey,
+      sessionPayload?.responseLanguage,
+    );
+    if (imageGuard.blocked) {
+      return {
+        ok: false,
+        message:
+          imageGuard.message ??
+          'This provider connection cannot send images to the model yet.',
+      };
+    }
+  }
+
+  const status = await context.sidecarManager.ensureRunning();
+  if (status.lifecycle !== 'ready' || !status.port) {
+    return { ok: false, message: status.detail ?? 'Sidecar is unavailable.' };
+  }
+  if (responseIsStale()) {
+    return {
+      ok: true,
+      message: 'Session response discarded after the workspace changed.',
+    };
+  }
+
+  const useSessionMessageRoute = usesSessionMessageRoute(sessionPayload);
+  const requestPath = useSessionMessageRoute ? '/session/message' : '/turn';
+  const initialSessionId =
+    context.getSessionId() ??
+    (useSessionMessageRoute ? undefined : await ensureInitialSession(context, status.port));
+  const workspaceFileSnapshot = await buildWorkspaceFileSnapshot(context);
+  const requestBody = {
+    session_id: initialSessionId,
+    intent: sessionPayload?.intent ?? 'coach',
+    intent_source: sessionPayload?.intentSource ?? 'explicit',
+    formal_plan_mutation: sessionPayload?.formalPlanMutation === true,
+    // Host-armed only — ignore any webview self-attestation.
+    resource_organization_confirmed: consumeResourceOrganizationConfirmed(context),
+    active_view: sessionPayload?.activeView,
+    message,
+    provider: providerConfig,
+    resource_ids: sessionPayload?.resourceIds ?? [],
+    resource_composer_intent: resourceComposerIntentWire(sessionPayload?.resourceComposerIntent),
+    current_file: await getCurrentFilePayload(context, sessionPayload, message),
+    workspace_file_snapshot: workspaceFileSnapshot,
+    response_language: sessionPayload?.responseLanguage,
+    answer_mode: normalizeAnswerMode(sessionPayload?.answerMode),
+    goal_mode: sessionPayload?.goalMode === true,
+    goal_text: sessionPayload?.goalText?.trim() || undefined,
+    teaching_style: sessionPayload?.teachingStyle,
+    coach_defaults: sessionPayload?.coachDefaults,
+    attachments: normalizeAttachments(sessionPayload?.attachments),
+    use_agent_loop: sessionPayload?.useAgentLoop,
+    workspace_path:
+      getRuntimeWorkspaceContext(context).canonicalProjectPath ??
+      activeWorkspaceRoot(context) ??
+      undefined,
+    request_id:
+      sessionPayload?.requestId?.trim() ||
+      `coach-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`,
+    plan_runtime_recovery: sessionPayload?.planRuntimeRecovery,
+    // Mid-session host re-attest (never JSON-omit undefined).
+    remote_name: context.getHostState().workspace.remoteName ?? '',
+    workspace_trusted: Boolean(context.getHostState().workspace.trusted),
+    ...buildCoachProviderRequestBody(context, providerConfig, apiKey),
+  };
+  const port = status.port;
+
+  const sendRequest = async () =>
+    context.sidecarClient.postJson<unknown>(port, requestPath, requestBody, {
+      timeoutMs: SIDECAR_DEFAULTS.coachTurnRequestTimeoutMs,
+    });
+
+  let response: unknown;
+  try {
+    response = await sendRequest();
+  } catch (error) {
+    if (false) {
+      response = await sendRequest().catch(async (retryError) => {
+        if (responseIsStale()) {
+          throw retryError;
+        }
+        const retryFailure = classifyProviderFailure(normalizeErrorText(retryError));
+        if (retryFailure.category) {
+          await patchProviderFailureState(context, retryFailure, providerConfig, apiKey);
+        }
+        throw retryError;
+      });
+    } else {
+      if (responseIsStale()) {
+        throw error;
+      }
+      const failure = classifyProviderFailure(normalizeErrorText(error));
+      if (failure.category) {
+        await patchProviderFailureState(context, failure, providerConfig, apiKey);
+      }
+      if (isRetryableTimeoutFailure(error)) {
+        return { ok: false, message: userFacingErrorText(error) };
+      }
+      throw error;
+    }
+  }
+
+  if (responseIsStale()) {
+    return {
+      ok: true,
+      message: 'Session response discarded after the workspace changed.',
+    };
+  }
+  const { sessionId, patch } = mergeSessionMessageSnapshot(
+    context.getHostState().bootstrap,
+    response,
+    message,
+    getRuntimeWorkspaceId(context),
+  );
+  try {
+    await context.setSessionId(sessionId ?? context.getSessionId());
+  } catch (error) {
+    // The in-memory id is already updated before the durable write. A failed
+    // workspace-state write only affects restore-after-reload; the sidecar has
+    // persisted the turn, so reporting the send as failed would be false.
+    context.outputChannel.appendLine(
+      `[session] session id persistence failed: ${error instanceof Error ? error.message : String(error)}`,
+    );
+  }
+  if (responseIsStale()) {
+    return {
+      ok: true,
+      message: 'Session response discarded after the workspace changed.',
+    };
+  }
+  try {
+    await context.patchWorkbenchData(patch);
+  } catch (error) {
+    // The turn is already committed server-side. Try a full resync; only when
+    // that also fails do we report a partial success with an explicit next
+    // action instead of inviting the learner to send the message twice.
+    try {
+      await context.workbench.syncState();
+    } catch {
+      return {
+        ok: false,
+        message:
+          'The message reached the coach, but the conversation could not refresh. Reload the workbench to see it.',
+        data: response,
+      };
+    }
+  }
+  if (!responseIsStale()) {
+    noteRequestedWorkspaceFilesFromSessionResponse(context, response);
+    const organizationPending = noteResourceOrganizationFromSessionResponse(
+      context,
+      response,
+      sessionPayload?.responseLanguage,
+    );
+    if (organizationPending) {
+      await notifyResourceOrganizationPending(context, organizationPending);
+    }
+  }
+  const replyFailure = extractUnusableReplyFailureFromResponse(response);
+  if (replyFailure && requestIsCurrent()) {
+    await markProviderReplyUnusable(context, providerConfig, replyFailure, undefined, apiKey);
+  }
+  return {
+    ok: true,
+    message: 'Session message sent.',
+    data: response,
+  };
+}
+
+export async function sendStreamMessageCommand(
+  context: CommandContext,
+  payload?: unknown,
+): Promise<CommandExecutionResult> {
+  if (!(await context.trustGuard.ensureTrusted('send Trainer session messages'))) {
+    return { ok: false, message: 'Workspace trust is required for session messages.' };
+  }
+
+  const workspaceGate = trainerWorkspaceSessionGate(context, payload);
+  if (workspaceGate) {
+    return workspaceGate;
+  }
+
+  const streamPayload = extractStreamPayload(payload);
+  if (!streamPayload?.text) {
+    return { ok: false, message: 'No message provided.' };
+  }
+  // A side question is asked on a branch: the conversation is branched at the
+  // anchored message and the branch adopted, before this message goes out on
+  // it. The main line keeps exactly what it had.
+  const branchFrom = extractBranchFrom(payload);
+  if (branchFrom) {
+    const branched = await branchAndAdoptSession(context, branchFrom);
+    if (!branched.ok) {
+      return branched;
+    }
+    // A newer activation or a workspace switch took the screen while branching:
+    // this message must not go out on whatever conversation they put there.
+    if ('cancelled' in branched) {
+      return { ok: true, message: 'Stream invalidated.' };
+    }
+  }
+  const responseLanguage = resolveProviderGuardLanguage(context, streamPayload.responseLanguage);
+  if (
+    activeCoachStreamContexts.has(context) ||
+    normalizeTrainerStreamingState(context.getStreamingState()).isStreaming
+  ) {
+    return {
+      ok: false,
+      message: streamAlreadyInProgressMessage(responseLanguage),
+    };
+  }
+
+  const streamGeneration = nextStreamGeneration(context);
+  activeCoachStreamContexts.add(context);
+  let activeCoachStream: ActiveCoachStream | undefined;
+  let requestProviderConfig: ProviderConfig | undefined;
+  let requestApiKey: string | undefined;
+  const CHUNK_COALESCE_WINDOW_MS = 66;
+  let pendingChunkText = '';
+  let streamedVisibleText = '';
+  let lastChunkFlushAt = 0;
+  let pendingFlushTimer: ReturnType<typeof setTimeout> | undefined;
+  const clearPendingFlushTimer = (): void => {
+    if (pendingFlushTimer !== undefined) {
+      clearTimeout(pendingFlushTimer);
+      pendingFlushTimer = undefined;
+    }
+  };
+  try {
+    const providerConfig = context.providerStore.getConfig();
+    const apiKey = await context.providerStore.getApiKey();
+    requestProviderConfig = providerConfig;
+    requestApiKey = apiKey;
+    if (!providerConfig) {
+      return {
+        ok: false,
+        message: 'Trainer needs a saved provider before streaming messages.',
+      };
+    }
+    if (
+      !providerUsesWorkspaceSecret(providerConfig) &&
+      !providerBaseUrlIsLocalService(providerConfig.baseUrl) &&
+      !apiKey?.trim()
+    ) {
+      return {
+        ok: false,
+        message: 'Trainer needs a saved provider and API key before streaming messages.',
+      };
+    }
+    const providerGuard = await ensureCoachProviderReady(context, 'stream messages', {
+      responseLanguage: streamPayload.responseLanguage,
+    });
+    if (providerGuard) {
+      return providerGuard;
+    }
+    if (streamPayload.attachments?.length) {
+      const imageGuard = providerImageInputGuard(
+        context,
+        providerConfig,
+        apiKey,
+        streamPayload.responseLanguage,
+      );
+      if (imageGuard.blocked) {
+        return {
+          ok: false,
+          message:
+            imageGuard.message ??
+            'This provider connection cannot send images to the model yet.',
+        };
+      }
+    }
+    // Streaming capability is not a send gate: a historical probe that did not
+    // verify streaming is a diagnostic, and the first real send is the live
+    // confirmation. Runtime stream failures surface honestly through the
+    // request-failure attribution instead of a pre-flight re-test demand.
+
+    if (streamGenerations.get(context) !== streamGeneration) {
+      return { ok: true, message: 'Stream invalidated.' };
+    }
+    const status = await context.sidecarManager.ensureRunning();
+    if (status.lifecycle !== 'ready' || !status.port) {
+      return { ok: false, message: status.detail ?? 'Sidecar is unavailable.' };
+    }
+    if (streamGenerations.get(context) !== streamGeneration) {
+      return { ok: true, message: 'Stream invalidated.' };
+    }
+
+    const messageId = `msg_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+    const abortController = new AbortController();
+    activeCoachStream = {
+      messageId,
+      abortController,
+      sidecarPort: status.port,
+      generation: streamGeneration,
+    };
+    activeCoachStreams.set(context, activeCoachStream);
+
+    await context.setStreamingState({
+      ...createEmptyTrainerStreamingState(),
+      isStreaming: true,
+      streamMessageId: messageId,
+      reliabilityPhase: 'pending',
+    });
+
+    // Notify webview that streaming is starting.
+    await context.workbench.postMessage({
+      type: 'stream/start',
+      payload: { messageId },
+    });
+    await postStreamReliabilityStatus(context, 'pending', responseLanguage);
+
+    try {
+    const useSessionMessageRoute = usesSessionMessageRoute(streamPayload);
+    const requestPath = useSessionMessageRoute
+      ? '/session/message/stream'
+      : '/turn/stream';
+    const sessionId =
+      context.getSessionId() ??
+      (useSessionMessageRoute ? undefined : await ensureInitialSession(context, status.port));
+    const workspaceFileSnapshot = await buildWorkspaceFileSnapshot(context);
+    const requestBody = {
+      session_id: sessionId,
+      stream_id: messageId,
+      intent: streamPayload.intent ?? 'coach',
+      intent_source: streamPayload.intentSource ?? 'explicit',
+      formal_plan_mutation: streamPayload.formalPlanMutation === true,
+      // Host-armed only — ignore any webview self-attestation.
+      resource_organization_confirmed: consumeResourceOrganizationConfirmed(context),
+      goals: streamPayload.goals ?? [],
+      active_view: streamPayload.activeView,
+      message: streamPayload.text,
+      provider: providerConfig,
+      resource_ids: streamPayload.resourceIds ?? [],
+      resource_composer_intent: resourceComposerIntentWire(streamPayload.resourceComposerIntent),
+      current_file: await getCurrentFilePayload(context, streamPayload, streamPayload.text),
+      workspace_file_snapshot: workspaceFileSnapshot,
+      response_language: streamPayload.responseLanguage,
+      answer_mode: normalizeAnswerMode(streamPayload.answerMode),
+      goal_mode: streamPayload.goalMode === true,
+      goal_text: streamPayload.goalText?.trim() || undefined,
+      teaching_style: streamPayload.teachingStyle,
+      coach_defaults: streamPayload.coachDefaults,
+      attachments: normalizeAttachments(streamPayload.attachments),
+      use_agent_loop: streamPayload.useAgentLoop,
+      workspace_path:
+        getRuntimeWorkspaceContext(context).canonicalProjectPath ??
+        activeWorkspaceRoot(context) ??
+        undefined,
+      request_id: streamPayload.requestId?.trim() || `coach-${messageId}`,
+      plan_runtime_recovery: streamPayload.planRuntimeRecovery,
+      stream: true,
+      // Deliver the turn-locked authoritative snapshot directly in the complete
+      // SSE frame so completion settles in one round-trip without re-hydrating
+      // a second /snapshot?fields=full outside the session lock.
+      fields: 'full',
+      // Mid-session host re-attest (never JSON-omit undefined).
+      remote_name: context.getHostState().workspace.remoteName ?? '',
+      workspace_trusted: Boolean(context.getHostState().workspace.trusted),
+      ...buildCoachProviderRequestBody(context, providerConfig, apiKey),
+    };
+
+    let totalTokens = 0;
+    let completionMeta: StreamAgentCompletionMeta = { agentic: false };
+    let completionResponse: unknown;
+    let sawCompletion = false;
+    // §三十六: send → first visible token, for perceived-response tracking.
+    const streamStartedAt = Date.now();
+    let firstTokenRecorded = false;
+
+    // Coalesce token deltas into ~66ms frames so the webview receives one
+    // postMessage (and the host persists streaming state once) per frame
+    // instead of per token. A trailing timer guarantees chunks emitted right
+    // before a pause or tool call are never stranded until the next token.
+    const flushChunkFrame = async (force = false): Promise<void> => {
+      if (!pendingChunkText) {
+        clearPendingFlushTimer();
+        return;
+      }
+      const now = Date.now();
+      const elapsed = now - lastChunkFlushAt;
+      if (!force && elapsed < CHUNK_COALESCE_WINDOW_MS) {
+        if (pendingFlushTimer === undefined) {
+          pendingFlushTimer = setTimeout(() => {
+            pendingFlushTimer = undefined;
+            void flushChunkFrame(true);
+          }, CHUNK_COALESCE_WINDOW_MS - elapsed);
+        }
+        return;
+      }
+      clearPendingFlushTimer();
+      const frame = pendingChunkText;
+      pendingChunkText = '';
+      streamedVisibleText += frame;
+      lastChunkFlushAt = now;
+      if (!firstTokenRecorded) {
+        firstTokenRecorded = true;
+        recordSendFirstTokenMs(Date.now() - streamStartedAt);
+      }
+      if (!activeCoachStream || !isCurrentCoachStream(context, activeCoachStream)) {
+        return;
+      }
+      await updateStreamingState(context, (state) => ({
+        ...state,
+        isStreaming: true,
+        streamedContent: state.streamedContent + frame,
+      }));
+      if (!activeCoachStream || !isCurrentCoachStream(context, activeCoachStream)) {
+        return;
+      }
+      await context.workbench.postMessage({
+        type: 'stream/chunk',
+        payload: { messageId, chunk: frame },
+      });
+    };
+
+    for await (const event of context.sidecarClient.fetchSSE(
+      status.port,
+      requestPath,
+      requestBody,
+      {
+        timeoutMs: SIDECAR_DEFAULTS.coachTurnRequestTimeoutMs,
+        signal: abortController.signal,
+      },
+    )) {
+      if (event.event === 'complete' || event.event === 'error') {
+        context.outputChannel?.appendLine(
+          `[stream] ${requestPath} ${event.event} message=${messageId} bytes=${event.data.length}`,
+        );
+      }
+      if (!activeCoachStream || !isCurrentCoachStream(context, activeCoachStream)) {
+        context.outputChannel?.appendLine(
+          `[stream] ${requestPath} invalidated message=${messageId} event=${event.event}`,
+        );
+        return {
+          ok: true,
+          message: 'Stream invalidated.',
+        };
+      }
+
+      if (event.event === 'complete') {
+        const completion = parseSseJson(event);
+        const response = completion?.response;
+        if (!completion || !response || typeof response !== 'object' || Array.isArray(response)) {
+          throw new Error('SSE stream ended without a valid completion response.');
+        }
+        sawCompletion = true;
+        completionMeta = extractStreamAgentCompletion(response);
+        if (typeof completion?.tokens === 'number') {
+          totalTokens = completion.tokens;
+        }
+
+        if (!activeCoachStream || !isCurrentCoachStream(context, activeCoachStream)) {
+          return {
+            ok: true,
+            message: 'Stream invalidated.',
+          };
+        }
+        // F3: slim complete frames carry snapshot_revision instead of the full
+        // snapshot; refetch the authoritative snapshot once before merging.
+        const responseRecord: Record<string, unknown> = {
+          ...(response as Record<string, unknown>),
+        };
+        let effectiveResponse: Record<string, unknown> = responseRecord;
+        if (!('snapshot' in responseRecord) && responseRecord.snapshot_revision != null) {
+          try {
+            const statusForSnapshot = await context.sidecarManager.ensureRunning();
+            if (statusForSnapshot.lifecycle === 'ready' && statusForSnapshot.port) {
+              const targetSessionId =
+                asNonEmptyString(responseRecord.session_id) ?? context.getSessionId();
+              const snapshotParams = new URLSearchParams({
+                fields: 'full',
+                workspace_id: getRuntimeWorkspaceId(context),
+              });
+              if (targetSessionId) {
+                snapshotParams.set('session_id', targetSessionId);
+              }
+              const full = await context.sidecarClient.getJson<{
+                snapshot?: unknown;
+                workspace_projection?: unknown;
+              }>(
+                statusForSnapshot.port,
+                `/snapshot?${snapshotParams.toString()}`,
+              );
+              if (full && full.snapshot) {
+                effectiveResponse = {
+                  ...responseRecord,
+                  snapshot: full.snapshot,
+                  ...(full.workspace_projection !== undefined
+                    ? { workspace_projection: full.workspace_projection }
+                    : {}),
+                };
+              }
+            }
+          } catch (error) {
+            const detail = error instanceof Error ? error.message : String(error);
+            context.outputChannel.appendLine(
+              `[trainer] slim snapshot refetch failed: ${detail}`,
+            );
+          }
+        }
+        completionResponse = effectiveResponse;
+        clearPendingFlushTimer();
+        // The final coalesced chunk is still pending here; the completion
+        // merge runs before the loop's final flush. Fold it into the fallback
+        // now so an empty slim reply never persists a truncated answer.
+        if (pendingChunkText) {
+          streamedVisibleText += pendingChunkText;
+          pendingChunkText = '';
+        }
+        const { sessionId, patch } = mergeSessionMessageSnapshot(
+          context.getHostState().bootstrap,
+          effectiveResponse,
+          streamPayload.text,
+          getRuntimeWorkspaceId(context),
+          streamedVisibleText,
+        );
+        await context.setSessionId(sessionId ?? context.getSessionId());
+        if (!activeCoachStream || !isCurrentCoachStream(context, activeCoachStream)) {
+          return {
+            ok: true,
+            message: 'Stream invalidated.',
+          };
+        }
+        await context.patchWorkbenchData(patch);
+        // Agent resource tools mutate the library inside the sidecar. The turn
+        // snapshot can be built before those writes land, so refresh the
+        // authoritative resource list once when a mutating resource tool ran.
+        const usedResourceTool = (context.getStreamingState().agentActivity ?? []).some(
+          (activity) => isLibraryMutatingActivity(activity.name, activity.args, activity.result),
+        );
+        if (usedResourceTool) {
+          try {
+            const runtimeWorkspaceId = getRuntimeWorkspaceId(context);
+            const summary = await fetchMemorySummaryForWorkspace(
+              context,
+              runtimeWorkspaceId,
+              context.getSessionId(),
+            );
+            if (!activeCoachStream || !isCurrentCoachStream(context, activeCoachStream)) {
+              return { ok: true, message: 'Stream invalidated.' };
+            }
+            await context.patchWorkbenchData(
+              mergeMemorySummarySnapshot(
+                context.getHostState().bootstrap,
+                summary,
+                runtimeWorkspaceId,
+              ),
+            );
+          } catch (error) {
+            context.outputChannel?.appendLine(
+              `[trainer] post-agent resource refresh failed: ${
+                error instanceof Error ? error.message : String(error)
+              }`,
+            );
+          }
+        }
+        break;
+      }
+
+      if (event.event === 'tool_call') {
+        await flushChunkFrame(true);
+        const parsed = parseSseJson(event);
+        if (parsed) {
+          if (!activeCoachStream || !isCurrentCoachStream(context, activeCoachStream)) {
+            return { ok: true, message: 'Stream invalidated.' };
+          }
+          await updateStreamingState(context, (state) => ({
+            ...state,
+            isStreaming: true,
+            agentActivity: upsertTrainerToolActivity(state.agentActivity, {
+              id: typeof parsed.id === 'string' ? parsed.id : String(parsed.id ?? ''),
+              name: typeof parsed.name === 'string' ? parsed.name : String(parsed.name ?? ''),
+              status: 'running',
+              args:
+                parsed.arguments && typeof parsed.arguments === 'object' && !Array.isArray(parsed.arguments)
+                  ? (sanitizeHostToolResult(parsed.arguments, responseLanguage) as Record<string, unknown>)
+                  : undefined,
+              step: typeof parsed.step === 'number' ? parsed.step : undefined,
+            }),
+          }));
+          if (!activeCoachStream || !isCurrentCoachStream(context, activeCoachStream)) {
+            return { ok: true, message: 'Stream invalidated.' };
+          }
+          await context.workbench.postMessage({
+            type: 'stream/tool_call',
+            payload: {
+              messageId,
+              id: typeof parsed.id === 'string' ? parsed.id : String(parsed.id ?? ''),
+              name: typeof parsed.name === 'string' ? parsed.name : String(parsed.name ?? ''),
+              arguments: sanitizeHostToolResult(parsed.arguments, responseLanguage),
+              step: typeof parsed.step === 'number' ? parsed.step : undefined,
+            },
+          });
+        }
+        continue;
+      }
+
+      if (event.event === 'tool_result') {
+        await flushChunkFrame(true);
+        const parsed = parseSseJson(event);
+        if (parsed) {
+          if (!activeCoachStream || !isCurrentCoachStream(context, activeCoachStream)) {
+            return { ok: true, message: 'Stream invalidated.' };
+          }
+          const toolName =
+            typeof parsed.name === 'string' ? parsed.name : String(parsed.name ?? '');
+          const sanitizedResult = sanitizeHostToolResult(parsed.result, responseLanguage);
+          await updateStreamingState(context, (state) => ({
+            ...state,
+            isStreaming: true,
+            agentActivity: upsertTrainerToolActivity(state.agentActivity, {
+              id: typeof parsed.id === 'string' ? parsed.id : String(parsed.id ?? ''),
+              name: toolName,
+              status: Boolean(parsed.ok) ? 'succeeded' : 'failed',
+              result: sanitizedResult,
+              step: typeof parsed.step === 'number' ? parsed.step : undefined,
+            }),
+          }));
+          if (!activeCoachStream || !isCurrentCoachStream(context, activeCoachStream)) {
+            return { ok: true, message: 'Stream invalidated.' };
+          }
+          await context.workbench.postMessage({
+            type: 'stream/tool_result',
+            payload: {
+              messageId,
+              id: typeof parsed.id === 'string' ? parsed.id : String(parsed.id ?? ''),
+              name: toolName,
+              ok: Boolean(parsed.ok),
+              result: sanitizedResult,
+              step: typeof parsed.step === 'number' ? parsed.step : undefined,
+            },
+          });
+          noteRequestedWorkspaceFileToolResult(context, toolName, sanitizedResult);
+          const organizationPending = noteResourceOrganizationToolResult(
+            context,
+            toolName,
+            sanitizedResult,
+          );
+          if (organizationPending) {
+            await notifyResourceOrganizationPending(context, organizationPending);
+          }
+        }
+        continue;
+      }
+
+      if (event.event === 'step') {
+        await flushChunkFrame(true);
+        const parsed = parseSseJson(event);
+        if (parsed) {
+          if (!activeCoachStream || !isCurrentCoachStream(context, activeCoachStream)) {
+            return { ok: true, message: 'Stream invalidated.' };
+          }
+          await updateStreamingState(context, (state) => ({
+            ...state,
+            isStreaming: true,
+            agentStep: typeof parsed.index === 'number' ? parsed.index : 0,
+          }));
+          if (!activeCoachStream || !isCurrentCoachStream(context, activeCoachStream)) {
+            return { ok: true, message: 'Stream invalidated.' };
+          }
+          await context.workbench.postMessage({
+            type: 'stream/step',
+            payload: {
+              messageId,
+              index: typeof parsed.index === 'number' ? parsed.index : 0,
+              stop_reason:
+                typeof parsed.stop_reason === 'string' || parsed.stop_reason === null
+                  ? (parsed.stop_reason as string | null)
+                  : undefined,
+            },
+          });
+        }
+        continue;
+      }
+
+      if (event.event === 'status') {
+        await flushChunkFrame(true);
+        const parsed = parseSseJson(event);
+        const phase = typeof parsed?.phase === 'string' ? parsed.phase : undefined;
+        if (phase === 'agent_loop') {
+          // The turn runs the agent loop: a learner interjection is read at
+          // its next step, so the composer offers steering instead of queueing.
+          if (!activeCoachStream || !isCurrentCoachStream(context, activeCoachStream)) {
+            return { ok: true, message: 'Stream invalidated.' };
+          }
+          await updateStreamingState(context, (state) => ({ ...state, agentic: true }));
+          await context.workbench.postMessage({
+            type: 'stream/stage',
+            payload: { messageId, agentic: true },
+          });
+        }
+        if (phase === 'model_reasoning' || phase === 'tool_intent') {
+          if (!activeCoachStream || !isCurrentCoachStream(context, activeCoachStream)) {
+            return { ok: true, message: 'Stream invalidated.' };
+          }
+          await context.workbench.postMessage({
+            type: 'stream/stage',
+            payload: {
+              messageId,
+              kind: phase === 'model_reasoning' ? 'reason' : undefined,
+              toolName: typeof parsed?.name === 'string' ? parsed.name : undefined,
+            },
+          });
+        }
+        const reliabilityPhase = mapStreamStatusToReliabilityPhase(phase);
+        if (reliabilityPhase) {
+          if (!activeCoachStream || !isCurrentCoachStream(context, activeCoachStream)) {
+            return { ok: true, message: 'Stream invalidated.' };
+          }
+          await updateStreamingState(context, (state) => ({
+            ...state,
+            isStreaming: true,
+            reliabilityPhase,
+            reliabilityOutcome:
+              reliabilityPhase === 'failed'
+                ? 'failure'
+                : reliabilityPhase === 'cancelled'
+                  ? 'cancelled'
+                  : state.reliabilityOutcome,
+          }));
+        }
+        if (!activeCoachStream || !isCurrentCoachStream(context, activeCoachStream)) {
+          return { ok: true, message: 'Stream invalidated.' };
+        }
+        await postStreamReliabilityStatus(context, phase, responseLanguage);
+        continue;
+      }
+
+      if (event.event === 'error') {
+        if (!activeCoachStream || !isCurrentCoachStream(context, activeCoachStream)) {
+          return { ok: true, message: 'Stream invalidated.' };
+        }
+        const parsed = parseSseJson(event);
+        const detail =
+          typeof parsed?.error === 'string'
+            ? parsed.error
+            : typeof parsed?.detail === 'string'
+              ? parsed.detail
+              : event.data;
+        const explicitlyRecoverable = parsed?.recoverable === true || parsed?.terminal === false;
+        const explicitlyTerminal = parsed?.terminal === true || parsed?.recoverable === false;
+        if (explicitlyRecoverable && !explicitlyTerminal) {
+          const failure = classifyProviderFailure(detail);
+          const message =
+            failure.category && failure.category !== 'unknown'
+              ? friendlyStreamFailureMessage(failure, responseLanguage)
+              : responseLanguage === 'zh-CN'
+                ? 'Provider 流式传输已降级；Trainer 会继续等待完整回复，不会伪装成增量文本。'
+                : 'Provider streaming is degraded; Trainer will finish this reply without pretending buffered text is incremental.';
+          await context.workbench.postMessage({
+            type: 'operation/status',
+            payload: { tone: 'info', message, surface: 'stream' },
+          });
+          continue;
+        }
+        throw new Error(detail || 'SSE stream failed.');
+      }
+
+      const parsed = parseSseJson(event);
+      const chunkText = typeof parsed?.chunk === 'string' ? parsed.chunk : undefined;
+      if (chunkText !== undefined) {
+        if (chunkText) {
+          totalTokens += 1;
+          pendingChunkText += chunkText;
+          await flushChunkFrame();
+        }
+        continue;
+      }
+
+      if (parsed === undefined && event.data) {
+        pendingChunkText += event.data;
+        await flushChunkFrame();
+      }
+    }
+
+    clearPendingFlushTimer();
+    await flushChunkFrame(true);
+    context.outputChannel?.appendLine(
+      `[stream] ${requestPath} loop-ended message=${messageId} complete=${sawCompletion} response=${completionResponse !== undefined}`,
+    );
+
+    if (!sawCompletion || completionResponse === undefined) {
+      throw new Error('SSE stream ended before a valid completion event.');
+    }
+
+    if (!activeCoachStream || !isCurrentCoachStream(context, activeCoachStream)) {
+      return { ok: true, message: 'Stream invalidated.' };
+    }
+    const replyFailure =
+      completionResponse !== undefined
+        ? extractUnusableReplyFailureFromResponse(completionResponse)
+        : unusableReplyFailure(completionMeta);
+    const reliability = resolveStreamOperationReliability(
+      completionResponse,
+      completionMeta,
+      replyFailure,
+    );
+    await updateStreamingState(context, (state) => ({
+      ...state,
+      isStreaming: false,
+      streamError: undefined,
+      completionSummary: completionMeta.summary,
+      completionNextStep: completionMeta.nextStep,
+      completionStopReason: completionMeta.stopReason,
+      toolCount:
+        completionMeta.toolCount ?? (state.agentActivity.length > 0 ? state.agentActivity.length : undefined),
+      agentic: completionMeta.agentic,
+      reliabilityPhase: reliability.phase,
+      reliabilityOutcome: reliability.outcome,
+    }));
+    if (!activeCoachStream || !isCurrentCoachStream(context, activeCoachStream)) {
+      return { ok: true, message: 'Stream invalidated.' };
+    }
+    const providerResultIsCurrent = sameProviderRequestIdentity(providerConfig, context.providerStore.getConfig()) &&
+      (apiKey?.trim() ?? '') === ((await context.providerStore.getApiKey())?.trim() ?? '') &&
+      sameProviderRequestIdentity(providerConfig, context.providerStore.getConfig());
+    if (replyFailure && providerResultIsCurrent) {
+      await markProviderReplyUnusable(context, providerConfig, replyFailure, undefined, apiKey);
+    } else if (
+      !replyFailure && providerConfig && providerResultIsCurrent &&
+      reliability.outcome !== 'failure' &&
+      (completionResponse as { provider_failure_detected?: unknown }).provider_failure_detected !== true &&
+      (completionResponse as { agent?: { fell_back?: unknown } }).agent?.fell_back !== true
+    ) {
+      const currentView = context.getHostState().bootstrap.providerConfig;
+      const hadFailedTest = currentView.lastTestResult?.ok === false;
+      const hadErrorStatus = currentView.modelListStatus === 'error';
+      if (hadFailedTest || hadErrorStatus) {
+        if (hadFailedTest && typeof context.providerStore.clearLastTestResult === 'function') {
+          await context.providerStore.clearLastTestResult(providerConfig, {
+            workspaceId: getRuntimeWorkspaceId(context),
+          });
+        }
+        await context.patchWorkbenchData({
+          providerConfig: {
+            ...currentView,
+            lastTestResult: hadFailedTest ? undefined : currentView.lastTestResult,
+            modelListStatus: hadErrorStatus ? 'idle' : currentView.modelListStatus,
+            modelListDetail: hadErrorStatus ? undefined : currentView.modelListDetail,
+            modelErrorCategory: undefined,
+            modelStatusCode: undefined,
+            modelRetryable: undefined,
+          },
+        });
+      }
+    }
+    if (!activeCoachStream || !isCurrentCoachStream(context, activeCoachStream)) {
+      return { ok: true, message: 'Stream invalidated.' };
+    }
+    await context.workbench.postMessage({
+      type: 'stream/complete',
+      payload: {
+        messageId,
+        tokens: totalTokens,
+        agentic: completionMeta.agentic,
+        summary: completionMeta.summary,
+        nextStep: completionMeta.nextStep,
+        stopReason: completionMeta.stopReason,
+        toolCount: completionMeta.toolCount,
+        nextStepRequiresConfirmation: completionMeta.nextStepRequiresConfirmation,
+        reliabilityPhase: reliability.phase,
+        reliabilityOutcome: reliability.outcome,
+      },
+    });
+    await context.workbench.syncState();
+    return {
+      ok: true,
+      message: 'Stream message completed.',
+    };
+  } catch (error) {
+    clearPendingFlushTimer();
+    if (pendingChunkText) {
+      streamedVisibleText += pendingChunkText;
+      pendingChunkText = '';
+    }
+    if (
+      error instanceof SidecarRequestAbortedError ||
+      activeCoachStream?.abortController.signal.aborted ||
+      (activeCoachStream !== undefined &&
+        isWorkspaceInvalidatedCoachStream(context, activeCoachStream))
+    ) {
+      if (
+        activeCoachStream !== undefined &&
+        isWorkspaceInvalidatedCoachStream(context, activeCoachStream)
+      ) {
+        return {
+          ok: true,
+          message: 'Stream invalidated.',
+        };
+      }
+      const partialContent =
+        currentStreamingState(context).streamedContent || streamedVisibleText || undefined;
+      // Fail-closed OS timeline: pending→…→failure→ack (not silent success). Keep draft.
+      await updateStreamingState(context, (state) => ({
+        ...state,
+        isStreaming: true,
+        streamError: undefined,
+        streamedContent: state.streamedContent || partialContent || '',
+        reliabilityPhase: 'failed',
+        reliabilityOutcome: 'failure',
+      }));
+      await postStreamReliabilityStatus(context, 'failed', responseLanguage);
+      await updateStreamingState(context, (state) => ({
+        ...state,
+        isStreaming: false,
+        streamError: undefined,
+        streamedContent: state.streamedContent || partialContent || '',
+        completionStopReason: 'cancelled',
+        reliabilityPhase: 'acked',
+        reliabilityOutcome: 'failure',
+      }));
+      await postStreamReliabilityStatus(context, 'acked', responseLanguage);
+      await context.workbench.postMessage({
+        type: 'stream/cancelled',
+        payload: { messageId, partialContent },
+      });
+      await context.workbench.syncState();
+      return {
+        ok: true,
+        message: 'Stream cancelled.',
+      };
+    }
+    const errorMessage = normalizeErrorText(error);
+    const failure = classifyProviderFailure(errorMessage);
+    const userMessage = sanitizeErrorSurfaceText(
+      friendlyStreamFailureMessage(failure, responseLanguage),
+    );
+    if (failure.category) {
+      if (requestProviderConfig) await patchProviderFailureState(context, failure, requestProviderConfig, requestApiKey);
+    }
+    await updateStreamingState(context, (state) => ({
+      ...state,
+      isStreaming: false,
+      streamError: userMessage,
+      reliabilityPhase: 'acked',
+      reliabilityOutcome: 'failure',
+    }));
+    await postStreamReliabilityStatus(context, 'failed', responseLanguage);
+    await postStreamReliabilityStatus(context, 'acked', responseLanguage);
+    await context.workbench.postMessage({
+      type: 'stream/error',
+      payload: {
+        messageId,
+        error: userMessage,
+        category: failure.category,
+        statusCode: failure.statusCode,
+        retryable: failure.retryable,
+        reliabilityPhase: 'acked',
+        reliabilityOutcome: 'failure',
+      },
+    });
+    return {
+      ok: false,
+      message: userMessage,
+    };
+    }
+  } finally {
+    clearPendingFlushTimer();
+    if (activeCoachStream && activeCoachStreams.get(context) === activeCoachStream) {
+      activeCoachStreams.delete(context);
+      activeCoachStreamContexts.delete(context);
+    } else if (
+      !activeCoachStream &&
+      streamGenerations.get(context) === streamGeneration
+    ) {
+      activeCoachStreamContexts.delete(context);
+    }
+  }
+}
+
+export async function steerStreamMessageCommand(
+  context: CommandContext,
+  payload?: unknown,
+): Promise<CommandExecutionResult> {
+  const payloadRecord = payload && typeof payload === 'object' && !Array.isArray(payload)
+    ? (payload as Record<string, unknown>)
+    : undefined;
+  const text = [payloadRecord?.text, payloadRecord?.message]
+    .find((value): value is string => typeof value === 'string' && value.trim().length > 0)
+    ?.trim() ?? '';
+  if (!text) {
+    return { ok: false, message: 'Type a message before steering the reply.' };
+  }
+  const active = activeCoachStreams.get(context);
+  const responseLanguage = resolveProviderGuardLanguage(context);
+  if (!active || !currentStreamingState(context).isStreaming) {
+    // The reply already finished: an interjection typed against it is an
+    // ordinary follow-up, so nothing the learner wrote is dropped.
+    return sendMessageCommand(context, { text, responseLanguage, includeCurrentFile: false });
+  }
+  let queued = false;
+  let rejection: { reason?: string } | undefined;
+  try {
+    const result = await context.sidecarClient.postJson(
+      active.sidecarPort,
+      '/session/steer',
+      {
+        session_id: context.getSessionId(),
+        workspace_id: getRuntimeWorkspaceId(context),
+        message: text,
+        stream_id: active.messageId,
+      },
+      { timeoutMs: 2000 },
+    ) as { queued?: unknown; reason?: unknown } | undefined;
+    queued = result?.queued === true;
+    rejection = result && typeof result.reason === 'string' ? { reason: result.reason } : undefined;
+  } catch {
+    // The local abort is the fallback when the sidecar is unreachable.
+  }
+  if (!queued) {
+    if (currentStreamingState(context).isStreaming) {
+      // The reply is still running and has no boundary left that would read
+      // the text. A send now would be refused, and dropping it would lose
+      // what the learner typed: park it for the moment the reply ends.
+      await context.workbench.postMessage({ type: 'stream/steerRejected', payload: { text, ...(rejection ?? {}) } });
+      return {
+        ok: true,
+        message: responseLanguage === 'zh-CN'
+          ? '这一轮回答已在收尾，这句话会在回复结束后作为新消息发送。'
+          : 'This reply is finishing; the message goes out right after it.',
+      };
+    }
+    return sendMessageCommand(context, { text, responseLanguage, includeCurrentFile: false });
+  }
+  return {
+    ok: true,
+    message: responseLanguage === 'zh-CN'
+      ? '已插入当前回答，下一步就会按你的补充调整。'
+      : 'Added to the running reply; the next step follows your note.',
+  };
+}
+
+export async function cancelStreamMessageCommand(  context: CommandContext,
+  payload?: unknown,
+): Promise<CommandExecutionResult> {
+  const active = activeCoachStreams.get(context);
+  const streamingState = currentStreamingState(context);
+  const requestedMessageId =
+    payload && typeof payload === 'object' && !Array.isArray(payload)
+      ? (payload as { messageId?: unknown }).messageId
+      : undefined;
+  if (!active) {
+    const trainingCancellation = await cancelTrainingCardStreamCommand(context, payload);
+    if (trainingCancellation) {
+      return trainingCancellation;
+    }
+    // Even before the SSE stream registers in activeCoachStreams (e.g., while
+    // awaiting SecretStorage or sidecar readiness), bump the stream generation
+    // so an in-flight pre-SSE send aborts cleanly instead of starting after Stop.
+    nextStreamGeneration(context);
+    activeCoachStreamContexts.delete(context);
+    if (!streamingState.isStreaming) {
+      await context.workbench.syncState();
+      return { ok: true, message: 'The Trainer stream has already stopped.' };
+    }
+  }
+
+  const messageId = active?.messageId ?? streamingState.streamMessageId;
+  if (!messageId) {
+    // An optimistic/in-flight streaming flag with no streamMessageId yet must
+    // still settle cleanly rather than trapping the UI in a non-cancellable state.
+    nextStreamGeneration(context);
+    activeCoachStreams.delete(context);
+    activeCoachStreamContexts.delete(context);
+    const responseLanguage = resolveProviderGuardLanguage(context);
+    await updateStreamingState(context, (state) => ({
+      ...state,
+      isStreaming: false,
+      streamError: undefined,
+      completionStopReason: 'cancelled',
+      reliabilityPhase: 'acked',
+      reliabilityOutcome: 'failure',
+    }));
+    await context.workbench.postMessage({
+      type: 'stream/cancelled',
+      payload: {
+        partialContent: streamingState.streamedContent || undefined,
+      },
+    });
+    await context.workbench.syncState();
+    return {
+      ok: true,
+      message: responseLanguage === 'zh-CN'
+        ? '已取消本轮回复。'
+        : 'Reply cancelled.',
+    };
+  }
+  if (typeof requestedMessageId === 'string' && requestedMessageId.trim() && requestedMessageId !== messageId) {
+    return {
+      ok: false,
+      message: 'The requested Trainer stream is no longer current.',
+    };
+  }
+
+  // Settle the local UI before waiting for a provider iterator or a snapshot.
+  // Invalidate buffered events so an aborted iterator cannot revive this stream.
+  nextStreamGeneration(context);
+  activeCoachStreams.delete(context);
+  activeCoachStreamContexts.delete(context);
+  active?.abortController.abort();
+  if (active) void context.sidecarClient
+    .postJson(
+      active.sidecarPort,
+      '/stream/cancel',
+      { stream_id: active.messageId },
+      { timeoutMs: 2000 },
+    )
+    .catch(() => {
+      // The local abort remains the fallback when the sidecar has already
+      // disconnected or is shutting down.
+    });
+  const partialContent = streamingState.streamedContent || undefined;
+  const responseLanguage = resolveProviderGuardLanguage(context);
+  await postStreamReliabilityStatus(context, 'failed', responseLanguage);
+  await updateStreamingState(context, (state) => ({
+    ...state,
+    isStreaming: false,
+    streamError: undefined,
+    streamedContent: state.streamedContent || partialContent || '',
+    completionStopReason: 'cancelled',
+    reliabilityPhase: 'acked',
+    reliabilityOutcome: 'failure',
+  }));
+  await postStreamReliabilityStatus(context, 'acked', responseLanguage);
+  await context.workbench.postMessage({
+    type: 'stream/cancelled',
+    payload: { messageId, partialContent },
+  });
+  await context.workbench.syncState();
+  return {
+    ok: true,
+    message: responseLanguage === 'zh-CN'
+      ? '已取消本轮回复，已保留已生成内容。'
+      : 'Reply cancelled. Generated content was kept.',
+  };
+}
+
+function parseSseJson(event: SSEMessage): Record<string, unknown> | undefined {
+  try {
+    const parsed = JSON.parse(event.data);
+    return parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function streamStatusMessage(
+  phase: string | undefined,
+  responseLanguage: ComposerLanguage,
+): string | undefined {
+  if (!phase) {
+    return undefined;
+  }
+  const timeline: Record<string, Record<ComposerLanguage, string>> = {
+    pending: {
+      'zh-CN': '这一轮已受理，正在等待执行。',
+      'en-US': 'This turn is pending. Trainer accepted it and has not finished yet.',
+      'es-ES': 'Este turno está pendiente. Trainer lo aceptó y aún no ha terminado.',
+      'fr-FR': 'Ce tour est en attente. Trainer l’a accepté et n’a pas encore terminé.',
+      'de-DE': 'Dieser Zug wartet. Trainer hat ihn angenommen und ist noch nicht fertig.',
+      'ja-JP': 'このターンは受付済みです。まだ完了していません。',
+      'ko-KR': '이 턴은 접수되었습니다. 아직 끝나지 않았습니다.',
+      'pt-BR': 'Este turno está pendente. O Trainer aceitou e ainda não terminou.',
+    },
+    executing: {
+      'zh-CN': '正在执行这一轮，还没有确认结果。',
+      'en-US': 'This turn is running. Wait for acknowledgement before treating it as done.',
+      'es-ES': 'Este turno se está ejecutando. Espera el acuse antes de darlo por hecho.',
+      'fr-FR': 'Ce tour est en cours. Attendez l’accusé avant de le considérer comme terminé.',
+      'de-DE': 'Dieser Zug läuft. Warte auf die Bestätigung, bevor du ihn als erledigt siehst.',
+      'ja-JP': 'このターンを実行中です。確認が戻るまで完了としないでください。',
+      'ko-KR': '이 턴을 실행 중입니다. 확인이 오기 전에 완료로 보지 마세요.',
+      'pt-BR': 'Este turno está em execução. Espere o reconhecimento antes de tratar como concluído.',
+    },
+    failed: {
+      'zh-CN': '这一轮失败了，不能当成成功回复。',
+      'en-US': 'This turn failed. It is not a successful reply.',
+      'es-ES': 'Este turno falló. No es una respuesta correcta.',
+      'fr-FR': 'Ce tour a échoué. Ce n’est pas une réponse réussie.',
+      'de-DE': 'Dieser Zug ist fehlgeschlagen. Das ist keine erfolgreiche Antwort.',
+      'ja-JP': 'このターンは失敗しました。成功した返信ではありません。',
+      'ko-KR': '이 턴은 실패했습니다. 성공한 답변이 아닙니다.',
+      'pt-BR': 'Este turno falhou. Não é uma resposta bem-sucedida.',
+    },
+    acked: {
+      'zh-CN': '结果已记录。可以重试，或去设置里修复连接。',
+      'en-US': 'Trainer recorded the result. Retry, or repair the connection in Settings.',
+      'es-ES': 'Trainer registró el resultado. Reintenta o repara la conexión en Ajustes.',
+      'fr-FR': 'Trainer a enregistré le résultat. Réessayez, ou réparez la connexion dans Réglages.',
+      'de-DE': 'Trainer hat das Ergebnis festgehalten. Erneut versuchen oder die Verbindung in den Einstellungen reparieren.',
+      'ja-JP': '結果を記録しました。再試行するか、設定で接続を直してください。',
+      'ko-KR': '결과를 기록했습니다. 다시 시도하거나 설정에서 연결을 고치세요.',
+      'pt-BR': 'O Trainer registrou o resultado. Tente de novo ou repare a conexão em Configurações.',
+    },
+    cancelled: {
+      'zh-CN': '这一轮已取消。',
+      'en-US': 'This turn was cancelled.',
+      'es-ES': 'Este turno se canceló.',
+      'fr-FR': 'Ce tour a été annulé.',
+      'de-DE': 'Dieser Zug wurde abgebrochen.',
+      'ja-JP': 'このターンはキャンセルされました。',
+      'ko-KR': '이 턴이 취소되었습니다.',
+      'pt-BR': 'Este turno foi cancelado.',
+    },
+  };
+  const localized = timeline[phase];
+  if (localized) {
+    return localized[responseLanguage] ?? localized['en-US'];
+  }
+  const stageByLang: Record<string, Record<ComposerLanguage, string>> = {
+    preparing_context: {
+      'zh-CN': '正在准备当前工作区和学习上下文。',
+      'en-US': 'Preparing the current workspace and learning context.',
+      'es-ES': 'Preparando el espacio de trabajo actual y el contexto de aprendizaje.',
+      'fr-FR': 'Préparation de l’espace de travail et du contexte d’apprentissage.',
+      'de-DE': 'Aktueller Arbeitsbereich und Lernkontext werden vorbereitet.',
+      'ja-JP': '現在のワークスペースと学習コンテキストを準備しています。',
+      'ko-KR': '현재 작업 영역과 학습 컨텍스트를 준비하는 중입니다.',
+      'pt-BR': 'Preparando o espaço de trabalho atual e o contexto de aprendizagem.',
+    },
+    requesting_model: {
+      'zh-CN': '正在向已配置的模型请求回复。',
+      'en-US': 'Requesting a reply from the configured model.',
+      'es-ES': 'Solicitando una respuesta al modelo configurado.',
+      'fr-FR': 'Demande de réponse au modèle configuré en cours.',
+      'de-DE': 'Eine Antwort vom konfigurierten Modell wird angefordert.',
+      'ja-JP': '設定されたモデルに返信をリクエストしています。',
+      'ko-KR': '설정된 모델에 답변을 요청하는 중입니다.',
+      'pt-BR': 'Solicitando uma resposta ao modelo configurado.',
+    },
+    model_reasoning: {
+      'zh-CN': '模型正在推演思路。',
+      'en-US': 'The model is reasoning through the next step.',
+      'es-ES': 'El modelo está razonando el siguiente paso.',
+      'fr-FR': 'Le modèle est en train de raisonner.',
+      'de-DE': 'Das Modell durchdenkt den nächsten Schritt.',
+      'ja-JP': 'モデルが推論を進めています。',
+      'ko-KR': '모델이 추론을 진행하는 중입니다.',
+      'pt-BR': 'O modelo está raciocinando sobre o próximo passo.',
+    },
+  };
+  const stageLocalized = stageByLang[phase];
+  return stageLocalized ? (stageLocalized[responseLanguage] ?? stageLocalized['en-US']) : undefined;
+}
+
+async function postStreamReliabilityStatus(
+  context: CommandContext,
+  phase: string | undefined,
+  responseLanguage: ComposerLanguage,
+): Promise<void> {
+  const message = streamStatusMessage(phase, responseLanguage);
+  if (!message || !phase) {
+    return;
+  }
+  const reliabilityPhase = mapStreamStatusToReliabilityPhase(phase);
+  await context.workbench.postMessage({
+    type: 'operation/status',
+    payload: {
+      tone: reliabilityPhase === 'failed' ? 'error' : 'info',
+      message,
+      phase,
+      surface: 'stream',
+    },
+  });
+}

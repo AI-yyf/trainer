@@ -55,10 +55,6 @@ export function toWorkspaceUri(value: WorkspaceUriInput): vscode.Uri {
   throw new TypeError("Unsupported workspace URI value.");
 }
 
-export function parseWorkspaceUri(value: string): vscode.Uri {
-  return toWorkspaceUri(value);
-}
-
 export function workspaceUriToDto(uri: vscode.Uri): WorkspaceUriDto {
   return {
     scheme: uri.scheme,
@@ -71,14 +67,6 @@ export function workspaceUriToDto(uri: vscode.Uri): WorkspaceUriDto {
 
 export function toWorkspaceUriDto(value: WorkspaceUriInput): WorkspaceUriDto {
   return workspaceUriToDto(toWorkspaceUri(value));
-}
-
-export function workspaceUriToString(value: WorkspaceUriInput): string {
-  return toWorkspaceUri(value).toString(true);
-}
-
-export function workspaceUriFromDto(value: WorkspaceUriDto): vscode.Uri {
-  return toWorkspaceUri(value);
 }
 
 export function detectWorkspaceUriType(
@@ -99,30 +87,4 @@ export function isRemoteWorkspaceUri(value: WorkspaceUriInput, remoteName?: stri
     Boolean(remoteName?.trim()) ||
     detectWorkspaceUriType(uri, remoteName) !== "local"
   );
-}
-
-export function getWorkspaceRootUri(): vscode.Uri | undefined {
-  return vscode.workspace.workspaceFolders?.[0]?.uri;
-}
-
-export function getWorkspaceUriLocation(
-  value: WorkspaceUriInput,
-  remoteName?: string,
-): {
-  uri: vscode.Uri;
-  scheme: string;
-  authority: string;
-  path: string;
-  displayPath: string;
-  remoteType: RemoteWorkspaceType;
-} {
-  const uri = toWorkspaceUri(value);
-  return {
-    uri,
-    scheme: uri.scheme,
-    authority: uri.authority,
-    path: uri.path,
-    displayPath: uri.fsPath || uri.path,
-    remoteType: detectWorkspaceUriType(uri, remoteName),
-  };
 }

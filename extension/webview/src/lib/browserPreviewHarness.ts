@@ -1136,13 +1136,15 @@ function emitLivePreviewOperationStatus(
       : isResourceUpload
         ? "upload"
         : undefined;
-  const operationMessage =
-    operationKind && operationId
-      ? `[[trainer-resource-operation:${operationKind}:${operationId}]] ${message}`
-      : message;
   emitBrowserPreviewHostMessage({
     type: "operation/status",
-    payload: { tone, message: operationMessage },
+    payload: {
+      tone,
+      message,
+      ...(operationKind && operationId
+        ? { resourceOperation: { kind: operationKind, requestId: operationId } }
+        : {}),
+    },
   });
 }
 

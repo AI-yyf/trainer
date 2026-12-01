@@ -1,15 +1,5 @@
 export type WorkspaceAuthoritySurfaceLanguage = "zh-CN" | "en-US" | "es-ES" | "fr-FR" | "de-DE" | "ja-JP" | "ko-KR" | "pt-BR";
 
-/**
- * Six-level permission gradient per docs/open-source-fit-and-provider-strategy.md §7.8
- *
- * - inspect: read/list/search/index/preview/summarize
- * - annotate: write notes/plans/evidence, no source code changes
- * - reorganize: mkdir/move/rename within root
- * - generate: create new files/cards/summaries/scripts
- * - apply: modify existing files
- * - destructive: delete/overwrite/bulk move (only via trash/review path)
- */
 export type PermissionLevel = "inspect" | "annotate" | "reorganize" | "generate" | "apply" | "destructive";
 
 export const PERMISSION_LEVELS: PermissionLevel[] = [
@@ -98,45 +88,45 @@ const WORKSPACE_AUTHORITY_PHRASES: Record<
     annotateNext: "Notez d'abord le jugement sous forme de notes, plan ou preuves, puis décidez s'il faut toucher au code source.",
     destructiveNext: "Déplacez d'abord le contenu risqué vers trash ou un checkpoint, puis faites le plus petit changement possible pour ce tour.",
     applyNext: "Commencez par la modification la plus fine, puis vérifiez aussitôt qu'elle tient vraiment.",
-    generateNext: "Générez d'abord la carte, le résumé ou le script utile le plus petit, puis vérifiez qu'il correspond à la tâche actuelle.",
-    reorganizeNext: "Réorganisez d'abord la structure du workspace, puis placez la tâche actuelle dans un dossier plus clair.",
-    confirmBoundaryNext: "Confirmez d'abord la limite, puis faites le plus petit mouvement vérifiable.",
+    generateNext: "Générez d'abord la plus petite carte, le plus petit résumé ou script utile, puis vérifiez s'il correspond à la tâche actuelle.",
+    reorganizeNext: "Réorganisez d'abord la forme du workspace, puis placez la tâche actuelle dans un dossier plus clair.",
+    confirmBoundaryNext: "Confirmez d'abord la limite, puis faites le plus petit geste vérifiable.",
   },
   "de-DE": {
     unknownSource: "Unbekannte Quelle",
     unconfigured: "Nicht konfiguriert",
     mountedSources: "{count} eingebundene Quellen",
-    openWorkspaceFirst: "Öffnen oder verbinden Sie zuerst einen Workspace-Stamm, damit ich die Grenze lesen und den nächsten Schritt wählen kann.",
-    inspectNext: "Lesen, suchen und prüfen Sie zuerst das wichtigste Material und wählen Sie dann die erste überprüfbare Aufgabe.",
-    annotateNext: "Halten Sie die Einschätzung zuerst als Notizen, Plan oder Nachweis fest und entscheiden Sie dann, ob Quellcode geändert werden soll.",
-    destructiveNext: "Verschieben Sie riskante Inhalte zuerst in den Trash oder in einen Checkpoint und machen Sie dann die kleinste Änderung dieser Runde.",
-    applyNext: "Beginnen Sie mit der kleinsten Bearbeitung und prüfen Sie sofort, ob sie wirklich trägt.",
-    generateNext: "Erzeugen Sie zuerst die kleinste nützliche Karte, Zusammenfassung oder das kleinste Skript und prüfen Sie dann, ob es zur aktuellen Aufgabe passt.",
-    reorganizeNext: "Ordnen Sie zuerst die Workspace-Struktur neu und legen Sie dann die aktuelle Aufgabe in einen klareren Ordner.",
-    confirmBoundaryNext: "Bestätigen Sie zuerst die Grenze und machen Sie dann die kleinste überprüfbare Aktion.",
+    openWorkspaceFirst: "Öffne oder verbinde zuerst ein Workspace-Stammverzeichnis, damit ich die Grenze lesen und den nächsten Schritt wählen kann.",
+    inspectNext: "Beginne mit dem Lesen, Suchen und Anzeigen des wichtigsten Materials und wähle dann die erste überprüfbare Aufgabe.",
+    annotateNext: "Halte die Einschätzung zuerst als Notizen, Plan oder Beleg fest und entscheide dann, ob Quellcode bewegt werden soll.",
+    destructiveNext: "Verschiebe riskante Inhalte zuerst in den trash oder einen checkpoint und mache dann die kleinste Änderung dieser Runde.",
+    applyNext: "Beginne mit der dünnsten Bearbeitung und prüfe sofort, ob sie wirklich trägt.",
+    generateNext: "Erzeuge zuerst die kleinste nützliche Karte, Zusammenfassung oder das kleinste Skript und prüfe dann, ob es zur aktuellen Aufgabe passt.",
+    reorganizeNext: "Ordne zuerst die Workspace-Struktur neu und lege die aktuelle Aufgabe dann in einen klareren Ordner.",
+    confirmBoundaryNext: "Bestätige zuerst die Grenze und mache dann den kleinsten überprüfbaren Schritt.",
   },
   "ja-JP": {
     unknownSource: "不明なソース",
     unconfigured: "未設定",
-    mountedSources: "{count} 個のマウント元",
-    openWorkspaceFirst: "先に workspace ルートを開くか接続してください。境界を読んで次の一手を決めます。",
-    inspectNext: "まず重要な材料を読み、検索し、プレビューしてから、最初の検証可能な作業を選びます。",
-    annotateNext: "まず判断をメモ、計画、証拠として残し、その後でソースコードを動かすか決めます。",
-    destructiveNext: "まずリスクの高い内容を trash か checkpoint に移し、その後で今回の最小変更を行います。",
-    applyNext: "まず最も薄い編集から始め、すぐにそれが本当に成り立つか確認します。",
-    generateNext: "まず最小限で役に立つカード、要約、スクリプトを生成し、それが現在の作業に合うか確認します。",
-    reorganizeNext: "まず workspace の構造を整え、その後で現在の作業をより分かりやすいフォルダに置きます。",
-    confirmBoundaryNext: "まず境界を確認し、その後で最小かつ検証可能な動きをします。",
+    mountedSources: "{count} 件のマウント済みソース",
+    openWorkspaceFirst: "先にワークスペースのルートを開くか接続してから、境界を読み取って次の手を決めます。",
+    inspectNext: "まず重要な資料を読み、検索してプレビューし、最初に検証できるタスクを選びましょう。",
+    annotateNext: "まず判断をメモ・計画・根拠として記録し、ソースコードを触るかどうかを決めましょう。",
+    destructiveNext: "リスクのある内容は先に trash か checkpoint に逃がし、このラウンドは最小の変更から始めましょう。",
+    applyNext: "最小限の編集から始め、すぐにそのまま成り立つか検証しましょう。",
+    generateNext: "まずは最小の使えるカード・要約・スクリプトを作り、現在のタスクに合うか確かめましょう。",
+    reorganizeNext: "先にワークスペース構成を整えてから、現在のタスクをより分かりやすいフォルダに置きましょう。",
+    confirmBoundaryNext: "まず境界を確認し、最小限の検証可能な一手を進めましょう。",
   },
   "ko-KR": {
     unknownSource: "알 수 없는 출처",
     unconfigured: "미설정",
-    mountedSources: "마운트된 소스 {count}개",
-    openWorkspaceFirst: "먼저 workspace 루트를 열거나 연결해 주세요. 그래야 경계를 읽고 다음 단계를 고를 수 있습니다.",
-    inspectNext: "먼저 핵심 자료를 읽고, 찾고, 미리 본 뒤 첫 번째로 검증 가능한 작업을 고르세요.",
-    annotateNext: "먼저 판단을 메모, 계획, 근거로 남긴 뒤 소스 코드를 건드릴지 결정하세요.",
-    destructiveNext: "먼저 위험한 내용을 trash 또는 checkpoint로 옮기고, 그다음 이번 라운드의 가장 작은 변경을 하세요.",
-    applyNext: "가장 얇은 편집부터 시작하고, 바로 그것이 실제로 유지되는지 검증하세요.",
+    mountedSources: "{count}개의 마운트된 출처",
+    openWorkspaceFirst: "먼저 workspace 루트를 열거나 연결해야 경계를 읽고 다음 단계를 정할 수 있습니다.",
+    inspectNext: "먼저 핵심 자료를 읽고 검색하고 미리 본 뒤 첫 번째로 검증 가능한 작업을 고르세요.",
+    annotateNext: "먼저 판단을 메모, 계획 또는 근거로 적어 둔 뒤 소스 코드를 수정할지 결정하세요.",
+    destructiveNext: "위험한 변경 전에는 먼저 trash나 checkpoint로 옮긴 뒤 이번 라운드의 최소 변경만 진행하세요.",
+    applyNext: "가장 작은 수정부터 시작하고 바로 실제로 유지되는지 검증하세요.",
     generateNext: "먼저 가장 작은 유용한 카드, 요약, 스크립트를 만들고, 그것이 현재 작업에 맞는지 확인하세요.",
     reorganizeNext: "먼저 workspace 구조를 정리한 다음 현재 작업을 더 분명한 폴더에 배치하세요.",
     confirmBoundaryNext: "먼저 경계를 확인한 뒤 가장 작고 검증 가능한 움직임을 하세요.",
@@ -181,10 +171,6 @@ function workspaceAuthorityPhrase(
   return WORKSPACE_AUTHORITY_PHRASES[language]?.[key] ?? WORKSPACE_AUTHORITY_PHRASES["en-US"][key];
 }
 
-function formatPhraseCount(template: string, count: number): string {
-  return template.replace("{count}", String(count));
-}
-
 function localizeOperation(operation: string, language: WorkspaceAuthoritySurfaceLanguage): string {
   return OPERATION_LABELS[operation]?.[language] ?? OPERATION_LABELS[operation]?.["en-US"] ?? operation;
 }
@@ -194,13 +180,8 @@ function normalizePermissionLevelToken(value: string | null | undefined): Permis
   if (!normalized) {
     return undefined;
   }
-
-  const exactMatch = PERMISSION_LEVELS.find((level) => level === normalized);
-  if (exactMatch) {
-    return exactMatch;
-  }
-
-  return PERMISSION_LEVELS.find((level) => normalized.includes(level));
+  return PERMISSION_LEVELS.find((level) => level === normalized)
+    ?? PERMISSION_LEVELS.find((level) => normalized.includes(level));
 }
 
 function formatPermissionBadge(
@@ -214,7 +195,6 @@ function formatPermissionBadge(
   if (level) {
     return getPermissionLabel(level, language);
   }
-
   const localizedOperations = normalizeOperations(allowedOperations)
     .slice(0, language === "zh-CN" ? 2 : 3)
     .map((operation) => localizeOperation(operation, language))
@@ -222,7 +202,6 @@ function formatPermissionBadge(
   if (localizedOperations.length > 0) {
     return localizedOperations.join(" / ");
   }
-
   return permissionLabel || permissionLevel || workspaceAuthorityPhrase(language, "unconfigured");
 }
 
@@ -277,43 +256,24 @@ export interface WorkspaceAuthoritySummaryView {
   summaryText: string;
 }
 
-function text(language: WorkspaceAuthoritySurfaceLanguage, zh: string, en: string): string {
-  return language === "zh-CN" ? zh : en;
-}
-
 function normalizeText(value: string | null | undefined): string {
   return typeof value === "string" ? value.trim() : "";
 }
 
-function joinParts(parts: Array<string | null | undefined>, language: WorkspaceAuthoritySurfaceLanguage): string {
-  void language;
+function joinParts(parts: Array<string | null | undefined>): string {
   return parts.filter((part): part is string => Boolean(part && part.trim())).join(" · ");
 }
 
-function normalizeOperations(items: string[] | null | undefined): string[] {
+function normalizeUniqueStrings(
+  items: string[] | null | undefined,
+  caseInsensitive = false,
+): string[] {
   const seen = new Set<string>();
   const normalized: string[] = [];
   for (const item of items ?? []) {
     const value = normalizeText(item);
-    if (!value || seen.has(value)) {
-      continue;
-    }
-    seen.add(value);
-    normalized.push(value);
-  }
-  return normalized;
-}
-
-function normalizeMountedSources(items: string[] | null | undefined): string[] {
-  const seen = new Set<string>();
-  const normalized: string[] = [];
-  for (const item of items ?? []) {
-    const value = normalizeText(item);
-    if (!value) {
-      continue;
-    }
-    const key = value.toLowerCase();
-    if (seen.has(key)) {
+    const key = caseInsensitive ? value.toLowerCase() : value;
+    if (!value || seen.has(key)) {
       continue;
     }
     seen.add(key);
@@ -322,88 +282,43 @@ function normalizeMountedSources(items: string[] | null | undefined): string[] {
   return normalized;
 }
 
-function normalizePermissionSignal(
-  permissionLabel: string | null | undefined,
-  permissionLevel: string | null | undefined,
-): string {
-  return [permissionLabel, permissionLevel]
+const normalizeOperations = (items: string[] | null | undefined): string[] =>
+  normalizeUniqueStrings(items, false);
+
+const normalizeMountedSources = (items: string[] | null | undefined): string[] =>
+  normalizeUniqueStrings(items, true);
+
+function inferAllowedOperationsFromAuthority(
+  input: WorkspaceAuthoritySurfaceInput | null | undefined,
+): string[] {
+  const signal = [input?.permissionLabel, input?.permissionLevel]
     .map((part) => normalizeText(part).toLowerCase())
     .filter(Boolean)
     .join(" ")
     .replace(/[_/\\-]+/g, " ")
     .replace(/\s+/g, " ")
     .trim();
-}
-
-function inferAllowedOperationsFromAuthority(
-  input: WorkspaceAuthoritySurfaceInput | null | undefined,
-): string[] {
-  const signal = normalizePermissionSignal(input?.permissionLabel, input?.permissionLevel);
   if (!signal) {
     return [];
   }
-
-  const inferred = new Set<string>();
-  const add = (...operations: string[]): void => {
-    for (const operation of operations) {
-      inferred.add(operation);
-    }
-  };
-
-  if (
-    signal.includes("destructive") ||
-    signal.includes("delete") ||
-    signal.includes("trash") ||
-    signal.includes("restore")
-  ) {
-    add("delete", "restore");
-    return [...inferred];
+  if (/destructive|delete|trash|restore/.test(signal)) {
+    return ["delete", "restore"];
   }
-
-  if (
-    signal.includes("write") ||
-    signal.includes("modify") ||
-    signal.includes("apply") ||
-    (signal.includes("read") && signal.includes("write"))
-  ) {
-    add("read", "write", "modify");
-    return [...inferred];
+  if (/write|modify|apply/.test(signal)) {
+    return ["read", "write", "modify"];
   }
-
-  if (signal.includes("generate") || signal.includes("create") || signal.includes("draft")) {
-    add("generate");
-    return [...inferred];
+  if (/generate|create|draft/.test(signal)) {
+    return ["generate"];
   }
-
-  if (
-    signal.includes("mkdir") ||
-    signal.includes("move") ||
-    signal.includes("rename") ||
-    signal.includes("reorganize") ||
-    signal.includes("organize")
-  ) {
-    add("mkdir", "move", "rename");
-    return [...inferred];
+  if (/mkdir|move|rename|reorganize|organize/.test(signal)) {
+    return ["mkdir", "move", "rename"];
   }
-
-  if (signal.includes("annotate") || signal.includes("note") || signal.includes("plan") || signal.includes("evidence")) {
-    add("annotate");
-    return [...inferred];
+  if (/annotate|note|plan|evidence/.test(signal)) {
+    return ["annotate"];
   }
-
-  if (
-    signal.includes("inspect") ||
-    signal.includes("read") ||
-    signal.includes("list") ||
-    signal.includes("search") ||
-    signal.includes("index") ||
-    signal.includes("preview") ||
-    signal.includes("summarize")
-  ) {
-    add("read", "list", "search", "index", "preview", "summarize");
-    return [...inferred];
+  if (/inspect|read|list|search|index|preview|summarize/.test(signal)) {
+    return ["read", "list", "search", "index", "preview", "summarize"];
   }
-
   return [];
 }
 
@@ -412,26 +327,6 @@ function resolveAllowedOperations(
   allowedOperations: string[],
 ): string[] {
   return allowedOperations.length > 0 ? allowedOperations : inferAllowedOperationsFromAuthority(input);
-}
-
-function formatMountedSourcesText(
-  mountedSources: string[],
-  language: WorkspaceAuthoritySurfaceLanguage,
-): string {
-  const count = mountedSources.length;
-  if (count === 0) {
-    return "";
-  }
-  return formatPhraseCount(workspaceAuthorityPhrase(language, "mountedSources"), count);
-
-  if (language === "zh-CN") {
-    return `${count} 个挂载来源`;
-  }
-  return count === 1 ? "1 mounted source" : `${count} mounted sources`;
-}
-
-function formatMountedSourcesDetail(mountedSources: string[]): string {
-  return mountedSources.join(" | ");
 }
 
 function deriveNextSafeAction(
@@ -443,118 +338,32 @@ function deriveNextSafeAction(
   if (!root) {
     return workspaceAuthorityPhrase(language, "openWorkspaceFirst");
   }
-
-  if (!root) {
-    return text(
-      language,
-      "先连接或打开工作区根目录，再让我读取边界并决定下一步。",
-      "Open or connect a workspace root first so I can read the boundary and choose a next step.",
-    );
-  }
-
   const permissionLabel = normalizeText(input?.permissionLabel).toLowerCase();
   const permissionLevel = normalizeText(input?.permissionLevel).toLowerCase();
-  const resolvedAllowedOperations = resolveAllowedOperations(input, allowedOperations);
-  const hasAny = (...operations: string[]): boolean =>
-    operations.some((operation) => resolvedAllowedOperations.includes(operation));
-  const hasInspectOnly = !hasAny(
-    "annotate",
-    "mkdir",
-    "move",
-    "rename",
-    "generate",
-    "write",
-    "modify",
-    "delete",
-    "restore",
-  );
-  if (hasInspectOnly || permissionLevel === "inspect" || permissionLabel.includes("inspect")) {
+  const resolved = resolveAllowedOperations(input, allowedOperations);
+  const hasAny = (...operations: string[]) => operations.some((op) => resolved.includes(op));
+  const hasMutatingOrHigher = hasAny("mkdir", "move", "rename", "generate", "write", "modify", "delete", "restore");
+
+  if (!hasAny("annotate", "mkdir", "move", "rename", "generate", "write", "modify", "delete", "restore") ||
+      permissionLevel === "inspect" || permissionLabel.includes("inspect")) {
     return workspaceAuthorityPhrase(language, "inspectNext");
   }
-
-  const legacyHasAnnotateOnly = hasAny("annotate") && !hasAny("mkdir", "move", "rename", "generate", "write", "modify", "delete", "restore");
-  if (legacyHasAnnotateOnly || permissionLevel === "annotate" || permissionLabel.includes("annotate")) {
+  if ((hasAny("annotate") && !hasMutatingOrHigher) || permissionLevel === "annotate" || permissionLabel.includes("annotate")) {
     return workspaceAuthorityPhrase(language, "annotateNext");
   }
-
   if (hasAny("delete", "restore") || permissionLevel === "destructive" || permissionLabel.includes("trash") || permissionLabel.includes("delete")) {
     return workspaceAuthorityPhrase(language, "destructiveNext");
   }
-
-  if (hasAny("write", "modify") || permissionLevel === "apply" || permissionLabel.includes("write") || permissionLabel.includes("modify") || permissionLabel.includes("apply")) {
+  if (hasAny("write", "modify") || permissionLevel === "apply" || /write|modify|apply/.test(permissionLabel)) {
     return workspaceAuthorityPhrase(language, "applyNext");
   }
-
   if (hasAny("generate") || permissionLevel === "generate" || permissionLabel.includes("generate")) {
     return workspaceAuthorityPhrase(language, "generateNext");
   }
-
-  if (hasAny("mkdir", "move", "rename") || permissionLevel === "reorganize" || permissionLabel.includes("mkdir") || permissionLabel.includes("move") || permissionLabel.includes("rename")) {
+  if (hasAny("mkdir", "move", "rename") || permissionLevel === "reorganize" || /mkdir|move|rename/.test(permissionLabel)) {
     return workspaceAuthorityPhrase(language, "reorganizeNext");
   }
-
   return workspaceAuthorityPhrase(language, "confirmBoundaryNext");
-
-  if (hasInspectOnly || permissionLevel === "inspect" || permissionLabel.includes("inspect")) {
-    return text(
-      language,
-      "先读取、搜索和预览最关键的资料，再把第一条可验证的任务挑出来。",
-      "Start by reading, searching, and previewing the key material, then pick the first verifiable task.",
-    );
-  }
-
-  const legacyHasAnnotateOnlyFallback =
-    hasAny("annotate") &&
-    !hasAny("mkdir", "move", "rename", "generate", "write", "modify", "delete", "restore");
-  if (
-    legacyHasAnnotateOnlyFallback ||
-    permissionLevel === "annotate" ||
-    permissionLabel.includes("annotate")
-  ) {
-    return text(
-      language,
-      "先把判断写成笔记、计划或证据，再决定要不要动源代码。",
-      "Write the judgment down as notes, a plan, or evidence first, then decide whether source code should move.",
-    );
-  }
-
-  if (hasAny("delete", "restore") || permissionLevel === "destructive" || permissionLabel.includes("trash") || permissionLabel.includes("delete")) {
-    return text(
-      language,
-      "先把风险内容放进 trash 或 checkpoint，再执行这轮里最小的一步改动。",
-      "Move risky content into trash or a checkpoint first, then make the smallest change in this round.",
-    );
-  }
-
-  if (hasAny("write", "modify") || permissionLevel === "apply" || permissionLabel.includes("write") || permissionLabel.includes("modify") || permissionLabel.includes("apply")) {
-    return text(
-      language,
-      "先做最薄的一次编辑，再立刻验证它是否真的站得住。",
-      "Start with the thinnest edit, then verify immediately that it actually holds.",
-    );
-  }
-
-  if (hasAny("generate") || permissionLevel === "generate" || permissionLabel.includes("generate")) {
-    return text(
-      language,
-      "先生成最小可用的卡片、摘要或脚本，再检查它是不是贴合当前任务。",
-      "Generate the smallest useful card, summary, or script first, then check whether it matches the current task.",
-    );
-  }
-
-  if (hasAny("mkdir", "move", "rename") || permissionLevel === "reorganize" || permissionLabel.includes("mkdir") || permissionLabel.includes("move") || permissionLabel.includes("rename")) {
-    return text(
-      language,
-      "先理顺工作区结构，再把当前任务放进更清晰的文件夹。",
-      "First reorganize the workspace shape, then place the current task into a clearer folder.",
-    );
-  }
-
-  return text(
-    language,
-    "先确认边界，再做最小的可验证动作。",
-    "Confirm the boundary first, then make the smallest verifiable move.",
-  );
 }
 
 export function describeWorkspaceAuthoritySummary(
@@ -573,64 +382,48 @@ export function describeWorkspaceAuthoritySummary(
   const mountedSources = normalizeMountedSources([...(input?.mountedSources ?? []), ...(input?.mountPoints ?? [])]);
   const ledgerEntryCount = input?.ledgerEntryCount ?? 0;
   const checkpointCount = input?.checkpointCount ?? 0;
-  const trashRoot = normalizeText(input?.trashRoot);
-  const trashRootFallback = normalizeText(input?.trashRootFallback);
+  const trash = normalizeText(input?.trashRoot) || normalizeText(input?.trashRootFallback);
   const nextSafeActionOverride = normalizeText(input?.nextSafeAction);
   const root = activeWorkspaceRoot || rootUri || workspaceRootFallback;
   const resolvedAllowedOperations = root ? resolveAllowedOperations(input, allowedOperations) : allowedOperations;
   const source =
     authoritySource || (root ? "workspace_authority_service" : "") || remoteName || workspaceAuthorityPhrase(language, "unknownSource");
-  const permission = formatPermissionBadge(
-    permissionLabel,
-    permissionLevel,
-    resolvedAllowedOperations,
-    language,
-  );
-  const mountedSourceCount = mountedSources.length;
-  const mountedSourcesText = formatMountedSourcesText(mountedSources, language);
-  const mountedSourcesDetail = formatMountedSourcesDetail(mountedSources);
-  const rootDetail = joinParts([
-    rootUri && rootUri !== root ? `rootUri: ${rootUri}` : null,
-    source ? `source: ${source}` : null,
-    remoteName && remoteName !== source ? `remote: ${remoteName}` : null,
-  ], language);
-  const sourceDetail = joinParts([
-    authoritySource && authoritySource !== source ? `authoritySource: ${authoritySource}` : null,
-    remoteName ? `remote: ${remoteName}` : null,
-    authorityMode ? `mode: ${authorityMode}` : null,
-  ], language);
-  const permissionDetail = authorityMode || permissionLevel || "";
-  const allowedOperationsText =
-    resolvedAllowedOperations.length > 0
-      ? resolvedAllowedOperations.slice(0, 6).map((operation) => localizeOperation(operation, language)).join(" / ")
-      : "";
-  const countsText = `${ledgerEntryCount} / ${checkpointCount}`;
-  const trash = trashRoot || trashRootFallback;
-  const trashDetail = trash ? `trash: ${trash}` : "";
-  const nextSafeAction = nextSafeActionOverride || deriveNextSafeAction(input, resolvedAllowedOperations, root, language);
-  const summaryText = joinParts([root, permission, source], language);
+  const permission = formatPermissionBadge(permissionLabel, permissionLevel, resolvedAllowedOperations, language);
+  const mountedSourcesText = mountedSources.length > 0
+    ? workspaceAuthorityPhrase(language, "mountedSources").replace("{count}", String(mountedSources.length))
+    : "";
 
   return {
     hasWorkspaceRoot: Boolean(root),
     root,
-    rootDetail,
+    rootDetail: joinParts([
+      rootUri && rootUri !== root ? `rootUri: ${rootUri}` : null,
+      source ? `source: ${source}` : null,
+      remoteName && remoteName !== source ? `remote: ${remoteName}` : null,
+    ]),
     source,
-    sourceDetail,
+    sourceDetail: joinParts([
+      authoritySource && authoritySource !== source ? `authoritySource: ${authoritySource}` : null,
+      remoteName ? `remote: ${remoteName}` : null,
+      authorityMode ? `mode: ${authorityMode}` : null,
+    ]),
     permission,
-    permissionDetail,
+    permissionDetail: authorityMode || permissionLevel || "",
     authorityMode,
     allowedOperations: resolvedAllowedOperations,
-    allowedOperationsText,
+    allowedOperationsText: resolvedAllowedOperations.length > 0
+      ? resolvedAllowedOperations.slice(0, 6).map((operation) => localizeOperation(operation, language)).join(" / ")
+      : "",
     mountedSources,
-    mountedSourceCount,
+    mountedSourceCount: mountedSources.length,
     mountedSourcesText,
-    mountedSourcesDetail,
+    mountedSourcesDetail: mountedSources.join(" | "),
     ledgerEntryCount,
     checkpointCount,
-    countsText,
+    countsText: `${ledgerEntryCount} / ${checkpointCount}`,
     trashRoot: trash,
-    trashDetail,
-    nextSafeAction,
-    summaryText,
+    trashDetail: trash ? `trash: ${trash}` : "",
+    nextSafeAction: nextSafeActionOverride || deriveNextSafeAction(input, resolvedAllowedOperations, root, language),
+    summaryText: joinParts([root, permission, source]),
   };
 }

@@ -2,7 +2,6 @@ import * as path from 'node:path';
 
 import { trainerCommands } from '../../../shared/src/commands';
 
-export const EXTENSION_ID = 'trainer';
 export const OUTPUT_CHANNEL_NAME = 'Trainer';
 export const WORKBENCH_VIEW_TYPE = 'trainer.workbench';
 export const TRAINER_SIDEBAR_VIEW_ID = 'trainer.sidebar';

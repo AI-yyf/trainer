@@ -1,1 +1,0 @@
-export { AgentActivityStrip } from "./AgentActivityStripSmart";

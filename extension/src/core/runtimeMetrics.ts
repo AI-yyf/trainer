@@ -156,11 +156,6 @@ export function resetRuntimeMetrics(): void {
   emit();
 }
 
-export function onRuntimeMetrics(listener: MetricsListener): () => void {
-  listeners.add(listener);
-  return () => listeners.delete(listener);
-}
-
 export function formatRuntimeMetrics(snapshot: RuntimeMetricsSnapshot): string {
   return (
     `[metrics] providerHttp=${snapshot.providerHttpRequests} ` +

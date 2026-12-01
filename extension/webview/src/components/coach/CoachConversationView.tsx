@@ -1,13 +1,14 @@
-import { memo } from "react";
+import { memo, useMemo } from "react";
+import { useShallow } from "zustand/react/shallow";
 import { Conversation } from "../../templates/Conversation";
 
 import type { AgentToolActivity } from "../../app/useWorkbenchState";
 import { useWorkbenchState } from "../../app/useWorkbenchState";
 import { currentTrainerStage } from "../../lib/trainerStage";
-import type { ComposerLanguage,ConversationMessage,ResourceRecord } from "../../lib/types";
+import type { ComposerLanguage, ConversationMessage, ResourceRecord } from "../../lib/types";
 import { AgentActivityStrip } from "./AgentActivityStripSmart";
 import type { CoachArtifactBlockData } from "./CoachArtifactBlock";
-import { CoachMessageBubble,type CoachMessageAction } from "./CoachMessageBubble";
+import { CoachMessageBubble, type CoachMessageAction } from "./CoachMessageBubble";
 import { CoachWorkingIndicator } from "./CoachWorkingIndicator";
 
 export interface StreamingMessageState {
@@ -47,14 +48,14 @@ export interface CoachConversationViewProps {
    */
   turnNextStepRequiresConfirmation?: boolean;
   /**
-   * When true the in-flight reply body, agent activity and step come from the
-   * store subscription below instead of App props: per-chunk streaming content
-   * re-renders this view only, never the whole workbench (DESIGN.md §3 R3).
+   * When true the in-flight reply body, agent activity and step live-subscribe
+   * inside the streaming bubble slot itself so streaming chunks update O(1)
+   * without re-rendering historical bubbles or the workbench shell.
    */
   liveContentFromStore?: boolean;
   /** Current library records for live citation invalidation. */
   resources?: ResourceRecord[];
-  /** Ask a side question from a message; the next send goes on a branch of the conversation. */
+  /** Ask a side question from this message; the next send goes on a branch of the conversation. */
   onBranch?: (message: ConversationMessage) => void;
   /** Put a sent message back into the composer to be adjusted and asked again. */
   onEdit?: (message: ConversationMessage) => void;
@@ -80,7 +81,6 @@ function CoachConversationViewImpl({
   emptyState,
   listHead,
   footer,
-  openArtifactLabel,
   userLabel,
   assistantLabel,
   systemLabel,
@@ -99,44 +99,34 @@ function CoachConversationViewImpl({
   branchAnchors,
   onOpenBranch,
 }: CoachConversationViewProps) {
-  // Per-chunk streaming content lives here, not in App: the workbench shell
-  // stays put while the in-flight reply grows (DESIGN.md §3 R3).
-  const storeIsStreaming = useWorkbenchState((state) => state.streaming.isStreaming);
-  const storeCompletionStopReason = useWorkbenchState((state) => state.streaming.completionStopReason);
-  const storeStreamedContent = useWorkbenchState((state) => state.streaming.streamedContent);
-  const storeStreamMessageId = useWorkbenchState((state) => state.streaming.streamMessageId);
-  const storeAgentActivity = useWorkbenchState((state) => state.streaming.agentActivity);
-  const storeAgentStep = useWorkbenchState((state) => state.streaming.agentStep);
-  const storeLiveStageKind = useWorkbenchState((state) => state.streaming.liveStageKind);
-  const resolvedAgentActivity = liveContentFromStore ? storeAgentActivity : agentActivity;
-  const resolvedAgentStep = liveContentFromStore ? storeAgentStep : agentStep;
-  const resolvedLiveStageKind = liveContentFromStore ? storeLiveStageKind : undefined;
+  // Subscribe only to stream lifecycle flags (start/stop), NEVER per-chunk streamedContent:
+  // the streaming bubble subscribes to chunk content inside LiveStreamingRichBody (O(1) per chunk).
+  const { storeIsStreaming, storeCompletionStopReason, storeStreamMessageId } = useWorkbenchState(
+    useShallow((state) => ({
+      storeIsStreaming: state.streaming.isStreaming,
+      storeCompletionStopReason: state.streaming.completionStopReason,
+      storeStreamMessageId: state.streaming.streamMessageId,
+    })),
+  );
+
   const cancelledPartialBody =
     !streamingMessage &&
     liveContentFromStore &&
     !storeIsStreaming &&
     storeCompletionStopReason === "cancelled" &&
-    !storeStreamMessageId?.startsWith("training_") &&
-    storeStreamedContent.trim().length > 0
-      ? storeStreamedContent
+    !storeStreamMessageId?.startsWith("training_")
+      ? (useWorkbenchState.getState().streaming.streamedContent || undefined)
       : undefined;
+
   const lastConversationMessage = messages[messages.length - 1];
   const showCancelledPartial = Boolean(
-    cancelledPartialBody &&
+    cancelledPartialBody?.trim() &&
     !(
       lastConversationMessage?.role === "assistant" &&
       lastConversationMessage.body.trim() === cancelledPartialBody.trim()
     ),
   );
-  const resolvedStreamingBody = streamingMessage
-    ? liveContentFromStore
-      ? streamingMessage.body?.trim()
-        ? streamingMessage.body
-        : storeStreamMessageId?.startsWith("training_")
-          ? ""
-          : storeStreamedContent || ""
-      : streamingMessage.body
-    : undefined;
+
   const classes = [
     surfaceTone === "thread" ? "section-block" : "coach-conversation-view--open",
     "coach-conversation-view",
@@ -156,59 +146,75 @@ function CoachConversationViewImpl({
   // the server-confirmed assistant message that later lands at the same index
   // share one React instance: the reply finishes in place, with no remount and
   // no entrance-animation replay.
-  const items: CoachConversationItem[] = messages.map((message, index) => ({
-    key: index,
-    message,
-    streaming: false,
-    isLatestAssistant: false,
-  }));
-  for (let index = items.length - 1; index >= 0; index--) {
-    if (items[index].message.role === "assistant") {
-      items[index].isLatestAssistant = true;
-      break;
-    }
-  }
-  if (streamingMessage) {
-    items.push({
-      key: items.length,
-      streaming: true,
-      isLatestAssistant: false,
-      message: {
-        // Canonical streaming bubble id: the webview-recovery contract and
-        // host tooling locate the in-flight reply by it.
-        id: "streaming",
-        role: streamingMessage.role ?? "assistant",
-        author: streamingMessage.author ?? "Trainer",
-        body: resolvedStreamingBody ?? streamingMessage.body,
-        timestamp: streamingMessage.timestamp ?? "Streaming...",
-        contextNote: streamingMessage.note,
-      },
-    });
-  } else if (showCancelledPartial && cancelledPartialBody) {
-    for (const item of items) {
-      item.isLatestAssistant = false;
-    }
-    items.push({
-      key: items.length,
+  const items = useMemo<CoachConversationItem[]>(() => {
+    const next: CoachConversationItem[] = messages.map((message, index) => ({
+      key: index,
+      message,
       streaming: false,
-      isLatestAssistant: true,
-      message: {
-        id: storeStreamMessageId ? `cancelled-${storeStreamMessageId}` : "cancelled-partial",
-        role: "assistant",
-        author: assistantLabel ?? "Trainer",
-        body: cancelledPartialBody,
-        timestamp: language === "zh-CN" ? "已停止" : "Stopped",
-      },
-    });
-  }
-  const streamingStripVisible = Boolean(
-    streamingMessage && resolvedAgentActivity && resolvedAgentActivity.length > 0,
-  );
-  const activeTrainerStage = currentTrainerStage(
-    resolvedAgentActivity ?? [],
+      isLatestAssistant: false,
+    }));
+    for (let index = next.length - 1; index >= 0; index--) {
+      if (next[index].message.role === "assistant") {
+        next[index].isLatestAssistant = true;
+        break;
+      }
+    }
+    if (streamingMessage) {
+      const explicitBody = liveContentFromStore
+        ? streamingMessage.body?.trim()
+          ? streamingMessage.body
+          : ""
+        : streamingMessage.body;
+      next.push({
+        key: next.length,
+        streaming: true,
+        isLatestAssistant: false,
+        message: {
+          // Canonical streaming bubble id: the webview-recovery contract and
+          // host tooling locate the in-flight reply by it.
+          id: "streaming",
+          role: streamingMessage.role ?? "assistant",
+          author: streamingMessage.author ?? "Trainer",
+          body: explicitBody,
+          timestamp: streamingMessage.timestamp ?? "Streaming...",
+          contextNote: streamingMessage.note,
+        },
+      });
+    } else if (showCancelledPartial && cancelledPartialBody) {
+      for (const item of next) {
+        item.isLatestAssistant = false;
+      }
+      next.push({
+        key: next.length,
+        streaming: false,
+        isLatestAssistant: true,
+        message: {
+          id: storeStreamMessageId ? `cancelled-${storeStreamMessageId}` : "cancelled-partial",
+          role: "assistant",
+          author: assistantLabel ?? "Trainer",
+          body: cancelledPartialBody,
+          timestamp: language === "zh-CN" ? "已停止" : "Stopped",
+        },
+      });
+    }
+    return next;
+  }, [
+    messages,
+    streamingMessage,
+    liveContentFromStore,
+    showCancelledPartial,
+    cancelledPartialBody,
+    storeStreamMessageId,
+    assistantLabel,
     language,
-    resolvedLiveStageKind,
+  ]);
+
+  const explicitStreamingStripVisible = Boolean(
+    !liveContentFromStore && streamingMessage && agentActivity && agentActivity.length > 0,
   );
+  const explicitTrainerStage = !liveContentFromStore
+    ? currentTrainerStage(agentActivity ?? [], language)
+    : undefined;
 
   return (
     <Conversation className={classes} label={title}>
@@ -230,7 +236,7 @@ function CoachConversationViewImpl({
         {listHead}
         {messages.length === 0 && !streamingMessage && !footer && emptyState ? emptyState : null}
 
-        {items.map((item, itemIndex) => (
+        {items.map((item) => (
           <div
             key={item.key}
             className={`coach-conversation-view__item coach-conversation-view__item--${
@@ -248,6 +254,7 @@ function CoachConversationViewImpl({
                 userLabel={userLabel}
                 language={language}
                 streaming={item.streaming}
+                liveStreamFromStore={item.streaming && liveContentFromStore}
                 isLatestAssistant={item.isLatestAssistant}
                 onArtifactOpen={onArtifactOpen}
                 onMessageAction={onMessageAction}
@@ -263,16 +270,18 @@ function CoachConversationViewImpl({
                 branchChildSessionId={branchAnchors?.[item.message.id]}
                 onOpenBranch={onOpenBranch}
                 headNote={
-                  item.streaming && streamingStripVisible ? (
+                  !liveContentFromStore && item.streaming && explicitStreamingStripVisible ? (
                     <AgentActivityStrip
-                      activities={resolvedAgentActivity ?? []}
-                      step={resolvedAgentStep}
+                      activities={agentActivity ?? []}
+                      step={agentStep}
                       language={language}
                     />
                   ) : undefined
                 }
               >
-                {item.streaming && !streamingStripVisible ? <CoachWorkingIndicator language={language} messageId={storeStreamMessageId ?? undefined} stage={activeTrainerStage} /> : null}
+                {!liveContentFromStore && item.streaming && !explicitStreamingStripVisible ? (
+                  <CoachWorkingIndicator language={language} messageId={storeStreamMessageId ?? undefined} stage={explicitTrainerStage} />
+                ) : null}
               </CoachMessageBubble>
             </div>
           </div>

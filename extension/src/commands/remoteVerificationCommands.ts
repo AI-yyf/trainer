@@ -11,7 +11,6 @@ import { hostCommandCopy, resolveHostCommandLanguage } from './hostCommandCopy';
 import type { CommandContext } from '../core/commandContext';
 import type { CommandExecutionResult } from '../core/types';
 import {
-  ATTESTATION_UNDELIVERED_MARKER,
   attestationIdempotencyKey,
   buildTestRunAttestationBody,
   dispatchTestRunAttestation,
@@ -50,7 +49,7 @@ function attestationRuntimeWithUndeliveredNotice(context: CommandContext, scope:
       if (!verificationScopeIsCurrent(context, scope)) return;
       void context.workbench.postMessage({
         type: 'operation/status',
-        payload: { tone: 'error', message: ATTESTATION_UNDELIVERED_MARKER },
+        payload: { tone: 'error', code: 'attestation_undelivered', message: '' },
       });
     },
   };
@@ -215,9 +214,10 @@ export async function remoteVerifyCommand(
   const statusWord = hostCommandCopy(lang, passed ? 'statusWordPassed' : 'statusWordFailed');
   return {
     ok: passed,
+    ...(attestation === 'undelivered' ? { code: 'attestation_undelivered' as const } : {}),
     message: attestation === 'delivered'
       ? hostCommandCopy(lang, 'remoteVerifyOutcomeDelivered', { status: statusWord, code: exitCode })
-      : attestation === 'undelivered' ? ATTESTATION_UNDELIVERED_MARKER
+      : attestation === 'undelivered' ? ''
       : attestation === 'stale_scope' ? hostCommandCopy(lang, 'remoteVerifyOutcomeStale')
       : attestation === 'artifact_unavailable' ? hostCommandCopy(lang, 'remoteVerifyOutcomeArtifactUnavailable')
       : hostCommandCopy(lang, 'remoteVerifyOutcomeNoCard', { status: statusWord, code: exitCode }),
@@ -346,8 +346,6 @@ function buildActiveFileVerificationSpec(
   };
 }
 
-export const TRAINING_VERIFICATION_TARGET_MISMATCH_MARKER = '[[trainer-training-verification-target-mismatch]]';
-
 /** A UI assertion never selects a card; the host remains the authority. */
 export interface RemoteActiveFileVerificationPayload {
   expectedCardId?: string;
@@ -360,7 +358,7 @@ export async function remoteVerifyActiveFileCommand(context: CommandContext, pay
   if (payload && typeof payload === 'object' && Object.prototype.hasOwnProperty.call(payload, 'expectedCardId')) {
     const expectedCardId = (payload as Record<string, unknown>).expectedCardId;
     if (typeof expectedCardId !== 'string' || !expectedCardId.trim() || expectedCardId.trim() !== scope.cardId) {
-      return { ok: false, message: TRAINING_VERIFICATION_TARGET_MISMATCH_MARKER };
+      return { ok: false, code: 'training_verification_target_mismatch', message: '' };
     }
   }
   const editor = vscode.window.activeTextEditor;

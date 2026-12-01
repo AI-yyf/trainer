@@ -120,27 +120,6 @@ export function resolveActiveWorkspaceFolderPath(): string | undefined {
   return resolveActiveWorkspaceFolder()?.uri.fsPath;
 }
 
-export function resolveWorkspaceRootPath(
-  workspace: WorkspaceRootSource | undefined,
-): string | undefined {
-  const activeWorkspaceRoot = String(workspace?.activeWorkspaceRoot ?? '').trim();
-  if (activeWorkspaceRoot) {
-    return normalizeFsPath(activeWorkspaceRoot);
-  }
-
-  const activeFolderPath = resolveActiveWorkspaceFolderPath();
-  if (activeFolderPath) {
-    return activeFolderPath;
-  }
-
-  const workspaceFolder = String(workspace?.workspaceFolder ?? '').trim();
-  if (workspaceFolder) {
-    return normalizeFsPath(workspaceFolder);
-  }
-
-  return undefined;
-}
-
 export function resolveSovereignWorkspaceRootPath(
   workspace: WorkspaceRootSource | undefined,
 ): string | undefined {

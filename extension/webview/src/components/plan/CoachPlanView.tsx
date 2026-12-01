@@ -1,5 +1,6 @@
 import {
   isValidElement,
+  memo,
   useEffect,
   useMemo,
   useRef,
@@ -498,7 +499,7 @@ function EvidenceDecisionControls({
   );
 }
 
-export function CoachPlanView(props: CoachPlanViewProps) {
+export const CoachPlanView = memo(function CoachPlanView(props: CoachPlanViewProps) {
   const {
     plan,
     composerDraftReplacement,
@@ -1137,7 +1138,7 @@ export function CoachPlanView(props: CoachPlanViewProps) {
       )}
     </LearningHome>
   );
-}
+});
 
 function StatusLabel({ label }: { label: string }) {
   return <span className="coach-plan-view__status">{label}</span>;

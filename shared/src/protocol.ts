@@ -429,12 +429,43 @@ export type TrainerStreamingState = {
   reliabilityOutcome?: "success" | "failure" | "cancelled" | "timeout" | "";
 };
 
-/** Generic successful acknowledgements are localized by the receiving UI. */
-export const TRAINER_OPERATION_COMPLETED_MARKER = "[[trainer-operation-completed]]";
+export type TrainerResourceOperationKind =
+  | "delete"
+  | "restore"
+  | "search"
+  | "index"
+  | "upload"
+  | "save-research-brief"
+  | "capture"
+  | "link-learning"
+  | "check-versions"
+  | "organize"
+  | "export";
+
+export type TrainerOperationCode =
+  | "operation_completed"
+  | "operation_scope_changed"
+  | "plan_revision_conflict"
+  | "live_plan_task_gate"
+  | "training_card_generation_failed"
+  | "training_verification_target_mismatch"
+  | "attestation_undelivered";
 
 export type TrainerOperationMessage = {
   tone: "info" | "success" | "error";
   message: string;
+  /** Structured status classification replacing legacy bracketed text markers. */
+  code?: TrainerOperationCode;
+  /** True when the host/command layer authored localized, path-free copy to display verbatim. */
+  curated?: boolean;
+  /** Plan revision reported on `plan_revision_conflict`. */
+  currentRevision?: string;
+  /** Gate detail reported on `live_plan_task_gate`. */
+  gateKind?: "no_live" | "leftover";
+  /** Correlates an async resource command invocation with its webview waiter. */
+  resourceOperation?: { kind: TrainerResourceOperationKind; requestId: string };
+  /** Correlates a learning-feedback command invocation with its composer waiter. */
+  learningFeedbackRequestId?: string;
   /**
    * Structured provider outcome attached by the host for connection actions.
    * Surfaces use it to tell "saved but not verified" apart from a clean pass

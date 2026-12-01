@@ -1,3 +1,4 @@
+import { memo } from "react";
 import { trainerCommands } from "../../../../../shared/src/commands";
 import {
   resolveProviderModelTokenState
@@ -45,7 +46,7 @@ export type {
  * from the store and App's published connection instance, then renders the
  * sheet with the exact same fields it always received.
  */
-export function CoachSettingsView({
+export const CoachSettingsView = memo(function CoachSettingsView({
   sectionRequest,
   skillSharing,
   capabilityVerdict,
@@ -209,7 +210,7 @@ export function CoachSettingsView({
       }}
     />
   );
-}
+});
 
 function CoachSettingsViewSheet(props: CoachSettingsViewSheetProps) {
   const controller = useCoachSettingsSheetController(props);

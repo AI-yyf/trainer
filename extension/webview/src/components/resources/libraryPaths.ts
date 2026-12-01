@@ -90,23 +90,6 @@ export function relativeSandboxPath(value: string | undefined, sandboxRoot: stri
   return undefined;
 }
 
-export function compactSandboxPath(value: string | undefined, sandboxRoot: string | undefined): string | undefined {
-  const normalizedValue = normalizePath(value);
-  if (!normalizedValue) {
-    return undefined;
-  }
-
-  const relativePath = relativeSandboxPath(normalizedValue, sandboxRoot);
-  const candidate = relativePath ?? pathSegments(normalizedValue).slice(-3).join("/");
-  if (!candidate) {
-    return undefined;
-  }
-
-  const segments = candidate.split("/").filter(Boolean);
-  const shortened = segments.length > 3 ? `.../${segments.slice(-3).join("/")}` : segments.join("/");
-  return shortened.length > 64 ? `...${shortened.slice(-61)}` : shortened;
-}
-
 export function toSandboxNodePaths(
   nodes: SandboxState["nodes"] | undefined,
   sandboxRoot: string | undefined,

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { useShallow } from "zustand/react/shallow";
 
 import { trainerCommands } from "../../../../../shared/src/commands";
 import { useWorkbenchState } from "../../app/useWorkbenchState";
@@ -37,12 +38,23 @@ export function IdentityAndMemoryPanel({
   const { language, answerMode, teachingStyle } = controller;
   const copy = IDENTITY_MEMORY_COPY[language] ?? IDENTITY_MEMORY_COPY["en-US"];
 
-  const data = useWorkbenchState((state) => state.data);
-  const globalProfile = data.memory.globalUserProfile ?? data.globalUserProfile;
-  const maturity = data.memory.userRelationshipMaturity ?? data.userRelationshipMaturity;
-  const personalMemories = data.memory.personalMemoryItems ?? [];
-  const identityFiles = data.memory.identityFiles;
-  const globalMemory = data.memory.globalMemory;
+  const {
+    profileData,
+    globalProfile,
+    maturity,
+    personalMemories,
+    identityFiles,
+    globalMemory,
+  } = useWorkbenchState(
+    useShallow((state) => ({
+      profileData: state.data.profile,
+      globalProfile: state.data.memory.globalUserProfile ?? state.data.globalUserProfile,
+      maturity: state.data.memory.userRelationshipMaturity ?? state.data.userRelationshipMaturity,
+      personalMemories: state.data.memory.personalMemoryItems ?? [],
+      identityFiles: state.data.memory.identityFiles,
+      globalMemory: state.data.memory.globalMemory,
+    })),
+  );
 
   // Profile editor state
   const [name, setName] = useState("");
@@ -72,21 +84,21 @@ export function IdentityAndMemoryPanel({
     if (profileDirty) {
       return;
     }
-    setName(globalProfile?.name ?? data.profile.name ?? data.profile.learnerName ?? "");
-    setBackground(globalProfile?.background ?? data.profile.background ?? "");
-    const goals = globalProfile?.longTermGoals ?? data.profile.longTermGoals ?? data.profile.goals;
+    setName(globalProfile?.name ?? profileData.name ?? profileData.learnerName ?? "");
+    setBackground(globalProfile?.background ?? profileData.background ?? "");
+    const goals = globalProfile?.longTermGoals ?? profileData.longTermGoals ?? profileData.goals;
     setGoalsText((goals ?? []).join("\n"));
     setInstructions(
-      globalProfile?.learnerInstructions ?? data.profile.learnerInstructions ?? "",
+      globalProfile?.learnerInstructions ?? profileData.learnerInstructions ?? "",
     );
-    setWeeklyHours(String(globalProfile?.weeklyHours ?? data.profile.weeklyHours ?? 4));
+    setWeeklyHours(String(globalProfile?.weeklyHours ?? profileData.weeklyHours ?? 4));
     const libs =
       globalProfile?.preferredLibraries ??
-      data.profile.preferredLibraries ??
-      data.profile.focusAreas;
+      profileData.preferredLibraries ??
+      profileData.focusAreas;
     setLibrariesText((libs ?? []).join(", "));
   }, [
-    data.profile,
+    profileData,
     globalProfile,
     profileDirty,
   ]);

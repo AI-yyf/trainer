@@ -1,6 +1,5 @@
 import * as vscode from 'vscode';
 
-import { TRAINER_OPERATION_COMPLETED_MARKER } from '../../../shared/src/protocol';
 import { sanitizeErrorSurfaceText } from '../../../shared/src/errorSurfaceSanitizer';
 import type { CommandRegistry } from './commandRegistry';
 import { COMMAND_IDS, WORKBENCH_VIEW_TYPE } from './constants';
@@ -8,9 +7,10 @@ import type { TrainerHostState, TrainerWebviewMessage } from './types';
 import { buildWorkbenchHtml } from './webviewContent';
 import { resolveWebviewCommand } from './webviewCommandRouting';
 import { WebviewStateTransport } from './webviewStateTransport';
-import { toBootstrapPayload, toOperationStatus } from './workbenchData';
+import { toBootstrapPayload } from './workbenchData';
 import {
-  captureReceipt, resourceOperationStatusMessage, resourceTrainingHandoffResult, resourceVersionResults,
+  operationStatusFromCommandResult,
+  resourceTrainingHandoffResult,
   trainingPersistenceRequest,
 } from './webviewBridge';
 import { getRuntimeWorkspaceContext } from '../commands/workspaceContext';
@@ -323,14 +323,7 @@ export class WorkbenchEditorPanel implements vscode.Disposable {
           command.commandId === COMMAND_IDS.primeProviderModels);
       if (!result.cancelled && !silentOnSuccess) {
         await this.postMessage(
-          toOperationStatus(
-            result.ok,
-            resourceOperationStatusMessage(command.commandId, command.payload,
-              result.message ?? TRAINER_OPERATION_COMPLETED_MARKER),
-            result.providerTest,
-            captureReceipt(command.commandId, result.data),
-            resourceVersionResults(command.commandId, result.data),
-          ),
+          operationStatusFromCommandResult(command.commandId, command.payload, result),
         );
       }
     } catch (error) {

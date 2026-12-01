@@ -158,6 +158,10 @@ import {
   type WorkspaceTrainingState,
   type WorkspaceUnderstandingSnapshot,
 } from "../../../../shared/src/models";
+import type {
+  TrainerOperationCode,
+  TrainerResourceOperationKind,
+} from "../../../../shared/src/protocol";
 import type { ProviderProbeUsage } from "../../../../shared/src/providerTest";
 import type {
   WebviewOperationIdentity,
@@ -784,6 +788,12 @@ type HostMessageBody =
       payload: {
         tone: "info" | "success" | "error";
         message: string;
+        code?: TrainerOperationCode;
+        curated?: boolean;
+        currentRevision?: string;
+        gateKind?: "no_live" | "leftover";
+        resourceOperation?: { kind: TrainerResourceOperationKind; requestId: string };
+        learningFeedbackRequestId?: string;
         phase?: string;
         surface?: "global" | "stream";
         providerTest?: HostProviderTestSummary;

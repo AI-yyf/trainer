@@ -111,7 +111,10 @@ import { describeFileReference,fileReferenceTitle,formatTrailDuration } from "..
 import { branchCopy } from "../../lib/i18n/segments/branchCopy";
 import { currentTrainerStage } from "../../lib/trainerStage";
 import type { ComposerLanguage,ConversationMessage,ResourceRecord } from "../../lib/types";
+import { useShallow } from "zustand/react/shallow";
+import { useWorkbenchState } from "../../app/useWorkbenchState";
 import { postMessage } from "../../lib/vscode";
+import { AgentActivityStrip } from "./AgentActivityStripSmart";
 import { CoachArtifactBlock,type CoachArtifactBlockData } from "./CoachArtifactBlock";
 import { CoachMessageParts } from "./CoachMessageParts";
 import {
@@ -142,6 +145,8 @@ export interface CoachMessageBubbleProps {
   openArtifactLabel?: string;
   language?: ComposerLanguage;
   streaming?: boolean;
+  /** Read in-flight chunk content & tool activity inside the streaming bubble slot (O(1) per chunk). */
+  liveStreamFromStore?: boolean;
   /** Only the latest assistant reply offers regenerate. */
   isLatestAssistant?: boolean;
   /** Optional trailing node (e.g. streaming dots) rendered inside the body. */
@@ -473,6 +478,75 @@ function toolTrailHint(
   return summarizeSafeCoachToolResult(activity.result, language) ?? copy.completed;
 }
 
+const LiveStreamingHeadNote = memo(function LiveStreamingHeadNote({
+  language,
+}: {
+  language: ComposerLanguage;
+}) {
+  const { agentActivity, agentStep } = useWorkbenchState(
+    useShallow((state) => ({
+      agentActivity: state.streaming.agentActivity,
+      agentStep: state.streaming.agentStep,
+    })),
+  );
+  if (agentActivity.length === 0) {
+    return null;
+  }
+  return (
+    <div className="message-bubble__assistant-rail">
+      <AgentActivityStrip activities={agentActivity} step={agentStep} language={language} />
+    </div>
+  );
+});
+
+const LiveStreamingBody = memo(function LiveStreamingBody({
+  language,
+  explicitBody,
+  explicitChildren,
+  explicitHeadNote,
+}: {
+  language: ComposerLanguage;
+  explicitBody: string;
+  explicitChildren?: ReactNode;
+  explicitHeadNote?: ReactNode;
+}) {
+  const { streamedContent, streamMessageId, agentActivity, liveStageKind } = useWorkbenchState(
+    useShallow((state) => ({
+      streamedContent: state.streaming.streamedContent,
+      streamMessageId: state.streaming.streamMessageId,
+      agentActivity: state.streaming.agentActivity,
+      liveStageKind: state.streaming.liveStageKind,
+    })),
+  );
+  const body = explicitBody.trim()
+    ? explicitBody
+    : streamMessageId?.startsWith("training_")
+      ? ""
+      : streamedContent || "";
+  if (body.trim().length > 0) {
+    return (
+      <>
+        <MessageRichContent body={body} language={language} streaming />
+        {explicitChildren}
+        <span className="coach-cursor" aria-hidden="true" />
+      </>
+    );
+  }
+  if (explicitChildren) {
+    return <>{explicitChildren}</>;
+  }
+  if (explicitHeadNote || agentActivity.length > 0) {
+    return null;
+  }
+  return (
+    <CoachWorkingIndicator
+      language={language}
+      messageId={streamMessageId ?? undefined}
+      stage={currentTrainerStage([], language, liveStageKind)}
+    />
+  );
+});
+
 function CoachMessageBubbleImpl({
   message,
   children,
@@ -483,6 +557,7 @@ function CoachMessageBubbleImpl({
   roleLabel,
   language = "en-US",
   streaming = false,
+  liveStreamFromStore = false,
   isLatestAssistant = false,
   headNote,
   onArtifactOpen,
@@ -658,14 +733,22 @@ function CoachMessageBubbleImpl({
       <CoachReply
         body={(
       <div className="message-bubble__body">
-        {showAssistantRail ? (
+        {liveStreamFromStore && streaming && message.role === "assistant" ? (
+          headNote ? (
+            <div className="message-bubble__assistant-rail message-bubble__assistant-rail--with-activity">
+              {headNote}
+            </div>
+          ) : (
+            <LiveStreamingHeadNote language={language} />
+          )
+        ) : showAssistantRail ? (
           <div
             className={`message-bubble__assistant-rail${headNote ? " message-bubble__assistant-rail--with-activity" : ""}`}
           >
             {headNote}
           </div>
         ) : null}
-        {hasRunningActivities && !children ? (
+        {hasRunningActivities && !children && !liveStreamFromStore ? (
           <CoachWorkingIndicator language={language} messageId={message.id} stage={currentTrainerStage(toolTrailActivities, language)} />
         ) : null}
         {!streaming && toolTrailActivities.length > 0 ? (
@@ -724,7 +807,7 @@ function CoachMessageBubbleImpl({
             </ul>
           </details>
         ) : null}
-        {!hasBody && fallbackStatusSummary ? (
+        {!hasBody && !liveStreamFromStore && fallbackStatusSummary ? (
           <p className="message-bubble__agent-status-summary">
             {sanitizeErrorSurfaceText(fallbackStatusSummary, language)}
           </p>
@@ -740,54 +823,65 @@ function CoachMessageBubbleImpl({
         {hasImagePreviews ? (
           <MessageImageGallery previews={message.imagePreviews} language={language} />
         ) : null}
-        {hasBody ? (
-          <MessageRichContent
-            body={visibleBody}
+        {liveStreamFromStore && streaming && message.role === "assistant" ? (
+          <LiveStreamingBody
             language={language}
-            streaming={streaming}
+            explicitBody={visibleBody}
+            explicitChildren={children}
+            explicitHeadNote={headNote}
           />
-        ) : null}
-        {hasParts ? (
-          <CoachMessageParts
-            parts={visibleParts ?? []}
-            language={language}
-            nextStepRequiresConfirmation={confirmationOwner === "status-line"}
-            resources={resources}
-          />
-        ) : null}
-        {!streaming && message.researchPreparation ? (
-          message.researchPreparation.status === "saved" && onMessageAction ? (
-            <button type="button" className="template-back" data-research-preparation="saved"
-              onClick={() => onMessageAction("open-research-brief", message)}>
-              {OPEN_RESEARCH_PREPARATION_TEXT[language]}
-            </button>
-          ) : (
-            <p className="template-metadata" data-research-preparation={message.researchPreparation.status}>
-              {RESEARCH_PREPARATION_TEXT[language][message.researchPreparation.status]}
-            </p>
-          )
-        ) : null}
-        {artifactOwnsConfirmation && !streaming ? (
-          <p
-            className="message-part__confirm-note"
-            data-next-step-confirm-note="true"
-            data-next-step-requires-confirmation="true"
-          >
-            {resolveCopy(language).nextStepConfirmNote}
-          </p>
-        ) : null}
-        {children}
-        {streaming ? (
-          hasBody || hasParts ? (
-            <span className="coach-cursor" aria-hidden="true" />
-          ) : children || headNote ? null : (
-            <div className="coach-msg-pending" aria-hidden="true">
-              <div className="skeleton coach-msg-pending__line coach-msg-pending__line--long" />
-              <div className="skeleton coach-msg-pending__line coach-msg-pending__line--mid" />
-              <div className="skeleton coach-msg-pending__line coach-msg-pending__line--short" />
-            </div>
-          )
-        ) : null}
+        ) : (
+          <>
+            {hasBody ? (
+              <MessageRichContent
+                body={visibleBody}
+                language={language}
+                streaming={streaming}
+              />
+            ) : null}
+            {hasParts ? (
+              <CoachMessageParts
+                parts={visibleParts ?? []}
+                language={language}
+                nextStepRequiresConfirmation={confirmationOwner === "status-line"}
+                resources={resources}
+              />
+            ) : null}
+            {!streaming && message.researchPreparation ? (
+              message.researchPreparation.status === "saved" && onMessageAction ? (
+                <button type="button" className="template-back" data-research-preparation="saved"
+                  onClick={() => onMessageAction("open-research-brief", message)}>
+                  {OPEN_RESEARCH_PREPARATION_TEXT[language]}
+                </button>
+              ) : (
+                <p className="template-metadata" data-research-preparation={message.researchPreparation.status}>
+                  {RESEARCH_PREPARATION_TEXT[language][message.researchPreparation.status]}
+                </p>
+              )
+            ) : null}
+            {artifactOwnsConfirmation && !streaming ? (
+              <p
+                className="message-part__confirm-note"
+                data-next-step-confirm-note="true"
+                data-next-step-requires-confirmation="true"
+              >
+                {resolveCopy(language).nextStepConfirmNote}
+              </p>
+            ) : null}
+            {children}
+            {streaming ? (
+              hasBody || hasParts ? (
+                <span className="coach-cursor" aria-hidden="true" />
+              ) : children || headNote ? null : (
+                <div className="coach-msg-pending" aria-hidden="true">
+                  <div className="skeleton coach-msg-pending__line coach-msg-pending__line--long" />
+                  <div className="skeleton coach-msg-pending__line coach-msg-pending__line--mid" />
+                  <div className="skeleton coach-msg-pending__line coach-msg-pending__line--short" />
+                </div>
+              )
+            ) : null}
+          </>
+        )}
       </div>
         )}
         evidence={hasSupplementMaterial ? (
