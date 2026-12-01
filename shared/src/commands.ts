@@ -17,7 +17,6 @@ export const trainerCommands = {
   saveProviderProfile: "trainer.provider.saveProfile",
   refreshProviderProfiles: "trainer.provider.refreshProfiles",
   startProviderTrial: "trainer.provider.startTrial",
-  setPersonalAccountTrust: "trainer.memory.setPersonalAccountTrust",
   goalControl: "trainer.goal.control",
   setTelemetryOptIn: "trainer.telemetry.setOptIn",
   refreshTelemetryStatus: "trainer.telemetry.refreshStatus",
@@ -116,8 +115,6 @@ export const trainerCommands = {
   recordUserFeedback: "trainer.memory.recordUserFeedback",
   refreshWorkspaceAuthority: "trainer.memory.refreshWorkspaceAuthority",
   saveCoachSettings: "trainer.memory.saveCoachSettings",
-  grantMemoryShare: "trainer.memory.share.grant",
-  revokeMemoryShare: "trainer.memory.share.revoke",
   evidenceEnqueue: "trainer.evidence.enqueue",
   evidenceAdopt: "trainer.evidence.adopt",
   evidenceReject: "trainer.evidence.reject",
@@ -159,6 +156,15 @@ export const trainerCommands = {
   approveResearchDecision: "trainer.research.approve",
   getResearchStatus: "trainer.research.status",
   stageMaterialGenerate: "trainer.stageMaterial.generate",
+  // Human-centric identity, personal memory, SOUL.md, and global skills
+  userProfileSave: "trainer.user.profile.save",
+  userSkillsSave: "trainer.user.skills.save",
+  userMemoryCreate: "trainer.user.memory.create",
+  userMemoryUpdate: "trainer.user.memory.update",
+  userMemoryConfirm: "trainer.user.memory.confirm",
+  userMemoryDelete: "trainer.user.memory.delete",
+  userIdentityRefresh: "trainer.user.identity.refresh",
+  userSoulSave: "trainer.user.soul.save",
 } as const;
 
 export type TrainerCommand = (typeof trainerCommands)[keyof typeof trainerCommands];
@@ -437,20 +443,6 @@ export const trainerCommandCatalog: TrainerCommandCatalogItem[] = [
     section: "Memory",
     detail: "Persist the coach language, answer style, context defaults, and memory strategy.",
     keywords: ["save", "coach", "settings", "defaults", "memory", "language"],
-  },
-  {
-    id: trainerCommands.grantMemoryShare,
-    title: "Allow project memory sharing",
-    section: "Memory",
-    detail: "Select a managed project whose reusable preferences and mastery signals may be read here.",
-    keywords: ["memory", "share", "project", "allow", "preferences", "mastery"],
-  },
-  {
-    id: trainerCommands.revokeMemoryShare,
-    title: "Revoke project memory sharing",
-    section: "Memory",
-    detail: "Immediately stop reading previously authorized project memory.",
-    keywords: ["memory", "share", "revoke", "project", "privacy"],
   },
   {
     id: trainerCommands.uploadResource,

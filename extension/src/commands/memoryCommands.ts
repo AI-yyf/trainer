@@ -1,14 +1,19 @@
-import * as path from 'node:path';
-import * as vscode from 'vscode';
-
 import type { CommandContext } from '../core/commandContext';
-import { STORAGE_KEYS } from '../core/constants';
 import type { BootstrapData, CommandExecutionResult } from '../core/types';
 import { mapWorkspaceAuthority, mergeMemorySummarySnapshot } from '../core/workbenchData';
+import { normalizeUserRelationshipMaturity } from '../../../shared/src/models';
+import {
+  asRecord as asSnapshotRecord,
+  mergeCanonicalUserProfile,
+  normalizeCrossDomainCapabilityOverview,
+  normalizeGlobalUserProfile,
+  normalizeIdentityFilesSnapshot,
+  normalizePersonalMemoryItems,
+} from '../../../shared/src/snapshotMapper';
+import { normalizeTrainerCustomSkills } from '../../../shared/src/skillCatalog';
 import {
   captureRuntimeIdentity,
   getRuntimeWorkspaceId,
-  getWorkspaceId,
   runtimeIdentityChanged,
   withWorkspaceQuery,
 } from './workspaceContext';
@@ -82,6 +87,7 @@ export async function refreshMemoryCommand(
     return { ok: false, message: 'Trainer data changed while refreshing memory.' };
   }
   await patchFromSummary(context, summary);
+  await refreshHumanCentricUserState(context, status.port);
   return {
     ok: true,
     message: silent ? '' : 'Trainer memory refreshed.',
@@ -198,112 +204,6 @@ export async function refreshWorkspaceAuthorityCommand(
     ok: true,
     message: 'Workspace authority refreshed.',
     data: authority,
-  };
-}
-
-type MemoryShareSourcePick = vscode.QuickPickItem & {
-  workspaceId: string;
-};
-
-export async function grantMemoryShareCommand(
-  context: CommandContext,
-): Promise<CommandExecutionResult> {
-  if (!(await context.trustGuard.ensureTrusted('allow cross-project Trainer memory sharing'))) {
-    return { ok: false, message: 'Workspace trust is required to change memory sharing.' };
-  }
-
-  const admission = context.getHostState().bootstrap.memory.workspace?.trainerWorkspace;
-  if (admission?.status !== 'managed') {
-    return {
-      ok: false,
-      message: 'Add the current project to Trainer before sharing memory between projects.',
-    };
-  }
-
-  const physicalWorkspaceId = getWorkspaceId(context);
-  const workspaceId = getRuntimeWorkspaceId(context);
-  const snapshot = await context.trainerWorkspace.toSnapshot();
-  const candidates = Object.values(snapshot.manifest?.projects ?? {})
-    .filter(
-      (project) =>
-        project.adoptionMode === 'managed' &&
-        canonicalWorkspaceId(project.projectPath) !== canonicalWorkspaceId(physicalWorkspaceId),
-    )
-    .map<MemoryShareSourcePick>((project) => ({
-      label: path.basename(project.projectPath) || project.projectPath,
-      description: 'Reusable preferences and mastery signals',
-      detail: 'Trainer will keep plans, sessions, resources, and active threads isolated.',
-      workspaceId: project.projectPath,
-    }));
-
-  if (candidates.length === 0) {
-    return {
-      ok: false,
-      message: 'Add another managed Trainer project before authorizing cross-project memory.',
-    };
-  }
-
-  const selected = await vscode.window.showQuickPick(candidates, {
-    title: 'Allow Project Memory Sharing',
-    placeHolder: 'Choose a project to share reusable memory from',
-  });
-  if (!selected) {
-    return { ok: false, message: 'Project memory sharing selection cancelled.' };
-  }
-
-  const status = await context.sidecarManager.ensureRunning();
-  if (status.lifecycle !== 'ready' || !status.port) {
-    return { ok: false, message: status.detail ?? 'Sidecar is unavailable.' };
-  }
-
-  const summary = await context.sidecarClient.postJson<unknown>(status.port, '/memory/share-grants', {
-    session_id: context.getSessionId(),
-    workspace_id: workspaceId,
-    source_workspace_id: selected.workspaceId,
-    categories: ['preferences', 'mastery'],
-  });
-  await patchFromSummary(context, summary);
-  await context.workbench.syncState();
-  return {
-    ok: true,
-    message: 'Trainer can now read reusable memory from ' + selected.label + '.',
-    data: summary,
-  };
-}
-
-export async function revokeMemoryShareCommand(
-  context: CommandContext,
-  payload?: unknown,
-): Promise<CommandExecutionResult> {
-  if (!(await context.trustGuard.ensureTrusted('revoke cross-project Trainer memory sharing'))) {
-    return { ok: false, message: 'Workspace trust is required to change memory sharing.' };
-  }
-
-  const sourceWorkspaceId = memoryShareSourceWorkspaceId(payload);
-  if (!sourceWorkspaceId) {
-    return { ok: false, message: 'A memory sharing source is required.' };
-  }
-
-  const status = await context.sidecarManager.ensureRunning();
-  if (status.lifecycle !== 'ready' || !status.port) {
-    return { ok: false, message: status.detail ?? 'Sidecar is unavailable.' };
-  }
-
-  const summary = await context.sidecarClient.postJson<unknown>(
-    status.port,
-    '/memory/share-grants/revoke',
-    {
-      session_id: context.getSessionId(),
-      workspace_id: getRuntimeWorkspaceId(context),
-      source_workspace_id: sourceWorkspaceId,
-    },
-  );
-  await patchFromSummary(context, summary);
-  await context.workbench.syncState();
-  return {
-    ok: true,
-    message: 'Project memory sharing was revoked.',
-    data: summary,
   };
 }
 
@@ -471,20 +371,6 @@ export async function debugRestoreViewCommand(
 
 function resolveWorkspaceId(context: CommandContext): string {
   return getRuntimeWorkspaceId(context);
-}
-
-function memoryShareSourceWorkspaceId(payload: unknown): string | undefined {
-  if (!payload || typeof payload !== 'object') {
-    return undefined;
-  }
-  const record = payload as Record<string, unknown>;
-  const candidate = record.sourceWorkspaceId ?? record.source_workspace_id;
-  return typeof candidate === 'string' && candidate.trim() ? candidate.trim() : undefined;
-}
-
-function canonicalWorkspaceId(value: string): string {
-  const normalized = path.resolve(value);
-  return process.platform === 'win32' ? normalized.toLocaleLowerCase('en-US') : normalized;
 }
 
 async function fetchMemorySummary(
@@ -793,191 +679,318 @@ function compareHistoryEntries(
   return leftCreatedAt.localeCompare(rightCreatedAt);
 }
 
-
-type ManagedPeerProject = {
-  workspaceId: string;
-  label: string;
-};
-
-async function listManagedPeerProjects(context: CommandContext): Promise<ManagedPeerProject[]> {
-  const physicalWorkspaceId = getWorkspaceId(context);
-  const snapshot = await context.trainerWorkspace.toSnapshot();
-  return Object.values(snapshot.manifest?.projects ?? {})
-    .filter(
-      (project) =>
-        project.adoptionMode === 'managed' &&
-        canonicalWorkspaceId(project.projectPath) !== canonicalWorkspaceId(physicalWorkspaceId),
-    )
-    .map((project) => ({
-      workspaceId: project.projectPath,
-      label: path.basename(project.projectPath) || project.projectPath,
-    }));
-}
-
-export function personalAccountTrusted(context: CommandContext): boolean {
-  return context.extensionContext.globalState.get<boolean>(
-    STORAGE_KEYS.memoryPersonalAccountTrust,
-  ) === true;
-}
-
-async function grantFromAllPeers(
+export async function refreshHumanCentricUserState(
   context: CommandContext,
-  peers: ManagedPeerProject[],
-): Promise<unknown> {
+  port = context.sidecarManager.getStatus().port,
+): Promise<void> {
+  if (!port || typeof context.sidecarClient?.getJson !== 'function') {
+    return;
+  }
+  const [profileRes, memoryRes, identityRes, capabilityRes] = await Promise.allSettled([
+    context.sidecarClient.getJson<unknown>(port, '/user/profile'),
+    context.sidecarClient.getJson<unknown>(port, '/user/memory'),
+    context.sidecarClient.getJson<unknown>(port, '/user/identity-files?include_content=true'),
+    context.sidecarClient.getJson<unknown>(port, '/user/capability'),
+  ]);
+
+  const current = context.getHostState().bootstrap;
+  const profileRecord =
+    profileRes.status === 'fulfilled' ? asSnapshotRecord(profileRes.value) : undefined;
+  const memoryRecord =
+    memoryRes.status === 'fulfilled' ? asSnapshotRecord(memoryRes.value) : undefined;
+  const identityRaw =
+    identityRes.status === 'fulfilled' ? identityRes.value : undefined;
+  const capabilityRecord =
+    capabilityRes.status === 'fulfilled' ? asSnapshotRecord(capabilityRes.value) : undefined;
+
+  const globalUserProfile =
+    normalizeGlobalUserProfile(profileRecord?.profile ?? profileRecord) ??
+    current.memory.globalUserProfile ??
+    current.globalUserProfile;
+  const personalMemoryItems =
+    normalizePersonalMemoryItems(memoryRecord?.items) ?? current.memory.personalMemoryItems;
+  const identityFiles =
+    normalizeIdentityFilesSnapshot(identityRaw) ?? current.memory.identityFiles;
+  const capabilityOverview = normalizeCrossDomainCapabilityOverview(capabilityRecord);
+  const userRelationshipMaturity =
+    normalizeUserRelationshipMaturity(
+      profileRecord?.userRelationshipMaturity ??
+        profileRecord?.user_relationship_maturity ??
+        memoryRecord?.userRelationshipMaturity ??
+        memoryRecord?.user_relationship_maturity ??
+        capabilityOverview?.userRelationshipMaturity,
+    ) ??
+    current.memory.userRelationshipMaturity ??
+    current.userRelationshipMaturity;
+
+  const nextProfile = mergeCanonicalUserProfile({
+    snapshotProfile: current.profile,
+    globalUserProfile,
+    projectOverride: current.memory.projectProfileOverride,
+    memoryWorkspace: current.memory.workspace,
+    fallback: current.profile,
+  });
+
+  await context.patchWorkbenchData({
+    profile: nextProfile,
+    ...(globalUserProfile ? { globalUserProfile } : {}),
+    ...(userRelationshipMaturity ? { userRelationshipMaturity } : {}),
+    memory: {
+      ...current.memory,
+      ...(globalUserProfile ? { globalUserProfile } : {}),
+      ...(personalMemoryItems ? { personalMemoryItems } : {}),
+      ...(userRelationshipMaturity ? { userRelationshipMaturity } : {}),
+      ...(identityFiles ? { identityFiles } : {}),
+      ...(capabilityOverview
+        ? {
+            globalMemory: {
+              ...current.memory.globalMemory,
+              capabilityProfile: capabilityOverview.capabilityProfile,
+              growthHistory: capabilityOverview.growthHistory,
+              teachingInsights: capabilityOverview.teachingInsights,
+              longTermGoals: capabilityOverview.longTermGoals,
+              preferences: capabilityOverview.preferences,
+            },
+          }
+        : {}),
+    },
+  });
+}
+
+async function ensureTrustedRunningSidecar(
+  context: CommandContext,
+  reason: string,
+): Promise<{ ok: true; port: number } | { ok: false; result: CommandExecutionResult }> {
+  const trustGuard = context.trustGuard as
+    | { ensureTrusted?: (reason: string) => Promise<boolean> }
+    | undefined;
+  if (trustGuard?.ensureTrusted && !(await trustGuard.ensureTrusted(reason))) {
+    return {
+      ok: false,
+      result: { ok: false, message: `Workspace trust is required to ${reason}.` },
+    };
+  }
   const status = await context.sidecarManager.ensureRunning();
   if (status.lifecycle !== 'ready' || !status.port) {
-    throw new Error(status.detail ?? 'Sidecar is unavailable.');
+    return {
+      ok: false,
+      result: { ok: false, message: status.detail ?? 'Sidecar is unavailable.' },
+    };
   }
-  const workspaceId = getRuntimeWorkspaceId(context);
-  let summary: unknown;
-  for (const peer of peers) {
-    summary = await context.sidecarClient.postJson<unknown>(status.port, '/memory/share-grants', {
-      session_id: context.getSessionId(),
-      workspace_id: workspaceId,
-      source_workspace_id: peer.workspaceId,
-      categories: ['preferences', 'mastery'],
-    });
-  }
-  if (summary !== undefined) {
-    await patchFromSummary(context, summary);
-  }
-  return summary;
+  return { ok: true, port: status.port };
 }
 
-/**
- * "Trusted personal account" master switch (batch 5). Enabling lets reusable
- * preferences/mastery flow from every other managed Trainer project by
- * default; disabling revokes all incoming cross-project grants so the
- * current project returns to isolated memory.
- */
-export async function setPersonalAccountTrustCommand(
+export async function userProfileSaveCommand(
   context: CommandContext,
   payload?: unknown,
 ): Promise<CommandExecutionResult> {
-  if (!(await context.trustGuard.ensureTrusted('change the trusted personal account switch'))) {
-    return { ok: false, message: 'Workspace trust is required to change memory sharing.' };
+  const guard = await ensureTrustedRunningSidecar(context, 'update your coaching profile');
+  if (!guard.ok) {
+    return guard.result;
   }
-  const enabled = asRecord(payload)?.enabled === true;
-  const admission = context.getHostState().bootstrap.memory.workspace?.trainerWorkspace;
-  if (admission?.status !== 'managed') {
-    return {
-      ok: false,
-      message: 'Add the current project to Trainer before changing personal-account memory flow.',
-    };
-  }
-
-  await context.extensionContext.globalState.update(
-    STORAGE_KEYS.memoryPersonalAccountTrust,
-    enabled ? true : undefined,
+  const body = asRecord(payload) ?? {};
+  const response = asSnapshotRecord(
+    await context.sidecarClient.putJson<unknown>(guard.port, '/user/profile', body),
   );
-
-  const currentMemory = context.getHostState().bootstrap.memory;
+  const current = context.getHostState().bootstrap;
+  const globalUserProfile = normalizeGlobalUserProfile(response?.profile ?? response);
+  const maturity = normalizeUserRelationshipMaturity(
+    response?.userRelationshipMaturity ?? response?.user_relationship_maturity,
+  );
+  const nextProfile = mergeCanonicalUserProfile({
+    snapshotProfile: current.profile,
+    globalUserProfile,
+    projectOverride: current.memory.projectProfileOverride,
+    memoryWorkspace: current.memory.workspace,
+    fallback: current.profile,
+  });
   await context.patchWorkbenchData({
+    profile: nextProfile,
+    ...(globalUserProfile ? { globalUserProfile } : {}),
+    ...(maturity ? { userRelationshipMaturity: maturity } : {}),
     memory: {
-      ...currentMemory,
+      ...current.memory,
+      ...(globalUserProfile ? { globalUserProfile } : {}),
+      ...(maturity ? { userRelationshipMaturity: maturity } : {}),
+      ...(globalUserProfile?.customSkills
+        ? {
+            workspace: {
+              ...current.memory.workspace,
+              coachDefaults: {
+                ...(current.memory.workspace?.coachDefaults ?? {}),
+                customSkills: globalUserProfile.customSkills,
+              },
+            },
+          }
+        : {}),
+    },
+  });
+  await refreshHumanCentricUserState(context, guard.port);
+  await context.workbench.syncState();
+  return { ok: true, data: response };
+}
+
+export async function userSkillsSaveCommand(
+  context: CommandContext,
+  payload?: unknown,
+): Promise<CommandExecutionResult> {
+  const guard = await ensureTrustedRunningSidecar(context, 'save personal skills');
+  if (!guard.ok) {
+    return guard.result;
+  }
+  const request = asRecord(payload) ?? {};
+  const skills = normalizeTrainerCustomSkills(request.skills ?? request.customSkills) ?? [];
+  const response = asSnapshotRecord(
+    await context.sidecarClient.putJson<unknown>(guard.port, '/user/skills', { skills }),
+  );
+  const savedSkills =
+    normalizeTrainerCustomSkills(response?.skills ?? response?.customSkills) ?? skills;
+  const current = context.getHostState().bootstrap;
+  const currentGlobal = current.memory.globalUserProfile ?? current.globalUserProfile;
+  const nextGlobal = currentGlobal
+    ? { ...currentGlobal, customSkills: savedSkills }
+    : undefined;
+  await context.patchWorkbenchData({
+    ...(nextGlobal ? { globalUserProfile: nextGlobal } : {}),
+    memory: {
+      ...current.memory,
+      ...(nextGlobal ? { globalUserProfile: nextGlobal } : {}),
       workspace: {
-        ...currentMemory.workspace,
-        personalAccountTrusted: enabled,
+        ...current.memory.workspace,
+        coachDefaults: {
+          ...(current.memory.workspace?.coachDefaults ?? {}),
+          customSkills: savedSkills,
+        },
       },
     },
   });
-
-  const status = await context.sidecarManager.ensureRunning();
-  if (status.lifecycle !== 'ready' || !status.port) {
-    return { ok: false, message: status.detail ?? 'Sidecar is unavailable.' };
-  }
-  const workspaceId = getRuntimeWorkspaceId(context);
-
-  if (enabled) {
-    const peers = await listManagedPeerProjects(context);
-    let summary: unknown;
-    for (const peer of peers) {
-      summary = await context.sidecarClient.postJson<unknown>(status.port, '/memory/share-grants', {
-        session_id: context.getSessionId(),
-        workspace_id: workspaceId,
-        source_workspace_id: peer.workspaceId,
-        categories: ['preferences', 'mastery'],
-      });
-    }
-    if (summary !== undefined) {
-      await patchFromSummary(context, summary);
-    }
-    await context.workbench.syncState();
-    return {
-      ok: true,
-      message:
-        peers.length > 0
-          ? `Trusted personal account is on: preferences and mastery now flow from ${peers.length} project(s).`
-          : 'Trusted personal account is on: new Trainer projects will offer to carry your mastery over.',
-      data: { enabled: true, peers: peers.length },
-    };
-  }
-
-  const grants = context.getHostState().bootstrap.memory.memoryShareGrants ?? [];
-  let summary: unknown;
-  for (const grant of grants) {
-    const sourceWorkspaceId = grant.sourceWorkspaceId?.trim();
-    if (!sourceWorkspaceId) {
-      continue;
-    }
-    summary = await context.sidecarClient.postJson<unknown>(
-      status.port,
-      '/memory/share-grants/revoke',
-      {
-        session_id: context.getSessionId(),
-        workspace_id: workspaceId,
-        source_workspace_id: sourceWorkspaceId,
-      },
-    );
-  }
-  if (summary !== undefined) {
-    await patchFromSummary(context, summary);
-  }
   await context.workbench.syncState();
-  return {
-    ok: true,
-    message: 'Trusted personal account is off: projects keep isolated memory again.',
-    data: { enabled: false, revoked: grants.length },
-  };
+  return { ok: true, data: response };
 }
 
-/**
- * One-time prompt after a project joins Trainer while the personal-account
- * switch is on: offer to carry mastery over instead of silently sharing.
- */
-export async function maybePromptCarryOverOnProjectSwitch(
+export async function userMemoryCreateCommand(
   context: CommandContext,
-): Promise<void> {
-  if (!personalAccountTrusted(context)) {
-    return;
+  payload?: unknown,
+): Promise<CommandExecutionResult> {
+  const guard = await ensureTrustedRunningSidecar(context, 'save personal memory');
+  if (!guard.ok) {
+    return guard.result;
   }
-  const admission = context.getHostState().bootstrap.memory.workspace?.trainerWorkspace;
-  if (admission?.status !== 'managed') {
-    return;
+  const body = asRecord(payload) ?? {};
+  const response = await context.sidecarClient.postJson<unknown>(guard.port, '/user/memory', {
+    ...body,
+    provenance: body.provenance ?? 'explicit_user',
+  });
+  await refreshHumanCentricUserState(context, guard.port);
+  await context.workbench.syncState();
+  return { ok: true, data: response };
+}
+
+export async function userMemoryUpdateCommand(
+  context: CommandContext,
+  payload?: unknown,
+): Promise<CommandExecutionResult> {
+  const guard = await ensureTrustedRunningSidecar(context, 'update personal memory');
+  if (!guard.ok) {
+    return guard.result;
   }
-  const existingGrants = context.getHostState().bootstrap.memory.memoryShareGrants ?? [];
-  if (existingGrants.length > 0) {
-    return;
+  const body = asRecord(payload) ?? {};
+  const id = asNonEmptyString(body.id ?? body.memoryId);
+  if (!id) {
+    return { ok: false, message: 'Memory item id is required.' };
   }
-  const peers = await listManagedPeerProjects(context);
-  if (peers.length === 0) {
-    return;
-  }
-  const carry = await vscode.window.showInformationMessage(
-    `Trusted personal account: carry preferences and mastery over from ${peers[0].label}${
-      peers.length > 1 ? ` and ${peers.length - 1} other project(s)` : ''
-    }?`,
-    { modal: false },
-    'Carry over',
-    'Keep isolated',
+  const { id: _id, memoryId: _memoryId, ...updates } = body;
+  const response = await context.sidecarClient.patchJson<unknown>(
+    guard.port,
+    `/user/memory/${encodeURIComponent(id)}`,
+    updates,
   );
-  if (carry !== 'Carry over') {
-    return;
+  await refreshHumanCentricUserState(context, guard.port);
+  await context.workbench.syncState();
+  return { ok: true, data: response };
+}
+
+export async function userMemoryConfirmCommand(
+  context: CommandContext,
+  payload?: unknown,
+): Promise<CommandExecutionResult> {
+  const guard = await ensureTrustedRunningSidecar(context, 'confirm personal memory');
+  if (!guard.ok) {
+    return guard.result;
   }
-  try {
-    await grantFromAllPeers(context, peers);
-    await context.workbench.syncState();
-  } catch {
-    // Prompt is best-effort; the learner can still share from Settings.
+  const body = asRecord(payload) ?? {};
+  const id = asNonEmptyString(body.id ?? body.memoryId);
+  if (!id) {
+    return { ok: false, message: 'Memory item id is required.' };
   }
+  const response = await context.sidecarClient.postJson<unknown>(
+    guard.port,
+    `/user/memory/${encodeURIComponent(id)}/confirm`,
+    {},
+  );
+  await refreshHumanCentricUserState(context, guard.port);
+  await context.workbench.syncState();
+  return { ok: true, data: response };
+}
+
+export async function userMemoryDeleteCommand(
+  context: CommandContext,
+  payload?: unknown,
+): Promise<CommandExecutionResult> {
+  const guard = await ensureTrustedRunningSidecar(context, 'delete personal memory');
+  if (!guard.ok) {
+    return guard.result;
+  }
+  const body = asRecord(payload) ?? {};
+  const id = asNonEmptyString(body.id ?? body.memoryId);
+  if (!id) {
+    return { ok: false, message: 'Memory item id is required.' };
+  }
+  const response = await context.sidecarClient.deleteJson<unknown>(
+    guard.port,
+    `/user/memory/${encodeURIComponent(id)}`,
+  );
+  await refreshHumanCentricUserState(context, guard.port);
+  await context.workbench.syncState();
+  return { ok: true, data: response };
+}
+
+export async function userIdentityRefreshCommand(
+  context: CommandContext,
+): Promise<CommandExecutionResult> {
+  const guard = await ensureTrustedRunningSidecar(context, 'refresh identity files');
+  if (!guard.ok) {
+    return guard.result;
+  }
+  await refreshHumanCentricUserState(context, guard.port);
+  await context.workbench.syncState();
+  return { ok: true };
+}
+
+export async function userSoulSaveCommand(
+  context: CommandContext,
+  payload?: unknown,
+): Promise<CommandExecutionResult> {
+  const guard = await ensureTrustedRunningSidecar(context, 'save SOUL.md');
+  if (!guard.ok) {
+    return guard.result;
+  }
+  const body = asRecord(payload) ?? {};
+  const content = typeof body.content === 'string' ? body.content : '';
+  const response = asSnapshotRecord(
+    await context.sidecarClient.putJson<unknown>(guard.port, '/user/soul', { content }),
+  );
+  const current = context.getHostState().bootstrap;
+  const identityFiles =
+    normalizeIdentityFilesSnapshot(response?.identityFiles ?? response?.identity_files) ??
+    current.memory.identityFiles;
+  await context.patchWorkbenchData({
+    memory: {
+      ...current.memory,
+      ...(identityFiles ? { identityFiles } : {}),
+    },
+  });
+  await refreshHumanCentricUserState(context, guard.port);
+  await context.workbench.syncState();
+  return { ok: true, data: response };
 }

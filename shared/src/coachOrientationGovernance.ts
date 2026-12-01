@@ -1,3 +1,10 @@
+import {
+  normalizeTopicThreadState,
+  normalizeUserRelationshipMaturity,
+  type TopicThreadState,
+  type UserRelationshipMaturity,
+} from "./models";
+
 export type CoachOrientationObject =
   | "provider"
   | "workspace"
@@ -33,6 +40,8 @@ export interface CoachOrientationRecord {
   advancedWhere: string;
   source: "snapshot";
   revision: number;
+  userRelationshipMaturity?: UserRelationshipMaturity;
+  topicThreadState?: TopicThreadState;
 }
 
 const OBJECTS = new Set<CoachOrientationObject>([
@@ -109,6 +118,12 @@ export function normalizeCoachOrientationRecord(
   }
   const revision =
     typeof record.revision === "number" && Number.isFinite(record.revision) ? record.revision : 1;
+  const userRelationshipMaturity = normalizeUserRelationshipMaturity(
+    record.userRelationshipMaturity ?? record.user_relationship_maturity,
+  );
+  const topicThreadState = normalizeTopicThreadState(
+    record.topicThreadState ?? record.topic_thread_state,
+  );
   return {
     objectKind: objectKind as CoachOrientationObject,
     objectLabel,
@@ -132,6 +147,8 @@ export function normalizeCoachOrientationRecord(
     ),
     source: "snapshot",
     revision,
+    ...(userRelationshipMaturity ? { userRelationshipMaturity } : {}),
+    ...(topicThreadState ? { topicThreadState } : {}),
   };
 }
 

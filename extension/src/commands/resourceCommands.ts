@@ -2345,9 +2345,15 @@ export async function searchResourcesCommand(
     return { ok: false, message: status.detail ?? hostCommandCopy(lang, 'sidecarUnavailable') };
   }
 
+  const projectOnly = request.projectOnly === true || request.workspaceOnly === true;
+  const runtimeProjectId =
+    context.getHostState().bootstrap.memory?.workspace?.trainerWorkspace?.projectId ??
+    getRuntimeWorkspaceId(context);
   const body: Record<string, unknown> = {
     session_id: context.getSessionId(),
     workspace_id: getRuntimeWorkspaceId(context),
+    workspace_only: projectOnly,
+    ...(projectOnly && runtimeProjectId ? { project_id: runtimeProjectId } : {}),
     query,
   };
   const searchMode = normalizeResourceSearchMode(request.mode ?? request.resourceSearchMode);

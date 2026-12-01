@@ -1549,6 +1549,7 @@ async function runBrowserPreviewLiveAction(
           query,
           requestId,
           mode: "lexical",
+          projectOnly: payload?.projectOnly === true || payload?.workspaceOnly === true,
         },
         livePreviewSessionId,
       );
@@ -1683,6 +1684,154 @@ async function runBrowserPreviewLiveAction(
           `已从真实 Sidecar 刷新 ${deletedResources.length} 条可恢复资料。`,
           `Loaded ${deletedResources.length} recoverable resource${deletedResources.length === 1 ? "" : "s"} from the real Sidecar.`,
         ),
+      );
+      return;
+    }
+
+    if (commandId === trainerCommands.refreshMemory || commandId === trainerCommands.userIdentityRefresh) {
+      await refreshLiveBrowserPreviewBootstrap();
+      emitLivePreviewOperationStatus(
+        action,
+        "success",
+        previewText(language, "已刷新个人学习上下文。", "Refreshed personal coaching state."),
+      );
+      return;
+    }
+
+    const executeLiveUserMutation = async (
+      path: string,
+      method: "POST" | "PUT" | "PATCH" | "DELETE",
+      body?: Record<string, unknown>,
+      successZh = "已保存。",
+      successEn = "Saved.",
+    ): Promise<void> => {
+      const response = await fetch(`${sidecarBaseUrl}${path}`, {
+        method,
+        headers: requestHeaders,
+        ...(body ? { body: JSON.stringify(body) } : {}),
+      });
+      if (!response.ok) {
+        const detail = await readLiveTrainingResponseDetail(response);
+        emitLivePreviewOperationStatus(
+          action,
+          "error",
+          previewText(
+            language,
+            `同步到真实 Sidecar 失败。${detail ? ` ${detail}` : ""}`,
+            `Sync to the real Sidecar failed.${detail ? ` ${detail}` : ""}`,
+          ),
+        );
+        return;
+      }
+      await refreshLiveBrowserPreviewBootstrap();
+      emitLivePreviewOperationStatus(action, "success", previewText(language, successZh, successEn));
+    };
+
+    if (commandId === trainerCommands.userProfileSave) {
+      await executeLiveUserMutation(
+        "/user/profile",
+        "PUT",
+        payload ?? {},
+        "已保存你的教练档案。",
+        "Saved your coaching profile.",
+      );
+      return;
+    }
+
+    if (commandId === trainerCommands.userSkillsSave) {
+      const rawSkills = payload?.skills ?? payload?.customSkills;
+      await executeLiveUserMutation(
+        "/user/skills",
+        "PUT",
+        { skills: Array.isArray(rawSkills) ? rawSkills : [] },
+        "已保存全局自定义技能。",
+        "Saved personal custom skills.",
+      );
+      return;
+    }
+
+    if (commandId === trainerCommands.userMemoryCreate) {
+      await executeLiveUserMutation(
+        "/user/memory",
+        "POST",
+        {
+          ...(payload ?? {}),
+          provenance: browserPreviewString(payload?.provenance) || "explicit_user",
+        },
+        "已添加个人记忆。",
+        "Saved personal memory.",
+      );
+      return;
+    }
+
+    if (commandId === trainerCommands.userMemoryUpdate) {
+      const memoryId = browserPreviewString(payload?.id ?? payload?.memoryId);
+      if (!memoryId) {
+        emitLivePreviewOperationStatus(
+          action,
+          "error",
+          previewText(language, "缺少个人记忆条目的 ID。", "Memory item id is required."),
+        );
+        return;
+      }
+      const { id: _id, memoryId: _memoryId, ...updates } = payload ?? {};
+      await executeLiveUserMutation(
+        `/user/memory/${encodeURIComponent(memoryId)}`,
+        "PATCH",
+        updates,
+        "已更新个人记忆。",
+        "Updated personal memory.",
+      );
+      return;
+    }
+
+    if (commandId === trainerCommands.userMemoryConfirm) {
+      const memoryId = browserPreviewString(payload?.id ?? payload?.memoryId);
+      if (!memoryId) {
+        emitLivePreviewOperationStatus(
+          action,
+          "error",
+          previewText(language, "缺少个人记忆条目的 ID。", "Memory item id is required."),
+        );
+        return;
+      }
+      await executeLiveUserMutation(
+        `/user/memory/${encodeURIComponent(memoryId)}/confirm`,
+        "POST",
+        {},
+        "已确认该条个人记忆。",
+        "Confirmed personal memory.",
+      );
+      return;
+    }
+
+    if (commandId === trainerCommands.userMemoryDelete) {
+      const memoryId = browserPreviewString(payload?.id ?? payload?.memoryId);
+      if (!memoryId) {
+        emitLivePreviewOperationStatus(
+          action,
+          "error",
+          previewText(language, "缺少个人记忆条目的 ID。", "Memory item id is required."),
+        );
+        return;
+      }
+      await executeLiveUserMutation(
+        `/user/memory/${encodeURIComponent(memoryId)}`,
+        "DELETE",
+        undefined,
+        "已删除个人记忆。",
+        "Deleted personal memory.",
+      );
+      return;
+    }
+
+    if (commandId === trainerCommands.userSoulSave) {
+      await executeLiveUserMutation(
+        "/user/soul",
+        "PUT",
+        { content: typeof payload?.content === "string" ? payload.content : "" },
+        "已保存 SOUL.md。",
+        "Saved SOUL.md.",
       );
       return;
     }
@@ -3806,7 +3955,7 @@ function resolvePreviewState(): BrowserPreviewState {
     contextDetail: "balanced",
     followCurrentFile: true,
     coachDefaults: {
-      memoryScope: "project",
+      memoryScope: "personal",
       workingSetMode: "balanced",
       reviewCadence: "steady",
       reviewReminderMode: "due",

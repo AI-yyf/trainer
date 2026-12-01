@@ -399,7 +399,7 @@ export function useLibraryResourceController({
   );
 
   const requestResourceSearch = useCallback(
-    ({ query, requestId }: ResourceSearchRequest): Promise<void> => {
+    ({ query, requestId, projectOnly }: ResourceSearchRequest): Promise<void> => {
       return new Promise<void>((resolve, reject) => {
         const timeoutId = window.setTimeout(() => {
           const operation = resourceOperationResolversRef.current.get(requestId);
@@ -420,7 +420,12 @@ export function useLibraryResourceController({
             type: "command/execute",
             payload: {
               commandId: trainerCommands.searchResources,
-              payload: { query, requestId, mode: resourceSearchMode },
+              payload: {
+                query,
+                requestId,
+                mode: resourceSearchMode,
+                ...(projectOnly !== undefined ? { projectOnly } : {}),
+              },
             },
           });
         } catch (error) {
@@ -439,13 +444,18 @@ export function useLibraryResourceController({
   );
 
   const requestBrowserPreviewResourceSearch = useCallback(
-    async ({ query, requestId }: ResourceSearchRequest): Promise<void> => {
+    async ({ query, requestId, projectOnly }: ResourceSearchRequest): Promise<void> => {
       if (!isBrowserPreview) {
         return;
       }
       const browserPreview = await requireBrowserPreviewAdapter();
       const result = await browserPreview.searchBrowserPreviewResources(
-        { query, requestId, mode: resourceSearchMode },
+        {
+          query,
+          requestId,
+          mode: resourceSearchMode,
+          ...(projectOnly !== undefined ? { projectOnly } : {}),
+        },
         previewSessionId,
       );
       setPreviewSessionId(result.sessionId);

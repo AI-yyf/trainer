@@ -1,13 +1,7 @@
-import { useMemo,useState } from "react";
+import { useMemo } from "react";
 import { trainerCommands } from "../../../../../shared/src/commands";
 import { resolveEffectiveTrustState } from "../../../../../shared/src/onboarding";
-import {
-  leftoverResourceSandboxStateIsNotLive,
-  leftoverSettingsLearnerProjectOnboardingIsNotLive,
-  leftoverSettingsProfileRhythmIsNotLive,
-} from "../../../../../shared/src/planOrientationGovernance";
 import type { TrainerOperationMessage } from "../../../../../shared/src/protocol";
-import { planRuntimeStatusFromRecovery } from "../../../../../shared/src/workspaceRecoveryGovernance";
 import {
   readWorkspaceTrustStateFromCapabilitySummary,
   type WorkspaceTrustState,
@@ -25,7 +19,6 @@ import type {
   ComposerLanguage,
   LearningSurfaceAlignment,
   ManagedDataFolder,
-  MemoryShareGrant,
   ProviderConfigView,
   TeachingStyle,
   ThemePreference,
@@ -60,19 +53,6 @@ function inBrowserPreviewEnvironment(): boolean {
   );
 }
 
-/** Neutral coach defaults restored by "reset to defaults" (App parity). */
-const DEFAULT_COACH_DEFAULTS: CoachDefaults = {
-  memoryScope: "project",
-  workingSetMode: "balanced",
-  reviewCadence: "steady",
-  reviewReminderMode: "due",
-  workspaceMemoryToggles: {
-    decisions: true,
-    patterns: true,
-    resources: true,
-  },
-};
-
 export interface CoachSettingsViewStateOptions {
   /**
    * App-owned debounced persist trigger (`queueCoachSettingsSave`). The
@@ -86,12 +66,10 @@ export interface CoachSettingsViewState {
   // §store facts
   provider: ProviderConfigView;
   backendConnectionState: "starting" | "connected" | "offline";
-  memoryShareGrants: MemoryShareGrant[];
   resourceSandbox: ManagedDataFolder | null;
   trainerWorkspace: TrainerWorkspaceAdmission | undefined;
   trainerProjects: TrainerProjectsList | null;
   remoteWorkspaceName: string | undefined;
-  personalAccountTrusted: boolean;
   telemetryOptIn: boolean | undefined;
   // §layout knobs
   themePreference: ThemePreference;
@@ -134,9 +112,6 @@ export interface CoachSettingsViewState {
     | { trigger: string; title: string; detail: string; prompt: string; source: "model" | "template" }
     | undefined
   >;
-  onGrantMemoryShare: (() => void) | undefined;
-  onRevokeMemoryShare: ((sourceWorkspaceId: string) => void) | undefined;
-  onSetPersonalAccountTrust: ((enabled: boolean) => void) | undefined;
   onTelemetryOptInChange: ((enabled: boolean) => void) | undefined;
   onTelemetryStatusRefresh: (() => void) | undefined;
   onTrustWindow: () => void;
@@ -160,18 +135,10 @@ export function useCoachSettingsViewState({
   const provider = useWorkbenchState((state) => state.data.providerConfig);
   const backendConnectionState = useWorkbenchState((state) => state.data.connection.state);
   const memoryWorkspace = useWorkbenchState((state) => state.data.memory.workspace);
-  const memoryShareGrants = useWorkbenchState((state) => state.data.memory.memoryShareGrants);
   const telemetryOptIn = useWorkbenchState((state) => state.data.telemetryOptIn);
   const workspace = useWorkbenchState((state) => state.data.workspace);
   const profile = useWorkbenchState((state) => state.data.profile);
   const conversation = useWorkbenchState((state) => state.data.conversation);
-  const planRuntimeStatus = useWorkbenchState((state) => state.data.planRuntimeStatus);
-  const workspaceTrainingState = useWorkbenchState(
-    (state) => state.data.workspaceTrainingState,
-  );
-  const sessionHistoryRestored = useWorkbenchState(
-    (state) => state.data.sessionHistoryRestored,
-  );
   const themePreference = useWorkbenchState((state) => state.layout.themePreference);
   const learningSurfaceAlignment = useWorkbenchState(
     (state) => state.layout.learningSurfaceAlignment,
@@ -220,42 +187,8 @@ export function useCoachSettingsViewState({
     );
   };
 
-  // Leftover-not-live gating: first runs must not present recovered-session
-  // profile facts as live (same pure governance helpers App applies).
-  const recoveredRuntime =
-    planRuntimeStatus?.recovered === true ||
-    Boolean(
-      planRuntimeStatusFromRecovery(
-        memoryWorkspace?.latestPlanRuntime,
-        memoryWorkspace?.workspaceId ?? workspaceTrainingState?.workspaceId ?? "",
-      ),
-    );
-  const runtimeCurrentStep =
-    planRuntimeStatus?.currentStep ?? planRuntimeStatus?.currentMainThread?.currentStep;
-  const [coachSettingsEditedInUi, setCoachSettingsEditedInUi] = useState(false);
-  const hasSavedCoachDefaults = Boolean(
-    memoryWorkspace?.coachDefaults && !recoveredRuntime,
-  );
-  const leftoverSettingsProfileRhythmNotLive =
-    !coachSettingsEditedInUi &&
-    !hasSavedCoachDefaults &&
-    !sessionHistoryRestored &&
-    leftoverSettingsProfileRhythmIsNotLive({
-      recovered: recoveredRuntime,
-      runtimeCurrentStep,
-    });
-  const leftoverSettingsLearnerProjectOnboardingNotLive =
-    !coachSettingsEditedInUi &&
-    !sessionHistoryRestored &&
-    leftoverSettingsLearnerProjectOnboardingIsNotLive({
-      recovered: recoveredRuntime,
-      runtimeCurrentStep,
-    });
-
-  // Settings save on change: apply now, let App decide when to persist. The
-  // App-side wrappers previously did exactly this (apply + queue) inline.
+  // Settings save on change: apply now, let App decide when to persist.
   const mutateCoachSettings = () => {
-    setCoachSettingsEditedInUi(true);
     onCoachSettingsMutated?.();
   };
 
@@ -304,12 +237,10 @@ export function useCoachSettingsViewState({
     // §store facts
     provider,
     backendConnectionState,
-    memoryShareGrants: memoryShareGrants ?? [],
     resourceSandbox: memoryWorkspace?.resourceSandbox ?? null,
     trainerWorkspace: memoryWorkspace?.trainerWorkspace,
     trainerProjects: memoryWorkspace?.trainerProjects ?? null,
     remoteWorkspaceName: workspace?.isRemoteWorkspace ? workspace.remoteName : undefined,
-    personalAccountTrusted: memoryWorkspace?.personalAccountTrusted === true,
     telemetryOptIn,
     // §layout knobs
     themePreference,
@@ -317,32 +248,20 @@ export function useCoachSettingsViewState({
     language,
     answerMode,
     teachingStyle,
-    coachDefaults: leftoverSettingsProfileRhythmNotLive
-      ? DEFAULT_COACH_DEFAULTS
-      : layoutCoachDefaults,
+    coachDefaults: layoutCoachDefaults,
     followCurrentFile,
     contextDetail,
     includeCurrentFile,
     includeSelection,
     includeDiagnostics,
     includeRelatedFiles,
-    // §leftover-gated profile facts
-    learnerName: leftoverSettingsLearnerProjectOnboardingNotLive
-      ? undefined
-      : profile.learnerName,
-    targetProject: leftoverSettingsLearnerProjectOnboardingNotLive
-      ? undefined
-      : profile.targetProject,
-    preferredRhythm: leftoverSettingsProfileRhythmNotLive ? undefined : profile.preferredRhythm,
-    preferredLearningMode: leftoverSettingsProfileRhythmNotLive
-      ? undefined
-      : profile.preferredLearningMode,
-    onboardingRequest: leftoverSettingsLearnerProjectOnboardingNotLive
-      ? undefined
-      : profile.onboardingRequest,
-    projectContext: leftoverSettingsLearnerProjectOnboardingNotLive
-      ? undefined
-      : profile.projectContext,
+    // §profile facts
+    learnerName: profile.learnerName,
+    targetProject: profile.targetProject,
+    preferredRhythm: profile.preferredRhythm,
+    preferredLearningMode: profile.preferredLearningMode,
+    onboardingRequest: profile.onboardingRequest,
+    projectContext: profile.projectContext,
     longTermMemoryStateLabel: appUiCopy(language, "已启用"),
     // §actions — plain setters apply directly; mutated knobs queue App's persist.
     onThemePreferenceChange: setThemePreference,
@@ -389,33 +308,6 @@ export function useCoachSettingsViewState({
     },
     onNavigateToView: setActiveView,
     onGenerateSkillDraft,
-    onGrantMemoryShare: isBrowserPreview
-      ? undefined
-      : () =>
-          postMessage({
-            type: "command/execute",
-            payload: { commandId: trainerCommands.grantMemoryShare },
-          }),
-    onRevokeMemoryShare: isBrowserPreview
-      ? undefined
-      : (sourceWorkspaceId) =>
-          postMessage({
-            type: "command/execute",
-            payload: {
-              commandId: trainerCommands.revokeMemoryShare,
-              payload: { sourceWorkspaceId },
-            },
-          }),
-    onSetPersonalAccountTrust: isBrowserPreview
-      ? undefined
-      : (enabled) =>
-          postMessage({
-            type: "command/execute",
-            payload: {
-              commandId: trainerCommands.setPersonalAccountTrust,
-              payload: { enabled },
-            },
-          }),
     onTelemetryOptInChange: isBrowserPreview
       ? undefined
       : (enabled) =>
@@ -609,8 +501,6 @@ export function useCoachSettingsHostFacts(): CoachSettingsHostFacts {
   const workspaceTrainingState = useWorkbenchState(
     (state) => state.data.workspaceTrainingState,
   );
-  const plan = useWorkbenchState((state) => state.data.plan);
-  const planRuntimeStatus = useWorkbenchState((state) => state.data.planRuntimeStatus);
   const providerConfig = useWorkbenchState((state) => state.data.providerConfig);
   const coachTurnSignal = useWorkbenchState((state) => state.data.coachTurn?.learnerSignal);
   const coachingStateSignal = useWorkbenchState(
@@ -619,28 +509,7 @@ export function useCoachSettingsHostFacts(): CoachSettingsHostFacts {
   const nextReviewDueRaw = useWorkbenchState((state) => state.data.nextReviewDue);
   const language = useWorkbenchState((state) => state.layout.composerLanguage);
 
-  // App parity: the leftover chrome identity decides whether the sandbox state
-  // is live or must stay undefined (fail-closed, never invented).
-  const recoveredRuntime =
-    planRuntimeStatus?.recovered === true ||
-    Boolean(
-      planRuntimeStatusFromRecovery(
-        memoryWorkspace?.latestPlanRuntime,
-        memoryWorkspace?.workspaceId ?? workspaceTrainingState?.workspaceId ?? "",
-      ),
-    );
-  const runtimeCurrentThread = planRuntimeStatus?.currentMainThread;
-  const leftoverChromeIdentity = {
-    recovered: recoveredRuntime,
-    runtimeCurrentStep: planRuntimeStatus?.currentStep ?? runtimeCurrentThread?.currentStep,
-    runtimePlanId: memoryWorkspace?.latestPlanRuntime?.planId,
-    planId: plan.id,
-    planCurrentStep: plan.currentStep,
-  };
-  const leftoverResourceSandboxStateNotLive = leftoverResourceSandboxStateIsNotLive(
-    leftoverChromeIdentity,
-  );
-  const liveSandboxState = leftoverResourceSandboxStateNotLive ? undefined : sandboxState;
+  const liveSandboxState = sandboxState;
   // App parity: first runs have no capability summary yet; the host window
   // trust verdict fills the gap so a trusted window is never asked to trust
   // itself again.

@@ -178,7 +178,6 @@ export function useWorkbenchSurfaceRenderers(ctx: WorkbenchCtxAfterK3) {
     formalPlanCapabilityMessage,
     providerBlockReason,
     blockedComposerGuidance,
-    providerCoachNotice,
     providerSetupState,
     displayConnectionState,
     shouldShowNeutralEmptyState,
@@ -189,12 +188,9 @@ export function useWorkbenchSurfaceRenderers(ctx: WorkbenchCtxAfterK3) {
     planRuntimeStatus,
     recoveredRuntime,
     runtimeCurrentStage,
-    leftoverTrainingHandoffChromeNotLive,
-    leftoverResourceLibraryListNotLive,
     liveFirstLookSummary,
     coachRenderConversation,
     liveCoachTaskChrome,
-    leftoverCoachTurnChromeNotLive,
     latestCoachArtifact,
     coachTurnNextStepRequiresConfirmation,
     liveCoachTurnChrome,
@@ -288,7 +284,6 @@ export function useWorkbenchSurfaceRenderers(ctx: WorkbenchCtxAfterK3) {
     trainingComposerReflectReason,
     trainingComposerPhase,
     trainingComposerStudyMode,
-    leftoverTrainingFocusChromeNotLive,
     liveTrainingFocusChrome,
     liveTrainingCurrentFocus,
     trainingCoachBridge,
@@ -337,7 +332,7 @@ export function useWorkbenchSurfaceRenderers(ctx: WorkbenchCtxAfterK3) {
       normalizedTrainingNextHopStatus === "continued_in_chat"),
   );
   const coachSuperEntryContent = (embedded = false) => {
-    if (embedded || workspaceSessionBlocked) {
+    if (embedded) {
       return null;
     }
     if (shouldShowNeutralEmptyState) {
@@ -550,13 +545,11 @@ export function useWorkbenchSurfaceRenderers(ctx: WorkbenchCtxAfterK3) {
       systemLabel={appUiCopy(layout.composerLanguage, "\u7cfb\u7edf")}
       language={layout.composerLanguage}
       emptyState={
-        workspaceSessionBlocked
-          ? null
-          : customEmptyState !== undefined
-            ? customEmptyState
-            : embedded
-              ? null
-              : coachSuperEntryContent(false)
+        customEmptyState !== undefined
+          ? customEmptyState
+          : embedded
+            ? null
+            : coachSuperEntryContent(false)
       }
       streamingMessage={
         streaming.isStreaming
@@ -575,8 +568,8 @@ export function useWorkbenchSurfaceRenderers(ctx: WorkbenchCtxAfterK3) {
       listHead={branchBanner}
       onArtifactOpen={stableHandleCoachArtifactOpen}
       onMessageAction={handleCoachMessageAction}
-      onBranch={!workspaceSessionBlocked ? handleBranchFrom : undefined}
-      onEdit={!workspaceSessionBlocked && !streaming.isStreaming ? handleEditMessage : undefined}
+      onBranch={handleBranchFrom}
+      onEdit={!streaming.isStreaming ? handleEditMessage : undefined}
       branchAnchors={branchAnchors}
       onOpenBranch={handleOpenBranch}
       pendingMessageAction={pendingMessageAction}
@@ -651,10 +644,9 @@ export function useWorkbenchSurfaceRenderers(ctx: WorkbenchCtxAfterK3) {
     // must not paint leftover dump as a live skip/grade/reflect/return object.
     // Quiet leftover sentence stays on the Training pane. Do not invent a card.
     const leftoverTrainingActivityNotLive =
-      leftoverTrainingHandoffChromeNotLive ||
-      (data.workspaceProjection?.hasCardAuthority
+      data.workspaceProjection?.hasCardAuthority
         ? !String(data.workspaceProjection.selectedCardId ?? "").trim()
-        : Boolean(recoveredRuntime) && !String(trainingState?.selectedCardId ?? "").trim());
+        : Boolean(recoveredRuntime) && !String(trainingState?.selectedCardId ?? "").trim();
     const blockerValue = isTraining
       ? leftoverTrainingActivityNotLive
         ? undefined
@@ -667,9 +659,8 @@ export function useWorkbenchSurfaceRenderers(ctx: WorkbenchCtxAfterK3) {
       : isSettings
         ? undefined
       : runtimeBlockedReason ??
-        (leftoverCoachTurnChromeNotLive
-          ? undefined
-          : data.coachTurn?.blocker ?? data.coachingState?.blocker);
+        data.coachTurn?.blocker ??
+        data.coachingState?.blocker;
     const resultValue = isTraining
       ? leftoverTrainingActivityNotLive
         ? undefined
@@ -682,7 +673,7 @@ export function useWorkbenchSurfaceRenderers(ctx: WorkbenchCtxAfterK3) {
       : isSettings
         ? undefined
       : latestArtifactTeaser ??
-        (leftoverCoachTurnChromeNotLive ? undefined : latestCoachArtifact?.title) ??
+        latestCoachArtifact?.title ??
         resolvedCoachSummary;
     // A stream belongs to the active session, not to the view where it was
     // started. Keep the live reply visible when the learner switches views
@@ -776,25 +767,10 @@ export function useWorkbenchSurfaceRenderers(ctx: WorkbenchCtxAfterK3) {
 
   const renderCoachRootView = () => (
     <section className="coach-view">
-      {coachBlockingSurface === "workspace-admission" && onboardingWizard ? (
-        // R1①: on a true cold start the wizard's workspace step owns the
-        // root-selection ask; the admission panel must not stack under it
-        // (its reconciliation details stay available once the wizard clears).
-        <div className="coach-onboarding">{onboardingWizard}</div>
-      ) : coachBlockingSurface === "workspace-admission" && workspaceAdmissionContent ? (
-        <>
-          <div className="coach-workspace-admission">{workspaceAdmissionContent}</div>
-          {!providerCanCoachNow && providerCoachNotice ? (
-            <button
-              className="button button--ghost coach-workspace-admission__provider-action"
-              type="button"
-              onClick={openProviderSetup}
-            >
-              <span>{providerSetupState.actionLabel}</span>
-              <strong>{providerCoachNotice.message}</strong>
-            </button>
-          ) : null}
-        </>
+      {coachBlockingSurface !== "provider-setup" &&
+      data.memory.workspace?.trainerWorkspace?.status === "project-found" &&
+      workspaceAdmissionContent ? (
+        <div className="coach-workspace-admission">{workspaceAdmissionContent}</div>
       ) : null}
       <LearningStrip
         language={layout.composerLanguage}
@@ -812,7 +788,7 @@ export function useWorkbenchSurfaceRenderers(ctx: WorkbenchCtxAfterK3) {
   );
 
   const contextualComposerSummary = () => {
-    if (!latestCoachArtifact || leftoverCoachTurnChromeNotLive) {
+    if (!latestCoachArtifact) {
       return sendStatuslineText(sendAnalysis, data, layout, t);
     }
     const action = latestCoachArtifact.recommendedAction
@@ -1179,7 +1155,6 @@ export function useWorkbenchSurfaceRenderers(ctx: WorkbenchCtxAfterK3) {
   const showComposerTrainingVerify =
     activeView === "training" &&
     Boolean(hasTrainingCard) &&
-    !leftoverTrainingHandoffChromeNotLive &&
     trainingCardType === "practice" &&
     trainingPracticeVerificationMode === "file" &&
     (trainingComposerPhase === "try" || trainingComposerPhase === "verify");
@@ -1328,24 +1303,7 @@ export function useWorkbenchSurfaceRenderers(ctx: WorkbenchCtxAfterK3) {
           submittedSearchQuery={resourcesViewSearchQuery}
           onSearchQueryChange={setResourcesViewSearchQuery}
           onClearSearch={() => setResourcesViewSearchQuery("")}
-          orientation={
-            leftoverResourceLibraryListNotLive && resourcesOrientation
-              ? {
-                  ...resourcesOrientation,
-                  why: appUiCopy(
-                    layout.composerLanguage,
-                    "资料库只显示已确认导入的资料。",
-                  ),
-                  primaryAction: "open_coach",
-                  primaryActionLabel: t.openCoach,
-                }
-              : resourcesOrientation
-          }
-          leftoverNote={
-            leftoverResourceLibraryListNotLive
-              ? appUiCopy(layout.composerLanguage, "资料库只显示已确认导入的资料。")
-              : undefined
-          }
+          orientation={resourcesOrientation}
           onOrientationAction={handleResourcesOrientationActionWithAdmission}
           deletedResources={data.deletedResources}
           sandboxState={liveSandboxState}
@@ -1355,7 +1313,7 @@ export function useWorkbenchSurfaceRenderers(ctx: WorkbenchCtxAfterK3) {
             activeView === "resources" ? postDebugVisibleFacts({ activeView: "resources", resources: facts }) : undefined
           }
           organizationConfirm={
-            resourceOrganizationPending?.pending && !leftoverResourceLibraryListNotLive
+            resourceOrganizationPending?.pending
               ? {
                   operationCount: resourceOrganizationPending.operationCount,
                   onConfirm: () =>
@@ -1577,18 +1535,10 @@ export function useWorkbenchSurfaceRenderers(ctx: WorkbenchCtxAfterK3) {
     const title = hasRenderableTrainingCard
       ? readTrainingCardText(boundTrainingCardFacts, "title", () => pickFirstText(
           visibleTrainingCardTitle,
-          leftoverTrainingHandoffChromeNotLive
-            ? undefined
-            : liveTrainingHandoffChrome.cardTitle,
-          leftoverTrainingHandoffChromeNotLive
-            ? undefined
-            : trainingState?.latestTrainingHandoff?.cardTitle,
-          leftoverTrainingHandoffChromeNotLive
-            ? undefined
-            : trainingState?.latestTrainingNextHop?.cardTitle,
-          leftoverTrainingHandoffChromeNotLive
-            ? undefined
-            : trainingState?.latestTrainingNextHop?.title,
+          liveTrainingHandoffChrome.cardTitle,
+          trainingState?.latestTrainingHandoff?.cardTitle,
+          trainingState?.latestTrainingNextHop?.cardTitle,
+          trainingState?.latestTrainingNextHop?.title,
           liveTrainingTitle,
           formalPlanLive || liveTask ? resolvedCoachFocus : undefined,
         )) ?? trainingViewLabel(layout.composerLanguage)
@@ -1621,18 +1571,11 @@ export function useWorkbenchSurfaceRenderers(ctx: WorkbenchCtxAfterK3) {
       ? readTrainingCardText(boundTrainingCardFacts, "whyNow", () => liveTrainingWhy)
       : undefined;
     const localizedSourceSummary = hasRenderableTrainingCard
-      ? pickFirstText(leftoverTrainingHandoffChromeNotLive
-            ? undefined
-            : liveTrainingHandoffChrome.handoffSummary,
-          leftoverTrainingHandoffChromeNotLive
-            ? undefined
-            : trainingState?.latestTrainingHandoff?.handoffSummary,
-          leftoverTrainingHandoffChromeNotLive
-            ? undefined
-            : liveTrainingHandoffChrome.nextHopHandoffSummary,
-          leftoverTrainingHandoffChromeNotLive
-            ? undefined
-            : trainingState?.latestTrainingNextHop?.handoffSummary,
+      ? pickFirstText(
+          liveTrainingHandoffChrome.handoffSummary,
+          trainingState?.latestTrainingHandoff?.handoffSummary,
+          liveTrainingHandoffChrome.nextHopHandoffSummary,
+          trainingState?.latestTrainingNextHop?.handoffSummary,
           liveTrainingCoachChrome,
           liveTrainingSource,
         )
@@ -1646,15 +1589,10 @@ export function useWorkbenchSurfaceRenderers(ctx: WorkbenchCtxAfterK3) {
           selectedTrainingRouteCard && selectedTrainingRouteCard.cardId === activeTrainingCardId
             ? selectedTrainingRouteCard.focusArea : undefined,
         ) ?? pickFirstText(
-          leftoverTrainingFocusChromeNotLive ? undefined : liveTrainingFocusChrome.latestLearningFocusArea,
-          leftoverTrainingFocusChromeNotLive ? undefined : liveTrainingFocusChrome.cardFocusArea,
-          leftoverTrainingFocusChromeNotLive
-            ? undefined
-            : liveTrainingFocusChrome.teachingDecisionFocusArea,
-          leftoverTrainingFocusChromeNotLive
-            ? undefined
-            : liveTrainingFocusChrome.learnerStateActiveFocus,
-          liveTrainingCurrentFocus,
+          liveTrainingFocusChrome.latestLearningFocusArea,
+          liveTrainingFocusChrome.cardFocusArea,
+          liveTrainingFocusChrome.teachingDecisionFocusArea,
+          liveTrainingFocusChrome.learnerStateActiveFocus,
           liveTrainingFocus,
         ) ?? pickFirstText(
           liveTrainingCurrentFocus,
@@ -1706,9 +1644,9 @@ export function useWorkbenchSurfaceRenderers(ctx: WorkbenchCtxAfterK3) {
           )}
           cardId={activeTrainingCardId}
           selectedCardStatus={effectiveSelectedTrainingCardStatus}
-          onCardStatusTransition={leftoverTrainingHandoffChromeNotLive ? undefined : handleTrainingCardStatusTransition}
+          onCardStatusTransition={handleTrainingCardStatusTransition}
           siblingCandidates={
-            inline || leftoverTrainingHandoffChromeNotLive
+            inline
               ? undefined
               : (trainingState?.trainingCardCandidates ?? []).filter((candidate) =>
                   candidate.cardId !== activeTrainingCardId &&
@@ -1758,15 +1696,10 @@ export function useWorkbenchSurfaceRenderers(ctx: WorkbenchCtxAfterK3) {
             sourceSummary: localizedSourceSummary,
             sourceDetail:
               hasRenderableTrainingCard
-                ? pickFirstText(leftoverTrainingHandoffChromeNotLive
-                      ? undefined
-                      : liveTrainingHandoffChrome.handoffSummary,
-                    leftoverTrainingHandoffChromeNotLive
-                      ? undefined
-                      : trainingState?.latestTrainingHandoff?.handoffSummary,
-                    leftoverTrainingHandoffChromeNotLive
-                      ? undefined
-                      : liveTrainingHandoffChrome.nextHopHandoffSummary,
+                ? pickFirstText(
+                    liveTrainingHandoffChrome.handoffSummary,
+                    trainingState?.latestTrainingHandoff?.handoffSummary,
+                    liveTrainingHandoffChrome.nextHopHandoffSummary,
                   )
                 : undefined,
             apiHints: !reviewArtifactForeground && hasTrainingCard ? readTrainingCardList(boundTrainingCardFacts, "apiHints", () => trainingApiHints) : [],
@@ -1824,7 +1757,6 @@ export function useWorkbenchSurfaceRenderers(ctx: WorkbenchCtxAfterK3) {
                 ? trainingState.latestTrainingNextHop.statusReason
                 : undefined,
             latestTrainingBlockedBy:
-              leftoverTrainingHandoffChromeNotLive ||
               reviewArtifactForeground ||
               trainingRestoreReplacesSelectedCard
                 ? undefined
@@ -1838,7 +1770,7 @@ export function useWorkbenchSurfaceRenderers(ctx: WorkbenchCtxAfterK3) {
                 : trainingState?.latestLearningVerifiedResult,
             latestLearningBlocker:
               (reviewArtifactForeground ? trainingState?.reviewArtifact?.blockedReason : undefined) ??
-              (leftoverTrainingHandoffChromeNotLive || reviewArtifactForeground || trainingRestoreReplacesSelectedCard
+              (reviewArtifactForeground || trainingRestoreReplacesSelectedCard
                 ? undefined
                 : pickFirstText(
                     liveTrainingHandoffChrome.blocker,
@@ -1851,7 +1783,7 @@ export function useWorkbenchSurfaceRenderers(ctx: WorkbenchCtxAfterK3) {
                   )),
             verificationNotice: trainingVerifyNotice,
             latestLearningFollowup:
-              leftoverTrainingHandoffChromeNotLive || reviewArtifactForeground || trainingRestoreReplacesSelectedCard
+              reviewArtifactForeground || trainingRestoreReplacesSelectedCard
                 ? undefined
                 : pickFirstText(
                     liveTrainingHandoffChrome.followup,
@@ -1870,26 +1802,10 @@ export function useWorkbenchSurfaceRenderers(ctx: WorkbenchCtxAfterK3) {
             formattedNextReviewDue,
             data.memory.reviewSummary,
           )}
-          primaryAction={
-            leftoverTrainingHandoffChromeNotLive ? (
-              <button
-                className="button button--accent"
-                type="button"
-                aria-label={t.openCoach}
-                onClick={() => {
-                  setActiveView("coach");
-                  requestCoachComposerFocus();
-                }}
-              >
-                <span className="button__icon" aria-hidden="true"><ChevronRightIcon size={14} /></span>
-                <span>{t.openCoach}</span>
-              </button>
-            ) : trainingPrimaryAction
-          }
-          leftoverNote={leftoverTrainingHandoffChromeNotLive ? t.leftoverNotLive : undefined}
+          primaryAction={trainingPrimaryAction}
           actions={hasTrainingCard ? trainingCoachAction : undefined}
           emptyState={
-            leftoverTrainingHandoffChromeNotLive || (hasLibrary && !workspaceSessionBlocked) ? undefined : (
+            hasLibrary && !workspaceSessionBlocked ? undefined : (
             <SystemState kind={workspaceSessionBlocked ? "workspace-required" : "empty"} title={t.trainingEmptyTitle} detail={workspaceSessionBlockMessage || t.trainingEmptyDescription}
               action={{ label: workspaceSessionBlocked ? t.settings : COACH_MESSAGE_ACTION_LABELS[layout.composerLanguage]["training-card"], onClick: () => workspaceSessionBlocked ? openWorkspaceAdmission() : handleGenerateTrainingCard() }} />
             )

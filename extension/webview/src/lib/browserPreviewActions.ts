@@ -1,10 +1,20 @@
 import { trainerCommands } from "../../../../shared/src/commands";
+import { normalizeTrainerCustomSkills } from "../../../../shared/src/skillCatalog";
+import {
+  asRecord,
+  mergeCanonicalUserProfile,
+  normalizeGlobalUserProfile,
+} from "../../../../shared/src/snapshotMapper";
 import { resolveCopy } from "./i18n/copy";
 import type {
   ActiveWorkbenchView,
   BootstrapData,
   ComposerLanguage,
+  GlobalUserProfile,
   LearningPlan,
+  PersonalMemoryItem,
+  PersonalMemoryKind,
+  PersonalMemoryStatus,
   PlanRuntimeStatus,
   PlanStage,
   ResourceRecord,
@@ -1116,6 +1126,202 @@ export function runBrowserPreviewAction(
       },
       tone: "success",
       message: workspaceCopy.workspaceRootReady,
+    };
+  }
+
+  if (commandId === trainerCommands.refreshMemory || commandId === trainerCommands.userIdentityRefresh) {
+    return {
+      tone: "success",
+      message: "Refreshed personal coaching state.",
+    };
+  }
+
+  if (commandId === trainerCommands.userProfileSave) {
+    const raw =
+      action.type === "command/execute" ? asRecord(action.payload.payload) ?? {} : {};
+    const existingGlobal: GlobalUserProfile = bootstrap.memory.globalUserProfile ??
+      bootstrap.globalUserProfile ?? {
+        ownerId: "__default__",
+        name: bootstrap.profile?.learnerName ?? "",
+        background: bootstrap.profile?.background ?? "",
+        longTermGoals: bootstrap.profile?.goals ?? [],
+        weeklyHours: bootstrap.profile?.weeklyHours ?? 4,
+        teachingStyle: "balanced",
+        answerPolicy: "coach-first",
+        responseLanguage: language,
+        learnerInstructions: "",
+        preferredLibraries: [],
+        customSkills: bootstrap.memory?.workspace?.coachDefaults?.customSkills ?? [],
+      };
+    const nextGlobal =
+      normalizeGlobalUserProfile({
+        ...existingGlobal,
+        ...raw,
+      }) ?? existingGlobal;
+    const nextProfile = mergeCanonicalUserProfile({
+      snapshotProfile: bootstrap.profile,
+      globalUserProfile: nextGlobal,
+      projectOverride: bootstrap.memory.projectProfileOverride,
+      memoryWorkspace: bootstrap.memory.workspace,
+      fallback: bootstrap.profile,
+    });
+    return {
+      patch: {
+        profile: nextProfile,
+        globalUserProfile: nextGlobal,
+        memory: {
+          ...bootstrap.memory,
+          globalUserProfile: nextGlobal,
+          workspace: {
+            ...bootstrap.memory.workspace,
+            coachDefaults: {
+              ...(bootstrap.memory.workspace?.coachDefaults ?? {}),
+              customSkills: nextGlobal.customSkills,
+            },
+          },
+        },
+      },
+      tone: "success",
+      message: "Saved coaching profile.",
+    };
+  }
+
+  if (commandId === trainerCommands.userSkillsSave) {
+    const raw =
+      action.type === "command/execute" ? asRecord(action.payload.payload) ?? {} : {};
+    const skills = normalizeTrainerCustomSkills(raw.skills ?? raw.customSkills) ?? [];
+    const currentGlobal = bootstrap.memory.globalUserProfile ?? bootstrap.globalUserProfile;
+    const nextGlobal = currentGlobal ? { ...currentGlobal, customSkills: skills } : undefined;
+    return {
+      patch: {
+        ...(nextGlobal ? { globalUserProfile: nextGlobal } : {}),
+        memory: {
+          ...bootstrap.memory,
+          ...(nextGlobal ? { globalUserProfile: nextGlobal } : {}),
+          workspace: {
+            ...bootstrap.memory.workspace,
+            coachDefaults: {
+              ...(bootstrap.memory.workspace?.coachDefaults ?? {}),
+              customSkills: skills,
+            },
+          },
+        },
+      },
+      tone: "success",
+      message: "Saved personal skills.",
+    };
+  }
+
+  if (commandId === trainerCommands.userMemoryCreate) {
+    const raw =
+      action.type === "command/execute" ? asRecord(action.payload.payload) ?? {} : {};
+    const content = typeof raw.content === "string" ? raw.content.trim() : "";
+    if (!content) {
+      return { tone: "error", message: "Memory content is required." };
+    }
+    const now = new Date().toISOString();
+    const kind = (typeof raw.kind === "string" ? raw.kind : "preference") as PersonalMemoryKind;
+    const created: PersonalMemoryItem = {
+      id: `pm-preview-${Date.now().toString(36)}`,
+      kind,
+      content,
+      provenance: "explicit_user",
+      status: "active",
+      confirmedByUser: true,
+      createdAt: now,
+      updatedAt: now,
+    };
+    const existing = bootstrap.memory.personalMemoryItems ?? [];
+    return {
+      patch: {
+        memory: {
+          ...bootstrap.memory,
+          personalMemoryItems: [created, ...existing],
+        },
+      },
+      tone: "success",
+      message: "Saved personal memory.",
+    };
+  }
+
+  if (
+    commandId === trainerCommands.userMemoryUpdate ||
+    commandId === trainerCommands.userMemoryConfirm ||
+    commandId === trainerCommands.userMemoryDelete
+  ) {
+    const raw =
+      action.type === "command/execute" ? asRecord(action.payload.payload) ?? {} : {};
+    const memoryId = String(raw.id ?? raw.memoryId ?? "").trim();
+    if (!memoryId) {
+      return { tone: "error", message: "Memory item id is required." };
+    }
+    const existing = bootstrap.memory.personalMemoryItems ?? [];
+    const now = new Date().toISOString();
+    const nextItems =
+      commandId === trainerCommands.userMemoryDelete
+        ? existing.filter((item) => item.id !== memoryId)
+        : existing.map((item) =>
+            item.id === memoryId
+              ? {
+                  ...item,
+                  ...(typeof raw.content === "string" && raw.content.trim()
+                    ? { content: raw.content.trim() }
+                    : {}),
+                  ...(typeof raw.kind === "string" && raw.kind.trim()
+                    ? { kind: raw.kind as PersonalMemoryKind }
+                    : {}),
+                  ...(commandId === trainerCommands.userMemoryConfirm
+                    ? { confirmedByUser: true, status: "active" as PersonalMemoryStatus }
+                    : typeof raw.status === "string"
+                      ? { status: raw.status as PersonalMemoryStatus }
+                      : {}),
+                  updatedAt: now,
+                }
+              : item,
+          );
+    return {
+      patch: {
+        memory: {
+          ...bootstrap.memory,
+          personalMemoryItems: nextItems,
+        },
+      },
+      tone: "success",
+      message: "Updated personal memory.",
+    };
+  }
+
+  if (commandId === trainerCommands.userSoulSave) {
+    const raw =
+      action.type === "command/execute" ? asRecord(action.payload.payload) ?? {} : {};
+    const content = typeof raw.content === "string" ? raw.content : "";
+    const existingFiles = bootstrap.memory.identityFiles;
+    const now = new Date().toISOString();
+    const nextSoul = {
+      ...(existingFiles?.soul ?? {
+        name: "SOUL.md",
+        path: "Identity/SOUL.md",
+        editable: true,
+        readOnly: false,
+      }),
+      exists: true,
+      content,
+      updatedAt: now,
+    };
+    const nextIdentityFiles = {
+      ...existingFiles,
+      identityDir: existingFiles?.identityDir ?? "Identity",
+      soul: nextSoul,
+    };
+    return {
+      patch: {
+        memory: {
+          ...bootstrap.memory,
+          identityFiles: nextIdentityFiles,
+        },
+      },
+      tone: "success",
+      message: "Saved SOUL.md.",
     };
   }
 

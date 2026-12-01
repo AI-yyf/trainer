@@ -3,7 +3,6 @@ import * as vscode from 'vscode';
 import type { CommandContext } from '../core/commandContext';
 import { recordProviderHttpRequest } from '../core/runtimeMetrics';
 import { SIDECAR_DEFAULTS } from '../core/constants';
-import { trainerSessionBlockReason } from '../core/runtimeRehydration';
 import { defaultProviderCredentialMode, normalizeProviderRequestDefaults } from '../core/providerDefaults';
 import type {
   CapabilityFlags,
@@ -1512,7 +1511,7 @@ export async function diagnoseProviderCommand(
     providerConfig: providerConfigPatch,
   });
 
-  if (!trainerSessionBlockReason(context)) {
+  if (status.port) {
     const memoryResponse = await context.sidecarClient.getJson<Record<string, unknown>>(
       status.port,
       withWorkspaceQuery('/memory/summary', context),

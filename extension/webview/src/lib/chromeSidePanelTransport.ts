@@ -1,4 +1,14 @@
 import { trainerCommands } from "../../../../shared/src/commands";
+import { normalizeUserRelationshipMaturity } from "../../../../shared/src/models";
+import {
+  asRecord,
+  mergeCanonicalUserProfile,
+  normalizeCrossDomainCapabilityOverview,
+  normalizeGlobalUserProfile,
+  normalizeIdentityFilesSnapshot,
+  normalizePersonalMemoryItems,
+} from "../../../../shared/src/snapshotMapper";
+import { normalizeTrainerCustomSkills } from "../../../../shared/src/skillCatalog";
 import { continueInVsCodeTarget } from "./continueInVsCode";
 import type { WebviewSyncEnvelope } from "../../../../shared/src/webviewSync";
 
@@ -14,6 +24,7 @@ import {
 import type {
   BootstrapData,
   CoachSessionSummary,
+  CoachSettingsRequest,
   ComposerLanguage,
   HostMessage,
   PersistedWorkbenchState,
@@ -642,6 +653,104 @@ export function createChromeSidePanelTransport(
     }
   };
 
+  const hydrateHumanCentricUserData = async (
+    auth: BrowserPairedAuth,
+    base: BootstrapData,
+  ): Promise<Partial<BootstrapData>> => {
+    const authHeader = { Authorization: `Bearer ${auth.credential}` };
+    const [profileRes, memoryRes, identityRes, capabilityRes] = await Promise.allSettled([
+      doFetch(`${auth.baseUrl}/browser/chat/user/profile`, { headers: authHeader, cache: "no-store" }),
+      doFetch(`${auth.baseUrl}/browser/chat/user/memory`, { headers: authHeader, cache: "no-store" }),
+      doFetch(`${auth.baseUrl}/browser/chat/user/identity-files?include_content=true`, {
+        headers: authHeader,
+        cache: "no-store",
+      }),
+      doFetch(`${auth.baseUrl}/browser/chat/user/capability`, { headers: authHeader, cache: "no-store" }),
+    ]);
+
+    const readJson = async (settled: PromiseSettledResult<Response>): Promise<unknown> => {
+      if (settled.status !== "fulfilled" || !settled.value.ok) {
+        return undefined;
+      }
+      return settled.value.json().catch(() => undefined);
+    };
+
+    const [profileJson, memoryJson, identityJson, capabilityJson] = await Promise.all([
+      readJson(profileRes),
+      readJson(memoryRes),
+      readJson(identityRes),
+      readJson(capabilityRes),
+    ]);
+
+    const profileRecord = asRecord(profileJson);
+    const memoryRecord = asRecord(memoryJson);
+    const capabilityRecord = asRecord(capabilityJson);
+
+    const globalUserProfile =
+      normalizeGlobalUserProfile(profileRecord?.profile ?? profileRecord) ??
+      base.memory.globalUserProfile ??
+      base.globalUserProfile;
+    const personalMemoryItems =
+      normalizePersonalMemoryItems(memoryRecord?.items) ?? base.memory.personalMemoryItems;
+    const identityFiles =
+      normalizeIdentityFilesSnapshot(identityJson) ?? base.memory.identityFiles;
+    const capabilityOverview = normalizeCrossDomainCapabilityOverview(capabilityRecord);
+    const userRelationshipMaturity =
+      normalizeUserRelationshipMaturity(
+        profileRecord?.userRelationshipMaturity ??
+          profileRecord?.user_relationship_maturity ??
+          memoryRecord?.userRelationshipMaturity ??
+          memoryRecord?.user_relationship_maturity ??
+          capabilityOverview?.userRelationshipMaturity,
+      ) ??
+      base.memory.userRelationshipMaturity ??
+      base.userRelationshipMaturity;
+
+    const mergedProfile = mergeCanonicalUserProfile({
+      snapshotProfile: base.profile,
+      globalUserProfile,
+      projectOverride: base.memory.projectProfileOverride,
+      memoryWorkspace: base.memory.workspace,
+      fallback: base.profile,
+    });
+
+    return {
+      profile: mergedProfile,
+      ...(globalUserProfile ? { globalUserProfile } : {}),
+      ...(userRelationshipMaturity ? { userRelationshipMaturity } : {}),
+      memory: {
+        ...base.memory,
+        ...(globalUserProfile ? { globalUserProfile } : {}),
+        ...(personalMemoryItems ? { personalMemoryItems } : {}),
+        ...(userRelationshipMaturity ? { userRelationshipMaturity } : {}),
+        ...(identityFiles ? { identityFiles } : {}),
+        ...(capabilityOverview
+          ? {
+              globalMemory: {
+                ...base.memory.globalMemory,
+                capabilityProfile: capabilityOverview.capabilityProfile,
+                growthHistory: capabilityOverview.growthHistory,
+                teachingInsights: capabilityOverview.teachingInsights,
+                longTermGoals: capabilityOverview.longTermGoals,
+                preferences: capabilityOverview.preferences,
+              },
+            }
+          : {}),
+        ...(globalUserProfile?.customSkills
+          ? {
+              workspace: {
+                ...base.memory.workspace,
+                coachDefaults: {
+                  ...(base.memory.workspace?.coachDefaults ?? {}),
+                  customSkills: globalUserProfile.customSkills,
+                },
+              },
+            }
+          : {}),
+      },
+    };
+  };
+
   const fetchBootstrapSnapshot = async (
     requestedSessionId?: string,
     optionsOverride?: { createNewSession?: boolean; follow?: boolean },
@@ -746,13 +855,21 @@ export function createChromeSidePanelTransport(
           : undefined;
 
       await takeStagedSelection();
-      const payload = mapSidecarSnapshotToBootstrapData(snapshot, {
+      const basePayload = mapSidecarSnapshotToBootstrapData(snapshot, {
         workspaceId: auth.workspaceId,
         workspaceName: auth.workspaceName,
         paired: true,
         activeTab: stagedSelection && tab ? { ...tab, selection: stagedSelection.selection } : tab,
         workspaceProvider,
       });
+      const userOverlay = await hydrateHumanCentricUserData(auth, basePayload).catch(
+        (): Partial<BootstrapData> => ({}),
+      );
+      const payload: BootstrapData = {
+        ...basePayload,
+        ...userOverlay,
+        memory: userOverlay.memory ?? basePayload.memory,
+      };
       latestBootstrap = payload;
       emitHostMessage({
         type: "bootstrap",
@@ -1602,6 +1719,7 @@ export function createChromeSidePanelTransport(
         emitSearchStatus("error", "Search query is empty");
         return;
       }
+      const projectOnly = payload.projectOnly === true || payload.workspaceOnly === true;
       const response = await doFetch(`${currentAuth.baseUrl}/browser/chat/resource/search`, {
         method: "POST",
         headers: {
@@ -1610,6 +1728,8 @@ export function createChromeSidePanelTransport(
         },
         body: JSON.stringify({
           ...(activeSessionId ? { session_id: activeSessionId } : {}),
+          workspace_only: projectOnly,
+          ...(projectOnly && currentAuth.workspaceId ? { project_id: currentAuth.workspaceId } : {}),
           query,
           top_k: typeof payload.topK === "number" ? payload.topK : 10,
         }),
@@ -1920,6 +2040,185 @@ export function createChromeSidePanelTransport(
       return;
     }
 
+    if (commandId === trainerCommands.refreshMemory) {
+      await fetchBootstrapSnapshot(activeSessionId || undefined, { follow: false });
+      return;
+    }
+
+    const executeUserApi = async (
+      path: string,
+      options: { method: "POST" | "PUT" | "PATCH" | "DELETE"; body?: Record<string, unknown>; failMessage: string },
+    ): Promise<void> => {
+      const { auth } = await loadPairedAuth(true);
+      if (!auth) {
+        emitHostMessage({
+          type: "operation/status",
+          payload: { tone: "error", message: activeBridgeCopy().notConnected },
+        });
+        return;
+      }
+      const headers: Record<string, string> = {
+        Authorization: `Bearer ${auth.credential}`,
+        ...(options.body ? { "Content-Type": "application/json" } : {}),
+      };
+      const response = await doFetch(`${auth.baseUrl}${path}`, {
+        method: options.method,
+        headers,
+        ...(options.body ? { body: JSON.stringify(options.body) } : {}),
+      }).catch(() => null);
+      if (!response?.ok) {
+        emitHostMessage({
+          type: "operation/status",
+          payload: {
+            tone: "error",
+            message: response ? `${options.failMessage} (HTTP ${response.status})` : options.failMessage,
+          },
+        });
+        return;
+      }
+      if (!latestBootstrap) {
+        await fetchBootstrapSnapshot(activeSessionId || undefined, { follow: false });
+      } else {
+        const patch = await hydrateHumanCentricUserData(auth, latestBootstrap);
+        latestBootstrap = {
+          ...latestBootstrap,
+          ...patch,
+          memory: patch.memory ?? latestBootstrap.memory,
+        };
+        emitHostMessage({
+          type: "state/patch",
+          sync: nextSyncEnvelope(auth.workspaceId, activeSessionId || "default"),
+          payload: patch,
+        });
+      }
+      emitHostMessage({
+        type: "operation/status",
+        payload: { tone: "success", message: "OK" },
+      });
+    };
+
+    if (commandId === trainerCommands.userProfileSave) {
+      await executeUserApi("/browser/chat/user/profile", {
+        method: "PUT",
+        body: payload,
+        failMessage: "Failed updating coaching profile",
+      });
+      return;
+    }
+
+    if (commandId === trainerCommands.userSkillsSave) {
+      const skills = normalizeTrainerCustomSkills(payload.skills ?? payload.customSkills) ?? [];
+      await executeUserApi("/browser/chat/user/skills", {
+        method: "PUT",
+        body: { skills },
+        failMessage: "Failed saving personal skills",
+      });
+      return;
+    }
+
+    if (commandId === trainerCommands.userMemoryCreate) {
+      await executeUserApi("/browser/chat/user/memory", {
+        method: "POST",
+        body: {
+          ...payload,
+          provenance: payload.provenance ?? "explicit_user",
+        },
+        failMessage: "Failed saving personal memory",
+      });
+      return;
+    }
+
+    if (commandId === trainerCommands.userMemoryUpdate) {
+      const memoryId = String(payload.id ?? payload.memoryId ?? "").trim();
+      if (!memoryId) {
+        emitHostMessage({
+          type: "operation/status",
+          payload: { tone: "error", message: "Memory item id is required." },
+        });
+        return;
+      }
+      const { id: _id, memoryId: _memoryId, ...updates } = payload;
+      await executeUserApi(`/browser/chat/user/memory/${encodeURIComponent(memoryId)}`, {
+        method: "PATCH",
+        body: updates,
+        failMessage: "Failed updating personal memory",
+      });
+      return;
+    }
+
+    if (commandId === trainerCommands.userMemoryConfirm) {
+      const memoryId = String(payload.id ?? payload.memoryId ?? "").trim();
+      if (!memoryId) {
+        emitHostMessage({
+          type: "operation/status",
+          payload: { tone: "error", message: "Memory item id is required." },
+        });
+        return;
+      }
+      await executeUserApi(`/browser/chat/user/memory/${encodeURIComponent(memoryId)}/confirm`, {
+        method: "POST",
+        body: {},
+        failMessage: "Failed confirming personal memory",
+      });
+      return;
+    }
+
+    if (commandId === trainerCommands.userMemoryDelete) {
+      const memoryId = String(payload.id ?? payload.memoryId ?? "").trim();
+      if (!memoryId) {
+        emitHostMessage({
+          type: "operation/status",
+          payload: { tone: "error", message: "Memory item id is required." },
+        });
+        return;
+      }
+      await executeUserApi(`/browser/chat/user/memory/${encodeURIComponent(memoryId)}`, {
+        method: "DELETE",
+        failMessage: "Failed deleting personal memory",
+      });
+      return;
+    }
+
+    if (commandId === trainerCommands.userIdentityRefresh) {
+      const { auth } = await loadPairedAuth(true);
+      if (!auth) {
+        emitHostMessage({
+          type: "operation/status",
+          payload: { tone: "error", message: activeBridgeCopy().notConnected },
+        });
+        return;
+      }
+      if (!latestBootstrap) {
+        await fetchBootstrapSnapshot(activeSessionId || undefined, { follow: false });
+      } else {
+        const patch = await hydrateHumanCentricUserData(auth, latestBootstrap);
+        latestBootstrap = {
+          ...latestBootstrap,
+          ...patch,
+          memory: patch.memory ?? latestBootstrap.memory,
+        };
+        emitHostMessage({
+          type: "state/patch",
+          sync: nextSyncEnvelope(auth.workspaceId, activeSessionId || "default"),
+          payload: patch,
+        });
+      }
+      emitHostMessage({
+        type: "operation/status",
+        payload: { tone: "success", message: "OK" },
+      });
+      return;
+    }
+
+    if (commandId === trainerCommands.userSoulSave) {
+      await executeUserApi("/browser/chat/user/soul", {
+        method: "PUT",
+        body: { content: typeof payload.content === "string" ? payload.content : "" },
+        failMessage: "Failed saving SOUL.md",
+      });
+      return;
+    }
+
     if (
       commandId.startsWith("trainer.provider.") ||
       commandId.startsWith("trainer.workspace.") ||
@@ -2004,6 +2303,68 @@ export function createChromeSidePanelTransport(
       case "command/execute": {
         const cmd = (action as { payload?: { commandId?: unknown; payload?: unknown } }).payload;
         await handleCommandExecute(cmd?.commandId, cmd?.payload);
+        return;
+      }
+      case "settings/saveCoach": {
+        const settings = (action as { payload?: CoachSettingsRequest }).payload;
+        const { auth } = await loadPairedAuth(true);
+        if (!auth) {
+          emitHostMessage({
+            type: "operation/status",
+            payload: { tone: "error", message: activeBridgeCopy().unsupportedActionInBrowser },
+          });
+          return;
+        }
+        const headers = {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${auth.credential}`,
+        };
+        const userProfileUpdates: Record<string, unknown> = {
+          ...(settings?.teachingStyle ? { teachingStyle: settings.teachingStyle } : {}),
+          ...(settings?.answerMode ? { answerPolicy: settings.answerMode } : {}),
+          ...(settings?.responseLanguage ? { responseLanguage: settings.responseLanguage } : {}),
+          ...(settings?.coachDefaults?.customSkills !== undefined
+            ? { customSkills: settings.coachDefaults.customSkills }
+            : {}),
+        };
+        if (Object.keys(userProfileUpdates).length > 0) {
+          await doFetch(`${auth.baseUrl}/browser/chat/user/profile`, {
+            method: "PUT",
+            headers,
+            body: JSON.stringify(userProfileUpdates),
+          }).catch(() => null);
+        }
+        const settingsRes = await doFetch(`${auth.baseUrl}/browser/chat/memory/settings`, {
+          method: "POST",
+          headers,
+          body: JSON.stringify({
+            ...(activeSessionId ? { session_id: activeSessionId } : {}),
+            workspace_id: auth.workspaceId,
+            response_language: settings?.responseLanguage,
+            answer_mode: settings?.answerMode,
+            resource_search_mode: settings?.resourceSearchMode,
+            teaching_style: settings?.teachingStyle,
+            coach_defaults: settings?.coachDefaults,
+            follow_current_file: settings?.followCurrentFile,
+            context_detail: settings?.contextDetail,
+            include_current_file: settings?.includeCurrentFile,
+            include_selection: settings?.includeSelection,
+            include_diagnostics: settings?.includeDiagnostics,
+            include_related_files: settings?.includeRelatedFiles,
+          }),
+        }).catch(() => null);
+        if (settingsRes?.ok || Object.keys(userProfileUpdates).length > 0) {
+          await fetchBootstrapSnapshot(activeSessionId || undefined, { follow: false });
+          emitHostMessage({
+            type: "operation/status",
+            payload: { tone: "success", message: "OK" },
+          });
+        } else {
+          emitHostMessage({
+            type: "operation/status",
+            payload: { tone: "error", message: "Failed saving coach settings" },
+          });
+        }
         return;
       }
       case "resource/upload": {

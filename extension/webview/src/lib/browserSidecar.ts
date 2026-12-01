@@ -31,7 +31,12 @@ import {
   normalizeCustomSkillTrigger,
   normalizeTrainerCustomSkills,
 } from "../../../../shared/src/skillCatalog";
+import { normalizeCoachAnswerMode } from "../../../../shared/src/models";
 import { normalizeTransferSkillStateRecord } from "../../../../shared/src/transferSkillGovernance";
+import {
+  extractHumanCentricSnapshotState,
+  mergeCanonicalUserProfile,
+} from "../../../../shared/src/snapshotMapper";
 import { isComposerLanguage } from "../../../../shared/src/types";
 import {
   normalizePlanRuntimeRecovery,
@@ -2673,6 +2678,7 @@ export interface BrowserPreviewResourceSearchRequest {
   requestId: string;
   mode?: ResourceSearchMode;
   topK?: number;
+  projectOnly?: boolean;
 }
 
 export async function searchBrowserPreviewResources(
@@ -2724,6 +2730,8 @@ export async function searchBrowserPreviewResources(
     body: JSON.stringify({
       session_id: resolvedSessionId,
       workspace_id: workspaceId,
+      workspace_only: request.projectOnly === true,
+      ...(request.projectOnly === true && workspaceId ? { project_id: workspaceId } : {}),
       query,
       top_k: request.topK ?? 10,
       ...(modeRequest.trustState ? { trust_state: modeRequest.trustState } : {}),
@@ -4848,6 +4856,21 @@ function mapSnapshotToBootstrap(snapshot: unknown): BootstrapData {
   // selectors (provider last-test, capability verdicts) can resolve against
   // the same workspace id the preview already uses for its API calls.
   const mappedMemoryWorkspace = asMemoryWorkspace(memory?.workspace);
+  const humanCentric = extractHumanCentricSnapshotState(record, memory);
+  const mergedProfile = mergeCanonicalUserProfile({
+    snapshotProfile: profile,
+    globalUserProfile: humanCentric.globalUserProfile,
+    projectOverride: humanCentric.projectProfileOverride,
+    memoryWorkspace: mappedMemoryWorkspace,
+    fallback: {
+      learnerName: "",
+      goals: [],
+      weeklyHours: 4,
+      preferredStyle: "",
+      answerPolicy: "auto",
+      focusAreas: [],
+    },
+  });
   const scopedPreviewWorkspaceId = mappedMemoryWorkspace?.workspaceId?.trim() || previewWorkspaceId();
   const memoryWorkspace: BootstrapData["memory"]["workspace"] = {
     ...(mappedMemoryWorkspace ?? {}),
@@ -4914,38 +4937,13 @@ function mapSnapshotToBootstrap(snapshot: unknown): BootstrapData {
       diagnosticErrors: undefined,
       diagnosticWarnings: undefined,
     },
-    profile: {
-      learnerName:
-        asString(memory?.workspace && asRecord(memory.workspace)?.learner_name) ??
-        asString(memory?.workspace && asRecord(memory.workspace)?.learnerName) ??
-        "",
-      goals: asStringArray(profile?.long_term_goals) ?? [],
-      weeklyHours: asNumber(profile?.weekly_hours) ?? 4,
-      preferredStyle: asString(profile?.teaching_style) ?? "",
-      answerPolicy: toAnswerPolicy(asString(profile?.answer_policy)),
-      focusAreas: asStringArray(profile?.preferred_libraries) ?? [],
-      targetProject:
-        asString(profile?.target_project) ??
-        asString(memory?.workspace && asRecord(memory.workspace)?.project_context) ??
-        asString(memory?.workspace && asRecord(memory.workspace)?.projectContext) ??
-        undefined,
-      preferredRhythm:
-        asString(memory?.workspace && asRecord(memory.workspace)?.preferred_rhythm) ??
-        asString(memory?.workspace && asRecord(memory.workspace)?.preferredRhythm) ??
-        undefined,
-      preferredLearningMode:
-        asString(memory?.workspace && asRecord(memory.workspace)?.preferred_learning_mode) ??
-        asString(memory?.workspace && asRecord(memory.workspace)?.preferredLearningMode) ??
-        undefined,
-      onboardingRequest:
-        asString(memory?.workspace && asRecord(memory.workspace)?.onboarding_request) ??
-        asString(memory?.workspace && asRecord(memory.workspace)?.onboardingRequest) ??
-        undefined,
-      projectContext:
-        asString(memory?.workspace && asRecord(memory.workspace)?.project_context) ??
-        asString(memory?.workspace && asRecord(memory.workspace)?.projectContext) ??
-        undefined,
-    },
+    profile: mergedProfile,
+    ...(humanCentric.globalUserProfile
+      ? { globalUserProfile: humanCentric.globalUserProfile }
+      : {}),
+    ...(humanCentric.userRelationshipMaturity
+      ? { userRelationshipMaturity: humanCentric.userRelationshipMaturity }
+      : {}),
     plan: {
       id: asString(plan?.id) ?? asString(plan?.plan_id) ?? "preview-plan",
       title: asString(plan?.title) ?? "Training plan",
@@ -5013,6 +5011,7 @@ function mapSnapshotToBootstrap(snapshot: unknown): BootstrapData {
       workspaceUnderstanding: mapWorkspaceUnderstanding(
         memory?.workspace_understanding ?? memory?.workspaceUnderstanding,
       ),
+      ...humanCentric,
       workspace: memoryWorkspace,
       sandboxState: previewSandboxState,
       sandboxPreview: mapSandboxPreview(memory?.sandbox_preview ?? memory?.sandboxPreview),
@@ -6195,7 +6194,7 @@ function asMemoryWorkspace(value: unknown): BootstrapData["memory"]["workspace"]
   const coachDefaults: CoachDefaults | undefined =
     coachDefaultsRecord || record.memory_scope || record.working_set_mode || record.review_cadence || record.review_reminder_mode
       ? {
-          memoryScope: toMemoryScope(asString(coachDefaultsRecord?.memory_scope ?? record.memory_scope)) ?? "project",
+          memoryScope: toMemoryScope(asString(coachDefaultsRecord?.memory_scope ?? record.memory_scope)) ?? "personal",
           workingSetMode:
             toWorkingSetMode(asString(coachDefaultsRecord?.working_set_mode ?? record.working_set_mode)) ?? "balanced",
           reviewCadence:
@@ -7201,16 +7200,7 @@ function toResourceKind(value: string | undefined): ResourceRecord["kind"] {
 }
 
 function toAnswerPolicy(value: string | undefined): BootstrapData["profile"]["answerPolicy"] {
-  if (value === "auto") {
-    return "auto";
-  }
-  if (value === "coach-first") {
-    return "coach-first";
-  }
-  if (value === "balanced" || value === "direct") {
-    return value;
-  }
-  return "auto";
+  return normalizeCoachAnswerMode(value);
 }
 
 function normalizeConversationSourceView(value: string | undefined): ActiveWorkbenchView | undefined {

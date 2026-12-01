@@ -123,22 +123,3 @@ export function SettingsIcon({ active, ...props }: SettingsNavIconProps) {
     </TrainerIconBase>
   );
 }
-
-export function SettingsAdvancedIcon({ active, ...props }: SettingsNavIconProps) {
-  return (
-    <TrainerIconBase {...props} active={active}>
-      {/* Mixer tracks */}
-      <path d="M5.5 3.5v13" />
-      <path d="M10 3.5v13" />
-      <path d="M14.5 3.5v13" />
-      <path d="M4 12.5h3" />
-      <path d="M13 14.25h3" />
-      {/* Middle thumb: fills when active */}
-      {active ? (
-        <rect x="8.4" y="5.85" width="3.2" height="1.8" rx="0.9" fill="currentColor" stroke="none" />
-      ) : (
-        <path d="M8.5 6.75h3" />
-      )}
-    </TrainerIconBase>
-  );
-}

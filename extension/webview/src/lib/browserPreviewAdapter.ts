@@ -41,6 +41,7 @@ export interface BrowserPreviewResourceSearchRequest {
   requestId: string;
   mode?: ResourceSearchMode;
   topK?: number;
+  projectOnly?: boolean;
 }
 
 /**

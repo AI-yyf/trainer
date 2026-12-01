@@ -11,19 +11,6 @@ import {
   formalPlanIsLiveRuntimeIdentity,
   formalTaskIsLiveRuntimeIdentity,
   independentTrainingSelectionIsLive,
-  leftoverCoachConversationIsNotLive,
-  leftoverCoachTurnChromeIsNotLive,
-  leftoverFirstLookHeadlineIsNotLive,
-  leftoverMintingSuggestedActionsAreNotLive,
-  leftoverResourceLibraryListIsNotLive,
-  leftoverResourceSandboxStateIsNotLive,
-  leftoverResourceSelectedDetailIsNotLive,
-  leftoverSettingsLearnerProjectOnboardingIsNotLive,
-  leftoverSettingsProfileRhythmIsNotLive,
-  leftoverSuggestedActionsIsNotLive,
-  leftoverTaskGuideFocusIsNotLive,
-  leftoverTrainingHandoffChromeIsNotLive,
-  leftoverTransferSkillIsNotLive,
   liveEvidenceBinding,
   liveFormalPlanCadence,
   liveFormalPlanFrozen,
@@ -38,7 +25,6 @@ import {
   preferRecoveredCoachTaskChrome,
   preferRecoveredCoachTurnChrome,
   preferRecoveredPlanRuntimeFacts,
-  preferRecoveredTransferSkill,
   pressureAdaptsWithoutInventingLiveObjects,
   resolveLivePlanStageChrome,
   scopeEvidenceQueueToRuntimeStep,
@@ -46,7 +32,6 @@ import {
   type PlanOrientationAction
 } from "../../../../shared/src/planOrientationGovernance";
 import { resolveResourceOpenTarget } from "../../../../shared/src/resourceOpen";
-import { resourceRecordIsAcknowledgedUpload } from "../../../../shared/src/resourceWorkbenchGovernance";
 import {
   deriveAdmissionBindOrientation,
   deriveResourcesOrientation,
@@ -61,7 +46,6 @@ import {
 import type { PlanReviewItem } from "../components/plan/CoachPlanView";
 import { formatReviewDueLabel } from "../components/settings/useCoachSettingsViewState";
 import { composerDockDraftScope } from "../lib/composerDock";
-import { normalizeTrainingStateTextFields } from "../lib/hostText";
 import {
   appUiCopy
 } from "../lib/i18n/appUiCopy";
@@ -87,7 +71,6 @@ import {
   livePlanUpdatePendingMessage,
   localizeConversationMessage,
   normalizeInlineComparisonText,
-  restoredTrainingCard,
   toPlanReviewItem,
   triggerResourceUpload
 } from "./appHelpers";
@@ -97,7 +80,6 @@ export function useWorkbenchRuntimeDerivedState(ctx: WorkbenchCtxAfterE2) {
     planComposerMode,
     data,
     layout,
-    trainingRestoreContext,
     setActiveView,
     closeLearningDrawer,
     setComposerDraft,
@@ -156,10 +138,6 @@ export function useWorkbenchRuntimeDerivedState(ctx: WorkbenchCtxAfterE2) {
     planId: data.plan.id,
     planCurrentStep: data.plan.currentStep,
   };
-  const leftoverTaskChromeNotLive = leftoverTaskGuideFocusIsNotLive({
-    recovered: recoveredRuntime,
-    runtimeCurrentStep: leftoverChromeIdentity.runtimeCurrentStep,
-  });
   const independentTrainingSelectionLive =
     projectionAuthority.authoritativeCardLiveOverride !== undefined
       ? projectionAuthority.authoritativeCardLiveOverride
@@ -168,65 +146,8 @@ export function useWorkbenchRuntimeDerivedState(ctx: WorkbenchCtxAfterE2) {
           selectedCardId: data.workspaceTrainingState?.selectedCardId,
           selection: data.memory.workspace?.liveTrainingSelection,
         });
-  const explicitTrainingRestoreLive = Boolean(
-    trainingRestoreContext?.target &&
-      restoredTrainingCard(
-        normalizeTrainingStateTextFields(data.workspaceTrainingState),
-        trainingRestoreContext,
-      ),
-  );
-  const leftoverTrainingHandoffChromeNotLive =
-    projectionAuthority.authoritativeCardLiveOverride === false
-      ? !explicitTrainingRestoreLive
-      : leftoverTrainingHandoffChromeIsNotLive(leftoverChromeIdentity) &&
-        !independentTrainingSelectionLive &&
-        !explicitTrainingRestoreLive;
-  const leftoverResourceSelectedDetailNotLive = leftoverResourceSelectedDetailIsNotLive(
-    leftoverChromeIdentity,
-  );
-  const leftoverResourceSandboxStateNotLive = leftoverResourceSandboxStateIsNotLive(
-    leftoverChromeIdentity,
-  );
-  const leftoverResourceLibraryListNotLive =
-    leftoverResourceLibraryListIsNotLive({
-      recovered: recoveredRuntime,
-      runtimeCurrentStep: leftoverChromeIdentity.runtimeCurrentStep,
-    }) || leftoverTrainingHandoffChromeNotLive;
-  const leftoverSettingsProfileRhythmNotLive = !data.sessionHistoryRestored && leftoverSettingsProfileRhythmIsNotLive({
-    recovered: recoveredRuntime,
-    runtimeCurrentStep: planRuntimeStatus?.currentStep ?? runtimeCurrentThread?.currentStep,
-  });
-  const leftoverSettingsLearnerProjectOnboardingNotLive = !data.sessionHistoryRestored && leftoverSettingsLearnerProjectOnboardingIsNotLive({
-    recovered: recoveredRuntime,
-    runtimeCurrentStep: planRuntimeStatus?.currentStep ?? runtimeCurrentThread?.currentStep,
-  });
-  const leftoverCoachConversationNotLive = !data.sessionHistoryRestored && leftoverCoachConversationIsNotLive({
-    recovered: recoveredRuntime,
-    runtimeCurrentStep: planRuntimeStatus?.currentStep ?? runtimeCurrentThread?.currentStep,
-  });
-  const leftoverSuggestedActionsNotLive = leftoverSuggestedActionsIsNotLive({
-    recovered: recoveredRuntime,
-    runtimeCurrentStep: planRuntimeStatus?.currentStep ?? runtimeCurrentThread?.currentStep,
-  });
-  const leftoverFirstLookHeadlineNotLive = leftoverFirstLookHeadlineIsNotLive({
-    recovered: recoveredRuntime,
-    runtimeCurrentStep: planRuntimeStatus?.currentStep ?? runtimeCurrentThread?.currentStep,
-  });
-  const leftoverTransferSkillNotLive = leftoverTransferSkillIsNotLive({
-    recovered: recoveredRuntime,
-    runtimeCurrentStep: planRuntimeStatus?.currentStep ?? runtimeCurrentThread?.currentStep,
-  });
-  const liveTransferState = preferRecoveredTransferSkill({
-    recovered: recoveredRuntime,
-    runtimeCurrentStep: planRuntimeStatus?.currentStep ?? runtimeCurrentThread?.currentStep,
-    transfer:
-      normalizeTransferSkillStateRecord(data.workspaceTrainingState?.latestTransferState) ??
-      normalizeTransferSkillStateRecord(data.memory.workspace?.latestTransferState),
-  });
-  const liveConversation = leftoverCoachConversationNotLive ? [] : data.conversation;
-  const liveFirstLookSummary = leftoverFirstLookHeadlineNotLive
-    ? undefined
-    : data.memory.workspaceUnderstanding?.firstLookSummary;
+  const liveConversation = data.conversation;
+  const liveFirstLookSummary = data.memory.workspaceUnderstanding?.firstLookSummary;
   const firstLookSummary = liveFirstLookSummary;
   const localizedConversation = useMemo(
     () => liveConversation.map((message) => localizeConversationMessage(message, t, layout.composerLanguage)),
@@ -302,10 +223,6 @@ export function useWorkbenchRuntimeDerivedState(ctx: WorkbenchCtxAfterE2) {
     activeTask: data.coachFocus?.activeTask,
     nextStep: data.coachFocus?.nextStep,
     activeStage: data.coachFocus?.activeStage,
-  });
-  const leftoverCoachTurnChromeNotLive = leftoverCoachTurnChromeIsNotLive({
-    recovered: recoveredRuntime,
-    runtimeCurrentStep: planRuntimeStatus?.currentStep ?? runtimeCurrentThread?.currentStep,
   });
   const latestCoachArtifact = useMemo(() => {
     const preferredArtifactKinds = new Set([
@@ -383,29 +300,28 @@ export function useWorkbenchRuntimeDerivedState(ctx: WorkbenchCtxAfterE2) {
   const resolvedCoachSummary =
     liveCoachTurnChrome.coachJudgmentSummary ??
     liveCoachTurnChrome.coachTurnSummary ??
-    (leftoverCoachTurnChromeNotLive ? undefined : activeThreadSummary) ??
+    activeThreadSummary ??
     liveCoachTurnChrome.coachingStateSummary ??
     liveCoachTaskChrome.currentFocus;
   const resolvedCoachNextStep = sanitizeBogusLearningStep(
     planRuntimeStatus?.nextTrainingAction ??
       runtimeCurrentThread?.nextStep ??
       liveCoachTurnChrome.coachTurnNextStep ??
-      (leftoverCoachTurnChromeNotLive ? undefined : activeThreadNextStep) ??
+      activeThreadNextStep ??
       liveCoachTurnChrome.coachingStateNextStep ??
       liveCoachTaskChrome.nextStep ??
-      (leftoverTaskChromeNotLive ? undefined : data.task.nextActionLabel),
+      data.task.nextActionLabel,
   );
-  const resolvedCoachReview = leftoverCoachTurnChromeNotLive
-    ? undefined
-    : liveCoachTurnChrome.reviewQueueSummary ??
-      data.coachFocus?.reviewRhythm ??
-      data.memory.reviewRhythm;
+  const resolvedCoachReview =
+    liveCoachTurnChrome.reviewQueueSummary ??
+    data.coachFocus?.reviewRhythm ??
+    data.memory.reviewRhythm;
   const resolvedCoachFocus =
     runtimeCurrentThread?.focusArea ??
-    (leftoverTaskChromeNotLive ? undefined : activeThreadFocus) ??
+    activeThreadFocus ??
     liveCoachTaskChrome.currentFocus ??
     liveCoachTaskChrome.activeTask ??
-    (leftoverTaskChromeNotLive ? undefined : data.memory.currentFocus);
+    data.memory.currentFocus;
   const resolvedCoachStage =
     runtimeCurrentStage?.title ??
     liveCoachTaskChrome.activeStage ??
@@ -539,21 +455,11 @@ export function useWorkbenchRuntimeDerivedState(ctx: WorkbenchCtxAfterE2) {
     }) ||
     data.memory.coachingAdaptation?.closedLoopReturnBlocksTaskMint === true ||
     data.coachFocus?.closedLoopReturnBlocksTaskMint === true;
-  const leftoverMintingSuggestedActionsNotLive = leftoverMintingSuggestedActionsAreNotLive({
-    recovered: recoveredRuntime,
-    runtimeCurrentStep: recoveredDisplayFacts.currentStep,
-    runtimePlanId: data.memory.workspace?.latestPlanRuntime?.planId,
-    planId: data.plan.id,
-    planCurrentStep: data.plan.currentStep,
-    taskTitle: data.task.title,
-  });
-  const liveSuggestedActions = leftoverSuggestedActionsNotLive
-    ? []
-    : leftoverMintingSuggestedActionsNotLive || leftoverSuggestedActionNotLive
-      ? data.suggestedActions.filter(
-          (item) => !["plan", "task", "next_task", "card"].includes(String(item.action ?? "")),
-        )
-      : data.suggestedActions;
+  const liveSuggestedActions = leftoverSuggestedActionNotLive
+    ? data.suggestedActions.filter(
+        (item) => !["plan", "task", "next_task", "card"].includes(String(item.action ?? "")),
+      )
+    : data.suggestedActions;
   const liveTrainingTitle = liveTrainingTitleFallback({
     ...formalPlanIdentity,
     planTitle: data.plan.title,
@@ -665,12 +571,11 @@ export function useWorkbenchRuntimeDerivedState(ctx: WorkbenchCtxAfterE2) {
       liveCoachTurnChrome.coachJudgmentTeachingGoal ??
       liveCoachTurnChrome.coachTurnTeachingGoal ??
       resolvedCoachSummary ??
-      (leftoverTaskChromeNotLive ? undefined : data.plan.summary)
+      data.plan.summary
     );
   }, [
     liveCoachTurnChrome.coachTurnTeachingGoal,
     data.plan.summary,
-    leftoverTaskChromeNotLive,
     liveCoachTaskChrome.teachingGoal,
     liveCoachTurnChrome.artifactRationale,
     planRuntimeStatus?.verifyPlanAdvance,
@@ -691,7 +596,7 @@ export function useWorkbenchRuntimeDerivedState(ctx: WorkbenchCtxAfterE2) {
       fallbacks: [
         recoveredDisplayFacts.verifyMethod ?? [],
         data.plan.verifyMethod ?? [],
-        leftoverCoachTurnChromeNotLive ? [] : latestCoachArtifact?.verification ?? [],
+        latestCoachArtifact?.verification ?? [],
         liveCoachTaskChrome.successSignal ? [liveCoachTaskChrome.successSignal] : [],
         liveCoachTurnChrome.evaluationNextStep ? [liveCoachTurnChrome.evaluationNextStep] : [],
       ],
@@ -704,7 +609,6 @@ export function useWorkbenchRuntimeDerivedState(ctx: WorkbenchCtxAfterE2) {
     liveCoachTurnChrome.evaluationNextStep,
     data.plan.verifyMethod,
     liveCoachTaskChrome.successSignal,
-    leftoverCoachTurnChromeNotLive,
     latestCoachArtifact?.verification,
     recoveredDisplayFacts.currentStep,
     recoveredDisplayFacts.verifyMethod,
@@ -740,8 +644,8 @@ export function useWorkbenchRuntimeDerivedState(ctx: WorkbenchCtxAfterE2) {
       return (
         formattedNextReviewDue ??
         resolvedCoachReview ??
-        (leftoverCoachTurnChromeNotLive ? undefined : data.reviewQueueSummary) ??
-        (leftoverCoachTurnChromeNotLive ? undefined : data.memory.reviewRhythm)
+        data.reviewQueueSummary ??
+        data.memory.reviewRhythm
       );
     }
     return [
@@ -752,7 +656,6 @@ export function useWorkbenchRuntimeDerivedState(ctx: WorkbenchCtxAfterE2) {
   }, [
     data.memory.reviewRhythm,
     data.reviewQueueSummary,
-    leftoverCoachTurnChromeNotLive,
     formattedNextReviewDue,
     planReviewItems,
     resolvedCoachReview,
@@ -782,26 +685,18 @@ export function useWorkbenchRuntimeDerivedState(ctx: WorkbenchCtxAfterE2) {
   ]);
   const rememberedCoachSummary = useMemo(() => {
     const lines = [
-      leftoverSettingsLearnerProjectOnboardingNotLive
-        ? null
-        : data.profile.targetProject
-          ? appUiCopy(layout.composerLanguage, "你现在主要在推进：{v}").replace("{v}", data.profile.targetProject)
-          : null,
-      leftoverSettingsProfileRhythmNotLive
-        ? null
-        : data.profile.preferredLearningMode
-          ? appUiCopy(layout.composerLanguage, "你更希望我这样带：{v}").replace("{v}", data.profile.preferredLearningMode)
-          : null,
-      leftoverSettingsProfileRhythmNotLive
-        ? null
-        : data.profile.preferredRhythm
-          ? appUiCopy(layout.composerLanguage, "你想保持的节奏：{v}").replace("{v}", data.profile.preferredRhythm)
-          : null,
-      leftoverSettingsLearnerProjectOnboardingNotLive
-        ? null
-        : data.profile.onboardingRequest
-          ? appUiCopy(layout.composerLanguage, "这轮最想推进的是：{v}").replace("{v}", data.profile.onboardingRequest)
-          : null,
+      data.profile.targetProject
+        ? appUiCopy(layout.composerLanguage, "你现在主要在推进：{v}").replace("{v}", data.profile.targetProject)
+        : null,
+      data.profile.preferredLearningMode
+        ? appUiCopy(layout.composerLanguage, "你更希望我这样带：{v}").replace("{v}", data.profile.preferredLearningMode)
+        : null,
+      data.profile.preferredRhythm
+        ? appUiCopy(layout.composerLanguage, "你想保持的节奏：{v}").replace("{v}", data.profile.preferredRhythm)
+        : null,
+      data.profile.onboardingRequest
+        ? appUiCopy(layout.composerLanguage, "这轮最想推进的是：{v}").replace("{v}", data.profile.onboardingRequest)
+        : null,
     ].filter((item): item is string => Boolean(item));
     if (!lines.length) {
       return undefined;
@@ -821,8 +716,6 @@ export function useWorkbenchRuntimeDerivedState(ctx: WorkbenchCtxAfterE2) {
     data.profile.preferredRhythm,
     data.profile.targetProject,
     layout.composerLanguage,
-    leftoverSettingsLearnerProjectOnboardingNotLive,
-    leftoverSettingsProfileRhythmNotLive,
   ]);
   const coachStrategyLines = useMemo(
     () =>
@@ -1071,7 +964,9 @@ export function useWorkbenchRuntimeDerivedState(ctx: WorkbenchCtxAfterE2) {
         verifyMethod: recoveredDisplayFacts.verifyMethod,
         recoveredRuntime,
         resumeState: planRuntimeStatus?.resumeState,
-        transferState: liveTransferState,
+        transferState:
+          normalizeTransferSkillStateRecord(data.workspaceTrainingState?.latestTransferState) ??
+          normalizeTransferSkillStateRecord(data.memory.workspace?.latestTransferState),
         firstLookRecommendedNext: liveFirstLookSummary?.recommendedNextStep,
         firstLookWhy: liveFirstLookSummary?.whyThisGuess,
         language: layout.composerLanguage,
@@ -1079,8 +974,6 @@ export function useWorkbenchRuntimeDerivedState(ctx: WorkbenchCtxAfterE2) {
     [
       liveEvidenceQueue.pending.length,
       data.memory.workspace?.latestPlanRuntime,
-      leftoverTransferSkillNotLive,
-      liveTransferState,
       data.memory.workspace?.latestTransferState,
       livePlanFrozen,
       data.plan.currentStep,
@@ -1089,19 +982,14 @@ export function useWorkbenchRuntimeDerivedState(ctx: WorkbenchCtxAfterE2) {
       data.workspaceTrainingState?.latestTransferState,
       hasFormalPlan,
       layout.composerLanguage,
-      leftoverFirstLookHeadlineNotLive,
       liveFirstLookSummary?.recommendedNextStep,
       liveFirstLookSummary?.whyThisGuess,
       recoveredRuntime,
       planRuntimeStatus?.resumeState,
     ],
   );
-  const liveResources = leftoverResourceLibraryListNotLive
-    ? data.resources.filter(resourceRecordIsAcknowledgedUpload)
-    : data.resources;
-  const liveSandboxState = leftoverResourceSandboxStateNotLive
-    ? undefined
-    : data.memory.sandboxState;
+  const liveResources = data.resources;
+  const liveSandboxState = data.memory.sandboxState;
   const resourcesOrientation = useMemo(() => {
     const selectedResourceId = selectedResourceContextIds.find((id) =>
       liveResources.some((resource) => resource.id === id),
@@ -1151,20 +1039,20 @@ export function useWorkbenchRuntimeDerivedState(ctx: WorkbenchCtxAfterE2) {
       }),
       materialRecommendation: data.memory.coachingAdaptation?.materialRecommendation,
       transferSceneCount: data.memory.coachingAdaptation?.transferSceneCount,
-      transferState: liveTransferState?.state,
+      transferState: (
+        normalizeTransferSkillStateRecord(data.workspaceTrainingState?.latestTransferState) ??
+        normalizeTransferSkillStateRecord(data.memory.workspace?.latestTransferState)
+      )?.state,
     });
   }, [
     data.memory.coachingAdaptation?.materialRecommendation,
     data.memory.coachingAdaptation?.transferSceneCount,
-    leftoverResourceLibraryListNotLive,
-    leftoverResourceSandboxStateNotLive,
     liveResources,
     data.memory.workspace?.latestPlanRuntime?.evidenceBinding,
     data.memory.workspace?.trainerWorkspace?.projectPath,
     data.memory.workspace?.trainerWorkspace?.status,
-    leftoverTransferSkillNotLive,
-    liveTransferState?.state,
-    data.memory.workspace?.latestTransferState?.state,
+    data.workspaceTrainingState?.latestTransferState,
+    data.memory.workspace?.latestTransferState,
     liveEvidenceQueue.pending,
     recoveredDisplayFacts.currentStep,
     recoveredRuntime,
@@ -1202,15 +1090,10 @@ export function useWorkbenchRuntimeDerivedState(ctx: WorkbenchCtxAfterE2) {
     runtimeCurrentStage,
     leftoverChromeIdentity,
     independentTrainingSelectionLive,
-    leftoverTrainingHandoffChromeNotLive,
-    leftoverResourceSelectedDetailNotLive,
-    leftoverResourceLibraryListNotLive,
-    leftoverSettingsProfileRhythmNotLive,
     liveFirstLookSummary,
     firstLookSummary,
     coachRenderConversation,
     liveCoachTaskChrome,
-    leftoverCoachTurnChromeNotLive,
     latestCoachArtifact,
     coachTurnNextStepRequiresConfirmation,
     liveCoachTurnChrome,

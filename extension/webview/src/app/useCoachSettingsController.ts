@@ -416,7 +416,6 @@ export interface UseCoachSettingsControllerParams {
   isBrowserPreview: boolean;
   previewSessionId: string | undefined;
   setPreviewSessionId: (sessionId?: string) => void;
-  leftoverSettingsProfileRhythmNotLive: boolean;
   operationMessage: OperationMessage | undefined;
   setOperationMessage: (
     message?: TrainerOperationMessage,
@@ -465,7 +464,6 @@ export function useCoachSettingsController({
   isBrowserPreview,
   previewSessionId,
   setPreviewSessionId,
-  leftoverSettingsProfileRhythmNotLive,
   operationMessage,
   setOperationMessage,
   settingsActionState,
@@ -504,7 +502,7 @@ export function useCoachSettingsController({
 
   const defaultCoachDefaults = useMemo<CoachDefaults>(
     () => ({
-      memoryScope: "project",
+      memoryScope: "personal",
       workingSetMode: "balanced",
       reviewCadence: "steady",
       reviewReminderMode: "due",
@@ -671,12 +669,8 @@ export function useCoachSettingsController({
   ]);
 
   const coachDefaultsStatus = useMemo<SettingsSectionStatus>(() => {
-    const liveWorkspaceCoachDefaults = leftoverSettingsProfileRhythmNotLive
-      ? undefined
-      : workspaceSettings?.coachDefaults;
-    const formCoachDefaults = leftoverSettingsProfileRhythmNotLive
-      ? defaultCoachDefaults
-      : layout.coachDefaults;
+    const liveWorkspaceCoachDefaults = workspaceSettings?.coachDefaults;
+    const formCoachDefaults = layout.coachDefaults;
     const savedCoachDefaults: CoachDefaults = {
       memoryScope: liveWorkspaceCoachDefaults?.memoryScope ?? defaultCoachDefaults.memoryScope,
       workingSetMode:
@@ -703,11 +697,9 @@ export function useCoachSettingsController({
     const savedTeachingStyle = data.profile.preferredStyle.trim()
       ? normalizeTeachingStyle(data.profile.preferredStyle)
       : layout.teachingStyle;
-    const savedValue = leftoverSettingsProfileRhythmNotLive
-      ? undefined
-      : workspaceSettings
-        ? formatSparseCoachDefaultsSavedValue(workspaceSettings, t, savedTeachingStyle)
-        : undefined;
+    const savedValue = workspaceSettings
+      ? formatSparseCoachDefaultsSavedValue(workspaceSettings, t, savedTeachingStyle)
+      : undefined;
     const editingValue = formatCoachDefaultsValue(
       {
         language: layout.composerLanguage,
@@ -720,24 +712,21 @@ export function useCoachSettingsController({
       },
       t,
     );
-    const effectiveValue = leftoverSettingsProfileRhythmNotLive
-      ? editingValue
-      : workspaceSettings
-        ? formatCoachDefaultsValue(
-            {
-              language: workspaceSettings.responseLanguage ?? layout.composerLanguage,
-              answerMode: workspaceSettings.answerMode ?? DEFAULT_ANSWER_MODE,
-              teachingStyle: savedTeachingStyle,
-              memoryScope: savedCoachDefaults.memoryScope,
-              workingSetMode: savedCoachDefaults.workingSetMode,
-              reviewCadence: savedCoachDefaults.reviewCadence,
-              reviewReminderMode: savedCoachDefaults.reviewReminderMode,
-            },
-            t,
-          )
-        : editingValue;
+    const effectiveValue = workspaceSettings
+      ? formatCoachDefaultsValue(
+          {
+            language: workspaceSettings.responseLanguage ?? layout.composerLanguage,
+            answerMode: workspaceSettings.answerMode ?? DEFAULT_ANSWER_MODE,
+            teachingStyle: savedTeachingStyle,
+            memoryScope: savedCoachDefaults.memoryScope,
+            workingSetMode: savedCoachDefaults.workingSetMode,
+            reviewCadence: savedCoachDefaults.reviewCadence,
+            reviewReminderMode: savedCoachDefaults.reviewReminderMode,
+          },
+          t,
+        )
+      : editingValue;
     const isSaved =
-      !leftoverSettingsProfileRhythmNotLive &&
       (workspaceSettings?.responseLanguage ?? layout.composerLanguage) === layout.composerLanguage &&
       (workspaceSettings?.answerMode ?? DEFAULT_ANSWER_MODE) === layout.composerAnswerMode &&
       savedTeachingStyle === layout.teachingStyle &&
@@ -767,13 +756,11 @@ export function useCoachSettingsController({
         : undefined) ??
       settingsFeedbackState.coachDefaults;
 
-    const coachDefaultsSaveState = leftoverSettingsProfileRhythmNotLive
-      ? "empty"
-      : workspaceSettings
-        ? isSaved
-          ? "saved"
-          : "unsaved"
-        : "empty";
+    const coachDefaultsSaveState = workspaceSettings
+      ? isSaved
+        ? "saved"
+        : "unsaved"
+      : "empty";
     const noteAnswerMode =
       coachDefaultsSaveState === "saved" ? savedAnswerMode : layout.composerAnswerMode;
     const noteTeachingStyle =
@@ -782,21 +769,19 @@ export function useCoachSettingsController({
     return {
       saveState: coachDefaultsSaveState,
       effectiveValue,
-      savedValue: leftoverSettingsProfileRhythmNotLive
-        ? undefined
-        : savedValue ??
-          formatCoachDefaultsValue(
-            {
-              language: savedLanguage,
-              answerMode: savedAnswerMode,
-              teachingStyle: savedTeachingStyle,
-              memoryScope: savedCoachDefaults.memoryScope,
-              workingSetMode: savedCoachDefaults.workingSetMode,
-              reviewCadence: savedCoachDefaults.reviewCadence,
-              reviewReminderMode: savedCoachDefaults.reviewReminderMode,
-            },
-            t,
-          ),
+      savedValue: savedValue ??
+        formatCoachDefaultsValue(
+          {
+            language: savedLanguage,
+            answerMode: savedAnswerMode,
+            teachingStyle: savedTeachingStyle,
+            memoryScope: savedCoachDefaults.memoryScope,
+            workingSetMode: savedCoachDefaults.workingSetMode,
+            reviewCadence: savedCoachDefaults.reviewCadence,
+            reviewReminderMode: savedCoachDefaults.reviewReminderMode,
+          },
+          t,
+        ),
       editingValue: isSaved ? undefined : editingValue,
       note: coachDefaultsStatusNote({
         language: layout.composerLanguage,
@@ -814,7 +799,6 @@ export function useCoachSettingsController({
     layout.composerAnswerMode,
     layout.composerLanguage,
     layout.teachingStyle,
-    leftoverSettingsProfileRhythmNotLive,
     operationMessage,
     settingsActionState,
     settingsFeedbackState.coachDefaults,

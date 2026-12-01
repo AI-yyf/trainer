@@ -555,11 +555,6 @@ export function normalizeComparablePath(value: string | undefined | null): strin
   return trimmed.replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
 }
 
-export function memoryShareSourceLabel(sourceWorkspaceId: string): string {
-  const segments = sourceWorkspaceId.replace(/\\/g, "/").split("/").filter(Boolean);
-  return segments[segments.length - 1] || sourceWorkspaceId;
-}
-
 export function normalizeProviderProfileView(
   value: unknown,
   activeProfileId?: string,
@@ -745,19 +740,6 @@ export interface CoachSettingsLabels {
   memoryScopeProject: string;
   memoryScopePersonal: string;
   memoryScopeSession: string;
-  memorySharing: string;
-  memorySharingDetail: string;
-  memorySharingNone: string;
-  memorySharingActive: string;
-  memorySharingUnavailable: string;
-  memoryShareGrant: string;
-  memoryShareRevoke: string;
-  memorySharePreferences: string;
-  memoryShareMastery: string;
-  memoryPersonalTrustTitle: string;
-  memoryPersonalTrustDetail: string;
-  memoryPersonalTrustEnable: string;
-  memoryPersonalTrustDisable: string;
   rememberDecisions: string;
   rememberPatterns: string;
   rememberResources: string;
@@ -1048,19 +1030,6 @@ export function localizedSettingsLabels(language: ComposerLanguage): Partial<Coa
     memoryScopeProject: copy.settingsMemoryScopeProject,
     memoryScopePersonal: copy.settingsMemoryScopePersonal,
     memoryScopeSession: copy.settingsMemoryScopeSession,
-    memorySharing: copy.settingsMemorySharing,
-    memorySharingDetail: copy.settingsMemorySharingDetail,
-    memorySharingNone: copy.settingsMemorySharingNone,
-    memorySharingActive: copy.settingsMemorySharingActive,
-    memorySharingUnavailable: copy.settingsMemorySharingUnavailable,
-    memoryShareGrant: copy.settingsMemoryShareGrant,
-    memoryShareRevoke: copy.settingsMemoryShareRevoke,
-    memorySharePreferences: copy.settingsMemorySharePreferences,
-    memoryShareMastery: copy.settingsMemoryShareMastery,
-    memoryPersonalTrustTitle: copy.settingsMemoryPersonalTrustTitle,
-    memoryPersonalTrustDetail: copy.settingsMemoryPersonalTrustDetail,
-    memoryPersonalTrustEnable: copy.settingsMemoryPersonalTrustEnable,
-    memoryPersonalTrustDisable: copy.settingsMemoryPersonalTrustDisable,
     rememberDecisions: copy.settingsRememberDecisions,
     rememberPatterns: copy.settingsRememberPatterns,
     rememberResources: copy.settingsRememberResources,
@@ -1176,18 +1145,6 @@ export function settingsStatusPhrase(language: ComposerLanguage, key: SettingsSt
 
 
 
-export function providerVerdictTone(
-  tone: "pass" | "warn" | "fail",
-): "connected" | "warn" | "offline" {
-  if (tone === "pass") {
-    return "connected";
-  }
-  if (tone === "warn") {
-    return "warn";
-  }
-  return "offline";
-}
-
 export function capabilityLabels(
   capabilities: CapabilityFlags | undefined,
   language: ComposerLanguage,
@@ -1221,19 +1178,6 @@ export function capabilityLabels(
 
   return labels;
 }
-
-export function capabilitySummaryText(
-  capabilities: CapabilityFlags | undefined,
-  language: ComposerLanguage,
-): string {
-  const labels = capabilityLabels(capabilities, language);
-  if (labels.length === 0) {
-    return settingsText(language, "未声明", "Not declared");
-  }
-  return labels.join(" · ");
-}
-
-
 
 export function stringifyNode(value: ReactNode): string | undefined {
   if (typeof value === "string" || typeof value === "number") {
@@ -1793,18 +1737,6 @@ export function describeVisionVerificationFact(input: {
     return { value: copy.notSupported, tone: "warn", detail: copy.unsupportedDetail };
   }
   return { value: copy.notVerified, tone: "pending", detail: copy.needsVerification };
-}
-
-export function gatewayFingerprintNote(
-  diagnostics: string[] | undefined,
-  language: ComposerLanguage,
-  connectionType?: string,
-): string | undefined {
-  const matched = diagnostics?.find((item) => /newapi_channel_conn|New API/i.test(item));
-  if (!matched && !isNewApiConnectionType(connectionType)) {
-    return undefined;
-  }
-  return settingsText(language, "已识别 New API 网关。目录里的 endpoint 类型只是声明，要以测试结果为准。", "New API gateway identified. Catalog endpoint types are claims; use the live test.");
 }
 
 export function protocolChoiceLabel(protocol: ProviderProtocol | undefined, language: ComposerLanguage): string {

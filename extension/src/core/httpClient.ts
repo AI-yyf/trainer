@@ -90,6 +90,15 @@ export class SidecarHttpClient {
     return this.requestJson<T>('PUT', port, path, body, options);
   }
 
+  async patchJson<T>(
+    port: number,
+    path: string,
+    body: unknown,
+    options?: SidecarRequestOptions,
+  ): Promise<T> {
+    return this.requestJson<T>('PATCH', port, path, body, options);
+  }
+
   async deleteJson<T>(
     port: number,
     path: string,

@@ -97,8 +97,6 @@ export function useTrainingAttemptAndComposerModes(ctx: WorkbenchCtxAfterE5a) {
     switchComposerProviderModelForProfile,
     hasFormalPlan,
     activePlanStage,
-    leftoverTrainingHandoffChromeNotLive,
-    leftoverResourceSelectedDetailNotLive,
     resolvedCoachFocus,
     resolvedCoachStage,
     recoveredDisplayFacts,
@@ -207,12 +205,10 @@ export function useTrainingAttemptAndComposerModes(ctx: WorkbenchCtxAfterE5a) {
       setTrainingVerifyNotice(boundaryNotice);
       return;
     }
-    if (isBrowserPreview || leftoverTrainingHandoffChromeNotLive || !activeTrainingCardId) {
-      const notice = leftoverTrainingHandoffChromeNotLive
-        ? appUiCopy(layout.composerLanguage, "验证未通过：当前训练卡片不是实时状态。")
-        : !activeTrainingCardId
-          ? appUiCopy(layout.composerLanguage, "没有可验证的当前文件。")
-          : appUiCopy(layout.composerLanguage, "预览不能验真实工作区文件。请回 VS Code 打开文件后再验证。");
+    if (isBrowserPreview || !activeTrainingCardId) {
+      const notice = !activeTrainingCardId
+        ? appUiCopy(layout.composerLanguage, "没有可验证的当前文件。")
+        : appUiCopy(layout.composerLanguage, "预览不能验真实工作区文件。请回 VS Code 打开文件后再验证。");
       setTrainingVerifyNotice(notice);
       return;
     }
@@ -239,7 +235,6 @@ export function useTrainingAttemptAndComposerModes(ctx: WorkbenchCtxAfterE5a) {
       },
     });
   }, [
-    leftoverTrainingHandoffChromeNotLive,
     activeTrainingCardId,
     boundTrainingCardFacts,
     authoritativeVerifyItems,
@@ -256,9 +251,6 @@ export function useTrainingAttemptAndComposerModes(ctx: WorkbenchCtxAfterE5a) {
   ]);
 
   const handleSubmitTrainingEvidence = useCallback(async (evidence: string, returnMode = trainingComposerPracticeReturnMode): Promise<boolean> => {
-    if (leftoverTrainingHandoffChromeNotLive) {
-      return false;
-    }
     const normalizedEvidence = evidence.trim();
     if (reviewArtifactForeground && trainingState?.reviewArtifact?.id) {
       if (!normalizedEvidence) {
@@ -411,7 +403,6 @@ export function useTrainingAttemptAndComposerModes(ctx: WorkbenchCtxAfterE5a) {
   }, [
     activePlanStage?.id,
     activeTrainingCardId,
-    leftoverTrainingHandoffChromeNotLive,
     requestTrainingPersistence,
     reviewArtifactForeground,
     resolvedCoachFocus,
@@ -438,11 +429,6 @@ export function useTrainingAttemptAndComposerModes(ctx: WorkbenchCtxAfterE5a) {
   ]);
 
   const handleResumeTrainingInCoach = useCallback(() => {
-    if (leftoverTrainingHandoffChromeNotLive) {
-      setActiveView("coach");
-      requestCoachComposerFocus();
-      return;
-    }
     if (reviewArtifactForeground && trainingState?.reviewArtifact?.status === "resolved") {
       const title = trainingState.reviewArtifact.title ?? trainingState.reviewArtifact.focusArea ?? "review";
       const result = trainingState.reviewArtifact.verifiedResult ?? trainingState.reviewArtifact.summary ?? "";
@@ -481,7 +467,6 @@ export function useTrainingAttemptAndComposerModes(ctx: WorkbenchCtxAfterE5a) {
   }, [
     handleSubmitTrainingEvidence,
     layout.composerLanguage,
-    leftoverTrainingHandoffChromeNotLive,
     requestCoachComposerFocus,
     reviewArtifactForeground,
     setActiveView,
@@ -499,18 +484,17 @@ export function useTrainingAttemptAndComposerModes(ctx: WorkbenchCtxAfterE5a) {
   ]);
 
 
-  const selectedResourceNavigationLabel = leftoverResourceSelectedDetailNotLive
-    ? undefined
-    : truncateInlineText(
-        data.memory.selectedResourceDetail?.title ??
-          data.memory.selectedResourceDetail?.sandboxPath ??
-          liveSandboxState?.selectedPath,
-        layout.composerLanguage === "zh-CN" ? 22 : 46,
-      ) ??
-      truncateInlineText(
-        data.memory.selectedResourceDetail?.source,
-        layout.composerLanguage === "zh-CN" ? 22 : 46,
-      );
+  const selectedResourceNavigationLabel =
+    truncateInlineText(
+      data.memory.selectedResourceDetail?.title ??
+        data.memory.selectedResourceDetail?.sandboxPath ??
+        liveSandboxState?.selectedPath,
+      layout.composerLanguage === "zh-CN" ? 22 : 46,
+    ) ??
+    truncateInlineText(
+      data.memory.selectedResourceDetail?.source,
+      layout.composerLanguage === "zh-CN" ? 22 : 46,
+    );
   const dockStageProgressLabel = hasFormalPlan && activePlanStage
     ? PLAN_COPY[layout.composerLanguage].stageProgress
         .replace(

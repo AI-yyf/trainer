@@ -184,12 +184,10 @@ function useCoachSettingsCoreState({
   const {
     provider,
     backendConnectionState,
-    memoryShareGrants,
     resourceSandbox,
     trainerWorkspace,
     trainerProjects,
     remoteWorkspaceName,
-    personalAccountTrusted,
     telemetryOptIn,
     themePreference,
     learningSurfaceAlignment,
@@ -224,9 +222,6 @@ function useCoachSettingsCoreState({
     onIncludeRelatedFilesChange,
     onNavigateToView,
     onGenerateSkillDraft,
-    onGrantMemoryShare,
-    onRevokeMemoryShare,
-    onSetPersonalAccountTrust,
     onTelemetryOptInChange,
     onTelemetryStatusRefresh,
     onTrustWindow,
@@ -573,12 +568,6 @@ function useCoachSettingsCoreState({
       : memoryScope === "personal"
         ? copy.memoryScopePersonal
         : copy.memoryScopeSession;
-  const canManageMemoryShares =
-    trainerWorkspace?.status === "managed" && Boolean(onGrantMemoryShare);
-  const memorySharingSummary =
-    memoryShareGrants.length > 0
-      ? `${memoryShareGrants.length} ${copy.memorySharingActive}`
-      : copy.memorySharingNone;
   const workingSetLabel =
     workingSetMode === "focused"
       ? copy.workingSetFocused
@@ -686,7 +675,7 @@ function useCoachSettingsCoreState({
   );
   const memoryScopeRuntimeSummary =
     memoryScope === "personal"
-      ? copy.memorySharingDetail
+      ? copy.memoryScopeRuntimePersonal
       : memoryScope === "session"
         ? copy.memoryScopeRuntimeSession
         : copy.memoryScopeRuntimeProject;
@@ -2358,11 +2347,9 @@ function useCoachSettingsCoreState({
     onResetDefaults,
     provider,
     backendConnectionState,
-    memoryShareGrants,
     resourceSandbox,
     trainerWorkspace,
     remoteWorkspaceName,
-    personalAccountTrusted,
     telemetryOptIn,
     themePreference,
     learningSurfaceAlignment,
@@ -2387,9 +2374,6 @@ function useCoachSettingsCoreState({
     onContextDetailChange,
     onNavigateToView,
     onGenerateSkillDraft,
-    onGrantMemoryShare,
-    onRevokeMemoryShare,
-    onSetPersonalAccountTrust,
     onTelemetryOptInChange,
     onTelemetryStatusRefresh,
     onTrustWindow,
@@ -2470,8 +2454,6 @@ function useCoachSettingsCoreState({
     showManagedDataFallbackNote,
     managedDataUnderRoot,
     addedProjectRows,
-    canManageMemoryShares,
-    memorySharingSummary,
     lastTest,
     providerTestPending,
     providerTestPassed,

@@ -1297,7 +1297,6 @@ function useAppSettingsAndArbitration(ctx: WorkbenchCtxAfterE4) {
     blockedComposerGuidance,
     shouldShowNeutralEmptyState,
     activePlanStage,
-    leftoverSettingsProfileRhythmNotLive,
     recoveredDisplayFacts,
     formalPlanLive,
     livePlanFrozen,
@@ -1336,7 +1335,6 @@ function useAppSettingsAndArbitration(ctx: WorkbenchCtxAfterE4) {
     isBrowserPreview,
     previewSessionId,
     setPreviewSessionId,
-    leftoverSettingsProfileRhythmNotLive,
     operationMessage,
     setOperationMessage,
     settingsActionState,
@@ -1451,8 +1449,7 @@ function useAppSettingsAndArbitration(ctx: WorkbenchCtxAfterE4) {
     activeItem?.scrollIntoView({ block: "nearest" });
   }, [dismissedComposerDeck, normalizedDraft, selectedCommandIndex]);
 
-  const sendBlocked =
-    workspaceSessionBlocked || !providerCanCoachNow || Boolean(providerBlockReason);
+  const sendBlocked = !providerCanCoachNow || Boolean(providerBlockReason);
   const capabilitySendBlocked = !capabilityVerdict.chat;
   const handleGenerateTrainingCard = useCallback(
     (focusArea?: string, prompt?: string, planBinding?: TrainingPlanBinding) => {
@@ -1557,9 +1554,9 @@ function useAppSettingsAndArbitration(ctx: WorkbenchCtxAfterE4) {
     setOperationMessage,
     workspaceSessionBlocked,
   ]);
-  // A missing provider must not destroy a useful draft. Let submission surface the
-  // in-place recovery state and keep the learner in the view where they were working.
-  const composerSendBlocked = workspaceSessionBlocked;
+  // A missing provider or un-admitted workspace must not freeze the composer.
+  // Personal coaching stays open; project-only actions prompt on submission.
+  const composerSendBlocked = false;
   const imageAttachmentSendBlocked =
     (composerUsesTrainingFlow ? activityAttachments : composerAttachments).length > 0 && !providerImageInputState.supported;
   const imageAttachmentBlockedReason = imageAttachmentSendBlocked
@@ -1768,12 +1765,7 @@ export function App() {
     settingsSectionRequest,
     settingsActionState,
     companionInstallState,
-    canCaptureGoalBeforeWorkspaceSetup,
-    canChatBeforeProjectAdmission,
     workspaceSessionBlocked,
-    workspaceSessionBlockTitle,
-    workspaceSessionBlockMessage,
-    openWorkspaceAdmission,
     handleBrowserUploads,
     streaming,
     openMenu,
@@ -2157,16 +2149,8 @@ export function App() {
                   <button
                     className="composer-presencebar__blocked"
                     type="button"
-                    aria-label={
-                      workspaceSessionBlocked
-                        ? workspaceSessionBlockTitle
-                        : `${t.openSettings}: ${blockedComposerPresenceDetail}`
-                    }
+                    aria-label={`${t.openSettings}: ${blockedComposerPresenceDetail}`}
                     onClick={() => {
-                      if (workspaceSessionBlocked) {
-                        openWorkspaceAdmission();
-                        return;
-                      }
                       useWorkbenchState.getState().requestSettingsCategory("connection");
                       setActiveView("settings");
                     }}
@@ -2175,16 +2159,8 @@ export function App() {
                       <WarningIcon size={14} />
                     </span>
                     <span className="composer-presencebar__blocked-copy">
-                      {workspaceSessionBlocked ? (
-                        <strong>{workspaceSessionBlockTitle}</strong>
-                      ) : (
-                        <strong>{providerSetupState.actionLabel}</strong>
-                      )}
-                      <span>
-                        {workspaceSessionBlocked
-                          ? workspaceSessionBlockMessage
-                          : blockedComposerPresenceCopy}
-                      </span>
+                      <strong>{providerSetupState.actionLabel}</strong>
+                      <span>{blockedComposerPresenceCopy}</span>
                     </span>
                     <ChevronRightIcon
                       size={12}
@@ -2276,24 +2252,14 @@ export function App() {
               placeholder={
                 (composerUsesTrainingFlow || inlinePracticeAwaitingComposerSubmission) && !workspaceSessionBlocked
                   ? resolvedTrainingComposerPlaceholder
-                  : workspaceSessionBlocked && !canCaptureGoalBeforeWorkspaceSetup && !canChatBeforeProjectAdmission
-                  ? workspaceSessionBlockMessage ?? ""
                   : activeView !== "coach" && !normalizedDraft
                     ? resolvedCompactUtilityComposerPlaceholder
                     : goalDraftPending
                       ? goalModeCopy.placeholder
                       : blockedComposerFallback
               }
-              disabled={
-                workspaceSessionBlocked &&
-                !canCaptureGoalBeforeWorkspaceSetup &&
-                !canChatBeforeProjectAdmission
-              }
-              submitDisabled={
-                canCaptureGoalBeforeWorkspaceSetup || canChatBeforeProjectAdmission
-                  ? !normalizedDraft || imageAttachmentSendBlocked
-                  : composerSendBlocked || imageAttachmentSendBlocked
-              }
+              disabled={false}
+              submitDisabled={!normalizedDraft || composerSendBlocked || imageAttachmentSendBlocked}
               submitBlockedReason={imageAttachmentBlockedReason}
               busy={
                 streaming.isStreaming ||

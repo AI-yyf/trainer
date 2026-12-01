@@ -33,7 +33,20 @@ export async function syncBundledServer({
 
   rmSync(targetServerDir, { recursive: true, force: true });
   for (const { source, target } of copyTargets) {
-    cpSync(source, target, { recursive: true });
+    cpSync(source, target, {
+      recursive: true,
+      filter: (src) => {
+        const segments = String(src).replace(/\\/g, "/").split("/");
+        return !segments.some(
+          (segment) =>
+            segment === "__pycache__" ||
+            segment === ".pytest_cache" ||
+            segment === ".ruff_cache" ||
+            segment === ".DS_Store" ||
+            segment.startsWith("._"),
+        );
+      },
+    });
   }
   return { sourceServerDir, targetServerDir, copyTargets };
 }

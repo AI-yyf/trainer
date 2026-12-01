@@ -49,20 +49,6 @@ export function DoneIcon({ active, ...props }: InlineIconProps) {
   );
 }
 
-/** Warning triangle; the body washes in when active (EvidenceIcon pattern). */
-export function AlertTriangleIcon({ active, ...props }: InlineIconProps) {
-  return (
-    <TrainerIconBase {...props} active={active}>
-      <path d="M10 3.25 16.4 15H3.6z" />
-      <path d="M10 7.4v3.5" />
-      <circle cx="10" cy="13" r="1" fill="currentColor" stroke="none" />
-      {active ? (
-        <path d="M10 3.25 16.4 15H3.6z" fill="currentColor" stroke="none" opacity={0.18} />
-      ) : null}
-    </TrainerIconBase>
-  );
-}
-
 /** Plain folder (managed-data directories); the label slot fills when active. */
 export function DataFolderIcon({ active, ...props }: InlineIconProps) {
   return (
@@ -73,23 +59,6 @@ export function DataFolderIcon({ active, ...props }: InlineIconProps) {
       ) : (
         <path d="M5.9 10.9h8.2" />
       )}
-    </TrainerIconBase>
-  );
-}
-
-/** Share-nodes triangle; the origin node fills when active. */
-export function SettingsShareIcon({ active, ...props }: InlineIconProps) {
-  return (
-    <TrainerIconBase {...props} active={active}>
-      <path d="m6.7 8.9 6.7-2.9" />
-      <path d="m6.7 11.1 6.7 2.9" />
-      {active ? (
-        <circle cx="4.9" cy="10" r="1.9" fill="currentColor" stroke="none" />
-      ) : (
-        <circle cx="4.9" cy="10" r="1.9" />
-      )}
-      <circle cx="15.3" cy="5" r="1.9" />
-      <circle cx="15.3" cy="15" r="1.9" />
     </TrainerIconBase>
   );
 }

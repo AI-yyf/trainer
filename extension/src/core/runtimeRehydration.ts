@@ -2,7 +2,10 @@ import * as vscode from 'vscode';
 
 import { getRuntimeWorkspaceContext } from '../commands/workspaceContext';
 import { SidecarHttpError } from './httpClient';
-import { refreshWorkspaceAuthorityCommand } from '../commands/memoryCommands';
+import {
+  refreshHumanCentricUserState,
+  refreshWorkspaceAuthorityCommand,
+} from '../commands/memoryCommands';
 import { recordProviderRestoreMs, recordRuntimeRehydration } from './runtimeMetrics';
 import type { CommandContext } from './commandContext';
 import type { SidecarStatus } from './types';
@@ -301,10 +304,6 @@ export async function ensureInitialSession(
   context: CommandContext,
   port = context.sidecarManager.getStatus().port,
 ): Promise<string | undefined> {
-  if (trainerSessionBlockReason(context)) {
-    return undefined;
-  }
-
   const existingSessionId = context.getSessionId();
   const activeInitialization = inflightSessionInitializers.get(context);
   if (activeInitialization) {
@@ -349,7 +348,7 @@ export async function ensureInitialSession(
 
     const workspacePath = runtimeWorkspace.canonicalProjectPath;
     const workspaceName = workspacePath
-      ? vscode.workspace.name || workspacePath.split(/[\\/]/).pop() || 'Trainer'
+      ? vscode.workspace?.name || workspacePath.split(/[\\/]/).pop() || 'Trainer'
       : 'Trainer';
     const responseLanguage = savedRuntimeLanguage(context);
     const workspaceFileSnapshot = await buildWorkspaceFileSnapshot(context);
@@ -505,7 +504,7 @@ export async function refreshWorkbenchMemory(
     preferWorkspaceRecovery?: boolean;
   } = {},
 ): Promise<void> {
-  if (!port || trainerSessionBlockReason(context)) {
+  if (!port) {
     return;
   }
 
@@ -530,6 +529,7 @@ export async function refreshWorkbenchMemory(
     await context.patchWorkbenchData(
       mergeMemorySummarySnapshot(context.getHostState().bootstrap, summary, workspaceId),
     );
+    await refreshHumanCentricUserState(context, port);
     const restored = context.getHostState().bootstrap;
     context.outputChannel.appendLine(
       `[memory] recovered history=${restored.sessionHistoryRestored === true} skills=${restored.memory.workspace?.coachDefaults?.customSkills?.length ?? 0}`,
@@ -540,6 +540,7 @@ export async function refreshWorkbenchMemory(
         error instanceof Error ? error.message : String(error)
       }`,
     );
+    await refreshHumanCentricUserState(context, port);
   }
 }
 
@@ -623,14 +624,16 @@ export async function rehydrateWorkbenchRuntime(
     });
     const workspaceAdmissionBlocked = Boolean(trainerSessionBlockReason(context));
 
-    if (!workspaceAdmissionBlocked && context.sidecarManager.hasPendingManagedDataScopeRestart?.()) {
+    if (context.sidecarManager.hasPendingManagedDataScopeRestart?.()) {
       status = await context.sidecarManager.ensureRunning();
-    } else if (!workspaceAdmissionBlocked && ensureSidecar && trusted && shouldAutoStartSidecar(status)) {
+    } else if (ensureSidecar && trusted && shouldAutoStartSidecar(status)) {
       status = await context.sidecarManager.ensureRunning();
     }
 
-    if (status.lifecycle === 'ready' && status.port && !trainerSessionBlockReason(context)) {
-      await flushPendingTransferPromotionScope(context);
+    if (status.lifecycle === 'ready' && status.port) {
+      if (!workspaceAdmissionBlocked) {
+        await flushPendingTransferPromotionScope(context);
+      }
       // Provider model discovery is Settings-layer metadata: the coach runtime
       // starts from the last valid provider profile and never re-asks /models
       // here. Refresh happens on demand (picker open with stale cache,
@@ -638,15 +641,23 @@ export async function rehydrateWorkbenchRuntime(
       if (getRuntimeWorkspaceContext(context).workspaceId !== workspaceIdAtStart) {
         return context.sidecarManager.getStatus();
       }
-      await ensureInitialSession(context, status.port);
-      if (getRuntimeWorkspaceContext(context).workspaceId !== workspaceIdAtStart) {
-        return context.sidecarManager.getStatus();
+      const admissionStatus =
+        context.getHostState().bootstrap.memory?.workspace?.trainerWorkspace?.status;
+      if (admissionStatus === 'project-found') {
+        await refreshHumanCentricUserState(context, status.port);
+      } else {
+        await ensureInitialSession(context, status.port);
+        if (getRuntimeWorkspaceContext(context).workspaceId !== workspaceIdAtStart) {
+          return context.sidecarManager.getStatus();
+        }
+        await Promise.all([
+          refreshWorkbenchMemory(context, status.port),
+          ...(!workspaceAdmissionBlocked
+            ? [refreshWorkbenchResourceTrash(context, status.port)]
+            : []),
+        ]);
       }
-      await Promise.all([
-        refreshWorkbenchMemory(context, status.port),
-        refreshWorkbenchResourceTrash(context, status.port),
-      ]);
-      if (getRuntimeWorkspaceContext(context).workspaceId === workspaceIdAtStart) {
+      if (!workspaceAdmissionBlocked && getRuntimeWorkspaceContext(context).workspaceId === workspaceIdAtStart) {
         try {
           const refreshed = await refreshWorkspaceAuthorityCommand(context);
           if (!refreshed.ok) context.outputChannel.appendLine(`[authority] ${refreshed.message}`);

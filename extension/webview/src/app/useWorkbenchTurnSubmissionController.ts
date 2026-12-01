@@ -131,7 +131,6 @@ export function useWorkbenchTurnSenderAndHistory(ctx: WorkbenchCtxAfterK2) {
     providerBlockReason,
     blockedComposerGuidance,
     planRuntimeStatus,
-    leftoverSuggestedActionNotLive,
     openPlanComposerMode,
     composerResourceIdsFor,
     composerUsesTrainingFlow,
@@ -439,9 +438,6 @@ export function useWorkbenchTurnSenderAndHistory(ctx: WorkbenchCtxAfterK2) {
   ) => {
     const prompt = options?.prompt;
     const focusArea = options?.focusArea;
-    const reviewOnlyDraft =
-      prompt ??
-      (appUiCopy(layout.composerLanguage, "先继续当前复习项，不要新开正式任务。"));
     // Suggested actions prefill the composer draft; pressing send stays with
     // the learner. Pure navigation actions keep their navigate-only behavior.
     if (action === "hint") {
@@ -465,11 +461,6 @@ export function useWorkbenchTurnSenderAndHistory(ctx: WorkbenchCtxAfterK2) {
 
     if (action === "next_task") {
       setActiveView("coach");
-      if (leftoverSuggestedActionNotLive) {
-        setComposerDraft(reviewOnlyDraft);
-        requestCoachComposerFocus();
-        return;
-      }
       setComposerDraft(prompt ?? defaultPromptText("next_task", layout.composerLanguage, focusArea));
       requestCoachComposerFocus();
       return;
@@ -483,11 +474,6 @@ export function useWorkbenchTurnSenderAndHistory(ctx: WorkbenchCtxAfterK2) {
     }
 
     setActiveView("coach");
-    if (leftoverSuggestedActionNotLive) {
-      setComposerDraft(reviewOnlyDraft);
-      requestCoachComposerFocus();
-      return;
-    }
     setComposerDraft(prompt ?? defaultPromptText("task", layout.composerLanguage, focusArea));
     requestCoachComposerFocus();
   };
@@ -702,7 +688,6 @@ export function createWorkbenchSubmitHandler(ctx: WorkbenchCtxAfterE7) {
     activePlanStage,
     planRuntimeStatus,
     recoveredRuntime,
-    leftoverTrainingHandoffChromeNotLive,
     recoveredDisplayFacts,
     formalPlanLive,
     livePlanFrozen,
@@ -1400,7 +1385,7 @@ export function createWorkbenchSubmitHandler(ctx: WorkbenchCtxAfterE7) {
     if (!hasImageAttachments && unified.kind === "continue") {
       const trainingCardContext = activeView === "training" || inlinePracticeAwaitingComposerSubmission;
       const explicitSlashContinue = /^\//u.test(instruction.trim());
-      if (trainingCardContext && trainingComposerPhase === "learn" && activeTrainingCardId && !leftoverTrainingHandoffChromeNotLive) {
+      if (trainingCardContext && trainingComposerPhase === "learn" && activeTrainingCardId) {
         handleTrainingCardStatusTransition(activeTrainingCardId, "active", "start_step");
         clearSubmission();
         return;
@@ -1428,7 +1413,7 @@ export function createWorkbenchSubmitHandler(ctx: WorkbenchCtxAfterE7) {
     if (!hasImageAttachments && unified.kind === "verify") {
       const explicitSlashVerify = /^\//u.test(instruction.trim());
       const canVerifyCardFile =
-        activeTrainingCardId && hasTrainingCard && !leftoverTrainingHandoffChromeNotLive &&
+        activeTrainingCardId && hasTrainingCard &&
         (activeView === "training" || inlinePracticeAwaitingComposerSubmission) && trainingCardType === "practice" &&
         (trainingPracticeVerificationMode === "file" || trainingFilesToTouch.length > 0) &&
         (trainingComposerPhase === "try" || trainingComposerPhase === "verify");
@@ -1491,9 +1476,7 @@ export function createWorkbenchSubmitHandler(ctx: WorkbenchCtxAfterE7) {
       }
 
       const trainingCardCommand = interpretTrainingComposerCardCommand(normalizedDraft);
-      const trainingCardTransition = leftoverTrainingHandoffChromeNotLive
-        ? undefined
-        : handleTrainingCardStatusTransition;
+      const trainingCardTransition = handleTrainingCardStatusTransition;
       const appliedTrainingCardCommand =
         trainingCardCommand?.kind === "skip"
           ? applyTrainingCardSkip(

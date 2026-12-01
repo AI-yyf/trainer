@@ -267,9 +267,24 @@ export interface ResourceMutationOutcome {
   requested?: boolean;
 }
 
+const RESOURCE_SEARCH_SCOPE_LABELS: Record<
+  ComposerLanguage,
+  { all: string; project: string; title: string }
+> = {
+  "zh-CN": { all: "全部资料", project: "仅当前项目", title: "切换全文搜索范围：全部资料库或仅限当前项目" },
+  "en-US": { all: "All Library", project: "Current project", title: "Toggle search scope between full Library and current project" },
+  "es-ES": { all: "Toda la biblioteca", project: "Proyecto actual", title: "Alternar el alcance entre toda la biblioteca y el proyecto actual" },
+  "fr-FR": { all: "Toute la bibliothèque", project: "Projet actuel", title: "Basculer la recherche entre toute la bibliothèque et le projet actuel" },
+  "de-DE": { all: "Gesamte Bibliothek", project: "Aktuelles Projekt", title: "Suchbereich zwischen gesamter Bibliothek und aktuellem Projekt umschalten" },
+  "ja-JP": { all: "全ライブラリ", project: "現在のプロジェクト", title: "検索範囲をライブラリ全体と現在のプロジェクト間で切り替え" },
+  "ko-KR": { all: "전체 자료실", project: "현재 프로젝트만", title: "검색 범위를 전체 자료실과 현재 프로젝트 간에 전환" },
+  "pt-BR": { all: "Toda a biblioteca", project: "Projeto atual", title: "Alternar o escopo da busca entre toda a biblioteca e o projeto atual" },
+};
+
 export type ResourceSearchRequest = {
   query: string;
   requestId: string;
+  projectOnly?: boolean;
 };
 
 type ResourceTrainingStartPhase = "loading" | ResourceTrainingHandoffResult["outcome"];
@@ -1891,6 +1906,7 @@ export function ResourcesWorkbenchView({
     phase: "idle",
   });
   const [searchRefreshRevision, setSearchRefreshRevision] = useState(0);
+  const [searchProjectOnly, setSearchProjectOnly] = useState(false);
   const didRevealFirstResourcePath = useRef(false);
   const searchRequestSequenceRef = useRef(0);
   const indexRefreshInFlightRef = useRef(false);
@@ -2277,7 +2293,9 @@ export function ResourcesWorkbenchView({
       }
       setSearchRequestState({ phase: "loading", requestId });
       try {
-        void Promise.resolve(onSearchResources({ query: trimmedQuery, requestId })).catch(() => {
+        void Promise.resolve(
+          onSearchResources({ query: trimmedQuery, requestId, projectOnly: searchProjectOnly }),
+        ).catch(() => {
           if (sequence !== searchRequestSequenceRef.current) {
             return;
           }
@@ -2289,7 +2307,7 @@ export function ResourcesWorkbenchView({
     }, 200);
 
     return () => window.clearTimeout(timer);
-  }, [hasSearchQuery, onSearchResources, searchRefreshRevision, trimmedQuery]);
+  }, [hasSearchQuery, onSearchResources, searchProjectOnly, searchRefreshRevision, trimmedQuery]);
 
   useEffect(() => {
     setSearchCollapsedCollectionIds(new Set());
@@ -3453,7 +3471,7 @@ export function ResourcesWorkbenchView({
       </div>
       {/* The orientation card owns the only import CTA on an empty library, so
           the search/expand toolbar would be dead chrome until content exists. */}
-      <Library hidden={false} toolbar={omitLeftoverLibrary || (resources.length === 0 && !hasSearchQuery && Boolean(orientationState) && !canWriteResources) ? null : (
+      <Library hidden={false} toolbar={omitLeftoverLibrary ? null : (
       <div className="resources-source-shelf">
       <div className="resources-knowledge__toolbar">
         <div className="resources-knowledge__search">
@@ -3486,6 +3504,20 @@ export function ResourcesWorkbenchView({
           ) : null}
         </div>
         <div className="resources-knowledge__actions" aria-label={localize(language, "title")}>
+          <button
+            type="button"
+            className={`button button--ghost button--compact resources-shelf-scope${searchProjectOnly ? " is-active" : ""}`}
+            data-resource-search-scope={searchProjectOnly ? "project" : "all"}
+            aria-pressed={searchProjectOnly}
+            title={(RESOURCE_SEARCH_SCOPE_LABELS[language] ?? RESOURCE_SEARCH_SCOPE_LABELS["en-US"]).title}
+            onClick={() => setSearchProjectOnly((current) => !current)}
+          >
+            <span>
+              {searchProjectOnly
+                ? (RESOURCE_SEARCH_SCOPE_LABELS[language] ?? RESOURCE_SEARCH_SCOPE_LABELS["en-US"]).project
+                : (RESOURCE_SEARCH_SCOPE_LABELS[language] ?? RESOURCE_SEARCH_SCOPE_LABELS["en-US"]).all}
+            </span>
+          </button>
           {isStreamFirst && resources.length > 0 ? (
             <button
               type="button"

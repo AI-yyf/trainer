@@ -21,13 +21,18 @@ import { evaluateCurrentFileCommand, evaluateSelectionCommand } from './evaluati
 import { goalControlCommand } from './goalCommands';
 import {
   debugRestoreViewCommand,
-  grantMemoryShareCommand,
   recordUserFeedbackCommand,
   refreshMemoryCommand,
   refreshWorkspaceAuthorityCommand,
-  revokeMemoryShareCommand,
-  setPersonalAccountTrustCommand,
   trainingRestoreOrchestrationCommand,
+  userIdentityRefreshCommand,
+  userMemoryConfirmCommand,
+  userMemoryCreateCommand,
+  userMemoryDeleteCommand,
+  userMemoryUpdateCommand,
+  userProfileSaveCommand,
+  userSkillsSaveCommand,
+  userSoulSaveCommand,
 } from './memoryCommands';
 import { openWorkbenchCommand } from './openWorkbench';
 import { openViewInEditorCommand } from './viewLayoutCommands';
@@ -360,7 +365,6 @@ export function buildCommandRegistrations(context: CommandContext): CommandRegis
     { commandId: COMMAND_IDS.chooseTrainerWorkspaceRoot, register: (ctx) => chooseTrainerWorkspaceRootCommand(ctx) },
     { commandId: COMMAND_IDS.trustWorkspaceWindow, register: (ctx) => trustWorkspaceWindowCommand(ctx) },
     { commandId: COMMAND_IDS.startProviderTrial, register: (ctx) => startProviderTrialCommand(ctx) },
-    { commandId: COMMAND_IDS.setPersonalAccountTrust, register: (ctx, payload) => setPersonalAccountTrustCommand(ctx, payload) },
     { commandId: COMMAND_IDS.setTelemetryOptIn, register: (ctx, payload) => setTelemetryOptInCommand(ctx, payload) },
     { commandId: COMMAND_IDS.refreshTelemetryStatus, register: (ctx) => refreshTelemetryStatusCommand(ctx) },
     { commandId: COMMAND_IDS.migrateTrainerWorkspaceRoot, register: (ctx) => migrateTrainerWorkspaceRootCommand(ctx) },
@@ -415,8 +419,6 @@ export function buildCommandRegistrations(context: CommandContext): CommandRegis
     { commandId: COMMAND_IDS.recordUserFeedback, register: (ctx, payload) => recordUserFeedbackCommand(ctx, payload) },
     { commandId: COMMAND_IDS.refreshWorkspaceAuthority, register: (ctx) => refreshWorkspaceAuthorityCommand(ctx) },
     { commandId: COMMAND_IDS.saveCoachSettings, register: (ctx, payload) => saveCoachSettingsCommand(ctx, payload) },
-    { commandId: COMMAND_IDS.grantMemoryShare, register: (ctx) => grantMemoryShareCommand(ctx) },
-    { commandId: COMMAND_IDS.revokeMemoryShare, register: (ctx, payload) => revokeMemoryShareCommand(ctx, payload) },
     { commandId: COMMAND_IDS.evidenceEnqueue, register: (ctx, payload) => evidenceEnqueueCommand(ctx, payload) },
     { commandId: COMMAND_IDS.evidenceAdopt, register: (ctx, payload) => evidenceAdoptCommand(ctx, payload) },
     { commandId: COMMAND_IDS.evidenceReject, register: (ctx, payload) => evidenceRejectCommand(ctx, payload) },
@@ -557,5 +559,14 @@ export function buildCommandRegistrations(context: CommandContext): CommandRegis
     // Local usage insights bridge: a read-only webview → sidecar round trip,
     // registered last so the historical order above stays byte-identical.
     { commandId: COMMAND_IDS.refreshLocalUsage, register: (ctx, payload) => refreshLocalUsageCommand(ctx, payload) },
+    // Human-centric identity, personal memory, SOUL.md, and global skills
+    { commandId: COMMAND_IDS.userProfileSave, register: (ctx, payload) => userProfileSaveCommand(ctx, payload) },
+    { commandId: COMMAND_IDS.userSkillsSave, register: (ctx, payload) => userSkillsSaveCommand(ctx, payload) },
+    { commandId: COMMAND_IDS.userMemoryCreate, register: (ctx, payload) => userMemoryCreateCommand(ctx, payload) },
+    { commandId: COMMAND_IDS.userMemoryUpdate, register: (ctx, payload) => userMemoryUpdateCommand(ctx, payload) },
+    { commandId: COMMAND_IDS.userMemoryConfirm, register: (ctx, payload) => userMemoryConfirmCommand(ctx, payload) },
+    { commandId: COMMAND_IDS.userMemoryDelete, register: (ctx, payload) => userMemoryDeleteCommand(ctx, payload) },
+    { commandId: COMMAND_IDS.userIdentityRefresh, register: (ctx) => userIdentityRefreshCommand(ctx) },
+    { commandId: COMMAND_IDS.userSoulSave, register: (ctx, payload) => userSoulSaveCommand(ctx, payload) },
   ];
 }

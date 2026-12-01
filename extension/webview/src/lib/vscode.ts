@@ -457,7 +457,7 @@ const hostMessageSchema = z.discriminatedUnion("type", [
 ]);
 
 const DEFAULT_COACH_DEFAULTS: CoachDefaults = {
-  memoryScope: "project",
+  memoryScope: "personal",
   workingSetMode: "balanced",
   reviewCadence: "steady",
   reviewReminderMode: "due",
@@ -784,7 +784,9 @@ function normalizePersistedState(state: PersistedWorkbenchState): PersistedWorkb
     followCurrentFile: state.followCurrentFile ?? true,
     coachDefaults: {
       memoryScope:
-        state.coachDefaults?.memoryScope === "personal" || state.coachDefaults?.memoryScope === "session"
+        state.coachDefaults?.memoryScope === "project" ||
+        state.coachDefaults?.memoryScope === "personal" ||
+        state.coachDefaults?.memoryScope === "session"
           ? state.coachDefaults.memoryScope
           : DEFAULT_COACH_DEFAULTS.memoryScope,
       workingSetMode:

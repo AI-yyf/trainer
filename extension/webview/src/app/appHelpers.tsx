@@ -1195,9 +1195,6 @@ export function resolveCoachBlockingSurface(input: {
   if (!input.coachViewActive) {
     return null;
   }
-  if (input.workspaceSessionBlocked) {
-    return "workspace-admission";
-  }
   if (input.neutralSetupTakeover) {
     return "provider-setup";
   }

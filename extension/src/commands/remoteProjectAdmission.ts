@@ -48,7 +48,7 @@ export async function provisionRemoteProject(
     project_identity?: TrainerManagedProjectIdentity;
     project_provisioning?: { agent_session_id?: string };
   }>('/workspace/remote/adopt', {
-    workspace_id: resolveWorkspaceIdentity(context.getHostState().workspace), project_name: vscode.workspace.name,
+    workspace_id: resolveWorkspaceIdentity(context.getHostState().workspace), project_name: vscode.workspace?.name,
     root_id: root.rootId, root_path: root.canonicalRootPath,
     workspace_trusted: context.getHostState().workspace.trusted,
     remote_project: { protocol_version: 2, directory: true,

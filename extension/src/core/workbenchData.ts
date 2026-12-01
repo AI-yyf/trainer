@@ -35,7 +35,6 @@ import {
   leftoverResourceSandboxStateIsNotLive,
   leftoverResourceLibraryListIsNotLive,
   leftoverSettingsProfileRhythmIsNotLive,
-  leftoverSettingsLearnerProjectOnboardingIsNotLive,
   leftoverCoachConversationIsNotLive,
   leftoverSuggestedActionsIsNotLive,
   leftoverMintingSuggestedActionsAreNotLive,
@@ -51,6 +50,11 @@ import { sanitizeErrorSurfaceText } from '../../../shared/src/errorSurfaceSaniti
 import { stripHostLastTestSecrets } from '../../../shared/src/hostLastTestGovernance';
 import { normalizeTransferSkillStateRecord } from '../../../shared/src/transferSkillGovernance';
 import type { GoalActivity, GoalSession } from '../../../shared/src/models';
+import { normalizeCoachAnswerMode } from '../../../shared/src/models';
+import {
+  extractHumanCentricSnapshotState,
+  mergeCanonicalUserProfile,
+} from '../../../shared/src/snapshotMapper';
 import {
   normalizePlanRuntimeRecovery,
   normalizePlanRuntimeResumeState,
@@ -248,7 +252,6 @@ export function createDefaultBootstrapData(
         dueReviews: [],
         teachingObservations: [],
         memoryEvidence: [],
-        memoryShareGrants: [],
         workspace: {},
       },
       workspaceTrainingState: undefined,
@@ -424,7 +427,7 @@ export function mergeSessionMessage(
   const currentWorkspaceId =
     current.workspaceTrainingState?.workspaceId ?? current.memory.workspace?.workspaceId;
   const mappedMemory = snapshot
-    ? mapMemory(snapshot.memory, current.memory, incomingWorkspaceId, currentWorkspaceId)
+    ? mapMemory(snapshot.memory, current.memory, incomingWorkspaceId, currentWorkspaceId, snapshot)
     : current.memory;
   const memoryWithPressureStamp =
     pressureBlocksLiveObjectMint === true ||
@@ -446,10 +449,13 @@ export function mergeSessionMessage(
           },
         }
       : mappedMemory;
+  const workspaceChanged = workspaceIdsChanged(incomingWorkspaceId, currentWorkspaceId);
   const mappedProfile = snapshot
     ? applyWorkspaceProfileHints(
-        mapProfile(snapshot.profile, current.profile),
+        mapProfile(snapshot.profile, current.profile, workspaceChanged),
         memoryWithPressureStamp.workspace,
+        memoryWithPressureStamp,
+        workspaceChanged,
       )
     : current.profile;
   const memoryEvidence =
@@ -490,6 +496,12 @@ export function mergeSessionMessage(
       ? mapWorkspaceTrainingState(snapshot.memory, current.workspaceTrainingState)
       : current.workspaceTrainingState,
     profile: mappedProfile,
+    ...(memoryWithPressureStamp.globalUserProfile
+      ? { globalUserProfile: memoryWithPressureStamp.globalUserProfile }
+      : {}),
+    ...(memoryWithPressureStamp.userRelationshipMaturity
+      ? { userRelationshipMaturity: memoryWithPressureStamp.userRelationshipMaturity }
+      : {}),
     stageMaterials: mapStageMaterials(snapshot, current, incomingWorkspaceId, currentWorkspaceId),
     plan: snapshot
       ? mapPlan(snapshot.plan, current.plan, incomingWorkspaceId, currentWorkspaceId)
@@ -971,7 +983,13 @@ export function mergeMemorySummary(
     asString(asRecord(memoryRecord?.workspace)?.workspaceId);
   const currentWorkspaceId =
     current.workspaceTrainingState?.workspaceId ?? current.memory.workspace?.workspaceId;
-  const mappedMemory = mapMemory(memoryRecord, current.memory, incomingWorkspaceId, currentWorkspaceId);
+  const mappedMemory = mapMemory(
+    memoryRecord,
+    current.memory,
+    incomingWorkspaceId,
+    currentWorkspaceId,
+    snapshot,
+  );
   const scopedWorkspaceFacts = applyRecoveryScopeToWorkspace(
     mappedMemory.workspace,
     recoveryScopeFromProvider(incomingWorkspaceId, current.providerConfig),
@@ -983,9 +1001,12 @@ export function mergeMemorySummary(
       asRecord(payload)?.plan_runtime_status ??
       asRecord(payload)?.planRuntimeStatus,
   );
+  const workspaceChanged = workspaceIdsChanged(incomingWorkspaceId, currentWorkspaceId);
   const mappedProfile = applyWorkspaceProfileHints(
-    mapProfile(snapshot?.profile, current.profile),
+    mapProfile(snapshot?.profile, current.profile, workspaceChanged),
     mappedMemory.workspace,
+    mappedMemory,
+    workspaceChanged,
   );
   const planExplicitlyNull =
     Boolean(snapshot) &&
@@ -1027,6 +1048,12 @@ export function mergeMemorySummary(
       currentWorkspaceId,
     ),
     profile: mappedProfile,
+    ...(mappedMemory.globalUserProfile
+      ? { globalUserProfile: mappedMemory.globalUserProfile }
+      : {}),
+    ...(mappedMemory.userRelationshipMaturity
+      ? { userRelationshipMaturity: mappedMemory.userRelationshipMaturity }
+      : {}),
     plan: mappedPlan,
     stageMaterials: mapStageMaterials(snapshot, current, incomingWorkspaceId, currentWorkspaceId),
     globalPlan: mapGlobalPlan(
@@ -1879,45 +1906,60 @@ function workspaceName(workspace: WorkspaceSnapshot): string {
   return path.posix.basename(normalized) || workspace.workspaceFolder;
 }
 
-function mapProfile(value: unknown, fallback: UserProfileView): UserProfileView {
+function mapProfile(
+  value: unknown,
+  fallback: UserProfileView,
+  workspaceChanged = false,
+): UserProfileView {
   const record = asRecord(value);
   const workspaceRecord = asRecord(record?.workspace);
+  const scopedFallback = workspaceChanged
+    ? {
+        ...fallback,
+        focusAreas: [],
+        projectContext: undefined,
+        targetProject: undefined,
+        preferredRhythm: undefined,
+        preferredLearningMode: undefined,
+        onboardingRequest: undefined,
+      }
+    : fallback;
   if (!record) {
-    return fallback;
+    return scopedFallback;
   }
   const goals =
     asStringArray(record.long_term_goals) ??
-    (asString(record.long_term_goal) ? [asString(record.long_term_goal)!] : fallback.goals);
-  const preferredStyle = asString(record.teaching_style) ?? fallback.preferredStyle;
-  const answerPolicy = toAnswerPolicy(asString(record.answer_policy));
+    (asString(record.long_term_goal) ? [asString(record.long_term_goal)!] : scopedFallback.goals);
+  const preferredStyle = asString(record.teaching_style) ?? scopedFallback.preferredStyle;
+  const answerPolicy = toAnswerPolicy(asString(record.answer_policy), scopedFallback.answerPolicy);
   const learnerName =
     asString(workspaceRecord?.learner_name) ??
     asString(workspaceRecord?.learnerName) ??
-    fallback.learnerName;
+    scopedFallback.learnerName;
   const projectContext =
     asString(workspaceRecord?.project_context) ??
     asString(workspaceRecord?.projectContext) ??
-    fallback.projectContext;
+    scopedFallback.projectContext;
   return {
     learnerName,
     goals,
-    weeklyHours: asNumber(record.weekly_hours) ?? fallback.weeklyHours,
+    weeklyHours: asNumber(record.weekly_hours) ?? scopedFallback.weeklyHours,
     preferredStyle,
     answerPolicy,
-    focusAreas: asStringArray(record.preferred_libraries) ?? fallback.focusAreas,
-    targetProject: asString(record.target_project) ?? projectContext ?? fallback.targetProject,
+    focusAreas: asStringArray(record.preferred_libraries) ?? scopedFallback.focusAreas,
+    targetProject: asString(record.target_project) ?? projectContext ?? scopedFallback.targetProject,
     preferredRhythm:
       asString(workspaceRecord?.preferred_rhythm) ??
       asString(workspaceRecord?.preferredRhythm) ??
-      fallback.preferredRhythm,
+      scopedFallback.preferredRhythm,
     preferredLearningMode:
       asString(workspaceRecord?.preferred_learning_mode) ??
       asString(workspaceRecord?.preferredLearningMode) ??
-      fallback.preferredLearningMode,
+      scopedFallback.preferredLearningMode,
     onboardingRequest:
       asString(workspaceRecord?.onboarding_request) ??
       asString(workspaceRecord?.onboardingRequest) ??
-      fallback.onboardingRequest,
+      scopedFallback.onboardingRequest,
     projectContext,
   };
 }
@@ -1925,32 +1967,20 @@ function mapProfile(value: unknown, fallback: UserProfileView): UserProfileView 
 function applyWorkspaceProfileHints(
   profile: UserProfileView,
   workspace: BootstrapData['memory']['workspace'],
+  memory?: Pick<
+    BootstrapData['memory'],
+    'globalUserProfile' | 'projectProfileOverride'
+  >,
+  workspaceChanged = false,
 ): UserProfileView {
-  if (!workspace) {
-    return profile;
-  }
-  const scopedWorkspace = Boolean(workspace.workspaceId);
-  return {
-    ...profile,
-    learnerName: scopedWorkspace
-      ? workspace.learnerName ?? ''
-      : workspace.learnerName ?? profile.learnerName,
-    targetProject: scopedWorkspace
-      ? workspace.projectContext
-      : profile.targetProject ?? workspace.projectContext ?? profile.targetProject,
-    preferredRhythm: scopedWorkspace
-      ? workspace.preferredRhythm
-      : workspace.preferredRhythm ?? profile.preferredRhythm,
-    preferredLearningMode: scopedWorkspace
-      ? workspace.preferredLearningMode
-      : workspace.preferredLearningMode ?? profile.preferredLearningMode,
-    onboardingRequest: scopedWorkspace
-      ? workspace.onboardingRequest
-      : workspace.onboardingRequest ?? profile.onboardingRequest,
-    projectContext: scopedWorkspace
-      ? workspace.projectContext
-      : workspace.projectContext ?? profile.projectContext,
-  };
+  return mergeCanonicalUserProfile({
+    snapshotProfile: profile,
+    globalUserProfile: memory?.globalUserProfile,
+    projectOverride: memory?.projectProfileOverride,
+    memoryWorkspace: workspace,
+    fallback: profile,
+    workspaceChanged,
+  });
 }
 
 function mapStageMaterials(
@@ -2732,14 +2762,12 @@ function applyLeftoverNotLiveTaskGuideFocus<
     runtimeCurrentStep: patch.planRuntimeStatus.currentStep,
     transfer: patch.workspaceTrainingState?.latestTransferState,
   });
-  const settingsProfileRhythmNotLive = !preserveSessionHistory && leftoverSettingsProfileRhythmIsNotLive({
-    recovered: true,
-    runtimeCurrentStep: patch.planRuntimeStatus.currentStep,
-  });
-  const settingsLearnerProjectOnboardingNotLive = !preserveSessionHistory && leftoverSettingsLearnerProjectOnboardingIsNotLive({
-    recovered: true,
-    runtimeCurrentStep: patch.planRuntimeStatus.currentStep,
-  });
+  const settingsProfileRhythmNotLive =
+    !preserveSessionHistory &&
+    leftoverSettingsProfileRhythmIsNotLive({
+      recovered: true,
+      runtimeCurrentStep: patch.planRuntimeStatus.currentStep,
+    });
   const mintingSuggestedActionsNotLive = leftoverMintingSuggestedActionsAreNotLive({
     recovered: true,
     runtimeCurrentStep: patch.planRuntimeStatus.currentStep,
@@ -2916,19 +2944,11 @@ function applyLeftoverNotLiveTaskGuideFocus<
             : patch.workspaceTrainingState.trainingEventLedger,
         }
       : patch.workspaceTrainingState,
-    profile: (settingsProfileRhythmNotLive || settingsLearnerProjectOnboardingNotLive) && patch.profile
+    profile: settingsProfileRhythmNotLive && patch.profile
       ? {
           ...patch.profile,
-          preferredRhythm: settingsProfileRhythmNotLive ? undefined : patch.profile.preferredRhythm,
-          preferredLearningMode: settingsProfileRhythmNotLive
-            ? undefined
-            : patch.profile.preferredLearningMode,
-          learnerName: settingsLearnerProjectOnboardingNotLive ? undefined : patch.profile.learnerName,
-          targetProject: settingsLearnerProjectOnboardingNotLive ? undefined : patch.profile.targetProject,
-          onboardingRequest: settingsLearnerProjectOnboardingNotLive
-            ? undefined
-            : patch.profile.onboardingRequest,
-          projectContext: settingsLearnerProjectOnboardingNotLive ? undefined : patch.profile.projectContext,
+          preferredRhythm: undefined,
+          preferredLearningMode: undefined,
         }
       : patch.profile,
     memory: patch.memory
@@ -2954,18 +2974,6 @@ function applyLeftoverNotLiveTaskGuideFocus<
                 preferredLearningMode: settingsProfileRhythmNotLive
                   ? undefined
                   : patch.memory.workspace.preferredLearningMode,
-                coachDefaults: settingsProfileRhythmNotLive
-                  ? undefined
-                  : patch.memory.workspace.coachDefaults,
-                learnerName: settingsLearnerProjectOnboardingNotLive
-                  ? undefined
-                  : patch.memory.workspace.learnerName,
-                projectContext: settingsLearnerProjectOnboardingNotLive
-                  ? undefined
-                  : patch.memory.workspace.projectContext,
-                onboardingRequest: settingsLearnerProjectOnboardingNotLive
-                  ? undefined
-                  : patch.memory.workspace.onboardingRequest,
                 latestStreamingCheckpoint:
                   streamingCheckpointNotLive && !patch.streamingState?.isStreaming
                     ? undefined
@@ -3672,11 +3680,30 @@ function mapMemory(
   fallback: BootstrapData['memory'],
   incomingWorkspaceId?: string,
   previousWorkspaceId?: string,
+  snapshotRecord?: UnknownRecord,
 ): BootstrapData['memory'] {
   const record = asRecord(value);
+  const humanCentricFallback = {
+    globalUserProfile: fallback.globalUserProfile,
+    projectProfileOverride: fallback.projectProfileOverride,
+    personalMemoryItems: fallback.personalMemoryItems,
+    userRelationshipMaturity: fallback.userRelationshipMaturity,
+    identityFiles: fallback.identityFiles,
+    globalMemory: fallback.globalMemory,
+  };
   if (!record) {
-    return fallback;
+    const topHumanCentric = extractHumanCentricSnapshotState(
+      snapshotRecord,
+      undefined,
+      humanCentricFallback,
+    );
+    return { ...fallback, ...topHumanCentric };
   }
+  const humanCentric = extractHumanCentricSnapshotState(
+    snapshotRecord,
+    record,
+    humanCentricFallback,
+  );
   const workspaceChanged = workspaceIdsChanged(incomingWorkspaceId, previousWorkspaceId);
   const reflections = asStringArray(record.reflections);
   const recentWins =
@@ -3744,10 +3771,6 @@ function mapMemory(
       previousWorkspaceId,
     ),
     memoryEvidence: asStringArray(record.memory_evidence) ?? fallback.memoryEvidence,
-    memoryShareGrants: mapMemoryShareGrants(
-      record.memory_share_grants ?? record.memoryShareGrants,
-      fallback.memoryShareGrants,
-    ),
     evidenceQueue: mapEvidenceQueue(
       record.evidence_queue ?? record.evidenceQueue,
       fallback.evidenceQueue,
@@ -3793,6 +3816,7 @@ function mapMemory(
       ),
       workspaceChanged ? undefined : fallback.workspaceUnderstanding,
     ),
+    ...humanCentric,
     workspace: mapMemoryWorkspace(record.workspace, fallback.workspace),
   };
 }
@@ -4127,35 +4151,6 @@ export function mapWorkspaceAuthority(
     trashRoot,
     nextSafeAction,
   };
-}
-
-function mapMemoryShareGrants(
-  value: unknown,
-  fallback: NonNullable<BootstrapData['memory']['memoryShareGrants']> | undefined,
-): NonNullable<BootstrapData['memory']['memoryShareGrants']> {
-  const records = asRecordArray(value);
-  if (!records) {
-    return fallback ?? [];
-  }
-
-  return records.flatMap((record) => {
-    const sourceWorkspaceId = asString(record.source_workspace_id ?? record.sourceWorkspaceId);
-    const targetWorkspaceId = asString(record.target_workspace_id ?? record.targetWorkspaceId);
-    const categories = (asStringArray(record.categories ?? record.capabilities) ?? []).filter(
-      (category): category is 'preferences' | 'mastery' =>
-        category === 'preferences' || category === 'mastery',
-    );
-    if (!sourceWorkspaceId || !targetWorkspaceId || categories.length === 0) {
-      return [];
-    }
-    return [{
-      sourceWorkspaceId,
-      targetWorkspaceId,
-      categories,
-      createdAt: asString(record.created_at ?? record.createdAt),
-      updatedAt: asString(record.updated_at ?? record.updatedAt),
-    }];
-  });
 }
 
 function mapEvidenceQueue(
@@ -7410,20 +7405,11 @@ function toSuggestedAction(value: string | undefined): SuggestedActionView['acti
   return undefined;
 }
 
-function toAnswerPolicy(value: string | undefined): UserProfileView['answerPolicy'] {
-  if (value === 'auto') {
-    return 'auto';
-  }
-  if (value === 'direct') {
-    return 'direct';
-  }
-  if (value === 'balanced') {
-    return 'balanced';
-  }
-  if (value === 'coach-first') {
-    return 'coach-first';
-  }
-  return 'auto';
+function toAnswerPolicy(
+  value: string | undefined,
+  fallback?: UserProfileView['answerPolicy'],
+): UserProfileView['answerPolicy'] {
+  return normalizeCoachAnswerMode(value, fallback);
 }
 
 function toComposerLanguage(value: string | undefined): ComposerLanguage | undefined {

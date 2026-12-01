@@ -1,4 +1,3 @@
-import { MemorySharingPanel } from "../MemorySharingPanel";
 import {
   ChoiceList,
   SimpleInfoRow,
@@ -10,8 +9,8 @@ import { LANGUAGE_LABELS, SUPPORTED_LANGUAGES } from "../../../../../../shared/s
 import { ActionButton } from "../../common";
 import { ReloadIcon } from "../../icons/inline";
 import { SettingsSkillsIcon } from "../../icons/navigation/settingsNav";
+import { IdentityAndMemoryPanel } from "../IdentityAndMemoryPanel";
 import {
-  memoryShareSourceLabel,
   settingsPhrase
 } from "../coachSettingsHelpers";
 import { settingsText } from "../settingsText";
@@ -98,7 +97,7 @@ export function TeachingSettingsSection({ controller }: { controller: CoachSetti
                 </div>
               </div>
 
-
+              <IdentityAndMemoryPanel controller={controller} />
 
           </div>
     </>
@@ -122,8 +121,6 @@ export function PreferencesSettingsSection({
     nextReviewDue,
     onResetDefaults,
     backendConnectionState,
-    memoryShareGrants,
-    personalAccountTrusted,
     telemetryOptIn,
     themePreference,
     learningSurfaceAlignment,
@@ -132,9 +129,6 @@ export function PreferencesSettingsSection({
     onLearningSurfaceAlignmentChange,
     onLanguageChange,
     onCoachDefaultsChange,
-    onGrantMemoryShare,
-    onRevokeMemoryShare,
-    onSetPersonalAccountTrust,
     onTelemetryOptInChange,
     onTelemetryStatusRefresh,
     onRefreshMemory,
@@ -147,8 +141,6 @@ export function PreferencesSettingsSection({
     reviewCadence,
     reviewReminderMode,
     workspaceMemoryToggles,
-    canManageMemoryShares,
-    memorySharingSummary,
     localizedCoachStateText,
     memoryScopeRuntimeSummary,
     reviewCadenceItems,
@@ -329,18 +321,6 @@ export function PreferencesSettingsSection({
               </div>
             </section>
           </div>
-
-          <MemorySharingPanel
-            copy={copy}
-            canManageMemoryShares={canManageMemoryShares}
-            memorySharingSummary={memorySharingSummary}
-            memoryShareGrants={memoryShareGrants}
-            memoryShareSourceLabel={memoryShareSourceLabel}
-            personalAccountTrusted={personalAccountTrusted === true}
-            onSetPersonalAccountTrust={onSetPersonalAccountTrust}
-            onGrantMemoryShare={onGrantMemoryShare}
-            onRevokeMemoryShare={onRevokeMemoryShare}
-          />
 
           <TelemetryOptInPanel
             language={language}

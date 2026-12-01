@@ -10,7 +10,6 @@ import { reviewConceptLabel } from "../lib/reviewLabel";
 
 import {
   formalCardIsLiveRuntimeIdentity,
-  leftoverTrainingFocusChromeIsNotLive,
   liveTrainingCoachSummary,
   liveTrainingNextChallengeTitle,
   liveTrainingTargetSkill,
@@ -94,7 +93,6 @@ export function useTrainingWorkbenchDerivedState(ctx: WorkbenchCtxAfterE3) {
     recoveredRuntime,
     leftoverChromeIdentity,
     independentTrainingSelectionLive,
-    leftoverTrainingHandoffChromeNotLive,
     resolvedCoachSummary,
     runtimeWhyNow,
     runtimeVerifyItems,
@@ -274,11 +272,9 @@ export function useTrainingWorkbenchDerivedState(ctx: WorkbenchCtxAfterE3) {
     taskTitle: data.task.title,
     cardTitle: pickFirstText(
       trainingRestoreForeground ? selectedTrainingCardCandidate?.title : undefined,
-      leftoverTrainingHandoffChromeNotLive ? undefined : trainingState?.selectedCardTitle,
-      leftoverTrainingHandoffChromeNotLive ? undefined : selectedTrainingRouteCard?.title,
-      leftoverTrainingHandoffChromeNotLive && !trainingRestoreForeground
-        ? undefined
-        : selectedTrainingCardCandidate?.title,
+      trainingState?.selectedCardTitle,
+      selectedTrainingRouteCard?.title,
+      selectedTrainingCardCandidate?.title,
     ),
   });
   const trainingLearningSubtype = resolveTrainingLearningSubtype(
@@ -312,14 +308,9 @@ export function useTrainingWorkbenchDerivedState(ctx: WorkbenchCtxAfterE3) {
   const trainingScenario = pickFirstText(
     selectedTrainingCardCandidate?.scenario,
     selectedTrainingRouteCard?.scenario,
-    leftoverTrainingHandoffChromeNotLive
-      ? undefined
-      : trainingState?.latestTrainingNextHop?.summary,
+    trainingState?.latestTrainingNextHop?.summary,
   );
   const coachTrainingInlineAction = useMemo(() => {
-    if (leftoverTrainingHandoffChromeNotLive) {
-      return null;
-    }
     const selectedCardId = activeTrainingCardId;
     if (!selectedCardId) {
       return null;
@@ -330,12 +321,10 @@ export function useTrainingWorkbenchDerivedState(ctx: WorkbenchCtxAfterE3) {
     }
     const rationale = pickFirstText(
       trainingRestoreForeground ? selectedTrainingCardCandidate?.whyNow : undefined,
-      leftoverTrainingHandoffChromeNotLive
-        ? undefined
-        : trainingState?.activeTrainingCardRouting?.whyThisCard,
+      trainingState?.activeTrainingCardRouting?.whyThisCard,
       trainingRestoreForeground ? undefined : trainingLedgerEntry?.candidateWhyNow,
-      leftoverTrainingHandoffChromeNotLive ? undefined : selectedTrainingCardCandidate?.whyNow,
-      leftoverTrainingHandoffChromeNotLive ? undefined : selectedTrainingRouteCard?.deliverable,
+      selectedTrainingCardCandidate?.whyNow,
+      selectedTrainingRouteCard?.deliverable,
     );
     return {
       label: t.trainingOpenCurrentCard,
@@ -343,7 +332,6 @@ export function useTrainingWorkbenchDerivedState(ctx: WorkbenchCtxAfterE3) {
     };
   }, [
     activeTrainingCardId,
-    leftoverTrainingHandoffChromeNotLive,
     selectedTrainingRouteCard?.cardId,
     selectedTrainingCardCandidate?.title,
     selectedTrainingCardCandidate?.whyNow,
@@ -468,11 +456,9 @@ export function useTrainingWorkbenchDerivedState(ctx: WorkbenchCtxAfterE3) {
     selectedTrainingCardCandidate?.reflectionPrompt,
     selectedTrainingRouteCard?.reflectionPrompt,
   );
-  const trainingWhyThisCard = leftoverTrainingHandoffChromeNotLive
-    ? undefined
-    : pickFirstText(
-        trainingState?.activeTrainingCardRouting?.whyThisCard,
-        trainingLedgerEntry?.whyThisCard,
+  const trainingWhyThisCard = pickFirstText(
+    trainingState?.activeTrainingCardRouting?.whyThisCard,
+    trainingLedgerEntry?.whyThisCard,
       );
   const trainingDeliverable = pickFirstText(
     selectedTrainingCardCandidate?.deliverable,
@@ -508,18 +494,13 @@ export function useTrainingWorkbenchDerivedState(ctx: WorkbenchCtxAfterE3) {
         ]);
   const authoritativeVerifyItems =
     cardScopedVerifyItems.length > 0 ? cardScopedVerifyItems : contextualTrainingVerifyItems;
-  const trainingCardWhy = leftoverTrainingHandoffChromeNotLive
-    ? pickFirstText(
-        runtimeWhyNow,
-        recoveredRuntime ? recoveredDisplayFacts.whyNow : undefined,
-      )
-    : pickFirstText(
-        trainingWhyThisCard,
-        selectedTrainingCardCandidate?.whyNow,
-        trainingState?.latestTrainingNextHop?.whyNow,
-        runtimeWhyNow,
-        recoveredRuntime ? recoveredDisplayFacts.whyNow : undefined,
-      );
+  const trainingCardWhy = pickFirstText(
+    trainingWhyThisCard,
+    selectedTrainingCardCandidate?.whyNow,
+    trainingState?.latestTrainingNextHop?.whyNow,
+    runtimeWhyNow,
+    recoveredRuntime ? recoveredDisplayFacts.whyNow : undefined,
+  );
   const liveTrainingWhy = liveTrainingWhyNow({
     ...formalPlanIdentity,
     taskTitle: data.task.title,
@@ -581,47 +562,39 @@ export function useTrainingWorkbenchDerivedState(ctx: WorkbenchCtxAfterE3) {
     nextHopSummary: trainingState?.latestTrainingNextHop?.summary,
     nextHopWhyNow: trainingState?.latestTrainingNextHop?.whyNow,
   });
-  const trainingReturnWithText = leftoverTrainingHandoffChromeNotLive
-    ? undefined
-    : pickFirstText(
-        liveTrainingHandoffChrome.returnWith,
-        selectedTrainingCardCandidate?.returnWith,
-        selectedTrainingRouteCard?.returnWith,
-        trainingState?.latestTrainingHandoff?.returnWith,
-      );
-  const trainingNextAfterCompletionText = leftoverTrainingHandoffChromeNotLive
-    ? undefined
-    : pickFirstText(
-        liveTrainingHandoffChrome.nextAfterCompletion,
-        liveTrainingHandoffChrome.nextHopNextAfterCompletion,
-        liveTrainingHandoffChrome.routingNextAfterCompletion,
-        selectedTrainingCardCandidate?.nextAfterCompletion,
-        selectedTrainingRouteCard?.nextAfterCompletion,
-        trainingState?.activeTrainingCardRouting?.nextAfterCompletion,
-        trainingState?.latestTrainingHandoff?.nextAfterCompletion,
-        trainingState?.latestTrainingNextHop?.nextAfterCompletion,
-      );
-  const trainingFallbackActionText = leftoverTrainingHandoffChromeNotLive
-    ? undefined
-    : pickFirstText(
-        liveTrainingHandoffChrome.fallbackAction,
-        liveTrainingHandoffChrome.nextHopFallbackAction,
-        liveTrainingHandoffChrome.routingFallbackAction,
-        trainingState?.activeTrainingCardRouting?.fallbackAction,
-        trainingState?.latestTrainingHandoff?.fallbackAction,
-        trainingState?.latestTrainingNextHop?.fallbackAction,
-        selectedTrainingCardCandidate?.stuckRecovery,
-        selectedTrainingRouteCard?.stuckRecovery,
-      );
-  const trainingSuccessSignal = leftoverTrainingHandoffChromeNotLive
-    ? undefined
-    : pickFirstText(
-        liveTrainingHandoffChrome.successSignal,
-        trainingState?.latestTrainingHandoff?.successSignal,
-        selectedTrainingCardCandidate?.successSignal,
-        selectedTrainingRouteCard?.successSignal,
-        trainingLedgerEntry?.successSignal,
-      );
+  const trainingReturnWithText = pickFirstText(
+    liveTrainingHandoffChrome.returnWith,
+    selectedTrainingCardCandidate?.returnWith,
+    selectedTrainingRouteCard?.returnWith,
+    trainingState?.latestTrainingHandoff?.returnWith,
+  );
+  const trainingNextAfterCompletionText = pickFirstText(
+    liveTrainingHandoffChrome.nextAfterCompletion,
+    liveTrainingHandoffChrome.nextHopNextAfterCompletion,
+    liveTrainingHandoffChrome.routingNextAfterCompletion,
+    selectedTrainingCardCandidate?.nextAfterCompletion,
+    selectedTrainingRouteCard?.nextAfterCompletion,
+    trainingState?.activeTrainingCardRouting?.nextAfterCompletion,
+    trainingState?.latestTrainingHandoff?.nextAfterCompletion,
+    trainingState?.latestTrainingNextHop?.nextAfterCompletion,
+  );
+  const trainingFallbackActionText = pickFirstText(
+    liveTrainingHandoffChrome.fallbackAction,
+    liveTrainingHandoffChrome.nextHopFallbackAction,
+    liveTrainingHandoffChrome.routingFallbackAction,
+    trainingState?.activeTrainingCardRouting?.fallbackAction,
+    trainingState?.latestTrainingHandoff?.fallbackAction,
+    trainingState?.latestTrainingNextHop?.fallbackAction,
+    selectedTrainingCardCandidate?.stuckRecovery,
+    selectedTrainingRouteCard?.stuckRecovery,
+  );
+  const trainingSuccessSignal = pickFirstText(
+    liveTrainingHandoffChrome.successSignal,
+    trainingState?.latestTrainingHandoff?.successSignal,
+    selectedTrainingCardCandidate?.successSignal,
+    selectedTrainingRouteCard?.successSignal,
+    trainingLedgerEntry?.successSignal,
+  );
   const authoritativeDueReviews =
     trainingState?.dueReviews?.length ? trainingState.dueReviews : data.memory.dueReviews;
   const trainingReviewItems = useMemo<TrainingReviewItem[]>(
@@ -726,13 +699,11 @@ export function useTrainingWorkbenchDerivedState(ctx: WorkbenchCtxAfterE3) {
   const normalizedTrainingHandoffStatus = trainingExecutionState.handoffStatus;
   const normalizedTrainingNextHopStatus = trainingExecutionState.nextHopStatus;
   const trainingHandoffReflectionRequired =
-    !leftoverTrainingHandoffChromeNotLive &&
-    (normalizedTrainingHandoffStatus === "needs_reflection" ||
-      normalizedTrainingNextHopStatus === "reflection_required");
+    normalizedTrainingHandoffStatus === "needs_reflection" ||
+    normalizedTrainingNextHopStatus === "reflection_required";
   const trainingHandoffReturnRequired =
-    !leftoverTrainingHandoffChromeNotLive &&
-    (normalizedTrainingHandoffStatus === "ready_to_return" ||
-      normalizedTrainingNextHopStatus === "return_required");
+    normalizedTrainingHandoffStatus === "ready_to_return" ||
+    normalizedTrainingNextHopStatus === "return_required";
   const trainingHandoffId = trainingState?.latestTrainingHandoff?.handoffId?.trim();
   const trainingOutcomeCard: TrainingSummaryCard | undefined = trainingRestoreReplacesSelectedCard
     ? undefined
@@ -798,7 +769,6 @@ export function useTrainingWorkbenchDerivedState(ctx: WorkbenchCtxAfterE3) {
     return undefined;
     })();
   const trainingNextHopCard: TrainingSummaryCard | undefined =
-    leftoverTrainingHandoffChromeNotLive ||
     trainingRestoreReplacesSelectedCard ||
     !trainingState?.latestTrainingNextHop
       ? undefined
@@ -818,18 +788,10 @@ export function useTrainingWorkbenchDerivedState(ctx: WorkbenchCtxAfterE3) {
             liveTrainingHandoffChrome.nextHopReturnSummary,
             liveTrainingHandoffChrome.nextHopNextAfterCompletion,
             liveTrainingHandoffChrome.nextHopHandoffSummary,
-            leftoverTrainingHandoffChromeNotLive
-              ? undefined
-              : trainingState.latestTrainingNextHop.summary,
-            leftoverTrainingHandoffChromeNotLive
-              ? undefined
-              : trainingState.latestTrainingNextHop.whyNow,
-            leftoverTrainingHandoffChromeNotLive
-              ? undefined
-              : trainingState.latestTrainingNextHop.returnSummary,
-            leftoverTrainingHandoffChromeNotLive
-              ? undefined
-              : trainingState.latestTrainingNextHop.nextAfterCompletion,
+            trainingState.latestTrainingNextHop.summary,
+            trainingState.latestTrainingNextHop.whyNow,
+            trainingState.latestTrainingNextHop.returnSummary,
+            trainingState.latestTrainingNextHop.nextAfterCompletion,
           ),
           meta: joinInlineMeta([
             localizeTrainingNextHopLabel(
@@ -861,9 +823,6 @@ export function useTrainingWorkbenchDerivedState(ctx: WorkbenchCtxAfterE3) {
   const trainingComposerPhase = trainingExecutionState.composerPhase;
   const trainingComposerStudyMode =
     trainingCardType === "practice" && trainingComposerPhase === "learn";
-  const leftoverTrainingFocusChromeNotLive = leftoverTrainingFocusChromeIsNotLive(
-    leftoverChromeIdentity,
-  );
   const liveTrainingFocusChrome = preferRecoveredTrainingFocusChrome({
     ...leftoverChromeIdentity,
     teachingDecisionFocusArea: data.teachingDecision?.focusArea,
@@ -874,15 +833,13 @@ export function useTrainingWorkbenchDerivedState(ctx: WorkbenchCtxAfterE3) {
       selectedTrainingRouteCard?.focusArea,
     ),
   });
-  const liveTrainingCurrentFocus = leftoverTrainingFocusChromeNotLive
-    ? liveTrainingFocus
-    : pickFirstText(
-        liveTrainingFocusChrome.latestLearningFocusArea,
-        liveTrainingFocusChrome.cardFocusArea,
-        liveTrainingFocusChrome.teachingDecisionFocusArea,
-        liveTrainingFocusChrome.learnerStateActiveFocus,
-        liveTrainingFocus,
-      );
+  const liveTrainingCurrentFocus = pickFirstText(
+    liveTrainingFocusChrome.latestLearningFocusArea,
+    liveTrainingFocusChrome.cardFocusArea,
+    liveTrainingFocusChrome.teachingDecisionFocusArea,
+    liveTrainingFocusChrome.learnerStateActiveFocus,
+    liveTrainingFocus,
+  );
   const trainingCoachBridge = useMemo(
     () =>
       buildTrainingCoachBridge({
@@ -894,20 +851,18 @@ export function useTrainingWorkbenchDerivedState(ctx: WorkbenchCtxAfterE3) {
         cardTitle: visibleTrainingCardTitle,
         learnerDeliverables: trainingDeliverables,
         verificationSteps: authoritativeVerifyItems,
-        successSignal: leftoverTrainingHandoffChromeNotLive
-          ? undefined
-          : ((trainingRestoreReplacesSelectedCard
-              ? undefined
-              : liveTrainingHandoffChrome.successSignal) ??
-            selectedTrainingCardCandidate?.successSignal ??
-            selectedTrainingRouteCard?.successSignal),
-        returnWith: leftoverTrainingHandoffChromeNotLive
-          ? undefined
-          : ((trainingRestoreReplacesSelectedCard
-              ? undefined
-              : liveTrainingHandoffChrome.returnWith) ??
-            selectedTrainingCardCandidate?.returnWith ??
-            selectedTrainingRouteCard?.returnWith),
+        successSignal:
+          (trainingRestoreReplacesSelectedCard
+            ? undefined
+            : liveTrainingHandoffChrome.successSignal) ??
+          selectedTrainingCardCandidate?.successSignal ??
+          selectedTrainingRouteCard?.successSignal,
+        returnWith:
+          (trainingRestoreReplacesSelectedCard
+            ? undefined
+            : liveTrainingHandoffChrome.returnWith) ??
+          selectedTrainingCardCandidate?.returnWith ??
+          selectedTrainingRouteCard?.returnWith,
         latestVerifiedResult:
           trainingRestoreReplacesSelectedCard
             ? undefined
@@ -923,7 +878,7 @@ export function useTrainingWorkbenchDerivedState(ctx: WorkbenchCtxAfterE3) {
             ? trainingState?.latestTrainingHandoff?.reflection
             : undefined,
         latestFollowup:
-          leftoverTrainingHandoffChromeNotLive || trainingRestoreReplacesSelectedCard
+          trainingRestoreReplacesSelectedCard
             ? undefined
             : (liveTrainingHandoffChrome.followup ??
               trainingState?.latestLearningFollowup ??
@@ -932,7 +887,7 @@ export function useTrainingWorkbenchDerivedState(ctx: WorkbenchCtxAfterE3) {
           ? undefined
           : activeTrainingReviewArtifact?.summary,
         reviewBlocker:
-          leftoverTrainingHandoffChromeNotLive || trainingRestoreReplacesSelectedCard
+          trainingRestoreReplacesSelectedCard
             ? undefined
             : (liveTrainingHandoffChrome.blocker ??
               trainingState?.latestLearningBlocker ??
@@ -964,7 +919,6 @@ export function useTrainingWorkbenchDerivedState(ctx: WorkbenchCtxAfterE3) {
       activeTrainingCardId,
       activeTrainingReviewArtifact,
       authoritativeVerifyItems,
-      leftoverTrainingHandoffChromeNotLive,
       liveTrainingCurrentFocus,
       liveTrainingFocus,
       liveTrainingHandoffChrome.blocker,
@@ -1035,7 +989,7 @@ export function useTrainingWorkbenchDerivedState(ctx: WorkbenchCtxAfterE3) {
     selectedTrainingCardCandidate?.targetSkill,
     selectedTrainingRouteCard?.targetSkill,
     trainingState?.activeTrainingCardRouting?.selectedCard?.targetSkill,
-    leftoverTrainingFocusChromeNotLive ? undefined : liveTrainingFocusChrome.cardFocusArea,
+    liveTrainingFocusChrome.cardFocusArea,
   );
   const liveTrainingSkill = liveTrainingTargetSkill({
     ...formalPlanIdentity,
@@ -1065,16 +1019,12 @@ export function useTrainingWorkbenchDerivedState(ctx: WorkbenchCtxAfterE3) {
   const trainingComposerVerifyItems = authoritativeVerifyItems.slice(0, 4);
   const trainingComposerSelectedVerifyItem =
     trainingComposerVerifyItems[trainingComposerVerifyIndex] ?? trainingComposerVerifyItems[0];
-  const hasTrainingCard = leftoverTrainingHandoffChromeNotLive
-    ? false
-    : Boolean(
-        (trainingState?.selectedCardId?.trim() &&
-          (selectedTrainingCardCandidate || rawTrainingRouteCard)) ||
-          (trainingRestoreContext?.target && restoredTrainingCardCandidate),
-      );
-  const hasRenderableTrainingCard = leftoverTrainingHandoffChromeNotLive
-    ? false
-    : hasTrainingCard || Boolean(trainingState?.latestTrainingNextHop);
+  const hasTrainingCard = Boolean(
+    (trainingState?.selectedCardId?.trim() &&
+      (selectedTrainingCardCandidate || rawTrainingRouteCard)) ||
+      (trainingRestoreContext?.target && restoredTrainingCardCandidate),
+  );
+  const hasRenderableTrainingCard = hasTrainingCard || Boolean(trainingState?.latestTrainingNextHop);
   const boundTrainingCardFacts = useMemo(() => {
     const resolved = resolveBoundTrainingCardFacts({
       eligible: hasTrainingCard && syncStatus === "current" &&
@@ -1338,7 +1288,6 @@ export function useTrainingWorkbenchDerivedState(ctx: WorkbenchCtxAfterE3) {
     trainingComposerReflectReason,
     trainingComposerPhase,
     trainingComposerStudyMode,
-    leftoverTrainingFocusChromeNotLive,
     liveTrainingFocusChrome,
     liveTrainingCurrentFocus,
     trainingCoachBridge,

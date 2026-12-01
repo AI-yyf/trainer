@@ -1650,11 +1650,6 @@
     return `${match[1]}/${match[2]}`;
   }
 
-  function githubRepositoryUrl(url) {
-    const label = githubRepoLabel(url);
-    return label ? `https://github.com/${label}` : '';
-  }
-
   function detectKind(url) {
     const raw = String(url || '').trim();
     const host = String((raw.match(/^https?:\/\/([^/?#]+)/i) || [])[1] || '').toLowerCase();
@@ -2644,10 +2639,6 @@
     return Array.isArray(entries) ? entries : [];
   }
 
-  async function clearHistory() {
-    await chrome.storage.local.remove(STORAGE_KEYS.history);
-  }
-
   async function recordHistory(entry, limit) {
     const history = await loadHistory();
     const cap = Number.isFinite(limit) ? Math.max(1, Math.trunc(limit)) : LIMITS.historyStore;
@@ -2693,12 +2684,6 @@
   async function loadTargetDir() {
     const stored = await chrome.storage.local.get({ [STORAGE_KEYS.targetDir]: '' });
     return normalizeTargetDir(stored[STORAGE_KEYS.targetDir]);
-  }
-
-  async function saveTargetDir(targetDir) {
-    const value = normalizeTargetDir(targetDir);
-    await chrome.storage.local.set({ [STORAGE_KEYS.targetDir]: value });
-    return value;
   }
 
   /**
@@ -2805,7 +2790,6 @@
     normalizeKind,
     isPdfUrl,
     githubRepoLabel,
-    githubRepositoryUrl,
     detectKind,
     buildDeepLink,
     normalizeBaseUrl,
@@ -2870,7 +2854,6 @@
     clearAuth,
     clearStaleCredential,
     loadHistory,
-    clearHistory,
     recordHistory,
     loadQueue,
     saveQueue,
@@ -2879,7 +2862,6 @@
     loadWorkspaceName,
     saveWorkspaceName,
     loadTargetDir,
-    saveTargetDir,
     loadConnection,
     saveConnection,
     loadStatusCache,

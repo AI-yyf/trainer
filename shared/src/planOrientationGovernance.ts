@@ -916,16 +916,8 @@ export function leftoverSettingsProfileRhythmIsNotLive(input: {
   if (leftoverTaskGuideFocusIsNotLive(input)) {
     return true;
   }
-  // Recovered-with-step is still leftover-not-live for Settings.
-  // A recovered plan step is Plan identity, not Settings identity.
+  // Recovered-with-step is still leftover-not-live for per-workspace plan rhythm hints.
   return Boolean(input.recovered);
-}
-
-export function leftoverSettingsLearnerProjectOnboardingIsNotLive(input: {
-  recovered?: boolean;
-  runtimeCurrentStep?: string;
-}): boolean {
-  return leftoverSettingsProfileRhythmIsNotLive(input);
 }
 
 export function streakAdaptsWithoutInventingLiveObjects(input: {

@@ -14,7 +14,6 @@ import {
 
 import type { CommandContext } from '../core/commandContext';
 import { getRuntimeWorkspaceContext } from './workspaceContext';
-import { maybePromptCarryOverOnProjectSwitch } from './memoryCommands';
 import { rehydrateWorkbenchRuntime, rememberServerIssuedSession } from '../core/runtimeRehydration';
 import { resolveTrainerWorkspaceAdmission, resolveTrainerProjectsList } from '../core/trainerWorkspaceAdmission';
 import { resolveCurrentTrainerProjectPath } from '../core/trainerWorkspaceAdmission';
@@ -1943,9 +1942,6 @@ async function runSetCurrentWorkspaceProjectAdmission(
     // Rehydrate replaces the workbench bootstrap, so the carried connection
     // evidence must land after it, not before.
     await carryProviderTestAcrossProjectAdmission(context);
-    // Trusted personal account: offer once to carry mastery into the
-    // freshly adopted project instead of silently sharing.
-    await maybePromptCarryOverOnProjectSwitch(context);
   }
   const persistedAdoptionMode =
     (project as { adoptionMode?: TrainerProjectAdoptionMode } | undefined)?.adoptionMode ??

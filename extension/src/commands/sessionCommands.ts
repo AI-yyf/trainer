@@ -5,8 +5,17 @@ import type { CommandContext } from '../core/commandContext';
 import { SIDECAR_DEFAULTS } from '../core/constants';
 import { SidecarRequestAbortedError, type SSEMessage } from '../core/httpClient';
 import { recordSendFirstTokenMs } from '../core/runtimeMetrics';
-import { trainerSessionBlockReason } from '../core/runtimeRehydration';
+import {
+  ensureInitialSession,
+  trainerSessionBlockReason,
+} from '../core/runtimeRehydration';
 import { canConverseBeforeAdmission } from '../../../shared/src/conversationAdmission';
+import { normalizeUserRelationshipMaturity } from '../../../shared/src/models';
+import {
+  asRecord,
+  mergeCanonicalUserProfile,
+  normalizeGlobalUserProfile,
+} from '../../../shared/src/snapshotMapper';
 import { sameProviderRequestIdentity } from '../../../shared/src/providerConnectionIdentity';
 import {
   bumpSessionActivationGeneration,
@@ -14,7 +23,6 @@ import {
   isCurrentSessionActivation,
 } from '../core/sessionActivationFence';
 import type {
-  BootstrapData,
   CoachSettingsPayload,
   CommandExecutionResult,
   MessageAttachmentPayload,
@@ -427,104 +435,6 @@ function trainerWorkspaceSessionGate(
     ok: false,
     message: blockReason,
   };
-}
-
-type WorkspaceCoachSettings = NonNullable<BootstrapData['memory']['workspace']>;
-type WorkspaceCoachDefaults = NonNullable<WorkspaceCoachSettings['coachDefaults']>;
-
-function mergeLocalCoachSettings(
-  workspace: WorkspaceCoachSettings | undefined,
-  settings: CoachSettingsPayload | undefined,
-): WorkspaceCoachSettings {
-  const next: WorkspaceCoachSettings = { ...(workspace ?? {}) };
-  if (!settings) {
-    return next;
-  }
-
-  if (settings.responseLanguage) {
-    next.responseLanguage = settings.responseLanguage;
-  }
-  if (settings.answerMode) {
-    next.answerMode = settings.answerMode;
-  }
-  if (settings.resourceSearchMode) {
-    next.resourceSearchMode = normalizeResourceSearchMode(settings.resourceSearchMode);
-  }
-  if (settings.followCurrentFile !== undefined) {
-    next.followCurrentFile = settings.followCurrentFile;
-  }
-  if (settings.contextDetail) {
-    next.contextDetail = settings.contextDetail;
-  }
-  if (settings.includeCurrentFile !== undefined) {
-    next.includeCurrentFile = settings.includeCurrentFile;
-  }
-  if (settings.includeSelection !== undefined) {
-    next.includeSelection = settings.includeSelection;
-  }
-  if (settings.includeDiagnostics !== undefined) {
-    next.includeDiagnostics = settings.includeDiagnostics;
-  }
-  if (settings.includeRelatedFiles !== undefined) {
-    next.includeRelatedFiles = settings.includeRelatedFiles;
-  }
-
-  const incomingDefaults = settings.coachDefaults;
-  if (!incomingDefaults) {
-    return next;
-  }
-
-  const currentDefaults = next.coachDefaults ?? {};
-  const mergedDefaults: WorkspaceCoachDefaults = { ...currentDefaults };
-  let defaultsChanged = false;
-  if (incomingDefaults.memoryScope) {
-    mergedDefaults.memoryScope = incomingDefaults.memoryScope;
-    defaultsChanged = true;
-  }
-  if (incomingDefaults.workingSetMode) {
-    mergedDefaults.workingSetMode = incomingDefaults.workingSetMode;
-    defaultsChanged = true;
-  }
-  if (incomingDefaults.reviewCadence) {
-    mergedDefaults.reviewCadence = incomingDefaults.reviewCadence;
-    defaultsChanged = true;
-  }
-  if (incomingDefaults.reviewReminderMode) {
-    mergedDefaults.reviewReminderMode = incomingDefaults.reviewReminderMode;
-    defaultsChanged = true;
-  }
-
-  const incomingToggles = incomingDefaults.workspaceMemoryToggles;
-  if (incomingToggles) {
-    const mergedToggles = { ...(currentDefaults.workspaceMemoryToggles ?? {}) };
-    let togglesChanged = false;
-    if (incomingToggles.decisions !== undefined) {
-      mergedToggles.decisions = incomingToggles.decisions;
-      togglesChanged = true;
-    }
-    if (incomingToggles.patterns !== undefined) {
-      mergedToggles.patterns = incomingToggles.patterns;
-      togglesChanged = true;
-    }
-    if (incomingToggles.resources !== undefined) {
-      mergedToggles.resources = incomingToggles.resources;
-      togglesChanged = true;
-    }
-    if (togglesChanged) {
-      mergedDefaults.workspaceMemoryToggles = mergedToggles;
-      defaultsChanged = true;
-    }
-  }
-
-  if (incomingDefaults.customSkills !== undefined) {
-    mergedDefaults.customSkills = normalizeTrainerCustomSkills(incomingDefaults.customSkills);
-    defaultsChanged = true;
-  }
-
-  if (defaultsChanged) {
-    next.coachDefaults = mergedDefaults;
-  }
-  return next;
 }
 
 function providerSendGuard(
@@ -1656,11 +1566,6 @@ async function openSavedCoachTrace(context: CommandContext, content: string): Pr
 export async function resumeLatestCoachCheckpointCommand(
   context: CommandContext,
 ): Promise<CommandExecutionResult> {
-  const workspaceGate = trainerWorkspaceSessionGate(context);
-  if (workspaceGate) {
-    return workspaceGate;
-  }
-
   const scope = currentCoachCheckpointScope(context);
   if (!scope) {
     return { ok: false, message: checkpointUserMessage('noSession') };
@@ -1736,11 +1641,6 @@ export async function resumeLatestCoachCheckpointCommand(
 export async function replayLatestCoachCheckpointCommand(
   context: CommandContext,
 ): Promise<CommandExecutionResult> {
-  const workspaceGate = trainerWorkspaceSessionGate(context);
-  if (workspaceGate) {
-    return workspaceGate;
-  }
-
   const scope = currentCoachCheckpointScope(context);
   if (!scope) {
     return { ok: false, message: checkpointUserMessage('noSession') };
@@ -1912,10 +1812,14 @@ export async function sendMessageCommand(
     };
   }
 
-  const requestPath = usesSessionMessageRoute(sessionPayload) ? '/session/message' : '/turn';
+  const useSessionMessageRoute = usesSessionMessageRoute(sessionPayload);
+  const requestPath = useSessionMessageRoute ? '/session/message' : '/turn';
+  const initialSessionId =
+    context.getSessionId() ??
+    (useSessionMessageRoute ? undefined : await ensureInitialSession(context, status.port));
   const workspaceFileSnapshot = await buildWorkspaceFileSnapshot(context);
   const requestBody = {
-    session_id: context.getSessionId(),
+    session_id: initialSessionId,
     intent: sessionPayload?.intent ?? 'coach',
     intent_source: sessionPayload?.intentSource ?? 'explicit',
     formal_plan_mutation: sessionPayload?.formalPlanMutation === true,
@@ -2196,12 +2100,16 @@ export async function sendStreamMessageCommand(
     await postStreamReliabilityStatus(context, 'pending', responseLanguage);
 
     try {
-    const requestPath = usesSessionMessageRoute(streamPayload)
+    const useSessionMessageRoute = usesSessionMessageRoute(streamPayload);
+    const requestPath = useSessionMessageRoute
       ? '/session/message/stream'
       : '/turn/stream';
+    const sessionId =
+      context.getSessionId() ??
+      (useSessionMessageRoute ? undefined : await ensureInitialSession(context, status.port));
     const workspaceFileSnapshot = await buildWorkspaceFileSnapshot(context);
     const requestBody = {
-      session_id: context.getSessionId(),
+      session_id: sessionId,
       stream_id: messageId,
       intent: streamPayload.intent ?? 'coach',
       intent_source: streamPayload.intentSource ?? 'explicit',
@@ -3312,31 +3220,37 @@ export async function saveCoachSettingsCommand(
   const resourceSearchMode = settings?.resourceSearchMode
     ? normalizeResourceSearchMode(settings.resourceSearchMode)
     : undefined;
-  const workspaceGate = trainerWorkspaceSessionGate(context);
-  if (workspaceGate) {
-    const current = context.getHostState().bootstrap;
-    const localPatch: Partial<BootstrapData> = {
-      memory: {
-        ...current.memory,
-        workspace: mergeLocalCoachSettings(current.memory.workspace, settings),
-      },
-    };
-    if (settings?.teachingStyle) {
-      localPatch.profile = {
-        ...current.profile,
-        preferredStyle: settings.teachingStyle,
-      };
-    }
-    await context.patchWorkbenchData(localPatch);
-    return {
-      ok: true,
-      message: 'Coach settings stay local until the current project is admitted to Trainer.',
-    };
-  }
 
   const status = await context.sidecarManager.ensureRunning();
   if (status.lifecycle !== 'ready' || !status.port) {
     return { ok: false, message: status.detail ?? 'Sidecar is unavailable.' };
+  }
+
+  const userProfileUpdates: Record<string, unknown> = {
+    ...(settings?.teachingStyle ? { teachingStyle: settings.teachingStyle } : {}),
+    ...(settings?.answerMode ? { answerPolicy: settings.answerMode } : {}),
+    ...(settings?.responseLanguage ? { responseLanguage: settings.responseLanguage } : {}),
+    ...(settings?.coachDefaults?.customSkills !== undefined
+      ? { customSkills: settings.coachDefaults.customSkills }
+      : {}),
+  };
+
+  let userProfileResponse: Record<string, unknown> | undefined;
+  if (Object.keys(userProfileUpdates).length > 0) {
+    try {
+      const savedProfilePayload = await context.sidecarClient.putJson<unknown>(
+        status.port,
+        '/user/profile',
+        userProfileUpdates,
+      );
+      userProfileResponse = asRecord(savedProfilePayload);
+    } catch (error) {
+      context.outputChannel.appendLine(
+        `[user] failed updating /user/profile from settings/saveCoach: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
+    }
   }
 
   const response = await context.sidecarClient.postJson<unknown>(status.port, '/memory/settings', {
@@ -3355,13 +3269,40 @@ export async function saveCoachSettingsCommand(
     include_related_files: settings?.includeRelatedFiles,
   });
 
-  await context.patchWorkbenchData(
-    mergeMemorySummarySnapshot(
-      context.getHostState().bootstrap,
-      response,
-      getRuntimeWorkspaceId(context),
-    ),
+  const mergedPatch = mergeMemorySummarySnapshot(
+    context.getHostState().bootstrap,
+    response,
+    getRuntimeWorkspaceId(context),
   );
+  const savedGlobalProfile = normalizeGlobalUserProfile(userProfileResponse?.profile);
+  const savedMaturity = normalizeUserRelationshipMaturity(
+    userProfileResponse?.userRelationshipMaturity ??
+      userProfileResponse?.user_relationship_maturity,
+  );
+  if (savedGlobalProfile || savedMaturity) {
+    const baseMemory = mergedPatch.memory ?? context.getHostState().bootstrap.memory;
+    const baseProfile = mergedPatch.profile ?? context.getHostState().bootstrap.profile;
+    mergedPatch.profile = mergeCanonicalUserProfile({
+      snapshotProfile: baseProfile,
+      globalUserProfile: savedGlobalProfile ?? baseMemory.globalUserProfile,
+      projectOverride: baseMemory.projectProfileOverride,
+      memoryWorkspace: baseMemory.workspace,
+      fallback: baseProfile,
+    });
+    if (savedGlobalProfile) {
+      mergedPatch.globalUserProfile = savedGlobalProfile;
+    }
+    if (savedMaturity) {
+      mergedPatch.userRelationshipMaturity = savedMaturity;
+    }
+    mergedPatch.memory = {
+      ...baseMemory,
+      ...(savedGlobalProfile ? { globalUserProfile: savedGlobalProfile } : {}),
+      ...(savedMaturity ? { userRelationshipMaturity: savedMaturity } : {}),
+    };
+  }
+
+  await context.patchWorkbenchData(mergedPatch);
   await context.workbench.syncState();
 
   return {
@@ -3595,10 +3536,6 @@ export async function resumeProjectLaneCommand(
 export async function restartSessionCommand(
   context: CommandContext,
 ): Promise<CommandExecutionResult> {
-  const workspaceGate = trainerWorkspaceSessionGate(context);
-  if (workspaceGate) {
-    return workspaceGate;
-  }
   // A force-new chat owns the visible session. Invalidate any stored-session
   // restore or activation that started before this command.
   const activationGeneration = bumpSessionActivationGeneration(context);
@@ -3615,7 +3552,7 @@ export async function restartSessionCommand(
   const workspacePath =
     runtimeWorkspace.canonicalProjectPath ?? activeWorkspaceRoot(context) ?? getWorkspaceId(context);
   const workspaceName =
-    vscode.workspace.name ?? path.basename(workspacePath) ?? workspacePath;
+    vscode.workspace?.name ?? path.basename(workspacePath) ?? workspacePath;
   const workspaceFileSnapshot = await buildWorkspaceFileSnapshot(context);
   const response = await context.sidecarClient.postJson<unknown>(status.port, '/session/start', {
     workspace_id: runtimeWorkspace.workspaceId,
@@ -4888,10 +4825,6 @@ export async function activateCoachSessionCommand(
   }
   const activationGeneration = bumpSessionActivationGeneration(context);
   const requestedWorkspaceId = getRuntimeWorkspaceContext(context).workspaceId;
-  const workspaceGate = trainerWorkspaceSessionGate(context);
-  if (workspaceGate) {
-    return workspaceGate;
-  }
   await invalidateActiveTrainerStreams(context);
   const status = await context.sidecarManager.ensureRunning();
   if (status.lifecycle !== 'ready' || !status.port) {

@@ -112,7 +112,7 @@ const defaultPersistedState: PersistedWorkbenchState = {
   contextDetail: "balanced",
   followCurrentFile: true,
   coachDefaults: {
-    memoryScope: "project",
+    memoryScope: "personal",
     workingSetMode: "balanced",
     reviewCadence: "steady",
     reviewReminderMode: "due",
@@ -240,6 +240,9 @@ function normalizeBootstrapData(
       goals: source.profile?.goals ?? fallback.profile.goals,
       focusAreas: source.profile?.focusAreas ?? fallback.profile.focusAreas,
     },
+    globalUserProfile: source.globalUserProfile ?? fallback.globalUserProfile,
+    userRelationshipMaturity:
+      source.userRelationshipMaturity ?? fallback.userRelationshipMaturity,
     plan: {
       ...fallback.plan,
       ...(source.plan ?? {}),
@@ -270,8 +273,20 @@ function normalizeBootstrapData(
         source.memory?.lowestMasteryConcepts ?? fallback.memory.lowestMasteryConcepts,
       activeThread: source.memory?.activeThread ?? fallback.memory.activeThread,
       memoryEvidence,
-      memoryShareGrants:
-        source.memory?.memoryShareGrants ?? fallback.memory.memoryShareGrants ?? [],
+      globalUserProfile:
+        source.memory?.globalUserProfile ??
+        source.globalUserProfile ??
+        fallback.memory.globalUserProfile,
+      projectProfileOverride:
+        source.memory?.projectProfileOverride ?? fallback.memory.projectProfileOverride,
+      personalMemoryItems:
+        source.memory?.personalMemoryItems ?? fallback.memory.personalMemoryItems,
+      userRelationshipMaturity:
+        source.memory?.userRelationshipMaturity ??
+        source.userRelationshipMaturity ??
+        fallback.memory.userRelationshipMaturity,
+      identityFiles: source.memory?.identityFiles ?? fallback.memory.identityFiles,
+      globalMemory: source.memory?.globalMemory ?? fallback.memory.globalMemory,
       workspace: workspaceSettings
         ? {
             ...(fallbackWorkspaceSettings ?? {}),

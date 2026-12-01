@@ -2,13 +2,12 @@ import * as vscode from 'vscode';
 
 import type { CommandContext } from '../core/commandContext';
 import { COMMAND_IDS } from '../core/constants';
-import { trainerSessionBlockReason } from '../core/runtimeRehydration';
 import type { CommandExecutionResult } from '../core/types';
 
 export async function openWorkbenchCommand(context: CommandContext): Promise<CommandExecutionResult> {
   await context.workbench.show();
 
-  if (context.getHostState().workspace.trusted && !trainerSessionBlockReason(context)) {
+  if (context.getHostState().workspace.trusted) {
     // Kick the sidecar off but never block the panel on it: cold starts can
     // take tens of seconds and the UI is fully usable while it warms up.
     void context.sidecarManager.ensureRunning().catch((error: unknown) => {
