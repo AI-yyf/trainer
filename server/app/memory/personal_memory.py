@@ -57,6 +57,12 @@ class PersonalMemoryService:
         cleaned = str(owner_id or self.default_owner_id).strip()
         return cleaned or self.default_owner_id
 
+    def _require_active_item(self, memory_id: str, *, owner_id: str) -> PersonalMemoryItem:
+        item = self.repository.get_personal_memory_item(memory_id, owner_id=owner_id)
+        if item is None or item.status != "active":
+            raise KeyError(f"Unknown active personal memory item: {memory_id}")
+        return item
+
     def _audit(
         self,
         event_type: str,
@@ -401,9 +407,7 @@ class PersonalMemoryService:
         )
 
         if supersede_id:
-            prior = self.repository.get_personal_memory_item(supersede_id, owner_id=resolved_owner)
-            if prior is None:
-                raise KeyError(f"Unknown personal memory item: {supersede_id}")
+            prior = self._require_active_item(supersede_id, owner_id=resolved_owner)
             superseded_prior = prior.model_copy(
                 update={
                     "status": "superseded",
@@ -449,9 +453,7 @@ class PersonalMemoryService:
         actor: str = "coach",
     ) -> PersonalMemoryItem:
         resolved_owner = self._resolve_owner(owner_id)
-        current = self.repository.get_personal_memory_item(memory_id, owner_id=resolved_owner)
-        if current is None or current.status == "deleted":
-            raise KeyError(f"Unknown active personal memory item: {memory_id}")
+        current = self._require_active_item(memory_id, owner_id=resolved_owner)
         next_conf = (
             max(0.0, min(1.0, float(confidence)))
             if confidence is not None
@@ -502,9 +504,7 @@ class PersonalMemoryService:
         actor: str = "user",
     ) -> PersonalMemoryItem:
         resolved_owner = self._resolve_owner(owner_id)
-        current = self.repository.get_personal_memory_item(memory_id, owner_id=resolved_owner)
-        if current is None or current.status == "deleted":
-            raise KeyError(f"Unknown personal memory item: {memory_id}")
+        current = self._require_active_item(memory_id, owner_id=resolved_owner)
         updates: dict[str, Any] = {"updated_at": utc_now_iso()}
         if kind is not None:
             updates["kind"] = kind
@@ -559,9 +559,7 @@ class PersonalMemoryService:
         actor: str = "coach",
     ) -> tuple[PersonalMemoryItem, PersonalMemoryItem]:
         resolved_owner = self._resolve_owner(owner_id)
-        prior = self.repository.get_personal_memory_item(old_memory_id, owner_id=resolved_owner)
-        if prior is None or prior.status == "deleted":
-            raise KeyError(f"Unknown personal memory item: {old_memory_id}")
+        prior = self._require_active_item(old_memory_id, owner_id=resolved_owner)
         created = self.remember(
             kind=kind or prior.kind,
             content=content,

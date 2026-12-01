@@ -741,7 +741,18 @@ class RepositoryPersonalMemoryMixin:
                 gmem = GlobalMemory.model_validate_json(row["payload"])
             except Exception:
                 continue
-            target_owner = self._ensure_owner_for_personal_write(connection, gmem.owner_id)
+            target_owner = str(gmem.owner_id or owner_id).strip() or owner_id
+            connection.execute(
+                """
+                INSERT INTO local_owners (owner_id, payload)
+                VALUES (?, ?)
+                ON CONFLICT(owner_id) DO NOTHING
+                """,
+                (
+                    target_owner,
+                    LocalOwner(id=target_owner, displayName=target_owner).model_dump_json(),
+                ),
+            )
             for goal in gmem.long_term_goals:
                 add_goal(goal)
             for key, value in gmem.preferences.items():

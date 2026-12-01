@@ -341,9 +341,7 @@ class IdentityService:
         active_items = self.repository.list_personal_memory_items(
             resolved_owner, status="active", limit=200
         )
-        teaching_assets: list[TeachingKnowledgeAsset] = []
-        if workspace_id:
-            teaching_assets = self.repository.list_teaching_assets(workspace_id)
+        teaching_assets = self.repository.list_teaching_assets(workspace_id)
 
         user_md = self.render_user_markdown(profile, override)
         memory_md = self.render_memory_markdown(active_items)
