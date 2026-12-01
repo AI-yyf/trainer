@@ -465,65 +465,6 @@ def _capture_github_file(url: str, title_hint: str | None) -> CapturedSource | N
     return CapturedSource(kind="web", source_url=url, title=title, content=snapshot, content_encoding=None, upload_kind="markdown", tags=_capture_tags(kind="web", display_url=url, url_keys=(url,), selection=False), capture_url=normalize_capture_url(url), content_hash=compute_content_hash(snapshot), source_domain="github.com", captured_at=_utc_now_iso())
 
 
-def _capture_github_repo(
-    url: str,
-    title_hint: str | None,
-    *,
-    include_docs: bool = False,
-) -> CapturedSource:
-    repo = parse_github_repo(url)
-    if repo is None:
-        raise CaptureError(
-            "not_a_github_repo",
-            "A GitHub capture requires a repository URL: https://github.com/<owner>/<repo>.",
-            status_code=422,
-        )
-    owner, name, canonical_url = repo
-    readme_text, readme_name = _fetch_github_readme(owner, name)
-    warnings: list[str] = []
-    extra_sections: tuple[tuple[str, str], ...] = ()
-    if include_docs:
-        docs_listing = _fetch_github_docs_listing(owner, name)
-        if docs_listing:
-            extra_sections = (("Repository docs/ layout", docs_listing),)
-        else:
-            warnings.append(
-                "The repository docs/ listing could not be read; the snapshot keeps the README only."
-            )
-    title = title_hint or f"{owner}/{name}"
-    snapshot = _compose_markdown_snapshot(
-        title=title,
-        source_url=canonical_url,
-        kind="github_repo",
-        body=readme_text,
-        selection=None,
-        extra_sections=extra_sections,
-    )
-    upload_kind: Literal["markdown", "text"] = (
-        "markdown" if readme_name.lower().endswith(".md") else "text"
-    )
-    return CapturedSource(
-        kind="github_repo",
-        source_url=canonical_url,
-        title=title,
-        content=snapshot,
-        content_encoding=None,
-        upload_kind=upload_kind,
-        tags=_capture_tags(
-            kind="github_repo",
-            display_url=canonical_url,
-            url_keys=(canonical_url,),
-            selection=False,
-        ),
-        capture_url=normalize_capture_url(canonical_url),
-        content_hash=compute_content_hash(snapshot),
-        selection_present=False,
-        source_domain=_source_domain(canonical_url),
-        captured_at=_utc_now_iso(),
-        warnings=tuple(warnings),
-    )
-
-
 def _capture_source_repo(
     url: str,
     title_hint: str | None,

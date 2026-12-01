@@ -437,10 +437,3 @@ class ProjectProvisioningService:
     def _verify_structured_value(value: Any, expected_id: str, key: str = "id") -> None:
         if not isinstance(value, dict) or str(value.get(key) or "").strip() != expected_id:
             raise ProjectProvisioningIntegrityError("The managed project provisioning evidence is incomplete.")
-
-    @staticmethod
-    def _assert_same_project(provisioning: ProjectProvisioning, project_path: str) -> None:
-        if _path_key(provisioning.project_path) != _path_key(project_path):
-            raise ProjectProvisioningConflictError(
-                "This context is already associated with a different managed project."
-            )

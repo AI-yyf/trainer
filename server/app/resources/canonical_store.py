@@ -134,13 +134,6 @@ def write_canonical_artifact(
     )
 
 
-def read_canonical_markdown(workspace_root: Path, resource_id: str) -> str | None:
-    path = markdown_path_for(workspace_root, resource_id)
-    try:
-        return path.read_text(encoding="utf-8")
-    except (OSError, UnicodeDecodeError):
-        return None
-
 
 def _write_bytes_atomic(path: Path, data: bytes) -> None:
     tmp = path.with_name(f".{path.name}.tmp")

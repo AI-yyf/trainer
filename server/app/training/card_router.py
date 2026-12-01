@@ -102,11 +102,6 @@ def _has_list_content(value: list | None) -> bool:
     return bool(value and len(value) > 0)
 
 
-def _has_dict_content(value: dict | None) -> bool:
-    """Check that a dict field has non-empty content."""
-    return bool(value and len(value) > 0)
-
-
 def _topic_tokens(card: TrainingCardCandidateSnapshot) -> set[str]:
     """Build a small topic signature used to pair practice and flash cards."""
     tokens: set[str] = set()

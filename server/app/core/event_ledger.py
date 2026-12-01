@@ -242,6 +242,7 @@ class EventLedgerService:
         self._workspace_seq: dict[str, int] = {}
         self._workspace_epoch: dict[str, int] = {}
         self._lock = threading.Lock()
+        self.write_generation: int = 0
         # Persistent reads query SQLite directly so rolled-back transactions
         # never leave stale in-memory ledger entries behind.
         del hydrate_limit
@@ -249,9 +250,6 @@ class EventLedgerService:
     @property
     def has_persistent_store(self) -> bool:
         return self._store is not None
-
-    def set_workspace_resolver(self, resolver: Callable[[str], str] | None) -> None:
-        self._workspace_resolver = resolver
 
     def _canonical_workspace_id(self, workspace_id: str, project_id: str = "") -> str:
         raw = str(workspace_id or project_id or "").strip()
@@ -330,8 +328,10 @@ class EventLedgerService:
                     idempotency_key=key,
                     transaction=transaction,
                 )
-            if created and self._store is None:
-                self._entries.append(entry)
+            if created:
+                self.write_generation += 1
+                if self._store is None:
+                    self._entries.append(entry)
             if self._store is None and entry.event_type == EVENT_EVENT_REVERSED:
                 reversed_id = entry.payload_ref.get("reversed_event_id")
                 if isinstance(reversed_id, str) and reversed_id:
@@ -630,3 +630,4 @@ class EventLedgerService:
             self._reversals.clear()
             self._workspace_seq.clear()
             self._workspace_epoch.clear()
+            self.write_generation += 1

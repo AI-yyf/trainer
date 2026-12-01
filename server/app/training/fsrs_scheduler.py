@@ -237,81 +237,10 @@ class FSRSTrainerCardScheduler:
             elapsed_days=elapsed_days,
         )
 
-    def get_card_metrics(self, card_id: str) -> dict[str, Any]:
-        """Get comprehensive metrics for a card."""
-        card_state = self._card_states.get(card_id)
-        if not card_state:
-            return {}
-
-        now = _clock_now()
-        retrievability = self._scheduler.get_card_retrievability(
-            self._create_fsrs_card(card_state),
-            now,
-        )
-
-        return {
-            "card_id": card_id,
-            "concept_id": card_state.concept_id,
-            "stability": round(card_state.stability, 2),
-            "difficulty": round(card_state.difficulty, 2),
-            "interval_days": card_state.interval,
-            "ease_factor": round(card_state.ease_factor, 2),
-            "retrievability": round(max(0.0, min(1.0, retrievability)), 3),
-            "reps": card_state.reps,
-            "lapses": card_state.lapses,
-            "state": card_state.state,
-            "due": card_state.due.isoformat() if card_state.due else None,
-            "next_due": card_state.next_due_at.isoformat() if card_state.next_due_at else None,
-        }
-    
-    def get_deck_statistics(self) -> dict[str, Any]:
-        """Get overall deck statistics"""
-        now = _clock_now()
-        
-        total = len(self._card_states)
-        new_cards = sum(1 for c in self._card_states.values() if c.state == "new")
-        learning = sum(1 for c in self._card_states.values() if c.state == "learning")
-        review = sum(1 for c in self._card_states.values() if c.state == "review")
-        
-        due_now = sum(1 for c in self._card_states.values() 
-                     if c.due and c.due <= now and c.state != "new")
-        
-        avg_stability = sum(c.stability for c in self._card_states.values()) / max(total, 1)
-        retrievabilities = [
-            self._scheduler.get_card_retrievability(self._create_fsrs_card(card), now)
-            for card in self._card_states.values()
-            if card.last_reviewed_at is not None and card.stability > 0
-        ]
-        avg_retrievability = (
-            sum(retrievabilities) / len(retrievabilities) if retrievabilities else 0.0
-        )
-
-        return {
-            "deck_id": self.deck_id,
-            "total_cards": total,
-            "new_cards": new_cards,
-            "learning_cards": learning,
-            "review_cards": review,
-            "due_now": due_now,
-            "average_stability": round(avg_stability, 2),
-            "average_retrievability": round(avg_retrievability, 3),
-        }
-    
-    def delete_card(self, card_id: str) -> bool:
-        """Delete a card from the scheduler"""
-        if card_id in self._card_states:
-            del self._card_states[card_id]
-            return True
-        return False
-    
     def load_card_states(self, states: list[TrainingCardState]) -> None:
         """Load multiple card states (e.g., from database)"""
         for state in states:
             self._card_states[state.card_id] = state
-    
-    def export_card_states(self) -> list[TrainingCardState]:
-        """Export all card states (e.g., for database storage)"""
-        return list(self._card_states.values())
 
     def _create_fsrs_card(self, card_state: TrainingCardState) -> Card:
         state = self._fsrs_state_from_name(card_state.state)

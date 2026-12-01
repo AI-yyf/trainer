@@ -244,14 +244,19 @@ class PersonalMemoryService:
         workspace_id: str | None = None,
         *,
         owner_id: str | None = None,
+        global_row: GlobalUserProfile | None = None,
+        override: ProjectProfileOverride | None = None,
+        has_preloaded_override: bool = False,
     ) -> UserProfile | None:
         resolved_owner = self._resolve_owner(owner_id)
-        global_row = self.repository.get_global_user_profile(resolved_owner)
-        override = (
-            self.repository.get_project_profile_override(workspace_id)
-            if workspace_id
-            else None
-        )
+        if global_row is None:
+            global_row = self.repository.get_global_user_profile(resolved_owner)
+        if not has_preloaded_override:
+            override = (
+                self.repository.get_project_profile_override(workspace_id)
+                if workspace_id
+                else None
+            )
         legacy = self.repository.get_profile(workspace_id) if workspace_id else None
         if (
             (global_row is None or not global_row.has_meaningful_fields())
@@ -624,10 +629,12 @@ class PersonalMemoryService:
         self,
         *,
         owner_id: str | None = None,
+        profile: GlobalUserProfile | None = None,
     ) -> UserRelationshipMaturity:
         resolved_owner = self._resolve_owner(owner_id)
         stats = self.repository.count_personal_memory_stats(resolved_owner)
-        profile = self.repository.get_global_user_profile(resolved_owner)
+        if profile is None:
+            profile = self.repository.get_global_user_profile(resolved_owner)
         has_explicit_profile = bool(profile is not None and profile.has_meaningful_fields())
         active_count = stats["active_memory_count"]
         session_count = stats["session_count"]

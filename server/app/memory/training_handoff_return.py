@@ -11,7 +11,7 @@ defined elsewhere on the class.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, Callable
+from typing import TYPE_CHECKING, Any
 
 from ..core.models import EvidenceItem, TrainingCardCandidateSnapshot
 from ..core.workspace_live_identity import (
@@ -35,27 +35,13 @@ from ..workspace.remote_identity import validate_remote_verification_artifact
 from .models import utc_now
 
 if TYPE_CHECKING:
-    from .service import StructuredMemoryService
+    from .service import MemoryService, StructuredMemoryService
 
 
-class TrainingHandoffReturnMixin:
+class TrainingHandoffReturnCoordinator:
     """Hosts the training-handoff return/evidence methods of ``MemoryService``."""
-
-    if TYPE_CHECKING:
-        # Shared MemoryService collaborators used by the methods below.
-        _apply_card_learning_phase: Callable[..., Any]
-        _leftover_persist_context: Callable[..., Any]
-        _live_training_persist_chrome: Callable[..., Any]
-        def _persist_structured(self, workspace_id: str) -> None: ...
-        _record_training_event: Callable[..., Any]
-        def _structured_for(self, workspace_id: str) -> StructuredMemoryService: ...
-        _sync_live_evidence_binding: Callable[..., Any]
-        def _training_handoff_generator(self, workspace_id: str) -> TrainingHandoffGenerator: ...
-        enqueue_evidence: Callable[..., Any]
-        evidence_queue: Callable[..., Any]
-        get_card: Callable[..., Any]
-        persist_plan_runtime_recovery: Callable[..., Any]
-        transition_card_status: Callable[..., Any]
+    def __init__(self, memory: MemoryService) -> None:
+        self._memory = memory
 
     @staticmethod
     def _verified_training_handoff_evidence(
@@ -93,16 +79,18 @@ class TrainingHandoffReturnMixin:
             raise ValueError("Trusted verification evidence is missing its verifier source.")
         return summary, source
 
+
     def _training_return_evidence_for_card(
         self,
         workspace_id: str,
         card_id: str,
     ) -> EvidenceItem | None:
-        queue = self.evidence_queue(workspace_id)
+        queue = self._memory.evidence_queue(workspace_id)
         for item in (*queue.pending, *queue.adopted, *queue.history, *queue.deferred):
             if item.source == "training_handoff_return" and item.source_card_id == card_id:
                 return item
         return None
+
 
     def _training_return_plan_runtime_bind(
         self,
@@ -111,7 +99,7 @@ class TrainingHandoffReturnMixin:
     ) -> dict[str, Any]:
         """Reuse recovered runtime and the existing card. Do not invent a plan or next step."""
 
-        leftover_plan, leftover_runtime, leftover_task = self._leftover_persist_context(workspace_id)
+        leftover_plan, leftover_runtime, leftover_task = self._memory._leftover_persist_context(workspace_id)
         recovered = leftover_runtime if leftover_runtime else None
         recovered_step = str(
             (recovered or {}).get("current_step") or (recovered or {}).get("currentStep") or ""
@@ -199,6 +187,7 @@ class TrainingHandoffReturnMixin:
             "stale_binding": stale_binding,
         }
 
+
     def _bind_training_return_evidence_to_plan_runtime(
         self,
         *,
@@ -209,7 +198,7 @@ class TrainingHandoffReturnMixin:
         bind = self._training_return_plan_runtime_bind(workspace_id, card)
         if not bind["current_step"] or bind["stale_binding"]:
             return
-        self.persist_plan_runtime_recovery(
+        self._memory.persist_plan_runtime_recovery(
             workspace_id,
             plan_runtime={
                 "current_step": bind["current_step"],
@@ -223,7 +212,8 @@ class TrainingHandoffReturnMixin:
             request_id=evidence.id,
             replace_evidence_binding=True,
         )
-        self._sync_live_evidence_binding(workspace_id)
+        self._memory._plan_runtime._sync_live_evidence_binding(workspace_id)
+
 
     def _enqueue_training_return_evidence(
         self,
@@ -234,7 +224,7 @@ class TrainingHandoffReturnMixin:
         verification_source: str,
         assistance_level: str = "independent",
     ) -> EvidenceItem:
-        workspace = self._structured_for(workspace_id)._workspace
+        workspace = self._memory._structured_for(workspace_id)._workspace
         latest = workspace.get("latest_training_verification")
         artifact = None
         if workspace.get("remote_name") or str(workspace.get("canonical_project_path") or "").startswith("vscode-remote://"):
@@ -268,7 +258,7 @@ class TrainingHandoffReturnMixin:
         canonical_assistance = normalize_assistance_level(assistance_level)
         if not trusted_source:
             canonical_assistance = merge_assistance_level(canonical_assistance, "guided")
-        item = self.enqueue_evidence(
+        item = self._memory.enqueue_evidence(
             workspace_id,
             EvidenceItem(
                 summary=summary,
@@ -298,6 +288,7 @@ class TrainingHandoffReturnMixin:
         )
         return persisted
 
+
     def _credit_returned_training_card(
         self,
         workspace_id: str,
@@ -305,7 +296,7 @@ class TrainingHandoffReturnMixin:
     ) -> TrainingCardCandidateSnapshot:
         current_card = card
         if current_card.status in {"candidate", "needs_primer", "blocked", "skipped"}:
-            current_card = self.transition_card_status(
+            current_card = self._memory.transition_card_status(
                 workspace_id,
                 current_card.card_id,
                 "active",
@@ -316,7 +307,7 @@ class TrainingHandoffReturnMixin:
         # that credits the card; requiring `active` here made a completed
         # verify+reflect turn fail with 422.
         if current_card.status in {"active", "answered"}:
-            current_card = self.transition_card_status(
+            current_card = self._memory.transition_card_status(
                 workspace_id,
                 current_card.card_id,
                 "implemented",
@@ -327,14 +318,15 @@ class TrainingHandoffReturnMixin:
             raise ValueError("Return can only credit a training card that is active or already implemented.")
         return current_card
 
+
     def _current_training_handoff(
         self,
         workspace_id: str,
         card_id: str,
         handoff_id: str = "",
     ) -> tuple[StructuredMemoryService, TrainingCardCandidateSnapshot, TrainingHandoffGenerator, ProjectHandoff]:
-        structured = self._structured_for(workspace_id)
-        card = self.get_card(workspace_id, card_id)
+        structured = self._memory._structured_for(workspace_id)
+        card = self._memory.get_card(workspace_id, card_id)
         if card is None:
             raise LookupError("Training card not found.")
         authoritative = getattr(self, "_authoritative_training_handoffs", {}).get(
@@ -356,13 +348,13 @@ class TrainingHandoffReturnMixin:
             and authoritative.card_id == card.card_id
             and live_card_id == card.card_id
         ):
-            generator = self._training_handoff_generator(workspace_id)
+            generator = self._memory._training_handoff_generator(workspace_id)
             generator._handoff_cache[authoritative.handoff_id] = authoritative
             return structured, card, generator, authoritative
         payload = structured._workspace.get("latest_training_handoff")
         if not isinstance(payload, dict):
             raise LookupError("No training handoff is available for this card.")
-        generator = self._training_handoff_generator(workspace_id)
+        generator = self._memory._training_handoff_generator(workspace_id)
         handoff = generator.hydrate_handoff(payload)
         if handoff is None or not handoff.handoff_id:
             raise ValueError("The current training handoff is invalid.")
@@ -372,6 +364,7 @@ class TrainingHandoffReturnMixin:
         if requested_handoff_id and requested_handoff_id != handoff.handoff_id:
             raise ValueError("The requested training handoff is no longer current.")
         return structured, card, generator, handoff
+
 
     def _persist_training_handoff_progress(
         self,
@@ -431,8 +424,8 @@ class TrainingHandoffReturnMixin:
             if evidence_failed
             else "Complete Return when the recorded reflection is accurate."
         )
-        card = self._apply_card_learning_phase(workspace_id, card, handoff.phase.value)
-        persist_chrome = self._live_training_persist_chrome(
+        card = self._memory._cards._apply_card_learning_phase(workspace_id, card, handoff.phase.value)
+        persist_chrome = self._memory._live_training_persist_chrome(
             workspace_id,
             card_title=card.title,
         )
@@ -535,7 +528,7 @@ class TrainingHandoffReturnMixin:
             selected_card_title=live_card_title,
             selected_card_status=card.status,
         )
-        self._record_training_event(
+        self._memory._dependency_skills._record_training_event(
             structured,
             event_type="training_handoff_returned" if returned else "training_handoff_reflection_recorded",
             payload={
@@ -547,5 +540,6 @@ class TrainingHandoffReturnMixin:
                 "source_chain": ["training", verification_source, "training_handoff"],
             },
         )
-        self._persist_structured(workspace_id)
+        self._memory._persist_structured(workspace_id)
         return dict(workspace_update)
+

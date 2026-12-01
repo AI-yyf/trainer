@@ -16,7 +16,6 @@ from ..core.models import (
     ResourceRecord,
     SubPlan,
     TeachingKnowledgeAsset,
-    UserProfile,
     utc_now_iso,
 )
 from .repository_types import (
@@ -134,18 +133,6 @@ class RepositoryAssetsAndTransferMixin:
                     (global_plan_id, workspace_id, project_plan_id),
                 ).fetchone()
         return GlobalPlanProjectLink.model_validate_json(row["payload"]) if row else None
-
-    def list_global_plan_project_links(self, global_plan_id: str) -> list[GlobalPlanProjectLink]:
-        with self._connect() as connection:
-            rows = connection.execute(
-                """
-                SELECT payload FROM global_plan_project_links
-                WHERE global_plan_id = ?
-                ORDER BY rowid ASC
-                """,
-                (global_plan_id,),
-            ).fetchall()
-        return [GlobalPlanProjectLink.model_validate_json(row["payload"]) for row in rows]
 
     def delete_global_plan_project_link(self, global_plan_id: str, workspace_id: str) -> bool:
         with self._connect() as connection:
@@ -456,61 +443,6 @@ class RepositoryAssetsAndTransferMixin:
                 (owner_id,),
             ).fetchone()
         return LocalOwner.model_validate_json(row["payload"]) if row else None
-
-    def list_local_owners(self) -> list[LocalOwner]:
-        with self._connect() as connection:
-            rows = connection.execute(
-                "SELECT payload FROM local_owners ORDER BY rowid DESC"
-            ).fetchall()
-        return [LocalOwner.model_validate_json(row["payload"]) for row in rows]
-
-    def delete_local_owner(self, owner_id: str) -> bool:
-        with self._connect() as connection:
-            connection.execute("DELETE FROM personal_memory_fts WHERE owner_id = ?", (owner_id,))
-            connection.execute("DELETE FROM personal_memory_fts_cjk WHERE owner_id = ?", (owner_id,))
-            connection.execute("DELETE FROM personal_memory_items WHERE owner_id = ?", (owner_id,))
-            connection.execute("DELETE FROM project_profile_override WHERE owner_id = ?", (owner_id,))
-            connection.execute("DELETE FROM global_user_profile WHERE owner_id = ?", (owner_id,))
-            connection.execute("DELETE FROM global_memory WHERE owner_id = ?", (owner_id,))
-            global_plan_rows = connection.execute(
-                "SELECT global_plan_id FROM global_plans WHERE owner_id = ?",
-                (owner_id,),
-            ).fetchall()
-            global_plan_ids = [str(row["global_plan_id"]) for row in global_plan_rows]
-            if global_plan_ids:
-                placeholders = ",".join("?" for _ in global_plan_ids)
-                connection.execute(
-                    f"DELETE FROM global_plan_project_links WHERE global_plan_id IN ({placeholders})",
-                    global_plan_ids,
-                )
-                connection.execute(
-                    "DELETE FROM global_plans WHERE owner_id = ?",
-                    (owner_id,),
-                )
-            asset_rows = connection.execute(
-                "SELECT asset_id FROM library_assets WHERE owner_id = ?",
-                (owner_id,),
-            ).fetchall()
-            asset_ids = [str(row["asset_id"]) for row in asset_rows]
-            if asset_ids:
-                placeholders = ",".join("?" for _ in asset_ids)
-                connection.execute(
-                    f"DELETE FROM asset_links WHERE owner_id = ? OR asset_id IN ({placeholders})",
-                    [owner_id, *asset_ids],
-                )
-                connection.execute(
-                    f"DELETE FROM asset_revisions WHERE owner_id = ? OR asset_id IN ({placeholders})",
-                    [owner_id, *asset_ids],
-                )
-                connection.execute(
-                    "DELETE FROM library_assets WHERE owner_id = ?",
-                    (owner_id,),
-                )
-            cursor = connection.execute(
-                "DELETE FROM local_owners WHERE owner_id = ?",
-                (owner_id,),
-            )
-        return bool(cursor.rowcount and cursor.rowcount > 0)
 
     def save_library_asset(self, asset: LibraryAsset) -> None:
         with self._connect() as connection:
@@ -1297,19 +1229,6 @@ class RepositoryAssetsAndTransferMixin:
                 """
             ).fetchall()
         return [(str(row["workspace_id"]), json.loads(row["payload"])) for row in rows]
-
-    def list_profiles(self) -> list[tuple[str, UserProfile]]:
-        with self._connect() as connection:
-            rows = connection.execute(
-                """
-                SELECT workspace_id, payload FROM user_profile
-                ORDER BY rowid DESC
-                """
-            ).fetchall()
-        return [
-            (str(row["workspace_id"]), UserProfile.model_validate_json(row["payload"]))
-            for row in rows
-        ]
 
     def exclude_workspace_from_transfer_promotion(self, workspace_id: str) -> None:
         cleaned = workspace_id.strip()

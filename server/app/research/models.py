@@ -467,10 +467,6 @@ class AgentState:
     def add_pending_question(self, question: str) -> None:
         self.pending_questions.append(question)
 
-    def resolve_pending_question(self, question: str) -> None:
-        if question in self.pending_questions:
-            self.pending_questions.remove(question)
-
     def increment_review(self) -> bool:
         self.self_review_count += 1
         self.current_iteration += 1

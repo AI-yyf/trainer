@@ -320,21 +320,23 @@ class PreviewService:
     ) -> PreviewResult:
         suffix = Path(file_path).suffix.lower()
         is_archive = _is_archive_preview_candidate(file_path)
+        structured_override: dict[str, Any] | None = None
         content = _convert_with_markitdown(file_path)
+        if content is not None and content.startswith("Content from the zip file"):
+            content = None
         if content is None:
-            content = get_structured_preview_markdown(file_path)
-        if content is None and suffix == ".pdf":
-            content = _convert_pdf_to_markdown(file_path)
-        if content is None and suffix == ".epub":
-            content = _convert_epub_to_markdown(file_path)
-        if content is None and suffix in {".docx", ".pptx"}:
-            content = _convert_openxml_to_markdown(file_path)
-        if content is None and suffix in {".odt", ".ods", ".odp"}:
+            if suffix in {".xlsx", ".xlsm"}:
+                content, structured_override = _xlsx_preview_summary(file_path)
+            elif suffix == ".ods":
+                content, structured_override = _odf_preview_summary(file_path)
+            elif suffix in {".pptx", ".pptm"}:
+                content, structured_override = _openxml_presentation_preview(file_path)
+            else:
+                content = get_structured_preview_markdown(file_path)
+        if content is None and suffix in {".odt", ".odp"}:
             content = _convert_odf_to_markdown(file_path)
         if content is None and suffix == ".rtf":
             content = _convert_rtf_to_markdown(file_path)
-        if content is None and is_archive:
-            content = _convert_archive_to_markdown(file_path)
         if content is None and suffix in LEGACY_OFFICE_METADATA_SUFFIXES:
             return self._render_metadata(file_path, best_tier, lang_id)
         if content is None and not is_archive:
@@ -350,6 +352,10 @@ class PreviewService:
                 can_native_open=True,
             )
 
+        metadata = (
+            structured_override
+            or _structured_preview_metadata(file_path, content, lang_id)
+        )
         return PreviewResult(
             tier=TIER_CONVERTED,
             file_path=file_path,
@@ -357,7 +363,7 @@ class PreviewService:
             html=_markdown_to_html(content),
             language="markdown" if _looks_like_markdown(content) else "text",
             can_native_open=True,
-            metadata=_structured_preview_metadata(file_path, content, lang_id) or get_structured_preview_data(file_path),
+            metadata=metadata,
         )
 
     # ------------------------------------------------------------------ #
@@ -714,6 +720,27 @@ def _decode_pdf_literal_string(raw: bytes) -> str:
     return "".join(text)
 
 
+def _openxml_xml_paragraphs(xml_data: bytes) -> list[str]:
+    try:
+        root = ET.fromstring(xml_data)
+    except Exception as exc:
+        logger.debug("Suppressed exception in preview: %s", exc)
+        return []
+    paragraphs: list[str] = []
+    for element in root.iter():
+        if _xml_local_name(element.tag) != "p":
+            continue
+        text_parts = [
+            str(child.text or "")
+            for child in element.iter()
+            if _xml_local_name(child.tag) == "t" and str(child.text or "").strip()
+        ]
+        paragraph = "".join(text_parts).strip()
+        if paragraph:
+            paragraphs.append(paragraph)
+    return paragraphs
+
+
 def _convert_openxml_to_markdown(file_path: str) -> str | None:
     """Extract markdown text from DOCX / PPTX OpenXML packages.
 
@@ -752,22 +779,7 @@ def _convert_openxml_to_markdown(file_path: str) -> str | None:
                     xml_data = archive.read(candidate_path)
                 except KeyError:
                     continue
-                try:
-                    root = ET.fromstring(xml_data)
-                except Exception as exc:
-                    logger.debug("Suppressed exception in preview: %s", exc)
-                    continue
-                for element in root.iter():
-                    if _xml_local_name(element.tag) != "p":
-                        continue
-                    text_parts = [
-                        str(child.text or "")
-                        for child in element.iter()
-                        if _xml_local_name(child.tag) == "t" and str(child.text or "").strip()
-                    ]
-                    paragraph = "".join(text_parts).strip()
-                    if paragraph:
-                        paragraphs.append(paragraph)
+                paragraphs.extend(_openxml_xml_paragraphs(xml_data))
             if not paragraphs:
                 return None
             return "\n\n".join(paragraphs)
@@ -1072,7 +1084,7 @@ def _odf_text_preview(root: ET.Element, title: str) -> str | None:
         local_name = _xml_local_name(element.tag)
         if local_name not in {"h", "p"}:
             continue
-        text = _odf_normalize_text("".join(element.itertext()))
+        text = _normalize_preview_text("".join(element.itertext()))
         if not text:
             continue
         if local_name == "h":
@@ -1093,7 +1105,7 @@ def _odf_presentation_preview(root: ET.Element, title: str) -> str | None:
             local_name = _xml_local_name(element.tag)
             if local_name not in {"h", "p"}:
                 continue
-            text = _odf_normalize_text("".join(element.itertext()))
+            text = _normalize_preview_text("".join(element.itertext()))
             if text:
                 paragraphs.append(text)
         if paragraphs:
@@ -1116,7 +1128,7 @@ def _odf_spreadsheet_preview(root: ET.Element, title: str) -> tuple[str | None, 
                 if _xml_local_name(cell.tag) not in {"table-cell", "covered-table-cell"}:
                     continue
                 repeated = _odf_int_attr(cell, "number-columns-repeated")
-                cell_text = _odf_normalize_text("".join(cell.itertext()))
+                cell_text = _normalize_preview_text("".join(cell.itertext()))
                 repeat_count = max(1, repeated)
                 cells.extend([cell_text] * repeat_count)
             if cells:
@@ -1154,10 +1166,6 @@ def _rows_to_markdown(sheet_name: str, headers: list[str], sample_rows: list[lis
         padded = row[:width] + [""] * max(0, width - len(row))
         lines.append("| " + " | ".join(padded) + " |")
     return "\n".join(lines)
-
-
-def _odf_normalize_text(value: str) -> str:
-    return " ".join(str(value or "").split())
 
 
 def _odf_attr_value(element: ET.Element, local_name: str) -> str:
@@ -1222,21 +1230,23 @@ def _convert_zip_archive_to_markdown(path: Path) -> str | None:
         return None
 
 
-def _zip_text_entry_snippet(archive: zipfile.ZipFile, name: str) -> str | None:
-    try:
-        with archive.open(name) as handle:
-            data = handle.read(2048)
-    except Exception as exc:
-        logger.debug("Suppressed exception in preview: %s", exc)
+def _decode_archive_snippet(data: bytes | None) -> str | None:
+    if not data:
         return None
     text = data.decode("utf-8", errors="ignore").strip()
     if not text:
         return None
     lines = [line.strip() for line in text.splitlines() if line.strip()]
-    if not lines:
+    return " ".join(lines[:3])[:240] if lines else None
+
+
+def _zip_text_entry_snippet(archive: zipfile.ZipFile, name: str) -> str | None:
+    try:
+        with archive.open(name) as handle:
+            return _decode_archive_snippet(handle.read(2048))
+    except Exception as exc:
+        logger.debug("Suppressed exception in preview: %s", exc)
         return None
-    snippet = " ".join(lines[:3])
-    return snippet[:240]
 
 
 def _convert_tar_archive_to_markdown(path: Path) -> str | None:
@@ -1269,19 +1279,10 @@ def _convert_tar_archive_to_markdown(path: Path) -> str | None:
 def _tar_text_entry_snippet(archive: tarfile.TarFile, member: tarfile.TarInfo) -> str | None:
     try:
         extracted = archive.extractfile(member)
-        if extracted is None:
-            return None
-        data = extracted.read(2048)
+        return _decode_archive_snippet(extracted.read(2048) if extracted is not None else None)
     except Exception as exc:
         logger.debug("Suppressed exception in preview: %s", exc)
         return None
-    text = data.decode("utf-8", errors="ignore").strip()
-    if not text:
-        return None
-    lines = [line.strip() for line in text.splitlines() if line.strip()]
-    if not lines:
-        return None
-    return " ".join(lines[:3])[:240]
 
 
 def _markdown_to_html(markdown: str) -> str:
@@ -1934,24 +1935,7 @@ def _structured_openxml_document_preview(file_path: str) -> dict[str, Any]:
     except Exception as exc:
         logger.debug("Suppressed exception in preview: %s", exc)
         return {}
-    try:
-        root = ET.fromstring(xml_data)
-    except Exception as exc:
-        logger.debug("Suppressed exception in preview: %s", exc)
-        return {}
-
-    paragraphs: list[str] = []
-    for element in root.iter():
-        if _xml_local_name(element.tag) != "p":
-            continue
-        text_parts = [
-            str(child.text or "")
-            for child in element.iter()
-            if _xml_local_name(child.tag) == "t" and str(child.text or "").strip()
-        ]
-        paragraph = "".join(text_parts).strip()
-        if paragraph:
-            paragraphs.append(paragraph)
+    paragraphs = _openxml_xml_paragraphs(xml_data)
     if not paragraphs:
         return {}
 
@@ -2090,11 +2074,6 @@ def _tar_archive_entries(path: Path) -> list[dict[str, Any]]:
     return entries
 
 
-def _convert_xlsx_to_markdown(file_path: str) -> str | None:
-    markdown, _structured = _xlsx_preview_summary(file_path)
-    return markdown
-
-
 def _openxml_presentation_preview(file_path: str) -> tuple[str | None, dict[str, Any]]:
     """Extract a lightweight markdown outline and structured metadata from PPTX/PPTM."""
     path = Path(file_path)
@@ -2118,23 +2097,7 @@ def _openxml_presentation_preview(file_path: str) -> tuple[str | None, dict[str,
                     slide_xml = archive.read(slide_path)
                 except KeyError:
                     continue
-                try:
-                    root = ET.fromstring(slide_xml)
-                except Exception as exc:
-                    logger.debug("Suppressed exception in preview: %s", exc)
-                    continue
-                paragraphs: list[str] = []
-                for element in root.iter():
-                    if _xml_local_name(element.tag) != "p":
-                        continue
-                    text_parts = [
-                        str(child.text or "")
-                        for child in element.iter()
-                        if _xml_local_name(child.tag) == "t" and str(child.text or "").strip()
-                    ]
-                    paragraph = "".join(text_parts).strip()
-                    if paragraph:
-                        paragraphs.append(paragraph)
+                paragraphs = _openxml_xml_paragraphs(slide_xml)
                 if not paragraphs:
                     continue
                 outline_lines.append(f"## Slide {index}")
@@ -2167,27 +2130,22 @@ def _openxml_presentation_preview(file_path: str) -> tuple[str | None, dict[str,
 
 
 def _xlsx_preview_summary(file_path: str) -> tuple[str | None, dict[str, Any]]:
-    """Generate markdown and structured preview for XLSX files.
-
-    Attempts MarkItDown first for richer output, falls back to
-    custom XML parsing.
-    """
-    # Try MarkItDown first - provides richer output
+    """Generate markdown and structured preview for XLSX files."""
+    zip_markdown, zip_structured = _xlsx_zip_summary(file_path)
     markitdown_result = _convert_with_markitdown(file_path)
     if markitdown_result:
-        # MarkItDown returns full markdown, but we still want structured data
-        path = Path(file_path)
-        structured = _structured_xlsx_preview(file_path)
-        if structured:
-            return markitdown_result, structured
-        # Return markitdown result with basic metadata
+        if zip_structured:
+            return markitdown_result, zip_structured
         return markitdown_result, {
             "kind": "table",
             "format": "xlsx",
-            "fileName": path.name,
+            "fileName": Path(file_path).name,
             "source": "markitdown",
         }
+    return zip_markdown, zip_structured
 
+
+def _xlsx_zip_summary(file_path: str) -> tuple[str | None, dict[str, Any]]:
     path = Path(file_path)
     if not path.exists():
         return None, {}
@@ -2220,7 +2178,7 @@ def _xlsx_preview_summary(file_path: str) -> tuple[str | None, dict[str, Any]]:
                 data_rows = [list(row) for row in resolved_rows[1:]]
                 if not headers:
                     continue
-                section_markdown = _xlsx_rows_to_markdown(sheet_name, headers, data_rows)
+                section_markdown = _rows_to_markdown(sheet_name, headers, data_rows)
                 if section_markdown:
                     sections.append(section_markdown)
                 structured_sheets.append(
@@ -2270,14 +2228,6 @@ def _odf_preview_summary(file_path: str) -> tuple[str | None, dict[str, Any]]:
         return None, {}
     markdown, structured = _odf_spreadsheet_preview(root, path.name)
     return markdown, structured
-
-
-def _xlsx_first_sheet(archive: zipfile.ZipFile) -> tuple[str, str, int] | None:
-    sheets = _xlsx_all_sheets(archive)
-    if not sheets:
-        return None
-    name, target = sheets[0]
-    return name, target, len(sheets)
 
 
 def _xlsx_all_sheets(archive: zipfile.ZipFile) -> list[tuple[str, str]]:
@@ -2340,12 +2290,12 @@ def _xlsx_collect_sheet_preview(
     try:
         with archive.open(sheet_path) as handle:
             for _event, elem in ET.iterparse(handle, events=("end",)):
-                if _xlsx_local_name(elem.tag) != "row":
+                if _xml_local_name(elem.tag) != "row":
                     continue
                 row_count += 1
                 row_map: dict[int, tuple[str, str | int]] = {}
                 for cell in elem:
-                    if _xlsx_local_name(cell.tag) != "c":
+                    if _xml_local_name(cell.tag) != "c":
                         continue
                     column_index = _xlsx_column_index(str(cell.attrib.get("r") or ""))
                     if column_index <= 0:
@@ -2377,7 +2327,7 @@ def _xlsx_load_shared_strings(archive: zipfile.ZipFile, needed_indices: set[int]
             result: dict[int, str] = {}
             current_index = -1
             for _event, elem in ET.iterparse(handle, events=("end",)):
-                if _xlsx_local_name(elem.tag) != "si":
+                if _xml_local_name(elem.tag) != "si":
                     continue
                 current_index += 1
                 if current_index in needed_indices:
@@ -2416,20 +2366,6 @@ def _xlsx_resolve_preview_rows(
     return resolved_rows
 
 
-def _xlsx_rows_to_markdown(sheet_name: str, headers: list[str], sample_rows: list[list[str]]) -> str | None:
-    width = len(headers)
-    if width == 0:
-        return None
-    normalized_headers = [header if header else f"Column {index + 1}" for index, header in enumerate(headers[:width])]
-    lines = [f"### {sheet_name}", ""]
-    lines.append("| " + " | ".join(normalized_headers) + " |")
-    lines.append("| " + " | ".join("---" for _ in range(width)) + " |")
-    for row in sample_rows[:STRUCTURED_XLSX_PREVIEW_ROWS]:
-        padded = row[:width] + [""] * max(0, width - len(row))
-        lines.append("| " + " | ".join(padded) + " |")
-    return "\n".join(lines)
-
-
 def _xlsx_cell_value(cell: ET.Element) -> tuple[str, str | int]:
     cell_type = str(cell.attrib.get("t") or "")
     if cell_type == "s":
@@ -2452,10 +2388,6 @@ def _xlsx_cell_value(cell: ET.Element) -> tuple[str, str | int]:
     return "text", "".join(cell.itertext())
 
 
-def _xlsx_local_name(tag: str) -> str:
-    return tag.rsplit("}", 1)[-1] if "}" in tag else tag
-
-
 def _xlsx_column_index(cell_ref: str) -> int:
     letters = []
     for character in cell_ref:
@@ -2469,20 +2401,6 @@ def _xlsx_column_index(cell_ref: str) -> int:
     return index
 
 
-# Public helpers kept for external consumers
-
-def get_supported_extensions() -> list[str]:
-    """Return all supported file extensions."""
-    return sorted(_EXTENSION_MAP.keys())
-
-
-def get_tier_capabilities(tier: PreviewTier) -> list[str]:
-    """Return extensions whose *best* tier equals *tier*."""
-    return sorted(
-        ext for ext, (best_tier, _lang, _native) in _EXTENSION_MAP.items() if best_tier == tier
-    )
-
-
 __all__ = [
     "PreviewService",
     "PreviewTier",
@@ -2491,6 +2409,4 @@ __all__ = [
     "TIER_CONVERTED",
     "TIER_METADATA",
     "get_structured_preview_data",
-    "get_supported_extensions",
-    "get_tier_capabilities",
 ]

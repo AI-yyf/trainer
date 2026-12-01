@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import logging
 import re
-from typing import TYPE_CHECKING, Any, Callable
+from typing import TYPE_CHECKING, Any, cast
 
 from ..core.models import (
     ActiveThreadSnapshot,
@@ -64,7 +64,7 @@ from .transfer_skills import (
 )
 
 if TYPE_CHECKING:
-    from .review_scheduler import ReviewScheduler
+    from .service import MemoryService
 
 logger = logging.getLogger(__name__)
 
@@ -258,17 +258,10 @@ _SYNTHETIC_BOOTSTRAP_CONCEPTS = {
 }
 
 
-class CoachingAdaptationMixin:
+class CoachingAdaptation:
     """Hosts the coaching-adaptation/evidence-summarization methods of ``MemoryService``."""
-
-    if TYPE_CHECKING:
-        # Shared MemoryService collaborators used by the methods below.
-        _apply_preferred_strategy_bias: Callable[..., Any]
-        _preferred_strategy_record: Callable[..., Any]
-        _review_scheduler: ReviewScheduler
-        _strategy_preference_evidence: Callable[..., Any]
-        _workspace_memory_toggles: Callable[..., Any]
-        snapshot: Callable[..., Any]
+    def __init__(self, memory: MemoryService | None = None) -> None:
+        self._memory = cast("MemoryService", memory)
 
     def _derive_weakness_records(
         self,
@@ -303,6 +296,7 @@ class CoachingAdaptationMixin:
             )
         return derived
 
+
     def _transfer_skill_observation(self, lane_snapshot: LaneMemorySnapshot) -> str:
         record = normalize_transfer_skill_state_record(lane_snapshot.workspace.get("latest_transfer_state"))
         if not record:
@@ -310,6 +304,7 @@ class CoachingAdaptationMixin:
         language = str(lane_snapshot.workspace.get("response_language") or "")
         copy = describe_transfer_skill_state(record["state"], record["concept"], language)
         return f"{copy['why']} {copy['next']}".strip()
+
 
     def _prepend_transfer_review(
         self,
@@ -339,13 +334,14 @@ class CoachingAdaptationMixin:
             *due_reviews,
         ]
 
+
     def _derive_due_reviews(
         self,
         plan: LearningPlan | None,
         lane_snapshot: LaneMemorySnapshot,
         weakness_records: list[WeaknessRecord],
     ) -> list[ReviewQueueItem]:
-        due_reviews = self._review_scheduler.derive_due_reviews(
+        due_reviews = self._memory._review_scheduler.derive_due_reviews(
             plan=plan,
             lane_snapshot=lane_snapshot,
             weakness_records=weakness_records,
@@ -385,6 +381,7 @@ class CoachingAdaptationMixin:
             return any(marker in haystack for marker in recovery_markers)
 
         return [item for item in due_reviews if not is_recovery_review(item)]
+
 
     def _derive_teaching_observations(
         self,
@@ -606,6 +603,7 @@ class CoachingAdaptationMixin:
 
         return observations[:4]
 
+
     def _derive_recent_wins(
         self,
         plan: LearningPlan | None,
@@ -618,7 +616,7 @@ class CoachingAdaptationMixin:
             "focus_area",
         )
         workspace = lane_snapshot.workspace if isinstance(lane_snapshot.workspace, dict) else {}
-        toggles = self._workspace_memory_toggles(workspace)
+        toggles = self._memory._workspace_memory_toggles(workspace)
         active_thread = lane_snapshot.workspace.get("active_thread")
         if isinstance(active_thread, dict):
             verified_result = str(active_thread.get("verified_result") or "").strip()
@@ -712,6 +710,7 @@ class CoachingAdaptationMixin:
             )
 
         return wins[:3]
+
 
     def _derive_current_focus(
         self,
@@ -865,24 +864,28 @@ class CoachingAdaptationMixin:
         # relay samples). Honest empty beats synthetic memory.
         return ""
 
+
     def _derive_review_rhythm(
         self,
         due_reviews: list[ReviewQueueItem],
         lane_snapshot: LaneMemorySnapshot,
     ) -> str:
-        return self._review_scheduler.derive_review_rhythm(
+        return self._memory._review_scheduler.derive_review_rhythm(
             due_reviews=due_reviews,
             lane_snapshot=lane_snapshot,
         )
 
+
     def _is_synthetic_bootstrap_concept(self, concept: str | None) -> bool:
         return str(concept or "").strip().lower() in _SYNTHETIC_BOOTSTRAP_CONCEPTS
+
 
     def _is_synthetic_bootstrap_review_text(self, text: str | None) -> bool:
         normalized = str(text or "").strip().lower()
         return bool(normalized) and any(
             token in normalized for token in _SYNTHETIC_BOOTSTRAP_CONCEPTS
         )
+
 
     def _visible_weakness_records(
         self,
@@ -894,6 +897,7 @@ class CoachingAdaptationMixin:
             if not self._is_synthetic_bootstrap_concept(record.concept)
         ]
 
+
     def _visible_due_reviews(
         self,
         due_reviews: list[ReviewQueueItem],
@@ -904,6 +908,7 @@ class CoachingAdaptationMixin:
             if not self._is_synthetic_bootstrap_concept(item.concept)
         ]
 
+
     def _active_stage(self, plan: LearningPlan | None):
         if not plan:
             return None
@@ -912,12 +917,6 @@ class CoachingAdaptationMixin:
                 return stage
         return plan.stages[0] if plan.stages else None
 
-    def _severity_label(self, severity: int) -> str:
-        if severity >= 3:
-            return "high"
-        if severity == 2:
-            return "medium"
-        return "low"
 
     def _derive_coach_anchor(
         self,
@@ -974,6 +973,7 @@ class CoachingAdaptationMixin:
             return mastery_anchor
         return "implementation"
 
+
     def _derive_lowest_mastery_concepts(self, lane_snapshot: LaneMemorySnapshot) -> list[str]:
         if not lane_snapshot.mastery:
             return []
@@ -989,6 +989,7 @@ class CoachingAdaptationMixin:
             if len(concepts) == 3:
                 break
         return concepts
+
 
     def _derive_pace_signal(
         self,
@@ -1006,6 +1007,7 @@ class CoachingAdaptationMixin:
             return "steady"
         return "steady"
 
+
     def _normalize_focus_area(self, focus_area: str | None) -> str | None:
         if not focus_area:
             return None
@@ -1018,11 +1020,13 @@ class CoachingAdaptationMixin:
             return None
         return cleaned
 
+
     def _top_actionable_weakness(self, weakness_records: list[WeaknessRecord]) -> str:
         for record in weakness_records:
             if not self._is_synthetic_bootstrap_concept(record.concept):
                 return record.concept
         return ""
+
 
     def _preferred_preference(self, lane_snapshot: LaneMemorySnapshot) -> PreferenceRecord | None:
         if not getattr(lane_snapshot, "preferences", None):
@@ -1055,6 +1059,7 @@ class CoachingAdaptationMixin:
         if candidates:
             return candidates[0]
         return lane_snapshot.preferences[0]
+
 
     def _personal_transfer_observation(self, lane_snapshot: LaneMemorySnapshot) -> str:
         language_context = self._workspace_value(lane_snapshot, "summary") or self._workspace_value(
@@ -1091,9 +1096,11 @@ class CoachingAdaptationMixin:
 
         return ""
 
+
     def memory_evidence(self, workspace_id: str, *, limit: int = 5) -> list[str]:
-        snapshot = self.snapshot(workspace_id)
+        snapshot = self._memory.snapshot(workspace_id, readonly=True)
         return self._build_memory_evidence(snapshot, limit=limit)
+
 
     def _build_memory_evidence(self, snapshot: MemorySnapshot, *, limit: int) -> list[str]:
         evidence: list[str] = []
@@ -1224,6 +1231,7 @@ class CoachingAdaptationMixin:
                 break
         return deduped
 
+
     def _context_pressure_from_lane(
         self,
         lane_snapshot: LaneMemorySnapshot,
@@ -1259,6 +1267,7 @@ class CoachingAdaptationMixin:
             preferences=list(getattr(lane_snapshot, "preferences", []) or []),
             workspace_id=scope_id,
         )
+
 
     def _derive_coaching_adaptation_profile(
         self,
@@ -1341,7 +1350,7 @@ class CoachingAdaptationMixin:
                 or ""
             )
         current_scenario = self._workspace_value(lane_snapshot, "scenario") or latest_outcome_action
-        preferred_strategy = self._preferred_strategy_record(
+        preferred_strategy = self._memory._outcomes._preferred_strategy_record(
             lane_snapshot,
             scenario=current_scenario,
             focus_area=focus_anchor,
@@ -1360,7 +1369,7 @@ class CoachingAdaptationMixin:
                 review_urgency,
                 explanation_mode,
                 next_step_bias,
-            ), strategy_preference_applied = self._apply_preferred_strategy_bias(
+            ), strategy_preference_applied = self._memory._outcomes._apply_preferred_strategy_bias(
                 preferred_record=preferred_strategy,
                 challenge_level=challenge_level,
                 hint_depth=hint_depth,
@@ -1373,7 +1382,7 @@ class CoachingAdaptationMixin:
             if strategy_preference_applied:
                 evidence.insert(
                     0,
-                    self._strategy_preference_evidence(
+                    self._memory._outcomes._strategy_preference_evidence(
                         preferred_strategy,
                         language_context=language_context,
                     ),
@@ -1413,7 +1422,7 @@ class CoachingAdaptationMixin:
                 language_context,
             )
         if strategy_preference_applied and preferred_strategy is not None:
-            strategy_summary = self._strategy_preference_evidence(
+            strategy_summary = self._memory._outcomes._strategy_preference_evidence(
                 preferred_strategy,
                 language_context=language_context,
             )
@@ -1453,6 +1462,7 @@ class CoachingAdaptationMixin:
             **profile_kwargs_from_controls(controls, summary=summary, evidence=evidence)
         )
 
+
     def _summarize_preferences(self, lane_snapshot: LaneMemorySnapshot) -> str:
         latest = self._preferred_preference(lane_snapshot)
         if latest is None:
@@ -1463,6 +1473,7 @@ class CoachingAdaptationMixin:
             f"继续遵守已经记住的偏好：{latest.key} = {latest.value}。",
             language_context,
         )
+
 
     def _summarize_decisions(self, lane_snapshot: LaneMemorySnapshot) -> str:
         if not getattr(lane_snapshot, "decisions", None):
@@ -1475,6 +1486,7 @@ class CoachingAdaptationMixin:
             language_context,
         )
 
+
     def _summarize_goal(self, goal: str, lane_snapshot: LaneMemorySnapshot) -> str:
         cleaned_goal = goal.strip()
         if not cleaned_goal:
@@ -1485,6 +1497,7 @@ class CoachingAdaptationMixin:
             f"长期目标仍然在前面：{cleaned_goal}。",
             language_context,
         )
+
 
     def _summarize_latest_turn(self, lane_snapshot: LaneMemorySnapshot) -> str:
         latest_review_note = str(lane_snapshot.workspace.get("latest_coach_review_note") or "").strip()
@@ -1520,6 +1533,7 @@ class CoachingAdaptationMixin:
             )
         return ""
 
+
     def _onboarding_blocker_summary(self, lane_snapshot: LaneMemorySnapshot) -> str:
         blocker = ""
         for key in ("current_blocker", "project_context"):
@@ -1543,6 +1557,7 @@ class CoachingAdaptationMixin:
             language_context,
         )
 
+
     def _summarize_teaching_signal(self, lane_snapshot: LaneMemorySnapshot) -> str:
         if not getattr(lane_snapshot, "teaching_signals", None):
             return ""
@@ -1563,6 +1578,7 @@ class CoachingAdaptationMixin:
             f"可迁移的教学信号：{signal}",
             language_context,
         )
+
 
     def _summarize_weakness_patterns(self, lane_snapshot: LaneMemorySnapshot) -> str:
         recurring = [
@@ -1588,6 +1604,7 @@ class CoachingAdaptationMixin:
             f"稳定错误模式：{top.concept} 已经反复出现 {top.recurrence_count} 次。最近一次表现是：{top.latest_example or top.reason}",
             language_context,
         )
+
 
     @staticmethod
     def _is_provider_recovery_thread(
@@ -1616,6 +1633,7 @@ class CoachingAdaptationMixin:
             or "问号" in combined
             or "原句" in combined
         )
+
 
     def _summarize_progress(self, lane_snapshot: LaneMemorySnapshot) -> str:
         active_thread = lane_snapshot.workspace.get("active_thread")
@@ -1668,6 +1686,7 @@ class CoachingAdaptationMixin:
             )
         return ""
 
+
     def _active_thread_snapshot(
         self,
         lane_snapshot: LaneMemorySnapshot | None,
@@ -1704,6 +1723,7 @@ class CoachingAdaptationMixin:
             updated_at=_normalized("updated_at"),
         )
 
+
     def _workspace_understanding_snapshot(
         self,
         lane_snapshot: LaneMemorySnapshot | None,
@@ -1730,8 +1750,10 @@ class CoachingAdaptationMixin:
             return None
         return snapshot
 
+
     def _workspace_value(self, lane_snapshot: LaneMemorySnapshot, field: str) -> str:
         preferred = str(lane_snapshot.workspace.get(f"latest_coach_{field}") or "").strip()
         if preferred:
             return preferred
         return str(lane_snapshot.workspace.get(f"latest_turn_{field}") or "").strip()
+

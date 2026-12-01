@@ -193,29 +193,6 @@ def _resolve_document_location(
     return resolved
 
 
-class _AnchorView:
-    """Read-only view over an anchor payload stored in search metadata."""
-
-    def __init__(self, payload: dict[str, Any]) -> None:
-        self._payload = payload
-        try:
-            self.line_start = int(payload.get("line_start") or 0)
-        except (TypeError, ValueError):
-            self.line_start = 0
-        try:
-            self.line_end = int(payload.get("line_end") or 0)
-        except (TypeError, ValueError):
-            self.line_end = 0
-        self.line = self.line_start
-        self.index = int(payload.get("page") or payload.get("slide") or 0) or 0
-        self.label = str(payload.get("heading") or payload.get("slide_title") or "")
-        self.payload: dict[str, Any] = {}
-        for key in ("anchor_id", "page", "slide", "slide_title", "heading", "markdown_path"):
-            value = payload.get(key)
-            if value not in {None, ""}:
-                self.payload[key] = value
-
-
 def _compact_anchors(chunks: list[ResourceChunk]) -> list[dict[str, Any]]:
     anchors: list[dict[str, Any]] = []
     for chunk in chunks:

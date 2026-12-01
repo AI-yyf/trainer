@@ -31,10 +31,6 @@ from ..training.handoff import (
     TrainingHandoffGenerator,
     TrainingPhase,
 )
-from .coaching_adaptation_mixin import (
-    _localized_memory_text,
-    _workspace_language,
-)
 from .models import (
     LearningOutcomeRecord,
     TeachingStrategyEffectivenessRecord,
@@ -43,6 +39,10 @@ from .models import (
 from .models import (
     MemorySnapshot as LaneMemorySnapshot,
 )
+from .snapshot_derivation import (
+    _localized_memory_text,
+    _workspace_language,
+)
 from .transfer_skills import (
     normalize_transfer_skill_state_record,
     resolve_skill_scene_key,
@@ -50,47 +50,13 @@ from .transfer_skills import (
 
 logger = logging.getLogger(__name__)
 
+if TYPE_CHECKING:
+    from .service import MemoryService
 
-class LearningOutcomesMixin:
-    if TYPE_CHECKING:
-        _GLOBAL_FAILURE_OUTCOMES: Any
-        _GLOBAL_PROMOTABLE_OUTCOMES: Any
-        _apply_card_learning_phase: Any
-        _authoritative_training_handoffs: Any
-        _build_theory_drill_snapshot: Any
-        _credit_returned_training_card: Any
-        _current_training_handoff: Any
-        _enqueue_training_return_evidence: Any
-        _ensure_stage_progress: Any
-        _live_training_persist_chrome: Any
-        _normalize_dependency_key: Any
-        _persist_structured: Any
-        _persist_training_handoff_progress: Any
-        _persist_transfer_skill_state: Any
-        _preserve_highest_mastery_stage: Any
-        _record_global_verified_outcome: Any
-        _record_persisted_card_activity: Any
-        _record_training_event: Any
-        _record_verified_skill_scene: Any
-        _resolve_workspace_for_write: Any
-        _save_teaching_asset: Any
-        _should_promote_verified_outcome_to_global: Any
-        _structured_for: Any
-        _sync_dependency_training_views: Any
-        _training_handoff_generator: Any
-        _training_handoff_records: Any
-        _training_return_evidence_for_card: Any
-        _verified_scenes_for_concept: Any
-        _verified_training_handoff_evidence: Any
-        apply_dependency_skill_map_action: Any
-        enqueue_evidence: Any
-        get_card: Any
-        record_teaching_asset_effectiveness: Any
-        record_teaching_assets_from_learning_outcome: Any
-        record_teaching_assets_from_reflection: Any
-        repository: Any
-        run_training_reliability: Any
-        transition_card_status: Any
+
+class LearningOutcomesCoordinator:
+    def __init__(self, memory: MemoryService) -> None:
+        self._memory = memory
 
     def return_training_handoff(
         self,
@@ -111,7 +77,7 @@ class LearningOutcomesMixin:
                 handoff_id=handoff_id,
             )
 
-        return self.run_training_reliability(
+        return self._memory.run_training_reliability(
             workspace_id,
             request_id=request_id,
             command_id="trainer.training.return",
@@ -125,6 +91,7 @@ class LearningOutcomesMixin:
             work=work,
         )
 
+
     def _return_training_handoff_body(
         self,
         *,
@@ -132,8 +99,8 @@ class LearningOutcomesMixin:
         card_id: str,
         handoff_id: str = "",
     ) -> dict[str, Any]:
-        resolved_workspace_id = self._resolve_workspace_for_write(workspace_id)
-        structured, card, generator, handoff = self._current_training_handoff(
+        resolved_workspace_id = self._memory._resolve_workspace_for_write(workspace_id)
+        structured, card, generator, handoff = self._memory._handoff_return._current_training_handoff(
             resolved_workspace_id,
             card_id,
             handoff_id,
@@ -144,15 +111,15 @@ class LearningOutcomesMixin:
             returned = generator.return_handoff(handoff.handoff_id, handoff=handoff)
             if returned is None:
                 raise LookupError("Training handoff not found.")
-            self._training_handoff_records[returned.handoff_id] = returned
-            return self._persist_training_handoff_progress(
+            self._memory._training_handoff_records[returned.handoff_id] = returned
+            return self._memory._handoff_return._persist_training_handoff_progress(
                 workspace_id=resolved_workspace_id,
                 structured=structured,
                 card=card,
                 handoff=returned,
                 return_evidence_persisted=True,
             )
-        verified_summary, verification_source = self._verified_training_handoff_evidence(handoff)
+        verified_summary, verification_source = self._memory._handoff_return._verified_training_handoff_evidence(handoff)
         handoff_assistance = "independent"
         for rec in handoff.evidence:
             rec_level = getattr(rec, "assistance_level", None)
@@ -164,10 +131,10 @@ class LearningOutcomesMixin:
             handoff.phase is TrainingPhase.RETURN and handoff.status is HandoffStatus.COMPLETED
         )
         if already_returned:
-            existing = self._training_return_evidence_for_card(resolved_workspace_id, card.card_id)
+            existing = self._memory._handoff_return._training_return_evidence_for_card(resolved_workspace_id, card.card_id)
             if existing is None or not existing.verified:
                 try:
-                    self._enqueue_training_return_evidence(
+                    self._memory._handoff_return._enqueue_training_return_evidence(
                         workspace_id=resolved_workspace_id,
                         card=card,
                         summary=verified_summary,
@@ -176,15 +143,15 @@ class LearningOutcomesMixin:
                     )
                 except Exception as exc:
                     logger.warning("Failed to record card progress for %s, falling back to handoff progress: %s", resolved_workspace_id, exc)
-                    return self._persist_training_handoff_progress(
+                    return self._memory._handoff_return._persist_training_handoff_progress(
                         workspace_id=resolved_workspace_id,
                         structured=structured,
                         card=card,
                         handoff=handoff,
                         return_evidence_persisted=False,
                     )
-            credited = self._credit_returned_training_card(resolved_workspace_id, card)
-            return self._persist_training_handoff_progress(
+            credited = self._memory._handoff_return._credit_returned_training_card(resolved_workspace_id, card)
+            return self._memory._handoff_return._persist_training_handoff_progress(
                 workspace_id=resolved_workspace_id,
                 structured=structured,
                 card=credited,
@@ -194,7 +161,7 @@ class LearningOutcomesMixin:
         if handoff.phase is not TrainingPhase.REFLECT:
             raise ValueError("Return requires Learn, Try, trusted Verify, and Reflect in that order.")
         try:
-            self._enqueue_training_return_evidence(
+            self._memory._handoff_return._enqueue_training_return_evidence(
                 workspace_id=resolved_workspace_id,
                 card=card,
                 summary=verified_summary,
@@ -203,7 +170,7 @@ class LearningOutcomesMixin:
             )
         except Exception as exc:
             logger.warning("Failed to record outcome progress for %s, falling back to handoff progress: %s", resolved_workspace_id, exc)
-            return self._persist_training_handoff_progress(
+            return self._memory._handoff_return._persist_training_handoff_progress(
                 workspace_id=resolved_workspace_id,
                 structured=structured,
                 card=card,
@@ -213,14 +180,15 @@ class LearningOutcomesMixin:
         returned = generator.return_handoff(handoff.handoff_id, handoff=handoff)
         if returned is None:
             raise LookupError("Training handoff not found.")
-        credited = self._credit_returned_training_card(resolved_workspace_id, card)
-        return self._persist_training_handoff_progress(
+        credited = self._memory._handoff_return._credit_returned_training_card(resolved_workspace_id, card)
+        return self._memory._handoff_return._persist_training_handoff_progress(
             workspace_id=resolved_workspace_id,
             structured=structured,
             card=credited,
             handoff=returned,
             return_evidence_persisted=True,
         )
+
 
     def rebind_training_handoff(self, workspace_id: str, card_id: str) -> dict[str, Any]:
         """Rebind the current training handoff to an existing card.
@@ -232,16 +200,16 @@ class LearningOutcomesMixin:
         Learn..Return flow can finish. Unrelated leftover cards stay guarded.
         """
 
-        resolved_workspace_id = self._resolve_workspace_for_write(workspace_id)
-        structured = self._structured_for(resolved_workspace_id)
-        card = self.get_card(resolved_workspace_id, card_id)
+        resolved_workspace_id = self._memory._resolve_workspace_for_write(workspace_id)
+        structured = self._memory._structured_for(resolved_workspace_id)
+        card = self._memory.get_card(resolved_workspace_id, card_id)
         if card is None:
             raise LookupError("Training card not found.")
         card_status = str(getattr(card, "status", "") or "").strip().lower()
         if card_status in {"implemented", "completed"}:
             raise ValueError("This training card is already finished; there is no handoff to rebind.")
 
-        generator = self._training_handoff_generator(resolved_workspace_id)
+        generator = self._memory._training_handoff_generator(resolved_workspace_id)
         payload = structured._workspace.get("latest_training_handoff")
         current = generator.hydrate_handoff(payload) if isinstance(payload, dict) else None
         # Rebind must never transfer another card's evidence. When the live
@@ -257,7 +225,7 @@ class LearningOutcomesMixin:
         }
         own_records = [
             item
-            for item in self._training_handoff_records.values()
+            for item in self._memory._training_handoff_records.values()
             if item.card_id == card.card_id
             and item.status is not HandoffStatus.COMPLETED
         ]
@@ -317,8 +285,8 @@ class LearningOutcomesMixin:
                     handoff, "verified" if trusted else "self_reported"
                 )
         handoff_payload = TrainingHandoffGenerator._handoff_payload(handoff)
-        self._authoritative_training_handoffs[(resolved_workspace_id, card.card_id)] = handoff
-        self._training_handoff_records[handoff.handoff_id] = handoff
+        self._memory._authoritative_training_handoffs[(resolved_workspace_id, card.card_id)] = handoff
+        self._memory._training_handoff_records[handoff.handoff_id] = handoff
         # Rebind is an explicit live-selection bind: mirror
         # persist_active_card_selection so the leftover guard treats the
         # handoff owner as live for reflect/return/activation.
@@ -337,8 +305,9 @@ class LearningOutcomesMixin:
             if scoped_runtime is not None:
                 workspace_patch[PLAN_RUNTIME_KEY] = scoped_runtime
         structured.update_workspace(**workspace_patch)
-        self._persist_structured(resolved_workspace_id)
+        self._memory._persist_structured(resolved_workspace_id)
         return {"handoff": handoff_payload, "card": card.model_dump()}
+
 
     def record_training_practice_evaluation_result(
         self,
@@ -384,7 +353,7 @@ class LearningOutcomesMixin:
                 assistance_level=assistance_level,
             )
 
-        return self.run_training_reliability(
+        return self._memory.run_training_reliability(
             workspace_id,
             request_id=request_id,
             command_id="trainer.training.practiceReturn",
@@ -396,6 +365,7 @@ class LearningOutcomesMixin:
             learning_phase="verify",
             work=work,
         )
+
 
     def _record_training_practice_evaluation_result_body(
         self,
@@ -416,13 +386,13 @@ class LearningOutcomesMixin:
         verification_artifact: dict[str, str] | None = None,
         assistance_level: str | None = None,
     ) -> dict[str, Any]:
-        resolved_workspace_id = self._resolve_workspace_for_write(workspace_id)
+        resolved_workspace_id = self._memory._resolve_workspace_for_write(workspace_id)
         canonical_assistance = (
             normalize_assistance_level(assistance_level)
             if assistance_level is not None
             else "independent"
         )
-        structured = self._structured_for(resolved_workspace_id)
+        structured = self._memory._structured_for(resolved_workspace_id)
         cleaned_card_id = (card_id or "").strip()
         cleaned_summary = summary.strip()
         cleaned_next_step = next_step.strip()
@@ -437,7 +407,7 @@ class LearningOutcomesMixin:
 
         if not cleaned_card_id:
             raise ValueError("A training card is required for practice verification.")
-        card = self.get_card(resolved_workspace_id, cleaned_card_id)
+        card = self._memory.get_card(resolved_workspace_id, cleaned_card_id)
         if card is None:
             raise ValueError(f"Training card {cleaned_card_id!r} not found")
         if card.review_state != "saved" or card.status == "archived":
@@ -476,7 +446,7 @@ class LearningOutcomesMixin:
                 else:
                     live_open_handoff = candidate_handoff
 
-        handoff_generator = self._training_handoff_generator(resolved_workspace_id)
+        handoff_generator = self._memory._training_handoff_generator(resolved_workspace_id)
         if recovered_handoff is not None and passed and not verified_by_evaluator:
             # A returned card already owns its trusted evidence identity.
             # A later self-report is a replay of that result, never a new verifier.
@@ -512,7 +482,7 @@ class LearningOutcomesMixin:
             structured._workspace["latest_training_handoff"] = (
                 TrainingHandoffGenerator._handoff_payload(handoff_record)
             )
-            self._persist_structured(resolved_workspace_id)
+            self._memory._persist_structured(resolved_workspace_id)
         else:
             handoff_record = handoff_generator.build_handoff_record(
                 card,
@@ -577,8 +547,8 @@ class LearningOutcomesMixin:
                         assistance_level=canonical_assistance,
                     )
                 )
-        self._authoritative_training_handoffs[(resolved_workspace_id, card.card_id)] = handoff_record
-        self._training_handoff_records[handoff_record.handoff_id] = handoff_record
+        self._memory._authoritative_training_handoffs[(resolved_workspace_id, card.card_id)] = handoff_record
+        self._memory._training_handoff_records[handoff_record.handoff_id] = handoff_record
         handoff_payload = TrainingHandoffGenerator._handoff_payload(handoff_record)
         verification_state = handoff_record.verification_state
         handoff_completed = recovered_handoff is not None and passed
@@ -588,7 +558,7 @@ class LearningOutcomesMixin:
             "verification_required",
             "evidence_required",
         }
-        dependency_key = self._normalize_dependency_key(str(getattr(card, "dependency_key", "") or ""))
+        dependency_key = self._memory._dependency_skills._normalize_dependency_key(str(getattr(card, "dependency_key", "") or ""))
         dependency_mastery = structured._dependency_mastery.get(dependency_key) or {}
         current_dependency_stage = str(dependency_mastery.get("mastery_stage") or "understood")
         independent_mastery_ok = is_independent_mastery_eligible(canonical_assistance)
@@ -599,11 +569,11 @@ class LearningOutcomesMixin:
             and independent_mastery_ok
             and bool(dependency_key)
             and dependency_key in structured._dependency_mastery
-            and self._preserve_highest_mastery_stage(current_dependency_stage, "applied")
+            and self._memory._dependency_skills._preserve_highest_mastery_stage(current_dependency_stage, "applied")
             != current_dependency_stage
         )
         if should_advance_dependency:
-            self.apply_dependency_skill_map_action(
+            self._memory.apply_dependency_skill_map_action(
                 resolved_workspace_id,
                 dependency_key=dependency_key,
                 action="mark_applied",
@@ -618,7 +588,7 @@ class LearningOutcomesMixin:
             current_card = card
             if handoff_completed:
                 if current_card.status in {"candidate", "needs_primer", "blocked"}:
-                    transition = self.transition_card_status(
+                    transition = self._memory.transition_card_status(
                         resolved_workspace_id,
                         current_card.card_id,
                         "active",
@@ -626,7 +596,7 @@ class LearningOutcomesMixin:
                     )
                     current_card = transition.card
                 if current_card.status == "active":
-                    transition = self.transition_card_status(
+                    transition = self._memory.transition_card_status(
                         resolved_workspace_id,
                         current_card.card_id,
                         "implemented",
@@ -636,12 +606,12 @@ class LearningOutcomesMixin:
                     current_card = transition.card
             elif manual_pass:
                 if current_card.status in {"candidate", "needs_primer", "blocked"}:
-                    current_card = self.transition_card_status(
+                    current_card = self._memory.transition_card_status(
                         resolved_workspace_id, current_card.card_id, "active",
                         reason="Self-reported manual result; reflection and return are still required.",
                     ).card
                 if current_card.status == "active":
-                    current_card = self.transition_card_status(
+                    current_card = self._memory.transition_card_status(
                         resolved_workspace_id, current_card.card_id, "answered",
                         reason="Self-reported manual result recorded; reflection and return are required.",
                     ).card
@@ -652,7 +622,7 @@ class LearningOutcomesMixin:
                         if verified_pass
                         else "Learner result submitted; waiting for server-side verification."
                     )
-                    transition = self.transition_card_status(
+                    transition = self._memory.transition_card_status(
                         resolved_workspace_id,
                         current_card.card_id,
                         "active",
@@ -660,7 +630,7 @@ class LearningOutcomesMixin:
                     )
                     current_card = transition.card
             elif current_card.status in {"candidate", "active", "needs_primer"}:
-                transition = self.transition_card_status(
+                transition = self._memory.transition_card_status(
                     resolved_workspace_id,
                     current_card.card_id,
                     "blocked",
@@ -669,14 +639,14 @@ class LearningOutcomesMixin:
                 current_card = transition.card
             updated_card = current_card
         except ValueError:
-            updated_card = self.get_card(resolved_workspace_id, card.card_id) or card
+            updated_card = self._memory.get_card(resolved_workspace_id, card.card_id) or card
 
         title = (
             (updated_card.title if updated_card is not None else "")
             or (card_title or "").strip()
             or cleaned_focus
         )
-        persist_chrome = self._live_training_persist_chrome(
+        persist_chrome = self._memory._live_training_persist_chrome(
             resolved_workspace_id,
             card_title=title,
             summary=cleaned_summary,
@@ -704,7 +674,7 @@ class LearningOutcomesMixin:
                 update={"scenario_pack": selected_card_scenario_pack}
             )
         if updated_card is not None:
-            updated_card = self._apply_card_learning_phase(
+            updated_card = self._memory._cards._apply_card_learning_phase(
                 resolved_workspace_id,
                 updated_card,
                 handoff_record.phase.value,
@@ -852,7 +822,7 @@ class LearningOutcomesMixin:
         }
 
         if manual_pass and updated_card is not None:
-            self.enqueue_evidence(
+            self._memory.enqueue_evidence(
                 resolved_workspace_id,
                 EvidenceItem(
                     summary=cleaned_summary,
@@ -867,7 +837,7 @@ class LearningOutcomesMixin:
                 verification_source="self_reported",
             )
         if handoff_completed and updated_card is not None:
-            self.enqueue_evidence(
+            self._memory.enqueue_evidence(
                 resolved_workspace_id,
                 EvidenceItem(
                     summary=verification_summary,
@@ -937,7 +907,7 @@ class LearningOutcomesMixin:
                 "verification_artifact": dict(verification_artifact),
             }} if verification_artifact is not None else {}),
         )
-        event = self._record_training_event(
+        event = self._memory._dependency_skills._record_training_event(
             structured,
             event_type="practice_evaluation_recorded",
             payload={
@@ -952,16 +922,17 @@ class LearningOutcomesMixin:
                 **({"verification_artifact": dict(verification_artifact)} if verification_artifact is not None else {}),
             },
         )
-        self._persist_structured(resolved_workspace_id)
+        self._memory._persist_structured(resolved_workspace_id)
         activity_type = (
             EVENT_EVALUATION_FEEDBACK_RECORDED
             if verified_by_evaluator or verification_artifact is not None
             else EVENT_PRACTICE_SUBMISSION_RECORDED
         )
-        self._record_persisted_card_activity(
+        self._memory._dependency_skills._record_persisted_card_activity(
             resolved_workspace_id, card, activity_type, event["event_id"],
         )
         return dict(workspace_update)
+
 
     def record_learning_outcome(
         self,
@@ -990,8 +961,8 @@ class LearningOutcomesMixin:
         bind_evidence_to_current_plan: bool = True,
         assistance_level: str = "independent",
     ) -> LearningOutcomeRecord:
-        resolved_workspace_id = self._resolve_workspace_for_write(workspace_id)
-        structured = self._structured_for(resolved_workspace_id)
+        resolved_workspace_id = self._memory._resolve_workspace_for_write(workspace_id)
+        structured = self._memory._structured_for(resolved_workspace_id)
         language = _workspace_language(structured._workspace)
         canonical_assistance = normalize_assistance_level(assistance_level)
         normalized_concepts = [item.strip() for item in concepts if item and item.strip()]
@@ -1029,7 +1000,7 @@ class LearningOutcomesMixin:
         )
 
         is_success = (
-            verified_by_evaluator and normalized_outcome in self._GLOBAL_PROMOTABLE_OUTCOMES
+            verified_by_evaluator and normalized_outcome in self._memory._transfer._GLOBAL_PROMOTABLE_OUTCOMES
         )
         is_independent_success = is_success and is_independent_mastery_eligible(canonical_assistance)
         scene_key = resolve_skill_scene_key(
@@ -1042,7 +1013,7 @@ class LearningOutcomesMixin:
         )
         if is_independent_success and (verified_result or "").strip():
             for concept in normalized_concepts:
-                self._record_verified_skill_scene(
+                self._memory._transfer._record_verified_skill_scene(
                     workspace_id=resolved_workspace_id,
                     concept=concept,
                     scene_key=scene_key,
@@ -1050,7 +1021,7 @@ class LearningOutcomesMixin:
         should_promote_to_global = (
             is_independent_success
             and bool((verified_result or "").strip())
-            and self._should_promote_verified_outcome_to_global(
+            and self._memory._should_promote_verified_outcome_to_global(
                 concepts=normalized_concepts,
                 workspace_id=resolved_workspace_id,
                 transfer_source_workspace_id=transfer_source_workspace_id,
@@ -1064,27 +1035,27 @@ class LearningOutcomesMixin:
         transfer_language = str(structured._workspace.get("response_language") or "")
         if is_independent_success and normalized_concepts:
             for concept in normalized_concepts:
-                self._persist_transfer_skill_state(
+                self._memory._transfer._persist_transfer_skill_state(
                     workspace_id=resolved_workspace_id,
                     concept=concept,
                     language=transfer_language,
                     schedule_review=should_promote_to_global,
                 )
-        elif normalized_outcome in self._GLOBAL_FAILURE_OUTCOMES:
+        elif normalized_outcome in self._memory._transfer._GLOBAL_FAILURE_OUTCOMES:
             existing_transfer = normalize_transfer_skill_state_record(
                 structured._workspace.get("latest_transfer_state")
             )
             if existing_transfer and existing_transfer.get("state") == "transferable":
                 structured.update_workspace(latest_transfer_state=existing_transfer)
         if should_promote_to_global and (verified_result or "").strip():
-            primary_scenes = self._verified_scenes_for_concept(normalized_concepts[0]) if normalized_concepts else []
-            self._record_global_verified_outcome(
+            primary_scenes = self._memory._transfer._verified_scenes_for_concept(normalized_concepts[0]) if normalized_concepts else []
+            self._memory._transfer._record_global_verified_outcome(
                 normalized_concepts,
                 normalized_outcome,
                 workspace_id=resolved_workspace_id,
                 scene_count=len(primary_scenes),
             )
-        is_failure = normalized_outcome in self._GLOBAL_FAILURE_OUTCOMES or bool(normalized_missing or normalized_checks)
+        is_failure = normalized_outcome in self._memory._transfer._GLOBAL_FAILURE_OUTCOMES or bool(normalized_missing or normalized_checks)
         repeated_failure = is_failure and repetition >= 2
         recent_outcomes = sorted(
             structured._learning_outcomes.values(),
@@ -1153,7 +1124,7 @@ class LearningOutcomesMixin:
                 latest_learning_abandon_reason=abandoned_reason or "",
                 latest_learning_outcome=normalized_outcome,
             )
-        elif normalized_outcome in self._GLOBAL_PROMOTABLE_OUTCOMES:
+        elif normalized_outcome in self._memory._transfer._GLOBAL_PROMOTABLE_OUTCOMES:
             # A fresh success resolves the stale blocker; otherwise context
             # pressure stays pinned at high urgency and forces shrink forever.
             structured.update_workspace(
@@ -1224,7 +1195,7 @@ class LearningOutcomesMixin:
             if normalized_outcome in {"repeated_error", "task_abandoned", "evaluation", "blocked"}
             else "partial"
         )
-        self.enqueue_evidence(
+        self._memory.enqueue_evidence(
             resolved_workspace_id,
             EvidenceItem(
                 summary=normalized_summary or normalized_outcome,
@@ -1235,9 +1206,9 @@ class LearningOutcomesMixin:
             ),
             auto_bind_current_plan=bind_evidence_to_current_plan,
         )
-        profile = self.repository.get_profile(resolved_workspace_id)
+        profile = self._memory.repository.get_profile(resolved_workspace_id)
         preferred_libraries = {
-            self._normalize_dependency_key(item)
+            self._memory._dependency_skills._normalize_dependency_key(item)
             for item in ((profile.preferred_libraries if profile else []) or [])
             if item
         }
@@ -1245,7 +1216,7 @@ class LearningOutcomesMixin:
             key for key in structured._dependency_mastery.keys()
         }
         for concept in normalized_concepts:
-            normalized_key = self._normalize_dependency_key(concept)
+            normalized_key = self._memory._dependency_skills._normalize_dependency_key(concept)
             if normalized_key in preferred_libraries or normalized_key in dependency_candidates:
                 current = structured._dependency_mastery.get(normalized_key) or {}
                 next_stage = str(current.get("mastery_stage") or "understood")
@@ -1256,21 +1227,21 @@ class LearningOutcomesMixin:
                 if is_success and normalized_outcome in {"code_landed", "tests_passed"}:
                     if (scenario or "").strip() == "cross_project_transfer":
                         if transfer_source_workspace_id and transfer_target_workspace_id and transfer_evidence_summary:
-                            next_stage = self._preserve_highest_mastery_stage(
+                            next_stage = self._memory._dependency_skills._preserve_highest_mastery_stage(
                                 next_stage,
                                 "transferable",
                             )
-                            progress = self._ensure_stage_progress(progress, next_stage)
+                            progress = self._memory._dependency_skills._ensure_stage_progress(progress, next_stage)
                             transfer_id = transfer_id or f"transfer-{uuid4().hex[:10]}"
                             transfer_summary = transfer_evidence_summary
                             blocked_transfer_reason = ""
                         else:
-                            next_stage = self._preserve_highest_mastery_stage(next_stage, "applied")
-                            progress = self._ensure_stage_progress(progress, next_stage)
+                            next_stage = self._memory._dependency_skills._preserve_highest_mastery_stage(next_stage, "applied")
+                            progress = self._memory._dependency_skills._ensure_stage_progress(progress, next_stage)
                             blocked_transfer_reason = "Transferable mastery needs explicit cross-project migration evidence."
                     else:
-                        next_stage = self._preserve_highest_mastery_stage(next_stage, "applied")
-                        progress = self._ensure_stage_progress(progress, next_stage)
+                        next_stage = self._memory._dependency_skills._preserve_highest_mastery_stage(next_stage, "applied")
+                        progress = self._memory._dependency_skills._ensure_stage_progress(progress, next_stage)
                         blocked_transfer_reason = ""
                 structured.upsert_dependency_mastery(
                     normalized_key,
@@ -1290,10 +1261,10 @@ class LearningOutcomesMixin:
                     latest_transfer_source_context=transfer_source_context or "",
                     latest_transfer_target_context=transfer_target_context or "",
                 )
-        self._sync_dependency_training_views(structured)
+        self._memory._dependency_skills._sync_dependency_training_views(structured)
         if repeated_failure and structured._dependency_mastery:
             if structured._theory_drill is None:
-                structured._theory_drill = self._build_theory_drill_snapshot(structured)
+                structured._theory_drill = self._memory._cards._build_theory_drill_snapshot(structured)
                 if structured._theory_drill is not None:
                     structured._theory_drill_history.append(
                         TheoryDrillHistoryEntry(
@@ -1314,7 +1285,7 @@ class LearningOutcomesMixin:
             next_practice_step = (
                 "Tighten the next practice loop." if repeated_failure else "Continue with the verified slice."
             )
-            saved_learning_assets = self.record_teaching_assets_from_learning_outcome(
+            saved_learning_assets = self._memory.record_teaching_assets_from_learning_outcome(
                 resolved_workspace_id,
                 scenario=scenario or normalized_outcome,
                 focus_area=focus_area or focus_anchor,
@@ -1325,7 +1296,7 @@ class LearningOutcomesMixin:
                 verified_result=verified_result,
                 blocked_reason=blocked_reason or abandoned_reason,
             )
-            saved_reflection_assets = self.record_teaching_assets_from_reflection(
+            saved_reflection_assets = self._memory.record_teaching_assets_from_reflection(
                 resolved_workspace_id,
                 scenario=scenario or normalized_outcome,
                 focus_area=focus_area or focus_anchor,
@@ -1351,7 +1322,7 @@ class LearningOutcomesMixin:
                     scenario=scenario or normalized_outcome,
                 )
         if selected_teaching_asset_ids:
-            self.record_teaching_asset_effectiveness(
+            self._memory.record_teaching_asset_effectiveness(
                 resolved_workspace_id,
                 asset_ids=[str(item) for item in selected_teaching_asset_ids if str(item).strip()],
                 outcome=normalized_outcome,
@@ -1379,8 +1350,9 @@ class LearningOutcomesMixin:
                 summary=normalized_summary or normalized_outcome,
                 verified_result=verified_result or "",
             )
-        self._persist_structured(resolved_workspace_id)
+        self._memory._persist_structured(resolved_workspace_id)
         return record
+
 
     def record_general_teaching_asset(
         self,
@@ -1396,7 +1368,7 @@ class LearningOutcomesMixin:
         focus_area: str = "",
         scenario: str = "",
     ) -> TeachingKnowledgeAsset | None:
-        resolved_workspace_id = self._resolve_workspace_for_write(workspace_id)
+        resolved_workspace_id = self._memory._resolve_workspace_for_write(workspace_id)
         cleaned_summary = summary.strip()
         cleaned_explanation = explanation_recipe.strip()
         if not cleaned_summary and not cleaned_explanation:
@@ -1427,7 +1399,8 @@ class LearningOutcomesMixin:
             tags=list(tags or []) or ["general"],
             trust_score=0.72,
         )
-        return self._save_teaching_asset(resolved_workspace_id, asset)
+        return self._memory._catalog._save_teaching_asset(resolved_workspace_id, asset)
+
 
     def _learning_outcome_strategy_signal(
         self,
@@ -1543,6 +1516,7 @@ class LearningOutcomesMixin:
             ),
         }
 
+
     def _preferred_strategy_record(
         self,
         lane_snapshot: LaneMemorySnapshot,
@@ -1590,6 +1564,7 @@ class LearningOutcomesMixin:
             ),
         )
 
+
     def _apply_preferred_strategy_bias(
         self,
         *,
@@ -1625,6 +1600,7 @@ class LearningOutcomesMixin:
         )
         return blended, changed
 
+
     def _strategy_preference_evidence(
         self,
         preferred_record: TeachingStrategyEffectivenessRecord,
@@ -1649,3 +1625,4 @@ class LearningOutcomesMixin:
             ),
             language_context or focus_label,
         )
+

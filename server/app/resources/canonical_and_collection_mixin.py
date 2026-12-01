@@ -159,10 +159,6 @@ class CanonicalAndCollectionMixin:
             **removal_result,
         }
 
-    def invalidate_corpus_search_cache(self) -> None:
-        """Alias kept explicit at delete/restore call sites (P1 检索复用)."""
-        self.invalidate_search_cache()
-
     def restore_resource(
         self,
         workspace_id: str,

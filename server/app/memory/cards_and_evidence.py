@@ -53,10 +53,6 @@ from ..core.workspace_scope_runtime import (
     stamp_workspace_scope,
 )
 from ..core.workspace_snapshot_overlay import live_memory_snapshot_overlay
-from .coaching_adaptation_mixin import (
-    _localized_memory_text,
-    _workspace_language,
-)
 from .models import (
     utc_now,
 )
@@ -64,6 +60,10 @@ from .semantic_helpers import (
     _CJK_TEXT_CORRECT_THRESHOLD,
     _cjk_answer_similarity,
     _contains_cjk_answer_text,
+)
+from .snapshot_derivation import (
+    _localized_memory_text,
+    _workspace_language,
 )
 from .structured_memory_service import (
     StructuredMemoryService,
@@ -74,42 +74,20 @@ from .transfer_skills import (
 
 logger = logging.getLogger(__name__)
 
+if TYPE_CHECKING:
+    from .service import MemoryService
 
-class CardsAndEvidenceMixin:
-    if TYPE_CHECKING:
-        _canonical_workspace_id: Any
-        _card_ledger: Any
-        _event_ledger: Any
-        _dependency_mastery_snapshots: Any
-        _ensure_stage_progress: Any
-        _leftover_persist_context: Any
-        _normalize_dependency_key: Any
-        _persist_structured: Any
-        _persist_transfer_skill_state: Any
-        _record_global_verified_outcome: Any
-        _record_persisted_card_activity: Any
-        _record_training_event: Any
-        _record_verified_skill_scene: Any
-        _refresh_training_next_challenge_after_runtime_advance: Any
-        _resolve_workspace_for_write: Any
-        _should_promote_verified_outcome_to_global: Any
-        _structured_by_workspace: Any
-        _structured_for: Any
-        _sync_dependency_training_views: Any
-        _sync_live_evidence_binding: Any
-        _training_handoff_generator: Any
-        _verified_scenes_for_concept: Any
-        live_selected_training_card_id: Any
-        persist_plan_runtime_advance_after_adopt: Any
-        persist_plan_runtime_advance_after_verify: Any
-        record_learning_outcome: Any
-        repository: Any
+
+class CardsAndEvidenceCoordinator:
+    def __init__(self, memory: MemoryService) -> None:
+        self._memory = memory
 
     def clear_workspace_memory(self, workspace_id: str) -> None:
-        self._structured_by_workspace.pop(workspace_id, None)
+        self._memory._structured_by_workspace.pop(workspace_id, None)
+
 
     def reset_workspace_training_state(self, workspace_id: str) -> dict[str, Any]:
-        structured = self._structured_for(workspace_id)
+        structured = self._memory._structured_for(workspace_id)
         structured._training_cards = {}
         structured._card_ledger = []
         structured._active_training_card_routing = None
@@ -133,10 +111,10 @@ class CardsAndEvidenceMixin:
             latest_flashcard_recovery_mode="",
         )
         def _record_reset(tx: Any) -> None:
-            if self._event_ledger is None:
+            if self._memory._event_ledger is None:
                 return
-            canonical_ws = self._canonical_workspace_id(workspace_id)
-            self._event_ledger.record_event(
+            canonical_ws = self._memory._canonical_workspace_id(workspace_id)
+            self._memory._event_ledger.record_event(
                 EVENT_WORKSPACE_RESET,
                 actor="learner",
                 scope="workspace",
@@ -146,12 +124,13 @@ class CardsAndEvidenceMixin:
                 transaction=tx,
             )
 
-        self._persist_structured(
+        self._memory._persist_structured(
             workspace_id,
-            in_tx=_record_reset if self._event_ledger is not None else None,
+            in_tx=_record_reset if self._memory._event_ledger is not None else None,
         )
-        self._card_ledger = [entry for entry in self._card_ledger if entry.get("workspace_id") != workspace_id]
+        self._memory._card_ledger = [entry for entry in self._memory._card_ledger if entry.get("workspace_id") != workspace_id]
         return {"workspace_id": workspace_id, "ok": True}
+
 
     def _build_flash_deck_snapshot(self, structured: StructuredMemoryService) -> FlashDeckSnapshot:
         language = _workspace_language(structured._workspace)
@@ -339,6 +318,7 @@ class CardsAndEvidenceMixin:
             cards=cards,
         )
 
+
     def _build_theory_drill_snapshot(self, structured: StructuredMemoryService) -> TheoryDrillSnapshot | None:
         language = _workspace_language(structured._workspace)
 
@@ -381,6 +361,7 @@ class CardsAndEvidenceMixin:
             dependency_keys=dependency_keys,
         )
 
+
     _LEARNING_PHASE_ORDER = {
         "learn": 0,
         "try": 1,
@@ -392,7 +373,8 @@ class CardsAndEvidenceMixin:
     @staticmethod
     def _normalize_learning_phase(value: object | None) -> str:
         phase = str(value or "").strip().lower()
-        return phase if phase in CardsAndEvidenceMixin._LEARNING_PHASE_ORDER else "learn"
+        return phase if phase in CardsAndEvidenceCoordinator._LEARNING_PHASE_ORDER else "learn"
+
 
     @classmethod
     def _learning_phase_for_card_status(cls, status: str, current_phase: str | None = None) -> str:
@@ -409,6 +391,7 @@ class CardsAndEvidenceMixin:
             return "return"
         return current
 
+
     def _apply_card_learning_phase(
         self,
         workspace_id: str,
@@ -421,9 +404,10 @@ class CardsAndEvidenceMixin:
         updated = card.model_copy(
             update={"learning_phase": next_phase, "updated_at": utc_now().isoformat()}
         )
-        structured = self._structured_for(workspace_id)
+        structured = self._memory._structured_for(workspace_id)
         structured._training_cards[updated.card_id] = updated
         return updated
+
 
     def upsert_card(
         self,
@@ -432,7 +416,7 @@ class CardsAndEvidenceMixin:
         *,
         persist: bool = True,
     ) -> TrainingCardCandidateSnapshot:
-        structured = self._structured_for(workspace_id)
+        structured = self._memory._structured_for(workspace_id)
         normalized = card.model_copy(
             update={
                 "card_id": card.card_id or str(uuid4()),
@@ -443,7 +427,7 @@ class CardsAndEvidenceMixin:
             }
         )
         structured._training_cards[normalized.card_id] = normalized
-        self._record_training_event(
+        self._memory._dependency_skills._record_training_event(
             structured,
             event_type="training_card_upserted",
             payload={
@@ -453,15 +437,16 @@ class CardsAndEvidenceMixin:
             },
         )
         if persist:
-            self._persist_structured(workspace_id)
+            self._memory._persist_structured(workspace_id)
         return normalized
+
 
     def get_card(
         self,
         workspace_id: str,
         card_id: str,
     ) -> TrainingCardCandidateSnapshot | None:
-        structured = self._structured_for(workspace_id)
+        structured = self._memory._structured_for(workspace_id)
         card = structured._training_cards.get(card_id)
         if card is not None:
             return card
@@ -469,8 +454,9 @@ class CardsAndEvidenceMixin:
             return next((item for item in structured._flash_deck.cards if item.card_id == card_id), None)
         return None
 
+
     def get_cards(self, workspace_id: str) -> list[TrainingCardCandidateSnapshot]:
-        structured = self._structured_for(workspace_id)
+        structured = self._memory._structured_for(workspace_id)
         priority = {
             "needs_primer": 0,
             "active": 1,
@@ -493,12 +479,13 @@ class CardsAndEvidenceMixin:
             key=lambda item: (priority.get(item.status, 9), item.updated_at, item.card_id),
         )
 
+
     def persist_active_card_selection(
         self,
         workspace_id: str,
         selection: ActiveCardSelectionResult,
     ) -> ActiveCardSelectionResult:
-        structured = self._structured_for(workspace_id)
+        structured = self._memory._structured_for(workspace_id)
         selected_card = selection.selected_card
         selected_card_scenario_pack = (
             getattr(selected_card, "scenario_pack", "") or ""
@@ -534,7 +521,7 @@ class CardsAndEvidenceMixin:
                         "updated_at": utc_now().isoformat(),
                     }
                 )
-                self._record_training_event(
+                self._memory._dependency_skills._record_training_event(
                     structured,
                     event_type="training_card_deactivated",
                     payload={
@@ -583,7 +570,7 @@ class CardsAndEvidenceMixin:
             if scoped is not None:
                 workspace_patch[PLAN_RUNTIME_KEY] = scoped
         structured.update_workspace(**workspace_patch)
-        self._record_training_event(
+        self._memory._dependency_skills._record_training_event(
             structured,
             event_type="active_training_card_persisted",
             payload={
@@ -594,10 +581,10 @@ class CardsAndEvidenceMixin:
             },
         )
         def _record_selected(tx: Any) -> None:
-            if self._event_ledger is None:
+            if self._memory._event_ledger is None:
                 return
-            canonical_ws = self._canonical_workspace_id(workspace_id)
-            self._event_ledger.record_event(
+            canonical_ws = self._memory._canonical_workspace_id(workspace_id)
+            self._memory._event_ledger.record_event(
                 EVENT_ACTIVE_CARD_SELECTED,
                 actor="learner",
                 scope="training",
@@ -607,11 +594,12 @@ class CardsAndEvidenceMixin:
                 transaction=tx,
             )
 
-        self._persist_structured(
+        self._memory._persist_structured(
             workspace_id,
-            in_tx=_record_selected if self._event_ledger is not None else None,
+            in_tx=_record_selected if self._memory._event_ledger is not None else None,
         )
         return selection
+
 
     def transition_card_status(
         self,
@@ -623,7 +611,7 @@ class CardsAndEvidenceMixin:
         verified_by_evaluator: bool = False,
         archive_from_library: bool = False,
     ) -> CardStatusTransitionResponse:
-        structured = self._structured_for(workspace_id)
+        structured = self._memory._structured_for(workspace_id)
         card = self.get_card(workspace_id, card_id)
         if card is None:
             raise ValueError(f"Card {card_id!r} not found")
@@ -642,7 +630,7 @@ class CardsAndEvidenceMixin:
                 update={"learning_phase": "try", "updated_at": utc_now().isoformat()}
             )
             structured._training_cards[card_id] = updated
-            event = self._record_training_event(
+            event = self._memory._dependency_skills._record_training_event(
                 structured,
                 event_type="training_card_started",
                 payload={
@@ -651,8 +639,8 @@ class CardsAndEvidenceMixin:
                     "learning_phase": "try",
                 },
             )
-            self._persist_structured(workspace_id)
-            self._record_persisted_card_activity(
+            self._memory._persist_structured(workspace_id)
+            self._memory._dependency_skills._record_persisted_card_activity(
                 workspace_id, updated, EVENT_CARD_STATUS_TRANSITIONED, event["event_id"], "started",
             )
             return CardStatusTransitionResponse(card=updated)
@@ -716,7 +704,7 @@ class CardsAndEvidenceMixin:
             "transitioned_at": utc_now().isoformat(),
         }
         structured._card_ledger.append(ledger_entry)
-        self._card_ledger.append(dict(ledger_entry))
+        self._memory._card_ledger.append(dict(ledger_entry))
         # A terminal skip/archive must release the live selection: otherwise the
         # workspace keeps pointing at a card that can no longer be trained, and
         # Training renders it as if it were still active while every governed
@@ -753,7 +741,7 @@ class CardsAndEvidenceMixin:
                         scoped = stamp_workspace_scope(runtime_record, workspace_id)
                         if scoped is not None:
                             structured.update_workspace(**{PLAN_RUNTIME_KEY: scoped})
-        event = self._record_training_event(
+        event = self._memory._dependency_skills._record_training_event(
             structured,
             event_type="training_card_status_changed",
             payload={
@@ -764,7 +752,7 @@ class CardsAndEvidenceMixin:
         )
         def _record_transition(tx: Any) -> None:
             if new_status in {"active", "completed", "implemented", "skipped", "archived"}:
-                self._record_persisted_card_activity(
+                self._memory._dependency_skills._record_persisted_card_activity(
                     workspace_id,
                     updated,
                     EVENT_CARD_STATUS_TRANSITIONED,
@@ -773,11 +761,12 @@ class CardsAndEvidenceMixin:
                     transaction=tx,
                 )
 
-        self._persist_structured(
+        self._memory._persist_structured(
             workspace_id,
-            in_tx=_record_transition if self._event_ledger is not None else None,
+            in_tx=_record_transition if self._memory._event_ledger is not None else None,
         )
         return CardStatusTransitionResponse(card=updated, ledger_entry=ledger_entry)
+
 
     def review_card_candidate(
         self,
@@ -808,22 +797,44 @@ class CardsAndEvidenceMixin:
             if card.card_type == "flash":
                 updates["rubric"] = criteria
         updated = card.model_copy(update=updates)
-        structured = self._structured_for(workspace_id)
+        structured = self._memory._structured_for(workspace_id)
         structured._training_cards[card.card_id] = updated
-        self._record_training_event(
+        self._memory._dependency_skills._record_training_event(
             structured,
             event_type=f"training_candidate_{state}",
             payload={"candidate_id": card.card_id, "card_candidate_title": card.title},
         )
-        self._persist_structured(workspace_id)
+        self._memory._persist_structured(workspace_id)
         return updated
 
-    # --------------------------------------------------------------
-    # P1.4 candidate management: merge / mark important / priority.
-    # The learner decides which candidates are worth keeping. All three ride
-    # the existing card records, the existing structured ledger and the
-    # unified event ledger — no second card store, no new status machine.
-    # --------------------------------------------------------------
+
+    def _update_card_flag(
+        self,
+        workspace_id: str,
+        card_id: str,
+        *,
+        updates: dict[str, Any],
+        training_event_type: str,
+        training_payload: dict[str, Any],
+        ledger_event_type: str,
+        ledger_result: str,
+    ) -> CardStatusTransitionResponse:
+        structured = self._memory._structured_for(workspace_id)
+        card = self.get_card(workspace_id, card_id)
+        if card is None:
+            raise ValueError(f"Card {card_id!r} not found")
+        updated = card.model_copy(update={**updates, "updated_at": utc_now().isoformat()})
+        structured._training_cards[card_id] = updated
+        event = self._memory._dependency_skills._record_training_event(
+            structured,
+            event_type=training_event_type,
+            payload={"candidate_id": card_id, **training_payload},
+        )
+        self._memory._persist_structured(workspace_id)
+        self._memory._dependency_skills._record_persisted_card_activity(
+            workspace_id, updated, ledger_event_type, event["event_id"], ledger_result,
+        )
+        return CardStatusTransitionResponse(card=updated)
 
     def set_card_importance(
         self,
@@ -831,28 +842,15 @@ class CardsAndEvidenceMixin:
         card_id: str,
         important: bool,
     ) -> CardStatusTransitionResponse:
-        structured = self._structured_for(workspace_id)
-        card = self.get_card(workspace_id, card_id)
-        if card is None:
-            raise ValueError(f"Card {card_id!r} not found")
-        updated = card.model_copy(
-            update={"important": bool(important), "updated_at": utc_now().isoformat()}
+        return self._update_card_flag(
+            workspace_id,
+            card_id,
+            updates={"important": bool(important)},
+            training_event_type="training_card_importance_changed",
+            training_payload={"important": bool(important)},
+            ledger_event_type=EVENT_CARD_MARKED_IMPORTANT,
+            ledger_result="important" if important else "unimportant",
         )
-        structured._training_cards[card_id] = updated
-        event = self._record_training_event(
-            structured,
-            event_type="training_card_importance_changed",
-            payload={
-                "candidate_id": card_id,
-                "important": bool(important),
-            },
-        )
-        self._persist_structured(workspace_id)
-        self._record_persisted_card_activity(
-            workspace_id, updated, EVENT_CARD_MARKED_IMPORTANT, event["event_id"],
-            "important" if important else "unimportant",
-        )
-        return CardStatusTransitionResponse(card=updated)
 
     def set_card_priority(
         self,
@@ -860,33 +858,21 @@ class CardsAndEvidenceMixin:
         card_id: str,
         priority: int,
     ) -> CardStatusTransitionResponse:
-        structured = self._structured_for(workspace_id)
-        card = self.get_card(workspace_id, card_id)
-        if card is None:
-            raise ValueError(f"Card {card_id!r} not found")
         try:
             normalized = int(priority)
         except (TypeError, ValueError) as exc:
             raise ValueError("card priority must be an integer") from exc
         normalized = max(-5, min(5, normalized))
-        updated = card.model_copy(
-            update={"card_priority": normalized, "updated_at": utc_now().isoformat()}
+        return self._update_card_flag(
+            workspace_id,
+            card_id,
+            updates={"card_priority": normalized},
+            training_event_type="training_card_priority_changed",
+            training_payload={"priority": normalized},
+            ledger_event_type=EVENT_CARD_PRIORITY_ADJUSTED,
+            ledger_result=f"priority:{normalized}",
         )
-        structured._training_cards[card_id] = updated
-        event = self._record_training_event(
-            structured,
-            event_type="training_card_priority_changed",
-            payload={
-                "candidate_id": card_id,
-                "priority": normalized,
-            },
-        )
-        self._persist_structured(workspace_id)
-        self._record_persisted_card_activity(
-            workspace_id, updated, EVENT_CARD_PRIORITY_ADJUSTED, event["event_id"],
-            f"priority:{normalized}",
-        )
-        return CardStatusTransitionResponse(card=updated)
+
 
     def merge_training_cards(
         self,
@@ -902,7 +888,7 @@ class CardsAndEvidenceMixin:
         each duplicate is archived in place with ``merged_into`` pointing at
         the keeper. Every step rides the existing card records and ledger.
         """
-        structured = self._structured_for(workspace_id)
+        structured = self._memory._structured_for(workspace_id)
         keeper = self.get_card(workspace_id, keep_card_id)
         if keeper is None:
             raise ValueError(f"Card {keep_card_id!r} not found")
@@ -969,7 +955,7 @@ class CardsAndEvidenceMixin:
             structured._active_training_card_routing = routing.model_copy(
                 update={"selected_card": updated, "selected_card_id": updated.card_id}
             )
-        event = self._record_training_event(
+        event = self._memory._dependency_skills._record_training_event(
             structured,
             event_type="training_cards_merged",
             payload={
@@ -977,12 +963,13 @@ class CardsAndEvidenceMixin:
                 "merged_card_ids": wanted,
             },
         )
-        self._persist_structured(workspace_id)
-        self._record_persisted_card_activity(
+        self._memory._persist_structured(workspace_id)
+        self._memory._dependency_skills._record_persisted_card_activity(
             workspace_id, updated, EVENT_CARD_MERGED, event["event_id"],
             f"merged:{archived_count}",
         )
         return CardStatusTransitionResponse(card=updated)
+
 
     def enqueue_evidence(
         self,
@@ -994,7 +981,7 @@ class CardsAndEvidenceMixin:
         auto_bind_current_plan: bool = True,
         bound_plan_step: str = "",
     ) -> EvidenceItem:
-        structured = self._structured_for(workspace_id)
+        structured = self._memory._structured_for(workspace_id)
         normalized = item.model_copy(
             update={
                 "id": item.id or f"ev-{uuid4().hex[:10]}",
@@ -1015,7 +1002,7 @@ class CardsAndEvidenceMixin:
         )
         recovered = select_plan_runtime_for_scope(structured._workspace.get(PLAN_RUNTIME_KEY), workspace_id)
         if auto_bind_current_plan and recovered and normalized.target_plan_stage_id:
-            plan = self.repository.get_latest_plan(workspace_id)
+            plan = self._memory.repository.get_latest_plan(workspace_id)
             if (
                 plan
                 and normalized.target_plan_stage_id == plan.current_stage_id
@@ -1041,10 +1028,10 @@ class CardsAndEvidenceMixin:
         )
 
         def _record_enqueued(tx: Any) -> None:
-            if self._event_ledger is None:
+            if self._memory._event_ledger is None:
                 return
-            canonical_ws = self._canonical_workspace_id(workspace_id)
-            self._event_ledger.record_event(
+            canonical_ws = self._memory._canonical_workspace_id(workspace_id)
+            self._memory._event_ledger.record_event(
                 evidence_event_type,
                 actor="system" if verified else "learner",
                 scope="training",
@@ -1056,14 +1043,15 @@ class CardsAndEvidenceMixin:
             )
 
         try:
-            self._persist_structured(
+            self._memory._persist_structured(
                 workspace_id,
-                in_tx=_record_enqueued if self._event_ledger is not None else None,
+                in_tx=_record_enqueued if self._memory._event_ledger is not None else None,
             )
         except Exception:
             structured._evidence_items.pop(normalized.id, None)
             raise
         return normalized
+
 
     def latest_handoff_evidence(
         self,
@@ -1074,21 +1062,22 @@ class CardsAndEvidenceMixin:
         Handoff evidence is serialized inside ``latest_training_handoff``; this
         accessor lets the unified evidence view read it without a second store.
         """
-        scope = self._resolve_workspace_for_write(workspace_id)
-        structured = self._structured_for(scope)
+        scope = self._memory._resolve_workspace_for_write(workspace_id)
+        structured = self._memory._structured_for(scope)
         payload = structured._workspace.get("latest_training_handoff")
         if not isinstance(payload, dict):
             return "", []
-        generator = self._training_handoff_generator(scope)
+        generator = self._memory._training_handoff_generator(scope)
         handoff = generator.hydrate_handoff(payload)
         if handoff is None:
             return "", []
         return handoff.handoff_id, list(handoff.evidence)
 
+
     def evidence_queue(self, workspace_id: str) -> EvidenceQueueSnapshot:
         from .evidence_view import build_evidence_queue_snapshot
 
-        structured = self._structured_for(workspace_id)
+        structured = self._memory._structured_for(workspace_id)
         items = list(structured._evidence_items.values())
         recovered = normalize_plan_runtime_recovery(structured._workspace.get(PLAN_RUNTIME_KEY))
         recovered_runtime = bool(recovered) and is_current_for_workspace(recovered, workspace_id)
@@ -1102,12 +1091,13 @@ class CardsAndEvidenceMixin:
             current_step=str((recovered or {}).get("current_step") or ""),
         )
 
+
     def _adopted_return_transfer_concepts(
         self,
         workspace_id: str,
         evidence: EvidenceItem,
     ) -> list[str]:
-        leftover_plan, leftover_runtime, leftover_task = self._leftover_persist_context(workspace_id)
+        leftover_plan, leftover_runtime, leftover_task = self._memory._leftover_persist_context(workspace_id)
         recovered_step = str(
             (leftover_runtime or {}).get("current_step")
             or (leftover_runtime or {}).get("currentStep")
@@ -1131,6 +1121,7 @@ class CardsAndEvidenceMixin:
             if text and text not in leftover_labels and text not in concepts:
                 concepts.append(text)
         return concepts
+
 
     def _record_adopted_return_transfer(
         self,
@@ -1158,12 +1149,12 @@ class CardsAndEvidenceMixin:
         if not concepts:
             return
         concept = concepts[0]
-        self._record_verified_skill_scene(
+        self._memory._transfer._record_verified_skill_scene(
             workspace_id=workspace_id,
             concept=concept,
             scene_key=resolve_skill_scene_key(scenario=evidence.source),
         )
-        structured = self._structured_for(workspace_id)
+        structured = self._memory._structured_for(workspace_id)
         structured.remember_learning_outcome(
             concept,
             "tests_passed",
@@ -1172,27 +1163,28 @@ class CardsAndEvidenceMixin:
             verified_by_evaluator=True,
             verified_result=evidence.summary,
         )
-        should_promote = self._should_promote_verified_outcome_to_global(
+        should_promote = self._memory._should_promote_verified_outcome_to_global(
             concepts=[concept],
             workspace_id=workspace_id,
         )
-        self._persist_transfer_skill_state(
+        self._memory._transfer._persist_transfer_skill_state(
             workspace_id=workspace_id,
             concept=concept,
             language=str(structured._workspace.get("response_language") or ""),
             schedule_review=should_promote,
         )
         if should_promote and (evidence.summary or "").strip():
-            scenes = self._verified_scenes_for_concept(concept)
-            self._record_global_verified_outcome(
+            scenes = self._memory._transfer._verified_scenes_for_concept(concept)
+            self._memory._transfer._record_global_verified_outcome(
                 [concept],
                 "tests_passed",
                 workspace_id=workspace_id,
                 scene_count=len(scenes),
             )
 
+
     def adopt_evidence(self, workspace_id: str, evidence_id: str) -> EvidenceAdoptResponse:
-        structured = self._structured_for(workspace_id)
+        structured = self._memory._structured_for(workspace_id)
         evidence = structured._evidence_items.get(evidence_id)
         if evidence is None or evidence.adopted or evidence.rejected_at:
             raise HTTPException(status_code=404, detail="Evidence item not found.")
@@ -1216,10 +1208,10 @@ class CardsAndEvidenceMixin:
             self._record_adopted_return_transfer(workspace_id, adopted)
 
             def _record_adopted_indep(tx: Any) -> None:
-                if self._event_ledger is None:
+                if self._memory._event_ledger is None:
                     return
-                canonical_ws = self._canonical_workspace_id(workspace_id)
-                self._event_ledger.record_event(
+                canonical_ws = self._memory._canonical_workspace_id(workspace_id)
+                self._memory._event_ledger.record_event(
                     EVENT_EVIDENCE_ADOPTED,
                     actor="learner",
                     scope="training",
@@ -1230,9 +1222,9 @@ class CardsAndEvidenceMixin:
                     transaction=tx,
                 )
 
-            self._persist_structured(
+            self._memory._persist_structured(
                 workspace_id,
-                in_tx=_record_adopted_indep if self._event_ledger is not None else None,
+                in_tx=_record_adopted_indep if self._memory._event_ledger is not None else None,
             )
             return EvidenceAdoptResponse(
                 evidence=adopted,
@@ -1242,7 +1234,7 @@ class CardsAndEvidenceMixin:
 
         plan_updated = False
         plan_change_summary = ""
-        plan = self.repository.get_latest_plan(workspace_id)
+        plan = self._memory.repository.get_latest_plan(workspace_id)
         recovered_runtime = select_plan_runtime_for_scope(
             structured._workspace.get(PLAN_RUNTIME_KEY),
             workspace_id,
@@ -1269,8 +1261,8 @@ class CardsAndEvidenceMixin:
             )
             if 0 <= active_index < len(plan.stages):
                 active_stage = plan.stages[active_index]
-                concept_set = {self._normalize_dependency_key(item) for item in adopted.concepts}
-                outcome_set = {self._normalize_dependency_key(item) for item in active_stage.outcomes}
+                concept_set = {self._memory._dependency_skills._normalize_dependency_key(item) for item in adopted.concepts}
+                outcome_set = {self._memory._dependency_skills._normalize_dependency_key(item) for item in active_stage.outcomes}
                 if adopted.target_plan_stage_id == active_stage.id or concept_set & outcome_set:
                     active_stage.status = "completed"
                     next_stage = plan.stages[active_index + 1] if active_index + 1 < len(plan.stages) else None
@@ -1318,15 +1310,15 @@ class CardsAndEvidenceMixin:
                     plan_updated = True
                     from ..training.plan_revision import save_plan_advancing_revision
 
-                    save_plan_advancing_revision(self.repository, workspace_id, plan)
+                    save_plan_advancing_revision(self._memory.repository, workspace_id, plan)
         advanced = (
-            self.persist_plan_runtime_advance_after_verify(workspace_id, plan, request_id=adopted.id)
+            self._memory.persist_plan_runtime_advance_after_verify(workspace_id, plan, request_id=adopted.id)
             if plan_updated
-            else self.persist_plan_runtime_advance_after_adopt(workspace_id, adopted)
+            else self._memory.persist_plan_runtime_advance_after_adopt(workspace_id, adopted)
         )
         if advanced and leftover_plan_is_live and plan and not plan.frozen:
             plan_updated = True
-        self._refresh_training_next_challenge_after_runtime_advance(
+        self._memory._plan_runtime._refresh_training_next_challenge_after_runtime_advance(
             workspace_id,
             advanced or recovered_runtime,
         )
@@ -1339,10 +1331,10 @@ class CardsAndEvidenceMixin:
             if leftover_training:
                 structured.update_workspace(**leftover_training)
         self._record_adopted_return_transfer(workspace_id, adopted)
-        self._sync_live_evidence_binding(workspace_id)
+        self._memory._plan_runtime._sync_live_evidence_binding(workspace_id)
         refreshed_runtime = advanced or recovered_runtime
         if isinstance(refreshed_runtime, dict) and str(refreshed_runtime.get("current_step") or "").strip():
-            structured = self._structured_for(workspace_id)
+            structured = self._memory._structured_for(workspace_id)
             current_title = str(refreshed_runtime["current_step"]).strip()
             current_hop = structured._workspace.get("latest_training_next_hop")
             if isinstance(current_hop, dict):
@@ -1360,10 +1352,10 @@ class CardsAndEvidenceMixin:
                     },
                 )
         def _record_adopted(tx: Any) -> None:
-            if self._event_ledger is None:
+            if self._memory._event_ledger is None:
                 return
-            canonical_ws = self._canonical_workspace_id(workspace_id)
-            self._event_ledger.record_event(
+            canonical_ws = self._memory._canonical_workspace_id(workspace_id)
+            self._memory._event_ledger.record_event(
                 EVENT_EVIDENCE_ADOPTED,
                 actor="learner",
                 scope="training",
@@ -1374,9 +1366,9 @@ class CardsAndEvidenceMixin:
                 transaction=tx,
             )
 
-        self._persist_structured(
+        self._memory._persist_structured(
             workspace_id,
-            in_tx=_record_adopted if self._event_ledger is not None else None,
+            in_tx=_record_adopted if self._memory._event_ledger is not None else None,
         )
         return EvidenceAdoptResponse(
             evidence=adopted,
@@ -1384,8 +1376,9 @@ class CardsAndEvidenceMixin:
             plan_change_summary=plan_change_summary or "Evidence adopted without plan stage changes.",
         )
 
+
     def reject_evidence(self, workspace_id: str, evidence_id: str, reason: str = "") -> EvidenceItem:
-        structured = self._structured_for(workspace_id)
+        structured = self._memory._structured_for(workspace_id)
         evidence = structured._evidence_items.get(evidence_id)
         if evidence is None or evidence.adopted or evidence.rejected_at:
             raise HTTPException(status_code=404, detail="Evidence item not found.")
@@ -1398,10 +1391,10 @@ class CardsAndEvidenceMixin:
         structured._evidence_items[evidence_id] = rejected
 
         def _record_rejected(tx: Any) -> None:
-            if self._event_ledger is None:
+            if self._memory._event_ledger is None:
                 return
-            canonical_ws = self._canonical_workspace_id(workspace_id)
-            self._event_ledger.record_event(
+            canonical_ws = self._memory._canonical_workspace_id(workspace_id)
+            self._memory._event_ledger.record_event(
                 EVENT_EVIDENCE_REJECTED,
                 actor="learner",
                 scope="training",
@@ -1412,15 +1405,16 @@ class CardsAndEvidenceMixin:
                 transaction=tx,
             )
 
-        self._persist_structured(
+        self._memory._persist_structured(
             workspace_id,
-            in_tx=_record_rejected if self._event_ledger is not None else None,
+            in_tx=_record_rejected if self._memory._event_ledger is not None else None,
         )
-        self._sync_live_evidence_binding(workspace_id)
+        self._memory._plan_runtime._sync_live_evidence_binding(workspace_id)
         return rejected
 
+
     def defer_evidence(self, workspace_id: str, evidence_id: str, reason: str = "") -> EvidenceItem:
-        structured = self._structured_for(workspace_id)
+        structured = self._memory._structured_for(workspace_id)
         evidence = structured._evidence_items.get(evidence_id)
         if evidence is None or evidence.adopted or evidence.rejected_at:
             raise HTTPException(status_code=404, detail="Evidence item not found.")
@@ -1431,17 +1425,19 @@ class CardsAndEvidenceMixin:
             }
         )
         structured._evidence_items[evidence_id] = deferred
-        self._persist_structured(workspace_id)
-        self._sync_live_evidence_binding(workspace_id)
+        self._memory._persist_structured(workspace_id)
+        self._memory._plan_runtime._sync_live_evidence_binding(workspace_id)
         return deferred
 
+
     def build_flash_deck(self, workspace_id: str) -> FlashDeckSnapshot:
-        structured = self._structured_for(workspace_id)
-        self._sync_dependency_training_views(structured)
+        structured = self._memory._structured_for(workspace_id)
+        self._memory._dependency_skills._sync_dependency_training_views(structured)
         if structured._flash_deck is None:
             structured._flash_deck = self._build_flash_deck_snapshot(structured)
-        self._persist_structured(workspace_id)
+        self._memory._persist_structured(workspace_id)
         return structured._flash_deck
+
 
     def submit_flashcard_answer(
         self,
@@ -1453,12 +1449,12 @@ class CardsAndEvidenceMixin:
         fill_blank_answers: dict[str, str] | None = None,
         sort_order: list[int] | None = None,
     ) -> FlashcardAttempt:
-        structured = self._structured_for(workspace_id)
-        self._sync_dependency_training_views(structured)
+        structured = self._memory._structured_for(workspace_id)
+        self._memory._dependency_skills._sync_dependency_training_views(structured)
         card = self.get_card(workspace_id, card_id)
         if card is not None and (card.review_state != "saved" or card.status == "archived"):
             raise HTTPException(status_code=409, detail="Select an available card from your library.")
-        if card is not None and card.reviewed_at and self.live_selected_training_card_id(workspace_id) != card_id:
+        if card is not None and card.reviewed_at and self._memory.live_selected_training_card_id(workspace_id) != card_id:
             raise HTTPException(status_code=409, detail="Open this card for practice before answering.")
         answer_text = learner_answer.strip()
         selected_indices = sorted(
@@ -1655,7 +1651,7 @@ class CardsAndEvidenceMixin:
             )
 
         if card.dependency_key:
-            dependency_key = self._normalize_dependency_key(card.dependency_key)
+            dependency_key = self._memory._dependency_skills._normalize_dependency_key(card.dependency_key)
             current = structured._dependency_mastery.get(dependency_key) or {}
             current_stage = str(current.get("mastery_stage") or "understood")
             next_stage = "recalled" if correct else current_stage
@@ -1669,14 +1665,14 @@ class CardsAndEvidenceMixin:
                     weakest_points=list(current.get("weakest_points") or []),
                     evidence=list(current.get("evidence") or []),
                     mastery_stage=next_stage,
-                    mastery_stage_progress=self._ensure_stage_progress(
+                    mastery_stage_progress=self._memory._dependency_skills._ensure_stage_progress(
                         list(current.get("mastery_stage_progress") or []),
                         next_stage,
                     ),
                 )
             else:
                 structured.update_workspace(latest_flashcard_recovery_mode="flashcards")
-                self._sync_dependency_training_views(structured)
+                self._memory._dependency_skills._sync_dependency_training_views(structured)
                 current_map = structured._dependency_skill_maps.get(dependency_key)
                 focus_item = next(
                     (
@@ -1718,21 +1714,22 @@ class CardsAndEvidenceMixin:
             dependency_layer=card.dependency_layer,
             question_style=card.question_style,
             knowledge_type=card.knowledge_type,
-            dependency_mastery=self._dependency_mastery_snapshots(structured),
+            dependency_mastery=self._memory._dependency_skills._dependency_mastery_snapshots(structured),
             dependency_skill_map_history=dependency_history,
         )
         structured._recent_flash_attempts.insert(0, attempt)
         structured._recent_flash_attempts = structured._recent_flash_attempts[:16]
-        self._persist_structured(workspace_id)
-        self._record_persisted_card_activity(
+        self._memory._persist_structured(workspace_id)
+        self._memory._dependency_skills._record_persisted_card_activity(
             workspace_id, card, EVENT_PRACTICE_SUBMISSION_RECORDED, attempt.recorded_at,
         )
         return attempt
 
+
     def build_scenario_lab(self, workspace_id: str) -> ScenarioLab | None:
-        structured = self._structured_for(workspace_id)
-        self._sync_dependency_training_views(structured)
-        dependency_items = self._dependency_mastery_snapshots(structured)
+        structured = self._memory._structured_for(workspace_id)
+        self._memory._dependency_skills._sync_dependency_training_views(structured)
+        dependency_items = self._memory._dependency_skills._dependency_mastery_snapshots(structured)
         if not dependency_items:
             return None
         primary = dependency_items[0]
@@ -1776,8 +1773,9 @@ class CardsAndEvidenceMixin:
         )
         structured._scenario_lab_history.append(history)
         structured.update_workspace(latest_training_submode="practice")
-        self._persist_structured(workspace_id)
+        self._memory._persist_structured(workspace_id)
         return scenario_lab
+
 
     def apply_scenario_lab_action(
         self,
@@ -1790,7 +1788,7 @@ class CardsAndEvidenceMixin:
         verified_by_evaluator: bool = False,
         verification_source: str = "",
     ) -> tuple[ScenarioLab | None, list[ScenarioLabHistoryEntry]]:
-        structured = self._structured_for(workspace_id)
+        structured = self._memory._structured_for(workspace_id)
         if structured._scenario_lab is None or structured._scenario_lab.id != scenario_lab_id:
             return None, []
         scenario_lab = structured._scenario_lab
@@ -1827,7 +1825,7 @@ class CardsAndEvidenceMixin:
         structured._scenario_lab_history.append(history_entry)
         structured.update_workspace(latest_training_submode="practice")
         if action == "complete":
-            self.record_learning_outcome(
+            self._memory.record_learning_outcome(
                 workspace_id=workspace_id,
                 concepts=updated.dependency_keys or [updated.focus_area],
                 outcome="tests_passed",
@@ -1866,5 +1864,6 @@ class CardsAndEvidenceMixin:
                     after_snapshot=artifact.model_dump(mode="json"),
                 )
             )
-        self._persist_structured(workspace_id)
+        self._memory._persist_structured(workspace_id)
         return updated, list(reversed([item for item in structured._scenario_lab_history if item.scenario_lab_id == updated.id]))
+

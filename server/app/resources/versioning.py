@@ -266,46 +266,6 @@ class ResourceVersionStore:
             connection.close()
         return citation
 
-    def list_citations(self, workspace_id: str, resource_id: str) -> list[dict[str, Any]]:
-        """List retained citations, including citations from deleted resources."""
-        connection = self._connect()
-        try:
-            rows = connection.execute(
-                """SELECT citation_id, workspace_id, resource_id, version_id,
-                          content_hash, location, payload, created_at
-                   FROM resource_citations
-                   WHERE workspace_id = ? AND resource_id = ?
-                   ORDER BY created_at ASC, citation_id ASC""",
-                (workspace_id, resource_id),
-            ).fetchall()
-        finally:
-            connection.close()
-        citations: list[dict[str, Any]] = []
-        for row in rows:
-            try:
-                location = json.loads(str(row["location"] or "{}"))
-            except (TypeError, ValueError):
-                location = normalize_location(row["location"])
-            try:
-                payload = json.loads(str(row["payload"] or "{}"))
-            except (TypeError, ValueError):
-                payload = {}
-            citations.append(
-                provenance_payload(
-                    resource_id=str(row["resource_id"]),
-                    version_id=row["version_id"],
-                    content_hash=row["content_hash"],
-                    location=location,
-                )
-                | {
-                    "citation_id": str(row["citation_id"]),
-                    "workspace_id": str(row["workspace_id"]),
-                    "created_at": str(row["created_at"]),
-                    "payload": payload if isinstance(payload, dict) else {},
-                }
-            )
-        return citations
-
     def record_version_if_changed(
         self,
         *,

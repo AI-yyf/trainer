@@ -11,10 +11,6 @@ from ..core.models import SubPlan
 _subplan_store: dict[str, list[SubPlan]] = {}
 
 
-def get_store() -> dict[str, list[SubPlan]]:
-    return _subplan_store
-
-
 def list_subplans(plan_id: str) -> list[SubPlan]:
     return [item.model_copy(deep=True) for item in _subplan_store.get(plan_id, [])]
 
@@ -52,7 +48,3 @@ def delete_subplan(plan_id: str, subplan_id: str) -> bool:
                 _subplan_store.pop(plan_id, None)
             return True
     return False
-
-
-def clear_subplans(plan_id: str) -> None:
-    _subplan_store.pop(plan_id, None)

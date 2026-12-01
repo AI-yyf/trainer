@@ -39,11 +39,6 @@ from ..llm.turn_grounding import (
 from ..training.handoff import (
     TrainingPhase,
 )
-from .coaching_adaptation_mixin import (
-    _localized_memory_text,
-    _normalize_text_items,
-    _workspace_language,
-)
 from .models import (
     utc_now,
 )
@@ -59,37 +54,85 @@ from .review_intervention import (
     merge_review_refusal,
 )
 from .review_scheduler import ReviewRating
+from .snapshot_derivation import (
+    _localized_memory_text,
+    _normalize_text_items,
+    _workspace_language,
+)
 from .structured_memory_service import (
     StructuredMemoryService,
 )
 
 logger = logging.getLogger(__name__)
 
+if TYPE_CHECKING:
+    from .service import MemoryService
 
-class DrillsAndReflectionMixin:
-    if TYPE_CHECKING:
-        _build_dependency_skill_map: Any
-        _build_theory_drill_snapshot: Any
-        _coach_defaults_workspace_patch: Any
-        _current_training_handoff: Any
-        _dependency_mastery_snapshots: Any
-        _ensure_stage_progress: Any
-        _normalize_dependency_key: Any
-        _normalize_focus_area: Any
-        _normalize_response_language_label: Any
-        _persist_structured: Any
-        _persist_training_handoff_progress: Any
-        _preserve_highest_mastery_stage: Any
-        _record_persisted_card_activity: Any
-        _resolve_workspace_for_write: Any
-        _review_scheduler: Any
-        _structured_for: Any
-        _sync_dependency_training_views: Any
-        _training_handoff_records: Any
-        build_scenario_lab: Any
-        record_teaching_assets_from_reflection: Any
-        repository: Any
-        run_training_reliability: Any
+
+class DrillsAndReflectionCoordinator:
+    def __init__(self, memory: MemoryService) -> None:
+        self._memory = memory
+
+    def _restore_singleton_history(
+        self,
+        workspace_id: str,
+        *,
+        current_attr: str,
+        history_attr: str,
+        id_field: str,
+        target_id: str,
+        history_entry_id: str,
+        history_version: int,
+        snapshot_cls: Any,
+        history_cls: Any,
+        note: str,
+        submode: str,
+        scenario: str | None = None,
+        prefer_before: bool = True,
+    ) -> tuple[Any, list[Any]]:
+        structured = self._memory._structured_for(workspace_id)
+        current = getattr(structured, current_attr)
+        history = getattr(structured, history_attr)
+        target = next(
+            (
+                item
+                for item in history
+                if getattr(item, id_field) == target_id
+                and item.entry_id == history_entry_id
+                and item.version == history_version
+            ),
+            None,
+        )
+        if current is None or target is None:
+            return None, []
+        source_payload = (target.before_snapshot or target.after_snapshot) if prefer_before else target.after_snapshot
+        restored = snapshot_cls.model_validate(source_payload).model_copy(
+            update={
+                "version": current.version + 1,
+                "last_action": "restore_history",
+                "updated_at": utc_now().isoformat(),
+            }
+        )
+        setattr(structured, current_attr, restored)
+        history.append(
+            history_cls(
+                **{
+                    "entry_id": f"hist-{uuid4().hex[:10]}",
+                    id_field: restored.id,
+                    "action": "restore_history",
+                    "version": restored.version,
+                    "note": note,
+                    "before_snapshot": current.model_dump(mode="json"),
+                    "after_snapshot": restored.model_dump(mode="json"),
+                }
+            )
+        )
+        ws_updates: dict[str, Any] = {"latest_training_submode": submode}
+        if scenario is not None:
+            ws_updates["latest_learning_scenario"] = scenario
+        structured.update_workspace(**ws_updates)
+        self._memory._persist_structured(workspace_id)
+        return restored, list(reversed([item for item in history if getattr(item, id_field) == restored.id]))
 
     def restore_scenario_lab_history(
         self,
@@ -99,42 +142,20 @@ class DrillsAndReflectionMixin:
         history_version: int,
         note: str = "",
     ) -> tuple[ScenarioLab | None, list[ScenarioLabHistoryEntry]]:
-        structured = self._structured_for(workspace_id)
-        current = structured._scenario_lab
-        target = next(
-            (
-                item
-                for item in structured._scenario_lab_history
-                if item.scenario_lab_id == scenario_lab_id
-                and item.entry_id == history_entry_id
-                and item.version == history_version
-            ),
-            None,
+        return self._restore_singleton_history(
+            workspace_id,
+            current_attr="_scenario_lab",
+            history_attr="_scenario_lab_history",
+            id_field="scenario_lab_id",
+            target_id=scenario_lab_id,
+            history_entry_id=history_entry_id,
+            history_version=history_version,
+            snapshot_cls=ScenarioLab,
+            history_cls=ScenarioLabHistoryEntry,
+            note=note,
+            submode="practice",
         )
-        if current is None or target is None:
-            return None, []
-        restored = ScenarioLab.model_validate(target.before_snapshot or target.after_snapshot).model_copy(
-            update={
-                "version": current.version + 1,
-                "last_action": "restore_history",
-                "updated_at": utc_now().isoformat(),
-            }
-        )
-        structured._scenario_lab = restored
-        structured._scenario_lab_history.append(
-            ScenarioLabHistoryEntry(
-                entry_id=f"hist-{uuid4().hex[:10]}",
-                scenario_lab_id=restored.id,
-                action="restore_history",
-                version=restored.version,
-                note=note,
-                before_snapshot=current.model_dump(mode="json"),
-                after_snapshot=restored.model_dump(mode="json"),
-            )
-        )
-        structured.update_workspace(latest_training_submode="practice")
-        self._persist_structured(workspace_id)
-        return restored, list(reversed([item for item in structured._scenario_lab_history if item.scenario_lab_id == restored.id]))
+
 
     def apply_review_queue_action(
         self,
@@ -148,7 +169,7 @@ class DrillsAndReflectionMixin:
         note: str = "",
         batch_limit: int = 4,
     ) -> list[ReviewQueueAction]:
-        structured = self._structured_for(workspace_id)
+        structured = self._memory._structured_for(workspace_id)
         concept = concept.strip()
         concepts = [concept]
         if scope == "focus_area" and focus_area:
@@ -172,7 +193,7 @@ class DrillsAndReflectionMixin:
                 )
                 mastery = structured._mastery.get(entry_concept)
                 if mastery is not None:
-                    structured._mastery[entry_concept] = self._review_scheduler.process_mastery_review(
+                    structured._mastery[entry_concept] = self._memory._review_scheduler.process_mastery_review(
                         mastery, ReviewRating.AGAIN,
                     )
             elif action in {"snooze", "skip", "done"}:
@@ -266,8 +287,9 @@ class DrillsAndReflectionMixin:
                 review_intervention=intervention_state,
                 last_active_at=now.isoformat(),
             )
-        self._persist_structured(workspace_id)
+        self._memory._persist_structured(workspace_id)
         return created
+
 
     def apply_review_artifact_action(
         self,
@@ -277,7 +299,7 @@ class DrillsAndReflectionMixin:
         note: str = "",
         edit_patch: dict[str, Any] | None = None,
     ) -> tuple[ReviewArtifactSnapshot | None, list[ReviewArtifactHistoryEntry]]:
-        structured = self._structured_for(workspace_id)
+        structured = self._memory._structured_for(workspace_id)
         artifact = structured._review_artifact
         if artifact is None or artifact.id != review_artifact_id:
             return None, []
@@ -331,8 +353,9 @@ class DrillsAndReflectionMixin:
             latest_learning_followup=updated.next_self_implementation_rule,
             latest_learning_verified_result=updated.verified_result,
         )
-        self._persist_structured(workspace_id)
+        self._memory._persist_structured(workspace_id)
         return updated, list(reversed([item for item in structured._review_artifact_history if item.review_artifact_id == updated.id]))
+
 
     def restore_review_artifact_history(
         self,
@@ -342,42 +365,21 @@ class DrillsAndReflectionMixin:
         history_version: int,
         note: str = "",
     ) -> tuple[ReviewArtifactSnapshot | None, list[ReviewArtifactHistoryEntry]]:
-        structured = self._structured_for(workspace_id)
-        current = structured._review_artifact
-        target = next(
-            (
-                item
-                for item in structured._review_artifact_history
-                if item.review_artifact_id == review_artifact_id
-                and item.entry_id == history_entry_id
-                and item.version == history_version
-            ),
-            None,
+        return self._restore_singleton_history(
+            workspace_id,
+            current_attr="_review_artifact",
+            history_attr="_review_artifact_history",
+            id_field="review_artifact_id",
+            target_id=review_artifact_id,
+            history_entry_id=history_entry_id,
+            history_version=history_version,
+            snapshot_cls=ReviewArtifactSnapshot,
+            history_cls=ReviewArtifactHistoryEntry,
+            note=note,
+            submode="review",
+            prefer_before=False,
         )
-        if current is None or target is None:
-            return None, []
-        restored = ReviewArtifactSnapshot.model_validate(target.after_snapshot).model_copy(
-            update={
-                "version": current.version + 1,
-                "last_action": "restore_history",
-                "updated_at": utc_now().isoformat(),
-            }
-        )
-        structured._review_artifact = restored
-        structured._review_artifact_history.append(
-            ReviewArtifactHistoryEntry(
-                entry_id=f"hist-{uuid4().hex[:10]}",
-                review_artifact_id=restored.id,
-                action="restore_history",
-                version=restored.version,
-                note=note,
-                before_snapshot=current.model_dump(mode="json"),
-                after_snapshot=restored.model_dump(mode="json"),
-            )
-        )
-        structured.update_workspace(latest_training_submode="review")
-        self._persist_structured(workspace_id)
-        return restored, list(reversed([item for item in structured._review_artifact_history if item.review_artifact_id == restored.id]))
+
 
     def apply_theory_drill_action(
         self,
@@ -386,10 +388,10 @@ class DrillsAndReflectionMixin:
         action: str,
         note: str = "",
     ) -> tuple[TheoryDrillSnapshot | None, list[TheoryDrillHistoryEntry]]:
-        structured = self._structured_for(workspace_id)
-        self._sync_dependency_training_views(structured)
+        structured = self._memory._structured_for(workspace_id)
+        self._memory._dependency_skills._sync_dependency_training_views(structured)
         if structured._theory_drill is None:
-            structured._theory_drill = self._build_theory_drill_snapshot(structured)
+            structured._theory_drill = self._memory._cards._build_theory_drill_snapshot(structured)
         theory_drill = structured._theory_drill
         if theory_drill is None or theory_drill.id != theory_drill_id:
             return None, []
@@ -416,8 +418,9 @@ class DrillsAndReflectionMixin:
             )
         )
         structured.update_workspace(latest_training_submode="review", latest_learning_scenario="theory_drill")
-        self._persist_structured(workspace_id)
+        self._memory._persist_structured(workspace_id)
         return updated, list(reversed([item for item in structured._theory_drill_history if item.theory_drill_id == updated.id]))
+
 
     def restore_theory_drill_history(
         self,
@@ -427,42 +430,21 @@ class DrillsAndReflectionMixin:
         history_version: int,
         note: str = "",
     ) -> tuple[TheoryDrillSnapshot | None, list[TheoryDrillHistoryEntry]]:
-        structured = self._structured_for(workspace_id)
-        current = structured._theory_drill
-        target = next(
-            (
-                item
-                for item in structured._theory_drill_history
-                if item.theory_drill_id == theory_drill_id
-                and item.entry_id == history_entry_id
-                and item.version == history_version
-            ),
-            None,
+        return self._restore_singleton_history(
+            workspace_id,
+            current_attr="_theory_drill",
+            history_attr="_theory_drill_history",
+            id_field="theory_drill_id",
+            target_id=theory_drill_id,
+            history_entry_id=history_entry_id,
+            history_version=history_version,
+            snapshot_cls=TheoryDrillSnapshot,
+            history_cls=TheoryDrillHistoryEntry,
+            note=note,
+            submode="review",
+            scenario="theory_drill",
         )
-        if current is None or target is None:
-            return None, []
-        restored = TheoryDrillSnapshot.model_validate(target.before_snapshot or target.after_snapshot).model_copy(
-            update={
-                "version": current.version + 1,
-                "last_action": "restore_history",
-                "updated_at": utc_now().isoformat(),
-            }
-        )
-        structured._theory_drill = restored
-        structured._theory_drill_history.append(
-            TheoryDrillHistoryEntry(
-                entry_id=f"hist-{uuid4().hex[:10]}",
-                theory_drill_id=restored.id,
-                action="restore_history",
-                version=restored.version,
-                note=note,
-                before_snapshot=current.model_dump(mode="json"),
-                after_snapshot=restored.model_dump(mode="json"),
-            )
-        )
-        structured.update_workspace(latest_training_submode="review", latest_learning_scenario="theory_drill")
-        self._persist_structured(workspace_id)
-        return restored, list(reversed([item for item in structured._theory_drill_history if item.theory_drill_id == restored.id]))
+
 
     def apply_dependency_skill_map_action(
         self,
@@ -483,7 +465,7 @@ class DrillsAndReflectionMixin:
         verified_by_evaluator: bool = False,
         verification_source: str = "",
     ) -> tuple[list[DependencySkillMapSnapshot], list[DependencySkillMapHistoryEntry], ScenarioLab | None]:
-        structured = self._structured_for(workspace_id)
+        structured = self._memory._structured_for(workspace_id)
         action = action.strip()
         trusted_verification_source = verification_source.strip()
         advancement_actions = {"mark_practiced", "mark_applied", "mark_transferable"}
@@ -493,16 +475,16 @@ class DrillsAndReflectionMixin:
                     "Trainer needs current-file verification before it can update dependency mastery."
                 )
         trusted_verified_result = verified_result.strip() if verified_by_evaluator else ""
-        normalized_key = self._normalize_dependency_key(dependency_key)
+        normalized_key = self._memory._dependency_skills._normalize_dependency_key(dependency_key)
         if normalized_key not in structured._dependency_mastery:
             raise HTTPException(
                 status_code=404,
                 detail="Dependency skill map not found. Refresh Training to load the current map.",
             )
         had_current_map = normalized_key in structured._dependency_skill_maps
-        self._sync_dependency_training_views(structured)
+        self._memory._dependency_skills._sync_dependency_training_views(structured)
         dependency = next(
-            (item for item in self._dependency_mastery_snapshots(structured) if item.dependency_key == normalized_key),
+            (item for item in self._memory._dependency_skills._dependency_mastery_snapshots(structured) if item.dependency_key == normalized_key),
             None,
         )
         current_map = structured._dependency_skill_maps.get(normalized_key)
@@ -519,23 +501,23 @@ class DrillsAndReflectionMixin:
         transfer_evidence_id = str(current_payload.get("latest_transfer_evidence_id") or "")
         transfer_evidence_note = str(current_payload.get("latest_transfer_evidence_summary") or "")
         if action == "mark_practiced":
-            next_stage = self._preserve_highest_mastery_stage(current_stage, "practiced")
-            progress = self._ensure_stage_progress(progress, next_stage)
+            next_stage = self._memory._dependency_skills._preserve_highest_mastery_stage(current_stage, "practiced")
+            progress = self._memory._dependency_skills._ensure_stage_progress(progress, next_stage)
             blocked_reason = ""
         elif action == "mark_applied":
-            next_stage = self._preserve_highest_mastery_stage(current_stage, "applied")
-            progress = self._ensure_stage_progress(progress, next_stage)
+            next_stage = self._memory._dependency_skills._preserve_highest_mastery_stage(current_stage, "applied")
+            progress = self._memory._dependency_skills._ensure_stage_progress(progress, next_stage)
             blocked_reason = ""
         elif action == "mark_transferable":
             if transfer_source_workspace_id and transfer_target_workspace_id and transfer_evidence_summary:
-                next_stage = self._preserve_highest_mastery_stage(current_stage, "transferable")
-                progress = self._ensure_stage_progress(progress, next_stage)
+                next_stage = self._memory._dependency_skills._preserve_highest_mastery_stage(current_stage, "transferable")
+                progress = self._memory._dependency_skills._ensure_stage_progress(progress, next_stage)
                 blocked_reason = ""
                 transfer_evidence_id = transfer_evidence_id or f"transfer-{uuid4().hex[:10]}"
                 transfer_evidence_note = transfer_evidence_summary
             else:
-                next_stage = self._preserve_highest_mastery_stage(current_stage, "applied")
-                progress = self._ensure_stage_progress(progress, next_stage)
+                next_stage = self._memory._dependency_skills._preserve_highest_mastery_stage(current_stage, "applied")
+                progress = self._memory._dependency_skills._ensure_stage_progress(progress, next_stage)
                 blocked_reason = "Transferable mastery needs explicit cross-project migration evidence."
         structured.upsert_dependency_mastery(
             normalized_key,
@@ -556,10 +538,10 @@ class DrillsAndReflectionMixin:
             latest_transfer_target_context=transfer_target_context,
         )
         refreshed_dependency = next(
-            (item for item in self._dependency_mastery_snapshots(structured) if item.dependency_key == normalized_key),
+            (item for item in self._memory._dependency_skills._dependency_mastery_snapshots(structured) if item.dependency_key == normalized_key),
             dependency,
         )
-        updated_map = self._build_dependency_skill_map(
+        updated_map = self._memory._dependency_skills._build_dependency_skill_map(
             structured,
             refreshed_dependency,
             previous=current_map if had_current_map else None,
@@ -591,9 +573,10 @@ class DrillsAndReflectionMixin:
             ),
             latest_training_submode="practice",
         )
-        scenario_lab = self.build_scenario_lab(workspace_id)
-        self._persist_structured(workspace_id)
+        scenario_lab = self._memory.build_scenario_lab(workspace_id)
+        self._memory._persist_structured(workspace_id)
         return list(structured._dependency_skill_maps.values()), list(reversed(structured._dependency_skill_map_history)), scenario_lab
+
 
     def restore_dependency_skill_map_history(
         self,
@@ -603,8 +586,8 @@ class DrillsAndReflectionMixin:
         history_entry_id: str,
         note: str = "",
     ) -> tuple[list[DependencySkillMapSnapshot], list[DependencySkillMapHistoryEntry]]:
-        structured = self._structured_for(workspace_id)
-        normalized_key = self._normalize_dependency_key(dependency_key)
+        structured = self._memory._structured_for(workspace_id)
+        normalized_key = self._memory._dependency_skills._normalize_dependency_key(dependency_key)
         current_map = structured._dependency_skill_maps.get(normalized_key)
         target = next(
             (
@@ -639,8 +622,9 @@ class DrillsAndReflectionMixin:
                 after_summary=restored.priority_summary,
             )
         )
-        self._persist_structured(workspace_id)
+        self._memory._persist_structured(workspace_id)
         return list(structured._dependency_skill_maps.values()), list(reversed(structured._dependency_skill_map_history))
+
 
     def record_session_message(
         self,
@@ -648,9 +632,10 @@ class DrillsAndReflectionMixin:
         message: str,
         workspace_id: str | None = None,
     ) -> None:
-        resolved_workspace_id = self._resolve_workspace_for_write(workspace_id)
-        self._structured_for(resolved_workspace_id).append_session_message(session_id, message)
-        self._persist_structured(resolved_workspace_id)
+        resolved_workspace_id = self._memory._resolve_workspace_for_write(workspace_id)
+        self._memory._structured_for(resolved_workspace_id).append_session_message(session_id, message)
+        self._memory._persist_structured(resolved_workspace_id)
+
 
     def record_recoverable_turn(
         self,
@@ -673,8 +658,8 @@ class DrillsAndReflectionMixin:
         stop_reason: str = "",
     ) -> None:
         """Keep a failed turn resumable without turning it into learning evidence."""
-        resolved_workspace_id = self._resolve_workspace_for_write(workspace_id)
-        structured = self._structured_for(resolved_workspace_id)
+        resolved_workspace_id = self._memory._resolve_workspace_for_write(workspace_id)
+        structured = self._memory._structured_for(resolved_workspace_id)
         cleaned_focus = str(focus_area or "").strip()
         cleaned_summary = summary.strip()
         cleaned_next_step = next_step.strip()
@@ -704,7 +689,7 @@ class DrillsAndReflectionMixin:
             workspace_patch["response_language"] = response_language.strip()
         if coach_defaults:
             workspace_patch.update(
-                self._coach_defaults_workspace_patch(structured, coach_defaults)
+                self._memory._coach_defaults_workspace_patch(structured, coach_defaults)
             )
         structured.update_workspace(**workspace_patch)
         structured.update_active_thread(
@@ -732,7 +717,8 @@ class DrillsAndReflectionMixin:
                 confidence=cleaned_confidence,
                 evidence=cleaned_evidence,
             )
-        self._persist_structured(resolved_workspace_id)
+        self._memory._persist_structured(resolved_workspace_id)
+
 
     def record_turn_memory(
         self,
@@ -756,8 +742,8 @@ class DrillsAndReflectionMixin:
         evidence: list[str] | None = None,
         memory_provenance: Mapping[str, str] | None = None,
     ) -> None:
-        resolved_workspace_id = self._resolve_workspace_for_write(workspace_id)
-        structured = self._structured_for(resolved_workspace_id)
+        resolved_workspace_id = self._memory._resolve_workspace_for_write(workspace_id)
+        structured = self._memory._structured_for(resolved_workspace_id)
         admission = _resolve_memory_provenance_admission(memory_provenance)
         admitted = _admit_reflection_fields(
             admission,
@@ -898,7 +884,7 @@ class DrillsAndReflectionMixin:
             workspace_patch["exercise_prompt"] = dict(exercise_prompt)
         if coach_defaults:
             workspace_patch.update(
-                self._coach_defaults_workspace_patch(structured, coach_defaults)
+                self._memory._coach_defaults_workspace_patch(structured, coach_defaults)
             )
         structured.update_workspace(**workspace_patch)
         structured.update_active_thread(
@@ -969,7 +955,8 @@ class DrillsAndReflectionMixin:
                 source="coach-turn",
             )
         self._stamp_coach_provenance(resolved_workspace_id, structured, admission)
-        self._persist_structured(resolved_workspace_id)
+        self._memory._persist_structured(resolved_workspace_id)
+
 
     def _stamp_coach_provenance(
         self,
@@ -984,6 +971,7 @@ class DrillsAndReflectionMixin:
             latest_coach_provenance=dict(admission.provenance),
             latest_coach_grounding_outcome=admission.outcome,
         )
+
 
     def save_coach_settings(
         self,
@@ -1001,8 +989,8 @@ class DrillsAndReflectionMixin:
         include_related_files: bool | None = None,
         resource_search_mode: str | None = None,
     ) -> None:
-        resolved_workspace_id = self._resolve_workspace_for_write(workspace_id)
-        structured = self._structured_for(resolved_workspace_id)
+        resolved_workspace_id = self._memory._resolve_workspace_for_write(workspace_id)
+        structured = self._memory._structured_for(resolved_workspace_id)
 
         workspace_patch: dict[str, Any] = {
             "workspace_id": resolved_workspace_id,
@@ -1025,11 +1013,11 @@ class DrillsAndReflectionMixin:
                 normalized_teaching_style,
                 source="coach-settings",
             )
-            existing_profile = self.repository.get_profile(resolved_workspace_id) or UserProfile()
+            existing_profile = self._memory.repository.get_profile(resolved_workspace_id) or UserProfile()
             updated_profile = existing_profile.model_copy(
                 update={"teaching_style": normalized_teaching_style}
             )
-            self.repository.save_profile(resolved_workspace_id, updated_profile)
+            self._memory.repository.save_profile(resolved_workspace_id, updated_profile)
             structured.update_profile(**updated_profile.model_dump())
         if coach_defaults is not None:
             coach_defaults_dumped = coach_defaults.model_dump(exclude_unset=True)
@@ -1058,7 +1046,7 @@ class DrillsAndReflectionMixin:
                     source="coach-settings",
                 )
             workspace_patch.update(
-                self._coach_defaults_workspace_patch(structured, coach_defaults)
+                self._memory._coach_defaults_workspace_patch(structured, coach_defaults)
             )
         if follow_current_file is not None:
             workspace_patch["follow_current_file"] = follow_current_file
@@ -1100,7 +1088,8 @@ class DrillsAndReflectionMixin:
                     workspace_id=resolved_workspace_id,
                     **global_updates,
                 )
-        self._persist_structured(resolved_workspace_id)
+        self._memory._persist_structured(resolved_workspace_id)
+
 
     def record_reflection(
         self,
@@ -1109,9 +1098,10 @@ class DrillsAndReflectionMixin:
         action_items: list[str] | None = None,
         workspace_id: str | None = None,
     ) -> None:
-        resolved_workspace_id = self._resolve_workspace_for_write(workspace_id)
-        self._structured_for(resolved_workspace_id).add_reflection(task_id, summary, action_items)
-        self._persist_structured(resolved_workspace_id)
+        resolved_workspace_id = self._memory._resolve_workspace_for_write(workspace_id)
+        self._memory._structured_for(resolved_workspace_id).add_reflection(task_id, summary, action_items)
+        self._memory._persist_structured(resolved_workspace_id)
+
 
     def record_coaching_reflection(
         self,
@@ -1171,13 +1161,13 @@ class DrillsAndReflectionMixin:
         reflection_summary = " ".join(part for part in reflection_parts if part).strip()
         if not reflection_summary:
             if workspace_id:
-                resolved_workspace_id = self._resolve_workspace_for_write(workspace_id)
+                resolved_workspace_id = self._memory._resolve_workspace_for_write(workspace_id)
                 self._stamp_coach_provenance(
                     resolved_workspace_id,
-                    self._structured_for(resolved_workspace_id),
+                    self._memory._structured_for(resolved_workspace_id),
                     admission,
                 )
-                self._persist_structured(resolved_workspace_id)
+                self._memory._persist_structured(resolved_workspace_id)
             return
 
         task_id = cleaned_focus or scenario or "coach-turn"
@@ -1190,7 +1180,7 @@ class DrillsAndReflectionMixin:
             action_items.append(cleaned_review_note)
         if workspace_id:
             self.record_reflection(task_id, reflection_summary, action_items, workspace_id=workspace_id)
-            structured = self._structured_for(workspace_id)
+            structured = self._memory._structured_for(workspace_id)
         else:
             return
 
@@ -1234,7 +1224,7 @@ class DrillsAndReflectionMixin:
                 evidence=cleaned_evidence,
             )
 
-        normalized_focus = self._normalize_focus_area(cleaned_focus)
+        normalized_focus = self._memory._adaptation._normalize_focus_area(cleaned_focus)
         # DESIGN.md §2.7: mastery advances only on tool_verified /
         # learner_provided backing. ``admission.focus_backing()`` is ``None``
         # for legacy callers (ungated) and the turn's focus provenance when
@@ -1282,7 +1272,7 @@ class DrillsAndReflectionMixin:
                 scenario=scenario,
                 source="coach-reflection",
             )
-        self.record_teaching_assets_from_reflection(
+        self._memory.record_teaching_assets_from_reflection(
             workspace_id,
             scenario=scenario,
             focus_area=focus_area,
@@ -1291,95 +1281,8 @@ class DrillsAndReflectionMixin:
             review_note=cleaned_review_note or None,
         )
         self._stamp_coach_provenance(workspace_id, structured, admission)
-        self._persist_structured(workspace_id)
+        self._memory._persist_structured(workspace_id)
 
-    def record_turn_reflection(
-        self,
-        *,
-        workspace_id: str | None = None,
-        session_id: str | None = None,
-        user_message: str | None = None,
-        scenario: str,
-        focus_area: str | None,
-        summary: str,
-        next_step: str,
-        review_note: str | None = None,
-        decision: str | None = None,
-        teaching_note: str | None = None,
-        confidence: str | None = None,
-        evidence: list[str] | None = None,
-        answer_mode: str | None = None,
-        response_language: str | None = None,
-        coach_defaults: CoachDefaults | None = None,
-        teaching_goal: str | None = None,
-        exercise_prompt: dict[str, Any] | None = None,
-        memory_provenance: Mapping[str, str] | None = None,
-    ) -> None:
-        """Persist one coach turn under the DESIGN.md §2.7 field-level admission.
-
-        ``memory_provenance`` is the mapping built by
-        ``app.llm.turn_grounding.memory_provenance_summary``: per-field
-        provenance values (``tool_verified`` / ``learner_provided`` /
-        ``model_claim`` / ``local_fallback``) plus the reserved
-        ``grounding_outcome`` and ``conflicted_claims`` keys. Without it the
-        call keeps the legacy ungated behaviour (direct callers, tests).
-
-        With it:
-
-        - ``next_step`` is admitted only for ``grounded`` / ``corrected``
-          outcomes — a downgraded step never reaches thread memory, action
-          items or review hints;
-        - a ``local_fallback`` turn writes no focus / anchor and no mastery
-          bumps (§2.1);
-        - mastery bumps require ``tool_verified`` / ``learner_provided`` focus
-          backing (§2.7) — a pure ``model_claim`` turn does not advance
-          mastery;
-        - the summary may only raise the verified result when its provenance
-          is fact-backed (§2.7);
-        - conflicted claim texts are stripped from the admitted text fields
-          (field + claim granularity, no paragraph-level NLP);
-        - the normalized provenance map is stamped on the workspace
-          (``latest_coach_provenance`` / ``latest_coach_grounding_outcome``).
-
-        The admission itself lives in ``_admit_reflection_fields`` and runs
-        inside the two writers (both accept ``memory_provenance``), so this
-        entry point and the assembly's direct writer calls share one
-        implementation.
-        """
-        self.record_coaching_reflection(
-            workspace_id=workspace_id,
-            scenario=scenario,
-            focus_area=focus_area,
-            summary=summary,
-            next_step=next_step,
-            review_note=review_note,
-            decision=decision,
-            teaching_note=teaching_note,
-            confidence=confidence,
-            evidence=evidence,
-            user_message=user_message,
-            memory_provenance=memory_provenance,
-        )
-        self.record_turn_memory(
-            workspace_id=workspace_id,
-            session_id=session_id,
-            user_message=user_message,
-            scenario=scenario,
-            focus_area=focus_area,
-            summary=summary,
-            next_step=next_step,
-            answer_mode=answer_mode,
-            response_language=response_language,
-            review_note=review_note,
-            coach_defaults=coach_defaults,
-            teaching_goal=teaching_goal,
-            exercise_prompt=exercise_prompt,
-            decision=decision,
-            teaching_note=teaching_note,
-            confidence=confidence,
-            evidence=evidence,
-            memory_provenance=memory_provenance,
-        )
 
     def record_evaluation_feedback(
         self,
@@ -1389,8 +1292,8 @@ class DrillsAndReflectionMixin:
         failed_checks: list[str],
         missing_requirements: list[str],
     ) -> None:
-        resolved_workspace_id = self._resolve_workspace_for_write(workspace_id)
-        structured = self._structured_for(resolved_workspace_id)
+        resolved_workspace_id = self._memory._resolve_workspace_for_write(workspace_id)
+        structured = self._memory._structured_for(resolved_workspace_id)
         normalized_concepts = [item.strip() for item in concepts if item and item.strip()]
         normalized_failed_checks = [item.strip() for item in failed_checks if item and item.strip()]
         normalized_missing = [item.strip() for item in missing_requirements if item and item.strip()]
@@ -1421,7 +1324,8 @@ class DrillsAndReflectionMixin:
                 scenario="review_reflection",
                 source="evaluation-feedback",
             )
-        self._persist_structured(resolved_workspace_id)
+        self._memory._persist_structured(resolved_workspace_id)
+
 
     def record_training_handoff_reflection(
         self,
@@ -1444,7 +1348,7 @@ class DrillsAndReflectionMixin:
                 handoff_id=handoff_id,
             )
 
-        return self.run_training_reliability(
+        return self._memory.run_training_reliability(
             workspace_id,
             request_id=request_id,
             command_id="trainer.training.reflect",
@@ -1458,6 +1362,7 @@ class DrillsAndReflectionMixin:
             work=work,
         )
 
+
     def _record_training_handoff_reflection_body(
         self,
         *,
@@ -1466,8 +1371,8 @@ class DrillsAndReflectionMixin:
         reflection: str,
         handoff_id: str = "",
     ) -> dict[str, Any]:
-        resolved_workspace_id = self._resolve_workspace_for_write(workspace_id)
-        structured, card, generator, handoff = self._current_training_handoff(
+        resolved_workspace_id = self._memory._resolve_workspace_for_write(workspace_id)
+        structured, card, generator, handoff = self._memory._handoff_return._current_training_handoff(
             resolved_workspace_id,
             card_id,
             handoff_id,
@@ -1488,20 +1393,21 @@ class DrillsAndReflectionMixin:
         reflected = generator.record_reflection(handoff.handoff_id, reflection, handoff=handoff)
         if reflected is None:
             raise LookupError("Training handoff not found.")
-        self._training_handoff_records[reflected.handoff_id] = reflected
+        self._memory._training_handoff_records[reflected.handoff_id] = reflected
         self.record_reflection(
             card.card_id,
             reflected.reflection,
             ["Complete Return to persist the verified result."],
             workspace_id=resolved_workspace_id,
         )
-        persisted = self._persist_training_handoff_progress(
+        persisted = self._memory._handoff_return._persist_training_handoff_progress(
             workspace_id=resolved_workspace_id,
             structured=structured,
             card=card,
             handoff=reflected,
         )
-        self._record_persisted_card_activity(
+        self._memory._dependency_skills._record_persisted_card_activity(
             resolved_workspace_id, card, EVENT_PRACTICE_SUBMISSION_RECORDED, reflected.handoff_id,
         )
         return persisted
+

@@ -9,7 +9,7 @@ import sqlite3
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Callable, Protocol, cast
+from typing import Any, Callable, cast
 
 from ..db.sqlite import open_sqlite_connection
 
@@ -111,18 +111,6 @@ class SearchResponse:
     ranking_strategy: str = "lexical_first"
 
 
-class ResourceSearchManifest(Protocol):
-    """The resource fields needed to populate a search index entry."""
-
-    resource_id: str
-    origin_path_or_url: str
-    project_scope: str
-    trust_state: str
-    preview_type: str
-    source_type: str
-    index_state: str
-
-
 class SearchIndex:
     """SQLite FTS5-powered search index for resources."""
 
@@ -135,11 +123,6 @@ class SearchIndex:
         self._configured_db_path = database_path
         self._database_path_resolver = database_path_resolver
         self._connection: sqlite3.Connection | None = None
-        self._initialize()
-
-    def set_database_path_resolver(self, resolver: Callable[[], Path | None] | None) -> None:
-        self._database_path_resolver = resolver
-        self._close()
         self._initialize()
 
     def close(self) -> None:
@@ -532,38 +515,6 @@ class SearchIndex:
         if row is None:
             return "", {}
         return str(row["content"] or ""), self._parse_json_metadata(row["metadata_json"])
-
-    def index_from_manifest(
-        self,
-        manifest: ResourceSearchManifest,
-        content: str,
-    ) -> str:
-        """Index a document from a resource search manifest.
-
-        Args:
-            manifest: Resource object exposing search metadata
-            content: Full text content to index
-
-        Returns:
-            The resource_id of the indexed document
-        """
-        return self.index_document(
-            path=manifest.origin_path_or_url,
-            title=manifest.resource_id,
-            content=content,
-            resource_id=manifest.resource_id,
-            metadata={
-                "project_scope": manifest.project_scope,
-                "trust_state": manifest.trust_state,
-                "file_type": manifest.preview_type,
-                "source_type": manifest.source_type,
-                "index_state": manifest.index_state,
-                "kind": manifest.preview_type,
-                "summary": manifest.origin_path_or_url,
-                "source": manifest.origin_path_or_url,
-                "symbols": [],
-            },
-        )
 
     def search(
         self,

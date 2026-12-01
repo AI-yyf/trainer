@@ -35,31 +35,24 @@ from ..training.reliability import (
 )
 
 if TYPE_CHECKING:
-    from contextlib import AbstractContextManager
 
-    from .service import StructuredMemoryService
+    from .service import MemoryService, StructuredMemoryService
 
 
-class TrainingReliabilityMixin:
+class TrainingReliabilityCoordinator:
     """Hosts the training-reliability domain methods of ``MemoryService``."""
-
-    if TYPE_CHECKING:
-        # Shared MemoryService collaborators used by the methods below.
-        def _resolve_workspace_for_write(self, workspace_id: str | None) -> str: ...
-        def _structured_for(self, workspace_id: str) -> StructuredMemoryService: ...
-        def _persist_structured(self, workspace_id: str) -> None: ...
-        def structured_write_batch(
-            self, workspace_id: str
-        ) -> AbstractContextManager[None]: ...
-        def _iter_structured_workspaces(self) -> list[tuple[str, StructuredMemoryService]]: ...
+    def __init__(self, memory: MemoryService) -> None:
+        self._memory = memory
 
     def _load_training_reliability(self, structured: StructuredMemoryService) -> dict[str, Any] | None:
         payload = structured._workspace.get(WORKSPACE_RELIABILITY_KEY)
         return dict(payload) if isinstance(payload, dict) else None
 
+
     def _load_training_dedupe(self, structured: StructuredMemoryService) -> dict[str, Any]:
         payload = structured._workspace.get(TRAINING_RELIABILITY_DEDUPE_KEY)
         return dict(payload) if isinstance(payload, dict) else {}
+
 
     def _save_training_reliability(
         self,
@@ -79,8 +72,9 @@ class TrainingReliabilityMixin:
             workspace_id=workspace_id,
             **fields,
         )
-        self._persist_structured(workspace_id)
+        self._memory._persist_structured(workspace_id)
         return dict(workspace)
+
 
     def _cancel_raced_work(
         self,
@@ -107,14 +101,16 @@ class TrainingReliabilityMixin:
             return True
         return str(persisted.get("phase") or "") == "cancelled"
 
+
     def latest_training_reliability(self, workspace_id: str) -> dict[str, Any] | None:
-        structured = self._structured_for(self._resolve_workspace_for_write(workspace_id))
+        structured = self._memory._structured_for(self._memory._resolve_workspace_for_write(workspace_id))
         record = expire_if_needed(self._load_training_reliability(structured))
         if record is None:
             return None
         if record != self._load_training_reliability(structured):
             self._save_training_reliability(workspace_id, structured, record)
         return as_workspace_record(record)
+
 
     def cancel_training_reliability(
         self,
@@ -124,8 +120,8 @@ class TrainingReliabilityMixin:
         command_id: str = "",
         card_id: str = "",
     ) -> dict[str, Any]:
-        resolved = self._resolve_workspace_for_write(workspace_id)
-        structured = self._structured_for(resolved)
+        resolved = self._memory._resolve_workspace_for_write(workspace_id)
+        structured = self._memory._structured_for(resolved)
         record = expire_if_needed(self._load_training_reliability(structured))
         if record is None:
             raise LookupError("No training reliability request is available to cancel.")
@@ -137,6 +133,7 @@ class TrainingReliabilityMixin:
         cancelled = request_cancel(record)
         return self._save_training_reliability(resolved, structured, cancelled)
 
+
     def recover_training_reliability(
         self,
         workspace_id: str,
@@ -145,8 +142,8 @@ class TrainingReliabilityMixin:
         revision: int = 0,
         timeout_ms: int = 30_000,
     ) -> dict[str, Any]:
-        resolved = self._resolve_workspace_for_write(workspace_id)
-        structured = self._structured_for(resolved)
+        resolved = self._memory._resolve_workspace_for_write(workspace_id)
+        structured = self._memory._structured_for(resolved)
         record = expire_if_needed(self._load_training_reliability(structured))
         if record is None:
             raise LookupError("No training reliability request is available to recover.")
@@ -158,13 +155,15 @@ class TrainingReliabilityMixin:
         )
         return self._save_training_reliability(resolved, structured, recovered)
 
+
     def expire_training_reliability(self, workspace_id: str) -> dict[str, Any]:
-        resolved = self._resolve_workspace_for_write(workspace_id)
-        structured = self._structured_for(resolved)
+        resolved = self._memory._resolve_workspace_for_write(workspace_id)
+        structured = self._memory._structured_for(resolved)
         record = expire_if_needed(self._load_training_reliability(structured))
         if record is None:
             raise LookupError("No training reliability request is available to expire.")
         return self._save_training_reliability(resolved, structured, record)
+
 
     def expire_in_flight_training_reliability_at_startup(self) -> list[str]:
         """Expire in-flight training saves orphaned by a previous process.
@@ -180,7 +179,7 @@ class TrainingReliabilityMixin:
         body-level dedupe ledger keeps from double-recording.
         """
         expired: list[str] = []
-        for workspace_id, structured in list(self._iter_structured_workspaces()):
+        for workspace_id, structured in list(self._memory._iter_structured_workspaces()):
             record = self._load_training_reliability(structured)
             if record is None or not is_in_flight(str(record.get("phase") or "")):
                 continue
@@ -188,7 +187,7 @@ class TrainingReliabilityMixin:
             # repository-loaded workspaces; writing through such a copy would
             # be discarded when _persist_structured re-loads the cached
             # instance. Discover here, mutate through the live instance.
-            live_structured = self._structured_for(workspace_id)
+            live_structured = self._memory._structured_for(workspace_id)
             live_record = self._load_training_reliability(live_structured) or record
             failed = mark_failed(
                 live_record,
@@ -198,18 +197,11 @@ class TrainingReliabilityMixin:
             expired.append(workspace_id)
         return expired
 
-    # Per-workspace serialization for the reliability slot (T-0032): the
-    # load-decide-save sequence and the work() execution must not interleave
-    # for the same workspace, or two same-key requests both pass the replay
-    # checks before either persists its in-flight record and double-run.
+
     _reliability_locks: dict[str, threading.Lock] = {}
+
     _reliability_locks_guard = threading.Lock()
-    # Bounded acquire (T-0046): a wedged run must not block the workspace's
-    # training endpoints forever; on timeout the caller gets an honest,
-    # unmutated view of the current workspace instead of proceeding unlocked.
-    # Owner review tightened 120s -> 15s: waiters should get an explicit
-    # running status quickly; long bodies finish in the background of their
-    # own request and duplicates get the busy view rather than blocking.
+
     _RELIABILITY_LOCK_WAIT_SECONDS: float = 15.0
 
     @classmethod
@@ -220,6 +212,7 @@ class TrainingReliabilityMixin:
                 lock = threading.Lock()
                 cls._reliability_locks[workspace_id] = lock
             return lock
+
 
     def run_training_reliability(
         self,
@@ -236,7 +229,7 @@ class TrainingReliabilityMixin:
         learning_phase: str = "",
         work: Callable[[], dict[str, Any]],
     ) -> dict[str, Any]:
-        resolved = self._resolve_workspace_for_write(workspace_id)
+        resolved = self._memory._resolve_workspace_for_write(workspace_id)
         if not self._reliability_lock_for(resolved).acquire(
             timeout=self._RELIABILITY_LOCK_WAIT_SECONDS
         ):
@@ -246,7 +239,7 @@ class TrainingReliabilityMixin:
             # A true duplicate of the running save coalesces (its own request
             # is already in flight); a different request gets an explicit busy
             # marker so a route never reports the unperformed work as success.
-            structured = self._structured_for(resolved)
+            structured = self._memory._structured_for(resolved)
             workspace = dict(structured._workspace)
             running = self._load_training_reliability(structured)
             if not should_coalesce(
@@ -263,11 +256,11 @@ class TrainingReliabilityMixin:
                 }
             return workspace
         try:
-            structured = self._structured_for(resolved)
+            structured = self._memory._structured_for(resolved)
             existing = expire_if_needed(self._load_training_reliability(structured))
             if existing is not None and existing != self._load_training_reliability(structured):
                 self._save_training_reliability(resolved, structured, existing)
-                structured = self._structured_for(resolved)
+                structured = self._memory._structured_for(resolved)
 
             if cancel:
                 if existing is None:
@@ -342,10 +335,10 @@ class TrainingReliabilityMixin:
                 # several methods. Deferring their individual writes makes the
                 # event one structured-memory revision; a raised body leaves
                 # the stored record exactly where it was.
-                with self.structured_write_batch(resolved):
+                with self._memory.structured_write_batch(resolved):
                     result = work()
             except Exception as exc:
-                structured = self._structured_for(resolved)
+                structured = self._memory._structured_for(resolved)
                 failed = mark_failed(record, str(exc))
                 failed_dedupe = record_dedupe_entry(
                     self._load_training_dedupe(structured),
@@ -355,7 +348,7 @@ class TrainingReliabilityMixin:
                 self._save_training_reliability(resolved, structured, failed, dedupe=failed_dedupe)
                 raise
 
-            structured = self._structured_for(resolved)
+            structured = self._memory._structured_for(resolved)
             # T-0042 finish line: a control route may move the persisted record
             # (expire/resolve a timeout, recover) while work() runs. The
             # completed work is still the authoritative outcome: record it as
@@ -412,3 +405,4 @@ class TrainingReliabilityMixin:
             return workspace
         finally:
             self._reliability_lock_for(resolved).release()
+

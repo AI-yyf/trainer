@@ -55,14 +55,6 @@ from .sqlite import open_sqlite_connection
 
 
 class TrainerRepository(RepositoryPersonalMemoryMixin, RepositoryAssetsAndTransferMixin):
-    @contextmanager
-    def immediate_transaction(self):
-        """Run multi-table writes in one immediate SQLite transaction."""
-        with self._connect() as connection:
-            if not connection.in_transaction:
-                connection.execute("BEGIN IMMEDIATE")
-            yield connection
-
     def load_completed_request(
         self,
         workspace_id: str,
@@ -1033,15 +1025,6 @@ class TrainerRepository(RepositoryPersonalMemoryMixin, RepositoryAssetsAndTransf
                 "SELECT payload FROM trainer_roots ORDER BY rowid DESC"
             ).fetchall()
         return [TrainerRoot.model_validate_json(row["payload"]) for row in rows]
-
-    def create_trainer_root(self, root_path: str) -> TrainerRoot:
-        normalized_path = str(Path(root_path).expanduser().resolve(strict=False))
-        root = TrainerRoot(
-            rootId=f"root-{uuid4().hex}",
-            rootPath=normalized_path,
-            displayName=Path(normalized_path).name or "Trainer Workspace",
-        )
-        return self.register_trainer_root(root)
 
     def register_trainer_root(self, root: TrainerRoot) -> TrainerRoot:
         """Persist a selected root without creating a project or bypassing authority."""

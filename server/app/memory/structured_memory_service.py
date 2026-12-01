@@ -23,9 +23,6 @@ from ..core.models import (
     TheoryDrillSnapshot,
     TrainingCardCandidateSnapshot,
 )
-from .coaching_adaptation_mixin import (
-    _normalize_text_items,
-)
 from .models import (
     DecisionRecord,
     LearningOutcomeRecord,
@@ -44,6 +41,9 @@ from .models import (
     MemorySnapshot as LaneMemorySnapshot,
 )
 from .remote_artifact_recovery import restore_return_artifact
+from .snapshot_derivation import (
+    _normalize_text_items,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -789,14 +789,6 @@ class StructuredMemoryService:
             teaching_assets=self.list_teaching_assets(),
             session=max(self._sessions.values(), key=lambda item: item.updated_at, default=None),
         )
-
-    @staticmethod
-    def _serialize_model(value: Any) -> Any:
-        if hasattr(value, "model_dump"):
-            return value.model_dump(mode="json")
-        if is_dataclass(value):
-            return StructuredMemoryService._serialize_dataclass(value)
-        return value
 
     def sync_active_card_routing(self) -> None:
         """Keep the routing snapshot consistent with the canonical card map.
