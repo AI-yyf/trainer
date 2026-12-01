@@ -506,6 +506,16 @@ export class SidecarProcessManager implements vscode.Disposable {
     if (this.managedDataRootPath) {
       this.migrateGlobalStorageToLibraryRootIfNeeded();
     }
+    if (this.buildLaunchCandidates(SIDECAR_DEFAULTS.portStart).length === 0) {
+      const status: SidecarStatus = {
+        lifecycle: 'unavailable',
+        host: SIDECAR_DEFAULTS.host,
+        canStart: false,
+        detail: this.getUnavailableLaunchDetail(),
+      };
+      this.updateStatus(status);
+      return status;
+    }
     const racedPorts = new Set<number>();
     let port: number | undefined;
     let lastError: Error | undefined;

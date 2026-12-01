@@ -45,7 +45,7 @@ import type {
   ResourceComposerIntent,
   SuggestedAction
 } from "../lib/types";
-import { resolveUnifiedComposerIntent } from "../lib/unifiedComposerIntent";
+import { resolveLinkedPracticeSource, resolveUnifiedComposerIntent } from "../lib/unifiedComposerIntent";
 import {
   buildGenericImageReviewPrompt,
   buildScratchPaperVerificationPrompt,
@@ -1354,19 +1354,69 @@ export function createWorkbenchSubmitHandler(ctx: WorkbenchCtxAfterE7) {
       return;
     }
 
+    if (!hasImageAttachments && unified.kind === "practice" && !isBrowserPreview) {
+      const linkedSource = unified.referencesSource
+        ? resolveLinkedPracticeSource(activeComposerResourceIds, data.resources)
+        : undefined;
+      if (linkedSource) {
+        const activeStage = formalPlanLive && !livePlanFrozen ? activePlanStage : undefined;
+        if (activeStage?.id && data.plan?.id && data.plan.revision !== undefined && recoveredDisplayFacts.currentStep?.trim()) {
+          clearSubmission();
+          await startLinkedPractice(linkedSource, activeStage.id, data.plan.id);
+          return;
+        }
+        const result = await requestResourceTrainingHandoff(linkedSource.resourceId, "practice", instruction);
+        clearSubmission();
+        if (result.outcome !== "ready") {
+          setOperationMessage({ tone: "info", message: unifiedComposerCopy[layout.composerLanguage].linkedPracticeFailed });
+        }
+        return;
+      }
+      const requestedCardType = /闪记?卡|flash\s*card/iu.test(instruction) ? "flash" : "practice";
+      setActiveView("training");
+      pendingLivePlanTaskMintRef.current = {
+        commandId: trainerCommands.trainingGenerateCard,
+        scope: composerDraftScope,
+        draft: rawText,
+      };
+      setOperationMessage({
+        tone: "info",
+        message: trainingGenerateCardPendingMessage(layout.composerLanguage),
+      });
+      postMessage({
+        type: "command/execute",
+        payload: {
+          commandId: trainerCommands.trainingGenerateCard,
+          payload: {
+            cardType: requestedCardType,
+            contextHint: instruction,
+            responseLanguage: layout.composerLanguage,
+          },
+        },
+      });
+      return;
+    }
+
     if (!hasImageAttachments && unified.kind === "continue") {
       const trainingCardContext = activeView === "training" || inlinePracticeAwaitingComposerSubmission;
+      const explicitSlashContinue = /^\//u.test(instruction.trim());
       if (trainingCardContext && trainingComposerPhase === "learn" && activeTrainingCardId && !leftoverTrainingHandoffChromeNotLive) {
         handleTrainingCardStatusTransition(activeTrainingCardId, "active", "start_step");
-      } else if (trainingCardContext && trainingComposerReturnMode && trainingHandoffReturnRequired) {
+        clearSubmission();
+        return;
+      }
+      if (trainingCardContext && trainingComposerReturnMode && trainingHandoffReturnRequired) {
         await handleSubmitTrainingEvidence("").catch(() =>
           setOperationMessage({ tone: "error", message: trainingPersistenceFailureMessage(layout.composerLanguage) }, "training"));
-      } else {
+        clearSubmission();
+        return;
+      }
+      if (explicitSlashContinue || activeView === "plan" || formalPlanLive) {
         setActiveView("plan");
         runLearningPrimaryAction();
+        clearSubmission();
+        return;
       }
-      clearSubmission();
-      return;
     }
 
     if (!hasImageAttachments && unified.kind === "review") {
@@ -1376,12 +1426,18 @@ export function createWorkbenchSubmitHandler(ctx: WorkbenchCtxAfterE7) {
     }
 
     if (!hasImageAttachments && unified.kind === "verify") {
-      if (activeTrainingCardId && hasTrainingCard && !leftoverTrainingHandoffChromeNotLive &&
-          (activeView === "training" || inlinePracticeAwaitingComposerSubmission) && trainingCardType === "practice" &&
-          (trainingPracticeVerificationMode === "file" || trainingFilesToTouch.length > 0) &&
-          (trainingComposerPhase === "try" || trainingComposerPhase === "verify")) {
+      const explicitSlashVerify = /^\//u.test(instruction.trim());
+      const canVerifyCardFile =
+        activeTrainingCardId && hasTrainingCard && !leftoverTrainingHandoffChromeNotLive &&
+        (activeView === "training" || inlinePracticeAwaitingComposerSubmission) && trainingCardType === "practice" &&
+        (trainingPracticeVerificationMode === "file" || trainingFilesToTouch.length > 0) &&
+        (trainingComposerPhase === "try" || trainingComposerPhase === "verify");
+      if (canVerifyCardFile) {
         handleVerifyCurrentFileFromCard();
-      } else if (!isBrowserPreview) {
+        clearSubmission();
+        return;
+      }
+      if (!isBrowserPreview && (explicitSlashVerify || activeView !== "coach" || Boolean(data.liveContext.activeFile))) {
         if (activeView === "plan" || activeView === "training" || activeView === "progress") {
           setLearningFileVerification(undefined);
           try {
@@ -1400,15 +1456,17 @@ export function createWorkbenchSubmitHandler(ctx: WorkbenchCtxAfterE7) {
         } else {
           postMessage({ type: "command/execute", payload: { commandId: trainerCommands.evaluateCurrentFile } });
         }
-      } else {
+        clearSubmission();
+        return;
+      }
+      if (isBrowserPreview && (explicitSlashVerify || activeView !== "coach")) {
         setOperationMessage({
           tone: "info",
-          message: appUiCopy(layout.composerLanguage, isBrowserPreview
-            ? "预览不能验证当前文件；真实工作区中将运行验证。" : "没有可验证的当前文件。"),
+          message: appUiCopy(layout.composerLanguage, "预览不能验证当前文件；真实工作区中将运行验证。"),
         });
+        clearSubmission();
+        return;
       }
-      clearSubmission();
-      return;
     }
 
     if (!hasImageAttachments && unified.kind === "hint" && (composerUsesTrainingFlow || inlinePracticeAwaitingComposerSubmission)) {
@@ -1614,7 +1672,7 @@ export function createWorkbenchSubmitHandler(ctx: WorkbenchCtxAfterE7) {
       return;
     }
 
-    const dockAnchor = activeView === "coach" ? null : resolveDockContextAnchor(
+    const dockAnchor = activeView === "coach" || activeView === "resources" ? null : resolveDockContextAnchor(
       activeView,
       {
         stageTitle: activePlanStage?.title,
@@ -1628,15 +1686,22 @@ export function createWorkbenchSubmitHandler(ctx: WorkbenchCtxAfterE7) {
     // The plan composer intent is a state, not a destination: it is set when
     // the learner picks an action on the plan card inside the learning drawer.
     const contextualPlanMode = coachPlanContext;
-    const formalPlanGeneration = !resourceAnalysis &&
+    const rawFormalPlanIntent = !resourceAnalysis &&
       (unified.kind === "plan" || contextualPlanMode === "generate" || analyzedIntent === "plan");
+    const explicitFormalPlanCommand =
+      activeView === "plan" || contextualPlanMode === "generate" || /^\/plan\b|^\/计划\b/iu.test(instruction.trim());
+    const canExecuteFormalPlanNow =
+      (isBrowserPreview && Boolean(window.__TRAINER_BOOTSTRAP__)) ||
+      (providerCanMutateFormalPlan && Boolean(capabilityVerdict.formalPlan));
+    // When the learner naturally asks for a study plan in Chat before running a
+    // Settings tools probe, keep the conversation flowing instead of blocking send.
+    const formalPlanGeneration = rawFormalPlanIntent && (explicitFormalPlanCommand || canExecuteFormalPlanNow);
     const planComposerSubmission = !resourceAnalysis &&
       (formalPlanGeneration || contextualPlanMode !== undefined);
     const submittedPlanMode = formalPlanGeneration ? "generate" : contextualPlanMode ?? "explain";
-    // Learning and resource replies live in the single Chat conversation. Keep
-    // resource turns anchored in Chat instead of hijacking to the Resources
-    // library or dropping the live streaming indicator.
-    const turnView = planComposerSubmission ? "plan" : "coach";
+    // Resource questions submitted in Resources stay anchored inside Resources's
+    // own stream-first conversation stage with multi-turn RAG context.
+    const turnView = planComposerSubmission ? "plan" : activeView === "resources" ? "resources" : "coach";
     const resourceIds = activeComposerResourceIds;
     if (formalPlanGeneration) {
       const key = JSON.stringify([attachmentScope, composerSessionKey, data.plan?.id, data.plan?.revision,
@@ -1668,11 +1733,11 @@ export function createWorkbenchSubmitHandler(ctx: WorkbenchCtxAfterE7) {
       return;
     }
     // Explicit confirmed formal-plan generation opens the learning drawer on
-    // the goal section; ordinary discussion turns stay in Chat so the modal
-    // drawer never pops over a live streaming reply.
+    // the goal section; ordinary discussion turns stay in Chat or Resources so
+    // neither view hijacks the learner away from the live streaming reply.
     if (formalPlanGeneration) {
       setActiveView("plan");
-    } else if (activeView !== "coach" && activeView !== "training" && !resourceAnalysis) {
+    } else if (activeView !== "coach" && activeView !== "training" && activeView !== "resources" && !resourceAnalysis) {
       setActiveView("coach");
     }
     const intent = resourceAnalysis ? "coach" : formalPlanGeneration ? "plan" : analyzedIntent;
@@ -1701,12 +1766,12 @@ export function createWorkbenchSubmitHandler(ctx: WorkbenchCtxAfterE7) {
         ? { mode: unified.mode, resourceIds }
         : unified.kind === "practice" && resourceIds.length > 0
           ? { mode: "analyze", resourceIds }
-          : activeView === "resources" ? { mode: "locate", resourceIds } : undefined,
+          : activeView === "resources" ? { mode: "analyze", resourceIds } : undefined,
       resourceIds,
       includeDiagnostics: intent === "review" ? true : undefined,
       contextDetail: intent === "review" ? "full" : undefined,
       attachments: submissionAttachments,
-      goalMode: turnView === "coach" && intent === "coach" ? startsGoal || (goalMode && !goalPaused) : undefined,
+      goalMode: (turnView === "coach" || turnView === "resources") && intent === "coach" ? startsGoal || (goalMode && !goalPaused) : undefined,
       goalText: startsGoal ? instruction : undefined,
     });
     clearSubmission();

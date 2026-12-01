@@ -112,7 +112,21 @@ export function noteRequestedWorkspaceFilesFromSessionResponse(
 export async function buildWorkspaceFileSnapshot(
   owner?: object,
 ): Promise<WorkspaceFileSnapshot | undefined> {
-  const folder = vscode.workspace?.workspaceFolders?.[0];
+  const editor = vscode.window?.activeTextEditor;
+  const folders = vscode.workspace?.workspaceFolders ?? [];
+  const folder =
+    (editor
+      ? folders.find((candidate) => {
+          if (
+            editor.document.uri.scheme !== candidate.uri.scheme ||
+            editor.document.uri.authority !== candidate.uri.authority
+          ) {
+            return false;
+          }
+          const rel = path.posix.relative(candidate.uri.path, editor.document.uri.path);
+          return !rel.startsWith('../') && rel !== '..' && !path.posix.isAbsolute(rel);
+        })
+      : undefined) ?? folders[0];
   if (!folder) {
     return undefined;
   }
@@ -120,41 +134,134 @@ export async function buildWorkspaceFileSnapshot(
   const isRemote =
     Boolean(vscode.env?.remoteName?.trim()) || folder.uri.scheme === 'vscode-remote';
   const listLimit = isRemote ? LIST_LIMIT_REMOTE : LIST_LIMIT_LOCAL;
+  const contentFileLimit = isRemote ? CONTENT_FILE_LIMIT_REMOTE : CONTENT_FILE_LIMIT_LOCAL;
+  const contentCharLimit = isRemote ? CONTENT_CHAR_LIMIT_REMOTE : CONTENT_CHAR_LIMIT_LOCAL;
   const gateway = isRemote ? remoteSnapshotGateway(owner) : undefined;
-  let listed: vscode.Uri[];
+
+  const validExtraPaths = extraPaths.filter(
+    (extra) =>
+      Boolean(extra) &&
+      !extra.startsWith('/') &&
+      !extra.split('/').some((part) => part === '..' || part === '.'),
+  );
+  const extraUris = validExtraPaths.map((relative) =>
+    vscode.Uri.joinPath(folder.uri, ...relative.split('/').filter(Boolean)),
+  );
+
+  // Fast single-RPC path for Remote-SSH / WSL / Dev Containers when the
+  // protocol-v2 Companion supports batch `snapshot` (reduces ~897 serial SSH
+  // round-trips down to 1 single companion request).
   if (gateway) {
+    let caps;
     try {
-      const caps = await gateway.capabilities();
+      caps = await gateway.capabilities();
       if (!caps.companionAvailable || caps.protocolVersion !== 2) {
         throw new Error('Remote Companion is unavailable.');
       }
+    } catch (error) {
+      reportRemoteSnapshotFailure('find', error);
+      return { is_remote: true, root_uri: folder.uri.toString(), files: [], contents: {} };
+    }
+
+    if (typeof gateway.snapshot === 'function') {
+      try {
+        const activeUri =
+          editor && remoteUriWithinRoot(editor.document.uri, folder.uri)
+            ? editor.document.uri.toString(true)
+            : undefined;
+        const batch = await gateway.snapshot({
+          pattern: INCLUDE_GLOB,
+          exclude: EXCLUDE_GLOB,
+          list_limit: listLimit,
+          content_file_limit: contentFileLimit,
+          content_char_limit: contentCharLimit,
+          per_file_char_limit: PER_FILE_CHAR_LIMIT,
+          extra_uris: extraUris.map((uri) => uri.toString(true)),
+          active_uri: activeUri,
+        });
+        const batchFiles: Array<{ path: string; size?: number }> = [];
+        const seenPaths = new Set<string>();
+        for (const item of batch.files) {
+          const parsed = vscode.Uri.parse(item.uri, true);
+          if (!remoteUriWithinRoot(parsed, folder.uri)) continue;
+          const relative = vscode.workspace.asRelativePath(parsed, false).replace(/\\/g, '/');
+          if (!relative || relative === parsed.fsPath || seenPaths.has(relative)) continue;
+          seenPaths.add(relative);
+          batchFiles.push({ path: relative, size: Number(item.size) });
+        }
+        const batchContents: Record<string, { content: string; language_id?: string }> = {};
+        for (const entry of batch.contents) {
+          const parsed = vscode.Uri.parse(entry.uri, true);
+          if (!remoteUriWithinRoot(parsed, folder.uri)) continue;
+          const relative = vscode.workspace.asRelativePath(parsed, false).replace(/\\/g, '/');
+          if (!relative || batchContents[relative] || !entry.content?.trim()) continue;
+          const languageId =
+            editor?.document.uri.toString() === parsed.toString()
+              ? editor.document.languageId
+              : languageHint(relative);
+          batchContents[relative] = { content: entry.content, language_id: languageId };
+        }
+        return {
+          is_remote: true,
+          root_uri: folder.uri.toString(),
+          files: batchFiles,
+          contents: batchContents,
+        };
+      } catch (error) {
+        const detail = error instanceof Error ? error.message : String(error);
+        if (!/unsupported remote operation/i.test(detail)) {
+          reportRemoteSnapshotFailure('snapshot', error);
+          return { is_remote: true, root_uri: folder.uri.toString(), files: [], contents: {} };
+        }
+      }
+    }
+  }
+
+  let listed: vscode.Uri[];
+  if (gateway) {
+    try {
       listed = await gateway.findFiles({ pattern: INCLUDE_GLOB, exclude: EXCLUDE_GLOB, max_results: listLimit });
     } catch (error) {
       reportRemoteSnapshotFailure('find', error);
       return { is_remote: true, root_uri: folder.uri.toString(), files: [], contents: {} };
     }
-  } else listed = await vscode.workspace.findFiles(INCLUDE_GLOB, EXCLUDE_GLOB, listLimit);
+  } else {
+    listed = await vscode.workspace.findFiles(INCLUDE_GLOB, EXCLUDE_GLOB, listLimit);
+  }
+
   const files: Array<{ path: string; size?: number }> = [];
   const seen = new Set<string>();
-  for (const uri of listed) {
-    if (isRemote && !remoteUriWithinRoot(uri, folder.uri)) continue;
-    const relative = vscode.workspace.asRelativePath(uri, false);
-    if (!relative || relative === uri.fsPath) {
-      continue;
+  const STAT_CONCURRENCY = gateway ? 8 : 16;
+  const candidateListed = listed.filter((uri) => !isRemote || remoteUriWithinRoot(uri, folder.uri));
+  for (let offset = 0; offset < candidateListed.length; offset += STAT_CONCURRENCY) {
+    const batch = candidateListed.slice(offset, offset + STAT_CONCURRENCY);
+    const resolvedBatch = await Promise.all(
+      batch.map(async (uri) => {
+        const relative = vscode.workspace.asRelativePath(uri, false);
+        if (!relative || relative === uri.fsPath) {
+          return undefined;
+        }
+        const normalized = relative.replace(/\\/g, '/');
+        try {
+          const size = Number((await (gateway ? gateway.stat(uri) : vscode.workspace.fs.stat(uri))).size);
+          return { path: normalized, size };
+        } catch (error) {
+          if (gateway) {
+            reportRemoteSnapshotFailure('stat', error);
+            return undefined;
+          }
+          return { path: normalized, size: undefined };
+        }
+      }),
+    );
+    for (const item of resolvedBatch) {
+      if (item && !seen.has(item.path)) {
+        files.push(item);
+        seen.add(item.path);
+      }
     }
-    const normalized = relative.replace(/\\/g, '/');
-    let size: number | undefined;
-    try {
-      size = Number((await (gateway ? gateway.stat(uri) : vscode.workspace.fs.stat(uri))).size);
-    } catch (error) {
-      if (gateway) { reportRemoteSnapshotFailure('stat', error); continue; }
-      size = undefined;
-    }
-    files.push({ path: normalized, size });
-    seen.add(normalized);
   }
-  for (const extra of extraPaths) {
-    if (isRemote && (!extra || extra.split('/').some(part => part === '..' || part === '.') || extra.startsWith('/'))) continue;
+  for (const extra of validExtraPaths) {
     if (!seen.has(extra)) {
       let size: number | undefined;
       if (gateway) {
@@ -166,14 +273,8 @@ export async function buildWorkspaceFileSnapshot(
     }
   }
 
-  const contentFileLimit = isRemote ? CONTENT_FILE_LIMIT_REMOTE : CONTENT_FILE_LIMIT_LOCAL;
-  const contentCharLimit = isRemote ? CONTENT_CHAR_LIMIT_REMOTE : CONTENT_CHAR_LIMIT_LOCAL;
   const contents: Record<string, { content: string; language_id?: string }> = {};
   let usedChars = 0;
-  const editor = vscode.window?.activeTextEditor;
-  const extraUris = extraPaths.map((relative) =>
-    vscode.Uri.joinPath(folder.uri, ...relative.split('/').filter(Boolean)),
-  );
   const ranked = [...listed].sort((left, right) => {
     const leftPath = vscode.workspace.asRelativePath(left, false).replace(/\\/g, '/');
     const rightPath = vscode.workspace.asRelativePath(right, false).replace(/\\/g, '/');

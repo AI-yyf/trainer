@@ -9,17 +9,18 @@ import { isComposerLanguage, type ComposerLanguage } from '../../../shared/src/t
 import { getRuntimeWorkspaceContext } from './workspaceContext';
 
 /**
- * Open a project file the coach named, read-only, at the line it named.
+ * Open a project or library file the coach named, read-only, at the line it named.
  *
  * The learner owns every edit in the project: the file opens in preview mode
  * (a single-click tab that is replaced by the next one), the line or range is
  * selected and revealed, and a short-lived highlight marks it. Nothing is
  * written and nothing is saved.
  *
- * Only a file of this project opens. A reply is model text, and a page or a
- * document can steer it: a reference to `/etc/hosts`, a path that climbs out
- * with `..`, or a link inside the project that leads out of it is refused —
- * after resolution, so a `..` that stays inside a project root still opens.
+ * Only a file of this project or its managed Trainer Library opens. A reply is
+ * model text, and a page or a document can steer it: a reference to `/etc/hosts`,
+ * a path that climbs out with `..`, or a link inside the project that leads out
+ * of it is refused — after resolution, so a `..` that stays inside an allowed
+ * root still opens.
  */
 
 const HIGHLIGHT_MS = 4000;
@@ -49,7 +50,7 @@ export const WORKSPACE_FILE_COPY = {
     noFile: "Aucun fichier à ouvrir n'a été indiqué.",
     notFound: "« {path} » est introuvable dans le projet actuel.",
     outsideProject: "« {path} » est hors du projet actuel et ne sera pas ouvert.",
-    cannotOpen: "« {path} » n'a pas pu être ouvert comme texte.",
+    cannotOpen: "« {path} » n'a pas pu être ouvert comme texto.",
   },
   "de-DE": {
     noFile: "Es wurde keine Datei zum Öffnen angegeben.",
@@ -97,16 +98,16 @@ function parseLine(value: unknown): number | undefined {
   return Math.min(Math.floor(value), 1_000_000);
 }
 
-function isAbsolutePath(path: string): boolean {
-  return path.startsWith('/') || /^[A-Za-z]:\//.test(path);
+function isAbsolutePath(candidatePath: string): boolean {
+  return candidatePath.startsWith('/') || /^[A-Za-z]:\//.test(candidatePath);
 }
 
 /** A URI with the remote scheme and authority of the open folder, when the folder is remote. */
-function uriOnWorkspaceFileSystem(path: string, template: vscode.Uri | undefined): vscode.Uri {
+function uriOnWorkspaceFileSystem(targetPath: string, template: vscode.Uri | undefined): vscode.Uri {
   if (template && template.scheme !== 'file') {
-    return vscode.Uri.from({ scheme: template.scheme, authority: template.authority, path });
+    return vscode.Uri.from({ scheme: template.scheme, authority: template.authority, path: targetPath });
   }
-  return vscode.Uri.file(path);
+  return vscode.Uri.file(targetPath);
 }
 
 /** The folders a project file may live in: the canonical project path, then the open folders. */
@@ -126,6 +127,49 @@ function rootUris(context: CommandContext): vscode.Uri[] {
     uris.unshift(vscode.Uri.file(canonical));
   }
   return uris;
+}
+
+/** Secondary read-only roots for the workspace's managed Trainer Library / sandbox. */
+function libraryRootUris(context: CommandContext): vscode.Uri[] {
+  const state = context.getHostState();
+  const admission = state.bootstrap?.memory?.workspace?.trainerWorkspace;
+  const sandbox = state.bootstrap?.memory?.sandboxState;
+  const candidates = [
+    context.trainerWorkspace?.getRoot?.(),
+    admission?.rootPath,
+    sandbox?.sandboxRootPath,
+    sandbox?.rootPath,
+    sandbox?.workspaceRootPath,
+  ];
+  const seen = new Set<string>();
+  const uris: vscode.Uri[] = [];
+  for (const raw of candidates) {
+    const cleaned = typeof raw === 'string' ? raw.trim() : '';
+    if (!cleaned || (!isAbsolutePath(cleaned.replace(/\\/g, '/')))) {
+      continue;
+    }
+    const uri = vscode.Uri.file(cleaned);
+    const key = slash(uri);
+    if (!seen.has(key)) {
+      seen.add(key);
+      uris.push(uri);
+    }
+  }
+  return uris;
+}
+
+/** All allowed read-only roots: `<ProjectRoot>` first, then `<LibraryRoot>`. */
+function allowedReadRoots(context: CommandContext): vscode.Uri[] {
+  const seen = new Set<string>();
+  const combined: vscode.Uri[] = [];
+  for (const uri of [...rootUris(context), ...libraryRootUris(context)]) {
+    const key = `${uri.scheme}://${uri.authority}${slash(uri)}`;
+    if (!seen.has(key)) {
+      seen.add(key);
+      combined.push(uri);
+    }
+  }
+  return combined;
 }
 
 async function isFile(uri: vscode.Uri): Promise<boolean> {
@@ -161,11 +205,24 @@ function isUnderRoot(root: vscode.Uri, candidate: vscode.Uri): boolean {
  * the project as surely as a link on the file). The root is the learner's
  * own choice of folder and is taken as given.
  */
-async function confinedToRoot(root: vscode.Uri, candidate: vscode.Uri): Promise<boolean> {
+async function confinedToRoot(
+  context: CommandContext,
+  root: vscode.Uri,
+  candidate: vscode.Uri,
+): Promise<boolean> {
   if (!isUnderRoot(root, candidate)) {
     return false;
   }
   if (candidate.scheme !== 'file') {
+    try {
+      const capabilities = await context.workspaceGateway?.capabilities();
+      if (capabilities?.companionAvailable && capabilities.stat) {
+        await context.workspaceGateway.stat(candidate);
+        return true;
+      }
+    } catch {
+      return false;
+    }
     const below = slash(candidate).slice(slash(root).length + 1);
     let current = root;
     for (const segment of below ? below.split('/') : []) {
@@ -193,8 +250,8 @@ async function isProjectFile(context: CommandContext, candidate: vscode.Uri): Pr
   if (!(await isFile(candidate))) {
     return false;
   }
-  for (const root of rootUris(context)) {
-    if (await confinedToRoot(root, candidate)) {
+  for (const root of allowedReadRoots(context)) {
+    if (await confinedToRoot(context, root, candidate)) {
       return true;
     }
   }
@@ -202,19 +259,22 @@ async function isProjectFile(context: CommandContext, candidate: vscode.Uri): Pr
 }
 
 /**
- * The project file a reference names, or undefined. A relative path is taken
- * against each project root and an absolute one is honoured only when it is
- * already inside a root; either way the file must prove it is inside a root
- * (see `confinedToRoot`), whatever the spelling.
+ * The project or library file a reference names, or undefined. A relative path
+ * is taken against each allowed root and an absolute one is honoured only when
+ * it is already inside an allowed root; either way the file must prove it is
+ * inside a root (see `confinedToRoot`), whatever the spelling.
  */
 async function resolveFileUri(context: CommandContext, rawPath: string): Promise<vscode.Uri | undefined> {
   const normalized = rawPath.replace(/\\/g, '/').replace(/^\.\//, '');
-  const roots = rootUris(context);
+  const roots = allowedReadRoots(context);
   const direct: vscode.Uri[] = [];
   if (isAbsolutePath(normalized)) {
-    const absolute = uriOnWorkspaceFileSystem(normalized, roots[0]);
+    const template = roots[0];
+    const absolute = uriOnWorkspaceFileSystem(normalized, template);
     if (roots.some((root) => isUnderRoot(root, absolute))) {
       direct.push(absolute);
+    } else if (roots.some((root) => root.scheme === 'file' && isUnderRoot(root, vscode.Uri.file(normalized)))) {
+      direct.push(vscode.Uri.file(normalized));
     }
   } else {
     for (const root of roots) {
@@ -252,13 +312,13 @@ async function resolveFileUri(context: CommandContext, rawPath: string): Promise
 
 /**
  * True when a reference that resolved to nothing did so because it points
- * outside the project, so the learner hears that rather than "not found".
+ * outside the project and library roots, so the learner hears that rather than "not found".
  */
 async function pointsOutsideProject(context: CommandContext, rawPath: string): Promise<boolean> {
   const normalized = rawPath.replace(/\\/g, '/').replace(/^\.\//, '');
-  const roots = rootUris(context);
+  const roots = allowedReadRoots(context);
   const candidates = isAbsolutePath(normalized)
-    ? [uriOnWorkspaceFileSystem(normalized, roots[0])]
+    ? [uriOnWorkspaceFileSystem(normalized, roots[0]), vscode.Uri.file(normalized)]
     : roots.map((root) => vscode.Uri.joinPath(root, normalized));
   return candidates.every((candidate) => !roots.some((root) => isUnderRoot(root, candidate)));
 }
@@ -267,7 +327,7 @@ function ensureHighlightType(): vscode.TextEditorDecorationType {
   highlightType ??= vscode.window.createTextEditorDecorationType({
     isWholeLine: true,
     backgroundColor: new vscode.ThemeColor('editor.findMatchHighlightBackground'),
-    overviewRulerColor: new vscode.ThemeColor('editorOverviewRuler.findMatchHighlight'),
+    overviewRulerColor: new vscode.ThemeColor('editorOverviewRuler.findMatchForeground'),
     overviewRulerLane: vscode.OverviewRulerLane.Full,
   });
   return highlightType;
@@ -312,6 +372,19 @@ export async function openWorkspaceFileCommand(
   if (!uri) {
     const key = (await pointsOutsideProject(context, rawPath)) ? 'outsideProject' : 'notFound';
     return { ok: false, message: say(language, key, { path: rawPath }) };
+  }
+  const isLibraryMarkdown =
+    line === undefined &&
+    /\.(?:md|markdown)$/i.test(uri.path) &&
+    libraryRootUris(context).some((libRoot) => isUnderRoot(libRoot, uri)) &&
+    !rootUris(context).some((projRoot) => isUnderRoot(projRoot, uri));
+  if (isLibraryMarkdown) {
+    try {
+      await vscode.commands.executeCommand('markdown.showPreviewToSide', uri);
+      return { ok: true };
+    } catch {
+      // Fall back to regular beside preview text document below.
+    }
   }
   let document: vscode.TextDocument;
   try {

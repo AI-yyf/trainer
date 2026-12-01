@@ -156,7 +156,7 @@ def assess_conversation_productivity(
     turn_mode: str = "teach",
     has_recent_attempt_or_evidence: bool = False,
     has_recent_review_action: bool = False,
-    threshold: int = 2,
+    threshold: int = 4,
 ) -> ProductivityAssessment:
     """Decide whether a conversation should converge to a concrete micro-attempt or review."""
     normalized_threshold = max(1, int(threshold))

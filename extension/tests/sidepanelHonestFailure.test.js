@@ -65,6 +65,7 @@ const TRAINING_LANES = new Map([
   ['trainer.training.flashcardAnswer', '/training/flashcard/answer'],
   ['trainer.training.practiceReturn', '/training/practice-return'],
   ['trainer.training.return', '/training/practice-return'],
+  ['trainer.training.generateCard', '/training/generate-card'],
 ]);
 
 // Commands `handleCommandExecute` implements itself; everything else in the
@@ -75,7 +76,18 @@ const SUPPORTED_COMMAND_IDS = new Set([
   'trainer.session.new',
   'trainer.session.activateSession',
   'trainer.session.select',
+  'trainer.goal.control',
   'trainer.resource.search',
+  'trainer.resource.upload',
+  'trainer.resource.saveResearchBrief',
+  'trainer.resource.organize',
+  'trainer.resource.delete',
+  'trainer.resource.restore',
+  'trainer.resource.refreshTrash',
+  'trainer.library.folders.list',
+  'trainer.library.folders.create',
+  'trainer.library.folders.rename',
+  'trainer.library.folders.delete',
   'trainer.resource.capture',
   'trainer.browserCapture.captureActiveTab',
   'trainer.browserCapture.status',

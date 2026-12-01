@@ -57,7 +57,6 @@ export interface ComposerModeControl {
   onChange: (value: string) => void;
 }
 
-
 export type ComposerMentionKind = "resource" | "file" | "context";
 
 export interface ComposerMentionItem {
@@ -69,6 +68,15 @@ export interface ComposerMentionItem {
   insertText?: string;
   resourceId?: string;
   path?: string;
+}
+
+export interface ComposerContextChipItem {
+  id: string;
+  label: string;
+  kind?: "resource" | "file" | "goal";
+  title?: string;
+  removeLabel?: string;
+  onRemove?: () => void;
 }
 
 export interface CoachComposerProps {
@@ -89,6 +97,8 @@ export interface CoachComposerProps {
   /** The next send goes on a branch of the conversation, from this message. */
   branchDraft?: { excerpt: string } | null;
   onCancelBranch?: () => void;
+  /** Unified context chips rendered inside the top tray of the capsule. */
+  contextChips?: ComposerContextChipItem[];
   /**
    * Browser side panel: what the next message will carry from the page. A
    * staged selection is shown as a reference the learner can drop; the page
@@ -153,8 +163,7 @@ const COMPOSER_QUEUE_BUTTON_COPY: Record<
   "ko-KR": { ariaLabel: "대기열에 추가 (완료 후 자동 전송)", title: "대기열 전송 (Enter)" },
   "pt-BR": { ariaLabel: "Enfileirar mensagem para enviar depois", title: "Enfileirar (Enter)" },
 };
-// While the running reply can be steered, Enter steers it; the queue button
-// is then the explicit way to park a message for after the reply.
+
 const COMPOSER_QUEUE_BUTTON_PARKED_COPY: Record<
   ComposerLanguage,
   { ariaLabel: string; title: string }
@@ -170,14 +179,14 @@ const COMPOSER_QUEUE_BUTTON_PARKED_COPY: Record<
 };
 
 const COMPOSER_CLOSED_BOOK_COPY: Record<ComposerLanguage, { label: string; reveal: string }> = {
-  "zh-CN": { label: "闭卷考核中 · 先凭记忆作答，答案先收着", reveal: "直接看答案" },
-  "en-US": { label: "Closed-book check — answer from memory; the answer stays hidden", reveal: "Show the answer" },
-  "es-ES": { label: "Repaso a libro cerrado: responde de memoria; la respuesta permanece oculta", reveal: "Ver la respuesta" },
-  "fr-FR": { label: "Interrogation à livre fermé — répondez de mémoire ; la réponse reste masquée", reveal: "Voir la réponse" },
-  "de-DE": { label: "Geschlossener Test – antworte aus dem Gedächtnis; die Antwort bleibt verborgen", reveal: "Antwort anzeigen" },
-  "ja-JP": { label: "閉巻テスト中 − 先に自分で答えてください。答えはまだ見せません", reveal: "答えを見る" },
-  "ko-KR": { label: "닫힌 책 평가 중 — 기억으로 답하세요. 정답은 아직 숨겨져 있습니다", reveal: "정답 보기" },
-  "pt-BR": { label: "Verificação a livro fechado — responda de memória; a resposta continua oculta", reveal: "Ver a resposta" },
+  "zh-CN": { label: "闭卷自测中 · 先凭记忆作答", reveal: "直接看答案" },
+  "en-US": { label: "Closed-book check — answer from memory", reveal: "Show answer" },
+  "es-ES": { label: "Repaso a libro cerrado: responde de memoria", reveal: "Ver respuesta" },
+  "fr-FR": { label: "Interrogation à livre fermé — répondez de mémoire", reveal: "Voir la réponse" },
+  "de-DE": { label: "Geschlossener Test – antworte aus dem Gedächtnis", reveal: "Antwort anzeigen" },
+  "ja-JP": { label: "閉巻テスト中 − 先に自分で答えてください", reveal: "答えを見る" },
+  "ko-KR": { label: "닫힌 책 평가 중 — 기억으로 답하세요", reveal: "정답 보기" },
+  "pt-BR": { label: "Verificação a livro fechado — responda de memória", reveal: "Ver resposta" },
 };
 
 const PAGE_CONTEXT_COPY: Record<ComposerLanguage, { selection: string; page: string; dismiss: string }> = {
@@ -192,7 +201,7 @@ const PAGE_CONTEXT_COPY: Record<ComposerLanguage, { selection: string; page: str
 };
 
 const COMPOSER_STEER_HINT_COPY: Record<ComposerLanguage, string> = {
-  "zh-CN": "回答进行中 · 现在发送会直接插入，调整这一轮的回答",
+  "zh-CN": "回答进行中 · 现在发送会直接插入并调整本轮回答",
   "en-US": "Reply in progress — sending now steers it",
   "es-ES": "Respuesta en curso: enviar ahora la reorienta",
   "fr-FR": "Réponse en cours : l’envoyer maintenant la réoriente",
@@ -217,10 +226,11 @@ export function CoachComposer({
   onRevealAnswer,
   branchDraft,
   onCancelBranch,
+  contextChips,
   pageContextCapsule,
   busyLabel,
   textareaId = "coach-composer",
-  minRows = 2,
+  minRows = 1,
   submitLabel = "",
   cancelLabel,
   submitAriaLabel,
@@ -259,9 +269,6 @@ export function CoachComposer({
   const resolvedCancelLabel = cancelLabel ?? localizedCopy.cancelLabel;
   const resolvedAccessibilityLabel = accessibilityLabel ?? localizedCopy.accessibilityLabel;
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
-  // IME guard (release-blocking): while a CJK input method is composing,
-  // Enter confirms the candidate — it must never submit the form. Tracked on
-  // the element (not the event) so the form's implicit submission is covered.
   const imComposingRef = useRef(false);
   const modeControlRef = useRef<HTMLDivElement | null>(null);
   const modeOptionRefs = useRef<Array<HTMLButtonElement | null>>([]);
@@ -371,7 +378,8 @@ export function CoachComposer({
   const submitBlockedReasonId = `${textareaId}-submit-blocked-reason`;
   const composerStatusId = `${textareaId}-status`;
   const revealAttachmentCapabilityNote = useCallback(() => {
-    setShowAttachmentCapabilityNote(true);  }, []);
+    setShowAttachmentCapabilityNote(true);
+  }, []);
 
   useEffect(() => {
     if (attachmentsInteractive) {
@@ -479,12 +487,13 @@ export function CoachComposer({
   const hasSubmissionPermission = allowEmptySubmit || hasSubmissionContent;
   const isSubmitDisabled = imageStaging.busy || submitDisabled || !hasSubmissionPermission;
   const canSubmit = !disabled && !busy && !isSubmitDisabled;
+  const canSteerWhileBusy = Boolean(
+    busy && steerable && !disabled && !isSubmitDisabled && trimmedValue.length > 0 && stagedAttachments.length === 0,
+  );
   const canQueueWhileBusy = Boolean(busy && !disabled && onQueueSubmit && hasSubmissionContent && !imageStaging.busy && !submitDisabled);
   const sendState = busy ? "streaming" : submitDisabled ? "blocked" : hasSubmissionPermission ? "ready" : "idle";
   const resolvedSummary = summary?.trim() ? summary : undefined;
   const resolvedHintText = hintText?.trim() ? hintText : undefined;
-  // While a reply is in flight the thread already carries the working line;
-  // the composer drops its duplicate hint and keeps only the sr-only status.
   const primaryHelperText = busy ? "" : resolvedSummary ?? resolvedHintText;
   const resolvedShortcutHint = !busy && shortcutHint?.trim() ? shortcutHint : undefined;
   const resolvedSecondaryActions = secondaryActions ?? [];
@@ -502,14 +511,11 @@ export function CoachComposer({
   ];
   const hasPlusMenu = plusMenuActions.length > 0;
   const hasSecondaryActions = resolvedSecondaryActions.length > 0;
-  const hasModeControl = Boolean(modeControl);
   const selectedModeOption = modeControl?.options.find((option) => option.value === modeControl.value) ?? modeControl?.options[0];
   const modeMenuId = `${modeControl?.id ?? textareaId}-menu`;
   const plusMenuId = `${textareaId}-plus-menu`;
   const plusMenuAriaLabel = addCopy.heading;
-  const showToolbarDivider = hasPlusMenu || hasSecondaryActions || hasModeControl;
-  // Quiet until the learner starts typing against a steerable reply; then one
-  // line says what Enter does now.
+  const showToolbarDivider = false;
   const steerHint = steerable && busy && hasSubmissionContent
     ? (COMPOSER_STEER_HINT_COPY[language] ?? COMPOSER_STEER_HINT_COPY["en-US"])
     : "";
@@ -535,7 +541,7 @@ export function CoachComposer({
     submitAriaLabel?.trim() || accessibilityLabel?.trim() || submitLabel?.trim() || localizedCopy.submitLabel;
   const emptySubmitLabel = emptySubmitAriaLabel?.trim() || localizedCopy.emptySubmitLabel;
   const blockedSubmitLabel = localizedCopy.blockedSubmitLabel;
-  const resolvedSubmitButtonLabel = busy
+  const resolvedSubmitButtonLabel = busy && !canSteerWhileBusy
     ? resolvedBusyLabel
     : submitDisabled && hasSubmissionContent
       ? blockedSubmitLabel
@@ -552,9 +558,10 @@ export function CoachComposer({
         ? attachmentCapabilityText
         : "";
   const charCount = value.length;
-  // Count surfaces only near the limit (§ subtraction): quiet until 90% of max.
   const isNearLimit = charCount >= maxLength * 0.9;
   const dropPromptText = attachmentsInteractive ? localizedCopy.dropToAttach : localizedCopy.imageUnavailable;
+  const hasContextChips = Boolean(contextChips && contextChips.length > 0);
+  const hasPageContext = Boolean(pageContextCapsule && (pageContextCapsule.selection || pageContextCapsule.pageTitle));
 
   const handleClear = useCallback(() => {
     onChange("");
@@ -786,9 +793,6 @@ export function CoachComposer({
     imComposingRef.current = true;
   }, []);
   const handleCompositionEnd = useCallback(() => {
-    // On some engines the confirming Enter keydown arrives after
-    // compositionend in the same task queue; clear on the next macrotask so
-    // that Enter is still swallowed.
     window.setTimeout(() => {
       imComposingRef.current = false;
     }, 0);
@@ -796,17 +800,12 @@ export function CoachComposer({
 
   const handleTextareaKeyDown = useCallback(
     (event: KeyboardEvent<HTMLTextAreaElement>) => {
-      // keyCode 229 is the legacy IME-composition marker; isComposing alone
-      // misses the first Enter on some engines.
       if (event.nativeEvent.isComposing || event.keyCode === 229 || imComposingRef.current) {
         if (event.key === "Enter") {
           event.preventDefault();
         }
         return;
       }
-      // The mention picker owns Enter/Arrow while it is open. It must run
-      // before the parent key handler, which otherwise submits the draft on
-      // the same Enter and leaves the insertion operating on stale text.
       if (mentionMenu) {
         if (event.key === "Escape") {
           event.preventDefault();
@@ -922,26 +921,20 @@ export function CoachComposer({
     }
 
     const computedStyle = window.getComputedStyle(textarea);
-    const lineHeight = Number.parseFloat(computedStyle.lineHeight) || 18;
+    const lineHeight = Number.parseFloat(computedStyle.lineHeight) || 21;
     const padTop = Number.parseFloat(computedStyle.paddingTop) || 0;
     const padBottom = Number.parseFloat(computedStyle.paddingBottom) || 0;
     const minHeight = Math.max(
       Math.round(lineHeight * minRows) + padTop + padBottom,
-      36,
+      26,
     );
-    const maxHeight = Math.max(minHeight, compactMode ? 112 : 140);
+    const maxHeight = Math.max(minHeight, compactMode ? 128 : 168);
 
     textarea.style.height = "0px";
     const contentHeight = textarea.scrollHeight;
     const nextHeight = Math.min(Math.max(contentHeight, minHeight), maxHeight);
     textarea.style.height = `${nextHeight}px`;
-    // Decided from the height-0 measurement: re-reading after the resize can
-    // still report the clamped value and flip the scroller back to "hidden".
     textarea.style.overflowY = contentHeight > maxHeight ? "auto" : "hidden";
-    // A textarea that shrank below maxHeight keeps its previous scrollTop,
-    // leaving the first typed line clipped above the frame. Only reset to top
-    // when content fits without scrolling so multi-line editing past maxHeight
-    // does not snap back to line 1 on every keystroke.
     if (contentHeight <= maxHeight) {
       textarea.scrollTop = 0;
     }
@@ -960,7 +953,7 @@ export function CoachComposer({
         if (imComposingRef.current) {
           return;
         }
-        if (canSubmit) {
+        if (canSubmit || canSteerWhileBusy) {
           onSubmit();
         }
       }}
@@ -1012,10 +1005,9 @@ export function CoachComposer({
           onDragLeave={handleDragLeave}
           onDrop={handleDrop}
         >
-          {pageContextCapsule && (pageContextCapsule.selection || pageContextCapsule.pageTitle) ? (
-            // Quiet by default: one line says what the next message will carry.
-            <div className="composer__page-context" data-testid="composer-page-context">
-              {pageContextCapsule.selection ? (
+          {hasPageContext || hasContextChips ? (
+            <div className="composer__page-context composer__context-tray" data-testid={hasPageContext ? "composer-page-context" : "composer-context-tray"}>
+              {pageContextCapsule?.selection ? (
                 <>
                   <span className="composer__page-context-chip composer__page-context-chip--on">
                     {(PAGE_CONTEXT_COPY[language] ?? PAGE_CONTEXT_COPY["en-US"]).selection.replace(
@@ -1034,21 +1026,44 @@ export function CoachComposer({
                   </button>
                 </>
               ) : null}
-              <button
-                type="button"
-                className={`composer__page-context-chip composer__page-context-toggle ${
-                  pageContextCapsule.includePage ? "composer__page-context-chip--on" : ""
-                }`.trim()}
-                aria-pressed={pageContextCapsule.includePage}
-                onClick={pageContextCapsule.onTogglePage}
-              >
-                {(PAGE_CONTEXT_COPY[language] ?? PAGE_CONTEXT_COPY["en-US"]).page}
-              </button>
+              {hasPageContext && pageContextCapsule ? (
+                <button
+                  type="button"
+                  className={`composer__page-context-chip composer__page-context-toggle ${
+                    pageContextCapsule.includePage ? "composer__page-context-chip--on" : ""
+                  }`.trim()}
+                  aria-pressed={pageContextCapsule.includePage}
+                  onClick={pageContextCapsule.onTogglePage}
+                >
+                  {(PAGE_CONTEXT_COPY[language] ?? PAGE_CONTEXT_COPY["en-US"]).page}
+                </button>
+              ) : null}
+              {contextChips?.map((chip) => (
+                <span
+                  key={chip.id}
+                  className={`composer__page-context-chip composer__page-context-chip--on composer__context-pill${
+                    chip.kind ? ` composer__context-pill--${chip.kind}` : ""
+                  }`}
+                  title={chip.title ?? chip.label}
+                  data-context-chip-kind={chip.kind}
+                >
+                  <span className="composer__context-pill-label">{chip.label}</span>
+                  {chip.onRemove ? (
+                    <button
+                      type="button"
+                      className="composer__page-context-dismiss composer__context-pill-remove"
+                      aria-label={chip.removeLabel ?? chip.label}
+                      title={chip.removeLabel ?? chip.label}
+                      onClick={chip.onRemove}
+                    >
+                      ×
+                    </button>
+                  ) : null}
+                </span>
+              ))}
             </div>
           ) : null}
           {branchDraft ? (
-            // The next send goes on a branch: one line says from where and that
-            // the main line stays as it is, with the way to change one's mind.
             <div className="composer__branch" role="status" data-testid="composer-branch">
               <span className="composer__branch-label">
                 {branchCopy(language, "composerBanner", { excerpt: branchDraft.excerpt })}
@@ -1066,8 +1081,6 @@ export function CoachComposer({
             </div>
           ) : null}
           {closedBook ? (
-            // One restrained line says the coach is withholding the answer, and
-            // offers the way out; asking for it is an honest, recorded choice.
             <div className="composer__closed-book" role="status" data-testid="composer-closed-book">
               <span className="composer__closed-book-label">
                 {(COMPOSER_CLOSED_BOOK_COPY[language] ?? COMPOSER_CLOSED_BOOK_COPY["en-US"]).label}
@@ -1416,7 +1429,7 @@ export function CoachComposer({
           {showToolbarDivider ? <span className="composer__toolbar-divider" aria-hidden="true" /> : null}
 
           <div className="composer__send-wrap">
-            {canQueueWhileBusy ? (
+            {canQueueWhileBusy && !canSteerWhileBusy ? (
               <button
                 aria-label={queueButtonCopy.ariaLabel}
                 title={queueButtonCopy.title}
@@ -1427,16 +1440,50 @@ export function CoachComposer({
                 <SendIcon size={14} />
               </button>
             ) : null}
-            <button
-              aria-label={busy ? resolvedCancelLabel : resolvedSubmitButtonLabel}
-              title={busy ? resolvedCancelLabel : resolvedSubmitButtonLabel}
-              className={`composer__send ${busy ? "is-busy" : ""}`.trim()}
-              disabled={busy ? !onCancel : !canSubmit}
-              onClick={busy ? onCancel : undefined}
-              type={busy ? "button" : "submit"}
-            >
-              {busy ? <SquareIcon size={16} /> : <SendIcon size={16} />}
-            </button>
+            {canSteerWhileBusy ? (
+              <>
+                {canQueueWhileBusy ? (
+                  <button
+                    aria-label={queueButtonCopy.ariaLabel}
+                    title={queueButtonCopy.title}
+                    className="composer__queue-btn button button--ghost button--compact"
+                    onClick={onQueueSubmit}
+                    type="button"
+                  >
+                    <span>+</span>
+                  </button>
+                ) : null}
+                <button
+                  aria-label={resolvedCancelLabel}
+                  title={resolvedCancelLabel}
+                  className="composer__stop-btn"
+                  disabled={!onCancel}
+                  onClick={onCancel}
+                  type="button"
+                >
+                  <SquareIcon size={12} />
+                </button>
+                <button
+                  aria-label={submitButtonLabel}
+                  title={steerHint || submitButtonLabel}
+                  className="composer__send composer__send--steer"
+                  type="submit"
+                >
+                  <SendIcon size={16} />
+                </button>
+              </>
+            ) : (
+              <button
+                aria-label={busy ? resolvedCancelLabel : resolvedSubmitButtonLabel}
+                title={busy ? resolvedCancelLabel : resolvedSubmitButtonLabel}
+                className={`composer__send ${busy ? "is-busy" : ""}`.trim()}
+                disabled={busy ? !onCancel : !canSubmit}
+                onClick={busy ? onCancel : undefined}
+                type={busy ? "button" : "submit"}
+              >
+                {busy ? <SquareIcon size={16} /> : <SendIcon size={16} />}
+              </button>
+            )}
           </div>
         </div>
       </div>

@@ -8,6 +8,8 @@ import type {
   RemoteProcessSpec,
   RemoteProcessState,
   RemoteSearchRequest,
+  RemoteSnapshotOptions,
+  RemoteSnapshotResult,
   RemoteVerificationResult,
   RemoteVerificationSessionRef,
   RemoteVerificationStatus,
@@ -31,10 +33,47 @@ const COMPANION_CAPABILITIES_COMMAND = 'trainer.remote.capabilities';
 const COMPANION_REQUEST_COMMAND = 'trainer.remote.request';
 
 export class RemoteWorkspaceGateway implements WorkspaceGateway {
+  private inflightCapabilities?: Promise<RemoteCompanionCapabilities | undefined>;
+
   constructor(private readonly remoteName?: string) {}
 
+  private fetchCompanionCapabilities(): Promise<RemoteCompanionCapabilities | undefined> {
+    if (!this.inflightCapabilities) {
+      this.inflightCapabilities = Promise.resolve(
+        vscode.commands.executeCommand<RemoteCompanionCapabilities>(COMPANION_CAPABILITIES_COMMAND),
+      ).finally(() => {
+        this.inflightCapabilities = undefined;
+      });
+    }
+    return this.inflightCapabilities;
+  }
+
+  private resolveTargetHostFolder(rawUri?: string): vscode.WorkspaceFolder | undefined {
+    const folders = vscode.workspace.workspaceFolders ?? [];
+    if (!rawUri || folders.length <= 1) {
+      return folders[0];
+    }
+    try {
+      const parsed = vscode.Uri.parse(rawUri, true);
+      const matched = folders.find((folder) => {
+        if (parsed.scheme !== folder.uri.scheme || parsed.authority !== folder.uri.authority) {
+          return false;
+        }
+        const rel = path.posix.relative(folder.uri.path, parsed.path);
+        return !rel.startsWith('../') && rel !== '..' && !path.posix.isAbsolute(rel);
+      });
+      if (matched) {
+        return matched;
+      }
+    } catch {
+      // Fall through to primary folder so authority/scope validation rejects cleanly.
+    }
+    return folders[0];
+  }
+
   location(): WorkspaceLocation | undefined {
-    const folder = vscode.workspace.workspaceFolders?.[0];
+    const activeUri = vscode.window?.activeTextEditor?.document.uri.toString(true);
+    const folder = this.resolveTargetHostFolder(activeUri);
     if (!folder) return undefined;
     return {
       uri: folder.uri,
@@ -51,9 +90,7 @@ export class RemoteWorkspaceGateway implements WorkspaceGateway {
 
   async capabilities(): Promise<WorkspaceCapabilities> {
     try {
-      const response = await vscode.commands.executeCommand<RemoteCompanionCapabilities>(
-        COMPANION_CAPABILITIES_COMMAND,
-      );
+      const response = await this.fetchCompanionCapabilities();
       if (!response || response.protocol_version !== 2) {
         throw new Error('Remote companion returned an invalid capability response.');
       }
@@ -122,6 +159,14 @@ export class RemoteWorkspaceGateway implements WorkspaceGateway {
     const response = await this.request({ operation: 'environment' });
     if (!response.environment) throw new Error('Remote companion omitted environment.');
     return response.environment;
+  }
+
+  async snapshot(options: RemoteSnapshotOptions): Promise<RemoteSnapshotResult> {
+    const response = await this.request({ operation: 'snapshot', snapshot_options: options });
+    if (!response.snapshot) {
+      throw new Error('Remote companion omitted snapshot result.');
+    }
+    return response.snapshot;
   }
 
   async verifyStart(spec: RemoteProcessSpec): Promise<RemoteVerificationSessionRef> {
@@ -270,14 +315,20 @@ export class RemoteWorkspaceGateway implements WorkspaceGateway {
     // The UI host sees vscode-remote: URIs; the workspace host sees file: URIs.
     // Translate only within this window's admitted workspace and the root
     // advertised by its Companion. The public protocol stays unchanged.
-    const hostRoot = vscode.workspace.workspaceFolders?.[0]?.uri;
-    const capabilities = await vscode.commands.executeCommand<RemoteCompanionCapabilities>(
-      COMPANION_CAPABILITIES_COMMAND,
-    );
+    const folderHint = request.uri ?? request.spec?.cwd ?? request.snapshot_options?.active_uri;
+    const hostRoot = this.resolveTargetHostFolder(folderHint)?.uri;
+    const capabilities = await this.fetchCompanionCapabilities();
     if (!hostRoot || !capabilities?.available || !capabilities.workspace_uri) {
       throw new Error('Remote companion workspace is unavailable.');
     }
-    const companionRoot = vscode.Uri.parse(capabilities.workspace_uri, true);
+    const companionPrimaryRoot = vscode.Uri.parse(capabilities.workspace_uri, true);
+    const primaryHostRoot = vscode.workspace.workspaceFolders?.[0]?.uri ?? hostRoot;
+    const companionRoot =
+      hostRoot.toString() === primaryHostRoot.toString()
+        ? companionPrimaryRoot
+        : companionPrimaryRoot.scheme === 'file'
+          ? vscode.Uri.file(hostRoot.path)
+          : hostRoot;
     const translate = (value: string, from: vscode.Uri, to: vscode.Uri): string => {
       const uri = vscode.Uri.parse(value, true);
       if (uri.scheme !== from.scheme || uri.authority !== from.authority) {
@@ -289,10 +340,29 @@ export class RemoteWorkspaceGateway implements WorkspaceGateway {
       }
       return vscode.Uri.joinPath(to, relative).toString(true);
     };
+    const translateOptional = (value: string | undefined): string | undefined => {
+      if (!value) return undefined;
+      try {
+        return translate(value, hostRoot, companionRoot);
+      } catch {
+        return undefined;
+      }
+    };
     const outgoing = {
       ...request,
       ...(request.uri ? { uri: translate(request.uri, hostRoot, companionRoot) } : {}),
       ...(request.spec?.cwd ? { spec: { ...request.spec, cwd: translate(request.spec.cwd, hostRoot, companionRoot) } } : {}),
+      ...(request.snapshot_options
+        ? {
+            snapshot_options: {
+              ...request.snapshot_options,
+              extra_uris: request.snapshot_options.extra_uris
+                ?.map((entry) => translateOptional(entry))
+                .filter((entry): entry is string => Boolean(entry)),
+              active_uri: translateOptional(request.snapshot_options.active_uri),
+            },
+          }
+        : {}),
     };
     const response = await vscode.commands.executeCommand<RemoteCompanionResponse>(
       COMPANION_REQUEST_COMMAND,
@@ -306,6 +376,14 @@ export class RemoteWorkspaceGateway implements WorkspaceGateway {
       ...(result.files ? { files: result.files.map(toHost) } : {}),
       ...(result.matches ? { matches: result.matches.map(match => ({ ...match, uri: toHost(match.uri) })) } : {}),
       ...(result.diagnostics ? { diagnostics: result.diagnostics.map(item => ({ ...item, uri: toHost(item.uri) })) } : {}),
+      ...(result.snapshot
+        ? {
+            snapshot: {
+              files: result.snapshot.files.map((item) => ({ ...item, uri: toHost(item.uri) })),
+              contents: result.snapshot.contents.map((item) => ({ ...item, uri: toHost(item.uri) })),
+            },
+          }
+        : {}),
     };
   }
 }

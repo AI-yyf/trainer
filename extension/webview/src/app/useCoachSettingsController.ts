@@ -105,6 +105,7 @@ export interface UseCoachSettingsStateParams {
   syncCursor: SyncCursorState;
   activeView: ActiveWorkbenchView;
   isBrowserPreview: boolean;
+  isRemoteWorkspace?: boolean;
   setOperationMessage: (
     message?: TrainerOperationMessage,
     surface?: OperationMessageSurface,
@@ -115,6 +116,7 @@ export function useCoachSettingsState({
   syncCursor,
   activeView,
   isBrowserPreview,
+  isRemoteWorkspace = false,
   setOperationMessage,
 }: UseCoachSettingsStateParams) {
   const [settingsSectionRequest, setSettingsSectionRequest] = useState<{
@@ -155,7 +157,7 @@ export function useCoachSettingsState({
   const companionStateQueriedRef = useRef(false);
 
   useEffect(() => {
-    if (activeView !== "settings" || isBrowserPreview || companionStateQueriedRef.current) {
+    if ((activeView !== "settings" && !isRemoteWorkspace) || isBrowserPreview || companionStateQueriedRef.current) {
       return;
     }
     companionStateQueriedRef.current = true;
@@ -163,7 +165,7 @@ export function useCoachSettingsState({
       type: "command/execute",
       payload: { commandId: trainerCommands.remoteCompanionState },
     });
-  }, [activeView, isBrowserPreview]);
+  }, [activeView, isBrowserPreview, isRemoteWorkspace]);
 
   return {
     settingsSectionRequest,

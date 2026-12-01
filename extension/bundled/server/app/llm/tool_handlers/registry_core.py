@@ -642,28 +642,70 @@ def _normalize_workspace_relpath(path_raw: str) -> str:
 
 
 def _snapshot_file_record(context: ToolContext, path_raw: str) -> dict[str, Any] | None:
+    from urllib.parse import unquote, urlsplit
+
     wanted = _normalize_workspace_relpath(path_raw)
     if not wanted:
         return None
     snapshot = _workspace_file_snapshot(context)
+    raw_root_uri = str(snapshot.get("root_uri") or "").strip()
+    root_path = ""
+    if raw_root_uri:
+        root_path = (
+            unquote(urlsplit(raw_root_uri).path or "")
+            if "://" in raw_root_uri
+            else raw_root_uri
+        ).replace("\\", "/").rstrip("/")
+    wanted_norm = "/" + wanted.lstrip("/") if path_raw.startswith("/") else wanted
+    if root_path and wanted_norm.startswith(root_path + "/"):
+        wanted_rel = wanted_norm[len(root_path) + 1 :]
+    else:
+        wanted_rel = wanted
     contents = snapshot.get("contents")
+    suffix_candidate: dict[str, Any] | None = None
     if isinstance(contents, dict):
         for key, record in contents.items():
+            if not isinstance(record, dict) or not str(record.get("content") or ""):
+                continue
             relative = _normalize_workspace_relpath(str(key))
-            if relative == wanted or relative.endswith("/" + wanted) or wanted.endswith("/" + relative):
-                if isinstance(record, dict) and str(record.get("content") or ""):
-                    return {
-                        "path": relative,
-                        "content": str(record.get("content") or ""),
-                        "language_id": record.get("language_id"),
-                    }
+            if relative == wanted_rel or relative == wanted:
+                return {
+                    "path": relative,
+                    "content": str(record.get("content") or ""),
+                    "language_id": record.get("language_id"),
+                }
+            if suffix_candidate is None and (
+                relative.endswith("/" + wanted_rel) or wanted_rel.endswith("/" + relative)
+            ):
+                suffix_candidate = {
+                    "path": relative,
+                    "content": str(record.get("content") or ""),
+                    "language_id": record.get("language_id"),
+                }
+    if suffix_candidate is not None:
+        return suffix_candidate
     current = extra_current_file(context)
     if current is not None:
-        current_path = _normalize_workspace_relpath(str(current.get("path") or ""))
-        if current_path.endswith("/" + wanted) or current_path == wanted or wanted.endswith(current_path.split("/")[-1]):
+        raw_current_path = str(current.get("path") or "").replace("\\", "/")
+        current_path = _normalize_workspace_relpath(raw_current_path)
+        current_rel = (
+            raw_current_path[len(root_path) + 1 :]
+            if root_path and raw_current_path.startswith(root_path + "/")
+            else current_path
+        )
+        if (
+            current_rel == wanted_rel
+            or current_path == wanted
+            or current_path.endswith("/" + wanted_rel)
+            or wanted_rel.endswith("/" + current_rel)
+        ):
             content = str(current.get("content") or current.get("content_excerpt") or "")
             if content:
-                return {"path": current_path or wanted, "content": content, "language_id": current.get("language_id")}
+                return {
+                    "path": current_rel or current_path or wanted,
+                    "content": content,
+                    "language_id": current.get("language_id"),
+                }
         related = current.get("related_files")
         if isinstance(related, list):
             for item in related:
@@ -671,7 +713,12 @@ def _snapshot_file_record(context: ToolContext, path_raw: str) -> dict[str, Any]
                     continue
                 rel = _normalize_workspace_relpath(str(item.get("path") or ""))
                 excerpt = str(item.get("excerpt") or "")
-                if excerpt and (rel == wanted or rel.endswith("/" + wanted) or wanted.endswith(rel.split("/")[-1])):
+                if excerpt and (
+                    rel == wanted_rel
+                    or rel == wanted
+                    or rel.endswith("/" + wanted_rel)
+                    or wanted_rel.endswith("/" + rel)
+                ):
                     return {"path": rel or wanted, "content": excerpt}
     return None
 

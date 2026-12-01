@@ -1833,6 +1833,20 @@ export async function sendMessageCommand(
     return { ok: false, message: 'No message provided.' };
   }
 
+  const branchFrom = extractBranchFrom(payload);
+  if (branchFrom) {
+    const branched = await branchAndAdoptSession(context, branchFrom);
+    if (!branched.ok) {
+      return branched;
+    }
+    if ('cancelled' in branched) {
+      return {
+        ok: true,
+        message: 'Session response discarded after the workspace changed.',
+      };
+    }
+  }
+
   const sessionPayload = extractSessionPayload(payload);
   const providerConfig = context.providerStore.getConfig();
   const apiKey = await context.providerStore.getApiKey();
@@ -2862,7 +2876,12 @@ export async function steerStreamMessageCommand(
     const result = await context.sidecarClient.postJson(
       active.sidecarPort,
       '/session/steer',
-      { session_id: context.getSessionId(), message: text, stream_id: active.messageId },
+      {
+        session_id: context.getSessionId(),
+        workspace_id: getRuntimeWorkspaceId(context),
+        message: text,
+        stream_id: active.messageId,
+      },
       { timeoutMs: 2000 },
     ) as { queued?: unknown; reason?: unknown } | undefined;
     queued = result?.queued === true;
@@ -3444,7 +3463,9 @@ export async function resumeProjectLaneCommand(
     );
     await vscode.commands.executeCommand(
       'vscode.openFolder',
-      vscode.Uri.file(requestedWorkspacePath),
+      requestedWorkspacePath.includes('://')
+        ? vscode.Uri.parse(requestedWorkspacePath, true)
+        : vscode.Uri.file(requestedWorkspacePath),
       false,
     );
     return {
@@ -4203,7 +4224,7 @@ async function getCurrentFilePayload(
     : undefined;
   const relatedFiles =
     !selectionOnly && includeRelatedFiles
-      ? await resolveRelatedFiles(editor.document, contextDetail, workingSetMode)
+      ? await resolveRelatedFiles(context, editor.document, contextDetail, workingSetMode)
       : undefined;
   const workspace = !selectionOnly ? context.getHostState().workspace : undefined;
 
@@ -4230,15 +4251,24 @@ async function getCurrentFilePayload(
 }
 
 async function resolveRelatedFiles(
+  context: CommandContext,
   document: vscode.TextDocument,
   contextDetail: 'focused' | 'balanced' | 'full',
   workingSetMode?: 'focused' | 'balanced' | 'broad',
 ): Promise<Array<{ path: string; reason: string; excerpt?: string; line_span?: string }> | undefined> {
   const language = document.languageId;
   const matches = new Map<string, { uri: vscode.Uri; reason: string }>();
+  const useRemoteGateway =
+    document.uri.scheme !== 'file' &&
+    Boolean((await context.workspaceGateway?.capabilities().catch(() => undefined))?.companionAvailable);
 
   for (const reference of extractImportReferences(document.getText(), language)) {
-    const resolved = await resolveImportReference(document.uri, language, reference);
+    const resolved = await resolveImportReference(
+      document.uri,
+      language,
+      reference,
+      useRemoteGateway ? context : undefined,
+    );
     if (!resolved || resolved.uri.toString() === document.uri.toString()) {
       continue;
     }
@@ -4255,7 +4285,11 @@ async function resolveRelatedFiles(
   const limit = workingSetMode === 'focused' ? 2 : workingSetMode === 'broad' ? 6 : 4;
   const related: Array<{ path: string; reason: string; excerpt?: string; line_span?: string }> = [];
   for (const { uri, reason } of Array.from(matches.values()).slice(0, limit)) {
-    const excerpt = await buildRelatedFileExcerpt(uri, contextDetail);
+    const excerpt = await buildRelatedFileExcerpt(
+      uri,
+      contextDetail,
+      useRemoteGateway ? context : undefined,
+    );
     related.push({
       path: vscode.workspace.asRelativePath(uri, false).replace(/\\/g, '/'),
       reason,
@@ -4333,6 +4367,7 @@ async function resolveImportReference(
   documentUri: vscode.Uri,
   languageId: string,
   reference: { specifier: string; reason: string },
+  remoteContext?: CommandContext,
 ): Promise<{ uri: vscode.Uri; reason: string } | undefined> {
   const baseDir = documentUri.with({ path: path.posix.dirname(documentUri.path) });
   const candidateBases =
@@ -4351,7 +4386,9 @@ async function resolveImportReference(
         path: `${candidateBase.path}${extension}`,
       });
       try {
-        const stat = await vscode.workspace.fs.stat(candidateUri);
+        const stat = remoteContext
+          ? await remoteContext.workspaceGateway.stat(candidateUri)
+          : await vscode.workspace.fs.stat(candidateUri);
         if ((stat.type & vscode.FileType.File) !== 0) {
           return { uri: candidateUri, reason: reference.reason };
         }
@@ -4377,11 +4414,13 @@ function resolvePythonSpecifier(baseDir: vscode.Uri, specifier: string): vscode.
 async function buildRelatedFileExcerpt(
   fileUri: vscode.Uri,
   contextDetail: 'focused' | 'balanced' | 'full',
+  remoteContext?: CommandContext,
 ): Promise<{ excerpt?: string; line_span?: string }> {
   try {
-    const content = new TextDecoder('utf-8', { fatal: false }).decode(
-      await vscode.workspace.fs.readFile(fileUri),
-    );
+    const rawBytes = remoteContext
+      ? await remoteContext.workspaceGateway.readFile(fileUri)
+      : await vscode.workspace.fs.readFile(fileUri);
+    const content = new TextDecoder('utf-8', { fatal: false }).decode(rawBytes);
     const lines = content.split(/\r?\n/);
     const endLine = Math.min(lines.length, contextDetail === 'focused' ? 20 : contextDetail === 'full' ? 80 : 40);
     return {

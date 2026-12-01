@@ -36,7 +36,7 @@ const VERSION_CHECK_REQUESTS = [
 ];
 
 const RESOURCE_LINK_REQUEST = /(?:把|将).{0,30}(?:资料|文档|论文|文章|网页|选段|摘录).{0,12}(?:加入|纳入|关联到).{0,8}(?:学习|计划|阶段)|\b(?:add|link|attach)\b.{0,40}\b(?:resources?|papers?|articles?|webpages?|documents?|sources?)\b.{0,24}\b(?:learning|study plan|current stage)\b/iu;
-const PRACTICE_REQUEST = /(?:给我|来|出|生成|安排|设计).{0,14}(?:一道题|练习|训练卡)|(?:^|, )(?:(?:please |(?:can|could|would) you ))*(?:give me|create|generate|make|set)\b.{0,45}\b(?:exercise|practice card|training card)\b/iu;
+const PRACTICE_REQUEST = /(?:给我|来|出|生成|安排|设计).{0,14}(?:一道题|练习卡?|训练卡|闪记?卡)|(?:^|, )(?:(?:please |(?:can|could|would) you ))*(?:give me|create|generate|make|set)\b.{0,45}\b(?:exercise|practice card|training card|flash\s*card)\b/iu;
 const PRACTICE_SOURCE_REFERENCE = /(?:这|该)(?:篇|份|段|个)?(?:论文|文章|文档|资料|材料|选段|摘录|来源)|\b(?:this|the linked) (?:paper|article|document|resource|source|excerpt|material)\b/iu;
 const RESOURCE_ANALYSIS_REQUEST = /比较|对比|总结|提取|解释|分析|\b(?:compare|summari[sz]e|extract|explain|analy[sz]e)\b/iu;
 // Outside the Resources view, only treat explicit references to the learner's

@@ -45,8 +45,6 @@ const GLYPH_BRIEF = (
     <path d="M9 13h6M9 17h4" />
   </>
 );
-// A flash (闪记) card reads as a bolt on a card, never as the same checklist
-// card as the practice card.
 const GLYPH_FLASH = (
   <>
     <rect x="3" y="4" width="18" height="16" rx="2.4" />
@@ -60,7 +58,6 @@ const GLYPH_RETRY = (
   </>
 );
 const GLYPH_NEXT = <path d="M5 12h14" />;
-// A line that splits off to one side: a side question branching from here.
 const GLYPH_BRANCH = (
   <>
     <path d="M7 4v16" />
@@ -149,23 +146,16 @@ export interface CoachMessageBubbleProps {
   isLatestAssistant?: boolean;
   /** Optional trailing node (e.g. streaming dots) rendered inside the body. */
   children?: ReactNode;
-  /**
-   * r2-g0-0: live run meta ("正在进行") rendered inside the container head,
-   * next to the speaker label — never as a floating strip above the message.
-   */
+  /** Live run meta rendered inside the container head when active. */
   headNote?: ReactNode;
   onArtifactOpen?: (artifact: CoachArtifactBlockData, message: ConversationMessage) => void;
   /** Quick actions under an assistant reply: share / save to library / create a training card. */
   onMessageAction?: (action: CoachMessageAction, message: ConversationMessage) => void;
   /** In-flight action key, formatted `${message.id}:${action}`; matching buttons disable. */
   pendingMessageAction?: string | null;
-  /**
-   * Grounding downgrade for this turn (DESIGN.md §2.5): when set, the visible
-   * status next-step line renders a "confirm before acting" marker. The bubble
-   * also derives the flag from its own next_step artifacts' metadata.
-   */
+  /** Grounding downgrade for this turn (DESIGN.md §2.5). */
   nextStepRequiresConfirmation?: boolean;
-  /** Current library records for live citation invalidation. */
+  /** Current library records for live citation invalidation and trail opening. */
   resources?: ResourceRecord[];
   /** Ask a side question from this point: the next send goes on a branch of the conversation. */
   onBranch?: (message: ConversationMessage) => void;
@@ -209,9 +199,6 @@ function supportDetailLines(
         .replace("{label}", attachment.label)
         .replace("{value}", attachment.value),
     );
-    // The source belongs to the sent message, not to a pre-send chrome row:
-    // keep it auditable after the composer has cleared it. `contextNote` is a
-    // different channel — internal management context — and stays hidden.
     const sourceNote = message.sourceNote?.trim();
     if (sourceNote) {
       lines.push(sourceNote);
@@ -263,11 +250,6 @@ function compactTimestamp(value: string): string {
   return value.trim();
 }
 
-/**
- * Part kinds that are agent-run bookkeeping, never part of the readable reply.
- * training_card is rendered once as the live inline practice card in the
- * conversation footer; the raw part is not repeated in the message body.
- */
 const HIDDEN_ASSISTANT_PART_TYPES = new Set([
   "coach_visible_status",
   "tool_call",
@@ -314,9 +296,61 @@ function activityFileReference(activity: { name: string; args?: Record<string, u
   };
 }
 
-function activityResourceId(activity: { args?: Record<string, unknown> }): string | undefined {
+function activityResourceId(
+  activity: { name?: string; args?: Record<string, unknown> },
+  resources?: ResourceRecord[],
+): string | undefined {
   const raw = activity.args?.resource_id ?? activity.args?.resourceId;
-  return typeof raw === "string" && raw.trim() ? raw.trim() : undefined;
+  if (typeof raw === "string" && raw.trim()) {
+    return raw.trim();
+  }
+  if (activity.name === "library_read" && resources?.length) {
+    const candidatePath =
+      typeof activity.args?.sandbox_path === "string"
+        ? activity.args.sandbox_path.trim()
+        : typeof activity.args?.path === "string"
+          ? activity.args.path.trim()
+          : "";
+    if (candidatePath) {
+      const normalized = candidatePath.replace(/\\/g, "/").toLowerCase();
+      const baseName = normalized.split("/").pop() ?? "";
+      const matched = resources.find((resource) => {
+        const sandbox = (resource.sandboxPath ?? "").replace(/\\/g, "/").toLowerCase();
+        const canonical = (resource.canonicalMarkdownPath ?? "").replace(/\\/g, "/").toLowerCase();
+        return (
+          resource.id === candidatePath ||
+          (sandbox && (sandbox === normalized || sandbox.endsWith(`/${normalized}`) || (baseName && sandbox.endsWith(`/${baseName}`)))) ||
+          (canonical && (canonical === normalized || canonical.endsWith(`/${normalized}`) || (baseName && canonical.endsWith(`/${baseName}`))))
+        );
+      });
+      if (matched?.id) {
+        return matched.id;
+      }
+    }
+  }
+  return undefined;
+}
+
+function activityLibraryFileReference(activity: { name: string; args?: Record<string, unknown> }): FileReference | undefined {
+  if (activity.name !== "library_read") {
+    return undefined;
+  }
+  const rawPath =
+    typeof activity.args?.sandbox_path === "string" && activity.args.sandbox_path.trim()
+      ? activity.args.sandbox_path.trim()
+      : typeof activity.args?.path === "string" && activity.args.path.trim()
+        ? activity.args.path.trim()
+        : "";
+  if (!rawPath) {
+    return undefined;
+  }
+  const line = positiveInt(activity.args?.start_line ?? activity.args?.startLine);
+  const endLine = positiveInt(activity.args?.end_line ?? activity.args?.endLine);
+  return {
+    path: rawPath,
+    ...(line !== undefined ? { line } : {}),
+    ...(line !== undefined && endLine !== undefined && endLine >= line ? { endLine } : {}),
+  };
 }
 
 function activityUrl(activity: { args?: Record<string, unknown> }): string | undefined {
@@ -384,6 +418,7 @@ function toolTrailTarget(activity: { args?: Record<string, unknown> }): string {
   }
   const candidate =
     args.path ??
+    args.sandbox_path ??
     args.new_path ??
     args.folder_path ??
     args.directory ??
@@ -427,16 +462,12 @@ function toolTrailHint(
 ): string {
   const copy = resolveCoachToolResultCopy(language);
   if (activity.status === "skipped") {
-    // A gate said no to this step; the trail says so instead of asking for a
-    // retry that would be refused the same way.
     return copy.notRun;
   }
   if (activity.status === "failed") {
     return copy.needsRetry;
   }
   if (activity.status === "running") {
-    // The trail only renders on a finished message, so a running row is an
-    // interrupted step, not a live one.
     return copy.needsRetry;
   }
   return summarizeSafeCoachToolResult(activity.result, language) ?? copy.completed;
@@ -450,7 +481,6 @@ function CoachMessageBubbleImpl({
   assistantLabel,
   systemLabel,
   roleLabel,
-  openArtifactLabel = "Open",
   language = "en-US",
   streaming = false,
   isLatestAssistant = false,
@@ -475,11 +505,9 @@ function CoachMessageBubbleImpl({
   const classes = [
     `message-bubble`,
     `message-bubble--${variant}`,
-    // W2 polish: shared entrance animation; while streaming, the legacy
-    // blinking body caret is suppressed in favor of the breathing
-    // `.coach-cursor` element rendered at the end of the body.
     "coach-msg-enter",
     streaming ? "coach-msg-streaming" : "",
+    isLatestAssistant ? "is-latest-assistant" : "",
     className,
   ]
     .filter(Boolean)
@@ -504,11 +532,6 @@ function CoachMessageBubbleImpl({
       ? message.parts.filter((part) => !HIDDEN_ASSISTANT_PART_TYPES.has(part.type) &&
           !(hasBody && ["training_card", "plan_update", "test_result"].includes(part.type)))
       : message.parts;
-  // Grounding downgrade (DESIGN.md §2.5) stays honest but stops repeating: the
-  // message renders its "confirm before acting" marker exactly once, owned by
-  // the first surface that presents the next step — the visible-status
-  // next-step line, or the next-step artifact's action surface when no such
-  // line exists (`resolveNextStepConfirmationOwner`).
   const turnRequiresConfirmation =
     nextStepRequiresConfirmation || nextStepRequiresConfirmationFromArtifacts(message.artifacts);
   const confirmationOwner = resolveNextStepConfirmationOwner({
@@ -517,8 +540,6 @@ function CoachMessageBubbleImpl({
     hasArtifactNextStep: Boolean(primaryArtifact),
   });
   const artifactOwnsConfirmation = confirmationOwner === "artifact";
-  // 弹出式：最新回复的主操作默认隐藏，由图标排末尾的下一步按钮展开——
-  // 展开后动作条出现在消息底部，正好位于输入框上方。
   const [nextActionRevealed, setNextActionRevealed] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
   const [morePlacement, setMorePlacement] = useState<"below" | "above">("below");
@@ -551,18 +572,11 @@ function CoachMessageBubbleImpl({
       compact
       slim
       language={language}
-      // The artifact-owned confirmation note is carried by the always-visible
-      // quiet line below (the disclosure is gone); the revealed action surface
-      // must not render a second copy.
       nextStepConfirmation={false}
       onOpen={(artifact) => onArtifactOpen(artifact, message)}
     />
   ) : null;
-  // 查看证据 disclosure removed (user request): artifacts surface only through
-  // the primary next-action block — the thread stays one idea per bubble.
-  // The grounding downgrade must still be visible (DESIGN.md §2.5), so when
-  // the artifact surface owns the allocation the note renders as one quiet
-  // inline line instead of living inside a disclosure.
+
   if (supportDetails.length > 0 && message.role !== "assistant") {
     detailBlocks.push(
       <div key="support" className="message-support-list message-support-list--compact">
@@ -575,17 +589,11 @@ function CoachMessageBubbleImpl({
     );
   }
 
-  // `detailBlocks` now only holds the non-assistant support block, and a
-  // support block can be pushed while still empty (e.g. a preview without
-  // lines), so the gate reads the sources rather than the array.
   const hasSupplementMaterial = message.role !== "assistant" && supportDetails.length > 0;
   const showSystemMeta = message.role === "system";
-  // Feed chrome stays out of the way: user turns render without a repeated
-  // author/timestamp row; the timestamp remains available as a tooltip.
-  // Coach replies carry the one identity line (r1-g0-0): a small name above
-  // the body plus the lane hairline styled in the conversation CSS.
   const showUserMeta = false;
-  const showAssistantRail = message.role === "assistant";
+  // Editorial borderless flow: omit static speaker/timestamp rail unless live run activity is attached.
+  const showAssistantRail = message.role === "assistant" && Boolean(headNote);
   const pendingAssistantAction = pendingMessageAction?.startsWith(`${message.id}:`)
     ? (pendingMessageAction.slice(message.id.length + 1) as CoachMessageAction)
     : null;
@@ -596,8 +604,6 @@ function CoachMessageBubbleImpl({
     (hasBody || messageHasArtifacts || isLatestAssistant);
   const messageActionLabels = COACH_MESSAGE_ACTION_LABELS[language] ?? COACH_MESSAGE_ACTION_LABELS["en-US"];
   const toolLabels = MESSAGE_TOOL_LABELS[language] ?? MESSAGE_TOOL_LABELS["en-US"];
-  // A sent message keeps the two things a learner does with their own words:
-  // copy them, or adjust and ask them again. Nothing else.
   const showUserActions = message.role === "user" && !streaming && Boolean(onMessageAction);
   const shouldShowUserContextInline =
     message.role === "user" && !messageHasArtifacts && supportDetails.length === 1 && attachmentCount <= 1;
@@ -608,23 +614,16 @@ function CoachMessageBubbleImpl({
       (part) =>
         (part.type === "tool_call" || part.type === "tool_result") && part.status === "running",
     );
-  // After the run finishes, keep the tool trail inspectable but quiet: one
-  // muted line that expands to the per-step strip. Nothing disappears.
   const toolTrailActivities =
     message.role === "assistant" && !streaming
       ? deriveTrainerToolActivity(message.parts).filter(
           (activity) => activity.name !== "coach_finalize",
         )
       : [];
-  // Degraded turns may carry only a status part with no readable body; keep a
-  // quiet one-line summary so the bubble never renders as an empty card.
   const fallbackStatusSummary =
     message.role === "assistant" && !hasBody && !hasParts && !hasRunningActivities
       ? findCoachVisibleStatusPart(message.parts)?.summary?.trim()
       : undefined;
-  // A finished turn can arrive with no body, parts, or status (empty provider
-  // completion). Never leave an empty card: the learner gets one honest line
-  // they can act on instead of a blank reply area.
   const emptyReplyFallback =
     message.role === "assistant" &&
     !streaming &&
@@ -663,17 +662,10 @@ function CoachMessageBubbleImpl({
           <div
             className={`message-bubble__assistant-rail${headNote ? " message-bubble__assistant-rail--with-activity" : ""}`}
           >
-            <span className="message-bubble__assistant-label">{resolvedRoleLabel}</span>
             {headNote}
-            {!streaming && timestamp ? (
-              <span className="message-bubble__assistant-time">{timestamp}</span>
-            ) : null}
           </div>
         ) : null}
         {hasRunningActivities && !children ? (
-          // §四十八: one loading idiom per bubble. The conversation view owns
-          // the working label for the live turn (children); this fallback is
-          // only for bubbles rendered outside that list.
           <CoachWorkingIndicator language={language} messageId={message.id} stage={currentTrainerStage(toolTrailActivities, language)} />
         ) : null}
         {!streaming && toolTrailActivities.length > 0 ? (
@@ -684,17 +676,17 @@ function CoachMessageBubbleImpl({
             <ul className="coach-work-trail__rows">
               {toolTrailActivities.map((activity) => {
                 const target = toolTrailTarget(activity);
-                // A row goes where the step went: the project file at the line
-                // read, the library source, or the page that was fetched.
-                const fileReference = activityFileReference(activity);
-                const resourceId = activityResourceId(activity);
+                const projectFileRef = activityFileReference(activity);
+                const libraryFileRef = activityLibraryFileReference(activity);
+                const fileReference = projectFileRef ?? libraryFileRef;
+                const resourceId = activityResourceId(activity, resources);
                 const url = activityUrl(activity);
-                const openFileReference =
-                  fileReference && openFile ? () => openFile(fileReference) : undefined;
                 const openResource = resourceId
                   ? () => postMessage({ type: "resource/open", payload: { resourceId } })
                   : undefined;
-                const open = openFileReference ?? openResource;
+                const openFileReference =
+                  fileReference && openFile ? () => openFile(fileReference) : undefined;
+                const open = openResource ?? openFileReference;
                 const content = (
                   <>
                     <span>{toolTrailLabel(activity, language)}</span>
@@ -776,9 +768,6 @@ function CoachMessageBubbleImpl({
           )
         ) : null}
         {artifactOwnsConfirmation && !streaming ? (
-          // Single-shot allocation (see resolveNextStepConfirmationOwner): with
-          // the artifacts disclosure gone, the artifact-owned downgrade renders
-          // as this one always-visible quiet line — never inside a fold.
           <p
             className="message-part__confirm-note"
             data-next-step-confirm-note="true"
@@ -792,9 +781,6 @@ function CoachMessageBubbleImpl({
           hasBody || hasParts ? (
             <span className="coach-cursor" aria-hidden="true" />
           ) : children || headNote ? null : (
-            // §四十八: one loading idiom per bubble. A supplied working line
-            // or the live stage strip already carries the state, so the
-            // pending skeleton stays off.
             <div className="coach-msg-pending" aria-hidden="true">
               <div className="skeleton coach-msg-pending__line coach-msg-pending__line--long" />
               <div className="skeleton coach-msg-pending__line coach-msg-pending__line--mid" />
@@ -817,9 +803,7 @@ function CoachMessageBubbleImpl({
       ) : null}
         nextAction={isLatestAssistant ? null : primaryNextAction}
         tools={showAssistantActions ? (
-          // Keep the persistent reply bar calm: three visible icons (copy,
-          // branch, more) and the menu that holds the learning actions.
-          <div className="message-bubble__tools">
+          <div className={`message-bubble__tools${moreOpen ? " is-menu-open" : ""}`}>
             <div className="message-bubble__quick-tools" role="group" aria-label={coachMessageBubbleCopy(language, "这条回复的快捷操作")}>
               <button
                 type="button"
@@ -832,9 +816,18 @@ function CoachMessageBubbleImpl({
               >
                 <ActionGlyph glyphs={GLYPH_COPY} />
               </button>
+              <button
+                type="button"
+                className="message-bubble__icon-action"
+                data-message-quick-action="training-card"
+                data-action-label={messageActionLabels["training-card"]}
+                aria-label={messageActionLabels["training-card"]}
+                disabled={Boolean(pendingAssistantAction)}
+                onClick={() => onMessageAction?.("training-card", message)}
+              >
+                <ActionGlyph glyphs={GLYPH_CARD} />
+              </button>
               {onBranch ? (
-                // A side question from this point: one icon, beside the reply's
-                // other actions, not a line of its own under the bubble.
                 <button
                   type="button"
                   className="message-bubble__icon-action"
@@ -874,19 +867,6 @@ function CoachMessageBubbleImpl({
                     role="menu"
                     aria-label={moreLabel}
                   >
-                    {/* The learning-value actions live here, so the bar under a
-                        reply stays three quiet icons: copy, branch, this menu. */}
-                    <button
-                      type="button"
-                      role="menuitem"
-                      className="message-bubble__more-item"
-                      data-message-quick-action="training-card"
-                      disabled={Boolean(pendingAssistantAction)}
-                      onClick={() => { setMoreOpen(false); onMessageAction?.("training-card", message); }}
-                    >
-                      <ActionGlyph glyphs={GLYPH_CARD} />
-                      <span>{messageActionLabels["training-card"]}</span>
-                    </button>
                     <button
                       type="button"
                       role="menuitem"
@@ -1009,7 +989,6 @@ function CoachMessageBubbleImpl({
         ) : null}
       />
       {!streaming && branchChildSessionId ? (
-        // Once a branch was opened from this message, the way into it stays.
         <div className="message-bubble__branch" data-testid="message-branch">
           <button
             type="button"

@@ -149,7 +149,7 @@ export function useWorkbenchSurfaceRenderers(ctx: WorkbenchCtxAfterK3) {
     inlinePracticeCollapsed,
     setInlinePracticeCollapsed,
     researchBriefToOpen,
-    selectedResourceContextIds,
+    activeComposerResourceIds,
     setSelectedResourceContextIds,
     setResourceConversationContextIds,
     uploadFilesInputRef,
@@ -532,7 +532,11 @@ export function useWorkbenchSurfaceRenderers(ctx: WorkbenchCtxAfterK3) {
     </div>
   ) : undefined;
 
-  const renderCoachConversationPane = (className: string, embedded = false) => (
+  const renderCoachConversationPane = (
+    className: string,
+    embedded = false,
+    customEmptyState?: ReactNode,
+  ) => (
     <CoachConversationView
       messages={coachRenderConversation}
       className={className}
@@ -545,7 +549,15 @@ export function useWorkbenchSurfaceRenderers(ctx: WorkbenchCtxAfterK3) {
       assistantLabel={t.trainer}
       systemLabel={appUiCopy(layout.composerLanguage, "\u7cfb\u7edf")}
       language={layout.composerLanguage}
-      emptyState={embedded || workspaceSessionBlocked ? null : coachSuperEntryContent(false)}
+      emptyState={
+        workspaceSessionBlocked
+          ? null
+          : customEmptyState !== undefined
+            ? customEmptyState
+            : embedded
+              ? null
+              : coachSuperEntryContent(false)
+      }
       streamingMessage={
         streaming.isStreaming
           ? {
@@ -571,7 +583,7 @@ export function useWorkbenchSurfaceRenderers(ctx: WorkbenchCtxAfterK3) {
       turnNextStepRequiresConfirmation={coachTurnNextStepRequiresConfirmation}
       resources={data.resources}
       footer={
-        hasTrainingCard || (trainingReviewQueueRequested && trainingReviewItems.length > 0) ? (
+        !embedded && (hasTrainingCard || (trainingReviewQueueRequested && trainingReviewItems.length > 0)) ? (
           <div
             className="inline-practice-slot"
             data-inline-practice="true"
@@ -1222,6 +1234,48 @@ export function useWorkbenchSurfaceRenderers(ctx: WorkbenchCtxAfterK3) {
     };
     const copy = resourceVersionCopy[layout.composerLanguage];
     const currentResources = versionCheck ? new Map(liveResources.map((resource) => [resource.id, resource])) : undefined;
+    const isZhResources = layout.composerLanguage === "zh-CN";
+    const resourceStarterPrompts = isZhResources
+      ? [
+          "提炼核心架构与关键结论",
+          "对比资料与当前项目的实现差异",
+          "基于当前资料出一道自测题",
+        ]
+      : [
+          "Summarize key architecture and takeaways",
+          "Compare these sources with my current project",
+          "Quiz me on the core concepts here",
+        ];
+    const resourcesDockScope = composerDockDraftScope("resources", composerSessionKey);
+    const resourcesStreamEmptyState =
+      liveResources.length > 0 ? (
+        <div className="resources-stream-empty" data-resources-stream-empty="true">
+          <p className="resources-stream-empty__lead">
+            {isZhResources
+              ? activeComposerResourceIds.length > 0
+                ? `已锁定 ${activeComposerResourceIds.length} 份资料，直接在下方提问或追问`
+                : `已就绪 ${liveResources.length} 份资料，可直接跨资料检索问答，或点开目录锁定范围`
+              : activeComposerResourceIds.length > 0
+                ? `${activeComposerResourceIds.length} source(s) pinned — ask below`
+                : `${liveResources.length} source(s) ready — ask across your library or pin files above`}
+          </p>
+          <div className="resources-stream-empty__starters">
+            {resourceStarterPrompts.map((prompt) => (
+              <button
+                key={prompt}
+                type="button"
+                className="resources-starter-pill"
+                onClick={() => {
+                  setComposerDraft(prompt, resourcesDockScope);
+                  requestCoachComposerFocus();
+                }}
+              >
+                {prompt}
+              </button>
+            ))}
+          </div>
+        </div>
+      ) : null;
     return (
       <section className="resources-view">
         {versionCheck ? (
@@ -1330,7 +1384,7 @@ export function useWorkbenchSurfaceRenderers(ctx: WorkbenchCtxAfterK3) {
           onAskCoach={(resourceIds) => {
             setSelectedResourceContextIds(resourceIds);
             setResourceConversationContextIds(resourceIds);
-            setActiveView("coach");
+            useWorkbenchState.getState().writeComposerResourceRefs(resourcesDockScope, resourceIds, "replace");
             requestCoachComposerFocus();
           }}
           onJoinLearning={(resourceIds) => {
@@ -1340,7 +1394,18 @@ export function useWorkbenchSurfaceRenderers(ctx: WorkbenchCtxAfterK3) {
             setActiveView("plan");
             requestCoachComposerFocus();
           }}
-          initialResourceContextIds={selectedResourceContextIds}
+          initialResourceContextIds={activeComposerResourceIds}
+          anchoredResourceIds={activeComposerResourceIds}
+          onAnchoredResourceIdsChange={(resourceIds) => {
+            setSelectedResourceContextIds(resourceIds);
+            setResourceConversationContextIds(resourceIds);
+            useWorkbenchState.getState().writeComposerResourceRefs(resourcesDockScope, resourceIds, "replace");
+          }}
+          conversationSlot={renderCoachConversationPane(
+            "coach-pane resources-conversation-pane",
+            true,
+            resourcesStreamEmptyState,
+          )}
           onResourceSelectionChange={handleResourceSelectionChange}
           onRestoreContextChange={setResourceRestoreContext}
           onSearchResources={

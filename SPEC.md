@@ -1,11 +1,11 @@
 # Trainer 规格说明书
 
-版本：v1.2
-最后更新：2026-11-28
+版本：v1.3
+最后更新：2026-11-30
 项目路径：本仓库根目录（`trainer/`）
-状态：与 v1.6.4 清单同步；教练工具面已收敛为 8 个原语（Trainer 2.0 重构）；跨周真实学习总验收（契约 §10）仍待人工签核
+状态：与 v1.6.4 清单及产品契约 v3.1 同步；教练工具面已收敛为 8 个正交原语（Trainer 2.0 重构）；跨周真实学习总验收（契约 §10）仍待人工签核
 
-> 产品真相以 `.trainer-convergence/product-contract.md`（v2.2，2026-11-28 修订 §9，其余条款自 2026-11-21 锁定）与 [`docs/STRATEGY.md`](docs/STRATEGY.md) 为准；本文描述规格与实现细节，与契约冲突时以契约为准并在同一提交中修正本文。所有数据、资料与记忆统一保存在用户选定的资料库根目录 `<LibraryRoot>` 下。
+> 产品真相以 `.trainer-convergence/product-contract.md`（v3.1）与 [`docs/STRATEGY.md`](docs/STRATEGY.md) 为准；本文描述规格与实现细节，与契约冲突时以契约为准并在同一提交中修正本文。所有数据、资料与记忆统一保存在用户选定的资料库根目录 `<LibraryRoot>` 下。
 
 ## 1. 产品定位
 
@@ -17,13 +17,12 @@ Trainer = **通用技术教练（编程起点） / General Technology Coach, cod
 
 ```text
 理解用户 → 理解当前水平 → 理解真实项目和环境
-→ 判断用户真正卡在哪里 → 采用合适方式教学
-→ 让用户自己尝试 → 必要时逐级提示
-→ 验证用户真实结果 → 形成可信 Evidence
+→ 判断用户真正卡在哪里 → 采用合适方式教学（含状态流拆解与完整示例）
+→ 让用户尝试与追问 → 验证真实结果 → 形成诚实区分辅助度的 Evidence
 → 更新 Learner Model → 决定下一步教学 / 训练 / 复习
 ```
 
-核心原则：**Trainer 的目标不是完成用户的代码，而是让用户最终有能力自己完成代码。**
+核心原则：**教学不设限、证据守诚实、`<ProjectRoot>` 严禁代改**——除闭卷自测（`closed_book`）外，教练可按需给出完整代码、推导与讲义，但绝不静默修改用户工程代码，并将参考讲解与独立通过诚实区分。
 
 ## 2. 信息架构
 
@@ -308,7 +307,7 @@ context chips / Ask Trainer... / + / Send
 5. 不做 VS Code 侧栏伪装网页后台
 6. 不做"看起来高级但实际上更难懂"的交互
 7. 不做 Multi-agent / Autonomous Coding / Deployment Agent
-8. 不做 Session Branch UI / Plugin Marketplace
+8. 不做复杂分支树管理工作台或 Plugin Marketplace（保留单主线程 + 轻量支线分叉追问）
 9. 不做假百分比 / 假分数
 
 ## 16. 参考

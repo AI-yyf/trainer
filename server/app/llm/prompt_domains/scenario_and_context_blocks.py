@@ -1017,18 +1017,29 @@ def _snapshot_entry_is_current_file(entry_path: str, current_path: str, root_uri
     """
     if not current_path or not entry_path:
         return False
-    entry = entry_path.replace("\\", "/")
-    if entry == current_path:
+    from urllib.parse import unquote, urlsplit
+
+    raw_entry = entry_path.replace("\\", "/")
+    normalized_current = current_path.replace("\\", "/")
+    if "://" in normalized_current:
+        normalized_current = unquote(urlsplit(normalized_current).path or "")
+    if raw_entry == normalized_current:
         return True
-    root = str(root_uri or "").strip()
-    for prefix in ("file://", "vscode-remote://"):
-        if root.startswith(prefix):
-            root = root[len(prefix):]
-            break
-    root = root.rstrip("/")
+    if raw_entry.startswith("/"):
+        return False
+    entry = raw_entry.removeprefix("./")
+    raw_root = str(root_uri or "").strip()
+    if not raw_root:
+        return False
+    if "://" in raw_root:
+        parsed = urlsplit(raw_root)
+        root = unquote(parsed.path or "")
+    else:
+        root = raw_root
+    root = root.replace("\\", "/").rstrip("/")
     if not root:
         return False
-    return f"{root}/{entry}" == current_path
+    return f"{root}/{entry}" == normalized_current
 
 
 def _build_project_files_block(
@@ -1448,6 +1459,102 @@ def _build_function_guidance_starter_block(context: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
+def _append_bounded_coaching_history(
+    messages: list[dict[str, Any]],
+    history: list[dict[str, str]] | list[dict[str, Any]],
+    *,
+    history_limit: int,
+    history_token_budget: int,
+) -> None:
+    # Pi-style transcript preservation: keep user/assistant text turns AND
+    # atomically paired assistant(tool_calls) -> tool(tool_call_id) groups,
+    # dropping only orphan tool entries or stale system messages.
+    atomic_groups: list[list[dict[str, Any]]] = []
+    idx = 0
+    raw_items = list(history)
+    while idx < len(raw_items):
+        item = raw_items[idx]
+        if not isinstance(item, dict):
+            idx += 1
+            continue
+        role = str(item.get("role") or "").strip()
+        content = str(item.get("content") or "").strip()
+        raw_tool_calls = item.get("tool_calls")
+        if role == "assistant" and isinstance(raw_tool_calls, list) and raw_tool_calls:
+            call_ids = {
+                str(tc.get("id") or "").strip()
+                for tc in raw_tool_calls
+                if isinstance(tc, dict) and str(tc.get("id") or "").strip()
+            }
+            paired_tools: list[dict[str, Any]] = []
+            lookahead = idx + 1
+            while lookahead < len(raw_items):
+                nxt = raw_items[lookahead]
+                if not isinstance(nxt, dict) or str(nxt.get("role") or "").strip() != "tool":
+                    break
+                tc_id = str(nxt.get("tool_call_id") or "").strip()
+                if tc_id and tc_id in call_ids:
+                    paired_tools.append(
+                        {
+                            "role": "tool",
+                            "tool_call_id": tc_id,
+                            **({"name": str(nxt["name"])} if nxt.get("name") else {}),
+                            "content": _truncate_coaching_history_content(
+                                str(nxt.get("content") or ""), token_budget=600
+                            ),
+                        }
+                    )
+                lookahead += 1
+            returned_ids = {t["tool_call_id"] for t in paired_tools}
+            if call_ids and call_ids.issubset(returned_ids):
+                assistant_entry: dict[str, Any] = {
+                    "role": "assistant",
+                    "content": content,
+                    "tool_calls": raw_tool_calls,
+                }
+                atomic_groups.append([assistant_entry, *paired_tools])
+                idx = lookahead
+                continue
+            if content:
+                atomic_groups.append([{"role": "assistant", "content": content}])
+            idx = lookahead
+            continue
+        if role in {"user", "assistant"} and content:
+            atomic_groups.append([{"role": role, "content": content}])
+        idx += 1
+
+    if not atomic_groups:
+        return
+    has_tool_groups = any(len(g) > 1 for g in atomic_groups)
+    if not has_tool_groups:
+        flat_history = [g[0] for g in atomic_groups]
+        messages.extend(
+            _budget_coaching_history(
+                flat_history,
+                history_limit=max(0, int(history_limit)),
+                history_token_budget=max(0, int(history_token_budget)),
+            )
+        )
+        return
+    kept_groups: list[list[dict[str, Any]]] = []
+    remaining_msgs = max(0, int(history_limit))
+    remaining_tokens = max(0, int(history_token_budget))
+    for group in reversed(atomic_groups):
+        if remaining_msgs <= 0 or remaining_tokens <= 0:
+            break
+        group_tokens = sum(
+            _estimate_coaching_history_tokens(str(m.get("content") or ""))
+            for m in group
+        )
+        if kept_groups and group_tokens > remaining_tokens:
+            break
+        kept_groups.append(group)
+        remaining_msgs -= 1
+        remaining_tokens = max(0, remaining_tokens - group_tokens)
+    for group in reversed(kept_groups):
+        messages.extend(group)
+
+
 def build_coaching_messages(
     profile: UserProfile,
     message: str,
@@ -1481,13 +1588,26 @@ def build_coaching_messages(
         question and answer take priority over older turns.
     """
     if coach_context is not None and _resource_composer_mode(coach_context) == "analyze":
-        return [
+        analyze_messages: list[dict[str, Any]] = [
             {"role": "system", "content": _library_analysis_system_prompt(
                 profile, coach_context, response_language, message,
             )},
-            {"role": "user", "content": library_analysis_question(message)
-             if library_practice_requested(message, coach_context) else message},
         ]
+        analyze_ctx = extract_coaching_context(message, current_file, coach_context)
+        analyze_history_mode = str(analyze_ctx.get("history_mode") or "").strip().lower()
+        if history and analyze_history_mode != "fresh_lane":
+            _append_bounded_coaching_history(
+                analyze_messages,
+                history,
+                history_limit=history_limit,
+                history_token_budget=history_token_budget,
+            )
+        analyze_messages.append({
+            "role": "user",
+            "content": library_analysis_question(message)
+            if library_practice_requested(message, coach_context) else message,
+        })
+        return analyze_messages
     _, current_file = _function_guidance_prompt_inputs(
         message,
         current_file,
@@ -1524,92 +1644,12 @@ def build_coaching_messages(
     )
 
     if history and not suppress_history:
-        # Pi-style transcript preservation: keep user/assistant text turns AND
-        # atomically paired assistant(tool_calls) -> tool(tool_call_id) groups,
-        # dropping only orphan tool entries or stale system messages.
-        atomic_groups: list[list[dict[str, Any]]] = []
-        idx = 0
-        raw_items = list(history)
-        while idx < len(raw_items):
-            item = raw_items[idx]
-            if not isinstance(item, dict):
-                idx += 1
-                continue
-            role = str(item.get("role") or "").strip()
-            content = str(item.get("content") or "").strip()
-            raw_tool_calls = item.get("tool_calls")
-            if role == "assistant" and isinstance(raw_tool_calls, list) and raw_tool_calls:
-                call_ids = {
-                    str(tc.get("id") or "").strip()
-                    for tc in raw_tool_calls
-                    if isinstance(tc, dict) and str(tc.get("id") or "").strip()
-                }
-                paired_tools: list[dict[str, Any]] = []
-                lookahead = idx + 1
-                while lookahead < len(raw_items):
-                    nxt = raw_items[lookahead]
-                    if not isinstance(nxt, dict) or str(nxt.get("role") or "").strip() != "tool":
-                        break
-                    tc_id = str(nxt.get("tool_call_id") or "").strip()
-                    if tc_id and tc_id in call_ids:
-                        paired_tools.append(
-                            {
-                                "role": "tool",
-                                "tool_call_id": tc_id,
-                                **({"name": str(nxt["name"])} if nxt.get("name") else {}),
-                                "content": _truncate_coaching_history_content(
-                                    str(nxt.get("content") or ""), token_budget=600
-                                ),
-                            }
-                        )
-                    lookahead += 1
-                returned_ids = {t["tool_call_id"] for t in paired_tools}
-                if call_ids and call_ids.issubset(returned_ids):
-                    assistant_entry: dict[str, Any] = {
-                        "role": "assistant",
-                        "content": content,
-                        "tool_calls": raw_tool_calls,
-                    }
-                    atomic_groups.append([assistant_entry, *paired_tools])
-                    idx = lookahead
-                    continue
-                if content:
-                    atomic_groups.append([{"role": "assistant", "content": content}])
-                idx = lookahead
-                continue
-            if role in {"user", "assistant"} and content:
-                atomic_groups.append([{"role": role, "content": content}])
-            idx += 1
-
-        if atomic_groups:
-            has_tool_groups = any(len(g) > 1 for g in atomic_groups)
-            if not has_tool_groups:
-                flat_history = [g[0] for g in atomic_groups]
-                messages.extend(
-                    _budget_coaching_history(
-                        flat_history,
-                        history_limit=max(0, int(history_limit)),
-                        history_token_budget=max(0, int(history_token_budget)),
-                    )
-                )
-            else:
-                kept_groups: list[list[dict[str, Any]]] = []
-                remaining_msgs = max(0, int(history_limit))
-                remaining_tokens = max(0, int(history_token_budget))
-                for group in reversed(atomic_groups):
-                    if remaining_msgs <= 0 or remaining_tokens <= 0:
-                        break
-                    group_tokens = sum(
-                        _estimate_coaching_history_tokens(str(m.get("content") or ""))
-                        for m in group
-                    )
-                    if kept_groups and group_tokens > remaining_tokens:
-                        break
-                    kept_groups.append(group)
-                    remaining_msgs -= 1
-                    remaining_tokens = max(0, remaining_tokens - group_tokens)
-                for group in reversed(kept_groups):
-                    messages.extend(group)
+        _append_bounded_coaching_history(
+            messages,
+            history,
+            history_limit=history_limit,
+            history_token_budget=history_token_budget,
+        )
 
     coaching_context = _prioritize_current_request_context(
         extract_coaching_context(message, current_file, coach_context)

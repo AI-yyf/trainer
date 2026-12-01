@@ -16,6 +16,8 @@ import type {
   RemoteProcessSpec,
   RemoteSearchMatch,
   RemoteSearchRequest,
+  RemoteSnapshotOptions,
+  RemoteSnapshotResult,
 } from '../../shared/src/remoteProtocol';
 import { createVerificationSessionManager } from './verificationSessions';
 
@@ -152,6 +154,8 @@ async function handleRequest(value: unknown): Promise<RemoteCompanionResponse> {
         return { ok: true, diagnostics: await diagnostics(value.uri) };
       case 'environment':
         return { ok: true, environment: await environment(value.uri) };
+      case 'snapshot':
+        return { ok: true, snapshot: await buildSnapshot(value.snapshot_options) };
       case 'verify_start':
         return {
           ok: true,
@@ -492,6 +496,217 @@ function buildNonPollutingVerifyEnv(
   return { env, args: [...args, '-o', `cache_dir=${tempCache}`] };
 }
 
+const MAX_SNAPSHOT_FILES = 600;
+const SNAPSHOT_PRIORITY_BASENAMES = new Set([
+  'readme.md',
+  'readme',
+  'setup.py',
+  'pyproject.toml',
+  'requirements.txt',
+  'package.json',
+  'cargo.toml',
+  'go.mod',
+  'cmakelists.txt',
+  'environment.yml',
+]);
+
+function snapshotContentPriority(uriPath: string): number {
+  const lower = uriPath.replace(/\\/g, '/').toLowerCase();
+  const base = lower.split('/').pop() || lower;
+  const depth = uriPath.split('/').filter(Boolean).length;
+  if (SNAPSHOT_PRIORITY_BASENAMES.has(base)) {
+    return depth;
+  }
+  if (lower.endsWith('.md')) {
+    return 10 + depth;
+  }
+  if (lower.endsWith('.py') || lower.endsWith('.ts') || lower.endsWith('.tsx')) {
+    return 20 + depth;
+  }
+  return 40 + depth;
+}
+
+async function buildSnapshot(value: unknown): Promise<RemoteSnapshotResult> {
+  const options = isRecord(value) ? (value as RemoteSnapshotOptions) : {};
+  const pattern = typeof options.pattern === 'string' && options.pattern.trim() ? options.pattern : '**/*';
+  const exclude =
+    typeof options.exclude === 'string'
+      ? options.exclude
+      : '{**/node_modules/**,**/.git/**,**/dist/**,**/build/**,**/.venv/**,**/venv/**,**/__pycache__/**}';
+  const listLimit = boundedInteger(options.list_limit, 1, MAX_SNAPSHOT_FILES, 400);
+  const contentFileLimit = boundedInteger(options.content_file_limit, 1, 128, 48);
+  const contentCharLimit = boundedInteger(options.content_char_limit, 1_000, 1_000_000, 400_000);
+  const perFileCharLimit = boundedInteger(options.per_file_char_limit, 500, 200_000, 24_000);
+
+  const rawFiles = await vscode.workspace.findFiles(pattern, exclude, listLimit);
+  const resolvedEntries: Array<{ serialized: string; uri: vscode.Uri }> = [];
+  const seenUris = new Set<string>();
+
+  const tryAddUri = async (raw: string): Promise<vscode.Uri | undefined> => {
+    try {
+      const resolved = await resolveUri(raw);
+      const serialized = resolved.toString(true);
+      if (!seenUris.has(serialized)) {
+        seenUris.add(serialized);
+        resolvedEntries.push({ serialized, uri: resolved });
+      }
+      return resolved;
+    } catch (error) {
+      if (error instanceof WorkspaceScopeError) {
+        return undefined;
+      }
+      return undefined;
+    }
+  };
+
+  for (const item of rawFiles) {
+    await tryAddUri(item.toString(true));
+  }
+
+  const extraUris: vscode.Uri[] = [];
+  if (Array.isArray(options.extra_uris)) {
+    for (const extra of options.extra_uris) {
+      if (typeof extra !== 'string' || !extra.trim()) continue;
+      const resolved = await tryAddUri(extra);
+      if (resolved) {
+        extraUris.push(resolved);
+      }
+    }
+  }
+
+  let activeUri: vscode.Uri | undefined;
+  if (typeof options.active_uri === 'string' && options.active_uri.trim()) {
+    activeUri = await tryAddUri(options.active_uri);
+  }
+
+  const files: Array<{ uri: string; size: number }> = [];
+  const STAT_BATCH = 16;
+  for (let offset = 0; offset < resolvedEntries.length; offset += STAT_BATCH) {
+    const slice = resolvedEntries.slice(offset, offset + STAT_BATCH);
+    const stats = await Promise.all(
+      slice.map(async (entry) => {
+        if (typeof vscode.workspace.fs.stat !== 'function') {
+          try {
+            const bytes = await vscode.workspace.fs.readFile(entry.uri);
+            return { uri: entry.serialized, size: bytes.byteLength };
+          } catch {
+            return undefined;
+          }
+        }
+        try {
+          const st = await vscode.workspace.fs.stat(entry.uri);
+          return { uri: entry.serialized, size: Number(st.size ?? 0) };
+        } catch {
+          return undefined;
+        }
+      }),
+    );
+    for (const item of stats) {
+      if (item) {
+        files.push(item);
+      }
+    }
+  }
+
+  const prioritized: vscode.Uri[] = [...extraUris];
+  if (activeUri && !prioritized.some((u) => u.toString(true) === activeUri!.toString(true))) {
+    prioritized.push(activeUri);
+  }
+  const ranked = [...resolvedEntries]
+    .map((entry) => entry.uri)
+    .sort((left, right) => snapshotContentPriority(left.path) - snapshotContentPriority(right.path));
+  for (const candidate of ranked) {
+    if (prioritized.length >= contentFileLimit + extraUris.length) {
+      break;
+    }
+    const key = candidate.toString(true);
+    if (!prioritized.some((existing) => existing.toString(true) === key)) {
+      prioritized.push(candidate);
+    }
+  }
+
+  const contents: Array<{ uri: string; content: string }> = [];
+  let usedChars = 0;
+  for (const targetUri of prioritized) {
+    if (usedChars >= contentCharLimit) {
+      break;
+    }
+    try {
+      const bytes = await vscode.workspace.fs.readFile(targetUri);
+      if (bytes.byteLength > MAX_READ_BYTES || bytes.includes(0)) {
+        continue;
+      }
+      const decoded = new TextDecoder('utf-8', { fatal: false }).decode(bytes);
+      if (!decoded.trim()) {
+        continue;
+      }
+      const trimmed = decoded.length > perFileCharLimit ? decoded.slice(0, perFileCharLimit) : decoded;
+      contents.push({ uri: targetUri.toString(true), content: trimmed });
+      usedChars += trimmed.length;
+    } catch {
+      continue;
+    }
+  }
+
+  return { files, contents };
+}
+
+async function resolveProjectPythonExecutable(
+  executable: string,
+  cwdFsPath: string | undefined,
+): Promise<string> {
+  if (!cwdFsPath) {
+    return executable;
+  }
+  const normalized = executable.replace(/\\/g, '/').trim();
+  if (normalized.includes('/')) {
+    return executable;
+  }
+  const lower = normalized.toLowerCase().replace(/\.exe$/, '');
+  if (lower !== 'python' && lower !== 'python3') {
+    return executable;
+  }
+  let realCwd: string;
+  try {
+    realCwd = await fs.realpath(cwdFsPath);
+  } catch {
+    return executable;
+  }
+  for (const venvName of ['.venv', 'venv']) {
+    const venvDir = path.join(cwdFsPath, venvName);
+    const pyvenvCfg = path.join(venvDir, 'pyvenv.cfg');
+    try {
+      const cfgStat = await fs.lstat(pyvenvCfg);
+      if (!cfgStat.isFile()) {
+        continue;
+      }
+      const realVenvDir = await fs.realpath(venvDir);
+      const rel = path.relative(realCwd, realVenvDir);
+      if (rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) {
+        continue;
+      }
+    } catch {
+      continue;
+    }
+    const candidates =
+      process.platform === 'win32'
+        ? [path.join(venvDir, 'Scripts', 'python.exe')]
+        : [path.join(venvDir, 'bin', 'python3'), path.join(venvDir, 'bin', 'python')];
+    for (const candidate of candidates) {
+      try {
+        await fs.access(
+          candidate,
+          process.platform === 'win32' ? fs.constants.F_OK : fs.constants.X_OK,
+        );
+        return candidate;
+      } catch {
+        continue;
+      }
+    }
+  }
+  return executable;
+}
+
 /**
  * Starts a verification session in the remote workspace. The spec's cwd is
  * workspace-validated; args stay structured end to end (protocol v2 has no
@@ -510,9 +725,13 @@ async function verifyStart(value: unknown): Promise<RemoteCompanionResponse['ver
     : vscode.workspace.workspaceFolders?.[0]?.uri;
   if (!cwdUri) throw new Error('Verification workspace is unavailable.');
 
+  const resolvedExecutable =
+    cwdUri.scheme === 'file'
+      ? await resolveProjectPythonExecutable(executable, cwdUri.fsPath)
+      : executable;
   const { env, args } = buildNonPollutingVerifyEnv(rawSpec.env, executable, rawArgs);
   const spec: RemoteProcessSpec = {
-    executable,
+    executable: resolvedExecutable,
     args,
     cwd: cwdUri.fsPath,
     timeout_ms: typeof rawSpec.timeout_ms === 'number' && rawSpec.timeout_ms > 0

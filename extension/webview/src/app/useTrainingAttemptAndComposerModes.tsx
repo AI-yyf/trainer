@@ -141,6 +141,7 @@ export function useTrainingAttemptAndComposerModes(ctx: WorkbenchCtxAfterE5a) {
     openSkillSettings,
     composerUsesTrainingFlow,
     activeSkillDraft,
+    companionInstallState,
     matchingLocalSkills,
     matchingLocalCommands,
     runComposerCommand,
@@ -181,12 +182,22 @@ export function useTrainingAttemptAndComposerModes(ctx: WorkbenchCtxAfterE5a) {
   const checkRemoteRunnerBoundary = useCallback((): string | null => {
     // TR-100: remote workspace without a runner must not silently verify.
     const wsRoot = data.memory.workspace?.workspaceId ?? "";
-    if (!wsRoot) return null;
-    // VS Code remote workspaces use vscode-remote:// or ssh:// URI schemes.
-    const isRemote = wsRoot.startsWith("vscode-remote://") || wsRoot.startsWith("ssh://");
+    const remoteName = (data.memory.workspace as { remoteName?: string } | undefined)?.remoteName;
+    const isRemote =
+      wsRoot.startsWith("vscode-remote://") ||
+      wsRoot.startsWith("ssh://") ||
+      Boolean(remoteName?.trim());
     if (!isRemote) return null;
-    return "Remote workspace detected but no remote verification runner is available. Trainer will not run local checks against a remote project.";
-  }, [data.memory.workspace?.workspaceId]);
+    if (companionInstallState === "ready") return null;
+    return appUiCopy(
+      layout.composerLanguage,
+      "检测到远程工作区，但尚未就绪远程验证伴侣扩展（Remote Companion）。请先在设置页安装并启用远程支持后再验证。",
+    );
+  }, [
+    companionInstallState,
+    data.memory.workspace,
+    layout.composerLanguage,
+  ]);
 
   const handleVerifyTrainingFromIde = useCallback(() => {
     const boundaryNotice = checkRemoteRunnerBoundary();

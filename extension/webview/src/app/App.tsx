@@ -39,7 +39,8 @@ import { CoachHistoryDrawer } from "../components/coach/CoachHistoryDrawer";
 import { type UserFeedbackKind } from "../components/common/UserFeedbackDisclosure";
 import { WorkbenchSurfaceButton } from "../components/common/WorkbenchSurfaceButton";
 import {
-  CoachComposer
+  CoachComposer,
+  type ComposerContextChipItem,
 } from "../components/composer";
 import {
   CheckMarkIcon,
@@ -50,6 +51,7 @@ import {
   WarningIcon
 } from "../components/icons";
 import { isBrowserPreviewFixtureMode } from "../lib/browserPreviewMode";
+import { composerDockDraftScope } from "../lib/composerDock";
 import { FileReferenceOpenContext,type FileReference } from "../lib/fileReference";
 import { formatTokenCount } from "../lib/formatUtils";
 import {
@@ -394,6 +396,11 @@ function useAppFoundation() {
   const isBrowserPreview = inBrowserPreviewEnvironment();
   const activeView = normalizeSidebarView(layout.activeView);
   const t = resolveWorkbenchCopy(layout.composerLanguage);
+  const workspaceRootId = data.memory.workspace?.workspaceId ?? "";
+  const isRemoteWorkspace =
+    workspaceRootId.startsWith("vscode-remote://") ||
+    workspaceRootId.startsWith("ssh://") ||
+    Boolean((data.memory.workspace as { remoteName?: string } | undefined)?.remoteName?.trim());
   const {
     settingsSectionRequest,
     setSettingsSectionRequest,
@@ -411,6 +418,7 @@ function useAppFoundation() {
     syncCursor,
     activeView,
     isBrowserPreview,
+    isRemoteWorkspace,
     setOperationMessage,
   });
   const {
@@ -557,17 +565,17 @@ function useAppFoundation() {
     }
     coachSessionIdentityRef.current = nextSessionId;
     if (nextSessionId) {
-      if (inVsCodeWebview()) {
+      if (inVsCodeWebview() || isBrowserSidePanelSurface()) {
         applyServerGoal(data.goal);
       } else {
         restoreGoalForSession(nextSessionId);
       }
     }
   }, [applyServerGoal, clearOptimisticTurns, data.goal, restoreGoalForSession, syncCursor.sessionId]);
-  // The server snapshot owns goal truth in VS Code. Browser preview keeps its
-  // local fixture goal because no sidecar snapshot exists there.
+  // The server snapshot owns goal truth in VS Code and Browser Side Panel.
+  // Browser preview keeps its local fixture goal because no sidecar snapshot exists there.
   useEffect(() => {
-    if (inVsCodeWebview()) {
+    if (inVsCodeWebview() || isBrowserSidePanelSurface()) {
       applyServerGoal(data.goal);
     }
   }, [applyServerGoal, data.goal]);
@@ -2109,6 +2117,24 @@ export function App() {
             </div>
           </div>
         ) : null}
+        {layout.learningDrawerOpen === true ? (
+          <UtilityOverlay
+            label={viewLabels[layout.composerLanguage].plan}
+            closeLabel={appUiCopy(layout.composerLanguage, "关闭")}
+            overlay="learning"
+            panelClassName="learning-drawer-panel"
+            onClose={closeLearningDrawer}
+          >
+            <LearningDrawer
+              language={layout.composerLanguage}
+              section={layout.learningSection ?? "goal"}
+              onSectionChange={setLearningSection}
+              goal={learningDrawerSections.goal}
+              practice={learningDrawerSections.practice}
+              progress={learningDrawerSections.progress}
+            />
+          </UtilityOverlay>
+        ) : null}
       </main>
 
       {/* The composer stays mounted under the learning modal: the sheet covers
@@ -2275,6 +2301,59 @@ export function App() {
                 trainingPersistencePending
               }
               steerable={streaming.isStreaming && streaming.agentic === true && !trainingPersistencePending}
+              contextChips={
+                composerUsesTrainingFlow
+                  ? undefined
+                  : (() => {
+                      const chips: ComposerContextChipItem[] = [];
+                      const pinnedIds =
+                        activeView === "resources"
+                          ? ctxK3.activeComposerResourceIds
+                          : ctxK3.activeComposerResourceIds.length > 0
+                            ? ctxK3.activeComposerResourceIds
+                            : ctxK3.selectedResourceContextIds;
+                      for (const resId of pinnedIds) {
+                        const res = data.resources.find((item) => item.id === resId);
+                        if (res) {
+                          chips.push({
+                            id: `resource:${res.id}`,
+                            kind: "resource",
+                            label: res.title,
+                            title: res.collectionPath || res.source,
+                            onRemove: () => {
+                              const next = pinnedIds.filter((id: string) => id !== res.id);
+                              ctxK3.setSelectedResourceContextIds(next);
+                              ctxK3.setResourceConversationContextIds(next);
+                              useWorkbenchState.getState().writeComposerResourceRefs(
+                                composerDockDraftScope("resources", composerSessionKey),
+                                next,
+                                "replace",
+                              );
+                            },
+                          });
+                        }
+                      }
+                      if (
+                        !isBrowserSidePanelSurface() &&
+                        layout.includeCurrentFile &&
+                        layout.includeSelection &&
+                        data.liveContext.activeFile &&
+                        data.liveContext.selectionRange
+                      ) {
+                        const fileLabel =
+                          data.liveContext.activeFile.split(/[\\/]/).pop() ||
+                          data.liveContext.activeFile;
+                        chips.push({
+                          id: "selection:active",
+                          kind: "file",
+                          label: `${fileLabel}:${data.liveContext.selectionRange}`,
+                          title: data.liveContext.activeFile,
+                          onRemove: () => ctxK3.setIncludeSelection(false),
+                        });
+                      }
+                      return chips.length > 0 ? chips : undefined;
+                    })()
+              }
               pageContextCapsule={
                 isBrowserSidePanelSurface()
                   ? {
@@ -2315,7 +2394,7 @@ export function App() {
               }
               allowEmptySubmit={allowEmptyTrainingReturnSubmission}
               language={layout.composerLanguage}
-              minRows={2}
+              minRows={1}
               summary={activeView === "coach" || allowEmptyTrainingReturnSubmission ? localizedTrainingComposerSummary : undefined}
               hintText={activeView === "coach" && providerCanCoachNow && !providerBlockReason ? composerSurfaceHint() : undefined}
               shortcutHint={activeView === "coach" ? composerShortcutHint({
@@ -2348,22 +2427,18 @@ export function App() {
               secondaryActions={[
                 {
                   // Model + context combined: the ring carries the usage tone,
-                  // the label carries model + token estimate, the menu lists
-                  // each model's context window.
+                  // the label stays crisp with the model name, and the hover
+                  // tooltip shows exact token estimates.
                   id: "model-switch",
                   compact: composerModelActionDensity === "compact",
                   icon: composerContextRingNode,
-                  label: composerContextUsage.used
-                    ? `${composerModelButtonDisplayLabel} · ${
-                        composerContextUsage.limit
-                          ? `${formatTokenCount(composerContextUsage.used)}/${formatTokenCount(
-                              composerContextUsage.limit,
-                            )}`
-                          : `~${formatTokenCount(composerContextUsage.used)}`
-                      }`
-                    : composerModelButtonDisplayLabel,
+                  label: composerModelButtonDisplayLabel,
                   tone: "ghost" as const,
-                  title: [composerModelButtonTitle, composerContextUsageDetail]
+                  title: [
+                    composerModelButtonTitle,
+                    composerContextUsageDetail ||
+                      (composerContextUsage.used ? formatTokenCount(composerContextUsage.used) : ""),
+                  ]
                     .filter(Boolean)
                     .join(" · "),
                   ariaLabel: composerModelButtonTitle,
@@ -2585,34 +2660,12 @@ export function App() {
           </div>
         </footer>
       ) : null}
-
-      {/* The learning drawer is a modal sheet at the shell level: it covers
-          the conversation and the composer together, while the header (with
-          the navigation row and the utilities) stays above it and clickable. */}
-      {layout.learningDrawerOpen === true ? (
-        <UtilityOverlay
-          label={viewLabels[layout.composerLanguage].plan}
-          closeLabel={appUiCopy(layout.composerLanguage, "关闭")}
-          overlay="learning"
-          panelClassName="learning-drawer-panel"
-          onClose={closeLearningDrawer}
-        >
-          <LearningDrawer
-            language={layout.composerLanguage}
-            section={layout.learningSection ?? "goal"}
-            onSectionChange={setLearningSection}
-            goal={learningDrawerSections.goal}
-            practice={learningDrawerSections.practice}
-            progress={learningDrawerSections.progress}
-          />
-        </UtilityOverlay>
-      ) : null}
       </div>
       </AppShell>
   );
 
-  // A file the coach names opens read-only where there is an editor to open it
-  // in; the browser side panel and the preview keep the reference as plain text.
+  // A file the coach names opens read-only across VS Code Sidebar, full-width
+  // Editor Panel, Browser Side Panel (via vscode:// deep-link), and Preview.
   const openFileReference = useCallback((reference: FileReference) => {
     if (isBrowserPreview) {
       // No editor here: the preview records the jump so a reference can be checked.
@@ -2624,7 +2677,7 @@ export function App() {
   }, [isBrowserPreview]);
   return (
     <I18nProvider language={layout.composerLanguage} direction={uiDirection}>
-      <FileReferenceOpenContext.Provider value={ctxK3.canOpenInEditor || isBrowserPreview ? openFileReference : undefined}>
+      <FileReferenceOpenContext.Provider value={ctxK3.canOpenInEditor || editorPanelSurface || isBrowserSidePanelSurface() || isBrowserPreview ? openFileReference : undefined}>
       <ProviderConnectionContext.Provider value={providerConnection}>
         {isBrowserPreview ? (
           <div className="trainer-preview-workbench" data-preview-frame="sidebar">

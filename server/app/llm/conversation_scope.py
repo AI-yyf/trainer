@@ -1,11 +1,9 @@
 def composer_conversation_scope(active_view: str | None) -> str:
-    """Map a turn's lane marker onto the conversation it belongs to.
+    """Map a turn's lane marker onto the single unified coach conversation.
 
-    Learning is not a separate conversation any more: the plan, training and
-    progress routes are the Chat surface with the learning drawer open, so
-    their turns read and write the one coach conversation. The lane marker
-    still names the reply format; it no longer splits the history.
+    Product Contract v3 (§4 & §12): Chat, Learning drawer (plan/training/progress),
+    and Resources share one continuous coach conversation history rather than
+    splitting transcripts across tabs.
     """
-    if active_view == "resources":
-        return "resources"
+    del active_view
     return "coach"

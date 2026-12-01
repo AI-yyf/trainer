@@ -46,8 +46,6 @@ export function sessionStorageKey(workspaceId: string): string {
     : SESSION_STORAGE_KEY;
 }
 
-
-
 /**
  * Action types the side panel leaves unanswered on purpose. Each one is a
  * receipt, a diagnostic, or a UI preference that the webview posts without
@@ -167,8 +165,6 @@ function isTrainingPersistenceCommand(commandId: string, rawPayload: Record<stri
     trainingPersistenceRequestId(rawPayload) !== undefined
   );
 }
-
-
 
 async function storageGet(defaults: Record<string, unknown>): Promise<Record<string, unknown>> {
   const storage = getChromeApi()?.storage?.local;
@@ -377,14 +373,6 @@ export interface CreateChromeSidePanelTransportOptions {
 /**
  * Creates a `WorkbenchHostTransport` that mounts the exact VS Code React
  * sidebar (`extension/webview`) inside the Browser Extension MV3 `sidePanel`.
- *
- * Key guarantees:
- * 1. Zero global content-script dependency: passive tab metadata uses
- *    `chrome.tabs.query` (title/URL only), and webpage selection/anchor context
- *    is extracted strictly on demand via `trainer:extract-tab-context`
- *    (`chrome.scripting.executeScript`) when the learner sends a message.
- * 2. Zero provider secrets in the browser: every call speaks Bearer-scoped
- *    `/browser/chat/*` on the local Sidecar.
  */
 export function createChromeSidePanelTransport(
   options: CreateChromeSidePanelTransportOptions = {},
@@ -489,8 +477,6 @@ export function createChromeSidePanelTransport(
     };
   };
 
-  // A selection staged by the context menu or the shortcut is the learner's
-  // pending question: shown as a reference they can drop, attached once.
   let stagedSelection: { selection: string; url?: string; title?: string } | null = null;
 
   const emitPageContext = (): void => {
@@ -517,14 +503,10 @@ export function createChromeSidePanelTransport(
         };
       }
     } catch {
-      // Without a runtime the panel reads the page on demand, as before.
+      // Without a runtime the panel reads the page on demand.
     }
   };
 
-  // What the header's project chip shows: which project this panel answers
-  // for, whether it is reachable, and the project it is locked to ("" = it
-  // follows the VS Code window focused last). The window list is only looked
-  // up when the learner opens the chip.
   const sidePanelStatus: SidePanelProjectsPayload = {
     connection: "offline",
     workspaceId: "",
@@ -568,7 +550,6 @@ export function createChromeSidePanelTransport(
         return { auth: null, pinnedWorkspaceId };
       }
       const workspaceId = String(stored[AUTH_KEYS.workspaceId] ?? "").trim() || "browser-workspace";
-      // A locked project is the only one this panel may talk to.
       if (pinnedWorkspaceId && workspaceId !== pinnedWorkspaceId) {
         return { auth: null, pinnedWorkspaceId };
       }
@@ -640,9 +621,6 @@ export function createChromeSidePanelTransport(
     });
   };
 
-  // While no project is locked the panel follows the VS Code window focused
-  // last, so it opens on the project the learner is working in right now. The
-  // bootstrap is already on screen by then; a moved focus re-runs it once.
   let followInFlight = false;
   const followFocusedProject = async (): Promise<void> => {
     if (followInFlight || activeStreamAbort) {
@@ -654,8 +632,6 @@ export function createChromeSidePanelTransport(
       if (followed.changed !== true) {
         return;
       }
-      // With a storage listener the changed pairing re-runs the bootstrap by
-      // itself; without one (a test platform) it has to be asked for.
       if (!getChromeApi()?.storage?.onChanged) {
         await fetchBootstrapSnapshot(undefined, { follow: false });
       }
@@ -743,7 +719,6 @@ export function createChromeSidePanelTransport(
       }
 
       if (response.status === 401) {
-        // Attempt one transparent auto-pair in case the sidecar restarted.
         const retryAuth = await sendToRuntime({ type: "trainer:auto-pair" });
         const refreshed = await loadPairedAuth(false);
         if (!refreshed.auth) {
@@ -799,7 +774,6 @@ export function createChromeSidePanelTransport(
     }
   };
 
-  /** Ask the worker which Trainer windows are open, for the chip's list. */
   const refreshSidePanelProjects = async (): Promise<void> => {
     const listed = await sendToRuntime({ type: "trainer:projects" });
     const raw: unknown[] = Array.isArray(listed.projects) ? listed.projects : [];
@@ -812,15 +786,12 @@ export function createChromeSidePanelTransport(
       }))
       .filter((project) => project.workspaceId);
     emitSidePanelProjects({
-      // The panel's own bootstrap is the better reachability signal; a listing
-      // only ever upgrades it.
       connection: listed.connected === true ? "connected" : sidePanelStatus.connection,
       pinnedWorkspaceId: String(listed.pinnedWorkspaceId ?? sidePanelStatus.pinnedWorkspaceId),
       workspaceName: String(listed.workspaceName || "") || sidePanelStatus.workspaceName,
     });
   };
 
-  /** Lock this panel to one project ("" goes back to following the focused window). */
   const pinSidePanelProject = async (workspaceId: string): Promise<void> => {
     const target = String(workspaceId || "").trim();
     await sendToRuntime({
@@ -833,7 +804,6 @@ export function createChromeSidePanelTransport(
       pinnedWorkspaceId: target,
       ...(target && pinnedWorkspaceName ? { workspaceId: target, workspaceName: pinnedWorkspaceName } : {}),
     });
-    // Unlocking resumes following the focused window right away.
     await fetchBootstrapSnapshot(undefined, { follow: target === "" });
     await refreshSidePanelProjects();
   };
@@ -889,7 +859,7 @@ export function createChromeSidePanelTransport(
           }
         }
       } catch {
-        // Offline or aborted streams stay silent; manual refresh/bootstrap recovers.
+        // Offline or aborted streams stay silent.
       } finally {
         if (eventStreamAbort === controller) {
           eventStreamAbort = null;
@@ -899,12 +869,10 @@ export function createChromeSidePanelTransport(
     })();
   };
 
-  /** Branch the conversation for a side question, and open the branch. */
   const forkBrowserSession = async (
     auth: BrowserPairedAuth,
     branchFrom: { anchorMessageId?: string },
   ): Promise<boolean> => {
-    // The conversation on screen is the one being branched.
     const parentSessionId = activeSessionId;
     if (!parentSessionId) {
       return false;
@@ -930,8 +898,6 @@ export function createChromeSidePanelTransport(
       if (!branchSessionId) {
         return false;
       }
-      // The branch opens on the history it carries, exactly as activating it
-      // would; the fork's own answer names the session the question goes to.
       await fetchBootstrapSnapshot(branchSessionId, { follow: false });
       await saveStoredSessionId(branchSessionId);
       emitHostMessage({
@@ -964,8 +930,6 @@ export function createChromeSidePanelTransport(
       return;
     }
 
-    // A side question is asked on a branch of the conversation: branch it at
-    // the anchored message and open the branch before this message goes out.
     if (request.branchFrom) {
       const branched = await forkBrowserSession(auth, request.branchFrom);
       if (!branched) {
@@ -988,11 +952,6 @@ export function createChromeSidePanelTransport(
       payload: { messageId },
     });
 
-    // A staged selection is this turn's page context, read once and then
-    // dropped. Otherwise the page is read strictly on demand: only when the
-    // learner sends with page context enabled.
-    // The composer consumes its staged reference before posting the send,
-    // so the request carries it; the copy staged here is only the fallback.
     const carried = request.pageContext?.selection?.trim()
       ? { selection: request.pageContext.selection.trim(), url: request.pageContext.url, title: request.pageContext.title }
       : stagedSelection;
@@ -1010,6 +969,39 @@ export function createChromeSidePanelTransport(
       emitPageContext();
     }
 
+    const resourceIds = Array.isArray(request.resourceIds)
+      ? request.resourceIds.map((id) => String(id).trim()).filter(Boolean)
+      : [];
+    const resourceComposerIntent =
+      request.resourceComposerIntent && typeof request.resourceComposerIntent === "object"
+        ? {
+            mode: request.resourceComposerIntent.mode,
+            ...(Array.isArray(request.resourceComposerIntent.resourceIds) &&
+            request.resourceComposerIntent.resourceIds.length > 0
+              ? { resource_ids: request.resourceComposerIntent.resourceIds }
+              : {}),
+          }
+        : undefined;
+    const answerMode =
+      request.answerMode === "coach-first"
+        ? "guided"
+        : request.answerMode === "balanced" || request.answerMode === "direct"
+          ? request.answerMode
+          : undefined;
+    const extraFields = request as unknown as Record<string, unknown>;
+    const attachments = Array.isArray(request.attachments)
+      ? request.attachments
+          .filter((item) => item && item.kind === "image" && item.dataBase64)
+          .slice(0, 4)
+          .map((item) => ({
+            id: item.id,
+            kind: "image",
+            mime_type: item.mimeType,
+            data_base64: item.dataBase64,
+            ...(item.name ? { name: item.name } : {}),
+          }))
+      : [];
+
     const body: Record<string, unknown> = {
       ...(activeSessionId ? { session_id: activeSessionId } : {}),
       message: request.text,
@@ -1017,6 +1009,20 @@ export function createChromeSidePanelTransport(
       request_id: request.requestId ?? messageId,
       ...(request.responseLanguage ? { response_language: request.responseLanguage } : {}),
       ...(pageContext ? { page_context: pageContext } : {}),
+      ...(resourceIds.length > 0 ? { resource_ids: resourceIds } : {}),
+      ...(resourceComposerIntent ? { resource_composer_intent: resourceComposerIntent } : {}),
+      ...(answerMode ? { answer_mode: answerMode } : {}),
+      ...(extraFields.goalMode === true
+        ? {
+            goal_mode: true,
+            ...(typeof extraFields.goalText === "string" && extraFields.goalText.trim()
+              ? { goal_text: extraFields.goalText.trim() }
+              : {}),
+          }
+        : {}),
+      ...(extraFields.closedBookAssessment === true ? { closed_book_assessment: true } : {}),
+      ...(extraFields.assessmentRevealedAnswer === true ? { assessment_revealed_answer: true } : {}),
+      ...(attachments.length > 0 ? { attachments } : {}),
     };
 
     try {
@@ -1092,8 +1098,6 @@ export function createChromeSidePanelTransport(
               },
             });
           } else if (frameType === "status" && parsed.phase === "agent_loop") {
-            // The sidecar runs the agent loop: a learner interjection is read
-            // at its next step, so the composer offers steering while it runs.
             emitHostMessage({
               type: "stream/stage",
               payload: { messageId, agentic: true },
@@ -1250,11 +1254,6 @@ export function createChromeSidePanelTransport(
 
   const handleSteerStream = async (text: string): Promise<void> => {
     const streamId = activeStreamId;
-    // With no live request behind the reply on screen — the panel is not
-    // paired, or the stream was restored after a reload — there is nothing to
-    // hand the text to. The webview has already shown it, so it takes the
-    // same road as an interjection the reply could not take; it is never
-    // dropped here.
     const queued =
       !currentAuth || !streamId
         ? undefined
@@ -1281,15 +1280,10 @@ export function createChromeSidePanelTransport(
       return;
     }
     if (activeStreamAbort) {
-      // Still streaming, with no boundary left that would read the text. A
-      // send now would cancel the reply; the webview queues it as the next
-      // message instead, so nothing the learner typed is dropped.
       const reason = typeof queued?.reason === "string" ? queued.reason : undefined;
       emitHostMessage({ type: "stream/steerRejected", payload: { text, ...(reason ? { reason } : {}) } });
       return;
     }
-    // The reply had already finished: an interjection typed against it is an
-    // ordinary follow-up, so nothing the learner wrote is dropped.
     await handleStreamingSend({ text, responseLanguage: resolveCurrentLanguage(persistedState) });
   };
 
@@ -1343,6 +1337,15 @@ export function createChromeSidePanelTransport(
         ...(Array.isArray(rawPayload.selectedOptionIndices)
           ? { selected_option_indices: rawPayload.selectedOptionIndices }
           : {}),
+        ...(Array.isArray(rawPayload.fillBlankAnswers)
+          ? { fill_blank_answers: rawPayload.fillBlankAnswers }
+          : {}),
+        ...(Array.isArray(rawPayload.sortOrder)
+          ? { sort_order: rawPayload.sortOrder }
+          : {}),
+        ...(typeof rawPayload.assistanceLevel === "string"
+          ? { assistance_level: rawPayload.assistanceLevel }
+          : {}),
       };
     } else if (
       commandId === trainerCommands.trainingPracticeReturn ||
@@ -1356,16 +1359,42 @@ export function createChromeSidePanelTransport(
         next_step: String(rawPayload.nextStep ?? ""),
         focus_area: String(rawPayload.focusArea ?? ""),
         evidence_source: "learner_return",
+        ...(typeof rawPayload.assistanceLevel === "string"
+          ? { assistance_level: rawPayload.assistanceLevel }
+          : {}),
+      };
+    } else if (commandId === trainerCommands.trainingGenerateCard) {
+      lanePath = "/training/generate-card";
+      body = {
+        ...(activeSessionId ? { session_id: activeSessionId } : {}),
+        source: String(rawPayload.source ?? "coach_reply"),
+        card_type: String(rawPayload.cardType ?? rawPayload.card_type ?? "flashcard"),
+        ...(typeof rawPayload.submode === "string" ? { submode: rawPayload.submode } : {}),
+        ...(typeof rawPayload.prompt === "string" ? { prompt: rawPayload.prompt } : {}),
+        ...(typeof rawPayload.contextHint === "string"
+          ? { context_hint: rawPayload.contextHint }
+          : typeof rawPayload.context_hint === "string"
+            ? { context_hint: rawPayload.context_hint }
+            : {}),
+        ...(typeof rawPayload.focusArea === "string"
+          ? { focus_area: rawPayload.focusArea }
+          : typeof rawPayload.focus_area === "string"
+            ? { focus_area: rawPayload.focus_area }
+            : {}),
+        ...(typeof rawPayload.resourceId === "string"
+          ? { resource_id: rawPayload.resourceId }
+          : typeof rawPayload.resource_id === "string"
+            ? { resource_id: rawPayload.resource_id }
+            : {}),
+        response_language:
+          typeof rawPayload.responseLanguage === "string"
+            ? rawPayload.responseLanguage
+            : resolveCurrentLanguage(persistedState),
+        request_id: requestId,
       };
     }
 
-    // The only `ok: true` this channel ever emits comes from the server
-    // response below. A command without a browser lane was not sent anywhere,
-    // so it is answered as a failure — never as a saved acknowledgement.
     if (!lanePath) {
-      // The step writes or tests local code, which the browser cannot do. The
-      // caller is holding a promise only the acknowledgement settles, so that
-      // comes first; the banner with the way back follows it.
       emitHostMessage({
         type: "training/persistenceAck",
         payload: {
@@ -1376,8 +1405,6 @@ export function createChromeSidePanelTransport(
           continueInVsCode: true,
         },
       });
-      // Then the one line that says why, with the way back to VS Code — to
-      // this practice, and to the file it touches when it names one.
       emitHostMessage({
         type: "operation/status",
         payload: {
@@ -1428,6 +1455,41 @@ export function createChromeSidePanelTransport(
     emitHostMessage({
       type: "operation/status",
       payload: { tone: "error", message: activeBridgeCopy().unsupportedActionInBrowser },
+    });
+  };
+
+  const emitResourceOperationResult = (
+    operationKind: string,
+    operationId: string | undefined,
+    ok: boolean,
+    message: string,
+  ): void => {
+    const tagged = operationId
+      ? `[[trainer-resource-operation:${operationKind}:${operationId}]] ${message}`
+      : message;
+    if (tagged) {
+      emitHostMessage({
+        type: "operation/status",
+        payload: { tone: ok ? "success" : "error", message: tagged },
+      });
+    }
+  };
+
+  const answerLibraryFolders = (
+    operationId: string,
+    ok: boolean,
+    message: string,
+    folders?: unknown,
+  ): void => {
+    if (!operationId) return;
+    emitHostMessage({
+      type: "library/folders",
+      payload: {
+        operationId,
+        ok,
+        message,
+        ...(folders === undefined ? {} : { folders: folders as never }),
+      },
     });
   };
 
@@ -1482,12 +1544,47 @@ export function createChromeSidePanelTransport(
       return;
     }
 
+    if (commandId === trainerCommands.goalControl) {
+      const action = String(payload.action ?? "").trim();
+      if (!["start", "pause", "resume", "complete", "clear"].includes(action)) {
+        emitUnsupportedCommandStatus(commandId);
+        return;
+      }
+      const { auth } = await loadPairedAuth(true);
+      if (!auth) {
+        emitHostMessage({
+          type: "operation/status",
+          payload: { tone: "error", message: activeBridgeCopy().notConnected },
+        });
+        return;
+      }
+      const response = await doFetch(`${auth.baseUrl}/browser/chat/goal/action`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${auth.credential}`,
+        },
+        body: JSON.stringify({
+          ...(activeSessionId ? { session_id: activeSessionId } : {}),
+          action,
+          ...(typeof payload.title === "string" && payload.title.trim() ? { title: payload.title.trim() } : {}),
+          ...(typeof payload.goalId === "string" && payload.goalId.trim() ? { goal_id: payload.goalId.trim() } : {}),
+        }),
+      }).catch(() => null);
+      if (response?.ok) {
+        await fetchBootstrapSnapshot(activeSessionId, { follow: false });
+      } else {
+        emitHostMessage({
+          type: "operation/status",
+          payload: { tone: "error", message: activeBridgeCopy().unsupportedActionInBrowser },
+        });
+      }
+      return;
+    }
+
     if (commandId === trainerCommands.searchResources) {
       const operationId = String(payload.__trainerResourceOperationId ?? payload.requestId ?? `search-${Date.now()}`);
       const query = String(payload.query ?? "").trim();
-      // The webview holds a search open until a status carrying this marker
-      // settles it, so every outcome has to answer. A search that never ran
-      // is a failed search, not a silent one.
       const emitSearchStatus = (tone: "success" | "error", message: string) => {
         emitHostMessage({
           type: "operation/status",
@@ -1540,6 +1637,234 @@ export function createChromeSidePanelTransport(
         payload: { resourceSearch },
       });
       emitSearchStatus("success", "OK");
+      return;
+    }
+
+    if (commandId === trainerCommands.uploadResource) {
+      const operationId =
+        typeof payload.__trainerResourceOperationId === "string"
+          ? payload.__trainerResourceOperationId
+          : undefined;
+      const inlineUploads = Array.isArray(payload.uploads) ? payload.uploads : [];
+      if (inlineUploads.length > 0) {
+        const { auth } = await loadPairedAuth(true);
+        if (!auth) {
+          emitResourceOperationResult("upload", operationId, false, activeBridgeCopy().notConnected);
+          return;
+        }
+        const response = await doFetch(`${auth.baseUrl}/browser/chat/resource/upload`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${auth.credential}`,
+          },
+          body: JSON.stringify({
+            ...(activeSessionId ? { session_id: activeSessionId } : {}),
+            uploads: inlineUploads,
+          }),
+        }).catch(() => null);
+        if (response?.ok) {
+          await fetchBootstrapSnapshot(activeSessionId, { follow: false });
+          emitResourceOperationResult("upload", operationId, true, "Saved");
+        } else {
+          emitResourceOperationResult("upload", operationId, false, "Save failed");
+        }
+        return;
+      }
+      const captureOutcome = await sendToRuntime({ type: "trainer:capture-tab" });
+      await fetchBootstrapSnapshot(activeSessionId);
+      const ok =
+        captureOutcome.status === "ok" ||
+        captureOutcome.status === "duplicated" ||
+        captureOutcome.status === "queued";
+      emitResourceOperationResult(
+        "upload",
+        operationId,
+        ok,
+        String(captureOutcome.message ?? (ok ? "Captured" : "Capture failed")),
+      );
+      return;
+    }
+
+    if (commandId === trainerCommands.saveResearchBrief) {
+      const operationId =
+        typeof payload.__trainerResourceOperationId === "string"
+          ? payload.__trainerResourceOperationId
+          : undefined;
+      const { auth } = await loadPairedAuth(true);
+      if (!auth) {
+        emitResourceOperationResult("save-research-brief", operationId, false, activeBridgeCopy().notConnected);
+        return;
+      }
+      const response = await doFetch(`${auth.baseUrl}/browser/chat/resource/research-brief/draft`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${auth.credential}`,
+        },
+        body: JSON.stringify({
+          researchGoal: String(payload.researchGoal ?? payload.research_goal ?? ""),
+          reply: String(payload.reply ?? ""),
+          resourceIds: Array.isArray(payload.resourceIds) ? payload.resourceIds : [],
+          responseLanguage: language,
+          save: true,
+        }),
+      }).catch(() => null);
+      if (response?.ok) {
+        await fetchBootstrapSnapshot(activeSessionId, { follow: false });
+        emitResourceOperationResult("save-research-brief", operationId, true, "OK");
+      } else {
+        emitResourceOperationResult("save-research-brief", operationId, false, "Brief save failed");
+      }
+      return;
+    }
+
+    if (
+      commandId === trainerCommands.libraryFoldersList ||
+      commandId === trainerCommands.libraryFoldersCreate ||
+      commandId === trainerCommands.libraryFoldersRename ||
+      commandId === trainerCommands.libraryFoldersDelete
+    ) {
+      const operationId = String(payload.operationId || `folders-${Date.now()}`);
+      const { auth } = await loadPairedAuth(true);
+      if (!auth) {
+        answerLibraryFolders(operationId, false, activeBridgeCopy().notConnected);
+        return;
+      }
+      if (commandId === trainerCommands.libraryFoldersList) {
+        const res = await doFetch(`${auth.baseUrl}/browser/chat/library/groups`, {
+          headers: { Authorization: `Bearer ${auth.credential}` },
+          cache: "no-store",
+        }).catch(() => null);
+        if (!res?.ok) {
+          answerLibraryFolders(operationId, false, "Folder list failed");
+          return;
+        }
+        const tree = await res.json().catch(() => undefined);
+        answerLibraryFolders(operationId, true, "", tree);
+        return;
+      }
+      const method = commandId === trainerCommands.libraryFoldersDelete ? "DELETE" : "POST";
+      const route =
+        commandId === trainerCommands.libraryFoldersRename
+          ? "/browser/chat/library/groups/rename"
+          : "/browser/chat/library/groups";
+      const res = await doFetch(`${auth.baseUrl}${route}`, {
+        method,
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${auth.credential}`,
+        },
+        body: JSON.stringify({
+          ...(activeSessionId ? { session_id: activeSessionId } : {}),
+          path: String(payload.path ?? ""),
+          ...(commandId === trainerCommands.libraryFoldersRename
+            ? { new_path: String(payload.new_path ?? payload.newPath ?? "") }
+            : {}),
+        }),
+      }).catch(() => null);
+      if (!res?.ok) {
+        answerLibraryFolders(operationId, false, "Folder update failed");
+        return;
+      }
+      const listRes = await doFetch(`${auth.baseUrl}/browser/chat/library/groups`, {
+        headers: { Authorization: `Bearer ${auth.credential}` },
+        cache: "no-store",
+      }).catch(() => null);
+      const updatedTree = listRes?.ok ? await listRes.json().catch(() => undefined) : undefined;
+      if (commandId !== trainerCommands.libraryFoldersCreate) {
+        await fetchBootstrapSnapshot(activeSessionId, { follow: false });
+      }
+      answerLibraryFolders(operationId, true, "", updatedTree);
+      return;
+    }
+
+    if (commandId === trainerCommands.organizeResource) {
+      const operationId =
+        typeof payload.__trainerResourceOperationId === "string"
+          ? payload.__trainerResourceOperationId
+          : undefined;
+      const { auth } = await loadPairedAuth(true);
+      if (!auth) {
+        emitResourceOperationResult("organize", operationId, false, activeBridgeCopy().notConnected);
+        return;
+      }
+      const response = await doFetch(`${auth.baseUrl}/browser/chat/resource/organize`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${auth.credential}`,
+        },
+        body: JSON.stringify({
+          ...(activeSessionId ? { session_id: activeSessionId } : {}),
+          resource_id: String(payload.resource_id ?? payload.resourceId ?? ""),
+          action: String(payload.action ?? ""),
+          ...(typeof payload.title === "string" ? { title: payload.title } : {}),
+          ...(Array.isArray(payload.tags) ? { tags: payload.tags } : {}),
+          ...(typeof payload.group === "string" ? { group: payload.group } : {}),
+        }),
+      }).catch(() => null);
+      if (response?.ok) {
+        await fetchBootstrapSnapshot(activeSessionId, { follow: false });
+        emitResourceOperationResult("organize", operationId, true, "OK");
+      } else {
+        emitResourceOperationResult("organize", operationId, false, "Organize failed");
+      }
+      return;
+    }
+
+    if (commandId === trainerCommands.deleteResource || commandId === trainerCommands.restoreResource) {
+      const isDelete = commandId === trainerCommands.deleteResource;
+      const opKind = isDelete ? "delete" : "restore";
+      const operationId =
+        typeof payload.__trainerResourceOperationId === "string"
+          ? payload.__trainerResourceOperationId
+          : undefined;
+      const { auth } = await loadPairedAuth(true);
+      if (!auth) {
+        emitResourceOperationResult(opKind, operationId, false, activeBridgeCopy().notConnected);
+        return;
+      }
+      const ids = Array.isArray(payload.resourceIds)
+        ? payload.resourceIds.map((item) => String(item).trim()).filter(Boolean)
+        : payload.resourceId
+          ? [String(payload.resourceId).trim()]
+          : [];
+      let allOk = ids.length > 0;
+      for (const id of ids) {
+        const res = await doFetch(
+          `${auth.baseUrl}/browser/chat/resource/${isDelete ? "delete" : "restore"}`,
+          {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              Authorization: `Bearer ${auth.credential}`,
+            },
+            body: JSON.stringify({
+              ...(activeSessionId ? { session_id: activeSessionId } : {}),
+              resource_id: id,
+            }),
+          },
+        ).catch(() => null);
+        if (!res?.ok) {
+          allOk = false;
+        }
+      }
+      await fetchBootstrapSnapshot(activeSessionId, { follow: false });
+      emitResourceOperationResult(opKind, operationId, allOk, allOk ? "OK" : "Failed");
+      return;
+    }
+
+    if (commandId === trainerCommands.refreshResourceTrash) {
+      const { auth } = await loadPairedAuth(true);
+      if (!auth) {
+        emitHostMessage({
+          type: "operation/status",
+          payload: { tone: "error", message: activeBridgeCopy().notConnected },
+        });
+        return;
+      }
+      await fetchBootstrapSnapshot(activeSessionId, { follow: false });
       return;
     }
 
@@ -1611,8 +1936,6 @@ export function createChromeSidePanelTransport(
       return;
     }
 
-    // No browser implementation exists for this command. The webview reads
-    // silence as "still pending", so the honest answer is an explicit failure.
     emitUnsupportedCommandStatus(commandId);
   };
 
@@ -1640,6 +1963,20 @@ export function createChromeSidePanelTransport(
         return;
       case "ui/openInVsCode": {
         await openInVsCode((action as { payload?: { target?: string } }).payload?.target ?? "coach");
+        return;
+      }
+      case "workspace/openFile": {
+        const filePayload = (action as { payload?: { path?: string; line?: number } }).payload;
+        const rawPath = String(filePayload?.path ?? "").trim().replace(/^\/+/, "");
+        if (rawPath) {
+          const params = new URLSearchParams({ file: rawPath });
+          if (typeof filePayload?.line === "number" && filePayload.line >= 1) {
+            params.set("line", String(Math.floor(filePayload.line)));
+          }
+          await openInVsCode(`coach?${params.toString()}`);
+        } else {
+          await openInVsCode("coach");
+        }
         return;
       }
       case "ui/dismissPageSelection": {
@@ -1688,8 +2025,6 @@ export function createChromeSidePanelTransport(
         return;
       }
       default:
-        // Receipts and diagnostics need no answer; a request this transport
-        // has no handler for does, so it fails out loud instead of vanishing.
         if (UNANSWERED_ACTION_TYPES.has(action.type)) {
           return;
         }
@@ -1756,9 +2091,6 @@ export function createChromeSidePanelTransport(
       ) => {
         if (areaName !== "local") return;
         if (changes[PENDING_QUESTION_KEY]?.newValue) {
-          // "Ask Trainer" on a page while this panel is open: nothing reopens
-          // the panel, so nothing would take the staged question into the
-          // composer. The bootstrap does, exactly as it does on a panel open.
           if (typeof document === "undefined" || document.visibilityState === "visible") {
             void fetchBootstrapSnapshot(undefined, { follow: false });
           }

@@ -341,18 +341,115 @@ async def _workspace_module_map(context: ToolContext) -> dict[str, Any]:
     }
 
 
+def _snapshot_symbol_lookup(
+    context: ToolContext,
+    name: str,
+    file_hint: str,
+) -> dict[str, Any] | None:
+    from .registry_core import (
+        _normalize_workspace_relpath,
+        _workspace_file_snapshot,
+        extra_current_file,
+    )
+
+    snapshot = _workspace_file_snapshot(context)
+    candidates: list[tuple[str, str]] = []
+    contents = snapshot.get("contents")
+    if isinstance(contents, dict):
+        for rel, record in contents.items():
+            if isinstance(record, dict) and str(record.get("content") or ""):
+                candidates.append((_normalize_workspace_relpath(str(rel)), str(record.get("content") or "")))
+    current = extra_current_file(context)
+    if current is not None:
+        cur_path = _normalize_workspace_relpath(str(current.get("path") or ""))
+        cur_body = str(current.get("content") or current.get("content_excerpt") or "")
+        if cur_path and cur_body and not any(p == cur_path or cur_path.endswith("/" + p) for p, _ in candidates):
+            candidates.append((cur_path, cur_body))
+    if not candidates:
+        return None
+    escaped = re.escape(name)
+    decl_re = re.compile(
+        rf"^\s*(?:export\s+)?(?:async\s+)?(?:def|class|function|const|let|var|interface|type|enum|struct|fn)\s+({escaped}\w*)\b"
+    )
+    matches: list[dict[str, Any]] = []
+    for rel_path, body in candidates:
+        if file_hint and file_hint not in rel_path.lower():
+            continue
+        lines = body.splitlines()
+        for idx, line_text in enumerate(lines, start=1):
+            m = decl_re.match(line_text)
+            if m:
+                matched_name = m.group(1)
+                start = max(0, idx - 9)
+                end = min(len(lines), idx + 31)
+                matches.append(
+                    {
+                        "name": matched_name,
+                        "exact": matched_name == name,
+                        "path": rel_path,
+                        "line": idx,
+                        "excerpt": "\n".join(lines[start:end])[:2000],
+                    }
+                )
+    if not matches:
+        return None
+    matches.sort(key=lambda item: (not bool(item["exact"]), str(item["path"]), int(item["line"])))
+    best = matches[0]
+    return {
+        "ok": True,
+        "symbol": str(best["name"]),
+        "kind": "declaration",
+        "path": str(best["path"]),
+        "line": int(best["line"]),
+        "excerpt": str(best["excerpt"]) or None,
+        "excerpt_available": bool(best["excerpt"]),
+        "source": "workspace_snapshot",
+        "additional_matches": [
+            {"path": m["path"], "line": m["line"], "kind": "declaration"}
+            for m in matches[1:4]
+        ],
+    }
+
+
 async def _handle_read_project_symbol(context: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
-    """项目问答: locate one symbol in the imported repo and return its source excerpt."""
+    """项目问答: locate one symbol in the imported repo (or open workspace) and return its source excerpt."""
+    from .registry_core import _resolve_workspace_root
 
     name = str(args.get("name") or args.get("symbol") or "").strip()
     if not name:
         return {"ok": False, "error": "missing_name", "detail": "read_project_symbol requires the symbol name."}
     file_hint = str(args.get("file") or "").strip().lower()
     resolved = _resolve_project_resource(context, args)
-    if not resolved.get("ok"):
+    source_root: Path | None = None
+    resource_id_str: str | None = None
+    project_label = "workspace"
+    payload: dict[str, Any] | None = None
+    if resolved.get("ok"):
+        resource = resolved["resource"]
+        raw_payload = resolved.get("payload")
+        payload = raw_payload if isinstance(raw_payload, dict) else None
+        source_root = Path(str(getattr(resource, "source", "") or ""))
+        resource_id_str = str(resource.id)
+        project_label = str(getattr(resource, "name", "project") or "project")
+    else:
+        named_one = str(args.get("resource_id") or args.get("project") or "").strip()
+        if resolved.get("error") in {"no_project_imported", "service_unavailable"} and not named_one:
+            ws_root = _resolve_workspace_root(context)
+            if ws_root is not None:
+                try:
+                    from ...project.symbols import build_repo_index
+
+                    payload = build_repo_index(ws_root).to_payload()
+                    source_root = ws_root
+                    project_label = ws_root.name or "workspace"
+                except (OSError, ValueError, RuntimeError):
+                    payload = None
+            if payload is None:
+                snap_hit = _snapshot_symbol_lookup(context, name, file_hint)
+                if snap_hit is not None:
+                    return snap_hit
+    if payload is None or source_root is None:
         return resolved
-    resource = resolved["resource"]
-    payload = resolved["payload"]
     symbols = [s for s in (payload.get("symbols", []) or []) if isinstance(s, dict)]
 
     matches = [s for s in symbols if str(s.get("name", "")) == name]
@@ -371,13 +468,12 @@ async def _handle_read_project_symbol(context: ToolContext, args: dict[str, Any]
         return {
             "ok": False,
             "error": "symbol_not_found",
-            "detail": f"Symbol {name!r} not found in {getattr(resource, 'name', 'project')}.",
+            "detail": f"Symbol {name!r} not found in {project_label}.",
             "suggestions": close,
         }
 
     match = matches[0]
-    source = Path(str(getattr(resource, "source", "") or ""))
-    symbol_path = source / str(match.get("path", ""))
+    symbol_path = source_root / str(match.get("path", ""))
     line = int(match.get("line", 1) or 1)
     excerpt = ""
     try:
@@ -397,9 +493,9 @@ async def _handle_read_project_symbol(context: ToolContext, args: dict[str, Any]
         "excerpt": excerpt or None,
         "excerpt_available": bool(excerpt),
         "commit_sha": str(payload.get("commit_sha") or "") or None,
-        "resource_id": str(resource.id),
+        "resource_id": resource_id_str,
         "additional_matches": [
-            {"path": s.get("path"), "line": s.get("line"), "kind": s.get("kind")}
+            {"path": s.get("path"), "line": s["line"], "kind": s.get("kind")}
             for s in matches[1:4]
         ],
     }
@@ -407,12 +503,26 @@ async def _handle_read_project_symbol(context: ToolContext, args: dict[str, Any]
 
 async def _handle_analyze_project_impact(context: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
     """项目问答: 改动影响面 — changed symbols → affected callers (deterministic)."""
+    from .registry_core import _resolve_workspace_root
 
     resolved = _resolve_project_resource(context, args)
-    if not resolved.get("ok"):
-        return resolved
-    resource = resolved["resource"]
-    source = Path(str(getattr(resource, "source", "") or ""))
+    source: Path | None = None
+    project_name = ""
+    resource_id_str: str | None = None
+    if resolved.get("ok"):
+        resource = resolved["resource"]
+        source = Path(str(getattr(resource, "source", "") or ""))
+        project_name = str(getattr(resource, "name", "") or "")
+        resource_id_str = str(resource.id)
+    else:
+        named_one = str(args.get("resource_id") or args.get("project") or "").strip()
+        if resolved.get("error") in {"no_project_imported", "service_unavailable"} and not named_one:
+            ws_root = _resolve_workspace_root(context)
+            if ws_root is not None:
+                source = ws_root
+                project_name = ws_root.name or "workspace"
+        if source is None:
+            return resolved
     if not source.is_dir():
         return {"ok": False, "error": "repo_missing", "detail": f"Project directory is missing: {source}"}
     since = str(args.get("since") or "").strip()
@@ -434,8 +544,8 @@ async def _handle_analyze_project_impact(context: ToolContext, args: dict[str, A
     payload = impact.to_payload()
     return {
         "ok": True,
-        "project": str(getattr(resource, "name", "") or ""),
-        "resource_id": str(resource.id),
+        "project": project_name,
+        "resource_id": resource_id_str,
         "callgraph": graph.to_payload(limit=40),
         **payload,
     }

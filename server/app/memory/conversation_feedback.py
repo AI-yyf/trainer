@@ -7,9 +7,16 @@ from collections.abc import Sequence
 from typing import Literal
 
 from ..core.models import ChatMessage
-from ..llm.conversation_scope import composer_conversation_scope
 
 ExplanationFeedback = Literal["too_hard", "too_simple"]
+
+
+def _feedback_destination_scope(active_view: object) -> str:
+    view = str(active_view or "").strip().lower()
+    if view == "resources":
+        return "resources"
+    return "coach"
+
 
 _HARD = re.compile(
     r"^(?:你(?:这次|刚才|上次)?(?:的)?(?:讲解|解释|回答)(?:得)?|"
@@ -53,10 +60,10 @@ def explanation_feedback(
     else:
         return None
 
-    scope = composer_conversation_scope(active_view)
+    scope = _feedback_destination_scope(active_view)
     reply_id = ""
     for entry in reversed(messages[:-1]):
-        if composer_conversation_scope(entry.metadata.get("active_view")) != scope:
+        if _feedback_destination_scope(entry.metadata.get("active_view")) != scope:
             continue
         if not entry.content.strip():
             continue

@@ -1,36 +1,59 @@
 /* Canonical template grammar: theme tokens, flat surfaces, one dominant action. */
 .app-shell-header {
   flex: none;
-  padding: 4px var(--trainer-gutter) 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  padding: 4px var(--trainer-gutter);
+  border-bottom: 1px solid color-mix(in srgb, var(--line) 42%, transparent);
   position: relative;
 }
-/* While the learning drawer is open, the header utilities (learning toggle,
-   history, Settings) stay above its backdrop: a modal sheet that also swallows
-   the gear stranded the learner with no way out except the close button. The
-   elevation is scoped to the learning overlay — a global raise would also
-   cover the composer menu's outside-click target at the top of the shell. */
 .trainer-shell:has(.app-shell-overlay[data-overlay="learning"]) .app-shell-header {
   z-index: 11;
 }
 .app-shell-header__identity {
   display: flex;
   align-items: center;
-  gap: 8px;
-  min-height: 32px;
+  gap: 6px;
+  flex: 0 1 auto;
+  min-height: 28px;
   min-width: 0;
-  color: var(--fg-muted);
+  max-width: 42%;
+  color: var(--fg-1);
   font-size: var(--trainer-font-xs);
+}
+.app-shell-header__project-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+  min-height: 26px;
+  padding: 2px 7px;
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--bg-1) 70%, transparent);
+}
+.app-shell-header__project-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--success) 72%, var(--fg-0));
 }
 .app-shell-header__context {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  color: var(--fg-1);
+  font-weight: 500;
 }
-.app-shell-header__utilities { display: flex; gap: 2px; margin-inline-start: auto; }
-/* Browser side panel: the target project in place of the static context label.
-   One quiet chip — a reachability dot, the name, and a caret; the popover
-   under it names what is wrong before it lists the windows to switch to. */
-.side-panel-project { position: relative; min-width: 0; max-width: 60%; }
+.app-shell-header__utilities { display: inline-flex; align-items: center; gap: 2px; margin-inline-start: auto; flex: none; }
+.side-panel-project { position: relative; min-width: 0; max-width: 100%; }
+@container trainer (max-width: 280px) {
+  .app-shell-header { flex-wrap: wrap; row-gap: 4px; }
+  .app-shell-header__identity { max-width: 56%; }
+}
 /* Every direct child of the shell is its own layer at the same height, so
    the body would cover a list opening from the header. While the project
    list is open the header stands above it. */
@@ -154,8 +177,8 @@
 .app-shell-header__utility {
   display: grid;
   place-items: center;
-  width: 30px;
-  height: 30px;
+  width: 28px;
+  height: 28px;
   padding: 0;
   border: 0;
   border-radius: 7px;
@@ -233,26 +256,22 @@
    owns everything under the header. The composer is not rendered while it is
    open, so the sheet covers the whole reading area. */
 .app-shell-overlay[data-overlay="learning"] {
-  /* The drawer lives inside the content area, so it covers exactly the space
-     under the header — no hardcoded header height, no overlap with the
-     navigation row it was opened from. */
   position: absolute;
   inset: 0;
   z-index: 10;
 }
 .app-shell-overlay[data-overlay="learning"] .app-shell-overlay__backdrop {
-  /* Opaque: the sheet covers the conversation and the composer together, and
-     a translucent backdrop would let the input box ghost through. */
-  background: var(--bg-0);
+  background: color-mix(in srgb, var(--bg-0) 78%, transparent);
+  backdrop-filter: blur(6px);
 }
 .app-shell-overlay[data-overlay="learning"] .app-shell-overlay__panel {
-  inset: 8px;
-  max-height: none;
+  inset: 6px 8px 6px;
+  max-height: calc(100% - 12px);
   overflow-y: auto;
-  padding: 12px var(--trainer-gutter) 18px;
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  background: var(--bg-0);
+  padding: 12px var(--trainer-gutter) 16px;
+  border: 1px solid color-mix(in srgb, var(--line) 72%, transparent);
+  border-radius: 14px;
+  background: var(--bg-1);
   box-shadow: var(--shadow-md);
 }
 .inline-practice-slot {

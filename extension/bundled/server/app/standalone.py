@@ -411,18 +411,77 @@ def format_banner(summary: dict[str, Any], host: str, port: int, displaced_from:
     return "\n".join(lines)
 
 
+def acquire_standalone_lock(data_dir: Path) -> Any:
+    """Acquire a non-blocking single-instance advisory lock for ``data_dir``."""
+    data_dir.mkdir(parents=True, exist_ok=True)
+    lock_path = data_dir / "standalone.lock"
+    handle = lock_path.open("a+", encoding="utf-8")
+    try:
+        if os.name == "nt":
+            import msvcrt
+
+            handle.seek(0)
+            if lock_path.stat().st_size == 0:
+                handle.write("0")
+                handle.flush()
+                handle.seek(0)
+            msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError as exc:
+        handle.close()
+        raise SystemExit(
+            f"Another Trainer standalone sidecar is already using {data_dir}. "
+            "Close the other process or pass a different --root."
+        ) from exc
+    handle.seek(0)
+    handle.truncate()
+    handle.write(f"{os.getpid()}\n")
+    handle.flush()
+    return handle
+
+
+def release_standalone_lock(handle: Any) -> None:
+    if handle is None:
+        return
+    try:
+        if os.name == "nt":
+            import msvcrt
+
+            handle.seek(0)
+            msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+    except OSError:
+        pass
+    finally:
+        try:
+            handle.close()
+        except OSError:
+            pass
+
+
 def main(argv: list[str] | None = None) -> int:
     import uvicorn
 
     options = parse_args(argv)
-    port, displaced_from = resolve_port(options.host, options.port)
-    options = replace(options, port=port)
-    app = prepare_standalone(options)
-    print(
-        format_banner(app.state.standalone, options.host, options.port, displaced_from),
-        flush=True,
-    )
-    uvicorn.run(app, host=options.host, port=options.port, log_level="warning")
+    lock_handle = acquire_standalone_lock(standalone_data_dir(options.root))
+    try:
+        port, displaced_from = resolve_port(options.host, options.port)
+        options = replace(options, port=port)
+        app = prepare_standalone(options)
+        app.state.standalone_lock = lock_handle
+        print(
+            format_banner(app.state.standalone, options.host, options.port, displaced_from),
+            flush=True,
+        )
+        uvicorn.run(app, host=options.host, port=options.port, log_level="warning")
+    finally:
+        release_standalone_lock(lock_handle)
     return 0
 
 

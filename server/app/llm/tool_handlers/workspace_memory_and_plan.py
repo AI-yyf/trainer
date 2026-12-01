@@ -1542,28 +1542,74 @@ async def _handle_run_diagnostics(context: ToolContext, args: dict[str, Any]) ->
     """Quick static checks against a file: byte count, line count, simple
     structural lints. This is intentionally conservative — we never execute
     user code; we just give the agent grounded facts about the file."""
+    from .registry_core import extra_current_file
+
     path_raw = str(args.get("path") or "").strip()
     if not path_raw:
         return {"ok": False, "error": "missing_path"}
     root = _resolve_workspace_root(context)
-    if root is None:
-        return {
-            "ok": False,
-            "error": "workspace_root_required",
-            "detail": "No workspace root is configured for diagnostics.",
-        }
-    target = _safe_path_under(root, path_raw)
-    if target is None or not target.is_file():
-        return {"ok": False, "error": "not_found", "detail": f"{path_raw!r} is not a readable file."}
-    try:
-        text = target.read_text(encoding="utf-8", errors="replace")
-    except Exception as exc:
-        logger.debug("Suppressed exception in workspace_memory_and_plan: %s", exc)
-        return {"ok": False, "error": exc.__class__.__name__, "detail": str(exc)}
-    suffix = target.suffix.lower()
-    language = next((lang for lang, exts in _LANGUAGE_HINTS.items() if suffix in exts), None)
+    text: str | None = None
+    resolved_relpath = path_raw
+    language: str | None = None
+    source = "workspace_disk"
+    if root is not None:
+        target = _safe_path_under(root, path_raw)
+        if target is not None and target.is_file():
+            try:
+                text = target.read_text(encoding="utf-8", errors="replace")
+                resolved_relpath = str(target.relative_to(root)).replace("\\", "/")
+                suffix = target.suffix.lower()
+                language = next((lang for lang, exts in _LANGUAGE_HINTS.items() if suffix in exts), None)
+            except Exception as exc:
+                logger.debug("Suppressed exception in workspace_memory_and_plan: %s", exc)
+                return {"ok": False, "error": exc.__class__.__name__, "detail": str(exc)}
+    if text is None:
+        record = _snapshot_file_record(context, path_raw)
+        if record is not None:
+            text = str(record.get("content") or "")
+            resolved_relpath = str(record.get("path") or path_raw)
+            suffix = Path(resolved_relpath).suffix.lower()
+            language = (
+                str(record.get("language_id") or "").strip()
+                or next((lang for lang, exts in _LANGUAGE_HINTS.items() if suffix in exts), None)
+            )
+            source = "workspace_snapshot"
+        elif root is None:
+            if _snapshot_file_listed(context, path_raw):
+                relative = _normalize_workspace_relpath(path_raw)
+                remember = getattr(context.runtime, "remember_requested_workspace_file", None) if context.runtime is not None else None
+                if callable(remember):
+                    remember(context.workspace_id, relative)
+                return {
+                    "ok": False,
+                    "error": "snapshot_content_unavailable",
+                    "listed": True,
+                    "path": relative,
+                    "detail": f"Path {path_raw!r} is listed in the remote workspace snapshot, but its body was not attached on this turn.",
+                }
+            return {
+                "ok": False,
+                "error": "workspace_root_required",
+                "detail": "No workspace root is configured for diagnostics.",
+            }
+        else:
+            return {"ok": False, "error": "not_found", "detail": f"{path_raw!r} is not a readable file."}
     line_count = text.count("\n") + (0 if text.endswith("\n") or text == "" else 1)
     findings: list[dict[str, Any]] = []
+    current = extra_current_file(context)
+    if current is not None:
+        current_path = _normalize_workspace_relpath(str(current.get("path") or ""))
+        if current_path and (
+            current_path == resolved_relpath
+            or current_path.endswith("/" + resolved_relpath)
+            or resolved_relpath.endswith("/" + current_path)
+        ):
+            raw_diags = current.get("diagnostics")
+            if isinstance(raw_diags, list):
+                for diag in raw_diags[:12]:
+                    diag_text = str(diag or "").strip()
+                    if diag_text:
+                        findings.append({"kind": "ide_diagnostic", "detail": diag_text})
     # Trailing whitespace
     trailing_ws = sum(1 for line in text.splitlines() if line != line.rstrip())
     if trailing_ws:
@@ -1581,10 +1627,11 @@ async def _handle_run_diagnostics(context: ToolContext, args: dict[str, Any]) ->
         findings.append({"kind": "style", "detail": f"{len(long_lines)} lines longer than 120 chars"})
     return {
         "ok": True,
-        "path": str(target.relative_to(root)) if root is not None else str(target),
+        "path": resolved_relpath,
         "language": language,
         "line_count": line_count,
         "byte_size": len(text.encode("utf-8", errors="replace")),
+        "source": source,
         "findings": findings,
     }
 

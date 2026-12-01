@@ -372,6 +372,22 @@ export type RemoteVerificationStatus = {
   error?: string;
 };
 
+export type RemoteSnapshotOptions = {
+  pattern?: string;
+  exclude?: string;
+  list_limit?: number;
+  content_file_limit?: number;
+  content_char_limit?: number;
+  per_file_char_limit?: number;
+  extra_uris?: string[];
+  active_uri?: string;
+};
+
+export type RemoteSnapshotResult = {
+  files: Array<{ uri: string; size: number }>;
+  contents: Array<{ uri: string; content: string }>;
+};
+
 export type RemoteCompanionOperation =
   | "capabilities"
   | "stat"
@@ -382,6 +398,7 @@ export type RemoteCompanionOperation =
   | "hash_artifact"
   | "diagnostics"
   | "environment"
+  | "snapshot"
   | "verify_start"
   | "verify_status"
   | "verify_cancel";
@@ -392,6 +409,7 @@ export type RemoteCompanionRequest = {
   operation: RemoteCompanionOperation;
   uri?: string;
   query?: RemoteSearchRequest;
+  snapshot_options?: RemoteSnapshotOptions;
   spec?: RemoteProcessSpec;
   session_id?: string;
   stdout_offset?: number;
@@ -416,6 +434,7 @@ export type RemoteCompanionResponse = {
   artifact_hash?: string;
   diagnostics?: RemoteDiagnostic[];
   environment?: RemoteEnvironment;
+  snapshot?: RemoteSnapshotResult;
   /** verify_start: the session handle. */
   verification_session?: RemoteVerificationSessionRef;
   /** verify_status: incremental output + forward-only state. */

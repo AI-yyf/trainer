@@ -421,11 +421,14 @@ class PedagogyAndEvaluationDomainMixin(RouterDomainBase):
             active_thread_scenario = str(active_thread.get("scenario") or "").strip()
         else:
             active_thread_scenario = str(getattr(active_thread, "scenario", "") or "").strip()
-        if resolved_scenario == "general":
+        if resolved_scenario == "general" or not active_thread_scenario:
             return True
-        if not active_thread_scenario:
+        if active_thread_scenario == resolved_scenario:
             return True
-        return active_thread_scenario == resolved_scenario
+        guided_domain_packs = {"remote_workspace", "debug_loop", "function_guidance"}
+        if resolved_scenario in guided_domain_packs or active_thread_scenario in guided_domain_packs:
+            return False
+        return True
 
     def active_view_coaching_lane_override(self, 
         *,
@@ -553,14 +556,10 @@ class PedagogyAndEvaluationDomainMixin(RouterDomainBase):
             return False
         if self.active_view_owns_turn_lane(active_view):
             return False
-        if resolved_scenario != "general" or message is None:
-            return self.should_preserve_active_thread_for_scenario(
-                resolved_scenario,
-                active_thread,
-            )
-        if active_thread is None:
-            return False
-        return self.message_keeps_existing_thread(message)
+        return self.should_preserve_active_thread_for_scenario(
+            resolved_scenario,
+            active_thread,
+        )
 
     def should_preserve_relationship_continuity_for_turn(self, 
         memory,

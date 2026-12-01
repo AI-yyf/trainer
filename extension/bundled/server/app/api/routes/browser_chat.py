@@ -7,13 +7,14 @@ narrow, bearer-authenticated proxy:
 
 - every request is scoped to the credential's workspace;
 - every proxied body is rebuilt from a per-route *allowlist*: the browser can
-  send a message or answer a practice, and nothing else it sends reaches
-  ``/session/*`` — no provider overrides or API keys, no ``intent``, no
-  current-file content, no workspace path or file snapshot. A paired browser
-  therefore cannot choose what the coach reads, where the workspace root
-  points, or whether the evaluator runs;
-- the proxy calls the existing ``/session/*`` routes in-process, so the coaching
-  pipeline is shared rather than duplicated.
+  send a message, ground on workspace library resources, manage library items,
+  or answer a practice, and nothing else it sends reaches ``/session/*`` — no
+  provider overrides or API keys, no ``intent``, no current-file content, no
+  workspace path or file snapshot. A paired browser therefore cannot choose
+  what local disk files the coach reads, where the workspace root points, or
+  whether the evaluator runs;
+- the proxy calls the existing sidecar routes in-process, so the coaching and
+  library pipelines are shared rather than duplicated.
 """
 
 from __future__ import annotations
@@ -63,7 +64,11 @@ _MAX_NESTING_DEPTH = 4
 _MAX_LIST_ITEMS = 50
 _MAX_STRING_CHARS = 8_000
 _LANGUAGE_TAG_RE = re.compile(r"^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$")
+_SAFE_RESOURCE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:@+-]{0,127}$")
 _PAGE_CONTEXT_LIMITS = {"url": 2048, "title": 160, "selection": 1200}
+_ALLOWED_RESOURCE_MODES = frozenset({"locate", "analyze", "download", "organize", "cards"})
+_ALLOWED_ANSWER_MODES = frozenset({"auto", "guided", "direct"})
+_ALLOWED_IMAGE_MIMES = frozenset({"image/png", "image/jpeg", "image/jpg", "image/webp", "image/gif"})
 
 # Exactly what the side panel sends on each lane route. Anything else in the
 # request body is dropped before it can reach the shared coaching routes.
@@ -113,10 +118,31 @@ _TRAINING_FIELDS: dict[str, tuple[str, ...]] = {
     ),
 }
 
-
-
 _RESOURCE_SEARCH_FIELDS = ("session_id", "query", "top_k", "trust_state", "index_state")
 _SESSION_FORK_FIELDS = ("session_id", "anchor_message_id")
+_GOAL_ACTION_FIELDS = ("session_id", "action", "title", "goal_id")
+_GENERATE_CARD_FIELDS = (
+    "session_id",
+    "source",
+    "card_type",
+    "submode",
+    "prompt",
+    "context_hint",
+    "focus_area",
+    "resource_id",
+    "response_language",
+    "request_id",
+)
+_CARD_STATUS_FIELDS = (
+    "card_id",
+    "new_status",
+    "reason",
+    "request_id",
+    "idempotency_key",
+    "revision",
+)
+_RESOURCE_ORGANIZE_FIELDS = ("session_id", "resource_id", "action", "title", "tags", "group")
+_RESOURCE_ID_ONLY_FIELDS = ("session_id", "resource_id")
 
 
 def _redacted_workspace_provider(runtime: TrainerRuntime, workspace_id: str) -> dict[str, Any]:
@@ -249,12 +275,101 @@ def _clean_page_context(value: Any) -> dict[str, str] | None:
     return context or None
 
 
+def _clean_safe_resource_ids(raw: Any, *, limit: int = 12) -> list[str]:
+    if not isinstance(raw, list):
+        return []
+    cleaned: list[str] = []
+    seen: set[str] = set()
+    for item in raw:
+        if not isinstance(item, str):
+            continue
+        candidate = item.strip()
+        if _SAFE_RESOURCE_ID_RE.match(candidate) and candidate not in seen:
+            seen.add(candidate)
+            cleaned.append(candidate)
+        if len(cleaned) >= limit:
+            break
+    return cleaned
+
+
+def _apply_browser_coaching_fields(payload: dict[str, Any], body: dict[str, Any]) -> None:
+    """Attach strictly validated coaching & library-grounding fields onto a
+    browser chat message without permitting ``review`` evaluator execution or
+    local filesystem references."""
+    raw_ids = body.get("resource_ids") if "resource_ids" in body else body.get("resourceIds")
+    resource_ids = _clean_safe_resource_ids(raw_ids)
+    if resource_ids:
+        payload["resource_ids"] = resource_ids
+
+    raw_intent = (
+        body.get("resource_composer_intent")
+        if "resource_composer_intent" in body
+        else body.get("resourceComposerIntent")
+    )
+    if isinstance(raw_intent, dict):
+        mode = str(raw_intent.get("mode") or "").strip().lower()
+        if mode in _ALLOWED_RESOURCE_MODES:
+            intent_ids = _clean_safe_resource_ids(
+                raw_intent.get("resource_ids")
+                if "resource_ids" in raw_intent
+                else raw_intent.get("resourceIds")
+            )
+            payload["resource_composer_intent"] = {
+                "mode": mode,
+                **({"resource_ids": intent_ids} if intent_ids else {}),
+            }
+
+    if "resource_ids" in payload or "resource_composer_intent" in payload:
+        payload["active_view"] = "resources"
+
+    raw_answer_mode = str(body.get("answer_mode") or body.get("answerMode") or "").strip().lower()
+    if raw_answer_mode in _ALLOWED_ANSWER_MODES:
+        payload["answer_mode"] = raw_answer_mode
+
+    if body.get("goal_mode") is True or body.get("goalMode") is True:
+        payload["goal_mode"] = True
+        goal_text = str(body.get("goal_text") or body.get("goalText") or "").strip()[:300]
+        if goal_text:
+            payload["goal_text"] = goal_text
+
+    if body.get("closed_book_assessment") is True or body.get("closedBookAssessment") is True:
+        payload["closed_book_assessment"] = True
+    if body.get("assessment_revealed_answer") is True or body.get("assessmentRevealedAnswer") is True:
+        payload["assessment_revealed_answer"] = True
+
+    raw_attachments = body.get("attachments")
+    if isinstance(raw_attachments, list) and raw_attachments:
+        cleaned_attachments: list[dict[str, str]] = []
+        for idx, item in enumerate(raw_attachments[:4]):
+            if not isinstance(item, dict):
+                continue
+            kind = str(item.get("kind") or "").strip().lower()
+            mime_type = str(item.get("mime_type") or item.get("mimeType") or "").strip().lower()
+            data_b64 = str(item.get("data_base64") or item.get("dataBase64") or "").strip()
+            if kind != "image" or mime_type not in _ALLOWED_IMAGE_MIMES or not data_b64:
+                continue
+            if len(data_b64) > 240_000:
+                continue
+            att: dict[str, str] = {
+                "id": str(item.get("id") or f"img-{idx + 1}").strip()[:64],
+                "kind": "image",
+                "mime_type": mime_type,
+                "data_base64": data_b64,
+            }
+            name = str(item.get("name") or "").strip()[:120]
+            if name:
+                att["name"] = name
+            cleaned_attachments.append(att)
+        if cleaned_attachments:
+            payload["attachments"] = cleaned_attachments
+
+
 def _normalize_message_payload(payload: dict[str, Any]) -> dict[str, Any]:
     """Type-check the conversation fields a browser may set.
 
     ``message`` must be text; identifiers are short strings; the language tag
     has to look like one. The browser never chooses the conversation scope:
-    ``active_view`` is always the coach thread.
+    ``active_view`` defaults to the coach thread.
     """
     message = payload.get("message")
     if not isinstance(message, str) or not message.strip():
@@ -313,6 +428,7 @@ def _page_context_text(payload: dict[str, Any]) -> str:
 
 
 def build_browser_chat_router(runtime: TrainerRuntime, deps: RouterDeps) -> APIRouter:
+    del deps
     router = APIRouter(prefix="/browser/chat", tags=["browser-chat"])
 
     async def proxy_json(
@@ -324,6 +440,7 @@ def build_browser_chat_router(runtime: TrainerRuntime, deps: RouterDeps) -> APIR
         payload: dict[str, Any] | None = None,
         params: dict[str, Any] | None = None,
     ) -> JSONResponse:
+        del workspace_id
         headers: dict[str, str] = {}
         token = _sidecar_token(request)
         if token:
@@ -354,9 +471,6 @@ def build_browser_chat_router(runtime: TrainerRuntime, deps: RouterDeps) -> APIR
         session_id: str = "",
     ) -> JSONResponse:
         credential = _require_browser_credential(runtime, request)
-        # The credential names the workspace, label included. A paired browser
-        # used to be able to relabel the host's session through a query
-        # parameter (uncapped text, persisted by /session/start).
         payload: dict[str, Any] = {
             "workspace_id": credential.workspace_id,
             "workspace_name": credential.workspace_name or credential.workspace_id,
@@ -396,8 +510,6 @@ def build_browser_chat_router(runtime: TrainerRuntime, deps: RouterDeps) -> APIR
             workspace_id=credential.workspace_id,
             payload=payload,
         )
-        # The branch opens as a conversation of its own: it carries what the
-        # bootstrap and a new conversation carry, the model's readiness included.
         if upstream.status_code == 200:
             try:
                 data = json.loads(bytes(upstream.body).decode("utf-8"))
@@ -439,6 +551,19 @@ def build_browser_chat_router(runtime: TrainerRuntime, deps: RouterDeps) -> APIR
                 pass
         return upstream
 
+    @router.post("/goal/action")
+    async def browser_chat_goal_action(request: Request) -> JSONResponse:
+        credential = _require_browser_credential(runtime, request)
+        body = await _read_json_object(request)
+        payload = _browser_payload(credential.workspace_id, body, _GOAL_ACTION_FIELDS)
+        return await proxy_json(
+            request,
+            method="POST",
+            path="/goal/action",
+            workspace_id=credential.workspace_id,
+            payload=payload,
+        )
+
     @router.post("/resource/search")
     async def browser_chat_resource_search(request: Request) -> JSONResponse:
         credential = _require_browser_credential(runtime, request)
@@ -450,6 +575,211 @@ def build_browser_chat_router(runtime: TrainerRuntime, deps: RouterDeps) -> APIR
             path="/resource/search",
             workspace_id=credential.workspace_id,
             payload=payload,
+        )
+
+    @router.post("/resource/upload")
+    async def browser_chat_resource_upload(request: Request) -> JSONResponse:
+        """Save an inline Markdown note (e.g. 'Save reply to library') without
+        accepting local filesystem paths from the browser."""
+        credential = _require_browser_credential(runtime, request)
+        body = await _read_json_object(request)
+        raw_uploads = body.get("uploads")
+        first = raw_uploads[0] if isinstance(raw_uploads, list) and raw_uploads and isinstance(raw_uploads[0], dict) else body
+        name = str(first.get("name") or "").strip()[:160]
+        content = first.get("content")
+        if not name or not isinstance(content, str) or not content.strip():
+            raise HTTPException(
+                status_code=422,
+                detail={"code": "inline_markdown_required", "message": "Name and inline Markdown content are required."},
+            )
+        if len(content) > 160_000:
+            raise HTTPException(
+                status_code=413,
+                detail={"code": "browser_payload_too_large", "message": "Inline note content is too large."},
+            )
+        safe_stem = re.sub(r"[^A-Za-z0-9._\u4e00-\u9fff-]+", "-", name).strip("-")[:80] or "coach-note"
+        if not safe_stem.lower().endswith(".md"):
+            safe_stem = f"{safe_stem}.md"
+        raw_tags = first.get("tags")
+        tags = [str(tag).strip()[:64] for tag in raw_tags[:16] if isinstance(tag, str) and tag.strip()] if isinstance(raw_tags, list) else []
+        session_id = str(body.get("session_id") or "").strip()[:_MAX_ID_CHARS]
+        upload_payload: dict[str, Any] = {
+            "workspace_id": credential.workspace_id,
+            **({"session_id": session_id} if session_id else {}),
+            "kind": "markdown",
+            "name": name,
+            "source": f"notes/{safe_stem}",
+            "source_type": "file",
+            "content": content,
+            "content_encoding": "utf-8",
+            "tags": tags,
+        }
+        uploaded = await proxy_json(
+            request,
+            method="POST",
+            path="/resource/upload",
+            workspace_id=credential.workspace_id,
+            payload=upload_payload,
+        )
+        if uploaded.status_code == 200:
+            try:
+                record = json.loads(bytes(uploaded.body).decode("utf-8"))
+                resource_id = str(record.get("id") or "").strip() if isinstance(record, dict) else ""
+                if resource_id:
+                    indexed = await proxy_json(
+                        request,
+                        method="POST",
+                        path="/resource/index",
+                        workspace_id=credential.workspace_id,
+                        payload={
+                            "workspace_id": credential.workspace_id,
+                            **({"session_id": session_id} if session_id else {}),
+                            "resource_id": resource_id,
+                            "enable_network": False,
+                        },
+                    )
+                    if indexed.status_code == 200:
+                        return indexed
+            except ValueError:
+                pass
+        return uploaded
+
+    @router.post("/resource/research-brief/draft")
+    async def browser_chat_research_brief_draft(request: Request) -> JSONResponse:
+        credential = _require_browser_credential(runtime, request)
+        body = await _read_json_object(request)
+        goal = str(body.get("researchGoal") or body.get("research_goal") or "").strip()[:300]
+        reply = str(body.get("reply") or "").strip()[:12_000]
+        if not goal or not reply:
+            raise HTTPException(
+                status_code=422,
+                detail={"code": "brief_fields_required", "message": "Research goal and reply are required."},
+            )
+        resource_ids = _clean_safe_resource_ids(
+            body.get("resourceIds") if "resourceIds" in body else body.get("resource_ids"),
+            limit=4,
+        )
+        language = str(body.get("responseLanguage") or body.get("response_language") or "").strip()
+        resolved_ctx = runtime.repository.resolve_context_id(credential.workspace_id)
+        draft_payload: dict[str, Any] = {
+            "researchGoal": goal,
+            "reply": reply,
+            "resourceIds": resource_ids,
+            "save": body.get("save") is not False,
+            "scope": "project" if resolved_ctx else "personal",
+            **({"contextId": resolved_ctx} if resolved_ctx else {}),
+            **({"responseLanguage": language} if _LANGUAGE_TAG_RE.match(language) else {}),
+        }
+        return await proxy_json(
+            request,
+            method="POST",
+            path="/resource/research-brief/draft",
+            workspace_id=credential.workspace_id,
+            payload=draft_payload,
+        )
+
+    @router.get("/library/groups")
+    async def browser_chat_library_groups(request: Request) -> JSONResponse:
+        credential = _require_browser_credential(runtime, request)
+        return await proxy_json(
+            request,
+            method="GET",
+            path="/library/groups",
+            workspace_id=credential.workspace_id,
+            params={"workspace_id": credential.workspace_id},
+        )
+
+    @router.post("/library/groups")
+    async def browser_chat_library_create_group(request: Request) -> JSONResponse:
+        credential = _require_browser_credential(runtime, request)
+        body = await _read_json_object(request)
+        payload = _browser_payload(credential.workspace_id, body, ("session_id", "path"))
+        return await proxy_json(
+            request,
+            method="POST",
+            path="/library/groups",
+            workspace_id=credential.workspace_id,
+            payload=payload,
+        )
+
+    @router.post("/library/groups/rename")
+    async def browser_chat_library_rename_group(request: Request) -> JSONResponse:
+        credential = _require_browser_credential(runtime, request)
+        body = await _read_json_object(request)
+        payload = _browser_payload(
+            credential.workspace_id,
+            body,
+            ("session_id", "path", "new_path", "newPath", "from", "to"),
+        )
+        return await proxy_json(
+            request,
+            method="POST",
+            path="/library/groups/rename",
+            workspace_id=credential.workspace_id,
+            payload=payload,
+        )
+
+    @router.delete("/library/groups")
+    async def browser_chat_library_delete_group(request: Request) -> JSONResponse:
+        credential = _require_browser_credential(runtime, request)
+        body = await _read_json_object(request)
+        payload = _browser_payload(credential.workspace_id, body, ("session_id", "path"))
+        return await proxy_json(
+            request,
+            method="DELETE",
+            path="/library/groups",
+            workspace_id=credential.workspace_id,
+            payload=payload,
+        )
+
+    @router.post("/resource/organize")
+    async def browser_chat_resource_organize(request: Request) -> JSONResponse:
+        credential = _require_browser_credential(runtime, request)
+        body = await _read_json_object(request)
+        payload = _browser_payload(credential.workspace_id, body, _RESOURCE_ORGANIZE_FIELDS)
+        return await proxy_json(
+            request,
+            method="POST",
+            path="/resource/organize",
+            workspace_id=credential.workspace_id,
+            payload=payload,
+        )
+
+    @router.post("/resource/delete")
+    async def browser_chat_resource_delete(request: Request) -> JSONResponse:
+        credential = _require_browser_credential(runtime, request)
+        body = await _read_json_object(request)
+        payload = _browser_payload(credential.workspace_id, body, _RESOURCE_ID_ONLY_FIELDS)
+        return await proxy_json(
+            request,
+            method="POST",
+            path="/resource/delete",
+            workspace_id=credential.workspace_id,
+            payload=payload,
+        )
+
+    @router.post("/resource/restore")
+    async def browser_chat_resource_restore(request: Request) -> JSONResponse:
+        credential = _require_browser_credential(runtime, request)
+        body = await _read_json_object(request)
+        payload = _browser_payload(credential.workspace_id, body, _RESOURCE_ID_ONLY_FIELDS)
+        return await proxy_json(
+            request,
+            method="POST",
+            path="/resource/restore",
+            workspace_id=credential.workspace_id,
+            payload=payload,
+        )
+
+    @router.get("/resource/trash")
+    async def browser_chat_resource_trash(request: Request) -> JSONResponse:
+        credential = _require_browser_credential(runtime, request)
+        return await proxy_json(
+            request,
+            method="GET",
+            path="/resource/trash",
+            workspace_id=credential.workspace_id,
+            params={"workspace_id": credential.workspace_id},
         )
 
     @router.get("/events/stream")
@@ -559,6 +889,7 @@ def build_browser_chat_router(runtime: TrainerRuntime, deps: RouterDeps) -> APIR
         payload = _normalize_message_payload(
             _browser_payload(credential.workspace_id, body, _MESSAGE_FIELDS + ("page_context", "pageContext"))
         )
+        _apply_browser_coaching_fields(payload, body)
         _maybe_enable_agent_loop(credential.workspace_id, payload)
         context = _page_context_text(payload)
         if context:
@@ -578,6 +909,7 @@ def build_browser_chat_router(runtime: TrainerRuntime, deps: RouterDeps) -> APIR
         payload = _normalize_message_payload(
             _browser_payload(credential.workspace_id, body, _MESSAGE_FIELDS + ("page_context", "pageContext"))
         )
+        _apply_browser_coaching_fields(payload, body)
         payload["stream"] = True
         _maybe_enable_agent_loop(credential.workspace_id, payload)
         context = _page_context_text(payload)
@@ -694,15 +1026,6 @@ def build_browser_chat_router(runtime: TrainerRuntime, deps: RouterDeps) -> APIR
             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
         )
 
-    # ------------------------------------------------------------------
-    # Training lane: a practice answer typed in the browser is a real
-    # attempt, recorded with the same honesty rules as the workbench.
-    # The credential already names the workspace, so the browser never
-    # chooses where the evidence lands — and it cannot hand the server a
-    # file path, a verification interpreter or an execution scenario: only
-    # the answer and its self-report travel.
-    # ------------------------------------------------------------------
-
     def training_route(lane_path: str):
         allowed = _TRAINING_FIELDS[lane_path]
 
@@ -722,6 +1045,32 @@ def build_browser_chat_router(runtime: TrainerRuntime, deps: RouterDeps) -> APIR
 
     for lane_path in _TRAINING_FIELDS:
         router.add_api_route(lane_path, training_route(lane_path), methods=["POST"])
+
+    @router.post("/training/generate-card")
+    async def browser_chat_generate_card(request: Request) -> JSONResponse:
+        credential = _require_browser_credential(runtime, request)
+        body = await _read_json_object(request)
+        payload = _browser_payload(credential.workspace_id, body, _GENERATE_CARD_FIELDS)
+        return await proxy_json(
+            request,
+            method="POST",
+            path="/training/generate-card",
+            workspace_id=credential.workspace_id,
+            payload=payload,
+        )
+
+    @router.post("/training/card-status")
+    async def browser_chat_card_status(request: Request) -> JSONResponse:
+        credential = _require_browser_credential(runtime, request)
+        body = await _read_json_object(request)
+        payload = _browser_payload(credential.workspace_id, body, _CARD_STATUS_FIELDS)
+        return await proxy_json(
+            request,
+            method="POST",
+            path="/training/card-status",
+            workspace_id=credential.workspace_id,
+            payload=payload,
+        )
 
     @router.post("/cancel")
     async def browser_chat_cancel(request: Request) -> JSONResponse:

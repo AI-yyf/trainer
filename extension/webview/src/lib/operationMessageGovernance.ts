@@ -122,6 +122,23 @@ export const TRAINING_VERIFICATION_TARGET_MISMATCH_MARKER = "[[trainer-training-
  * still falls back to local recovery copy.
  */
 export const TRAINER_RESOURCE_FAILURE_MARKER = "[[trainer-resource-failure]] ";
+export const TRAINER_CURATED_FAILURE_MARKER = "[[trainer-curated-failure]] ";
+
+const approvedHostFailureTexts = new Set<string>();
+
+function rememberApprovedHostFailureText(value: string): string {
+  const trimmed = value.trim();
+  if (trimmed) {
+    if (approvedHostFailureTexts.size >= 64) {
+      const oldest = approvedHostFailureTexts.values().next().value;
+      if (oldest !== undefined) {
+        approvedHostFailureTexts.delete(oldest);
+      }
+    }
+    approvedHostFailureTexts.add(trimmed);
+  }
+  return trimmed;
+}
 
 export function detectTrainerResourceFailure(message: string): boolean {
   return message.startsWith(TRAINER_RESOURCE_FAILURE_MARKER);
@@ -129,7 +146,39 @@ export function detectTrainerResourceFailure(message: string): boolean {
 
 /** The marked copy minus its marker — already localized by the host. */
 export function trainerResourceFailureMessage(message: string): string {
-  return message.slice(TRAINER_RESOURCE_FAILURE_MARKER.length).trim();
+  return rememberApprovedHostFailureText(message.slice(TRAINER_RESOURCE_FAILURE_MARKER.length));
+}
+
+export function detectTrainerCuratedFailure(message: string): boolean {
+  if (message.startsWith(TRAINER_CURATED_FAILURE_MARKER)) {
+    return true;
+  }
+  return isKnownCuratedHostActionFailure(message);
+}
+
+export function trainerCuratedFailureMessage(message: string): string {
+  const unwrapped = message.startsWith(TRAINER_CURATED_FAILURE_MARKER)
+    ? message.slice(TRAINER_CURATED_FAILURE_MARKER.length)
+    : message;
+  return rememberApprovedHostFailureText(unwrapped);
+}
+
+const KNOWN_CURATED_HOST_FAILURE_PATTERNS: readonly RegExp[] = [
+  /^(?:没有指定要打开的文件。|当前项目里没有找到「.+」。|「.+」在当前项目之外，不会打开。|「.+」无法作为文本打开。)$/u,
+  /^(?:No file was named to open\.|Could not find ".+" in the current project\.|".+" is outside the current project and will not be opened\.|".+" could not be opened as text\.)$/u,
+  /^(?:Trainer 正在处理上一条消息。等它结束后再发送。|Trainer is still working on the previous message\. Send the next one when it finishes\.)$/u,
+  /^(?:这条计划已冻结。先恢复为可编辑状态，再生成新的版本。|This plan is frozen\. Resume it before creating a new version\.)$/u,
+  /^(?:这个连接还没有选择模型|当前模型“[^”]+”已被这个连接禁用|当前模型“[^”]+”不在这个连接允许使用的模型列表中)/u,
+  /^(?:This connection does not have a model selected yet\.|The current model, “[^”]+”, is (?:blocked|not enabled) for this connection\.)/u,
+  /^(?:请先在远程窗口中打开项目|先信任当前工作区|远程验证需要可执行的命令|先安装 Trainer Remote Companion|远程验证已在进行中|请先打开要验证的文件|当前远程快速验证仅支持 Python)/u,
+];
+
+function isKnownCuratedHostActionFailure(message: string): boolean {
+  const trimmed = message.trim();
+  if (!trimmed || trimmed.length > 240 || /(?:\[\[|https?:\/\/|[A-Za-z]:\\|\/Users\/|\/home\/)/u.test(trimmed)) {
+    return false;
+  }
+  return KNOWN_CURATED_HOST_FAILURE_PATTERNS.some((pattern) => pattern.test(trimmed));
 }
 
 export function detectTrainingVerificationTargetMismatch(message: string): boolean {
@@ -328,12 +377,31 @@ export function sanitizeOperationFailureMessage(
     return message;
   }
 
+  if (detectTrainerResourceFailure(message.message)) {
+    return {
+      ...message,
+      tone: "error",
+      message: trainerResourceFailureMessage(message.message),
+    };
+  }
+  if (detectTrainerCuratedFailure(message.message)) {
+    return {
+      ...message,
+      tone: "error",
+      message: trainerCuratedFailureMessage(message.message),
+    };
+  }
+
   const localRecoveryMessages = Object.values(
     recoverableFailureCopy[language] ?? recoverableFailureCopy["en-US"],
   );
   localRecoveryMessages.push(providerRecoveryMessage(language));
   localRecoveryMessages.push(livePlanTaskGateFailureMessage("no_live", language));
   localRecoveryMessages.push(livePlanTaskGateFailureMessage("leftover", language));
+  localRecoveryMessages.push(trainingCardGenerationFailureMessage(language));
+  localRecoveryMessages.push(operationScopeChangedMessage(language));
+  localRecoveryMessages.push(trainingVerificationTargetMismatchMessage(language));
+  localRecoveryMessages.push(attestationUndeliveredMessage(language));
   localRecoveryMessages.push(
     "验证未通过：当前训练卡片不是实时状态。",
     "没有可验证的当前文件。",
@@ -359,7 +427,7 @@ export function sanitizeOperationFailureMessage(
       ? livePlanTaskGateFailureMessage(livePlanGate, language)
       : message.message.includes(TRAINING_CARD_GENERATION_FAILURE_MARKER)
         ? trainingCardGenerationFailureMessage(language)
-      : localRecoveryMessages.includes(message.message)
+      : localRecoveryMessages.includes(message.message) || approvedHostFailureTexts.has(message.message.trim())
         ? message.message
         : recoverableFailureMessage("operation", language),
   };

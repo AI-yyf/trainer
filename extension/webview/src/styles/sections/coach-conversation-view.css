@@ -17,14 +17,14 @@
 .coach-conversation-view__item {
   display: flex;
   flex-direction: column;
-  gap: 7px;
+  gap: 6px;
   width: 100%;
   min-width: 0;
-  padding: 11px var(--space-1) 9px;
+  padding: 4px var(--space-1);
 }
 
 .coach-conversation-view__item + .coach-conversation-view__item--assistant {
-  border-top: 1px solid color-mix(in srgb, var(--line) 34%, transparent);
+  border-top: 0;
 }
 
 .coach-conversation-view__item--user {
@@ -37,7 +37,7 @@
 
 .coach-conversation-view__item--assistant {
   background: transparent;
-  margin-bottom: 6px;
+  margin-bottom: 2px;
 }
 
 .coach-conversation-view--quiet-surface {
@@ -104,12 +104,12 @@
 
 .coach-conversation-view--quiet-surface .message-bubble--user {
   align-self: flex-end;
-  max-width: min(88%, 500px);
-  margin-inline-end: 3px;
-  padding: 6px 10px;
-  border: 1px solid color-mix(in srgb, var(--line) 40%, transparent);
-  border-radius: 10px 10px 3px 10px;
-  background: color-mix(in srgb, var(--bg-2) 62%, var(--bg-1));
+  max-width: min(86%, 500px);
+  margin-inline-end: 2px;
+  padding: 8px 14px;
+  border: 0;
+  border-radius: 18px 18px 4px 18px;
+  background: color-mix(in srgb, var(--bg-2) 86%, var(--bg-1));
 }
 
 /* r2-g0-0: the quick-action ⋯ lives at the end of the message row as a real
@@ -132,6 +132,19 @@
   gap: var(--space-1);
   margin-top: 2px;
   min-width: 0;
+}
+
+@media (hover: hover) {
+  .coach-conversation-view .message-bubble__quick-tools {
+    opacity: 0;
+    transition: opacity 140ms var(--motion-ease);
+  }
+
+  .coach-conversation-view .message-bubble:hover .message-bubble__quick-tools,
+  .coach-conversation-view .message-bubble:focus-within .message-bubble__quick-tools,
+  .coach-conversation-view .message-bubble__quick-tools:has([aria-expanded="true"]) {
+    opacity: 1;
+  }
 }
 
 .coach-conversation-view .message-bubble__quick-tools {
@@ -470,7 +483,7 @@
 .coach-conversation-view__list {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 14px;
   width: 100%;
   min-width: 0;
 }
@@ -483,7 +496,7 @@
   max-width: var(--coach-content-max, 660px);
   margin-inline: auto;
   box-sizing: border-box;
-  padding: var(--space-1) var(--coach-gutter, 16px) 10px;
+  padding: 10px var(--coach-gutter, 16px) 14px;
 }
 
 .coach-conversation-view__list--empty {

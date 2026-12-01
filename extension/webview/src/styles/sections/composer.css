@@ -16,10 +16,10 @@
 .composer-shell--quiet {
   --composer-dock-hit: 28px;
   --composer-dock-gap: 4px;
-  --composer-dock-radius: 8px;
+  --composer-dock-radius: var(--radius-composer, 18px);
   background: transparent;
   border-top: 0;
-  padding: var(--space-2) var(--coach-gutter, 16px) var(--space-3);
+  padding: 6px var(--coach-gutter, 16px) 10px;
 }
 
 .composer-shell--quiet .composer {
@@ -27,20 +27,24 @@
   max-width: calc(var(--coach-content-max, 660px) - (var(--coach-gutter, 16px) * 2));
   margin-inline: auto;
   box-sizing: border-box;
-  padding: var(--space-2);
+  padding: 8px 10px 7px;
   gap: 0;
-  border: 1px solid color-mix(in srgb, var(--line) 70%, transparent);
+  border: 1px solid color-mix(in srgb, var(--line) 74%, transparent);
   border-radius: var(--composer-dock-radius);
-  background: color-mix(in srgb, var(--bg-1) 82%, var(--bg-0));
-  box-shadow: none;
+  background: color-mix(in srgb, var(--bg-1) 92%, var(--bg-0));
+  box-shadow: var(--shadow-composer);
   transition:
     border-color var(--motion-fast) var(--motion-ease),
-    background var(--motion-fast) var(--motion-ease);
+    background var(--motion-fast) var(--motion-ease),
+    box-shadow var(--motion-fast) var(--motion-ease);
 }
 
 .composer-shell--quiet .composer:focus-within {
-  border-color: color-mix(in srgb, var(--fg-muted) 55%, var(--line));
-  background: color-mix(in srgb, var(--bg-1) 94%, var(--bg-0));
+  border-color: color-mix(in srgb, var(--accent) 46%, var(--line));
+  background: var(--bg-1);
+  box-shadow:
+    var(--shadow-composer),
+    0 0 0 3px color-mix(in srgb, var(--accent) 11%, transparent);
 }
 
 .composer-shell--quiet .composer__body {
@@ -57,14 +61,14 @@
 }
 
 .composer-shell--quiet .composer__frame textarea {
-  min-height: 36px;
-  padding: var(--space-1) 0 6px;
+  min-height: 26px;
+  padding: 3px 2px 5px;
   background: transparent;
   border: 0;
   box-shadow: none;
   color: var(--fg-0);
-  font-size: var(--type-ui);
-  line-height: var(--leading-body);
+  font-size: var(--type-ui, 13.5px);
+  line-height: 1.5;
   letter-spacing: 0;
 }
 
@@ -131,9 +135,31 @@
 .composer-shell--quiet .icon-button {
   width: var(--composer-dock-hit);
   height: var(--composer-dock-hit);
-  border-radius: var(--composer-dock-radius);
+  border-radius: 9px;
   background: transparent;
   border-color: transparent;
+}
+
+.composer__stop-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border-radius: var(--radius-full);
+  border: 1px solid color-mix(in srgb, var(--line) 72%, transparent);
+  background: var(--bg-2);
+  color: var(--fg-0);
+  cursor: pointer;
+  transition:
+    background var(--motion-fast) var(--motion-ease),
+    transform var(--motion-fast) var(--motion-ease);
+}
+
+.composer__stop-btn:hover {
+  background: color-mix(in srgb, var(--danger) 14%, var(--bg-2));
+  border-color: color-mix(in srgb, var(--danger) 38%, var(--line));
 }
 
 .composer-shell--quiet .composer__send {
@@ -212,6 +238,81 @@
   position: relative;
 }
 
+/* Unified top context tray inside .composer__frame */
+.composer__context-tray {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  padding: 0 2px 6px;
+  min-width: 0;
+}
+
+.composer__context-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  min-height: 22px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--line) 62%, transparent);
+  background: color-mix(in srgb, var(--bg-2) 66%, transparent);
+  color: var(--fg-1);
+  font: inherit;
+  font-size: var(--trainer-font-3xs);
+  line-height: 1.3;
+  min-width: 0;
+}
+
+button.composer__context-pill {
+  cursor: pointer;
+}
+
+button.composer__context-pill:hover,
+.composer__context-pill.is-active {
+  border-color: color-mix(in srgb, var(--accent) 46%, var(--line));
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+  color: var(--fg-0);
+}
+
+.composer__context-pill--assessment {
+  border-color: color-mix(in srgb, var(--accent) 48%, var(--line));
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+}
+
+.composer__context-pill-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.composer__context-pill-action {
+  border: 0;
+  padding: 0 2px;
+  background: transparent;
+  color: var(--accent);
+  font: inherit;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.composer__context-pill-remove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--fg-muted);
+  cursor: pointer;
+}
+
+.composer__context-pill-remove:hover {
+  color: var(--fg-0);
+}
+
 /* Page context in the browser side panel: the staged selection and the page
    toggle read as small chips above the text. */
 .composer__page-context {
@@ -219,7 +320,7 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 6px;
-  padding: 6px 10px 0;
+  padding: 2px 2px 6px;
   color: var(--fg-muted);
   font-size: var(--trainer-font-2xs);
   line-height: 1.4;
@@ -450,8 +551,8 @@ button.composer__page-context-chip:focus-visible {
 }
 
 .composer-shell--quiet .composer--compact .composer__frame textarea {
-  min-height: 36px;
-  padding: var(--space-1) 0 6px;
+  min-height: 26px;
+  padding: 3px 2px 5px;
 }
 
 .composer__body {

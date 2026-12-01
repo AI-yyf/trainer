@@ -163,18 +163,29 @@ def build_coach_context(deps: CoachSupportDeps,
         else None
     )
     view_owned_lane = deps.active_view_owns_turn_lane(active_view)
-    fresh_lane = view_owned_lane
+    resource_fresh_lane = deps.resource_grounding_turn_prefers_fresh_lane(
+        message,
+        resource_context,
+    )
+    guided_domain_pack = coaching_scenario in {
+        "remote_workspace",
+        "debug_loop",
+        "function_guidance",
+    }
+    has_prior_conversation = len(snapshot.messages) >= 2
+    fresh_lane = view_owned_lane or resource_fresh_lane
     if not preserve_active_thread:
         active_thread = None
-        fresh_lane = fresh_lane or coaching_scenario != "general" or bool(turn_focus_hint)
+        if not has_prior_conversation or guided_domain_pack:
+            fresh_lane = fresh_lane or coaching_scenario != "general" or bool(turn_focus_hint)
         current_focus = (
             deps.guided_focus_display_value(
                 turn_focus_hint or lane_focus,
                 scenario=coaching_scenario,
                 response_language=response_language,
             )
-            if fresh_lane
-            else ""
+            if (fresh_lane or turn_focus_hint or lane_focus)
+            else current_focus
         )
         if fresh_lane:
             if not keeps_review_signals:

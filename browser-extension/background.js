@@ -1482,24 +1482,52 @@ async function askCoach(info, tab) {
   return coachDraft(info, tab);
 }
 
+async function ensureSidePanelDefaults() {
+  if (!chrome.sidePanel || typeof chrome.sidePanel.setOptions !== 'function') {
+    return;
+  }
+  try {
+    await chrome.sidePanel.setOptions({
+      path: 'sidepanel/sidepanel.html',
+      enabled: true
+    });
+  } catch (_error) {
+    // Ignore in environments where global sidePanel defaults are unsupported.
+  }
+}
+
 async function stageQuestionAndOpenPanel(question) {
-  await chrome.storage.local.set({
+  const stagedEntry = {
     [TrainerCapture.STORAGE_KEYS.pendingQuestion]: {
       ...question,
       sourceKind: TrainerCapture.detectKind(question.url),
       stagedAt: Date.now()
     }
-  });
+  };
   if (!question.tabId || !chrome.sidePanel || typeof chrome.sidePanel.open !== 'function') {
+    await chrome.storage.local.set(stagedEntry);
     return false;
   }
+  // Call sidePanel.open synchronously on the user-gesture tick before awaiting
+  // storage IPC so Chrome MV3 does not drop transient user activation.
+  let openPromise;
   try {
-    await chrome.sidePanel.setOptions({
-      tabId: question.tabId,
-      path: 'sidepanel/sidepanel.html',
-      enabled: true
-    });
-    await chrome.sidePanel.open({ tabId: question.tabId });
+    openPromise = chrome.sidePanel.open({ tabId: question.tabId });
+  } catch (_error) {
+    await chrome.storage.local.set(stagedEntry);
+    return false;
+  }
+  await chrome.storage.local.set(stagedEntry);
+  try {
+    await openPromise;
+    if (typeof chrome.sidePanel.setOptions === 'function') {
+      await chrome.sidePanel.setOptions({
+        tabId: question.tabId,
+        path: 'sidepanel/sidepanel.html',
+        enabled: true
+      });
+    }
+    await rememberSidePanelTab(question.tabId);
     return true;
   } catch (_error) {
     // sidePanel.open needs a user gesture; a stale tab or a scripted call
@@ -1830,6 +1858,7 @@ chrome.alarms.onAlarm.addListener((alarm) => {
 
 chrome.runtime.onInstalled.addListener(() => {
   void ensureMenus();
+  void ensureSidePanelDefaults();
   void ensureAlarm();
   void ensureAutoPair({ force: true })
     .then(() => flushQueue({ notify: true }))
@@ -1838,6 +1867,7 @@ chrome.runtime.onInstalled.addListener(() => {
 
 chrome.runtime.onStartup.addListener(() => {
   void ensureMenus();
+  void ensureSidePanelDefaults();
   void ensureAlarm();
   // Connect (or re-connect) as soon as the browser starts; a queued capture
   // should not wait for the first alarm tick when Trainer is already open.
@@ -1848,6 +1878,7 @@ chrome.runtime.onStartup.addListener(() => {
 
 // Cold-start safety: a service worker can spin up long after profile startup,
 // so make sure the periodic flush and the badge state exist either way.
+void ensureSidePanelDefaults();
 void ensureAlarm();
 void updateBadge();
 
@@ -1859,9 +1890,8 @@ void updateBadge();
  * on the way in and staged as the pending question, so a highlighted passage
  * is a question the moment the panel appears.
  */
-// The tab whose panel this shortcut last opened. It lives in session storage,
-// not in a variable: the worker is discarded after half a minute of idleness and
-// the next press must still know the panel is already open.
+// The tab whose panel this shortcut last opened. It lives in session storage
+// so worker restarts and manual side-panel closes stay consistent.
 const SIDE_PANEL_TAB_KEY = 'trainerCapture.sidePanelTab';
 
 async function rememberSidePanelTab(tabId) {
@@ -1886,8 +1916,8 @@ async function recallSidePanelTab() {
   }
 }
 
-async function toggleSidePanel() {
-  const tab = await activeTab();
+async function toggleSidePanel(commandTab) {
+  const tab = commandTab && Number.isInteger(commandTab.id) ? commandTab : await activeTab();
   if (!tab || !Number.isInteger(tab.id) || !chrome.sidePanel) {
     return;
   }
@@ -1903,6 +1933,16 @@ async function toggleSidePanel() {
     if (closed) {
       await rememberSidePanelTab(null);
       return;
+    }
+  }
+  // Dispatch sidePanel.open synchronously while Chrome's user gesture is still
+  // active, then stage any active text selection into storage concurrently.
+  let openPromise = null;
+  if (typeof chrome.sidePanel.open === 'function') {
+    try {
+      openPromise = chrome.sidePanel.open({ tabId: tab.id });
+    } catch (_error) {
+      openPromise = null;
     }
   }
   const url = String(tab.url || '');
@@ -1921,8 +1961,14 @@ async function toggleSidePanel() {
     });
   }
   try {
-    await chrome.sidePanel.setOptions({ tabId: tab.id, path: 'sidepanel/sidepanel.html', enabled: true });
-    await chrome.sidePanel.open({ tabId: tab.id });
+    if (typeof chrome.sidePanel.setOptions === 'function') {
+      await chrome.sidePanel.setOptions({ tabId: tab.id, path: 'sidepanel/sidepanel.html', enabled: true });
+    }
+    if (openPromise) {
+      await openPromise;
+    } else if (typeof chrome.sidePanel.open === 'function') {
+      await chrome.sidePanel.open({ tabId: tab.id });
+    }
     await rememberSidePanelTab(tab.id);
   } catch (_error) {
     // The command may arrive without the gesture Chrome requires; nothing is lost:
@@ -1931,9 +1977,9 @@ async function toggleSidePanel() {
 }
 
 if (chrome.commands && typeof chrome.commands.onCommand !== 'undefined') {
-  chrome.commands.onCommand.addListener((command) => {
+  chrome.commands.onCommand.addListener((command, tab) => {
     if (command === 'toggle-side-panel') {
-      void toggleSidePanel();
+      void toggleSidePanel(tab);
     }
   });
 }

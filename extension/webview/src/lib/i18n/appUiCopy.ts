@@ -2647,6 +2647,15 @@ export const APP_UI_TEXT: Record<string, Record<string, string>> = {
     "ko-KR": "현재 단계를 정리하거나 연습 기록을 돌아보고, 막힌 문제를 더 작은 단계로 나누는 데 적합합니다.",
     "pt-BR": "Use este espaço para esclarecer a etapa atual, organizar registros de prática ou dividir um bloqueio em um passo menor.",
   },
+  "检测到远程工作区，但尚未就绪远程验证伴侣扩展（Remote Companion）。请先在设置页安装并启用远程支持后再验证。": {
+    "en-US": "Remote workspace detected, but the Remote Companion is not ready yet. Install and enable remote support in Settings before verifying.",
+    "es-ES": "Se detectó un espacio de trabajo remoto, pero la extensión Remote Companion aún no está lista. Instala y activa el soporte remoto en Configuración antes de verificar.",
+    "fr-FR": "Espace de travail distant détecté, mais l'extension Remote Companion n'est pas encore prête. Installez et activez le support distant dans les Paramètres avant de vérifier.",
+    "de-DE": "Remote-Arbeitsbereich erkannt, aber die Erweiterung Remote Companion ist noch nicht bereit. Installieren und aktivieren Sie die Remote-Unterstützung in den Einstellungen vor der Überprüfung.",
+    "ja-JP": "リモートワークスペースを検出しましたが、Remote Companion 拡張機能の準備ができていません。検証する前に設定でリモートサポートをインストールして有効にしてください。",
+    "ko-KR": "원격 워크스페이스가 감지되었지만 Remote Companion 확장이 아직 준비되지 않았습니다. 검증하기 전에 설정에서 원격 지원을 설치하고 활성화하세요.",
+    "pt-BR": "Espaço de trabalho remoto detectado, mas a extensão Remote Companion ainda não está pronta. Instale e ative o suporte remoto em Configurações antes de verificar.",
+  },
 };
 
 /**

@@ -195,6 +195,10 @@ export interface ResourcesWorkbenchViewProps {
    */
   onExpandToEditor?: () => void;
   expandToEditorLabel?: string;
+  /** Stream-first resource dialogue props: top source shelf + embedded conversation stage. */
+  anchoredResourceIds?: string[];
+  onAnchoredResourceIdsChange?: (resourceIds: string[]) => void;
+  conversationSlot?: React.ReactNode;
 }
 
 export interface ResourceRestoreContext {
@@ -347,6 +351,60 @@ function readPersistedExpandedCollectionIds(): Set<string> {
 function normalizeSearchText(value: string | undefined): string {
   return (value ?? "").trim().toLocaleLowerCase();
 }
+
+type ResourceProvenanceFilter = "all" | "original_source" | "research_brief" | "coach_note";
+
+function classifyResourceProvenance(resource: ResourceRecord): Exclude<ResourceProvenanceFilter, "all"> {
+  const tokens = [
+    resource.sourceType,
+    resource.source,
+    resource.canonicalSource,
+    resource.collectionPath,
+    ...(resource.tags ?? []),
+  ]
+    .filter((item): item is string => Boolean(item))
+    .map((item) => item.toLowerCase());
+  if (
+    tokens.some(
+      (token) =>
+        token.includes("coach-reply") ||
+        token.includes("coach_note") ||
+        token.includes("personal-note") ||
+        token.includes("coach-note"),
+    )
+  ) {
+    return "coach_note";
+  }
+  if (
+    tokens.some(
+      (token) =>
+        token.includes("research-brief") ||
+        token.includes("research_brief") ||
+        token.includes("brief"),
+    )
+  ) {
+    return "research_brief";
+  }
+  return "original_source";
+}
+
+const PROVENANCE_FILTER_LABELS: Record<
+  "zh" | "en",
+  Record<ResourceProvenanceFilter, string>
+> = {
+  zh: {
+    all: "全部",
+    original_source: "原始资料",
+    research_brief: "备课讲稿",
+    coach_note: "个人笔记",
+  },
+  en: {
+    all: "All",
+    original_source: "Sources",
+    research_brief: "Briefs",
+    coach_note: "Notes",
+  },
+};
 
 function sourceChain(resource: ResourceRecord): string[] {
   return Array.from(
@@ -1679,6 +1737,7 @@ export function ResourcesWorkbenchView({
   onDeleteResources,
   onRestoreResources,
   onRefreshDeletedResources,
+  initialResourceContextIds,
   onResourceSelectionChange,
   onRestoreContextChange,
   resourceWriteAccess,
@@ -1693,6 +1752,9 @@ export function ResourcesWorkbenchView({
   organizationConfirm,
   onExpandToEditor,
   expandToEditorLabel,
+  anchoredResourceIds,
+  onAnchoredResourceIdsChange,
+  conversationSlot,
 }: ResourcesWorkbenchViewProps) {
   const { t } = useTranslation();
   const treeRef = useRef<HTMLDivElement>(null);
@@ -1790,8 +1852,14 @@ export function ResourcesWorkbenchView({
     { phase: "ok" | "failed"; message: string } | undefined
   >(undefined);
   const folderListInFlightRef = useRef(false);
+  const isStreamFirst = Boolean(conversationSlot);
+  const [provenanceFilter, setProvenanceFilter] = useState<ResourceProvenanceFilter>("all");
+  const [shelfExpanded, setShelfExpanded] = useState<boolean>(() => Boolean(submittedSearchQuery.trim()));
   const [selectedResourceId, setSelectedResourceId] = useState<string | null>(
-    () => restoreContext?.surface === "detail" ? restoreContext.resourceId ?? null : null,
+    () =>
+      restoreContext?.surface === "detail"
+        ? restoreContext.resourceId ?? null
+        : initialResourceContextIds?.[0] ?? null,
   );
   // Retired: library rows open the source directly. Kept as a runtime-false
   // constant while the old reader markup is removed in a follow-up.
@@ -1873,26 +1941,40 @@ export function ResourcesWorkbenchView({
     return resourceSearch;
   }, [activeSearchRequestId, normalizedQuery, resourceSearch, usesRemoteSearch]);
 
+  const provenanceFilteredResources = useMemo(
+    () =>
+      provenanceFilter === "all"
+        ? resources
+        : resources.filter((resource) => classifyResourceProvenance(resource) === provenanceFilter),
+    [provenanceFilter, resources],
+  );
+
   const visibleResources = useMemo(() => {
     if (!hasSearchQuery) {
-      return resources;
+      return provenanceFilteredResources;
     }
     if (usesRemoteSearch) {
-      return currentServerSearch?.hits ?? [];
+      const hits = currentServerSearch?.hits ?? [];
+      return provenanceFilter === "all"
+        ? hits
+        : hits.filter((resource) => classifyResourceProvenance(resource) === provenanceFilter);
     }
-    return resources.filter((resource) =>
+    return provenanceFilteredResources.filter((resource) =>
       [resource.title, resource.summary, ...sourceChain(resource), ...(resource.qualityFlags ?? [])]
         .map(normalizeSearchText)
         .some((value) => value.includes(normalizedQuery)),
     );
-  }, [currentServerSearch, hasSearchQuery, normalizedQuery, resources, usesRemoteSearch]);
+  }, [currentServerSearch, hasSearchQuery, normalizedQuery, provenanceFilter, provenanceFilteredResources, usesRemoteSearch]);
 
   const resourceTreeResources = useMemo(() => {
     if (!hasSearchQuery || !usesRemoteSearch) {
-      return resources;
+      return provenanceFilteredResources;
     }
-    return currentServerSearch?.hits ?? [];
-  }, [currentServerSearch, hasSearchQuery, resources, usesRemoteSearch]);
+    const hits = currentServerSearch?.hits ?? [];
+    return provenanceFilter === "all"
+      ? hits
+      : hits.filter((resource) => classifyResourceProvenance(resource) === provenanceFilter);
+  }, [currentServerSearch, hasSearchQuery, provenanceFilter, provenanceFilteredResources, usesRemoteSearch]);
 
   const derivedLibraryFolders = useMemo(
     () => libraryFolderTreeFromResources(resources),
@@ -1992,23 +2074,42 @@ export function ResourcesWorkbenchView({
     () => (selectedResourceId ? [selectedResourceId] : []),
     [selectedResourceId],
   );
+  const effectiveAnchoredIds = anchoredResourceIds ?? initialResourceContextIds ?? selectedResourceContextIds;
+  const anchoredResources = useMemo(
+    () =>
+      effectiveAnchoredIds
+        .map((id) => resources.find((item) => item.id === id))
+        .filter((item): item is ResourceRecord => Boolean(item)),
+    [effectiveAnchoredIds, resources],
+  );
+  const updateAnchoredIds = (nextIds: string[]) => {
+    const deduped = Array.from(new Set(nextIds.filter(Boolean)));
+    if (onAnchoredResourceIdsChange) {
+      onAnchoredResourceIdsChange(deduped);
+    } else {
+      onResourceSelectionChange?.(deduped, "selection");
+    }
+  };
 
+  const didSyncInitialSelectionRef = useRef(false);
   useEffect(() => {
+    if (isStreamFirst) {
+      return;
+    }
+    if (!didSyncInitialSelectionRef.current) {
+      didSyncInitialSelectionRef.current = true;
+      if (!selectedResourceId && (initialResourceContextIds?.length ?? 0) > 0) {
+        return;
+      }
+    }
     onResourceSelectionChange?.(selectedResourceContextIds, "selection");
-  }, [onResourceSelectionChange, selectedResourceContextIds]);
+  }, [initialResourceContextIds, isStreamFirst, onResourceSelectionChange, selectedResourceContextIds, selectedResourceId]);
 
   useEffect(() => {
     setTrainingStartState((current) =>
       current?.resourceId === selectedResourceId ? current : null,
     );
   }, [selectedResourceId]);
-
-  useEffect(
-    () => () => {
-      onResourceSelectionChange?.([], "unmount");
-    },
-    [onResourceSelectionChange],
-  );
 
   useEffect(() => {
     if (!isImportMenuOpen) {
@@ -3330,9 +3431,19 @@ export function ResourcesWorkbenchView({
     });
   }, [language, onDebugVisibleFacts, orientation, restoreContext, sandboxRoot, selectedResource]);
 
+  const isZhLocale = language === "zh-CN";
+  const provenanceCopy = isZhLocale ? PROVENANCE_FILTER_LABELS.zh : PROVENANCE_FILTER_LABELS.en;
+  const shelfOpen =
+    !isStreamFirst ||
+    shelfExpanded ||
+    hasSearchQuery ||
+    Boolean(folderPrompt) ||
+    Boolean(folderDeletePath) ||
+    resources.length === 0;
+
   return (
     <section
-      className="workbench-pane resources-pane resources-pane--library resources-knowledge resources-knowledge--workspace-tree"
+      className={`workbench-pane resources-pane resources-pane--library resources-knowledge resources-knowledge--workspace-tree${isStreamFirst ? ` resources-pane--stream-first ${shelfOpen ? "is-shelf-open" : "is-shelf-collapsed"}` : ""}`}
       data-resource-library-container="true"
       aria-label={localize(language, "title")}
       data-resources-leftover-not-live={leftoverStoredNote ? "true" : undefined}
@@ -3343,6 +3454,7 @@ export function ResourcesWorkbenchView({
       {/* The orientation card owns the only import CTA on an empty library, so
           the search/expand toolbar would be dead chrome until content exists. */}
       <Library hidden={false} toolbar={omitLeftoverLibrary || (resources.length === 0 && !hasSearchQuery && Boolean(orientationState) && !canWriteResources) ? null : (
+      <div className="resources-source-shelf">
       <div className="resources-knowledge__toolbar">
         <div className="resources-knowledge__search">
           <input
@@ -3374,6 +3486,18 @@ export function ResourcesWorkbenchView({
           ) : null}
         </div>
         <div className="resources-knowledge__actions" aria-label={localize(language, "title")}>
+          {isStreamFirst && resources.length > 0 ? (
+            <button
+              type="button"
+              className={`button button--ghost button--compact resources-shelf-toggle${shelfOpen ? " is-open" : ""}`}
+              data-resources-shelf-toggle="true"
+              aria-expanded={shelfOpen}
+              onClick={() => setShelfExpanded((open) => !open)}
+            >
+              <span>{isZhLocale ? `目录 (${resources.length})` : `Files (${resources.length})`}</span>
+              <span aria-hidden="true">{shelfOpen ? "▴" : "▾"}</span>
+            </button>
+          ) : null}
           {/* One primary action per viewport: when the empty-state orientation
               card already carries the import CTA, the toolbar repeats it. */}
           {orientationOwnsImportCta ? null : (
@@ -3409,7 +3533,12 @@ export function ResourcesWorkbenchView({
               type="button"
               aria-label={localize(language, "foldersNew")}
               title={localize(language, "foldersNew")}
-              onClick={() => openFolderCreatePrompt(activeFolderPath)}
+              onClick={() => {
+                if (isStreamFirst) {
+                  setShelfExpanded(true);
+                }
+                openFolderCreatePrompt(activeFolderPath);
+              }}
             >
               <FolderIcon size={14} aria-hidden="true" />
             </button>
@@ -3422,6 +3551,50 @@ export function ResourcesWorkbenchView({
             />
           ) : null}
         </div>
+      </div>
+      {isStreamFirst && (resources.length > 0 || provenanceFilter !== "all" || anchoredResources.length > 0) ? (
+        <div className="resources-source-shelf__bar" data-resources-shelf-bar="true">
+          <div className="resources-provenance-pills" role="tablist" aria-label={isZhLocale ? "资料分类" : "Resource types"}>
+            {(["all", "original_source", "research_brief", "coach_note"] as const).map((filterKey) => (
+              <button
+                key={filterKey}
+                type="button"
+                role="tab"
+                aria-selected={provenanceFilter === filterKey}
+                className={`resources-provenance-pill${provenanceFilter === filterKey ? " is-active" : ""}`}
+                data-provenance-filter={filterKey}
+                onClick={() => {
+                  setProvenanceFilter(filterKey);
+                  if (filterKey !== "all" && !shelfOpen) {
+                    setShelfExpanded(true);
+                  }
+                }}
+              >
+                {provenanceCopy[filterKey]}
+              </button>
+            ))}
+          </div>
+          {anchoredResources.length > 0 ? (
+            <div className="resources-anchored-chips" role="list" aria-label={isZhLocale ? "已锁定资料" : "Anchored sources"}>
+              {anchoredResources.map((item) => (
+                <span key={item.id} className="resources-anchored-chip" role="listitem">
+                  <span className="resources-anchored-chip__label" title={item.title}>
+                    {formatLibraryResourceTitle(item)}
+                  </span>
+                  <button
+                    type="button"
+                    className="resources-anchored-chip__remove"
+                    aria-label={`${isZhLocale ? "移除" : "Remove"} ${item.title}`}
+                    onClick={() => updateAnchoredIds(effectiveAnchoredIds.filter((id) => id !== item.id))}
+                  >
+                    <XMarkIcon size={12} aria-hidden="true" />
+                  </button>
+                </span>
+              ))}
+            </div>
+          ) : null}
+        </div>
+      ) : null}
       </div>
       )}>
 
@@ -3824,7 +3997,7 @@ export function ResourcesWorkbenchView({
         action={mutationStatus.tone === "failed" && onRefreshDeletedResources ? { label: localize(language, "refreshTrash"), onClick: onRefreshDeletedResources } : undefined} /> : null}
 
       {omitLeftoverLibrary ? null : (
-      <div className="resources-library-shell">
+      <div className="resources-library-shell" hidden={!shelfOpen}>
       {!hasSearchQuery && activeFolderPath ? (
         <nav className="resources-finder-bar" aria-label={localize(language, "finderRoot")}>
           <div className="resources-finder-bar__crumbs">
@@ -4166,7 +4339,19 @@ export function ResourcesWorkbenchView({
                 cancelLabel={t("cancel")}
                 onToggle={toggleCollection}
                 onOpen={openResourceInVsCode}
-                onAsk={onAskCoach ? (resource) => onAskCoach([resource.id]) : undefined}
+                onAsk={
+                  onAskCoach
+                    ? (resource) => {
+                        const nextIds = isStreamFirst
+                          ? Array.from(new Set([...effectiveAnchoredIds, resource.id]))
+                          : [resource.id];
+                        if (isStreamFirst) {
+                          setShelfExpanded(false);
+                        }
+                        onAskCoach(nextIds);
+                      }
+                    : undefined
+                }
                 onMenu={openResourceRowMenu}
                 onRenameResource={
                   canWriteResources && onOrganizeResource ? openResourceRenamePrompt : undefined
@@ -4257,6 +4442,11 @@ export function ResourcesWorkbenchView({
       )}
 
       </Library>
+      {conversationSlot ? (
+        <div className="resources-conversation-stage" data-resources-conversation-stage="true">
+          {conversationSlot}
+        </div>
+      ) : null}
 
       {/* Delete confirmation lives at the root so it stays reachable while the
           reader is open — the Library container is hidden behind the reader. */}

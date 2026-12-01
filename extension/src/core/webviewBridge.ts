@@ -574,9 +574,10 @@ export class WorkbenchSidebarController
         ? transportScope
         : this.currentScope();
     if (!/^[a-z0-9-]{1,128}$/i.test(identity.requestId)) return;
+    const maxKnownRevision = Math.max(scope.revision, this.stateTransport.debug.revision);
     if (identity.generation !== scope.generation ||
         identity.workspaceId !== scope.workspaceId || identity.sessionId !== scope.sessionId ||
-        identity.revision > scope.revision) {
+        identity.revision > maxKnownRevision) {
       this.outputChannel.appendLine('[webview] ignored command from an outdated UI scope');
       // Rejecting before execution still needs a terminal response for the
       // originating UI. Keep its old identity so a newer session cannot

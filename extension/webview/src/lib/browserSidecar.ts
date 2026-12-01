@@ -474,6 +474,9 @@ type PreviewProviderDraftInput = {
   thinkingConfig?: ProviderConfigView["thinkingConfig"];
 };
 
+const STANDALONE_DEFAULT_PORT = 8765;
+const PREVIEW_SIDECAR_TOKEN_STORAGE_KEY = "trainer:webview:preview:sidecar-token";
+
 function previewSidecarPortOverride(): number | undefined {
   if (typeof window === "undefined") {
     return undefined;
@@ -483,9 +486,35 @@ function previewSidecarPortOverride(): number | undefined {
     return undefined;
   }
   const port = Number(raw);
-  return Number.isInteger(port) && port >= DEV_SIDECAR_PORT && port <= DEV_SIDECAR_PORT_MAX
+  return Number.isInteger(port) &&
+    (port === STANDALONE_DEFAULT_PORT || (port >= DEV_SIDECAR_PORT && port <= DEV_SIDECAR_PORT_MAX))
     ? port
     : undefined;
+}
+
+function previewSidecarToken(): string | undefined {
+  if (typeof window === "undefined") {
+    return undefined;
+  }
+  const fromWindow = (window as Window & { __TRAINER_SIDECAR_TOKEN__?: unknown }).__TRAINER_SIDECAR_TOKEN__;
+  if (typeof fromWindow === "string" && fromWindow.trim()) {
+    return fromWindow.trim();
+  }
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const fromQuery = params.get("sidecarToken")?.trim() || params.get("token")?.trim();
+    if (fromQuery) {
+      window.sessionStorage.setItem(PREVIEW_SIDECAR_TOKEN_STORAGE_KEY, fromQuery);
+      return fromQuery;
+    }
+    const stored = window.sessionStorage.getItem(PREVIEW_SIDECAR_TOKEN_STORAGE_KEY)?.trim();
+    if (stored) {
+      return stored;
+    }
+  } catch {
+    // Session storage may be unavailable in restricted contexts.
+  }
+  return undefined;
 }
 
 function baseUrl(): string {
@@ -511,7 +540,10 @@ export async function ensureBrowserPreviewSidecar(): Promise<string> {
   const override = previewSidecarPortOverride();
   const candidates = override
     ? [override]
-    : Array.from({ length: DEV_SIDECAR_PORT_MAX - DEV_SIDECAR_PORT + 1 }, (_, index) => DEV_SIDECAR_PORT + index);
+    : [
+        ...Array.from({ length: DEV_SIDECAR_PORT_MAX - DEV_SIDECAR_PORT + 1 }, (_, index) => DEV_SIDECAR_PORT + index),
+        STANDALONE_DEFAULT_PORT,
+      ];
   sidecarProbePromise = (async () => {
     for (const port of candidates) {
       const controller = new AbortController();
@@ -587,9 +619,15 @@ function storeLivePreviewSessionId(sessionId: string): void {
 }
 
 function asJsonHeaders(): HeadersInit {
-  return {
-    "content-type": "application/json",
-  };
+  const token = previewSidecarToken();
+  return token
+    ? {
+        "content-type": "application/json",
+        "x-trainer-token": token,
+      }
+    : {
+        "content-type": "application/json",
+      };
 }
 
 export function browserUploadLimit(): number {
@@ -746,6 +784,14 @@ async function fetchPreview(
     const requestUrl = new URL(input.toString());
     if (requestUrl.hostname === "127.0.0.1" && requestUrl.port) {
       requestUrl.port = new URL(resolvedSidecarUrl).port;
+    }
+    const token = previewSidecarToken();
+    if (token) {
+      const headers = new Headers(init.headers);
+      if (!headers.has("x-trainer-token")) {
+        headers.set("x-trainer-token", token);
+      }
+      return await fetch(requestUrl, { ...init, headers });
     }
     return await fetch(requestUrl, init);
   } catch (error) {

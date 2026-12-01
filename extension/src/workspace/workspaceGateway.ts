@@ -11,6 +11,8 @@ import type {
   RemoteFileStat,
   RemoteSearchMatch,
   RemoteSearchRequest,
+  RemoteSnapshotOptions,
+  RemoteSnapshotResult,
   RemoteProcessSpec,
   RemoteVerificationResult,
 } from '../../../shared/src/remoteProtocol';
@@ -106,6 +108,7 @@ export interface WorkspaceGateway {
   hashArtifact(uri: vscode.Uri): Promise<string>;
   diagnostics(uri?: vscode.Uri): Promise<WorkspaceDiagnostic[]>;
   environment(): Promise<WorkspaceEnvironment>;
+  snapshot?(options: RemoteSnapshotOptions): Promise<RemoteSnapshotResult>;
   verifyStart(spec: WorkspaceVerificationSpec): Promise<RemoteVerificationSessionRef>;
   verifyStatus(sessionId: string, stdoutOffset?: number, stderrOffset?: number): Promise<RemoteVerificationStatus>;
   verifyCancel(sessionId: string): Promise<RemoteVerificationSessionRef>;

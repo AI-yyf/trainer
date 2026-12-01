@@ -50,10 +50,12 @@ import {
 import { type Copy } from "../lib/i18n/copy";
 import { type TextDirection } from "../lib/i18n/direction";
 import {
+  TRAINING_CARD_GENERATION_FAILURE_MARKER,
   attestationUndeliveredMessage,
   detectAttestationUndelivered,
   detectOperationScopeChanged,
   detectPlanRevisionConflict,
+  detectTrainerCuratedFailure,
   detectTrainerResourceFailure,
   detectTrainingVerificationTargetMismatch,
   livePlanTaskGateFailureMessage,
@@ -62,7 +64,9 @@ import {
   planRevisionConflictMessage,
   providerRecoveryMessage,
   recoverableFailureMessage,
+  trainerCuratedFailureMessage,
   trainerResourceFailureMessage,
+  trainingCardGenerationFailureMessage,
   trainingVerificationTargetMismatchMessage
 } from "../lib/operationMessageGovernance";
 import type {
@@ -415,6 +419,15 @@ export function sanitizeHostFailureMessage(
       },
     };
   }
+  if (detectTrainerCuratedFailure(message.payload.message)) {
+    return {
+      ...message,
+      payload: {
+        ...message.payload,
+        message: trainerCuratedFailureMessage(message.payload.message),
+      },
+    };
+  }
   const partialDeletion = parsePartialResourceDeletionFailure(message.payload.message);
   const resourceRecovery = resourceOperationFailureMessage(resourceOperationKind, language);
   const revisionConflict = detectPlanRevisionConflict(message.payload.message);
@@ -437,6 +450,8 @@ export function sanitizeHostFailureMessage(
             ? resourceRecovery
           : livePlanGate
           ? livePlanTaskGateFailureMessage(livePlanGate, language)
+          : message.payload.message.includes(TRAINING_CARD_GENERATION_FAILURE_MARKER)
+          ? trainingCardGenerationFailureMessage(language)
         : isProviderAction
           ? providerCategoryFailureMessage(message.payload.providerTest, language) ??
             providerRecoveryMessage(language)

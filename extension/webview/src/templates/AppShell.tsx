@@ -39,7 +39,7 @@ export interface AppShellProps {
   children: ReactNode;
 }
 
-/** One identity row, three stable destinations, then the owning surface. */
+/** Compact 40px single-row header: unified project pill + segmented capsule nav + icon utilities. */
 export function AppShell({ language, direction, activeView, context, contextControl, historyOpen, onHistory, learningOpen, onLearning, onNavigate, surfaceControl, children }: AppShellProps) {
   const selected = primaryDestinationForRoute(activeView);
   const trimmedContext = context?.trim();
@@ -47,30 +47,12 @@ export function AppShell({ language, direction, activeView, context, contextCont
     <div className="trainer-shell" lang={language} dir={direction} data-text-direction={direction} data-template="AppShell">
       <header className="app-shell-header">
         <div className="app-shell-header__identity">
-          {contextControl ?? (trimmedContext ? <span className="app-shell-header__context" title={trimmedContext}>{trimmedContext}</span> : null)}
-          <div className="app-shell-header__utilities">
-            {onLearning ? (
-              <button
-                type="button"
-                className="app-shell-header__utility"
-                data-testid="trainer-learning-toggle"
-                aria-label={LEARNING_LABEL[language]}
-                title={LEARNING_LABEL[language]}
-                aria-haspopup="dialog"
-                aria-expanded={learningOpen === true}
-                onClick={onLearning}
-              >
-                <LearningNavIcon size={18} active={learningOpen === true} aria-hidden="true" />
-              </button>
-            ) : null}
-            <button type="button" className="app-shell-header__utility" data-testid="trainer-history-toggle" aria-label={HISTORY_LABEL[language]} title={HISTORY_LABEL[language]} aria-expanded={historyOpen} onClick={onHistory}>
-              <HistoryIcon size={18} aria-hidden="true" />
-            </button>
-            <button type="button" className="app-shell-header__utility" data-testid="trainer-view-nav-settings" aria-label={viewLabels[language].settings} title={viewLabels[language].settings} aria-pressed={activeView === "settings"} aria-current={activeView === "settings" ? "page" : undefined} onClick={() => onNavigate("settings")}>
-              <SettingsIcon size={18} aria-hidden="true" />
-            </button>
-          </div>
-          {surfaceControl ? <span className="app-shell-header__surface">{surfaceControl}</span> : null}
+          {contextControl ?? (trimmedContext ? (
+            <span className="app-shell-header__context" title={trimmedContext}>
+              <span className="app-shell-header__context-dot" aria-hidden="true" />
+              <span className="app-shell-header__context-name">{trimmedContext}</span>
+            </span>
+          ) : null)}
         </div>
         <nav className="app-shell-nav" aria-label={NAV_LABEL[language]}>
           {PRIMARY_DESTINATIONS.map((view) => (
@@ -79,6 +61,30 @@ export function AppShell({ language, direction, activeView, context, contextCont
             </button>
           ))}
         </nav>
+        <div className="app-shell-header__utilities">
+          {onLearning ? (
+            <button
+              type="button"
+              className="app-shell-header__utility"
+              data-testid="trainer-learning-toggle"
+              aria-label={LEARNING_LABEL[language]}
+              title={LEARNING_LABEL[language]}
+              aria-haspopup="dialog"
+              aria-expanded={learningOpen === true}
+              aria-pressed={learningOpen === true}
+              onClick={onLearning}
+            >
+              <LearningNavIcon size={16} active={learningOpen === true} aria-hidden="true" />
+            </button>
+          ) : null}
+          <button type="button" className="app-shell-header__utility" data-testid="trainer-history-toggle" aria-label={HISTORY_LABEL[language]} title={HISTORY_LABEL[language]} aria-expanded={historyOpen} aria-pressed={historyOpen} onClick={onHistory}>
+            <HistoryIcon size={16} aria-hidden="true" />
+          </button>
+          <button type="button" className="app-shell-header__utility" data-testid="trainer-view-nav-settings" aria-label={viewLabels[language].settings} title={viewLabels[language].settings} aria-pressed={activeView === "settings"} aria-current={activeView === "settings" ? "page" : undefined} onClick={() => onNavigate("settings")}>
+            <SettingsIcon size={16} aria-hidden="true" />
+          </button>
+          {surfaceControl ? <span className="app-shell-header__surface">{surfaceControl}</span> : null}
+        </div>
       </header>
       {children}
     </div>

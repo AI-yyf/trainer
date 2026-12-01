@@ -308,10 +308,24 @@ class StreamAndLocksDomainMixin(RouterDomainBase):
                 if not prefers_chinese(request.response_language)
                 else f"\u5df2\u9644\u5e26 {current_file.language_id} \u6587\u4ef6\u4e0a\u4e0b\u6587"
             )
-            # The visible source footnote travels on its own channel: the
-            # reader may see where the turn came from, while `context_note`
-            # stays the internal management context.
-            metadata["source_note"] = metadata["context_note"]
+            # Only surface a visible source footnote when the learner attached
+            # an explicit selection/range; idle open tabs stay quiet in UI.
+            has_explicit_selection = bool(
+                (current_file.selection_range and str(current_file.selection_range).strip())
+                or (current_file.selection_text and str(current_file.selection_text).strip())
+            )
+            if has_explicit_selection:
+                file_label = Path(current_file.path).name or current_file.path
+                selection_label = (
+                    f"{file_label}:{current_file.selection_range}"
+                    if current_file.selection_range
+                    else file_label
+                )
+                metadata["source_note"] = (
+                    f"Attached selection {selection_label}"
+                    if not prefers_chinese(request.response_language)
+                    else f"\u5df2\u9644\u5e26\u9009\u533a {selection_label}"
+                )
         self.apply_attachment_delivery_metadata(metadata, attachment_delivery)
         image_previews: list[dict[str, str]] = []
         allowed_preview_mimes = {"image/png", "image/jpeg", "image/jpg", "image/webp", "image/gif"}
