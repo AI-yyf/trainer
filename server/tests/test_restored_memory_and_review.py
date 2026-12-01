@@ -32,8 +32,6 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
-from app.memory.proactive_review import derive_review_budget, review_refusal_signal
-from app.training.evidence import recall_rating_for
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
@@ -68,10 +66,12 @@ from app.db.repository import TrainerRepository
 from app.goal.service import detect_goal_candidate
 from app.main import create_app
 from app.memory.models import MemorySnapshot, PreferenceRecord
+from app.memory.proactive_review import derive_review_budget, review_refusal_signal
 from app.memory.review_scheduler import ReviewScheduler
 from app.memory.service import MemoryService, StructuredMemoryService
 from app.memory.snapshot_derivation import CoachingAdaptation
 from app.pedagogy.turn_decision import TurnFacts, decide_turn
+from app.training.evidence import recall_rating_for
 from app.training.fsrs_scheduler import FSRSTrainerCardScheduler, TrainingRating
 from tests.client_fixtures import make_app_settings
 

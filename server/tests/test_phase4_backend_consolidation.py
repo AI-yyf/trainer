@@ -136,10 +136,9 @@ def test_bundled_server_app_python_mirror_parity() -> None:
 
 
 def test_provider_service_monkeypatch_hooks_propagate_to_submodules(monkeypatch: pytest.MonkeyPatch) -> None:
+    import app.llm.agent_binding as ab_mod
     import app.llm.provider.coaching_reply as coaching_mod
     import app.llm.provider.connectivity_and_probes as conn_mod
-
-    import app.llm.agent_binding as ab_mod
     import app.llm.provider.runtime_shared as shared_mod
     import app.llm.provider_service as ps_mod
 
@@ -154,8 +153,8 @@ def test_provider_service_monkeypatch_hooks_propagate_to_submodules(monkeypatch:
 
     provider = ProviderConfig(
         name="hook-test",
-        base_url="https://api.example.com/v1",
-        api_key_ref="trainer.hook_test",
+        baseUrl="https://api.example.com/v1",
+        apiKeyRef="trainer.hook_test",
         model="gpt-4o-mini",
     )
     assert ps_mod.ProviderService()._direct_http_client(provider, timeout=5.0) == "patched_client_sentinel"

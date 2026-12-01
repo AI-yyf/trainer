@@ -11,8 +11,6 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch
 
-from app.memory.proactive_review import decide_proactive_timing
-
 from app.api.domains.grounding import resolve_turn_grounding_async
 from app.core.event_ledger import EVENT_COACH_TURN_RECORDED, EVENT_REVIEW_SCHEDULED
 from app.core.models import (
@@ -22,6 +20,7 @@ from app.core.models import (
 )
 from app.llm.provider_service import ProviderService
 from app.memory.models import MasteryRecord
+from app.memory.proactive_review import decide_proactive_timing
 from app.memory.review_scheduler import ReviewScheduler
 from app.memory.structured_memory_service import StructuredMemoryService
 from tests.client_fixtures import build_client

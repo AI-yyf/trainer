@@ -14,8 +14,6 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from app.training.specs import TaskSpecGenerator, TaskSpecificationRequest
-
 from app.core.models import EvaluateCurrentFileRequest, EvaluateSnippetRequest
 from app.core.models import TaskSpec as ApiTaskSpec
 from app.evaluator import (
@@ -29,6 +27,7 @@ from app.evaluator import (
 from app.evaluator.models import CheckCommand
 from app.evaluator.models import EvaluationReport as LaneEvaluationReport
 from app.evaluator.service import SubprocessCommandRunner
+from app.training.specs import TaskSpecGenerator, TaskSpecificationRequest
 
 
 class FakeRunner:

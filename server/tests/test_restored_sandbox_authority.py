@@ -34,15 +34,6 @@ from typing import Any
 from unittest.mock import patch
 
 import pytest
-from app.resources.governance import (
-    AssetGovernanceDisposition,
-    AssetGovernanceOperation,
-    commercial_reuse_eligibility_reason_codes,
-    evaluate_asset_governance,
-    evaluate_source_intake_governance,
-    is_commercial_reuse_eligible,
-    is_external_reference_source,
-)
 from fastapi.testclient import TestClient
 
 from app.core.config import SIDECAR_SECRET_ENV_VARS, AppSettings, child_process_environment
@@ -60,6 +51,15 @@ from app.llm.harness import tool_output_limit
 from app.llm.provider_service import _agent_loop_max_steps
 from app.main import create_app
 from app.network_fetch import ControlledFetchResponse
+from app.resources.governance import (
+    AssetGovernanceDisposition,
+    AssetGovernanceOperation,
+    commercial_reuse_eligibility_reason_codes,
+    evaluate_asset_governance,
+    evaluate_source_intake_governance,
+    is_commercial_reuse_eligible,
+    is_external_reference_source,
+)
 from app.resources.ingest import ExtractedContent
 from app.workspace.remote_identity import canonical_remote_project_uri
 from tests.client_fixtures import make_app_settings

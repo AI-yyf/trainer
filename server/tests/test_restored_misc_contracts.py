@@ -27,7 +27,6 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from app.training.specs import SpecService, TaskSpecGenerator, TaskSpecificationRequest
 from fastapi.testclient import TestClient
 
 from app.core.config import AppSettings
@@ -36,6 +35,7 @@ from app.db.repository import TrainerRepository
 from app.main import create_app
 from app.memory.models import TeachingStrategyEffectivenessRecord
 from app.memory.service import MemoryService, StructuredMemoryService
+from app.training.specs import SpecService, TaskSpecGenerator, TaskSpecificationRequest
 from app.workspace.provisioning import ProjectProvisioningConflictError
 
 # ---------------------------------------------------------------------------

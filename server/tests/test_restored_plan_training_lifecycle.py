@@ -53,7 +53,6 @@ from typing import Any
 from uuid import uuid4
 
 import pytest
-from app.memory.turn_memory import message_requests_explicit_learning_note
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from hypothesis import HealthCheck, given, settings
@@ -95,6 +94,7 @@ from app.memory.transfer_skills import (
     resolve_skill_scene_key,
     should_promote_transferable_skill,
 )
+from app.memory.turn_memory import message_requests_explicit_learning_note
 from app.planner import NextTaskContext, TrainingPlannerService
 from app.planner.models import TaskDifficulty
 from app.training.attempt_store import AttemptStore, content_hash

@@ -26,7 +26,6 @@ from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import pytest
-from app.memory.turn_memory import message_requests_lecture_note_save
 from fastapi.testclient import TestClient
 
 from app.api.provider_payload import provider_config_from_payload
@@ -58,6 +57,7 @@ from app.llm.provider.capability import (
 from app.llm.provider.thinking import declared_thinking, resolve_thinking_policy
 from app.llm.tools import ToolContext, ToolDefinition, ToolRegistry
 from app.main import app, create_app
+from app.memory.turn_memory import message_requests_lecture_note_save
 from app.pedagogy.turn_decision import (
     is_bogus_smalltalk_step,
     is_casual_greeting_or_smalltalk,

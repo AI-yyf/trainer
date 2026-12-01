@@ -42,13 +42,6 @@ from unittest.mock import AsyncMock, patch
 
 import fitz
 import pytest
-from app.memory.proactive_review import (
-    DAILY_PROACTIVE_BUDGET,
-    MIN_NUDGE_SPACING_MINUTES,
-    derive_review_budget,
-    evaluate_proactive_opportunity,
-    record_proactive_nudge,
-)
 from PIL import Image
 from pydantic import ValidationError
 
@@ -95,6 +88,13 @@ from app.llm.provider.thinking import clamp_wire_thinking_budget
 from app.llm.provider_service import ProviderService
 from app.llm.tools import ToolContext, _handle_search_resources, _retrieval_plan, _trim_hit_text
 from app.llm.vision_challenge import build_vision_challenge
+from app.memory.proactive_review import (
+    DAILY_PROACTIVE_BUDGET,
+    MIN_NUDGE_SPACING_MINUTES,
+    derive_review_budget,
+    evaluate_proactive_opportunity,
+    record_proactive_nudge,
+)
 from app.memory.service import MemoryService
 from app.pedagogy import PedagogyService
 from app.pedagogy.coach_orientation import (
@@ -1673,9 +1673,8 @@ def test_rethinkfun_deep_lecture_grants_generous_output_token_budget() -> None:
 
 
 def test_single_composer_truth_and_note_triggers_cover_all_eight_languages() -> None:
-    from app.memory.turn_memory import message_requests_lecture_note_save
-
     from app.api.router_support import _message_requests_single_composer_truth_or_note
+    from app.memory.turn_memory import message_requests_lecture_note_save
 
     truth_queries = [
         "给我看我的完整学习路线和掌握进度依据",

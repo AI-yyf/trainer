@@ -21,7 +21,6 @@ from pathlib import Path
 from unittest.mock import patch
 
 import pytest
-from app.resources.web_research import WebResearchService, WebSearchClient
 from fastapi.testclient import TestClient
 
 from app.browser_bridge import BrowserBridgeService, BrowserPairingError, build_coach_draft_text
@@ -36,6 +35,7 @@ from app.network_fetch import (
 )
 from app.resources.ingest import extract_from_url
 from app.resources.models import IndexStatus, IngestStatus
+from app.resources.web_research import WebResearchService, WebSearchClient
 
 # ---------------------------------------------------------------------------
 # Restored from test_network_fetch.py (commit df0a3e2a^)

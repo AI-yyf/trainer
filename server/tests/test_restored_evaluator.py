@@ -31,7 +31,6 @@ import unittest
 from pathlib import Path
 
 import pytest
-from app.training.specs import RequirementItem, TaskSpec
 from fastapi.testclient import TestClient
 from hypothesis import given, settings
 from hypothesis import strategies as st
@@ -46,6 +45,7 @@ from app.main import create_app
 from app.project.analysis_adapter import LspScipProvider
 from app.project.importer import parse_github_url
 from app.project.symbols import RepoIndex, build_repo_index
+from app.training.specs import RequirementItem, TaskSpec
 from app.workspace.adoption_index import ProjectAdoptionIndexService
 
 # ---------------------------------------------------------------------------

@@ -16,9 +16,9 @@ A file name is one token: neither a length cap nor a sentence end may fall insid
 from __future__ import annotations
 
 import pytest
-from app.training.specs import TaskSpecGenerator
 
 from app.api.domains.guided_focus import extract_focus_hint_from_message
+from app.training.specs import TaskSpecGenerator
 
 THURSDAY_TURN = "我在 refunds.py 里也碰到类似的超时重试问题，这次我想自己修，只给我一句提示就好。"
 
