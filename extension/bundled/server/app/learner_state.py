@@ -218,11 +218,11 @@ class LearnerStateService:
     def snapshot(self, workspace_id: str, *, evidence_limit: int = 50) -> LearnerStateSnapshot:
         scope = _scope(workspace_id)
         now = utc_now_iso()
-        profile = self.memory_service.effective_profile(scope)
         goal = self.goal_service.current(scope)
-        memory_snapshot = self.memory_service.snapshot(scope)
-        global_profile = self.memory_service.global_user_profile()
-        maturity = self.memory_service.user_relationship_maturity()
+        memory_snapshot = self.memory_service.snapshot(scope, readonly=True)
+        profile = memory_snapshot.profile
+        global_profile = memory_snapshot.global_user_profile or self.memory_service.global_user_profile()
+        maturity = memory_snapshot.user_relationship_maturity or self.memory_service.user_relationship_maturity()
         workspace = memory_snapshot.workspace if isinstance(memory_snapshot.workspace, dict) else {}
         projection = workspace.get("training_skill_projection")
         dimensions = (

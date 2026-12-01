@@ -165,16 +165,6 @@ def _has_hidden_reasoning(value: object | None) -> bool:
     return False
 
 
-def _is_think_tag_prefix(text: str) -> bool:
-    if not text.startswith("<"):
-        return False
-    lowered = text.lower()
-    if _THINK_TAG_PATTERN.fullmatch(lowered):
-        return True
-    # A fragment of a tag whose rest has not arrived yet ("<thi", "</mm:th").
-    return any(tag.startswith(lowered) for tag in _PROTOCOL_TOKEN_PREFIXES if tag.startswith("<"))
-
-
 def _protocol_prefix_start(text: str) -> int | None:
     """Start of a trailing fragment that may be the beginning of a tag or provider marker.
 
@@ -191,22 +181,6 @@ def _protocol_prefix_start(text: str) -> int | None:
                     best = start
                 break
     return best
-
-
-def _reasoning_prefix_start(text: str) -> int | None:
-    last_lt = text.rfind("<")
-    if last_lt < 0:
-        return None
-    if _is_think_tag_prefix(text[last_lt:]):
-        return last_lt
-    return None
-
-
-def _trim_trailing_reasoning_prefix(text: str) -> str:
-    prefix_start = _reasoning_prefix_start(text)
-    if prefix_start is None:
-        return text
-    return text[:prefix_start]
 
 
 def _prefers_chinese(response_language: str | None) -> bool:

@@ -229,9 +229,6 @@ class TrainingHandoffGenerator:
             card_title=card_title,
         )
 
-    def set_workspace_root(self, path: Path) -> None:
-        self._workspace_root = path
-
     @staticmethod
     def _clean_evidence_values(value: object) -> list[str]:
         if value is None:
@@ -1438,14 +1435,3 @@ class TrainingHandoffGenerator:
         ])
 
         return "\n".join(lines)
-
-    def get_pending_handoffs(self) -> list[ProjectHandoff]:
-        """Get all handoffs that haven't been written to workspace."""
-        return [
-            h for h in self._handoff_cache.values()
-            if h.status == HandoffStatus.GENERATED
-        ]
-
-    def get_handoff(self, handoff_id: str) -> ProjectHandoff | None:
-        """Get a specific handoff by ID."""
-        return self._handoff_cache.get(handoff_id)

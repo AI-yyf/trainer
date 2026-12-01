@@ -45,6 +45,36 @@ from .._singleflight import (
     fail_session_request_singleflight,
     publish_session_request_singleflight,
 )
+from ..domains.provider_recovery import (
+    build_coaching_service,
+    ensure_coach_provider_ready,
+    ensure_streaming_ready,
+    reject_if_provider_not_live_usable,
+)
+from ..domains.state import scoped_turn_memory_cache, turn_memory_snapshot
+from ..domains.stream_ops import (
+    attach_operation_reliability,
+    resolve_stream_id,
+    sse_complete_frame,
+    stream_status_event,
+)
+from ..domains.training import (
+    routing_changed,
+    select_active_training_card,
+    trusted_training_card_request_from_api,
+)
+from ..domains.training_activation import (
+    card_generation_service_for,
+    existing_open_resource_training_card,
+    prepare_training_card_request,
+    training_card_library_action,
+    training_generate_candidate,
+)
+from ..domains.workspace import (
+    current_workspace_id,
+    refresh_workspace_sessions,
+    require_live_selected_card_for_status,
+)
 from ..runtime import TrainerRuntime, _provider_test_record_matches
 from .core_shared import (
     _card_generation_failure_response,
@@ -80,7 +110,8 @@ async def _waiter_training_card_stream(
         reliability_outcome = (
             str(reliability.get("outcome") or "") if isinstance(reliability, dict) else ""
         )
-        yield core.domain.sse_complete_frame(
+        yield sse_complete_frame(
+            core.domain,
             tokens=0,
             response_data=shared_payload,
             stream_id=stream_id,
@@ -92,14 +123,14 @@ async def _waiter_training_card_stream(
         raise
     except Exception as exc:
         logger.warning("Training route failed (request_id=%s): %s", request_id, exc)
-        failure_payload = core.domain.attach_operation_reliability(
+        failure_payload = attach_operation_reliability(
             {},
             phase="acked",
             outcome="failure",
             request_id=request_id or None,
         )
-        yield core.domain.stream_status_event("failed", stream_id)
-        yield core.domain.stream_status_event("acked", stream_id)
+        yield stream_status_event("failed", stream_id)
+        yield stream_status_event("acked", stream_id)
         redacted_err = redact_provider_error(
             exc,
             api_key=getattr(training_provider_service, "_api_key", None),
@@ -108,7 +139,8 @@ async def _waiter_training_card_stream(
             "event: error\n"
             f"data: {json.dumps({'error': redacted_err, 'stream_id': stream_id, 'terminal': True})}\n\n"
         )
-        yield core.domain.sse_complete_frame(
+        yield sse_complete_frame(
+            core.domain,
             tokens=0,
             response_data=failure_payload,
             stream_id=stream_id,
@@ -136,7 +168,7 @@ async def _run_training_card_owner_stream(
 
     async def _abort_fail_closed(*, error_detail: object | None = None) -> AsyncIterator[str]:
         nonlocal stream_singleflight_published
-        failure_payload: dict[str, object] = core.domain.attach_operation_reliability(
+        failure_payload: dict[str, object] = attach_operation_reliability(
             {},
             phase="acked",
             outcome="failure",
@@ -145,14 +177,15 @@ async def _run_training_card_owner_stream(
         if request_key is not None and not stream_singleflight_published:
             failure_payload = publish_fn(failure_payload)
             stream_singleflight_published = True
-        yield core.domain.stream_status_event("failed", stream_id)
+        yield stream_status_event("failed", stream_id)
         if error_detail is not None:
             yield (
                 "event: error\n"
                 f"data: {json.dumps({'error': error_detail, 'stream_id': stream_id, 'terminal': True, **stream_id_payload})}\n\n"
             )
-        yield core.domain.stream_status_event("acked", stream_id)
-        yield core.domain.sse_complete_frame(
+        yield stream_status_event("acked", stream_id)
+        yield sse_complete_frame(
+            core.domain,
             tokens=token_count,
             response_data=failure_payload,
             stream_id=stream_id,
@@ -166,11 +199,17 @@ async def _run_training_card_owner_stream(
             async for abort_frame in _abort_fail_closed():
                 yield abort_frame
             return
-        generator = core.domain.card_generation_service_for(training_provider_service)
-        trusted_request = core.domain.trusted_training_card_request_from_api(request)
-        request_payload = core.domain.prepare_training_card_request(trusted_request)
+        generator = card_generation_service_for(
+            core.domain.runtime, training_provider_service
+        )
+        trusted_request = trusted_training_card_request_from_api(
+            core.domain.runtime, request
+        )
+        request_payload = prepare_training_card_request(
+            core.domain.runtime, trusted_request
+        )
         existing_card = (
-            core.domain.existing_open_resource_training_card(request_payload)
+            existing_open_resource_training_card(core.domain.runtime, request_payload)
             if request_payload.source == "resource_knowledge" and request_payload.resource_id
             else None
         )
@@ -180,12 +219,13 @@ async def _run_training_card_owner_stream(
                     yield abort_frame
                 return
             response = await asyncio.to_thread(
-                core.domain.training_generate_candidate,
+                training_generate_candidate,
+                core.domain,
                 trusted_request,
                 provider_service_override=training_provider_service,
             )
             response_data = response.model_dump(mode="json")
-            response_data = core.domain.attach_operation_reliability(
+            response_data = attach_operation_reliability(
                 response_data,
                 phase="acked",
                 outcome="success",
@@ -194,7 +234,8 @@ async def _run_training_card_owner_stream(
             if request_key is not None:
                 response_data = publish_fn(response_data)
                 stream_singleflight_published = True
-            yield core.domain.sse_complete_frame(
+            yield sse_complete_frame(
+                core.domain,
                 tokens=0,
                 response_data=response_data,
                 stream_id=stream_id,
@@ -223,13 +264,14 @@ async def _run_training_card_owner_stream(
             return
         if generated_card is None:
             raise RuntimeError("Card generation stream ended without a card.")
-        response = core.domain.training_generate_candidate(
+        response = training_generate_candidate(
+            core.domain,
             trusted_request,
             generated_card=generated_card,
             provider_service_override=training_provider_service,
         )
         response_data = response.model_dump(mode="json")
-        response_data = core.domain.attach_operation_reliability(
+        response_data = attach_operation_reliability(
             response_data,
             phase="acked",
             outcome="success",
@@ -238,7 +280,8 @@ async def _run_training_card_owner_stream(
         if request_key is not None:
             response_data = publish_fn(response_data)
             stream_singleflight_published = True
-        yield core.domain.sse_complete_frame(
+        yield sse_complete_frame(
+            core.domain,
             tokens=token_count,
             response_data=response_data,
             stream_id=stream_id,
@@ -288,7 +331,7 @@ def _register_training_card_routes(
             and str(reliability.get("card_id") or "") == request.card_id
         )
         if not status_replay:
-            core.domain.require_live_selected_card_for_status(request.workspace_id, request.card_id)
+            require_live_selected_card_for_status(runtime, request.workspace_id, request.card_id)
         if request.cancel:
             try:
                 runtime.memory_service.cancel_training_reliability(
@@ -302,7 +345,7 @@ def _register_training_card_routes(
             card = runtime.memory_service.get_card(request.workspace_id, request.card_id)
             if card is None:
                 raise HTTPException(status_code=404, detail="Training card not found.")
-            core.domain.refresh_workspace_sessions(request.workspace_id)
+            refresh_workspace_sessions(runtime, request.workspace_id)
             return CardStatusTransitionResponse(card=card)
 
         captured: list[CardStatusTransitionResponse] = []
@@ -333,7 +376,7 @@ def _register_training_card_routes(
             )
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
-        core.domain.refresh_workspace_sessions(request.workspace_id)
+        refresh_workspace_sessions(runtime, request.workspace_id)
         busy = busy_marker(reliability_workspace)
         if busy is not None:
             raise HTTPException(
@@ -354,58 +397,51 @@ def _register_training_card_routes(
             return CardStatusTransitionResponse(card=card)
         return captured[0]
 
-    @router.post("/training/card/importance", response_model=CardStatusTransitionResponse)
-    def training_card_importance(request: CardImportanceRequest) -> CardStatusTransitionResponse:
+    def _run_card_mutation(
+        workspace_id: str,
+        fn: Callable[[], CardStatusTransitionResponse],
+    ) -> CardStatusTransitionResponse:
         try:
-            with core.domain.training_card_lock(request.workspace_id):
-                card = runtime.memory_service.set_card_importance(
-                    request.workspace_id,
-                    request.card_id,
-                    request.important,
-                )
+            with core.domain.training_card_lock(workspace_id):
+                card = fn()
         except ValueError as exc:
             message = str(exc)
             status_code = 404 if "not found" in message else 422
             raise HTTPException(status_code=status_code, detail=message) from exc
-        core.domain.refresh_workspace_sessions(request.workspace_id)
+        refresh_workspace_sessions(runtime, workspace_id)
         return card
+
+    @router.post("/training/card/importance", response_model=CardStatusTransitionResponse)
+    def training_card_importance(request: CardImportanceRequest) -> CardStatusTransitionResponse:
+        return _run_card_mutation(
+            request.workspace_id,
+            lambda: runtime.memory_service.set_card_importance(
+                request.workspace_id, request.card_id, request.important
+            ),
+        )
 
     @router.post("/training/card/priority", response_model=CardStatusTransitionResponse)
     def training_card_priority(request: CardPriorityRequest) -> CardStatusTransitionResponse:
-        try:
-            with core.domain.training_card_lock(request.workspace_id):
-                card = runtime.memory_service.set_card_priority(
-                    request.workspace_id,
-                    request.card_id,
-                    request.priority,
-                )
-        except ValueError as exc:
-            message = str(exc)
-            status_code = 404 if "not found" in message else 422
-            raise HTTPException(status_code=status_code, detail=message) from exc
-        core.domain.refresh_workspace_sessions(request.workspace_id)
-        return card
+        return _run_card_mutation(
+            request.workspace_id,
+            lambda: runtime.memory_service.set_card_priority(
+                request.workspace_id, request.card_id, request.priority
+            ),
+        )
 
     @router.post("/training/cards/merge", response_model=CardStatusTransitionResponse)
     def training_cards_merge(request: CardMergeRequest) -> CardStatusTransitionResponse:
-        try:
-            with core.domain.training_card_lock(request.workspace_id):
-                card = runtime.memory_service.merge_training_cards(
-                    request.workspace_id,
-                    request.keep_card_id,
-                    request.duplicate_card_ids,
-                )
-        except ValueError as exc:
-            message = str(exc)
-            status_code = 404 if "not found" in message else 422
-            raise HTTPException(status_code=status_code, detail=message) from exc
-        core.domain.refresh_workspace_sessions(request.workspace_id)
-        return card
+        return _run_card_mutation(
+            request.workspace_id,
+            lambda: runtime.memory_service.merge_training_cards(
+                request.workspace_id, request.keep_card_id, request.duplicate_card_ids
+            ),
+        )
 
     @router.post("/training/card/library", response_model=CardStatusTransitionResponse)
     def training_card_library(request: CardLibraryActionRequest) -> CardStatusTransitionResponse:
         try:
-            return core.domain.training_card_library_action(request)
+            return training_card_library_action(core.domain, request)
         except ValueError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
 
@@ -420,7 +456,7 @@ def _register_training_card_routes(
             generate_payload["api_key"] = request.api_key
         if request.last_test_result:
             generate_payload["lastTestResult"] = request.last_test_result
-        coaching_service = core.domain.build_coaching_service(generate_payload)
+        coaching_service = build_coaching_service(runtime, generate_payload)
         last_test = request.last_test_result
         if isinstance(last_test, dict) and last_test.get("ok") is True:
             config = getattr(coaching_service, "_config", None)
@@ -433,18 +469,20 @@ def _register_training_card_routes(
                         getattr(request, "response_language", None),
                     ),
                 )
-        core.domain.ensure_coach_provider_ready(
+        ensure_coach_provider_ready(
             coaching_service,
             response_language=getattr(request, "response_language", None),
         )
-        core.domain.reject_if_provider_not_live_usable(
+        reject_if_provider_not_live_usable(
+            runtime,
             coaching_service,
             generate_payload,
             getattr(request, "response_language", None),
         )
         try:
-            return core.domain.training_generate_candidate(
-                core.domain.trusted_training_card_request_from_api(request),
+            return training_generate_candidate(
+                core.domain,
+                trusted_training_card_request_from_api(runtime, request),
                 provider_service_override=coaching_service,
             )
         except CardGenerationProviderFailure as exc:
@@ -462,7 +500,7 @@ def _register_training_card_routes(
             raw_payload = {}
         stream_payload = raw_payload if isinstance(raw_payload, dict) else {}
         training_provider_service = runtime.overlay_last_test_on_service(
-            core.domain.build_coaching_service(stream_payload)
+            build_coaching_service(runtime, stream_payload)
         )
         if training_provider_service is not None:
             runtime.adopt_request_provider_evidence(request, training_provider_service)
@@ -478,20 +516,22 @@ def _register_training_card_routes(
                             getattr(request, "response_language", None),
                         ),
                     )
-        core.domain.ensure_coach_provider_ready(
+        ensure_coach_provider_ready(
             training_provider_service,
             response_language=getattr(request, "response_language", None),
         )
-        core.domain.reject_if_provider_not_live_usable(
+        reject_if_provider_not_live_usable(
+            runtime,
             training_provider_service,
             stream_payload,
             getattr(request, "response_language", None),
         )
-        core.domain.ensure_streaming_ready(
+        ensure_streaming_ready(
+            runtime,
             training_provider_service,
             getattr(request, "response_language", None),
         )
-        stream_id = core.domain.resolve_stream_id(raw_payload)
+        stream_id = resolve_stream_id(raw_payload)
         stream_id_payload = (
             {"stream_id": stream_id}
             if isinstance(raw_payload, dict)
@@ -571,17 +611,24 @@ def _register_training_card_routes(
         workspace_id: str,
         session_id: str | None = None,
     ) -> ActiveCardSelectionResult:
-        resolved_workspace_id = core.domain.current_workspace_id(
-            session_id=session_id,
-            workspace_id=workspace_id,
-        )
-        selection = core.domain.select_active_training_card(resolved_workspace_id)
-        snapshot = runtime.memory_service.snapshot(resolved_workspace_id)
-        existing = snapshot.active_training_card_routing
-        if core.domain.routing_changed(existing, selection):
-            runtime.memory_service.persist_active_card_selection(resolved_workspace_id, selection)
-            core.domain.refresh_workspace_sessions(resolved_workspace_id)
-        return runtime.memory_service.snapshot(resolved_workspace_id).active_training_card_routing or selection
+        with scoped_turn_memory_cache():
+            resolved_workspace_id = current_workspace_id(
+                runtime,
+                session_id=session_id,
+                workspace_id=workspace_id,
+            )
+            selection = select_active_training_card(runtime, resolved_workspace_id)
+            snapshot = turn_memory_snapshot(runtime, resolved_workspace_id)
+            existing = snapshot.active_training_card_routing
+            if routing_changed(existing, selection):
+                runtime.memory_service.persist_active_card_selection(
+                    resolved_workspace_id, selection
+                )
+                refresh_workspace_sessions(runtime, resolved_workspace_id)
+            return (
+                turn_memory_snapshot(runtime, resolved_workspace_id).active_training_card_routing
+                or selection
+            )
 
 
 def _register_training_drill_and_artifact_routes(
@@ -602,7 +649,7 @@ def _register_training_drill_and_artifact_routes(
             fill_blank_answers=request.fill_blank_answers,
             sort_order=request.sort_order,
         )
-        core.domain.refresh_workspace_sessions(request.workspace_id)
+        refresh_workspace_sessions(runtime, request.workspace_id)
         card = runtime.memory_service.get_card(request.workspace_id, request.card_id)
         recall_evidence = record_recall_evidence(
             runtime,
@@ -628,7 +675,7 @@ def _register_training_drill_and_artifact_routes(
 
     @router.post("/training/theory-drill/answer")
     def training_theory_drill_answer(request: TheoryDrillAnswerRequest) -> dict[str, object]:
-        snapshot = runtime.memory_service.snapshot(request.workspace_id)
+        snapshot = turn_memory_snapshot(runtime, request.workspace_id)
         theory_drill = snapshot.theory_drill
         if theory_drill is None:
             raise HTTPException(
@@ -709,7 +756,7 @@ def _register_training_drill_and_artifact_routes(
             immediate_dimension="comprehension",
             allow_missing_card=True,
         )
-        core.domain.refresh_workspace_sessions(request.workspace_id)
+        refresh_workspace_sessions(runtime, request.workspace_id)
         return {
             "ok": True,
             "detail": detail,
@@ -759,7 +806,7 @@ def _register_training_drill_and_artifact_routes(
                     **busy,
                 },
             )
-        core.domain.refresh_workspace_sessions(request.workspace_id)
+        refresh_workspace_sessions(runtime, request.workspace_id)
         trigger_memory_distillation(
             runtime,
             messages=session_messages_for_workspace(
@@ -784,7 +831,7 @@ def _register_training_drill_and_artifact_routes(
             note=request.note,
             batch_limit=request.batch_limit,
         )
-        core.domain.refresh_workspace_sessions(request.workspace_id)
+        refresh_workspace_sessions(runtime, request.workspace_id)
         return {
             "ok": True,
             "detail": f"Applied review queue action '{request.action}'.",
@@ -800,7 +847,7 @@ def _register_training_drill_and_artifact_routes(
             note=request.note,
             edit_patch=request.edit_patch,
         )
-        core.domain.refresh_workspace_sessions(request.workspace_id)
+        refresh_workspace_sessions(runtime, request.workspace_id)
         return {
             "ok": artifact is not None,
             "detail": "Review result saved." if artifact is not None else "Review item was not found.",
@@ -825,7 +872,7 @@ def _register_training_drill_and_artifact_routes(
                 status_code=409,
                 detail="This scenario lab is no longer current. Refresh Training to load the current lab.",
             )
-        core.domain.refresh_workspace_sessions(request.workspace_id)
+        refresh_workspace_sessions(runtime, request.workspace_id)
         return {
             "ok": True,
             "detail": "Scenario lab updated.",
@@ -842,7 +889,7 @@ def _register_training_drill_and_artifact_routes(
             history_version=request.history_version,
             note=request.note,
         )
-        core.domain.refresh_workspace_sessions(request.workspace_id)
+        refresh_workspace_sessions(runtime, request.workspace_id)
         return {
             "ok": scenario_lab is not None,
             "scenario_lab": scenario_lab.model_dump(mode="json") if scenario_lab is not None else None,
@@ -858,7 +905,7 @@ def _register_training_drill_and_artifact_routes(
             history_version=request.history_version,
             note=request.note,
         )
-        core.domain.refresh_workspace_sessions(request.workspace_id)
+        refresh_workspace_sessions(runtime, request.workspace_id)
         return {
             "ok": theory_drill is not None,
             "theory_drill": theory_drill.model_dump(mode="json") if theory_drill is not None else None,
@@ -874,7 +921,7 @@ def _register_training_drill_and_artifact_routes(
             history_version=request.history_version,
             note=request.note,
         )
-        core.domain.refresh_workspace_sessions(request.workspace_id)
+        refresh_workspace_sessions(runtime, request.workspace_id)
         return {
             "ok": artifact is not None,
             "review_artifact": artifact.model_dump(mode="json") if artifact is not None else None,
@@ -885,7 +932,7 @@ def _register_training_drill_and_artifact_routes(
     def training_dependency_skill_map_action(
         request: DependencySkillMapActionRequest,
     ) -> dict[str, object]:
-        workspace_id = core.domain.current_workspace_id(workspace_id=request.workspace_id)
+        workspace_id = current_workspace_id(runtime, workspace_id=request.workspace_id)
         action = request.action.strip()
         if action in {"mark_practiced", "mark_applied", "mark_transferable"}:
             raise HTTPException(
@@ -912,7 +959,7 @@ def _register_training_drill_and_artifact_routes(
                 status_code=409,
                 detail="Dependency skill map changed before the action could be saved. Refresh Training and try again.",
             )
-        core.domain.refresh_workspace_sessions(workspace_id)
+        refresh_workspace_sessions(runtime, workspace_id)
         return {
             "ok": True,
             "detail": (
@@ -929,14 +976,14 @@ def _register_training_drill_and_artifact_routes(
     def training_dependency_skill_map_restore(
         request: DependencySkillMapRestoreRequest,
     ) -> dict[str, object]:
-        workspace_id = core.domain.current_workspace_id(workspace_id=request.workspace_id)
+        workspace_id = current_workspace_id(runtime, workspace_id=request.workspace_id)
         maps, history = runtime.memory_service.restore_dependency_skill_map_history(
             workspace_id,
             dependency_key=request.dependency_key,
             history_entry_id=request.history_entry_id,
             note=request.note,
         )
-        core.domain.refresh_workspace_sessions(workspace_id)
+        refresh_workspace_sessions(runtime, workspace_id)
         return {
             "ok": bool(maps),
             "maps": [item.model_dump(mode="json") for item in maps],

@@ -15,12 +15,13 @@ from __future__ import annotations
 import json
 import os
 import tempfile
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from enum import IntEnum
 from hashlib import sha1
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any, Iterator, Mapping
 from uuid import uuid4
 
 from ..core.models import WorkspaceAuthoritySummary
@@ -211,6 +212,7 @@ class WorkspaceAuthority:
         remote_name: str | None = None,
         *,
         read_only_enforced: bool = False,
+        trash_base: str = "trash",
     ) -> None:
         """Initialize workspace authority.
 
@@ -218,6 +220,7 @@ class WorkspaceAuthority:
             root_path: Initial active workspace root (None = not configured)
             initial_permission: Starting permission level
             read_only_enforced: Hard-lock root to ``INSPECT`` (e.g. ``<ProjectRoot>``).
+            trash_base: Relative trash directory name under root (``"trash"`` or ``".trash"``).
         """
         self._read_only_enforced: bool = bool(read_only_enforced)
         self._root: Path | None = self._resolve_workspace_root(root_path) if root_path else None
@@ -231,7 +234,7 @@ class WorkspaceAuthority:
         self._checkpoints: dict[str, Checkpoint] = {}
         self._pending_root_migrations: dict[str, WorkspaceRootMigrationPlan] = {}
         self._root_migration_history: list[WorkspaceRootMigrationResult] = []
-        self._trash_base: str = "trash"
+        self._trash_base: str = str(trash_base or "trash").strip() or "trash"
         self._remote_name: str = str(remote_name or "").strip() or ""
         # Host-attested VS Code workspace trust. Missing host signal stays untrusted
         # (fail-closed); only an explicit host attestation may open destructive paths.
@@ -295,16 +298,6 @@ class WorkspaceAuthority:
     def authority_mode(self) -> str:
         """Return current authority mode string."""
         return f"level_{self._permission.name.lower()}"
-
-    @property
-    def operation_ledger(self) -> list[OperationRecord]:
-        """Return copy of operation ledger."""
-        return list(self._ledger)
-
-    @property
-    def checkpoint_ids(self) -> list[str]:
-        """Return list of checkpoint IDs."""
-        return list(self._checkpoints.keys())
 
     @property
     def root_migration_history(self) -> list[WorkspaceRootMigrationResult]:
@@ -1050,10 +1043,6 @@ class WorkspaceAuthority:
 
         return results[-limit:]
 
-    def clear_ledger(self) -> None:
-        """Clear operation ledger (for testing)."""
-        self._ledger.clear()
-
     # ---------------------------------------------------------------------------
     # Trash Operations
     # ---------------------------------------------------------------------------
@@ -1082,13 +1071,8 @@ class WorkspaceAuthority:
                 f"Delete permission denied for {path} (current level: {self._permission.name})"
             )
 
-        # Create trash directory structure: root/trash/YYYYMMDD-XXXXXXXX/
-        timestamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S")
-        unique_id = uuid4().hex[:8]
-        trash_subdir = self._root / self._trash_base / f"{timestamp}-{unique_id}"
-
-        # Ensure parent exists
-        trash_subdir.mkdir(parents=True, exist_ok=True)
+        # Create trash directory structure: root/<trash_base>/YYYYMMDDTHHMMSS-XXXXXXXX/
+        trash_subdir = create_trash_bucket(self._root / self._trash_base)
 
         # Preserve the original relative path inside trash for better recovery/auditability.
         relative_target = normalized.relative_to(self._root)
@@ -1649,3 +1633,38 @@ class WorkspaceAuthority:
                     if pattern.endswith("/") and parent_str.startswith(normalized_pattern + "/"):
                         return True
         return False
+
+    @contextmanager
+    def elevated_permission(self, minimum_level: PermissionLevel) -> Iterator[None]:
+        """Temporarily elevate a local carrier authority to ``minimum_level``."""
+        previous_level = self._permission
+        elevated = int(previous_level) < int(minimum_level)
+        if elevated:
+            self.set_permission_level(minimum_level)
+        try:
+            yield
+        finally:
+            if elevated:
+                self.set_permission_level(previous_level)
+
+
+def create_trash_bucket(trash_root: Path) -> Path:
+    """Create and return a timestamp-scoped recovery bucket inside ``trash_root``."""
+    bucket = trash_root / f"{datetime.now(UTC).strftime('%Y%m%dT%H%M%S')}-{uuid4().hex[:8]}"
+    bucket.mkdir(parents=True, exist_ok=True)
+    return bucket
+
+
+def make_local_carrier_authority(
+    root_path: Path,
+    *,
+    trash_base: str = "trash",
+) -> WorkspaceAuthority:
+    """Construct a trusted local carrier authority (sandbox or Trainer Library)."""
+    authority = WorkspaceAuthority(
+        root_path=str(root_path),
+        initial_permission=PermissionLevel.INSPECT,
+        trash_base=trash_base,
+    )
+    authority.set_workspace_context(workspace_trusted=True)
+    return authority

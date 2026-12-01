@@ -8,8 +8,7 @@ deterministic, content-bearing skeleton assembled from the stage definition.
 The composer never raises: callers always receive a usable list of assets.
 
 Also exposes :func:`compose_principle_explainer_asset`, a deterministic
-facade around :class:`PrincipleExplainerService` that converts a
-``PrincipleNote`` into one persisted ``TeachingKnowledgeAsset``.
+helper that turns a principle + context into one persisted ``TeachingKnowledgeAsset``.
 """
 
 from __future__ import annotations
@@ -17,10 +16,8 @@ from __future__ import annotations
 import logging
 from typing import Any, cast
 
-from ..core.models import TeachingAssetKind, TeachingKnowledgeAsset, TurnRequest
+from ..core.models import TeachingAssetKind, TeachingKnowledgeAsset
 from ..training.card_generator import _parse_llm_json
-from .principle_explainer import PrincipleExplainerService
-from .service import LearnerState, TeachingDecision
 
 logger = logging.getLogger(__name__)
 
@@ -427,60 +424,52 @@ def compose_principle_explainer_asset(
     focus_area: str = "",
     response_language: str | None = None,
 ) -> TeachingKnowledgeAsset:
-    """Deterministic facade: turn a :class:`PrincipleNote` into one concept asset.
+    """Turn a principle + optional context into one deterministic concept asset.
 
     Never raises; on unexpected failure returns a minimal asset carrying the
     context text as the concept card.
     """
     normalized_principle = principle.strip()
     normalized_focus = focus_area.strip()
+    normalized_context = context.strip()
     try:
-        request = TurnRequest(
-            message=context.strip() or normalized_principle,
-            workspace_id=workspace_id,
-            responseLanguage=response_language,
-        )
-        learner_state = LearnerState(
-            current_confidence=0.5,
-            frustration_level=0.2,
-            attempt_count_recent=1,
-            needs_rescue=False,
-            needs_review=False,
-            preferred_hint_depth="guided",
-            learner_signal="steady",
-            active_focus=normalized_focus,
-        )
-        decision = TeachingDecision(scenario="concept_teaching", focus_area=normalized_focus)
-        note = PrincipleExplainerService().explain(
-            request=request,
-            learner_state=learner_state,
-            decision=decision,
-        )
-        sections = [f"Principle: {note.current_principle}"]
-        if context.strip():
-            sections.append(f"Context: {context.strip()}")
+        topic = normalized_principle or normalized_focus or "Current principle"
+        chinese = bool(response_language and response_language.strip().lower().startswith("zh"))
+        if chinese:
+            why_this = f"把「{topic}」落成可观察边界，能避免靠猜测修改大块逻辑。"
+            wrong_intuition = f"容易忽略「{topic}」的边界条件，一次改太多导致失败原因混在一起。"
+            anchor = normalized_context or f"围绕「{topic}」先选定最小输入、输出和可验证断言。"
+            transferable = f"遇到同类问题时，先验证「{topic}」的最小不变量，再扩展覆盖面。"
+            follow_up = f"为「{topic}」补一个最小边界测试，并用当前文件或命令验证一次。"
+        else:
+            why_this = f"Grounding '{topic}' in an explicit observable boundary prevents guesswork."
+            wrong_intuition = f"Assuming '{topic}' holds across edge cases without verifying the smallest failing path first."
+            anchor = normalized_context or f"Anchor '{topic}' to one concrete input/output check in the current code."
+            transferable = f"On future changes, lock down the core invariant behind '{topic}' before widening scope."
+            follow_up = f"Add one focused check that exercises '{topic}' on a single edge case and run it."
+        sections = [f"Principle: {topic}"]
+        if normalized_context:
+            sections.append(f"Context: {normalized_context}")
         sections.extend(
             [
-                f"Why this approach: {note.why_this_approach}",
-                f"Common wrong intuition: {note.common_wrong_intuition}",
-                f"Concrete anchor: {note.concrete_anchor}",
-                f"Transferable lesson: {note.transferable_lesson}",
-                f"Follow-up exercise: {note.follow_up_exercise}",
+                f"Why this approach: {why_this}",
+                f"Common wrong intuition: {wrong_intuition}",
+                f"Concrete anchor: {anchor}",
+                f"Transferable lesson: {transferable}",
+                f"Follow-up exercise: {follow_up}",
             ]
         )
-        if note.related_checks:
-            sections.append("Related checks:\n- " + "\n- ".join(note.related_checks))
         return TeachingKnowledgeAsset(
             kind="concept_card",
             scope="project",
             workspace_id=workspace_id,
-            title=normalized_principle or note.current_principle,
-            summary=note.why_this_approach,
+            title=topic,
+            summary=why_this,
             concept_card="\n\n".join(sections),
-            why_it_matters=note.transferable_lesson,
-            example=note.concrete_anchor,
-            exercise_seed=note.follow_up_exercise,
-            anti_pattern=note.common_wrong_intuition,
+            why_it_matters=transferable,
+            example=anchor,
+            exercise_seed=follow_up,
+            anti_pattern=wrong_intuition,
             focus_area=normalized_focus,
             scenario="concept_teaching",
             origin="manual",

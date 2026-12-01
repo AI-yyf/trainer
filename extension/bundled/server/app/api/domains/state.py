@@ -1,0 +1,152 @@
+"""Per-router mutable coordination state, turn snapshot cache, and shared types."""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import contextvars
+from collections.abc import Iterator
+from dataclasses import dataclass, field
+from threading import Lock
+from typing import TYPE_CHECKING, Any, NotRequired, TypedDict
+
+from ...core.models import CoachTurnSummary, MemorySnapshot
+from ...llm.turn_grounding import GroundingDecision
+
+if TYPE_CHECKING:
+    from ..runtime import TrainerRuntime
+
+
+class CoachTurnPayload(TypedDict):
+    """Stable data returned by ``resolve_coach_turn`` to every reply path."""
+
+    scenario: str
+    learner_signal: str
+    coach_context: dict[str, object]
+    suggested_actions: list[dict[str, object]]
+    artifacts: dict[str, object]
+    coach_turn: CoachTurnSummary
+    stream: bool
+    requires_confirmation: NotRequired[bool]
+    _grounding_decision: NotRequired[GroundingDecision]
+    _grounding_memory_provenance: NotRequired[dict[str, str]]
+    _grounding_evaluated_next_step: NotRequired[str]
+
+
+_TURN_MEMORY_CACHE_VAR: contextvars.ContextVar[dict[str, MemorySnapshot] | None] = (
+    contextvars.ContextVar("trainer_turn_memory_cache", default=None)
+)
+
+
+@contextlib.contextmanager
+def scoped_turn_memory_cache() -> Iterator[dict[str, MemorySnapshot]]:
+    """Bind a per-turn MemorySnapshot cache so one turn avoids rebuilding snapshots."""
+    existing = _TURN_MEMORY_CACHE_VAR.get()
+    if existing is not None:
+        yield existing
+        return
+    cache: dict[str, MemorySnapshot] = {}
+    token = _TURN_MEMORY_CACHE_VAR.set(cache)
+    try:
+        yield cache
+    finally:
+        _TURN_MEMORY_CACHE_VAR.reset(token)
+
+
+def turn_memory_snapshot(
+    runtime: TrainerRuntime,
+    workspace_id: str,
+    *,
+    refresh: bool = False,
+) -> MemorySnapshot:
+    """Return the workspace MemorySnapshot, reusing the active turn cache when bound."""
+    cache = _TURN_MEMORY_CACHE_VAR.get()
+    if cache is not None and not refresh and workspace_id in cache:
+        return cache[workspace_id]
+    snapshot = runtime.memory_service.snapshot(workspace_id)
+    if cache is not None:
+        cache[workspace_id] = snapshot
+    return snapshot
+
+
+def seed_turn_memory_snapshot(workspace_id: str, snapshot: MemorySnapshot) -> None:
+    """Store an already-loaded MemorySnapshot into the active turn cache if one exists."""
+    cache = _TURN_MEMORY_CACHE_VAR.get()
+    if cache is not None:
+        cache[workspace_id] = snapshot
+
+
+def invalidate_turn_memory_snapshot(workspace_id: str | None = None) -> None:
+    """Invalidate cached per-turn snapshots after an in-turn persistence write."""
+    cache = _TURN_MEMORY_CACHE_VAR.get()
+    if cache is None:
+        return
+    if workspace_id is None:
+        cache.clear()
+    else:
+        cache.pop(workspace_id, None)
+
+
+@dataclass
+class DomainState:
+    """Mutable per-app runtime coordination state (locks, singleflight, cancellation)."""
+
+    runtime: TrainerRuntime
+    action_id_counter: int = 0
+    action_id_guard: Lock = field(default_factory=Lock)
+    training_card_locks: dict[str, Lock] = field(default_factory=dict)
+    training_card_locks_guard: Lock = field(default_factory=Lock)
+    stream_cancellation_events: dict[str, asyncio.Event] = field(default_factory=dict)
+    stream_cancellation_guard: Lock = field(default_factory=Lock)
+    completed_session_requests: dict[tuple[str, str, str], dict[str, object]] = field(
+        default_factory=dict
+    )
+    completed_session_requests_guard: Lock = field(default_factory=Lock)
+    inflight_session_requests: dict[tuple[str, str, str], asyncio.Future[Any]] = field(
+        default_factory=dict
+    )
+    completed_training_card_requests: dict[tuple[str, str, str], dict[str, object]] = field(
+        default_factory=dict
+    )
+    completed_training_card_requests_guard: Lock = field(default_factory=Lock)
+    inflight_training_card_requests: dict[tuple[str, str, str], asyncio.Future[Any]] = field(
+        default_factory=dict
+    )
+    stream_snapshot_fields: contextvars.ContextVar[str] = field(init=False)
+
+    def __post_init__(self) -> None:
+        self.stream_snapshot_fields = contextvars.ContextVar(
+            f"trainer_stream_snapshot_fields_{id(self.runtime)}",
+            default="full",
+        )
+
+    def next_action_id(self) -> int:
+        with self.action_id_guard:
+            self.action_id_counter += 1
+            return self.action_id_counter
+
+    def training_card_lock(self, workspace_id: str) -> Lock:
+        """Serialize changes to a workspace's card library."""
+        with self.training_card_locks_guard:
+            return self.training_card_locks.setdefault(workspace_id, Lock())
+
+    def register_stream_cancellation(self, stream_id: str) -> None:
+        with self.stream_cancellation_guard:
+            self.stream_cancellation_events[stream_id] = asyncio.Event()
+
+    def unregister_stream_cancellation(self, stream_id: str) -> None:
+        with self.stream_cancellation_guard:
+            self.stream_cancellation_events.pop(stream_id, None)
+
+    def request_stream_cancellation(self, stream_id: str) -> bool:
+        with self.stream_cancellation_guard:
+            event = self.stream_cancellation_events.get(stream_id)
+            if event is None:
+                return False
+            event.set()
+            return True
+
+    def stream_cancellation_requested(self, stream_id: str) -> bool:
+        with self.stream_cancellation_guard:
+            event = self.stream_cancellation_events.get(stream_id)
+            return bool(event and event.is_set())

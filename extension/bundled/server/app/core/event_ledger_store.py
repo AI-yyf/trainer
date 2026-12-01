@@ -248,20 +248,6 @@ class EventLedgerStore:
                 raise
         return persisted_entry, True
 
-    def load_recent(self, *, limit: int = 2000) -> list[EventLedgerEntry]:
-        """Return up to ``limit`` most recent entries in chronological order."""
-        if limit <= 0:
-            return []
-        connection = self._connect()
-        try:
-            rows = connection.execute(
-                "SELECT * FROM event_ledger ORDER BY occurred_at DESC, rowid DESC LIMIT ?",
-                (limit,),
-            ).fetchall()
-        finally:
-            connection.close()
-        return [entry_from_row(row) for row in reversed(rows)]
-
     def find_event(self, event_id: str) -> tuple[str, EventLedgerEntry] | None:
         with closing(self._connect()) as connection:
             row = connection.execute(

@@ -491,20 +491,6 @@ def normalize_canonical_body(body: str, title: str = "") -> str:
     return "\n".join(lines).strip()
 
 
-def derive_markdown_summary(body: str, *, max_chars: int = 240) -> str:
-    """First readable paragraph, used as the library's one-line summary."""
-
-    for block in body.split("\n\n"):
-        text = block.strip()
-        if not text or text.startswith(("#", "|", "```", ">", "---")):
-            continue
-        text = re.sub(r"[*_`~]", "", text)
-        text = re.sub(r"\s+", " ", text).strip()
-        if text:
-            return text[:max_chars].rstrip()
-    return ""
-
-
 def build_canonical_document(
     path: str | Path,
     *,
@@ -1691,10 +1677,6 @@ def _join_blocks(blocks: Iterable[str]) -> str:
     text = re.sub(r"\n{3,}", "\n\n", text)
     return text.strip() + "\n" if text.strip() else ""
 
-
-def _count_lines(blocks: Iterable[str]) -> int:
-    text = "\n\n".join(block for block in blocks if block is not None)
-    return text.count("\n") + 1 if text else 0
 
 
 def plain_text_preview(markdown: str, max_chars: int = 200) -> str:

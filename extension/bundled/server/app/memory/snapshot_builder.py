@@ -12,7 +12,10 @@ import time
 from copy import deepcopy
 from typing import Any, cast
 
+from pydantic import BaseModel
+
 from ..core.models import (
+    LearningActivityEntry,
     LibraryAssetCatalogSnapshot,
     MemorySnapshot,
 )
@@ -33,13 +36,13 @@ from ..core.workspace_scope_runtime import (
     select_plan_runtime_for_scope,
 )
 from ..core.workspace_snapshot_overlay import live_memory_snapshot_overlay
-from .coaching_adaptation_mixin import (
+from .models import _contains_chinese, utc_now
+from .review_queue import visible_review_queue_items
+from .snapshot_derivation import (
     _localized_memory_text,
     _memory_language_context,
     _strip_visible_next_step_prefix,
 )
-from .models import _contains_chinese, utc_now
-from .review_queue import visible_review_queue_items
 
 
 def _prefers_chinese_text(context: str = "") -> bool:
@@ -70,19 +73,127 @@ def _localize_plan_runtime_next_after(payload: dict, language_context: str) -> N
         if str(runtime.get("next_after_current") or "").strip() == _GENERIC_NEXT_AFTER_CURRENT_EN:
             runtime["next_after_current"] = _GENERIC_NEXT_AFTER_CURRENT_ZH
 
-def build_memory_snapshot(service: Any, workspace_id: str) -> MemorySnapshot:
+def _reject_readonly_dict_mutation(self: Any, *_args: Any, **_kwargs: Any) -> Any:
+    raise TypeError("readonly MemorySnapshot dict cannot be mutated in place")
+
+
+def _reject_readonly_list_mutation(self: Any, *_args: Any, **_kwargs: Any) -> Any:
+    raise TypeError("readonly MemorySnapshot list cannot be mutated in place")
+
+
+class _ReadOnlyDict(dict[Any, Any]):
+    """Read-only dict wrapper for cached snapshots: passes isinstance(..., dict) while forbidding mutation."""
+
+    def copy(self) -> dict[Any, Any]:
+        return dict(self)
+
+    def __deepcopy__(self, memo: dict[int, Any]) -> dict[Any, Any]:
+        return {key: deepcopy(val, memo) for key, val in self.items()}
+
+
+for _method_name in ("__setitem__", "__delitem__", "clear", "pop", "popitem", "setdefault", "update", "__ior__"):
+    setattr(_ReadOnlyDict, _method_name, _reject_readonly_dict_mutation)
+
+
+class _ReadOnlyList(list[Any]):
+    """Read-only list wrapper for cached snapshots: passes isinstance(..., list) while forbidding mutation."""
+
+    def copy(self) -> list[Any]:
+        return list(self)
+
+    def __deepcopy__(self, memo: dict[int, Any]) -> list[Any]:
+        return [deepcopy(val, memo) for val in self]
+
+
+for _method_name in (
+    "__setitem__",
+    "__delitem__",
+    "append",
+    "clear",
+    "extend",
+    "insert",
+    "pop",
+    "remove",
+    "reverse",
+    "sort",
+    "__iadd__",
+    "__imul__",
+):
+    setattr(_ReadOnlyList, _method_name, _reject_readonly_list_mutation)
+
+
+def _freeze_readonly_value(value: Any) -> Any:
+    if isinstance(value, (_ReadOnlyDict, _ReadOnlyList)):
+        return value
+    if isinstance(value, dict):
+        return _ReadOnlyDict({key: _freeze_readonly_value(val) for key, val in value.items()})
+    if isinstance(value, list):
+        return _ReadOnlyList([_freeze_readonly_value(val) for val in value])
+    if isinstance(value, BaseModel):
+        copied = value.model_copy(deep=False)
+        for field_name in type(copied).model_fields:
+            attr = getattr(copied, field_name)
+            frozen = _freeze_readonly_value(attr)
+            if frozen is not attr:
+                object.__setattr__(copied, field_name, frozen)
+        return copied
+    return value
+
+
+def _history_payloads(items: list[Any]) -> list[dict[str, Any]]:
+    return [
+        {
+            "note": item.note,
+            "before_snapshot": dict(item.before_snapshot),
+            "after_snapshot": dict(item.after_snapshot),
+        }
+        for item in items
+    ]
+
+
+def _apply_history_overlay(items: list[Any], overlay_items: list[dict[str, Any]]) -> list[Any]:
+    return [
+        item.model_copy(
+            update={
+                "note": payload.get("note", item.note),
+                "before_snapshot": payload.get("before_snapshot", item.before_snapshot),
+                "after_snapshot": payload.get("after_snapshot", item.after_snapshot),
+            }
+        )
+        for item, payload in zip(items, overlay_items, strict=True)
+    ]
+
+
+def _readonly_snapshot_view(entry: list[Any]) -> MemorySnapshot:
+    if entry[6] is None:
+        entry[6] = _freeze_readonly_value(entry[5])
+    return entry[6].model_copy(deep=False)
+
+
+def build_memory_snapshot(
+    service: Any,
+    workspace_id: str,
+    *,
+    readonly: bool = False,
+) -> MemorySnapshot:
     repo_generation = getattr(service.repository, "write_generation", 0)
+    ledger = getattr(service, "_event_ledger", None)
+    ledger_identity = id(ledger) if ledger is not None else 0
+    ledger_generation = getattr(ledger, "write_generation", 0) if ledger is not None else 0
     time_bucket = int(time.time())
     cached = service._snapshot_cache.get(workspace_id)
     if (
         cached is not None
         and cached[0] == repo_generation
         and cached[1] == service._persist_generation
-        and cached[2] == time_bucket
+        and cached[2] == ledger_identity
+        and cached[3] == ledger_generation
+        and cached[4] == time_bucket
     ):
-        # Fresh object graph per call: callers may mutate the returned
-        # snapshot (e.g. rebind .workspace), so never hand out the master.
-        return deepcopy(cached[3])
+        if readonly:
+            return _readonly_snapshot_view(cached)
+        # Fresh object graph per mutable call so callers never taint cached state.
+        return deepcopy(cached[5])
     context_id = service.repository.resolve_context_id(workspace_id)
     asset_catalog = (
         service._asset_library.catalog(context_id)
@@ -91,10 +202,22 @@ def build_memory_snapshot(service: Any, workspace_id: str) -> MemorySnapshot:
     )
     global_user_profile = service.global_user_profile()
     project_profile_override = service.project_profile_override(workspace_id)
-    profile = service.effective_profile(workspace_id)
+    personal_service = getattr(service, "personal_memory_service", None)
+    if personal_service is not None:
+        profile = personal_service.effective_user_profile(
+            workspace_id,
+            global_row=global_user_profile,
+            override=project_profile_override,
+            has_preloaded_override=True,
+        )
+        user_relationship_maturity = personal_service.relationship_maturity(
+            profile=global_user_profile,
+        )
+    else:
+        profile = service.effective_profile(workspace_id)
+        user_relationship_maturity = service.user_relationship_maturity()
     global_memory = service.global_memory()
     personal_memory_items = service.list_personal_memories(limit=60)
-    user_relationship_maturity = service.user_relationship_maturity()
     identity_files = service.identity_files(workspace_id, include_content=False)
     plan = service.repository.get_latest_plan(workspace_id)
     plan_id = (plan.id or plan.plan_id) if plan else ""
@@ -104,22 +227,22 @@ def build_memory_snapshot(service: Any, workspace_id: str) -> MemorySnapshot:
         resources = service._resource_dedupe_hook(resources)
     resources = select_resources_for_scope(resources, workspace_id)
     structured_service = service._structured_for(workspace_id)
-    service._sync_dependency_training_views(structured_service)
+    service._dependency_skills._sync_dependency_training_views(structured_service)
     lane_snapshot = structured_service.snapshot()
     workspace = lane_snapshot.workspace if isinstance(lane_snapshot.workspace, dict) else {}
     coach_defaults = service._coach_defaults_from_workspace(workspace)
     toggles = service._workspace_memory_toggles(workspace)
     memory_scope = service._memory_scope(workspace)
     active_lane_snapshot = lane_snapshot
-    active_thread = service._active_thread_snapshot(lane_snapshot)
-    provider_recovery_blocked = service._is_provider_recovery_thread(
+    active_thread = service._adaptation._active_thread_snapshot(lane_snapshot)
+    provider_recovery_blocked = service._adaptation._is_provider_recovery_thread(
         lane_snapshot.workspace.get("active_thread")
     )
-    workspace_understanding = service._workspace_understanding_snapshot(lane_snapshot)
+    workspace_understanding = service._adaptation._workspace_understanding_snapshot(lane_snapshot)
     current_focus_context = _memory_language_context(
         workspace,
-        service._workspace_value(active_lane_snapshot, "summary"),
-        service._workspace_value(active_lane_snapshot, "focus_area"),
+        service._adaptation._workspace_value(active_lane_snapshot, "summary"),
+        service._adaptation._workspace_value(active_lane_snapshot, "focus_area"),
     )
     plan = _localized_plan_next_after(plan, current_focus_context)
     profile_goal = (
@@ -135,8 +258,8 @@ def build_memory_snapshot(service: Any, workspace_id: str) -> MemorySnapshot:
                 profile_goal = preference.value.strip()
                 if profile_goal:
                     break
-    raw_weakness_records = service._derive_weakness_records(resources, plan, active_lane_snapshot)
-    visible_weakness_records = service._visible_weakness_records(raw_weakness_records)
+    raw_weakness_records = service._adaptation._derive_weakness_records(resources, plan, active_lane_snapshot)
+    visible_weakness_records = service._adaptation._visible_weakness_records(raw_weakness_records)
     weaknesses = [item.reason for item in visible_weakness_records]
     reflections = [item.summary for item in active_lane_snapshot.reflections[-5:]]
     if not reflections:
@@ -162,8 +285,8 @@ def build_memory_snapshot(service: Any, workspace_id: str) -> MemorySnapshot:
             "教练正在为当前工作区持续维护一份本地训练记忆。",
             current_focus_context,
         )
-    due_reviews = service._visible_due_reviews(
-        service._prepend_transfer_review(
+    due_reviews = service._adaptation._visible_due_reviews(
+        service._adaptation._prepend_transfer_review(
             service._derive_due_reviews(plan, active_lane_snapshot, raw_weakness_records),
             active_lane_snapshot,
         )
@@ -172,34 +295,34 @@ def build_memory_snapshot(service: Any, workspace_id: str) -> MemorySnapshot:
         due_reviews, structured_service._review_queue_actions,
         structured_service._weaknesses, now=utc_now(),
     )
-    teaching_observations = service._derive_teaching_observations(
+    teaching_observations = service._adaptation._derive_teaching_observations(
         plan,
         active_lane_snapshot,
         visible_weakness_records,
         language_context=current_focus_context,
     )
-    recent_wins = service._derive_recent_wins(plan, resources, active_lane_snapshot)
-    current_focus = service._derive_current_focus(
+    recent_wins = service._adaptation._derive_recent_wins(plan, resources, active_lane_snapshot)
+    current_focus = service._adaptation._derive_current_focus(
         plan,
         recent_summary,
         active_lane_snapshot,
         language_context=current_focus_context,
     )
-    review_rhythm = service._derive_review_rhythm(due_reviews, active_lane_snapshot)
-    coach_anchor = service._derive_coach_anchor(plan, active_lane_snapshot)
-    top_weakness = service._top_actionable_weakness(raw_weakness_records)
-    lowest_mastery_concepts = service._derive_lowest_mastery_concepts(active_lane_snapshot)
-    pace_signal = service._derive_pace_signal(plan, due_reviews, active_lane_snapshot)
+    review_rhythm = service._adaptation._derive_review_rhythm(due_reviews, active_lane_snapshot)
+    coach_anchor = service._adaptation._derive_coach_anchor(plan, active_lane_snapshot)
+    top_weakness = service._adaptation._top_actionable_weakness(raw_weakness_records)
+    lowest_mastery_concepts = service._adaptation._derive_lowest_mastery_concepts(active_lane_snapshot)
+    pace_signal = service._adaptation._derive_pace_signal(plan, due_reviews, active_lane_snapshot)
     remembered_preference_record = service._preferred_preference(active_lane_snapshot)
     remembered_preference_text = ""
-    preference_summary = service._summarize_preferences(active_lane_snapshot)
-    personal_transfer_summary = service._personal_transfer_observation(active_lane_snapshot)
-    decision_summary = service._summarize_decisions(active_lane_snapshot)
-    progress_summary = service._summarize_progress(active_lane_snapshot)
-    goal_summary = service._summarize_goal(profile_goal, active_lane_snapshot)
-    latest_turn_summary = service._summarize_latest_turn(active_lane_snapshot)
-    teaching_signal_summary = service._summarize_teaching_signal(active_lane_snapshot)
-    weakness_pattern_summary = service._summarize_weakness_patterns(active_lane_snapshot)
+    preference_summary = service._adaptation._summarize_preferences(active_lane_snapshot)
+    personal_transfer_summary = service._adaptation._personal_transfer_observation(active_lane_snapshot)
+    decision_summary = service._adaptation._summarize_decisions(active_lane_snapshot)
+    progress_summary = service._adaptation._summarize_progress(active_lane_snapshot)
+    goal_summary = service._adaptation._summarize_goal(profile_goal, active_lane_snapshot)
+    latest_turn_summary = service._adaptation._summarize_latest_turn(active_lane_snapshot)
+    teaching_signal_summary = service._adaptation._summarize_teaching_signal(active_lane_snapshot)
+    weakness_pattern_summary = service._adaptation._summarize_weakness_patterns(active_lane_snapshot)
     prefers_chinese = _prefers_chinese_text(
         " ".join(
             [
@@ -290,7 +413,7 @@ def build_memory_snapshot(service: Any, workspace_id: str) -> MemorySnapshot:
             if insight_text not in teaching_observations:
                 teaching_observations = [*teaching_observations, insight_text][:4]
         if active_lane_snapshot.mastery:
-            lowest_mastery_concepts = service._derive_lowest_mastery_concepts(active_lane_snapshot)[:2]
+            lowest_mastery_concepts = service._adaptation._derive_lowest_mastery_concepts(active_lane_snapshot)[:2]
         current_focus = (
             f"{current_focus} 当前记忆范围：个人长期记忆。"
             if prefers_chinese
@@ -433,7 +556,7 @@ def build_memory_snapshot(service: Any, workspace_id: str) -> MemorySnapshot:
         for candidate in (
             foreground_observation,
             latest_turn_summary,
-            service._onboarding_blocker_summary(active_lane_snapshot),
+            service._adaptation._onboarding_blocker_summary(active_lane_snapshot),
             preferred_observation,
             goal_summary,
             weakness_pattern_summary,
@@ -444,7 +567,7 @@ def build_memory_snapshot(service: Any, workspace_id: str) -> MemorySnapshot:
     for candidate in teaching_observations:
         append_curated_observation(candidate)
 
-    transfer_observation = service._transfer_skill_observation(active_lane_snapshot)
+    transfer_observation = service._adaptation._transfer_skill_observation(active_lane_snapshot)
     if transfer_observation:
         curated_teaching_observations = [
             transfer_observation,
@@ -528,12 +651,12 @@ def build_memory_snapshot(service: Any, workspace_id: str) -> MemorySnapshot:
             not in competing_identity
         ]
     review_artifact_item = structured_service._review_artifact
-    dependency_mastery = service._dependency_mastery_snapshots(structured_service)
+    dependency_mastery = service._dependency_skills._dependency_mastery_snapshots(structured_service)
     flash_deck = structured_service._flash_deck or (
-        service._build_flash_deck_snapshot(structured_service) if dependency_mastery else None
+        service._cards._build_flash_deck_snapshot(structured_service) if dependency_mastery else None
     )
     scenario_lab_item = structured_service._scenario_lab
-    theory_drill = structured_service._theory_drill or service._build_theory_drill_snapshot(structured_service)
+    theory_drill = structured_service._theory_drill or service._cards._build_theory_drill_snapshot(structured_service)
     snapshot_overlay = live_memory_snapshot_overlay(
         plan=plan,
         runtime=recovered,
@@ -605,14 +728,7 @@ def build_memory_snapshot(service: Any, workspace_id: str) -> MemorySnapshot:
             if review_artifact_item is not None
             else None
         ),
-        review_artifact_history=[
-            {
-                "note": item.note,
-                "before_snapshot": dict(item.before_snapshot),
-                "after_snapshot": dict(item.after_snapshot),
-            }
-            for item in structured_service._review_artifact_history
-        ],
+        review_artifact_history=_history_payloads(structured_service._review_artifact_history),
         scenario_lab=(
             {
                 "title": scenario_lab_item.title,
@@ -627,14 +743,7 @@ def build_memory_snapshot(service: Any, workspace_id: str) -> MemorySnapshot:
             if scenario_lab_item is not None
             else None
         ),
-        scenario_lab_history=[
-            {
-                "note": item.note,
-                "before_snapshot": dict(item.before_snapshot),
-                "after_snapshot": dict(item.after_snapshot),
-            }
-            for item in structured_service._scenario_lab_history
-        ],
+        scenario_lab_history=_history_payloads(structured_service._scenario_lab_history),
         flash_deck=(
             {
                 "title": flash_deck.title,
@@ -678,14 +787,7 @@ def build_memory_snapshot(service: Any, workspace_id: str) -> MemorySnapshot:
             if theory_drill is not None
             else None
         ),
-        theory_drill_history=[
-            {
-                "note": item.note,
-                "before_snapshot": dict(item.before_snapshot),
-                "after_snapshot": dict(item.after_snapshot),
-            }
-            for item in structured_service._theory_drill_history
-        ],
+        theory_drill_history=_history_payloads(structured_service._theory_drill_history),
     )
     recent_summary = snapshot_overlay["recent_summary"]
     workspace_payload = apply_teaching_artifact_scope(
@@ -809,20 +911,10 @@ def build_memory_snapshot(service: Any, workspace_id: str) -> MemorySnapshot:
                 "blocker": gated_artifact.get("blocker", review_artifact_item.blocker),
             }
         )
-    review_artifact_history_items = [
-        item.model_copy(
-            update={
-                "note": payload.get("note", item.note),
-                "before_snapshot": payload.get("before_snapshot", item.before_snapshot),
-                "after_snapshot": payload.get("after_snapshot", item.after_snapshot),
-            }
-        )
-        for item, payload in zip(
-            structured_service._review_artifact_history,
-            snapshot_overlay["review_artifact_history"],
-            strict=True,
-        )
-    ]
+    review_artifact_history_items = _apply_history_overlay(
+        structured_service._review_artifact_history,
+        snapshot_overlay["review_artifact_history"],
+    )
     if scenario_lab_item is not None and snapshot_overlay["scenario_lab"]:
         gated_lab = snapshot_overlay["scenario_lab"]
         scenario_lab_item = scenario_lab_item.model_copy(
@@ -846,20 +938,10 @@ def build_memory_snapshot(service: Any, workspace_id: str) -> MemorySnapshot:
                 ),
             }
         )
-    scenario_lab_history_items = [
-        item.model_copy(
-            update={
-                "note": payload.get("note", item.note),
-                "before_snapshot": payload.get("before_snapshot", item.before_snapshot),
-                "after_snapshot": payload.get("after_snapshot", item.after_snapshot),
-            }
-        )
-        for item, payload in zip(
-            structured_service._scenario_lab_history,
-            snapshot_overlay["scenario_lab_history"],
-            strict=True,
-        )
-    ]
+    scenario_lab_history_items = _apply_history_overlay(
+        structured_service._scenario_lab_history,
+        snapshot_overlay["scenario_lab_history"],
+    )
     if flash_deck is not None and snapshot_overlay["flash_deck"]:
         gated_deck = snapshot_overlay["flash_deck"]
         gated_flash_cards = list(gated_deck.get("cards") or [])
@@ -915,25 +997,15 @@ def build_memory_snapshot(service: Any, workspace_id: str) -> MemorySnapshot:
                 ],
             }
         )
-    theory_drill_history_items = [
-        item.model_copy(
-            update={
-                "note": payload.get("note", item.note),
-                "before_snapshot": payload.get("before_snapshot", item.before_snapshot),
-                "after_snapshot": payload.get("after_snapshot", item.after_snapshot),
-            }
-        )
-        for item, payload in zip(
-            structured_service._theory_drill_history,
-            snapshot_overlay["theory_drill_history"],
-            strict=True,
-        )
-    ]
+    theory_drill_history_items = _apply_history_overlay(
+        structured_service._theory_drill_history,
+        snapshot_overlay["theory_drill_history"],
+    )
     if active_thread is not None and snapshot_overlay["active_thread"]:
         active_thread = active_thread.model_copy(update=snapshot_overlay["active_thread"])
     dependency_skill_maps = list(structured_service._dependency_skill_maps.values())
     evidence_queue = service.evidence_queue(workspace_id)
-    coaching_adaptation = service._derive_coaching_adaptation_profile(
+    coaching_adaptation = service._adaptation._derive_coaching_adaptation_profile(
         active_lane_snapshot,
         profile=profile,
         plan=plan,
@@ -1053,11 +1125,37 @@ def build_memory_snapshot(service: Any, workspace_id: str) -> MemorySnapshot:
             "title": current_step,
             "card_title": current_step,
         }
-    service._persist_structured(workspace_id)
-    service._snapshot_cache[workspace_id] = (
+    if ledger is not None:
+        snapshot.learning_activity = [
+            LearningActivityEntry(
+                event_id=event.event_id,
+                event_type=event.event_type,
+                occurred_at=event.occurred_at,
+                **{
+                    key: str(event.payload_ref.get(key) or "")
+                    for key in (
+                        "title",
+                        "card_id",
+                        "resource_id",
+                        "next_due",
+                        "trust_level",
+                        "result",
+                    )
+                },
+            )
+            for event in ledger.recent_learning_activity(workspace_id)
+        ]
+    service._persist_structured(workspace_id, skip_if_unchanged=True)
+    cache_entry: list[Any] = [
         getattr(service.repository, "write_generation", 0),
         service._persist_generation,
+        ledger_identity,
+        ledger_generation,
         time_bucket,
         snapshot,
-    )
-    return snapshot
+        None,
+    ]
+    service._snapshot_cache[workspace_id] = cache_entry
+    if readonly:
+        return _readonly_snapshot_view(cache_entry)
+    return deepcopy(snapshot)

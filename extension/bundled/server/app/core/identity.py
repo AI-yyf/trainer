@@ -414,23 +414,3 @@ class IdentityService:
                 include_content=include_content,
             ),
         )
-
-    def read_prompt_bundle(
-        self,
-        workspace_id: str | None = None,
-        *,
-        owner_id: str | None = None,
-    ) -> dict[str, str]:
-        files = self.snapshot(
-            workspace_id,
-            owner_id=owner_id,
-            materialize_if_missing=True,
-            include_content=True,
-        )
-        return {
-            "identity_dir": files.identity_dir,
-            "soul": files.soul.content if files.soul else "",
-            "user": files.user.content if files.user else "",
-            "memory": files.memory.content if files.memory else "",
-            "teaching": files.teaching.content if files.teaching else "",
-        }

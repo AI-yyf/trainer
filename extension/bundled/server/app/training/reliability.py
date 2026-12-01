@@ -77,21 +77,6 @@ def utc_now() -> datetime:
     return datetime.now(timezone.utc)
 
 
-_PHASE_BY_NAME: dict[str, ReliabilityPhase] = {
-    "intent": "intent",
-    "pending": "pending",
-    "executing": "executing",
-    "succeeded": "succeeded",
-    "failed": "failed",
-    "acked": "acked",
-    "cancelled": "cancelled",
-}
-
-
-def normalize_phase(value: str | None) -> ReliabilityPhase | None:
-    return _PHASE_BY_NAME.get((value or "").strip().lower().replace("-", "_"))
-
-
 def can_transition(current: str, nxt: str) -> bool:
     return nxt in ALLOWED_TRANSITIONS.get(current, frozenset())
 

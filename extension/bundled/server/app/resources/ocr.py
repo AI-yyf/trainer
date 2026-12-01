@@ -22,10 +22,6 @@ class OcrResult:
     available: bool = False
 
 
-def ocr_available() -> bool:
-    return shutil.which("tesseract") is not None
-
-
 def ocr_image_bytes(
     data: bytes,
     *,

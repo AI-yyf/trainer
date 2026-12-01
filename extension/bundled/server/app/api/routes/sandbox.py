@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
 from fastapi import APIRouter, HTTPException
 
@@ -16,26 +17,33 @@ from ...core.models import (
     SandboxState,
     SandboxWriteRequest,
 )
+from ..domains.workspace import (
+    apply_host_workspace_trust_attestation,
+    current_workspace_id,
+    require_sandbox_service,
+    sync_resource_record_to_sandbox,
+    workspace_learning_project_state,
+)
 from ..runtime import TrainerRuntime
-from ._deps import RouterDeps
 
 
-def build_sandbox_router(runtime: TrainerRuntime, deps: RouterDeps) -> APIRouter:
+def build_sandbox_router(runtime: TrainerRuntime) -> APIRouter:
     router = APIRouter(tags=["sandbox"])
-
-    current_workspace_id = deps.current_workspace_id
-    require_sandbox_service = deps.require_sandbox_service
-    apply_host_workspace_trust_attestation = deps.apply_host_workspace_trust_attestation
-    workspace_learning_project_state = deps.workspace_learning_project_state
-    sync_resource_record_to_sandbox = deps.sync_resource_record_to_sandbox
 
     def synced_workspace_resources(workspace_id: str) -> list[ResourceRecord]:
         resources = runtime.repository.list_resources(workspace_id)
         if runtime.sandbox_service is None:
             return resources
-        synced_resources = [sync_resource_record_to_sandbox(workspace_id, resource) for resource in resources]
-        return synced_resources
+        return [
+            sync_resource_record_to_sandbox(runtime, workspace_id, resource)
+            for resource in resources
+        ]
 
+    def _prepare_trusted_sandbox_request(payload: dict, request_cls: Any) -> tuple[Any, str, Any]:
+        request = request_cls.model_validate(payload)
+        workspace_id = current_workspace_id(runtime, workspace_id=request.workspace_id)
+        apply_host_workspace_trust_attestation(runtime, workspace_id, payload)
+        return request, workspace_id, require_sandbox_service(runtime)
 
     @router.get("/workspace/authority", response_model=None)
     def workspace_authority(
@@ -46,7 +54,9 @@ def build_sandbox_router(runtime: TrainerRuntime, deps: RouterDeps) -> APIRouter
         trusted: bool | None = None,
         remoteName: str | None = None,
     ) -> dict[str, object]:
-        resolved_workspace_id = current_workspace_id(session_id=session_id, workspace_id=workspace_id)
+        resolved_workspace_id = current_workspace_id(
+            runtime, session_id=session_id, workspace_id=workspace_id
+        )
         # Host-attested trust on authority refresh so capability is not stuck fail-closed/unknown.
         host_trusted = workspace_trusted if workspace_trusted is not None else trusted
         host_remote = remote_name if remote_name is not None else remoteName
@@ -60,7 +70,7 @@ def build_sandbox_router(runtime: TrainerRuntime, deps: RouterDeps) -> APIRouter
                 trust_patch["workspace_trusted"] = bool(host_trusted)
             runtime.memory_service.update_workspace_state(resolved_workspace_id, **trust_patch)
             runtime.workspace_authority(resolved_workspace_id)
-        sandbox_service = require_sandbox_service()
+        sandbox_service = require_sandbox_service(runtime)
         sandbox_authority = sandbox_service.authority_summary(resolved_workspace_id)
         project_authority = runtime.workspace_authority(resolved_workspace_id)
         authority = dict(sandbox_authority)
@@ -86,7 +96,9 @@ def build_sandbox_router(runtime: TrainerRuntime, deps: RouterDeps) -> APIRouter
         trusted: bool | None = None,
         remoteName: str | None = None,
     ) -> SandboxState:
-        resolved_workspace_id = current_workspace_id(session_id=session_id, workspace_id=workspace_id)
+        resolved_workspace_id = current_workspace_id(
+            runtime, session_id=session_id, workspace_id=workspace_id
+        )
         # Host-attested trust on live list_state so capability summary is not stuck unknown.
         host_trusted = workspace_trusted if workspace_trusted is not None else trusted
         host_remote = remote_name if remote_name is not None else remoteName
@@ -101,7 +113,7 @@ def build_sandbox_router(runtime: TrainerRuntime, deps: RouterDeps) -> APIRouter
             runtime.memory_service.update_workspace_state(resolved_workspace_id, **trust_patch)
             # Refresh in-memory authority from the just-written host attestation.
             runtime.workspace_authority(resolved_workspace_id)
-        sandbox_service = require_sandbox_service()
+        sandbox_service = require_sandbox_service(runtime)
         resources = synced_workspace_resources(resolved_workspace_id)
         return sandbox_service.list_state(
             resolved_workspace_id,
@@ -114,12 +126,13 @@ def build_sandbox_router(runtime: TrainerRuntime, deps: RouterDeps) -> APIRouter
     @router.post("/sandbox/root", response_model=SandboxState)
     def sandbox_root(payload: dict) -> SandboxState:
         resolved_workspace_id = current_workspace_id(
+            runtime,
             session_id=str(payload.get("session_id") or "").strip() or None,
             workspace_id=str(payload.get("workspace_id") or "").strip() or None,
         )
         # Host-attested trust before destructive root switch and list_state capability summary.
-        apply_host_workspace_trust_attestation(resolved_workspace_id, payload)
-        sandbox_service = require_sandbox_service()
+        apply_host_workspace_trust_attestation(runtime, resolved_workspace_id, payload)
+        sandbox_service = require_sandbox_service(runtime)
         clear = bool(payload.get("clear"))
         requested_root = str(
             payload.get("root_path")
@@ -127,7 +140,7 @@ def build_sandbox_router(runtime: TrainerRuntime, deps: RouterDeps) -> APIRouter
             or payload.get("path")
             or ""
         ).strip()
-        current_project_state = workspace_learning_project_state(resolved_workspace_id)
+        current_project_state = workspace_learning_project_state(runtime, resolved_workspace_id)
         if clear or not requested_root:
             runtime.register_workspace_sandbox_root(resolved_workspace_id, None)
             runtime.memory_service.update_workspace_state(
@@ -168,11 +181,9 @@ def build_sandbox_router(runtime: TrainerRuntime, deps: RouterDeps) -> APIRouter
 
     @router.post("/sandbox/preview", response_model=SandboxPreview)
     def sandbox_preview(payload: dict) -> SandboxPreview:
-        request = SandboxPreviewRequest.model_validate(payload)
-        workspace_id = current_workspace_id(workspace_id=request.workspace_id)
-        # Host-attested trust before preview (typed models would otherwise strip it).
-        apply_host_workspace_trust_attestation(workspace_id, payload)
-        sandbox_service = require_sandbox_service()
+        request, workspace_id, sandbox_service = _prepare_trusted_sandbox_request(
+            payload, SandboxPreviewRequest
+        )
         try:
             return sandbox_service.preview(workspace_id, request)
         except FileNotFoundError as exc:
@@ -184,11 +195,9 @@ def build_sandbox_router(runtime: TrainerRuntime, deps: RouterDeps) -> APIRouter
 
     @router.post("/sandbox/mkdir", response_model=SandboxState)
     def sandbox_mkdir(payload: dict) -> SandboxState:
-        request = SandboxMkdirRequest.model_validate(payload)
-        workspace_id = current_workspace_id(workspace_id=request.workspace_id)
-        # Host-attested trust before mkdir and list_state capability summary.
-        apply_host_workspace_trust_attestation(workspace_id, payload)
-        sandbox_service = require_sandbox_service()
+        request, workspace_id, sandbox_service = _prepare_trusted_sandbox_request(
+            payload, SandboxMkdirRequest
+        )
         resources = synced_workspace_resources(workspace_id)
         return sandbox_service.mkdir(
             workspace_id,
@@ -199,11 +208,9 @@ def build_sandbox_router(runtime: TrainerRuntime, deps: RouterDeps) -> APIRouter
 
     @router.post("/sandbox/write", response_model=SandboxPreview)
     def sandbox_write(payload: dict) -> SandboxPreview:
-        request = SandboxWriteRequest.model_validate(payload)
-        workspace_id = current_workspace_id(workspace_id=request.workspace_id)
-        # Host-attested trust before write (typed models would otherwise strip it).
-        apply_host_workspace_trust_attestation(workspace_id, payload)
-        sandbox_service = require_sandbox_service()
+        request, workspace_id, sandbox_service = _prepare_trusted_sandbox_request(
+            payload, SandboxWriteRequest
+        )
         try:
             return sandbox_service.write(workspace_id, request)
         except ValueError as exc:
@@ -213,10 +220,9 @@ def build_sandbox_router(runtime: TrainerRuntime, deps: RouterDeps) -> APIRouter
 
     @router.post("/sandbox/rename", response_model=SandboxPreview)
     def sandbox_rename(payload: dict) -> SandboxPreview:
-        request = SandboxRenamePathRequest.model_validate(payload)
-        workspace_id = current_workspace_id(workspace_id=request.workspace_id)
-        apply_host_workspace_trust_attestation(workspace_id, payload)
-        sandbox_service = require_sandbox_service()
+        request, workspace_id, sandbox_service = _prepare_trusted_sandbox_request(
+            payload, SandboxRenamePathRequest
+        )
         return sandbox_service.rename(
             workspace_id,
             SandboxRenameRequest(
@@ -230,10 +236,9 @@ def build_sandbox_router(runtime: TrainerRuntime, deps: RouterDeps) -> APIRouter
 
     @router.post("/sandbox/delete", response_model=SandboxState)
     def sandbox_delete(payload: dict) -> SandboxState:
-        request = SandboxDeleteRequest.model_validate(payload)
-        workspace_id = current_workspace_id(workspace_id=request.workspace_id)
-        apply_host_workspace_trust_attestation(workspace_id, payload)
-        sandbox_service = require_sandbox_service()
+        request, workspace_id, sandbox_service = _prepare_trusted_sandbox_request(
+            payload, SandboxDeleteRequest
+        )
         resources = synced_workspace_resources(workspace_id)
         return sandbox_service.delete(
             workspace_id,
@@ -244,10 +249,9 @@ def build_sandbox_router(runtime: TrainerRuntime, deps: RouterDeps) -> APIRouter
 
     @router.post("/sandbox/restore", response_model=SandboxState)
     def sandbox_restore(payload: dict) -> SandboxState:
-        request = SandboxRestoreRequest.model_validate(payload)
-        workspace_id = current_workspace_id(workspace_id=request.workspace_id)
-        apply_host_workspace_trust_attestation(workspace_id, payload)
-        sandbox_service = require_sandbox_service()
+        request, workspace_id, sandbox_service = _prepare_trusted_sandbox_request(
+            payload, SandboxRestoreRequest
+        )
         resources = synced_workspace_resources(workspace_id)
         return sandbox_service.restore(
             workspace_id,

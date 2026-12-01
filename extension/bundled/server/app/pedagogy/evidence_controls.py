@@ -738,15 +738,6 @@ def review_after_days_for_frequency(frequency: str, *, default: int = 2) -> int:
     return default
 
 
-def apply_review_frequency_bias(interval_days: int, frequency: str) -> int:
-    normalized = _casefold(frequency)
-    if normalized == "sooner":
-        return max(1, interval_days // 2 or 1)
-    if normalized == "later":
-        return max(interval_days * 2, interval_days + 2)
-    return max(0, interval_days)
-
-
 def apply_controls_to_context(context: Any, controls: PedagogyControls | None) -> Any:
     if context is None or controls is None:
         return context

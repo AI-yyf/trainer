@@ -59,16 +59,6 @@ class IngestService:
     def __init__(self, *, network_fetch_enabled: bool = False) -> None:
         self.network_fetch_enabled = network_fetch_enabled
 
-    def read_source(self, kind: str, source: str, content: str | None = None) -> str:
-        request = IngestionRequest(
-            source_uri=source,
-            kind=ResourceKind(kind) if kind in ResourceKind._value2member_map_ else ResourceKind.UNKNOWN,
-            content=content,
-            enable_network=False,
-        )
-        text, _warnings, _provenance = self._extract_text_for_request(request, vision_enabled=False)
-        return text
-
     def describe_source(self, request: IngestionRequest, *, vision_enabled: bool = False) -> tuple[str, list[str]]:
         text, warnings, _provenance = self._extract_text_for_request(request, vision_enabled=vision_enabled)
         return text, warnings

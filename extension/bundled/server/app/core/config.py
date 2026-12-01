@@ -10,7 +10,6 @@ class Settings(BaseSettings):
     sidecar_port: int = 8765
     data_dir: Path = Path(".trainer")
     database_name: str = "trainer.sqlite3"
-    semantic_index_name: str = "semantic_memory.sqlite3"
     identity_dir_name: str = "Identity"
     # Deprecated alias retained while main.py transitions off semantic storage dir naming.
     qdrant_dir_name: str = "qdrant"
@@ -23,10 +22,6 @@ class Settings(BaseSettings):
     @property
     def database_path(self) -> Path:
         return self.data_dir / self.database_name
-
-    @property
-    def semantic_index_path(self) -> Path:
-        return self.data_dir / self.semantic_index_name
 
     @property
     def qdrant_path(self) -> Path:

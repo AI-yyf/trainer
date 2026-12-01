@@ -5,12 +5,12 @@ from __future__ import annotations
 from fastapi import APIRouter, HTTPException
 
 from ...core.models import GoalControlRequest
+from ..domains.workspace import current_workspace_id, trusted_write_workspace_id
 from ..runtime import TrainerRuntime
-from ._deps import RouterDeps
 from .core_shared import trigger_memory_distillation
 
 
-def build_goal_router(runtime: TrainerRuntime, deps: RouterDeps) -> APIRouter:
+def build_goal_router(runtime: TrainerRuntime) -> APIRouter:
     router = APIRouter(tags=["goal"])
 
     @router.get("/goal/current")
@@ -18,7 +18,8 @@ def build_goal_router(runtime: TrainerRuntime, deps: RouterDeps) -> APIRouter:
         session_id: str | None = None,
         workspace_id: str | None = None,
     ) -> dict[str, object]:
-        resolved_workspace_id = deps.current_workspace_id(
+        resolved_workspace_id = current_workspace_id(
+            runtime,
             session_id=session_id,
             workspace_id=workspace_id,
         )
@@ -30,7 +31,8 @@ def build_goal_router(runtime: TrainerRuntime, deps: RouterDeps) -> APIRouter:
         session_id: str | None = None,
         workspace_id: str | None = None,
     ) -> dict[str, object]:
-        resolved_workspace_id = deps.current_workspace_id(
+        resolved_workspace_id = current_workspace_id(
+            runtime,
             session_id=session_id,
             workspace_id=workspace_id,
         )
@@ -39,7 +41,8 @@ def build_goal_router(runtime: TrainerRuntime, deps: RouterDeps) -> APIRouter:
 
     @router.post("/goal/action")
     def goal_action(request: GoalControlRequest) -> dict[str, object]:
-        resolved_workspace_id = deps.trusted_write_workspace_id(
+        resolved_workspace_id = trusted_write_workspace_id(
+            runtime,
             session_id=request.session_id,
             workspace_id=request.workspace_id,
         )

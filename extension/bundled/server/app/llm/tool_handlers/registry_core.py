@@ -569,14 +569,6 @@ def _enum(prop_description: str, values: list[str]) -> JsonSchema:
     return {"type": "string", "description": prop_description, "enum": values}
 
 
-def _string_array(prop_description: str) -> JsonSchema:
-    return {
-        "type": "array",
-        "description": prop_description,
-        "items": {"type": "string"},
-    }
-
-
 def _resolve_workspace_root(context: ToolContext) -> Path | None:
     runtime = context.runtime
     if runtime is None:

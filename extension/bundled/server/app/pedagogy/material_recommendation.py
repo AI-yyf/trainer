@@ -14,7 +14,7 @@ from .context_pressure import (
     normalize_task_urgency,
     normalize_time_budget,
 )
-from .evidence_controls import _can_recommend_transfer, _casefold, _text
+from .evidence_controls import _can_recommend_transfer, _casefold
 
 MaterialLane = Literal["simpler", "current", "transfer"]
 OrientationKey = Literal["simpler", "current", "transfer", "transfer_blocked"]
@@ -242,17 +242,6 @@ def routing_from_learner_state(
         ),
         response_language=response_language,
     )
-
-
-def preferred_generation_source(current_source: str, routing: MaterialRoutingDecision) -> str:
-    source = _text(current_source) or "conversation_gap"
-    if source not in {"", "conversation_gap", "conversation"}:
-        return source
-    if routing.prefer_recovery:
-        return "practice_feedback"
-    if routing.allow_transfer_materials:
-        return "resource_knowledge"
-    return "conversation_gap"
 
 
 def source_matches_routing(created_from: str, routing: MaterialRoutingDecision) -> bool:

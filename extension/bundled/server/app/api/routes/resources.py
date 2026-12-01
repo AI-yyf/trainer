@@ -76,12 +76,18 @@ from ...resources.version_check import ResourceVersionCheckResult, effective_cap
 from ...training.course_fork import fork_course_manifest
 from ...training.course_pack import build_course_manifest, inspect_course_manifest
 from ...workspace.authority import PermissionLevel, WorkspaceAuthority
+from ..domains.training import effective_response_language
+from ..domains.workspace import (
+    current_workspace_id,
+    refresh_workspace_sessions,
+    routing_learner_state,
+    trusted_write_workspace_id,
+)
 from ..provider_payload import (
     provider_api_key_from_payload,
     provider_config_from_payload,
 )
 from ..runtime import TrainerRuntime
-from ._deps import RouterDeps
 
 logger = logging.getLogger(__name__)
 
@@ -155,13 +161,8 @@ PrepareResearchTurn = Callable[
 ]
 
 
-def build_resources_router(runtime: TrainerRuntime, deps: RouterDeps) -> tuple[APIRouter, PrepareResearchTurn]:
+def build_resources_router(runtime: TrainerRuntime) -> tuple[APIRouter, PrepareResearchTurn]:
     router = APIRouter(tags=["resources"])
-
-    current_workspace_id = deps.current_workspace_id
-    refresh_workspace_sessions = deps.refresh_workspace_sessions
-    routing_learner_state = deps.routing_learner_state
-    effective_response_language = deps.effective_response_language
 
     asset_library = AssetLibraryService(runtime.repository)
 
@@ -179,7 +180,7 @@ def build_resources_router(runtime: TrainerRuntime, deps: RouterDeps) -> tuple[A
     def library_language(workspace_id: str, text: str | None = None) -> str | None:
         """The workspace's effective response language for library copy."""
 
-        language = effective_response_language(workspace_id, None, text)
+        language = effective_response_language(runtime, workspace_id, None, text)
         return str(language) if language else None
 
     def library_detail(exc: LibraryError, language: str | None) -> dict[str, str]:
@@ -331,7 +332,7 @@ def build_resources_router(runtime: TrainerRuntime, deps: RouterDeps) -> tuple[A
                     if runtime.repository.get_project_context(state.workspace_id) is not None
                 )
         for context_id in affected_context_ids:
-            refresh_workspace_sessions(context_id)
+            refresh_workspace_sessions(runtime, context_id)
 
 
     @router.post("/assets")
@@ -935,7 +936,9 @@ def build_resources_router(runtime: TrainerRuntime, deps: RouterDeps) -> tuple[A
             result = await draft_brief(
                 ResearchBriefDraftRequest(
                     researchGoal=learner_text[:1200], reply=response.reply.content,
-                    responseLanguage=effective_response_language(workspace_id, request.response_language, request.message),
+                    responseLanguage=effective_response_language(
+                        runtime, workspace_id, request.response_language, request.message
+                    ),
                     resourceIds=list(versions), scope="project", contextId=context_id,
                     assetId=asset_id, save=True,
                 ),
@@ -978,7 +981,9 @@ def build_resources_router(runtime: TrainerRuntime, deps: RouterDeps) -> tuple[A
 
     @router.post("/resource/upload", response_model=ResourceRecord)
     def resource_upload(request: ResourceUploadRequest) -> ResourceRecord:
-        workspace_id = current_workspace_id(session_id=request.session_id, workspace_id=request.workspace_id)
+        workspace_id = current_workspace_id(
+            runtime, session_id=request.session_id, workspace_id=request.workspace_id
+        )
         try:
             record = runtime.resource_service.upload(workspace_id, request)
         except PermissionError as exc:
@@ -1020,7 +1025,9 @@ def build_resources_router(runtime: TrainerRuntime, deps: RouterDeps) -> tuple[A
         demand; results are cached by content hash, so repeat calls for the
         same resource version cost nothing.
         """
-        workspace_id = current_workspace_id(session_id=request.session_id, workspace_id=request.workspace_id)
+        workspace_id = current_workspace_id(
+            runtime, session_id=request.session_id, workspace_id=request.workspace_id
+        )
         import asyncio
 
         try:
@@ -1045,7 +1052,9 @@ def build_resources_router(runtime: TrainerRuntime, deps: RouterDeps) -> tuple[A
 
     @router.post("/resource/index", response_model=ResourceRecord)
     def resource_index(request: ResourceIndexRequest) -> ResourceRecord:
-        workspace_id = current_workspace_id(session_id=request.session_id, workspace_id=request.workspace_id)
+        workspace_id = current_workspace_id(
+            runtime, session_id=request.session_id, workspace_id=request.workspace_id
+        )
         try:
             indexed = runtime.resource_service.index(workspace_id, request)
             indexed, _ = runtime.postprocess_indexed_resource(workspace_id, indexed)
@@ -1071,6 +1080,7 @@ def build_resources_router(runtime: TrainerRuntime, deps: RouterDeps) -> tuple[A
 
         body = payload if isinstance(payload, dict) else {}
         workspace_id = current_workspace_id(
+            runtime,
             session_id=str(body.get("session_id") or ""),
             workspace_id=str(body.get("workspace_id") or ""),
         )
@@ -1084,7 +1094,9 @@ def build_resources_router(runtime: TrainerRuntime, deps: RouterDeps) -> tuple[A
     def resource_canonicalize_analyze(request: ResourceCanonicalizeRequest) -> dict[str, object]:
         """Stage: recognise source types and parse document structure."""
 
-        workspace_id = current_workspace_id(session_id=request.session_id, workspace_id=request.workspace_id)
+        workspace_id = current_workspace_id(
+            runtime, session_id=request.session_id, workspace_id=request.workspace_id
+        )
         items = runtime.resource_service.analyze_canonical(workspace_id, request.resource_ids)
         return {"ok": all(item.get("ok") for item in items) if items else True, "items": items}
 
@@ -1092,7 +1104,9 @@ def build_resources_router(runtime: TrainerRuntime, deps: RouterDeps) -> tuple[A
     def resource_canonicalize_materialize(request: ResourceCanonicalizeRequest) -> dict[str, object]:
         """Stage: write canonical Markdown, originals and extracted assets."""
 
-        workspace_id = current_workspace_id(session_id=request.session_id, workspace_id=request.workspace_id)
+        workspace_id = current_workspace_id(
+            runtime, session_id=request.session_id, workspace_id=request.workspace_id
+        )
         items = runtime.resource_service.materialize_canonical(workspace_id, request.resource_ids)
         return {"ok": all(item.get("ok") for item in items) if items else True, "items": items}
 
@@ -1127,7 +1141,9 @@ def build_resources_router(runtime: TrainerRuntime, deps: RouterDeps) -> tuple[A
         and is not bound into the training ledger: minting stays on
         ``/training/generate-card``.
         """
-        workspace_id = current_workspace_id(session_id=request.session_id, workspace_id=request.workspace_id)
+        workspace_id = current_workspace_id(
+            runtime, session_id=request.session_id, workspace_id=request.workspace_id
+        )
         try:
             inspection = inspect_course_manifest(request.manifest)
         except ValueError as exc:
@@ -1139,7 +1155,7 @@ def build_resources_router(runtime: TrainerRuntime, deps: RouterDeps) -> tuple[A
             response_language=request.response_language,
             card_type=request.card_type,
         )
-        refresh_workspace_sessions(workspace_id)
+        refresh_workspace_sessions(runtime, workspace_id)
         return {
             "ok": True,
             "plan": result.plan.model_dump(by_alias=True),
@@ -1166,7 +1182,9 @@ def build_resources_router(runtime: TrainerRuntime, deps: RouterDeps) -> tuple[A
         with the same rules import uses, so export can never ship a document
         import would reject.
         """
-        workspace_id = current_workspace_id(session_id=request.session_id, workspace_id=request.workspace_id)
+        workspace_id = current_workspace_id(
+            runtime, session_id=request.session_id, workspace_id=request.workspace_id
+        )
         if request.plan_id:
             found = runtime.repository.get_plan_by_id(request.plan_id)
             if found is None:
@@ -1381,13 +1399,15 @@ def build_resources_router(runtime: TrainerRuntime, deps: RouterDeps) -> tuple[A
                     )
                 except Exception:
                     logger.exception("Could not record resource binding in the event ledger")
-        refresh_workspace_sessions(workspace_id)
+        refresh_workspace_sessions(runtime, workspace_id)
         return "bound"
 
     @router.post("/resources/check-versions")
     def check_source_versions(request: CheckResourceVersionsRequest) -> list[ResourceVersionCheckResult]:
-        workspace_id = deps.trusted_write_workspace_id(
-            session_id=request.session_id, workspace_id=request.workspace_id,
+        workspace_id = trusted_write_workspace_id(
+            runtime,
+            session_id=request.session_id,
+            workspace_id=request.workspace_id,
         )
 
         def check(source: LearningSource) -> ResourceVersionCheckResult:
@@ -1400,7 +1420,8 @@ def build_resources_router(runtime: TrainerRuntime, deps: RouterDeps) -> tuple[A
 
     @router.post("/resources/link-learning")
     def link_learning_sources(request: LinkLearningSourcesRequest) -> dict[str, str]:
-        workspace_id = deps.trusted_write_workspace_id(
+        workspace_id = trusted_write_workspace_id(
+            runtime,
             session_id=request.session_id,
             workspace_id=request.workspace_id,
         )
@@ -1499,6 +1520,7 @@ def build_resources_router(runtime: TrainerRuntime, deps: RouterDeps) -> tuple[A
                 )
         else:
             workspace_id = current_workspace_id(
+                runtime,
                 session_id=request.session_id,
                 workspace_id=request.workspace_id,
             )
@@ -1627,6 +1649,41 @@ def build_resources_router(runtime: TrainerRuntime, deps: RouterDeps) -> tuple[A
                 )
             return updated, warnings
 
+        def finalize_capture_response(
+            record: Any,
+            *,
+            deduped: bool,
+            warnings: list[str],
+            download: Any,
+            refresh: bool = False,
+        ) -> Any:
+            focus_binding = ""
+            focus_id = str(request.bind_focus_id or "").strip()
+            if focus_id:
+                focus_binding = bind_capture_to_learning_focus(
+                    workspace_id, record.id, focus_id, request.bind_plan_id, request.bind_plan_revision
+                )
+            if bridge is not None and client_capture_id:
+                bridge.remember_capture(
+                    client_capture_id,
+                    {
+                        "resource_id": record.id,
+                        "recorded_at": record.fetched_at or "",
+                        "focus_binding": focus_binding,
+                        "saved_path": download.relative_path if download else "",
+                    },
+                )
+            if refresh:
+                refresh_workspace_sessions(runtime, workspace_id)
+                notify_browser_library_changed(workspace_id, record.id)
+            return _capture_response(
+                record,
+                deduped=deduped,
+                warnings=warnings,
+                focus_binding=focus_binding,
+                saved_path=download.relative_path if download else None,
+            )
+
         # Fast path: the requested URL is already captured in this library.
         intent_tag = capture_intent_tag(request.capture_mode, request.selection)
         location_tag = (
@@ -1665,28 +1722,11 @@ def build_resources_router(runtime: TrainerRuntime, deps: RouterDeps) -> tuple[A
                 existing, docs_warnings = supplement_docs_for(existing)
                 # Dedup reuses content, never the user's new intent (T-0012):
                 # an explicit focus binding must execute on this request.
-                focus_binding = ""
-                focus_id = str(request.bind_focus_id or "").strip()
-                if focus_id:
-                    focus_binding = bind_capture_to_learning_focus(
-                        workspace_id, existing.id, focus_id, request.bind_plan_id, request.bind_plan_revision
-                    )
-                if bridge is not None and client_capture_id:
-                    bridge.remember_capture(
-                        client_capture_id,
-                        {
-                            "resource_id": existing.id,
-                            "recorded_at": existing.fetched_at or "",
-                            "focus_binding": focus_binding,
-                            "saved_path": download.relative_path if download else "",
-                        },
-                    )
-                return _capture_response(
+                return finalize_capture_response(
                     existing,
                     deduped=True,
                     warnings=[*docs_warnings, *download_warnings],
-                    focus_binding=focus_binding,
-                    saved_path=download.relative_path if download else None,
+                    download=download,
                 )
 
         try:
@@ -1724,28 +1764,11 @@ def build_resources_router(runtime: TrainerRuntime, deps: RouterDeps) -> tuple[A
             )
             duplicate = library.remember_download(workspace_id, duplicate, download) or duplicate
             duplicate, docs_warnings = supplement_docs_for(duplicate)
-            focus_binding = ""
-            focus_id = str(request.bind_focus_id or "").strip()
-            if focus_id:
-                focus_binding = bind_capture_to_learning_focus(
-                    workspace_id, duplicate.id, focus_id, request.bind_plan_id, request.bind_plan_revision
-                )
-            if bridge is not None and client_capture_id:
-                bridge.remember_capture(
-                    client_capture_id,
-                    {
-                        "resource_id": duplicate.id,
-                        "recorded_at": duplicate.fetched_at or "",
-                        "focus_binding": focus_binding,
-                        "saved_path": download.relative_path if download else "",
-                    },
-                )
-            return _capture_response(
+            return finalize_capture_response(
                 duplicate,
                 deduped=True,
                 warnings=[*list(captured.warnings), *docs_warnings, *download_warnings],
-                focus_binding=focus_binding,
-                saved_path=download.relative_path if download else None,
+                download=download,
             )
 
         download, download_warnings = download_capture_artifact(
@@ -1843,31 +1866,12 @@ def build_resources_router(runtime: TrainerRuntime, deps: RouterDeps) -> tuple[A
         indexed = library.remember_download(workspace_id, indexed, download) or indexed
         record_resource_indexed(workspace_id, indexed)
 
-        focus_binding = ""
-        focus_id = str(request.bind_focus_id or "").strip()
-        if focus_id:
-            focus_binding = bind_capture_to_learning_focus(
-                workspace_id, indexed.id, focus_id, request.bind_plan_id, request.bind_plan_revision
-            )
-
-        if bridge is not None and client_capture_id:
-            bridge.remember_capture(
-                client_capture_id,
-                {
-                    "resource_id": indexed.id,
-                    "recorded_at": indexed.fetched_at or "",
-                    "focus_binding": focus_binding,
-                    "saved_path": download.relative_path if download else "",
-                },
-            )
-        refresh_workspace_sessions(workspace_id)
-        notify_browser_library_changed(workspace_id, indexed.id)
-        return _capture_response(
+        return finalize_capture_response(
             indexed,
             deduped=False,
             warnings=[*list(captured.warnings), *download_warnings],
-            focus_binding=focus_binding,
-            saved_path=download.relative_path if download else None,
+            download=download,
+            refresh=True,
         )
 
     @router.get("/library/groups", response_model=LibraryGroupsResponse)
@@ -1878,6 +1882,7 @@ def build_resources_router(runtime: TrainerRuntime, deps: RouterDeps) -> tuple[A
         """Real folders under the library root, with per-group resource counts."""
 
         resolved_workspace_id = current_workspace_id(
+            runtime,
             session_id=session_id,
             workspace_id=workspace_id,
         )
@@ -1906,6 +1911,7 @@ def build_resources_router(runtime: TrainerRuntime, deps: RouterDeps) -> tuple[A
 
         body = payload if isinstance(payload, dict) else {}
         resolved_workspace_id = current_workspace_id(
+            runtime,
             session_id=str(body.get("session_id") or body.get("sessionId") or "").strip()
             or None,
             workspace_id=str(body.get("workspace_id") or body.get("workspaceId") or "").strip()
@@ -1929,6 +1935,7 @@ def build_resources_router(runtime: TrainerRuntime, deps: RouterDeps) -> tuple[A
 
         body = payload if isinstance(payload, dict) else {}
         resolved_workspace_id = current_workspace_id(
+            runtime,
             session_id=str(body.get("session_id") or body.get("sessionId") or "").strip()
             or None,
             workspace_id=str(body.get("workspace_id") or body.get("workspaceId") or "").strip()
@@ -1962,6 +1969,7 @@ def build_resources_router(runtime: TrainerRuntime, deps: RouterDeps) -> tuple[A
 
         body = payload if isinstance(payload, dict) else {}
         resolved_workspace_id = current_workspace_id(
+            runtime,
             session_id=str(body.get("session_id") or body.get("sessionId") or "").strip()
             or None,
             workspace_id=str(body.get("workspace_id") or body.get("workspaceId") or "").strip()
@@ -1989,6 +1997,7 @@ def build_resources_router(runtime: TrainerRuntime, deps: RouterDeps) -> tuple[A
         """
 
         workspace_id = current_workspace_id(
+            runtime,
             session_id=request.session_id,
             workspace_id=request.workspace_id,
         )
@@ -2003,7 +2012,7 @@ def build_resources_router(runtime: TrainerRuntime, deps: RouterDeps) -> tuple[A
             ) from exc
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
-        refresh_workspace_sessions(workspace_id)
+        refresh_workspace_sessions(runtime, workspace_id)
         notify_browser_library_changed(workspace_id, organized.id)
         return organized
 
@@ -2017,6 +2026,7 @@ def build_resources_router(runtime: TrainerRuntime, deps: RouterDeps) -> tuple[A
         """Download one resource's owned Markdown or PDF export to the local machine."""
 
         resolved_workspace_id = current_workspace_id(
+            runtime,
             session_id=session_id,
             workspace_id=workspace_id,
         )
@@ -2047,7 +2057,9 @@ def build_resources_router(runtime: TrainerRuntime, deps: RouterDeps) -> tuple[A
 
     @router.post("/resource/search")
     def resource_search(request: ResourceSearchRequest) -> dict[str, object]:
-        workspace_id = current_workspace_id(session_id=request.session_id, workspace_id=request.workspace_id)
+        workspace_id = current_workspace_id(
+            runtime, session_id=request.session_id, workspace_id=request.workspace_id
+        )
         response = runtime.resource_service.search_resources(
             workspace_id,
             request.query,
@@ -2068,7 +2080,7 @@ def build_resources_router(runtime: TrainerRuntime, deps: RouterDeps) -> tuple[A
 
         response.results = apply_material_recommendation_to_search_results(
             list(response.results),
-            routing_from_learner_state(routing_learner_state(workspace_id)),
+            routing_from_learner_state(routing_learner_state(runtime, workspace_id)),
             current_workspace_id=workspace_id,
         )
         return serialize_resource_search_response(workspace_id, response)
@@ -2079,6 +2091,7 @@ def build_resources_router(runtime: TrainerRuntime, deps: RouterDeps) -> tuple[A
         workspace_id: str | None = None,
     ) -> ResourceTrashResponse:
         resolved_workspace_id = current_workspace_id(
+            runtime,
             session_id=session_id,
             workspace_id=workspace_id,
         )
@@ -2092,7 +2105,9 @@ def build_resources_router(runtime: TrainerRuntime, deps: RouterDeps) -> tuple[A
 
     @router.post("/resource/delete")
     def resource_delete(request: ResourceDeleteRequest) -> dict[str, object]:
-        workspace_id = current_workspace_id(session_id=request.session_id, workspace_id=request.workspace_id)
+        workspace_id = current_workspace_id(
+            runtime, session_id=request.session_id, workspace_id=request.workspace_id
+        )
         resource_id = request.resource_id.strip()
         if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}", resource_id):
             raise HTTPException(
@@ -2129,7 +2144,7 @@ def build_resources_router(runtime: TrainerRuntime, deps: RouterDeps) -> tuple[A
                     resource_id=resource_id,
                 )
 
-        refresh_workspace_sessions(workspace_id)
+        refresh_workspace_sessions(runtime, workspace_id)
         notify_browser_library_changed(workspace_id, resource_id)
         return deletion
 
@@ -2140,6 +2155,7 @@ def build_resources_router(runtime: TrainerRuntime, deps: RouterDeps) -> tuple[A
         from app.llm.tools import cancel_resource_organization_pending
 
         workspace_id = current_workspace_id(
+            runtime,
             session_id=str(payload.get("session_id") or payload.get("sessionId") or "").strip()
             or None,
             workspace_id=str(payload.get("workspace_id") or payload.get("workspaceId") or "").strip()
@@ -2156,7 +2172,9 @@ def build_resources_router(runtime: TrainerRuntime, deps: RouterDeps) -> tuple[A
 
     @router.post("/resource/restore")
     def resource_restore(request: ResourceRestoreRequest) -> dict[str, object]:
-        workspace_id = current_workspace_id(session_id=request.session_id, workspace_id=request.workspace_id)
+        workspace_id = current_workspace_id(
+            runtime, session_id=request.session_id, workspace_id=request.workspace_id
+        )
         resource_id = request.resource_id.strip()
         if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}", resource_id):
             raise HTTPException(
@@ -2181,7 +2199,7 @@ def build_resources_router(runtime: TrainerRuntime, deps: RouterDeps) -> tuple[A
             raise HTTPException(status_code=409, detail="Resource restoration did not complete.")
 
         try:
-            refresh_workspace_sessions(workspace_id)
+            refresh_workspace_sessions(runtime, workspace_id)
         except Exception:
             logger.warning(
                 "Resource restored but session refresh failed for workspace %s.",

@@ -18,7 +18,6 @@ from .messages_and_turn_signals import (
     _has_execution_ready_next_step_request,
     _library_analysis_system_prompt,
     _looks_like_first_turn,
-    _nested_get,
     build_stable_cognition_layer,
     build_static_coaching_prefix,
     infer_coaching_scenario,
@@ -72,6 +71,19 @@ def _coerce_requested_resources(value: object | None) -> list[dict[str, str]]:
     return results
 
 
+def _ctx_sub(obj: dict[str, Any] | dict[str, object] | None, key: str) -> dict[str, object] | None:
+    value = obj.get(key) if isinstance(obj, dict) else None
+    return value if isinstance(value, dict) else None
+
+
+def _ctx_pick(sources: tuple[object | None, ...], key: str) -> object | None:
+    return _first_value(*(src.get(key) if isinstance(src, dict) else None for src in sources))
+
+
+def _ctx_pick_str(sources: tuple[object | None, ...], key: str) -> str | None:
+    return _first_str(*(src.get(key) if isinstance(src, dict) else None for src in sources))
+
+
 def extract_coaching_context(
     message: str | None,
     current_file: dict[str, object] | None = None,
@@ -79,283 +91,96 @@ def extract_coaching_context(
 ) -> dict[str, Any]:
     scenario = infer_coaching_scenario(message or "", current_file, coach_context)
     learner_signal = infer_learner_signal(message or "", current_file, coach_context)
-    current_focus = _first_str(
-        _nested_get(coach_context, "current_focus") if coach_context else None,
-        _nested_get(coach_context, "coach_context", "current_focus") if coach_context else None,
-        _nested_get(coach_context, "memory", "current_focus") if coach_context else None,
-        _nested_get(current_file, "current_focus"),
-        _nested_get(current_file, "coach_context", "current_focus"),
-        _nested_get(current_file, "memory", "current_focus"),
-    )
-    recent_wins = _coerce_str_list(
-        _first_value(
-            _nested_get(coach_context, "recent_wins") if coach_context else None,
-            _nested_get(coach_context, "coach_context", "recent_wins") if coach_context else None,
-            _nested_get(coach_context, "memory", "recent_wins") if coach_context else None,
-            _nested_get(current_file, "recent_wins"),
-            _nested_get(current_file, "coach_context", "recent_wins"),
-            _nested_get(current_file, "memory", "recent_wins"),
-        )
-    )
+    cc = coach_context if isinstance(coach_context, dict) else None
+    cf = current_file if isinstance(current_file, dict) else None
+    cc_inner, cc_mem, cc_state = _ctx_sub(cc, "coach_context"), _ctx_sub(cc, "memory"), _ctx_sub(cc, "coaching_state")
+    cf_inner, cf_mem, cf_state = _ctx_sub(cf, "coach_context"), _ctx_sub(cf, "memory"), _ctx_sub(cf, "coaching_state")
+    std_sources = (cc, cc_inner, cf, cf_inner)
+    mem_sources = (cc, cc_inner, cc_mem, cf, cf_inner, cf_mem)
+
     weak_spots = _coerce_str_list(
         _first_value(
-            _nested_get(coach_context, "weak_spots") if coach_context else None,
-            _nested_get(coach_context, "weaknesses") if coach_context else None,
-            _nested_get(coach_context, "coach_context", "weak_spots") if coach_context else None,
-            _nested_get(coach_context, "memory", "weak_spots") if coach_context else None,
-            _nested_get(coach_context, "memory", "weaknesses") if coach_context else None,
-            _nested_get(current_file, "weak_spots"),
-            _nested_get(current_file, "weaknesses"),
-            _nested_get(current_file, "coach_context", "weak_spots"),
-            _nested_get(current_file, "memory", "weak_spots"),
-            _nested_get(current_file, "memory", "weaknesses"),
-        )
-    )
-    due_reviews = _coerce_due_reviews(
-        _first_value(
-            _nested_get(coach_context, "due_reviews") if coach_context else None,
-            _nested_get(coach_context, "coach_context", "due_reviews") if coach_context else None,
-            _nested_get(coach_context, "memory", "due_reviews") if coach_context else None,
-            _nested_get(current_file, "due_reviews"),
-            _nested_get(current_file, "coach_context", "due_reviews"),
-            _nested_get(current_file, "memory", "due_reviews"),
-        )
-    )
-    requested_resources = _coerce_requested_resources(
-        _first_value(
-            _nested_get(coach_context, "requested_resources") if coach_context else None,
-            _nested_get(coach_context, "coach_context", "requested_resources") if coach_context else None,
-            _nested_get(current_file, "requested_resources"),
-            _nested_get(current_file, "coach_context", "requested_resources"),
-        )
-    )
-    resource_composer_intent = _coerce_resource_composer_intent(
-        _first_value(
-            _nested_get(coach_context, "resource_composer_intent") if coach_context else None,
-            _nested_get(coach_context, "coach_context", "resource_composer_intent")
-            if coach_context
-            else None,
-            _nested_get(current_file, "resource_composer_intent"),
-            _nested_get(current_file, "coach_context", "resource_composer_intent"),
-        )
-    )
-    requested_resource_summary = _first_str(
-        _nested_get(coach_context, "requested_resource_summary") if coach_context else None,
-        _nested_get(coach_context, "coach_context", "requested_resource_summary") if coach_context else None,
-        _nested_get(current_file, "requested_resource_summary"),
-        _nested_get(current_file, "coach_context", "requested_resource_summary"),
-    )
-    resource_sequence_summary = _first_str(
-        _nested_get(coach_context, "resource_sequence_summary") if coach_context else None,
-        _nested_get(coach_context, "coach_context", "resource_sequence_summary") if coach_context else None,
-        _nested_get(current_file, "resource_sequence_summary"),
-        _nested_get(current_file, "coach_context", "resource_sequence_summary"),
-    )
-    resource_sequence_guidance = _coerce_resource_sequence_guidance(
-        _first_value(
-            _nested_get(coach_context, "resource_sequence_guidance") if coach_context else None,
-            _nested_get(coach_context, "coach_context", "resource_sequence_guidance")
-            if coach_context
-            else None,
-            _nested_get(current_file, "resource_sequence_guidance"),
-            _nested_get(current_file, "coach_context", "resource_sequence_guidance"),
-        )
-    )
-    resource_question_facets = _coerce_str_list(
-        _first_value(
-            _nested_get(coach_context, "resource_question_facets") if coach_context else None,
-            _nested_get(coach_context, "coach_context", "resource_question_facets")
-            if coach_context
-            else None,
-            _nested_get(current_file, "resource_question_facets"),
-            _nested_get(current_file, "coach_context", "resource_question_facets"),
-        )
-    )
-    auto_resource_lookup = bool(
-        _first_value(
-            _nested_get(coach_context, "auto_resource_lookup") if coach_context else None,
-            _nested_get(coach_context, "coach_context", "auto_resource_lookup") if coach_context else None,
-            _nested_get(current_file, "auto_resource_lookup"),
-            _nested_get(current_file, "coach_context", "auto_resource_lookup"),
-        )
-    )
-    missing_resource_ids = _coerce_str_list(
-        _first_value(
-            _nested_get(coach_context, "missing_resource_ids") if coach_context else None,
-            _nested_get(coach_context, "coach_context", "missing_resource_ids") if coach_context else None,
-            _nested_get(current_file, "missing_resource_ids"),
-            _nested_get(current_file, "coach_context", "missing_resource_ids"),
-        )
-    )
-    teaching_observations = _coerce_str_list(
-        _first_value(
-            _nested_get(coach_context, "teaching_observations") if coach_context else None,
-            _nested_get(coach_context, "coach_context", "teaching_observations") if coach_context else None,
-            _nested_get(coach_context, "memory", "teaching_observations") if coach_context else None,
-            _nested_get(current_file, "teaching_observations"),
-            _nested_get(current_file, "coach_context", "teaching_observations"),
-            _nested_get(current_file, "memory", "teaching_observations"),
-        )
-    )
-    memory_evidence = _coerce_str_list(
-        _first_value(
-            _nested_get(coach_context, "memory_evidence") if coach_context else None,
-            _nested_get(coach_context, "coach_context", "memory_evidence") if coach_context else None,
-            _nested_get(current_file, "memory_evidence"),
-            _nested_get(current_file, "coach_context", "memory_evidence"),
+            cc.get("weak_spots") if cc else None,
+            cc.get("weaknesses") if cc else None,
+            cc_inner.get("weak_spots") if cc_inner else None,
+            cc_mem.get("weak_spots") if cc_mem else None,
+            cc_mem.get("weaknesses") if cc_mem else None,
+            cf.get("weak_spots") if cf else None,
+            cf.get("weaknesses") if cf else None,
+            cf_inner.get("weak_spots") if cf_inner else None,
+            cf_mem.get("weak_spots") if cf_mem else None,
+            cf_mem.get("weaknesses") if cf_mem else None,
         )
     )
     teaching_assets = _first_value(
-        _nested_get(coach_context, "selected_teaching_assets") if coach_context else None,
-        _nested_get(coach_context, "coach_context", "selected_teaching_assets") if coach_context else None,
-        _nested_get(coach_context, "teaching_assets") if coach_context else None,
-        _nested_get(coach_context, "coach_context", "teaching_assets") if coach_context else None,
-        _nested_get(coach_context, "memory", "teaching_assets") if coach_context else None,
-        _nested_get(current_file, "selected_teaching_assets"),
-        _nested_get(current_file, "coach_context", "selected_teaching_assets"),
-        _nested_get(current_file, "teaching_assets"),
-        _nested_get(current_file, "coach_context", "teaching_assets"),
+        cc.get("selected_teaching_assets") if cc else None,
+        cc_inner.get("selected_teaching_assets") if cc_inner else None,
+        cc.get("teaching_assets") if cc else None,
+        cc_inner.get("teaching_assets") if cc_inner else None,
+        cc_mem.get("teaching_assets") if cc_mem else None,
+        cf.get("selected_teaching_assets") if cf else None,
+        cf_inner.get("selected_teaching_assets") if cf_inner else None,
+        cf.get("teaching_assets") if cf else None,
+        cf_inner.get("teaching_assets") if cf_inner else None,
     )
-    recalled_coaching_memories = _first_value(
-        _nested_get(coach_context, "recalled_coaching_memories") if coach_context else None,
-        _nested_get(coach_context, "coach_context", "recalled_coaching_memories") if coach_context else None,
-        _nested_get(current_file, "recalled_coaching_memories"),
-        _nested_get(current_file, "coach_context", "recalled_coaching_memories"),
-    )
-    teaching_knowledge_catalog = _first_value(
-        _nested_get(coach_context, "teaching_knowledge_catalog") if coach_context else None,
-        _nested_get(coach_context, "coach_context", "teaching_knowledge_catalog") if coach_context else None,
-        _nested_get(coach_context, "memory", "teaching_knowledge_catalog") if coach_context else None,
-        _nested_get(current_file, "teaching_knowledge_catalog"),
-        _nested_get(current_file, "coach_context", "teaching_knowledge_catalog"),
-    )
-    coaching_adaptation = _first_value(
-        _nested_get(coach_context, "coaching_adaptation") if coach_context else None,
-        _nested_get(coach_context, "coach_context", "coaching_adaptation") if coach_context else None,
-        _nested_get(coach_context, "memory", "coaching_adaptation") if coach_context else None,
-        _nested_get(current_file, "coaching_adaptation"),
-        _nested_get(current_file, "coach_context", "coaching_adaptation"),
-        _nested_get(current_file, "memory", "coaching_adaptation"),
-    )
-    review_rhythm = _first_str(
-        _nested_get(coach_context, "review_rhythm") if coach_context else None,
-        _nested_get(coach_context, "coach_context", "review_rhythm") if coach_context else None,
-        _nested_get(coach_context, "memory", "review_rhythm") if coach_context else None,
-        _nested_get(current_file, "review_rhythm"),
-        _nested_get(current_file, "coach_context", "review_rhythm"),
-        _nested_get(current_file, "memory", "review_rhythm"),
-    )
-    summary = _first_str(
-        _nested_get(coach_context, "summary") if coach_context else None,
-        _nested_get(coach_context, "coaching_state", "summary") if coach_context else None,
-        _nested_get(coach_context, "coach_context", "summary") if coach_context else None,
-        _nested_get(coach_context, "memory", "recent_summary") if coach_context else None,
-        _nested_get(current_file, "summary"),
-        _nested_get(current_file, "coaching_state", "summary"),
-        _nested_get(current_file, "coach_context", "summary"),
-        _nested_get(current_file, "memory", "recent_summary"),
-    )
-    next_step_hint = _first_str(
-        _extract_next_step_hint_text(
-            _nested_get(coach_context, "next_step_hint") if coach_context else None,
-        ),
-        _nested_get(coach_context, "next_step") if coach_context else None,
-        _nested_get(coach_context, "coaching_state", "next_step") if coach_context else None,
-        _nested_get(coach_context, "coach_context", "next_step") if coach_context else None,
-        _extract_next_step_hint_text(
-            _nested_get(current_file, "next_step_hint") if current_file else None,
-        ),
-        _nested_get(current_file, "next_step"),
-        _nested_get(current_file, "coaching_state", "next_step"),
-        _nested_get(current_file, "coach_context", "next_step"),
-    )
-    encouragement = _first_str(
-        _nested_get(coach_context, "encouragement") if coach_context else None,
-        _nested_get(coach_context, "coaching_state", "encouragement") if coach_context else None,
-        _nested_get(coach_context, "coach_context", "encouragement") if coach_context else None,
-        _nested_get(current_file, "encouragement"),
-        _nested_get(current_file, "coaching_state", "encouragement"),
-        _nested_get(current_file, "coach_context", "encouragement"),
-    )
-    active_thread = _first_value(
-        _nested_get(coach_context, "active_thread") if coach_context else None,
-        _nested_get(coach_context, "coach_context", "active_thread") if coach_context else None,
-        _nested_get(current_file, "active_thread"),
-        _nested_get(current_file, "coach_context", "active_thread"),
-    )
-    decision = _first_str(
-        _nested_get(coach_context, "decision") if coach_context else None,
-        _nested_get(coach_context, "coaching_state", "decision") if coach_context else None,
-        _nested_get(coach_context, "coach_context", "decision") if coach_context else None,
-        _nested_get(current_file, "decision"),
-        _nested_get(current_file, "coaching_state", "decision"),
-        _nested_get(current_file, "coach_context", "decision"),
-        _nested_get(active_thread, "decision") if isinstance(active_thread, dict) else None,
-    )
-    blocker = _first_str(
-        _nested_get(coach_context, "blocker") if coach_context else None,
-        _nested_get(coach_context, "coaching_state", "blocker") if coach_context else None,
-        _nested_get(coach_context, "coach_context", "blocker") if coach_context else None,
-        _nested_get(current_file, "blocker"),
-        _nested_get(current_file, "coaching_state", "blocker"),
-        _nested_get(current_file, "coach_context", "blocker"),
-        _nested_get(active_thread, "blocker") if isinstance(active_thread, dict) else None,
-    )
-    teaching_note = _first_str(
-        _nested_get(coach_context, "teaching_note") if coach_context else None,
-        _nested_get(coach_context, "coaching_state", "teaching_note") if coach_context else None,
-        _nested_get(coach_context, "coach_context", "teaching_note") if coach_context else None,
-        _nested_get(current_file, "teaching_note"),
-        _nested_get(current_file, "coaching_state", "teaching_note"),
-        _nested_get(current_file, "coach_context", "teaching_note"),
-        _nested_get(active_thread, "teaching_note") if isinstance(active_thread, dict) else None,
-    )
-    confidence = _first_str(
-        _nested_get(coach_context, "confidence") if coach_context else None,
-        _nested_get(coach_context, "coaching_state", "confidence") if coach_context else None,
-        _nested_get(coach_context, "coach_context", "confidence") if coach_context else None,
-        _nested_get(current_file, "confidence"),
-        _nested_get(current_file, "coaching_state", "confidence"),
-        _nested_get(current_file, "coach_context", "confidence"),
-        _nested_get(active_thread, "confidence") if isinstance(active_thread, dict) else None,
-    )
-    evidence = _coerce_str_list(
+    selected_teaching_asset_ids = _coerce_str_list(
         _first_value(
-            _nested_get(coach_context, "evidence") if coach_context else None,
-            _nested_get(coach_context, "coaching_state", "evidence") if coach_context else None,
-            _nested_get(coach_context, "coach_context", "evidence") if coach_context else None,
-            _nested_get(current_file, "evidence"),
-            _nested_get(current_file, "coaching_state", "evidence"),
-            _nested_get(current_file, "coach_context", "evidence"),
-            _nested_get(active_thread, "evidence") if isinstance(active_thread, dict) else None,
+            cc.get("selected_teaching_asset_ids") if cc else None,
+            cc.get("teaching_asset_ids") if cc else None,
+            cc_inner.get("selected_teaching_asset_ids") if cc_inner else None,
+            cf.get("selected_teaching_asset_ids") if cf else None,
+            cf_inner.get("selected_teaching_asset_ids") if cf_inner else None,
         )
     )
+    summary = _first_str(
+        cc.get("summary") if cc else None,
+        cc_state.get("summary") if cc_state else None,
+        cc_inner.get("summary") if cc_inner else None,
+        cc_mem.get("recent_summary") if cc_mem else None,
+        cf.get("summary") if cf else None,
+        cf_state.get("summary") if cf_state else None,
+        cf_inner.get("summary") if cf_inner else None,
+        cf_mem.get("recent_summary") if cf_mem else None,
+    )
+    next_step_hint = _first_str(
+        _extract_next_step_hint_text(cc.get("next_step_hint") if cc else None),
+        cc.get("next_step") if cc else None,
+        cc_state.get("next_step") if cc_state else None,
+        cc_inner.get("next_step") if cc_inner else None,
+        _extract_next_step_hint_text(cf.get("next_step_hint") if cf else None),
+        cf.get("next_step") if cf else None,
+        cf_state.get("next_step") if cf_state else None,
+        cf_inner.get("next_step") if cf_inner else None,
+    )
+    active_thread = _ctx_pick(std_sources, "active_thread")
+    at_dict = active_thread if isinstance(active_thread, dict) else None
+    state_sources = (cc, cc_state, cc_inner, cf, cf_state, cf_inner, at_dict)
+    decision = _ctx_pick_str(state_sources, "decision")
+    blocker = _ctx_pick_str(state_sources, "blocker")
+    teaching_note = _ctx_pick_str(state_sources, "teaching_note")
+    confidence = _ctx_pick_str(state_sources, "confidence")
+    evidence = _coerce_str_list(_ctx_pick(state_sources, "evidence"))
     thread_summary = _first_str(
-        _nested_get(coach_context, "thread_summary") if coach_context else None,
-        _nested_get(coach_context, "coach_context", "thread_summary") if coach_context else None,
-        _nested_get(current_file, "thread_summary"),
-        _nested_get(current_file, "coach_context", "thread_summary"),
-        _nested_get(active_thread, "summary") if isinstance(active_thread, dict) else None,
-        _nested_get(active_thread, "focus_area") if isinstance(active_thread, dict) else None,
+        _ctx_pick_str(std_sources, "thread_summary"),
+        at_dict.get("summary") if at_dict else None,
+        at_dict.get("focus_area") if at_dict else None,
     )
     thread_next_step = _first_str(
-        _extract_next_step_hint_text(
-            _nested_get(coach_context, "thread_next_step") if coach_context else None,
-        ),
-        _nested_get(coach_context, "coach_context", "thread_next_step") if coach_context else None,
-        _nested_get(current_file, "thread_next_step"),
-        _nested_get(current_file, "coach_context", "thread_next_step"),
-        _nested_get(active_thread, "next_step") if isinstance(active_thread, dict) else None,
+        _extract_next_step_hint_text(cc.get("thread_next_step") if cc else None),
+        cc_inner.get("thread_next_step") if cc_inner else None,
+        cf.get("thread_next_step") if cf else None,
+        cf_inner.get("thread_next_step") if cf_inner else None,
+        at_dict.get("next_step") if at_dict else None,
     )
     resume_hint = _first_str(
-        _nested_get(coach_context, "resume_thread") if coach_context else None,
-        _nested_get(coach_context, "resume_hint") if coach_context else None,
-        _nested_get(coach_context, "coach_context", "resume_thread") if coach_context else None,
-        _nested_get(coach_context, "coach_context", "resume_hint") if coach_context else None,
-        _nested_get(current_file, "resume_thread"),
-        _nested_get(current_file, "resume_hint"),
-        _nested_get(current_file, "coach_context", "resume_thread"),
-        _nested_get(current_file, "coach_context", "resume_hint"),
+        cc.get("resume_thread") if cc else None,
+        cc.get("resume_hint") if cc else None,
+        cc_inner.get("resume_thread") if cc_inner else None,
+        cc_inner.get("resume_hint") if cc_inner else None,
+        cf.get("resume_thread") if cf else None,
+        cf.get("resume_hint") if cf else None,
+        cf_inner.get("resume_thread") if cf_inner else None,
+        cf_inner.get("resume_hint") if cf_inner else None,
     )
     if not resume_hint:
         resume_hint_parts: list[str] = []
@@ -365,8 +190,8 @@ def extract_coaching_context(
             resume_hint_parts.append(f"Keep the next move as {thread_next_step}.")
         if blocker:
             resume_hint_parts.append(f"Keep the blocker in view: {blocker}.")
-        if isinstance(active_thread, dict):
-            verified_result = _compact_text(active_thread.get("verified_result"), 96)
+        if at_dict:
+            verified_result = _compact_text(at_dict.get("verified_result"), 96)
             if verified_result:
                 resume_hint_parts.append(f"Build on the verified result: {verified_result}.")
         if decision:
@@ -378,262 +203,51 @@ def extract_coaching_context(
         if evidence:
             resume_hint_parts.append(f"Evidence to anchor on: {'; '.join(evidence)}.")
         resume_hint = " ".join(resume_hint_parts).strip()
-    coach_defaults = _first_value(
-        _nested_get(coach_context, "coach_defaults") if coach_context else None,
-        _nested_get(coach_context, "coach_context", "coach_defaults") if coach_context else None,
-        _nested_get(current_file, "coach_defaults"),
-        _nested_get(current_file, "coach_context", "coach_defaults"),
-    )
-    exercise_prompt = _first_value(
-        _nested_get(coach_context, "exercise_prompt") if coach_context else None,
-        _nested_get(coach_context, "coach_context", "exercise_prompt") if coach_context else None,
-        _nested_get(current_file, "exercise_prompt"),
-        _nested_get(current_file, "coach_context", "exercise_prompt"),
-    )
-    project_sources = _first_value(
-        _nested_get(coach_context, "project_sources") if coach_context else None,
-        _nested_get(coach_context, "coach_context", "project_sources") if coach_context else None,
-        _nested_get(current_file, "project_sources"),
-        _nested_get(current_file, "coach_context", "project_sources"),
-    )
-    background_references = _first_value(
-        _nested_get(coach_context, "background_references") if coach_context else None,
-        _nested_get(coach_context, "coach_context", "background_references") if coach_context else None,
-        _nested_get(current_file, "background_references"),
-        _nested_get(current_file, "coach_context", "background_references"),
-    )
-    recent_background_findings = _first_value(
-        _nested_get(coach_context, "recent_background_findings") if coach_context else None,
-        _nested_get(coach_context, "coach_context", "recent_background_findings") if coach_context else None,
-        _nested_get(current_file, "recent_background_findings"),
-        _nested_get(current_file, "coach_context", "recent_background_findings"),
-    )
-    external_references = _first_value(
-        _nested_get(coach_context, "external_references") if coach_context else None,
-        _nested_get(coach_context, "coach_context", "external_references") if coach_context else None,
-        _nested_get(current_file, "external_references"),
-        _nested_get(current_file, "coach_context", "external_references"),
-    )
-    background_reference_summary = _first_str(
-        _nested_get(coach_context, "background_reference_summary") if coach_context else None,
-        _nested_get(coach_context, "coach_context", "background_reference_summary") if coach_context else None,
-        _nested_get(current_file, "background_reference_summary"),
-        _nested_get(current_file, "coach_context", "background_reference_summary"),
-    )
-    requested_resource_ids = _coerce_str_list(
-        _first_value(
-            _nested_get(coach_context, "requested_resource_ids") if coach_context else None,
-            _nested_get(coach_context, "coach_context", "requested_resource_ids")
-            if coach_context
-            else None,
-            _nested_get(current_file, "requested_resource_ids"),
-            _nested_get(current_file, "coach_context", "requested_resource_ids"),
-        )
-    )
-    resource_fragments = _first_value(
-        _nested_get(coach_context, "resource_fragments") if coach_context else None,
-        _nested_get(coach_context, "coach_context", "resource_fragments") if coach_context else None,
-        _nested_get(current_file, "resource_fragments"),
-        _nested_get(current_file, "coach_context", "resource_fragments"),
-    )
-    current_resource_grounding = bool(
-        requested_resource_ids or (isinstance(resource_fragments, list) and resource_fragments)
-    )
-    teaching_decision = _first_value(
-        _nested_get(coach_context, "teaching_decision") if coach_context else None,
-        _nested_get(coach_context, "coach_context", "teaching_decision") if coach_context else None,
-        _nested_get(current_file, "teaching_decision"),
-        _nested_get(current_file, "coach_context", "teaching_decision"),
-    )
-    learner_state = _first_value(
-        _nested_get(coach_context, "learner_state") if coach_context else None,
-        _nested_get(coach_context, "coach_context", "learner_state") if coach_context else None,
-        _nested_get(current_file, "learner_state"),
-        _nested_get(current_file, "coach_context", "learner_state"),
-    )
-    tone_decision = _first_value(
-        _nested_get(coach_context, "tone_decision") if coach_context else None,
-        _nested_get(coach_context, "coach_context", "tone_decision") if coach_context else None,
-        _nested_get(current_file, "tone_decision"),
-        _nested_get(current_file, "coach_context", "tone_decision"),
-    )
-    implementation_guide = _first_value(
-        _nested_get(coach_context, "implementation_guide") if coach_context else None,
-        _nested_get(coach_context, "coach_context", "implementation_guide") if coach_context else None,
-        _nested_get(current_file, "implementation_guide"),
-        _nested_get(current_file, "coach_context", "implementation_guide"),
-    )
-    project_ideas = _first_value(
-        _nested_get(coach_context, "project_ideas") if coach_context else None,
-        _nested_get(coach_context, "coach_context", "project_ideas") if coach_context else None,
-        _nested_get(current_file, "project_ideas"),
-        _nested_get(current_file, "coach_context", "project_ideas"),
-    )
-    adaptation_guide = _first_value(
-        _nested_get(coach_context, "project_adaptation_guide") if coach_context else None,
-        _nested_get(coach_context, "adaptation_guide") if coach_context else None,
-        _nested_get(coach_context, "coach_context", "project_adaptation_guide") if coach_context else None,
-        _nested_get(current_file, "project_adaptation_guide"),
-        _nested_get(current_file, "adaptation_guide"),
-        _nested_get(current_file, "coach_context", "project_adaptation_guide"),
-    )
-    principle_notes = _first_value(
-        _nested_get(coach_context, "principle_notes") if coach_context else None,
-        _nested_get(coach_context, "principle_note") if coach_context else None,
-        _nested_get(coach_context, "coach_context", "principle_notes") if coach_context else None,
-        _nested_get(current_file, "principle_notes"),
-        _nested_get(current_file, "principle_note"),
-        _nested_get(current_file, "coach_context", "principle_notes"),
-    )
-    selected_teaching_asset_ids = _coerce_str_list(
-        _first_value(
-            _nested_get(coach_context, "selected_teaching_asset_ids") if coach_context else None,
-            _nested_get(coach_context, "teaching_asset_ids") if coach_context else None,
-            _nested_get(coach_context, "coach_context", "selected_teaching_asset_ids") if coach_context else None,
-            _nested_get(current_file, "selected_teaching_asset_ids"),
-            _nested_get(current_file, "coach_context", "selected_teaching_asset_ids"),
-        )
-    )
-    teaching_asset_summary = _first_str(
-        _nested_get(coach_context, "teaching_asset_summary") if coach_context else None,
-        _nested_get(coach_context, "coach_context", "teaching_asset_summary") if coach_context else None,
-        _nested_get(current_file, "teaching_asset_summary"),
-        _nested_get(current_file, "coach_context", "teaching_asset_summary"),
-    )
-    recalled_memory_summary = _first_str(
-        _nested_get(coach_context, "recalled_memory_summary") if coach_context else None,
-        _nested_get(coach_context, "coach_context", "recalled_memory_summary") if coach_context else None,
-        _nested_get(current_file, "recalled_memory_summary"),
-        _nested_get(current_file, "coach_context", "recalled_memory_summary"),
-    )
-    failing_checks = _coerce_str_list(
-        _first_value(
-            _nested_get(coach_context, "failing_checks") if coach_context else None,
-            _nested_get(coach_context, "coach_context", "failing_checks") if coach_context else None,
-            _nested_get(current_file, "failing_checks"),
-            _nested_get(current_file, "coach_context", "failing_checks"),
-        )
-    )
-    project_entry_points = _coerce_str_list(
-        _first_value(
-            _nested_get(coach_context, "project_entry_points") if coach_context else None,
-            _nested_get(coach_context, "coach_context", "project_entry_points") if coach_context else None,
-            _nested_get(current_file, "project_entry_points"),
-            _nested_get(current_file, "coach_context", "project_entry_points"),
-        )
-    )
-    project_summary = _first_str(
-        _nested_get(coach_context, "project_summary") if coach_context else None,
-        _nested_get(coach_context, "coach_context", "project_summary") if coach_context else None,
-        _nested_get(current_file, "project_summary"),
-        _nested_get(current_file, "coach_context", "project_summary"),
-    )
-    function_guidance_starter = _first_value(
-        _nested_get(coach_context, "function_guidance_starter") if coach_context else None,
-        _nested_get(coach_context, "coach_context", "function_guidance_starter") if coach_context else None,
-        _nested_get(current_file, "function_guidance_starter"),
-        _nested_get(current_file, "coach_context", "function_guidance_starter"),
-    )
-    review_queue_summary = _first_str(
-        _nested_get(coach_context, "review_queue_summary") if coach_context else None,
-        _nested_get(coach_context, "coach_context", "review_queue_summary") if coach_context else None,
-        _nested_get(current_file, "review_queue_summary"),
-        _nested_get(current_file, "coach_context", "review_queue_summary"),
-    )
-    next_review_due = _first_str(
-        _nested_get(coach_context, "next_review_due") if coach_context else None,
-        _nested_get(coach_context, "coach_context", "next_review_due") if coach_context else None,
-        _nested_get(current_file, "next_review_due"),
-        _nested_get(current_file, "coach_context", "next_review_due"),
-    )
-    pace_signal = _first_str(
-        _nested_get(coach_context, "pace_signal") if coach_context else None,
-        _nested_get(coach_context, "coach_context", "pace_signal") if coach_context else None,
-        _nested_get(coach_context, "memory", "pace_signal") if coach_context else None,
-        _nested_get(current_file, "pace_signal"),
-        _nested_get(current_file, "coach_context", "pace_signal"),
-        _nested_get(current_file, "memory", "pace_signal"),
-    )
-    relationship_stage = _first_str(
-        _nested_get(coach_context, "relationship_stage") if coach_context else None,
-        _nested_get(coach_context, "coach_context", "relationship_stage") if coach_context else None,
-        _nested_get(current_file, "relationship_stage"),
-        _nested_get(current_file, "coach_context", "relationship_stage"),
-    )
-    first_turn_priority = _first_str(
-        _nested_get(coach_context, "first_turn_priority") if coach_context else None,
-        _nested_get(coach_context, "coach_context", "first_turn_priority") if coach_context else None,
-        _nested_get(current_file, "first_turn_priority"),
-        _nested_get(current_file, "coach_context", "first_turn_priority"),
-    )
-    learning_outcomes = _first_value(
-        _nested_get(coach_context, "learning_outcomes") if coach_context else None,
-        _nested_get(coach_context, "memory", "learning_outcomes") if coach_context else None,
-        _nested_get(coach_context, "coach_context", "learning_outcomes") if coach_context else None,
-        _nested_get(current_file, "learning_outcomes"),
-        _nested_get(current_file, "coach_context", "learning_outcomes"),
-        _nested_get(current_file, "memory", "learning_outcomes"),
-    )
-    recent_teaching_signals = _coerce_str_list(
-        _first_value(
-            _nested_get(coach_context, "recent_teaching_signals") if coach_context else None,
-            _nested_get(coach_context, "coach_context", "recent_teaching_signals") if coach_context else None,
-            _nested_get(current_file, "recent_teaching_signals"),
-            _nested_get(current_file, "coach_context", "recent_teaching_signals"),
-        )
-    )
-    continuity_summary = _first_str(
-        _nested_get(coach_context, "continuity_summary") if coach_context else None,
-        _nested_get(coach_context, "coach_context", "continuity_summary") if coach_context else None,
-        _nested_get(current_file, "continuity_summary"),
-        _nested_get(current_file, "coach_context", "continuity_summary"),
-    )
-    history_mode = _first_str(
-        _nested_get(coach_context, "history_mode") if coach_context else None,
-        _nested_get(coach_context, "coach_context", "history_mode") if coach_context else None,
-        _nested_get(current_file, "history_mode"),
-        _nested_get(current_file, "coach_context", "history_mode"),
-    )
-    active_view_value = _first_str(
-        _nested_get(coach_context, "active_view") if coach_context else None,
-        _nested_get(coach_context, "coach_context", "active_view") if coach_context else None,
-        _nested_get(current_file, "active_view"),
-        _nested_get(current_file, "coach_context", "active_view"),
-    )
-    active_view = active_view_value.lower() if active_view_value else None
 
-    diagnostics = current_file.get("diagnostics") if current_file else None
-    diagnostics_count = len(diagnostics) if isinstance(diagnostics, list) else 0
+    requested_resource_ids = _coerce_str_list(_ctx_pick(std_sources, "requested_resource_ids"))
+    resource_fragments = _ctx_pick(std_sources, "resource_fragments")
+    active_view_value = _ctx_pick_str(std_sources, "active_view")
+    diagnostics = cf.get("diagnostics") if cf else None
+
+    def _dict_or_none(value: object | None) -> dict[str, Any] | None:
+        return value if isinstance(value, dict) else None
+
+    def _list_or_empty(value: object | None) -> list[Any]:
+        return value if isinstance(value, list) else []
+
     return {
         "scenario": scenario,
-        "active_view": active_view,
+        "active_view": active_view_value.lower() if active_view_value else None,
         "learner_signal": learner_signal,
         "execution_ready": _has_execution_ready_next_step_request(message, current_file),
-        "current_focus": current_focus,
-        "recent_wins": recent_wins,
+        "current_focus": _ctx_pick_str(mem_sources, "current_focus"),
+        "recent_wins": _coerce_str_list(_ctx_pick(mem_sources, "recent_wins")),
         "weak_spots": weak_spots,
-        "due_reviews": due_reviews,
-        "requested_resources": requested_resources,
+        "due_reviews": _coerce_due_reviews(_ctx_pick(mem_sources, "due_reviews")),
+        "requested_resources": _coerce_requested_resources(_ctx_pick(std_sources, "requested_resources")),
         "requested_resource_ids": requested_resource_ids,
-        "resource_fragments": resource_fragments if isinstance(resource_fragments, list) else [],
-        "resource_composer_intent": resource_composer_intent,
-        "requested_resource_summary": requested_resource_summary,
-        "resource_sequence_summary": resource_sequence_summary,
-        "resource_sequence_guidance": resource_sequence_guidance,
-        "resource_question_facets": resource_question_facets,
-        "auto_resource_lookup": auto_resource_lookup,
-        "missing_resource_ids": missing_resource_ids,
-        "review_rhythm": review_rhythm,
-        "memory_evidence": memory_evidence,
-        "teaching_observations": teaching_observations,
-        "teaching_assets": teaching_assets if isinstance(teaching_assets, list) else [],
-        "recalled_coaching_memories": recalled_coaching_memories
-        if isinstance(recalled_coaching_memories, list)
-        else [],
-        "teaching_knowledge_catalog": teaching_knowledge_catalog
-        if isinstance(teaching_knowledge_catalog, dict)
-        else {},
-        "coaching_adaptation": coaching_adaptation if isinstance(coaching_adaptation, dict) else None,
+        "resource_fragments": _list_or_empty(resource_fragments),
+        "resource_composer_intent": _coerce_resource_composer_intent(_ctx_pick(std_sources, "resource_composer_intent")),
+        "requested_resource_summary": _ctx_pick_str(std_sources, "requested_resource_summary"),
+        "resource_sequence_summary": _ctx_pick_str(std_sources, "resource_sequence_summary"),
+        "resource_sequence_guidance": _coerce_resource_sequence_guidance(_ctx_pick(std_sources, "resource_sequence_guidance")),
+        "resource_question_facets": _coerce_str_list(_ctx_pick(std_sources, "resource_question_facets")),
+        "auto_resource_lookup": bool(_ctx_pick(std_sources, "auto_resource_lookup")),
+        "missing_resource_ids": _coerce_str_list(_ctx_pick(std_sources, "missing_resource_ids")),
+        "review_rhythm": _ctx_pick_str(mem_sources, "review_rhythm"),
+        "memory_evidence": _coerce_str_list(_ctx_pick(std_sources, "memory_evidence")),
+        "teaching_observations": _coerce_str_list(_ctx_pick(mem_sources, "teaching_observations")),
+        "teaching_assets": _list_or_empty(teaching_assets),
+        "recalled_coaching_memories": _list_or_empty(_ctx_pick(std_sources, "recalled_coaching_memories")),
+        "teaching_knowledge_catalog": (
+            val
+            if isinstance(
+                (val := _ctx_pick((cc, cc_inner, cc_mem, cf, cf_inner), "teaching_knowledge_catalog")),
+                dict,
+            )
+            else {}
+        ),
+        "coaching_adaptation": _dict_or_none(_ctx_pick(mem_sources, "coaching_adaptation")),
         "summary": summary,
         "next_step_hint": next_step_hint,
         "thread_summary": thread_summary,
@@ -644,72 +258,76 @@ def extract_coaching_context(
         "teaching_note": teaching_note,
         "confidence": confidence,
         "evidence": evidence,
-        "encouragement": encouragement,
+        "encouragement": _ctx_pick_str((cc, cc_state, cc_inner, cf, cf_state, cf_inner), "encouragement"),
         "active_thread": active_thread,
-        "coach_defaults": coach_defaults,
-        "teaching_decision": teaching_decision if isinstance(teaching_decision, dict) else None,
-        "learner_state": learner_state if isinstance(learner_state, dict) else None,
-        "tone_decision": tone_decision if isinstance(tone_decision, dict) else None,
-        "implementation_guide": implementation_guide if isinstance(implementation_guide, dict) else None,
-        "project_ideas": project_ideas if isinstance(project_ideas, list) else [],
-        "adaptation_guide": adaptation_guide if isinstance(adaptation_guide, dict) else None,
-        "principle_notes": principle_notes if isinstance(principle_notes, dict) else None,
-        "exercise_prompt": exercise_prompt if isinstance(exercise_prompt, dict) else None,
+        "coach_defaults": _ctx_pick(std_sources, "coach_defaults"),
+        "teaching_decision": _dict_or_none(_ctx_pick(std_sources, "teaching_decision")),
+        "learner_state": _dict_or_none(_ctx_pick(std_sources, "learner_state")),
+        "tone_decision": _dict_or_none(_ctx_pick(std_sources, "tone_decision")),
+        "implementation_guide": _dict_or_none(_ctx_pick(std_sources, "implementation_guide")),
+        "project_ideas": _list_or_empty(_ctx_pick(std_sources, "project_ideas")),
+        "adaptation_guide": _dict_or_none(
+            _first_value(
+                cc.get("project_adaptation_guide") if cc else None,
+                cc.get("adaptation_guide") if cc else None,
+                cc_inner.get("project_adaptation_guide") if cc_inner else None,
+                cf.get("project_adaptation_guide") if cf else None,
+                cf.get("adaptation_guide") if cf else None,
+                cf_inner.get("project_adaptation_guide") if cf_inner else None,
+            )
+        ),
+        "principle_notes": _dict_or_none(
+            _first_value(
+                cc.get("principle_notes") if cc else None,
+                cc.get("principle_note") if cc else None,
+                cc_inner.get("principle_notes") if cc_inner else None,
+                cf.get("principle_notes") if cf else None,
+                cf.get("principle_note") if cf else None,
+                cf_inner.get("principle_notes") if cf_inner else None,
+            )
+        ),
+        "exercise_prompt": _dict_or_none(_ctx_pick(std_sources, "exercise_prompt")),
         "selected_teaching_asset_ids": selected_teaching_asset_ids,
-        "teaching_asset_summary": teaching_asset_summary,
-        "recalled_memory_summary": recalled_memory_summary,
-        "failing_checks": failing_checks,
-        "project_entry_points": project_entry_points,
-        "project_summary": project_summary,
-        "function_guidance_starter": function_guidance_starter
-        if isinstance(function_guidance_starter, dict)
-        else None,
-        "review_queue_summary": review_queue_summary,
-        "next_review_due": next_review_due,
-        "pace_signal": pace_signal,
-        "relationship_stage": relationship_stage,
-        "first_turn_priority": first_turn_priority,
-        "history_mode": history_mode,
+        "teaching_asset_summary": _ctx_pick_str(std_sources, "teaching_asset_summary"),
+        "recalled_memory_summary": _ctx_pick_str(std_sources, "recalled_memory_summary"),
+        "failing_checks": _coerce_str_list(_ctx_pick(std_sources, "failing_checks")),
+        "project_entry_points": _coerce_str_list(_ctx_pick(std_sources, "project_entry_points")),
+        "project_summary": _ctx_pick_str(std_sources, "project_summary"),
+        "function_guidance_starter": _dict_or_none(_ctx_pick(std_sources, "function_guidance_starter")),
+        "review_queue_summary": _ctx_pick_str(std_sources, "review_queue_summary"),
+        "next_review_due": _ctx_pick_str(std_sources, "next_review_due"),
+        "pace_signal": _ctx_pick_str(mem_sources, "pace_signal"),
+        "relationship_stage": _ctx_pick_str(std_sources, "relationship_stage"),
+        "first_turn_priority": _ctx_pick_str(std_sources, "first_turn_priority"),
+        "history_mode": _ctx_pick_str(std_sources, "history_mode"),
         "review_artifact": (
-            coach_context.get("review_artifact")
-            if isinstance(coach_context, dict)
-            and isinstance(coach_context.get("review_artifact"), dict)
+            cc.get("review_artifact")
+            if cc and isinstance(cc.get("review_artifact"), dict)
             else None
         ),
-        "learning_outcomes": learning_outcomes if isinstance(learning_outcomes, list) else [],
-        "recent_teaching_signals": recent_teaching_signals,
-        "continuity_summary": continuity_summary,
-        "project_sources": project_sources if isinstance(project_sources, list) else [],
-        "external_references": external_references if isinstance(external_references, list) else [],
-        "background_references": background_references if isinstance(background_references, list) else [],
-        "recent_background_findings": recent_background_findings
-        if isinstance(recent_background_findings, list)
-        else [],
-        "background_reference_summary": background_reference_summary,
-        "current_resource_grounding": current_resource_grounding,
-        "diagnostics_count": diagnostics_count,
-        "selection_range": current_file.get("selection_range") if current_file else None,
-        "selection_text": current_file.get("selection_text") if current_file else None,
-        "content_excerpt": current_file.get("content_excerpt") if current_file else None,
-        "file_path": current_file.get("path") if current_file else None,
-        "language_id": current_file.get("language_id") if current_file else None,
-        "plan_runtime_recovery": (
-            coach_context.get("plan_runtime_recovery")
-            if isinstance(coach_context, dict)
-            else None
+        "learning_outcomes": _list_or_empty(
+            _ctx_pick((cc, cc_mem, cc_inner, cf, cf_inner, cf_mem), "learning_outcomes")
         ),
-        "first_look_recommended_next": first_look_recommended_next_from_context(
-            coach_context if isinstance(coach_context, dict) else None
+        "recent_teaching_signals": _coerce_str_list(_ctx_pick(std_sources, "recent_teaching_signals")),
+        "continuity_summary": _ctx_pick_str(std_sources, "continuity_summary"),
+        "project_sources": _list_or_empty(_ctx_pick(std_sources, "project_sources")),
+        "external_references": _list_or_empty(_ctx_pick(std_sources, "external_references")),
+        "background_references": _list_or_empty(_ctx_pick(std_sources, "background_references")),
+        "recent_background_findings": _list_or_empty(_ctx_pick(std_sources, "recent_background_findings")),
+        "background_reference_summary": _ctx_pick_str(std_sources, "background_reference_summary"),
+        "current_resource_grounding": bool(
+            requested_resource_ids or (isinstance(resource_fragments, list) and resource_fragments)
         ),
-        "workspace_understanding": (
-            coach_context.get("workspace_understanding")
-            if isinstance(coach_context, dict)
-            else None
-        ),
-        "active_task": _first_str(
-            _nested_get(coach_context, "active_task") if coach_context else None,
-            _nested_get(coach_context, "coach_context", "active_task") if coach_context else None,
-        ),
+        "diagnostics_count": len(diagnostics) if isinstance(diagnostics, list) else 0,
+        "selection_range": cf.get("selection_range") if cf else None,
+        "selection_text": cf.get("selection_text") if cf else None,
+        "content_excerpt": cf.get("content_excerpt") if cf else None,
+        "file_path": cf.get("path") if cf else None,
+        "language_id": cf.get("language_id") if cf else None,
+        "plan_runtime_recovery": cc.get("plan_runtime_recovery") if cc else None,
+        "first_look_recommended_next": first_look_recommended_next_from_context(cc),
+        "workspace_understanding": cc.get("workspace_understanding") if cc else None,
+        "active_task": _ctx_pick_str((cc, cc_inner), "active_task"),
     }
 
 
@@ -930,6 +548,7 @@ def build_coaching_system_prompt(
     omit_active_thread_block: bool = False,
     soul_markdown: str | None = None,
     library_root: str | Path | None = None,
+    _resolved_runtime: tuple[str | None, str | Path | None, dict[str, Any]] | None = None,
 ) -> str:
     """Build the KV-cache-invariant system prompt (Tier 1 static prefix + Tier 2 stable cognition)."""
     _ = (current_file, omit_active_thread_block)
@@ -937,10 +556,14 @@ def build_coaching_system_prompt(
         return _library_analysis_system_prompt(profile, coach_context, response_language, message)
 
     ctx = coach_context if isinstance(coach_context, dict) else {}
-    resolved_soul, resolved_library_root, hydrated_ctx = _resolve_runtime_soul_and_cognition(
-        ctx,
-        soul_markdown=soul_markdown,
-        library_root=library_root,
+    resolved_soul, resolved_library_root, hydrated_ctx = (
+        _resolved_runtime
+        if _resolved_runtime is not None
+        else _resolve_runtime_soul_and_cognition(
+            ctx,
+            soul_markdown=soul_markdown,
+            library_root=library_root,
+        )
     )
 
     minimal_context = ctx.get("context_tier") == "minimal"
@@ -971,12 +594,20 @@ def build_coaching_system_prompt(
     return f"{tier1}\n\n{tier2}" if tier2 else tier1
 
 
-def _tier2_dedupe_sets(coach_context: dict[str, Any] | None) -> tuple[set[str], set[str]]:
+def _tier2_dedupe_sets(
+    coach_context: dict[str, Any] | None,
+    *,
+    hydrated_ctx: dict[str, Any] | None = None,
+) -> tuple[set[str], set[str]]:
     seen_ids: set[str] = set()
     seen_texts: set[str] = set()
     if not isinstance(coach_context, dict):
         return seen_ids, seen_texts
-    _, _, hydrated = _resolve_runtime_soul_and_cognition(coach_context)
+    hydrated = (
+        hydrated_ctx
+        if hydrated_ctx is not None
+        else _resolve_runtime_soul_and_cognition(coach_context)[2]
+    )
     sources: list[Any] = [
         hydrated.get("confirmed_habits"),
         hydrated.get("confirmedHabits"),
@@ -1010,6 +641,8 @@ def _tier2_dedupe_sets(coach_context: dict[str, Any] | None) -> tuple[set[str], 
 def _format_personal_memory_items_block(
     coach_context: dict[str, Any] | None,
     coaching_context: dict[str, Any],
+    *,
+    hydrated_ctx: dict[str, Any] | None = None,
 ) -> str:
     """Format FTS5-recalled PersonalMemoryItems for Tier 3 (never duplicated from Tier 1/2)."""
     raw_items: list[Any] = []
@@ -1020,7 +653,7 @@ def _format_personal_memory_items_block(
     ):
         if isinstance(source, list):
             raw_items.extend(source)
-    seen_ids, seen = _tier2_dedupe_sets(coach_context)
+    seen_ids, seen = _tier2_dedupe_sets(coach_context, hydrated_ctx=hydrated_ctx)
     lines: list[str] = []
     for entry in raw_items:
         item = entry
@@ -1131,22 +764,31 @@ def build_turn_dynamic_tail(
     answer_mode: str | None = None,
     coach_context: dict[str, Any] | None = None,
     agent_loop_enabled: bool = False,
+    _coaching_context: dict[str, Any] | None = None,
+    _hydrated_context: dict[str, Any] | None = None,
 ) -> str:
     """Tier 3: per-turn dynamic tail appended ONLY to the latest user message."""
     ctx = coach_context if isinstance(coach_context, dict) else {}
     raw_answer_policy = answer_mode or getattr(profile, "answer_policy", "guided")
     minimal_context = ctx.get("context_tier") == "minimal"
-    coaching_context = _prioritize_current_request_context(
-        extract_coaching_context(message, current_file, coach_context)
-    )
-    coaching_context = _filter_function_guidance_entry_points(
-        coaching_context,
-        str(coaching_context.get("scenario") or ""),
-    )
+    if _coaching_context is not None:
+        coaching_context = _coaching_context
+    else:
+        coaching_context = _prioritize_current_request_context(
+            extract_coaching_context(message, current_file, coach_context)
+        )
+        coaching_context = _filter_function_guidance_entry_points(
+            coaching_context,
+            str(coaching_context.get("scenario") or ""),
+        )
 
     runtime_context_blocks: list[str] = []
 
-    memory_block = _format_personal_memory_items_block(ctx, coaching_context)
+    memory_block = _format_personal_memory_items_block(
+        ctx,
+        coaching_context,
+        hydrated_ctx=_hydrated_context,
+    )
     if memory_block:
         runtime_context_blocks.append(memory_block)
 
@@ -1595,6 +1237,9 @@ def build_coaching_messages(
         current_file,
         coach_context,
     )
+    ctx = coach_context if isinstance(coach_context, dict) else {}
+    resolved_runtime = _resolve_runtime_soul_and_cognition(ctx)
+    extracted_ctx = extract_coaching_context(message, current_file, coach_context)
     system_prompt = build_coaching_system_prompt(
         profile,
         response_language,
@@ -1603,9 +1248,9 @@ def build_coaching_messages(
         current_file=current_file,
         coach_context=coach_context,
         agent_loop_enabled=agent_loop_enabled,
+        _resolved_runtime=resolved_runtime,
     )
     messages: list[dict[str, Any]] = [{"role": "system", "content": system_prompt}]
-    extracted_ctx = extract_coaching_context(message, current_file, coach_context)
     history_mode = str(extracted_ctx.get("history_mode") or "").strip().lower()
     explicit_turn_scenario = str((coach_context or {}).get("scenario") or "").strip().lower()
     inferred_turn_scenario = infer_coaching_scenario(
@@ -1633,9 +1278,7 @@ def build_coaching_messages(
             history_token_budget=history_token_budget,
         )
 
-    coaching_context = _prioritize_current_request_context(
-        extract_coaching_context(message, current_file, coach_context)
-    )
+    coaching_context = _prioritize_current_request_context(extracted_ctx)
     coaching_context = _filter_function_guidance_entry_points(
         coaching_context,
         str(coaching_context.get("scenario") or ""),
@@ -1647,6 +1290,8 @@ def build_coaching_messages(
         answer_mode=answer_mode,
         coach_context=coach_context,
         agent_loop_enabled=agent_loop_enabled,
+        _coaching_context=coaching_context,
+        _hydrated_context=resolved_runtime[2],
     )
     # Tier 3 is appended ONLY onto the latest user message (never into messages[0]),
     # even on single-turn conversations where len(messages) == 1.

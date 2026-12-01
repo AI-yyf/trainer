@@ -50,14 +50,12 @@ from ..workspace.adoption_index import ProjectAdoptionIndexService, ProjectAdopt
 from ..workspace.authority import PermissionLevel, WorkspaceAuthority
 from ..workspace.provisioning import ProjectProvisioningService
 from ..workspace.remote_identity import RemoteProjectIdentity
+from .domains.state import turn_memory_snapshot
 from .runtime_provider_cache import (
     RuntimeProviderCacheMixin,
 )
 from .runtime_provider_cache import (
     _capability_cache_key_matches_transport as _capability_cache_key_matches_transport,
-)
-from .runtime_provider_cache import (
-    _parse_utc_timestamp as _parse_utc_timestamp,
 )
 from .runtime_provider_cache import (
     _provider_capability_cache_key as _provider_capability_cache_key,
@@ -69,31 +67,13 @@ from .runtime_provider_cache import (
     _provider_service_cache_key as _provider_service_cache_key,
 )
 from .runtime_provider_cache import (
-    _provider_test_checked_at as _provider_test_checked_at,
-)
-from .runtime_provider_cache import (
     _provider_test_record_matches as _provider_test_record_matches,
-)
-from .runtime_resource_organizer import (
-    BACKGROUND_ORGANIZER_BATCH as BACKGROUND_ORGANIZER_BATCH,
 )
 from .runtime_resource_organizer import (
     BACKGROUND_ORGANIZER_DEBOUNCE_SECONDS as BACKGROUND_ORGANIZER_DEBOUNCE_SECONDS,
 )
 from .runtime_resource_organizer import (
-    BACKGROUND_ORGANIZER_STARTUP_DELAY_SECONDS as BACKGROUND_ORGANIZER_STARTUP_DELAY_SECONDS,
-)
-from .runtime_resource_organizer import (
-    RESOURCE_DIGEST_MAX_CHARS as RESOURCE_DIGEST_MAX_CHARS,
-)
-from .runtime_resource_organizer import (
     RuntimeResourceOrganizerMixin,
-)
-from .runtime_resource_organizer import (
-    _parse_teaching_digest as _parse_teaching_digest,
-)
-from .runtime_resource_organizer import (
-    _TeachingDigest as _TeachingDigest,
 )
 
 if TYPE_CHECKING:
@@ -281,8 +261,6 @@ class TrainerRuntime(RuntimeProviderCacheMixin, RuntimeResourceOrganizerMixin):
     spec_service: SpecService
     evaluator_service: EvaluatorService
     pedagogy_service: PedagogyService = field(default_factory=PedagogyService)
-    # Kept as an optional unused compat field for legacy entrypoint kwargs until main.py drops it.
-    affect_service: Any = None
     goal_service: GoalService | None = None
     learner_state_service: LearnerStateService | None = None
     attempt_store: AttemptStore | None = None
@@ -1320,9 +1298,6 @@ class TrainerRuntime(RuntimeProviderCacheMixin, RuntimeResourceOrganizerMixin):
             self.register_workspace_path(context.context_id, updated.project_path)
         return updated
 
-    def deduped_resources(self, workspace_id: str):
-        return self.resource_service.dedupe_resources(self.repository.list_resources(workspace_id))
-
     def record_agentic_cost_entry(
         self,
         *,
@@ -1409,7 +1384,7 @@ class TrainerRuntime(RuntimeProviderCacheMixin, RuntimeResourceOrganizerMixin):
         resolved_workspace_id = self.repository.resolve_context_id(workspace_id) or workspace_id
         raw_root = self.resolve_workspace_path(resolved_workspace_id)
         root = self._local_filesystem_root(raw_root)
-        workspace = self.memory_service.snapshot(resolved_workspace_id).workspace
+        workspace = turn_memory_snapshot(self, resolved_workspace_id).workspace
         remote_name = ""
         trusted_value = None
         if isinstance(workspace, dict):
@@ -1498,7 +1473,7 @@ class TrainerRuntime(RuntimeProviderCacheMixin, RuntimeResourceOrganizerMixin):
         )
         carrier_root = self.resolve_library_carrier_root(resolved_workspace_id)
         raw_project_root = self.resolve_workspace_path(resolved_workspace_id)
-        workspace = self.memory_service.snapshot(resolved_workspace_id).workspace
+        workspace = turn_memory_snapshot(self, resolved_workspace_id).workspace
         remote_name = ""
         trusted_value = None
         if isinstance(workspace, dict):
@@ -1665,7 +1640,7 @@ class TrainerRuntime(RuntimeProviderCacheMixin, RuntimeResourceOrganizerMixin):
         configured = self.sandbox_root_overrides.get(resolved_workspace_id)
         if configured and configured.strip():
             return configured.strip()
-        workspace = self.memory_service.snapshot(resolved_workspace_id).workspace
+        workspace = turn_memory_snapshot(self, resolved_workspace_id).workspace
         if isinstance(workspace, dict):
             candidate = str(workspace.get("sandbox_root_override") or "").strip()
             if candidate:

@@ -34,7 +34,6 @@ import os
 import posixpath
 import re
 from dataclasses import dataclass
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Callable
 from uuid import uuid4
@@ -44,8 +43,9 @@ from ..workspace.authority import (
     OPERATION_PERMISSION_MAP,
     OperationRecord,
     OperationType,
-    PermissionLevel,
     WorkspaceAuthority,
+    create_trash_bucket,
+    make_local_carrier_authority,
 )
 from .capture import parse_source_repo
 from .library_copy import library_message
@@ -318,11 +318,10 @@ class LibraryService:
         key = (workspace_id, str(library_root))
         carrier = self._carrier_authorities.get(key)
         if carrier is None or str(carrier.active_workspace_root or "") != str(library_root):
-            carrier = WorkspaceAuthority(
-                root_path=str(library_root),
-                initial_permission=PermissionLevel.INSPECT,
+            carrier = make_local_carrier_authority(
+                library_root,
+                trash_base=LIBRARY_TRASH_DIRECTORY_NAME,
             )
-            carrier.set_workspace_context(workspace_trusted=True)
             self._carrier_authorities[key] = carrier
         return carrier
 
@@ -341,10 +340,7 @@ class LibraryService:
         if required is None:  # pragma: no cover - callers use known operations
             raise LibraryError("library_write_denied", status_code=403)
         carrier = self._carrier_authority(workspace_id, library_root)
-        previous_level = carrier.permission_level
-        if int(previous_level) < int(required):
-            carrier.set_permission_level(required)
-        try:
+        with carrier.elevated_permission(required):
             allowed = carrier.can_perform(operation, path)
             record = (
                 carrier.log_operation(
@@ -356,21 +352,9 @@ class LibraryService:
                 if allowed
                 else None
             )
-        finally:
-            if int(previous_level) < int(required):
-                carrier.set_permission_level(previous_level)
         if not allowed or record is None:
             raise LibraryError("library_write_denied", status_code=403)
         return record
-
-    def authority_ledger(self, workspace_id: str) -> list[OperationRecord]:
-        """Audit view of the library carrier operations (host diagnostics/tests)."""
-
-        records: list[OperationRecord] = []
-        for (candidate_workspace, _root), carrier in self._carrier_authorities.items():
-            if candidate_workspace == workspace_id:
-                records.extend(carrier.operation_ledger)
-        return records
 
     # ---------------------------------------------------------------- targets
 
@@ -991,12 +975,7 @@ class LibraryService:
             authorize_path,
             details={"group": group_path},
         )
-        stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S")
-        trash_dir = (
-            library_root
-            / LIBRARY_TRASH_DIRECTORY_NAME
-            / f"{stamp}-{uuid4().hex[:8]}"
-        )
+        trash_dir = create_trash_bucket(library_root / LIBRARY_TRASH_DIRECTORY_NAME)
         trashed = trash_dir.joinpath(*group_path.split("/"))
         try:
             trashed.parent.mkdir(parents=True, exist_ok=True)

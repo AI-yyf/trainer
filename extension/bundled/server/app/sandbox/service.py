@@ -9,7 +9,6 @@ from ..core.models import (
     LearningPlan,
     ResourceRecord,
     SandboxBatchRenameRequest,
-    SandboxCommandEntry,
     SandboxDeleteRequest,
     SandboxMkdirRequest,
     SandboxPatchOperation,
@@ -32,31 +31,28 @@ from ..resources.preview import (
     _convert_epub_to_markdown,
     _convert_odf_to_markdown,
     _convert_openxml_to_markdown,
+    _convert_pdf_to_markdown,
     _convert_rtf_to_markdown,
+    _get_file_info,
+    _markdown_to_html,
     _openxml_presentation_preview,
+    _render_fallback,
+    _render_with_shiki,
+    _structured_table_markdown,
     get_structured_preview_data,
     get_structured_preview_markdown,
 )
+from . import operations as ops
+from .constants import TRAINER_SANDBOX_MANAGED_ROOTS
 
 if TYPE_CHECKING:
     from ..core.event_ledger import EventLedgerService
     from ..workspace.authority import PermissionLevel, WorkspaceAuthority
 
-from .constants import (
-    TRAINER_SANDBOX_MANAGED_ROOTS,
-)
-from .container_probe_and_audit_mixin import ContainerProbeAndAuditMixin
-from .egress_and_container_exec_mixin import EgressAndContainerExecMixin
-from .patch_and_skill_run_mixin import PatchAndSkillRunMixin
-
 logger = logging.getLogger(__name__)
 
 
-class SandboxService(
-    PatchAndSkillRunMixin,
-    EgressAndContainerExecMixin,
-    ContainerProbeAndAuditMixin,
-):
+class SandboxService:
     _STRUCTURED_PREVIEW_READ_LIMIT = 256_000
 
     def __init__(
@@ -70,8 +66,7 @@ class SandboxService(
     ) -> None:
         self.data_root = data_root
         self.sandboxes_root = self.data_root / "sandboxes"
-        self._ensure_directory(self.sandboxes_root)
-        self._command_history: dict[str, list[SandboxCommandEntry]] = {}
+        ops.ensure_directory(self.sandboxes_root)
         self._workspace_authorities: dict[str, "WorkspaceAuthority"] = {}
         self._event_ledger = event_ledger
         self._workspace_path_resolver = workspace_path_resolver
@@ -101,6 +96,79 @@ class SandboxService(
     ) -> None:
         self._library_root_resolver = resolver
 
+    @staticmethod
+    def _safe_workspace_slug(workspace_id: str) -> str:
+        return ops.safe_workspace_slug(workspace_id)
+
+    @staticmethod
+    def _trash_root_path(root: Path) -> Path:
+        return ops.trash_root_path(root)
+
+    @staticmethod
+    def _write_text(path: Path, content: str, *, encoding: str = "utf-8") -> None:
+        ops.write_text(path, content, encoding=encoding)
+
+    @staticmethod
+    def _render_plan_markdown(
+        plan: LearningPlan,
+        *,
+        reason: str,
+        overlay: dict[str, str] | None = None,
+        leftover_runtime: dict[str, Any] | None = None,
+        leftover_task_title: str = "",
+    ) -> str:
+        return ops.render_plan_markdown(
+            plan,
+            reason=reason,
+            overlay=overlay,
+            leftover_runtime=leftover_runtime,
+            leftover_task_title=leftover_task_title,
+        )
+
+    @staticmethod
+    def _render_training_card_markdown(
+        card: TrainingCardCandidateSnapshot,
+        *,
+        leftover_plan: Any | None = None,
+        leftover_runtime: dict[str, Any] | None = None,
+        leftover_task_title: str = "",
+    ) -> str:
+        return ops.render_training_card_markdown(
+            card,
+            leftover_plan=leftover_plan,
+            leftover_runtime=leftover_runtime,
+            leftover_task_title=leftover_task_title,
+        )
+
+    @staticmethod
+    def _render_training_evaluation_note_markdown(
+        *,
+        card: TrainingCardCandidateSnapshot | None,
+        passed: bool,
+        summary: str,
+        next_step: str,
+        focus_area: str,
+        failed_checks: list[str],
+        missing_requirements: list[str],
+        evidence_source: str,
+        leftover_plan: Any | None = None,
+        leftover_runtime: dict[str, Any] | None = None,
+        leftover_task_title: str = "",
+    ) -> str:
+        return ops.render_training_evaluation_note_markdown(
+            card=card,
+            passed=passed,
+            summary=summary,
+            next_step=next_step,
+            focus_area=focus_area,
+            failed_checks=failed_checks,
+            missing_requirements=missing_requirements,
+            evidence_source=evidence_source,
+            leftover_plan=leftover_plan,
+            leftover_runtime=leftover_runtime,
+            leftover_task_title=leftover_task_title,
+        )
+
     def _resolved_library_root(self, workspace_id: str) -> Path | None:
         if self._library_root_resolver is None:
             return None
@@ -119,14 +187,11 @@ class SandboxService(
             return None
         path = Path(markdown)
         if path.is_absolute():
-            return path if self._path_is_file(path) else None
+            return path if ops.path_is_file(path) else None
         candidates: list[Path] = []
         library_root = self._resolved_library_root(workspace_id)
         if library_root is not None:
             candidates.append(library_root / path)
-        # Same lookup order as the resource service: a cold start keeps the canonical
-        # copy under the data root, and older records may still point into the
-        # workspace folder (read only).
         managed_root = managed_workspace_root(self.data_root, workspace_id)
         if managed_root != library_root:
             candidates.append(managed_root / path)
@@ -134,7 +199,7 @@ class SandboxService(
         if workspace_root is not None and workspace_root not in {library_root, managed_root}:
             candidates.append(workspace_root / path)
         for candidate in candidates:
-            if self._path_is_file(candidate):
+            if ops.path_is_file(candidate):
                 return candidate
         return None
 
@@ -159,20 +224,20 @@ class SandboxService(
         markdown_path: Path,
     ) -> None:
         markdown_text = strip_front_matter(
-            self._read_text(markdown_path, encoding="utf-8", errors="replace")
+            ops.read_text(markdown_path, encoding="utf-8", errors="replace")
         )
-        self._ensure_directory(target_path.parent)
-        self._write_text(target_path, markdown_text, encoding="utf-8")
+        ops.ensure_directory(target_path.parent)
+        ops.write_text(target_path, markdown_text, encoding="utf-8")
         assets_dir = markdown_path.parent / "assets" / markdown_path.stem
-        if not self._path_is_dir(assets_dir):
+        if not ops.path_is_dir(assets_dir):
             return
         target_assets_dir = target_path.parent / "assets" / markdown_path.stem
-        if self._path_exists(target_assets_dir):
-            self._remove_tree(target_assets_dir, ignore_errors=True)
-        self._ensure_directory(target_assets_dir)
-        for asset in self._iterdir_paths(assets_dir):
-            if self._path_is_file(asset):
-                self._copy_file(asset, target_assets_dir / asset.name)
+        if ops.path_exists(target_assets_dir):
+            ops.remove_tree(target_assets_dir, ignore_errors=True)
+        ops.ensure_directory(target_assets_dir)
+        for asset in ops.iterdir_paths(assets_dir):
+            if ops.path_is_file(asset):
+                ops.copy_file(asset, target_assets_dir / asset.name)
 
     def _resolved_workspace_path(self, workspace_id: str) -> Path | None:
         if self._workspace_path_resolver is None:
@@ -202,8 +267,6 @@ class SandboxService(
         try:
             return self.validate_workspace_sandbox_root(workspace_id, normalized)
         except ValueError:
-            # A persisted override may predate the workspace-root boundary rule.
-            # Ignore it so all operations stay within the managed default root.
             return None
 
     @staticmethod
@@ -216,19 +279,12 @@ class SandboxService(
 
     def validate_workspace_sandbox_root(self, workspace_id: str, root_path: str | Path) -> Path:
         candidate = Path(root_path).expanduser().resolve(strict=False)
-        # A persisted override that exists but is not a directory (a stale file
-        # path restored from a moved snapshot, for example) must fail closed so
-        # callers fall back to the managed default root instead of crashing on
-        # a makedirs/exist_ok step that only tolerates existing directories.
         if candidate.exists() and not candidate.is_dir():
             raise ValueError("Sandbox root must be a directory path.")
         active_workspace_root = self._resolved_workspace_path(workspace_id)
         if active_workspace_root is None:
             return candidate
         workspace = Path(active_workspace_root).expanduser().resolve(strict=False)
-        # Fail closed both ways: sandbox must stay outside the opened project,
-        # and must never wrap it. Nested sandbox roots would let elevated sandbox
-        # delete/write paths mutate user business files under coach-only authority.
         if self._contains_path(candidate, workspace) or self._contains_path(workspace, candidate):
             raise ValueError(
                 "Sandbox root cannot be the active VS Code workspace root, contain it, or live inside it."
@@ -237,11 +293,11 @@ class SandboxService(
 
     def ensure_workspace_root(self, workspace_id: str) -> Path:
         root = self._resolved_workspace_sandbox_root(workspace_id) or (
-            self.sandboxes_root / self._safe_workspace_slug(workspace_id)
+            self.sandboxes_root / ops.safe_workspace_slug(workspace_id)
         )
         root = Path(root).expanduser().resolve(strict=False)
-        self._ensure_directory(root)
-        self._ensure_workspace_scaffold(root)
+        ops.ensure_directory(root)
+        ops.ensure_workspace_scaffold(root)
         return root
 
     def suggest_workspace_project_root(
@@ -252,13 +308,13 @@ class SandboxService(
         workspace_path: str | None = None,
     ) -> Path:
         base_root = self.data_root / "projects"
-        self._ensure_directory(base_root)
+        ops.ensure_directory(base_root)
         label = (
             (Path(str(workspace_path or "").strip()).name if str(workspace_path or "").strip() else "")
             or str(workspace_name or "").strip()
             or workspace_id
         )
-        safe_label = self._safe_name(label)
+        safe_label = ops.safe_name(label)
         candidate = base_root / safe_label
         if not candidate.exists():
             return candidate
@@ -281,20 +337,15 @@ class SandboxService(
         if explicit:
             return explicit
         resolved = self._resolved_workspace_path(workspace_id)
-        if resolved is not None:
-            return str(resolved)
-        # Never present the managed sandbox as the opened project root.
-        return ""
+        return str(resolved) if resolved is not None else ""
 
     def _sandbox_authority(self, workspace_id: str) -> "WorkspaceAuthority":
-        from ..workspace.authority import PermissionLevel, WorkspaceAuthority
+        from ..workspace.authority import make_local_carrier_authority
 
         root = self.ensure_operation_root(workspace_id)
         authority = self._workspace_authorities.get(workspace_id)
         if authority is None:
-            authority = WorkspaceAuthority(root_path=str(root), initial_permission=PermissionLevel.INSPECT)
-            # Trainer-managed sandbox is a local carrier, not the opened project.
-            authority.set_workspace_context(workspace_trusted=True)
+            authority = make_local_carrier_authority(root, trash_base="trash")
             self._workspace_authorities[workspace_id] = authority
             return authority
         if authority.active_workspace_root != str(root):
@@ -303,7 +354,6 @@ class SandboxService(
         return authority
 
     def _resolved_project_identity(self, workspace_id: str) -> "WorkspaceAuthority | None":
-        """Return host project authority even when the root is remote/rootless."""
         if self._workspace_authority_resolver is None:
             return None
         return self._workspace_authority_resolver(workspace_id)
@@ -324,18 +374,6 @@ class SandboxService(
         *,
         explicit_destructive_policy: bool = False,
     ) -> tuple["WorkspaceAuthority", "PermissionLevel | None"]:
-        """Return the effective authority without silently granting permission.
-
-        Callers must check the returned authority before mutating.  Permission
-        elevation belongs to an explicit host/user authorization flow; sandbox
-        mutations must never manufacture it as an implementation detail.
-
-        Trainer's library/sandbox is a local carrier root. Remote or untrusted
-        learner-project context must not block those writes. Project/source
-        mutations stay fail-closed at their own call sites.
-        ``explicit_destructive_policy`` is unused here; the sandbox authority is
-        Trainer-owned and already trusted.
-        """
         _ = explicit_destructive_policy
         authority = self._sandbox_authority(workspace_id)
         previous_level = authority.permission_level
@@ -421,11 +459,9 @@ class SandboxService(
         }
         summary["has_workspace_root"] = bool(resolved_active_workspace_root or sandbox_root)
         summary["active_workspace_root"] = resolved_active_workspace_root
-        # `root_uri` is the carrier used by sandbox artifacts; the project
-        # boundary remains explicit in `active_workspace_root`.
         summary["root_uri"] = sandbox_root
         summary["trash_root"] = str(summary.get("trash_root") or "").strip() or str(
-            self._trash_root_path(self.ensure_operation_root(workspace_id))
+            ops.trash_root_path(self.ensure_operation_root(workspace_id))
         )
         if summary["root_uri"] != resolved_active_workspace_root:
             root_detail = str(summary.get("root_detail") or "").strip()
@@ -447,28 +483,30 @@ class SandboxService(
         force: bool = False,
     ) -> ResourceRecord:
         root = self.ensure_workspace_root(workspace_id)
-        source_path = self._local_path(resource.source)
+        source_path = ops.local_path(resource.source)
         canonical_markdown = self._canonical_sandbox_markdown(
             workspace_id,
             resource,
             source_path,
         )
-        relative_target = self._resource_relative_path(resource)
+        relative_target = ops.resource_relative_path(resource)
         if canonical_markdown is not None and not relative_target.lower().endswith(".md"):
             relative_target = str(PurePosixPath(relative_target).with_suffix(".md"))
         if resource.sandbox_path:
             try:
-                target_path = self._resolve_within_root(root, resource.sandbox_path, allow_missing=True)
+                target_path = ops.resolve_within_root(root, resource.sandbox_path, allow_missing=True)
             except ValueError:
-                target_path = self._materialize_target(root, relative_target)
+                target_path = ops.resolve_within_root(root, relative_target, allow_missing=True)
+                ops.ensure_directory(target_path.parent)
             if canonical_markdown is not None and target_path.suffix.lower() != ".md":
                 stale_target = target_path
                 target_path = target_path.with_suffix(".md")
-                if self._path_exists(stale_target) and self._path_is_file(stale_target):
-                    self._unlink_path(stale_target)
-            preserve_existing = not force and self._path_exists(target_path)
+                if ops.path_exists(stale_target) and ops.path_is_file(stale_target):
+                    ops.unlink_path(stale_target)
+            preserve_existing = not force and ops.path_exists(target_path)
         else:
-            target_path = self._materialize_target(root, relative_target)
+            target_path = ops.resolve_within_root(root, relative_target, allow_missing=True)
+            ops.ensure_directory(target_path.parent)
             preserve_existing = False
         synced = False
 
@@ -478,28 +516,26 @@ class SandboxService(
                 synced = True
         elif resource.kind == "url":
             if not preserve_existing:
-                body = self._url_resource_body(resource)
-                self._write_text(target_path, body, encoding="utf-8")
+                ops.write_text(target_path, ops.url_resource_body(resource), encoding="utf-8")
                 synced = True
-        elif source_path is not None and self._path_exists(source_path):
-            if self._path_is_dir(source_path):
+        elif source_path is not None and ops.path_exists(source_path):
+            if ops.path_is_dir(source_path):
                 if not preserve_existing:
-                    if self._path_exists(target_path):
-                        if self._path_is_dir(target_path):
-                            self._remove_tree(target_path)
+                    if ops.path_exists(target_path):
+                        if ops.path_is_dir(target_path):
+                            ops.remove_tree(target_path)
                         else:
-                            self._unlink_path(target_path)
-                    self._copy_tree(source_path, target_path)
+                            ops.unlink_path(target_path)
+                    ops.copy_tree(source_path, target_path)
                     synced = True
-            else:
-                if not preserve_existing:
-                    if self._path_exists(target_path) and self._path_is_dir(target_path):
-                        self._remove_tree(target_path, ignore_errors=True)
-                    self._ensure_directory(target_path.parent)
-                    self._copy_file(source_path, target_path)
-                    synced = True
+            elif not preserve_existing:
+                if ops.path_exists(target_path) and ops.path_is_dir(target_path):
+                    ops.remove_tree(target_path, ignore_errors=True)
+                ops.ensure_directory(target_path.parent)
+                ops.copy_file(source_path, target_path)
+                synced = True
 
-        if synced or resource.sandbox_path or self._path_exists(target_path):
+        if synced or resource.sandbox_path or ops.path_exists(target_path):
             synced_at = datetime.now(UTC).isoformat() if synced else (
                 resource.sandbox_synced_at or datetime.now(UTC).isoformat()
             )
@@ -511,7 +547,6 @@ class SandboxService(
                     "sandbox_dirty": False if synced else resource.sandbox_dirty,
                 }
             )
-            # §13.21 Record sandbox resource synced event
             if synced and self._event_ledger is not None:
                 self._event_ledger.record_event(
                     "sandbox_resource_synced",
@@ -526,7 +561,7 @@ class SandboxService(
                     after_state_ref={"resource_id": resource.id, "synced": True},
                     reversibility="reversible",
                     audit_note=f"Sandbox resource synced: '{resource.name}' -> '{target_path}'",
-            )
+                )
             return result
         return resource
 
@@ -545,7 +580,7 @@ class SandboxService(
             SandboxWriteRequest(
                 workspace_id=workspace_id,
                 path="plan/current-plan.md",
-                content=self._render_plan_markdown(
+                content=ops.render_plan_markdown(
                     plan,
                     reason=reason,
                     overlay=overlay,
@@ -566,9 +601,9 @@ class SandboxService(
         leftover_runtime: dict[str, Any] | None = None,
         leftover_task_title: str = "",
     ) -> dict[str, SandboxPreview]:
-        card_id = self._safe_name(card.card_id or card.title or "training-card")
-        family = self._training_card_directory(card)
-        content = self._render_training_card_markdown(
+        card_id = ops.safe_name(card.card_id or card.title or "training-card")
+        family = ops.training_card_directory(card)
+        content = ops.render_training_card_markdown(
             card,
             leftover_plan=leftover_plan,
             leftover_runtime=leftover_runtime,
@@ -613,17 +648,15 @@ class SandboxService(
         leftover_runtime: dict[str, Any] | None = None,
         leftover_task_title: str = "",
     ) -> SandboxPreview:
-        card_id = self._safe_name(
-            (card.card_id if card is not None else "")
-            or focus_area
-            or "training-handoff"
+        card_id = ops.safe_name(
+            (card.card_id if card is not None else "") or focus_area or "training-handoff"
         )
         return self.write(
             workspace_id,
             SandboxWriteRequest(
                 workspace_id=workspace_id,
                 path=f"notes/training-handoffs/{card_id}.md",
-                content=self._render_training_evaluation_note_markdown(
+                content=ops.render_training_evaluation_note_markdown(
                     card=card,
                     passed=passed,
                     summary=summary,
@@ -639,6 +672,12 @@ class SandboxService(
                 create=True,
             ),
         )
+
+    def apply_patch(self, workspace_id: str, request: SandboxPatchRequest) -> dict[str, object]:
+        return ops.apply_sandbox_patch(self, workspace_id, request)
+
+    def clear_workspace(self, workspace_id: str) -> None:
+        ops.clear_sandbox_workspace(self, workspace_id)
 
     def remove_resource(
         self,
@@ -663,10 +702,10 @@ class SandboxService(
                 if not str(candidate_path or "").strip():
                     continue
                 try:
-                    resolved_candidate = self._resolve_within_root(root, str(candidate_path))
+                    resolved_candidate = ops.resolve_within_root(root, str(candidate_path))
                 except ValueError:
                     continue
-                if self._path_exists(resolved_candidate):
+                if ops.path_exists(resolved_candidate):
                     shared_relatives.add(resolved_candidate.relative_to(root).as_posix())
 
         def add_trash_candidate(raw_path: str | None) -> None:
@@ -674,15 +713,13 @@ class SandboxService(
             if not normalized_path:
                 return
             try:
-                resolved = self._resolve_within_root(root, normalized_path)
+                resolved = ops.resolve_within_root(root, normalized_path)
             except ValueError:
                 return
-            if not self._path_exists(resolved):
+            if not ops.path_exists(resolved):
                 return
             relative = resolved.relative_to(root).as_posix()
-            if not relative or relative in seen_relatives:
-                return
-            if relative in shared_relatives:
+            if not relative or relative in seen_relatives or relative in shared_relatives:
                 return
             seen_relatives.add(relative)
             tracked_paths[relative] = normalized_path
@@ -790,7 +827,6 @@ class SandboxService(
         workspace_id: str,
         trashed_paths: Mapping[str, str] | Iterable[str],
     ) -> dict[str, object]:
-        """Restore every archived artifact for one resource as a single compensatable unit."""
         from ..workspace.authority import PermissionLevel
 
         root = self.ensure_operation_root(workspace_id)
@@ -820,8 +856,8 @@ class SandboxService(
             )
             try:
                 for source, destination in planned_moves:
-                    self._ensure_directory(destination.parent)
-                    self._move_path(source, destination)
+                    ops.ensure_directory(destination.parent)
+                    ops.move_path(source, destination)
                     authority.log_operation(
                         "restore",
                         str(source),
@@ -889,7 +925,6 @@ class SandboxService(
         workspace_id: str,
         restore_handle: Iterable[Mapping[str, object]],
     ) -> dict[str, object]:
-        """Return a completed resource restore to its original Trash paths."""
         from ..workspace.authority import PermissionLevel
 
         root = self.ensure_operation_root(workspace_id)
@@ -918,8 +953,8 @@ class SandboxService(
             )
             try:
                 for source, destination in planned_moves:
-                    self._ensure_directory(destination.parent)
-                    self._move_path(source, destination)
+                    ops.ensure_directory(destination.parent)
+                    ops.move_path(source, destination)
                     authority.log_operation(
                         "delete",
                         str(source),
@@ -973,13 +1008,13 @@ class SandboxService(
         else:
             raw_pairs = [("", path) for path in trashed_paths]
 
-        trash_root = self._trash_root_path(root).resolve(strict=False)
+        trash_root = ops.trash_root_path(root).resolve(strict=False)
         planned_moves: list[tuple[Path, Path]] = []
         for raw_destination, raw_source in raw_pairs:
             source_value = str(raw_source or "").strip()
             if not source_value:
                 raise ValueError("Resource artifact Trash path is required.")
-            source = self._resolve_within_root(root, source_value)
+            source = ops.resolve_within_root(root, source_value)
             try:
                 relative_to_trash = source.relative_to(trash_root)
             except ValueError:
@@ -989,22 +1024,18 @@ class SandboxService(
 
             destination_value = str(raw_destination or "").strip()
             if destination_value:
-                destination = self._resolve_within_root(root, destination_value, allow_missing=True)
+                destination = ops.resolve_within_root(root, destination_value, allow_missing=True)
             else:
-                destination = self._resolve_within_root(
+                destination = ops.resolve_within_root(
                     root,
                     str(Path(*relative_to_trash.parts[1:])),
                     allow_missing=True,
                 )
             if destination == root:
                 raise ValueError("Resource artifact restore destination cannot be the sandbox root.")
-            try:
-                destination.relative_to(trash_root)
-            except ValueError:
-                pass
-            else:
+            if self._contains_path(trash_root, destination):
                 raise ValueError("Resource artifact restore destination cannot remain in Trash.")
-            if self._path_exists(destination):
+            if ops.path_exists(destination):
                 raise FileExistsError(f"Restore destination already exists: {destination}")
             planned_moves.append((source, destination))
 
@@ -1019,7 +1050,7 @@ class SandboxService(
         if isinstance(restore_handle, (str, bytes, Mapping)):
             raise ValueError("Resource artifact restore handle must be an iterable of path mappings.")
 
-        trash_root = self._trash_root_path(root).resolve(strict=False)
+        trash_root = ops.trash_root_path(root).resolve(strict=False)
         planned_moves: list[tuple[Path, Path]] = []
         for item in restore_handle:
             if not isinstance(item, Mapping):
@@ -1029,21 +1060,15 @@ class SandboxService(
             if not restored_value or not trash_value:
                 raise ValueError("Resource artifact restore handle contains an incomplete path.")
 
-            source = self._resolve_within_root(root, restored_value)
-            destination = self._resolve_within_root(root, trash_value, allow_missing=True)
+            source = ops.resolve_within_root(root, restored_value)
+            destination = ops.resolve_within_root(root, trash_value, allow_missing=True)
             if source == root:
                 raise ValueError("Resource artifact compensation source cannot be the sandbox root.")
-            try:
-                source.relative_to(trash_root)
-            except ValueError:
-                pass
-            else:
+            if self._contains_path(trash_root, source):
                 raise ValueError("Resource artifact compensation source cannot remain in Trash.")
-            try:
-                destination.relative_to(trash_root)
-            except ValueError:
-                raise ValueError("Resource artifact compensation must return to managed Trash.") from None
-            if self._path_exists(destination):
+            if not self._contains_path(trash_root, destination):
+                raise ValueError("Resource artifact compensation must return to managed Trash.")
+            if ops.path_exists(destination):
                 raise FileExistsError(f"Trash destination already exists: {destination}")
             planned_moves.append((source, destination))
 
@@ -1070,14 +1095,14 @@ class SandboxService(
     ) -> list[str]:
         rollback_errors: list[str] = []
         for source, destination in reversed(list(planned_moves)):
-            source_exists = self._path_exists(source)
-            destination_exists = self._path_exists(destination)
+            source_exists = ops.path_exists(source)
+            destination_exists = ops.path_exists(destination)
             if source_exists and not destination_exists:
                 continue
             if destination_exists and not source_exists:
                 try:
-                    self._ensure_directory(source.parent)
-                    self._move_path(destination, source)
+                    ops.ensure_directory(source.parent)
+                    ops.move_path(destination, source)
                 except Exception as exc:
                     logger.warning("Sandbox trash restore rollback failed (%s -> %s): %s", destination, source, exc)
                     rollback_errors.append(str(exc) or "Unable to restore artifact to Trash.")
@@ -1097,8 +1122,9 @@ class SandboxService(
     ) -> SandboxState:
         sandbox_root = self.ensure_workspace_root(workspace_id)
         active_workspace_root = self._active_workspace_root_path(workspace_id, workspace_root_path)
-        resource_index = self._resource_index(resources, root=sandbox_root)
-        nodes = self._walk_nodes(sandbox_root, resource_index)
+        resource_list = list(resources)
+        res_index = ops.build_resource_index(resource_list, root=sandbox_root)
+        nodes = ops.walk_nodes(sandbox_root, res_index)
         preview = (
             self.preview(workspace_id, SandboxPreviewRequest(workspace_id=workspace_id, path=preview_path))
             if preview_path
@@ -1111,7 +1137,6 @@ class SandboxService(
             (str(getattr(node, "updated_at", "") or "") for node in nodes if getattr(node, "updated_at", "")),
             default="",
         )
-        command_history = self._command_history.get(workspace_id, [])
         resolved_authority_summary = self._normalized_authority_summary(
             workspace_id,
             authority_summary,
@@ -1123,10 +1148,10 @@ class SandboxService(
             sandbox_root_path=str(sandbox_root),
             workspace_root_path=active_workspace_root,
             active_workspace_root=active_workspace_root,
-            trash_root_path=str(self._trash_root_path(sandbox_root)),
+            trash_root_path=str(ops.trash_root_path(sandbox_root)),
             managed_roots=list(TRAINER_SANDBOX_MANAGED_ROOTS),
             ready=True,
-            linked_resource_count=sum(1 for resource in resources if resource.sandbox_path),
+            linked_resource_count=sum(1 for resource in resource_list if resource.sandbox_path),
             total_files=total_files,
             total_directories=total_directories,
             total_size_bytes=total_size_bytes,
@@ -1134,10 +1159,11 @@ class SandboxService(
             nodes=nodes,
             selected_path=selected_path,
             preview=preview,
-            recent_commands=command_history[:12],
-            latest_command=command_history[0] if command_history else None,
-            notes=self._build_notes(resources, sandbox_root, total_files),
-            capability_summary=self._build_capability_summary(
+            recent_commands=[],
+            latest_command=None,
+            notes=ops.build_notes(resource_list, sandbox_root, total_files),
+            capability_summary=ops.build_capability_summary(
+                self,
                 sandbox_root,
                 workspace_id=workspace_id,
             ),
@@ -1149,14 +1175,14 @@ class SandboxService(
 
         root = self.ensure_operation_root(workspace_id)
         try:
-            target = self._resolve_within_root(root, request.path)
+            target = ops.resolve_within_root(root, request.path)
         except ValueError as exc:
             raise ValueError("Sandbox path must stay inside the active workspace root.") from exc
         authority = self._workspace_authority(workspace_id)
         authority.check_permission(OperationType.PREVIEW, target)
-        relative = self._relative_path(root, target)
-        if self._path_is_dir(target):
-            child_paths = self._iterdir_paths(target)
+        relative = ops.relative_path(root, target)
+        if ops.path_is_dir(target):
+            child_paths = ops.iterdir_paths(target)
             child_names = sorted(item.name for item in child_paths)[:24]
             body = "\n".join(child_names)
             return SandboxPreview(
@@ -1170,99 +1196,89 @@ class SandboxService(
                 excerpt=body[:400],
                 is_binary=False,
                 is_editable=False,
-                metadata={
-                    "child_count": len(child_paths),
-                    "children_preview": child_names,
-                },
+                metadata={"child_count": len(child_paths), "children_preview": child_names},
             )
 
         suffix = target.suffix.lower()
-        file_kind = self._file_kind_for_path(target)
+        file_kind = ops.file_kind_for_path(target)
         editable = file_kind in {"text", "markdown", "code", "html", "document", "table", "notebook"}
         binary = file_kind in {"image", "binary", "archive"}
         preview_artifact_path: str | None = None
         structured_data: dict[str, object] | None = None
         preview_tier: Literal["rich", "converted", "metadata"] = "rich"
         preview_kind = "text"
-        body: str = ""
-        target_stat = self._path_stat(target)
+        body = ""
+        target_stat = ops.path_stat(target)
         structured_preview_limit = (
             self._STRUCTURED_PREVIEW_READ_LIMIT
             if suffix in {".csv", ".tsv", ".ipynb", ".xlsx", ".ods"}
             else None
         )
+        structured_suffixes = {
+            ".csv", ".tsv", ".pdf", ".docx", ".docm", ".epub", ".eml",
+            ".ipynb", ".xlsx", ".ods", ".pptx", ".pptm", ".html", ".htm",
+        }
         if suffix == ".pdf":
-            body = self._extract_pdf_text(target)
-            preview_artifact_path = self._write_preview_artifact(
-                workspace_id,
-                source_path=target,
-                rendered_from="extracted-text",
-                body=body,
+            body = _convert_pdf_to_markdown(str(target)) or f"PDF preview requires PyMuPDF. File: {target.name}"
+            preview_artifact_path = ops.write_preview_artifact(
+                self.data_root, workspace_id, source_path=target, rendered_from="extracted-text", body=body,
             )
             rendered_from = "extracted-text"
             preview_tier = "converted"
             preview_kind = "document"
-        elif suffix in {".docx", ".pptx"}:
-            body = _convert_openxml_to_markdown(str(target)) or ""
-            if not body:
-                if suffix == ".docx":
-                    body = self._extract_zip_xml_text(target, "word/document.xml")
-                else:
-                    converted_body, _structured = _openxml_presentation_preview(str(target))
-                    body = converted_body or ""
-            preview_artifact_path = self._write_preview_artifact(
-                workspace_id,
-                source_path=target,
-                rendered_from="extracted-text",
-                body=body,
+        elif suffix in {".docx", ".docm", ".pptx", ".pptm"}:
+            if suffix in {".pptx", ".pptm"}:
+                converted_body, pptx_structured = _openxml_presentation_preview(str(target))
+                body = converted_body or _convert_openxml_to_markdown(str(target)) or ""
+                structured_data = pptx_structured or None
+            else:
+                body = _convert_openxml_to_markdown(str(target)) or ""
+            preview_artifact_path = ops.write_preview_artifact(
+                self.data_root, workspace_id, source_path=target, rendered_from="extracted-text", body=body,
             )
             rendered_from = "extracted-text"
             preview_tier = "converted"
             preview_kind = "document"
         elif suffix in {".odt", ".odp", ".rtf"}:
             body = (
-                _convert_odf_to_markdown(str(target))
-                if suffix != ".rtf"
-                else _convert_rtf_to_markdown(str(target))
-            ) or self._read_text_limited(target, limit=self._STRUCTURED_PREVIEW_READ_LIMIT) or ""
-            preview_artifact_path = self._write_preview_artifact(
-                workspace_id,
-                source_path=target,
-                rendered_from="converted-text",
-                body=body or "",
+                (_convert_odf_to_markdown(str(target)) if suffix != ".rtf" else _convert_rtf_to_markdown(str(target)))
+                or ops.read_text_limited(target, limit=self._STRUCTURED_PREVIEW_READ_LIMIT)
+                or ""
+            )
+            preview_artifact_path = ops.write_preview_artifact(
+                self.data_root, workspace_id, source_path=target, rendered_from="converted-text", body=body,
             )
             rendered_from = "converted-text"
             preview_tier = "converted"
             preview_kind = "document"
         elif suffix == ".epub":
-            body = _convert_epub_to_markdown(str(target)) or self._read_text_limited(target, limit=self._STRUCTURED_PREVIEW_READ_LIMIT) or ""
-            preview_artifact_path = self._write_preview_artifact(
-                workspace_id,
-                source_path=target,
-                rendered_from="converted-text",
-                body=body,
+            body = (
+                _convert_epub_to_markdown(str(target))
+                or ops.read_text_limited(target, limit=self._STRUCTURED_PREVIEW_READ_LIMIT)
+                or ""
+            )
+            preview_artifact_path = ops.write_preview_artifact(
+                self.data_root, workspace_id, source_path=target, rendered_from="converted-text", body=body,
             )
             rendered_from = "converted-text"
             preview_tier = "converted"
             preview_kind = "document"
         elif suffix == ".eml":
-            body = _convert_eml_to_markdown(str(target)) or self._read_text_limited(target, limit=self._STRUCTURED_PREVIEW_READ_LIMIT) or ""
-            preview_artifact_path = self._write_preview_artifact(
-                workspace_id,
-                source_path=target,
-                rendered_from="converted-text",
-                body=body,
+            body = (
+                _convert_eml_to_markdown(str(target))
+                or ops.read_text_limited(target, limit=self._STRUCTURED_PREVIEW_READ_LIMIT)
+                or ""
+            )
+            preview_artifact_path = ops.write_preview_artifact(
+                self.data_root, workspace_id, source_path=target, rendered_from="converted-text", body=body,
             )
             rendered_from = "converted-text"
             preview_tier = "converted"
             preview_kind = "document"
-        elif suffix == ".ods":
-            body = get_structured_preview_markdown(str(target)) or _convert_odf_to_markdown(str(target)) or ""
-            rendered_from = "converted-table"
-            preview_tier = "converted"
-            preview_kind = "table"
-        elif suffix == ".xlsx":
-            body = get_structured_preview_markdown(str(target)) or ""
+        elif suffix in {".ods", ".xlsx"}:
+            body = get_structured_preview_markdown(str(target)) or (
+                _convert_odf_to_markdown(str(target)) if suffix == ".ods" else ""
+            ) or ""
             rendered_from = "converted-table"
             preview_tier = "converted"
             preview_kind = "table"
@@ -1271,7 +1287,13 @@ class SandboxService(
             rendered_from = "converted-archive" if body.strip() else "archive-meta"
             preview_tier = "converted" if body.strip() else "metadata"
             preview_kind = "archive"
-            structured_data = self._archive_preview_data(target)
+            structured_data = get_structured_preview_data(str(target)) or {
+                "kind": "archive",
+                "format": "unknown",
+                "entryCount": 0,
+                "previewEntries": [],
+                "truncated": False,
+            }
         elif binary:
             body = f"Binary file: {target.name}\nSize: {target_stat.st_size} bytes"
             rendered_from = "binary-meta"
@@ -1279,9 +1301,9 @@ class SandboxService(
             preview_kind = "image" if file_kind == "image" else "text"
         else:
             if structured_preview_limit is not None:
-                body = self._read_text_limited(target, limit=structured_preview_limit)
+                body = ops.read_text_limited(target, limit=structured_preview_limit)
             else:
-                body = self._read_text(target, encoding="utf-8", errors="replace")
+                body = ops.read_text(target, encoding="utf-8", errors="replace")
             rendered_from = "raw"
             if suffix in {".csv", ".tsv"}:
                 preview_kind = "table"
@@ -1289,34 +1311,45 @@ class SandboxService(
                 preview_kind = "notebook"
             elif suffix in {".html", ".htm"}:
                 preview_kind = "markup"
-        if suffix in {".csv", ".tsv", ".pdf", ".docx", ".docm", ".epub", ".eml", ".ipynb", ".xlsx", ".ods", ".pptx", ".pptm", ".html", ".htm"}:
+
+        if structured_data is None and suffix in structured_suffixes:
             structured_data = get_structured_preview_data(str(target), body)
-        if preview_artifact_path is None and file_kind == "archive" and body.strip():
-            preview_artifact_path = self._write_preview_artifact(
-                workspace_id,
-                source_path=target,
-                rendered_from=rendered_from,
-                body=body,
-            )
-        if preview_artifact_path is None and suffix in {".csv", ".tsv", ".pdf", ".docx", ".docm", ".epub", ".eml", ".ipynb", ".xlsx", ".ods", ".pptx", ".pptm", ".html", ".htm"}:
-            artifact_body = get_structured_preview_markdown(str(target), body) or body
-            if artifact_body.strip():
-                preview_artifact_path = self._write_preview_artifact(
-                    workspace_id,
-                    source_path=target,
-                    rendered_from="structured-preview",
-                    body=artifact_body,
+
+        if preview_artifact_path is None:
+            if file_kind == "archive" and body.strip():
+                preview_artifact_path = ops.write_preview_artifact(
+                    self.data_root, workspace_id, source_path=target, rendered_from=rendered_from, body=body,
                 )
+            elif suffix in structured_suffixes:
+                if suffix in {".csv", ".tsv"}:
+                    artifact_body = _structured_table_markdown(body, delimiter="\t" if suffix == ".tsv" else ",") or body
+                elif suffix in {".ods", ".xlsx"}:
+                    artifact_body = body
+                else:
+                    artifact_body = get_structured_preview_markdown(str(target), body) or body
+                if artifact_body.strip():
+                    preview_artifact_path = ops.write_preview_artifact(
+                        self.data_root,
+                        workspace_id,
+                        source_path=target,
+                        rendered_from="structured-preview",
+                        body=artifact_body,
+                    )
+
         html: str | None = None
         if file_kind not in {"image", "audio", "video"}:
             try:
-                preview_result = self._preview_service.get_preview(str(target))
-                if preview_result.html:
-                    html = preview_result.html
+                if rendered_from == "raw":
+                    _tier, lang_id, _is_native = _get_file_info(str(target))
+                    html = _render_with_shiki(body, lang_id) or _render_fallback(body)
+                elif rendered_from in {"binary-meta", "archive-meta"}:
+                    html = self._preview_service.get_preview(str(target)).html
+                else:
+                    html = _markdown_to_html(body)
             except Exception as exc:
                 logger.debug("Sandbox HTML preview rendering failed for %s: %s", target, exc)
                 html = None
-        excerpt = body[:1200]
+
         return SandboxPreview(
             path=str(target),
             relative_path=relative,
@@ -1325,11 +1358,11 @@ class SandboxService(
             file_kind=file_kind,
             preview_tier=preview_tier,
             preview_kind=preview_kind,
-            language_hint=self._language_hint(target) or "",
+            language_hint=ops.language_hint(target) or "",
             rendered_from=rendered_from,
             content=body,
             html=html,
-            excerpt=excerpt,
+            excerpt=body[:1200],
             is_binary=binary,
             is_editable=editable and not binary and suffix != ".pdf",
             structured_data=structured_data,
@@ -1358,7 +1391,7 @@ class SandboxService(
 
         root = self.ensure_operation_root(workspace_id)
         try:
-            target = self._resolve_within_root(root, requested_path, allow_missing=True)
+            target = ops.resolve_within_root(root, requested_path, allow_missing=True)
         except ValueError:
             self._log_workspace_boundary_denial(
                 workspace_id,
@@ -1372,9 +1405,7 @@ class SandboxService(
         authority, previous_level = self._operation_authority(
             workspace_id,
             PermissionLevel.REORGANIZE,
-            explicit_destructive_policy=bool(
-                getattr(request, "explicit_destructive_policy", False)
-            ),
+            explicit_destructive_policy=bool(getattr(request, "explicit_destructive_policy", False)),
         )
         try:
             if not authority.check_permission("mkdir", target):
@@ -1382,14 +1413,13 @@ class SandboxService(
             target.mkdir(parents=True, exist_ok=True)
         finally:
             self._restore_authority_permission(authority, previous_level)
-        resolved_authority_summary = authority_summary or authority.summary_model()
         return self.list_state(
             workspace_id,
             list(resources or []),
             selected_path=str(target),
             preview_path=str(target),
             workspace_root_path=workspace_root_path or authority.active_workspace_root or str(root),
-            authority_summary=resolved_authority_summary,
+            authority_summary=authority_summary or authority.summary_model(),
         )
 
     def write(self, workspace_id: str, request: SandboxWriteRequest) -> SandboxPreview:
@@ -1397,7 +1427,7 @@ class SandboxService(
 
         root = self.ensure_operation_root(workspace_id)
         try:
-            target = self._resolve_relative_destination_within_root(
+            target = ops.resolve_relative_destination_within_root(
                 root,
                 request.path,
                 allow_missing=bool(getattr(request, "create", False)),
@@ -1413,30 +1443,24 @@ class SandboxService(
         authority, previous_level = self._operation_authority(
             workspace_id,
             PermissionLevel.APPLY,
-            explicit_destructive_policy=bool(
-                getattr(request, "explicit_destructive_policy", False)
-            ),
+            explicit_destructive_policy=bool(getattr(request, "explicit_destructive_policy", False)),
         )
         try:
             if not authority.check_permission("write", target):
                 raise PermissionError(f"Write permission denied for sandbox path: {request.path}")
-            if self._path_exists(target) and self._path_is_dir(target):
+            if ops.path_exists(target) and ops.path_is_dir(target):
                 raise IsADirectoryError(f"Cannot write directory content: {target}")
-            self._ensure_directory(target.parent)
-            self._write_text(target, request.content, encoding="utf-8")
+            ops.ensure_directory(target.parent)
+            ops.write_text(target, request.content, encoding="utf-8")
         finally:
             self._restore_authority_permission(authority, previous_level)
-        # §13.21 Record sandbox file written event
         if self._event_ledger is not None:
             self._event_ledger.record_event(
                 "sandbox_file_written",
                 actor="trainer",
                 scope="sandbox",
                 project_id=workspace_id,
-                payload_ref={
-                    "path": request.path,
-                    "content_length": len(request.content),
-                },
+                payload_ref={"path": request.path, "content_length": len(request.content)},
                 after_state_ref={"path": request.path, "written": True},
                 reversibility="reversible",
                 audit_note=f"Sandbox file written: '{request.path}'",
@@ -1459,7 +1483,7 @@ class SandboxService(
 
         root = self.ensure_operation_root(workspace_id)
         try:
-            target = self._resolve_within_root(root, request.path)
+            target = ops.resolve_within_root(root, request.path)
         except ValueError:
             self._log_workspace_boundary_denial(
                 workspace_id,
@@ -1473,9 +1497,7 @@ class SandboxService(
         authority, previous_level = self._operation_authority(
             workspace_id,
             PermissionLevel.DESTRUCTIVE,
-            explicit_destructive_policy=bool(
-                getattr(request, "explicit_destructive_policy", False)
-            ),
+            explicit_destructive_policy=bool(getattr(request, "explicit_destructive_policy", False)),
         )
         try:
             if not authority.check_permission("delete", target):
@@ -1488,7 +1510,6 @@ class SandboxService(
             trashed_path = authority.trash_path(target)
         finally:
             self._restore_authority_permission(authority, previous_level)
-        # §13.21 Record sandbox file deleted event
         if self._event_ledger is not None:
             self._event_ledger.record_event(
                 "sandbox_file_deleted",
@@ -1506,13 +1527,12 @@ class SandboxService(
                 reversibility="compensatable",
                 audit_note=f"Sandbox file deleted: '{request.path}'",
             )
-        authority_summary = authority.summary_model()
         return self.list_state(
             workspace_id,
             list(resources or []),
             selected_path=None,
             workspace_root_path=workspace_root_path or authority.active_workspace_root or str(root),
-            authority_summary=authority_summary,
+            authority_summary=authority.summary_model(),
         )
 
     def restore(
@@ -1528,14 +1548,10 @@ class SandboxService(
 
         root = self.ensure_operation_root(workspace_id)
         try:
-            target = self._resolve_within_root(root, request.path)
+            target = ops.resolve_within_root(root, request.path)
             restore_path = request.restore_path
             restore_destination = (
-                self._resolve_relative_destination_within_root(
-                    root,
-                    restore_path,
-                    allow_missing=True,
-                )
+                ops.resolve_relative_destination_within_root(root, restore_path, allow_missing=True)
                 if restore_path is not None and restore_path.strip()
                 else None
             )
@@ -1554,9 +1570,7 @@ class SandboxService(
         authority, previous_level = self._operation_authority(
             workspace_id,
             PermissionLevel.DESTRUCTIVE,
-            explicit_destructive_policy=bool(
-                getattr(request, "explicit_destructive_policy", False)
-            ),
+            explicit_destructive_policy=bool(getattr(request, "explicit_destructive_policy", False)),
         )
         try:
             checkpoint = authority.create_checkpoint(
@@ -1594,14 +1608,13 @@ class SandboxService(
                 reversibility="reversible",
                 audit_note=f"Sandbox file restored: '{request.path}' -> '{restored_path}'",
             )
-        resolved_authority_summary = authority_summary or authority.summary_model()
         selected_path = Path(restored_path).relative_to(root).as_posix()
         return self.list_state(
             workspace_id,
             list(resources or []),
             selected_path=selected_path,
             workspace_root_path=workspace_root_path or authority.active_workspace_root or str(root),
-            authority_summary=resolved_authority_summary,
+            authority_summary=authority_summary or authority.summary_model(),
         )
 
     def rename(self, workspace_id: str, request: SandboxRenameRequest) -> SandboxPreview:
@@ -1609,12 +1622,8 @@ class SandboxService(
 
         root = self.ensure_operation_root(workspace_id)
         try:
-            source = self._resolve_within_root(root, request.path)
-            target = self._resolve_relative_destination_within_root(
-                root,
-                request.new_path,
-                allow_missing=True,
-            )
+            source = ops.resolve_within_root(root, request.path)
+            target = ops.resolve_relative_destination_within_root(root, request.new_path, allow_missing=True)
         except ValueError:
             self._log_workspace_boundary_denial(
                 workspace_id,
@@ -1627,18 +1636,15 @@ class SandboxService(
         authority, previous_level = self._operation_authority(
             workspace_id,
             PermissionLevel.REORGANIZE,
-            explicit_destructive_policy=bool(
-                getattr(request, "explicit_destructive_policy", False)
-            ),
+            explicit_destructive_policy=bool(getattr(request, "explicit_destructive_policy", False)),
         )
         try:
             if not authority.check_permission("rename", source):
                 raise PermissionError(f"Rename permission denied for sandbox path: {request.path}")
-            self._ensure_directory(target.parent)
+            ops.ensure_directory(target.parent)
             source.rename(target)
         finally:
             self._restore_authority_permission(authority, previous_level)
-        # §13.21 Record sandbox file renamed event
         if self._event_ledger is not None:
             self._event_ledger.record_event(
                 "sandbox_file_renamed",
@@ -1667,9 +1673,7 @@ class SandboxService(
         authority, previous_level = self._operation_authority(
             workspace_id,
             PermissionLevel.REORGANIZE,
-            explicit_destructive_policy=bool(
-                getattr(request, "explicit_destructive_policy", False)
-            ),
+            explicit_destructive_policy=bool(getattr(request, "explicit_destructive_policy", False)),
         )
         planned_moves: list[tuple[Path, Path, str, str]] = []
         seen_targets: set[str] = set()
@@ -1679,8 +1683,8 @@ class SandboxService(
         try:
             for item in items:
                 try:
-                    source = self._resolve_within_root(root, item.path)
-                    target = self._resolve_within_root(root, item.new_path, allow_missing=True)
+                    source = ops.resolve_within_root(root, item.path)
+                    target = ops.resolve_within_root(root, item.new_path, allow_missing=True)
                 except ValueError:
                     self._log_workspace_boundary_denial(
                         workspace_id,
@@ -1698,7 +1702,7 @@ class SandboxService(
                 after_path = target.resolve(strict=False).relative_to(root).as_posix()
                 if after_path in seen_targets:
                     raise ValueError("Sandbox batch rename target paths must be unique.")
-                if self._path_exists(target):
+                if ops.path_exists(target):
                     raise FileExistsError(f"Sandbox batch rename target already exists: {item.new_path}")
                 seen_targets.add(after_path)
                 before_paths.append(before_path)
@@ -1719,7 +1723,7 @@ class SandboxService(
             completed_moves: list[tuple[Path, Path]] = []
             try:
                 for source, target, before_path, after_path in planned_moves:
-                    self._ensure_directory(target.parent)
+                    ops.ensure_directory(target.parent)
                     source.rename(target)
                     completed_moves.append((source, target))
                     changes.append({"from": before_path, "to": after_path})
@@ -1727,11 +1731,10 @@ class SandboxService(
             except Exception:
                 for source, target in reversed(completed_moves):
                     try:
-                        if self._path_exists(target):
+                        if ops.path_exists(target):
                             target.rename(source)
                     except Exception as exc:
                         logger.warning("Sandbox batch rename rollback failed (%s -> %s): %s", target, source, exc)
-                        continue
                 raise
         finally:
             self._restore_authority_permission(authority, previous_level)
@@ -1749,10 +1752,7 @@ class SandboxService(
                     "patch": list(patch_lines),
                     "diff_summary": "; ".join(patch_lines),
                 },
-                before_state_ref={
-                    "workspace_id": workspace_id,
-                    "paths": list(before_paths),
-                },
+                before_state_ref={"workspace_id": workspace_id, "paths": list(before_paths)},
                 after_state_ref={
                     "workspace_id": workspace_id,
                     "paths": list(after_paths),

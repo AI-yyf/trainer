@@ -270,15 +270,6 @@ class RepositoryPersonalMemoryMixin:
             ).fetchone()
         return _row_to_global_user_profile(row) if row is not None else None
 
-    def ensure_global_user_profile(
-        self,
-        owner_id: str = DEFAULT_LOCAL_OWNER_ID,
-    ) -> GlobalUserProfile:
-        existing = self.get_global_user_profile(owner_id)
-        if existing is not None:
-            return existing
-        return self.save_global_user_profile(GlobalUserProfile(ownerId=owner_id))
-
     def _save_global_user_profile_tx(
         self,
         connection: sqlite3.Connection,
@@ -394,14 +385,6 @@ class RepositoryPersonalMemoryMixin:
                 ),
             )
         return saved
-
-    def delete_project_profile_override(self, workspace_id: str) -> bool:
-        with self._connect() as connection:
-            cursor = connection.execute(
-                "DELETE FROM project_profile_override WHERE workspace_id = ?",
-                (workspace_id.strip(),),
-            )
-        return bool(cursor.rowcount and cursor.rowcount > 0)
 
     def save_personal_memory_item(
         self,

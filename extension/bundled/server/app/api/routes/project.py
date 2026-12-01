@@ -15,12 +15,10 @@ from typing import Any
 from fastapi import APIRouter, HTTPException
 
 from ..runtime import TrainerRuntime
-from ._deps import RouterDeps
 
 
-def build_project_router(runtime: TrainerRuntime, deps: RouterDeps) -> APIRouter:
+def build_project_router(runtime: TrainerRuntime) -> APIRouter:
     router = APIRouter()
-    _ = deps  # reserved for auth/deps parity with other routers
 
     def data_root() -> Any:
         return runtime.resource_service.data_root

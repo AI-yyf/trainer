@@ -227,19 +227,6 @@ class SearchAndGovernanceMixin:
         if source_type == "folder" and not normalized.is_dir():
             raise NotADirectoryError(f"Local resource source must point to a folder: {normalized}")
 
-    def _validate_source_within_workspace(
-        self,
-        source: str,
-        workspace_root: Path,
-        *,
-        source_type: str = "file",
-    ) -> None:
-        self._validate_source_within_allowed_roots(
-            source,
-            [workspace_root],
-            source_type=source_type,
-        )
-
     def _materialize_inline_content(
         self,
         workspace_id: str,
@@ -1165,9 +1152,6 @@ class SearchAndGovernanceMixin:
         if origin == "background_research":
             return "research:background"
         return "local:reference"
-
-    def _external_reference_signature(self, item: dict[str, object]) -> str:
-        return self._external_reference_content_signature(item)
 
     def _external_reference_content_signature(self, item: dict[str, object]) -> str:
         source = str(item.get("source", "") or "").strip().lower()

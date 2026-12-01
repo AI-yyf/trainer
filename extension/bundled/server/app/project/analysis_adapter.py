@@ -588,19 +588,6 @@ class LspScipProvider:
             yield field_number, wire_type, value
 
     @classmethod
-    def _packed_ints(cls, wire_type: int, value: Any) -> list[int]:
-        if wire_type == 0:
-            return [int(value)]
-        if wire_type != 2 or not isinstance(value, (bytes, bytearray)):
-            return []
-        numbers: list[int] = []
-        pos = 0
-        while pos < len(value):
-            number, pos = cls._read_varint(bytes(value), pos)
-            numbers.append(number)
-        return numbers
-
-    @classmethod
     def _decode_binary_document(cls, data: bytes) -> dict[str, Any]:
         relative_path = ""
         occurrences: list[dict[str, Any]] = []

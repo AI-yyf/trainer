@@ -30,30 +30,29 @@ from ...core.workspace_scope_runtime import (
 from ...learner_state import learner_memory_snapshot, learner_profile
 from ...memory.models import utc_now
 from .._helpers import localized_text
+from ..domains.common import (
+    active_plan_stage,
+    stateful_focus_area,
+    structured_suggested_actions,
+)
+from ..domains.plan_status import attach_plan_runtime_status, coach_suggested_actions
+from ..domains.provider_recovery import ensure_coach_provider_ready, provider_is_live_usable
+from ..domains.resources import workspace_first_look_summary
+from ..domains.session_snapshot import current_snapshot, hydrate_snapshot
+from ..domains.state import DomainState
+from ..domains.stream_ops import operation_reliability_record
+from ..domains.training import frozen_plan_mutation_notice
+from ..domains.workspace import (
+    current_workspace_id,
+    leftover_runtime_for_workspace,
+    persist_plan_to_sandbox,
+)
+from ..provider_payload import provider_api_key_from_payload, provider_config_from_payload
 from ..runtime import TrainerRuntime
-from ._deps import RouterDeps
 
 
-def build_plan_router(runtime: TrainerRuntime, deps: RouterDeps) -> APIRouter:
+def build_plan_router(runtime: TrainerRuntime, domain: DomainState) -> APIRouter:
     router = APIRouter(tags=["plan"])
-
-    current_workspace_id = deps.current_workspace_id
-    current_snapshot = deps.current_snapshot
-    hydrate_snapshot = deps.hydrate_snapshot
-    operation_reliability_record = deps.operation_reliability_record
-    provider_config_from_payload = deps.provider_config_from_payload
-    provider_api_key_from_payload = deps.provider_api_key_from_payload
-    active_plan_stage = deps.active_plan_stage
-    attach_plan_runtime_status = deps.attach_plan_runtime_status
-    coach_suggested_actions = deps.coach_suggested_actions
-    ensure_coach_provider_ready = deps.ensure_coach_provider_ready
-    frozen_plan_mutation_notice = deps.frozen_plan_mutation_notice
-    leftover_runtime_for_workspace = deps.leftover_runtime_for_workspace
-    persist_plan_to_sandbox = deps.persist_plan_to_sandbox
-    provider_is_live_usable = deps.provider_is_live_usable
-    stateful_focus_area = deps.stateful_focus_area
-    structured_suggested_actions = deps.structured_suggested_actions
-    workspace_first_look_summary = deps.workspace_first_look_summary
 
     def explicit_legacy_plan_save(payload: dict) -> bool:
         """Allow compatibility saves only when the caller labels the mode."""
@@ -124,7 +123,7 @@ def build_plan_router(runtime: TrainerRuntime, deps: RouterDeps) -> APIRouter:
 
 
     def first_look_goal_hint(workspace_id: str) -> str | None:
-        summary = workspace_first_look_summary(workspace_id)
+        summary = workspace_first_look_summary(runtime, workspace_id)
         if summary is None:
             return None
         candidates = [
@@ -192,10 +191,11 @@ def build_plan_router(runtime: TrainerRuntime, deps: RouterDeps) -> APIRouter:
         workspace_id: str | None = None,
     ) -> WorkbenchSnapshot:
         resolved_workspace_id = current_workspace_id(
+            runtime,
             session_id=session_id,
             workspace_id=workspace_id,
         )
-        snapshot = current_snapshot(session_id=session_id, workspace_id=resolved_workspace_id)
+        snapshot = current_snapshot(domain, session_id=session_id, workspace_id=resolved_workspace_id)
         runtime.hydrate_plan_context(snapshot, resolved_workspace_id)
         return snapshot
 
@@ -296,6 +296,7 @@ def build_plan_router(runtime: TrainerRuntime, deps: RouterDeps) -> APIRouter:
                 detail="A global plan already exists. Use PATCH /plan/global for an explicit update.",
             )
         workspace_id = current_workspace_id(
+            runtime,
             session_id=request.session_id,
             workspace_id=request.workspace_id,
         )
@@ -326,6 +327,7 @@ def build_plan_router(runtime: TrainerRuntime, deps: RouterDeps) -> APIRouter:
         if request.title is not None and not request.title.strip():
             raise HTTPException(status_code=422, detail="A master plan title is required.")
         workspace_id = current_workspace_id(
+            runtime,
             session_id=request.session_id,
             workspace_id=request.workspace_id,
         )
@@ -365,6 +367,7 @@ def build_plan_router(runtime: TrainerRuntime, deps: RouterDeps) -> APIRouter:
         if global_plan.frozen:
             raise HTTPException(status_code=409, detail="The global plan is frozen.")
         workspace_id = current_workspace_id(
+            runtime,
             session_id=request.session_id,
             workspace_id=request.workspace_id,
         )
@@ -500,7 +503,7 @@ def build_plan_router(runtime: TrainerRuntime, deps: RouterDeps) -> APIRouter:
             coaching_service,
             response_language=requested_response_language,
         )
-        if not provider_is_live_usable(coaching_service, payload):
+        if not provider_is_live_usable(runtime, coaching_service, payload):
             raise HTTPException(
                 status_code=400,
                 detail=localized_text(
@@ -509,6 +512,89 @@ def build_plan_router(runtime: TrainerRuntime, deps: RouterDeps) -> APIRouter:
                     requested_response_language,
                 ),
             )
+        def generate_localized_plan(
+            plan_request: PlanGenerateRequest,
+            language: str | None,
+            *,
+            snapshot: WorkbenchSnapshot | None = None,
+            workspace_id_for_seed: str | None = None,
+        ) -> Any:
+            try:
+                generated = runtime.planner_service.generate_plan(plan_request)
+                if snapshot is not None and workspace_id_for_seed is not None:
+                    generated = seed_generated_plan_if_leftover_live(
+                        generated, snapshot, workspace_id_for_seed
+                    )
+                return runtime.planner_service.localize_plan(generated, language)
+            except HTTPException:
+                raise
+            except Exception:
+                raise HTTPException(
+                    status_code=500,
+                    detail="Plan generation failed. The stored plan and recovered runtime were left unchanged.",
+                ) from None
+
+        def commit_generated_plan(
+            *,
+            workspace_id: str,
+            plan: Any,
+            profile: UserProfile,
+            snapshot: WorkbenchSnapshot,
+            diagnostics: list[str],
+            session_id: str | None = None,
+        ) -> dict[str, Any]:
+            if session_id is not None:
+                plan.session_id = session_id
+            runtime.memory_service.record_profile(workspace_id, profile)
+            # Generation is authoritative replacement of a fresh plan id, so the
+            # save is guarded from the current head (0 for a genuinely new plan).
+            save_plan_or_conflict(
+                workspace_id,
+                plan,
+                expected_revision=head_plan_revision(workspace_id, plan.id),
+            )
+            runtime.memory_service.bind_explicit_generated_plan(workspace_id, plan)
+            auto_link_project_plan_to_global_plan(workspace_id=workspace_id, project_plan=plan)
+            snapshot.profile = profile
+            snapshot.memory = learner_memory_snapshot(runtime, workspace_id)
+            snapshot.plan = plan
+            runtime.hydrate_plan_context(snapshot, workspace_id)
+            workspace_memory = snapshot.memory.workspace if isinstance(snapshot.memory.workspace, dict) else {}
+            workspace_response_language = (
+                str(workspace_memory.get("response_language")).strip()
+                if workspace_memory.get("response_language")
+                else None
+            )
+            workspace_answer_mode = (
+                str(workspace_memory.get("answer_mode")).strip()
+                if workspace_memory.get("answer_mode")
+                else profile.answer_policy
+            )
+            hydrate_snapshot(
+                domain,
+                snapshot,
+                response_language=workspace_response_language,
+                answer_mode=workspace_answer_mode,
+            )
+            runtime_status = attach_plan_runtime_status(
+                runtime,
+                workspace_id=workspace_id,
+                snapshot=snapshot,
+                response_language=workspace_response_language,
+                profile=profile,
+            )
+            if session_id is not None:
+                runtime.save_session_state(session_id)
+            resolved_plan = stamp_produced_workspace_record(snapshot.plan or plan, workspace_id)
+            persist_plan_to_sandbox(runtime, workspace_id, resolved_plan, reason="generated")
+            return generated_plan_five_view_payload(
+                plan_payload=resolved_plan.model_dump(),
+                runtime_status=runtime_status,
+                snapshot=snapshot,
+                diagnostics=diagnostics,
+                workspace_id=workspace_id,
+            )
+
         if "session_id" in payload:
             session_id = payload["session_id"]
             state = runtime.ensure_session(session_id)
@@ -549,71 +635,14 @@ def build_plan_router(runtime: TrainerRuntime, deps: RouterDeps) -> APIRouter:
                     if str(item).strip()
                 ],
             )
-            try:
-                plan = runtime.planner_service.generate_plan(request)
-                plan = seed_generated_plan_if_leftover_live(plan, state.snapshot, state.workspace_id)
-                plan = runtime.planner_service.localize_plan(plan, workspace_response_language)
-            except HTTPException:
-                raise
-            except Exception:
-                raise HTTPException(
-                    status_code=500,
-                    detail="Plan generation failed. The stored plan and recovered runtime were left unchanged.",
-                ) from None
-            plan.session_id = session_id
-            runtime.memory_service.record_profile(state.workspace_id, profile)
-            # Generation is authoritative replacement of a fresh plan id, so
-            # the save is guarded but expected from the current head (0 for a
-            # genuinely new plan).
-            save_plan_or_conflict(
-                state.workspace_id,
-                plan,
-                expected_revision=head_plan_revision(state.workspace_id, plan.id),
-            )
-            runtime.memory_service.bind_explicit_generated_plan(state.workspace_id, plan)
-            auto_link_project_plan_to_global_plan(
-                workspace_id=state.workspace_id,
-                project_plan=plan,
-            )
-            state.snapshot.profile = profile
-            state.snapshot.memory = learner_memory_snapshot(runtime, state.workspace_id)
-            runtime.hydrate_plan_context(state.snapshot, state.workspace_id)
-            workspace_memory = (
-                state.snapshot.memory.workspace if isinstance(state.snapshot.memory.workspace, dict) else {}
-            )
-            workspace_response_language = (
-                str(workspace_memory.get("response_language")).strip()
-                if workspace_memory.get("response_language")
-                else None
-            )
-            workspace_answer_mode = (
-                str(workspace_memory.get("answer_mode")).strip()
-                if workspace_memory.get("answer_mode")
-                else profile.answer_policy
-            )
-            hydrate_snapshot(
-                state.snapshot,
-                response_language=workspace_response_language,
-                answer_mode=workspace_answer_mode,
-            )
-            runtime_status = attach_plan_runtime_status(
-                workspace_id=state.workspace_id,
+            plan = generate_localized_plan(
+                request,
+                workspace_response_language,
                 snapshot=state.snapshot,
-                response_language=workspace_response_language,
-                profile=profile,
+                workspace_id_for_seed=state.workspace_id,
             )
-            runtime.save_session_state(state.session_id)
-            resolved_plan = stamp_produced_workspace_record(
-                state.snapshot.plan or plan,
-                state.workspace_id,
-            )
-            persist_plan_to_sandbox(state.workspace_id, resolved_plan, reason="generated")
-            plan_payload = resolved_plan.model_dump()
-            return generated_plan_five_view_payload(
-                plan_payload=plan_payload,
-                runtime_status=runtime_status,
-                snapshot=state.snapshot,
-                diagnostics=[
+            diagnostics = (
+                [
                     localized_text(
                         f"Constraints captured: {', '.join(payload.get('constraints', []))}",
                         f"已记录约束：{', '.join(payload.get('constraints', []))}",
@@ -621,12 +650,19 @@ def build_plan_router(runtime: TrainerRuntime, deps: RouterDeps) -> APIRouter:
                     )
                 ]
                 if payload.get("constraints")
-                else [],
+                else []
+            )
+            return commit_generated_plan(
                 workspace_id=state.workspace_id,
+                plan=plan,
+                profile=profile,
+                snapshot=state.snapshot,
+                diagnostics=diagnostics,
+                session_id=state.session_id,
             )
 
         request = PlanGenerateRequest.model_validate(payload)
-        workspace_id = current_workspace_id(workspace_id=request.workspace_id)
+        workspace_id = current_workspace_id(runtime, workspace_id=request.workspace_id)
         reject_frozen_plan_generation(workspace_id, payload)
         explicit_goal = str(
             payload.get("goal") or payload.get("learning_goal") or payload.get("learningGoal") or ""
@@ -646,69 +682,19 @@ def build_plan_router(runtime: TrainerRuntime, deps: RouterDeps) -> APIRouter:
                 update={"long_term_goal": explicit_goal}
             )
         request = request.model_copy(update=request_updates)
-        try:
-            plan = runtime.planner_service.generate_plan(request)
-            plan = runtime.planner_service.localize_plan(plan, requested_response_language)
-        except HTTPException:
-            raise
-        except Exception:
-            raise HTTPException(
-                status_code=500,
-                detail="Plan generation failed. The stored plan and recovered runtime were left unchanged.",
-            ) from None
-        runtime.memory_service.record_profile(workspace_id, request.profile)
-        save_plan_or_conflict(
-            workspace_id,
-            plan,
-            expected_revision=head_plan_revision(workspace_id, plan.id),
-        )
-        runtime.memory_service.bind_explicit_generated_plan(workspace_id, plan)
-        auto_link_project_plan_to_global_plan(
+        plan = generate_localized_plan(request, requested_response_language)
+        return commit_generated_plan(
             workspace_id=workspace_id,
-            project_plan=plan,
-        )
-        snapshot = WorkbenchSnapshot(
-            profile=request.profile,
-            memory=learner_memory_snapshot(runtime, workspace_id),
             plan=plan,
-        )
-        runtime.hydrate_plan_context(snapshot, workspace_id)
-        workspace_memory = snapshot.memory.workspace if isinstance(snapshot.memory.workspace, dict) else {}
-        workspace_response_language = (
-            str(workspace_memory.get("response_language")).strip()
-            if workspace_memory.get("response_language")
-            else None
-        )
-        hydrate_snapshot(
-            snapshot,
-            response_language=workspace_response_language,
-            answer_mode=(
-                str(workspace_memory.get("answer_mode")).strip()
-                if workspace_memory.get("answer_mode")
-                else request.profile.answer_policy
-            ),
-        )
-        runtime_status = attach_plan_runtime_status(
-            workspace_id=workspace_id,
-            snapshot=snapshot,
-            response_language=workspace_response_language,
             profile=request.profile,
-        )
-        resolved_plan = stamp_produced_workspace_record(snapshot.plan or plan, workspace_id)
-        persist_plan_to_sandbox(workspace_id, resolved_plan, reason="generated")
-        plan_payload = resolved_plan.model_dump()
-        return generated_plan_five_view_payload(
-            plan_payload=plan_payload,
-            runtime_status=runtime_status,
-            snapshot=snapshot,
+            snapshot=WorkbenchSnapshot(profile=request.profile),
             diagnostics=[],
-            workspace_id=workspace_id,
         )
 
     @router.post("/plan/update", response_model=None)
     def update_plan(payload: dict) -> object:
         request = PlanUpdateRequest.model_validate(payload)
-        workspace_id = current_workspace_id(workspace_id=request.workspace_id)
+        workspace_id = current_workspace_id(runtime, workspace_id=request.workspace_id)
         current: LearningPlan | None = None
         if request.plan_id:
             current_record = runtime.repository.get_plan_by_id(request.plan_id)
@@ -745,7 +731,7 @@ def build_plan_router(runtime: TrainerRuntime, deps: RouterDeps) -> APIRouter:
         )
         # Explicit mutate by plan_id only when recovered runtime still matches that id.
         # Leftover stored plan with empty/mismatched recovered plan_id must not fill snapshot.plan.
-        leftover_plan, leftover_runtime = leftover_runtime_for_workspace(workspace_id)
+        leftover_plan, leftover_runtime = leftover_runtime_for_workspace(runtime, workspace_id)
         if not leftover_formal_plan_is_live_for_fill(
             plan=current,
             runtime=leftover_runtime,
@@ -794,7 +780,7 @@ def build_plan_router(runtime: TrainerRuntime, deps: RouterDeps) -> APIRouter:
                 coaching_service,
                 response_language=requested_response_language,
             )
-            if not provider_is_live_usable(coaching_service, payload):
+            if not provider_is_live_usable(runtime, coaching_service, payload):
                 raise HTTPException(
                     status_code=400,
                     detail=localized_text(
@@ -827,7 +813,7 @@ def build_plan_router(runtime: TrainerRuntime, deps: RouterDeps) -> APIRouter:
         # would make /task/next and /task/specify see this live plan as leftover-not-live.
         runtime.memory_service.bind_explicit_generated_plan(workspace_id, updated)
         profile = runtime.memory_service.effective_profile(workspace_id)
-        snapshot = current_snapshot(workspace_id=workspace_id)
+        snapshot = current_snapshot(domain, workspace_id=workspace_id)
         snapshot.plan = updated
         workspace_memory = snapshot.memory.workspace if isinstance(snapshot.memory.workspace, dict) else {}
         workspace_response_language = (
@@ -841,6 +827,7 @@ def build_plan_router(runtime: TrainerRuntime, deps: RouterDeps) -> APIRouter:
             else (profile.answer_policy if profile else None)
         )
         hydrate_snapshot(
+            domain,
             snapshot,
             response_language=workspace_response_language,
             answer_mode=workspace_answer_mode,
@@ -856,13 +843,14 @@ def build_plan_router(runtime: TrainerRuntime, deps: RouterDeps) -> APIRouter:
             next_after_current=updated.next_after_current,
         )
         runtime_status = attach_plan_runtime_status(
+            runtime,
             workspace_id=workspace_id,
             snapshot=snapshot,
             response_language=workspace_response_language,
             profile=profile,
         )
         updated_plan = stamp_produced_workspace_record(snapshot.plan or updated, workspace_id)
-        persist_plan_to_sandbox(workspace_id, updated_plan, reason="updated")
+        persist_plan_to_sandbox(runtime, workspace_id, updated_plan, reason="updated")
         active_stage = active_plan_stage(updated_plan)
         persist_chrome = live_plan_update_persist_chrome(
             plan=updated_plan,
@@ -921,7 +909,8 @@ def build_plan_router(runtime: TrainerRuntime, deps: RouterDeps) -> APIRouter:
                 suggested_action_types=["plan", "next_task"],
             ).model_dump(),
             "suggested_actions": structured_suggested_actions(
-                coach_suggested_actions(workspace_response_language, scenario="plan"),
+                domain,
+                coach_suggested_actions(runtime, workspace_response_language, scenario="plan"),
                 response_language=workspace_response_language,
                 scenario="plan",
                 focus_area=stateful_focus_area(

@@ -49,9 +49,6 @@ from .service_support import (
     ResourceRegistry as ResourceRegistry,
 )
 from .service_support import (
-    _AnchorView as _AnchorView,
-)
-from .service_support import (
     _best_match_position as _best_match_position,
 )
 from .service_support import (
@@ -901,43 +898,6 @@ class ResourceService(
         summary["failures"] = failures
         summary["status"] = "complete" if not failures else "partial"
         return summary
-
-    def refresh_organized_resource(
-        self,
-        workspace_id: str,
-        resource: ApiResourceRecord,
-        *,
-        sandbox_path: str,
-    ) -> ApiResourceRecord:
-        """Keep the library record and search index pointed at a sandbox move."""
-
-        updated = resource.model_copy(
-            update={
-                "sandbox_path": str(sandbox_path),
-                "sandbox_dirty": False,
-            }
-        )
-        self.repository.save_resource(workspace_id, updated)
-        self._ensure_registry_resource(updated)
-        if updated.index_status != "indexed":
-            return updated
-        chunks = self.registry.list_chunks(updated.id)
-        combined_text = "\n\n".join(
-            chunk.text for chunk in chunks if getattr(chunk, "text", None)
-        )
-        if not combined_text.strip():
-            combined_text = (
-                self._search_index(workspace_id).document_content(updated.id)
-                or updated.summary
-                or updated.name
-            )
-        self._index_search_resource(
-            workspace_id,
-            updated,
-            combined_text=combined_text,
-            chunks=chunks,
-        )
-        return updated
 
     # ---------------------------------------------------------------- organize
 

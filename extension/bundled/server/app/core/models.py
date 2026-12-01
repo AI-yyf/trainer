@@ -718,15 +718,6 @@ from .model_domains.workspace_and_sandbox import (
     ResourceUploadRequest as ResourceUploadRequest,
 )
 from .model_domains.workspace_and_sandbox import (
-    SandboxArchiveAuditEntry as SandboxArchiveAuditEntry,
-)
-from .model_domains.workspace_and_sandbox import (
-    SandboxArchiveAuditFinding as SandboxArchiveAuditFinding,
-)
-from .model_domains.workspace_and_sandbox import (
-    SandboxArchiveAuditResult as SandboxArchiveAuditResult,
-)
-from .model_domains.workspace_and_sandbox import (
     SandboxBatchRenameRequest as SandboxBatchRenameRequest,
 )
 from .model_domains.workspace_and_sandbox import (
@@ -739,9 +730,6 @@ from .model_domains.workspace_and_sandbox import (
     SandboxCommandEntry as SandboxCommandEntry,
 )
 from .model_domains.workspace_and_sandbox import (
-    SandboxCommandRequest as SandboxCommandRequest,
-)
-from .model_domains.workspace_and_sandbox import (
     SandboxDeleteRequest as SandboxDeleteRequest,
 )
 from .model_domains.workspace_and_sandbox import (
@@ -752,9 +740,6 @@ from .model_domains.workspace_and_sandbox import (
 )
 from .model_domains.workspace_and_sandbox import (
     SandboxNode as SandboxNode,
-)
-from .model_domains.workspace_and_sandbox import (
-    SandboxOsContainerExecutionPlan as SandboxOsContainerExecutionPlan,
 )
 from .model_domains.workspace_and_sandbox import (
     SandboxOsContainerExecutorProbe as SandboxOsContainerExecutorProbe,
@@ -782,27 +767,6 @@ from .model_domains.workspace_and_sandbox import (
 )
 from .model_domains.workspace_and_sandbox import (
     SandboxRestoreRequest as SandboxRestoreRequest,
-)
-from .model_domains.workspace_and_sandbox import (
-    SandboxSkillEgressDecision as SandboxSkillEgressDecision,
-)
-from .model_domains.workspace_and_sandbox import (
-    SandboxSkillManifestAuditResult as SandboxSkillManifestAuditResult,
-)
-from .model_domains.workspace_and_sandbox import (
-    SandboxSkillManifestFinding as SandboxSkillManifestFinding,
-)
-from .model_domains.workspace_and_sandbox import (
-    SandboxSkillRunRequest as SandboxSkillRunRequest,
-)
-from .model_domains.workspace_and_sandbox import (
-    SandboxSkillRunResult as SandboxSkillRunResult,
-)
-from .model_domains.workspace_and_sandbox import (
-    SandboxSkillRuntimePolicy as SandboxSkillRuntimePolicy,
-)
-from .model_domains.workspace_and_sandbox import (
-    SandboxSkillRuntimePreflightResult as SandboxSkillRuntimePreflightResult,
 )
 from .model_domains.workspace_and_sandbox import (
     SandboxState as SandboxState,
