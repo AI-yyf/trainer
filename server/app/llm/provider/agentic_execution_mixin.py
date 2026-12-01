@@ -12,7 +12,6 @@ from ..agent_tool_context import (
     _build_agent_tool_context_extra,
 )
 from ..coaching_patches import (
-    _guided_domain_empty_reply_override,
     _maybe_auto_verify_practice_current_file,
     _normalize_visible_resume_thread_text,
 )
@@ -26,7 +25,6 @@ from ..coaching_replies import (
     _agentic_completion_continuity,
     _agentic_fallback_continuity,
     _agentic_practice_completion_guard,
-    _current_file_practice_verification_result,
     _sanitize_agentic_continuity_text,
     _stream_holdback_chars,
     _streamable_visible_prefix,
@@ -36,7 +34,6 @@ from ..coaching_reply_drafts import (
     _agent_loop_max_steps,
     _agent_result_visible_text,
     _agentic_has_grounded_resource_evidence,
-    _guided_domain_empty_reply,
 )
 from ..harness import estimate_tokens
 from ..learner_code_guard import (
@@ -102,6 +99,67 @@ class _ProviderHttpxProxy:
 httpx: Any = _ProviderHttpxProxy()
 
 
+def _append_tail_user_context(
+    messages: list[dict[str, Any]],
+    block: str,
+) -> list[dict[str, Any]]:
+    """Attach per-turn skill guidance onto the latest user message without touching messages[0]."""
+    cleaned = str(block or "").strip()
+    if not cleaned:
+        return messages
+    updated = [dict(item) for item in messages]
+    for index in range(len(updated) - 1, -1, -1):
+        if str(updated[index].get("role") or "") != "user":
+            continue
+        content = updated[index].get("content")
+        if isinstance(content, list):
+            updated[index] = {
+                **updated[index],
+                "content": [*content, {"type": "text", "text": f"\n\n{cleaned}"}],
+            }
+        else:
+            existing = str(content or "")
+            joined = f"{existing}\n\n{cleaned}" if existing else cleaned
+            updated[index] = {**updated[index], "content": joined}
+        return updated
+    return [*updated, {"role": "user", "content": cleaned}]
+
+
+def _attach_runtime_skill_guidance(
+    messages: list[dict[str, Any]],
+    *,
+    runtime_obj: Any,
+    message: str,
+    workspace_id: str,
+    profile: UserProfile | None,
+    coach_context: dict[str, Any] | None,
+) -> list[dict[str, Any]]:
+    skill_guidance = ""
+    try:
+        from ...skills.runtime import (
+            build_skill_guidance_block,
+            extract_custom_skills,
+            runtime_skill_registry,
+            select_active_skills,
+        )
+
+        skill_registry = runtime_skill_registry(runtime_obj)
+        custom_skills_ctx = extract_custom_skills(profile=profile, coach_context=coach_context) or None
+        if skill_registry is not None and str(message or "").strip():
+            selected_skills = select_active_skills(
+                skill_registry,
+                str(message),
+                workspace_id=workspace_id,
+                custom_skills=custom_skills_ctx,
+            )
+            skill_guidance = build_skill_guidance_block(
+                selected_skills, workspace_id=workspace_id
+            )
+    except Exception:
+        logger.warning("skill_guidance_selection_failed", exc_info=True)
+    return _append_tail_user_context(messages, skill_guidance)
+
+
 def build_vision_challenge(*args: Any, **kwargs: Any) -> Any:
     ps_mod = _sys.modules.get("app.llm.provider_service")
     fn = getattr(ps_mod, "build_vision_challenge", _real_build_vision_challenge) if ps_mod is not None else _real_build_vision_challenge
@@ -112,11 +170,6 @@ def build_coaching_messages(*args: Any, **kwargs: Any) -> Any:
     ps_mod = _sys.modules.get("app.llm.provider_service")
     fn = getattr(ps_mod, "build_coaching_messages", _real_build_coaching_messages) if ps_mod is not None else _real_build_coaching_messages
     return fn(*args, **kwargs)
-
-
-def _has_passed_current_file_practice_verification(tool_events: list[dict[str, Any]]) -> bool:
-    result = _current_file_practice_verification_result(tool_events)
-    return isinstance(result, dict) and result.get("passed") is True
 
 
 class AgenticExecutionMixin:
@@ -390,42 +443,14 @@ class AgenticExecutionMixin:
         # The guidance block never expands tool authority; usage flows back
         # to memory after the loop completes (record_skill_usage).
         selected_skills: list[Any] = []
-        skill_guidance = ""
-        try:
-            from ...skills.runtime import (
-                build_skill_guidance_block,
-                runtime_skill_registry,
-                select_active_skills,
-            )
-
-            skill_registry = runtime_skill_registry(runtime_obj)
-            coach_defaults_ctx = (coach_context or {}).get("coach_defaults") if coach_context else None
-            custom_skills_ctx = (
-                coach_defaults_ctx.get("custom_skills")
-                if isinstance(coach_defaults_ctx, dict)
-                and isinstance(coach_defaults_ctx.get("custom_skills"), list)
-                else None
-            )
-            if skill_registry is not None and str(message or "").strip():
-                selected_skills = select_active_skills(
-                    skill_registry,
-                    str(message),
-                    workspace_id=workspace_id,
-                    custom_skills=custom_skills_ctx,
-                )
-                skill_guidance = build_skill_guidance_block(
-                    selected_skills, workspace_id=workspace_id
-                )
-        except Exception:
-            logger.warning("skill_guidance_selection_failed", exc_info=True)
-        if skill_guidance:
-            if messages and messages[0].get("role") == "system":
-                messages = [
-                    {**messages[0], "content": f"{messages[0].get('content', '')}\n\n{skill_guidance}"},
-                    *messages[1:],
-                ]
-            else:
-                messages = [{"role": "system", "content": skill_guidance}, *messages]
+        messages = _attach_runtime_skill_guidance(
+            messages,
+            runtime_obj=runtime_obj,
+            message=str(message or ""),
+            workspace_id=workspace_id,
+            profile=profile,
+            coach_context=coach_context,
+        )
         registry = build_default_tool_registry(
             extra_tools=await build_coach_mcp_tools(runtime_obj, workspace_id)
         )
@@ -550,12 +575,6 @@ class AgenticExecutionMixin:
                     result.next_step = None
                     result.resume_thread = None
             if not final_text.strip():
-                guided_recovery = _guided_domain_empty_reply_override(
-                    message,
-                    current_file=current_file,
-                    coach_context=coach_context,
-                    response_language=response_language,
-                )
                 final_text = self._visible_empty_reply_guidance(
                     profile=profile,
                     message=message,
@@ -564,20 +583,9 @@ class AgenticExecutionMixin:
                     answer_mode=answer_mode,
                     coach_context=coach_context,
                 )
-                if isinstance(guided_recovery, dict) and final_text.strip():
+                if final_text.strip():
                     recovered_stop_reason = "empty_response"
                     result.stop_reason = "completed"
-                    result.summary = guided_recovery.get("summary") or result.summary
-                    result.next_step = guided_recovery.get("next_step") or result.next_step
-                    result.teaching_note = (
-                        guided_recovery.get("teaching_note")
-                        or getattr(result, "teaching_note", None)
-                    )
-                    result.resume_thread = _agentic_resume_thread_text(
-                        result.summary,
-                        result.next_step,
-                        response_language=response_language,
-                    )
         recoverable_grounded_stop_reason = (
             _agentic_recoverable_grounded_stop_reason(result.stop_reason)
             if grounded_resource_evidence
@@ -976,42 +984,14 @@ class AgenticExecutionMixin:
         # The guidance block never expands tool authority; usage flows back
         # to memory after the loop completes (record_skill_usage).
         selected_skills: list[Any] = []
-        skill_guidance = ""
-        try:
-            from ...skills.runtime import (
-                build_skill_guidance_block,
-                runtime_skill_registry,
-                select_active_skills,
-            )
-
-            skill_registry = runtime_skill_registry(runtime_obj)
-            coach_defaults_ctx = (coach_context or {}).get("coach_defaults") if coach_context else None
-            custom_skills_ctx = (
-                coach_defaults_ctx.get("custom_skills")
-                if isinstance(coach_defaults_ctx, dict)
-                and isinstance(coach_defaults_ctx.get("custom_skills"), list)
-                else None
-            )
-            if skill_registry is not None and str(message or "").strip():
-                selected_skills = select_active_skills(
-                    skill_registry,
-                    str(message),
-                    workspace_id=workspace_id,
-                    custom_skills=custom_skills_ctx,
-                )
-                skill_guidance = build_skill_guidance_block(
-                    selected_skills, workspace_id=workspace_id
-                )
-        except Exception:
-            logger.warning("skill_guidance_selection_failed", exc_info=True)
-        if skill_guidance:
-            if messages and messages[0].get("role") == "system":
-                messages = [
-                    {**messages[0], "content": f"{messages[0].get('content', '')}\n\n{skill_guidance}"},
-                    *messages[1:],
-                ]
-            else:
-                messages = [{"role": "system", "content": skill_guidance}, *messages]
+        messages = _attach_runtime_skill_guidance(
+            messages,
+            runtime_obj=runtime_obj,
+            message=str(message or ""),
+            workspace_id=workspace_id,
+            profile=profile,
+            coach_context=coach_context,
+        )
         registry = build_default_tool_registry(
             extra_tools=await build_coach_mcp_tools(runtime_obj, workspace_id)
         )
@@ -1480,37 +1460,6 @@ class AgenticExecutionMixin:
             return final_event
         if needs_grounded_stop_recovery:
             return final_event
-        guided_recovery = _guided_domain_empty_reply_override(
-            message,
-            current_file=current_file,
-            coach_context=coach_context,
-            response_language=response_language,
-        )
-        if isinstance(guided_recovery, dict):
-            guided_reply = _guided_domain_empty_reply(
-                message,
-                current_file=current_file,
-                coach_context=coach_context,
-                response_language=response_language,
-            )
-            if guided_reply.strip():
-                summary = guided_recovery.get("summary") or final_event.get("summary")
-                next_step = guided_recovery.get("next_step") or final_event.get("next_step")
-                final_event["content"] = guided_reply
-                final_event["stop_reason"] = "completed"
-                final_event["recovered_stop_reason"] = (
-                    "coach_finalize"
-                    if needs_finalize_visible_reply_recovery
-                    else "empty_response"
-                )
-                final_event["summary"] = summary
-                final_event["next_step"] = next_step
-                final_event["teaching_note"] = guided_recovery.get("teaching_note")
-                final_event["resume_thread"] = _agentic_resume_thread_text(
-                    str(summary or "").strip(),
-                    str(next_step or "").strip(),
-                    response_language=response_language,
-                )
         return final_event
 
     @staticmethod

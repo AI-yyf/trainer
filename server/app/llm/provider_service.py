@@ -8,7 +8,7 @@ import re
 import weakref
 from contextvars import ContextVar
 from importlib import import_module
-from typing import Any
+from typing import Any, cast
 from urllib.parse import quote, urlsplit
 
 import httpx
@@ -25,28 +25,12 @@ from ..core.models import (
 from .agent_tool_context import (
     _build_agent_tool_context_extra,
 )
-from .coaching_first_turn import (
-    _compact_first_turn_reply,
-    _first_turn_concrete_followthrough,
-    _first_turn_guided_lane,
-    _first_turn_lane_continuity_note,
-    _first_turn_lane_next_step,
-    _fresh_lane_comparison_requested,
-    _resolve_first_turn_guided_lane,
-    _should_offer_generic_first_turn_lane_prompt,
-)
 from .coaching_patches import (
-    _build_empty_reply_override,
-    _compose_principle_followthrough_patch,
-    _guided_domain_empty_reply_override,
     _maybe_auto_verify_practice_current_file,
     _normalize_visible_resume_thread_text,
-    _structured_view_visible_reply_needs_repair,
 )
 from .coaching_recovery import (
-    _GUIDED_DOMAIN_SCENARIOS,
     _agentic_resume_thread_text,
-    _build_active_view_recovery_override,
     _build_provider_error_recovery_override,
     _build_timeout_recovery_override,
     _coaching_active_view_name,
@@ -62,13 +46,10 @@ from .coaching_replies import (
     _clean_provider_failure_summary,
     _current_file_practice_verification_result,
     _extract_next_step_hint_text,
-    _fresh_lane_marker_map,
     _prefer_structured_next_step,
-    _reply_has_guided_lane_signal,
     _sanitize_agentic_continuity_text,
     _stream_holdback_chars,
     _streamable_visible_prefix,
-    _strip_fresh_lane_cross_lane_carryover,
     _strip_internal_coach_meta,
     preserve_streamed_reply_prefix,
 )
@@ -76,22 +57,6 @@ from .coaching_reply_drafts import (
     _agent_loop_max_steps,
     _agent_result_visible_text,
     _agentic_has_grounded_resource_evidence,
-    _append_unique_paragraphs,
-    _clean_provider_service_error_reply,
-    _clean_provider_service_missing_api_key_reply,
-    _clean_provider_service_onboarding_reply,
-    _compose_recalled_memory_patch,
-    _compose_review_tightening_patch,
-    _compose_success_signal_patch,
-    _fresh_lane_reanchor_reply,
-    _guided_domain_empty_reply,
-    _provider_service_error_reply,
-    _provider_service_missing_api_key_reply,
-    _provider_service_onboarding_reply,
-    _reanchor_visible_reply_to_current_request,
-    _reply_needs_first_turn_reframe,
-    _should_preserve_visible_reply,
-    _strip_generic_lane_prompt_artifacts,
 )
 from .harness import estimate_tokens, extract_provider_usage
 from .library_practice import (
@@ -216,6 +181,7 @@ from .provider.text import (
 )
 from .provider.thinking import (
     DEFAULT_POLICY,
+    ThinkingPolicy,
     apply_thinking_policy,
     chat_parameter_repairs,
     clamp_anthropic_thinking_budget,
@@ -1015,7 +981,7 @@ class ProviderService(
                 request_payload = self._apply_request_defaults(
                     {
                         "model": candidate,
-                        "messages": prepared_messages,  # type: ignore[arg-type]
+                        "messages": cast(Any, prepared_messages),
                         "temperature": temperature,
                         "max_tokens": effective_max_tokens,
                         "stream": stream,
@@ -1610,13 +1576,14 @@ class ProviderService(
         """
         if declared_thinking(payload) == "enabled" and policy != "enabled":
             return None
-        candidate = apply_thinking_policy(payload, policy)  # type: ignore[arg-type]
+        resolved_policy = cast(ThinkingPolicy, policy)
+        candidate = apply_thinking_policy(payload, resolved_policy)
         if candidate.get("thinking") == payload.get("thinking") and (
             candidate.get("extra_body") or {}
         ) == (payload.get("extra_body") or {}):
             return None
         if provider is not None:
-            remember_policy(provider, policy)  # type: ignore[arg-type]
+            remember_policy(provider, resolved_policy)
         return candidate
 
     def _thinking_scope(self, provider: ProviderConfig | None) -> ProviderConfig | None:
@@ -1697,36 +1664,9 @@ class ProviderService(
 
 
 ProviderService.coaching_reply_stream = _provider_service_coaching_reply_stream
-ProviderService._onboarding_reply = _clean_provider_service_onboarding_reply
-ProviderService._missing_api_key_reply = _clean_provider_service_missing_api_key_reply
 ProviderService.provider_failure_summary = _clean_provider_failure_summary
 ProviderService.provider_failure_next_step = _clean_provider_failure_next_step
 ProviderService.provider_failure_reply = _clean_provider_failure_reply
-
-
-def _safe_provider_service_error_reply(
-    self,
-    exc: Exception,
-    response_language: str | None = None,
-) -> str:
-    runtime_category = str(getattr(exc, "provider_error_category", "") or "").strip()
-    if runtime_category:
-        # The service answered and the reply itself fell short (cut off,
-        # empty, hidden reasoning only): say so, instead of sending the
-        # learner off to check a connection that is working.
-        return self.provider_failure_reply(
-            runtime_category,
-            redact_provider_error(exc, api_key=self._api_key),
-            response_language,
-        )
-    if _prefers_chinese(response_language):
-        return "这次没能连上模型服务。请在设置里检查服务地址、模型和 API 密钥后再试一次。"
-    return (
-        "I could not reach the model service for this reply. Check the provider address, model, and API key in Settings, then try again."
-    )
-
-
-ProviderService._error_reply = _safe_provider_service_error_reply
 
 
 __all__ = [
@@ -1748,23 +1688,9 @@ __all__ = [
     'ProviderTestResponse',
     'UserProfile',
     '_build_agent_tool_context_extra',
-    '_compact_first_turn_reply',
-    '_first_turn_concrete_followthrough',
-    '_first_turn_guided_lane',
-    '_first_turn_lane_continuity_note',
-    '_first_turn_lane_next_step',
-    '_fresh_lane_comparison_requested',
-    '_resolve_first_turn_guided_lane',
-    '_should_offer_generic_first_turn_lane_prompt',
-    '_build_empty_reply_override',
-    '_compose_principle_followthrough_patch',
-    '_guided_domain_empty_reply_override',
     '_maybe_auto_verify_practice_current_file',
     '_normalize_visible_resume_thread_text',
-    '_structured_view_visible_reply_needs_repair',
-    '_GUIDED_DOMAIN_SCENARIOS',
     '_agentic_resume_thread_text',
-    '_build_active_view_recovery_override',
     '_build_provider_error_recovery_override',
     '_build_timeout_recovery_override',
     '_coaching_active_view_name',
@@ -1778,34 +1704,15 @@ __all__ = [
     '_clean_provider_failure_summary',
     '_current_file_practice_verification_result',
     '_extract_next_step_hint_text',
-    '_fresh_lane_marker_map',
     '_prefer_structured_next_step',
-    '_reply_has_guided_lane_signal',
     '_sanitize_agentic_continuity_text',
     '_stream_holdback_chars',
     '_streamable_visible_prefix',
-    '_strip_fresh_lane_cross_lane_carryover',
     '_strip_internal_coach_meta',
     'preserve_streamed_reply_prefix',
     '_agent_loop_max_steps',
     '_agent_result_visible_text',
     '_agentic_has_grounded_resource_evidence',
-    '_append_unique_paragraphs',
-    '_clean_provider_service_error_reply',
-    '_clean_provider_service_missing_api_key_reply',
-    '_clean_provider_service_onboarding_reply',
-    '_compose_recalled_memory_patch',
-    '_compose_review_tightening_patch',
-    '_compose_success_signal_patch',
-    '_fresh_lane_reanchor_reply',
-    '_guided_domain_empty_reply',
-    '_provider_service_error_reply',
-    '_provider_service_missing_api_key_reply',
-    '_provider_service_onboarding_reply',
-    '_reanchor_visible_reply_to_current_request',
-    '_reply_needs_first_turn_reframe',
-    '_should_preserve_visible_reply',
-    '_strip_generic_lane_prompt_artifacts',
     'estimate_tokens',
     'extract_provider_usage',
     'build_library_practice',

@@ -60,6 +60,7 @@ from .harness import (
     mark_steering_unread,
     prepare_next_turn,
     prune_older_tool_results,
+    schedule_memory_extraction_hook,
     split_tool_result_channels,
     tools_are_read_only,
     truncated_tool_failure,
@@ -888,6 +889,14 @@ class CoachAgentLoop:
                     "next_step": next_step,
                     "stop_reason": "completed",
                 }
+                schedule_memory_extraction_hook(
+                    messages=history,
+                    extra=self._extra(),
+                    runtime=self.context.runtime,
+                    workspace_id=self.context.workspace_id,
+                    session_id=self.context.session_id or "",
+                    reason="milestone",
+                )
                 return
 
             tool_calls_signature = _tool_calls_signature(tool_calls)
@@ -1429,13 +1438,6 @@ def _assistant_message(
     if provider_reasoning:
         message["_provider_reasoning"] = dict(provider_reasoning)
     return message
-
-
-def _truncate_tool_payload(content_text: str, *, limit: int) -> str:
-    text = str(content_text or "")
-    if len(text) <= limit:
-        return text
-    return text[: max(0, limit)] + "\n…[truncated]"
 
 
 def _tool_message(call_id: str, name: str, result: Any) -> dict[str, Any]:

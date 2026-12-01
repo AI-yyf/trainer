@@ -49,6 +49,9 @@ from .prompt_domains.messages_and_turn_signals import (
     _nested_get as _nested_get,
 )
 from .prompt_domains.messages_and_turn_signals import (
+    build_stable_cognition_layer as build_stable_cognition_layer,
+)
+from .prompt_domains.messages_and_turn_signals import (
     build_static_coaching_prefix as build_static_coaching_prefix,
 )
 from .prompt_domains.messages_and_turn_signals import (
@@ -79,6 +82,9 @@ from .prompt_domains.scenario_and_context_blocks import (
     build_coaching_system_prompt as build_coaching_system_prompt,
 )
 from .prompt_domains.scenario_and_context_blocks import (
+    build_turn_dynamic_tail as build_turn_dynamic_tail,
+)
+from .prompt_domains.scenario_and_context_blocks import (
     extract_coaching_context as extract_coaching_context,
 )
 from .prompt_domains.templates_and_system import (
@@ -101,6 +107,9 @@ from .prompt_domains.templates_and_system import (
 )
 from .prompt_domains.templates_and_system import (
     DEFAULT_COACHING_HISTORY_TOKEN_BUDGET as DEFAULT_COACHING_HISTORY_TOKEN_BUDGET,
+)
+from .prompt_domains.templates_and_system import (
+    DEFAULT_COACHING_SOUL as DEFAULT_COACHING_SOUL,
 )
 from .prompt_domains.templates_and_system import (
     MINIMAL_COACHING_SYSTEM_TEMPLATE as MINIMAL_COACHING_SYSTEM_TEMPLATE,
@@ -145,12 +154,6 @@ from .prompt_domains.templates_and_system import (
     _build_resource_composer_boundary as _build_resource_composer_boundary,
 )
 from .prompt_domains.templates_and_system import (
-    _build_state_driven_teaching_block as _build_state_driven_teaching_block,
-)
-from .prompt_domains.templates_and_system import (
-    _build_tone_adaptation_block as _build_tone_adaptation_block,
-)
-from .prompt_domains.templates_and_system import (
     _coaching_history_token_units as _coaching_history_token_units,
 )
 from .prompt_domains.templates_and_system import (
@@ -184,9 +187,6 @@ from .prompt_domains.templates_and_system import (
     _growth_loop_honesty_block as _growth_loop_honesty_block,
 )
 from .prompt_domains.templates_and_system import (
-    _guided_mode_requirements as _guided_mode_requirements,
-)
-from .prompt_domains.templates_and_system import (
     _is_rethinkfun_lecture_request as _is_rethinkfun_lecture_request,
 )
 from .prompt_domains.templates_and_system import (
@@ -196,16 +196,10 @@ from .prompt_domains.templates_and_system import (
     _message_explicitly_requests_resource_search as _message_explicitly_requests_resource_search,
 )
 from .prompt_domains.templates_and_system import (
-    _pedagogy_mode_instruction as _pedagogy_mode_instruction,
-)
-from .prompt_domains.templates_and_system import (
     _prioritize_current_request_context as _prioritize_current_request_context,
 )
 from .prompt_domains.templates_and_system import (
     _prompt_visible_teaching_mode as _prompt_visible_teaching_mode,
-)
-from .prompt_domains.templates_and_system import (
-    _resolve_pedagogy_mode as _resolve_pedagogy_mode,
 )
 from .prompt_domains.templates_and_system import (
     _resource_composer_focus as _resource_composer_focus,
@@ -239,6 +233,9 @@ from .prompt_domains.templates_and_system import (
 )
 from .prompt_domains.templates_and_system import (
     learner_signal_label as learner_signal_label,
+)
+from .prompt_domains.templates_and_system import (
+    load_soul_markdown as load_soul_markdown,
 )
 from .prompt_domains.templates_and_system import (
     normalize_answer_policy as normalize_answer_policy,

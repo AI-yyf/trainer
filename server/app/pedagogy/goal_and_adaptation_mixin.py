@@ -10,7 +10,6 @@ from ..core.models import (
     TeachingKnowledgeAsset,
     TurnRequest,
     UserProfile,
-    WorkspaceUnderstandingSnapshot,
 )
 from .principle_explainer import PrincipleNote
 from .project_adaptation_coach import ProjectAdaptationGuide
@@ -20,201 +19,13 @@ from .service_types import (
     AdaptiveCoachingBias,
     ImplementationGuide,
     LearnerState,
-    PedagogyArtifacts,
     TeachingDecision,
 )
 
 
 class GoalAndAdaptationMixin:
     if TYPE_CHECKING:
-        _introduces_new_idea: Any
         _project_source_scout: Any
-        _rejects_broad_plan: Any
-        _requests_concrete_next_step: Any
-        _requests_diagnosis: Any
-        _requests_idea_implementation: Any
-        _requests_language_coaching: Any
-        _requests_project_idea_mining: Any
-
-    def _classify_scenario(
-        self,
-        *,
-        request: TurnRequest,
-        memory_snapshot: MemorySnapshot | None,
-        profile: UserProfile | None,
-    ) -> tuple[str, str, list[str]]:
-        message = request.message.lower()
-        focus_area = request.focus_area or ""
-        evidence: list[str] = []
-        rejects_broad_plan = self._rejects_broad_plan(request.message)
-        language_coaching = self._requests_language_coaching(request.message)
-        idea_implementation_request = self._requests_idea_implementation(request.message)
-        project_idea_request = self._requests_project_idea_mining(request.message)
-
-        if self._requests_diagnosis(request.message):
-            evidence.append("message_requests_diagnosis")
-            return (
-                "review_reflection",
-                focus_area or self._pick_focus(request, memory_snapshot, profile),
-                evidence,
-            )
-
-        if any(
-            token in message
-            for token in ("why", "principle", "mechanism", "tradeoff", "原理", "为什么", "机制", "取舍")
-        ):
-            evidence.append("message_requests_principle")
-            return "principle_explanation", focus_area or self._pick_focus(request, memory_snapshot, profile), evidence
-
-        if language_coaching:
-            evidence.append("message_requests_language_coaching")
-            return "general", focus_area or self._pick_focus(request, memory_snapshot, profile), evidence
-
-        if (
-            idea_implementation_request
-            and rejects_broad_plan
-            and not project_idea_request
-        ):
-            evidence.append("message_requests_idea_implementation")
-            return "idea_implementation", focus_area or self._pick_focus(request, memory_snapshot, profile), evidence
-
-        if any(
-            token in message
-            for token in (
-                "adapt",
-                "migration",
-                "turn this project into",
-                "reshape this project",
-                "refactor this project",
-                "change this project to",
-                "make this project more like",
-                "改造",
-                "改成",
-                "改造成",
-                "迁移",
-                "重构这个项目",
-                "按我的意图改",
-                "按我的心意改造",
-                "变成",
-            )
-        ):
-            evidence.append("message_requests_project_adaptation")
-            return "project_adaptation", focus_area or self._pick_focus(request, memory_snapshot, profile), evidence
-
-        if any(
-            token in message
-            for token in (
-                "find project",
-                "find a repo",
-                "public project source",
-                "source project",
-                "reference repo",
-                "reference repository",
-                "reference project",
-                "training repo",
-                "training repository",
-                "\u516c\u5f00\u9879\u76ee",
-                "\u627e\u9879\u76ee",
-                "\u627e\u4ee3\u7801\u5e93",
-                "\u627e\u53c2\u8003\u5b9e\u73b0",
-                "\u9002\u5408\u8bad\u7ec3\u7684\u9879\u76ee",
-                "公开项目",
-                "找项目",
-                "找代码库",
-                "找参考实现",
-                "适合训练的项目",
-            )
-        ):
-            evidence.append("message_requests_project_sourcing")
-            return "project_sourcing", focus_area or self._pick_focus(request, memory_snapshot, profile), evidence
-
-        if request.intent == "plan" or any(
-            token in message
-            for token in ("plan", "roadmap", "milestone", "cadence", "sequence", "计划", "路线图", "里程碑", "节奏")
-        ):
-            evidence.append("message_requests_planning")
-            return "planning", focus_area or self._pick_focus(request, memory_snapshot, profile), evidence
-
-        if any(
-            token in message
-            for token in (
-                "concept",
-                "teach me",
-                "understand",
-                "what is",
-                "概念",
-                "讲讲",
-                "理解",
-                "是什么意思",
-            )
-        ):
-            evidence.append("message_requests_concept_teaching")
-            return "concept_teaching", focus_area or self._pick_focus(request, memory_snapshot, profile), evidence
-
-        if request.intent == "task" or any(
-            token in message
-            for token in (
-                "challenge",
-                "exercise",
-                "drill",
-                "give me a problem",
-                "题目",
-                "挑战",
-                "练习",
-                "出题",
-            )
-        ):
-            evidence.append("message_requests_engineering_challenge")
-            return "engineering_challenge", focus_area or self._pick_focus(request, memory_snapshot, profile), evidence
-
-        if project_idea_request:
-            evidence.append("message_requests_project_ideas")
-            return "project_idea_mining", focus_area or self._pick_focus(request, memory_snapshot, profile), evidence
-
-        if self._requests_concrete_next_step(request.message, request.current_file):
-            evidence.append("message_requests_concrete_next_step")
-            return "idea_implementation", focus_area or self._pick_focus(request, memory_snapshot, profile), evidence
-
-        if idea_implementation_request and not project_idea_request:
-            evidence.append("message_requests_idea_implementation")
-            return "idea_implementation", focus_area or self._pick_focus(request, memory_snapshot, profile), evidence
-
-        if any(
-            token in message
-            for token in (
-                "implement",
-                "build",
-                "ship",
-                "make this",
-                "i want to build",
-                "i want to make",
-                "i have an idea",
-                "prototype",
-                "实现",
-                "想实现",
-                "做一个",
-                "想做",
-                "想让",
-                "带我做",
-                "怎么开始",
-                "我想把",
-            )
-        ):
-            evidence.append("message_requests_implementation")
-            explicit_new_idea = any(
-                token in message
-                for token in ("i have an idea", "i want to build", "想做", "想实现", "我想把")
-            )
-            resolved_focus = focus_area if explicit_new_idea and not focus_area else (
-                focus_area or self._pick_focus(request, memory_snapshot, profile)
-            )
-            return "idea_implementation", resolved_focus, evidence
-
-        if request.intent == "review":
-            evidence.append("request_intent_review")
-            return "review_reflection", focus_area or self._pick_focus(request, memory_snapshot, profile), evidence
-
-        return "guided", focus_area or self._pick_focus(request, memory_snapshot, profile), evidence
 
     def _pick_focus(
         self,
@@ -222,8 +33,6 @@ class GoalAndAdaptationMixin:
         memory_snapshot: MemorySnapshot | None,
         profile: UserProfile | None,
     ) -> str:
-        if not request.focus_area and self._introduces_new_idea(request.message):
-            return ""
         for candidate in (
             request.focus_area,
             memory_snapshot.current_focus if memory_snapshot else "",
@@ -715,7 +524,7 @@ class GoalAndAdaptationMixin:
         )
         if profile_ready:
             return False
-        if self._requests_concrete_next_step(request.message, request.current_file):
+        if request.current_file is not None and not extracted:
             return False
         if (
             memory_snapshot is not None
@@ -965,22 +774,6 @@ class GoalAndAdaptationMixin:
             if len(token) > 1
         }
 
-    def _asset_strategy_hint(self, asset: TeachingKnowledgeAsset, scenario: str) -> str:
-        summary = asset.summary or asset.title
-        if asset.kind == "implementation_pattern":
-            return f"Reuse the verified pattern '{summary}' instead of inventing a wider path."
-        if asset.kind == "common_pitfall":
-            return f"Keep the learner away from the known pitfall '{summary}'."
-        if asset.kind == "exercise_seed":
-            return f"Use the saved exercise seed '{summary}' to keep the work concrete."
-        if asset.kind == "explanation_recipe":
-            return f"Teach through the saved explanation recipe '{summary}'."
-        return f"Ground the next move in the saved teaching asset '{summary}'."
-
-    def _asset_closing_hint(self, asset: TeachingKnowledgeAsset) -> str:
-        focus = asset.focus_area or asset.title
-        return f"Keep the learner attached to '{focus}' for one more verifiable loop."
-
     def _asset_exercise_constraint(self, asset: TeachingKnowledgeAsset, scenario: str) -> str:
         title = asset.title or asset.summary or "teaching asset"
         summary = asset.summary or asset.title
@@ -995,105 +788,6 @@ class GoalAndAdaptationMixin:
         if scenario in {"concept_teaching", "principle_explanation"}:
             return f"Keep the explanation anchored to the teaching asset '{title}': {summary}."
         return f"Use the teaching asset '{title}': {summary}."
-
-    def _apply_workspace_understanding(
-        self,
-        *,
-        artifacts: PedagogyArtifacts,
-        request: TurnRequest,
-        understanding: WorkspaceUnderstandingSnapshot,
-    ) -> None:
-        if artifacts.implementation_guide is not None:
-            artifacts.implementation_guide.codebase_entry_points = self._merge_unique_text(
-                artifacts.implementation_guide.codebase_entry_points,
-                understanding.entry_points,
-                limit=4,
-            )
-            artifacts.implementation_guide.risk_notes = self._merge_unique_text(
-                artifacts.implementation_guide.risk_notes,
-                understanding.risk_zones,
-                limit=4,
-            )
-            artifacts.implementation_guide.next_steps = self._merge_unique_text(
-                artifacts.implementation_guide.next_steps,
-                understanding.feature_lanes[:1],
-                limit=5,
-            )
-
-        if artifacts.adaptation_guide is not None:
-            artifacts.adaptation_guide.affected_areas = self._merge_unique_text(
-                artifacts.adaptation_guide.affected_areas,
-                understanding.entry_points,
-                limit=4,
-            )
-            artifacts.adaptation_guide.current_constraints = self._merge_unique_text(
-                artifacts.adaptation_guide.current_constraints,
-                understanding.risk_zones[:2],
-                limit=4,
-            )
-            artifacts.adaptation_guide.validation_checkpoints = self._merge_unique_text(
-                artifacts.adaptation_guide.validation_checkpoints,
-                understanding.training_opportunities[:1],
-                limit=4,
-            )
-            if request.current_file is None and understanding.entry_points:
-                artifacts.adaptation_guide.first_migration_step = (
-                    f"Start in {understanding.entry_points[0]} and move the first boundary before widening scope."
-                )
-
-        if artifacts.project_ideas:
-            for index, idea in enumerate(artifacts.project_ideas):
-                if understanding.entry_points and (
-                    not idea.source_area
-                    or idea.source_area == "workspace"
-                    or idea.source_area == "current workflow"
-                ):
-                    idea.source_area = understanding.entry_points[min(index, len(understanding.entry_points) - 1)]
-
-    def _merge_unique_text(
-        self,
-        current: list[str],
-        extra: list[str],
-        *,
-        limit: int,
-    ) -> list[str]:
-        merged: list[str] = []
-        seen: set[str] = set()
-        for value in [*current, *extra]:
-            cleaned = str(value or "").strip()
-            if not cleaned or cleaned in seen:
-                continue
-            seen.add(cleaned)
-            merged.append(cleaned)
-            if len(merged) >= limit:
-                break
-        return merged
-
-    def _review_recovery_focus(
-        self,
-        memory_snapshot: MemorySnapshot | None,
-        focus_area: str,
-        active_focus: str,
-    ) -> str:
-        if memory_snapshot is None:
-            return focus_area or active_focus
-        active_thread_focus = (
-            memory_snapshot.active_thread.focus_area.strip()
-            if memory_snapshot.active_thread is not None and memory_snapshot.active_thread.focus_area
-            else ""
-        )
-        for candidate in (
-            memory_snapshot.due_reviews[0].focus_area if memory_snapshot.due_reviews else "",
-            active_thread_focus,
-            focus_area,
-            active_focus,
-            memory_snapshot.top_weakness,
-            memory_snapshot.due_reviews[0].concept if memory_snapshot.due_reviews else "",
-        ):
-            cleaned = candidate.strip() if isinstance(candidate, str) else ""
-            if cleaned:
-                return cleaned
-        return focus_area or active_focus
 
     @staticmethod
     def _latest_learning_outcome(memory_snapshot: MemorySnapshot | None) -> dict[str, Any] | None:

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
 
 from ...core.models import UserProfile
@@ -21,33 +22,24 @@ from .templates_and_system import (
     _first_learning_outcome_summary,
     _first_project_idea_summary,
     _first_project_source_summary,
-    _guided_mode_requirements,
     _join_clauses,
-    _prompt_visible_teaching_mode,
     _teaching_style_instruction,
     _teaching_style_label,
     active_view_label,
     first_look_recommended_next_from_context,
+    load_soul_markdown,
 )
 
 
 def _build_learner_context_block(context: dict[str, Any]) -> str:
-    scenario = str(context.get("scenario", "idea_implementation"))
-    signal = str(context.get("learner_signal", "steady"))
-    lines: list[str] = [f"- Treat this as `{scenario}` with a `{signal}` learner."]
+    lines: list[str] = []
     active_view = _compact_text(context.get("active_view"), 24)
     if active_view:
-        lines.append(f"- The learner is speaking from {active_view_label(active_view)}.")
+        lines.append(f"- Input surface: {active_view_label(active_view)}.")
 
-    relationship_stage = _compact_text(context.get("relationship_stage"), 48)
-    first_turn_priority = _compact_text(context.get("first_turn_priority"), 120)
     current_focus = _compact_text(context.get("current_focus"), 110)
     continuity_summary = _compact_text(context.get("continuity_summary"), 120)
     thread_clauses: list[str] = []
-    if relationship_stage:
-        thread_clauses.append(f"Relationship stage: {relationship_stage}.")
-    if first_turn_priority:
-        thread_clauses.append(f"First-turn priority: {first_turn_priority}.")
     if current_focus:
         thread_clauses.append(f"Current focus: {current_focus}.")
     if continuity_summary:
@@ -60,46 +52,20 @@ def _build_learner_context_block(context: dict[str, Any]) -> str:
     learner_name = _compact_text(context.get("learner_name"), 40)
     target_project = _compact_text(context.get("target_project"), 96)
     preferred_stack = _compact_text(context.get("preferred_stack"), 96)
-    preferred_rhythm = _compact_text(context.get("preferred_rhythm"), 56)
-    preferred_learning_mode = _compact_text(context.get("preferred_learning_mode"), 56)
-    onboarding_request = _compact_text(context.get("onboarding_request"), 110)
     if learner_name:
         learner_profile_clauses.append(f"Learner name: {learner_name}.")
     if target_project:
         learner_profile_clauses.append(f"Target project: {target_project}.")
     if preferred_stack:
         learner_profile_clauses.append(f"Preferred stack or direction: {preferred_stack}.")
-    if preferred_rhythm:
-        learner_profile_clauses.append(f"Preferred rhythm: {preferred_rhythm}.")
-    if preferred_learning_mode:
-        learner_profile_clauses.append(f"Preferred coaching mode: {preferred_learning_mode}.")
-    if onboarding_request:
-        learner_profile_clauses.append(f"This round mainly wants to move: {onboarding_request}.")
     learner_profile_line = _join_clauses(*learner_profile_clauses)
     if learner_profile_line:
         lines.append(f"- {learner_profile_line}")
 
-    coaching_adaptation = context.get("coaching_adaptation")
-    tone_decision = context.get("tone_decision")
     teaching_decision = context.get("teaching_decision")
     bias_clauses: list[str] = []
     if isinstance(teaching_decision, dict):
-        mode = _prompt_visible_teaching_mode(context)
-        primary_goal = _compact_text(teaching_decision.get("primary_goal"), 110)
-        if mode:
-            bias_clauses.append(f"Teaching mode: {mode}.")
-        if primary_goal:
-            bias_clauses.append(f"Teaching goal: {primary_goal}.")
         _append_depth_clauses(teaching_decision, bias_clauses)
-    if isinstance(coaching_adaptation, dict):
-        adaptation_summary = _compact_text(coaching_adaptation.get("summary"), 140)
-        if adaptation_summary:
-            bias_clauses.append(f"Adaptive bias: {adaptation_summary}.")
-    if isinstance(tone_decision, dict):
-        tone = _compact_text(tone_decision.get("tone"), 32)
-        verbosity = _compact_text(tone_decision.get("verbosity_bias"), 32)
-        if tone or verbosity:
-            bias_clauses.append(f"Tone / verbosity: {tone or 'steady'} / {verbosity or 'medium'}.")
     bias_line = _join_clauses(*bias_clauses)
     if bias_line:
         lines.append(f"- {bias_line}")
@@ -204,79 +170,239 @@ def _language_instruction(response_language: str) -> str:
 
 
 def build_static_coaching_prefix(
-    profile: UserProfile,
+    profile: UserProfile | None = None,
     response_language: str | None = None,
     answer_mode: str | None = None,
     *,
     minimal_context: bool = False,
     use_minimal_template: bool = False,
     agent_loop_enabled: bool = False,
+    soul_markdown: str | None = None,
+    library_root: str | Path | None = None,
 ) -> str:
-    """Build the system prompt shared by a session's turns, ordered for a provider prefix cache.
+    """Tier 1 (Byte 0 Static Prefix): strictly invariant across turns and sessions.
 
-    What never changes within a session comes first — the coaching rules, the request priority, the
-    tool instructions and the reply language — so a provider can reuse it on every call. The learner
-    profile and the per-turn biases follow: the pedagogy service adapts the goal, the teaching style
-    and the answer policy between turns, so material that depends on them must not sit at byte 0.
+    Assembles `<LibraryRoot>/Identity/SOUL.md` (with `DEFAULT_COACHING_SOUL`
+    fallback), minimal hard boundaries, request-priority precedence, optional
+    8-primitive tool instructions, and reply language rules. User profile data
+    belongs in Tier 2 (`build_stable_cognition_layer`), and dynamic turn state
+    belongs in Tier 3 (`build_turn_dynamic_tail`), never here.
     """
-    raw_answer_policy = answer_mode or profile.answer_policy
-    answer_policy = _answer_policy_label(raw_answer_policy)
-    teaching_style = _teaching_style_label(profile.teaching_style)
-    profile_fields = {
-        "goal": profile.long_term_goal or "Not specified",
-        "background": profile.background or "Not specified",
-        "weekly_hours": profile.weekly_hours,
-        "teaching_style": teaching_style,
-        "answer_policy": answer_policy,
-        "target_project": profile.target_project or "Not specified",
-        "libraries": ", ".join(profile.preferred_libraries) if profile.preferred_libraries else "None specified",
-    }
-    template = (
+    _ = (profile, answer_mode, minimal_context)
+    soul_text = load_soul_markdown(library_root=library_root, soul_markdown=soul_markdown)
+    boundaries = (
         MINIMAL_COACHING_SYSTEM_TEMPLATE if use_minimal_template else COACHING_SYSTEM_TEMPLATE
     )
-    prefix = template.format(**profile_fields)
-    if use_minimal_template and str(response_language or "").strip().lower().startswith("zh"):
-        prefix += (
-            "\n- 中文回答严禁使用空洞垫词与套话（“大家都知道”“众所周知”“显然”“其实很简单”"
-            "“换句话说”“接下来我们来看一下”“非常巧妙”“代入即得”“希望对你有帮助”）。\n"
-        )
-    # Session-invariant part.
+    prefix = f"{soul_text}\n\n{boundaries}"
     prefix += (
         "\n\n## Request Priority\n"
-        "- The learner's explicit question, requested format, requested length, and requested directness override generic coaching habits.\n"
-        "- For a factual or conceptual question, answer the question before offering a plan, lane choice, training card, or follow-up.\n"
-        "- Do not add a generic next action when the requested answer is already complete."
+        "- The learner's explicit question, requested format, requested length, and requested directness override background context.\n"
+        "- Answer factual or conceptual questions directly before suggesting follow-ups.\n"
+        "- Do not add unsolicited plans, cards, or exercises to a bounded answer."
     )
     if agent_loop_enabled:
         prefix += _agent_loop_core_instructions()
     if response_language:
         prefix += f"\n\n## Language\n{_language_instruction(response_language)}"
-    # Session- and turn-scoped part.
-    profile_block = MINIMAL_LEARNER_PROFILE_BLOCK if use_minimal_template else LEARNER_PROFILE_BLOCK
-    prefix += "\n\n" + profile_block.format(**profile_fields)
-    prefix += (
-        "\n\n## Teaching Style Bias\n"
-        f"- Active style: {teaching_style}\n"
-        f"- {_teaching_style_instruction(profile.teaching_style)}"
-    )
-    prefix += (
-        "\n\n## Answer Policy Bias\n"
-        f"- Active policy: {answer_policy}\n"
-        f"- {_answer_policy_instruction(raw_answer_policy)}"
-    )
-    if answer_policy == "guided":
-        prefix += f"\n{_guided_mode_requirements(response_language)}"
-    if not minimal_context:
-        prefix += (
-            "\n\n## Teaching Method\n"
-            "- Teach in this order when understanding matters: current state -> gap -> object or boundary -> constraint -> code or API move -> verification -> new state.\n"
-            "- Make concepts feel necessary before naming them.\n"
-            "- Do not start with a definition when the learner first needs the failure mode, pressure, or boundary.\n"
-            "- Every important variable, function, API, or branch should answer: why is it needed now, what does it connect to, and what breaks without it?\n"
-            "- Treat each code block as the implementation of the concepts just built: say which gap it closes and what state it maintains before walking the syntax, and refer each part back to the concept it realizes.\n"
-            "- Every 2-3 new ideas, briefly recycle the state so the learner knows what is already known, what is still missing, and what proof comes next."
-        )
     return prefix
+
+
+def _read_attr_or_key(source: Any, *names: str) -> Any:
+    if source is None:
+        return None
+    if isinstance(source, dict):
+        for name in names:
+            if name in source and source[name] not in (None, ""):
+                return source[name]
+        return None
+    for name in names:
+        val = getattr(source, name, None)
+        if val not in (None, ""):
+            return val
+    return None
+
+
+def _format_goal_summary(raw_goal: Any) -> str:
+    if isinstance(raw_goal, (list, tuple)):
+        parts = [str(item).strip() for item in raw_goal if str(item).strip()]
+        return "; ".join(parts[:4])
+    return str(raw_goal or "").strip()
+
+
+def _extract_maturity_tier(raw_maturity: Any) -> str:
+    if raw_maturity is None:
+        return ""
+    if isinstance(raw_maturity, str):
+        tier = raw_maturity.strip().lower()
+    elif isinstance(raw_maturity, dict):
+        tier = str(raw_maturity.get("tier") or raw_maturity.get("stage") or "").strip().lower()
+    else:
+        tier_attr = getattr(raw_maturity, "tier", None)
+        tier = tier_attr.strip().lower() if isinstance(tier_attr, str) else ""
+    return tier if tier in {"new", "familiar", "long_term"} else ""
+
+
+def build_stable_cognition_layer(
+    profile: UserProfile | None,
+    *,
+    answer_mode: str | None = None,
+    coach_context: dict[str, Any] | None = None,
+    minimal_context: bool = False,
+    use_minimal_template: bool = False,
+) -> str:
+    """Tier 2: stable user cognition appended right after Tier 1 inside messages[0].
+
+    Carries compact GlobalUserProfile / UserProfile summary, `learner_instructions`
+    ("how to coach me"), confirmed/active `cognitive_habit` / `teaching_insight`
+    entries, and `user_relationship_maturity`. Strictly free of per-turn
+    diagnostics, recalled memory snippets, active thread, or turn-decision flags.
+    """
+    _ = minimal_context
+    ctx = coach_context if isinstance(coach_context, dict) else {}
+    global_profile = ctx.get("global_user_profile") or ctx.get("globalUserProfile")
+
+    raw_goals = _read_attr_or_key(
+        global_profile,
+        "long_term_goals",
+        "longTermGoals",
+        "long_term_goal",
+        "longTermGoal",
+        "learning_goal",
+        "goal",
+    )
+    goal = _format_goal_summary(raw_goals) or _format_goal_summary(
+        _read_attr_or_key(profile, "long_term_goals", "long_term_goal", "longTermGoal")
+    ) or "Not specified"
+    background = str(
+        _read_attr_or_key(global_profile, "background", "technical_background")
+        or _read_attr_or_key(profile, "background")
+        or "Not specified"
+    ).strip()
+    weekly_hours = _read_attr_or_key(global_profile, "weekly_hours", "weeklyHours")
+    if weekly_hours is None:
+        weekly_hours = _read_attr_or_key(profile, "weekly_hours")
+    if weekly_hours is None:
+        weekly_hours = 0
+    raw_teaching_style = str(
+        _read_attr_or_key(global_profile, "teaching_style", "teachingStyle")
+        or _read_attr_or_key(profile, "teaching_style")
+        or "guided"
+    ).strip()
+    raw_answer_policy = str(
+        answer_mode
+        or _read_attr_or_key(global_profile, "answer_policy", "answerPolicy")
+        or _read_attr_or_key(profile, "answer_policy")
+        or "guided"
+    ).strip()
+    target_project = str(
+        _read_attr_or_key(global_profile, "target_project", "targetProject")
+        or _read_attr_or_key(profile, "target_project")
+        or "Not specified"
+    ).strip()
+    raw_libs = (
+        _read_attr_or_key(global_profile, "preferred_libraries", "preferredLibraries")
+        or _read_attr_or_key(profile, "preferred_libraries")
+    )
+    libraries = (
+        ", ".join(str(item).strip() for item in raw_libs if str(item).strip())
+        if isinstance(raw_libs, list) and raw_libs
+        else "None specified"
+    )
+
+    learner_name = str(_read_attr_or_key(global_profile, "name") or "").strip()
+    profile_block = MINIMAL_LEARNER_PROFILE_BLOCK if use_minimal_template else LEARNER_PROFILE_BLOCK
+    rendered_profile = profile_block.format(
+        goal=goal,
+        background=background,
+        weekly_hours=weekly_hours,
+        teaching_style=_teaching_style_label(raw_teaching_style),
+        answer_policy=_answer_policy_label(raw_answer_policy),
+        target_project=target_project,
+        libraries=libraries,
+    )
+    if learner_name:
+        rendered_profile = f"{rendered_profile}\n- Name: {_compact_text(learner_name, 64)}"
+
+    sections: list[str] = [
+        rendered_profile,
+        (
+            "## Coaching Preferences\n"
+            f"- Teaching style ({_teaching_style_label(raw_teaching_style)}): {_teaching_style_instruction(raw_teaching_style)}\n"
+            f"- Answer policy ({_answer_policy_label(raw_answer_policy)}): {_answer_policy_instruction(raw_answer_policy)}"
+        ),
+    ]
+
+    learner_instructions = str(
+        ctx.get("learner_instructions")
+        or ctx.get("learnerInstructions")
+        or _read_attr_or_key(global_profile, "learner_instructions", "learnerInstructions")
+        or _read_attr_or_key(profile, "learner_instructions", "learnerInstructions")
+        or ""
+    ).strip()
+    if learner_instructions:
+        sections.append(
+            f"## How To Coach Me (Learner Instructions)\n{_compact_text(learner_instructions, 600)}"
+        )
+
+    habit_lines: list[str] = []
+    seen_habits: set[str] = set()
+    for raw_list in (
+        ctx.get("confirmed_habits"),
+        ctx.get("confirmedHabits"),
+        ctx.get("teaching_insights"),
+        ctx.get("teachingInsights"),
+        ctx.get("confirmed_cognition_items"),
+        _read_attr_or_key(global_profile, "confirmed_habits", "teaching_insights"),
+    ):
+        if not isinstance(raw_list, list):
+            continue
+        for entry in raw_list:
+            if isinstance(entry, dict):
+                status = str(entry.get("status") or "active").strip().lower()
+                if status in {"superseded", "deleted", "rejected", "archived"}:
+                    continue
+                kind = str(entry.get("kind") or "cognitive_habit").strip()
+                title = str(entry.get("title") or "").strip()
+                content = str(entry.get("content") or entry.get("summary") or "").strip()
+            else:
+                raw_status = getattr(entry, "status", "active")
+                status = raw_status.strip().lower() if isinstance(raw_status, str) else "active"
+                if status in {"superseded", "deleted", "rejected", "archived"}:
+                    continue
+                raw_kind = getattr(entry, "kind", "")
+                kind = raw_kind.strip() if isinstance(raw_kind, str) else ""
+                raw_title = getattr(entry, "title", "")
+                title = raw_title.strip() if isinstance(raw_title, str) else ""
+                raw_content = getattr(entry, "content", "") or getattr(entry, "summary", "")
+                content = raw_content.strip() if isinstance(raw_content, str) else ""
+                if not (title or content) and isinstance(entry, str):
+                    content = entry.strip()
+            text = (
+                f"{title}: {content}"
+                if (title and content and title not in content)
+                else (content or title)
+            )
+            label = f"[{kind}] {text}" if (kind and text) else text
+            compact_label = _compact_text(label, 200)
+            if compact_label and compact_label not in seen_habits:
+                seen_habits.add(compact_label)
+                habit_lines.append(f"- {compact_label}")
+                if len(habit_lines) >= 8:
+                    break
+        if len(habit_lines) >= 8:
+            break
+    if habit_lines:
+        sections.append("## Confirmed Cognitive Habits & Teaching Insights\n" + "\n".join(habit_lines))
+
+    maturity = _extract_maturity_tier(
+        ctx.get("user_relationship_maturity")
+        or ctx.get("userRelationshipMaturity")
+        or _read_attr_or_key(global_profile, "relationship_maturity", "user_relationship_maturity")
+    )
+    if maturity:
+        sections.append(f"## Relationship Maturity\n- Stage: {maturity}")
+
+    return "\n\n".join(part for part in sections if part.strip())
 
 
 def _library_analysis_system_prompt(

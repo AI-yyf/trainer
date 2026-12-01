@@ -10,7 +10,8 @@ import asyncio
 import contextlib
 import os
 import signal
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
+from pathlib import PurePosixPath
 
 EXEC_READ_CHUNK_BYTES = 64 * 1024
 # A stream is cut off (and its process group stopped) once it overruns the
@@ -19,6 +20,37 @@ EXEC_OVERFLOW_FACTOR = 8
 # How long to wait for a killed group's pipes to close. A child that left the
 # group keeps them open, so this wait must be bounded.
 EXEC_DRAIN_SECONDS = 2.0
+
+PROTECTED_LIBRARY_SUBPATHS: tuple[str, ...] = (
+    "Identity",
+    ".trainer/runtime",
+    ".trainer-runtime",
+)
+PROTECTED_LIBRARY_READ_DENY_SUBPATHS: tuple[str, ...] = (
+    ".trainer/runtime",
+    ".trainer-runtime",
+)
+
+
+def protected_library_relpath_reason(raw_path: str | None) -> str | None:
+    """Return a rejection reason if a library-relative path targets protected storage."""
+    normalized = str(raw_path or "").strip().replace("\\", "/")
+    if not normalized:
+        return None
+    parts = [
+        part.casefold()
+        for part in PurePosixPath(normalized).parts
+        if part not in {"", "."}
+    ]
+    if not parts:
+        return None
+    if parts[0] == "identity":
+        return "Identity/ holds coach identity configuration and is read-only to library tools."
+    if (len(parts) >= 2 and parts[0] == ".trainer" and parts[1] == "runtime") or (
+        parts[0] == ".trainer-runtime"
+    ):
+        return ".trainer/runtime is protected sidecar storage and cannot be accessed or modified."
+    return None
 
 
 # Host helpers that do their work through system daemons. The Seatbelt network
@@ -116,3 +148,12 @@ async def collect_process_output(
 
 def sbpl_deny_process_exec(paths: tuple[str, ...]) -> str:
     return "(deny process-exec {})".format(" ".join(f'(literal "{path}")' for path in paths))
+
+
+def sbpl_deny_file_write_subpaths(escaped_subpaths: Iterable[str]) -> str:
+    return "(deny file-write* {})".format(" ".join(f'(subpath "{path}")' for path in escaped_subpaths))
+
+
+def sbpl_deny_file_read_subpaths(escaped_subpaths: Iterable[str]) -> str:
+    return "(deny file-read* {})".format(" ".join(f'(subpath "{path}")' for path in escaped_subpaths))
+

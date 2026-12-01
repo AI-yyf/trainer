@@ -8,11 +8,13 @@ learner-pressure / streak / resume-hint annotations.
 from __future__ import annotations
 
 from typing import Any
+from urllib.parse import urlsplit
 
 from ..core.models import ProviderConfig
-from .coaching_patches import _compatibility_intake_is_tool_free
+from ..skills.runtime import extract_custom_skills
 from .prompts import normalize_answer_policy
 from .provider.redaction import _compact_text
+from .provider_protocols import normalize_provider_protocol
 
 _FORMAL_PLAN_TOOLS = (
     "learning_inspect",
@@ -21,6 +23,45 @@ _FORMAL_PLAN_TOOLS = (
     "library_read",
     "web_fetch",
 )
+
+
+def _compatibility_intake_is_tool_free(
+    *,
+    provider_config: ProviderConfig | None,
+    coach_context: dict[str, Any] | None,
+    attachment_delivery: dict[str, Any],
+    current_file: dict[str, object] | None,
+) -> bool:
+    if provider_config is None or not isinstance(coach_context, dict):
+        return False
+    if normalize_provider_protocol(getattr(provider_config, "protocol", None)) != "anthropic_messages":
+        return False
+    hostname = (urlsplit(str(getattr(provider_config, "base_url", "") or "")).hostname or "").lower()
+    if hostname.endswith("anthropic.com"):
+        return False
+    if str(coach_context.get("relationship_stage") or "").strip() != "intake":
+        return False
+    if not str(coach_context.get("first_turn_priority") or "").startswith(
+        "orient, reassure, clarify learner goal"
+    ):
+        return False
+    if str(coach_context.get("scenario") or "").strip() not in {
+        "remote_workspace",
+        "debug_loop",
+        "function_guidance",
+    }:
+        return False
+    if current_file or attachment_delivery.get("attachments_present"):
+        return False
+    if coach_context.get("auto_resource_lookup") is True:
+        return False
+    if any(
+        isinstance(coach_context.get(key), list) and coach_context[key]
+        for key in ("resource_fragments", "requested_resources")
+    ):
+        return False
+    active_view = str(coach_context.get("active_view") or "").strip().lower()
+    return active_view in {"", "coach"}
 
 
 #: A nudge ("然后呢？", "下一步？", "这样对吗？") is at most this many characters. Longer messages
@@ -247,12 +288,9 @@ def _build_agent_tool_context_extra(
             from .harness import DEFAULT_CONTEXT_WINDOW_TOKENS
 
             extra["context_window_tokens"] = DEFAULT_CONTEXT_WINDOW_TOKENS
-    if isinstance(coach_context, dict):
-        coach_defaults = coach_context.get("coach_defaults")
-        if isinstance(coach_defaults, dict):
-            raw_custom_skills = coach_defaults.get("custom_skills") or coach_defaults.get("customSkills")
-            if isinstance(raw_custom_skills, list):
-                extra["custom_skills"] = list(raw_custom_skills)
+    custom_skills_list = extract_custom_skills(coach_context=coach_context)
+    if custom_skills_list:
+        extra["custom_skills"] = custom_skills_list
     resolved_learner_message = learner_message
     if not isinstance(coach_context, dict):
         if isinstance(current_file, dict):
@@ -324,8 +362,15 @@ def _build_agent_tool_context_extra(
         "subject_family",
         # Local-only cooperative cancellation signal for active SSE turns.
         "stream_cancel_event",
+        "workspace_id",
+        "session_id",
+        "memory_extraction_hook",
     ):
         _add_if_present(key, coach_context.get(key))
+
+    runtime_ref = coach_context.get("__runtime__") or coach_context.get("_runtime")
+    if runtime_ref is not None:
+        extra["_runtime"] = runtime_ref
 
     if coach_context.get("formal_plan_mutation") is True:
         extra["formal_plan_mutation"] = True
