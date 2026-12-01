@@ -872,21 +872,20 @@ class LearningOutcomesCoordinator:
                         next_stage = self._memory._drills._preserve_highest_mastery_stage(next_stage, "applied")
                         progress = self._memory._drills._ensure_stage_progress(progress, next_stage)
                         blocked_transfer_reason = (
-                            "Transferable mastery needs a proven source and target project migration."
+                            "Transferable mastery needs explicit cross-project migration evidence."
                         )
                 else:
-                    next_stage = self._memory._drills._preserve_highest_mastery_stage(next_stage, "practiced")
+                    next_stage = self._memory._drills._preserve_highest_mastery_stage(next_stage, "applied")
                     progress = self._memory._drills._ensure_stage_progress(progress, next_stage)
-            elif is_failure:
-                progress = self._memory._drills._ensure_stage_progress(progress, next_stage)
+                    blocked_transfer_reason = ""
             structured.upsert_dependency_mastery(
                 normalized_key,
                 dependency_name=str(current.get("dependency_name") or concept),
                 apis=list(current.get("apis") or []),
                 use_cases=list(current.get("use_cases") or []),
-                scenarios=[scenario] if scenario else list(current.get("scenarios") or []),
-                weakest_points=[normalized_summary] if is_failure and normalized_summary else list(current.get("weakest_points") or []),
-                evidence=[normalized_summary] if normalized_summary else list(current.get("evidence") or []),
+                scenarios=list(current.get("scenarios") or []),
+                weakest_points=list(current.get("weakest_points") or []),
+                evidence=list(current.get("evidence") or [normalized_summary or normalized_outcome]),
                 mastery_stage=next_stage,
                 mastery_stage_progress=progress,
                 latest_transfer_blocked_reason=blocked_transfer_reason,
