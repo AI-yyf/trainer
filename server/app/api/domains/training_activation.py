@@ -50,14 +50,12 @@ from ..router_support import (
 )
 from ..runtime import SessionState
 from .common import (
+    GUIDED_SCENARIO_TRAINING_PACKS,
     build_resume_thread_text,
     message_requests_explicit_explanation_or_example,
     normalize_current_file_payload,
     redact_training_fact_text,
     resource_trust_state,
-)
-from .constants import (
-    GUIDED_SCENARIO_TRAINING_PACKS,
 )
 from .guided_focus import (
     active_thread_scenario_value,

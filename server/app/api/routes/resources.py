@@ -155,6 +155,64 @@ def capture_deep_link(resource_id: str) -> str:
     return f"{DEEP_LINK_PREFIX}{quote(str(resource_id or '').strip(), safe='')}"
 
 
+def _require_safe_resource_id(raw: str) -> str:
+    resource_id = str(raw or "").strip()
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}", resource_id):
+        raise HTTPException(
+            status_code=422,
+            detail="resource_id must be a non-empty safe identifier.",
+        )
+    return resource_id
+
+
+def _payload_workspace_id(runtime: TrainerRuntime, body: dict[str, Any]) -> str:
+    return current_workspace_id(
+        runtime,
+        session_id=str(body.get("session_id") or body.get("sessionId") or "").strip() or None,
+        workspace_id=str(body.get("workspace_id") or body.get("workspaceId") or "").strip() or None,
+    )
+
+
+def _run_asset_op(fn: Callable[[], Any], *, permission_status: int = 403) -> Any:
+    try:
+        return fn()
+    except AssetApprovalRequired as exc:
+        raise HTTPException(
+            status_code=409,
+            detail={"code": "approval_required", "operation": exc.operation},
+        ) from exc
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except PermissionError as exc:
+        raise HTTPException(status_code=permission_status, detail=str(exc)) from exc
+    except AssetLibraryError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+def _run_upload_or_index_op(
+    fn: Callable[[], Any],
+    *,
+    on_error: Callable[[], None] | None = None,
+) -> Any:
+    try:
+        return fn()
+    except KeyError as exc:
+        if on_error is not None:
+            on_error()
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except PermissionError as exc:
+        if on_error is not None:
+            on_error()
+        raise HTTPException(
+            status_code=403,
+            detail="Resource source is outside an authorized workspace or collection.",
+        ) from exc
+    except (FileNotFoundError, IsADirectoryError, ValueError) as exc:
+        if on_error is not None:
+            on_error()
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
 PrepareResearchTurn = Callable[
     [TurnRequest, SessionMessageResponse, str, ProviderService, Callable[[], Awaitable[bool]] | None],
     Awaitable[bool],
@@ -252,57 +310,43 @@ def build_resources_router(runtime: TrainerRuntime) -> tuple[APIRouter, PrepareR
     ) -> dict[str, object]:
         results = list(getattr(response, "results", []) or [])
         filters = getattr(response, "filters", None)
+        filter_keys = (
+            "project_scope", "workspace_id", "project_id", "trust_state",
+            "file_type", "source_type", "kind", "index_state",
+        )
+        str_fields = (
+            "title", "source", "source_type", "summary", "trust_state",
+            "freshness", "file_type", *filter_keys[0:3], "kind", "index_state",
+            "citation_id", "preview_tier", "preview_kind", "match_summary",
+        )
+        opt_str_fields = ("version_id", "content_hash", "collection_path", "collection_root")
+
+        def _hit_dict(item: Any) -> dict[str, object]:
+            rid = str(getattr(item, "resource_id", "") or "")
+            entry: dict[str, object] = {
+                "id": rid,
+                "resource_id": rid,
+                "trust_score": float(getattr(item, "trust_score", 0.0) or 0.0),
+                "location": dict(getattr(item, "location", {}) or {}),
+                "can_inject_training_card": bool(getattr(item, "can_inject_training_card", False)),
+                "rank_score": float(getattr(item, "rank_score", 0.0) or 0.0),
+                "rank_reasons": list(getattr(item, "rank_reasons", []) or []),
+                "matched_fields": list(getattr(item, "matched_fields", []) or []),
+                "updated_at": getattr(item, "updated_at", None),
+            }
+            for k in str_fields:
+                entry[k] = str(getattr(item, k, "") or "")
+            for k in opt_str_fields:
+                entry[k] = str(getattr(item, k, "") or "") or None
+            return entry
+
         return {
             "workspace_id": workspace_id,
             "query": str(getattr(response, "query", "") or ""),
             "total": int(getattr(response, "total", len(results)) or 0),
             "ranking_strategy": str(getattr(response, "ranking_strategy", "lexical_first") or "lexical_first"),
-            "filters": {
-                "project_scope": str(getattr(filters, "project_scope", "") or ""),
-                "workspace_id": str(getattr(filters, "workspace_id", "") or ""),
-                "project_id": str(getattr(filters, "project_id", "") or ""),
-                "trust_state": str(getattr(filters, "trust_state", "") or ""),
-                "file_type": str(getattr(filters, "file_type", "") or ""),
-                "source_type": str(getattr(filters, "source_type", "") or ""),
-                "kind": str(getattr(filters, "kind", "") or ""),
-                "index_state": str(getattr(filters, "index_state", "") or ""),
-            },
-            "hits": [
-                {
-                    "id": str(getattr(item, "resource_id", "") or ""),
-                    "resource_id": str(getattr(item, "resource_id", "") or ""),
-                    "title": str(getattr(item, "title", "") or ""),
-                    "source": str(getattr(item, "source", "") or ""),
-                    "source_type": str(getattr(item, "source_type", "") or ""),
-                    "summary": str(getattr(item, "summary", "") or ""),
-                    "trust_score": float(getattr(item, "trust_score", 0.0) or 0.0),
-                    "trust_state": str(getattr(item, "trust_state", "") or ""),
-                    "freshness": str(getattr(item, "freshness", "") or ""),
-                    "file_type": str(getattr(item, "file_type", "") or ""),
-                    "project_scope": str(getattr(item, "project_scope", "") or ""),
-                    "workspace_id": str(getattr(item, "workspace_id", "") or ""),
-                    "project_id": str(getattr(item, "project_id", "") or ""),
-                    "kind": str(getattr(item, "kind", "") or ""),
-                    "index_state": str(getattr(item, "index_state", "") or ""),
-                    "citation_id": str(getattr(item, "citation_id", "") or ""),
-                    "version_id": str(getattr(item, "version_id", "") or "") or None,
-                    "content_hash": str(getattr(item, "content_hash", "") or "") or None,
-                    "location": dict(getattr(item, "location", {}) or {}),
-                    "can_inject_training_card": bool(getattr(item, "can_inject_training_card", False)),
-                    "preview_tier": str(getattr(item, "preview_tier", "") or ""),
-                    "preview_kind": str(getattr(item, "preview_kind", "") or ""),
-                    "rank_score": float(getattr(item, "rank_score", 0.0) or 0.0),
-                    "rank_reasons": list(getattr(item, "rank_reasons", []) or []),
-                    "matched_fields": list(getattr(item, "matched_fields", []) or []),
-                    "match_summary": str(getattr(item, "match_summary", "") or ""),
-                    "updated_at": getattr(item, "updated_at", None),
-                    # The learner's filing, so the tree groups the hit where the
-                    # resource lives for them and not where its bytes do.
-                    "collection_path": str(getattr(item, "collection_path", "") or "") or None,
-                    "collection_root": str(getattr(item, "collection_root", "") or "") or None,
-                }
-                for item in results
-            ],
+            "filters": {k: str(getattr(filters, k, "") or "") for k in filter_keys},
+            "hits": [_hit_dict(item) for item in results],
         }
 
 
@@ -351,19 +395,11 @@ def build_resources_router(runtime: TrainerRuntime) -> tuple[APIRouter, PrepareR
                 previous = asset_library.get(request.asset_id, include_deleted=True)
             except KeyError:
                 pass
-        try:
-            asset = asset_library.upsert(
+        asset = _run_asset_op(
+            lambda: asset_library.upsert(
                 request.model_copy(update={"project_id": project_id, "context_id": context_id})
             )
-        except AssetApprovalRequired as exc:
-            raise HTTPException(
-                status_code=409,
-                detail={"code": "approval_required", "operation": exc.operation},
-            ) from exc
-        except KeyError as exc:
-            raise HTTPException(status_code=404, detail=str(exc)) from exc
-        except AssetLibraryError as exc:
-            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        )
         refresh_asset_sessions(asset, previous)
         return {"asset": asset_response(asset)}
 
@@ -378,8 +414,8 @@ def build_resources_router(runtime: TrainerRuntime) -> tuple[APIRouter, PrepareR
         limit: int = 50,
     ) -> dict[str, object]:
         resolved_project_id, resolved_context_id = resolve_asset_context_identity(project_id, context_id)
-        try:
-            result = asset_library.list(
+        result = _run_asset_op(
+            lambda: asset_library.list(
                 query=query,
                 scope=scope,
                 asset_type=asset_type,
@@ -388,10 +424,7 @@ def build_resources_router(runtime: TrainerRuntime) -> tuple[APIRouter, PrepareR
                 include_deleted=include_deleted,
                 limit=limit,
             )
-        except KeyError as exc:
-            raise HTTPException(status_code=404, detail=str(exc)) from exc
-        except AssetLibraryError as exc:
-            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        )
         return {
             "items": [asset_response(asset) for asset in result.items],
             "total": result.total,
@@ -405,46 +438,37 @@ def build_resources_router(runtime: TrainerRuntime) -> tuple[APIRouter, PrepareR
         include_deleted: bool = False,
     ) -> dict[str, object]:
         resolved_context_id = require_asset_context_authority(context_id)
-        try:
-            return {"asset": asset_response(asset_library.get(
-                asset_id,
-                context_id=resolved_context_id,
-                include_deleted=include_deleted,
-            ))}
-        except KeyError as exc:
-            raise HTTPException(status_code=404, detail=str(exc)) from exc
-        except PermissionError as exc:
-            raise HTTPException(status_code=403, detail=str(exc)) from exc
+        return {
+            "asset": asset_response(
+                _run_asset_op(
+                    lambda: asset_library.get(
+                        asset_id, context_id=resolved_context_id, include_deleted=include_deleted
+                    )
+                )
+            )
+        }
 
     @router.post("/assets/{asset_id}/links")
     def link_library_asset(asset_id: str, request: LibraryAssetLinkRequest) -> dict[str, object]:
         project_id, context_id = resolve_asset_context_identity(request.project_id, request.context_id)
         assert context_id is not None
-        try:
+
+        def _do_link() -> tuple[LibraryAsset, Any]:
             asset = asset_library.get(asset_id, include_deleted=True)
             link = asset_library.link(
                 asset_id,
                 request.model_copy(update={"project_id": project_id, "context_id": context_id}),
             )
-        except AssetApprovalRequired as exc:
-            raise HTTPException(
-                status_code=409,
-                detail={"code": "approval_required", "operation": exc.operation},
-            ) from exc
-        except KeyError as exc:
-            raise HTTPException(status_code=404, detail=str(exc)) from exc
-        except (AssetLibraryError, PermissionError) as exc:
-            raise HTTPException(status_code=422, detail=str(exc)) from exc
+            return asset, link
+
+        asset, link = _run_asset_op(_do_link, permission_status=422)
         refresh_asset_sessions(asset, context_ids=(link.context_id,))
         return {"link": link.model_dump(by_alias=True, mode="json")}
 
     @router.get("/assets/{asset_id}/links")
     def list_library_asset_links(asset_id: str, context_id: str | None = None) -> dict[str, object]:
         resolved_context_id = require_asset_context_authority(context_id)
-        try:
-            links = asset_library.links(asset_id, context_id=resolved_context_id)
-        except KeyError as exc:
-            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        links = _run_asset_op(lambda: asset_library.links(asset_id, context_id=resolved_context_id))
         return {"items": [link.model_dump(by_alias=True, mode="json") for link in links]}
 
     @router.post("/assets/{asset_id}/archive")
@@ -452,19 +476,12 @@ def build_resources_router(runtime: TrainerRuntime) -> tuple[APIRouter, PrepareR
         asset_id: str,
         request: LibraryAssetLifecycleRequest,
     ) -> dict[str, object]:
-        try:
+        def _archive() -> LibraryAsset:
             existing = asset_library.get(asset_id, include_deleted=True)
             require_asset_context_authority(existing.context_id)
-            asset = asset_library.archive(asset_id, request)
-        except AssetApprovalRequired as exc:
-            raise HTTPException(
-                status_code=409,
-                detail={"code": "approval_required", "operation": exc.operation},
-            ) from exc
-        except KeyError as exc:
-            raise HTTPException(status_code=404, detail=str(exc)) from exc
-        except AssetLibraryError as exc:
-            raise HTTPException(status_code=422, detail=str(exc)) from exc
+            return asset_library.archive(asset_id, request)
+
+        asset = _run_asset_op(_archive)
         refresh_asset_sessions(asset)
         return {"asset": asset_response(asset)}
 
@@ -473,19 +490,12 @@ def build_resources_router(runtime: TrainerRuntime) -> tuple[APIRouter, PrepareR
         asset_id: str,
         request: LibraryAssetLifecycleRequest,
     ) -> dict[str, object]:
-        try:
+        def _restore() -> LibraryAsset:
             existing = asset_library.get(asset_id, include_deleted=True)
             require_asset_context_authority(existing.context_id)
-            asset = asset_library.restore(asset_id, request)
-        except AssetApprovalRequired as exc:
-            raise HTTPException(
-                status_code=409,
-                detail={"code": "approval_required", "operation": exc.operation},
-            ) from exc
-        except KeyError as exc:
-            raise HTTPException(status_code=404, detail=str(exc)) from exc
-        except AssetLibraryError as exc:
-            raise HTTPException(status_code=422, detail=str(exc)) from exc
+            return asset_library.restore(asset_id, request)
+
+        asset = _run_asset_op(_restore)
         refresh_asset_sessions(asset)
         return {"asset": asset_response(asset)}
 
@@ -587,8 +597,7 @@ def build_resources_router(runtime: TrainerRuntime) -> tuple[APIRouter, PrepareR
     def save_research_brief(request: ResearchBriefUpsertRequest) -> dict[str, object]:
         """Persist one research/lesson-prep result as a ``research_brief`` asset."""
         project_id, context_id = resolve_asset_context_identity(request.project_id, request.context_id)
-        brief = validate_brief_sources(request.brief, context_id)
-        brief = link_brief_to_active_plan(brief, context_id)
+        brief = link_brief_to_active_plan(validate_brief_sources(request.brief, context_id), context_id)
         upsert = LibraryAssetUpsertRequest(
             assetId=request.asset_id,
             assetType="research_brief",
@@ -600,17 +609,7 @@ def build_resources_router(runtime: TrainerRuntime) -> tuple[APIRouter, PrepareR
             payload=brief.model_dump(by_alias=True, mode="json"),
             approved=request.approved,
         )
-        try:
-            asset = asset_library.upsert(upsert)
-        except AssetApprovalRequired as exc:
-            raise HTTPException(
-                status_code=409,
-                detail={"code": "approval_required", "operation": exc.operation},
-            ) from exc
-        except KeyError as exc:
-            raise HTTPException(status_code=404, detail=str(exc)) from exc
-        except AssetLibraryError as exc:
-            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        asset = _run_asset_op(lambda: asset_library.upsert(upsert))
         refresh_asset_sessions(asset)
         return research_brief_response(asset)
 
@@ -624,8 +623,8 @@ def build_resources_router(runtime: TrainerRuntime) -> tuple[APIRouter, PrepareR
         limit: int = 50,
     ) -> dict[str, object]:
         resolved_project_id, resolved_context_id = resolve_asset_context_identity(project_id, context_id)
-        try:
-            result = asset_library.list(
+        result = _run_asset_op(
+            lambda: asset_library.list(
                 query=query,
                 scope=scope,
                 asset_type="research_brief",
@@ -634,10 +633,7 @@ def build_resources_router(runtime: TrainerRuntime) -> tuple[APIRouter, PrepareR
                 include_deleted=include_deleted,
                 limit=limit,
             )
-        except KeyError as exc:
-            raise HTTPException(status_code=404, detail=str(exc)) from exc
-        except AssetLibraryError as exc:
-            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        )
         return {
             "items": [research_brief_response(asset) for asset in result.items],
             "total": result.total,
@@ -651,16 +647,11 @@ def build_resources_router(runtime: TrainerRuntime) -> tuple[APIRouter, PrepareR
         include_deleted: bool = False,
     ) -> dict[str, object]:
         resolved_context_id = require_asset_context_authority(context_id)
-        try:
-            asset = asset_library.get(
-                asset_id,
-                context_id=resolved_context_id,
-                include_deleted=include_deleted,
+        asset = _run_asset_op(
+            lambda: asset_library.get(
+                asset_id, context_id=resolved_context_id, include_deleted=include_deleted
             )
-        except KeyError as exc:
-            raise HTTPException(status_code=404, detail=str(exc)) from exc
-        except PermissionError as exc:
-            raise HTTPException(status_code=403, detail=str(exc)) from exc
+        )
         return research_brief_response(asset)
 
     @router.post("/resource/research-brief/draft")
@@ -826,23 +817,26 @@ def build_resources_router(runtime: TrainerRuntime) -> tuple[APIRouter, PrepareR
                 "question": question,
                 "acceptance": _lines(acceptance) if isinstance(acceptance, list) else [],
             })
+        list_fields = (
+            "keyQuestions",
+            "sourceDisagreements",
+            "concepts",
+            "prerequisites",
+            "knowledgeStructure",
+            "teachingOrder",
+            "examples",
+            "misconceptions",
+            "acceptanceCriteria",
+            "openQuestions",
+            "followUpResearch",
+        )
         try:
             brief = ResearchBrief.model_validate({
                 "researchGoal": goal,
-                "keyQuestions": _lines(data.get("keyQuestions")),
                 "findings": findings,
-                "sourceDisagreements": _lines(data.get("sourceDisagreements")),
-                "concepts": _lines(data.get("concepts")),
-                "prerequisites": _lines(data.get("prerequisites")),
-                "knowledgeStructure": _lines(data.get("knowledgeStructure")),
-                "teachingOrder": _lines(data.get("teachingOrder")),
                 "explanationStrategy": str(data.get("explanationStrategy") or "").strip(),
-                "examples": _lines(data.get("examples")),
-                "misconceptions": _lines(data.get("misconceptions")),
                 "checkQuestions": checks,
-                "acceptanceCriteria": _lines(data.get("acceptanceCriteria")),
-                "openQuestions": _lines(data.get("openQuestions")),
-                "followUpResearch": _lines(data.get("followUpResearch")),
+                **{k: _lines(data.get(k)) for k in list_fields},
             })
         except ValidationError as exc:
             raise HTTPException(
@@ -875,15 +869,9 @@ def build_resources_router(runtime: TrainerRuntime) -> tuple[APIRouter, PrepareR
             payload=brief.model_dump(by_alias=True, mode="json"),
             approved=False,
         )
-        try:
-            asset = asset_library.upsert(upsert)
-        except KeyError as exc:
-            raise HTTPException(status_code=404, detail=str(exc)) from exc
-        except AssetLibraryError as exc:
-            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        asset = _run_asset_op(lambda: asset_library.upsert(upsert))
         refresh_asset_sessions(asset)
-        response = research_brief_response(asset)
-        return {**response, "saved": True}
+        return {**research_brief_response(asset), "saved": True}
 
     async def prepare_research_turn(
         request: TurnRequest,
@@ -962,69 +950,77 @@ def build_resources_router(runtime: TrainerRuntime) -> tuple[APIRouter, PrepareR
         metadata["research_preparation"] = {"status": "unavailable"}
         return True
 
-    def record_resource_indexed(workspace_id: str, resource: ResourceRecord) -> None:
-        if runtime.event_ledger is None or resource.index_status != "indexed":
+    def _record_resource_ledger_event(
+        event_type: str,
+        *,
+        workspace_id: str,
+        idempotency_key: str,
+        payload_ref: dict[str, object],
+        scope: str = "resources",
+        actor: str | None = None,
+        log_label: str,
+    ) -> None:
+        if runtime.event_ledger is None:
             return
         try:
-            runtime.event_ledger.record_event(
-                EVENT_RESOURCE_INDEXED,
-                project_id=workspace_id,
-                workspace_id=workspace_id,
-                scope="resources",
-                idempotency_key=f"resource-indexed:{resource.id}:{resource.content_hash or ''}",
-                payload_ref={"resource_id": resource.id, "title": resource.name,
-                             "content_hash": resource.content_hash or "",
-                             "version_id": resource.version_id or ""},
-            )
+            kwargs: dict[str, Any] = {
+                "project_id": workspace_id,
+                "scope": scope,
+                "idempotency_key": idempotency_key,
+                "payload_ref": payload_ref,
+            }
+            if actor is not None:
+                kwargs["actor"] = actor
+            if scope == "resources":
+                kwargs["workspace_id"] = workspace_id
+            runtime.event_ledger.record_event(event_type, **kwargs)
         except Exception:
-            logger.exception("Could not record indexed resource in the event ledger")
+            logger.exception("Could not record %s in the event ledger", log_label)
+
+    def record_resource_indexed(workspace_id: str, resource: ResourceRecord) -> None:
+        if resource.index_status != "indexed":
+            return
+        _record_resource_ledger_event(
+            EVENT_RESOURCE_INDEXED,
+            workspace_id=workspace_id,
+            idempotency_key=f"resource-indexed:{resource.id}:{resource.content_hash or ''}",
+            payload_ref={
+                "resource_id": resource.id,
+                "title": resource.name,
+                "content_hash": resource.content_hash or "",
+                "version_id": resource.version_id or "",
+            },
+            log_label="indexed resource",
+        )
 
     @router.post("/resource/upload", response_model=ResourceRecord)
     def resource_upload(request: ResourceUploadRequest) -> ResourceRecord:
         workspace_id = current_workspace_id(
             runtime, session_id=request.session_id, workspace_id=request.workspace_id
         )
-        try:
-            record = runtime.resource_service.upload(workspace_id, request)
-        except PermissionError as exc:
-            raise HTTPException(
-                status_code=403,
-                detail="Resource source is outside an authorized workspace or collection.",
-            ) from exc
-        except (FileNotFoundError, IsADirectoryError, ValueError) as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
-        if runtime.event_ledger is not None:
-            try:
-                runtime.event_ledger.record_event(
-                    EVENT_RESOURCE_UPLOADED,
-                    actor="learner",
-                    scope="resources",
-                    project_id=workspace_id,
-                    workspace_id=workspace_id,
-                    idempotency_key=f"resource-uploaded:{record.id}:{record.version_id or ''}",
-                    payload_ref={
-                        "resource_id": record.id,
-                        "title": record.name,
-                        "kind": record.kind,
-                        "version_id": record.version_id or "",
-                    },
-                )
-            except Exception:
-                logger.exception("Could not record uploaded resource in the event ledger")
-        # Event-driven library organizer: one debounced local sweep for this
-        # arrival — never a recurring timer.
+        record = _run_upload_or_index_op(
+            lambda: runtime.resource_service.upload(workspace_id, request)
+        )
+        _record_resource_ledger_event(
+            EVENT_RESOURCE_UPLOADED,
+            workspace_id=workspace_id,
+            actor="learner",
+            idempotency_key=f"resource-uploaded:{record.id}:{record.version_id or ''}",
+            payload_ref={
+                "resource_id": record.id,
+                "title": record.name,
+                "kind": record.kind,
+                "version_id": record.version_id or "",
+            },
+            log_label="uploaded resource",
+        )
         runtime.request_organizer_sweep()
         notify_browser_library_changed(workspace_id, record.id)
         return record
 
     @router.post("/resource/digest")
     def resource_digest(request: ResourceDigestRequest) -> dict[str, object]:
-        """Digest one indexed resource into teaching materials.
-
-        Runs the single LLM digestion (总结/预备题目/直观案例/常见误区) on
-        demand; results are cached by content hash, so repeat calls for the
-        same resource version cost nothing.
-        """
+        """Digest one indexed resource into teaching materials."""
         workspace_id = current_workspace_id(
             runtime, session_id=request.session_id, workspace_id=request.workspace_id
         )
@@ -1047,7 +1043,10 @@ def build_resources_router(runtime: TrainerRuntime) -> tuple[APIRouter, PrepareR
         assets = raw_assets if isinstance(raw_assets, list) else []
         return {
             "cached": bool(result.get("cached")),
-            "assets": [asset.model_dump(by_alias=True) if hasattr(asset, "model_dump") else asset for asset in assets],
+            "assets": [
+                asset.model_dump(by_alias=True) if hasattr(asset, "model_dump") else asset
+                for asset in assets
+            ],
         }
 
     @router.post("/resource/index", response_model=ResourceRecord)
@@ -1055,18 +1054,13 @@ def build_resources_router(runtime: TrainerRuntime) -> tuple[APIRouter, PrepareR
         workspace_id = current_workspace_id(
             runtime, session_id=request.session_id, workspace_id=request.workspace_id
         )
-        try:
-            indexed = runtime.resource_service.index(workspace_id, request)
-            indexed, _ = runtime.postprocess_indexed_resource(workspace_id, indexed)
-        except KeyError as exc:
-            raise HTTPException(status_code=404, detail=str(exc)) from exc
-        except PermissionError as exc:
-            raise HTTPException(
-                status_code=403,
-                detail="Resource source is outside an authorized workspace or collection.",
-            ) from exc
-        except (FileNotFoundError, IsADirectoryError, ValueError) as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+        def _do_index() -> ResourceRecord:
+            indexed_rec = runtime.resource_service.index(workspace_id, request)
+            indexed_rec, _ = runtime.postprocess_indexed_resource(workspace_id, indexed_rec)
+            return indexed_rec
+
+        indexed = _run_upload_or_index_op(_do_index)
         record_resource_indexed(workspace_id, indexed)
         return indexed
 
@@ -1378,27 +1372,25 @@ def build_resources_router(runtime: TrainerRuntime) -> tuple[APIRouter, PrepareR
             return "write_failed"
         if runtime.event_ledger is not None:
             for resource in additions:
-                try:
-                    version = runtime.resource_service.version_store.current_version(
-                        workspace_id, resource.id
-                    ) or {}
-                    runtime.event_ledger.record_event(
-                        EVENT_RESOURCE_LINKED,
-                        project_id=workspace_id,
-                        scope="learning",
-                        actor="learner",
-                        idempotency_key=f"resource-linked:{plan.id}:{focus_id}:{resource.id}",
-                        payload_ref={
-                            "resource_id": resource.id,
-                            "plan_id": plan.id,
-                            "stage_id": focus_id,
-                            "title": resource.name,
-                            "version_id": version.get("version_id", ""),
-                            "content_hash": resource.content_hash or "",
-                        },
-                    )
-                except Exception:
-                    logger.exception("Could not record resource binding in the event ledger")
+                version = runtime.resource_service.version_store.current_version(
+                    workspace_id, resource.id
+                ) or {}
+                _record_resource_ledger_event(
+                    EVENT_RESOURCE_LINKED,
+                    workspace_id=workspace_id,
+                    scope="learning",
+                    actor="learner",
+                    idempotency_key=f"resource-linked:{plan.id}:{focus_id}:{resource.id}",
+                    payload_ref={
+                        "resource_id": resource.id,
+                        "plan_id": plan.id,
+                        "stage_id": focus_id,
+                        "title": resource.name,
+                        "version_id": version.get("version_id", ""),
+                        "content_hash": resource.content_hash or "",
+                    },
+                    log_label="resource binding",
+                )
         refresh_workspace_sessions(runtime, workspace_id)
         return "bound"
 
@@ -1684,6 +1676,29 @@ def build_resources_router(runtime: TrainerRuntime) -> tuple[APIRouter, PrepareR
                 saved_path=download.relative_path if download else None,
             )
 
+        def complete_deduped_capture(
+            target: ResourceRecord,
+            *,
+            title: str,
+            captured_for_dl: CapturedSource | None,
+            extra_warnings: list[str] | None = None,
+        ) -> ResourceCaptureResponse:
+            download, download_warnings = download_capture_artifact(
+                kind=request.kind,
+                title=title,
+                language=language,
+                captured=captured_for_dl,
+                existing=target,
+            )
+            updated = library.remember_download(workspace_id, target, download) or target
+            updated, docs_warnings = supplement_docs_for(updated)
+            return finalize_capture_response(
+                updated,
+                deduped=True,
+                warnings=[*(extra_warnings or []), *docs_warnings, *download_warnings],
+                download=download,
+            )
+
         # Fast path: the requested URL is already captured in this library.
         intent_tag = capture_intent_tag(request.capture_mode, request.selection)
         location_tag = (
@@ -1695,9 +1710,6 @@ def build_resources_router(runtime: TrainerRuntime) -> tuple[APIRouter, PrepareR
                 workspace_id, url_key=requested_key, intent_tag=intent_tag, location_tag=location_tag
             )
             if existing is not None:
-                # md-only deletes the inline PDF after conversion. A later
-                # explicit "download to project folder" re-fetches the source
-                # instead of failing on the removed library copy.
                 captured_for_download = None
                 if request.download and request.kind == "pdf":
                     source_path = Path(str(existing.source or "")).expanduser()
@@ -1711,22 +1723,8 @@ def build_resources_router(runtime: TrainerRuntime) -> tuple[APIRouter, PrepareR
                             )
                         except CaptureError:
                             captured_for_download = None
-                download, download_warnings = download_capture_artifact(
-                    kind=request.kind,
-                    title=existing.name,
-                    language=language,
-                    captured=captured_for_download,
-                    existing=existing,
-                )
-                existing = library.remember_download(workspace_id, existing, download) or existing
-                existing, docs_warnings = supplement_docs_for(existing)
-                # Dedup reuses content, never the user's new intent (T-0012):
-                # an explicit focus binding must execute on this request.
-                return finalize_capture_response(
-                    existing,
-                    deduped=True,
-                    warnings=[*docs_warnings, *download_warnings],
-                    download=download,
+                return complete_deduped_capture(
+                    existing, title=existing.name, captured_for_dl=captured_for_download
                 )
 
         try:
@@ -1745,7 +1743,7 @@ def build_resources_router(runtime: TrainerRuntime) -> tuple[APIRouter, PrepareR
                 detail={"code": exc.code, "message": exc.detail},
             ) from exc
 
-        # Content identity: same bytes as an earlier capture → reuse it.
+        # Content identity: same bytes as an earlier capture -> reuse it.
         canonical_key = capture_url_key(captured.capture_url or captured.source_url)
         duplicate = find_captured_resource(
             workspace_id,
@@ -1755,20 +1753,11 @@ def build_resources_router(runtime: TrainerRuntime) -> tuple[APIRouter, PrepareR
             location_tag=location_tag,
         )
         if duplicate is not None:
-            download, download_warnings = download_capture_artifact(
-                kind=request.kind,
-                title=duplicate.name,
-                language=language,
-                captured=captured,
-                existing=duplicate,
-            )
-            duplicate = library.remember_download(workspace_id, duplicate, download) or duplicate
-            duplicate, docs_warnings = supplement_docs_for(duplicate)
-            return finalize_capture_response(
+            return complete_deduped_capture(
                 duplicate,
-                deduped=True,
-                warnings=[*list(captured.warnings), *docs_warnings, *download_warnings],
-                download=download,
+                title=duplicate.name,
+                captured_for_dl=captured,
+                extra_warnings=list(captured.warnings),
             )
 
         download, download_warnings = download_capture_artifact(
@@ -1805,23 +1794,13 @@ def build_resources_router(runtime: TrainerRuntime) -> tuple[APIRouter, PrepareR
                     exc_info=True,
                 )
 
-        try:
-            record = runtime.resource_service.upload(
+        record = _run_upload_or_index_op(
+            lambda: runtime.resource_service.upload(
                 workspace_id,
-                captured.as_upload_request(
-                    session_id=request.session_id,
-                    workspace_id=workspace_id,
-                ),
-            )
-        except PermissionError as exc:
-            rollback_download()
-            raise HTTPException(
-                status_code=403,
-                detail="Resource source is outside an authorized workspace or collection.",
-            ) from exc
-        except (FileNotFoundError, IsADirectoryError, ValueError) as exc:
-            rollback_download()
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
+                captured.as_upload_request(session_id=request.session_id, workspace_id=workspace_id),
+            ),
+            on_error=rollback_download,
+        )
 
         try:
             indexed = runtime.resource_service.index(
@@ -1874,118 +1853,58 @@ def build_resources_router(runtime: TrainerRuntime) -> tuple[APIRouter, PrepareR
             refresh=True,
         )
 
+    def _run_group_op(resolved_workspace_id: str, fn: Callable[[], Any]) -> Any:
+        language = library_language(resolved_workspace_id)
+        try:
+            return fn()
+        except LibraryError as exc:
+            raise HTTPException(
+                status_code=exc.status_code, detail=library_detail(exc, language)
+            ) from exc
+
     @router.get("/library/groups", response_model=LibraryGroupsResponse)
     def library_groups(
         session_id: str | None = None,
         workspace_id: str | None = None,
     ) -> LibraryGroupsResponse:
         """Real folders under the library root, with per-group resource counts."""
-
         resolved_workspace_id = current_workspace_id(
-            runtime,
-            session_id=session_id,
-            workspace_id=workspace_id,
+            runtime, session_id=session_id, workspace_id=workspace_id
         )
-        language = library_language(resolved_workspace_id)
-        try:
-            snapshot = library.list_groups(resolved_workspace_id)
-        except LibraryError as exc:
-            raise HTTPException(
-                status_code=exc.status_code,
-                detail=library_detail(exc, language),
-            ) from exc
+        snapshot = _run_group_op(
+            resolved_workspace_id, lambda: library.list_groups(resolved_workspace_id)
+        )
         return LibraryGroupsResponse(
             workspace_id=resolved_workspace_id,
             managed_root=snapshot.managed_root,
             exists=snapshot.exists,
             trash_root=snapshot.trash_root,
             total_resource_count=snapshot.total_resource_count,
-            groups=[
-                LibraryGroupNode.model_validate(node) for node in snapshot.groups
-            ],
+            groups=[LibraryGroupNode.model_validate(node) for node in snapshot.groups],
         )
 
     @router.post("/library/groups")
     def library_create_group(payload: dict) -> dict[str, object]:
         """Create one library folder for real (``mkdir``, ``REORGANIZE`` level)."""
-
         body = payload if isinstance(payload, dict) else {}
-        resolved_workspace_id = current_workspace_id(
-            runtime,
-            session_id=str(body.get("session_id") or body.get("sessionId") or "").strip()
-            or None,
-            workspace_id=str(body.get("workspace_id") or body.get("workspaceId") or "").strip()
-            or None,
-        )
-        language = library_language(resolved_workspace_id)
-        try:
-            return library.create_group(
-                resolved_workspace_id,
-                str(body.get("path") or ""),
-            )
-        except LibraryError as exc:
-            raise HTTPException(
-                status_code=exc.status_code,
-                detail=library_detail(exc, language),
-            ) from exc
+        ws_id = _payload_workspace_id(runtime, body)
+        return _run_group_op(ws_id, lambda: library.create_group(ws_id, str(body.get("path") or "")))
 
     @router.post("/library/groups/rename")
     def library_rename_group(payload: dict) -> dict[str, object]:
         """Rename (move) one library folder for real (``rename``, ``REORGANIZE``)."""
-
         body = payload if isinstance(payload, dict) else {}
-        resolved_workspace_id = current_workspace_id(
-            runtime,
-            session_id=str(body.get("session_id") or body.get("sessionId") or "").strip()
-            or None,
-            workspace_id=str(body.get("workspace_id") or body.get("workspaceId") or "").strip()
-            or None,
-        )
-        language = library_language(resolved_workspace_id)
-        try:
-            return library.rename_group(
-                resolved_workspace_id,
-                # ``from``/``to`` is the documented pair; ``path``/``new_path`` is
-                # the workbench folder editor's spelling of the same move.
-                str(body.get("from") or body.get("from_path") or body.get("fromPath") or body.get("path") or ""),
-                str(
-                    body.get("to")
-                    or body.get("to_path")
-                    or body.get("toPath")
-                    or body.get("new_path")
-                    or body.get("newPath")
-                    or ""
-                ),
-            )
-        except LibraryError as exc:
-            raise HTTPException(
-                status_code=exc.status_code,
-                detail=library_detail(exc, language),
-            ) from exc
+        ws_id = _payload_workspace_id(runtime, body)
+        src = str(body.get("from") or body.get("from_path") or body.get("fromPath") or body.get("path") or "")
+        dst = str(body.get("to") or body.get("to_path") or body.get("toPath") or body.get("new_path") or body.get("newPath") or "")
+        return _run_group_op(ws_id, lambda: library.rename_group(ws_id, src, dst))
 
     @router.delete("/library/groups")
     def library_trash_group(payload: dict) -> dict[str, object]:
         """Move a library folder into the library recycle bin (never a hard delete)."""
-
         body = payload if isinstance(payload, dict) else {}
-        resolved_workspace_id = current_workspace_id(
-            runtime,
-            session_id=str(body.get("session_id") or body.get("sessionId") or "").strip()
-            or None,
-            workspace_id=str(body.get("workspace_id") or body.get("workspaceId") or "").strip()
-            or None,
-        )
-        language = library_language(resolved_workspace_id)
-        try:
-            return library.trash_group(
-                resolved_workspace_id,
-                str(body.get("path") or ""),
-            )
-        except LibraryError as exc:
-            raise HTTPException(
-                status_code=exc.status_code,
-                detail=library_detail(exc, language),
-            ) from exc
+        ws_id = _payload_workspace_id(runtime, body)
+        return _run_group_op(ws_id, lambda: library.trash_group(ws_id, str(body.get("path") or "")))
 
     @router.post("/resource/organize", response_model=ResourceRecord)
     def resource_organize(request: ResourceOrganizeRequest) -> ResourceRecord:
@@ -2108,12 +2027,7 @@ def build_resources_router(runtime: TrainerRuntime) -> tuple[APIRouter, PrepareR
         workspace_id = current_workspace_id(
             runtime, session_id=request.session_id, workspace_id=request.workspace_id
         )
-        resource_id = request.resource_id.strip()
-        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}", resource_id):
-            raise HTTPException(
-                status_code=422,
-                detail="resource_id must be a non-empty safe identifier.",
-            )
+        resource_id = _require_safe_resource_id(request.resource_id)
         try:
             deletion = runtime.resource_service.delete(
                 workspace_id,
@@ -2131,8 +2045,6 @@ def build_resources_router(runtime: TrainerRuntime) -> tuple[APIRouter, PrepareR
         if not deletion.get("removed"):
             raise HTTPException(status_code=409, detail="Resource deletion did not complete.")
 
-        # Phase-E: propagate deletion to evidence records bound to this
-        # resource's content hash, so old citations show "deleted source".
         attempt_store = getattr(runtime, "attempt_store", None)
         version_store = getattr(runtime, "resource_version_store", None)
         if attempt_store is not None and version_store is not None:
@@ -2151,36 +2063,18 @@ def build_resources_router(runtime: TrainerRuntime) -> tuple[APIRouter, PrepareR
     @router.post("/resource/organization/cancel")
     def resource_organization_cancel(payload: dict) -> dict[str, object]:
         """Clear server-side organize pending for this workspace (host cancel)."""
+        from ...llm.tools import cancel_resource_organization_pending
 
-        from app.llm.tools import cancel_resource_organization_pending
-
-        workspace_id = current_workspace_id(
-            runtime,
-            session_id=str(payload.get("session_id") or payload.get("sessionId") or "").strip()
-            or None,
-            workspace_id=str(payload.get("workspace_id") or payload.get("workspaceId") or "").strip()
-            or None,
-        )
-        # Latch even when pending already consumed by an in-flight confirm so abort
-        # restore cannot resurrect a proposal the host cancelled mid-FS.
-        # After a successful sandbox commit: honest failure-to-cancel (no pending restore).
+        workspace_id = _payload_workspace_id(runtime, payload if isinstance(payload, dict) else {})
         result = cancel_resource_organization_pending(runtime, workspace_id)
-        return {
-            **result,
-            "workspace_id": workspace_id,
-        }
+        return {**result, "workspace_id": workspace_id}
 
     @router.post("/resource/restore")
     def resource_restore(request: ResourceRestoreRequest) -> dict[str, object]:
         workspace_id = current_workspace_id(
             runtime, session_id=request.session_id, workspace_id=request.workspace_id
         )
-        resource_id = request.resource_id.strip()
-        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}", resource_id):
-            raise HTTPException(
-                status_code=422,
-                detail="resource_id must be a non-empty safe identifier.",
-            )
+        resource_id = _require_safe_resource_id(request.resource_id)
         try:
             restoration = runtime.resource_service.restore_resource(
                 workspace_id,

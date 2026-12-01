@@ -160,7 +160,8 @@ def _has_usable_distillation_target(
             try:
                 if cred_fn() is True:
                     return True
-            except Exception:
+            except Exception as exc:
+                logger.debug("Provider credential probe failed during distillation check: %s", exc)
                 continue
     return False
 

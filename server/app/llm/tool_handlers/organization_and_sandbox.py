@@ -98,28 +98,25 @@ async def _handle_list_resources(context: ToolContext, args: dict[str, Any]) -> 
     return {"ok": True, "count": len(rows), "resources": rows}
 
 
-async def _handle_delete_resource(context: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
+def _require_resource_op(
+    context: ToolContext, args: dict[str, Any], action: str
+) -> tuple[str, Any, dict[str, Any] | None]:
     resource_id = str(args.get("resource_id") or "").strip()
     if not resource_id:
-        return {
-            "ok": False,
-            "error": "missing_resource_id",
-            "detail": "delete_resource requires a resource_id.",
-        }
+        return "", None, {"ok": False, "error": "missing_resource_id", "detail": f"{action} requires a resource_id."}
     resource_service = getattr(context.runtime, "resource_service", None)
     if resource_service is None:
-        return {
-            "ok": False,
-            "error": "service_unavailable",
-            "detail": "The resource library is not attached to this run.",
-        }
+        return "", None, {"ok": False, "error": "service_unavailable", "detail": "The resource library is not attached to this run."}
+    return resource_id, resource_service, None
+
+
+async def _handle_delete_resource(context: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
+    resource_id, resource_service, err = _require_resource_op(context, args, "delete_resource")
+    if err is not None:
+        return err
     sandbox_service = getattr(context.runtime, "sandbox_service", None)
     try:
-        result = resource_service.delete(
-            context.workspace_id,
-            resource_id,
-            sandbox_service=sandbox_service,
-        )
+        result = resource_service.delete(context.workspace_id, resource_id, sandbox_service=sandbox_service)
         if inspect.isawaitable(result):
             result = await result
     except KeyError:
@@ -141,27 +138,12 @@ async def _handle_delete_resource(context: ToolContext, args: dict[str, Any]) ->
 
 
 async def _handle_restore_resource(context: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
-    resource_id = str(args.get("resource_id") or "").strip()
-    if not resource_id:
-        return {
-            "ok": False,
-            "error": "missing_resource_id",
-            "detail": "restore_resource requires a resource_id.",
-        }
-    resource_service = getattr(context.runtime, "resource_service", None)
-    if resource_service is None:
-        return {
-            "ok": False,
-            "error": "service_unavailable",
-            "detail": "The resource library is not attached to this run.",
-        }
+    resource_id, resource_service, err = _require_resource_op(context, args, "restore_resource")
+    if err is not None:
+        return err
     sandbox_service = getattr(context.runtime, "sandbox_service", None)
     try:
-        result = resource_service.restore_resource(
-            context.workspace_id,
-            resource_id,
-            sandbox_service=sandbox_service,
-        )
+        result = resource_service.restore_resource(context.workspace_id, resource_id, sandbox_service=sandbox_service)
         if inspect.isawaitable(result):
             result = await result
     except KeyError:
@@ -180,20 +162,9 @@ async def _handle_restore_resource(context: ToolContext, args: dict[str, Any]) -
 
 
 async def _handle_refresh_resource_index(context: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
-    resource_id = str(args.get("resource_id") or "").strip()
-    if not resource_id:
-        return {
-            "ok": False,
-            "error": "missing_resource_id",
-            "detail": "refresh_resource_index requires a resource_id.",
-        }
-    resource_service = getattr(context.runtime, "resource_service", None)
-    if resource_service is None:
-        return {
-            "ok": False,
-            "error": "service_unavailable",
-            "detail": "The resource library is not attached to this run.",
-        }
+    resource_id, resource_service, err = _require_resource_op(context, args, "refresh_resource_index")
+    if err is not None:
+        return err
     try:
         indexed = resource_service.index(
             context.workspace_id,
@@ -235,185 +206,89 @@ def _resource_organize_allowed(context: ToolContext) -> bool:
 
 def _resource_organization_host_confirmed(context: ToolContext) -> bool:
     """Host/user attestation only — never trust tool-arg self-attestation."""
-
     extra = context.extra if isinstance(context.extra, dict) else {}
     return extra.get("resource_organization_confirmed") is True
 
 
 def _resource_organization_autonomous(context: ToolContext) -> bool:
-    """Resources/library turns let Trainer commit sandbox organization itself.
-
-    The host already selected the Resources lane. Tool-arg `confirmed=true`
-    is still ignored; this flag is stamped by the sidecar, not the model.
-    """
-
+    """Resources/library turns let Trainer commit sandbox organization itself."""
     extra = context.extra if isinstance(context.extra, dict) else {}
     return extra.get("library_sandbox_work") is True
 
 
-def _resource_organization_pending_store(runtime: Any) -> dict[str, Any]:
-    store = getattr(runtime, "resource_organization_pending", None)
+_ORG_PENDING_ATTR = "resource_organization_pending"
+_ORG_CANCEL_ATTR = "resource_organization_cancel_requested"
+_ORG_IN_FLIGHT_ATTR = "resource_organization_in_flight"
+_ORG_COMMITTED_ATTR = "resource_organization_last_committed"
+
+
+def _org_store(runtime: Any, attr: str, *, create: bool = True) -> dict[str, Any]:
+    store = getattr(runtime, attr, None)
     if isinstance(store, dict):
         return store
-    store = {}
+    if not create:
+        return {}
+    new_store: dict[str, Any] = {}
     try:
-        runtime.resource_organization_pending = store
+        setattr(runtime, attr, new_store)
     except (AttributeError, TypeError):
         pass
-    return store
+    return new_store
 
 
-def _resource_organization_cancel_store(runtime: Any) -> dict[str, Any]:
-    store = getattr(runtime, "resource_organization_cancel_requested", None)
-    if isinstance(store, dict):
-        return store
-    store = {}
-    try:
-        runtime.resource_organization_cancel_requested = store
-    except (AttributeError, TypeError):
-        pass
-    return store
-
-
-def _resource_organization_in_flight_store(runtime: Any) -> dict[str, Any]:
-    store = getattr(runtime, "resource_organization_in_flight", None)
-    if isinstance(store, dict):
-        return store
-    store = {}
-    try:
-        runtime.resource_organization_in_flight = store
-    except (AttributeError, TypeError):
-        pass
-    return store
-
-
-def _resource_organization_committed_store(runtime: Any) -> dict[str, Any]:
-    store = getattr(runtime, "resource_organization_last_committed", None)
-    if isinstance(store, dict):
-        return store
-    store = {}
-    try:
-        runtime.resource_organization_last_committed = store
-    except (AttributeError, TypeError):
-        pass
-    return store
-
-
-def _mark_resource_organization_cancel_requested(runtime: Any, workspace_id: str) -> None:
-    _resource_organization_cancel_store(runtime)[workspace_id] = True
-
-
-def _resource_organization_cancel_requested(runtime: Any, workspace_id: str) -> bool:
-    store = getattr(runtime, "resource_organization_cancel_requested", None)
-    return isinstance(store, dict) and bool(store.get(workspace_id))
-
-
-def _take_resource_organization_cancel_requested(runtime: Any, workspace_id: str) -> bool:
-    store = getattr(runtime, "resource_organization_cancel_requested", None)
-    if not isinstance(store, dict) or workspace_id not in store:
+def _org_flag(
+    runtime: Any,
+    attr: str,
+    workspace_id: str,
+    op: Literal["set", "has", "clear", "pop"],
+) -> bool:
+    if op == "set":
+        _org_store(runtime, attr, create=True)[workspace_id] = True
+        return True
+    store = getattr(runtime, attr, None)
+    if not isinstance(store, dict):
+        return False
+    if op == "has":
+        return workspace_id in store and bool(store.get(workspace_id))
+    if op == "clear":
+        store.pop(workspace_id, None)
         return False
     return bool(store.pop(workspace_id, None))
 
 
-def _clear_resource_organization_cancel_requested(runtime: Any, workspace_id: str) -> None:
-    store = getattr(runtime, "resource_organization_cancel_requested", None)
-    if isinstance(store, dict):
-        store.pop(workspace_id, None)
-
-
-def _mark_resource_organization_in_flight(runtime: Any, workspace_id: str) -> None:
-    _resource_organization_in_flight_store(runtime)[workspace_id] = True
-
-
-def _clear_resource_organization_in_flight(runtime: Any, workspace_id: str) -> None:
-    store = getattr(runtime, "resource_organization_in_flight", None)
-    if isinstance(store, dict):
-        store.pop(workspace_id, None)
-
-
-def _has_resource_organization_in_flight(runtime: Any, workspace_id: str) -> bool:
-    store = getattr(runtime, "resource_organization_in_flight", None)
-    return isinstance(store, dict) and bool(store.get(workspace_id))
-
-
-def _stamp_resource_organization_committed(runtime: Any, workspace_id: str) -> None:
-    _resource_organization_committed_store(runtime)[workspace_id] = True
-
-
-def _clear_resource_organization_committed(runtime: Any, workspace_id: str) -> None:
-    store = getattr(runtime, "resource_organization_last_committed", None)
-    if isinstance(store, dict):
-        store.pop(workspace_id, None)
-
-
-def _has_resource_organization_committed(runtime: Any, workspace_id: str) -> bool:
-    store = getattr(runtime, "resource_organization_last_committed", None)
-    return isinstance(store, dict) and bool(store.get(workspace_id))
-
-
 def cancel_resource_organization_pending(runtime: Any, workspace_id: str) -> dict[str, Any]:
     """Host cancel: clear pending + latch, or honest failure when write already committed."""
-
-    had_pending = _has_resource_organization_pending(runtime, workspace_id)
-    in_flight = _has_resource_organization_in_flight(runtime, workspace_id)
-    already_committed = (
-        not had_pending
-        and not in_flight
-        and _has_resource_organization_committed(runtime, workspace_id)
-    )
-    _clear_resource_organization_pending(runtime, workspace_id)
+    had_pending = _org_flag(runtime, _ORG_PENDING_ATTR, workspace_id, "has")
+    in_flight = _org_flag(runtime, _ORG_IN_FLIGHT_ATTR, workspace_id, "has")
+    already_committed = not had_pending and not in_flight and _org_flag(runtime, _ORG_COMMITTED_ATTR, workspace_id, "has")
+    _org_flag(runtime, _ORG_PENDING_ATTR, workspace_id, "clear")
     if already_committed:
-        # Completed sandbox write still wins — do not restore pending or latch poison.
         return {
-            "ok": False,
-            "cleared": False,
-            "cancelled": False,
-            "already_committed": True,
-            "cancel_latched": False,
+            "ok": False, "cleared": False, "cancelled": False,
+            "already_committed": True, "cancel_latched": False,
             "error": "resource_organization_already_committed",
         }
-    _mark_resource_organization_cancel_requested(runtime, workspace_id)
+    _org_flag(runtime, _ORG_CANCEL_ATTR, workspace_id, "set")
     return {
-        "ok": True,
-        "cleared": had_pending,
-        "cancelled": True,
-        "already_committed": False,
-        "cancel_latched": True,
+        "ok": True, "cleared": had_pending, "cancelled": True,
+        "already_committed": False, "cancel_latched": True,
     }
 
 
-def _record_resource_organization_pending(
-    runtime: Any, workspace_id: str, operations: list[dict[str, Any]]
-) -> None:
-    # Fresh proposal clears any prior cancel latch from a raced in-flight confirm.
-    _clear_resource_organization_cancel_requested(runtime, workspace_id)
-    _clear_resource_organization_committed(runtime, workspace_id)
-    store = _resource_organization_pending_store(runtime)
-    store[workspace_id] = {"operations": list(operations)}
+def _record_resource_organization_pending(runtime: Any, workspace_id: str, operations: list[dict[str, Any]]) -> None:
+    _org_flag(runtime, _ORG_CANCEL_ATTR, workspace_id, "clear")
+    _org_flag(runtime, _ORG_COMMITTED_ATTR, workspace_id, "clear")
+    _org_store(runtime, _ORG_PENDING_ATTR, create=True)[workspace_id] = {"operations": list(operations)}
 
 
-def _has_resource_organization_pending(runtime: Any, workspace_id: str) -> bool:
-    store = getattr(runtime, "resource_organization_pending", None)
-    return isinstance(store, dict) and workspace_id in store
-
-
-def _clear_resource_organization_pending(runtime: Any, workspace_id: str) -> None:
-    store = getattr(runtime, "resource_organization_pending", None)
-    if isinstance(store, dict):
-        store.pop(workspace_id, None)
-
-
-def _consume_resource_organization_pending(
-    runtime: Any, workspace_id: str
-) -> dict[str, Any] | None:
+def _consume_resource_organization_pending(runtime: Any, workspace_id: str) -> dict[str, Any] | None:
     """Atomically take pending for commit. Cancel wins if it popped first."""
-
-    store = getattr(runtime, "resource_organization_pending", None)
+    store = getattr(runtime, _ORG_PENDING_ATTR, None)
     if not isinstance(store, dict) or workspace_id not in store:
         return None
     entry = store.pop(workspace_id, None)
     if isinstance(entry, dict):
-        _mark_resource_organization_in_flight(runtime, workspace_id)
+        _org_flag(runtime, _ORG_IN_FLIGHT_ATTR, workspace_id, "set")
         return entry
     return None
 
@@ -766,7 +641,7 @@ async def _handle_organize_resources(context: ToolContext, args: dict[str, Any])
     # must not block or replace the live command.
     consumed_pending: dict[str, Any] | None = None
     if not undo_id and autonomous and not host_confirmed:
-        _clear_resource_organization_pending(runtime, context.workspace_id)
+        _org_flag(runtime, _ORG_PENDING_ATTR, context.workspace_id, "clear")
     elif not undo_id:
         consumed_pending = _consume_resource_organization_pending(
             runtime, context.workspace_id
@@ -809,9 +684,7 @@ async def _handle_organize_resources(context: ToolContext, args: dict[str, Any])
 
     created_directories: list[str] = []
     try:
-        if not undo_id and _resource_organization_cancel_requested(
-            runtime, context.workspace_id
-        ):
+        if not undo_id and _org_flag(runtime, _ORG_CANCEL_ATTR, context.workspace_id, "has"):
             raise RuntimeError("resource_organization_cancelled")
         for operation in normalized_operations:
             if operation.get("op") != "mkdir":
@@ -937,13 +810,11 @@ async def _handle_organize_resources(context: ToolContext, args: dict[str, Any])
             while len(history) > 64:
                 history.pop(next(iter(history)), None)
         # Pending already consumed at commit start; clear is a no-op safety net.
-        _clear_resource_organization_pending(runtime, context.workspace_id)
+        _org_flag(runtime, _ORG_PENDING_ATTR, context.workspace_id, "clear")
         # Completed write wins over a late cancel latch; ack honest failure-to-cancel.
-        late_cancel = _take_resource_organization_cancel_requested(
-            runtime, context.workspace_id
-        )
-        _clear_resource_organization_in_flight(runtime, context.workspace_id)
-        _stamp_resource_organization_committed(runtime, context.workspace_id)
+        late_cancel = _org_flag(runtime, _ORG_CANCEL_ATTR, context.workspace_id, "pop")
+        _org_flag(runtime, _ORG_IN_FLIGHT_ATTR, context.workspace_id, "clear")
+        _org_flag(runtime, _ORG_COMMITTED_ATTR, context.workspace_id, "set")
         ledger = getattr(runtime, "event_ledger", None)
         if ledger is not None and hasattr(ledger, "record_event"):
             ledger.record_event(
@@ -985,19 +856,9 @@ async def _handle_organize_resources(context: ToolContext, args: dict[str, Any])
             "proposal_restored": False,
         }
     except Exception as exc:
-        # The batch rename implementation compensates its own partial moves.
-        # Created directories are intentionally left only when cleanup cannot
-        # prove they are empty; they remain inside the managed sandbox and are
-        # reported for a subsequent explicit cleanup/undo request.
-        # Pending was already consumed before FS work — restore so cancel/reconfirm
-        # can act on the leftover proposal instead of silently empty-pending.
-        # Cancel latch after consume must beat restore: no resurrected pending for a
-        # second confirm to silently commit.
         logger.debug("Suppressed exception in organization_and_sandbox: %s", exc)
-        _clear_resource_organization_in_flight(runtime, context.workspace_id)
-        cancelled = _take_resource_organization_cancel_requested(
-            runtime, context.workspace_id
-        )
+        _org_flag(runtime, _ORG_IN_FLIGHT_ATTR, context.workspace_id, "clear")
+        cancelled = _org_flag(runtime, _ORG_CANCEL_ATTR, context.workspace_id, "pop")
         proposal_restored = False
         if consumed_pending is not None and not undo_id and not cancelled:
             restore_ops = consumed_pending.get("operations")

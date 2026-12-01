@@ -50,10 +50,9 @@ from ..workspace.adoption_index import ProjectAdoptionIndexService, ProjectAdopt
 from ..workspace.authority import PermissionLevel, WorkspaceAuthority
 from ..workspace.provisioning import ProjectProvisioningService
 from ..workspace.remote_identity import RemoteProjectIdentity
+from . import runtime_provider_cache as _provider_cache
+from . import runtime_resource_organizer as _resource_organizer
 from .domains.state import turn_memory_snapshot
-from .runtime_provider_cache import (
-    RuntimeProviderCacheMixin,
-)
 from .runtime_provider_cache import (
     _capability_cache_key_matches_transport as _capability_cache_key_matches_transport,
 )
@@ -71,9 +70,6 @@ from .runtime_provider_cache import (
 )
 from .runtime_resource_organizer import (
     BACKGROUND_ORGANIZER_DEBOUNCE_SECONDS as BACKGROUND_ORGANIZER_DEBOUNCE_SECONDS,
-)
-from .runtime_resource_organizer import (
-    RuntimeResourceOrganizerMixin,
 )
 
 if TYPE_CHECKING:
@@ -252,7 +248,7 @@ class BoundedSessionDict(dict[str, SessionState]):
                     self._on_evict(victim)
 
 @dataclass
-class TrainerRuntime(RuntimeProviderCacheMixin, RuntimeResourceOrganizerMixin):
+class TrainerRuntime:
     repository: TrainerRepository
     provider_service: ProviderService
     planner_service: PlannerService
@@ -1646,3 +1642,88 @@ class TrainerRuntime(RuntimeProviderCacheMixin, RuntimeResourceOrganizerMixin):
             if candidate:
                 return candidate
         return None
+
+    # --- Provider cache & capability delegation (runtime_provider_cache.py) ---
+
+    PROVIDER_TEST_EVIDENCE_MAX_AGE_SECONDS = _provider_cache.PROVIDER_TEST_EVIDENCE_MAX_AGE_SECONDS
+
+    def overlay_last_test_on_service(self, provider_service: ProviderService) -> ProviderService:
+        return _provider_cache.overlay_last_test_on_service(self, provider_service)
+
+    def provider_service_for(
+        self, provider_config: Any, api_key: str | None
+    ) -> ProviderService:
+        return _provider_cache.provider_service_for(self, provider_config, api_key)
+
+    def remember_workspace_provider(
+        self, workspace_id: str | None, provider_config: Any, api_key: str | None
+    ) -> None:
+        _provider_cache.remember_workspace_provider(self, workspace_id, provider_config, api_key)
+
+    def workspace_provider_service(self, workspace_id: str | None) -> ProviderService | None:
+        return _provider_cache.workspace_provider_service(self, workspace_id)
+
+    def remember_provider_capability_test(
+        self, provider_config: Any, api_key: str | None, result: Any
+    ) -> None:
+        _provider_cache.remember_provider_capability_test(self, provider_config, api_key, result)
+
+    def mark_provider_live_turn_succeeded(self, provider_service: ProviderService) -> None:
+        _provider_cache.mark_provider_live_turn_succeeded(self, provider_service)
+
+    def adopt_request_provider_evidence(
+        self, request: Any, provider_service: ProviderService
+    ) -> None:
+        _provider_cache.adopt_request_provider_evidence(self, request, provider_service)
+
+    def hydrate_provider_capability_cache(self) -> None:
+        _provider_cache.hydrate_provider_capability_cache(self)
+
+    def rehydrate_last_test(
+        self,
+        provider_config: Any,
+        api_key: str | None,
+        *,
+        last_test: dict[str, Any] | None = None,
+        workspace_id: str | None = None,
+    ) -> None:
+        _provider_cache.rehydrate_last_test(
+            self, provider_config, api_key, last_test=last_test, workspace_id=workspace_id
+        )
+
+    def provider_capability_state_for(self, provider_service: ProviderService, name: str) -> str:
+        return _provider_cache.provider_capability_state_for(self, provider_service, name)
+
+    def provider_connection_verified(self, provider_service: ProviderService) -> bool:
+        return _provider_cache.provider_connection_verified(self, provider_service)
+
+    # --- Background resource organizer delegation (runtime_resource_organizer.py) ---
+
+    def postprocess_indexed_resource(
+        self, workspace_id: str, indexed: Any, *, refresh_sessions: bool = True
+    ) -> tuple[Any, dict[str, Any]]:
+        return _resource_organizer.postprocess_indexed_resource(
+            self, workspace_id, indexed, refresh_sessions=refresh_sessions
+        )
+
+    async def run_background_resource_organizer(self) -> None:
+        await _resource_organizer.run_background_resource_organizer(self)
+
+    async def organize_pending_resources_once(self) -> int:
+        return await _resource_organizer.organize_pending_resources_once(self)
+
+    def bind_organizer_loop(self, loop: asyncio.AbstractEventLoop) -> None:
+        _resource_organizer.bind_organizer_loop(self, loop)
+
+    def request_resource_digestion(self, workspace_id: str, resource_ids: list[str]) -> None:
+        _resource_organizer.request_resource_digestion(self, workspace_id, resource_ids)
+
+    async def digest_resource_for_teaching(
+        self, workspace_id: str, resource_id: str
+    ) -> dict[str, object] | None:
+        return await _resource_organizer.digest_resource_for_teaching(
+            self, workspace_id, resource_id
+        )
+
+    def request_organizer_sweep(self) -> None:
+        _resource_organizer.request_organizer_sweep(self)

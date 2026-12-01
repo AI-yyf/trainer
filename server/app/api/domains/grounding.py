@@ -40,13 +40,14 @@ from .._helpers import (
     localized_text,
 )
 from ..runtime import SessionState
-from .common import build_resume_thread_text, normalize_current_file_payload
-from .constants import (
+from .common import (
     DETERMINISTIC_LANE_SCENARIOS,
     GROUNDING_DECISION_CACHE_KEY,
     GROUNDING_EVALUATED_NEXT_STEP_CACHE_KEY,
     GROUNDING_MEMORY_PROVENANCE_CACHE_KEY,
     PROVIDER_REPLY_STOP_REASONS,
+    build_resume_thread_text,
+    normalize_current_file_payload,
 )
 from .provider_recovery import provider_transport_is_configured
 from .state import CoachTurnPayload, turn_memory_snapshot
