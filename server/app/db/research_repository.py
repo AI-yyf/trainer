@@ -25,6 +25,7 @@ from ..research.models import (
     ThemeStatus,
     utc_now,
 )
+from .sqlite import open_sqlite_connection
 
 _SCHEMA = """\
 CREATE TABLE IF NOT EXISTS research_projects (
@@ -146,10 +147,7 @@ class ResearchRepository:
 
     @contextmanager
     def _connect(self):
-        connection = sqlite3.connect(self.database_path, timeout=5.0)
-        connection.execute("PRAGMA foreign_keys = ON")
-        connection.row_factory = sqlite3.Row
-        connection.execute("PRAGMA busy_timeout = 5000")
+        connection = open_sqlite_connection(self.database_path, foreign_keys=True)
         try:
             yield connection
             connection.commit()

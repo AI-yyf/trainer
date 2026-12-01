@@ -465,6 +465,9 @@ class WorkspaceStateAndRecoveryMixin:
         return [self._save_teaching_asset(resolved_workspace_id, asset) for asset in assets]
 
     def profile(self, workspace_id: str) -> UserProfile | None:
+        personal_service = getattr(self, "personal_memory_service", None)
+        if personal_service is not None:
+            return personal_service.effective_user_profile(workspace_id)
         return self.repository.get_profile(workspace_id)
 
     def weaknesses(self, workspace_id: str) -> list[str]:
@@ -504,6 +507,46 @@ class WorkspaceStateAndRecoveryMixin:
     def record_profile(self, workspace_id: str, profile: UserProfile) -> None:
         self.repository.save_profile(workspace_id, profile)
         self._structured_for(workspace_id).update_profile(**profile.model_dump())
+        personal_service = getattr(self, "personal_memory_service", None)
+        if personal_service is not None:
+            current_global = personal_service.get_profile()
+            merged_goals = list(
+                dict.fromkeys(
+                    [
+                        goal
+                        for goal in [
+                            profile.long_term_goal,
+                            *profile.long_term_goals,
+                            *current_global.long_term_goals,
+                        ]
+                        if str(goal or "").strip()
+                    ]
+                )
+            )
+            merged_libraries = list(
+                dict.fromkeys(
+                    [
+                        lib
+                        for lib in [*current_global.preferred_libraries, *profile.preferred_libraries]
+                        if str(lib or "").strip()
+                    ]
+                )
+            )
+            personal_service.update_profile(
+                workspace_id=workspace_id,
+                background=profile.background or current_global.background,
+                long_term_goals=merged_goals,
+                weekly_hours=profile.weekly_hours,
+                teaching_style=profile.teaching_style,
+                answer_policy=profile.answer_policy,
+                preferred_libraries=merged_libraries,
+            )
+            if profile.target_project:
+                personal_service.update_project_override(
+                    workspace_id,
+                    target_project=profile.target_project,
+                    long_term_goal=profile.long_term_goal,
+                )
         self._persist_structured(workspace_id)
 
     def structured_for_workspace(self, workspace_id: str) -> StructuredMemoryService:

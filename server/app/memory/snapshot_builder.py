@@ -38,8 +38,7 @@ from .coaching_adaptation_mixin import (
     _memory_language_context,
     _strip_visible_next_step_prefix,
 )
-from .models import utc_now
-from .onboarding_extraction import _contains_chinese
+from .models import _contains_chinese, utc_now
 from .review_queue import visible_review_queue_items
 
 
@@ -90,8 +89,13 @@ def build_memory_snapshot(service: Any, workspace_id: str) -> MemorySnapshot:
         if context_id
         else LibraryAssetCatalogSnapshot()
     )
-    profile = service.repository.get_profile(workspace_id)
+    global_user_profile = service.global_user_profile()
+    project_profile_override = service.project_profile_override(workspace_id)
+    profile = service.effective_profile(workspace_id)
     global_memory = service.global_memory()
+    personal_memory_items = service.list_personal_memories(limit=60)
+    user_relationship_maturity = service.user_relationship_maturity()
+    identity_files = service.identity_files(workspace_id, include_content=False)
     plan = service.repository.get_latest_plan(workspace_id)
     plan_id = (plan.id or plan.plan_id) if plan else ""
     subplans = service.repository.list_subplans(plan_id) if plan_id else []
@@ -106,12 +110,7 @@ def build_memory_snapshot(service: Any, workspace_id: str) -> MemorySnapshot:
     coach_defaults = service._coach_defaults_from_workspace(workspace)
     toggles = service._workspace_memory_toggles(workspace)
     memory_scope = service._memory_scope(workspace)
-    personal_lane_snapshot = (
-        service._build_personal_lane_snapshot(workspace_id, lane_snapshot)
-        if memory_scope == "personal"
-        else lane_snapshot
-    )
-    active_lane_snapshot = personal_lane_snapshot if memory_scope == "personal" else lane_snapshot
+    active_lane_snapshot = lane_snapshot
     active_thread = service._active_thread_snapshot(lane_snapshot)
     provider_recovery_blocked = service._is_provider_recovery_thread(
         lane_snapshot.workspace.get("active_thread")
@@ -275,6 +274,21 @@ def build_memory_snapshot(service: Any, workspace_id: str) -> MemorySnapshot:
             teaching_observations = [teaching_signal_summary, *teaching_observations][:4]
         if weakness_pattern_summary and weakness_pattern_summary not in teaching_observations:
             teaching_observations = [weakness_pattern_summary, *teaching_observations][:4]
+        relevant_insights = [
+            item.content
+            for item in personal_memory_items
+            if item.status == "active"
+            and item.kind in {"teaching_insight", "coach_correction", "cognitive_habit"}
+            and (
+                item.scope == "global"
+                or item.scope == f"project:{workspace_id}"
+                or item.scope.startswith("domain:")
+            )
+            and item.content
+        ]
+        for insight_text in relevant_insights[:3]:
+            if insight_text not in teaching_observations:
+                teaching_observations = [*teaching_observations, insight_text][:4]
         if active_lane_snapshot.mastery:
             lowest_mastery_concepts = service._derive_lowest_mastery_concepts(active_lane_snapshot)[:2]
         current_focus = (
@@ -973,13 +987,18 @@ def build_memory_snapshot(service: Any, workspace_id: str) -> MemorySnapshot:
     structured_service.sync_active_card_routing()
     snapshot = MemorySnapshot(
         profile=profile,
+        globalUserProfile=global_user_profile,
+        projectProfileOverride=project_profile_override,
+        personalMemoryItems=personal_memory_items,
+        userRelationshipMaturity=user_relationship_maturity,
+        identityFiles=identity_files,
         globalMemory=global_memory,
         active_plan=plan,
         subplans=subplans,
         resources=resources,
         assetCatalog=asset_catalog,
         teaching_assets=teaching_asset_items,
-        memory_share_grants=service.list_memory_share_grants(workspace_id),
+        memory_share_grants=[],
         coaching_adaptation=coaching_adaptation,
         teaching_strategy_effectiveness=teaching_strategy_items,
         learning_outcomes=learning_outcome_items,

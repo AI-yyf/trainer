@@ -57,8 +57,7 @@ from ..pedagogy.evidence_controls import (
 from .models import (
     MemorySnapshot as LaneMemorySnapshot,
 )
-from .models import PreferenceRecord, WeaknessRecord
-from .onboarding_extraction import _contains_chinese
+from .models import PreferenceRecord, WeaknessRecord, _contains_chinese
 from .transfer_skills import (
     describe_transfer_skill_state,
     normalize_transfer_skill_state_record,

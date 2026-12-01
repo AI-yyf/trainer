@@ -343,6 +343,8 @@ class ResourceSearchRequest(BaseModel):
     semantic_rerank: bool = False
     provider_rerank: bool = False
     project_scope: str | None = None
+    project_id: str | None = None
+    workspace_only: bool = False
     trust_state: str | None = None
     file_type: str | None = None
     source_type: str | None = None

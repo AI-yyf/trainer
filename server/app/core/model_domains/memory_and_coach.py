@@ -592,6 +592,316 @@ class WorkspaceUnderstandingSnapshot(BaseModel):
     updated_at: str = Field(default_factory=utc_now_iso)
 
 
+PersonalMemoryKind = Literal[
+    "preference",
+    "cognitive_habit",
+    "shared_episode",
+    "coach_correction",
+    "teaching_insight",
+]
+PersonalMemoryProvenance = Literal["explicit_user", "verified_outcome", "model_inferred"]
+PersonalMemoryStatus = Literal["active", "superseded", "deleted"]
+RelationshipMaturityTier = Literal["new", "familiar", "long_term"]
+
+
+GlobalResponseLanguage = Literal[
+    "auto",
+    "zh-CN",
+    "en-US",
+    "es-ES",
+    "fr-FR",
+    "de-DE",
+    "ja-JP",
+    "ko-KR",
+    "pt-BR",
+]
+
+
+def _normalize_response_language_value(value: Any) -> GlobalResponseLanguage:
+    normalized = str(value or "").strip()
+    if not normalized or normalized.lower() == "auto":
+        return "auto"
+    lower = normalized.lower()
+    if lower in {"zh", "zh-cn", "zh_cn", "zh-hans"}:
+        return "zh-CN"
+    if lower in {"en", "en-us", "en_us"}:
+        return "en-US"
+    valid_map: dict[str, GlobalResponseLanguage] = {
+        "zh-CN": "zh-CN",
+        "en-US": "en-US",
+        "es-ES": "es-ES",
+        "fr-FR": "fr-FR",
+        "de-DE": "de-DE",
+        "ja-JP": "ja-JP",
+        "ko-KR": "ko-KR",
+        "pt-BR": "pt-BR",
+    }
+    return valid_map.get(normalized, "auto")
+
+
+def _normalize_optional_response_language_value(value: Any) -> GlobalResponseLanguage | None:
+    if value is None or not str(value).strip():
+        return None
+    return _normalize_response_language_value(value)
+
+
+def _normalize_answer_policy_value(value: Any) -> Literal["auto", "guided", "balanced", "direct"]:
+    normalized = str(value or "").strip().lower()
+    if normalized == "coach-first":
+        return "guided"
+    if normalized == "guided":
+        return "guided"
+    if normalized == "balanced":
+        return "balanced"
+    if normalized == "direct":
+        return "direct"
+    return "auto"
+
+
+def _normalize_optional_answer_policy_value(
+    value: Any,
+) -> Literal["auto", "guided", "balanced", "direct"] | None:
+    if value is None or not str(value).strip():
+        return None
+    return _normalize_answer_policy_value(value)
+
+
+def _normalize_string_list(value: Any) -> list[str]:
+    if not isinstance(value, list):
+        return []
+    seen: set[str] = set()
+    cleaned: list[str] = []
+    for raw in value:
+        text = str(raw or "").strip()
+        if text and text not in seen:
+            seen.add(text)
+            cleaned.append(text)
+    return cleaned
+
+
+class ProjectProfileOverride(BaseModel):
+    model_config = ConfigDict(populate_by_name=True, extra="ignore")
+
+    workspace_id: str = Field(alias="workspaceId")
+    owner_id: str = Field(default="local-trainer", alias="ownerId")
+    target_project: str | None = Field(default=None, alias="targetProject")
+    background_note: str = Field(default="", alias="backgroundNote")
+    long_term_goal: str = Field(default="", alias="longTermGoal")
+    teaching_style: str | None = Field(default=None, alias="teachingStyle")
+    answer_policy: Literal["auto", "guided", "balanced", "direct"] | None = Field(
+        default=None, alias="answerPolicy"
+    )
+    weekly_hours: int | None = Field(default=None, ge=0, le=168, alias="weeklyHours")
+    preferred_libraries: list[str] = Field(default_factory=list, alias="preferredLibraries")
+    updated_at: str = Field(default_factory=utc_now_iso, alias="updatedAt")
+
+    @field_validator("answer_policy", mode="before")
+    @classmethod
+    def normalize_override_answer_policy(cls, value: Any) -> str | None:
+        return _normalize_optional_answer_policy_value(value)
+
+    @field_validator("preferred_libraries", mode="before")
+    @classmethod
+    def normalize_override_libraries(cls, value: Any) -> list[str]:
+        return _normalize_string_list(value)
+
+
+class GlobalUserProfile(BaseModel):
+    """Owner-wide learner profile across all projects, subjects, sessions, and clients."""
+
+    model_config = ConfigDict(populate_by_name=True, extra="ignore")
+
+    owner_id: str = Field(default="local-trainer", alias="ownerId")
+    name: str = ""
+    background: str = ""
+    long_term_goals: list[str] = Field(default_factory=list, alias="longTermGoals")
+    weekly_hours: int = Field(default=4, ge=0, le=168, alias="weeklyHours")
+    teaching_style: str = Field(default="auto", alias="teachingStyle")
+    answer_policy: Literal["auto", "guided", "balanced", "direct"] = Field(
+        default="auto", alias="answerPolicy"
+    )
+    response_language: GlobalResponseLanguage = Field(default="auto", alias="responseLanguage")
+    learner_instructions: str = Field(
+        default="", alias="learnerInstructions", max_length=4000
+    )
+    preferred_libraries: list[str] = Field(default_factory=list, alias="preferredLibraries")
+    custom_skills: list["CustomSkill"] = Field(
+        default_factory=list, alias="customSkills", max_length=24
+    )
+    created_at: str = Field(default_factory=utc_now_iso, alias="createdAt")
+    updated_at: str = Field(default_factory=utc_now_iso, alias="updatedAt")
+
+    @field_validator("answer_policy", mode="before")
+    @classmethod
+    def normalize_answer_policy(cls, value: Any) -> str:
+        return _normalize_answer_policy_value(value)
+
+    @field_validator("response_language", mode="before")
+    @classmethod
+    def normalize_response_language(cls, value: Any) -> GlobalResponseLanguage:
+        return _normalize_response_language_value(value)
+
+    @field_validator("long_term_goals", "preferred_libraries", mode="before")
+    @classmethod
+    def normalize_string_lists(cls, value: Any) -> list[str]:
+        return _normalize_string_list(value)
+
+    def has_meaningful_fields(self) -> bool:
+        return bool(
+            self.name.strip()
+            or self.background.strip()
+            or self.long_term_goals
+            or self.learner_instructions.strip()
+            or self.preferred_libraries
+            or self.custom_skills
+            or self.teaching_style.strip() not in {"", "auto"}
+            or self.answer_policy != "auto"
+            or self.response_language != "auto"
+            or self.weekly_hours != 4
+        )
+
+    def to_user_profile(
+        self,
+        override: ProjectProfileOverride | None = None,
+        legacy_profile: UserProfile | None = None,
+    ) -> UserProfile:
+        goals = list(self.long_term_goals)
+        primary_goal = (
+            (override.long_term_goal.strip() if override else "")
+            or (goals[0] if goals else "")
+            or (legacy_profile.long_term_goal.strip() if legacy_profile else "")
+        )
+        if primary_goal and primary_goal not in goals:
+            goals = [primary_goal, *goals]
+        background_parts = [
+            part
+            for part in (
+                self.background.strip(),
+                override.background_note.strip() if override else "",
+            )
+            if part
+        ]
+        background = " | ".join(background_parts) or (
+            legacy_profile.background.strip() if legacy_profile else ""
+        )
+        libraries = list(self.preferred_libraries)
+        for lib in (override.preferred_libraries if override else []) + (
+            legacy_profile.preferred_libraries if legacy_profile else []
+        ):
+            if lib and lib not in libraries:
+                libraries.append(lib)
+        return UserProfile(
+            long_term_goal=primary_goal,
+            long_term_goals=goals,
+            background=background,
+            weekly_hours=(
+                override.weekly_hours
+                if override and override.weekly_hours is not None
+                else self.weekly_hours
+            ),
+            teaching_style=(
+                override.teaching_style
+                if override and override.teaching_style
+                else self.teaching_style
+            ),
+            answer_policy=(
+                override.answer_policy
+                if override and override.answer_policy
+                else self.answer_policy
+            ),
+            target_project=(
+                override.target_project
+                if override and override.target_project
+                else (legacy_profile.target_project if legacy_profile else None)
+            ),
+            preferred_libraries=libraries,
+        )
+
+
+class PersonalMemoryItem(BaseModel):
+    model_config = ConfigDict(populate_by_name=True, extra="ignore")
+
+    id: str
+    owner_id: str = Field(default="local-trainer", alias="ownerId")
+    kind: PersonalMemoryKind
+    scope: str = "global"
+    title: str = ""
+    content: str
+    evidence_summary: str = Field(default="", alias="evidenceSummary")
+    provenance: PersonalMemoryProvenance = "explicit_user"
+    confidence: float = Field(default=1.0, ge=0.0, le=1.0)
+    status: PersonalMemoryStatus = "active"
+    superseded_by_id: str | None = Field(default=None, alias="supersededById")
+    source_workspace_id: str = Field(default="", alias="sourceWorkspaceId")
+    source_session_id: str = Field(default="", alias="sourceSessionId")
+    created_at: str = Field(default_factory=utc_now_iso, alias="createdAt")
+    updated_at: str = Field(default_factory=utc_now_iso, alias="updatedAt")
+
+    @field_validator("scope", mode="before")
+    @classmethod
+    def normalize_scope(cls, value: Any) -> str:
+        raw = str(value or "").strip()
+        if not raw or raw == "global":
+            return "global"
+        if raw.startswith("domain:") and len(raw) > len("domain:"):
+            return raw
+        if raw.startswith("project:") and len(raw) > len("project:"):
+            return raw
+        raise ValueError("scope must be 'global', 'domain:<name>', or 'project:<id>'")
+
+
+class PersonalMemorySearchHit(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    item: PersonalMemoryItem
+    score: float = 0.0
+    matched_via: Literal["fts_latin", "fts_cjk", "both", "filter"] = Field(
+        default="filter", alias="matchedVia"
+    )
+
+
+class UserRelationshipMaturity(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    tier: RelationshipMaturityTier = "new"
+    active_memory_count: int = Field(default=0, alias="activeMemoryCount")
+    session_count: int = Field(default=0, alias="sessionCount")
+    workspace_count: int = Field(default=0, alias="workspaceCount")
+    has_explicit_profile: bool = Field(default=False, alias="hasExplicitProfile")
+
+
+class TopicThreadState(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    workspace_id: str = Field(default="", alias="workspaceId")
+    session_id: str = Field(default="", alias="sessionId")
+    topic: str = ""
+    last_focus: str = Field(default="", alias="lastFocus")
+    updated_at: str = Field(default_factory=utc_now_iso, alias="updatedAt")
+
+
+class UserIdentityFileInfo(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    filename: Literal["SOUL.md", "USER.md", "MEMORY.md", "TEACHING.md"]
+    path: str
+    role: Literal["ssot_markdown", "projected_readonly"]
+    exists: bool = False
+    read_only: bool = Field(default=False, alias="readOnly")
+    updated_at: str = Field(default="", alias="updatedAt")
+    content: str = ""
+
+
+class UserIdentityFilesSnapshot(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    identity_dir: str = Field(default="", alias="identityDir")
+    soul: UserIdentityFileInfo | None = None
+    user: UserIdentityFileInfo | None = None
+    memory: UserIdentityFileInfo | None = None
+    teaching: UserIdentityFileInfo | None = None
+
+
 class MemoryShareGrant(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -640,6 +950,18 @@ class MemorySnapshot(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
 
     profile: UserProfile | None = None
+    global_user_profile: GlobalUserProfile | None = Field(default=None, alias="globalUserProfile")
+    project_profile_override: ProjectProfileOverride | None = Field(
+        default=None, alias="projectProfileOverride"
+    )
+    personal_memory_items: list[PersonalMemoryItem] = Field(
+        default_factory=list, alias="personalMemoryItems"
+    )
+    user_relationship_maturity: UserRelationshipMaturity = Field(
+        default_factory=UserRelationshipMaturity,
+        alias="userRelationshipMaturity",
+    )
+    identity_files: UserIdentityFilesSnapshot | None = Field(default=None, alias="identityFiles")
     learning_activity: list[LearningActivityEntry] = Field(default_factory=list)
     global_memory: GlobalMemory | None = Field(default=None, alias="globalMemory")
     active_plan: LearningPlan | None = None
@@ -787,6 +1109,11 @@ class WorkbenchSnapshot(BaseModel):
     parent_session_id: str | None = Field(default=None, alias="parentSessionId")
     branch_anchor_message_id: str | None = Field(default=None, alias="branchAnchorMessageId")
     profile: UserProfile | None = None
+    global_user_profile: GlobalUserProfile | None = Field(default=None, alias="globalUserProfile")
+    user_relationship_maturity: UserRelationshipMaturity = Field(
+        default_factory=UserRelationshipMaturity,
+        alias="userRelationshipMaturity",
+    )
     plan: LearningPlan | None = None
     goal: GoalSession | None = None
     global_plan: GlobalPlan | None = None
@@ -929,7 +1256,7 @@ class CoachDefaults(BaseModel):
     # both representations valid.
     model_config = ConfigDict(populate_by_name=True, extra="ignore")
 
-    memory_scope: CoachMemoryScope = Field(default="project", alias="memoryScope")
+    memory_scope: CoachMemoryScope = Field(default="personal", alias="memoryScope")
     working_set_mode: WorkingSetMode = Field(default="balanced", alias="workingSetMode")
     review_cadence: ReviewCadence = Field(default="steady", alias="reviewCadence")
     review_reminder_mode: ReviewReminderMode = Field(default="due", alias="reviewReminderMode")
@@ -1074,6 +1401,96 @@ class GlobalMemoryUpdateRequest(BaseModel):
     workspace_id: str | None = Field(default=None, alias="workspaceId")
     preferences: dict[str, str] | None = Field(default=None, alias="preferences")
     long_term_goals: list[str] | None = Field(default=None, alias="longTermGoals")
+
+
+class GlobalUserProfileUpdateRequest(BaseModel):
+    model_config = ConfigDict(populate_by_name=True, extra="ignore")
+
+    owner_id: str | None = Field(default=None, alias="ownerId")
+    session_id: str | None = Field(default=None, alias="sessionId")
+    workspace_id: str | None = Field(default=None, alias="workspaceId")
+    name: str | None = None
+    background: str | None = None
+    long_term_goals: list[str] | None = Field(default=None, alias="longTermGoals")
+    weekly_hours: int | None = Field(default=None, ge=0, le=168, alias="weeklyHours")
+    teaching_style: str | None = Field(default=None, alias="teachingStyle")
+    answer_policy: Literal["auto", "coach-first", "guided", "balanced", "direct"] | None = Field(
+        default=None, alias="answerPolicy"
+    )
+    response_language: GlobalResponseLanguage | None = Field(default=None, alias="responseLanguage")
+    learner_instructions: str | None = Field(
+        default=None, alias="learnerInstructions", max_length=4000
+    )
+    preferred_libraries: list[str] | None = Field(default=None, alias="preferredLibraries")
+    custom_skills: list[CustomSkill] | None = Field(
+        default=None, alias="customSkills", max_length=24
+    )
+
+    @field_validator("answer_policy", mode="before")
+    @classmethod
+    def normalize_update_answer_policy(cls, value: Any) -> str | None:
+        return _normalize_optional_answer_policy_value(value)
+
+    @field_validator("response_language", mode="before")
+    @classmethod
+    def normalize_update_response_language(cls, value: Any) -> GlobalResponseLanguage | None:
+        return _normalize_optional_response_language_value(value)
+
+
+class ProjectProfileOverrideUpdateRequest(BaseModel):
+    model_config = ConfigDict(populate_by_name=True, extra="ignore")
+
+    workspace_id: str | None = Field(default=None, alias="workspaceId")
+    session_id: str | None = Field(default=None, alias="sessionId")
+    target_project: str | None = Field(default=None, alias="targetProject")
+    background_note: str | None = Field(default=None, alias="backgroundNote")
+    long_term_goal: str | None = Field(default=None, alias="longTermGoal")
+    teaching_style: str | None = Field(default=None, alias="teachingStyle")
+    answer_policy: Literal["auto", "coach-first", "guided", "balanced", "direct"] | None = Field(
+        default=None, alias="answerPolicy"
+    )
+    weekly_hours: int | None = Field(default=None, ge=0, le=168, alias="weeklyHours")
+    preferred_libraries: list[str] | None = Field(default=None, alias="preferredLibraries")
+
+    @field_validator("answer_policy", mode="before")
+    @classmethod
+    def normalize_override_update_answer_policy(cls, value: Any) -> str | None:
+        return _normalize_optional_answer_policy_value(value)
+
+
+class PersonalMemoryCreateRequest(BaseModel):
+    model_config = ConfigDict(populate_by_name=True, extra="ignore")
+
+    kind: PersonalMemoryKind
+    scope: str = "global"
+    title: str = ""
+    content: str = Field(min_length=1, max_length=4000)
+    evidence_summary: str = Field(default="", alias="evidenceSummary", max_length=2000)
+    provenance: PersonalMemoryProvenance = "explicit_user"
+    confidence: float = Field(default=1.0, ge=0.0, le=1.0)
+    source_workspace_id: str = Field(default="", alias="sourceWorkspaceId")
+    source_session_id: str = Field(default="", alias="sourceSessionId")
+
+
+class PersonalMemoryUpdateRequest(BaseModel):
+    model_config = ConfigDict(populate_by_name=True, extra="ignore")
+
+    kind: PersonalMemoryKind | None = None
+    scope: str | None = None
+    title: str | None = None
+    content: str | None = Field(default=None, min_length=1, max_length=4000)
+    evidence_summary: str | None = Field(default=None, alias="evidenceSummary", max_length=2000)
+    confidence: float | None = Field(default=None, ge=0.0, le=1.0)
+    workspace_id: str | None = Field(default=None, alias="workspaceId")
+    session_id: str | None = Field(default=None, alias="sessionId")
+
+
+class SoulUpdateRequest(BaseModel):
+    model_config = ConfigDict(populate_by_name=True, extra="ignore")
+
+    content: str
+    workspace_id: str | None = Field(default=None, alias="workspaceId")
+    session_id: str | None = Field(default=None, alias="sessionId")
 
 
 class MemoryShareGrantUpsertRequest(BaseModel):

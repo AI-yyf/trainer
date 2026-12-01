@@ -74,19 +74,6 @@ class DrillsAndReflectionMixin:
         _current_training_handoff: Any
         _dependency_mastery_snapshots: Any
         _ensure_stage_progress: Any
-        _extract_answer_policy: Any
-        _extract_background: Any
-        _extract_blocker: Any
-        _extract_learner_name: Any
-        _extract_learning_mode: Any
-        _extract_long_term_goal: Any
-        _extract_onboarding_request: Any
-        _extract_preferred_libraries: Any
-        _extract_preferred_stack: Any
-        _extract_project_context: Any
-        _extract_rhythm_preference: Any
-        _extract_teaching_style: Any
-        _extract_weekly_hours: Any
         _normalize_dependency_key: Any
         _normalize_focus_area: Any
         _normalize_response_language_label: Any
@@ -720,15 +707,6 @@ class DrillsAndReflectionMixin:
                 self._coach_defaults_workspace_patch(structured, coach_defaults)
             )
         structured.update_workspace(**workspace_patch)
-        if cleaned_user_message:
-            self._remember_onboarding_signals(
-                resolved_workspace_id,
-                structured,
-                message=cleaned_user_message,
-                summary=cleaned_summary,
-                focus_area=cleaned_focus,
-                response_language=str(response_language or "").strip(),
-            )
         structured.update_active_thread(
             scenario=scenario,
             focus_area=cleaned_focus,
@@ -839,15 +817,6 @@ class DrillsAndReflectionMixin:
                 "latest_turn_evidence",
                 " | ".join(normalized_evidence),
                 source="coach-turn",
-            )
-        if normalized_user_message:
-            self._remember_onboarding_signals(
-                resolved_workspace_id,
-                structured,
-                message=normalized_user_message,
-                summary=cleaned_summary,
-                focus_area=cleaned_focus,
-                response_language=normalized_response_language,
             )
         if coach_defaults is not None:
             coach_defaults_dumped = coach_defaults.model_dump(exclude_unset=True)
@@ -1016,207 +985,6 @@ class DrillsAndReflectionMixin:
             latest_coach_grounding_outcome=admission.outcome,
         )
 
-    def _remember_onboarding_signals(
-        self,
-        workspace_id: str,
-        structured: StructuredMemoryService,
-        *,
-        message: str,
-        summary: str,
-        focus_area: str,
-        response_language: str,
-    ) -> None:
-        profile = self.repository.get_profile(workspace_id) or UserProfile()
-        profile_updates: dict[str, Any] = {}
-
-        long_term_goal = self._extract_long_term_goal(message)
-        if long_term_goal:
-            existing_goals = list(profile.long_term_goals or [])
-            if not profile.long_term_goal:
-                profile_updates["long_term_goal"] = long_term_goal
-            if long_term_goal not in existing_goals:
-                profile_updates["long_term_goals"] = [long_term_goal, *existing_goals][:4]
-            structured.remember_preference("long_term_goal", long_term_goal, source="coach-intake")
-
-        background = self._extract_background(message)
-        if background and not profile.background:
-            profile_updates["background"] = background
-            structured.remember_preference("learner_background", background, source="coach-intake")
-
-        weekly_hours = self._extract_weekly_hours(message)
-        if weekly_hours is not None and weekly_hours > 0 and profile.weekly_hours == 4:
-            profile_updates["weekly_hours"] = weekly_hours
-            structured.remember_preference("weekly_hours", str(weekly_hours), source="coach-intake")
-        elif weekly_hours is not None and weekly_hours > 0:
-            structured.remember_preference("weekly_hours", str(weekly_hours), source="coach-intake")
-
-        learner_name = self._extract_learner_name(message)
-        if learner_name:
-            structured.remember_preference("learner_name", learner_name, source="coach-intake")
-
-        teaching_style = self._extract_teaching_style(message)
-        if teaching_style and profile.teaching_style in {"guided", "auto"}:
-            profile_updates["teaching_style"] = teaching_style
-        if teaching_style:
-            structured.remember_preference("teaching_style", teaching_style, source="coach-intake")
-
-        answer_policy = self._extract_answer_policy(message)
-        if answer_policy and profile.answer_policy in {"guided", "auto"}:
-            profile_updates["answer_policy"] = answer_policy
-        if answer_policy:
-            structured.remember_preference("answer_policy", answer_policy, source="coach-intake")
-
-        preferred_libraries = self._extract_preferred_libraries(message)
-        if preferred_libraries:
-            merged_libraries = list(dict.fromkeys([*profile.preferred_libraries, *preferred_libraries]))
-            profile_updates["preferred_libraries"] = merged_libraries[:12]
-            structured.remember_preference(
-                "preferred_libraries",
-                ", ".join(preferred_libraries[:6]),
-                source="coach-intake",
-            )
-
-        project_context = self._extract_project_context(message, focus_area=focus_area)
-        if project_context:
-            structured.remember_preference("project_context", project_context, source="coach-intake")
-            if not profile.target_project:
-                profile_updates["target_project"] = project_context
-
-        blocker = self._extract_blocker(message)
-        if blocker:
-            structured.remember_preference("current_blocker", blocker, source="coach-intake")
-
-        rhythm_preference = self._extract_rhythm_preference(message)
-        if rhythm_preference:
-            structured.remember_preference("preferred_rhythm", rhythm_preference, source="coach-intake")
-
-        preferred_stack = self._extract_preferred_stack(message)
-        if preferred_stack:
-            structured.remember_preference("preferred_stack", preferred_stack, source="coach-intake")
-
-        learning_mode = self._extract_learning_mode(message)
-        if learning_mode:
-            structured.remember_preference("preferred_learning_mode", learning_mode, source="coach-intake")
-
-        onboarding_request = self._extract_onboarding_request(message)
-        if onboarding_request:
-            structured.remember_preference("onboarding_request", onboarding_request, source="coach-intake")
-
-        language_label = self._normalize_response_language_label(response_language, message=message)
-        if language_label:
-            structured.remember_preference("preferred_language", language_label, source="coach-intake")
-
-        if profile_updates:
-            updated_profile = profile.model_copy(update=profile_updates)
-            self.repository.save_profile(workspace_id, updated_profile)
-            structured.update_profile(**updated_profile.model_dump())
-
-        relationship_notes: list[str] = []
-        if long_term_goal:
-            relationship_notes.append(
-                _localized_memory_text(
-                    f"Learner goal clarified: {long_term_goal}",
-                    f"学员目标已明确：{long_term_goal}",
-                    message,
-                )
-            )
-        if background:
-            relationship_notes.append(
-                _localized_memory_text(
-                    f"Current background: {background}",
-                    f"当前基础：{background}",
-                    message,
-                )
-            )
-        if learner_name:
-            relationship_notes.append(
-                _localized_memory_text(
-                    f"Learner prefers to be addressed as: {learner_name}",
-                    f"学员称呼偏好：{learner_name}",
-                    message,
-                )
-            )
-        if blocker:
-            relationship_notes.append(
-                _localized_memory_text(
-                    f"Current blocker to coach around: {blocker}",
-                    f"当前需要围绕的卡点：{blocker}",
-                    message,
-                )
-            )
-        if rhythm_preference:
-            relationship_notes.append(
-                _localized_memory_text(
-                    f"Preferred training rhythm: {rhythm_preference}",
-                    f"偏好的训练节奏：{rhythm_preference}",
-                    message,
-                )
-            )
-        if project_context:
-            relationship_notes.append(
-                _localized_memory_text(
-                    f"Project context worth preserving: {project_context}",
-                    f"值得持续保留的项目语境：{project_context}",
-                    message,
-                )
-            )
-        if preferred_stack:
-            relationship_notes.append(
-                _localized_memory_text(
-                    f"Preferred stack or direction: {preferred_stack}",
-                    f"偏好的技术栈或方向：{preferred_stack}",
-                    message,
-                )
-            )
-        if learning_mode:
-            relationship_notes.append(
-                _localized_memory_text(
-                    f"Preferred coaching mode: {learning_mode}",
-                    f"偏好的教学方式：{learning_mode}",
-                    message,
-                )
-            )
-        if onboarding_request:
-            relationship_notes.append(
-                _localized_memory_text(
-                    f"This round is primarily about: {onboarding_request}",
-                    f"这轮主要想推进的是：{onboarding_request}",
-                    message,
-                )
-            )
-        for note in relationship_notes[:4]:
-            structured.remember_teaching_signal(
-                key=f"intake::{focus_area or long_term_goal or 'general'}::{abs(hash(note))}",
-                signal=note,
-                source_focus=focus_area or project_context or long_term_goal,
-                scenario="onboarding",
-                source="coach-intake",
-            )
-        if relationship_notes:
-            structured.remember_progress(
-                "onboarding",
-                focus_area or project_context or long_term_goal or "relationship",
-                summary or relationship_notes[0],
-                next_step=blocker or summary or relationship_notes[-1],
-            )
-        workspace_updates: dict[str, Any] = {}
-        if learner_name:
-            workspace_updates["learner_name"] = learner_name
-        if project_context:
-            workspace_updates["project_context"] = project_context
-        if preferred_stack:
-            workspace_updates["preferred_stack"] = preferred_stack
-        if rhythm_preference:
-            workspace_updates["preferred_rhythm"] = rhythm_preference
-        if learning_mode:
-            workspace_updates["preferred_learning_mode"] = learning_mode
-        if onboarding_request:
-            workspace_updates["onboarding_request"] = onboarding_request
-        if language_label:
-            workspace_updates["preferred_language"] = language_label
-        if workspace_updates:
-            structured.update_workspace(**workspace_updates)
-
     def save_coach_settings(
         self,
         *,
@@ -1314,6 +1082,24 @@ class DrillsAndReflectionMixin:
             )
 
         structured.update_workspace(**workspace_patch)
+        personal_service = getattr(self, "personal_memory_service", None)
+        if personal_service is not None:
+            global_updates: dict[str, Any] = {}
+            if response_language:
+                global_updates["response_language"] = response_language
+            if answer_mode:
+                global_updates["answer_policy"] = answer_mode
+            if normalized_teaching_style:
+                global_updates["teaching_style"] = normalized_teaching_style
+            if coach_defaults is not None:
+                dumped_defaults = coach_defaults.model_dump(exclude_unset=True)
+                if "custom_skills" in dumped_defaults:
+                    global_updates["custom_skills"] = list(coach_defaults.custom_skills)
+            if global_updates:
+                personal_service.update_profile(
+                    workspace_id=resolved_workspace_id,
+                    **global_updates,
+                )
         self._persist_structured(resolved_workspace_id)
 
     def record_reflection(

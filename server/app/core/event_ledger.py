@@ -133,6 +133,15 @@ EVENT_WORKSPACE_RESET = "workspace_reset"
 EVENT_PLAN_CLEARED = "plan_cleared"
 EVENT_BASELINE_IMPORTED = "baseline_imported"
 
+# Human-centric personal identity & memory lifecycle (7)
+EVENT_GLOBAL_PROFILE_UPDATED = "global_profile_updated"
+EVENT_SOUL_UPDATED = "soul_updated"
+EVENT_PERSONAL_MEMORY_CREATED = "personal_memory_created"
+EVENT_PERSONAL_MEMORY_CONFIRMED = "personal_memory_confirmed"
+EVENT_PERSONAL_MEMORY_UPDATED = "personal_memory_updated"
+EVENT_PERSONAL_MEMORY_SUPERSEDED = "personal_memory_superseded"
+EVENT_PERSONAL_MEMORY_DELETED = "personal_memory_deleted"
+
 _EPOCH_BUMP_EVENT_TYPES: frozenset[str] = frozenset(
     {EVENT_WORKSPACE_RESET, EVENT_SANDBOX_WORKSPACE_CLEARED}
 )
@@ -198,6 +207,13 @@ ALL_EVENT_TYPES: frozenset[str] = frozenset({
     EVENT_WORKSPACE_RESET,
     EVENT_PLAN_CLEARED,
     EVENT_BASELINE_IMPORTED,
+    EVENT_GLOBAL_PROFILE_UPDATED,
+    EVENT_SOUL_UPDATED,
+    EVENT_PERSONAL_MEMORY_CREATED,
+    EVENT_PERSONAL_MEMORY_CONFIRMED,
+    EVENT_PERSONAL_MEMORY_UPDATED,
+    EVENT_PERSONAL_MEMORY_SUPERSEDED,
+    EVENT_PERSONAL_MEMORY_DELETED,
 })
 
 

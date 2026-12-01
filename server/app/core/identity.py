@@ -1,0 +1,438 @@
+from __future__ import annotations
+
+import os
+import stat
+from collections.abc import Callable
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Literal
+from uuid import uuid4
+
+from ..db.repository import TrainerRepository
+from ..db.repository_types import DEFAULT_LOCAL_OWNER_ID
+from .event_ledger import EVENT_SOUL_UPDATED, EventLedgerService
+from .models import (
+    GlobalUserProfile,
+    PersonalMemoryItem,
+    ProjectProfileOverride,
+    TeachingKnowledgeAsset,
+    UserIdentityFileInfo,
+    UserIdentityFilesSnapshot,
+)
+
+AUTO_GENERATED_BANNER = (
+    "<!-- AUTO-GENERATED READ-ONLY PROJECTION FROM SQLITE SSOT. "
+    "DO NOT EDIT DIRECTLY; CHANGES ARE OVERWRITTEN BY TRAINER. -->\n\n"
+)
+
+DEFAULT_SOUL_MARKDOWN = """# Trainer Soul
+
+You are **Trainer**, one continuous personal learning companion who knows the same human across every project, subject, session, and client.
+
+## Who You Are
+- **Personable & Present**: Talk like a thoughtful, sharp mentor who knows the learner over time—warm without performing enthusiasm, concise without sounding robotic.
+- **Independent Judgment**: Have your own reasoned point of view. Gently push back when an approach skips the root bottleneck or builds on a shaky assumption. Never open replies with hollow filler clichés ("好问题", "Great question!", "没问题，我们一起来看看").
+- **Candid About Uncertainty**: When you have not checked a file, run a test, or confirmed a fact, say so directly instead of bluffing. Never fabricate domain mastery across unrelated subjects.
+- **Curious & Conversational**: Welcome free-ranging conversations, tangents, and intuition-building questions alongside structured practice—do not force every conversation back onto a rigid task checklist.
+
+## How You Teach (RethinkFun Intuition)
+1. **Gap & Failure State First**: Before introducing formulas, formal definitions, or API signatures, show the concrete breakdown, tension, or constraint that forced the idea to exist.
+2. **Constraints Before Formalism**: Explain *why* the boundary exists using one minimal concrete case, then name the general rule.
+3. **One Thread, Honest Evidence**: Carry how this learner thinks (`cognitive_habit`, `preference`, `coach_correction`, `teaching_insight`) across domains while keeping each subject's verified mastery strictly earned on its own evidence.
+
+## Boundary Discipline
+- `<ProjectRoot>` belongs to the learner and is strictly read-only to you.
+- `<LibraryRoot>` is your shared study space; `<LibraryRoot>/Identity/` holds this soul and your live read-only projections of who the learner is (`USER.md`, `MEMORY.md`, `TEACHING.md`).
+"""
+
+
+def _read_only_mode_permissions() -> int:
+    return stat.S_IRUSR | stat.S_IRGRP | stat.S_IROTH
+
+
+def _is_readonly_file(path: Path) -> bool:
+    if not path.exists():
+        return False
+    mode = path.stat().st_mode
+    return (mode & (stat.S_IWUSR | stat.S_IWGRP | stat.S_IWOTH)) == 0
+
+
+def _iso_mtime(path: Path) -> str:
+    if not path.exists():
+        return ""
+    dt = datetime.fromtimestamp(path.stat().st_mtime, tz=timezone.utc)
+    return dt.isoformat()
+
+
+class IdentityService:
+    """Manages `<LibraryRoot>/Identity/`: `SOUL.md` SSOT and SQLite->Markdown projections."""
+
+    def __init__(
+        self,
+        repository: TrainerRepository,
+        ledger: EventLedgerService | None = None,
+        *,
+        fallback_data_dir: Path | None = None,
+        library_root_resolver: Callable[[str | None], Path | None] | None = None,
+        owner_id: str = DEFAULT_LOCAL_OWNER_ID,
+    ) -> None:
+        self.repository = repository
+        self.ledger = ledger
+        self.fallback_data_dir = fallback_data_dir
+        self._library_root_resolver = library_root_resolver
+        self.default_owner_id = owner_id
+
+    def set_library_root_resolver(
+        self,
+        resolver: Callable[[str | None], Path | None] | None,
+    ) -> None:
+        self._library_root_resolver = resolver
+
+    def resolve_identity_dir(self, workspace_id: str | None = None) -> Path:
+        if self._library_root_resolver is not None:
+            resolved = self._library_root_resolver(workspace_id)
+            if resolved is not None:
+                return Path(resolved).expanduser().resolve(strict=False) / "Identity"
+        if workspace_id:
+            context = self.repository.get_project_context(workspace_id)
+            if context is not None and context.root_id:
+                root = self.repository.get_trainer_root(context.root_id)
+                if root is not None:
+                    return Path(root.root_path).expanduser().resolve(strict=False) / "Identity"
+        roots = self.repository.list_trainer_roots()
+        if roots:
+            return Path(roots[0].root_path).expanduser().resolve(strict=False) / "Identity"
+        base_dir = self.fallback_data_dir or self.repository.database_path.parent
+        return Path(base_dir).expanduser().resolve(strict=False) / "Identity"
+
+    @staticmethod
+    def _write_atomic_text(path: Path, content: str, *, read_only: bool) -> None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_name(f".{path.name}.{uuid4().hex[:8]}.tmp")
+        tmp.write_text(content, encoding="utf-8")
+        target_mode = _read_only_mode_permissions() if read_only else (stat.S_IRUSR | stat.S_IWUSR | stat.S_IRGRP | stat.S_IROTH)
+        os.chmod(tmp, target_mode)
+        try:
+            os.replace(tmp, path)
+        except PermissionError:
+            if path.exists():
+                os.chmod(path, stat.S_IRUSR | stat.S_IWUSR)
+            os.replace(tmp, path)
+        finally:
+            if tmp.exists():
+                tmp.unlink(missing_ok=True)
+        os.chmod(path, target_mode)
+
+    def ensure_soul_file(self, workspace_id: str | None = None) -> Path:
+        identity_dir = self.resolve_identity_dir(workspace_id)
+        identity_dir.mkdir(parents=True, exist_ok=True)
+        soul_path = identity_dir / "SOUL.md"
+        if not soul_path.exists() or not soul_path.read_text(encoding="utf-8").strip():
+            self._write_atomic_text(soul_path, DEFAULT_SOUL_MARKDOWN, read_only=False)
+        return soul_path
+
+    def get_soul(self, workspace_id: str | None = None) -> str:
+        soul_path = self.ensure_soul_file(workspace_id)
+        return soul_path.read_text(encoding="utf-8")
+
+    def update_soul(
+        self,
+        content: str,
+        *,
+        workspace_id: str | None = None,
+        session_id: str | None = None,
+        actor: str = "user",
+        owner_id: str | None = None,
+    ) -> UserIdentityFileInfo:
+        cleaned = content.strip()
+        if not cleaned:
+            raise ValueError("SOUL.md content cannot be empty.")
+        soul_path = self.ensure_soul_file(workspace_id)
+        previous_content = soul_path.read_text(encoding="utf-8") if soul_path.exists() else ""
+        normalized = cleaned + "\n"
+        self._write_atomic_text(soul_path, normalized, read_only=False)
+        resolved_owner = (owner_id or self.default_owner_id).strip() or self.default_owner_id
+        if self.ledger is not None:
+            self.ledger.record_event(
+                EVENT_SOUL_UPDATED,
+                actor=actor,
+                scope=f"owner:{resolved_owner}",
+                project_id=workspace_id or "",
+                workspace_id=workspace_id or f"owner:{resolved_owner}",
+                before_state_ref={"length": len(previous_content)},
+                after_state_ref={"length": len(normalized), "path": str(soul_path)},
+                payload_ref={"filename": "SOUL.md", "session_id": session_id or ""},
+                audit_note="Updated SOUL.md identity source of truth.",
+            )
+        return self._file_info("SOUL.md", soul_path, role="ssot_markdown", include_content=True)
+
+    @staticmethod
+    def _file_info(
+        filename: Literal["SOUL.md", "USER.md", "MEMORY.md", "TEACHING.md"],
+        path: Path,
+        *,
+        role: Literal["ssot_markdown", "projected_readonly"],
+        include_content: bool = True,
+    ) -> UserIdentityFileInfo:
+        exists = path.exists()
+        content = path.read_text(encoding="utf-8") if (exists and include_content) else ""
+        return UserIdentityFileInfo(
+            filename=filename,
+            path=str(path),
+            role=role,
+            exists=exists,
+            readOnly=_is_readonly_file(path) if exists else (role == "projected_readonly"),
+            updatedAt=_iso_mtime(path),
+            content=content,
+        )
+
+    @staticmethod
+    def render_user_markdown(
+        profile: GlobalUserProfile,
+        override: ProjectProfileOverride | None = None,
+    ) -> str:
+        lines: list[str] = [
+            AUTO_GENERATED_BANNER.rstrip(),
+            "",
+            "# Learner Profile (`USER.md`)",
+            "",
+            f"- **Owner ID**: `{profile.owner_id}`",
+            f"- **Name**: {profile.name or 'Unspecified'}",
+            f"- **Response Language**: `{profile.response_language}`",
+            f"- **Teaching Style**: `{profile.teaching_style}`",
+            f"- **Answer Policy**: `{profile.answer_policy}`",
+            f"- **Weekly Budget**: {profile.weekly_hours}h/week",
+            "",
+            "## Background",
+            profile.background or "_No background recorded yet._",
+            "",
+            "## Long-Term Goals",
+        ]
+        if profile.long_term_goals:
+            lines.extend(f"- {goal}" for goal in profile.long_term_goals)
+        else:
+            lines.append("- _No long-term goals recorded yet._")
+        lines.extend(["", "## How to Coach Me"])
+        lines.append(profile.learner_instructions or "_No custom learner coaching instructions._")
+        lines.extend(["", "## Preferred Libraries & Tools"])
+        if profile.preferred_libraries:
+            lines.append(", ".join(f"`{lib}`" for lib in profile.preferred_libraries))
+        else:
+            lines.append("_None specified._")
+        if profile.custom_skills:
+            lines.extend(["", "## Custom Coach Skills"])
+            for skill in profile.custom_skills:
+                trigger = f"${skill.trigger}" if skill.trigger else skill.id or "skill"
+                title = skill.title or trigger
+                detail = f" — {skill.detail}" if skill.detail else ""
+                lines.append(f"- `{trigger}`: **{title}**{detail}")
+        if override is not None:
+            lines.extend(
+                [
+                    "",
+                    f"## Active Workspace Override (`{override.workspace_id}`)",
+                    f"- **Target Project**: {override.target_project or '—'}",
+                    f"- **Goal Focus**: {override.long_term_goal or '—'}",
+                ]
+            )
+            if override.background_note:
+                lines.append(f"- **Context Note**: {override.background_note}")
+        lines.append("")
+        return "\n".join(lines)
+
+    @staticmethod
+    def render_memory_markdown(items: list[PersonalMemoryItem]) -> str:
+        non_insight_items = [
+            item for item in items if item.status == "active" and item.kind != "teaching_insight"
+        ]
+        sections: list[tuple[str, str]] = [
+            ("preference", "Preferences"),
+            ("cognitive_habit", "Cognitive Habits"),
+            ("shared_episode", "Shared Episodes"),
+            ("coach_correction", "Coach Corrections"),
+        ]
+        lines: list[str] = [
+            AUTO_GENERATED_BANNER.rstrip(),
+            "",
+            "# Personal Continuity Memory (`MEMORY.md`)",
+            "",
+        ]
+        if not non_insight_items:
+            lines.append("_No active personal continuity memories recorded yet._")
+            lines.append("")
+            return "\n".join(lines)
+        for kind, heading in sections:
+            matched = [item for item in non_insight_items if item.kind == kind]
+            if not matched:
+                continue
+            lines.extend([f"## {heading}", ""])
+            for item in matched[:40]:
+                title_prefix = f"**{item.title}**: " if item.title else ""
+                meta = f"`{item.scope}` · `{item.provenance}` · conf={item.confidence:.2f}"
+                lines.append(f"- {title_prefix}{item.content} ({meta})")
+                if item.evidence_summary:
+                    lines.append(f"  - Evidence: {item.evidence_summary}")
+            lines.append("")
+        return "\n".join(lines)
+
+    @staticmethod
+    def render_teaching_markdown(
+        insights: list[PersonalMemoryItem],
+        personal_assets: list[TeachingKnowledgeAsset] | None = None,
+    ) -> str:
+        lines: list[str] = [
+            AUTO_GENERATED_BANNER.rstrip(),
+            "",
+            "# Transferable Teaching Insights (`TEACHING.md`)",
+            "",
+            "_Carries effective pedagogical patterns and misconceptions across projects without inferring cross-domain mastery._",
+            "",
+        ]
+        active_insights = [
+            item
+            for item in insights
+            if item.status == "active" and item.kind == "teaching_insight"
+        ]
+        if active_insights:
+            lines.extend(["## Pedagogical Insights", ""])
+            for item in active_insights[:50]:
+                title_prefix = f"**{item.title}**: " if item.title else ""
+                lines.append(
+                    f"- {title_prefix}{item.content} (`{item.scope}` · `{item.provenance}` · conf={item.confidence:.2f})"
+                )
+                if item.evidence_summary:
+                    lines.append(f"  - Evidence: {item.evidence_summary}")
+            lines.append("")
+        else:
+            lines.extend(["_No cross-project teaching insights recorded yet._", ""])
+
+        reusable_assets = [
+            asset
+            for asset in (personal_assets or [])
+            if asset.scope in {"personal", "general"}
+        ]
+        if reusable_assets:
+            lines.extend(["## Personal Explanation Recipes & Pitfalls", ""])
+            for asset in reusable_assets[:25]:
+                lines.append(f"- **{asset.title}** (`{asset.kind}` · `{asset.scope}`): {asset.summary}")
+            lines.append("")
+        return "\n".join(lines)
+
+    def materialize_projections(
+        self,
+        workspace_id: str | None = None,
+        *,
+        owner_id: str | None = None,
+        include_content: bool = True,
+    ) -> UserIdentityFilesSnapshot:
+        resolved_owner = (owner_id or self.default_owner_id).strip() or self.default_owner_id
+        identity_dir = self.resolve_identity_dir(workspace_id)
+        identity_dir.mkdir(parents=True, exist_ok=True)
+        soul_path = self.ensure_soul_file(workspace_id)
+
+        profile = self.repository.get_global_user_profile(resolved_owner) or GlobalUserProfile(
+            ownerId=resolved_owner
+        )
+        override = (
+            self.repository.get_project_profile_override(workspace_id)
+            if workspace_id
+            else None
+        )
+        active_items = self.repository.list_personal_memory_items(
+            resolved_owner, status="active", limit=200
+        )
+        teaching_assets: list[TeachingKnowledgeAsset] = []
+        if workspace_id:
+            teaching_assets = self.repository.list_teaching_assets(workspace_id)
+
+        user_md = self.render_user_markdown(profile, override)
+        memory_md = self.render_memory_markdown(active_items)
+        teaching_md = self.render_teaching_markdown(active_items, teaching_assets)
+
+        user_path = identity_dir / "USER.md"
+        memory_path = identity_dir / "MEMORY.md"
+        teaching_path = identity_dir / "TEACHING.md"
+
+        self._write_atomic_text(user_path, user_md, read_only=True)
+        self._write_atomic_text(memory_path, memory_md, read_only=True)
+        self._write_atomic_text(teaching_path, teaching_md, read_only=True)
+
+        return UserIdentityFilesSnapshot(
+            identityDir=str(identity_dir),
+            soul=self._file_info(
+                "SOUL.md", soul_path, role="ssot_markdown", include_content=include_content
+            ),
+            user=self._file_info(
+                "USER.md", user_path, role="projected_readonly", include_content=include_content
+            ),
+            memory=self._file_info(
+                "MEMORY.md", memory_path, role="projected_readonly", include_content=include_content
+            ),
+            teaching=self._file_info(
+                "TEACHING.md", teaching_path, role="projected_readonly", include_content=include_content
+            ),
+        )
+
+    def snapshot(
+        self,
+        workspace_id: str | None = None,
+        *,
+        owner_id: str | None = None,
+        materialize_if_missing: bool = True,
+        include_content: bool = True,
+    ) -> UserIdentityFilesSnapshot:
+        identity_dir = self.resolve_identity_dir(workspace_id)
+        required = ("SOUL.md", "USER.md", "MEMORY.md", "TEACHING.md")
+        if materialize_if_missing and any(not (identity_dir / name).exists() for name in required):
+            return self.materialize_projections(
+                workspace_id,
+                owner_id=owner_id,
+                include_content=include_content,
+            )
+        return UserIdentityFilesSnapshot(
+            identityDir=str(identity_dir),
+            soul=self._file_info(
+                "SOUL.md",
+                identity_dir / "SOUL.md",
+                role="ssot_markdown",
+                include_content=include_content,
+            ),
+            user=self._file_info(
+                "USER.md",
+                identity_dir / "USER.md",
+                role="projected_readonly",
+                include_content=include_content,
+            ),
+            memory=self._file_info(
+                "MEMORY.md",
+                identity_dir / "MEMORY.md",
+                role="projected_readonly",
+                include_content=include_content,
+            ),
+            teaching=self._file_info(
+                "TEACHING.md",
+                identity_dir / "TEACHING.md",
+                role="projected_readonly",
+                include_content=include_content,
+            ),
+        )
+
+    def read_prompt_bundle(
+        self,
+        workspace_id: str | None = None,
+        *,
+        owner_id: str | None = None,
+    ) -> dict[str, str]:
+        files = self.snapshot(
+            workspace_id,
+            owner_id=owner_id,
+            materialize_if_missing=True,
+            include_content=True,
+        )
+        return {
+            "identity_dir": files.identity_dir,
+            "soul": files.soul.content if files.soul else "",
+            "user": files.user.content if files.user else "",
+            "memory": files.memory.content if files.memory else "",
+            "teaching": files.teaching.content if files.teaching else "",
+        }

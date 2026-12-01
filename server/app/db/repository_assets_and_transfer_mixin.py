@@ -279,6 +279,36 @@ class RepositoryAssetsAndTransferMixin:
             ).fetchone()
         return ResourceRecord.model_validate_json(row["payload"]) if row else None
 
+    def list_all_resources(self, workspace_id: str | None = None) -> list[ResourceRecord]:
+        cleaned = (workspace_id or "").strip()
+        with self._connect() as connection:
+            if cleaned:
+                rows = connection.execute(
+                    "SELECT payload FROM resources WHERE workspace_id = ? ORDER BY rowid DESC",
+                    (cleaned,),
+                ).fetchall()
+            else:
+                rows = connection.execute(
+                    "SELECT payload FROM resources ORDER BY rowid DESC"
+                ).fetchall()
+        return [ResourceRecord.model_validate_json(row["payload"]) for row in rows]
+
+    def get_resource_by_id(self, resource_id: str) -> ResourceRecord | None:
+        cleaned = (resource_id or "").strip()
+        if not cleaned:
+            return None
+        with self._connect() as connection:
+            row = connection.execute(
+                """
+                SELECT payload FROM resources
+                WHERE resource_id = ?
+                ORDER BY rowid DESC
+                LIMIT 1
+                """,
+                (cleaned,),
+            ).fetchone()
+        return ResourceRecord.model_validate_json(row["payload"]) if row else None
+
     def delete_resource(self, workspace_id: str, resource_id: str) -> bool:
         with self._connect() as connection:
             cursor = connection.execute(
@@ -437,6 +467,11 @@ class RepositoryAssetsAndTransferMixin:
 
     def delete_local_owner(self, owner_id: str) -> bool:
         with self._connect() as connection:
+            connection.execute("DELETE FROM personal_memory_fts WHERE owner_id = ?", (owner_id,))
+            connection.execute("DELETE FROM personal_memory_fts_cjk WHERE owner_id = ?", (owner_id,))
+            connection.execute("DELETE FROM personal_memory_items WHERE owner_id = ?", (owner_id,))
+            connection.execute("DELETE FROM project_profile_override WHERE owner_id = ?", (owner_id,))
+            connection.execute("DELETE FROM global_user_profile WHERE owner_id = ?", (owner_id,))
             connection.execute("DELETE FROM global_memory WHERE owner_id = ?", (owner_id,))
             global_plan_rows = connection.execute(
                 "SELECT global_plan_id FROM global_plans WHERE owner_id = ?",
@@ -1009,7 +1044,7 @@ class RepositoryAssetsAndTransferMixin:
         params: list[Any] = []
         if workspace_id is not None:
             clauses.append(
-                "(workspace_id = ? OR (scope = 'general' AND workspace_id = '__global__'))"
+                "(workspace_id = ? OR scope IN ('general', 'personal'))"
             )
             params.append(workspace_id)
         if scope is not None:

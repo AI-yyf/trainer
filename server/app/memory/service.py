@@ -4,6 +4,7 @@ import logging
 import re
 import sqlite3
 from contextlib import contextmanager
+from pathlib import Path
 from typing import Any, Callable
 from uuid import uuid4
 
@@ -11,6 +12,7 @@ from ..core.event_ledger import (
     EVENT_EVALUATION_FEEDBACK_RECORDED,
     EventLedgerService,
 )
+from ..core.identity import IdentityService
 from ..core.models import (
     CoachDefaults,
     DependencyMasterySnapshot,
@@ -19,13 +21,26 @@ from ..core.models import (
     GlobalMemory,
     GlobalMemoryCapability,
     GlobalMemoryGrowthRecord,
+    GlobalUserProfile,
+    GlobalUserProfileUpdateRequest,
     LearningActivityEntry,
     MemoryShareCategory,
     MemoryShareGrant,
     MemorySnapshot,
+    PersonalMemoryItem,
+    PersonalMemoryKind,
+    PersonalMemoryProvenance,
+    PersonalMemorySearchHit,
+    PersonalMemoryStatus,
+    ProjectProfileOverride,
+    ProjectProfileOverrideUpdateRequest,
     ResourceRecord,
     TeachingKnowledgeAsset,
     TrainingCardCandidateSnapshot,
+    UserIdentityFileInfo,
+    UserIdentityFilesSnapshot,
+    UserProfile,
+    UserRelationshipMaturity,
 )
 from ..core.workspace_plan_chrome import CURRENT_TASK_KEY
 from ..core.workspace_runtime_records import normalize_latest_current_task
@@ -48,13 +63,9 @@ from .coaching_adaptation_mixin import (
 from .drills_and_reflection_mixin import DrillsAndReflectionMixin
 from .learning_outcomes_mixin import LearningOutcomesMixin
 from .models import (
-    MemorySnapshot as LaneMemorySnapshot,
-)
-from .models import (
-    WeaknessRecord,
     utc_now,
 )
-from .onboarding_extraction import OnboardingExtractionMixin
+from .personal_memory import PersonalMemoryService
 from .review_scheduler import ReviewScheduler
 from .semantic import HashingEmbedder as HashingEmbedder
 from .semantic_helpers import SemanticMemoryService as SemanticMemoryService
@@ -78,7 +89,6 @@ logger = logging.getLogger(__name__)
 
 class MemoryService(
     CoachingAdaptationMixin,
-    OnboardingExtractionMixin,
     TeachingAssetCatalogMixin,
     TrainingHandoffReturnMixin,
     TrainingReliabilityMixin,
@@ -92,6 +102,16 @@ class MemoryService(
         self.repository = repository
         self._event_ledger = event_ledger
         self._asset_library = AssetLibraryService(repository)
+        self.identity_service = IdentityService(
+            repository,
+            ledger=event_ledger,
+            fallback_data_dir=repository.database_path.parent,
+        )
+        self.personal_memory_service = PersonalMemoryService(
+            repository,
+            ledger=event_ledger,
+            identity_service=self.identity_service,
+        )
         self._structured_by_workspace: dict[str, StructuredMemoryService] = {}
         # The revision this process loaded, and the payload it loaded it from.
         # They let a write tell "the stored record changed under me" from
@@ -125,6 +145,320 @@ class MemoryService(
     ) -> None:
         self._resource_dedupe_hook = hook
 
+    def set_library_root_resolver(
+        self,
+        resolver: Callable[[str | None], Path | None] | None,
+    ) -> None:
+        self.identity_service.set_library_root_resolver(resolver)
+
+    def _invalidate_snapshot_cache(self) -> None:
+        self._persist_generation += 1
+        self._snapshot_cache.clear()
+
+    # -- Human-centric personal identity & memory facades --------------------
+
+    def global_user_profile(self, *, owner_id: str | None = None) -> GlobalUserProfile:
+        return self.personal_memory_service.get_profile(owner_id=owner_id)
+
+    def update_global_user_profile(
+        self,
+        request: GlobalUserProfileUpdateRequest | dict[str, Any] | None = None,
+        *,
+        owner_id: str | None = None,
+        workspace_id: str | None = None,
+        session_id: str | None = None,
+        actor: str = "user",
+        **fields: Any,
+    ) -> GlobalUserProfile:
+        updated = self.personal_memory_service.update_profile(
+            request,
+            owner_id=owner_id,
+            workspace_id=workspace_id,
+            session_id=session_id,
+            actor=actor,
+            **fields,
+        )
+        self._invalidate_snapshot_cache()
+        return updated
+
+    def project_profile_override(
+        self,
+        workspace_id: str,
+    ) -> ProjectProfileOverride | None:
+        return self.personal_memory_service.get_project_override(workspace_id)
+
+    def update_project_profile_override(
+        self,
+        workspace_id: str,
+        request: ProjectProfileOverrideUpdateRequest | dict[str, Any] | None = None,
+        *,
+        owner_id: str | None = None,
+        **fields: Any,
+    ) -> ProjectProfileOverride:
+        updated = self.personal_memory_service.update_project_override(
+            workspace_id,
+            request,
+            owner_id=owner_id,
+            **fields,
+        )
+        self._invalidate_snapshot_cache()
+        return updated
+
+    def effective_profile(self, workspace_id: str | None = None) -> UserProfile | None:
+        return self.personal_memory_service.effective_user_profile(workspace_id)
+
+    def list_personal_memories(
+        self,
+        *,
+        kind: PersonalMemoryKind | None = None,
+        scope: str | None = None,
+        status: PersonalMemoryStatus | None = "active",
+        include_inactive: bool = False,
+        limit: int = 200,
+        owner_id: str | None = None,
+    ) -> list[PersonalMemoryItem]:
+        return self.personal_memory_service.list_items(
+            kind=kind,
+            scope=scope,
+            status=status,
+            include_inactive=include_inactive,
+            limit=limit,
+            owner_id=owner_id,
+        )
+
+    def search_personal_memories(
+        self,
+        query: str,
+        *,
+        kind: PersonalMemoryKind | None = None,
+        scope: str | None = None,
+        workspace_id: str = "",
+        limit: int = 12,
+        owner_id: str | None = None,
+    ) -> list[PersonalMemorySearchHit]:
+        return self.personal_memory_service.search(
+            query,
+            kind=kind,
+            scope=scope,
+            workspace_id=workspace_id,
+            limit=limit,
+            owner_id=owner_id,
+        )
+
+    def remember_personal_memory(
+        self,
+        *,
+        kind: PersonalMemoryKind,
+        content: str,
+        title: str = "",
+        scope: str = "global",
+        evidence_summary: str = "",
+        provenance: PersonalMemoryProvenance = "explicit_user",
+        confidence: float = 1.0,
+        source_workspace_id: str = "",
+        source_session_id: str = "",
+        supersede_id: str | None = None,
+        owner_id: str | None = None,
+        actor: str = "coach",
+    ) -> PersonalMemoryItem:
+        saved = self.personal_memory_service.remember(
+            kind=kind,
+            content=content,
+            title=title,
+            scope=scope,
+            evidence_summary=evidence_summary,
+            provenance=provenance,
+            confidence=confidence,
+            source_workspace_id=source_workspace_id,
+            source_session_id=source_session_id,
+            supersede_id=supersede_id,
+            owner_id=owner_id,
+            actor=actor,
+        )
+        self._invalidate_snapshot_cache()
+        return saved
+
+    def confirm_personal_memory(
+        self,
+        memory_id: str,
+        *,
+        confidence: float | None = None,
+        evidence_summary: str | None = None,
+        provenance: PersonalMemoryProvenance | None = None,
+        workspace_id: str = "",
+        session_id: str = "",
+        owner_id: str | None = None,
+        actor: str = "coach",
+    ) -> PersonalMemoryItem:
+        saved = self.personal_memory_service.confirm(
+            memory_id,
+            confidence=confidence,
+            evidence_summary=evidence_summary,
+            provenance=provenance,
+            workspace_id=workspace_id,
+            session_id=session_id,
+            owner_id=owner_id,
+            actor=actor,
+        )
+        self._invalidate_snapshot_cache()
+        return saved
+
+    def update_personal_memory(
+        self,
+        memory_id: str,
+        *,
+        kind: PersonalMemoryKind | None = None,
+        scope: str | None = None,
+        title: str | None = None,
+        content: str | None = None,
+        evidence_summary: str | None = None,
+        confidence: float | None = None,
+        workspace_id: str = "",
+        session_id: str = "",
+        owner_id: str | None = None,
+        actor: str = "user",
+    ) -> PersonalMemoryItem:
+        saved = self.personal_memory_service.update(
+            memory_id,
+            kind=kind,
+            scope=scope,
+            title=title,
+            content=content,
+            evidence_summary=evidence_summary,
+            confidence=confidence,
+            workspace_id=workspace_id,
+            session_id=session_id,
+            owner_id=owner_id,
+            actor=actor,
+        )
+        self._invalidate_snapshot_cache()
+        return saved
+
+    def supersede_personal_memory(
+        self,
+        old_memory_id: str,
+        *,
+        content: str,
+        kind: PersonalMemoryKind | None = None,
+        title: str | None = None,
+        scope: str | None = None,
+        evidence_summary: str = "",
+        provenance: PersonalMemoryProvenance = "explicit_user",
+        confidence: float = 1.0,
+        source_workspace_id: str = "",
+        source_session_id: str = "",
+        owner_id: str | None = None,
+        actor: str = "coach",
+    ) -> tuple[PersonalMemoryItem, PersonalMemoryItem]:
+        result = self.personal_memory_service.supersede(
+            old_memory_id,
+            content=content,
+            kind=kind,
+            title=title,
+            scope=scope,
+            evidence_summary=evidence_summary,
+            provenance=provenance,
+            confidence=confidence,
+            source_workspace_id=source_workspace_id,
+            source_session_id=source_session_id,
+            owner_id=owner_id,
+            actor=actor,
+        )
+        self._invalidate_snapshot_cache()
+        return result
+
+    def delete_personal_memory(
+        self,
+        memory_id: str,
+        *,
+        reason: str = "",
+        workspace_id: str = "",
+        session_id: str = "",
+        owner_id: str | None = None,
+        actor: str = "user",
+    ) -> PersonalMemoryItem:
+        deleted = self.personal_memory_service.delete(
+            memory_id,
+            reason=reason,
+            workspace_id=workspace_id,
+            session_id=session_id,
+            owner_id=owner_id,
+            actor=actor,
+        )
+        self._invalidate_snapshot_cache()
+        return deleted
+
+    def list_teaching_insights(
+        self,
+        *,
+        domain: str | None = None,
+        workspace_id: str | None = None,
+        limit: int = 50,
+        owner_id: str | None = None,
+    ) -> list[PersonalMemoryItem]:
+        return self.personal_memory_service.list_teaching_insights(
+            domain=domain,
+            workspace_id=workspace_id,
+            limit=limit,
+            owner_id=owner_id,
+        )
+
+    def user_relationship_maturity(
+        self,
+        *,
+        owner_id: str | None = None,
+    ) -> UserRelationshipMaturity:
+        return self.personal_memory_service.relationship_maturity(owner_id=owner_id)
+
+    def get_soul(self, workspace_id: str | None = None) -> str:
+        return self.identity_service.get_soul(workspace_id)
+
+    def update_soul(
+        self,
+        content: str,
+        *,
+        workspace_id: str | None = None,
+        session_id: str | None = None,
+        actor: str = "user",
+        owner_id: str | None = None,
+    ) -> UserIdentityFileInfo:
+        info = self.identity_service.update_soul(
+            content,
+            workspace_id=workspace_id,
+            session_id=session_id,
+            actor=actor,
+            owner_id=owner_id,
+        )
+        self._invalidate_snapshot_cache()
+        return info
+
+    def identity_files(
+        self,
+        workspace_id: str | None = None,
+        *,
+        owner_id: str | None = None,
+        include_content: bool = True,
+    ) -> UserIdentityFilesSnapshot:
+        return self.identity_service.snapshot(
+            workspace_id,
+            owner_id=owner_id,
+            materialize_if_missing=True,
+            include_content=include_content,
+        )
+
+    def materialize_identity_files(
+        self,
+        workspace_id: str | None = None,
+        *,
+        owner_id: str | None = None,
+        include_content: bool = True,
+    ) -> UserIdentityFilesSnapshot:
+        return self.identity_service.materialize_projections(
+            workspace_id,
+            owner_id=owner_id,
+            include_content=include_content,
+        )
+
     def global_memory(self) -> GlobalMemory:
         return self.repository.ensure_default_global_memory()
 
@@ -155,6 +489,26 @@ class MemoryService(
             updatedAt=utc_now().isoformat(),
         )
         self.repository.save_global_memory(updated)
+        if long_term_goals is not None:
+            self.personal_memory_service.update_profile(
+                owner_id=current.owner_id,
+                long_term_goals=next_goals,
+            )
+        if preferences is not None:
+            for key, value in next_preferences.items():
+                if key and value:
+                    self.personal_memory_service.remember(
+                        kind="preference",
+                        title=key,
+                        content=value,
+                        scope="global",
+                        evidence_summary="Updated via global_memory preferences",
+                        provenance="explicit_user",
+                        confidence=0.95,
+                        owner_id=current.owner_id,
+                        actor="user",
+                    )
+        self._invalidate_snapshot_cache()
         return updated
 
     _GLOBAL_PROMOTABLE_OUTCOMES = {
@@ -646,7 +1000,9 @@ class MemoryService(
         self._structured_baselines[workspace_id] = state
 
     def list_memory_share_grants(self, target_workspace_id: str) -> list[MemoryShareGrant]:
-        return self.repository.list_memory_share_grants(target_workspace_id)
+        # Deprecated N×M share matrix removed; personal memory & preferences are global.
+        del target_workspace_id
+        return []
 
     def save_memory_share_grant(
         self,
@@ -655,25 +1011,16 @@ class MemoryService(
         target_workspace_id: str,
         categories: list[MemoryShareCategory],
     ) -> MemoryShareGrant:
-        grant = MemoryShareGrant(
+        # Deprecated N×M share matrix removed; return validated object cleanly without gating.
+        return MemoryShareGrant(
             source_workspace_id=source_workspace_id,
             target_workspace_id=target_workspace_id,
             categories=categories,
         )
-        existing = self.repository.get_memory_share_grant(
-            grant.source_workspace_id,
-            grant.target_workspace_id,
-        )
-        if existing is not None:
-            grant = grant.model_copy(update={"created_at": existing.created_at})
-        self.repository.save_memory_share_grant(grant)
-        return grant
 
     def revoke_memory_share_grant(self, *, source_workspace_id: str, target_workspace_id: str) -> bool:
-        return self.repository.delete_memory_share_grant(
-            source_workspace_id.strip(),
-            target_workspace_id.strip(),
-        )
+        del source_workspace_id, target_workspace_id
+        return False
 
     def _save_teaching_asset(self, workspace_id: str, asset: TeachingKnowledgeAsset) -> TeachingKnowledgeAsset:
         resolved_workspace_id = self._resolve_workspace_for_write(workspace_id)
@@ -709,162 +1056,9 @@ class MemoryService(
         if asset is None:
             return None
         owner_workspace_id = asset.workspace_id or workspace_id
-        if asset.scope in {"project", "personal"} and owner_workspace_id != workspace_id:
+        if asset.scope == "project" and owner_workspace_id != workspace_id:
             return None
         return owner_workspace_id, asset
-
-    def _list_authorized_personal_memory_sources(
-        self,
-        current_workspace_id: str,
-    ) -> list[tuple[str, StructuredMemoryService, set[str]]]:
-        sources = [(current_workspace_id, self._structured_for(current_workspace_id), set())]
-        for grant in self.repository.list_memory_share_grants(current_workspace_id):
-            source_workspace_id = grant.source_workspace_id
-            if source_workspace_id == current_workspace_id:
-                continue
-            existing = self._structured_by_workspace.get(source_workspace_id)
-            if existing is not None:
-                sources.append((source_workspace_id, existing, set(grant.categories)))
-                continue
-            payload = self.repository.load_structured_memory(source_workspace_id)
-            if payload is None:
-                continue
-            sources.append(
-                (
-                    source_workspace_id,
-                    StructuredMemoryService.from_state(payload),
-                    set(grant.categories),
-                )
-            )
-        return sources
-
-    def _build_personal_lane_snapshot(
-        self,
-        workspace_id: str,
-        lane_snapshot: LaneMemorySnapshot,
-    ) -> LaneMemorySnapshot:
-        sources = self._list_authorized_personal_memory_sources(workspace_id)
-        aggregate = StructuredMemoryService()
-
-        for source_workspace_id, structured, shared_categories in sources:
-            snapshot = structured.snapshot()
-            is_current_workspace = source_workspace_id == workspace_id
-
-            if is_current_workspace:
-                aggregate.update_profile(**snapshot.profile)
-            elif "preferences" in shared_categories:
-                profile_goal = str(snapshot.profile.get("long_term_goal") or "").strip()
-                profile_teaching_style = str(snapshot.profile.get("teaching_style") or "").strip()
-                profile_answer_policy = str(snapshot.profile.get("answer_policy") or "").strip()
-                if profile_goal:
-                    aggregate.remember_preference(
-                        "long_term_goal",
-                        profile_goal,
-                        source=f"profile:{source_workspace_id}",
-                    )
-                if profile_teaching_style:
-                    aggregate.remember_preference(
-                        "teaching_style",
-                        profile_teaching_style,
-                        source=f"profile:{source_workspace_id}",
-                    )
-                if profile_answer_policy:
-                    aggregate.remember_preference(
-                        "answer_policy",
-                        profile_answer_policy,
-                        source=f"profile:{source_workspace_id}",
-                    )
-
-            if is_current_workspace or "preferences" in shared_categories:
-                for preference in snapshot.preferences:
-                    existing = aggregate._preferences.get(preference.key)
-                    if existing is None or preference.updated_at >= existing.updated_at:
-                        aggregate._preferences[preference.key] = preference
-
-            if is_current_workspace:
-                for decision in snapshot.decisions:
-                    existing = aggregate._decisions.get(decision.topic)
-                    if existing is None or decision.updated_at >= existing.updated_at:
-                        aggregate._decisions[decision.topic] = decision
-
-                for progress in snapshot.progress:
-                    key = progress.focus_area.strip() or progress.lane.strip() or "active-thread"
-                    existing = aggregate._progress.get(key)
-                    if existing is None or progress.updated_at >= existing.updated_at:
-                        aggregate._progress[key] = progress
-
-                for teaching_signal in snapshot.teaching_signals:
-                    existing = aggregate._teaching_signals.get(teaching_signal.key)
-                    if existing is None or teaching_signal.updated_at >= existing.updated_at:
-                        aggregate._teaching_signals[teaching_signal.key] = teaching_signal
-
-                for strategy_record in snapshot.teaching_strategy_effectiveness:
-                    existing = aggregate._teaching_strategy_effectiveness.get(strategy_record.key)
-                    if existing is None or strategy_record.last_updated_at >= existing.last_updated_at:
-                        aggregate._teaching_strategy_effectiveness[strategy_record.key] = strategy_record
-
-            if is_current_workspace or "mastery" in shared_categories:
-                for mastery in reversed(snapshot.mastery):
-                    concept = mastery.concept.strip()
-                    if not concept:
-                        continue
-                    existing = aggregate._mastery.get(concept)
-                    if existing is None or mastery.updated_at >= existing.updated_at:
-                        aggregate._mastery[concept] = mastery
-
-            if is_current_workspace:
-                for weakness in reversed(snapshot.weaknesses):
-                    concept = weakness.concept.strip()
-                    if not concept:
-                        continue
-                    existing = aggregate._weaknesses.get(concept)
-                    if existing is None:
-                        aggregate._weaknesses[concept] = weakness
-                        continue
-                    if weakness.updated_at >= existing.updated_at:
-                        merged = WeaknessRecord(
-                            concept=concept,
-                            reason=weakness.reason,
-                            severity=max(existing.severity, weakness.severity),
-                            recurrence_count=max(existing.recurrence_count, weakness.recurrence_count),
-                            latest_example=weakness.latest_example or existing.latest_example,
-                            last_seen_context=weakness.last_seen_context or existing.last_seen_context,
-                            updated_at=weakness.updated_at,
-                            next_review_at=weakness.next_review_at or existing.next_review_at,
-                        )
-                        aggregate._weaknesses[concept] = merged
-                    else:
-                        merged = WeaknessRecord(
-                            concept=concept,
-                            reason=existing.reason,
-                            severity=max(existing.severity, weakness.severity),
-                            recurrence_count=max(existing.recurrence_count, weakness.recurrence_count),
-                            latest_example=existing.latest_example or weakness.latest_example,
-                            last_seen_context=existing.last_seen_context or weakness.last_seen_context,
-                            updated_at=existing.updated_at,
-                            next_review_at=existing.next_review_at or weakness.next_review_at,
-                        )
-                        aggregate._weaknesses[concept] = merged
-
-                for reflection in snapshot.reflections:
-                    aggregate._reflections.append(reflection)
-
-                for session_id, session in structured._sessions.items():
-                    existing = aggregate._sessions.get(session_id)
-                    if existing is None or session.updated_at >= existing.updated_at:
-                        aggregate._sessions[session_id] = session
-
-        aggregate._reflections = sorted(
-            aggregate._reflections,
-            key=lambda item: item.created_at,
-        )[-18:]
-
-        # Keep the current workspace thread and runtime defaults as the live foreground context,
-        # while the rest of the personal memory stays in the background aggregate.
-        aggregate._workspace = dict(lane_snapshot.workspace)
-        personal_snapshot = aggregate.snapshot()
-        personal_snapshot.session = lane_snapshot.session
-        return personal_snapshot
 
     @staticmethod
     def _coach_defaults_from_workspace(workspace: dict[str, Any]) -> dict[str, Any]:
@@ -915,7 +1109,7 @@ class MemoryService(
     @staticmethod
     def _memory_scope(workspace: dict[str, Any]) -> str:
         scope = str(workspace.get("memory_scope") or "").strip()
-        return scope or "project"
+        return scope or "personal"
 
     def _resolve_workspace_for_write(self, workspace_id: str | None) -> str:
         if workspace_id:
@@ -1437,7 +1631,7 @@ class MemoryService(
         for asset in [*repository_assets, *in_memory_assets]:
             if scope is not None and asset.scope != scope:
                 continue
-            if asset.scope in {"project", "personal"} and asset.workspace_id not in {"", workspace_id}:
+            if asset.scope == "project" and asset.workspace_id not in {"", workspace_id}:
                 continue
             if asset.scope == "general" and asset.workspace_id not in {"__global__", workspace_id}:
                 continue

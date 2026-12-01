@@ -295,6 +295,15 @@ from .model_domains.memory_and_coach import (
     GlobalMemoryUpdateRequest as GlobalMemoryUpdateRequest,
 )
 from .model_domains.memory_and_coach import (
+    GlobalResponseLanguage as GlobalResponseLanguage,
+)
+from .model_domains.memory_and_coach import (
+    GlobalUserProfile as GlobalUserProfile,
+)
+from .model_domains.memory_and_coach import (
+    GlobalUserProfileUpdateRequest as GlobalUserProfileUpdateRequest,
+)
+from .model_domains.memory_and_coach import (
     GoalActivity as GoalActivity,
 )
 from .model_domains.memory_and_coach import (
@@ -328,6 +337,27 @@ from .model_domains.memory_and_coach import (
     MessageAttachment as MessageAttachment,
 )
 from .model_domains.memory_and_coach import (
+    PersonalMemoryCreateRequest as PersonalMemoryCreateRequest,
+)
+from .model_domains.memory_and_coach import (
+    PersonalMemoryItem as PersonalMemoryItem,
+)
+from .model_domains.memory_and_coach import (
+    PersonalMemoryKind as PersonalMemoryKind,
+)
+from .model_domains.memory_and_coach import (
+    PersonalMemoryProvenance as PersonalMemoryProvenance,
+)
+from .model_domains.memory_and_coach import (
+    PersonalMemorySearchHit as PersonalMemorySearchHit,
+)
+from .model_domains.memory_and_coach import (
+    PersonalMemoryStatus as PersonalMemoryStatus,
+)
+from .model_domains.memory_and_coach import (
+    PersonalMemoryUpdateRequest as PersonalMemoryUpdateRequest,
+)
+from .model_domains.memory_and_coach import (
     PracticeReturnRequest as PracticeReturnRequest,
 )
 from .model_domains.memory_and_coach import (
@@ -343,7 +373,16 @@ from .model_domains.memory_and_coach import (
     ProjectOpportunitySignal as ProjectOpportunitySignal,
 )
 from .model_domains.memory_and_coach import (
+    ProjectProfileOverride as ProjectProfileOverride,
+)
+from .model_domains.memory_and_coach import (
+    ProjectProfileOverrideUpdateRequest as ProjectProfileOverrideUpdateRequest,
+)
+from .model_domains.memory_and_coach import (
     ProjectSourceSuggestion as ProjectSourceSuggestion,
+)
+from .model_domains.memory_and_coach import (
+    RelationshipMaturityTier as RelationshipMaturityTier,
 )
 from .model_domains.memory_and_coach import (
     ResourceComposerIntent as ResourceComposerIntent,
@@ -388,6 +427,9 @@ from .model_domains.memory_and_coach import (
     SessionStartRequest as SessionStartRequest,
 )
 from .model_domains.memory_and_coach import (
+    SoulUpdateRequest as SoulUpdateRequest,
+)
+from .model_domains.memory_and_coach import (
     StageMaterialItem as StageMaterialItem,
 )
 from .model_domains.memory_and_coach import (
@@ -418,6 +460,9 @@ from .model_domains.memory_and_coach import (
     ToneDecision as ToneDecision,
 )
 from .model_domains.memory_and_coach import (
+    TopicThreadState as TopicThreadState,
+)
+from .model_domains.memory_and_coach import (
     TrainingHandoffActionResponse as TrainingHandoffActionResponse,
 )
 from .model_domains.memory_and_coach import (
@@ -437,6 +482,15 @@ from .model_domains.memory_and_coach import (
 )
 from .model_domains.memory_and_coach import (
     TurnRequest as TurnRequest,
+)
+from .model_domains.memory_and_coach import (
+    UserIdentityFileInfo as UserIdentityFileInfo,
+)
+from .model_domains.memory_and_coach import (
+    UserIdentityFilesSnapshot as UserIdentityFilesSnapshot,
+)
+from .model_domains.memory_and_coach import (
+    UserRelationshipMaturity as UserRelationshipMaturity,
 )
 from .model_domains.memory_and_coach import (
     WorkbenchSnapshot as WorkbenchSnapshot,
