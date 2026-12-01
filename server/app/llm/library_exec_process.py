@@ -53,6 +53,23 @@ def protected_library_relpath_reason(raw_path: str | None) -> str | None:
     return None
 
 
+def protected_library_read_deny_reason(raw_path: str | None) -> str | None:
+    """Return a rejection reason if a library-relative path targets private runtime storage."""
+    normalized = str(raw_path or "").strip().replace("\\", "/")
+    if not normalized:
+        return None
+    parts = [
+        part.casefold()
+        for part in PurePosixPath(normalized).parts
+        if part not in {"", "."}
+    ]
+    if (len(parts) >= 2 and parts[0] == ".trainer" and parts[1] == "runtime") or (
+        parts and parts[0] == ".trainer-runtime"
+    ):
+        return ".trainer/runtime is protected sidecar storage and cannot be read or listed."
+    return None
+
+
 # Host helpers that do their work through system daemons. The Seatbelt network
 # deny cannot see that traffic (``open`` hands the URL to LaunchServices, the
 # browser makes the request), and Keychain, pasteboard and launchd are no part

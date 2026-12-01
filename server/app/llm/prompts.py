@@ -61,9 +61,6 @@ from .prompt_domains.messages_and_turn_signals import (
     infer_learner_signal as infer_learner_signal,
 )
 from .prompt_domains.scenario_and_context_blocks import (
-    _build_context_block as _build_context_block,
-)
-from .prompt_domains.scenario_and_context_blocks import (
     _build_function_guidance_starter_block as _build_function_guidance_starter_block,
 )
 from .prompt_domains.scenario_and_context_blocks import (

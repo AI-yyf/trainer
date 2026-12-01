@@ -9,7 +9,6 @@ from ..library_practice import library_practice_requested
 from .templates_and_system import (
     COACHING_SYSTEM_TEMPLATE,
     LEARNER_PROFILE_BLOCK,
-    MINIMAL_COACHING_SYSTEM_TEMPLATE,
     MINIMAL_LEARNER_PROFILE_BLOCK,
     _agent_loop_core_instructions,
     _answer_policy_instruction,
@@ -188,12 +187,9 @@ def build_static_coaching_prefix(
     belongs in Tier 2 (`build_stable_cognition_layer`), and dynamic turn state
     belongs in Tier 3 (`build_turn_dynamic_tail`), never here.
     """
-    _ = (profile, answer_mode, minimal_context)
+    _ = (profile, answer_mode, minimal_context, use_minimal_template)
     soul_text = load_soul_markdown(library_root=library_root, soul_markdown=soul_markdown)
-    boundaries = (
-        MINIMAL_COACHING_SYSTEM_TEMPLATE if use_minimal_template else COACHING_SYSTEM_TEMPLATE
-    )
-    prefix = f"{soul_text}\n\n{boundaries}"
+    prefix = f"{soul_text}\n\n{COACHING_SYSTEM_TEMPLATE}"
     prefix += (
         "\n\n## Request Priority\n"
         "- The learner's explicit question, requested format, requested length, and requested directness override background context.\n"

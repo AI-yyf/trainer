@@ -1041,10 +1041,14 @@ def _sandbox_resource_kind(path: str) -> Literal["pdf", "image", "text", "markdo
 
 
 def _flatten_sandbox_nodes(nodes: Any, *, limit: int, items: list[dict[str, Any]]) -> None:
+    from ..library_exec_process import protected_library_read_deny_reason
+
     for node in nodes or []:
         if len(items) >= limit:
             return
         relative = str(getattr(node, "relative_path", "") or getattr(node, "path", "") or "")
+        if protected_library_read_deny_reason(relative) is not None:
+            continue
         items.append(
             {
                 "path": relative.replace("\\", "/"),
@@ -1212,6 +1216,11 @@ async def _handle_read_sandbox_file(context: ToolContext, args: dict[str, Any]) 
         relative = _safe_sandbox_relative_path(args.get("path"), field_name="path")
     except ValueError as exc:
         return {"ok": False, "error": "invalid_path", "detail": str(exc)}
+    from ..library_exec_process import protected_library_read_deny_reason
+
+    read_deny_reason = protected_library_read_deny_reason(relative)
+    if read_deny_reason is not None:
+        return {"ok": False, "error": "protected_library_path", "detail": read_deny_reason}
     try:
         max_chars = max(64, min(int(args.get("max_chars", 8000)), 32000))
     except Exception as exc:
@@ -1308,6 +1317,11 @@ async def _handle_index_sandbox_file(context: ToolContext, args: dict[str, Any])
         relative = _safe_sandbox_relative_path(args.get("path"), field_name="path")
     except ValueError as exc:
         return {"ok": False, "error": "invalid_path", "detail": str(exc)}
+    from ..library_exec_process import protected_library_read_deny_reason
+
+    read_deny_reason = protected_library_read_deny_reason(relative)
+    if read_deny_reason is not None:
+        return {"ok": False, "error": "protected_library_path", "detail": read_deny_reason}
     root = sandbox_service.ensure_operation_root(context.workspace_id)
     absolute = str((Path(root) / relative).resolve())
     existing = _match_resource_by_sandbox_path(context.runtime, context.workspace_id, relative)

@@ -484,6 +484,65 @@ class GoalAndAdaptationMixin:
                 break
         return filtered
 
+    @staticmethod
+    def _has_established_global_relationship(
+        *,
+        request: TurnRequest,
+        memory_snapshot: MemorySnapshot | None,
+    ) -> bool:
+        maturity = getattr(request, "user_relationship_maturity", None) or (
+            getattr(memory_snapshot, "user_relationship_maturity", None)
+            if memory_snapshot is not None
+            else None
+        )
+        if isinstance(maturity, str):
+            if maturity.strip().lower() in {"familiar", "long_term"}:
+                return True
+        elif isinstance(maturity, dict):
+            if str(maturity.get("tier") or "").strip().lower() in {"familiar", "long_term"}:
+                return True
+            if maturity.get("has_explicit_profile") is True or int(maturity.get("session_count") or 0) > 1:
+                return True
+        elif maturity is not None:
+            tier = str(getattr(maturity, "tier", "") or "").strip().lower()
+            if tier in {"familiar", "long_term"}:
+                return True
+            if getattr(maturity, "has_explicit_profile", False) is True:
+                return True
+            if int(getattr(maturity, "session_count", 0) or 0) > 1:
+                return True
+
+        global_profile = getattr(request, "global_user_profile", None) or (
+            getattr(memory_snapshot, "global_user_profile", None)
+            if memory_snapshot is not None
+            else None
+        )
+        if global_profile is not None:
+            goals = getattr(global_profile, "long_term_goals", None)
+            if isinstance(goals, list) and any(str(item).strip() for item in goals):
+                return True
+            for attr in ("background", "learner_instructions"):
+                val = getattr(global_profile, attr, None)
+                if isinstance(val, str) and val.strip():
+                    return True
+            libs = getattr(global_profile, "preferred_libraries", None)
+            if isinstance(libs, list) and any(str(item).strip() for item in libs):
+                return True
+            weekly = getattr(global_profile, "weekly_hours", None)
+            if isinstance(weekly, int) and weekly != 4:
+                return True
+
+        if memory_snapshot is not None:
+            items = getattr(memory_snapshot, "personal_memory_items", None)
+            if isinstance(items, list) and items:
+                return True
+            global_mem = getattr(memory_snapshot, "global_memory", None)
+            if global_mem is not None:
+                cap_profile = getattr(global_mem, "capability_profile", None)
+                if isinstance(cap_profile, dict) and cap_profile:
+                    return True
+        return False
+
     def _needs_onboarding_turn(
         self,
         *,
@@ -493,6 +552,11 @@ class GoalAndAdaptationMixin:
         profile: UserProfile | None,
         scenario: str,
     ) -> bool:
+        if self._has_established_global_relationship(
+            request=request,
+            memory_snapshot=memory_snapshot,
+        ):
+            return False
         extracted = self._extract_onboarding_signals(request.message)
         synthetic_due_review = self._has_only_synthetic_due_reviews(memory_snapshot)
         synthetic_focus = self._looks_like_synthetic_focus(memory_snapshot)
@@ -635,16 +699,27 @@ class GoalAndAdaptationMixin:
 
     def _extract_onboarding_signals(self, message: str) -> dict[str, str]:
         signals: dict[str, str] = {}
-        goal_match = re.search(r"(?:长期目标(?:是)?|目标是|我想要|我希望|我想)([^。！？\n]{4,80})", message, flags=re.IGNORECASE)
+        goal_match = re.search(
+            r"(?:长期目标是?|我的目标是|我希望成为|我想成为|我想学习|我想掌握|我希望学习)([^。！？\n]{4,80})",
+            message,
+            flags=re.IGNORECASE,
+        )
         if goal_match:
             signals["goal"] = goal_match.group(1).strip(" ：:，,。.!")
-        background_match = re.search(r"(?:我现在是|我目前是|我是)([^。！？，,\n]{2,50})", message, flags=re.IGNORECASE)
+        background_match = re.search(
+            r"(?:我现在是|我目前是|我是(?:一名|一个)?(?:初级|中级|高级|资深|全栈|后端|前端|零基础|.*?(?:开发|工程师|学生|初学者)))([^。！？，,\n]{0,50})",
+            message,
+            flags=re.IGNORECASE,
+        )
         if background_match:
-            signals["background"] = background_match.group(1).strip(" ：:，,。.!")
-        blocker_match = re.search(r"(?:卡在|卡住了|问题是|报错是|不会的地方是)([^。！？\n]{3,80})", message, flags=re.IGNORECASE)
-        if blocker_match:
-            signals["blocker"] = blocker_match.group(1).strip(" ：:，,。.!")
-        lane_match = re.search(r"(?:手上的项目|当前项目|这个项目|工程背景|项目背景)([^。！？\n]{3,60})", message, flags=re.IGNORECASE)
+            matched_bg = background_match.group(0).strip(" ：:，,。.!")
+            if matched_bg:
+                signals["background"] = matched_bg
+        lane_match = re.search(
+            r"(?:手上的项目是|当前项目是|我的项目是|项目背景是?)([^。！？\n]{3,60})",
+            message,
+            flags=re.IGNORECASE,
+        )
         if lane_match:
             signals["project_or_lane"] = lane_match.group(1).strip(" ：:，,。.!")
         return signals

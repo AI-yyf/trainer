@@ -133,8 +133,9 @@ def _attach_runtime_skill_guidance(
     workspace_id: str,
     profile: UserProfile | None,
     coach_context: dict[str, Any] | None,
-) -> list[dict[str, Any]]:
+) -> tuple[list[dict[str, Any]], list[Any]]:
     skill_guidance = ""
+    selected_skills: list[Any] = []
     try:
         from ...skills.runtime import (
             build_skill_guidance_block,
@@ -157,7 +158,8 @@ def _attach_runtime_skill_guidance(
             )
     except Exception:
         logger.warning("skill_guidance_selection_failed", exc_info=True)
-    return _append_tail_user_context(messages, skill_guidance)
+        selected_skills = []
+    return _append_tail_user_context(messages, skill_guidance), selected_skills
 
 
 def build_vision_challenge(*args: Any, **kwargs: Any) -> Any:
@@ -377,17 +379,7 @@ class AgenticExecutionMixin:
                 "fell_back": True,
                 **attachment_delivery,
             }
-        if not profile:
-            return {
-                "content": self._onboarding_reply(response_language),
-                "steps": [],
-                "summary": None,
-                "next_step": None,
-                "stop_reason": "onboarding",
-                "tool_events": [],
-                "fell_back": True,
-                **attachment_delivery,
-            }
+        profile = profile or UserProfile()
         from ..agent_loop import CoachAgentLoop
         from ..mcp_client import build_coach_mcp_tools
         from ..tools import ToolContext, build_default_tool_registry
@@ -442,8 +434,7 @@ class AgenticExecutionMixin:
         # P1 Skills 深化: condition-triggered injection of activated skills.
         # The guidance block never expands tool authority; usage flows back
         # to memory after the loop completes (record_skill_usage).
-        selected_skills: list[Any] = []
-        messages = _attach_runtime_skill_guidance(
+        messages, selected_skills = _attach_runtime_skill_guidance(
             messages,
             runtime_obj=runtime_obj,
             message=str(message or ""),
@@ -913,16 +904,7 @@ class AgenticExecutionMixin:
                 **attachment_delivery,
             }
             return
-        if not profile:
-            yield {
-                "type": "final",
-                "content": self._onboarding_reply(response_language),
-                "summary": None,
-                "next_step": None,
-                "stop_reason": "onboarding",
-                **attachment_delivery,
-            }
-            return
+        profile = profile or UserProfile()
         from ..agent_loop import CoachAgentLoop
         from ..mcp_client import build_coach_mcp_tools
         from ..tools import ToolContext, build_default_tool_registry
@@ -983,8 +965,7 @@ class AgenticExecutionMixin:
         # P1 Skills 深化: condition-triggered injection of activated skills.
         # The guidance block never expands tool authority; usage flows back
         # to memory after the loop completes (record_skill_usage).
-        selected_skills: list[Any] = []
-        messages = _attach_runtime_skill_guidance(
+        messages, selected_skills = _attach_runtime_skill_guidance(
             messages,
             runtime_obj=runtime_obj,
             message=str(message or ""),

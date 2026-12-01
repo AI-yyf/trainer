@@ -662,7 +662,7 @@ class CoachAgentLoop:
                 else self._single_call_stream(step_messages, tools_schema, step_timeout)
             )
             effective_step_timeout = (
-                None if step_timeout == math.inf else step_timeout
+                None if (step_timeout == math.inf or stream_fn is None) else step_timeout
             )
             effective_idle_timeout = (
                 self.stream_idle_timeout if require_native_stream else None

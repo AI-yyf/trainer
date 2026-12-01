@@ -45,6 +45,7 @@ BUILTIN_TUTOR_SKILLS: list[dict[str, Any]] = [
             "好好讲",
             "彻底讲",
             "深度讲解",
+            "deep lecture",
             "state flow",
             "讲稿",
         ],

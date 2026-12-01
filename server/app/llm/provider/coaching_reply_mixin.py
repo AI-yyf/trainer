@@ -148,8 +148,7 @@ class CoachingReplyMixin:
         self.clear_last_reply_state()
         if not self.has_usable_credential():
             return self._missing_api_key_reply(response_language)
-        if not profile:
-            return self._onboarding_reply(response_language)
+        profile = profile or UserProfile()
         return await self._llm_reply(
             profile,
             message,
@@ -828,10 +827,7 @@ async def _provider_service_coaching_reply_stream(
     if not self.has_usable_credential():
         yield self._missing_api_key_reply(response_language)
         return
-    if not profile:
-        yield self._onboarding_reply(response_language)
-        return
-
+    profile = profile or UserProfile()
     learner = (
         LearnerCode.for_turn(current_file=current_file, message=message)
         if is_closed_book_turn(coach_context)

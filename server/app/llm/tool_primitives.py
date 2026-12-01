@@ -484,8 +484,10 @@ def _audit(event: str, args: tuple) -> None:
     elif event in ("os.rename", "os.replace"):
         src = _resolve_arg(args[0] if len(args) > 0 else None)
         dst = _resolve_arg(args[1] if len(args) > 1 else None)
-        if (src and not _under(_LIB_ROOT, src)) or (dst and not _under(_LIB_ROOT, dst)):
-            raise PermissionError(f"Sandbox blocked {event} outside <LibraryRoot>.")
+        if src is not None:
+            _check_write(src, event)
+        if dst is not None:
+            _check_write(dst, event)
     elif event in ("os.mkdir", "os.makedirs"):
         target = _resolve_arg(args[0] if args else None)
         if target is not None:
@@ -1599,7 +1601,16 @@ def _build_sandboxed_exec_argv(
             ):
                 mounted_targets.add(str(resolved_proj))
                 argv.extend(["--tmpfs", str(resolved_proj)])
-        # Trash stores and protected Identity/runtime subpaths stay non-writable.
+        # Private runtime sidecar storage is read- and write-isolated via empty tmpfs;
+        # trash stores and Identity/ stay read-only when present.
+        for read_deny_rel in _PROTECTED_LIBRARY_READ_DENY_SUBPATHS:
+            deny_path = _lexical_norm_path(resolved_lib / read_deny_rel)
+            deny_exists = False
+            with contextlib.suppress(OSError):
+                deny_exists = deny_path.exists()
+            if deny_exists and str(deny_path) not in mounted_targets:
+                mounted_targets.add(str(deny_path))
+                argv.extend(["--tmpfs", str(deny_path)])
         for protected_rel in (*_TRASH_DIRNAMES, *_PROTECTED_LIBRARY_SUBPATHS):
             protected_path = _lexical_norm_path(resolved_lib / protected_rel)
             is_existing = False
@@ -1896,7 +1907,12 @@ async def _handle_library_exec(context: ToolContext, args: dict[str, Any]) -> di
     auto_indexed_paths: list[str] = []
     if proc.returncode == 0 and args.get("auto_index") is not False:
         for dirpath, dirnames, filenames in os.walk(library_root):
-            dirnames[:] = [d for d in dirnames if d != ".trash" and not d.startswith(".")]
+            dirnames[:] = [
+                d
+                for d in dirnames
+                if not d.startswith(".")
+                and d.casefold() not in {"identity", "trash", ".trash", ".trainer-trash"}
+            ]
             for filename in filenames:
                 file_path = Path(dirpath) / filename
                 if file_path.suffix.lower() not in _INDEXABLE_LIBRARY_EXTENSIONS:
