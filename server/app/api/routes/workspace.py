@@ -30,21 +30,17 @@ from ...workspace.provisioning import (
 )
 from ...workspace.remote_identity import validate_remote_project_identity
 from ...workspace.subject_scan import normalize_subject_family
+from ..domains.resources import persist_first_look_summary
+from ..domains.training import effective_response_language
+from ..domains.workspace import current_workspace_id, normalize_trainer_root_path
+from ..provider_payload import provider_api_key_from_payload, provider_config_from_payload
 from ..runtime import TrainerRuntime
-from ._deps import RouterDeps
 
 logger = logging.getLogger(__name__)
 
 
-def build_workspace_router(runtime: TrainerRuntime, deps: RouterDeps) -> APIRouter:
+def build_workspace_router(runtime: TrainerRuntime) -> APIRouter:
     router = APIRouter(tags=["workspace"])
-
-    current_workspace_id = deps.current_workspace_id
-    effective_response_language = deps.effective_response_language
-    persist_first_look_summary = deps.persist_first_look_summary
-    provider_config_from_payload = deps.provider_config_from_payload
-    provider_api_key_from_payload = deps.provider_api_key_from_payload
-    normalize_trainer_root_path = deps.normalize_trainer_root_path
 
 
     @dataclass(frozen=True)
@@ -66,7 +62,7 @@ def build_workspace_router(runtime: TrainerRuntime, deps: RouterDeps) -> APIRout
         if workspace_id:
             return workspace_id
         if session_id:
-            return current_workspace_id(session_id=session_id)
+            return current_workspace_id(runtime, session_id=session_id)
         return ""
 
     def workspace_admission_conflict(
@@ -277,7 +273,9 @@ def build_workspace_router(runtime: TrainerRuntime, deps: RouterDeps) -> APIRout
         requested_response_language = (
             str(payload.get("response_language") or payload.get("responseLanguage") or "").strip() or None
         )
-        response_language = effective_response_language(workspace_id, requested_response_language)
+        response_language = effective_response_language(
+            runtime, workspace_id, requested_response_language
+        )
         folder_path = str(
             payload.get("folder_path")
             or payload.get("project_path")
@@ -432,7 +430,7 @@ def build_workspace_router(runtime: TrainerRuntime, deps: RouterDeps) -> APIRout
                     status_code=409,
                     detail="The managed project record is unavailable for this discovery.",
                 )
-            persist_first_look_summary(provisioning.workspace_id, discovery.summary)
+            persist_first_look_summary(runtime, provisioning.workspace_id, discovery.summary)
             return {
                 "project_discovery": discovery.to_payload(),
                 "project_provisioning": provisioning.model_dump(mode="json"),
@@ -506,7 +504,7 @@ def build_workspace_router(runtime: TrainerRuntime, deps: RouterDeps) -> APIRout
                 replace(resolved, adoption_job_id=job_id_box.get("job_id")),
                 provisioning.adoption_artifacts(),
             )
-            persist_first_look_summary(provisioning.workspace_id, adopted.summary)
+            persist_first_look_summary(runtime, provisioning.workspace_id, adopted.summary)
             with project_discoveries_guard:
                 project_discoveries[discovery_id] = (workspace_id, adopted, root_selection)
             return {
@@ -598,6 +596,7 @@ def build_workspace_router(runtime: TrainerRuntime, deps: RouterDeps) -> APIRout
         if not (workspace_id or context_id or session_id):
             raise HTTPException(status_code=400, detail="workspace_id, context_id, or session_id is required.")
         resolved_workspace_id = current_workspace_id(
+            runtime,
             session_id=session_id,
             workspace_id=context_id or workspace_id,
         )
@@ -625,6 +624,7 @@ def build_workspace_router(runtime: TrainerRuntime, deps: RouterDeps) -> APIRout
         if not (workspace_id or context_id or session_id):
             raise HTTPException(status_code=400, detail="workspace_id, context_id, or session_id is required.")
         resolved_workspace_id = current_workspace_id(
+            runtime,
             session_id=session_id,
             workspace_id=context_id or workspace_id,
         )

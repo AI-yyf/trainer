@@ -1,13 +1,9 @@
-"""Coach turn helpers moved out of build_router (§五十二 extraction).
-
-The helpers share one dependency bundle (``CoachSupportDeps``) assembled by
-``build_router``. Keeping the bundle explicit makes the closure graph visible
-instead of hiding 45 names inside a 25k-line function.
-"""
+"""Consolidated `turn_artifacts` domain helpers."""
 
 from __future__ import annotations
 
-from typing import get_args
+import logging
+from typing import TYPE_CHECKING, get_args
 
 from ...core.models import (
     CoachingState,
@@ -20,7 +16,6 @@ from ...core.workspace_plan_chrome import live_plan_update_persist_chrome
 from ...core.workspace_runtime_checkpoints import coach_focus_runtime_from_snapshot
 from ...core.workspace_snapshot_overlay import (
     live_coaching_next_step,
-    live_leftover_focus_candidate,
     live_task_focus_area,
     live_task_suggested_title,
     live_task_thin_slice_copy,
@@ -31,16 +26,29 @@ from .._helpers import (
     localized_text,
     prefers_chinese,
 )
-from ..router_support import (
-    _request_is_plan_agent_turn as _request_is_plan_agent_turn,
+from .common import (
+    artifact_payload,
+    live_stage_object_label,
+    render_artifact_content,
+    stateful_focus_area,
 )
-from ..router_support import (
-    reset_provider_scheme_cache as reset_provider_scheme_cache,
+from .continuity import should_preserve_active_thread_for_turn
+from .guided_focus import (
+    active_view_coaching_lane_override,
+    active_view_owns_turn_lane,
+    function_guidance_current_file_name,
+    normalize_active_view_name,
 )
-from .types_and_deps import CoachSupportDeps
+from .resources import resolve_turn_focus_hint, resource_grounding_turn_prefers_fresh_lane
+from .training import normalize_answer_mode
+from .turn_summary import coach_artifact_title, coach_focus_bundle
 
+if TYPE_CHECKING:
+    from ..runtime import TrainerRuntime
 
-def build_coaching_artifacts(deps: CoachSupportDeps,
+logger = logging.getLogger(__name__)
+
+def build_coaching_artifacts(runtime: TrainerRuntime,
     *,
     scenario: str,
     response_language: str | None,
@@ -56,24 +64,16 @@ def build_coaching_artifacts(deps: CoachSupportDeps,
     active_view: str | None = None,
 ) -> dict[str, object]:
     artifacts: dict[str, object] = {}
-    recall = active_training_review(memory, deps.normalize_active_view_name(active_view))
+    recall = active_training_review(memory, normalize_active_view_name(active_view))
     if recall is not None:
         recall_rule = recall.guardrail or recall.next_self_implementation_rule
-        return {"review": deps.artifact_payload(
+        return {"review": artifact_payload(
             kind="review", title=recall.title, summary=recall.summary,
             content="\n\n".join(part for part in [recall.summary, recall_rule] if part),
             bullets=[recall_rule], focus_area=recall.focus_area,
             metadata={"review_artifact_id": recall.id, "evidence_scope": "self_reported_recall",
                       "status": recall.status},
         )}
-
-    def stored_exercise_prompt() -> dict[str, object] | None:
-        if snapshot is None:
-            return None
-        workspace = snapshot.memory.workspace
-        if not isinstance(workspace, dict):
-            return None
-        return deps.normalized_object_mapping(workspace.get("exercise_prompt"))
 
     evaluation_checks = (
         [*evaluation.static_checks, *evaluation.dynamic_checks, *evaluation.semantic_checks]
@@ -88,13 +88,6 @@ def build_coaching_artifacts(deps: CoachSupportDeps,
             plan.stages[0] if plan.stages else None,
         )
     leftover_runtime = coach_focus_runtime_from_snapshot(snapshot)
-    leftover_focus = live_leftover_focus_candidate(
-        plan=plan,
-        runtime=leftover_runtime,
-        existing=leftover_runtime,
-        stage_title=active_stage.title if active_stage else "",
-        task_title=task.title if task else "",
-    )
 
     if task and scenario in {"task", "next_task"}:
         artifacts["task"] = task.model_dump()
@@ -103,7 +96,7 @@ def build_coaching_artifacts(deps: CoachSupportDeps,
     if evaluation and scenario == "review":
         artifacts["evaluation"] = evaluation.model_dump()
 
-    title = deps.coach_artifact_title(
+    title = coach_artifact_title(
         scenario,
         response_language,
         task=task,
@@ -113,7 +106,8 @@ def build_coaching_artifacts(deps: CoachSupportDeps,
         runtime=leftover_runtime,
     )
     summary = coaching_state.summary if coaching_state else memory.current_focus
-    focus_bundle = deps.coach_focus_bundle(
+    focus_bundle = coach_focus_bundle(
+        runtime,
         memory=memory,
         response_language=response_language,
         scenario=scenario,
@@ -134,587 +128,12 @@ def build_coaching_artifacts(deps: CoachSupportDeps,
             or ""
         ).strip()
     if persist_workspace_id:
-        deps.runtime.memory_service.persist_turn_context_pressure(
+        runtime.memory_service.persist_turn_context_pressure(
             persist_workspace_id,
             coach_focus=focus_bundle,
         )
 
-    if scenario == "idea_implementation":
-        guide = snapshot.implementation_guide if snapshot and snapshot.implementation_guide else None
-        exercise_prompt = stored_exercise_prompt()
-        entry_point = (
-            guide.codebase_entry_points[0]
-            if guide and guide.codebase_entry_points
-            else ""
-        )
-        bullets = [
-            localized_text(
-                "Current focus: keep the first patch inside one thin, visible slice.",
-                "当前聚焦点：把第一版 patch 限制在一个很小、可见的范围里。",
-                response_language,
-            ),
-            localized_text(
-                f"Start in: {entry_point}",
-                f"建议起点：{entry_point}",
-                response_language,
-            )
-            if entry_point
-            else "",
-            guide.current_step if guide and guide.current_step else coaching_state.next_step if coaching_state else "",
-            guide.success_signal if guide and guide.success_signal else "",
-            localized_text(
-                "Review rhythm: verify it immediately before widening the change.",
-                "\u590d\u76d8\u8282\u594f\uff1a\u505a\u5b8c\u7acb\u523b\u9a8c\u8bc1\uff0c\u518d\u6269\u5927\u6539\u52a8\u8303\u56f4\u3002",
-                response_language,
-            ),
-        ]
-        if memory.teaching_observations:
-            bullets.append(
-                localized_text(
-                    f"Teaching note: {memory.teaching_observations[0]}",
-                    f"教学提醒：{memory.teaching_observations[0]}",
-                    response_language,
-                )
-            )
-        artifacts["idea_implementation"] = deps.artifact_payload(
-            kind="idea_implementation",
-            title=title,
-            summary=summary,
-            bullets=bullets[:4],
-            teaser=guide.current_step if guide and guide.current_step else coaching_state.next_step if coaching_state else "",
-            recommended_action="task",
-            rationale=localized_text(
-                "The coach is turning your idea into a persistent implementation lane with one thin next move, not just describing it.",
-                "这里会把你的想法整理成一条能持续推进的实现主线，并明确下一小步，而不只是描述它。",
-                response_language,
-            ),
-            focus_area=live_task_focus_area(
-                plan=plan,
-                task=task,
-                runtime=leftover_runtime,
-                existing=leftover_runtime,
-                task_title=task.title if task else "",
-                fallback="implementation" if not task else "",
-            ),
-            verification=(
-                guide.validation_strategy[:2]
-                if guide and guide.validation_strategy
-                else [
-                    localized_text(
-                        "Verify the first working path before widening scope.",
-                        "\u5148\u9a8c\u8bc1\u7b2c\u4e00\u6761\u5de5\u4f5c\u8def\u5f84\uff0c\u518d\u6269\u5927\u8303\u56f4\u3002",
-                        response_language,
-                    )
-                ]
-            ),
-            content=deps.render_artifact_content(
-                title=title,
-                summary=summary,
-                bullets=bullets,
-                verification=(
-                    guide.validation_strategy[:2]
-                    if guide and guide.validation_strategy
-                    else [
-                        localized_text(
-                            "Verify the first working path before widening scope.",
-                            "\u5148\u9a8c\u8bc1\u7b2c\u4e00\u6761\u5de5\u4f5c\u8def\u5f84\uff0c\u518d\u6269\u5927\u8303\u56f4\u3002",
-                            response_language,
-                        )
-                    ]
-                ),
-                rationale=localized_text(
-                    "The coach is turning your idea into a persistent implementation lane with one thin next move, not just describing it.",
-                    "这里会把你的想法整理成一条能持续推进的实现主线，并明确下一小步，而不只是描述它。",
-                    response_language,
-                ),
-                metadata={"background_mode": "embedded", "coach_focus": focus_bundle},
-                extras=[
-                    *((
-                        [
-                            localized_text(
-                                f"### MVP boundary\n\n{guide.mvp_definition}",
-                                f"### 最小可行版本的范围\n\n{guide.mvp_definition}",
-                                response_language,
-                            )
-                        ]
-                    ) if guide and guide.mvp_definition else []),
-                    *deps.exercise_lines(exercise_prompt if isinstance(exercise_prompt, dict) else None, response_language),
-                ],
-                response_language=response_language,
-            ),
-            metadata={"background_mode": "embedded", "coach_focus": focus_bundle},
-        )
-    elif scenario == "project_idea":
-        project_ideas = snapshot.project_ideas if snapshot and snapshot.project_ideas else []
-        top_idea = project_ideas[0] if project_ideas else None
-        exercise_prompt = stored_exercise_prompt()
-        idea_lines = [
-            localized_text(
-                f"- [{idea.difficulty}] {idea.title}: {idea.why_now}",
-                f"- [{idea.difficulty}] {idea.title}：{idea.why_now}",
-                response_language,
-            )
-            for idea in project_ideas[:3]
-            if idea.title
-        ]
-        bullets = [
-            localized_text(
-                "Pick one idea that trains a single engineering move.",
-                "\u5148\u6311\u4e00\u4e2a\u53ea\u8bad\u7ec3\u4e00\u4e2a\u5de5\u7a0b\u52a8\u4f5c\u7684\u70b9\u3002",
-                response_language,
-            ),
-            top_idea.first_step if top_idea and top_idea.first_step else coaching_state.next_step if coaching_state else "",
-            top_idea.why_now if top_idea and top_idea.why_now else "",
-            top_idea.acceptance_signals[0] if top_idea and top_idea.acceptance_signals else "",
-            localized_text(
-                "Keep the scope tight enough to finish in one short loop.",
-                "\u8303\u56f4\u8981\u5c0f\u5230\u80fd\u5728\u4e00\u8f6e\u77ed\u5faa\u73af\u91cc\u5b8c\u6210\u3002",
-                response_language,
-            ),
-        ]
-        if memory.recent_wins:
-            bullets.append(
-                localized_text(
-                    f"Build on a recent win: {memory.recent_wins[0]}",
-                    f"尽量接住最近的进步：{memory.recent_wins[0]}",
-                    response_language,
-                )
-            )
-        artifacts["project_idea"] = deps.artifact_payload(
-            kind="project_idea",
-            title=title,
-            summary=(
-                top_idea.title
-                if top_idea and top_idea.title
-                else summary
-            ),
-            bullets=bullets[:4],
-            teaser=top_idea.first_step if top_idea and top_idea.first_step else coaching_state.next_step if coaching_state else "",
-            recommended_action="task",
-            rationale=localized_text(
-                "This extracts a project-shaped training idea from existing code instead of inventing a fake toy task.",
-                "\u8fd9\u91cc\u662f\u5728\u73b0\u6709 project \u91cc\u63d0\u70bc\u8bad\u7ec3\u673a\u4f1a\uff0c\u800c\u4e0d\u662f\u865a\u6784\u4e00\u9053\u73a9\u5177\u9898\u3002",
-                response_language,
-            ),
-            focus_area=live_leftover_focus_candidate(
-                plan=plan,
-                runtime=leftover_runtime,
-                existing=leftover_runtime,
-                stage_title=active_stage.title if active_stage else "",
-                task_title=task.title if task else "",
-                candidate=top_idea.source_area if top_idea and top_idea.source_area else "",
-                fallback="project-idea",
-            ),
-            verification=(
-                top_idea.acceptance_signals[:2]
-                if top_idea and top_idea.acceptance_signals
-                else [
-                    localized_text(
-                        "Keep it small enough to finish in one short coaching loop.",
-                        "\u8303\u56f4\u5fc5\u987b\u5c0f\u5230\u80fd\u5728\u4e00\u8f6e\u77ed\u6559\u7ec3\u5faa\u73af\u91cc\u5b8c\u6210\u3002",
-                        response_language,
-                    )
-                ]
-            ),
-            content=deps.render_artifact_content(
-                title=title,
-                summary=summary,
-                bullets=bullets,
-                verification=(
-                    top_idea.acceptance_signals[:2]
-                    if top_idea and top_idea.acceptance_signals
-                    else [
-                        localized_text(
-                            "Keep it small enough to finish in one short coaching loop.",
-                            "\u8303\u56f4\u5fc5\u987b\u5c0f\u5230\u80fd\u5728\u4e00\u8f6e\u77ed\u6559\u7ec3\u5faa\u73af\u91cc\u5b8c\u6210\u3002",
-                            response_language,
-                        )
-                    ]
-                ),
-                rationale=localized_text(
-                    "This extracts a project-shaped training idea from existing code instead of inventing a fake toy task.",
-                    "\u8fd9\u91cc\u662f\u5728\u73b0\u6709 project \u91cc\u63d0\u70bc\u8bad\u7ec3\u673a\u4f1a\uff0c\u800c\u4e0d\u662f\u865a\u6784\u4e00\u9053\u73a9\u5177\u9898\u3002",
-                    response_language,
-                ),
-                metadata={"background_mode": "embedded", "coach_focus": focus_bundle},
-                extras=[
-                    *(
-                        [
-                            localized_text(
-                                "### Candidate drills\n\n" + "\n".join(idea_lines),
-                                "### 候选训练题\n\n" + "\n".join(idea_lines),
-                                response_language,
-                            )
-                        ]
-                        if idea_lines
-                        else []
-                    ),
-                    *deps.exercise_lines(exercise_prompt if isinstance(exercise_prompt, dict) else None, response_language),
-                ],
-                response_language=response_language,
-            ),
-            metadata={"background_mode": "embedded", "coach_focus": focus_bundle},
-        )
-    elif scenario == "project_adaptation":
-        adaptation_guide = (
-            snapshot.project_adaptation_guide if snapshot and snapshot.project_adaptation_guide else None
-        )
-        exercise_prompt = stored_exercise_prompt()
-        bullets = [
-            localized_text(
-                "Current focus: name the boundary that moves first and keep the rest stable.",
-                "",
-                response_language,
-            ),
-            adaptation_guide.target_outcome
-            if adaptation_guide and adaptation_guide.target_outcome
-            else "",
-            adaptation_guide.first_migration_step
-            if adaptation_guide and adaptation_guide.first_migration_step
-            else coaching_state.next_step if coaching_state else "",
-            localized_text(
-                "Review rhythm: validate one boundary before touching the next one.",
-                "",
-                response_language,
-            ),
-        ]
-        artifacts["project_adaptation"] = deps.artifact_payload(
-            kind="project_adaptation",
-            title=title,
-            summary=summary,
-            bullets=bullets,
-            teaser=adaptation_guide.first_migration_step if adaptation_guide and adaptation_guide.first_migration_step else coaching_state.next_step if coaching_state else "",
-            recommended_action="plan",
-            rationale=localized_text(
-                "Adaptation work fails when boundaries blur, so the coach is naming the first safe boundary and the review rhythm before more change.",
-                "",
-                response_language,
-            ),
-            focus_area=leftover_focus or "adaptation",
-            verification=(
-                adaptation_guide.validation_checkpoints[:2]
-                if adaptation_guide and adaptation_guide.validation_checkpoints
-                else [
-                    localized_text(
-                        "Validate one boundary before touching the next layer.",
-                        "\u6bcf\u6539\u4e00\u5c42\uff0c\u5148\u9a8c\u8bc1\u4e0a\u4e00\u5c42\u7684\u8fb9\u754c\u3002",
-                        response_language,
-                    )
-                ]
-            ),
-            content=deps.render_artifact_content(
-                title=title,
-                summary=summary,
-                bullets=bullets,
-                verification=(
-                    adaptation_guide.validation_checkpoints[:2]
-                    if adaptation_guide and adaptation_guide.validation_checkpoints
-                    else [
-                        localized_text(
-                            "Validate one boundary before touching the next layer.",
-                            "\u6bcf\u6539\u4e00\u5c42\uff0c\u5148\u9a8c\u8bc1\u4e0a\u4e00\u5c42\u7684\u8fb9\u754c\u3002",
-                            response_language,
-                        )
-                    ]
-                ),
-                rationale=localized_text(
-                    "Adaptation work fails when boundaries blur, so the coach is naming the first safe boundary and the review rhythm before more change.",
-                    "",
-                    response_language,
-                ),
-                metadata={"background_mode": "embedded", "coach_focus": focus_bundle},
-                extras=[
-                    *(
-                        [
-                            localized_text(
-                                "### Preserve first\n\n"
-                                + "\n".join(
-                                    f"- {item}"
-                                    for item in adaptation_guide.preserve_areas[:3]
-                                    if item
-                                ),
-                                "### \u5148\u4fdd\u7559\u8fd9\u4e9b\n\n"
-                                + "\n".join(
-                                    f"- {item}"
-                                    for item in adaptation_guide.preserve_areas[:3]
-                                    if item
-                                ),
-                                response_language,
-                            )
-                        ]
-                        if adaptation_guide and adaptation_guide.preserve_areas
-                        else []
-                    ),
-                    localized_text(
-                        "### Boundary checklist\n\n| Layer | Change now? | Reason |\n| --- | --- | --- |\n| Stable module | No | Keep the blast radius small |\n| First boundary | Yes | Proves the adaptation path |\n| Downstream layers | Later | Wait until the previous boundary is verified |",
-                        "",
-                        response_language,
-                    ),
-                    *deps.exercise_lines(exercise_prompt if isinstance(exercise_prompt, dict) else None, response_language),
-                    *(
-                        [
-                            localized_text(
-                                "### Rollback note\n\n"
-                                + "\n".join(
-                                    f"- {item}"
-                                    for item in adaptation_guide.rollback_notes[:2]
-                                    if item
-                                ),
-                                "### \u56de\u9000\u63d0\u793a\n\n"
-                                + "\n".join(
-                                    f"- {item}"
-                                    for item in adaptation_guide.rollback_notes[:2]
-                                    if item
-                                ),
-                                response_language,
-                            )
-                        ]
-                        if adaptation_guide and adaptation_guide.rollback_notes
-                        else []
-                    ),
-                ],
-                response_language=response_language,
-            ),
-            metadata={"background_mode": "embedded", "coach_focus": focus_bundle},
-        )
-    elif scenario == "project_sourcing":
-        project_sources = snapshot.project_sources if snapshot and snapshot.project_sources else []
-        top_source = project_sources[0] if project_sources else None
-        exercise_prompt = stored_exercise_prompt()
-        bullets = [
-            localized_text(
-                "Current focus: pick an outside project that reinforces one real engineering move.",
-                "\u5f53\u524d\u805a\u7126\uff1a\u6311\u4e00\u4e2a\u80fd\u5f3a\u5316\u4e00\u4e2a\u771f\u5b9e\u5de5\u7a0b\u52a8\u4f5c\u7684\u5916\u90e8\u9879\u76ee\u3002",
-                response_language,
-            ),
-            top_source.first_filter if top_source and top_source.first_filter else coaching_state.next_step if coaching_state else "",
-            top_source.first_task if top_source and top_source.first_task else "",
-            localized_text(
-                "Keep the source small enough that setup cost does not swallow the training value.",
-                "\u9879\u76ee\u6765\u6e90\u8981\u8db3\u591f\u5c0f\uff0c\u4e0d\u80fd\u8ba9\u73af\u5883\u548c\u642d\u5efa\u6210\u672c\u541e\u6389\u8bad\u7ec3\u4ef7\u503c\u3002",
-                response_language,
-            ),
-        ]
-        source_details: list[str] = []
-        if top_source and top_source.title:
-            source_details.append(
-                localized_text(
-                    f"### Recommended source\n\n- {top_source.title}",
-                    f"### \u63a8\u8350\u6765\u6e90\n\n- {top_source.title}",
-                    response_language,
-                )
-            )
-        if top_source and top_source.source_url:
-            source_details.append(
-                localized_text(
-                    f"### Source\n\n- URL: {top_source.source_url}",
-                    f"### \u6765\u6e90\n\n- URL: {top_source.source_url}",
-                    response_language,
-                )
-            )
-        if top_source and top_source.retrieved_at:
-            source_details.append(
-                localized_text(
-                    f"- Retrieved at: {top_source.retrieved_at}",
-                    f"- \u83b7\u53d6\u65f6\u95f4\uff1a{top_source.retrieved_at}",
-                    response_language,
-                )
-            )
-        if top_source and top_source.trust_score:
-            source_details.append(
-                localized_text(
-                    f"- Trust score: {top_source.trust_score:.2f}",
-                    f"- \u53ef\u4fe1\u5ea6\uff1a{top_source.trust_score:.2f}",
-                    response_language,
-                )
-            )
-        artifacts["project_source"] = deps.artifact_payload(
-            kind="project_source",
-            title=title,
-            summary=summary,
-            bullets=bullets[:4],
-            teaser=top_source.repo_hint if top_source and top_source.repo_hint else coaching_state.next_step if coaching_state else "",
-            recommended_action="task",
-            rationale=localized_text(
-                "When the current repo is not the best training surface, the coach should still keep momentum by recommending a realistic outside project source.",
-                "\u5f53\u5f53\u524d\u4ed3\u5e93\u4e0d\u9002\u5408\u4f5c\u4e3a\u8bad\u7ec3\u9762\u65f6\uff0c\u6559\u7ec3\u4e5f\u5e94\u8be5\u7ee7\u7eed\u7ef4\u6301\u63a8\u8fdb\uff0c\u7ed9\u51fa\u4e00\u4e2a\u73b0\u5b9e\u53ef\u7528\u7684\u5916\u90e8\u9879\u76ee\u6765\u6e90\u3002",
-                response_language,
-            ),
-            focus_area=top_source.title if top_source and top_source.title else "project-source",
-            verification=[
-                top_source.first_filter
-                if top_source and top_source.first_filter
-                else localized_text(
-                    "The source should be small, recent, and easy to verify locally.",
-                    "\u8fd9\u4e2a\u6765\u6e90\u5e94\u5f53\u4f53\u91cf\u5c0f\u3001\u7ef4\u62a4\u65b0\uff0c\u5e76\u4e14\u672c\u5730\u5bb9\u6613\u9a8c\u8bc1\u3002",
-                    response_language,
-                )
-            ],
-            content=deps.render_artifact_content(
-                title=title,
-                summary=summary,
-                bullets=bullets,
-                verification=[
-                    top_source.first_filter
-                    if top_source and top_source.first_filter
-                    else localized_text(
-                        "The source should be small, recent, and easy to verify locally.",
-                        "\u8fd9\u4e2a\u6765\u6e90\u5e94\u5f53\u4f53\u91cf\u5c0f\u3001\u7ef4\u62a4\u65b0\uff0c\u5e76\u4e14\u672c\u5730\u5bb9\u6613\u9a8c\u8bc1\u3002",
-                        response_language,
-                    )
-                ],
-                rationale=localized_text(
-                    "This keeps sourcing inside the same coaching lane instead of turning it into a separate research product.",
-                    "\u8fd9\u91cc\u628a\u627e\u9879\u76ee\u6765\u6e90\u4ecd\u7136\u538b\u5728\u540c\u4e00\u6761\u6559\u7ec3\u4e3b\u7ebf\u91cc\uff0c\u800c\u4e0d\u662f\u628a\u5b83\u505a\u6210\u72ec\u7acb\u7814\u7a76\u4ea7\u54c1\u3002",
-                    response_language,
-                ),
-                metadata={"background_mode": "embedded", "coach_focus": focus_bundle},
-                extras=[
-                    *source_details,
-                    *deps.exercise_lines(exercise_prompt if isinstance(exercise_prompt, dict) else None, response_language),
-                    localized_text(
-                        "### What to look for\n\n| Filter | Why |\n| --- | --- |\n| Small codebase | Lowers setup cost |\n| Tests or reproductions | Makes training verifiable |\n| Recent maintenance | Keeps patterns relevant |",
-                        "### \u600e\u4e48\u7b5b\n\n| \u7b5b\u9009\u9879 | \u539f\u56e0 |\n| --- | --- |\n| \u4ee3\u7801\u5e93\u8db3\u591f\u5c0f | \u964d\u4f4e\u4e0a\u624b\u6210\u672c |\n| \u6709\u6d4b\u8bd5\u6216\u590d\u73b0\u8def\u5f84 | \u8bad\u7ec3\u66f4\u53ef\u9a8c\u8bc1 |\n| \u6700\u8fd1\u4ecd\u5728\u7ef4\u62a4 | \u6a21\u5f0f\u66f4\u63a5\u8fd1\u5f53\u524d\u5b9e\u8df5 |",
-                        response_language,
-                    )
-                ],
-                response_language=response_language,
-            ),
-            metadata={
-                "background_mode": "embedded",
-                "coach_focus": focus_bundle,
-                "source_url": top_source.source_url if top_source else "",
-                "retrieved_at": top_source.retrieved_at if top_source else "",
-                "trust_score": top_source.trust_score if top_source else 0.0,
-            },
-        )
-    elif scenario == "principle":
-        principle_notes = snapshot.principle_notes if snapshot and snapshot.principle_notes else None
-        exercise_prompt = stored_exercise_prompt()
-        bullets = [
-            localized_text(
-                "Current focus: state the rule in plain words before adding detail.",
-                "\u5f53\u524d\u805a\u7126\u70b9\uff1a\u5148\u7528\u6700\u76f4\u767d\u7684\u8bdd\u8bf4\u6e05\u89c4\u5219\uff0c\u518d\u8865\u7ec6\u8282\u3002",
-                response_language,
-            ),
-            principle_notes.apply_now if principle_notes and principle_notes.apply_now else coaching_state.next_step if coaching_state else "",
-            principle_notes.current_principle if principle_notes and principle_notes.current_principle else "",
-            principle_notes.concrete_anchor if principle_notes and principle_notes.concrete_anchor else "",
-            localized_text(
-                "Review rhythm: tie the rule back to one concrete line or boundary in the code.",
-                "",
-                response_language,
-            ),
-        ]
-        if memory.weaknesses:
-            bullets.append(
-                localized_text(
-                    f"Watch the old gap: {memory.weaknesses[0]}",
-                    f"\u6ce8\u610f\u8fd9\u4e2a\u65e7\u95ee\u9898\uff1a{memory.weaknesses[0]}",
-                    response_language,
-                )
-            )
-        artifacts["principle"] = deps.artifact_payload(
-            kind="principle",
-            title=title,
-            summary=summary,
-            bullets=bullets[:4],
-            teaser=principle_notes.apply_now if principle_notes and principle_notes.apply_now else coaching_state.next_step if coaching_state else "",
-            recommended_action="hint",
-            rationale=localized_text(
-                "This keeps the explanation attached to the current code boundary and the next reviewable move instead of drifting into theory.",
-                "",
-                response_language,
-            ),
-            focus_area="principle",
-            verification=(
-                principle_notes.related_checks[:3]
-                if principle_notes and principle_notes.related_checks
-                else principle_notes.transfer_targets[:2]
-                if principle_notes and principle_notes.transfer_targets
-                else [
-                    localized_text(
-                        "Point at one concrete line, branch, or boundary where the principle matters.",
-                        "",
-                        response_language,
-                    )
-                ]
-            ),
-            content=deps.render_artifact_content(
-                title=title,
-                summary=summary,
-                bullets=bullets,
-                verification=(
-                    principle_notes.related_checks[:3]
-                    if principle_notes and principle_notes.related_checks
-                    else principle_notes.transfer_targets[:2]
-                    if principle_notes and principle_notes.transfer_targets
-                    else [
-                        localized_text(
-                            "Point at one concrete line, branch, or boundary where the principle matters.",
-                            "",
-                            response_language,
-                        )
-                    ]
-                ),
-                rationale=localized_text(
-                    "This keeps the explanation attached to the current code boundary and the next reviewable move instead of drifting into theory.",
-                    "",
-                    response_language,
-                ),
-                metadata={"background_mode": "embedded", "coach_focus": focus_bundle},
-                extras=[
-                    *(
-                        [
-                            localized_text(
-                                f"### Concrete anchor\n\n{principle_notes.concrete_anchor}",
-                                f"### \u5177\u4f53\u951a\u70b9\n\n{principle_notes.concrete_anchor}",
-                                response_language,
-                            )
-                        ]
-                        if principle_notes and principle_notes.concrete_anchor
-                        else []
-                    ),
-                    *(
-                        [
-                            localized_text(
-                                f"### Common wrong intuition\n\n{principle_notes.common_mistake}",
-                                f"### 常见错误直觉\n\n{principle_notes.common_mistake}",
-                                response_language,
-                            )
-                        ]
-                        if principle_notes and principle_notes.common_mistake
-                        else []
-                    ),
-                    *(
-                        [
-                            localized_text(
-                                f"### Transfer lesson\n\n{principle_notes.transferable_lesson}",
-                                "",
-                                response_language,
-                            )
-                        ]
-                        if principle_notes and principle_notes.transferable_lesson
-                        else []
-                    ),
-                    *(
-                        [
-                            localized_text(
-                                f"### Source asset\n\n- {principle_notes.source_asset_title}",
-                                f"### 来源教学资产\n\n- {principle_notes.source_asset_title}",
-                                response_language,
-                            )
-                        ]
-                        if principle_notes and principle_notes.source_asset_title
-                        else []
-                    ),
-                    *deps.exercise_lines(exercise_prompt if isinstance(exercise_prompt, dict) else None, response_language),
-                ],
-                response_language=response_language,
-            ),
-            metadata={"background_mode": "embedded", "coach_focus": focus_bundle},
-        )
-    elif scenario == "review" and evaluation:
+    if scenario == "review" and evaluation:
         bullets = [
             localized_text(
                 "Current focus: fix the first issue that restores correctness or the feedback loop.",
@@ -736,7 +155,7 @@ def build_coaching_artifacts(deps: CoachSupportDeps,
                     response_language,
                 )
             )
-        artifacts["review"] = deps.artifact_payload(
+        artifacts["review"] = artifact_payload(
             kind="review",
             title=title,
             summary=evaluation.summary,
@@ -748,9 +167,9 @@ def build_coaching_artifacts(deps: CoachSupportDeps,
                 "",
                 response_language,
             ),
-            focus_area=deps.stateful_focus_area(task, plan, evaluation, snapshot=snapshot),
+            focus_area=stateful_focus_area(task, plan, evaluation, snapshot=snapshot),
             verification=[evaluation.next_step],
-            content=deps.render_artifact_content(
+            content=render_artifact_content(
                 title=title,
                 summary=evaluation.summary,
                 bullets=bullets + failing_checks[:2],
@@ -789,7 +208,7 @@ def build_coaching_artifacts(deps: CoachSupportDeps,
                 "\u5f53\u524d\u805a\u7126\u70b9\uff1a\u628a\u4eca\u5929\u7684\u52a8\u4f5c\u7a33\u7a33\u951a\u5b9a\u5728\u6d3b\u8dc3\u9636\u6bb5\u4e0a\u3002",
                 response_language,
             ),
-            deps.live_stage_object_label(plan, snapshot=snapshot, stage=active_stage),
+            live_stage_object_label(plan, snapshot=snapshot, stage=active_stage),
             coaching_state.next_step if coaching_state else "",
             localized_text(
                 "Review rhythm: keep the current stage small enough to complete visibly.",
@@ -805,21 +224,21 @@ def build_coaching_artifacts(deps: CoachSupportDeps,
                     response_language,
                 )
             )
-        artifacts["plan_update"] = deps.artifact_payload(
+        artifacts["plan_update"] = artifact_payload(
             kind="plan_update",
             title=title,
             summary=summary,
             bullets=bullets[:4],
             teaser=coaching_state.next_step
             if coaching_state
-            else deps.live_stage_object_label(plan, snapshot=snapshot, stage=active_stage),
+            else live_stage_object_label(plan, snapshot=snapshot, stage=active_stage),
             recommended_action="plan",
             rationale=localized_text(
                 "This plan update is meant to tighten today's sequence around the active stage and review rhythm, not create a broad dashboard.",
                 "",
                 response_language,
             ),
-            focus_area=deps.stateful_focus_area(task, plan, evaluation, snapshot=snapshot),
+            focus_area=stateful_focus_area(task, plan, evaluation, snapshot=snapshot),
             verification=[
                 localized_text(
                     "You should be able to name today's first visible move after reading this.",
@@ -827,7 +246,7 @@ def build_coaching_artifacts(deps: CoachSupportDeps,
                     response_language,
                 )
             ],
-            content=deps.render_artifact_content(
+            content=render_artifact_content(
                 title=title,
                 summary=summary,
                 bullets=bullets,
@@ -851,9 +270,9 @@ def build_coaching_artifacts(deps: CoachSupportDeps,
                 },
                 extras=[
                     localized_text(
-                        "### Stage framing\n\n| Track | Current stage |\n| --- | --- |\n| Coaching lane | " + (deps.live_stage_object_label(plan, snapshot=snapshot, stage=active_stage) or "Current stage") + " |\n| Next visible move | " + ((coaching_state.next_step if coaching_state else "") or "Define the first visible move") + " |",
+                        "### Stage framing\n\n| Track | Current stage |\n| --- | --- |\n| Coaching lane | " + (live_stage_object_label(plan, snapshot=snapshot, stage=active_stage) or "Current stage") + " |\n| Next visible move | " + ((coaching_state.next_step if coaching_state else "") or "Define the first visible move") + " |",
                         "### \u9636\u6bb5\u6846\u67b6\n\n| \u8f68\u9053 | \u5f53\u524d\u5185\u5bb9 |\n| --- | --- |\n| \u6559\u7ec3\u4e3b\u7ebf | "
-                        + (deps.live_stage_object_label(plan, snapshot=snapshot, stage=active_stage) or "\u5f53\u524d\u9636\u6bb5")
+                        + (live_stage_object_label(plan, snapshot=snapshot, stage=active_stage) or "\u5f53\u524d\u9636\u6bb5")
                         + " |\n| \u4e0b\u4e00\u4e2a\u53ef\u89c1\u52a8\u4f5c | "
                         + ((coaching_state.next_step if coaching_state else "") or "\u5148\u5b9a\u4e49\u7b2c\u4e00\u4e2a\u53ef\u89c1\u52a8\u4f5c")
                         + " |",
@@ -897,7 +316,7 @@ def build_coaching_artifacts(deps: CoachSupportDeps,
                     response_language,
                 )
             )
-        artifacts["next_step"] = deps.artifact_payload(
+        artifacts["next_step"] = artifact_payload(
             kind="next_step",
             title=localized_text("Do this now", "\u73b0\u5728\u5148\u505a", response_language),
             summary=summary,
@@ -917,7 +336,7 @@ def build_coaching_artifacts(deps: CoachSupportDeps,
                 task_title=task.title,
             ),
             verification=task.verification_strategy[:2],
-            content=deps.render_artifact_content(
+            content=render_artifact_content(
                 title=localized_text("Do this now", "\u73b0\u5728\u5148\u505a", response_language),
                 summary=summary,
                 bullets=bullets[:3],
@@ -941,7 +360,7 @@ def build_coaching_artifacts(deps: CoachSupportDeps,
         )
     elif memory.due_reviews:
         due_review = memory.due_reviews[0]
-        artifacts["review"] = deps.artifact_payload(
+        artifacts["review"] = artifact_payload(
             kind="review",
             title=localized_text("Review to revisit", "\u5f85\u56de\u770b\u7684\u590d\u4e60\u70b9", response_language),
             summary=due_review.reason,
@@ -962,7 +381,7 @@ def build_coaching_artifacts(deps: CoachSupportDeps,
             ),
             focus_area=due_review.concept,
             verification=[due_review.reason],
-            content=deps.render_artifact_content(
+            content=render_artifact_content(
                 title=localized_text("Review to revisit", "\u5f85\u56de\u770b\u7684\u590d\u4e60\u70b9", response_language),
                 summary=due_review.reason,
                 bullets=[
@@ -1003,7 +422,7 @@ def build_coaching_artifacts(deps: CoachSupportDeps,
     return artifacts
 
 
-def derive_coaching_state(deps: CoachSupportDeps,
+def derive_coaching_state(runtime: TrainerRuntime,
     *,
     snapshot: WorkbenchSnapshot,
     response_language: str | None,
@@ -1042,7 +461,7 @@ def derive_coaching_state(deps: CoachSupportDeps,
     coaching_state_seed = CoachingState.model_validate(
         {
             "scenario": raw_seed_scenario,
-            "answer_mode": deps.normalize_answer_mode(
+            "answer_mode": normalize_answer_mode(
                 answer_mode or snapshot.profile.answer_policy if snapshot.profile else None
             ),
             "learner_signal": (
@@ -1055,7 +474,7 @@ def derive_coaching_state(deps: CoachSupportDeps,
     )
     resolved_scenario = coaching_state_seed.scenario
     if resolved_scenario == "onboarding":
-        from .context_and_resolution import (
+        from .continuity import (
             _has_synthetic_due_reviews,
             resolve_relationship_and_topic_state,
         )
@@ -1067,22 +486,22 @@ def derive_coaching_state(deps: CoachSupportDeps,
             has_active_thread=bool(getattr(memory, "active_thread", None)),
             synthetic_due_reviews=_has_synthetic_due_reviews(memory),
             onboarding_scenario=True,
-            runtime=deps.runtime,
+            runtime=runtime,
         )
         if continuity_probe["established_user"]:
             resolved_scenario = "general"
     resolved_mode = coaching_state_seed.answer_mode
     resolved_signal = coaching_state_seed.learner_signal
     active_thread = snapshot.memory.active_thread
-    preserve_active_thread = deps.should_preserve_active_thread_for_turn(
+    preserve_active_thread = should_preserve_active_thread_for_turn(
         resolved_scenario,
         active_thread,
         message=message,
         grounding_context=grounding_context,
         active_view=active_view,
     )
-    view_owned_lane = deps.active_view_owns_turn_lane(active_view)
-    resource_grounded_turn = deps.resource_grounding_turn_prefers_fresh_lane(
+    view_owned_lane = active_view_owns_turn_lane(active_view)
+    resource_grounded_turn = resource_grounding_turn_prefers_fresh_lane(
         message,
         grounding_context,
     )
@@ -1092,7 +511,7 @@ def derive_coaching_state(deps: CoachSupportDeps,
     active_thread_blocker = active_thread.blocker.strip() if active_thread else ""
     active_thread_verified = active_thread.verified_result.strip() if active_thread else ""
     workspace = memory.workspace if isinstance(memory.workspace, dict) else {}
-    current_file_name = deps.function_guidance_current_file_name(
+    current_file_name = function_guidance_current_file_name(
         current_file,
         scenario=resolved_scenario,
     )
@@ -1104,7 +523,7 @@ def derive_coaching_state(deps: CoachSupportDeps,
         task_title=task.title if task else "",
         stage_goal=active_stage.goal if active_stage else "",
     )
-    turn_focus_hint = deps.resolve_turn_focus_hint(
+    turn_focus_hint = resolve_turn_focus_hint(
         user_message=message,
         current_file_name=current_file_name or None,
         task_focus=persist_chrome["task_focus"] or None,
@@ -1404,7 +823,7 @@ def derive_coaching_state(deps: CoachSupportDeps,
         )
 
     if view_owned_lane:
-        lane_override = deps.active_view_coaching_lane_override(
+        lane_override = active_view_coaching_lane_override(
             active_view=active_view,
             snapshot=snapshot,
             response_language=response_language,

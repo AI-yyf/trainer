@@ -51,8 +51,9 @@ from ...browser_bridge import BrowserBridgeService, BrowserCredential, BrowserPa
 from ...browser_bridge.service import BOOTSTRAP_PAIR_PREFIX, normalize_extension_origin
 from ...core.event_ledger import EVENT_BROWSER_SOURCE_RECEIVED
 from ...resources.library import LibraryService
+from ..domains.training import effective_response_language
+from ..domains.workspace import current_workspace_id
 from ..runtime import TrainerRuntime
-from ._deps import RouterDeps
 
 logger = logging.getLogger(__name__)
 
@@ -232,11 +233,9 @@ def _focus_options(runtime: TrainerRuntime, workspace_id: str) -> list[dict[str,
     return options
 
 
-def build_browser_router(runtime: TrainerRuntime, deps: RouterDeps) -> APIRouter:
+def build_browser_router(runtime: TrainerRuntime, deps: object = None) -> APIRouter:
+    del deps
     router = APIRouter(tags=["browser"])
-
-    current_workspace_id = deps.current_workspace_id
-    effective_response_language = deps.effective_response_language
 
     @router.post("/browser/pair-code")
     def register_pair_code(payload: dict[str, Any]) -> dict[str, object]:
@@ -244,6 +243,7 @@ def build_browser_router(runtime: TrainerRuntime, deps: RouterDeps) -> APIRouter
 
         body = payload if isinstance(payload, dict) else {}
         workspace_id = current_workspace_id(
+            runtime,
             session_id=str(body.get("session_id") or body.get("sessionId") or "").strip() or None,
             workspace_id=str(body.get("workspace_id") or body.get("workspaceId") or "").strip()
             or None,
@@ -483,6 +483,7 @@ def build_browser_router(runtime: TrainerRuntime, deps: RouterDeps) -> APIRouter
         # language: CJK selections read as zh-CN, everything else falls back to
         # English (the same heuristic the coach uses for replies).
         language = effective_response_language(
+            runtime,
             credential.workspace_id,
             None,
             str(body.get("selection") or ""),
@@ -539,6 +540,7 @@ def build_browser_router(runtime: TrainerRuntime, deps: RouterDeps) -> APIRouter
                 },
             )
         return current_workspace_id(
+            runtime,
             session_id=session_id or None,
             workspace_id=workspace_id or None,
         )
@@ -621,7 +623,7 @@ def build_browser_router(runtime: TrainerRuntime, deps: RouterDeps) -> APIRouter
             if candidate == "*" or candidate in {scope, requested}:
                 return True
             try:
-                return current_workspace_id(workspace_id=candidate) == scope
+                return current_workspace_id(runtime, workspace_id=candidate) == scope
             except HTTPException:
                 return False
 

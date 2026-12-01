@@ -19,7 +19,6 @@ from ...core.models import (
     SoulUpdateRequest,
 )
 from ..runtime import TrainerRuntime
-from ._deps import RouterDeps
 
 
 def _optional_workspace_id(
@@ -633,8 +632,7 @@ def _http_call(fn: Any, *args: Any, **kwargs: Any) -> Any:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
-def build_user_router(runtime: TrainerRuntime, deps: RouterDeps) -> APIRouter:
-    del deps
+def build_user_router(runtime: TrainerRuntime) -> APIRouter:
     router = APIRouter()
 
     @router.get("/user/profile")

@@ -31,7 +31,6 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 
 from ..runtime import TrainerRuntime
-from ._deps import RouterDeps
 from .browser import _browser_bridge, _require_browser_credential
 
 logger = logging.getLogger(__name__)
@@ -553,7 +552,7 @@ def _page_context_text(payload: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
-def build_browser_chat_router(runtime: TrainerRuntime, deps: RouterDeps) -> APIRouter:
+def build_browser_chat_router(runtime: TrainerRuntime, deps: object = None) -> APIRouter:
     del deps
     router = APIRouter(prefix="/browser/chat", tags=["browser-chat"])
 
@@ -591,6 +590,89 @@ def build_browser_chat_router(runtime: TrainerRuntime, deps: RouterDeps) -> APIR
             ) from exc
         return JSONResponse(body, status_code=response.status_code)
 
+    async def proxy_with_provider(
+        request: Request,
+        *,
+        path: str,
+        workspace_id: str,
+        payload: dict[str, Any],
+    ) -> JSONResponse:
+        upstream = await proxy_json(
+            request,
+            method="POST",
+            path=path,
+            workspace_id=workspace_id,
+            payload=payload,
+        )
+        if upstream.status_code == 200:
+            try:
+                data = json.loads(bytes(upstream.body).decode("utf-8"))
+                if isinstance(data, dict):
+                    data["workspace_provider"] = _redacted_workspace_provider(runtime, workspace_id)
+                    return JSONResponse(data, status_code=200)
+            except ValueError:
+                pass
+        return upstream
+
+    def prepare_message_payload(workspace_id: str, body: dict[str, Any], *, stream: bool) -> dict[str, Any]:
+        payload = _normalize_message_payload(
+            _browser_payload(workspace_id, body, _MESSAGE_FIELDS + ("page_context", "pageContext"))
+        )
+        _apply_browser_coaching_fields(payload, body)
+        if stream:
+            payload["stream"] = True
+        if "use_agent_loop" not in payload:
+            provider_svc = runtime.workspace_provider_service(workspace_id) or runtime.provider_service
+            if provider_svc is not None and provider_svc.supports_executable_tools():
+                payload["use_agent_loop"] = True
+        context = _page_context_text(payload)
+        if context:
+            payload["message"] = f"{payload['message'].strip()}\n\n{context}".strip()
+        return payload
+
+    def register_simple_get(
+        browser_path: str,
+        upstream_path: str,
+        *,
+        pass_workspace_param: bool,
+        name: str,
+    ) -> None:
+        async def handler(request: Request) -> JSONResponse:
+            credential = _require_browser_credential(runtime, request)
+            params = {"workspace_id": credential.workspace_id} if pass_workspace_param else None
+            return await proxy_json(
+                request,
+                method="GET",
+                path=upstream_path,
+                workspace_id=credential.workspace_id,
+                params=params,
+            )
+
+        router.add_api_route(browser_path, handler, methods=["GET"], name=name)
+
+    def register_simple_body(
+        browser_path: str,
+        methods: list[str],
+        upstream_path: str,
+        allowed: tuple[str, ...],
+        *,
+        name: str,
+    ) -> None:
+        async def handler(request: Request) -> JSONResponse:
+            credential = _require_browser_credential(runtime, request)
+            body = await _read_json_object(request)
+            payload = _browser_payload(credential.workspace_id, body, allowed)
+            upstream_method = "POST" if upstream_path == "/memory/global" else request.method.upper()
+            return await proxy_json(
+                request,
+                method=upstream_method,
+                path=upstream_path,
+                workspace_id=credential.workspace_id,
+                payload=payload,
+            )
+
+        router.add_api_route(browser_path, handler, methods=methods, name=name)
+
     @router.get("/bootstrap")
     async def browser_chat_bootstrap(
         request: Request,
@@ -603,25 +685,12 @@ def build_browser_chat_router(runtime: TrainerRuntime, deps: RouterDeps) -> APIR
         }
         if session_id:
             payload["session_id"] = session_id
-        upstream = await proxy_json(
+        return await proxy_with_provider(
             request,
-            method="POST",
             path="/session/start",
             workspace_id=credential.workspace_id,
             payload=payload,
         )
-        if upstream.status_code == 200:
-            try:
-                data = json.loads(bytes(upstream.body).decode("utf-8"))
-                if isinstance(data, dict):
-                    data["workspace_provider"] = _redacted_workspace_provider(
-                        runtime,
-                        credential.workspace_id,
-                    )
-                    return JSONResponse(data, status_code=200)
-            except ValueError:
-                pass
-        return upstream
 
     @router.post("/session/fork")
     async def browser_chat_fork_session(request: Request) -> JSONResponse:
@@ -629,32 +698,18 @@ def build_browser_chat_router(runtime: TrainerRuntime, deps: RouterDeps) -> APIR
         credential = _require_browser_credential(runtime, request)
         body = await _read_json_object(request)
         payload = _browser_payload(credential.workspace_id, body, _SESSION_FORK_FIELDS)
-        upstream = await proxy_json(
+        return await proxy_with_provider(
             request,
-            method="POST",
             path="/session/fork",
             workspace_id=credential.workspace_id,
             payload=payload,
         )
-        if upstream.status_code == 200:
-            try:
-                data = json.loads(bytes(upstream.body).decode("utf-8"))
-                if isinstance(data, dict):
-                    data["workspace_provider"] = _redacted_workspace_provider(
-                        runtime,
-                        credential.workspace_id,
-                    )
-                    return JSONResponse(data, status_code=200)
-            except ValueError:
-                pass
-        return upstream
 
     @router.post("/session/new")
     async def browser_chat_new_session(request: Request) -> JSONResponse:
         credential = _require_browser_credential(runtime, request)
-        upstream = await proxy_json(
+        return await proxy_with_provider(
             request,
-            method="POST",
             path="/session/start",
             workspace_id=credential.workspace_id,
             payload={
@@ -663,44 +718,6 @@ def build_browser_chat_router(runtime: TrainerRuntime, deps: RouterDeps) -> APIR
                 "force_new_session": True,
                 "new_session": True,
             },
-        )
-        if upstream.status_code == 200:
-            try:
-                data = json.loads(bytes(upstream.body).decode("utf-8"))
-                if isinstance(data, dict):
-                    data["workspace_provider"] = _redacted_workspace_provider(
-                        runtime,
-                        credential.workspace_id,
-                    )
-                    return JSONResponse(data, status_code=200)
-            except ValueError:
-                pass
-        return upstream
-
-    @router.post("/goal/action")
-    async def browser_chat_goal_action(request: Request) -> JSONResponse:
-        credential = _require_browser_credential(runtime, request)
-        body = await _read_json_object(request)
-        payload = _browser_payload(credential.workspace_id, body, _GOAL_ACTION_FIELDS)
-        return await proxy_json(
-            request,
-            method="POST",
-            path="/goal/action",
-            workspace_id=credential.workspace_id,
-            payload=payload,
-        )
-
-    @router.post("/resource/search")
-    async def browser_chat_resource_search(request: Request) -> JSONResponse:
-        credential = _require_browser_credential(runtime, request)
-        body = await _read_json_object(request)
-        payload = _browser_payload(credential.workspace_id, body, _RESOURCE_SEARCH_FIELDS)
-        return await proxy_json(
-            request,
-            method="POST",
-            path="/resource/search",
-            workspace_id=credential.workspace_id,
-            payload=payload,
         )
 
     @router.post("/resource/upload")
@@ -804,108 +821,136 @@ def build_browser_chat_router(runtime: TrainerRuntime, deps: RouterDeps) -> APIR
             payload=draft_payload,
         )
 
-    @router.get("/library/groups")
-    async def browser_chat_library_groups(request: Request) -> JSONResponse:
-        credential = _require_browser_credential(runtime, request)
-        return await proxy_json(
-            request,
-            method="GET",
-            path="/library/groups",
-            workspace_id=credential.workspace_id,
-            params={"workspace_id": credential.workspace_id},
+    for browser_path, upstream_path, pass_ws, name in (
+        ("/library/groups", "/library/groups", True, "browser_chat_library_groups"),
+        ("/resource/trash", "/resource/trash", True, "browser_chat_resource_trash"),
+        ("/sessions", "/session/list", True, "browser_chat_sessions"),
+        ("/user/profile", "/user/profile", False, "browser_chat_user_profile"),
+        ("/user/skills", "/user/skills", False, "browser_chat_user_skills"),
+        ("/user/soul", "/user/soul", True, "browser_chat_user_soul"),
+        ("/memory/global", "/memory/global", False, "browser_chat_memory_global"),
+    ):
+        register_simple_get(
+            browser_path,
+            upstream_path,
+            pass_workspace_param=pass_ws,
+            name=name,
         )
 
-    @router.post("/library/groups")
-    async def browser_chat_library_create_group(request: Request) -> JSONResponse:
-        credential = _require_browser_credential(runtime, request)
-        body = await _read_json_object(request)
-        payload = _browser_payload(credential.workspace_id, body, ("session_id", "path"))
-        return await proxy_json(
-            request,
-            method="POST",
-            path="/library/groups",
-            workspace_id=credential.workspace_id,
-            payload=payload,
-        )
-
-    @router.post("/library/groups/rename")
-    async def browser_chat_library_rename_group(request: Request) -> JSONResponse:
-        credential = _require_browser_credential(runtime, request)
-        body = await _read_json_object(request)
-        payload = _browser_payload(
-            credential.workspace_id,
-            body,
+    for browser_path, methods, upstream_path, allowed, name in (
+        ("/goal/action", ["POST"], "/goal/action", _GOAL_ACTION_FIELDS, "browser_chat_goal_action"),
+        (
+            "/resource/search",
+            ["POST"],
+            "/resource/search",
+            _RESOURCE_SEARCH_FIELDS,
+            "browser_chat_resource_search",
+        ),
+        (
+            "/library/groups",
+            ["POST"],
+            "/library/groups",
+            ("session_id", "path"),
+            "browser_chat_library_create_group",
+        ),
+        (
+            "/library/groups/rename",
+            ["POST"],
+            "/library/groups/rename",
             ("session_id", "path", "new_path", "newPath", "from", "to"),
-        )
-        return await proxy_json(
-            request,
-            method="POST",
-            path="/library/groups/rename",
-            workspace_id=credential.workspace_id,
-            payload=payload,
-        )
-
-    @router.delete("/library/groups")
-    async def browser_chat_library_delete_group(request: Request) -> JSONResponse:
-        credential = _require_browser_credential(runtime, request)
-        body = await _read_json_object(request)
-        payload = _browser_payload(credential.workspace_id, body, ("session_id", "path"))
-        return await proxy_json(
-            request,
-            method="DELETE",
-            path="/library/groups",
-            workspace_id=credential.workspace_id,
-            payload=payload,
-        )
-
-    @router.post("/resource/organize")
-    async def browser_chat_resource_organize(request: Request) -> JSONResponse:
-        credential = _require_browser_credential(runtime, request)
-        body = await _read_json_object(request)
-        payload = _browser_payload(credential.workspace_id, body, _RESOURCE_ORGANIZE_FIELDS)
-        return await proxy_json(
-            request,
-            method="POST",
-            path="/resource/organize",
-            workspace_id=credential.workspace_id,
-            payload=payload,
-        )
-
-    @router.post("/resource/delete")
-    async def browser_chat_resource_delete(request: Request) -> JSONResponse:
-        credential = _require_browser_credential(runtime, request)
-        body = await _read_json_object(request)
-        payload = _browser_payload(credential.workspace_id, body, _RESOURCE_ID_ONLY_FIELDS)
-        return await proxy_json(
-            request,
-            method="POST",
-            path="/resource/delete",
-            workspace_id=credential.workspace_id,
-            payload=payload,
-        )
-
-    @router.post("/resource/restore")
-    async def browser_chat_resource_restore(request: Request) -> JSONResponse:
-        credential = _require_browser_credential(runtime, request)
-        body = await _read_json_object(request)
-        payload = _browser_payload(credential.workspace_id, body, _RESOURCE_ID_ONLY_FIELDS)
-        return await proxy_json(
-            request,
-            method="POST",
-            path="/resource/restore",
-            workspace_id=credential.workspace_id,
-            payload=payload,
-        )
-
-    @router.get("/resource/trash")
-    async def browser_chat_resource_trash(request: Request) -> JSONResponse:
-        credential = _require_browser_credential(runtime, request)
-        return await proxy_json(
-            request,
-            method="GET",
-            path="/resource/trash",
-            workspace_id=credential.workspace_id,
-            params={"workspace_id": credential.workspace_id},
+            "browser_chat_library_rename_group",
+        ),
+        (
+            "/library/groups",
+            ["DELETE"],
+            "/library/groups",
+            ("session_id", "path"),
+            "browser_chat_library_delete_group",
+        ),
+        (
+            "/resource/organize",
+            ["POST"],
+            "/resource/organize",
+            _RESOURCE_ORGANIZE_FIELDS,
+            "browser_chat_resource_organize",
+        ),
+        (
+            "/resource/delete",
+            ["POST"],
+            "/resource/delete",
+            _RESOURCE_ID_ONLY_FIELDS,
+            "browser_chat_resource_delete",
+        ),
+        (
+            "/resource/restore",
+            ["POST"],
+            "/resource/restore",
+            _RESOURCE_ID_ONLY_FIELDS,
+            "browser_chat_resource_restore",
+        ),
+        (
+            "/training/generate-card",
+            ["POST"],
+            "/training/generate-card",
+            _GENERATE_CARD_FIELDS,
+            "browser_chat_generate_card",
+        ),
+        (
+            "/training/card-status",
+            ["POST"],
+            "/training/card-status",
+            _CARD_STATUS_FIELDS,
+            "browser_chat_card_status",
+        ),
+        ("/cancel", ["POST"], "/stream/cancel", _CANCEL_FIELDS, "browser_chat_cancel"),
+        ("/steer", ["POST"], "/session/steer", _STEER_FIELDS, "browser_chat_steer"),
+        (
+            "/user/profile",
+            ["PUT", "PATCH"],
+            "/user/profile",
+            _USER_PROFILE_FIELDS,
+            "browser_chat_update_user_profile",
+        ),
+        (
+            "/user/skills",
+            ["PUT"],
+            "/user/skills",
+            _USER_SKILL_LIST_FIELDS,
+            "browser_chat_put_user_skills",
+        ),
+        (
+            "/user/skills",
+            ["POST"],
+            "/user/skills",
+            _USER_SKILL_UPSERT_FIELDS,
+            "browser_chat_upsert_user_skill",
+        ),
+        ("/user/soul", ["PUT"], "/user/soul", _USER_SOUL_FIELDS, "browser_chat_update_user_soul"),
+        (
+            "/memory/global",
+            ["POST", "PUT"],
+            "/memory/global",
+            _GLOBAL_MEMORY_FIELDS,
+            "browser_chat_update_memory_global",
+        ),
+        (
+            "/memory/settings",
+            ["POST"],
+            "/memory/settings",
+            _COACH_SETTINGS_FIELDS,
+            "browser_chat_memory_settings",
+        ),
+        *[
+            (lane_path, ["POST"], lane_path, lane_allowed, None)
+            for lane_path, lane_allowed in _TRAINING_FIELDS.items()
+        ],
+    ):
+        register_simple_body(
+            browser_path,
+            methods,
+            upstream_path,
+            allowed,
+            name=name or f"browser_chat_{upstream_path.strip('/').replace('/', '_').replace('-', '_')}",
         )
 
     @router.get("/events/stream")
@@ -970,17 +1015,6 @@ def build_browser_chat_router(runtime: TrainerRuntime, deps: RouterDeps) -> APIR
             },
         )
 
-    @router.get("/sessions")
-    async def browser_chat_sessions(request: Request) -> JSONResponse:
-        credential = _require_browser_credential(runtime, request)
-        return await proxy_json(
-            request,
-            method="GET",
-            path="/session/list",
-            workspace_id=credential.workspace_id,
-            params={"workspace_id": credential.workspace_id},
-        )
-
     @router.get("/history")
     async def browser_chat_history(
         request: Request,
@@ -998,28 +1032,11 @@ def build_browser_chat_router(runtime: TrainerRuntime, deps: RouterDeps) -> APIR
             },
         )
 
-    def _maybe_enable_agent_loop(workspace_id: str, payload: dict[str, Any]) -> None:
-        if "use_agent_loop" in payload:
-            return
-        provider_svc = (
-            runtime.workspace_provider_service(workspace_id)
-            or runtime.provider_service
-        )
-        if provider_svc is not None and provider_svc.supports_executable_tools():
-            payload["use_agent_loop"] = True
-
     @router.post("/message")
     async def browser_chat_message(request: Request) -> JSONResponse:
         credential = _require_browser_credential(runtime, request)
         body = await _read_json_object(request)
-        payload = _normalize_message_payload(
-            _browser_payload(credential.workspace_id, body, _MESSAGE_FIELDS + ("page_context", "pageContext"))
-        )
-        _apply_browser_coaching_fields(payload, body)
-        _maybe_enable_agent_loop(credential.workspace_id, payload)
-        context = _page_context_text(payload)
-        if context:
-            payload["message"] = f"{payload['message'].strip()}\n\n{context}".strip()
+        payload = prepare_message_payload(credential.workspace_id, body, stream=False)
         return await proxy_json(
             request,
             method="POST",
@@ -1032,15 +1049,7 @@ def build_browser_chat_router(runtime: TrainerRuntime, deps: RouterDeps) -> APIR
     async def browser_chat_message_stream(request: Request) -> Any:
         credential = _require_browser_credential(runtime, request)
         body = await _read_json_object(request)
-        payload = _normalize_message_payload(
-            _browser_payload(credential.workspace_id, body, _MESSAGE_FIELDS + ("page_context", "pageContext"))
-        )
-        _apply_browser_coaching_fields(payload, body)
-        payload["stream"] = True
-        _maybe_enable_agent_loop(credential.workspace_id, payload)
-        context = _page_context_text(payload)
-        if context:
-            payload["message"] = f"{payload['message'].strip()}\n\n{context}".strip()
+        payload = prepare_message_payload(credential.workspace_id, body, stream=True)
 
         raw_body = json.dumps(payload).encode("utf-8")
         asgi_headers: list[tuple[bytes, bytes]] = [
@@ -1152,79 +1161,6 @@ def build_browser_chat_router(runtime: TrainerRuntime, deps: RouterDeps) -> APIR
             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
         )
 
-    def training_route(lane_path: str):
-        allowed = _TRAINING_FIELDS[lane_path]
-
-        async def handler(request: Request) -> JSONResponse:
-            credential = _require_browser_credential(runtime, request)
-            body = await _read_json_object(request)
-            payload = _browser_payload(credential.workspace_id, body, allowed)
-            return await proxy_json(
-                request,
-                method="POST",
-                path=lane_path,
-                workspace_id=credential.workspace_id,
-                payload=payload,
-            )
-
-        return handler
-
-    for lane_path in _TRAINING_FIELDS:
-        router.add_api_route(lane_path, training_route(lane_path), methods=["POST"])
-
-    @router.post("/training/generate-card")
-    async def browser_chat_generate_card(request: Request) -> JSONResponse:
-        credential = _require_browser_credential(runtime, request)
-        body = await _read_json_object(request)
-        payload = _browser_payload(credential.workspace_id, body, _GENERATE_CARD_FIELDS)
-        return await proxy_json(
-            request,
-            method="POST",
-            path="/training/generate-card",
-            workspace_id=credential.workspace_id,
-            payload=payload,
-        )
-
-    @router.post("/training/card-status")
-    async def browser_chat_card_status(request: Request) -> JSONResponse:
-        credential = _require_browser_credential(runtime, request)
-        body = await _read_json_object(request)
-        payload = _browser_payload(credential.workspace_id, body, _CARD_STATUS_FIELDS)
-        return await proxy_json(
-            request,
-            method="POST",
-            path="/training/card-status",
-            workspace_id=credential.workspace_id,
-            payload=payload,
-        )
-
-    @router.post("/cancel")
-    async def browser_chat_cancel(request: Request) -> JSONResponse:
-        credential = _require_browser_credential(runtime, request)
-        body = await _read_json_object(request)
-        payload = _browser_payload(credential.workspace_id, body, _CANCEL_FIELDS)
-        return await proxy_json(
-            request,
-            method="POST",
-            path="/stream/cancel",
-            workspace_id=credential.workspace_id,
-            payload=payload,
-        )
-
-    @router.post("/steer")
-    async def browser_chat_steer(request: Request) -> JSONResponse:
-        """A side panel interjection for the turn that is running in this session."""
-        credential = _require_browser_credential(runtime, request)
-        body = await _read_json_object(request)
-        payload = _browser_payload(credential.workspace_id, body, _STEER_FIELDS)
-        return await proxy_json(
-            request,
-            method="POST",
-            path="/session/steer",
-            workspace_id=credential.workspace_id,
-            payload=payload,
-        )
-
     def _safe_opaque_path_id(
         value: str,
         label: str,
@@ -1239,65 +1175,28 @@ def build_browser_chat_router(runtime: TrainerRuntime, deps: RouterDeps) -> APIR
             )
         return cleaned
 
-    @router.get("/user/profile")
-    async def browser_chat_user_profile(request: Request) -> JSONResponse:
-        credential = _require_browser_credential(runtime, request)
-        return await proxy_json(
-            request,
-            method="GET",
-            path="/user/profile",
-            workspace_id=credential.workspace_id,
-        )
+    def register_memory_id_body(
+        browser_path: str,
+        methods: list[str],
+        suffix: str,
+        allowed: tuple[str, ...],
+        *,
+        name: str,
+    ) -> None:
+        async def handler(request: Request, memory_id: str) -> JSONResponse:
+            credential = _require_browser_credential(runtime, request)
+            safe_id = _safe_opaque_path_id(memory_id, "memory_id")
+            body = await _read_json_object(request)
+            payload = _browser_payload(credential.workspace_id, body, allowed)
+            return await proxy_json(
+                request,
+                method=request.method.upper(),
+                path=f"/user/memory/{safe_id}{suffix}",
+                workspace_id=credential.workspace_id,
+                payload=payload,
+            )
 
-    @router.put("/user/profile")
-    @router.patch("/user/profile")
-    async def browser_chat_update_user_profile(request: Request) -> JSONResponse:
-        credential = _require_browser_credential(runtime, request)
-        body = await _read_json_object(request)
-        payload = _browser_payload(credential.workspace_id, body, _USER_PROFILE_FIELDS)
-        return await proxy_json(
-            request,
-            method=request.method.upper(),
-            path="/user/profile",
-            workspace_id=credential.workspace_id,
-            payload=payload,
-        )
-
-    @router.get("/user/skills")
-    async def browser_chat_user_skills(request: Request) -> JSONResponse:
-        credential = _require_browser_credential(runtime, request)
-        return await proxy_json(
-            request,
-            method="GET",
-            path="/user/skills",
-            workspace_id=credential.workspace_id,
-        )
-
-    @router.put("/user/skills")
-    async def browser_chat_put_user_skills(request: Request) -> JSONResponse:
-        credential = _require_browser_credential(runtime, request)
-        body = await _read_json_object(request)
-        payload = _browser_payload(credential.workspace_id, body, _USER_SKILL_LIST_FIELDS)
-        return await proxy_json(
-            request,
-            method="PUT",
-            path="/user/skills",
-            workspace_id=credential.workspace_id,
-            payload=payload,
-        )
-
-    @router.post("/user/skills")
-    async def browser_chat_upsert_user_skill(request: Request) -> JSONResponse:
-        credential = _require_browser_credential(runtime, request)
-        body = await _read_json_object(request)
-        payload = _browser_payload(credential.workspace_id, body, _USER_SKILL_UPSERT_FIELDS)
-        return await proxy_json(
-            request,
-            method="POST",
-            path="/user/skills",
-            workspace_id=credential.workspace_id,
-            payload=payload,
-        )
+        router.add_api_route(browser_path, handler, methods=methods, name=name)
 
     @router.delete("/user/skills/{skill_id}")
     async def browser_chat_delete_user_skill(request: Request, skill_id: str) -> JSONResponse:
@@ -1332,16 +1231,9 @@ def build_browser_chat_router(runtime: TrainerRuntime, deps: RouterDeps) -> APIR
             "include_inactive": include_inactive,
             "limit": limit,
         }
-        if q is not None:
-            params["q"] = q
-        if query is not None:
-            params["query"] = query
-        if kind is not None:
-            params["kind"] = kind
-        if scope is not None:
-            params["scope"] = scope
-        if status is not None:
-            params["status"] = status
+        for key, value in (("q", q), ("query", query), ("kind", kind), ("scope", scope), ("status", status)):
+            if value is not None:
+                params[key] = value
         return await proxy_json(
             request,
             method="GET",
@@ -1365,48 +1257,12 @@ def build_browser_chat_router(runtime: TrainerRuntime, deps: RouterDeps) -> APIR
             payload=payload,
         )
 
-    @router.patch("/user/memory/{memory_id}")
-    @router.put("/user/memory/{memory_id}")
-    async def browser_chat_update_user_memory(request: Request, memory_id: str) -> JSONResponse:
-        credential = _require_browser_credential(runtime, request)
-        safe_id = _safe_opaque_path_id(memory_id, "memory_id")
-        body = await _read_json_object(request)
-        payload = _browser_payload(credential.workspace_id, body, _USER_MEMORY_UPDATE_FIELDS)
-        return await proxy_json(
-            request,
-            method=request.method.upper(),
-            path=f"/user/memory/{safe_id}",
-            workspace_id=credential.workspace_id,
-            payload=payload,
-        )
-
-    @router.post("/user/memory/{memory_id}/confirm")
-    async def browser_chat_confirm_user_memory(request: Request, memory_id: str) -> JSONResponse:
-        credential = _require_browser_credential(runtime, request)
-        safe_id = _safe_opaque_path_id(memory_id, "memory_id")
-        body = await _read_json_object(request)
-        payload = _browser_payload(credential.workspace_id, body, _USER_MEMORY_CONFIRM_FIELDS)
-        return await proxy_json(
-            request,
-            method="POST",
-            path=f"/user/memory/{safe_id}/confirm",
-            workspace_id=credential.workspace_id,
-            payload=payload,
-        )
-
-    @router.post("/user/memory/{memory_id}/supersede")
-    async def browser_chat_supersede_user_memory(request: Request, memory_id: str) -> JSONResponse:
-        credential = _require_browser_credential(runtime, request)
-        safe_id = _safe_opaque_path_id(memory_id, "memory_id")
-        body = await _read_json_object(request)
-        payload = _browser_payload(credential.workspace_id, body, _USER_MEMORY_SUPERSEDE_FIELDS)
-        return await proxy_json(
-            request,
-            method="POST",
-            path=f"/user/memory/{safe_id}/supersede",
-            workspace_id=credential.workspace_id,
-            payload=payload,
-        )
+    for b_path, b_methods, suffix, allowed, b_name in (
+        ("/user/memory/{memory_id}", ["PATCH", "PUT"], "", _USER_MEMORY_UPDATE_FIELDS, "browser_chat_update_user_memory"),
+        ("/user/memory/{memory_id}/confirm", ["POST"], "/confirm", _USER_MEMORY_CONFIRM_FIELDS, "browser_chat_confirm_user_memory"),
+        ("/user/memory/{memory_id}/supersede", ["POST"], "/supersede", _USER_MEMORY_SUPERSEDE_FIELDS, "browser_chat_supersede_user_memory"),
+    ):
+        register_memory_id_body(b_path, b_methods, suffix, allowed, name=b_name)
 
     @router.delete("/user/memory/{memory_id}")
     async def browser_chat_delete_user_memory(
@@ -1441,30 +1297,6 @@ def build_browser_chat_router(runtime: TrainerRuntime, deps: RouterDeps) -> APIR
             },
         )
 
-    @router.get("/user/soul")
-    async def browser_chat_user_soul(request: Request) -> JSONResponse:
-        credential = _require_browser_credential(runtime, request)
-        return await proxy_json(
-            request,
-            method="GET",
-            path="/user/soul",
-            workspace_id=credential.workspace_id,
-            params={"workspace_id": credential.workspace_id},
-        )
-
-    @router.put("/user/soul")
-    async def browser_chat_update_user_soul(request: Request) -> JSONResponse:
-        credential = _require_browser_credential(runtime, request)
-        body = await _read_json_object(request)
-        payload = _browser_payload(credential.workspace_id, body, _USER_SOUL_FIELDS)
-        return await proxy_json(
-            request,
-            method="PUT",
-            path="/user/soul",
-            workspace_id=credential.workspace_id,
-            payload=payload,
-        )
-
     @router.get("/user/capability")
     async def browser_chat_user_capability(
         request: Request,
@@ -1481,43 +1313,6 @@ def build_browser_chat_router(runtime: TrainerRuntime, deps: RouterDeps) -> APIR
             path="/user/capability",
             workspace_id=credential.workspace_id,
             params=params,
-        )
-
-    @router.get("/memory/global")
-    async def browser_chat_memory_global(request: Request) -> JSONResponse:
-        credential = _require_browser_credential(runtime, request)
-        return await proxy_json(
-            request,
-            method="GET",
-            path="/memory/global",
-            workspace_id=credential.workspace_id,
-        )
-
-    @router.post("/memory/global")
-    @router.put("/memory/global")
-    async def browser_chat_update_memory_global(request: Request) -> JSONResponse:
-        credential = _require_browser_credential(runtime, request)
-        body = await _read_json_object(request)
-        payload = _browser_payload(credential.workspace_id, body, _GLOBAL_MEMORY_FIELDS)
-        return await proxy_json(
-            request,
-            method="POST",
-            path="/memory/global",
-            workspace_id=credential.workspace_id,
-            payload=payload,
-        )
-
-    @router.post("/memory/settings")
-    async def browser_chat_memory_settings(request: Request) -> JSONResponse:
-        credential = _require_browser_credential(runtime, request)
-        body = await _read_json_object(request)
-        payload = _browser_payload(credential.workspace_id, body, _COACH_SETTINGS_FIELDS)
-        return await proxy_json(
-            request,
-            method="POST",
-            path="/memory/settings",
-            workspace_id=credential.workspace_id,
-            payload=payload,
         )
 
     return router

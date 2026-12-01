@@ -11,21 +11,18 @@ from ...evidence.contract import pinned_card_resource
 from ...pedagogy.stage_material_state import stage_material_payload, stage_material_state
 from ...training.reliability import busy_marker
 from ...workspace.remote_identity import validate_remote_verification_artifact
+from ..domains.session_snapshot import current_snapshot
+from ..domains.state import DomainState, turn_memory_snapshot
+from ..domains.workspace import current_workspace_id, trusted_write_workspace_id
+from ..provider_payload import provider_api_key_from_payload, provider_config_from_payload
 from ..runtime import TrainerRuntime
-from ._deps import RouterDeps
 from .core_shared import session_messages_for_workspace, trigger_memory_distillation
 
 
-def build_learning_router(runtime: TrainerRuntime, deps: RouterDeps) -> APIRouter:
+def build_learning_router(runtime: TrainerRuntime, domain: DomainState) -> APIRouter:
     router = APIRouter(tags=["learning"])
 
     from ...api.training_skill_evidence import persist_skill_projection
-
-    current_workspace_id = deps.current_workspace_id
-    trusted_write_workspace_id = deps.trusted_write_workspace_id
-    current_snapshot = deps.current_snapshot
-    provider_config_from_payload = deps.provider_config_from_payload
-    provider_api_key_from_payload = deps.provider_api_key_from_payload
 
     def _stage_material_payload(asset: TeachingKnowledgeAsset) -> dict[str, object]:
         return stage_material_payload(asset).model_dump(by_alias=True)
@@ -46,7 +43,9 @@ def build_learning_router(runtime: TrainerRuntime, deps: RouterDeps) -> APIRoute
         session_id: str | None = None,
         workspace_id: str | None = None,
     ) -> dict[str, object]:
-        resolved_workspace_id = current_workspace_id(session_id=session_id, workspace_id=workspace_id)
+        resolved_workspace_id = current_workspace_id(
+            runtime, session_id=session_id, workspace_id=workspace_id
+        )
         plan, _ = _resolve_stage(resolved_workspace_id, plan_id, stage_id)
         materials = stage_material_state(plan, runtime.memory_service.list_teaching_assets(
             resolved_workspace_id, scope=None, limit=10000,
@@ -64,7 +63,9 @@ def build_learning_router(runtime: TrainerRuntime, deps: RouterDeps) -> APIRoute
         payload: dict | None = None,
     ) -> dict[str, object]:
         payload = payload or {}
-        resolved_workspace_id = trusted_write_workspace_id(session_id=payload.get("session_id"), workspace_id=payload.get("workspace_id"))
+        resolved_workspace_id = trusted_write_workspace_id(
+            runtime, session_id=payload.get("session_id"), workspace_id=payload.get("workspace_id")
+        )
         plan, stage = _resolve_stage(resolved_workspace_id, plan_id, stage_id)
         stage_exercises = list(getattr(stage, "exercises", None) or [])
         if not stage_exercises:
@@ -139,7 +140,9 @@ def build_learning_router(runtime: TrainerRuntime, deps: RouterDeps) -> APIRoute
             "plan_id": plan_id,
             "stage_id": stage_id,
             "materials": [_stage_material_payload(asset) for asset in persisted],
-            "snapshot": current_snapshot(session_id=payload.get("session_id"), workspace_id=resolved_workspace_id),
+            "snapshot": current_snapshot(
+                domain, session_id=payload.get("session_id"), workspace_id=resolved_workspace_id
+            ),
         }
 
     @router.post("/pedagogy/explain")
@@ -147,7 +150,9 @@ def build_learning_router(runtime: TrainerRuntime, deps: RouterDeps) -> APIRoute
         principle = str(payload.get("principle") or "").strip()
         if not principle:
             raise HTTPException(status_code=422, detail="principle is required.")
-        resolved_workspace_id = trusted_write_workspace_id(session_id=payload.get("session_id"), workspace_id=payload.get("workspace_id"))
+        resolved_workspace_id = trusted_write_workspace_id(
+            runtime, session_id=payload.get("session_id"), workspace_id=payload.get("workspace_id")
+        )
         from ...pedagogy.stage_material_composer import compose_principle_explainer_asset
 
         asset = compose_principle_explainer_asset(
@@ -165,7 +170,9 @@ def build_learning_router(runtime: TrainerRuntime, deps: RouterDeps) -> APIRoute
         card_id = str(payload.get("card_id") or payload.get("cardId") or "").strip()
         if not card_id:
             raise HTTPException(status_code=422, detail="card_id is required.")
-        resolved_workspace_id = trusted_write_workspace_id(session_id=payload.get("session_id"), workspace_id=payload.get("workspace_id"))
+        resolved_workspace_id = trusted_write_workspace_id(
+            runtime, session_id=payload.get("session_id"), workspace_id=payload.get("workspace_id")
+        )
         try:
             result = runtime.memory_service.rebind_training_handoff(resolved_workspace_id, card_id)
         except LookupError as exc:
@@ -218,11 +225,13 @@ def build_learning_router(runtime: TrainerRuntime, deps: RouterDeps) -> APIRoute
         # A stable per-run key lets an authorized resend replay through the
         # training-reliability ledger instead of double-recording.
         idempotency_key = str(payload.get("idempotency_key") or payload.get("idempotencyKey") or "").strip()
-        resolved_workspace_id = trusted_write_workspace_id(session_id=payload.get("session_id"), workspace_id=payload.get("workspace_id"))
+        resolved_workspace_id = trusted_write_workspace_id(
+            runtime, session_id=payload.get("session_id"), workspace_id=payload.get("workspace_id")
+        )
         verification_artifact = payload.get("verification_artifact")
         provisioning = runtime.get_project_provisioning(resolved_workspace_id)
         project_path = provisioning.project_path if provisioning is not None else runtime.resolve_workspace_path(resolved_workspace_id) or ""
-        workspace = runtime.memory_service.snapshot(resolved_workspace_id).workspace
+        workspace = turn_memory_snapshot(runtime, resolved_workspace_id).workspace
         remote = project_path.startswith("vscode-remote://") or bool(workspace.get("remote_name"))
         if remote or verification_artifact is not None:
             try:

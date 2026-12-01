@@ -1,13 +1,9 @@
-"""Coach turn helpers moved out of build_router (§五十二 extraction).
-
-The helpers share one dependency bundle (``CoachSupportDeps``) assembled by
-``build_router``. Keeping the bundle explicit makes the closure graph visible
-instead of hiding 45 names inside a 25k-line function.
-"""
+"""Consolidated `session_snapshot` domain helpers."""
 
 from __future__ import annotations
 
 import logging
+from typing import TYPE_CHECKING
 from uuid import uuid4
 
 from pydantic import ValidationError
@@ -58,19 +54,86 @@ from ...llm.turn_grounding import (
 from .._helpers import (
     localized_text,
 )
-from ..router_support import (
-    _request_is_plan_agent_turn as _request_is_plan_agent_turn,
+from .common import display_focus_label, structured_suggested_actions, summarize_review_queue
+from .constants import GROUNDING_MEMORY_PROVENANCE_CACHE_KEY, GUIDED_LANE_SCENARIOS
+from .guided_focus import (
+    continuation_step_needs_local_repair,
+    extract_lane_continuation_step,
+    generic_guided_review_fallback_needs_repair,
+    guided_focus_display_value,
+    local_continuation_step_for_scenario,
+    message_requests_lane_continuation,
+    resolve_focus_hint,
 )
-from ..router_support import (
-    reset_provider_scheme_cache as reset_provider_scheme_cache,
+from .plan_status import attach_plan_runtime_status
+from .provider_recovery import (
+    is_provider_recovery_thread_payload,
+    provider_recovery_resumed_next_step,
+    provider_recovery_resumed_summary,
+    recovery_turn_has_no_learning_evidence,
 )
-from .artifacts_and_state import _scrub_bogus_smalltalk_steps
-from .types_and_deps import CoachSupportDeps
+from .state import invalidate_turn_memory_snapshot, turn_memory_snapshot
+from .training import normalize_answer_mode
+from .turn_artifacts import _scrub_bogus_smalltalk_steps, derive_coaching_state
+from .workspace import (
+    current_workspace_id,
+    honest_suggested_actions_without_live_object,
+    leftover_runtime_for_workspace,
+    recovered_overlay_without_live_object,
+    resolve_session_history_state,
+)
+
+if TYPE_CHECKING:
+    from ..runtime import TrainerRuntime
+    from .state import DomainState
 
 logger = logging.getLogger(__name__)
 
+def current_snapshot(domain: DomainState, session_id: str | None = None, workspace_id: str | None = None) -> WorkbenchSnapshot:
+    resolved_workspace_id = current_workspace_id(domain.runtime, session_id=session_id, workspace_id=workspace_id)
+    _, state = resolve_session_history_state(domain.runtime, 
+        session_id=session_id, workspace_id=resolved_workspace_id
+    )
+    snapshot = state.snapshot.model_copy(deep=True) if state and state.workspace_id == resolved_workspace_id else WorkbenchSnapshot()
+    snapshot.context_id = resolved_workspace_id
+    snapshot.memory = turn_memory_snapshot(domain.runtime, resolved_workspace_id)
+    snapshot.profile = domain.runtime.memory_service.effective_profile(resolved_workspace_id)
+    domain.runtime.hydrate_plan_context(snapshot, resolved_workspace_id)
+    workspace_memory = snapshot.memory.workspace if isinstance(snapshot.memory.workspace, dict) else {}
+    workspace_response_language = (
+        str(workspace_memory.get("response_language")).strip()
+        if workspace_memory.get("response_language")
+        else None
+    )
+    workspace_answer_mode = (
+        str(workspace_memory.get("answer_mode")).strip()
+        if workspace_memory.get("answer_mode")
+        else None
+    )
+    hydrate_snapshot(domain,
+        snapshot,
+        response_language=workspace_response_language,
+        answer_mode=workspace_answer_mode or (snapshot.profile.answer_policy if snapshot.profile else None),
+        preserve_session_history=bool(state and state.workspace_id == resolved_workspace_id),
+    )
+    # Hydration may rebuild card routing; a recovered runtime step remains
+    # authoritative for the visible training next hop.
+    from ...pedagogy.smalltalk import is_bogus_smalltalk_step
 
-def hydrate_snapshot(deps: CoachSupportDeps,
+    workspace = snapshot.memory.workspace if snapshot.memory is not None else {}
+    runtime_record = workspace.get("latest_plan_runtime") if isinstance(workspace, dict) else None
+    current_step = str((runtime_record or {}).get("current_step") or "").strip()
+    if current_step and not is_bogus_smalltalk_step(current_step) and isinstance(workspace, dict):
+        current_hop = workspace.get("latest_training_next_hop")
+        workspace["latest_training_next_hop"] = {
+            **(current_hop if isinstance(current_hop, dict) else {}),
+            "title": current_step,
+            "card_title": current_step,
+        }
+    return snapshot
+
+
+def hydrate_snapshot(domain: DomainState,
     snapshot: WorkbenchSnapshot,
     *,
     response_language: str | None,
@@ -87,7 +150,7 @@ def hydrate_snapshot(deps: CoachSupportDeps,
 ) -> WorkbenchSnapshot:
     snapshot.session_history_restored = preserve_session_history
     due_reviews = snapshot.memory.due_reviews
-    snapshot.review_queue_summary = deps.summarize_review_queue(due_reviews, response_language)
+    snapshot.review_queue_summary = summarize_review_queue(due_reviews, response_language)
     snapshot.next_review_due = due_reviews[0].due_at if due_reviews else None
     # T-0048: when the turn already authored coaching state (agent_meta
     # apply after the T-0027 repair), re-deriving here would rebuild from
@@ -97,7 +160,7 @@ def hydrate_snapshot(deps: CoachSupportDeps,
     if preserve_turn_coaching_state and snapshot.coaching_state is not None:
         pass
     else:
-        snapshot.coaching_state = deps.derive_coaching_state(
+        snapshot.coaching_state = derive_coaching_state(domain.runtime, 
             snapshot=snapshot,
             response_language=response_language,
             answer_mode=answer_mode,
@@ -121,7 +184,7 @@ def hydrate_snapshot(deps: CoachSupportDeps,
     )
     live_for_hydrate = False
     if workspace_id:
-        leftover_plan, leftover_runtime_early = deps.leftover_runtime_for_workspace(workspace_id)
+        leftover_plan, leftover_runtime_early = leftover_runtime_for_workspace(domain.runtime, workspace_id)
         # Empty restore / no recovered runtime: do not resurrect leftover as live
         # (leftover_formal_plan_is_live_for_fill first-persist True does not apply here).
         live_for_hydrate = bool(leftover_runtime_early) and leftover_formal_plan_is_live_for_fill(
@@ -138,7 +201,7 @@ def hydrate_snapshot(deps: CoachSupportDeps,
         snapshot.evaluation = stamp_produced_workspace_record(
             snapshot.evaluation, workspace_id
         )
-        snapshot.plan_runtime_status = deps.attach_plan_runtime_status(
+        snapshot.plan_runtime_status = attach_plan_runtime_status(domain.runtime, 
             workspace_id=workspace_id,
             snapshot=snapshot,
             response_language=response_language,
@@ -155,7 +218,7 @@ def hydrate_snapshot(deps: CoachSupportDeps,
         runtime_status = (
             snapshot.plan_runtime_status if isinstance(snapshot.plan_runtime_status, dict) else {}
         )
-        existing_runtime = deps.runtime.memory_service.recover_workspace_facts_for_scope(
+        existing_runtime = domain.runtime.memory_service.recover_workspace_facts_for_scope(
             workspace_id
         ).get(PLAN_RUNTIME_KEY)
         persist_runtime = dict(existing_runtime) if isinstance(existing_runtime, dict) else {}
@@ -208,7 +271,7 @@ def hydrate_snapshot(deps: CoachSupportDeps,
             if matching_live_id and not independent_recovered and not mismatched_leftover
             else None
         )
-        deps.runtime.memory_service.persist_plan_runtime_recovery(
+        domain.runtime.memory_service.persist_plan_runtime_recovery(
             workspace_id,
             plan=plan_for_persist,
             plan_runtime=persist_runtime or None,
@@ -222,7 +285,7 @@ def hydrate_snapshot(deps: CoachSupportDeps,
             replace_evidence_binding=True,
         )
         provider = snapshot.provider
-        recovered = deps.runtime.memory_service.recover_workspace_facts_for_scope(
+        recovered = domain.runtime.memory_service.recover_workspace_facts_for_scope(
             workspace_id,
             provider_profile_id=str(getattr(provider, "profile_id", "") or "").strip(),
             provider_name=str(getattr(provider, "name", "") or "").strip(),
@@ -276,7 +339,7 @@ def hydrate_snapshot(deps: CoachSupportDeps,
     leftover_runtime = coach_focus_runtime_from_snapshot(snapshot)
     leftover_plan_for_chrome = None
     if workspace_id:
-        leftover_plan_for_chrome, _leftover_runtime_for_chrome = deps.leftover_runtime_for_workspace(
+        leftover_plan_for_chrome, _leftover_runtime_for_chrome = leftover_runtime_for_workspace(domain.runtime, 
             workspace_id
         )
     if leftover_task_guide_focus_is_not_live(
@@ -642,7 +705,7 @@ def hydrate_snapshot(deps: CoachSupportDeps,
             and independent_selection.get("workspace_id") == workspace_id
             and bool(independent_selection.get("selected_at"))
             and bool(independent_selection.get("card_id"))
-            and independent_selection.get("card_id") == deps.runtime.memory_service.live_selected_training_card_id(workspace_id or "")
+            and independent_selection.get("card_id") == domain.runtime.memory_service.live_selected_training_card_id(workspace_id or "")
         )
         if not independent_card_is_live and leftover_training_handoff_chrome_is_not_live(
             runtime=leftover_runtime,
@@ -659,7 +722,7 @@ def hydrate_snapshot(deps: CoachSupportDeps,
                 snapshot.memory = snapshot.memory.model_copy(
                     update={"active_training_card_routing": None}
                 )
-        competing_plan, competing_runtime = deps.leftover_runtime_for_workspace(workspace_id or "")
+        competing_plan, competing_runtime = leftover_runtime_for_workspace(domain.runtime, workspace_id or "")
         competing_identity = leftover_bound_plan_competing_identity_labels(
             plan=snapshot.plan or competing_plan,
             runtime=competing_runtime or leftover_runtime,
@@ -667,12 +730,12 @@ def hydrate_snapshot(deps: CoachSupportDeps,
             card_titles=[
                 str(getattr(card, "title", "") or "")
                 for card in (
-                    deps.runtime.memory_service.get_cards(workspace_id) if workspace_id else []
+                    domain.runtime.memory_service.get_cards(workspace_id) if workspace_id else []
                 )
             ],
             leftover_plans=(
-                deps.runtime.repository.list_plans(workspace_id)
-                if workspace_id and hasattr(deps.runtime.repository, "list_plans")
+                domain.runtime.repository.list_plans(workspace_id)
+                if workspace_id and hasattr(domain.runtime.repository, "list_plans")
                 else []
             ),
         )
@@ -817,7 +880,7 @@ def hydrate_snapshot(deps: CoachSupportDeps,
         for item in leftover_turn.get("suggested_actions") or leftover_turn.get("suggestedActions") or []:
             if isinstance(item, dict):
                 honest_source.append(item)
-        honest_actions = deps.honest_suggested_actions_without_live_object(
+        honest_actions = honest_suggested_actions_without_live_object(domain, 
             honest_source,
             workspace_id=workspace_id,
             response_language=response_language,
@@ -844,7 +907,7 @@ def hydrate_snapshot(deps: CoachSupportDeps,
                 )
                 not in {"plan", "task", "next_task"}
             ]
-            honest_actions = kept_honest or deps.structured_suggested_actions(
+            honest_actions = kept_honest or structured_suggested_actions(domain, 
                 [
                     {
                         "label": localized_text(
@@ -875,7 +938,7 @@ def hydrate_snapshot(deps: CoachSupportDeps,
             except ValidationError:
                 continue
         snapshot.suggested_actions = coerced_actions
-        if (minting_not_live or deps.recovered_overlay_without_live_object(workspace_id)) and leftover_turn:
+        if (minting_not_live or recovered_overlay_without_live_object(domain.runtime, workspace_id)) and leftover_turn:
             workspace_memory["latest_coach_turn"] = {
                 **leftover_turn,
                 "suggested_actions": [
@@ -895,7 +958,7 @@ def hydrate_snapshot(deps: CoachSupportDeps,
     if workspace_id:
         existing = normalize_coach_orientation(workspace_memory.get("latest_coach_orientation"))
         if existing != orientation:
-            deps.runtime.memory_service.update_workspace_state(
+            domain.runtime.memory_service.update_workspace_state(
                 workspace_id,
                 latest_coach_orientation=orientation,
             )
@@ -903,7 +966,7 @@ def hydrate_snapshot(deps: CoachSupportDeps,
                 **workspace_memory,
                 "latest_coach_orientation": orientation,
             }
-    from .context_and_resolution import (
+    from .continuity import (
         _has_synthetic_due_reviews,
         resolve_relationship_and_topic_state,
     )
@@ -911,14 +974,14 @@ def hydrate_snapshot(deps: CoachSupportDeps,
     try:
         snapshot.global_user_profile = (
             snapshot.memory.global_user_profile
-            or deps.runtime.memory_service.global_user_profile()
+            or domain.runtime.memory_service.global_user_profile()
         )
     except Exception:
         logger.debug("Global user profile unavailable for snapshot hydration", exc_info=True)
     try:
         snapshot.user_relationship_maturity = (
             snapshot.memory.user_relationship_maturity
-            or deps.runtime.memory_service.user_relationship_maturity()
+            or domain.runtime.memory_service.user_relationship_maturity()
         )
     except Exception:
         logger.debug("Relationship maturity unavailable for snapshot hydration", exc_info=True)
@@ -931,7 +994,7 @@ def hydrate_snapshot(deps: CoachSupportDeps,
         onboarding_scenario=bool(
             snapshot.coaching_state and snapshot.coaching_state.scenario == "onboarding"
         ),
-        runtime=deps.runtime,
+        runtime=domain.runtime,
     )
     snapshot.coach_orientation = {
         **(orientation if isinstance(orientation, dict) else {}),
@@ -942,20 +1005,20 @@ def hydrate_snapshot(deps: CoachSupportDeps,
 
     snapshot.stage_materials = stage_material_state(
         snapshot.plan,
-        deps.runtime.memory_service.list_teaching_assets(workspace_id, scope=None, limit=10000)
+        domain.runtime.memory_service.list_teaching_assets(workspace_id, scope=None, limit=10000)
         if workspace_id and snapshot.plan else [],
     )
     return snapshot
 
 
-def review_aware_next_task(deps: CoachSupportDeps,
+def review_aware_next_task(runtime: TrainerRuntime,
     *,
     workspace_id: str,
     profile: UserProfile | None,
     focus_area: str | None,
     response_language: str | None,
 ) -> TaskSpec:
-    memory = deps.runtime.memory_service.snapshot(workspace_id)
+    memory = turn_memory_snapshot(runtime, workspace_id)
     first_look_summary = (
         memory.workspace_understanding.first_look_summary
         if memory.workspace_understanding is not None
@@ -980,7 +1043,7 @@ def review_aware_next_task(deps: CoachSupportDeps,
         and active_thread.focus_area.strip()
         and active_thread.next_step.strip()
     ):
-        visible_thread_focus = deps.display_focus_label(active_thread.focus_area, response_language)
+        visible_thread_focus = display_focus_label(active_thread.focus_area, response_language)
         return TaskSpec(
             id=f"thread-{uuid4().hex[:10]}",
             title=localized_text(
@@ -1070,89 +1133,6 @@ def review_aware_next_task(deps: CoachSupportDeps,
                 "review": True,
             },
         )
-    if (
-        active_thread
-        and active_thread.focus_area.strip()
-        and active_thread.next_step.strip()
-    ):
-        visible_thread_focus = deps.display_focus_label(active_thread.focus_area, response_language)
-        return TaskSpec(
-            id=f"thread-{uuid4().hex[:10]}",
-            title=localized_text(
-                f"Continue: {visible_thread_focus}",
-                f"\u7ee7\u7eed\u63a8\u8fdb\uff1a{visible_thread_focus}",
-                response_language,
-            ),
-            natural_language_goal=localized_text(
-                f"Stay on the live coaching thread and finish this next thin move before opening another lane: {active_thread.next_step}",
-                f"继续沿着当前主线，把这一条最薄的下一步先做完，再考虑开新分支：{active_thread.next_step}",
-                response_language,
-            ),
-            inputs=["Current project context", "Current file if relevant"],
-            outputs=[
-                "",
-                "",
-            ],
-            constraints=[
-                localized_text("Do not widen scope before this move lands.", "\u8fd9\u4e00\u6b65\u6ca1\u843d\u5730\u524d\u4e0d\u8981\u6269\u5927\u8303\u56f4\u3002", response_language),
-                *( [localized_text(f"Respect this blocker: {active_thread.blocker}", f"\u6ce8\u610f\u8fd9\u4e2a\u5361\u70b9\uff1a{active_thread.blocker}", response_language)] if active_thread.blocker.strip() else [] ),
-            ],
-            edge_cases=[],
-            failure_conditions=[],
-            verification_strategy=[
-                localized_text("Verify the exact active-thread step after the patch lands.", "\u8865\u4e01\u843d\u5730\u540e\u9a8c\u8bc1\u5f53\u524d\u4e3b\u7ebf\u8fd9\u4e00\u6b65\u662f\u5426\u771f\u7684\u5b8c\u6210\u3002", response_language),
-            ],
-            metadata={
-                "concepts": [active_thread.focus_area],
-                "scenario": active_thread.scenario or "general",
-                "source": "active_thread",
-            },
-        )
-    if actionable_due_reviews:
-        due_review = actionable_due_reviews[0]
-        review_title = localized_text(
-            f"Review: {due_review.concept}",
-            f"\u590d\u4e60\uff1a{due_review.concept}",
-            response_language,
-        )
-        return TaskSpec(
-            id=f"review-{uuid4().hex[:10]}",
-            title=review_title,
-            natural_language_goal=localized_text(
-                f"Revisit '{due_review.concept}' through one very small implementation step. Focus on: {due_review.reason}",
-                f"\u56f4\u7ed5\u300c{due_review.concept}\u300d\u505a\u4e00\u4e2a\u5f88\u5c0f\u7684\u5b9e\u73b0\u590d\u4e60\uff0c\u91cd\u70b9\u89e3\u51b3\uff1a{due_review.reason}",
-                response_language,
-            ),
-            inputs=["Current project context", "Current file if relevant"],
-            outputs=[
-                "",
-                localized_text("A short explanation of what changed", "一段简短的复盘说明", response_language),
-            ],
-            constraints=[
-                localized_text("Keep the review slice narrow.", "\u590d\u4e60\u8303\u56f4\u5fc5\u987b\u5f88\u5c0f\u3002", response_language),
-                localized_text(
-                    "Prefer code over passive explanation.",
-                    "",
-                    response_language,
-                ),
-            ],
-            edge_cases=[],
-            failure_conditions=[
-                "",
-            ],
-            verification_strategy=[
-                localized_text(
-                    "Explain what improved and verify the small patch.",
-                    "",
-                    response_language,
-                )
-            ],
-            metadata={
-                "concepts": [due_review.concept],
-                "source": "due_review",
-                "review": True,
-            },
-        )
     def first_look_focus_hint_from_summary(summary: FirstLookSummary | None) -> str | None:
         if summary is None:
             return None
@@ -1170,7 +1150,7 @@ def review_aware_next_task(deps: CoachSupportDeps,
         return None
 
     resolved_focus_area = focus_area or first_look_focus_hint_from_summary(first_look_summary)
-    return deps.runtime.planner_service.next_task(
+    return runtime.planner_service.next_task(
         profile,
         resolved_focus_area,
         current_plan=memory.active_plan,
@@ -1180,7 +1160,7 @@ def review_aware_next_task(deps: CoachSupportDeps,
     )
 
 
-def persist_turn_reflection(deps: CoachSupportDeps,
+def persist_turn_reflection(runtime: TrainerRuntime,
     *,
     workspace_id: str,
     session_id: str | None,
@@ -1209,7 +1189,7 @@ def persist_turn_reflection(deps: CoachSupportDeps,
     # facts-derived provenance mapping on the payload; pass it through.
     # None keeps the memory-side defaults when no resolve step ran.
     memory_provenance: dict[str, str] | None = None
-    cached_provenance = coach_turn_data.get(deps.GROUNDING_MEMORY_PROVENANCE_CACHE_KEY)
+    cached_provenance = coach_turn_data.get(GROUNDING_MEMORY_PROVENANCE_CACHE_KEY)
     if isinstance(cached_provenance, dict):
         memory_provenance = {
             str(key): str(value)
@@ -1230,16 +1210,16 @@ def persist_turn_reflection(deps: CoachSupportDeps,
     turn_confidence = turn_summary.confidence.strip()
     turn_evidence = [str(item).strip() for item in turn_summary.evidence if str(item).strip()]
     review_queue_summary = turn_summary.review_queue_summary.strip()
-    recovery_without_learning_evidence = deps.recovery_turn_has_no_learning_evidence(
+    recovery_without_learning_evidence = recovery_turn_has_no_learning_evidence(
         stop_reason=stop_reason,
         recovered_stop_reason=recovered_stop_reason,
         local_sequence_fallback=local_sequence_fallback,
     )
     provider_recovery_blocked = recovery_without_learning_evidence
-    existing_memory_snapshot = deps.runtime.memory_service.snapshot(workspace_id)
+    existing_memory_snapshot = turn_memory_snapshot(runtime, workspace_id)
     existing_active_thread_snapshot = existing_memory_snapshot.active_thread
     existing_active_thread_payload = existing_memory_snapshot.workspace.get("active_thread")
-    existing_provider_recovery = deps.is_provider_recovery_thread_payload(
+    existing_provider_recovery = is_provider_recovery_thread_payload(
         existing_active_thread_payload
     )
     existing_provider_blocker = (
@@ -1266,7 +1246,7 @@ def persist_turn_reflection(deps: CoachSupportDeps,
         thread_next_step = ""
     preserve_existing_thread = bool(
         scenario == "general"
-        and deps.message_requests_lane_continuation(user_message)
+        and message_requests_lane_continuation(user_message)
         and existing_active_thread_snapshot is not None
     )
     if preserve_existing_thread and existing_active_thread_snapshot is not None:
@@ -1276,7 +1256,7 @@ def persist_turn_reflection(deps: CoachSupportDeps,
             if thread_summary == existing_provider_summary:
                 thread_summary = ""
             if thread_next_step == existing_provider_next_step:
-                thread_next_step = deps.local_continuation_step_for_scenario(
+                thread_next_step = local_continuation_step_for_scenario(
                     scenario,
                     response_language,
                 )
@@ -1315,7 +1295,7 @@ def persist_turn_reflection(deps: CoachSupportDeps,
         if not isinstance(selected_teaching_asset_ids, list) or not selected_teaching_asset_ids:
             selected_teaching_asset_ids = coach_context.get("teaching_asset_ids")
         if isinstance(selected_teaching_asset_ids, list) and selected_teaching_asset_ids:
-            deps.runtime.memory_service.mark_teaching_assets_used(
+            runtime.memory_service.mark_teaching_assets_used(
                 workspace_id,
                 [str(item) for item in selected_teaching_asset_ids if str(item).strip()],
             )
@@ -1341,7 +1321,7 @@ def persist_turn_reflection(deps: CoachSupportDeps,
     # Memory-anchor anti-drift: the persisted focus may reuse thread/task
     # anchors and extracted technical concepts, but never the raw opening
     # clause of the learner message (2026-10-08 real-teaching review).
-    focus_area = deps.resolve_focus_hint(
+    focus_area = resolve_focus_hint(
         user_message=user_message,
         candidates=focus_candidates,
         fallback_current_file=current_file_name,
@@ -1350,8 +1330,8 @@ def persist_turn_reflection(deps: CoachSupportDeps,
     focus_area = sanitize_memory_anchor(focus_area, user_message) or None
     if preserve_existing_thread and existing_active_thread_snapshot is not None:
         focus_area = existing_active_thread_snapshot.focus_area.strip() or focus_area
-    if not provider_recovery_blocked and scenario in deps.GUIDED_LANE_SCENARIOS:
-        focus_area = deps.guided_focus_display_value(
+    if not provider_recovery_blocked and scenario in GUIDED_LANE_SCENARIOS:
+        focus_area = guided_focus_display_value(
             focus_area,
             scenario=scenario,
             response_language=response_language,
@@ -1365,8 +1345,8 @@ def persist_turn_reflection(deps: CoachSupportDeps,
             thread_summary = ""
         if thread_next_step == existing_provider_next_step:
             thread_next_step = ""
-        thread_summary = thread_summary or deps.provider_recovery_resumed_summary(response_language)
-        thread_next_step = thread_next_step or deps.provider_recovery_resumed_next_step(
+        thread_summary = thread_summary or provider_recovery_resumed_summary(response_language)
+        thread_next_step = thread_next_step or provider_recovery_resumed_next_step(
             scenario,
             response_language,
         )
@@ -1382,17 +1362,17 @@ def persist_turn_reflection(deps: CoachSupportDeps,
             )
         ):
             review_note = None
-    if not provider_recovery_blocked and scenario in deps.GUIDED_LANE_SCENARIOS and (
-        deps.continuation_step_needs_local_repair(thread_next_step)
-        or deps.generic_guided_review_fallback_needs_repair(thread_next_step)
+    if not provider_recovery_blocked and scenario in GUIDED_LANE_SCENARIOS and (
+        continuation_step_needs_local_repair(thread_next_step)
+        or generic_guided_review_fallback_needs_repair(thread_next_step)
     ):
-        repaired_thread_next_step = deps.extract_lane_continuation_step(thread_next_step)
+        repaired_thread_next_step = extract_lane_continuation_step(thread_next_step)
         if (
             not repaired_thread_next_step
-            or deps.continuation_step_needs_local_repair(repaired_thread_next_step)
-            or deps.generic_guided_review_fallback_needs_repair(repaired_thread_next_step)
+            or continuation_step_needs_local_repair(repaired_thread_next_step)
+            or generic_guided_review_fallback_needs_repair(repaired_thread_next_step)
         ):
-            repaired_thread_next_step = deps.local_continuation_step_for_scenario(
+            repaired_thread_next_step = local_continuation_step_for_scenario(
                 scenario,
                 response_language,
             )
@@ -1421,7 +1401,7 @@ def persist_turn_reflection(deps: CoachSupportDeps,
     # the user's durable preference (including auto and coach-first).
     persisted_answer_mode = str(answer_mode or "").strip()
     if persisted_answer_mode not in {"auto", "coach-first", "guided", "balanced", "direct"}:
-        persisted_answer_mode = deps.normalize_answer_mode(answer_mode)
+        persisted_answer_mode = normalize_answer_mode(answer_mode)
     if isinstance(coach_defaults, CoachDefaults):
         resolved_defaults = coach_defaults
     elif isinstance(coach_defaults, dict):
@@ -1432,7 +1412,7 @@ def persist_turn_reflection(deps: CoachSupportDeps,
             resolved_defaults = None
 
     if recovery_without_learning_evidence:
-        deps.runtime.memory_service.record_recoverable_turn(
+        runtime.memory_service.record_recoverable_turn(
             workspace_id=workspace_id,
             session_id=session_id,
             user_message=user_message,
@@ -1450,9 +1430,10 @@ def persist_turn_reflection(deps: CoachSupportDeps,
             coach_defaults=resolved_defaults,
             stop_reason=str(stop_reason or recovered_stop_reason or "").strip(),
         )
+        invalidate_turn_memory_snapshot(workspace_id)
         return
 
-    deps.runtime.memory_service.record_coaching_reflection(
+    runtime.memory_service.record_coaching_reflection(
         workspace_id=workspace_id,
         scenario=scenario,
         focus_area=focus_area,
@@ -1466,7 +1447,7 @@ def persist_turn_reflection(deps: CoachSupportDeps,
         user_message=user_message,
         memory_provenance=memory_provenance,
     )
-    deps.runtime.memory_service.record_turn_memory(
+    runtime.memory_service.record_turn_memory(
         workspace_id=workspace_id,
         session_id=session_id,
         user_message=user_message,
@@ -1489,7 +1470,7 @@ def persist_turn_reflection(deps: CoachSupportDeps,
     if isinstance(coach_context, dict) and (
         "closed_book_assessment" in coach_context or "assessment_revealed_answer" in coach_context
     ):
-        deps.runtime.memory_service.update_workspace_state(
+        runtime.memory_service.update_workspace_state(
             workspace_id,
             active_closed_book=bool(
                 coach_context.get("closed_book_assessment") is True
@@ -1500,7 +1481,7 @@ def persist_turn_reflection(deps: CoachSupportDeps,
     # answer during assessment, runs in explicit direct-answer mode, or demonstrates
     # a solution matching the active training card/file, mark matching open
     # attempts ``demonstrated`` monotonically so later passes cannot claim independence.
-    attempt_store = getattr(deps.runtime, "attempt_store", None)
+    attempt_store = getattr(runtime, "attempt_store", None)
     if attempt_store is not None and not recovery_without_learning_evidence:
         reply_obj = coach_turn_data.get("reply")
         reply_text = str(getattr(reply_obj, "content", "") or "")
@@ -1570,7 +1551,7 @@ def persist_turn_reflection(deps: CoachSupportDeps,
                 and coach_context.get("closed_book_assessment") is True
                 and coach_context.get("assessment_revealed_answer") is not True
             )
-            deps.runtime.memory_service.record_chat_demonstrated_concepts(
+            runtime.memory_service.record_chat_demonstrated_concepts(
                 workspace_id,
                 user_message=str(user_message or ""),
                 reply_content=reply_text,
@@ -1580,3 +1561,4 @@ def persist_turn_reflection(deps: CoachSupportDeps,
                 closed_book=is_closed_book,
                 response_language=response_language,
             )
+    invalidate_turn_memory_snapshot(workspace_id)

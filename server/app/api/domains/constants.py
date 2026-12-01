@@ -1,27 +1,8 @@
-"""Domain constants for decomposed router services."""
+"""Shared domain constants for Trainer API coaching, streaming, and training workflows."""
 
 from __future__ import annotations
 
 import re
-
-_SCHEMELESS_PROVIDER_HOST_RE = re.compile(
-    r"^(?:localhost|(?:\d{1,3}\.){3}\d{1,3}|(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,})"
-    r"(?::\d{1,5})?(?:/\S*)?$",
-    re.IGNORECASE,
-)
-_SCHEMELESS_LOCAL_HOST_WITH_PORT_RE = re.compile(
-    r"^[a-z0-9][a-z0-9-]*(?::\d{1,5})(?:/\S*)?$",
-    re.IGNORECASE,
-)
-_LOCAL_PROVIDER_HOST_RE = re.compile(
-    r"^(?:localhost|host\.docker\.internal|::1"
-    r"|(?:127|10)\.\d{1,3}\.\d{1,3}\.\d{1,3}"
-    r"|192\.168\.\d{1,3}\.\d{1,3}"
-    r"|172\.(?:1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3}"
-    r"|.+\.(?:localhost|local|test))$",
-    re.IGNORECASE,
-)
-
 
 coach_summary_scenarios = {
     "general",
@@ -62,9 +43,6 @@ GENERIC_FOCUS_LABELS = {
     "training",
     "general",
     "coach-turn",
-    # Bare acknowledgments / filler. "好,给我第一个最小练习" splits on the
-    # comma into first clause "好", which then surfaced in the reply as
-    # 「好」 being the coaching focus.
     "ok",
     "okay",
     "alright",
@@ -110,12 +88,12 @@ GENERIC_FOCUS_DISPLAY_LABELS = {
     "implementation": ("implementation slice", "实现切片"),
     "vs code remote workspace": ("VS Code remote workspace", "VS Code 远程工作区"),
     "vs code debug loop": ("VS Code debug loop", "VS Code 调试闭环"),
-    "function contract": ("function contract reading", "\u51fd\u6570\u5951\u7ea6\u5224\u65ad"),
+    "function contract": ("function contract reading", "函数契约判断"),
     "remote workspace boundary": ("remote workspace boundary", "远程工作区边界"),
     "the smallest trustworthy debug loop": ("the smallest trustworthy debug loop", "最小可信的 debug loop"),
     "function contract and call-site reading": (
         "function contract and call-site reading",
-        "\u51fd\u6570\u5951\u7ea6\u4e0e call site \u5224\u65ad",
+        "函数契约与 call site 判断",
     ),
 }
 
@@ -125,6 +103,7 @@ GUIDED_LANE_SCENARIOS = {
     "function_guidance",
     "project_adaptation",
 }
+
 GUIDED_VISIBLE_REPAIR_SCENARIOS = {
     "remote_workspace",
     "debug_loop",
@@ -168,8 +147,6 @@ NON_LEARNING_RECOVERY_STOP_REASONS = {
 GUIDED_SEQUENCE_SCENARIOS = {"remote_workspace", "debug_loop", "function_guidance"}
 
 _STREAM_STATUS_PHASES = {
-    # The turn runs the agent loop, which reads queued learner
-    # interjections (/session/steer) between its steps.
     "agent_loop",
     "preparing_context",
     "requesting_model",

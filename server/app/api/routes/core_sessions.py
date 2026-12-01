@@ -23,14 +23,80 @@ from ...core.models import (
 from ...core.workspace_state_projector import resolve_and_apply_workspace_projection
 from ...llm.provider_service import ProviderService
 from ...resources.research_brief import preparation_requested
-from .. import coach_support
 from .._helpers import localized_text
-from ..coach_support import CoachTurnPayload, with_runtime_coach_context
+from ..domains.coach_context import resolve_coach_turn, with_runtime_coach_context
+from ..domains.common import describe_request_attachment_delivery
+from ..domains.guided_focus import repair_guided_lane_memory_snapshot_for_response
+from ..domains.provider_recovery import (
+    build_coaching_service,
+    ensure_agent_tools_ready,
+    provider_is_live_usable,
+    reject_blank_coach_message,
+)
+from ..domains.resources import (
+    apply_auto_resource_agent_evidence,
+    auto_resource_lookup_tool_events,
+    maybe_persist_first_look_from_path,
+    should_attach_auto_resource_events,
+)
+from ..domains.session_snapshot import current_snapshot, hydrate_snapshot
+from ..domains.session_turn import (
+    apply_coach_reply_overrides_and_repairs,
+    build_session_response,
+    execute_turn,
+    persist_and_build_coach_turn,
+    run_agentic_coach_attempt,
+)
+from ..domains.state import CoachTurnPayload, scoped_turn_memory_cache, turn_memory_snapshot
+from ..domains.stream_ops import (
+    attach_operation_reliability,
+    build_conversation_history,
+    coach_turn_mapping,
+    extract_coach_turn_payload,
+    json_object_payload,
+    reliability_outcome_from_payload,
+    resolve_stream_id,
+    turn_request_from_stream_payload,
+)
+from ..domains.training import (
+    effective_response_language,
+    persist_requested_response_language,
+    profile_with_teaching_style,
+    request_with_workspace_defaults,
+    resolved_profile,
+    workspace_preferences,
+)
+from ..domains.training_activation import (
+    build_guided_training_visible_fallback,
+    guarantee_guided_learn_first_training_card,
+    should_bypass_agent_loop_for_guided_training,
+)
+from ..domains.turn_metadata import (
+    apply_guided_training_visible_fallback,
+    build_user_message_metadata,
+)
+from ..domains.workspace import (
+    adopt_workspace_learning_project_folder,
+    apply_host_workspace_trust_attestation,
+    current_workspace_id,
+    force_new_session_requested,
+    fork_session,
+    message_confirms_learning_project_folder,
+    message_rejects_learning_project_folder,
+    normalize_trainer_root_path,
+    read_agent_checkpoint_or_raise,
+    resolve_session_history_state,
+    summarize_session_list_payload,
+    summarize_session_state,
+    validate_project_provisioning_or_repair,
+    workspace_learning_project_prompt_needed,
+    workspace_learning_project_prompt_text,
+    workspace_learning_project_state,
+)
 from ..router_support import (
     _attach_requested_workspace_files,
     _normalize_resource_turn_request,
     _resolve_agent_loop_enabled,
-    _stamp_library_sandbox_work,
     _workspace_snapshot_from_payload,
     register_request_workspace_path,
 )
@@ -82,16 +148,41 @@ def _make_owner_task_cleanup(
     return _cleanup
 
 
+def _maybe_seed_learning_project_prompt(
+    runtime: TrainerRuntime,
+    *,
+    workspace_id: str,
+    workspace_path: object,
+    response_language: str | None,
+) -> ChatMessage | None:
+    if not workspace_learning_project_prompt_needed(runtime, workspace_id):
+        return None
+    runtime.memory_service.update_workspace_state(
+        workspace_id,
+        learning_project_prompt_status="pending",
+        learning_project_source_path=str(workspace_path or ""),
+    )
+    return ChatMessage(
+        id=f"message-{uuid4().hex[:10]}",
+        role="assistant",
+        content=workspace_learning_project_prompt_text(
+            workspace_path=str(workspace_path or ""),
+            response_language=response_language,
+        ),
+        timestamp=datetime.now(UTC),
+    )
+
+
 def _handle_intake_profile_session_start(
     runtime: TrainerRuntime,
-    core: CoreRouteDeps,
     *,
     payload: dict[str, Any],
     requested_response_language: str | None,
 ) -> dict[str, object]:
     workspace_context = payload.get("workspace_context", {})
-    workspace_id = core.domain.current_workspace_id(
-        workspace_id=str(workspace_context.get("workspace_id") or "workspace-default")
+    workspace_id = current_workspace_id(
+        runtime,
+        workspace_id=str(workspace_context.get("workspace_id") or "workspace-default"),
     )
     workspace_name = workspace_context.get("name", "Trainer")
     workspace_path = workspace_context.get("root_path") or workspace_context.get("workspace_path")
@@ -102,7 +193,8 @@ def _handle_intake_profile_session_start(
         or payload.get("remoteName")
         or ""
     ).strip()
-    project_provisioning = core.domain.validate_project_provisioning_or_repair(
+    project_provisioning = validate_project_provisioning_or_repair(
+        runtime,
         workspace_id,
         requested_response_language,
     )
@@ -130,27 +222,22 @@ def _handle_intake_profile_session_start(
             else payload.get("workspace_trusted", payload.get("trusted", False))
         ),
     )
-    core.domain.persist_requested_response_language(workspace_id, requested_response_language)
-    start_response_language = core.domain.effective_response_language(
+    persist_requested_response_language(runtime, workspace_id, requested_response_language)
+    start_response_language = effective_response_language(
+        runtime,
         workspace_id,
         requested_response_language,
         str(payload.get("initial_message") or "").strip() or None,
     )
     state = runtime.start_session(workspace_id, workspace_name)
     if workspace_path:
-        core.domain.maybe_persist_first_look_from_path(
+        maybe_persist_first_look_from_path(
+            runtime,
             workspace_id,
             str(workspace_path),
             response_language=start_response_language,
             workspace_file_snapshot=_workspace_snapshot_from_payload(payload),
             remote_name=str(remote_name or "").strip() or None,
-        )
-    should_seed_learning_project_prompt = core.domain.workspace_learning_project_prompt_needed(workspace_id)
-    if should_seed_learning_project_prompt:
-        runtime.memory_service.update_workspace_state(
-            workspace_id,
-            learning_project_prompt_status="pending",
-            learning_project_source_path=str(workspace_path or ""),
         )
     user_message = ChatMessage(
         id=f"message-{uuid4().hex[:10]}",
@@ -168,18 +255,14 @@ def _handle_intake_profile_session_start(
         timestamp=datetime.now(UTC),
     )
     seeded_messages = [user_message, assistant_message]
-    if should_seed_learning_project_prompt:
-        seeded_messages.append(
-            ChatMessage(
-                id=f"message-{uuid4().hex[:10]}",
-                role="assistant",
-                content=core.domain.workspace_learning_project_prompt_text(
-                    workspace_path=str(workspace_path or ""),
-                    response_language=start_response_language,
-                ),
-                timestamp=datetime.now(UTC),
-            )
-        )
+    prompt_msg = _maybe_seed_learning_project_prompt(
+        runtime,
+        workspace_id=workspace_id,
+        workspace_path=workspace_path,
+        response_language=start_response_language,
+    )
+    if prompt_msg is not None:
+        seeded_messages.append(prompt_msg)
     state.snapshot.messages.extend(seeded_messages)
     return {
         "session_id": state.session_id,
@@ -198,17 +281,18 @@ def _maybe_handle_pending_learning_project_prompt(
     profile: UserProfile | None,
     attachment_delivery: dict[str, object] | None,
 ) -> dict[str, object] | None:
-    learning_project_state = core.domain.workspace_learning_project_state(state.workspace_id)
+    learning_project_state = workspace_learning_project_state(runtime, state.workspace_id)
     if learning_project_state.get("prompt_status") != "pending":
         return None
     handled_reply: str | None = None
-    if core.domain.message_confirms_learning_project_folder(request.message):
-        _linked_root, handled_reply = core.domain.adopt_workspace_learning_project_folder(
+    if message_confirms_learning_project_folder(request.message):
+        _linked_root, handled_reply = adopt_workspace_learning_project_folder(
+            runtime,
             workspace_id=state.workspace_id,
             workspace_name=state.workspace_name,
             response_language=request.response_language,
         )
-    elif core.domain.message_rejects_learning_project_folder(request.message):
+    elif message_rejects_learning_project_folder(request.message):
         runtime.memory_service.update_workspace_state(
             state.workspace_id,
             learning_project_prompt_status="dismissed",
@@ -220,10 +304,10 @@ def _maybe_handle_pending_learning_project_prompt(
         )
     if not handled_reply:
         return None
-    state.snapshot.memory = runtime.memory_service.snapshot(state.workspace_id)
+    state.snapshot.memory = turn_memory_snapshot(runtime, state.workspace_id, refresh=True)
     state.snapshot.profile = profile
-    coach_support.hydrate_snapshot(
-        core.coach_support_deps,
+    hydrate_snapshot(
+        core.domain,
         state.snapshot,
         response_language=request.response_language,
         answer_mode=request.answer_mode or (profile.answer_policy if profile else None),
@@ -232,8 +316,8 @@ def _maybe_handle_pending_learning_project_prompt(
         message=request.message,
         active_view=request.active_view,
     )
-    response = coach_support.build_session_response(
-        core.coach_support_deps,
+    response = build_session_response(
+        core.domain,
         state=state,
         request=request,
         reply_content=handled_reply,
@@ -246,7 +330,7 @@ def _maybe_handle_pending_learning_project_prompt(
         attachment_delivery=attachment_delivery,
     )
     runtime.save_session_state(state.session_id)
-    return core.domain.json_object_payload(response)
+    return json_object_payload(response)
 
 
 async def _generate_session_assistant_reply(
@@ -265,54 +349,29 @@ async def _generate_session_assistant_reply(
     guided_training_prefers_local_reply: bool,
     guided_training_local_reply: dict[str, str] | None,
     attachments_payload: list[dict[str, Any]],
-    raw_requested_answer_mode: str,
-    saved_answer_mode: str,
-) -> tuple[str, CoachTurnPayload, str, dict[str, object]]:
-    agent_meta: dict[str, object] = {}
+) -> tuple[str, CoachTurnPayload, str, dict[str, Any]]:
+    agent_meta: dict[str, Any] = {}
 
     if guided_training_local_reply is not None:
-        assistant_content, updated_coach_turn, agent_meta = core.domain.apply_guided_training_visible_fallback(
-            coach_turn=core.domain.coach_turn_mapping(coach_turn),
+        assistant_content, updated_coach_turn, agent_meta = apply_guided_training_visible_fallback(
+            coach_turn=coach_turn_mapping(coach_turn),
             fallback=guided_training_local_reply,
         )
-        coach_turn = core.domain.extract_coach_turn_payload(updated_coach_turn)
-        return assistant_content, coach_turn, scenario, agent_meta
+        coach_turn = extract_coach_turn_payload(updated_coach_turn)
+        return assistant_content, coach_turn, scenario, dict(agent_meta)
 
     if use_agent_loop and not guided_training_prefers_local_reply:
-        agent_context = with_runtime_coach_context(
-            runtime,
-            coach_turn["coach_context"],
+        assistant_content, coach_turn, agent_meta, agent_outcome = await run_agentic_coach_attempt(
+            core.domain,
+            state=state,
+            coaching_service=coaching_service,
+            request=request,
+            payload=payload,
+            profile=profile,
+            coach_turn=coach_turn,
             workspace_id=workspace_id,
-            session_id=state.session_id,
+            attachments_payload=attachments_payload,
         )
-        _stamp_library_sandbox_work(agent_context, request, payload)
-        agent_outcome = await coaching_service.coaching_reply_agentic(
-            profile,
-            request.message,
-            request.current_file.model_dump() if request.current_file else None,
-            response_language=request.response_language,
-            answer_mode=request.answer_mode,
-            coach_context=agent_context,
-            attachments=attachments_payload,
-            protocol=(
-                getattr(coaching_service._config, "protocol", None)
-                if coaching_service._config
-                else None
-            ),
-            history=core.domain.build_conversation_history(
-                state.snapshot.messages,
-                active_view=request.active_view,
-                drop_latest_user=True,
-            ),
-        )
-        assistant_content = str(agent_outcome.get("content") or "").strip()
-        agent_resume_thread = str(agent_outcome.get("resume_thread") or "").strip()
-        if not agent_resume_thread:
-            agent_resume_thread = core.domain.build_resume_thread_text(
-                str(agent_outcome.get("summary") or "").strip(),
-                str(agent_outcome.get("next_step") or "").strip(),
-                response_language=request.response_language,
-            )
         TurnRuntime(runtime, core).record_turn_cost(
             workspace_id=workspace_id,
             session_id=state.session_id,
@@ -321,109 +380,6 @@ async def _generate_session_assistant_reply(
             if coaching_service._config
             else None,
         )
-        agent_meta = {
-            "stop_reason": agent_outcome.get("stop_reason"),
-            "summary": agent_outcome.get("summary"),
-            "next_step": agent_outcome.get("next_step"),
-            "decision": agent_outcome.get("decision"),
-            "blocker": agent_outcome.get("blocker"),
-            "teaching_note": agent_outcome.get("teaching_note"),
-            "resume_thread": agent_resume_thread,
-            "confidence": agent_outcome.get("confidence"),
-            "evidence": agent_outcome.get("evidence"),
-            "steps": agent_outcome.get("steps", []),
-            "tool_events": agent_outcome.get("tool_events", []),
-            "fell_back": bool(agent_outcome.get("fell_back")),
-            "recovered_stop_reason": agent_outcome.get("recovered_stop_reason"),
-            "agentic": True,
-        }
-        core.domain.apply_attachment_delivery_metadata(agent_meta, agent_outcome)
-        original_agent_stop_reason = str(agent_outcome.get("stop_reason") or "").strip()
-        local_sequence_fallback = core.domain.build_local_sequence_visible_fallback(
-            coach_context=dict(coach_turn["coach_context"]),
-            response_language=request.response_language,
-        )
-        force_local_sequence = bool(
-            local_sequence_fallback is not None
-            and (
-                original_agent_stop_reason == "empty_response"
-                or not core.domain.reply_explicitly_lists_prepared_sequence(
-                    assistant_content,
-                    coach_context=dict(coach_turn["coach_context"]),
-                )
-            )
-        )
-        if force_local_sequence and local_sequence_fallback is not None:
-            assistant_content = local_sequence_fallback["reply"]
-            coaching_service.clear_last_reply_override()
-            agent_meta["summary"] = agent_meta.get("summary") or local_sequence_fallback["summary"]
-            agent_meta["next_step"] = (
-                agent_meta.get("next_step") or local_sequence_fallback["next_step"]
-            )
-            agent_meta["teaching_note"] = (
-                agent_meta.get("teaching_note") or local_sequence_fallback["teaching_note"]
-            )
-            if not str(agent_meta.get("resume_thread") or "").strip():
-                agent_meta["resume_thread"] = local_sequence_fallback["resume_thread"]
-            if original_agent_stop_reason == "empty_response":
-                agent_meta["fell_back"] = True
-                agent_meta["recovered_stop_reason"] = original_agent_stop_reason
-                agent_meta["stop_reason"] = "completed"
-            else:
-                agent_meta["grounded_sequence_enforced"] = True
-            agent_meta["local_sequence_fallback"] = True
-        elif not assistant_content:
-            if local_sequence_fallback is None:
-                assistant_content = await coaching_service.coaching_reply(
-                    profile,
-                    request.message,
-                    request.current_file.model_dump() if request.current_file else None,
-                    response_language=request.response_language,
-                    answer_mode=request.answer_mode,
-                    coach_context=with_runtime_coach_context(
-                        runtime,
-                        coach_turn["coach_context"],
-                        workspace_id=workspace_id,
-                        session_id=state.session_id,
-                    ),
-                    history=core.domain.build_conversation_history(
-                        state.snapshot.messages,
-                        active_view=request.active_view,
-                        drop_latest_user=True,
-                    ),
-                )
-            else:
-                assistant_content = local_sequence_fallback["reply"]
-                coaching_service.clear_last_reply_override()
-                agent_meta["summary"] = agent_meta.get("summary") or local_sequence_fallback["summary"]
-                agent_meta["next_step"] = (
-                    agent_meta.get("next_step") or local_sequence_fallback["next_step"]
-                )
-                agent_meta["teaching_note"] = (
-                    agent_meta.get("teaching_note") or local_sequence_fallback["teaching_note"]
-                )
-                if not str(agent_meta.get("resume_thread") or "").strip():
-                    agent_meta["resume_thread"] = local_sequence_fallback["resume_thread"]
-            agent_meta["fell_back"] = True
-            if original_agent_stop_reason == "empty_response":
-                agent_meta["recovered_stop_reason"] = original_agent_stop_reason
-                agent_meta["stop_reason"] = "completed"
-            agent_meta["local_sequence_fallback"] = local_sequence_fallback is not None
-        updated_coach_turn = core.domain.merge_agent_finalize_into_coach_turn(
-            core.domain.coach_turn_mapping(coach_turn),
-            summary=agent_outcome.get("summary") or (local_sequence_fallback or {}).get("summary"),
-            next_step=agent_outcome.get("next_step")
-            or (local_sequence_fallback or {}).get("next_step"),
-            blocker=agent_outcome.get("blocker"),
-            resume_thread=agent_resume_thread
-            or (local_sequence_fallback or {}).get("resume_thread"),
-            decision=agent_outcome.get("decision"),
-            teaching_note=agent_outcome.get("teaching_note")
-            or (local_sequence_fallback or {}).get("teaching_note"),
-            confidence=agent_outcome.get("confidence"),
-            evidence=agent_outcome.get("evidence"),
-        )
-        coach_turn = core.domain.extract_coach_turn_payload(updated_coach_turn)
         return assistant_content, coach_turn, scenario, agent_meta
 
     assistant_content = await coaching_service.coaching_reply(
@@ -438,7 +394,7 @@ async def _generate_session_assistant_reply(
             workspace_id=workspace_id,
             session_id=state.session_id,
         ),
-        history=core.domain.build_conversation_history(
+        history=build_conversation_history(
             state.snapshot.messages,
             active_view=request.active_view,
             drop_latest_user=True,
@@ -458,125 +414,6 @@ async def _generate_session_assistant_reply(
     return assistant_content, coach_turn, scenario, agent_meta
 
 
-def _apply_session_reply_overrides_and_fallbacks(
-    core: CoreRouteDeps,
-    *,
-    workspace_id: str,
-    state: SessionState,
-    request: SessionMessageRequest,
-    profile: UserProfile | None,
-    coaching_service: ProviderService,
-    assistant_content: str,
-    coach_turn: CoachTurnPayload,
-    scenario: str,
-    agent_meta: dict[str, object],
-    raw_requested_answer_mode: str,
-    saved_answer_mode: str,
-) -> tuple[str, CoachTurnPayload, str, dict[str, object], bool]:
-    provider_failure_detected = False
-    provider_empty_reply_override = core.domain.consume_provider_empty_reply_override(
-        coaching_service=coaching_service,
-        snapshot=state.snapshot,
-        coach_turn=core.domain.coach_turn_mapping(coach_turn),
-        response_language=request.response_language,
-        assistant_content=assistant_content,
-    )
-    if provider_empty_reply_override is not None:
-        provider_failure_detected = True
-        assistant_content, updated_coach_turn, override_meta = provider_empty_reply_override
-        coach_turn = core.domain.extract_coach_turn_payload(updated_coach_turn)
-        agent_meta.update(override_meta)
-    else:
-        provider_failure_override = core.domain.consume_provider_reply_failure_override(
-            coaching_service=coaching_service,
-            snapshot=state.snapshot,
-            coach_turn=core.domain.coach_turn_mapping(coach_turn),
-            message=request.message,
-            response_language=request.response_language,
-            workspace_id=state.workspace_id,
-        )
-        if provider_failure_override is not None:
-            provider_failure_detected = True
-            assistant_content, updated_coach_turn, override_meta = provider_failure_override
-            coach_turn = core.domain.extract_coach_turn_payload(updated_coach_turn)
-            agent_meta.update(override_meta)
-
-    if not provider_failure_detected:
-        resource_contract_fallback = None
-        if core.domain.grounded_resource_contract_needs_repair(
-            assistant_content,
-            coach_context=dict(coach_turn["coach_context"]),
-        ):
-            resource_contract_fallback = core.domain.build_grounded_resource_contract_visible_fallback(
-                workspace_id=workspace_id,
-                coach_context=dict(coach_turn["coach_context"]),
-                agent_meta=agent_meta,
-                response_language=request.response_language,
-            )
-        if resource_contract_fallback is not None:
-            assistant_content = resource_contract_fallback["reply"]
-            agent_meta["summary"] = resource_contract_fallback["summary"]
-            agent_meta["next_step"] = resource_contract_fallback["next_step"]
-            agent_meta["teaching_note"] = resource_contract_fallback["teaching_note"]
-            agent_meta["resume_thread"] = resource_contract_fallback["resume_thread"]
-            agent_meta["grounded_resource_contract_repaired"] = True
-            agent_meta["scenario"] = str(coach_turn.get("scenario") or scenario)
-            updated_coach_turn = core.domain.merge_agent_finalize_into_coach_turn(
-                core.domain.coach_turn_mapping(coach_turn),
-                summary=resource_contract_fallback["summary"],
-                next_step=resource_contract_fallback["next_step"],
-                blocker=agent_meta.get("blocker"),
-                resume_thread=resource_contract_fallback["resume_thread"],
-                decision=agent_meta.get("decision"),
-                teaching_note=resource_contract_fallback["teaching_note"],
-                confidence=agent_meta.get("confidence"),
-                evidence=agent_meta.get("evidence"),
-            )
-            coach_turn = core.domain.extract_coach_turn_payload(updated_coach_turn)
-        assistant_content, updated_coach_turn, agent_meta, _guided_lane_repaired = (
-            core.domain.apply_guided_lane_visible_fallback(
-                reply=assistant_content,
-                scenario=str(coach_turn.get("scenario") or scenario),
-                learner_message=request.message,
-                response_language=request.response_language,
-                coach_turn=core.domain.coach_turn_mapping(coach_turn),
-                agent_meta=agent_meta,
-            )
-        )
-        coach_turn = core.domain.extract_coach_turn_payload(updated_coach_turn)
-        core.domain.ensure_explicit_training_card_after_coach_reply(
-            state=state,
-            message=request.message,
-            current_file=request.current_file,
-            response_language=request.response_language,
-            fallback_scenario=str(coach_turn.get("scenario") or scenario),
-            force_training_card=(
-                core.domain.auto_preference_requests_training_card(
-                    request.message,
-                    requested_scenario=str(coach_turn.get("scenario") or scenario),
-                    requested_answer_mode=raw_requested_answer_mode,
-                    saved_answer_mode=saved_answer_mode,
-                    profile=profile,
-                )
-                or core.domain.auto_lane_learn_first_force_training_card(
-                    request.message,
-                    requested_scenario=str(coach_turn.get("scenario") or scenario),
-                    requested_answer_mode=raw_requested_answer_mode,
-                    saved_answer_mode=saved_answer_mode,
-                    profile=profile,
-                )
-            ),
-            provider_service_override=coaching_service,
-        )
-    return (
-        assistant_content,
-        coach_turn,
-        scenario,
-        agent_meta,
-        provider_failure_detected,
-    )
-
-
 async def _run_session_message_locked(
     runtime: TrainerRuntime,
     core: CoreRouteDeps,
@@ -587,18 +424,41 @@ async def _run_session_message_locked(
     state: SessionState,
     finish_session_response: Callable[[dict[str, object]], dict[str, object]],
 ) -> object:
+    with scoped_turn_memory_cache():
+        return await _run_session_message_scoped(
+            runtime,
+            core,
+            payload=payload,
+            request=request,
+            workspace_id=workspace_id,
+            state=state,
+            finish_session_response=finish_session_response,
+        )
+
+
+async def _run_session_message_scoped(
+    runtime: TrainerRuntime,
+    core: CoreRouteDeps,
+    *,
+    payload: dict[str, Any],
+    request: SessionMessageRequest,
+    workspace_id: str,
+    state: SessionState,
+    finish_session_response: Callable[[dict[str, object]], dict[str, object]],
+) -> object:
     register_request_workspace_path(runtime, state.workspace_id, payload, request)
-    profile = core.domain.resolved_profile(state.workspace_id)
+    profile = resolved_profile(runtime, state.workspace_id)
     raw_requested_answer_mode = str(
         payload.get("answer_mode") or payload.get("answerMode") or ""
     ).strip()
-    saved_answer_mode = str(core.domain.workspace_preferences(workspace_id).get("answer_mode") or "").strip()
-    request = core.domain.request_with_workspace_defaults(
+    saved_answer_mode = str(workspace_preferences(runtime, workspace_id).get("answer_mode") or "").strip()
+    request = request_with_workspace_defaults(
+        runtime,
         request,
         workspace_id=workspace_id,
         profile=profile,
     )
-    profile = core.domain.profile_with_teaching_style(profile, request.teaching_style)
+    profile = profile_with_teaching_style(profile, request.teaching_style)
 
     turn_rt = TurnRuntime(runtime, core)
     coaching_service = turn_rt.resolve_coaching_service(
@@ -608,20 +468,20 @@ async def _run_session_message_locked(
         prefer_session_provider=True,
         ensure_ready=True,
     )
-    provider_live_usable = core.domain.provider_is_live_usable(coaching_service, payload)
+    provider_live_usable = provider_is_live_usable(runtime, coaching_service, payload)
     if not provider_live_usable:
-        turn_request = core.domain.turn_request_from_stream_payload(payload, intent="coach")
-        response, artifacts, _ = await coach_support.execute_turn(
-            core.coach_support_deps,
+        turn_request = turn_request_from_stream_payload(payload, intent="coach")
+        response, artifacts, _ = await execute_turn(
+            core.domain,
             turn_request,
             payload,
             stream=False,
         )
-        response_payload = core.domain.json_object_payload(response)
+        response_payload = json_object_payload(response)
         if artifacts:
             response_payload["artifacts"] = artifacts
         return finish_session_response(
-            core.domain.attach_operation_reliability(
+            attach_operation_reliability(
                 response_payload,
                 phase="acked",
                 outcome="failure",
@@ -629,10 +489,10 @@ async def _run_session_message_locked(
             )
         )
 
-    core.domain.ensure_agent_tools_ready(request, coaching_service)
+    ensure_agent_tools_ready(runtime, request, coaching_service)
     use_agent_loop = _resolve_agent_loop_enabled(request, coaching_service, payload=payload)
     attachments_payload = [a.model_dump() for a in request.attachments]
-    attachment_delivery = core.domain.describe_request_attachment_delivery(
+    attachment_delivery = describe_request_attachment_delivery(
         request,
         coaching_service,
         use_agent_loop=use_agent_loop,
@@ -643,7 +503,7 @@ async def _run_session_message_locked(
         role="user",
         content=request.message,
         timestamp=datetime.now(UTC),
-        metadata=core.domain.build_user_message_metadata(request, profile, attachment_delivery),
+        metadata=build_user_message_metadata(request, profile, attachment_delivery),
     )
     state.snapshot.messages.append(user_message)
     state.snapshot.profile = profile
@@ -652,15 +512,7 @@ async def _run_session_message_locked(
         f"user: {request.message}",
         workspace_id=state.workspace_id,
     )
-    core.domain.safe_activate_training_card_from_coach_request(
-        workspace_id=state.workspace_id,
-        snapshot=state.snapshot,
-        message=request.message,
-        current_file=request.current_file,
-        response_language=request.response_language,
-        provider_service_override=coaching_service,
-    )
-    state.snapshot.memory = runtime.memory_service.snapshot(state.workspace_id)
+    state.snapshot.memory = turn_memory_snapshot(runtime, state.workspace_id)
 
     prompt_response = _maybe_handle_pending_learning_project_prompt(
         runtime,
@@ -680,8 +532,8 @@ async def _run_session_message_locked(
         bool,
         dict[str, str] | None,
     ]:
-        resolved_turn: CoachTurnPayload = coach_support.resolve_coach_turn(
-            core.coach_support_deps,
+        resolved_turn: CoachTurnPayload = resolve_coach_turn(
+            core.domain,
             state=state,
             profile=profile,
             request=request,
@@ -692,7 +544,8 @@ async def _run_session_message_locked(
             current_evaluation=state.snapshot.evaluation,
         )
         resolved_scenario = str(resolved_turn.get("scenario") or "general")
-        if core.domain.guarantee_guided_learn_first_training_card(
+        if guarantee_guided_learn_first_training_card(
+            runtime,
             workspace_id=state.workspace_id,
             scenario=str(resolved_turn["scenario"] or ""),
             message=request.message,
@@ -703,12 +556,13 @@ async def _run_session_message_locked(
             saved_answer_mode=saved_answer_mode,
             profile=profile,
         ):
-            state.snapshot.memory = runtime.memory_service.snapshot(state.workspace_id)
-        res_events = core.domain.auto_resource_lookup_tool_events(
+            state.snapshot.memory = turn_memory_snapshot(runtime, state.workspace_id, refresh=True)
+        res_events = auto_resource_lookup_tool_events(
             dict(resolved_turn["coach_context"]),
             request.message,
         )
-        prefers_local = core.domain.should_bypass_agent_loop_for_guided_training(
+        prefers_local = should_bypass_agent_loop_for_guided_training(
+            runtime,
             workspace_id=state.workspace_id,
             scenario=str(resolved_turn["scenario"] or resolved_scenario),
             message=request.message,
@@ -718,7 +572,8 @@ async def _run_session_message_locked(
             profile=profile,
         )
         local_reply = (
-            core.domain.build_guided_training_visible_fallback(
+            build_guided_training_visible_fallback(
+                runtime,
                 workspace_id=state.workspace_id,
                 response_language=request.response_language,
             )
@@ -755,132 +610,58 @@ async def _run_session_message_locked(
         guided_training_prefers_local_reply=guided_training_prefers_local_reply,
         guided_training_local_reply=guided_training_local_reply,
         attachments_payload=attachments_payload,
-        raw_requested_answer_mode=raw_requested_answer_mode,
-        saved_answer_mode=saved_answer_mode,
     )
 
     (
         assistant_content,
         coach_turn,
-        scenario,
         agent_meta,
         provider_failure_detected,
-    ) = _apply_session_reply_overrides_and_fallbacks(
-        core,
-        workspace_id=workspace_id,
+    ) = apply_coach_reply_overrides_and_repairs(
+        core.domain,
         state=state,
+        coaching_service=coaching_service,
         request=request,
         profile=profile,
-        coaching_service=coaching_service,
-        assistant_content=assistant_content,
         coach_turn=coach_turn,
-        scenario=scenario,
+        assistant_content=assistant_content,
         agent_meta=agent_meta,
+        scenario=scenario,
         raw_requested_answer_mode=raw_requested_answer_mode,
         saved_answer_mode=saved_answer_mode,
     )
 
-    if core.domain.should_attach_auto_resource_events(agent_meta):
-        agent_meta = core.domain.apply_auto_resource_agent_evidence(agent_meta, auto_resource_events)
+    if should_attach_auto_resource_events(agent_meta):
+        agent_meta = dict(
+            apply_auto_resource_agent_evidence(agent_meta, auto_resource_events) or agent_meta
+        )
     if not use_agent_loop and agent_meta:
         agent_meta["agentic"] = False
-    grounding_decision = await core.domain.resolve_turn_grounding_async(
-        coach_turn_payload=coach_turn,
-        reply_content=assistant_content,
-        request=request,
-        agent_meta=agent_meta if isinstance(agent_meta, dict) else None,
-        history_text=core.domain.turn_history_text(state.snapshot),
-        coaching_service=coaching_service,
-    )
-    agent_meta = (
-        core.domain.apply_grounding_decision(
-            coach_turn_payload=coach_turn,
-            decision=grounding_decision,
-            agent_meta=agent_meta if isinstance(agent_meta, dict) else None,
-        )
-        or agent_meta
-    )
-    def _persist_and_build_session_sync() -> dict[str, object]:
-        coach_support.persist_turn_reflection(
-            core.coach_support_deps,
-            workspace_id=workspace_id,
-            session_id=state.session_id,
-            user_message=request.message,
-            scenario=str(coach_turn["scenario"]),
-            response_language=request.response_language,
-            answer_mode=core.domain.answer_mode_preference_for_persistence(
-                raw_requested_answer_mode,
-                saved_answer_mode,
-                request.answer_mode,
-                profile.answer_policy if profile else None,
-            ),
-            coach_defaults=request.coach_defaults,
-            coach_turn_data=core.domain.coach_turn_mapping(coach_turn),
-            grounding_decision=grounding_decision,
-            stop_reason=str(agent_meta.get("stop_reason") or ""),
-            recovered_stop_reason=str(agent_meta.get("recovered_stop_reason") or ""),
-            local_sequence_fallback=bool(agent_meta.get("local_sequence_fallback")),
-            reply_content=assistant_content,
-            turn_key=str(request.request_id or "").strip() or None,
-        )
-        core.domain.persist_recovered_plan_resume_after_turn(
-            workspace_id=workspace_id,
-            request=request,
-            reply_content=assistant_content,
-            agent_meta=agent_meta if isinstance(agent_meta, dict) else None,
-            coach_context=coach_turn.get("coach_context") if isinstance(coach_turn, dict) else None,
-            recovered_status=state.snapshot.plan_runtime_status
-            if isinstance(state.snapshot.plan_runtime_status, dict)
-            else None,
-        )
-        if not provider_failure_detected:
-            core.domain.persist_external_references_as_background(
-                workspace_id=workspace_id,
-                scenario=str(coach_turn["scenario"]),
-                coach_turn_data=core.domain.coach_turn_mapping(coach_turn),
-            )
-        state.snapshot.memory = runtime.memory_service.snapshot(state.workspace_id)
-        state.snapshot.profile = runtime.memory_service.effective_profile(workspace_id) or profile
-        runtime.hydrate_plan_context(state.snapshot, workspace_id)
-        coach_support.hydrate_snapshot(
-            core.coach_support_deps,
-            state.snapshot,
-            response_language=request.response_language,
-            answer_mode=request.answer_mode or (profile.answer_policy if profile else None),
-            scenario=str(coach_turn["scenario"]),
-            learner_signal=str(coach_turn["learner_signal"]),
-            message=request.message,
-            session_workspace_id=workspace_id,
-        )
-        session_suggested_actions = list(coach_turn["suggested_actions"])
-        if not provider_live_usable:
-            session_suggested_actions = core.domain.honest_suggested_actions_without_usable_provider(
-                session_suggested_actions,
-                response_language=request.response_language,
-                snapshot=state.snapshot,
-                current_task=state.snapshot.current_task,
-                current_plan=state.snapshot.plan,
-                current_evaluation=state.snapshot.evaluation,
-            )
-        built = coach_support.build_session_response(
-            core.coach_support_deps,
-            state=state,
-            request=request,
-            reply_content=assistant_content,
-            artifacts=dict(coach_turn["artifacts"]),
-            suggested_actions=session_suggested_actions,
-            scenario=str(coach_turn["scenario"]),
-            learner_signal=str(coach_turn["learner_signal"]),
-            coach_turn_data=core.domain.coach_turn_mapping(coach_turn),
-            agent_meta=agent_meta or None,
-            attachment_delivery=attachment_delivery,
-        )
-        runtime.save_session_state(state.session_id)
-        return core.domain.json_object_payload(built)
 
-    response_payload = await asyncio.to_thread(_persist_and_build_session_sync)
-    if agent_meta:
-        response_payload.setdefault("agent_meta", agent_meta)
+    built = await persist_and_build_coach_turn(
+        core.domain,
+        state=state,
+        request=request,
+        profile=profile,
+        coaching_service=coaching_service,
+        coach_turn_payload=coach_turn_mapping(coach_turn),
+        assistant_content=assistant_content,
+        agent_meta=agent_meta,
+        scenario=str(coach_turn["scenario"]),
+        learner_signal=str(coach_turn["learner_signal"]),
+        artifacts=dict(coach_turn["artifacts"]),
+        suggested_actions=list(coach_turn["suggested_actions"]),
+        raw_requested_answer_mode=raw_requested_answer_mode,
+        saved_answer_mode=saved_answer_mode,
+        provider_failure_detected=provider_failure_detected,
+        provider_live_usable=provider_live_usable,
+        attachment_delivery=attachment_delivery,
+        response_snapshot=state.snapshot,
+    )
+    await asyncio.to_thread(runtime.save_session_state, state.session_id)
+    response_payload = json_object_payload(built)
+    if isinstance(built.agent_meta, dict) and built.agent_meta:
+        response_payload.setdefault("agent_meta", built.agent_meta)
     return finish_session_response(response_payload)
 
 
@@ -898,14 +679,17 @@ def _register_snapshot_and_session_lifecycle_routes(
         since_revision: int = -1,
         fields: str | None = None,
     ) -> dict[str, object]:
-        resolved_workspace_id = core.domain.current_workspace_id(
+        resolved_workspace_id = current_workspace_id(
+            runtime,
             session_id=session_id,
             workspace_id=workspace_id,
         )
         revision = runtime.snapshot_revision(resolved_workspace_id)
         if since_revision == revision and fields != "full":
             return {"snapshot_revision": revision, "unchanged": True}
-        snapshot = core.domain.current_snapshot(session_id=session_id, workspace_id=resolved_workspace_id)
+        snapshot = current_snapshot(
+            core.domain, session_id=session_id, workspace_id=resolved_workspace_id
+        )
         snapshot.snapshot_revision = max(revision, snapshot.snapshot_revision)
         snapshot_dict = snapshot.model_dump(mode="json", by_alias=False)
         response: dict[str, object] = {
@@ -950,8 +734,7 @@ def _register_snapshot_and_session_lifecycle_routes(
             },
         }
 
-    @router.post("/session/start", response_model=None)
-    def session_start(payload: dict) -> object:
+    def _session_start_scoped(payload: dict) -> object:
         requested_response_language = (
             str(payload.get("response_language") or payload.get("responseLanguage") or "").strip()
             or None
@@ -959,7 +742,6 @@ def _register_snapshot_and_session_lifecycle_routes(
         if "user_profile" in payload:
             return _handle_intake_profile_session_start(
                 runtime,
-                core,
                 payload=payload,
                 requested_response_language=requested_response_language,
             )
@@ -971,14 +753,15 @@ def _register_snapshot_and_session_lifecycle_routes(
                 status_code=422,
                 detail=exc.errors(include_context=False),
             ) from exc
-        workspace_id = core.domain.current_workspace_id(workspace_id=request.workspace_id)
-        project_provisioning = core.domain.validate_project_provisioning_or_repair(
+        workspace_id = current_workspace_id(runtime, workspace_id=request.workspace_id)
+        project_provisioning = validate_project_provisioning_or_repair(
+            runtime,
             workspace_id,
             requested_response_language,
         )
         workspace_path = request.workspace_path
         if request.root_path:
-            normalized_root_path = core.domain.normalize_trainer_root_path(request.root_path)
+            normalized_root_path = normalize_trainer_root_path(request.root_path)
             root = runtime.repository.get_trainer_root(request.root_id) if request.root_id else None
             if root is None:
                 root = runtime.repository.get_trainer_root_by_path(normalized_root_path)
@@ -1026,8 +809,9 @@ def _register_snapshot_and_session_lifecycle_routes(
                     )
                 ),
             )
-        core.domain.persist_requested_response_language(workspace_id, requested_response_language)
-        start_response_language = core.domain.effective_response_language(
+        persist_requested_response_language(runtime, workspace_id, requested_response_language)
+        start_response_language = effective_response_language(
+            runtime,
             workspace_id,
             requested_response_language,
             None,
@@ -1037,7 +821,7 @@ def _register_snapshot_and_session_lifecycle_routes(
         can_resume = (
             request.profile is None
             and not initial_message
-            and not core.domain.force_new_session_requested(payload)
+            and not force_new_session_requested(payload)
         )
         if can_resume:
             restored = runtime.restore_latest_session_for_workspace(workspace_id)
@@ -1045,8 +829,7 @@ def _register_snapshot_and_session_lifecycle_routes(
                 restored.workspace_name = request.workspace_name
                 restored.snapshot.context_id = workspace_id
                 restored.snapshot.profile = runtime.memory_service.effective_profile(workspace_id)
-                restored.snapshot.memory = runtime.memory_service.snapshot(workspace_id)
-                runtime.hydrate_plan_context(restored.snapshot, workspace_id)
+                restored.snapshot.memory = turn_memory_snapshot(runtime, workspace_id, refresh=True)
                 restored_workspace_memory = (
                     restored.snapshot.memory.workspace
                     if isinstance(restored.snapshot.memory.workspace, dict)
@@ -1065,8 +848,8 @@ def _register_snapshot_and_session_lifecycle_routes(
                         else None
                     )
                 )
-                coach_support.hydrate_snapshot(
-                    core.coach_support_deps,
+                hydrate_snapshot(
+                    core.domain,
                     restored.snapshot,
                     response_language=saved_response_language,
                     answer_mode=saved_answer_mode,
@@ -1096,35 +879,26 @@ def _register_snapshot_and_session_lifecycle_routes(
                 break
         state = runtime.start_session(workspace_id, request.workspace_name)
         if workspace_path:
-            core.domain.maybe_persist_first_look_from_path(
+            maybe_persist_first_look_from_path(
+                runtime,
                 workspace_id,
                 workspace_path,
                 response_language=start_response_language,
                 workspace_file_snapshot=_workspace_snapshot_from_payload(payload),
                 remote_name=str(request.remote_name or "").strip() or None,
             )
-        if core.domain.workspace_learning_project_prompt_needed(workspace_id):
-            runtime.memory_service.update_workspace_state(
-                workspace_id,
-                learning_project_prompt_status="pending",
-                learning_project_source_path=str(workspace_path or ""),
-            )
-            state.snapshot.messages.append(
-                ChatMessage(
-                    id=f"message-{uuid4().hex[:10]}",
-                    role="assistant",
-                    content=core.domain.workspace_learning_project_prompt_text(
-                        workspace_path=str(workspace_path or ""),
-                        response_language=start_response_language,
-                    ),
-                    timestamp=datetime.now(UTC),
-                )
-            )
+        prompt_msg = _maybe_seed_learning_project_prompt(
+            runtime,
+            workspace_id=workspace_id,
+            workspace_path=workspace_path,
+            response_language=start_response_language,
+        )
+        if prompt_msg is not None:
+            state.snapshot.messages.append(prompt_msg)
         state.snapshot.profile = runtime.memory_service.effective_profile(workspace_id)
-        state.snapshot.memory = runtime.memory_service.snapshot(workspace_id)
-        runtime.hydrate_plan_context(state.snapshot, workspace_id)
-        coach_support.hydrate_snapshot(
-            core.coach_support_deps,
+        state.snapshot.memory = turn_memory_snapshot(runtime, workspace_id, refresh=True)
+        hydrate_snapshot(
+            core.domain,
             state.snapshot,
             response_language=None,
             answer_mode=state.snapshot.profile.answer_policy if state.snapshot.profile else None,
@@ -1138,14 +912,20 @@ def _register_snapshot_and_session_lifecycle_routes(
             snapshot_payload["workspace_projection"] = projection_dict
         return snapshot_payload
 
+    @router.post("/session/start", response_model=None)
+    def session_start(payload: dict) -> object:
+        with scoped_turn_memory_cache():
+            return _session_start_scoped(payload)
+
     @router.post("/session/message", response_model=None)
     async def session_message(payload: dict) -> object:
         request = SessionMessageRequest.model_validate(payload)
-        workspace_id = core.domain.current_workspace_id(
+        workspace_id = current_workspace_id(
+            runtime,
             session_id=request.session_id,
             workspace_id=request.workspace_id,
         )
-        core.domain.apply_host_workspace_trust_attestation(workspace_id, payload)
+        apply_host_workspace_trust_attestation(runtime, workspace_id, payload)
         observe_goal_for_request(runtime, request, workspace_id)
         request_id = str(request.request_id or "").strip()
         skip_singleflight_claim = bool(payload.get("_skip_singleflight_claim"))
@@ -1222,11 +1002,13 @@ def _register_snapshot_and_session_lifecycle_routes(
         workspace_id: str | None = None,
         limit: int = 12,
     ) -> list[dict[str, object]]:
-        resolved_workspace_id = core.domain.current_workspace_id(
+        resolved_workspace_id = current_workspace_id(
+            runtime,
             session_id=session_id,
             workspace_id=workspace_id,
         )
-        _, state = core.domain.resolve_session_history_state(
+        _, state = resolve_session_history_state(
+            runtime,
             session_id=session_id,
             workspace_id=resolved_workspace_id,
         )
@@ -1254,14 +1036,14 @@ def _register_snapshot_and_session_lifecycle_routes(
             ),
             None,
         )
-        session_memory = runtime.memory_service.snapshot(resolved_workspace_id)
+        session_memory = turn_memory_snapshot(runtime, resolved_workspace_id)
         workspace_memory = (
             session_memory.workspace if isinstance(session_memory.workspace, dict) else {}
         )
         rolling_summary = str(
             workspace_memory.get("recent_summary") or session_memory.recent_summary or ""
         ).strip()
-        summary = core.domain.summarize_session_state(state) or rolling_summary
+        summary = summarize_session_state(runtime, state) or rolling_summary
         if not summary:
             summary = (
                 rolling_summary
@@ -1302,7 +1084,8 @@ def _register_snapshot_and_session_lifecycle_routes(
         session_id: str | None = None,
         limit: int = 30,
     ) -> list[dict[str, object]]:
-        resolved_workspace_id = core.domain.current_workspace_id(
+        resolved_workspace_id = current_workspace_id(
+            runtime,
             session_id=session_id,
             workspace_id=workspace_id,
         )
@@ -1320,7 +1103,7 @@ def _register_snapshot_and_session_lifecycle_routes(
             None,
         )
         for payload in payloads:
-            item = core.domain.summarize_session_list_payload(payload)
+            item = summarize_session_list_payload(payload)
             if item is None:
                 continue
             item["is_active"] = bool(
@@ -1334,7 +1117,8 @@ def _register_snapshot_and_session_lifecycle_routes(
         requested_session_id = str(
             payload.get("session_id") or payload.get("sessionId") or ""
         ).strip()
-        resolved_workspace_id = core.domain.current_workspace_id(
+        resolved_workspace_id = current_workspace_id(
+            runtime,
             session_id=requested_session_id,
             workspace_id=str(
                 payload.get("workspace_id") or payload.get("workspaceId") or ""
@@ -1344,7 +1128,8 @@ def _register_snapshot_and_session_lifecycle_routes(
         resolved_workspace_id = (
             runtime.repository.resolve_context_id(resolved_workspace_id) or resolved_workspace_id
         )
-        resolved_session_id, state = core.domain.resolve_session_history_state(
+        resolved_session_id, state = resolve_session_history_state(
+            runtime,
             session_id=requested_session_id,
             workspace_id=resolved_workspace_id,
         )
@@ -1352,7 +1137,8 @@ def _register_snapshot_and_session_lifecycle_routes(
             raise HTTPException(status_code=404, detail="Session was not found for this workspace.")
         if requested_session_id and resolved_session_id != requested_session_id:
             raise HTTPException(status_code=404, detail="Session was not found for this workspace.")
-        snapshot = core.domain.current_snapshot(
+        snapshot = current_snapshot(
+            core.domain,
             session_id=resolved_session_id,
             workspace_id=resolved_workspace_id,
         )
@@ -1401,14 +1187,14 @@ def _register_checkpoint_turn_and_control_routes(
         checkpoint_id: str,
         scope: AgentCheckpointAccessRequest,
     ) -> dict[str, object]:
-        return core.domain.read_agent_checkpoint_or_raise(checkpoint_id=checkpoint_id, scope=scope)
+        return read_agent_checkpoint_or_raise(runtime, checkpoint_id=checkpoint_id, scope=scope)
 
     @router.post("/session/checkpoints/{checkpoint_id}/replay", response_model=None)
     def replay_session_checkpoint(
         checkpoint_id: str,
         scope: AgentCheckpointAccessRequest,
     ) -> dict[str, object]:
-        core.domain.read_agent_checkpoint_or_raise(checkpoint_id=checkpoint_id, scope=scope)
+        read_agent_checkpoint_or_raise(runtime, checkpoint_id=checkpoint_id, scope=scope)
         try:
             replay = runtime.replay_agent_turn_checkpoint(
                 checkpoint_id=checkpoint_id,
@@ -1431,7 +1217,7 @@ def _register_checkpoint_turn_and_control_routes(
         checkpoint_id: str,
         scope: AgentCheckpointAccessRequest,
     ) -> dict[str, object]:
-        core.domain.read_agent_checkpoint_or_raise(checkpoint_id=checkpoint_id, scope=scope)
+        read_agent_checkpoint_or_raise(runtime, checkpoint_id=checkpoint_id, scope=scope)
         try:
             resume = runtime.prepare_agent_turn_resume(
                 checkpoint_id=checkpoint_id,
@@ -1458,14 +1244,15 @@ def _register_checkpoint_turn_and_control_routes(
                 status_code=422,
                 detail=exc.errors(include_context=False),
             ) from exc
-        core.domain.reject_blank_coach_message(request)
+        reject_blank_coach_message(request)
         original_intent = request.intent
         request = _normalize_resource_turn_request(request)
-        workspace_id = core.domain.current_workspace_id(
+        workspace_id = current_workspace_id(
+            runtime,
             session_id=request.session_id,
             workspace_id=request.workspace_id,
         )
-        core.domain.apply_host_workspace_trust_attestation(workspace_id, payload)
+        apply_host_workspace_trust_attestation(runtime, workspace_id, payload)
         observe_goal_for_request(runtime, request, workspace_id)
         request_id = str(request.request_id or "").strip()
         request_key = (workspace_id, str(request.session_id or "").strip(), request_id)
@@ -1522,23 +1309,25 @@ def _register_checkpoint_turn_and_control_routes(
             workspace_id=workspace_id,
         ).session_id
         async with runtime.acquire_session_lock(lock_session_id):
-            response, artifacts, _ = await coach_support.execute_turn(
-                core.coach_support_deps,
+            response, artifacts, _ = await execute_turn(
+                core.domain,
                 request,
                 payload,
             )
-            if isinstance(response, SessionMessageResponse):
-                if preparation_requested(request.message):
-                    await finish_research_preparation(
-                        runtime,
-                        prepare_research_turn,
-                        request,
-                        response,
-                        workspace_id,
-                        core.domain.build_coaching_service(payload),
-                    )
-                response.snapshot.memory = core.domain.repair_guided_lane_memory_snapshot_for_response(
-                    runtime.memory_service.snapshot(workspace_id),
+            if (
+                isinstance(response, SessionMessageResponse)
+                and preparation_requested(request.message)
+                and await finish_research_preparation(
+                    runtime,
+                    prepare_research_turn,
+                    request,
+                    response,
+                    workspace_id,
+                    build_coaching_service(runtime, payload),
+                )
+            ):
+                response.snapshot.memory = repair_guided_lane_memory_snapshot_for_response(
+                    turn_memory_snapshot(runtime, workspace_id, refresh=True),
                     scenario=response.coach_turn.scenario if response.coach_turn else None,
                     response_language=request.response_language,
                     learner_message=request.message,
@@ -1548,8 +1337,8 @@ def _register_checkpoint_turn_and_control_routes(
                     if isinstance(response.snapshot.memory.workspace, dict)
                     else {}
                 )
-                coach_support.hydrate_snapshot(
-                    core.coach_support_deps,
+                hydrate_snapshot(
+                    core.domain,
                     response.snapshot,
                     preserve_turn_coaching_state=True,
                     response_language=request.response_language
@@ -1566,7 +1355,7 @@ def _register_checkpoint_turn_and_control_routes(
                     message=request.message,
                     session_workspace_id=workspace_id,
                 )
-            response_data = core.domain.json_object_payload(response)
+            response_data = json_object_payload(response)
             response_data["artifacts"] = artifacts
             response_data["intent"] = original_intent
             response_data = _attach_requested_workspace_files(
@@ -1576,7 +1365,7 @@ def _register_checkpoint_turn_and_control_routes(
             )
             if isinstance(response, SessionMessageResponse):
                 reply_text = str(getattr(response.reply, "content", "") or "")
-                outcome = core.domain.reliability_outcome_from_payload(response_data)
+                outcome = reliability_outcome_from_payload(response_data)
                 if outcome != "failure" and reply_text.strip():
                     meta = response.agent_meta if isinstance(response.agent_meta, dict) else {}
                     turn_rt.record_turn_cost(
@@ -1590,17 +1379,17 @@ def _register_checkpoint_turn_and_control_routes(
                         else 0,
                     )
             return _finish_turn_response(
-                core.domain.attach_operation_reliability(
+                attach_operation_reliability(
                     response_data,
                     phase="acked",
-                    outcome=core.domain.reliability_outcome_from_payload(response_data),
+                    outcome=reliability_outcome_from_payload(response_data),
                     request_id=request_id or None,
                 )
             )
 
     @router.post("/stream/cancel")
     async def cancel_stream(payload: dict) -> dict[str, object]:
-        stream_id = core.domain.resolve_stream_id(payload)
+        stream_id = resolve_stream_id(payload)
         requested = core.domain.request_stream_cancellation(stream_id)
         return {
             "ok": requested,
@@ -1626,7 +1415,8 @@ def _register_checkpoint_turn_and_control_routes(
             raise HTTPException(status_code=400, detail="session_id and message are required.")
         # The credential names the workspace; a session of another project is
         # not reachable through it, whatever session id it is given.
-        resolved_workspace_id = core.domain.current_workspace_id(
+        resolved_workspace_id = current_workspace_id(
+            runtime,
             session_id=session_id,
             workspace_id=str(
                 payload.get("workspace_id") or payload.get("workspaceId") or ""
@@ -1680,7 +1470,8 @@ def _register_session_branch_route(
                 status_code=422,
                 detail="session_id is required to branch a conversation.",
             )
-        resolved_workspace_id = core.domain.current_workspace_id(
+        resolved_workspace_id = current_workspace_id(
+            runtime,
             session_id=requested_session_id,
             workspace_id=str(
                 payload.get("workspace_id") or payload.get("workspaceId") or ""
@@ -1698,7 +1489,8 @@ def _register_session_branch_route(
         anchor_message_id = str(
             payload.get("anchor_message_id") or payload.get("anchorMessageId") or ""
         ).strip() or None
-        state = core.domain.fork_session(
+        state = fork_session(
+            runtime,
             session_id=requested_session_id,
             workspace_id=resolved_workspace_id,
             anchor_message_id=anchor_message_id,
@@ -1708,7 +1500,8 @@ def _register_session_branch_route(
                 status_code=404,
                 detail="The conversation or the message to branch from was not found.",
             )
-        snapshot = core.domain.current_snapshot(
+        snapshot = current_snapshot(
+            core.domain,
             session_id=state.session_id,
             workspace_id=resolved_workspace_id,
         )

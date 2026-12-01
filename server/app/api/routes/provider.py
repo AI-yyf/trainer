@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 import re
+from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import cast
 
@@ -18,27 +19,29 @@ from ...llm.provider_gateway import NEWAPI_CONNECTION_TYPE
 from ...llm.provider_protocols import provider_protocol_family
 from ...llm.skill_draft import generate_skill_draft
 from .._helpers import contains_cjk_text, localized_text, prefers_chinese
+from ..domains.provider_recovery import (
+    provider_model_policy_detail,
+    provider_model_policy_violation,
+)
+from ..domains.stream_ops import operation_reliability_record
+from ..provider_payload import (
+    provider_api_key_from_payload,
+    provider_capabilities_from_payload,
+    provider_config_from_payload,
+    provider_connection_type_from_payload,
+    provider_protocol_from_payload,
+)
 from ..runtime import (
     TrainerRuntime,
     _capability_cache_key_matches_transport,
     _provider_capability_transport_markers,
 )
-from ._deps import RouterDeps
 
 logger = logging.getLogger(__name__)
 
 
-def build_provider_router(runtime: TrainerRuntime, deps: RouterDeps) -> APIRouter:
+def build_provider_router(runtime: TrainerRuntime) -> APIRouter:
     router = APIRouter(tags=["provider"])
-
-    operation_reliability_record = deps.operation_reliability_record
-    provider_api_key_from_payload = deps.provider_api_key_from_payload
-    provider_capabilities_from_payload = deps.provider_capabilities_from_payload
-    provider_config_from_payload = deps.provider_config_from_payload
-    provider_connection_type_from_payload = deps.provider_connection_type_from_payload
-    provider_model_policy_detail = deps.provider_model_policy_detail
-    provider_model_policy_violation = deps.provider_model_policy_violation
-    provider_protocol_from_payload = deps.provider_protocol_from_payload
 
     @router.post("/provider/skill-draft")
     async def skill_draft(payload: dict) -> dict[str, str]:
@@ -338,171 +341,112 @@ def build_provider_router(runtime: TrainerRuntime, deps: RouterDeps) -> APIRoute
             error_category,
         )
 
+    _EXACT_DIAGNOSTIC_ZH: dict[str, str] = {
+        "configuration incomplete: a live provider test needs name, base URL, and model": (
+            "配置不完整：live provider test 需要 provider name、base URL 和 model。"
+        ),
+        "No API key supplied for provider test.": "provider test 还没有可用的 API key。",
+        "No API key supplied for model listing.": "models 列表还没有可用的 API key。",
+        "Provider config is saved, but no API key is available. Trainer cannot work until you add one.": (
+            "provider 设置已经保存，但还没有可用的 API key。补上之后 Trainer 才能继续工作。"
+        ),
+        "Provider config is saved, but no API key is available. Trainer cannot fetch models until you add one.": (
+            "provider 设置已经保存，但还没有可用的 API key。补上之后 Trainer 才能获取 models。"
+        ),
+        "live connectivity check skipped: no API key supplied": "已跳过 live connectivity check：还没有 API key。",
+        "live connectivity check succeeded": "live connectivity check 已通过。",
+        "live connectivity check failed": "live connectivity check 失败。",
+        "Chat probe failed, but model listing succeeded.": "chat probe 失败了，但 model listing 已通过。",
+        "Chat probe failed.": "chat probe 失败了。",
+        "Model listing request failed.": "model listing 请求失败了。",
+        "Compact chat probe returned no visible text, so Trainer retried with a visible-text probe.": (
+            "compact chat probe 没拿到可见文本，所以 Trainer 改用 visible-text probe 重试。"
+        ),
+        "Visible-text probe also returned no usable text.": "visible-text probe 也没有拿到可用文本。",
+        "Using OpenAI-compatible chat probe for a Gemini-compatible non-Google gateway.": (
+            "当前是 Gemini-compatible 的非 Google gateway，所以改用 OpenAI-compatible chat probe。"
+        ),
+        "Anthropic Messages probe returned visible text after empty first attempt.": (
+            "Anthropic Messages probe 在第一次空回复之后拿到了可见文本。"
+        ),
+        "Anthropic Messages probe reached /v1/messages.": "Anthropic Messages probe 已经命中 /v1/messages。",
+    }
+    _REGEX_DIAGNOSTIC_ZH: tuple[tuple[str, Callable[[re.Match[str]], str]], ...] = (
+        (
+            r"Trainer retried the compact chat probe after blank visible text \(attempt (\d+)\)\.",
+            lambda m: f"compact chat probe 先返回了空白可见文本，Trainer 已重试（第 {m.group(1)} 次）。",
+        ),
+        (
+            r"Chat probe succeeded with model (.+?)\.",
+            lambda m: f"chat probe 已通过，使用的 model 是 {m.group(1)}。",
+        ),
+        (r"Probe response preview:\s*(.+)", lambda m: f"probe 响应预览：{m.group(1)}"),
+        (
+            r"Using OpenAI-compatible model listing for provider (.+?)\.",
+            lambda m: f"对 provider {m.group(1)} 使用 OpenAI-compatible model listing。",
+        ),
+        (
+            r"Listed (\d+) models from provider (.+?)\.",
+            lambda m: f"已从 provider {m.group(2)} 列出 {m.group(1)} 个 models。",
+        ),
+        (
+            r"Resolved configured model to (.+?)\.",
+            lambda m: f"当前配置的 model 对应到 {m.group(1)}。",
+        ),
+        (r"Tried model candidates:\s*(.+)", lambda m: f"尝试过的 model candidates：{m.group(1)}"),
+        (
+            r"Provider reachable\. Chat probe succeeded with model (.+?)\. Response:\s*(.+)",
+            lambda m: (
+                f"provider 已连通，chat probe 已通过，当前 model「{m.group(1)}」"
+                f"可以返回可见内容。 响应预览：{m.group(2)}"
+            ),
+        ),
+        (
+            r"Provider reachable, but the chat probe returned no usable visible reply for model (.+?)\.",
+            lambda m: f"provider 已连通，但当前 model「{m.group(1)}」这次没有返回可用的可见文本。",
+        ),
+        (
+            r"Provider reachable\. Listed (\d+) models\.(?: Resolved configured model to (.+?)\.)?",
+            lambda m: (
+                f"provider 已连通，并成功列出了 {m.group(1)} 个 models。"
+                + (f" 当前配置的 model 对应到「{m.group(2).strip()}」。" if m.group(2) and m.group(2).strip() else "")
+            ).strip(),
+        ),
+        (r"Using native ([a-z_]+) probe\.", lambda m: f"当前使用原生 {m.group(1)} probe。"),
+        (r"Using native ([a-z_]+) model listing\.", lambda m: f"当前使用原生 {m.group(1)} model listing。"),
+        (
+            r"Provider reachable\. Native ([a-z_]+) probe succeeded with model (.+?)\. Response:\s*(.+)",
+            lambda m: (
+                f"provider 已连通，原生 {m.group(1)} probe 已通过，"
+                f"当前 model「{m.group(2)}」可以返回可见内容。 响应预览：{m.group(3)}"
+            ),
+        ),
+        (
+            r"Anthropic Messages probe returned no visible text on attempt (\d+)\.",
+            lambda m: f"Anthropic Messages probe 在第 {m.group(1)} 次尝试时没有返回可见文本。",
+        ),
+        (r"No available channel for model (.+)", lambda m: f"当前没有可用于 model {m.group(1)} 的 channel。"),
+        (r"Not supported model (.+)", lambda m: f"当前不支持 model {m.group(1)}。"),
+    )
+
     def _provider_route_localized_diagnostic_line(
         line: str,
         provider: ProviderConfig,
         response_language: str | None,
     ) -> str:
+        del provider
         text = str(line or "").strip()
         if not text or not prefers_chinese(response_language) or contains_cjk_text(text):
             return text
-
-        if text.startswith("provider: "):
-            return f"provider：{text.split(':', 1)[1].strip()}"
-        if text.startswith("base URL: "):
-            return f"base URL：{text.split(':', 1)[1].strip()}"
-        if text.startswith("model: "):
-            return f"model：{text.split(':', 1)[1].strip()}"
-        if text == "configuration incomplete: a live provider test needs name, base URL, and model":
-            return "配置不完整：live provider test 需要 provider name、base URL 和 model。"
-        if text == "No API key supplied for provider test.":
-            return "provider test 还没有可用的 API key。"
-        if text == "No API key supplied for model listing.":
-            return "models 列表还没有可用的 API key。"
-        if (
-            text
-            == "Provider config is saved, but no API key is available. Trainer cannot work until you add one."
-        ):
-            return "provider 设置已经保存，但还没有可用的 API key。补上之后 Trainer 才能继续工作。"
-        if (
-            text
-            == "Provider config is saved, but no API key is available. Trainer cannot fetch models until you add one."
-        ):
-            return "provider 设置已经保存，但还没有可用的 API key。补上之后 Trainer 才能获取 models。"
-        if text == "live connectivity check skipped: no API key supplied":
-            return "已跳过 live connectivity check：还没有 API key。"
-        if text == "live connectivity check succeeded":
-            return "live connectivity check 已通过。"
-        if text == "live connectivity check failed":
-            return "live connectivity check 失败。"
-        if text == "Chat probe failed, but model listing succeeded.":
-            return "chat probe 失败了，但 model listing 已通过。"
-        if text == "Chat probe failed.":
-            return "chat probe 失败了。"
-        if text == "Model listing request failed.":
-            return "model listing 请求失败了。"
-        if text == "Compact chat probe returned no visible text, so Trainer retried with a visible-text probe.":
-            return "compact chat probe 没拿到可见文本，所以 Trainer 改用 visible-text probe 重试。"
-        if text == "Visible-text probe also returned no usable text.":
-            return "visible-text probe 也没有拿到可用文本。"
-        attempt_match = re.fullmatch(
-            r"Trainer retried the compact chat probe after blank visible text \(attempt (\d+)\)\.",
-            text,
-        )
-        if attempt_match:
-            return f"compact chat probe 先返回了空白可见文本，Trainer 已重试（第 {attempt_match.group(1)} 次）。"
-
-        chat_probe_match = re.fullmatch(r"Chat probe succeeded with model (.+?)\.", text)
-        if chat_probe_match:
-            return f"chat probe 已通过，使用的 model 是 {chat_probe_match.group(1)}。"
-
-        probe_preview_match = re.fullmatch(r"Probe response preview:\s*(.+)", text)
-        if probe_preview_match:
-            return f"probe 响应预览：{probe_preview_match.group(1)}"
-
-        gemini_gateway_match = re.fullmatch(
-            r"Using OpenAI-compatible chat probe for a Gemini-compatible non-Google gateway\.",
-            text,
-        )
-        if gemini_gateway_match:
-            return "当前是 Gemini-compatible 的非 Google gateway，所以改用 OpenAI-compatible chat probe。"
-
-        openai_models_match = re.fullmatch(
-            r"Using OpenAI-compatible model listing for provider (.+?)\.",
-            text,
-        )
-        if openai_models_match:
-            return f"对 provider {openai_models_match.group(1)} 使用 OpenAI-compatible model listing。"
-
-        listed_models_match = re.fullmatch(r"Listed (\d+) models from provider (.+?)\.", text)
-        if listed_models_match:
-            return f"已从 provider {listed_models_match.group(2)} 列出 {listed_models_match.group(1)} 个 models。"
-
-        resolved_model_match = re.fullmatch(r"Resolved configured model to (.+?)\.", text)
-        if resolved_model_match:
-            return f"当前配置的 model 对应到 {resolved_model_match.group(1)}。"
-
-        tried_candidates_match = re.fullmatch(r"Tried model candidates:\s*(.+)", text)
-        if tried_candidates_match:
-            return f"尝试过的 model candidates：{tried_candidates_match.group(1)}"
-
-        success_detail_match = re.fullmatch(
-            r"Provider reachable\. Chat probe succeeded with model (.+?)\. Response:\s*(.+)",
-            text,
-        )
-        if success_detail_match:
-            return (
-                f"provider 已连通，chat probe 已通过，当前 model「{success_detail_match.group(1)}」"
-                f"可以返回可见内容。 响应预览：{success_detail_match.group(2)}"
-            )
-
-        empty_visible_reply_match = re.fullmatch(
-            r"Provider reachable, but the chat probe returned no usable visible reply for model (.+?)\.",
-            text,
-        )
-        if empty_visible_reply_match:
-            return (
-                f"provider 已连通，但当前 model「{empty_visible_reply_match.group(1)}」"
-                "这次没有返回可用的可见文本。"
-            )
-
-        listed_detail_match = re.fullmatch(
-            r"Provider reachable\. Listed (\d+) models\.(?: Resolved configured model to (.+?)\.)?",
-            text,
-        )
-        if listed_detail_match:
-            resolved = (listed_detail_match.group(2) or "").strip()
-            resolved_suffix = f" 当前配置的 model 对应到「{resolved}」。" if resolved else ""
-            return f"provider 已连通，并成功列出了 {listed_detail_match.group(1)} 个 models。{resolved_suffix}".strip()
-
-        native_probe_match = re.fullmatch(r"Using native ([a-z_]+) probe\.", text)
-        if native_probe_match:
-            return f"当前使用原生 {native_probe_match.group(1)} probe。"
-
-        native_models_match = re.fullmatch(r"Using native ([a-z_]+) model listing\.", text)
-        if native_models_match:
-            return f"当前使用原生 {native_models_match.group(1)} model listing。"
-
-        native_probe_success_match = re.fullmatch(
-            r"Provider reachable\. Native ([a-z_]+) probe succeeded with model (.+?)\. Response:\s*(.+)",
-            text,
-        )
-        if native_probe_success_match:
-            return (
-                f"provider 已连通，原生 {native_probe_success_match.group(1)} probe 已通过，"
-                f"当前 model「{native_probe_success_match.group(2)}」可以返回可见内容。"
-                f" 响应预览：{native_probe_success_match.group(3)}"
-            )
-
-        native_probe_empty_attempt_match = re.fullmatch(
-            r"Anthropic Messages probe returned no visible text on attempt (\d+)\.",
-            text,
-        )
-        if native_probe_empty_attempt_match:
-            return f"Anthropic Messages probe 在第 {native_probe_empty_attempt_match.group(1)} 次尝试时没有返回可见文本。"
-
-        native_probe_recovered_match = re.fullmatch(
-            r"Anthropic Messages probe returned visible text after empty first attempt\.",
-            text,
-        )
-        if native_probe_recovered_match:
-            return "Anthropic Messages probe 在第一次空回复之后拿到了可见文本。"
-
-        native_probe_endpoint_match = re.fullmatch(
-            r"Anthropic Messages probe reached /v1/messages\.",
-            text,
-        )
-        if native_probe_endpoint_match:
-            return "Anthropic Messages probe 已经命中 /v1/messages。"
-
-        no_channel_match = re.fullmatch(r"No available channel for model (.+)", text)
-        if no_channel_match:
-            return f"当前没有可用于 model {no_channel_match.group(1)} 的 channel。"
-
-        not_supported_match = re.fullmatch(r"Not supported model (.+)", text)
-        if not_supported_match:
-            return f"当前不支持 model {not_supported_match.group(1)}。"
-
+        for prefix in ("provider", "base URL", "model"):
+            if text.startswith(f"{prefix}: "):
+                return f"{prefix}：{text.split(':', 1)[1].strip()}"
+        if text in _EXACT_DIAGNOSTIC_ZH:
+            return _EXACT_DIAGNOSTIC_ZH[text]
+        for pattern, formatter in _REGEX_DIAGNOSTIC_ZH:
+            match = re.fullmatch(pattern, text)
+            if match:
+                return str(formatter(match))
         return text
 
     def _provider_route_localized_diagnostics(

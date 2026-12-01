@@ -25,6 +25,12 @@ from ...llm.harness import run_memory_extraction_hook, schedule_memory_extractio
 from ...llm.provider_service import ProviderService
 from ...training.card_generator import CardGenerationProviderFailure
 from .._singleflight import remember_completed_request
+from ..domains.state import turn_memory_snapshot
+from ..domains.workspace import (
+    leftover_runtime_for_workspace,
+    pressure_without_live_object_blocks_mint,
+    streak_without_live_object_blocks_mint,
+)
 from ..router_support import overlay_session_response_honesty_stamps
 from ..routes.resources import PrepareResearchTurn
 from ..runtime import TrainerRuntime
@@ -309,7 +315,7 @@ async def finish_research_preparation(
         return False
     evidence = response.reply.metadata["research_preparation"]
     state = runtime.ensure_session(response.session_id, workspace_id=workspace_id)
-    catalog = runtime.memory_service.snapshot(workspace_id).asset_catalog
+    catalog = turn_memory_snapshot(runtime, workspace_id).asset_catalog
     for snapshot in (state.snapshot, response.snapshot):
         snapshot.memory = snapshot.memory.model_copy(update={"asset_catalog": catalog})
         for message in snapshot.messages:
@@ -386,14 +392,16 @@ def overlay_completed_session_or_turn_response(
     """Fail-closed honesty overlay for replayed or coalesced singleflight responses."""
     overlay_state = runtime.ensure_session(session_id, workspace_id=workspace_id)
     snapshot = overlay_state.snapshot
-    pressure_blocks = core.domain.pressure_without_live_object_blocks_mint(
+    pressure_blocks = pressure_without_live_object_blocks_mint(
+        runtime,
         workspace_id,
         snapshot=snapshot,
         current_task=snapshot.current_task,
         current_plan=snapshot.plan,
         message=message,
     )
-    streak_blocks = core.domain.streak_without_live_object_blocks_mint(
+    streak_blocks = streak_without_live_object_blocks_mint(
+        runtime,
         workspace_id,
         snapshot=snapshot,
         current_task=snapshot.current_task,
@@ -404,7 +412,7 @@ def overlay_completed_session_or_turn_response(
         if isinstance(snapshot.plan_runtime_status, dict)
         else {}
     )
-    leftover_plan, leftover_runtime = core.domain.leftover_runtime_for_workspace(workspace_id)
+    leftover_plan, leftover_runtime = leftover_runtime_for_workspace(runtime, workspace_id)
     leftover_runtime = leftover_runtime if isinstance(leftover_runtime, dict) else {}
     live_for_attach = bool(leftover_runtime) and is_formal_plan_live_for_fill(
         plan=snapshot.plan or leftover_plan,

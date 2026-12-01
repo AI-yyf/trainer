@@ -1,25 +1,17 @@
-"""Coach turn helpers moved out of build_router (§五十二 extraction).
-
-The helpers share one dependency bundle (``CoachSupportDeps``) assembled by
-``build_router``. Keeping the bundle explicit makes the closure graph visible
-instead of hiding 45 names inside a 25k-line function.
-"""
+"""Consolidated `coach_context` domain helpers."""
 
 from __future__ import annotations
 
 import logging
 from dataclasses import replace
 from datetime import UTC, datetime
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from ...core.models import (
-    AffectState,
-    CoachingState,
     LearningPlan,
     SessionMessageRequest,
     TaskSpec,
     TeachingKnowledgeAsset,
-    ToneDecision,
     TurnRequest,
     UserProfile,
     WorkbenchSnapshot,
@@ -47,24 +39,80 @@ from ...training.card_request import message_requests_explicit_training_card
 from .._helpers import (
     localized_text,
 )
-from ..router_support import (
-    _request_is_plan_agent_turn as _request_is_plan_agent_turn,
+from ..coach_language_alignment import (
+    language_aligned_coaching_state_payload,
+    language_aligned_context_list,
+    language_aligned_context_text,
+    language_aligned_flat_payload,
+    language_aligned_memory_payload,
+    language_aligned_review_rhythm,
+    language_aligned_thread_payload,
 )
+from ..coach_text_sanitizer import strip_visible_next_step_prefix
 from ..router_support import (
     _stamp_library_sandbox_work,
 )
-from ..router_support import (
-    reset_provider_scheme_cache as reset_provider_scheme_cache,
-)
 from ..training_return_feedback import completed_return_feedback
-from .types_and_deps import CoachSupportDeps, CoachTurnPayload
+from .common import (
+    active_plan_stage,
+    first_look_recommended_next_from_snapshot,
+    live_stage_object_label,
+    request_resource_ids,
+    stateful_focus_area,
+    structured_suggested_actions,
+)
+from .continuity import (
+    _has_synthetic_due_reviews,
+    _strategy_preference_summary_from_memory,
+    resolve_relationship_and_topic_state,
+    should_preserve_active_thread_for_turn,
+    should_preserve_relationship_continuity_for_turn,
+)
+from .guided_focus import (
+    active_view_owns_turn_lane,
+    apply_pedagogy_snapshot,
+    canonical_focus_for_scenario,
+    function_guidance_current_file_name,
+    function_guidance_entry_points,
+    guided_focus_display_value,
+    inherit_active_thread_scenario_for_continuation,
+    model_learner_state,
+    model_teaching_decision,
+    normalize_active_view_name,
+    preserve_requested_domain_scenario,
+)
+from .plan_status import coach_suggested_actions
+from .resources import (
+    compose_resource_context,
+    resolve_external_references,
+    resolve_turn_focus_hint,
+    resource_grounding_turn_prefers_fresh_lane,
+    turn_keeps_review_signals,
+)
+from .session_snapshot import hydrate_snapshot
+from .state import (
+    CoachTurnPayload,
+    seed_turn_memory_snapshot,
+    turn_memory_snapshot,
+)
+from .training import infer_coaching_scenario, infer_learner_signal
+from .turn_artifacts import build_coaching_artifacts
+from .turn_metadata import _resolve_context_tier, build_turn_summary
+from .turn_summary import build_next_step_hint
+from .workspace import (
+    closed_loop_return_blocks_task_mint,
+    honest_suggested_actions_without_live_object,
+    live_formal_plan_for_explicit_task_next,
+    pressure_without_live_object_blocks_mint,
+    should_remap_task_intent_without_live_plan,
+    streak_without_live_object_blocks_mint,
+)
+
+if TYPE_CHECKING:
+    from ..runtime import TrainerRuntime
+    from .state import DomainState
 
 logger = logging.getLogger(__name__)
-
-_SYNTHETIC_DUE_CONCEPTS = frozenset(
-    {"new-workspace", "plan-discipline", "resource-grounding"}
-)
-
 
 def with_runtime_coach_context(
     runtime: Any,
@@ -140,148 +188,6 @@ def _extract_global_profile_and_maturity(
             except Exception:
                 maturity = None
     return global_profile, maturity
-
-
-def _has_synthetic_due_reviews(memory: Any) -> bool:
-    due_review_concepts = {
-        str(getattr(item, "concept", "") or "").strip().lower()
-        for item in (getattr(memory, "due_reviews", None) or [])
-    }
-    return bool(due_review_concepts) and due_review_concepts.issubset(_SYNTHETIC_DUE_CONCEPTS)
-
-
-def resolve_relationship_and_topic_state(
-    *,
-    memory: Any,
-    snapshot: WorkbenchSnapshot | None,
-    fresh_lane: bool,
-    has_active_thread: bool,
-    synthetic_due_reviews: bool,
-    onboarding_scenario: bool = False,
-    resource_fresh_lane: bool = False,
-    runtime: Any = None,
-) -> dict[str, Any]:
-    """Split global relationship maturity from local topic-thread state."""
-    global_profile, maturity = _extract_global_profile_and_maturity(runtime, memory, snapshot)
-    raw_tier = str(getattr(maturity, "tier", "") or "").strip().lower()
-    maturity_tier = raw_tier if raw_tier in {"new", "familiar", "long_term"} else "new"
-
-    has_meaningful_global = bool(
-        global_profile is not None
-        and callable(getattr(global_profile, "has_meaningful_fields", None))
-        and global_profile.has_meaningful_fields()
-    )
-    snapshot_profile = getattr(snapshot, "profile", None) if snapshot is not None else None
-    has_legacy_profile = bool(
-        snapshot_profile is not None
-        and (
-            str(getattr(snapshot_profile, "long_term_goal", "") or "").strip()
-            or bool(getattr(snapshot_profile, "long_term_goals", None))
-            or str(getattr(snapshot_profile, "background", "") or "").strip()
-            or bool(getattr(snapshot_profile, "target_project", None))
-            or bool(getattr(snapshot_profile, "preferred_libraries", None))
-            or getattr(snapshot_profile, "weekly_hours", 4) != 4
-        )
-    )
-    active_mem_count = int(getattr(maturity, "active_memory_count", 0) or 0)
-    if active_mem_count == 0:
-        active_mem_count = len(getattr(memory, "personal_memory_items", None) or [])
-    session_count = int(getattr(maturity, "session_count", 0) or 0)
-    workspace_count = int(getattr(maturity, "workspace_count", 0) or 0)
-    has_explicit_profile = bool(getattr(maturity, "has_explicit_profile", False)) or has_meaningful_global
-    has_workspace_history = bool(
-        getattr(memory, "active_thread", None)
-        or getattr(memory, "learning_outcomes", None)
-        or (getattr(memory, "due_reviews", None) and not synthetic_due_reviews)
-    )
-    established_user = (
-        maturity_tier in {"familiar", "long_term"}
-        or has_explicit_profile
-        or has_legacy_profile
-        or active_mem_count > 0
-        or session_count >= 2
-        or workspace_count >= 2
-        or has_workspace_history
-    )
-
-    if established_user:
-        relationship_stage = "active"
-        if maturity_tier == "new" and (
-            has_meaningful_global or active_mem_count > 0 or session_count >= 2
-        ):
-            maturity_tier = "familiar"
-    else:
-        relationship_stage = "intake"
-
-    message_count = len(getattr(snapshot, "messages", None) or []) if snapshot is not None else 0
-    if fresh_lane:
-        topic_thread_state = "fresh_topic"
-    elif has_active_thread:
-        restored = bool(getattr(snapshot, "session_history_restored", False)) if snapshot is not None else False
-        topic_thread_state = "resuming" if (restored or message_count <= 2) else "continuing"
-    elif message_count >= 2:
-        topic_thread_state = "continuing"
-    else:
-        topic_thread_state = "fresh_topic"
-
-    first_turn_priority = ""
-    if relationship_stage == "intake":
-        if onboarding_scenario and snapshot is not None:
-            first_turn_priority = "orient, reassure, clarify learner goal and choose one coaching lane"
-        else:
-            first_turn_priority = "orient, reassure, clarify learner goal and choose one coaching lane"
-    elif fresh_lane:
-        if resource_fresh_lane:
-            first_turn_priority = (
-                "answer the grounded library question directly before widening into adjacent coaching"
-            )
-        else:
-            first_turn_priority = (
-                "re-anchor on the newly requested coaching lane and keep the first move compact"
-            )
-
-    return {
-        "global_user_profile": global_profile,
-        "user_relationship_maturity": maturity,
-        "maturity_tier": maturity_tier,
-        "established_user": established_user,
-        "topic_thread_state": topic_thread_state,
-        "relationship_stage": relationship_stage,
-        "first_turn_priority": first_turn_priority,
-    }
-
-
-def _strategy_preference_summary_from_memory(
-    memory: Any,
-    response_language: str | None,
-    *,
-    align_text: Any,
-) -> str:
-    effectiveness = getattr(memory, "teaching_strategy_effectiveness", None) or []
-    preferred_strategy = effectiveness[0] if effectiveness else None
-    if not isinstance(preferred_strategy, dict):
-        return ""
-    focus_label = (
-        preferred_strategy.get("focus_area")
-        or preferred_strategy.get("scenario")
-        or "current lane"
-    )
-    success_count = preferred_strategy.get("success_count")
-    total_count = preferred_strategy.get("total_count")
-    challenge_level = preferred_strategy.get("challenge_level")
-    hint_depth = preferred_strategy.get("hint_depth")
-    explanation_mode = preferred_strategy.get("explanation_mode")
-    next_step_bias = preferred_strategy.get("next_step_bias")
-    return str(
-        align_text(
-            (
-                f"{focus_label}: {success_count}/{total_count} useful outcomes with "
-                f"{challenge_level}/{hint_depth}/{explanation_mode}/{next_step_bias}"
-            ),
-            response_language,
-        )
-        or ""
-    )
 
 
 def resolve_continuity_prompt_inputs(
@@ -468,120 +374,7 @@ def resolve_continuity_prompt_inputs(
     }
 
 
-def resolve_coach_focus_and_continuity(
-    deps: CoachSupportDeps,
-    *,
-    memory: Any,
-    response_language: str | None,
-    scenario: str,
-    coaching_state: CoachingState | None,
-    message: str | None = None,
-    task: TaskSpec | None = None,
-    plan: LearningPlan | None = None,
-    grounding_context: dict[str, object] | None = None,
-    snapshot: WorkbenchSnapshot | None = None,
-    active_view: str | None = None,
-    fresh_lane_override: bool | None = None,
-) -> dict[str, Any]:
-    """Single shared calculation for continuity, fresh-lane focus, and review signals."""
-    active_stage = deps.active_plan_stage(plan)
-    persist_chrome = live_plan_update_persist_chrome(
-        plan=plan,
-        runtime=coach_focus_runtime_from_snapshot(snapshot),
-        existing=coach_focus_runtime_from_snapshot(snapshot),
-        stage_title=active_stage.title if active_stage else "",
-        task_title=task.title if task else "",
-    )
-    stage_focus = persist_chrome["stage_focus"] or None
-    task_focus = persist_chrome["active_task"] or None
-    scenario_focus = deps.canonical_focus_for_scenario(scenario, response_language) or ""
-    turn_focus_hint = deps.resolve_turn_focus_hint(
-        user_message=message,
-        task_focus=task_focus,
-        stage_focus=stage_focus,
-    )
-    preserve_active_thread = deps.should_preserve_active_thread_for_turn(
-        scenario,
-        getattr(memory, "active_thread", None),
-        message=message,
-        grounding_context=grounding_context,
-    )
-    keeps_review_signals = deps.turn_keeps_review_signals(
-        scenario,
-        getattr(snapshot, "teaching_decision", None) if snapshot is not None else None,
-    )
-    resource_fresh_lane = deps.resource_grounding_turn_prefers_fresh_lane(
-        message,
-        grounding_context,
-    )
-    if fresh_lane_override is not None:
-        fresh_lane = fresh_lane_override
-    else:
-        view_owned_lane = False
-        if snapshot is not None:
-            has_prior_conversation = len(getattr(snapshot, "messages", None) or []) >= 2
-            view_owned_lane = bool(
-                str(active_view or "").strip().lower() in {"resources", "training", "plan", "progress"}
-            )
-            guided_domain_pack = scenario in {
-                "remote_workspace",
-                "debug_loop",
-                "function_guidance",
-            }
-            fresh_lane = view_owned_lane or resource_fresh_lane
-            if not preserve_active_thread and (not has_prior_conversation or guided_domain_pack):
-                fresh_lane = fresh_lane or scenario != "general" or bool(turn_focus_hint)
-        else:
-            fresh_lane = not preserve_active_thread and (
-                scenario != "general" or bool(turn_focus_hint) or resource_fresh_lane
-            )
-
-    suppress_review_signals = fresh_lane and not keeps_review_signals
-    lane_focus = (
-        turn_focus_hint
-        or scenario_focus
-        or task_focus
-        or stage_focus
-        or (coaching_state.summary if coaching_state else "")
-    )
-    synthetic_due_reviews = _has_synthetic_due_reviews(memory)
-    continuity = resolve_relationship_and_topic_state(
-        memory=memory,
-        snapshot=snapshot,
-        fresh_lane=fresh_lane,
-        has_active_thread=bool(preserve_active_thread and getattr(memory, "active_thread", None)),
-        synthetic_due_reviews=synthetic_due_reviews,
-        onboarding_scenario=scenario == "onboarding",
-        resource_fresh_lane=resource_fresh_lane,
-        runtime=deps.runtime,
-    )
-    strategy_preference_summary = _strategy_preference_summary_from_memory(
-        memory,
-        response_language,
-        align_text=deps.language_aligned_context_text,
-    )
-    if fresh_lane:
-        strategy_preference_summary = ""
-    return {
-        "persist_chrome": persist_chrome,
-        "active_stage": active_stage,
-        "stage_focus": stage_focus,
-        "task_focus": task_focus,
-        "scenario_focus": scenario_focus,
-        "turn_focus_hint": turn_focus_hint,
-        "preserve_active_thread": preserve_active_thread,
-        "keeps_review_signals": keeps_review_signals,
-        "resource_fresh_lane": resource_fresh_lane,
-        "fresh_lane": fresh_lane,
-        "suppress_review_signals": suppress_review_signals,
-        "lane_focus": lane_focus,
-        "synthetic_due_reviews": synthetic_due_reviews,
-        "strategy_preference_summary": strategy_preference_summary,
-        **continuity,
-    }
-
-
-def build_coach_context(deps: CoachSupportDeps, 
+def build_coach_context(runtime: TrainerRuntime, 
     snapshot: WorkbenchSnapshot,
     resource_context: dict[str, object] | None = None,
     *,
@@ -598,7 +391,7 @@ def build_coach_context(deps: CoachSupportDeps,
     minimal_context = context_tier == "minimal"
     coaching_state = snapshot.coaching_state
     memory = snapshot.memory
-    active_stage = deps.active_plan_stage(snapshot.plan)
+    active_stage = active_plan_stage(snapshot.plan)
     failing_checks: list[str] = []
     if snapshot.evaluation:
         failing_checks = [
@@ -610,20 +403,20 @@ def build_coach_context(deps: CoachSupportDeps,
             ]
             if check.status in {"failed", "warning"}
         ]
-    current_focus = deps.language_aligned_context_text(
+    current_focus = language_aligned_context_text(
         memory.current_focus or (coaching_state.summary if coaching_state else ""),
         response_language,
     )
-    summary = deps.language_aligned_context_text(
+    summary = language_aligned_context_text(
         coaching_state.summary if coaching_state else memory.current_focus,
         response_language,
     )
     coaching_scenario = str(coaching_state.scenario if coaching_state else "general")
-    keeps_review_signals = deps.turn_keeps_review_signals(
+    keeps_review_signals = turn_keeps_review_signals(
         coaching_scenario,
         snapshot.teaching_decision,
     )
-    review_rhythm = deps.language_aligned_review_rhythm(memory.review_rhythm, response_language)
+    review_rhythm = language_aligned_review_rhythm(memory.review_rhythm, response_language)
     if (
         not review_rhythm
         and keeps_review_signals
@@ -635,7 +428,7 @@ def build_coach_context(deps: CoachSupportDeps,
             f"先回看「{due_concept}」，再开启新的主线。",
             response_language,
         )
-    current_file_name = deps.function_guidance_current_file_name(
+    current_file_name = function_guidance_current_file_name(
         current_file,
         scenario=coaching_scenario,
     )
@@ -647,13 +440,13 @@ def build_coach_context(deps: CoachSupportDeps,
         task_title=snapshot.current_task.title if snapshot.current_task else "",
         stage_goal=active_stage.goal if active_stage else "",
     )
-    turn_focus_hint = deps.resolve_turn_focus_hint(
+    turn_focus_hint = resolve_turn_focus_hint(
         user_message=message,
         current_file_name=current_file_name or None,
         task_focus=persist_chrome["task_focus"] or None,
         stage_focus=persist_chrome["stage_focus"] or None,
     )
-    scenario_focus = deps.canonical_focus_for_scenario(coaching_scenario, response_language) or ""
+    scenario_focus = canonical_focus_for_scenario(coaching_scenario, response_language) or ""
     lane_focus = (
         turn_focus_hint
         or scenario_focus
@@ -661,19 +454,19 @@ def build_coach_context(deps: CoachSupportDeps,
         or current_file_name
         or summary
     )
-    coach_anchor = deps.language_aligned_context_text(memory.coach_anchor, response_language)
-    active_thread = deps.language_aligned_thread_payload(
+    coach_anchor = language_aligned_context_text(memory.coach_anchor, response_language)
+    active_thread = language_aligned_thread_payload(
         memory.active_thread.model_dump() if memory.active_thread else None,
         response_language,
     )
-    preserve_active_thread = deps.should_preserve_active_thread_for_turn(
+    preserve_active_thread = should_preserve_active_thread_for_turn(
         coaching_scenario,
         active_thread,
         message=message,
         grounding_context=resource_context,
         active_view=active_view,
     )
-    preserve_relationship_continuity = deps.should_preserve_relationship_continuity_for_turn(
+    preserve_relationship_continuity = should_preserve_relationship_continuity_for_turn(
         memory,
         message=message,
         grounding_context=resource_context,
@@ -684,8 +477,8 @@ def build_coach_context(deps: CoachSupportDeps,
         if preserve_active_thread or preserve_relationship_continuity
         else None
     )
-    view_owned_lane = deps.active_view_owns_turn_lane(active_view)
-    resource_fresh_lane = deps.resource_grounding_turn_prefers_fresh_lane(
+    view_owned_lane = active_view_owns_turn_lane(active_view)
+    resource_fresh_lane = resource_grounding_turn_prefers_fresh_lane(
         message,
         resource_context,
     )
@@ -701,7 +494,7 @@ def build_coach_context(deps: CoachSupportDeps,
         if not has_prior_conversation or guided_domain_pack:
             fresh_lane = fresh_lane or coaching_scenario != "general" or bool(turn_focus_hint)
         current_focus = (
-            deps.guided_focus_display_value(
+            guided_focus_display_value(
                 turn_focus_hint or lane_focus,
                 scenario=coaching_scenario,
                 response_language=response_language,
@@ -712,7 +505,7 @@ def build_coach_context(deps: CoachSupportDeps,
         if fresh_lane:
             if not keeps_review_signals:
                 review_rhythm = ""
-            coach_anchor = deps.guided_focus_display_value(
+            coach_anchor = guided_focus_display_value(
                 turn_focus_hint or lane_focus or coach_anchor,
                 scenario=coaching_scenario,
                 response_language=response_language,
@@ -731,8 +524,8 @@ def build_coach_context(deps: CoachSupportDeps,
         raw_thread_evidence = active_thread.get("evidence")
         if isinstance(raw_thread_evidence, list):
             thread_evidence = [str(item).strip() for item in raw_thread_evidence if str(item).strip()][:4]
-    next_step_hint = deps.language_aligned_flat_payload(
-        deps.build_next_step_hint(
+    next_step_hint = language_aligned_flat_payload(
+        build_next_step_hint(runtime, 
             snapshot=snapshot,
             response_language=response_language,
         ),
@@ -740,7 +533,7 @@ def build_coach_context(deps: CoachSupportDeps,
     )
     if not preserve_active_thread:
         next_step_hint = None
-    next_step = deps.strip_visible_next_step_prefix(
+    next_step = strip_visible_next_step_prefix(
         str(next_step_hint.get("title") or "").strip()
         if isinstance(next_step_hint, dict)
         else coaching_state.next_step if coaching_state else ""
@@ -755,7 +548,7 @@ def build_coach_context(deps: CoachSupportDeps,
         if getattr(entry, "asset", None) is not None
     ]
     if not candidate_assets:
-        repo = getattr(deps.runtime, "repository", None)
+        repo = getattr(runtime, "repository", None)
         if repo is not None:
             owner_id = repo.ensure_default_local_owner().id
             ws_scope = (
@@ -782,11 +575,11 @@ def build_coach_context(deps: CoachSupportDeps,
         prepared_briefs.append(
             {
                 "id": str(getattr(asset, "id", "") or ""),
-                "title": deps.language_aligned_context_text(
+                "title": language_aligned_context_text(
                     getattr(asset, "title", "") or payload_dict.get("researchGoal") or "",
                     response_language,
                 ),
-                "goal": deps.language_aligned_context_text(
+                "goal": language_aligned_context_text(
                     payload_dict.get("researchGoal") or payload_dict.get("research_goal") or "",
                     response_language,
                 ),
@@ -813,29 +606,29 @@ def build_coach_context(deps: CoachSupportDeps,
     workspace_understanding = (
         memory.workspace_understanding.model_dump() if memory.workspace_understanding else None
     )
-    teaching_decision_payload = deps.language_aligned_flat_payload(
+    teaching_decision_payload = language_aligned_flat_payload(
         snapshot.teaching_decision.model_dump() if snapshot.teaching_decision else None,
         response_language,
     )
-    tone_decision_payload = deps.language_aligned_flat_payload(
+    tone_decision_payload = language_aligned_flat_payload(
         snapshot.tone_decision.model_dump() if snapshot.tone_decision else None,
         response_language,
     )
-    affect_state_payload = deps.language_aligned_flat_payload(
+    affect_state_payload = language_aligned_flat_payload(
         snapshot.affect_state.model_dump() if snapshot.affect_state else None,
         response_language,
     )
-    implementation_guide_payload = deps.language_aligned_flat_payload(
+    implementation_guide_payload = language_aligned_flat_payload(
         snapshot.implementation_guide.model_dump()
         if snapshot.implementation_guide
         else None,
         response_language,
     )
-    exercise_prompt_payload = deps.language_aligned_flat_payload(
+    exercise_prompt_payload = language_aligned_flat_payload(
         snapshot.exercise_prompt if isinstance(snapshot.exercise_prompt, dict) else None,
         response_language,
     )
-    principle_notes_payload = deps.language_aligned_flat_payload(
+    principle_notes_payload = language_aligned_flat_payload(
         snapshot.principle_notes.model_dump() if snapshot.principle_notes else None,
         response_language,
     )
@@ -846,7 +639,7 @@ def build_coach_context(deps: CoachSupportDeps,
         else ""
     ) or str(getattr(snapshot, "context_id", "") or "").strip()
     continuity_prompt_inputs = resolve_continuity_prompt_inputs(
-        deps.runtime,
+        runtime,
         workspace_id=workspace_id,
         message=message,
         memory=memory,
@@ -855,25 +648,25 @@ def build_coach_context(deps: CoachSupportDeps,
     )
     if continuity_prompt_inputs["coach_defaults"] is not None:
         coach_defaults = continuity_prompt_inputs["coach_defaults"]
-    memory_evidence = deps.runtime.memory_service.memory_evidence(workspace_id) if workspace_id else []
+    memory_evidence = runtime.memory_service.memory_evidence(workspace_id) if workspace_id else []
     strategy_preference_summary = _strategy_preference_summary_from_memory(
         memory,
         response_language,
-        align_text=deps.language_aligned_context_text,
+        align_text=language_aligned_context_text,
     )
     if fresh_lane:
         strategy_preference_summary = ""
         memory_evidence = []
     recent_teaching_signals: list[str] = []
     if isinstance(memory.workspace, dict):
-        latest_signal = deps.language_aligned_context_text(
+        latest_signal = language_aligned_context_text(
             memory.workspace.get("latest_turn_teaching_signal"),
             response_language,
         )
         if latest_signal:
             recent_teaching_signals.append(latest_signal)
     for item in memory.teaching_observations[:2]:
-        normalized = deps.language_aligned_context_text(item, response_language)
+        normalized = language_aligned_context_text(item, response_language)
         if normalized and normalized not in recent_teaching_signals:
             recent_teaching_signals.append(normalized)
     if not preserve_active_thread:
@@ -887,7 +680,7 @@ def build_coach_context(deps: CoachSupportDeps,
             continuity_thread.get("next_step"),
             continuity_thread.get("blocker"),
         ):
-            normalized = deps.language_aligned_context_text(candidate, response_language)
+            normalized = language_aligned_context_text(candidate, response_language)
             if normalized and normalized not in continuity_parts:
                 continuity_parts.append(normalized)
             if len(continuity_parts) >= 2:
@@ -900,7 +693,7 @@ def build_coach_context(deps: CoachSupportDeps,
                 learning_outcome.get("concept"),
                 learning_outcome.get("summary"),
             ):
-                normalized = deps.language_aligned_context_text(candidate, response_language)
+                normalized = language_aligned_context_text(candidate, response_language)
                 if normalized and normalized not in continuity_parts:
                     continuity_parts.append(normalized)
                 if len(continuity_parts) >= 2:
@@ -913,7 +706,7 @@ def build_coach_context(deps: CoachSupportDeps,
             next_step,
             recent_teaching_signals[0] if recent_teaching_signals else "",
         ):
-            normalized = deps.language_aligned_context_text(candidate, response_language)
+            normalized = language_aligned_context_text(candidate, response_language)
             if normalized and normalized not in continuity_parts:
                 continuity_parts.append(normalized)
             if len(continuity_parts) >= 2:
@@ -930,7 +723,7 @@ def build_coach_context(deps: CoachSupportDeps,
         synthetic_due_reviews=synthetic_due_reviews,
         onboarding_scenario=bool(coaching_state and coaching_state.scenario == "onboarding"),
         resource_fresh_lane=resource_fresh_lane,
-        runtime=deps.runtime,
+        runtime=runtime,
     )
     relationship_stage = continuity_state["relationship_stage"]
     first_turn_priority = continuity_state["first_turn_priority"]
@@ -941,7 +734,7 @@ def build_coach_context(deps: CoachSupportDeps,
         and coaching_state
         and coaching_state.scenario == "onboarding"
     ):
-        first_look_next = deps.first_look_recommended_next_from_snapshot(snapshot)
+        first_look_next = first_look_recommended_next_from_snapshot(snapshot)
         if first_look_next:
             first_turn_priority = (
                 f"stay with the first-look next: {first_look_next}. "
@@ -1036,47 +829,47 @@ def build_coach_context(deps: CoachSupportDeps,
         ),
         "summary": summary,
         "next_step": next_step,
-        "decision": deps.language_aligned_context_text(
+        "decision": language_aligned_context_text(
             thread_decision or (coaching_state.decision if coaching_state else ""),
             response_language,
         ),
-        "blocker": deps.language_aligned_context_text(
+        "blocker": language_aligned_context_text(
             thread_blocker or (coaching_state.blocker if coaching_state else ""),
             response_language,
         ),
-        "teaching_note": deps.language_aligned_context_text(
+        "teaching_note": language_aligned_context_text(
             thread_teaching_note or (coaching_state.teaching_note if coaching_state else ""),
             response_language,
         ),
-        "confidence": deps.language_aligned_context_text(
+        "confidence": language_aligned_context_text(
             thread_confidence or (coaching_state.confidence if coaching_state else ""),
             response_language,
         ),
         "evidence": thread_evidence or (coaching_state.evidence if coaching_state else []),
         "next_step_hint": next_step_hint,
-        "encouragement": deps.language_aligned_context_text(
+        "encouragement": language_aligned_context_text(
             coaching_state.encouragement if coaching_state else "",
             response_language,
         ),
-        "intervention_strategy": deps.language_aligned_context_text(
+        "intervention_strategy": language_aligned_context_text(
             coaching_state.intervention_strategy if coaching_state else "",
             response_language,
         ),
-        "teaching_goal": deps.language_aligned_context_text(
+        "teaching_goal": language_aligned_context_text(
             coaching_state.teaching_goal if coaching_state else "",
             response_language,
         ),
-        "resume_thread": deps.language_aligned_context_text(
+        "resume_thread": language_aligned_context_text(
             coaching_state.resume_thread if coaching_state else "",
             response_language,
         ),
-        "support_strategy": deps.language_aligned_context_text(
+        "support_strategy": language_aligned_context_text(
             coaching_state.support_strategy if coaching_state else "",
             response_language,
         ),
         "current_focus": current_focus,
         "current_file_name": current_file_name or None,
-        "active_stage": deps.live_stage_object_label(
+        "active_stage": live_stage_object_label(
             snapshot.plan,
             snapshot=snapshot,
             stage=active_stage,
@@ -1105,33 +898,33 @@ def build_coach_context(deps: CoachSupportDeps,
         "coaching_adaptation": memory.coaching_adaptation.model_dump() if memory.coaching_adaptation else None,
         "affect_state": affect_state_payload,
         "tone_decision": tone_decision_payload,
-        "recent_wins": deps.language_aligned_context_list(recent_wins, response_language),
-        "weak_spots": deps.language_aligned_context_list(memory.weaknesses, response_language),
+        "recent_wins": language_aligned_context_list(recent_wins, response_language),
+        "weak_spots": language_aligned_context_list(memory.weaknesses, response_language),
         "coach_anchor": coach_anchor,
-        "top_weakness": deps.language_aligned_context_text(memory.top_weakness, response_language),
-        "lowest_mastery_concepts": deps.language_aligned_context_list(
+        "top_weakness": language_aligned_context_text(memory.top_weakness, response_language),
+        "lowest_mastery_concepts": language_aligned_context_list(
             memory.lowest_mastery_concepts,
             response_language,
         ),
         "review_rhythm": review_rhythm,
         "due_reviews": [] if suppress_review_signals else [item.model_dump() for item in memory.due_reviews],
         "due_review_count": 0 if suppress_review_signals else memory.due_review_count,
-        "pace_signal": deps.language_aligned_context_text(memory.pace_signal, response_language),
+        "pace_signal": language_aligned_context_text(memory.pace_signal, response_language),
         "memory_evidence": memory_evidence,
         "strategy_preference_summary": strategy_preference_summary,
         "recent_teaching_signals": recent_teaching_signals[:3],
         "continuity_summary": continuity_summary,
-        "teaching_observations": deps.language_aligned_context_list(
+        "teaching_observations": language_aligned_context_list(
             teaching_observations,
             response_language,
         ),
         "teaching_knowledge_catalog": memory.teaching_knowledge_catalog,
         "workspace_understanding": workspace_understanding,
-        "project_summary": deps.language_aligned_context_text(
+        "project_summary": language_aligned_context_text(
             workspace_understanding.get("repo_summary") if workspace_understanding else "",
             response_language,
         ),
-        "project_entry_points": deps.function_guidance_entry_points(
+        "project_entry_points": function_guidance_entry_points(
             workspace_understanding.get("entry_points", []) if workspace_understanding else [],
             scenario=coaching_scenario,
         ),
@@ -1142,35 +935,35 @@ def build_coach_context(deps: CoachSupportDeps,
         "project_training_opportunities": workspace_understanding.get("training_opportunities", [])
         if workspace_understanding
         else [],
-        "learner_name": deps.language_aligned_context_text(
+        "learner_name": language_aligned_context_text(
             memory.workspace.get("learner_name") if isinstance(memory.workspace, dict) else "",
             response_language,
         ),
-        "target_project": deps.language_aligned_context_text(
+        "target_project": language_aligned_context_text(
             memory.profile.target_project if memory.profile else "",
             response_language,
         ),
-        "preferred_stack": deps.language_aligned_context_text(
+        "preferred_stack": language_aligned_context_text(
             memory.workspace.get("preferred_stack") if isinstance(memory.workspace, dict) else "",
             response_language,
         ),
-        "preferred_rhythm": deps.language_aligned_context_text(
+        "preferred_rhythm": language_aligned_context_text(
             memory.workspace.get("preferred_rhythm") if isinstance(memory.workspace, dict) else "",
             response_language,
         ),
         "preferred_learning_mode": (
-            deps.language_aligned_context_text(
+            language_aligned_context_text(
                 memory.workspace.get("preferred_learning_mode") if isinstance(memory.workspace, dict) else "",
                 response_language,
             )
         ),
-        "onboarding_request": deps.language_aligned_context_text(
+        "onboarding_request": language_aligned_context_text(
             memory.workspace.get("onboarding_request") if isinstance(memory.workspace, dict) else "",
             response_language,
         ),
         "review_queue_summary": ""
         if suppress_review_signals
-        else deps.language_aligned_context_text(
+        else language_aligned_context_text(
             snapshot.review_queue_summary,
             response_language,
         ),
@@ -1202,8 +995,8 @@ def build_coach_context(deps: CoachSupportDeps,
             "active_task": persist_chrome["active_task"] or None,
             "due_review_count": 0 if suppress_review_signals else memory.due_review_count,
         },
-        "memory": deps.language_aligned_memory_payload(memory.model_dump(), response_language),
-        "coaching_state": deps.language_aligned_coaching_state_payload(
+        "memory": language_aligned_memory_payload(memory.model_dump(), response_language),
+        "coaching_state": language_aligned_coaching_state_payload(
             coaching_state.model_dump() if coaching_state else None,
             response_language,
         ),
@@ -1241,7 +1034,7 @@ def build_coach_context(deps: CoachSupportDeps,
         coach_context.update(resource_context)
     effective_focus = current_focus or summary
     if workspace_id and not minimal_context:
-        teaching_knowledge_fragments = deps.runtime.resource_service.top_knowledge_fragments(
+        teaching_knowledge_fragments = runtime.resource_service.top_knowledge_fragments(
             workspace_id,
             max_fragments=6,
         )
@@ -1254,7 +1047,7 @@ def build_coach_context(deps: CoachSupportDeps,
                 resolved_external_references,
                 resolved_curated_background_references,
                 resolved_recent_background_findings,
-            ) = deps.resolve_external_references(
+            ) = resolve_external_references(runtime, 
                 workspace_id=workspace_id,
                 resource_context=coach_context,
                 focus_area=effective_focus,
@@ -1292,7 +1085,7 @@ def build_coach_context(deps: CoachSupportDeps,
                 background_reference_summary_parts.append(summary_text)
         if background_reference_summary_parts:
             coach_context["background_reference_summary"] = "; ".join(background_reference_summary_parts)
-        recalled_coaching_memories = deps.runtime.memory_service.recalled_coaching_memories(
+        recalled_coaching_memories = runtime.memory_service.recalled_coaching_memories(
             workspace_id,
             scenario=coach_context.get("scenario"),
             focus_area=effective_focus,
@@ -1344,7 +1137,7 @@ def build_coach_context(deps: CoachSupportDeps,
     return apply_training_review_context(coach_context, memory, normalized_active_view)
 
 
-def resolve_coach_turn(deps: CoachSupportDeps, 
+def resolve_coach_turn(domain: DomainState, 
     *,
     state,
     profile: UserProfile,
@@ -1366,21 +1159,21 @@ def resolve_coach_turn(deps: CoachSupportDeps,
         )
         if feedback:
             kind, reply_message_id = feedback
-            deps.runtime.memory_service.record_user_feedback(
+            domain.runtime.memory_service.record_user_feedback(
                 workspace_id=state.workspace_id,
                 kind=kind,
                 message=request.message.strip()[:1000],
                 scenario="explanation_revision",
                 reply_message_id=reply_message_id,
             )
-    learner_signal = deps.infer_learner_signal(message, getattr(request, "current_file", None))
-    requested_scenario = force_scenario or deps.infer_coaching_scenario(
+    learner_signal = infer_learner_signal(message, getattr(request, "current_file", None))
+    requested_scenario = force_scenario or infer_coaching_scenario(
         request,
         current_task=current_task,
         evaluation_summary=current_evaluation.summary if current_evaluation else None,
     )
     scenario = requested_scenario
-    selected_resource_ids = deps.request_resource_ids(request)
+    selected_resource_ids = request_resource_ids(request)
     pedagogy_request = (
         request
         if isinstance(request, TurnRequest)
@@ -1396,11 +1189,11 @@ def resolve_coach_turn(deps: CoachSupportDeps,
             intent="coach",
         )
     )
-    state.snapshot.memory = deps.runtime.memory_service.snapshot(state.workspace_id)
+    state.snapshot.memory = turn_memory_snapshot(domain.runtime, state.workspace_id)
     state.snapshot.profile = profile
     completed_return = bool(
         current_evaluation is not None and current_evaluation.passed
-        and completed_return_feedback(deps.runtime, state.workspace_id, request)
+        and completed_return_feedback(domain.runtime, state.workspace_id, request)
     )
     if completed_return and current_evaluation is not None and current_evaluation.passed:
         current_evaluation = current_evaluation.model_copy(update={"next_step": localized_text(
@@ -1409,38 +1202,42 @@ def resolve_coach_turn(deps: CoachSupportDeps,
             request.response_language,
         )})
         state.snapshot.evaluation = current_evaluation
-    scenario = deps.inherit_active_thread_scenario_for_continuation(
+    scenario = inherit_active_thread_scenario_for_continuation(
         scenario,
         message=request.message,
         active_thread=state.snapshot.memory.active_thread,
     )
-    resource_context = deps.compose_resource_context(
+    resource_context = compose_resource_context(domain.runtime, 
         state.workspace_id,
         selected_resource_ids,
         message=request.message,
         resource_composer_intent=request.resource_composer_intent,
     )
     if pedagogy_request.current_file is not None or resource_context:
-        workspace_understanding = deps.runtime.pedagogy_service.build_workspace_understanding(
+        workspace_understanding = domain.runtime.pedagogy_service.build_workspace_understanding(
             request=pedagogy_request,
             memory_snapshot=state.snapshot.memory,
             resource_context=resource_context,
         )
         if workspace_understanding is not None:
-            deps.runtime.memory_service.save_workspace_understanding(
+            domain.runtime.memory_service.save_workspace_understanding(
                 state.workspace_id,
                 workspace_understanding,
             )
-            state.snapshot.memory = deps.runtime.memory_service.snapshot(state.workspace_id)
+            state.snapshot.memory = turn_memory_snapshot(
+                domain.runtime, state.workspace_id, refresh=True
+            )
     # One read projection for the turn. Goal/Profile/Memory/Mastery/Evidence/
     # Review come from the same workspace-scoped LearnerState, not from
     # separately re-derived snapshots inside the coach path.
     learner_state_projection = None
-    learner_state_service = getattr(deps.runtime, "learner_state_service", None)
+    learner_state_service = getattr(domain.runtime, "learner_state_service", None)
     if learner_state_service is not None:
         learner_state_projection = learner_state_service.snapshot(state.workspace_id)
-        if learner_state_projection.profile.value is not None:
-            profile = learner_state_projection.profile.value
+        if learner_state_projection is not None:
+            seed_turn_memory_snapshot(state.workspace_id, learner_state_projection.memory_snapshot)
+            if learner_state_projection.profile.value is not None:
+                profile = learner_state_projection.profile.value
     decision_memory = (
         learner_state_projection.memory_snapshot
         if learner_state_projection is not None
@@ -1452,13 +1249,12 @@ def resolve_coach_turn(deps: CoachSupportDeps,
         and isinstance(learner_state_projection.mastery.value.get("dimensions"), dict)
         else None
     )
-    pedagogy_learner_state_raw = deps.runtime.pedagogy_service.infer_learner_state(
+    pedagogy_learner_state_raw = domain.runtime.pedagogy_service.infer_learner_state(
         request=pedagogy_request,
         profile=profile,
         memory_snapshot=decision_memory,
     )
-    modeled_learner_state = deps.model_learner_state(pedagogy_learner_state_raw)
-    modeled_affect_state = AffectState()
+    modeled_learner_state = model_learner_state(pedagogy_learner_state_raw)
     memory_workspace_payload = (
         decision_memory.workspace
         if isinstance(getattr(decision_memory, "workspace", None), dict)
@@ -1476,7 +1272,7 @@ def resolve_coach_turn(deps: CoachSupportDeps,
         message=request.message,
     )
     if review_budget.message_refusal and review_budget.total_due > 0:
-        deps.runtime.memory_service.record_review_refusal(
+        domain.runtime.memory_service.record_review_refusal(
             state.workspace_id,
             reason=review_budget.message_refusal,
             session_id=intervention_session_id,
@@ -1488,12 +1284,12 @@ def resolve_coach_turn(deps: CoachSupportDeps,
         and isinstance(memory_workspace_payload, dict)
         and memory_workspace_payload.get("active_closed_book")
     )
-    pedagogy_decision_raw = deps.runtime.pedagogy_service.decide_teaching(
+    pedagogy_decision_raw = domain.runtime.pedagogy_service.decide_teaching(
         request=pedagogy_request,
         learner_state=pedagogy_learner_state_raw,
         profile=profile,
         memory_snapshot=decision_memory,
-        affect_state=modeled_affect_state,
+        affect_state=None,
         skill_projection=(
             projection_mastery
             if projection_mastery is not None
@@ -1511,13 +1307,13 @@ def resolve_coach_turn(deps: CoachSupportDeps,
         active_closed_book=active_closed_book,
     )
     if getattr(pedagogy_decision_raw, "turn_may_interrupt", False):
-        deps.runtime.memory_service.record_review_offer(
+        domain.runtime.memory_service.record_review_offer(
             state.workspace_id,
             session_id=intervention_session_id,
             now=intervention_now,
         )
     elif not (review_budget.message_refusal and review_budget.total_due > 0):
-        deps.runtime.memory_service.mark_workspace_active(
+        domain.runtime.memory_service.mark_workspace_active(
             state.workspace_id,
             now=intervention_now,
         )
@@ -1535,7 +1331,7 @@ def resolve_coach_turn(deps: CoachSupportDeps,
         or str(request_focus_area or "").strip()
         or str(message or "").strip()
     )
-    context_tier = deps._resolve_context_tier(request)
+    context_tier = _resolve_context_tier(request)
     if context_tier == "minimal":
         # Pure Q&A: skip resource/knowledge retrieval entirely. The turn
         # answers from the model plus the recent conversation.
@@ -1547,42 +1343,27 @@ def resolve_coach_turn(deps: CoachSupportDeps,
             resolved_external_references,
             resolved_curated_background_references,
             resolved_recent_background_findings,
-        ) = deps.resolve_external_references(
+        ) = resolve_external_references(domain.runtime, 
             workspace_id=state.workspace_id,
             resource_context=resource_context,
             focus_area=focus_area_hint,
             limit=4,
         )
-    pedagogy_artifacts_raw = deps.runtime.pedagogy_service.build_artifacts(
+    pedagogy_artifacts_raw = domain.runtime.pedagogy_service.build_artifacts(
         request=pedagogy_request,
         learner_state=pedagogy_learner_state_raw,
         decision=pedagogy_decision_raw,
         profile=profile,
         memory_snapshot=decision_memory,
-        affect_state=modeled_affect_state,
+        affect_state=None,
         external_references=resolved_external_references,
     )
-    modeled_teaching_decision = deps.model_teaching_decision(pedagogy_decision_raw)
-    modeled_tone_decision = ToneDecision()
+    modeled_teaching_decision = model_teaching_decision(pedagogy_decision_raw)
     pedagogy_payload = pedagogy_artifacts_raw.to_payload()
-    modeled_adaptation_guide = deps.model_project_adaptation_guide(
-        pedagogy_payload.get("project_adaptation_guide") or pedagogy_payload.get("adaptation_guide")
-    )
-    modeled_project_sources = deps.model_project_sources(pedagogy_payload.get("project_sources"))
-    modeled_principle_notes = deps.model_principle_notes(
-        pedagogy_payload.get("principle_notes") or pedagogy_payload.get("principle_note")
-    )
-    deps.apply_pedagogy_snapshot(
+    apply_pedagogy_snapshot(
         snapshot=state.snapshot,
         learner_state=modeled_learner_state,
         teaching_decision=modeled_teaching_decision,
-        affect_state=modeled_affect_state,
-        tone_decision=modeled_tone_decision,
-        implementation_guide=deps.model_implementation_guide(pedagogy_payload.get("implementation_guide")),
-        project_ideas=deps.model_project_ideas(pedagogy_payload.get("project_ideas")),
-        project_adaptation_guide=modeled_adaptation_guide,
-        project_sources=modeled_project_sources,
-        principle_notes=modeled_principle_notes,
         selected_teaching_assets=[
             TeachingKnowledgeAsset.model_validate(item)
             for item in pedagogy_payload.get("selected_teaching_assets", [])
@@ -1590,20 +1371,17 @@ def resolve_coach_turn(deps: CoachSupportDeps,
         ]
         if isinstance(pedagogy_payload.get("selected_teaching_assets"), list)
         else None,
-        exercise_prompt=pedagogy_payload.get("exercise_prompt")
-        if isinstance(pedagogy_payload.get("exercise_prompt"), dict)
-        else None,
     )
-    deps.runtime.memory_service.persist_turn_context_pressure(
+    domain.runtime.memory_service.persist_turn_context_pressure(
         state.workspace_id,
         current_task=current_task or state.snapshot.current_task,
-        affect_state=modeled_affect_state,
+        affect_state=None,
         learner_state=modeled_learner_state,
         teaching_decision=modeled_teaching_decision,
-        tone_decision=modeled_tone_decision,
-        adaptation_guide=modeled_adaptation_guide,
-        project_sources=modeled_project_sources,
-        principle_notes=modeled_principle_notes,
+        tone_decision=None,
+        adaptation_guide=None,
+        project_sources=None,
+        principle_notes=None,
         coach_focus={
             "current_focus": getattr(state.snapshot.memory, "current_focus", "")
             if state.snapshot.memory
@@ -1620,10 +1398,10 @@ def resolve_coach_turn(deps: CoachSupportDeps,
     )
     # High urgency (affect) is persisted above; refresh so invent gates and
     # hint-only chips see task_urgency without waiting for weekly_hours/tight budget.
-    state.snapshot.memory = deps.runtime.memory_service.snapshot(state.workspace_id)
+    state.snapshot.memory = turn_memory_snapshot(domain.runtime, state.workspace_id, refresh=True)
     if modeled_learner_state and modeled_learner_state.learner_signal:
         learner_signal = modeled_learner_state.learner_signal
-    if deps.infer_learner_signal(message, getattr(request, "current_file", None)) == "blocked":
+    if infer_learner_signal(message, getattr(request, "current_file", None)) == "blocked":
         learner_signal = "blocked"
     if modeled_teaching_decision:
         raw_scenario_value = getattr(
@@ -1665,18 +1443,18 @@ def resolve_coach_turn(deps: CoachSupportDeps,
             and resource_context
         ):
             mapped_scenario = "principle"
-        scenario = force_scenario or deps.preserve_requested_domain_scenario(
+        scenario = force_scenario or preserve_requested_domain_scenario(
             requested_scenario=requested_scenario,
             decided_scenario=mapped_scenario,
         )
-    scenario = deps.inherit_active_thread_scenario_for_continuation(
+    scenario = inherit_active_thread_scenario_for_continuation(
         scenario,
         message=request.message,
         active_thread=state.snapshot.memory.active_thread,
     )
     if (
         (
-            deps.should_remap_task_intent_without_live_plan(
+            should_remap_task_intent_without_live_plan(domain.runtime, 
                 state.workspace_id,
                 message=request.message,
                 snapshot=state.snapshot,
@@ -1696,8 +1474,8 @@ def resolve_coach_turn(deps: CoachSupportDeps,
         }
         and (
             not force_scenario
-            or deps.closed_loop_return_blocks_task_mint(state.workspace_id)
-            or not deps.runtime.provider_connection_verified(coaching_service)
+            or closed_loop_return_blocks_task_mint(domain.runtime, state.workspace_id)
+            or not domain.runtime.provider_connection_verified(coaching_service)
         )
     ):
         # The gate controls artifacts/tasks; non-minting domain lanes (plan,
@@ -1708,7 +1486,7 @@ def resolve_coach_turn(deps: CoachSupportDeps,
         # general coaching lane.
         if scenario in {"task", "next_task"}:
             scenario = "general"
-    deps.hydrate_snapshot(state.snapshot,
+    hydrate_snapshot(domain, state.snapshot,
         response_language=request.response_language,
         answer_mode=request.answer_mode or profile.answer_policy,
         scenario=scenario,
@@ -1720,7 +1498,7 @@ def resolve_coach_turn(deps: CoachSupportDeps,
         session_workspace_id=state.workspace_id,
     )
     memory = state.snapshot.memory
-    coach_context = deps.build_coach_context(
+    coach_context = build_coach_context(domain.runtime, 
         state.snapshot,
         resource_context,
         response_language=request.response_language,
@@ -1750,7 +1528,7 @@ def resolve_coach_turn(deps: CoachSupportDeps,
     _stamp_library_sandbox_work(coach_context, request)
     streak_start = trailing_unproductive_streak_start(state.snapshot.messages)
     ledger_attempt, ledger_review = recent_ledger_learning_output(
-        getattr(deps.runtime, "event_ledger", None),
+        getattr(domain.runtime, "event_ledger", None),
         workspace_id=state.workspace_id,
         since=streak_start,
     )
@@ -1781,7 +1559,7 @@ def resolve_coach_turn(deps: CoachSupportDeps,
     live_diagnostics = list(raw_diagnostics or []) if raw_cf is not None else []
     if live_diagnostics:
         recorded_weaknesses: list[Any] = (
-            deps.runtime.memory_service.weakness_records(state.workspace_id)
+            domain.runtime.memory_service.weakness_records(state.workspace_id)
             or list(getattr(memory, "weaknesses", None) or [])
         )
         diagnostic_hit = match_diagnostic_to_weakness(live_diagnostics, recorded_weaknesses)
@@ -1791,7 +1569,7 @@ def resolve_coach_turn(deps: CoachSupportDeps,
                 "concept": hint_concept,
                 "diagnostic": hint_diag[:160],
             }
-    if deps.pressure_without_live_object_blocks_mint(
+    if pressure_without_live_object_blocks_mint(domain.runtime, 
         state.workspace_id,
         snapshot=state.snapshot,
         current_task=current_task or state.snapshot.current_task,
@@ -1802,7 +1580,7 @@ def resolve_coach_turn(deps: CoachSupportDeps,
         # Chat "create a card" is not the mint path; POST /plan/generate and
         # /training/generate-card remain the explicit leftover binders.
         coach_context["pressure_blocks_live_object_mint"] = True
-    if deps.streak_without_live_object_blocks_mint(
+    if streak_without_live_object_blocks_mint(domain.runtime, 
         state.workspace_id,
         snapshot=state.snapshot,
         current_task=current_task or state.snapshot.current_task,
@@ -1811,10 +1589,10 @@ def resolve_coach_turn(deps: CoachSupportDeps,
         # Consecutive fail/success without a live object: adapt pace only.
         # Fail-closed like evidence_controls — do not invent TaskSpec/card.
         coach_context["streak_blocks_live_object_mint"] = True
-    if deps.live_formal_plan_for_explicit_task_next(state.workspace_id) is not None:
+    if live_formal_plan_for_explicit_task_next(domain.runtime, state.workspace_id) is not None:
         # ReAct specify_task / next_task may mint only for this live identity.
         coach_context["live_formal_plan_for_task_mint"] = True
-    if deps.closed_loop_return_blocks_task_mint(state.workspace_id):
+    if closed_loop_return_blocks_task_mint(domain.runtime, state.workspace_id):
         # Live plan + completed/verified Return: host/webview fail-closed mint chips.
         # Explicit POST /task/next and /task/specify remain the mint paths.
         coach_context["closed_loop_return_blocks_task_mint"] = True
@@ -1822,18 +1600,18 @@ def resolve_coach_turn(deps: CoachSupportDeps,
     # Fail-closed: Direct API resourceOrganizationConfirmed without a prior
     # organize_resources proposal for this workspace must not stamp.
     if getattr(request, "resource_organization_confirmed", False) is True:
-        pending = getattr(deps.runtime, "resource_organization_pending", None)
+        pending = getattr(domain.runtime, "resource_organization_pending", None)
         if isinstance(pending, dict) and state.workspace_id in pending:
             coach_context["resource_organization_confirmed"] = True
-    suggested_actions = deps.honest_suggested_actions_without_live_object(
-        deps.structured_suggested_actions(
-            deps.coach_suggested_actions(request.response_language,
+    suggested_actions = honest_suggested_actions_without_live_object(domain, 
+        structured_suggested_actions(domain, 
+            coach_suggested_actions(domain.runtime, request.response_language,
                 scenario=scenario,
                 snapshot=state.snapshot,
             ),
             response_language=request.response_language,
             scenario=scenario,
-            focus_area=deps.stateful_focus_area(
+            focus_area=stateful_focus_area(
                 current_task,
                 current_plan,
                 current_evaluation,
@@ -1849,7 +1627,7 @@ def resolve_coach_turn(deps: CoachSupportDeps,
         message=request.message,
         scenario=scenario,
     )
-    artifacts = deps.build_coaching_artifacts(scenario=scenario,
+    artifacts = build_coaching_artifacts(domain.runtime, scenario=scenario,
         response_language=request.response_language,
         coaching_state=state.snapshot.coaching_state,
         memory=memory,
@@ -1862,7 +1640,7 @@ def resolve_coach_turn(deps: CoachSupportDeps,
         completed_return=completed_return,
         active_view=request.active_view,
     )
-    if active_training_review(memory, deps.normalize_active_view_name(request.active_view)) is not None:
+    if active_training_review(memory, normalize_active_view_name(request.active_view)) is not None:
         suggested_actions = []
     return {
         "scenario": scenario,
@@ -1870,7 +1648,7 @@ def resolve_coach_turn(deps: CoachSupportDeps,
         "coach_context": coach_context,
         "suggested_actions": suggested_actions,
         "artifacts": artifacts,
-        "coach_turn": deps.build_turn_summary(
+        "coach_turn": build_turn_summary(domain.runtime, 
             snapshot=state.snapshot,
             scenario=scenario,
             learner_signal=learner_signal,

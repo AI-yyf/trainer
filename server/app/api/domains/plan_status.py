@@ -1,11 +1,9 @@
-"""Coach turn helpers moved out of build_router (§五十二 extraction).
-
-The helpers share one dependency bundle (``CoachSupportDeps``) assembled by
-``build_router``. Keeping the bundle explicit makes the closure graph visible
-instead of hiding 45 names inside a 25k-line function.
-"""
+"""Consolidated `plan_status` domain helpers."""
 
 from __future__ import annotations
+
+import logging
+from typing import TYPE_CHECKING
 
 from ...core.models import (
     UserProfile,
@@ -32,16 +30,87 @@ from ...core.workspace_snapshot_overlay import (
 from .._helpers import (
     localized_text,
 )
-from ..router_support import (
-    _request_is_plan_agent_turn as _request_is_plan_agent_turn,
+from ..coach_text_sanitizer import (
+    strip_visible_next_step_prefix,
 )
-from ..router_support import (
-    reset_provider_scheme_cache as reset_provider_scheme_cache,
+from .common import (
+    active_plan_stage,
+    build_resume_thread_text,
+    first_look_recommended_next_from_snapshot,
+    localized_actions,
+    localized_agent_tool_label,
+    structured_plan_progress_signal,
 )
-from .types_and_deps import CoachSupportDeps
+from .turn_summary import build_next_step_hint
+from .workspace import leftover_runtime_for_workspace
+
+if TYPE_CHECKING:
+    from ..runtime import TrainerRuntime
+
+logger = logging.getLogger(__name__)
+
+def attach_plan_runtime_status(runtime: TrainerRuntime, 
+    *,
+    workspace_id: str,
+    snapshot: WorkbenchSnapshot,
+    response_language: str | None,
+    profile: UserProfile | None,
+    coach_turn: dict[str, object] | None = None,
+    agent_meta: dict[str, object] | None = None,
+) -> dict[str, object]:
+    previous = (
+        snapshot.plan_runtime_status
+        if isinstance(snapshot.plan_runtime_status, dict)
+        else {}
+    )
+    built = build_plan_runtime_status(runtime,
+        workspace_id=workspace_id,
+        snapshot=snapshot,
+        response_language=response_language,
+        profile=profile,
+        coach_turn=coach_turn,
+        agent_meta=agent_meta,
+    )
+    # Preserve explainable verify advance across hydrate rebuilds.
+    prior_advance = previous.get("verify_plan_advance")
+    if isinstance(prior_advance, dict) and prior_advance:
+        built["verify_plan_advance"] = dict(prior_advance)
+    elif (
+        isinstance(built.get("verify_plan_advance"), dict)
+        and built.get("verify_plan_advance")
+    ):
+        pass
+    # Refresh rebuilds plan_runtime_status; keep leftover-not-live recovered stamp
+    # (or re-evaluate) so /session/message + /turn (+ streams) still surface them.
+    # Same drop risk as pressure_blocks_live_object_mint on coach_context refresh.
+    leftover_plan, leftover_runtime = leftover_runtime_for_workspace(runtime, workspace_id)
+    leftover_runtime = leftover_runtime if isinstance(leftover_runtime, dict) else {}
+    live_for_attach = bool(leftover_runtime) and leftover_formal_plan_is_live_for_fill(
+        plan=snapshot.plan or leftover_plan,
+        runtime=leftover_runtime,
+        existing=leftover_runtime,
+    )
+    if leftover_plan is not None and not live_for_attach:
+        built["recovered"] = True
+        leftover_id = str(
+            getattr(leftover_plan, "id", "")
+            or getattr(leftover_plan, "plan_id", "")
+            or ""
+        ).strip()
+        status_plan_id = str(built.get("plan_id") or built.get("planId") or "").strip()
+        if leftover_id and status_plan_id == leftover_id:
+            built["plan_id"] = None
+            built.pop("planId", None)
+    elif (
+        previous.get("recovered") is True
+        and not live_for_attach
+        and snapshot.plan is None
+    ):
+        built["recovered"] = True
+    return built
 
 
-def coach_suggested_actions(deps: CoachSupportDeps,
+def coach_suggested_actions(runtime: TrainerRuntime,
     response_language: str | None,
     *,
     scenario: str = "general",
@@ -96,7 +165,7 @@ def coach_suggested_actions(deps: CoachSupportDeps,
         chip_workspace_id = str(getattr(snapshot, "workspace_id", "") or "").strip()
     live_card = bool(
         chip_workspace_id
-        and deps.runtime.memory_service.live_selected_training_card_id(chip_workspace_id)
+        and runtime.memory_service.live_selected_training_card_id(chip_workspace_id)
     )
     if streak_adapts_without_inventing_live_objects(
         failure_streak=failure_streak,
@@ -106,7 +175,7 @@ def coach_suggested_actions(deps: CoachSupportDeps,
         live_card=live_card,
     ):
         if failure_streak >= 2:
-            labels = deps.localized_actions(
+            labels = localized_actions(
                 response_language,
                 [
                     "Give me a smaller hint for this blocked slice",
@@ -124,7 +193,7 @@ def coach_suggested_actions(deps: CoachSupportDeps,
                 action(labels[1], "review"),
                 action(labels[2], "hint"),
             ]
-        labels = deps.localized_actions(
+        labels = localized_actions(
             response_language,
             [
                 "Ask a harder question on this same slice",
@@ -223,7 +292,7 @@ def coach_suggested_actions(deps: CoachSupportDeps,
         live_task=live_task,
         live_card=live_card,
     ):
-        labels = deps.localized_actions(
+        labels = localized_actions(
             response_language,
             [
                 "Give me a smaller hint for this short session",
@@ -252,7 +321,7 @@ def coach_suggested_actions(deps: CoachSupportDeps,
             ).strip()
         )
         if not has_live_evaluation:
-            labels = deps.localized_actions(
+            labels = localized_actions(
                 response_language,
                 [
                     "Name the failing path from current evidence",
@@ -270,7 +339,7 @@ def coach_suggested_actions(deps: CoachSupportDeps,
                 action(labels[1], "hint"),
                 action(labels[2], "hint"),
             ]
-        labels = deps.localized_actions(
+        labels = localized_actions(
             response_language,
             [
                 "Review the top fix first",
@@ -289,7 +358,7 @@ def coach_suggested_actions(deps: CoachSupportDeps,
             action(labels[2], "retry_review"),
         ]
     if scenario == "debug_loop":
-        labels = deps.localized_actions(
+        labels = localized_actions(
             response_language,
             [
                 "Name the first pause point from current evidence",
@@ -309,7 +378,7 @@ def coach_suggested_actions(deps: CoachSupportDeps,
         ]
     if scenario == "onboarding" or (
         scenario == "general"
-        and deps.first_look_recommended_next_from_snapshot(snapshot)
+        and first_look_recommended_next_from_snapshot(snapshot)
         and not (
             snapshot is not None
             and snapshot.current_task is not None
@@ -320,10 +389,10 @@ def coach_suggested_actions(deps: CoachSupportDeps,
             ).strip()
         )
     ):
-        first_look_next = deps.first_look_recommended_next_from_snapshot(snapshot)
+        first_look_next = first_look_recommended_next_from_snapshot(snapshot)
         compact_next = first_look_next[:72].rstrip()
         if compact_next:
-            labels = deps.localized_actions(
+            labels = localized_actions(
                 response_language,
                 [
                     "Continue from this first look",
@@ -337,7 +406,7 @@ def coach_suggested_actions(deps: CoachSupportDeps,
                 ],
             )
         else:
-            labels = deps.localized_actions(
+            labels = localized_actions(
                 response_language,
                 [
                     "Continue understanding this workspace",
@@ -356,7 +425,7 @@ def coach_suggested_actions(deps: CoachSupportDeps,
             action(labels[2], "hint"),
         ]
     if scenario == "plan":
-        labels = deps.localized_actions(
+        labels = localized_actions(
             response_language,
             [
                 "Plan today's steps around this stage",
@@ -375,7 +444,7 @@ def coach_suggested_actions(deps: CoachSupportDeps,
             action(labels[2], "plan"),
         ]
     if scenario == "task":
-        labels = deps.localized_actions(
+        labels = localized_actions(
             response_language,
             [
                 "Start the first implementation slice",
@@ -394,7 +463,7 @@ def coach_suggested_actions(deps: CoachSupportDeps,
             action(labels[2], "review"),
         ]
     if scenario == "next_task":
-        labels = deps.localized_actions(
+        labels = localized_actions(
             response_language,
             [
                 "Start this next task with one thin slice",
@@ -413,7 +482,7 @@ def coach_suggested_actions(deps: CoachSupportDeps,
             action(labels[2], "next_task"),
         ]
     if scenario == "idea_implementation":
-        labels = deps.localized_actions(
+        labels = localized_actions(
             response_language,
             [
                 "Plan the first patch around this idea",
@@ -432,7 +501,7 @@ def coach_suggested_actions(deps: CoachSupportDeps,
             action(labels[2], "review"),
         ]
     if scenario == "project_adaptation":
-        labels = deps.localized_actions(
+        labels = localized_actions(
             response_language,
             [
                 "Plan the first adaptation boundary",
@@ -451,7 +520,7 @@ def coach_suggested_actions(deps: CoachSupportDeps,
             action(labels[2], "review"),
         ]
     if scenario == "project_sourcing":
-        labels = deps.localized_actions(
+        labels = localized_actions(
             response_language,
             [
                 "Give me the best outside project to start with",
@@ -479,7 +548,7 @@ def coach_suggested_actions(deps: CoachSupportDeps,
                 or ""
             ).strip()
         )
-        labels = deps.localized_actions(
+        labels = localized_actions(
             response_language,
             [
                 "Point me to the exact code boundary",
@@ -503,7 +572,7 @@ def coach_suggested_actions(deps: CoachSupportDeps,
             action(labels[1], "hint"),
             action(labels[2], "review"),
         ]
-    labels = deps.localized_actions(
+    labels = localized_actions(
         response_language,
         [
             "Plan the next step around the current focus",
@@ -523,7 +592,7 @@ def coach_suggested_actions(deps: CoachSupportDeps,
     ]
 
 
-def build_coach_visible_status(deps: CoachSupportDeps,
+def build_coach_visible_status(
     agent_meta: dict[str, object] | None,
     *,
     response_language: str | None,
@@ -584,7 +653,7 @@ def build_coach_visible_status(deps: CoachSupportDeps,
     stop_reason = str(agent_meta.get("stop_reason") or "").strip()
     fell_back = bool(agent_meta.get("fell_back"))
     agent_summary = str(agent_meta.get("summary") or "").strip()
-    agent_next_step = deps.strip_visible_next_step_prefix(agent_meta.get("next_step") or "")
+    agent_next_step = strip_visible_next_step_prefix(agent_meta.get("next_step") or "")
     agent_decision = str(agent_meta.get("decision") or "").strip()
     agent_blocker = str(agent_meta.get("blocker") or "").strip()
     agent_teaching_note = str(
@@ -736,7 +805,7 @@ def build_coach_visible_status(deps: CoachSupportDeps,
         display_kind = "practice_verification"
         passed = bool(practice_verification_result.get("passed"))
         verification_summary = str(practice_verification_result.get("summary") or "").strip()
-        verification_next_step = deps.strip_visible_next_step_prefix(
+        verification_next_step = strip_visible_next_step_prefix(
             practice_verification_result.get("next_step") or ""
         )
         status = "done" if passed else "degraded"
@@ -792,7 +861,7 @@ def build_coach_visible_status(deps: CoachSupportDeps,
                 "先修好 provider 链路，再原样重发这一轮。",
                 response_language,
             )
-        resume_thread = deps.build_resume_thread_text(
+        resume_thread = build_resume_thread_text(
             summary,
             next_step,
             response_language=response_language,
@@ -811,7 +880,7 @@ def build_coach_visible_status(deps: CoachSupportDeps,
                 "重新发起这一轮，并要求给出可见结论。",
                 response_language,
             )
-        resume_thread = deps.build_resume_thread_text(
+        resume_thread = build_resume_thread_text(
             summary,
             next_step,
             response_language=response_language,
@@ -835,14 +904,14 @@ def build_coach_visible_status(deps: CoachSupportDeps,
                 f"先换一个证据来源，再判断 {tool_path or '这条路径'} 是否仍然合适。",
                 response_language,
             )
-        resume_thread = deps.build_resume_thread_text(
+        resume_thread = build_resume_thread_text(
             summary,
             next_step,
             response_language=response_language,
         )
     if not detail and unique_tool_names:
         tool_labels = [
-            deps.localized_agent_tool_label(tool_name, response_language)
+            localized_agent_tool_label(tool_name, response_language)
             for tool_name in unique_tool_names[:4]
         ]
         detail = localized_text(
@@ -888,7 +957,7 @@ def build_coach_visible_status(deps: CoachSupportDeps,
     return status_part
 
 
-def build_plan_runtime_status(deps: CoachSupportDeps,
+def build_plan_runtime_status(runtime: TrainerRuntime,
     *,
     workspace_id: str,
     snapshot: WorkbenchSnapshot,
@@ -897,7 +966,7 @@ def build_plan_runtime_status(deps: CoachSupportDeps,
     coach_turn: dict[str, object] | None = None,
     agent_meta: dict[str, object] | None = None,
 ) -> dict[str, object]:
-    active_stage = deps.active_plan_stage(snapshot.plan)
+    active_stage = active_plan_stage(snapshot.plan)
     due_reviews = snapshot.memory.due_reviews[:3]
     workspace = snapshot.memory.workspace if isinstance(snapshot.memory.workspace, dict) else {}
     recovered_status = plan_runtime_status_from_recovery(
@@ -989,7 +1058,7 @@ def build_plan_runtime_status(deps: CoachSupportDeps,
     verify_method = list(leftover_fields["verify_method"])
     blocked_reason = leftover_fields["blocked_reason"]
     next_after_current = leftover_fields["next_after_current"]
-    structured_signal = deps.structured_plan_progress_signal(
+    structured_signal = structured_plan_progress_signal(
         snapshot=snapshot,
         coach_turn=coach_turn,
     )
@@ -1073,7 +1142,7 @@ def build_plan_runtime_status(deps: CoachSupportDeps,
         live_stage_id = str(recovered_status.get("current_stage_id") or "").strip() or None
     else:
         live_stage_id = None
-    next_step_hint = deps.build_next_step_hint(
+    next_step_hint = build_next_step_hint(runtime, 
         snapshot=snapshot,
         response_language=response_language,
         current_step=current_step or next_action,

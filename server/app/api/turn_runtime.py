@@ -23,6 +23,20 @@ from ._singleflight import (
     fail_session_request_singleflight,
     publish_session_request_singleflight,
 )
+from .domains.provider_recovery import (
+    build_coaching_service,
+    ensure_coach_provider_ready,
+)
+from .domains.stream_ops import (
+    attach_operation_reliability,
+    completion_stream_delta,
+    sse_complete_frame,
+    stream_status_event,
+)
+from .provider_payload import (
+    provider_api_key_from_payload,
+    provider_config_from_payload,
+)
 from .router_support import _attach_requested_workspace_files
 from .routes.core_shared import (
     _build_stream_timings,
@@ -99,8 +113,8 @@ class TurnRuntime:
         coaching_service: ProviderService | None
         if prefer_session_provider:
             coaching_service = self.runtime.provider_service
-            override_config = self.core.domain.provider_config_from_payload(payload)
-            api_key_override = self.core.domain.provider_api_key_from_payload(payload)
+            override_config = provider_config_from_payload(payload)
+            api_key_override = provider_api_key_from_payload(payload)
             if override_config is not None or api_key_override is not None:
                 coaching_service = self.runtime.provider_service_for(
                     override_config,
@@ -111,11 +125,11 @@ class TurnRuntime:
             ) is not None:
                 coaching_service = workspace_service
         else:
-            coaching_service = self.core.domain.build_coaching_service(payload)
+            coaching_service = build_coaching_service(self.runtime, payload)
         if coaching_service is not None:
             self.runtime.adopt_request_provider_evidence(request, coaching_service)
         if ensure_ready:
-            self.core.domain.ensure_coach_provider_ready(
+            ensure_coach_provider_ready(
                 coaching_service,
                 response_language=getattr(request, "response_language", None),
             )
@@ -251,7 +265,7 @@ class TurnRuntime:
         """Emit failed -> acked and publish failure complete so request_id cannot remint."""
         st.stream_failed = True
         st.aborted = True
-        failure_payload: dict[str, object] = core.domain.attach_operation_reliability(
+        failure_payload: dict[str, object] = attach_operation_reliability(
             {},
             phase="acked",
             outcome="failure",
@@ -260,14 +274,15 @@ class TurnRuntime:
         if request_id and not st.stream_singleflight_published:
             failure_payload = publish_fn(failure_payload)
             st.stream_singleflight_published = True
-        yield core.domain.stream_status_event("failed", stream_id)
+        yield stream_status_event("failed", stream_id)
         if error_detail is not None:
             yield (
                 "event: error\n"
                 f"data: {json.dumps({'error': error_detail, 'stream_id': stream_id, 'terminal': True})}\n\n"
             )
-        yield core.domain.stream_status_event("acked", stream_id)
-        yield core.domain.sse_complete_frame(
+        yield stream_status_event("acked", stream_id)
+        yield sse_complete_frame(
+            core.domain,
             tokens=st.token_count,
             response_data=failure_payload,
             stream_id=stream_id,
@@ -297,7 +312,7 @@ class TurnRuntime:
             ):
                 yield closed_frame
             return
-        yield core.domain.stream_status_event("cancelled", stream_id)
+        yield stream_status_event("cancelled", stream_id)
 
     async def build_singleflight_waiter_stream(
         self,
@@ -330,7 +345,8 @@ class TurnRuntime:
                 request_key=request_key,
                 cached_response=shared_payload,
             )
-            yield self.core.domain.sse_complete_frame(
+            yield sse_complete_frame(
+                self.core.domain,
                 tokens=0,
                 response_data=stamped,
                 stream_id=stream_id,
@@ -340,7 +356,7 @@ class TurnRuntime:
             raise
         except Exception as exc:
             logger.debug("Suppressed exception in turn_runtime: %s", exc)
-            failure_payload = self.core.domain.attach_operation_reliability(
+            failure_payload = attach_operation_reliability(
                 {},
                 phase="acked",
                 outcome="failure",
@@ -355,8 +371,8 @@ class TurnRuntime:
                 request_key=request_key,
                 cached_response=failure_payload,
             )
-            yield self.core.domain.stream_status_event("failed", stream_id)
-            yield self.core.domain.stream_status_event("acked", stream_id)
+            yield stream_status_event("failed", stream_id)
+            yield stream_status_event("acked", stream_id)
             redacted = redact_provider_error(
                 exc,
                 api_key=getattr(coaching_service, "_api_key", None),
@@ -365,7 +381,8 @@ class TurnRuntime:
                 "event: error\n"
                 f"data: {json.dumps({'error': redacted, 'stream_id': stream_id, 'terminal': True})}\n\n"
             )
-            yield self.core.domain.sse_complete_frame(
+            yield sse_complete_frame(
+                self.core.domain,
                 tokens=0,
                 response_data=stamped,
                 stream_id=stream_id,
@@ -400,7 +417,7 @@ class TurnRuntime:
             if isinstance(reply_record, dict)
             else ""
         )
-        visible_delta = self.core.domain.completion_stream_delta(
+        visible_delta = completion_stream_delta(
             st.streamed_reply_content,
             visible_content,
         )
@@ -424,10 +441,10 @@ class TurnRuntime:
 
         if await stream_cancelled():
             if not self.core.domain.stream_cancellation_requested(stream_id):
-                yield self.core.domain.stream_status_event("cancelled", stream_id)
+                yield stream_status_event("cancelled", stream_id)
                 return
             st.stream_failed = True
-            response_data = self.core.domain.attach_operation_reliability(
+            response_data = attach_operation_reliability(
                 response_data,
                 phase="acked",
                 outcome="failure",
@@ -435,9 +452,10 @@ class TurnRuntime:
             )
             response_data = publish_fn(response_data)
             st.stream_singleflight_published = True
-            yield self.core.domain.stream_status_event("failed", stream_id)
-            yield self.core.domain.stream_status_event("acked", stream_id)
-            yield self.core.domain.sse_complete_frame(
+            yield stream_status_event("failed", stream_id)
+            yield stream_status_event("acked", stream_id)
+            yield sse_complete_frame(
+                self.core.domain,
                 tokens=st.token_count,
                 response_data=response_data,
                 stream_id=stream_id,
@@ -491,7 +509,8 @@ class TurnRuntime:
         )
         response_data = publish_fn(response_data)
         st.stream_singleflight_published = True
-        yield self.core.domain.sse_complete_frame(
+        yield sse_complete_frame(
+            self.core.domain,
             tokens=st.token_count,
             response_data=response_data,
             stream_id=stream_id,

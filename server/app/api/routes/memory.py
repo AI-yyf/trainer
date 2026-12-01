@@ -19,8 +19,11 @@ from ...core.models import (
 )
 from ...learner_state import collect_unified_evidence
 from ...memory.proactive_budget import decide_proactive_timing, evaluate_proactive_opportunity
+from ..domains.session_snapshot import current_snapshot
+from ..domains.state import DomainState, turn_memory_snapshot
+from ..domains.training import effective_response_language
+from ..domains.workspace import current_workspace_id, refresh_workspace_sessions
 from ..runtime import TrainerRuntime
-from ._deps import RouterDeps
 
 
 class ProactiveEvaluateRequest(BaseModel):
@@ -34,20 +37,18 @@ class ProactiveEvaluateRequest(BaseModel):
     now: str | None = None
 
 
-def build_memory_router(runtime: TrainerRuntime, deps: RouterDeps) -> APIRouter:
+def build_memory_router(runtime: TrainerRuntime, domain: DomainState) -> APIRouter:
     router = APIRouter(tags=["memory"])
-
-    current_workspace_id = deps.current_workspace_id
-    current_snapshot = deps.current_snapshot
-    refresh_workspace_sessions = deps.refresh_workspace_sessions
 
 
     @router.get("/memory/summary", response_model=WorkbenchSnapshot)
     def memory_summary(session_id: str | None = None, workspace_id: str | None = None) -> WorkbenchSnapshot:
         if session_id is None and workspace_id:
             runtime.restore_latest_session_for_workspace(workspace_id)
-        resolved_workspace_id = current_workspace_id(session_id=session_id, workspace_id=workspace_id)
-        snapshot = current_snapshot(session_id=session_id, workspace_id=resolved_workspace_id)
+        resolved_workspace_id = current_workspace_id(
+            runtime, session_id=session_id, workspace_id=workspace_id
+        )
+        snapshot = current_snapshot(domain, session_id=session_id, workspace_id=resolved_workspace_id)
         if runtime.event_ledger is not None:
             snapshot.workspace_projection = runtime.event_ledger.project_workspace_state(
                 resolved_workspace_id
@@ -61,13 +62,15 @@ def build_memory_router(runtime: TrainerRuntime, deps: RouterDeps) -> APIRouter:
     @router.post("/memory/global", response_model=WorkbenchSnapshot)
     @router.put("/memory/global", response_model=WorkbenchSnapshot)
     def update_memory_global(request: GlobalMemoryUpdateRequest) -> WorkbenchSnapshot:
-        workspace_id = current_workspace_id(session_id=request.session_id, workspace_id=request.workspace_id)
+        workspace_id = current_workspace_id(
+            runtime, session_id=request.session_id, workspace_id=request.workspace_id
+        )
         runtime.memory_service.update_global_memory(
             preferences=request.preferences,
             long_term_goals=request.long_term_goals,
         )
-        refresh_workspace_sessions(workspace_id)
-        return current_snapshot(session_id=request.session_id, workspace_id=workspace_id)
+        refresh_workspace_sessions(runtime, workspace_id)
+        return current_snapshot(domain, session_id=request.session_id, workspace_id=workspace_id)
 
     @router.post("/memory/transfer/exclude-workspace")
     def exclude_workspace_from_transfer_promotion(request: TransferPromotionScopeRequest) -> dict[str, object]:
@@ -87,17 +90,23 @@ def build_memory_router(runtime: TrainerRuntime, deps: RouterDeps) -> APIRouter:
 
     @router.get("/memory/profile", response_model=UserProfile | None)
     def memory_profile(session_id: str | None = None, workspace_id: str | None = None) -> UserProfile | None:
-        resolved_workspace_id = current_workspace_id(session_id=session_id, workspace_id=workspace_id)
+        resolved_workspace_id = current_workspace_id(
+            runtime, session_id=session_id, workspace_id=workspace_id
+        )
         return runtime.memory_service.effective_profile(resolved_workspace_id)
 
     @router.get("/memory/weaknesses", response_model=list[str])
     def memory_weaknesses(session_id: str | None = None, workspace_id: str | None = None) -> list[str]:
-        resolved_workspace_id = current_workspace_id(session_id=session_id, workspace_id=workspace_id)
+        resolved_workspace_id = current_workspace_id(
+            runtime, session_id=session_id, workspace_id=workspace_id
+        )
         return runtime.memory_service.weaknesses(resolved_workspace_id)
 
     @router.get("/memory/reviews", response_model=list[str])
     def memory_reviews(session_id: str | None = None, workspace_id: str | None = None) -> list[str]:
-        resolved_workspace_id = current_workspace_id(session_id=session_id, workspace_id=workspace_id)
+        resolved_workspace_id = current_workspace_id(
+            runtime, session_id=session_id, workspace_id=workspace_id
+        )
         # Review reads the same LearnerState projection as Coach/Plan/Training.
         service = getattr(runtime, "learner_state_service", None)
         if service is not None:
@@ -122,7 +131,9 @@ def build_memory_router(runtime: TrainerRuntime, deps: RouterDeps) -> APIRouter:
         kind: str | None = None,
         limit: int = 12,
     ) -> dict[str, object]:
-        resolved_workspace_id = current_workspace_id(session_id=session_id, workspace_id=workspace_id)
+        resolved_workspace_id = current_workspace_id(
+            runtime, session_id=session_id, workspace_id=workspace_id
+        )
         safe_limit = max(1, min(limit, 40))
         return runtime.memory_service.teaching_asset_library(
             resolved_workspace_id,
@@ -136,7 +147,9 @@ def build_memory_router(runtime: TrainerRuntime, deps: RouterDeps) -> APIRouter:
 
     @router.get("/evidence/queue", response_model=EvidenceQueueSnapshot)
     def evidence_queue(session_id: str | None = None, workspace_id: str | None = None) -> EvidenceQueueSnapshot:
-        resolved_workspace_id = current_workspace_id(session_id=session_id, workspace_id=workspace_id)
+        resolved_workspace_id = current_workspace_id(
+            runtime, session_id=session_id, workspace_id=workspace_id
+        )
         return runtime.memory_service.evidence_queue(resolved_workspace_id)
 
     @router.get("/evidence/records")
@@ -152,6 +165,7 @@ def build_memory_router(runtime: TrainerRuntime, deps: RouterDeps) -> APIRouter:
         duplicate identity so Coach/Learning never parse three shapes.
         """
         resolved_workspace_id = current_workspace_id(
+            runtime,
             session_id=session_id,
             workspace_id=workspace_id,
         )
@@ -177,6 +191,7 @@ def build_memory_router(runtime: TrainerRuntime, deps: RouterDeps) -> APIRouter:
     ) -> dict[str, object]:
         """The single read projection Coach, Plan, Training and Review consume."""
         resolved_workspace_id = current_workspace_id(
+            runtime,
             session_id=session_id,
             workspace_id=workspace_id,
         )
@@ -188,6 +203,7 @@ def build_memory_router(runtime: TrainerRuntime, deps: RouterDeps) -> APIRouter:
     @router.post("/evidence/enqueue", response_model=EvidenceItem)
     def evidence_enqueue(payload: dict) -> EvidenceItem:
         workspace_id = current_workspace_id(
+            runtime,
             session_id=payload.get("session_id"),
             workspace_id=payload.get("workspace_id"),
         )
@@ -201,7 +217,7 @@ def build_memory_router(runtime: TrainerRuntime, deps: RouterDeps) -> APIRouter:
                     status_code=400,
                     detail="Waiting composer evidence was not accepted.",
                 )
-            refresh_workspace_sessions(workspace_id)
+            refresh_workspace_sessions(runtime, workspace_id)
             return enqueued
         raw_concepts = payload.get("concepts")
         item = EvidenceItem.model_validate(
@@ -218,12 +234,13 @@ def build_memory_router(runtime: TrainerRuntime, deps: RouterDeps) -> APIRouter:
             }
         )
         enqueued = runtime.memory_service.enqueue_evidence(workspace_id, item)
-        refresh_workspace_sessions(workspace_id)
+        refresh_workspace_sessions(runtime, workspace_id)
         return enqueued
 
     @router.post("/evidence/adopt", response_model=EvidenceAdoptResponse)
     def evidence_adopt(payload: dict) -> EvidenceAdoptResponse:
         workspace_id = current_workspace_id(
+            runtime,
             session_id=payload.get("session_id"),
             workspace_id=payload.get("workspace_id"),
         )
@@ -231,12 +248,13 @@ def build_memory_router(runtime: TrainerRuntime, deps: RouterDeps) -> APIRouter:
         if not evidence_id:
             raise HTTPException(status_code=400, detail="evidence_id is required")
         response = runtime.memory_service.adopt_evidence(workspace_id, evidence_id)
-        refresh_workspace_sessions(workspace_id)
+        refresh_workspace_sessions(runtime, workspace_id)
         return response
 
     @router.post("/evidence/reject", response_model=EvidenceItem)
     def evidence_reject(payload: dict) -> EvidenceItem:
         workspace_id = current_workspace_id(
+            runtime,
             session_id=payload.get("session_id"),
             workspace_id=payload.get("workspace_id"),
         )
@@ -245,12 +263,13 @@ def build_memory_router(runtime: TrainerRuntime, deps: RouterDeps) -> APIRouter:
             raise HTTPException(status_code=400, detail="evidence_id is required")
         reason = str(payload.get("reason") or "").strip()
         rejected = runtime.memory_service.reject_evidence(workspace_id, evidence_id, reason)
-        refresh_workspace_sessions(workspace_id)
+        refresh_workspace_sessions(runtime, workspace_id)
         return rejected
 
     @router.post("/evidence/defer", response_model=EvidenceItem)
     def evidence_defer(payload: dict) -> EvidenceItem:
         workspace_id = current_workspace_id(
+            runtime,
             session_id=payload.get("session_id"),
             workspace_id=payload.get("workspace_id"),
         )
@@ -259,12 +278,14 @@ def build_memory_router(runtime: TrainerRuntime, deps: RouterDeps) -> APIRouter:
             raise HTTPException(status_code=400, detail="evidence_id is required")
         reason = str(payload.get("reason") or "").strip()
         deferred = runtime.memory_service.defer_evidence(workspace_id, evidence_id, reason)
-        refresh_workspace_sessions(workspace_id)
+        refresh_workspace_sessions(runtime, workspace_id)
         return deferred
 
     @router.post("/memory/settings", response_model=WorkbenchSnapshot)
     def save_coach_settings(request: CoachSettingsRequest) -> WorkbenchSnapshot:
-        workspace_id = current_workspace_id(session_id=request.session_id, workspace_id=request.workspace_id)
+        workspace_id = current_workspace_id(
+            runtime, session_id=request.session_id, workspace_id=request.workspace_id
+        )
         runtime.memory_service.save_coach_settings(
             workspace_id=workspace_id,
             response_language=request.response_language,
@@ -280,13 +301,15 @@ def build_memory_router(runtime: TrainerRuntime, deps: RouterDeps) -> APIRouter:
             resource_search_mode=request.resource_search_mode,
         )
 
-        refresh_workspace_sessions(workspace_id)
-        return current_snapshot(session_id=request.session_id, workspace_id=workspace_id)
+        refresh_workspace_sessions(runtime, workspace_id)
+        return current_snapshot(domain, session_id=request.session_id, workspace_id=workspace_id)
 
     @router.post("/proactive/evaluate", response_model=None)
     def proactive_evaluate(request: ProactiveEvaluateRequest) -> dict[str, object]:
-        workspace_id = current_workspace_id(session_id=request.session_id, workspace_id=request.workspace_id)
-        memory_snapshot = runtime.memory_service.snapshot(workspace_id)
+        workspace_id = current_workspace_id(
+            runtime, session_id=request.session_id, workspace_id=request.workspace_id
+        )
+        memory_snapshot = turn_memory_snapshot(runtime, workspace_id)
         moment = datetime.now(timezone.utc)
         if request.now:
             try:
@@ -299,7 +322,8 @@ def build_memory_router(runtime: TrainerRuntime, deps: RouterDeps) -> APIRouter:
             except ValueError as exc:
                 raise HTTPException(status_code=422, detail="now must be a valid ISO-8601 timestamp.") from exc
         response_language = str(
-            deps.effective_response_language(
+            effective_response_language(
+                runtime,
                 workspace_id,
                 request.response_language,
                 request.message,
