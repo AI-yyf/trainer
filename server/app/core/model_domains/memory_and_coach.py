@@ -31,7 +31,6 @@ from .foundations_and_provider import (
     LearnerSignal,
     LearningPlan,
     LibraryAssetCatalogSnapshot,
-    MemoryShareCategory,
     ProjectTypeGuess,
     ProviderConfig,
     ResourceRecord,
@@ -902,38 +901,6 @@ class UserIdentityFilesSnapshot(BaseModel):
     teaching: UserIdentityFileInfo | None = None
 
 
-class MemoryShareGrant(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    source_workspace_id: str
-    target_workspace_id: str
-    categories: list[MemoryShareCategory]
-    created_at: str = Field(default_factory=utc_now_iso)
-    updated_at: str = Field(default_factory=utc_now_iso)
-
-    @field_validator("source_workspace_id", "target_workspace_id")
-    @classmethod
-    def require_workspace_id(cls, value: str) -> str:
-        normalized = value.strip()
-        if not normalized:
-            raise ValueError("workspace_id is required")
-        return normalized
-
-    @field_validator("categories")
-    @classmethod
-    def normalize_categories(cls, value: list[MemoryShareCategory]) -> list[MemoryShareCategory]:
-        normalized = list(dict.fromkeys(value))
-        if not normalized:
-            raise ValueError("at least one memory share category is required")
-        return normalized
-
-    @model_validator(mode="after")
-    def require_distinct_workspaces(self) -> "MemoryShareGrant":
-        if self.source_workspace_id == self.target_workspace_id:
-            raise ValueError("memory share source and target must differ")
-        return self
-
-
 class LearningActivityEntry(BaseModel):
     event_id: str
     event_type: str
@@ -972,7 +939,6 @@ class MemorySnapshot(BaseModel):
         alias="assetCatalog",
     )
     teaching_assets: list[TeachingKnowledgeAsset] = Field(default_factory=list)
-    memory_share_grants: list[MemoryShareGrant] = Field(default_factory=list)
     teaching_knowledge_catalog: dict[str, Any] = Field(default_factory=dict)
     coaching_adaptation: CoachingAdaptationProfile | None = None
     teaching_strategy_effectiveness: list[dict[str, Any]] = Field(default_factory=list)
@@ -1493,44 +1459,12 @@ class SoulUpdateRequest(BaseModel):
     session_id: str | None = Field(default=None, alias="sessionId")
 
 
-class MemoryShareGrantUpsertRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    session_id: str | None = None
-    workspace_id: str | None = None
-    source_workspace_id: str
-    categories: list[MemoryShareCategory]
-
-    @field_validator("source_workspace_id")
-    @classmethod
-    def require_source_workspace_id(cls, value: str) -> str:
-        return MemoryShareGrant.require_workspace_id(value)
-
-    @field_validator("categories")
-    @classmethod
-    def require_categories(cls, value: list[MemoryShareCategory]) -> list[MemoryShareCategory]:
-        return MemoryShareGrant.normalize_categories(value)
-
-
 class TransferPromotionScopeRequest(BaseModel):
     model_config = ConfigDict(populate_by_name=True, extra="forbid")
 
     session_id: str | None = Field(default=None, alias="sessionId")
     workspace_id: str | None = Field(default=None, alias="workspaceId")
     workspace_ids: list[str] = Field(default_factory=list, alias="workspaceIds")
-
-
-class MemoryShareGrantRevokeRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    session_id: str | None = None
-    workspace_id: str | None = None
-    source_workspace_id: str
-
-    @field_validator("source_workspace_id")
-    @classmethod
-    def require_source_workspace_id(cls, value: str) -> str:
-        return MemoryShareGrant.require_workspace_id(value)
 
 
 class TurnRequest(SessionMessageRequest):

@@ -103,9 +103,6 @@ from .model_domains.foundations_and_provider import (
     LocalOwner as LocalOwner,
 )
 from .model_domains.foundations_and_provider import (
-    MemoryShareCategory as MemoryShareCategory,
-)
-from .model_domains.foundations_and_provider import (
     PlanPhase as PlanPhase,
 )
 from .model_domains.foundations_and_provider import (
@@ -320,15 +317,6 @@ from .model_domains.memory_and_coach import (
 )
 from .model_domains.memory_and_coach import (
     LearningActivityEntry as LearningActivityEntry,
-)
-from .model_domains.memory_and_coach import (
-    MemoryShareGrant as MemoryShareGrant,
-)
-from .model_domains.memory_and_coach import (
-    MemoryShareGrantRevokeRequest as MemoryShareGrantRevokeRequest,
-)
-from .model_domains.memory_and_coach import (
-    MemoryShareGrantUpsertRequest as MemoryShareGrantUpsertRequest,
 )
 from .model_domains.memory_and_coach import (
     MemorySnapshot as MemorySnapshot,

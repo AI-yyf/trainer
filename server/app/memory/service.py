@@ -24,8 +24,6 @@ from ..core.models import (
     GlobalUserProfile,
     GlobalUserProfileUpdateRequest,
     LearningActivityEntry,
-    MemoryShareCategory,
-    MemoryShareGrant,
     MemorySnapshot,
     PersonalMemoryItem,
     PersonalMemoryKind,
@@ -67,7 +65,6 @@ from .models import (
 )
 from .personal_memory import PersonalMemoryService
 from .review_scheduler import ReviewScheduler
-from .semantic import HashingEmbedder as HashingEmbedder
 from .semantic_helpers import SemanticMemoryService as SemanticMemoryService
 from .snapshot_builder import build_memory_snapshot
 from .structured_memory_service import StructuredMemoryService as StructuredMemoryService
@@ -998,29 +995,6 @@ class MemoryService(
         # next write must keep merging instead of reading those additions as
         # deletions. See TrainerRepository._merge_structured_state.
         self._structured_baselines[workspace_id] = state
-
-    def list_memory_share_grants(self, target_workspace_id: str) -> list[MemoryShareGrant]:
-        # Deprecated N×M share matrix removed; personal memory & preferences are global.
-        del target_workspace_id
-        return []
-
-    def save_memory_share_grant(
-        self,
-        *,
-        source_workspace_id: str,
-        target_workspace_id: str,
-        categories: list[MemoryShareCategory],
-    ) -> MemoryShareGrant:
-        # Deprecated N×M share matrix removed; return validated object cleanly without gating.
-        return MemoryShareGrant(
-            source_workspace_id=source_workspace_id,
-            target_workspace_id=target_workspace_id,
-            categories=categories,
-        )
-
-    def revoke_memory_share_grant(self, *, source_workspace_id: str, target_workspace_id: str) -> bool:
-        del source_workspace_id, target_workspace_id
-        return False
 
     def _save_teaching_asset(self, workspace_id: str, asset: TeachingKnowledgeAsset) -> TeachingKnowledgeAsset:
         resolved_workspace_id = self._resolve_workspace_for_write(workspace_id)

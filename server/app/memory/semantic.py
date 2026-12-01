@@ -13,9 +13,6 @@ from ..db.sqlite import (
     extract_bilingual_query_terms,
     open_sqlite_connection,
 )
-from .embedder import (
-    HashingEmbedder as HashingEmbedder,  # Compat export; FTS5 needs no vector embedder.
-)
 from .models import MemoryDocument, SearchHit, SemanticCollectionInfo
 
 
@@ -32,10 +29,8 @@ class SemanticMemory:
         storage_path: Path | str | None = None,
         *,
         collection_name: str = "trainer_memory",
-        embedder: Any = None,
         database_path: Path | str | None = None,
     ) -> None:
-        del embedder  # Retained only as a deprecated constructor parameter.
         self.collection = collection_name.strip() or "trainer_memory"
         self.storage_path: Path | None = (
             Path(storage_path) if storage_path is not None and str(storage_path) != ":memory:" else None

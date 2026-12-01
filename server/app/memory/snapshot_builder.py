@@ -998,7 +998,6 @@ def build_memory_snapshot(service: Any, workspace_id: str) -> MemorySnapshot:
         resources=resources,
         assetCatalog=asset_catalog,
         teaching_assets=teaching_asset_items,
-        memory_share_grants=[],
         coaching_adaptation=coaching_adaptation,
         teaching_strategy_effectiveness=teaching_strategy_items,
         learning_outcomes=learning_outcome_items,

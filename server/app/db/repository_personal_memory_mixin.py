@@ -2,8 +2,11 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import sqlite3
 from typing import TYPE_CHECKING, Any, Literal
+
+from pydantic import ValidationError
 
 from ..core.model_domains.memory_and_coach import (
     _normalize_answer_policy_value,
@@ -30,6 +33,7 @@ from .sqlite import (
 )
 
 LEGACY_MEMORY_MIGRATION_ID = "human-centric-memory-v1"
+logger = logging.getLogger(__name__)
 
 _PROVENANCE_WEIGHT: dict[str, float] = {
     "explicit_user": 0.25,
@@ -739,7 +743,8 @@ class RepositoryPersonalMemoryMixin:
         for row in global_mem_rows:
             try:
                 gmem = GlobalMemory.model_validate_json(row["payload"])
-            except Exception:
+            except (ValidationError, ValueError, TypeError, json.JSONDecodeError) as exc:
+                logger.debug("Skipping unreadable legacy global_memory row: %s", exc)
                 continue
             target_owner = str(gmem.owner_id or owner_id).strip() or owner_id
             connection.execute(
@@ -824,7 +829,8 @@ class RepositoryPersonalMemoryMixin:
             ws_id = str(row["workspace_id"] or "").strip()
             try:
                 legacy = UserProfile.model_validate_json(row["payload"])
-            except Exception:
+            except (ValidationError, ValueError, TypeError, json.JSONDecodeError) as exc:
+                logger.debug("Skipping unreadable legacy user_profile row for %s: %s", ws_id, exc)
                 continue
             if legacy.background.strip() and not background:
                 background = legacy.background.strip()
@@ -888,7 +894,8 @@ class RepositoryPersonalMemoryMixin:
                                 continue
                             try:
                                 skill = CustomSkill.model_validate(raw_skill)
-                            except Exception:
+                            except (ValidationError, ValueError, TypeError) as exc:
+                                logger.debug("Skipping invalid legacy custom skill in %s: %s", ws_id, exc)
                                 continue
                             skill_key = (skill.id or skill.trigger).strip()
                             if skill_key and skill_key not in seen_skill_keys and len(custom_skills) < 24:

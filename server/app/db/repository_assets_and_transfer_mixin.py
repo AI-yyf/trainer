@@ -13,7 +13,6 @@ from ..core.models import (
     GlobalPlanProjectLink,
     LibraryAsset,
     LocalOwner,
-    MemoryShareGrant,
     ResourceRecord,
     SubPlan,
     TeachingKnowledgeAsset,
@@ -1044,7 +1043,7 @@ class RepositoryAssetsAndTransferMixin:
         params: list[Any] = []
         if workspace_id is not None:
             clauses.append(
-                "(workspace_id = ? OR scope IN ('general', 'personal'))"
+                "(workspace_id = ? OR scope = 'personal' OR (scope = 'general' AND workspace_id = '__global__'))"
             )
             params.append(workspace_id)
         if scope is not None:
@@ -1298,60 +1297,6 @@ class RepositoryAssetsAndTransferMixin:
                 """
             ).fetchall()
         return [(str(row["workspace_id"]), json.loads(row["payload"])) for row in rows]
-
-    def save_memory_share_grant(self, grant: MemoryShareGrant) -> None:
-        with self._connect() as connection:
-            connection.execute(
-                """
-                INSERT INTO memory_share_grants (source_workspace_id, target_workspace_id, payload)
-                VALUES (?, ?, ?)
-                ON CONFLICT(source_workspace_id, target_workspace_id) DO UPDATE SET
-                    payload = excluded.payload
-                """,
-                (
-                    grant.source_workspace_id,
-                    grant.target_workspace_id,
-                    grant.model_dump_json(),
-                ),
-            )
-
-    def get_memory_share_grant(
-        self,
-        source_workspace_id: str,
-        target_workspace_id: str,
-    ) -> MemoryShareGrant | None:
-        with self._connect() as connection:
-            row = connection.execute(
-                """
-                SELECT payload FROM memory_share_grants
-                WHERE source_workspace_id = ? AND target_workspace_id = ?
-                """,
-                (source_workspace_id, target_workspace_id),
-            ).fetchone()
-        return MemoryShareGrant.model_validate_json(row["payload"]) if row else None
-
-    def list_memory_share_grants(self, target_workspace_id: str) -> list[MemoryShareGrant]:
-        with self._connect() as connection:
-            rows = connection.execute(
-                """
-                SELECT payload FROM memory_share_grants
-                WHERE target_workspace_id = ?
-                ORDER BY rowid DESC
-                """,
-                (target_workspace_id,),
-            ).fetchall()
-        return [MemoryShareGrant.model_validate_json(row["payload"]) for row in rows]
-
-    def delete_memory_share_grant(self, source_workspace_id: str, target_workspace_id: str) -> bool:
-        with self._connect() as connection:
-            cursor = connection.execute(
-                """
-                DELETE FROM memory_share_grants
-                WHERE source_workspace_id = ? AND target_workspace_id = ?
-                """,
-                (source_workspace_id, target_workspace_id),
-            )
-        return bool(cursor.rowcount and cursor.rowcount > 0)
 
     def list_profiles(self) -> list[tuple[str, UserProfile]]:
         with self._connect() as connection:

@@ -70,14 +70,10 @@ class SemanticMemoryService(SemanticMemory):
         storage_path: Path | str | None = None,
         *,
         collection_name: str = "trainer_memory",
-        embedder: Any = None,
-        use_qdrant: bool = False,
     ) -> None:
-        del use_qdrant  # Deprecated option; runtime always uses SQLite FTS5.
         super().__init__(
             storage_path=storage_path,
             collection_name=collection_name,
-            embedder=embedder,
         )
 
     def search(

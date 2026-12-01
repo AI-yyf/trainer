@@ -8,10 +8,9 @@ from .models import (
     SessionSummary,
     WeaknessRecord,
 )
-from .service import HashingEmbedder, SemanticMemoryService, StructuredMemoryService
+from .service import SemanticMemoryService, StructuredMemoryService
 
 __all__ = [
-    "HashingEmbedder",
     "MasteryRecord",
     "MemoryDocument",
     "MemorySnapshot",
