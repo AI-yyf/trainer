@@ -31,20 +31,12 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const {
-  compactTrainingCardList,
   compactTrainingCardText,
-  compactNarrowSidebarList,
   compactNarrowSidebarText,
+  compactNarrowSidebarList,
   normalizeNarrowSidebarCopy,
-  summarizeTrainingCardLead,
-  summarizeTrainingScenarioPack,
   summarizeNarrowSidebarLead,
 } = require('../dist/shared/src/trainingCardCopy.js');
-const {
-  summarizePlanCandidateReason,
-  summarizeTrainingNextHopCopy,
-  summarizeWaitingCoachJudgment,
-} = require('../dist/shared/src/coachLanguage.js');
 
 const trainingCardCopySourcePath = path.resolve(__dirname, '..', '..', 'shared', 'src', 'trainingCardCopy.ts');
 

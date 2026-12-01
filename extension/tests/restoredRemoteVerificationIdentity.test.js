@@ -10,7 +10,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { loadWebviewModule } = require('./helpers/loadWebviewModule');
-const { remoteVerificationEventMatchesDisplayedCard } = loadWebviewModule('lib/remoteVerificationIdentity.ts');
+const { remoteVerificationEventMatchesDisplayedCard } = loadWebviewModule('components/training/RemoteVerificationPanel.tsx');
 
 test('remote results can appear only on their authoritative displayed card', () => {
   assert.equal(remoteVerificationEventMatchesDisplayedCard('live-card', 'live-card'), true);

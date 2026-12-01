@@ -2,9 +2,9 @@
 
 const assert = require('node:assert/strict');
 const test = require('node:test');
-const { transpileTsModule } = require('./helpers/loadWebviewModule');
+const { loadWebviewModule } = require('./helpers/loadWebviewModule');
 
-const { isRtlLanguage, resolveTextDirection } = transpileTsModule('lib/i18n/direction.ts');
+const { isRtlLanguage, resolveTextDirection } = loadWebviewModule('lib/i18n/context.tsx');
 
 test('language direction recognizes future RTL locales without adding them to the copy table', () => {
   for (const language of ['ar', 'ar-EG', 'AR_sa', 'he-IL', 'fa-IR', 'ur-PK']) {

@@ -20,7 +20,7 @@ const {
 } = require('../dist/shared/src/providerThinking.js');
 const {
   providerEndpointIdentity,
-} = require('../dist/shared/src/providerConnectionIdentity.js');
+} = require('../dist/shared/src/providerProtocols.js');
 const {
   providerBaseUrlIsLocalService,
   providerTestTargetsSameTransport,

@@ -2,7 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { isCurrentStreamEvent } = require('../dist/shared/src/streamEventScope.js');
+const { isCurrentStreamEvent } = require('../dist/shared/src/webviewSync.js');
 
 test('stream completion accepts the active id and rejects a stale id', () => {
   const active = { isStreaming: true, streamMessageId: 'msg-active' };
