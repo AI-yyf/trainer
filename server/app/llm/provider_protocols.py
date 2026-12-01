@@ -313,10 +313,6 @@ _PROTOCOL_TEST_MODES: dict[ProviderProtocol, ProviderProtocolTestMode] = {
 }
 
 
-def is_supported_provider_protocol(value: object) -> bool:
-    return value in SUPPORTED_PROVIDER_PROTOCOLS
-
-
 def normalize_provider_protocol(value: ProviderProtocol | str | None) -> ProviderProtocol | None:
     if isinstance(value, str):
         stripped = value.strip()

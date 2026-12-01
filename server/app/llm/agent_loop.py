@@ -1154,29 +1154,6 @@ class CoachAgentLoop:
     # is decided per turn (``decide_turn``), so a reveal phrase typed into one
     # is refused and goes out as the next turn, where that decision is made.
 
-    def _end_on_reopened_answer(self, reopened: ReopenedAnswer, steps: list[AgentStep]) -> AgentRunResult:
-        """End the turn on a finished answer an interjection reopened.
-
-        The interjection's exchange did not produce a reply, so the learner
-        keeps the answer that was complete, and the interjection is not passed
-        off as addressed.
-        """
-
-        mark_steering_unread(self.context, reopened.interjections)
-        summary, next_step = _build_completion_continuity(
-            reopened.text,
-            context=self.context,
-            response_language=self.context.response_language,
-            previous_step=reopened.previous_step,
-        )
-        return AgentRunResult(
-            final_content=reopened.text,
-            steps=steps,
-            summary=summary,
-            next_step=next_step,
-            stop_reason="completed",
-        )
-
     def _reopened_answer_final(self, reopened: ReopenedAnswer) -> dict[str, Any]:
         """The stream's last frame for a turn that ends on a reopened answer."""
 
@@ -1194,35 +1171,6 @@ class CoachAgentLoop:
             "next_step": next_step,
             "stop_reason": "completed",
         }
-
-    async def _call_provider(
-        self,
-        history: list[dict[str, Any]],
-        tools_schema: list[dict[str, Any]],
-        timeout: float,
-    ) -> dict[str, Any]:
-        # math.inf means "no designed wall-clock for reasoning": wait_for(None)
-        # waits without a timer while transport errors still surface.
-        wait_timeout = None if timeout == math.inf else timeout
-        try:
-            return await asyncio.wait_for(
-                self.provider.call(history, tools_schema), timeout=wait_timeout
-            )
-        except Exception as exc:
-            if not is_prompt_too_long_error(exc):
-                raise
-            compact_history(
-                history,
-                extra=self._extra(),
-                keep_recent_tokens=OVERFLOW_KEEP_RECENT_TOKENS,
-                reason="overflow",
-                force=True,
-                last_provider_input_tokens=self._last_provider_input_tokens,
-            )
-            prune_older_tool_results(history, history_char_budget=40_000)
-            return await asyncio.wait_for(
-                self.provider.call(history, tools_schema), timeout=wait_timeout
-            )
 
     async def _invoke_one_tool(
         self,

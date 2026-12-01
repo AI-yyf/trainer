@@ -502,13 +502,6 @@ def _timeout_focus_seed(
     return ""
 
 
-def _looks_code_or_tooling_focus(text: str) -> bool:
-    lowered = text.strip().lower()
-    if not lowered:
-        return False
-    return classify_learning_subject(lowered).family == "code"
-
-
 def _general_recovery_focus_and_subject(
     message: str,
     *,
@@ -774,67 +767,77 @@ def _build_general_theory_recovery_override(
     }
 
 
-def _build_general_timeout_teaching_override(
-    message: str,
+_TIMEOUT_SUMMARY_MAP: dict[str | None, tuple[str, str]] = {
+    "remote_workspace": (
+        "The provider timed out before it could finish, so I kept this turn in the VS Code remote lane.",
+        "provider 在完成前超时了，所以我先把这一轮继续留在 VS Code remote 这条主线上。",
+    ),
+    "debug_loop": (
+        "The provider timed out before it could finish, so I kept this turn inside one trustworthy debug loop.",
+        "provider 在完成前超时了，所以我先把这一轮继续收束在一个可信的 debug loop 里。",
+    ),
+    "function_guidance": (
+        "The provider timed out before it could finish, so I kept this turn in the function-guidance lane.",
+        "provider 在完成前超时了，所以我先把这一轮继续留在 function guidance 这条线上。",
+    ),
+    "project_adaptation": (
+        "The provider timed out before it could finish, so I kept this turn in the existing-project adaptation lane.",
+        "provider 在完成前超时了，所以我先把这一轮继续留在 existing-project adaptation 这条线上。",
+    ),
+}
+
+_PROVIDER_ERROR_SUMMARY_MAP: dict[str | None, tuple[str, str]] = {
+    "remote_workspace": (
+        "The provider was slow or overloaded on this turn, so I kept the lesson in the VS Code remote lane.",
+        "这一轮 provider 负载偏高或链路不稳，所以我先把教学继续留在 VS Code remote 这条线上。",
+    ),
+    "debug_loop": (
+        "The provider was slow or overloaded on this turn, so I kept the lesson inside one trustworthy debug loop.",
+        "这一轮 provider 负载偏高或链路不稳，所以我先把教学继续收束在一个可信的 debug loop 里。",
+    ),
+    "function_guidance": (
+        "The provider was slow or overloaded on this turn, so I kept the lesson in the function-guidance lane.",
+        "这一轮 provider 负载偏高或链路不稳，所以我先把教学继续留在 function guidance 这条线上。",
+    ),
+    "project_adaptation": (
+        "The provider was slow or overloaded on this turn, so I kept the lesson in the existing-project adaptation lane.",
+        "这一轮 provider 负载偏高或链路不稳，所以我先把教学继续留在现有项目 adaptation 这条线上。",
+    ),
+}
+
+
+def _recovery_result(
     *,
-    coach_context: dict[str, Any] | None,
+    summary: str,
+    next_step: str,
+    teaching_note: str,
+    reply: str,
+    stop_reason: str,
     response_language: str | None,
-) -> dict[str, str] | None:
-    return _build_general_theory_recovery_override(
-        message,
-        coach_context=coach_context,
-        response_language=response_language,
-        reason="timeout",
-    )
-
-    focus = _timeout_focus_seed(
-        message,
-        coach_context=coach_context,
-        response_language=response_language,
-    )
-    if not focus or _looks_code_or_tooling_focus(focus):
-        return None
-
-    next_step = _localized_text(
-        f"Write one tiny explanation, worked step, or example about {focus}, then bring back one check that proves it.",
-        f"先围绕「{focus}」写出一小步解释、例题或推导，再带回一个最小验证结果。",
-        response_language,
-    )
-    teaching_note = _localized_text(
-        "When the provider is slow, keep the lesson alive with one Learn-first move and one tiny verification step.",
-        "当 provider 较慢时，先用一个 Learn-first 动作和一个最小验证步骤把教学线程接住。",
-        response_language,
-    )
-    summary = _localized_text(
-        "The provider timed out before it could finish, so I kept the lesson on the same learning thread.",
-        "provider 还没讲完就 timeout 了，所以我先把这次学习继续留在同一条学习主线上。",
-        response_language,
-    )
-    reply = _localized_text(
-        (
-            "The provider timed out before finishing, so I will keep the lesson alive with one tiny Learn-first move.\n\n"
-            f"Next step: {next_step}"
-        ),
-        (
-            "provider 还没讲完就 timeout 了，所以我先用一个很小的 Learn-first 动作把这次学习接住。\n\n"
-            f"下一步：{next_step}"
-        ),
-        response_language,
-    )
+) -> dict[str, object]:
     return {
         "summary": summary,
         "next_step": next_step,
+        "blocker": summary,
         "teaching_note": teaching_note,
+        "resume_thread": _agentic_resume_thread_text(
+            summary,
+            next_step,
+            response_language=response_language,
+        ),
         "reply": reply,
+        "stop_reason": stop_reason,
+        "fell_back": True,
     }
 
 
-def _build_timeout_recovery_override(
+def _build_lane_recovery_override(
     message: str,
     *,
     current_file: dict[str, object] | None,
     coach_context: dict[str, Any] | None,
     response_language: str | None,
+    reason: str,
 ) -> dict[str, object]:
     domain = _infer_guided_coaching_domain(
         message,
@@ -856,125 +859,146 @@ def _build_timeout_recovery_override(
         _build_active_view_recovery_override(
             active_view=active_view,
             response_language=response_language,
-            reason="timeout",
+            reason=reason,
         )
         if active_view
         else None
     )
+    is_timeout = reason == "timeout"
     if isinstance(active_view_override, dict):
         summary = str(active_view_override.get("summary") or "").strip()
-        next_step = str(active_view_override.get("next_step") or "").strip()
-        teaching_note = str(active_view_override.get("teaching_note") or "").strip()
-        reply = str(active_view_override.get("reply") or "").strip()
-        resume_thread = _agentic_resume_thread_text(
-            summary,
-            next_step,
+        if not is_timeout and not summary:
+            summary = _localized_text(
+                "The provider became unstable on this turn, so I kept the lesson anchored to the same coaching lane.",
+                "这一轮 provider 链路不稳定，所以我先把教学继续锚定在同一条主线上。",
+                response_language,
+            )
+        return _recovery_result(
+            summary=summary,
+            next_step=str(active_view_override.get("next_step") or "").strip(),
+            teaching_note=str(active_view_override.get("teaching_note") or "").strip(),
+            reply=str(active_view_override.get("reply") or "").strip(),
+            stop_reason=reason,
             response_language=response_language,
         )
-        return {
-            "summary": summary,
-            "next_step": next_step,
-            "blocker": summary,
-            "teaching_note": teaching_note,
-            "resume_thread": resume_thread,
-            "reply": reply,
-            "stop_reason": "timeout",
-            "fell_back": True,
-        }
-    summary_map: dict[str | None, tuple[str, str]] = {
-        "remote_workspace": (
-            "The provider timed out before it could finish, so I kept this turn in the VS Code remote lane.",
-            "provider 在完成前超时了，所以我先把这一轮继续留在 VS Code remote 这条主线上。",
-        ),
-        "debug_loop": (
-            "The provider timed out before it could finish, so I kept this turn inside one trustworthy debug loop.",
-            "provider 在完成前超时了，所以我先把这一轮继续收束在一个可信的 debug loop 里。",
-        ),
-        "function_guidance": (
-            "The provider timed out before it could finish, so I kept this turn in the function-guidance lane.",
-            "provider 在完成前超时了，所以我先把这一轮继续留在 function guidance 这条主线上。",
-        ),
-        "project_adaptation": (
-            "The provider timed out before it could finish, so I kept this turn in the existing-project adaptation lane.",
-            "provider 在完成前超时了，所以我先把这一轮继续留在 existing-project adaptation 这条主线上。",
-        ),
-    }
-    default_summary = _localized_text(
-        "The provider timed out before it could finish, so I kept this turn anchored to the same coaching lane.",
-        "provider 在完成前超时了，所以我先把这一轮继续锚定在同一条教学主线上。",
-        response_language,
+
+    summary_map = _TIMEOUT_SUMMARY_MAP if is_timeout else _PROVIDER_ERROR_SUMMARY_MAP
+    default_summary = (
+        _localized_text(
+            "The provider timed out before it could finish, so I kept this turn anchored to the same coaching lane.",
+            "provider 在完成前超时了，所以我先把这一轮继续锚定在同一条教学主线上。",
+            response_language,
+        )
+        if is_timeout
+        else _localized_text(
+            "The provider became unstable on this turn, so I kept the lesson anchored to the same coaching lane.",
+            "这一轮 provider 链路不稳定，所以我先把教学继续锚定在同一条主线上。",
+            response_language,
+        )
     )
-    summary = _localized_text(
-        *(summary_map.get(domain, ("", ""))),
-        response_language,
-    ).strip() or default_summary
-    general_timeout_override = (
-        _build_general_timeout_teaching_override(
+    general_override = (
+        _build_general_theory_recovery_override(
             message,
             coach_context=coach_context,
             response_language=response_language,
+            reason=reason,
         )
-        if domain in {"", "general", None}
+        if (not is_timeout or domain in {"", "general", None})
         else None
     )
-    if isinstance(general_timeout_override, dict):
-        summary = str(general_timeout_override.get("summary") or "").strip() or summary
-    next_step = (
-        str(domain_override.get("next_step") or "").strip()
-        if isinstance(domain_override, dict)
-        else ""
+    summary = (
+        _localized_text(*(summary_map.get(domain, ("", ""))), response_language).strip()
+        or default_summary
     )
-    if not next_step and isinstance(general_timeout_override, dict):
-        next_step = str(general_timeout_override.get("next_step") or "").strip()
-    if not next_step:
-        next_step = _localized_text(
-            "Return with the next local, visible, verifiable move on this same lane.",
+    if isinstance(general_override, dict):
+        summary = str(general_override.get("summary") or "").strip() or summary
+
+    domain_dict = domain_override if isinstance(domain_override, dict) else {}
+    general_dict = general_override if isinstance(general_override, dict) else {}
+
+    next_step = (
+        str(domain_dict.get("next_step") or "").strip()
+        or str(general_dict.get("next_step") or "").strip()
+        or _localized_text(
+            "Return with the next local, visible, verifiable move on this same lane."
+            if is_timeout
+            else "Return with the next visible, local, verifiable move on this same lane.",
             "请直接带回这条主线上下一个本地可见、可验证的小动作。",
             response_language,
         )
-    teaching_note = (
-        str(domain_override.get("teaching_note") or "").strip()
-        if isinstance(domain_override, dict)
-        else ""
     )
-    if not teaching_note and isinstance(general_timeout_override, dict):
-        teaching_note = str(general_timeout_override.get("teaching_note") or "").strip()
-    if not teaching_note:
-        teaching_note = _localized_text(
-            "Keep the lesson grounded in one small local move while the provider path is slow.",
-            "当 provider 链路偏慢时，先把教学继续锚定在一个本地的小动作上。",
-            response_language,
+    teaching_note = (
+        str(domain_dict.get("teaching_note") or "").strip()
+        or str(general_dict.get("teaching_note") or "").strip()
+        or (
+            _localized_text(
+                "Keep the lesson grounded in one small local move while the provider path is slow.",
+                "当 provider 链路偏慢时，先把教学继续锚定在一个本地的小动作上。",
+                response_language,
+            )
+            if is_timeout
+            else _localized_text(
+                "Keep the lesson narrow and verifiable while the provider path settles.",
+                "在 provider 链路恢复稳定前，先把教学收窄成可验证的小动作。",
+                response_language,
+            )
         )
-    resume_thread = _agentic_resume_thread_text(
-        summary,
-        next_step,
+    )
+    reply = (
+        guided_reply
+        or str(general_dict.get("reply") or "").strip()
+        or (
+            _localized_text(
+                (
+                    "I kept this turn on the same coaching lane instead of letting the timeout break the lesson.\n\n"
+                    f"Next step: {next_step}"
+                ),
+                (
+                    "我先把这一轮继续留在同一条教学主线上，不让 timeout 把这次学习打断。\n\n"
+                    f"下一步：{next_step}"
+                ),
+                response_language,
+            )
+            if is_timeout
+            else _localized_text(
+                (
+                    "I kept this turn on the same coaching lane instead of letting the provider glitch break the lesson.\n\n"
+                    f"Next step: {next_step}"
+                ),
+                (
+                    "我先把这一轮继续留在同一条教学主线上，不让 provider 抖动把这次学习打断。\n\n"
+                    f"下一步：{next_step}"
+                ),
+                response_language,
+            )
+        )
+    )
+    return _recovery_result(
+        summary=summary,
+        next_step=next_step,
+        teaching_note=teaching_note,
+        reply=reply,
+        stop_reason=reason,
         response_language=response_language,
     )
-    reply = guided_reply or (
-        str(general_timeout_override.get("reply") or "").strip()
-        if isinstance(general_timeout_override, dict)
-        else ""
-    ) or _localized_text(
-        (
-            "I kept this turn on the same coaching lane instead of letting the timeout break the lesson.\n\n"
-            f"Next step: {next_step}"
-        ),
-        (
-            "我先把这一轮继续留在同一条教学主线上，不让 timeout 把这次学习打断。\n\n"
-            f"下一步：{next_step}"
-        ),
-        response_language,
+
+
+def _build_timeout_recovery_override(
+    message: str,
+    *,
+    current_file: dict[str, object] | None,
+    coach_context: dict[str, Any] | None,
+    response_language: str | None,
+) -> dict[str, object]:
+    return _build_lane_recovery_override(
+        message,
+        current_file=current_file,
+        coach_context=coach_context,
+        response_language=response_language,
+        reason="timeout",
     )
-    return {
-        "summary": summary,
-        "next_step": next_step,
-        "blocker": summary,
-        "teaching_note": teaching_note,
-        "resume_thread": resume_thread,
-        "reply": reply,
-        "stop_reason": "timeout",
-        "fell_back": True,
-    }
+
+
 
 
 def _provider_error_recovery_kind(error_detail: str | None) -> str:
@@ -1020,6 +1044,50 @@ def _provider_error_recovery_kind(error_detail: str | None) -> str:
     return "unstable"
 
 
+_PROVIDER_ERROR_ISSUE_COPY: dict[str, tuple[tuple[str, str], tuple[str, str], tuple[str, str], tuple[str, str]]] = {
+    "auth": (
+        (
+            "The provider rejected this turn, so Trainer cannot continue on this connection yet.",
+            "这一轮 provider 拒绝了请求，所以 Trainer 还不能沿着这条连接继续。",
+        ),
+        (
+            "Check the API key, model access, and provider permissions, then resend this same turn.",
+            "先检查 API key、model 访问权限和 provider 权限，再重发这一轮。",
+        ),
+        (
+            "Keep the current coaching lane, but restore the connection truth before continuing.",
+            "先保留当前教学主线，但继续之前必须先恢复连接真相。",
+        ),
+        (
+            "This turn was blocked by the provider connection, so I will not pretend it completed.\n\n"
+            "Fix the connection first, then continue the same coaching thread.",
+            "这一轮被 provider 连接拦住了，所以我不会假装它已经完成。\n\n"
+            "先修好连接，再继续同一条教学主线。",
+        ),
+    ),
+    "config": (
+        (
+            "This provider configuration blocked the turn before Trainer could finish it.",
+            "这一轮被当前 provider 配置拦住了，Trainer 还没法把它完整带完。",
+        ),
+        (
+            "Check the protocol, model name, and endpoint compatibility, then retry this same turn.",
+            "先检查 protocol、model 名称和 endpoint 兼容性，再重试这一轮。",
+        ),
+        (
+            "Keep the live coaching lane, but repair the configuration truth before continuing.",
+            "先保留当前教学主线，但继续之前必须先修好配置真相。",
+        ),
+        (
+            "This turn hit a provider configuration problem, so I will not pretend the lesson completed.\n\n"
+            "Repair the configuration first, then continue the same coaching thread.",
+            "这一轮碰到了 provider 配置问题，所以我不会假装这次教学已经完成。\n\n"
+            "先修好配置，再继续同一条教学主线。",
+        ),
+    ),
+}
+
+
 def _build_provider_error_recovery_override(
     message: str,
     *,
@@ -1028,175 +1096,22 @@ def _build_provider_error_recovery_override(
     response_language: str | None,
     error_detail: str | None = None,
 ) -> dict[str, object]:
-    domain = _infer_guided_coaching_domain(
+    issue_kind = _provider_error_recovery_kind(error_detail)
+    fixed_copy = _PROVIDER_ERROR_ISSUE_COPY.get(issue_kind)
+    if fixed_copy is not None:
+        summary_pair, next_step_pair, note_pair, reply_pair = fixed_copy
+        return _recovery_result(
+            summary=_localized_text(*summary_pair, response_language),
+            next_step=_localized_text(*next_step_pair, response_language),
+            teaching_note=_localized_text(*note_pair, response_language),
+            reply=_localized_text(*reply_pair, response_language),
+            stop_reason="provider_error",
+            response_language=response_language,
+        )
+    return _build_lane_recovery_override(
         message,
         current_file=current_file,
         coach_context=coach_context,
-    )
-    guided_reply = _clean_guided_domain_empty_reply(
-        domain,
         response_language=response_language,
-        coach_context=coach_context,
-    ).strip()
-    domain_override = _clean_guided_domain_empty_reply_override(
-        domain,
-        response_language=response_language,
-        coach_context=coach_context,
+        reason="provider_error",
     )
-    active_view = _coaching_active_view_name(coach_context)
-    active_view_override = (
-        _build_active_view_recovery_override(
-            active_view=active_view,
-            response_language=response_language,
-            reason="provider_error",
-        )
-        if active_view
-        else None
-    )
-    issue_kind = _provider_error_recovery_kind(error_detail)
-
-    if issue_kind == "auth":
-        summary = _localized_text(
-            "The provider rejected this turn, so Trainer cannot continue on this connection yet.",
-            "这一轮 provider 拒绝了请求，所以 Trainer 还不能沿着这条连接继续。",
-            response_language,
-        )
-        next_step = _localized_text(
-            "Check the API key, model access, and provider permissions, then resend this same turn.",
-            "先检查 API key、model 访问权限和 provider 权限，再重发这一轮。",
-            response_language,
-        )
-        teaching_note = _localized_text(
-            "Keep the current coaching lane, but restore the connection truth before continuing.",
-            "先保留当前教学主线，但继续之前必须先恢复连接真相。",
-            response_language,
-        )
-        reply = _localized_text(
-            "This turn was blocked by the provider connection, so I will not pretend it completed.\n\n"
-            "Fix the connection first, then continue the same coaching thread.",
-            "这一轮被 provider 连接拦住了，所以我不会假装它已经完成。\n\n"
-            "先修好连接，再继续同一条教学主线。",
-            response_language,
-        )
-    elif issue_kind == "config":
-        summary = _localized_text(
-            "This provider configuration blocked the turn before Trainer could finish it.",
-            "这一轮被当前 provider 配置拦住了，Trainer 还没法把它完整带完。",
-            response_language,
-        )
-        next_step = _localized_text(
-            "Check the protocol, model name, and endpoint compatibility, then retry this same turn.",
-            "先检查 protocol、model 名称和 endpoint 兼容性，再重试这一轮。",
-            response_language,
-        )
-        teaching_note = _localized_text(
-            "Keep the live coaching lane, but repair the configuration truth before continuing.",
-            "先保留当前教学主线，但继续之前必须先修好配置真相。",
-            response_language,
-        )
-        reply = _localized_text(
-            "This turn hit a provider configuration problem, so I will not pretend the lesson completed.\n\n"
-            "Repair the configuration first, then continue the same coaching thread.",
-            "这一轮碰到了 provider 配置问题，所以我不会假装这次教学已经完成。\n\n"
-            "先修好配置，再继续同一条教学主线。",
-            response_language,
-        )
-    else:
-        summary_map: dict[str | None, tuple[str, str]] = {
-            "remote_workspace": (
-                "The provider was slow or overloaded on this turn, so I kept the lesson in the VS Code remote lane.",
-                "这一轮 provider 负载偏高或链路不稳，所以我先把教学继续留在 VS Code remote 这条线上。",
-            ),
-            "debug_loop": (
-                "The provider was slow or overloaded on this turn, so I kept the lesson inside one trustworthy debug loop.",
-                "这一轮 provider 负载偏高或链路不稳，所以我先把教学继续收束在一个可信的 debug loop 里。",
-            ),
-            "function_guidance": (
-                "The provider was slow or overloaded on this turn, so I kept the lesson in the function-guidance lane.",
-                "这一轮 provider 负载偏高或链路不稳，所以我先把教学继续留在 function guidance 这条线上。",
-            ),
-            "project_adaptation": (
-                "The provider was slow or overloaded on this turn, so I kept the lesson in the existing-project adaptation lane.",
-                "这一轮 provider 负载偏高或链路不稳，所以我先把教学继续留在现有项目 adaptation 这条线上。",
-            ),
-        }
-        default_summary = _localized_text(
-            "The provider became unstable on this turn, so I kept the lesson anchored to the same coaching lane.",
-            "这一轮 provider 链路不稳定，所以我先把教学继续锚定在同一条主线上。",
-            response_language,
-        )
-        general_override = _build_general_theory_recovery_override(
-            message,
-            coach_context=coach_context,
-            response_language=response_language,
-            reason="provider_error",
-        )
-        if isinstance(active_view_override, dict):
-            summary = str(active_view_override.get("summary") or "").strip() or default_summary
-            next_step = str(active_view_override.get("next_step") or "").strip()
-            teaching_note = str(active_view_override.get("teaching_note") or "").strip()
-            reply = str(active_view_override.get("reply") or "").strip()
-        else:
-            summary = (
-                _localized_text(*(summary_map.get(domain, ("", ""))), response_language).strip()
-                or default_summary
-            )
-            if isinstance(general_override, dict):
-                summary = str(general_override.get("summary") or "").strip() or summary
-            next_step = (
-                str(domain_override.get("next_step") or "").strip()
-                if isinstance(domain_override, dict)
-                else ""
-            )
-            if not next_step and isinstance(general_override, dict):
-                next_step = str(general_override.get("next_step") or "").strip()
-            if not next_step:
-                next_step = _localized_text(
-                    "Return with the next visible, local, verifiable move on this same lane.",
-                    "请直接带回这条主线上下一个本地可见、可验证的小动作。",
-                    response_language,
-                )
-            teaching_note = (
-                str(domain_override.get("teaching_note") or "").strip()
-                if isinstance(domain_override, dict)
-                else ""
-            )
-            if not teaching_note and isinstance(general_override, dict):
-                teaching_note = str(general_override.get("teaching_note") or "").strip()
-            if not teaching_note:
-                teaching_note = _localized_text(
-                    "Keep the lesson narrow and verifiable while the provider path settles.",
-                    "在 provider 链路恢复稳定前，先把教学收窄成可验证的小动作。",
-                    response_language,
-                )
-            reply = guided_reply or (
-                str(general_override.get("reply") or "").strip()
-                if isinstance(general_override, dict)
-                else ""
-            ) or _localized_text(
-                (
-                    "I kept this turn on the same coaching lane instead of letting the provider glitch break the lesson.\n\n"
-                    f"Next step: {next_step}"
-                ),
-                (
-                    "我先把这一轮继续留在同一条教学主线上，不让 provider 抖动把这次学习打断。\n\n"
-                    f"下一步：{next_step}"
-                ),
-                response_language,
-            )
-
-    resume_thread = _agentic_resume_thread_text(
-        summary,
-        next_step,
-        response_language=response_language,
-    )
-    return {
-        "summary": summary,
-        "next_step": next_step,
-        "blocker": summary,
-        "teaching_note": teaching_note,
-        "resume_thread": resume_thread,
-        "reply": reply,
-        "stop_reason": "provider_error",
-        "fell_back": True,
-    }

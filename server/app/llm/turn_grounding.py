@@ -27,8 +27,8 @@ step pass" rule with **per-claim full anchoring** and adds the
   a downgrade, never claimed as verified.
 
 Unchanged here: memory-anchor anti-drift (``sanitize_memory_anchor`` and the
-narration / message-prefix rules) and the legacy ``next_step_is_grounded`` /
-``evaluate_next_step_grounding`` entry points, which now route through the
+narration / message-prefix rules) and the
+``evaluate_next_step_grounding`` entry point, which now routes through the
 strict per-claim core.
 
 R2 additions (2026-10-13):
@@ -310,40 +310,6 @@ def _looks_like_code_identifier(token: str) -> bool:
     if "_" in token:
         return True
     return token[0].islower() and any(character.isupper() for character in token[1:])
-
-
-def extract_code_symbols(text: object, *, max_symbols: int = 8) -> list[str]:
-    """Collect referenced code symbols from free text.
-
-    Backticked literals win first, then dotted identifiers, then bare
-    snake_case/camelCase identifiers. Plain prose words are never symbols.
-    """
-    source = str(text or "")
-    if not source.strip():
-        return []
-    symbols: list[str] = []
-
-    def _add(candidate: str) -> None:
-        normalized = normalize_code_symbol(candidate)
-        if not normalized or normalized in symbols:
-            return
-        symbols.append(normalized)
-
-    for literal in _BACKTICK_LITERAL.findall(source):
-        _add(literal)
-        if len(symbols) >= max_symbols:
-            return symbols[:max_symbols]
-    for dotted in _DOTTED_IDENTIFIER.findall(source):
-        if "." in dotted:
-            _add(dotted)
-            if len(symbols) >= max_symbols:
-                return symbols[:max_symbols]
-    for token in _PLAIN_IDENTIFIER.findall(source):
-        if _looks_like_code_identifier(token):
-            _add(token)
-            if len(symbols) >= max_symbols:
-                break
-    return symbols[:max_symbols]
 
 
 def _contains_identifier(identifier: str, corpus: str) -> bool:
@@ -1185,10 +1151,6 @@ class GroundingDecision:
     requires_confirmation: bool = False
     corrected_next_step: str | None = None
 
-    @property
-    def downgraded(self) -> bool:
-        return self.requires_confirmation
-
 
 def evaluate_turn_grounding(
     facts: TeachingTurnFacts,
@@ -1321,26 +1283,6 @@ def _legacy_turn_facts(
         user_message="",
         next_step_text=str(next_step_text or ""),
     )
-
-
-def next_step_is_grounded(
-    next_step_text: object,
-    reply_text: object,
-    code_text: object,
-    *,
-    extra_context: object = "",
-) -> bool:
-    """Validate that a structured next step is grounded in the turn's facts.
-
-    Slice 2: every symbol of every claim must anchor (the former
-    "any referenced symbol hit" rule is gone); file pointers anchor through
-    the corpora and stay ``unverifiable`` without a checker; common toolchain
-    words and dotted abbreviations are not claims. Prose-only next steps are
-    grounded by definition.
-    """
-    return evaluate_turn_grounding(
-        _legacy_turn_facts(next_step_text, reply_text, code_text, extra_context)
-    ).grounded
 
 
 def evaluate_next_step_grounding(

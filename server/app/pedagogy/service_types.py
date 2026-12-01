@@ -1,15 +1,9 @@
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass, field
+from dataclasses import dataclass, field
 from typing import Any, Literal
 
-from ..core.models import (
-    TeachingKnowledgeAsset,
-)
-from .principle_explainer import PrincipleNote
-from .project_adaptation_coach import ProjectAdaptationGuide
-from .project_idea_miner import ProjectIdea
-from .project_source_scout import ProjectSourceSuggestion
+from ..core.models import TeachingKnowledgeAsset
 
 #: Stand-in focus used when a learner has no focus, memory, weakness or long-term goal yet.
 #: It is an internal anchor, never a subject: nothing shown to the learner or fed to the
@@ -50,26 +44,6 @@ class LearnerState:
 
 
 @dataclass(slots=True)
-class AdaptiveCoachingBias:
-    challenge_level: str = "steady"
-    hint_depth: str = "guided"
-    review_urgency: str = "normal"
-    explanation_mode: str = "grounded"
-    next_step_bias: str = "steady"
-    summary: str = ""
-    evidence: list[str] = field(default_factory=list)
-    difficulty: str = "medium"
-    hint_count: int = 2
-    explanation_depth: str = "grounded"
-    code_reveal: str = "scaffold"
-    practice_type: str = "focused"
-    review_frequency: str = "normal"
-    material_recommendation: str = "current"
-    should_reveal_code: bool = False
-    pedagogy_mode: str = "direct"
-
-
-@dataclass(slots=True)
 class TeachingDecision:
     mode: TeachingMode = "guided"
     reason: str = ""
@@ -106,45 +80,14 @@ class TeachingDecision:
 
 
 @dataclass(slots=True)
-class ImplementationGuide:
-    idea_summary: str
-    scope_boundary: str
-    mvp_definition: str
-    current_step: str
-    next_steps: list[str] = field(default_factory=list)
-    validation_strategy: list[str] = field(default_factory=list)
-    open_questions: list[str] = field(default_factory=list)
-    codebase_entry_points: list[str] = field(default_factory=list)
-    risk_notes: list[str] = field(default_factory=list)
-    teaching_goal: str = ""
-    success_signal: str = ""
-    fallback_step: str = ""
-
-
-@dataclass(slots=True)
 class PedagogyArtifacts:
     selected_teaching_assets: list[TeachingKnowledgeAsset] = field(default_factory=list)
-    implementation_guide: ImplementationGuide | None = None
-    project_ideas: list[ProjectIdea] = field(default_factory=list)
-    adaptation_guide: ProjectAdaptationGuide | None = None
-    principle_note: PrincipleNote | None = None
-    project_sources: list[ProjectSourceSuggestion] = field(default_factory=list)
-    exercise_prompt: dict[str, Any] | None = None
 
     def to_payload(self) -> dict[str, Any]:
-        payload: dict[str, Any] = {}
-        if self.selected_teaching_assets:
-            payload["selected_teaching_assets"] = [item.model_dump() for item in self.selected_teaching_assets]
-        if self.implementation_guide is not None:
-            payload["implementation_guide"] = asdict(self.implementation_guide)
-        if self.project_ideas:
-            payload["project_ideas"] = [asdict(item) for item in self.project_ideas]
-        if self.adaptation_guide is not None:
-            payload["adaptation_guide"] = asdict(self.adaptation_guide)
-        if self.principle_note is not None:
-            payload["principle_note"] = asdict(self.principle_note)
-        if self.project_sources:
-            payload["project_sources"] = [asdict(item) for item in self.project_sources]
-        if self.exercise_prompt is not None:
-            payload["exercise_prompt"] = dict(self.exercise_prompt)
-        return payload
+        if not self.selected_teaching_assets:
+            return {}
+        return {
+            "selected_teaching_assets": [
+                item.model_dump() for item in self.selected_teaching_assets
+            ],
+        }

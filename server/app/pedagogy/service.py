@@ -1,27 +1,18 @@
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from ..core.models import (
-    AffectState as CoreAffectState,
-)
-from ..core.models import (
+    CurrentFilePayload,
     MemorySnapshot,
+    TeachingKnowledgeAsset,
     TurnRequest,
     UserProfile,
     WorkspaceUnderstandingSnapshot,
 )
-from .goal_and_adaptation_mixin import GoalAndAdaptationMixin
-from .implementation_coach import ImplementationCoachService
-from .principle_explainer import PrincipleExplainerService
-from .project_adaptation_coach import ProjectAdaptationCoachService
-from .project_idea_miner import ProjectIdeaMinerService
-from .project_source_scout import ProjectSourceScoutService
 from .service_types import (
-    AdaptiveCoachingBias,
-)
-from .service_types import (
-    ImplementationGuide as ImplementationGuide,
+    GENERIC_FOCUS_LABEL,
 )
 from .service_types import (
     LearnerState as LearnerState,
@@ -38,6 +29,9 @@ from .service_types import (
 from .smalltalk import is_casual_greeting_or_smalltalk, is_exploratory_or_research_query
 from .teaching_depth import resolve_teaching_depth, resolve_teaching_depth_skill_state
 from .turn_decision import TurnFacts, decide_turn
+from .workspace_understanding import (
+    build_workspace_understanding as _build_workspace_understanding,
+)
 
 _EXPLICIT_SCENARIO_MAP: dict[str, TeachingMode] = {
     "project_sourcing": "project_sourcing",
@@ -47,8 +41,31 @@ _EXPLICIT_SCENARIO_MAP: dict[str, TeachingMode] = {
     "idea_implementation": "idea_implementation",
 }
 
+_SYNTHETIC_DUE_CONCEPTS = frozenset({"new-workspace", "plan-discipline", "resource-grounding"})
+_SYNTHETIC_FOCUS_MARKERS = (
+    "current coaching focus:",
+    "当前聚焦：先沿着「implementation」",
+    "当前聚焦：先把事情压成一个可验证的小动作",
+    "当前聚焦：继续围绕「implementation」",
+)
+_RELATIONSHIP_OPENERS = (
+    "how do we start",
+    "where should we start",
+    "help me get started",
+    "before we start",
+    "want to practice with you",
+    "coach me through",
+    "先聊聊",
+    "先对齐",
+    "怎么开始",
+    "先帮我看看怎么开始",
+    "一步一步带我",
+    "先陪我看看",
+    "先一起定一下",
+)
 
-class PedagogyService(GoalAndAdaptationMixin):
+
+class PedagogyService:
     """Factual turn summary and deterministic boundary adapter.
 
     Scenario playbooks, affect distortion, and forced closing-question rules
@@ -57,28 +74,14 @@ class PedagogyService(GoalAndAdaptationMixin):
     authority, and direct-answer reveal rules).
     """
 
-    def __init__(
-        self,
-        implementation_coach: ImplementationCoachService | None = None,
-        project_idea_miner: ProjectIdeaMinerService | None = None,
-        project_adaptation_coach: ProjectAdaptationCoachService | None = None,
-        project_source_scout: ProjectSourceScoutService | None = None,
-        principle_explainer: PrincipleExplainerService | None = None,
-    ) -> None:
-        self._implementation_coach = implementation_coach or ImplementationCoachService()
-        self._project_idea_miner = project_idea_miner or ProjectIdeaMinerService()
-        self._project_adaptation_coach = project_adaptation_coach or ProjectAdaptationCoachService()
-        self._project_source_scout = project_source_scout or ProjectSourceScoutService()
-        self._principle_explainer = principle_explainer or PrincipleExplainerService()
-
     def build_workspace_understanding(
         self,
         *,
         request: TurnRequest,
         memory_snapshot: MemorySnapshot | None = None,
-        resource_context: dict[str, Any] | None = None,
+        resource_context: dict[str, object] | None = None,
     ) -> WorkspaceUnderstandingSnapshot | None:
-        return self._project_idea_miner.build_workspace_understanding(
+        return _build_workspace_understanding(
             request=request,
             memory_snapshot=memory_snapshot,
             resource_context=resource_context,
@@ -90,7 +93,7 @@ class PedagogyService(GoalAndAdaptationMixin):
         request: TurnRequest,
         profile: UserProfile | None = None,
         memory_snapshot: MemorySnapshot | None = None,
-        affect_state: CoreAffectState | None = None,
+        affect_state: object | None = None,
         external_references: list[dict[str, object]] | None = None,
     ) -> tuple[LearnerState, TeachingDecision, PedagogyArtifacts]:
         learner_state = self.infer_learner_state(
@@ -134,7 +137,9 @@ class PedagogyService(GoalAndAdaptationMixin):
         active_focus = self._pick_focus(request=request, profile=profile, memory_snapshot=memory_snapshot)
         evidence: list[str] = []
         if needs_review and memory_snapshot is not None:
-            evidence.append(f"due_reviews:{max(memory_snapshot.due_review_count, len(memory_snapshot.due_reviews))}")
+            evidence.append(
+                f"due_reviews:{max(memory_snapshot.due_review_count, len(memory_snapshot.due_reviews))}"
+            )
         return LearnerState(
             current_confidence=0.6,
             frustration_level=0.0,
@@ -154,7 +159,7 @@ class PedagogyService(GoalAndAdaptationMixin):
         learner_state: LearnerState,
         profile: UserProfile | None = None,
         memory_snapshot: MemorySnapshot | None = None,
-        affect_state: CoreAffectState | None = None,
+        affect_state: object | None = None,
         skill_state: str | None = None,
         skill_projection: dict[str, Any] | None = None,
         active_goal: bool | None = None,
@@ -219,7 +224,6 @@ class PedagogyService(GoalAndAdaptationMixin):
         )
 
         requested_action = str(getattr(request, "requested_action", "") or "").strip().lower()
-
         mode: TeachingMode = "guided"
         scenario = requested_scenario or "general"
         if requested_scenario in _EXPLICIT_SCENARIO_MAP:
@@ -239,7 +243,9 @@ class PedagogyService(GoalAndAdaptationMixin):
             should_reveal_code = bool(depth.direct_answer_override or turn.mode == "direct_answer")
 
         should_produce_plan_artifact = bool(turn.allow_formal_plan)
-        should_generate_exercise = bool(turn.allow_formal_task and not depth.direct_answer_override and turn.mode != "direct_answer")
+        should_generate_exercise = bool(
+            turn.allow_formal_task and not depth.direct_answer_override and turn.mode != "direct_answer"
+        )
 
         evidence = list(turn.evidence)
         if depth.evidence:
@@ -249,24 +255,15 @@ class PedagogyService(GoalAndAdaptationMixin):
             mode=mode,
             reason=turn.reason,
             primary_goal=self._build_primary_goal(scenario, focus_area, learner_state.active_focus),
-            lesson_shape="",
-            exercise_shape="",
-            teaching_strategy="",
-            closing_move="",
             artifact_priority=["plan_update"] if should_produce_plan_artifact else ["response"],
-            should_end_with_question=False,
             should_generate_exercise=should_generate_exercise,
             should_reveal_code=should_reveal_code,
             should_produce_plan_artifact=should_produce_plan_artifact,
-            should_trigger_deep_analysis=False,
-            should_focus_on_implementation_steps=False,
-            tone_profile="steady",
             scenario=scenario,
             focus_area=focus_area,
             depth_level=depth.level,
             depth_label=depth.label,
             direct_answer_override=depth.direct_answer_override,
-            offer_light_practice=False,
             turn_mode=turn.mode,
             turn_source=turn.source,
             turn_confidence=turn.confidence,
@@ -280,30 +277,6 @@ class PedagogyService(GoalAndAdaptationMixin):
             evidence=evidence,
         )
 
-    def _mode_playbook(
-        self,
-        *,
-        mode: TeachingMode,
-        scenario: str,
-        focus_area: str,
-        learner_state: LearnerState,
-        memory_snapshot: MemorySnapshot | None,
-        adaptive_bias: AdaptiveCoachingBias,
-        decision_should_generate_exercise: bool,
-        decision_should_produce_plan_artifact: bool,
-    ) -> tuple[str, str, str, str, list[str]]:
-        _ = (
-            mode,
-            scenario,
-            focus_area,
-            learner_state,
-            memory_snapshot,
-            adaptive_bias,
-            decision_should_generate_exercise,
-        )
-        priority = ["plan_update"] if decision_should_produce_plan_artifact else ["response"]
-        return ("", "", "", "", priority)
-
     def build_artifacts(
         self,
         *,
@@ -312,14 +285,15 @@ class PedagogyService(GoalAndAdaptationMixin):
         decision: TeachingDecision,
         profile: UserProfile | None = None,
         memory_snapshot: MemorySnapshot | None = None,
-        affect_state: CoreAffectState | None = None,
+        affect_state: object | None = None,
         external_references: list[dict[str, object]] | None = None,
     ) -> PedagogyArtifacts:
-        """Build structured artifacts only for explicit scenario/action requests."""
-        _ = affect_state
-        artifacts = PedagogyArtifacts()
-        if is_casual_greeting_or_smalltalk(request.message) or is_exploratory_or_research_query(request.message):
-            return artifacts
+        """Select matching reusable teaching assets without forging scenario guides."""
+        _ = (profile, affect_state, external_references)
+        if is_casual_greeting_or_smalltalk(request.message) or is_exploratory_or_research_query(
+            request.message
+        ):
+            return PedagogyArtifacts()
 
         requested_scenario = str(getattr(request, "requested_scenario", "") or "").strip().lower()
         effective_mode = _EXPLICIT_SCENARIO_MAP.get(requested_scenario, "")
@@ -329,82 +303,405 @@ class PedagogyService(GoalAndAdaptationMixin):
             focus_area=decision.focus_area or learner_state.active_focus,
             limit=2,
         )
-        if effective_mode == "project_sourcing" and not selected_assets:
-            selected_assets = self._fallback_project_sourcing_assets(memory_snapshot, limit=2)
-        artifacts.selected_teaching_assets = list(selected_assets)
+        return PedagogyArtifacts(selected_teaching_assets=list(selected_assets))
 
-        if effective_mode == "idea_implementation":
-            artifacts.implementation_guide = self._implementation_coach.build_guide(
-                request=request,
-                learner_state=learner_state,
-                decision=decision,
-                profile=profile,
-                memory_snapshot=memory_snapshot,
-            )
-        elif effective_mode == "project_idea_mining":
-            artifacts.project_ideas = self._project_idea_miner.mine_ideas(
-                request=request,
-                learner_state=learner_state,
-                decision=decision,
-                profile=profile,
-                memory_snapshot=memory_snapshot,
-                selected_assets=selected_assets,
-            )
-        elif effective_mode == "project_adaptation":
-            artifacts.adaptation_guide = self._project_adaptation_coach.build_guide(
-                request=request,
-                learner_state=learner_state,
-                decision=decision,
-                profile=profile,
-                memory_snapshot=memory_snapshot,
-            )
-        elif effective_mode == "project_sourcing":
-            grounded_reference_payload = self._grounded_reference_payload(
-                external_references,
-                fallback_focus_area=decision.focus_area or learner_state.active_focus,
-            )
-            artifacts.project_sources = self._project_source_scout.suggest_sources(
-                request=request,
-                focus_area=decision.focus_area,
-                profile=profile,
-                memory_snapshot=memory_snapshot,
-                external_references=grounded_reference_payload,
-            )
+    @staticmethod
+    def _pick_focus(
+        request: TurnRequest,
+        memory_snapshot: MemorySnapshot | None,
+        profile: UserProfile | None,
+    ) -> str:
+        for candidate in (
+            request.focus_area,
+            memory_snapshot.current_focus if memory_snapshot else "",
+            memory_snapshot.coach_anchor if memory_snapshot else "",
+            memory_snapshot.top_weakness if memory_snapshot else "",
+            profile.long_term_goal if profile is not None else "",
+        ):
+            if candidate:
+                return candidate
+        return GENERIC_FOCUS_LABEL
 
-        if decision.should_generate_exercise:
-            artifacts.exercise_prompt = self._build_exercise_prompt(
-                request=request,
-                learner_state=learner_state,
-                decision=decision,
-                implementation_guide=artifacts.implementation_guide,
-                project_ideas=artifacts.project_ideas,
-                adaptation_guide=artifacts.adaptation_guide,
-                principle_note=artifacts.principle_note,
-                memory_snapshot=memory_snapshot,
-            )
-        return artifacts
+    @staticmethod
+    def _estimate_attempt_count(
+        current_file: CurrentFilePayload | None,
+        memory_snapshot: MemorySnapshot | None,
+    ) -> int:
+        count = 0
+        if current_file is not None:
+            count += min(len(current_file.diagnostics), 3)
+            if current_file.selection_text:
+                count += 1
+        if memory_snapshot and memory_snapshot.reflections and (
+            memory_snapshot.active_thread
+            or memory_snapshot.learning_outcomes
+            or memory_snapshot.top_weakness
+            or memory_snapshot.due_reviews
+        ):
+            count += min(len(memory_snapshot.reflections), 2)
+        return count
 
-    def _grounded_reference_payload(
-        self,
-        external_references: list[dict[str, object]] | None,
+    @staticmethod
+    def _build_primary_goal(scenario: str, focus_area: str, active_focus: str) -> str:
+        target = focus_area or active_focus
+        goals = {
+            "onboarding": f"Understand the learner around '{target}' well enough to choose the right coaching lane.",
+            "idea_implementation": f"Turn '{target}' into the next safe implementation step.",
+            "planning": f"Turn '{target}' into one visible learning sequence with a stable next move.",
+            "concept_teaching": f"Explain '{target}' through one concrete code anchor and one failure mode.",
+            "engineering_challenge": f"Turn '{target}' into one project-backed engineering exercise.",
+            "review_reflection": f"Reinforce the review loop around '{target}'.",
+            "guided": f"Keep progress moving on '{target}' without widening scope.",
+        }
+        return goals.get(scenario, goals["guided"])
+
+    @staticmethod
+    def _has_established_global_relationship(
         *,
-        fallback_focus_area: str,
-    ) -> list[dict[str, object]]:
-        if not isinstance(external_references, list):
-            return []
-        payload: list[dict[str, object]] = []
-        for item in external_references[:4]:
-            if not isinstance(item, dict):
-                continue
-            source = str(item.get("source", "") or "").strip()
-            snippet = str(item.get("snippet", "") or "").strip()
-            if not source or not snippet:
-                continue
-            payload.append(
-                {
-                    "source": source,
-                    "snippet": snippet,
-                    "title": str(item.get("title", "") or "").strip() or fallback_focus_area,
-                }
+        request: TurnRequest,
+        memory_snapshot: MemorySnapshot | None,
+    ) -> bool:
+        maturity = getattr(request, "user_relationship_maturity", None) or (
+            getattr(memory_snapshot, "user_relationship_maturity", None)
+            if memory_snapshot is not None
+            else None
+        )
+        if isinstance(maturity, str):
+            if maturity.strip().lower() in {"familiar", "long_term"}:
+                return True
+        elif isinstance(maturity, dict):
+            if str(maturity.get("tier") or "").strip().lower() in {"familiar", "long_term"}:
+                return True
+            if maturity.get("has_explicit_profile") is True or int(maturity.get("session_count") or 0) > 1:
+                return True
+        elif maturity is not None:
+            tier = str(getattr(maturity, "tier", "") or "").strip().lower()
+            if tier in {"familiar", "long_term"}:
+                return True
+            if getattr(maturity, "has_explicit_profile", False) is True:
+                return True
+            if int(getattr(maturity, "session_count", 0) or 0) > 1:
+                return True
+
+        global_profile = getattr(request, "global_user_profile", None) or (
+            getattr(memory_snapshot, "global_user_profile", None)
+            if memory_snapshot is not None
+            else None
+        )
+        if global_profile is not None:
+            goals = getattr(global_profile, "long_term_goals", None)
+            if isinstance(goals, list) and any(str(item).strip() for item in goals):
+                return True
+            for attr in ("background", "learner_instructions"):
+                val = getattr(global_profile, attr, None)
+                if isinstance(val, str) and val.strip():
+                    return True
+            libs = getattr(global_profile, "preferred_libraries", None)
+            if isinstance(libs, list) and any(str(item).strip() for item in libs):
+                return True
+            weekly = getattr(global_profile, "weekly_hours", None)
+            if isinstance(weekly, int) and weekly != 4:
+                return True
+
+        if memory_snapshot is not None:
+            items = getattr(memory_snapshot, "personal_memory_items", None)
+            if isinstance(items, list) and items:
+                return True
+            global_mem = getattr(memory_snapshot, "global_memory", None)
+            if global_mem is not None:
+                cap_profile = getattr(global_mem, "capability_profile", None)
+                if isinstance(cap_profile, dict) and cap_profile:
+                    return True
+        return False
+
+    def _needs_onboarding_turn(
+        self,
+        *,
+        request: TurnRequest,
+        learner_state: LearnerState,
+        memory_snapshot: MemorySnapshot | None,
+        profile: UserProfile | None,
+        scenario: str,
+    ) -> bool:
+        if self._has_established_global_relationship(
+            request=request,
+            memory_snapshot=memory_snapshot,
+        ):
+            return False
+        extracted = self._extract_onboarding_signals(request.message)
+        synthetic_due_review = self._has_only_synthetic_due_reviews(memory_snapshot)
+        synthetic_focus = self._looks_like_synthetic_focus(memory_snapshot)
+        synthetic_active_thread = self._looks_like_synthetic_active_thread(memory_snapshot)
+        if scenario in {"project_sourcing", "project_idea_mining"}:
+            return False
+        if memory_snapshot is not None:
+            if (
+                memory_snapshot.active_thread
+                and (
+                    memory_snapshot.active_thread.focus_area
+                    or memory_snapshot.active_thread.next_step
+                    or memory_snapshot.active_thread.summary
+                )
+                and not synthetic_active_thread
+            ):
+                return False
+            if memory_snapshot.learning_outcomes:
+                return False
+            if (memory_snapshot.current_focus or memory_snapshot.coach_anchor) and not synthetic_focus:
+                return False
+        profile_ready = bool(
+            profile
+            and (
+                (
+                    profile.long_term_goal
+                    and profile.long_term_goal.strip().lower() != "build stronger implementation habits"
+                )
+                or profile.background
+                or profile.weekly_hours != 4
+                or profile.target_project
             )
-        return payload
+        )
+        if profile_ready:
+            return False
+        if request.current_file is not None and not extracted:
+            return False
+        if (
+            memory_snapshot is not None
+            and memory_snapshot.due_reviews
+            and not synthetic_due_review
+            and not extracted
+        ):
+            return False
+        if request.current_file is not None and scenario == "idea_implementation" and extracted:
+            return True
+        if learner_state.needs_rescue and extracted:
+            return True
+        message = request.message.strip()
+        if not message or extracted:
+            return True
+        return self._looks_like_relationship_first_opening(
+            message=message,
+            memory_snapshot=memory_snapshot,
+            profile=profile,
+            has_current_file=request.current_file is not None,
+        )
+
+    def _looks_like_relationship_first_opening(
+        self,
+        *,
+        message: str,
+        memory_snapshot: MemorySnapshot | None,
+        profile: UserProfile | None,
+        has_current_file: bool,
+    ) -> bool:
+        if has_current_file:
+            return False
+        synthetic_bootstrap = bool(
+            memory_snapshot is not None
+            and self._has_only_synthetic_due_reviews(memory_snapshot)
+            and self._looks_like_synthetic_focus(memory_snapshot)
+        )
+        if memory_snapshot is not None and (
+            (memory_snapshot.active_thread and not self._looks_like_synthetic_active_thread(memory_snapshot))
+            or memory_snapshot.learning_outcomes
+        ):
+            return False
+        if memory_snapshot is not None and not synthetic_bootstrap and (
+            memory_snapshot.recent_wins or memory_snapshot.teaching_observations
+        ):
+            return False
+        if memory_snapshot is not None and not synthetic_bootstrap and (
+            (memory_snapshot.current_focus or memory_snapshot.coach_anchor)
+            and not self._looks_like_synthetic_focus(memory_snapshot)
+        ):
+            return False
+        profile_ready = bool(
+            profile
+            and (
+                (
+                    profile.long_term_goal
+                    and profile.long_term_goal.strip().lower() != "build stronger implementation habits"
+                )
+                or profile.background
+                or profile.target_project
+            )
+        )
+        if profile_ready:
+            return False
+        lowered = message.lower()
+        return any(token in lowered for token in _RELATIONSHIP_OPENERS)
+
+    @staticmethod
+    def _extract_onboarding_signals(message: str) -> dict[str, str]:
+        signals: dict[str, str] = {}
+        goal_match = re.search(
+            r"(?:长期目标是?|我的目标是|我希望成为|我想成为|我想学习|我想掌握|我希望学习)([^。！？\n]{4,80})",
+            message,
+            flags=re.IGNORECASE,
+        )
+        if goal_match:
+            signals["goal"] = goal_match.group(1).strip(" ：:，,。.!")
+        background_match = re.search(
+            r"(?:我现在是|我目前是|我是(?:一名|一个)?(?:初级|中级|高级|资深|全栈|后端|前端|零基础|.*?(?:开发|工程师|学生|初学者)))([^。！？，,\n]{0,50})",
+            message,
+            flags=re.IGNORECASE,
+        )
+        if background_match:
+            matched_bg = background_match.group(0).strip(" ：:，,。.!")
+            if matched_bg:
+                signals["background"] = matched_bg
+        lane_match = re.search(
+            r"(?:手上的项目是|当前项目是|我的项目是|项目背景是?)([^。！？\n]{3,60})",
+            message,
+            flags=re.IGNORECASE,
+        )
+        if lane_match:
+            signals["project_or_lane"] = lane_match.group(1).strip(" ：:，,。.!")
+        return signals
+
+    @staticmethod
+    def _has_only_synthetic_due_reviews(memory_snapshot: MemorySnapshot | None) -> bool:
+        if memory_snapshot is None or not memory_snapshot.due_reviews:
+            return False
+        concepts = {str(item.concept or "").strip().lower() for item in memory_snapshot.due_reviews}
+        return bool(concepts) and concepts.issubset(_SYNTHETIC_DUE_CONCEPTS)
+
+    @staticmethod
+    def _looks_like_synthetic_focus(memory_snapshot: MemorySnapshot | None) -> bool:
+        if memory_snapshot is None:
+            return False
+        current_focus = str(memory_snapshot.current_focus or "").strip().lower()
+        coach_anchor = str(memory_snapshot.coach_anchor or "").strip().lower()
+        return (
+            any(current_focus.startswith(marker) for marker in _SYNTHETIC_FOCUS_MARKERS)
+            or coach_anchor == "implementation"
+        )
+
+    @staticmethod
+    def _looks_like_synthetic_active_thread(memory_snapshot: MemorySnapshot | None) -> bool:
+        active_thread = memory_snapshot.active_thread if memory_snapshot is not None else None
+        if active_thread is None:
+            return False
+        focus_area = str(active_thread.focus_area or "").strip().lower()
+        summary = str(active_thread.summary or "").strip().lower()
+        next_step = str(active_thread.next_step or "").strip().lower()
+        blocker = str(active_thread.blocker or "").strip().lower()
+        verified = str(active_thread.verified_result or "").strip().lower()
+        return (
+            focus_area == "implementation"
+            and not verified
+            and (
+                "当前聚焦点：先把这个想法收成一个很小、可验证的 patch" in summary
+                or "one thin implementation slice" in summary
+                or any(token in next_step for token in _SYNTHETIC_DUE_CONCEPTS)
+                or "后续复习点" in blocker
+                or "review point" in blocker
+            )
+        )
+
+    def _relevant_teaching_assets(
+        self,
+        memory_snapshot: MemorySnapshot | None,
+        *,
+        scenario: str,
+        focus_area: str,
+        limit: int,
+    ) -> list[TeachingKnowledgeAsset]:
+        if memory_snapshot is None or not memory_snapshot.teaching_assets:
+            return []
+        normalized_scenario = {
+            "review": "review_reflection",
+            "principle": "principle_explanation",
+            "project_idea": "project_idea_mining",
+        }.get((scenario or "").strip().lower(), (scenario or "").strip().lower())
+        focus_tokens = self._asset_tokens(" ".join([focus_area, normalized_scenario]))
+        allowed_kinds: dict[str, set[str]] = {
+            "onboarding": {"concept_card", "explanation_recipe", "implementation_pattern"},
+            "idea_implementation": {"implementation_pattern", "exercise_seed", "common_pitfall"},
+            "project_adaptation": {"implementation_pattern", "common_pitfall", "exercise_seed"},
+            "engineering_challenge": {"exercise_seed", "implementation_pattern", "common_pitfall"},
+            "concept_teaching": {"explanation_recipe", "concept_card", "common_pitfall"},
+            "principle_explanation": {"explanation_recipe", "concept_card", "common_pitfall"},
+            "review_reflection": {"common_pitfall", "implementation_pattern", "exercise_seed"},
+            "planning": {"exercise_seed", "implementation_pattern"},
+            "project_idea_mining": {"exercise_seed", "implementation_pattern", "common_pitfall"},
+            "project_sourcing": {"exercise_seed", "implementation_pattern", "concept_card", "explanation_recipe"},
+        }
+        ranked = sorted(
+            memory_snapshot.teaching_assets,
+            key=lambda item: self._asset_rank(item, normalized_scenario, focus_area, focus_tokens),
+            reverse=True,
+        )
+        filtered: list[TeachingKnowledgeAsset] = []
+        for asset in ranked:
+            if normalized_scenario in allowed_kinds and asset.kind not in allowed_kinds[normalized_scenario]:
+                continue
+            asset_scenario = asset.scenario.strip().lower()
+            asset_focus = asset.focus_area.strip().lower()
+            overlap = len(
+                self._asset_tokens(
+                    " ".join([asset.title, asset.summary, asset.focus_area, " ".join(asset.tags)])
+                )
+                & focus_tokens
+            )
+            scenario_match = (
+                not asset_scenario
+                or asset_scenario == normalized_scenario
+                or normalized_scenario in asset_scenario
+            )
+            focus_match = bool(
+                focus_area
+                and (focus_area.lower() in asset_focus or asset_focus in focus_area.lower())
+            )
+            if not scenario_match and not focus_match and overlap == 0:
+                continue
+            filtered.append(asset)
+            if len(filtered) >= limit:
+                break
+        return filtered
+
+    def _asset_rank(
+        self,
+        asset: TeachingKnowledgeAsset,
+        scenario: str,
+        focus_area: str,
+        focus_tokens: set[str],
+    ) -> tuple[float, float, float, float, str]:
+        kind_weights: dict[str, dict[str, float]] = {
+            "idea_implementation": {"implementation_pattern": 6.0, "exercise_seed": 4.0, "common_pitfall": 4.0},
+            "project_adaptation": {"implementation_pattern": 5.0, "common_pitfall": 5.0, "exercise_seed": 3.0},
+            "engineering_challenge": {"exercise_seed": 6.0, "implementation_pattern": 5.0},
+            "concept_teaching": {"explanation_recipe": 6.0, "concept_card": 5.0, "common_pitfall": 3.0},
+            "principle_explanation": {"explanation_recipe": 6.0, "concept_card": 5.0, "common_pitfall": 3.0},
+            "review_reflection": {"common_pitfall": 6.0, "implementation_pattern": 5.0, "exercise_seed": 3.0},
+            "planning": {"exercise_seed": 4.0, "implementation_pattern": 3.0},
+            "project_idea_mining": {"exercise_seed": 6.0, "implementation_pattern": 3.0},
+            "project_sourcing": {"exercise_seed": 5.0, "implementation_pattern": 2.0},
+        }
+        scenario_score = kind_weights.get(scenario, {}).get(asset.kind, 1.0)
+        asset_scenario = asset.scenario.strip().lower()
+        if asset_scenario == scenario:
+            scenario_score += 4.0
+        elif asset_scenario and scenario and scenario in asset_scenario:
+            scenario_score += 2.0
+
+        overlap_score = 0.0
+        if focus_area and focus_area.lower() in asset.focus_area.lower():
+            overlap_score += 6.0
+        asset_tokens = self._asset_tokens(
+            " ".join([asset.title, asset.summary, asset.focus_area, asset.scenario, " ".join(asset.tags)])
+        )
+        overlap_score += float(len(asset_tokens & focus_tokens)) * 3.0 if focus_tokens else 0.0
+
+        scope_score = 3.0 if asset.scope == "project" else 2.0 if asset.scope == "personal" else 1.0
+        trust_and_usage = float(asset.trust_score or 0.0) + min(float(asset.usage_count or 0), 6.0) * 0.15
+        return overlap_score, scenario_score, scope_score, trust_and_usage, asset.updated_at or ""
+
+    @staticmethod
+    def _asset_tokens(value: str) -> set[str]:
+        cleaned = value.replace("/", " ").replace("-", " ").replace("_", " ")
+        return {
+            token
+            for token in re.findall(r"[\w\u4e00-\u9fff]+", cleaned.lower())
+            if len(token) > 1
+        }

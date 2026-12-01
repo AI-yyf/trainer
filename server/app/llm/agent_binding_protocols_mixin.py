@@ -743,6 +743,15 @@ class AgentBindingProtocolsMixin:
         ):
             yield event
 
+    def _is_anthropic_protocol_mismatch(self, status_code: int, body: str) -> bool:
+        if not _anthropic_response_indicates_protocol_mismatch(status_code, body):
+            return False
+        logger.info(
+            "anthropic_messages_protocol_mismatch_falling_back",
+            extra={"status_code": status_code},
+        )
+        return True
+
     async def _anthropic_protocol_mismatch_fallback(
         self,
         messages: list[dict[str, Any]],
@@ -751,12 +760,8 @@ class AgentBindingProtocolsMixin:
         status_code: int,
         body: str,
     ) -> dict[str, Any] | None:
-        if not _anthropic_response_indicates_protocol_mismatch(status_code, body):
+        if not self._is_anthropic_protocol_mismatch(status_code, body):
             return None
-        logger.info(
-            "anthropic_messages_protocol_mismatch_falling_back",
-            extra={"status_code": status_code},
-        )
         return await self._anthropic_compatible_openai_fallback(messages, tools)
 
     async def _anthropic_protocol_mismatch_stream_fallback(
@@ -767,14 +772,57 @@ class AgentBindingProtocolsMixin:
         status_code: int,
         body: str,
     ) -> AsyncIterator[dict[str, Any]]:
-        if not _anthropic_response_indicates_protocol_mismatch(status_code, body):
+        if not self._is_anthropic_protocol_mismatch(status_code, body):
             return
-        logger.info(
-            "anthropic_messages_protocol_mismatch_falling_back",
-            extra={"status_code": status_code},
-        )
         async for event in self._anthropic_compatible_openai_stream_fallback(messages, tools):
             yield event
+
+    async def _anthropic_single_visible_retry(
+        self,
+        retry_payload: dict[str, Any],
+        api_key: str,
+        *,
+        http_error_log: str,
+        exception_log: str,
+        raise_on_validation_error: bool,
+    ) -> dict[str, Any] | None:
+        try:
+            response = await self._anthropic_post_payload(retry_payload, api_key)
+            if response.status_code >= 400:
+                logger.info(
+                    http_error_log,
+                    extra={"status_code": response.status_code},
+                )
+                return None
+            body = response.json()
+            parsed = _parse_anthropic_response(body)
+        except Exception as exc:  # noqa: BLE001 - retry is best-effort only
+            logger.warning(
+                exception_log,
+                extra={
+                    "detail": safe_provider_diagnostic(
+                        exc,
+                        api_key=self._api_key_for_diagnostics(),
+                    )
+                },
+            )
+            return None
+        parsed["content"] = _visible_model_text(parsed.get("content"))
+        if raise_on_validation_error:
+            return self._validated_result(body, parsed)
+        try:
+            return self._validated_result(body, parsed)
+        except Exception as exc:  # noqa: BLE001 - recovery retry is best-effort
+            logger.warning(
+                exception_log,
+                extra={
+                    "detail": safe_provider_diagnostic(
+                        exc,
+                        api_key=self._api_key_for_diagnostics(),
+                    )
+                },
+            )
+            return None
 
     async def _anthropic_retry_visible_result(
         self,
@@ -784,31 +832,16 @@ class AgentBindingProtocolsMixin:
         retry_payload = _anthropic_visible_retry_payload(payload)
         for _attempt in range(ANTHROPIC_VISIBLE_REPLY_RETRY_ATTEMPTS):
             try:
-                response = await self._anthropic_post_payload(retry_payload, api_key)
-                if response.status_code >= 400:
-                    logger.warning(
-                        "anthropic_visible_retry_failed",
-                        extra={"status_code": response.status_code},
-                    )
-                    return None
-                body = response.json()
-                parsed = _parse_anthropic_response(body)
-            except Exception as exc:  # noqa: BLE001 - retry is best-effort only
-                logger.warning(
-                    "anthropic_visible_retry_exception",
-                    extra={
-                        "detail": safe_provider_diagnostic(
-                            exc,
-                            api_key=self._api_key_for_diagnostics(),
-                        )
-                    },
+                result = await self._anthropic_single_visible_retry(
+                    retry_payload,
+                    api_key,
+                    http_error_log="anthropic_visible_retry_failed",
+                    exception_log="anthropic_visible_retry_exception",
+                    raise_on_validation_error=True,
                 )
-                return None
-            parsed["content"] = _visible_model_text(parsed.get("content"))
-            try:
-                return self._validated_result(body, parsed)
             except ProviderRuntimeResponseError:
                 continue
+            return result
         return None
 
     async def _anthropic_truncated_response_retry(
@@ -816,30 +849,13 @@ class AgentBindingProtocolsMixin:
         payload: dict[str, Any],
         api_key: str,
     ) -> dict[str, Any] | None:
-        retry_payload = _anthropic_visible_retry_payload(payload)
-        try:
-            response = await self._anthropic_post_payload(retry_payload, api_key)
-            if response.status_code >= 400:
-                logger.info(
-                    "anthropic_truncated_response_retry_rejected",
-                    extra={"status_code": response.status_code},
-                )
-                return None
-            body = response.json()
-            parsed = _parse_anthropic_response(body)
-            parsed["content"] = _visible_model_text(parsed.get("content"))
-            return self._validated_result(body, parsed)
-        except Exception as exc:  # noqa: BLE001 - recovery retry is best-effort
-            logger.warning(
-                "anthropic_truncated_response_retry_failed",
-                extra={
-                    "detail": safe_provider_diagnostic(
-                        exc,
-                        api_key=self._api_key_for_diagnostics(),
-                    )
-                },
-            )
-            return None
+        return await self._anthropic_single_visible_retry(
+            _anthropic_visible_retry_payload(payload),
+            api_key,
+            http_error_log="anthropic_truncated_response_retry_rejected",
+            exception_log="anthropic_truncated_response_retry_failed",
+            raise_on_validation_error=False,
+        )
 
     def _extra_headers(self) -> dict[str, str]:
         defaults = self._request_defaults()

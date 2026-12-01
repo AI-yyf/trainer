@@ -41,9 +41,6 @@ from .coaching_replies import (
     _agentic_completion_continuity,
     _agentic_fallback_continuity,
     _agentic_practice_completion_guard,
-    _clean_provider_failure_next_step,
-    _clean_provider_failure_reply,
-    _clean_provider_failure_summary,
     _current_file_practice_verification_result,
     _extract_next_step_hint_text,
     _prefer_structured_next_step,
@@ -106,6 +103,7 @@ from .provider.errors import (
 )
 from .provider.failure_copy import (
     provider_failure_next_step_text,
+    provider_failure_reply_text,
     provider_failure_summary_text,
 )
 from .provider.model_catalog import (
@@ -378,9 +376,6 @@ class ProviderService(
         state = self._agent_context_budget_states.get(id(provider))
         return isinstance(state, dict) and isinstance(state.get("error"), ContextBudgetExhaustedError)
 
-    def _clear_agent_provider_context_budget_state(self, provider: object) -> None:
-        self._agent_context_budget_states.pop(id(provider), None)
-
     def peek_last_reply_failure(self) -> dict[str, Any] | None:
         failure = self._last_reply_failure.get()
         if not isinstance(failure, dict):
@@ -455,41 +450,11 @@ class ProviderService(
         detail: str | None,
         response_language: str | None,
     ) -> str:
-        if category == "quota_exhausted":
-            return provider_quota_reply(response_language)
-        detail_text = (
-            _compact_text(redact_provider_error(detail, api_key=self._api_key))
-            if detail
-            else ""
-        )
-        if _prefers_chinese(response_language):
-            category_hint = {
-                "invalid_key_or_permission": "先在设置里检查 API 密钥或访问权限是否有效。",
-                "malformed_response": "先确认当前服务地址支持 OpenAI 兼容接口协议。",
-                "truncated_or_empty": "先缩短回答长度或提高模型输出上限。",
-                "rate_limit": "先稍等片刻，再重试同一轮。",
-                "model_unsupported": "先换一个当前模型连接支持的模型名称。",
-            }.get(category, "先检查并修复模型连接，再重试同一轮。")
-            lines = [
-                "当前模型连接不可用，这轮对话暂时无法继续。",
-                "",
-                category_hint,
-            ]
-            if detail_text:
-                lines.append(f"详情：{detail_text}")
-            lines.append("下一步：先把模型连接恢复到可用状态，再重新发送这轮。")
-            return "\n".join(lines)
-
-        summary = self.provider_failure_summary(category, response_language)
-        next_step = self.provider_failure_next_step(category, response_language)
-        if detail_text:
-            return (
-                "Trainer is blocked on the provider path, so I cannot continue this coaching turn yet.\n\n"
-                f"{summary}\nDetail: {detail_text}\nNext: {next_step}"
-            )
-        return (
-            "Trainer is blocked on the provider path, so I cannot continue this coaching turn yet.\n\n"
-            f"{summary}\nNext: {next_step}"
+        return provider_failure_reply_text(
+            category,
+            detail,
+            response_language,
+            api_key=self._api_key,
         )
 
     def _load_openai_module(self) -> Any:
@@ -667,19 +632,6 @@ class ProviderService(
     @staticmethod
     def _raw_provider_request_defaults(provider: ProviderConfig | None) -> dict[str, Any]:
         return _normalized_provider_request_defaults(provider)
-
-
-    def _coaching_output_token_budget(
-        self,
-        messages: list[dict[str, Any]],
-        *,
-        model: str | None = None,
-    ) -> int:
-        return self._effective_output_token_budget(
-            messages,
-            model=model,
-            prefer_configured_output=True,
-        )
 
     @staticmethod
     def _request_default_number(value: object | None) -> float | None:
@@ -1200,25 +1152,6 @@ class ProviderService(
     def _native_probe_preview(self, content: object | None) -> str:
         return _compact_visible_text(content, limit=240)
 
-    def _native_provider_success(
-        self,
-        *,
-        protocol: str,
-        provider: ProviderConfig,
-        preview: str,
-        diagnostics: list[str],
-    ) -> ProviderTestResponse:
-        return ProviderTestResponse(
-            ok=True,
-            detail=(
-                f"Provider reachable. Native {protocol} probe succeeded with model "
-                f"{provider.model}. Response: {preview}"
-            ),
-            diagnostics=diagnostics,
-            provider_reachable=True,
-            model_supported=True,
-        )
-
     def _native_provider_empty_response(
         self,
         *,
@@ -1590,33 +1523,6 @@ class ProviderService(
         """The provider identity a learned thinking policy is cached under."""
         return provider or self._config
 
-    @staticmethod
-    def _replay_with_repaired_parameters(client: Any, payload: dict[str, Any], error: Exception) -> Any:
-        """Replay once without a parameter the provider named as unsupported.
-
-        Returns ``_NOT_REPAIRED`` when the failure is not a named-parameter
-        rejection, so the caller keeps its normal error handling.
-        """
-        retry_payload = repair_chat_parameters(payload, chat_parameter_repairs(error))
-        if retry_payload is None:
-            return _NOT_REPAIRED
-        try:
-            return client.chat.completions.create(**retry_payload)
-        except Exception as retry_exc:
-            raise error from retry_exc
-
-    @staticmethod
-    async def _replay_with_repaired_parameters_async(
-        client: Any, payload: dict[str, Any], error: Exception
-    ) -> Any:
-        retry_payload = repair_chat_parameters(payload, chat_parameter_repairs(error))
-        if retry_payload is None:
-            return _NOT_REPAIRED
-        try:
-            return await client.chat.completions.create(**retry_payload)
-        except Exception as retry_exc:
-            raise error from retry_exc
-
     def _create_chat_completion_negotiated(
         self,
         client: Any,
@@ -1664,9 +1570,6 @@ class ProviderService(
 
 
 ProviderService.coaching_reply_stream = _provider_service_coaching_reply_stream
-ProviderService.provider_failure_summary = _clean_provider_failure_summary
-ProviderService.provider_failure_next_step = _clean_provider_failure_next_step
-ProviderService.provider_failure_reply = _clean_provider_failure_reply
 
 
 __all__ = [
@@ -1699,9 +1602,6 @@ __all__ = [
     '_agentic_completion_continuity',
     '_agentic_fallback_continuity',
     '_agentic_practice_completion_guard',
-    '_clean_provider_failure_next_step',
-    '_clean_provider_failure_reply',
-    '_clean_provider_failure_summary',
     '_current_file_practice_verification_result',
     '_extract_next_step_hint_text',
     '_prefer_structured_next_step',
