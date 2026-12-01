@@ -36,7 +36,11 @@ from ..training_card_identity import (
     prepare_training_file_evaluation,
     training_card_is_live_for_verify,
 )
-from .core_shared import record_goal_evaluation
+from .core_shared import (
+    record_goal_evaluation,
+    session_messages_for_workspace,
+    trigger_memory_distillation,
+)
 
 if TYPE_CHECKING:
     from .core import CoreRouteDeps
@@ -57,7 +61,7 @@ def register_core_evaluation_routes(
         )
         live_plan = core.domain.require_live_formal_plan_for_explicit_task_next(workspace_id)
         plan_id = str(getattr(live_plan, "id", "") or getattr(live_plan, "plan_id", "") or "").strip()
-        profile = runtime.repository.get_profile(workspace_id)
+        profile = runtime.memory_service.effective_profile(workspace_id)
         resolved_response_language = core.domain.effective_response_language(
             workspace_id,
             request.response_language,
@@ -183,6 +187,18 @@ def register_core_evaluation_routes(
         record_goal_evaluation(runtime, workspace_id, request, report)
         state.snapshot.memory = runtime.memory_service.snapshot(state.workspace_id)
         runtime.save_session_state(state.session_id)
+        trigger_memory_distillation(
+            runtime,
+            messages=session_messages_for_workspace(
+                runtime,
+                workspace_id,
+                session_id=state.session_id,
+                milestone_note=str(getattr(report, "summary", "") or "").strip(),
+            ),
+            workspace_id=workspace_id,
+            session_id=state.session_id,
+            reason="milestone:evaluation_current_file",
+        )
         return report
 
     @router.post("/evaluate/snippet")
@@ -259,6 +275,18 @@ def register_core_evaluation_routes(
         record_goal_evaluation(runtime, workspace_id, request, report)
         state.snapshot.memory = runtime.memory_service.snapshot(state.workspace_id)
         runtime.save_session_state(state.session_id)
+        trigger_memory_distillation(
+            runtime,
+            messages=session_messages_for_workspace(
+                runtime,
+                workspace_id,
+                session_id=state.session_id,
+                milestone_note=str(getattr(report, "summary", "") or "").strip(),
+            ),
+            workspace_id=workspace_id,
+            session_id=state.session_id,
+            reason="milestone:evaluation_snippet",
+        )
         return report
 
     @router.post("/learning/signal", response_model=WorkbenchSnapshot)
@@ -341,6 +369,19 @@ def register_core_evaluation_routes(
             core.domain.persist_plan_to_sandbox(workspace_id, updated_plan, reason="learning-signal")
         state.snapshot.memory = runtime.memory_service.snapshot(state.workspace_id)
         runtime.save_session_state(state.session_id)
+        if request.outcome in {"code_landed", "tests_passed", "concept_answered_correctly"}:
+            trigger_memory_distillation(
+                runtime,
+                messages=session_messages_for_workspace(
+                    runtime,
+                    workspace_id,
+                    session_id=state.session_id,
+                    milestone_note=str(request.summary or "").strip(),
+                ),
+                workspace_id=workspace_id,
+                session_id=state.session_id,
+                reason=f"milestone:{request.outcome}",
+            )
         return state.snapshot
 
     @router.post("/memory/feedback", response_model=WorkbenchSnapshot)

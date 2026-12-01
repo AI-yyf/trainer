@@ -749,56 +749,6 @@ class PedagogyAndEvaluationDomainMixin(RouterDomainBase):
             )
         return None
 
-    def model_affect_state(self, payload: object) -> AffectState | None:
-        if payload is None:
-            return None
-        if isinstance(payload, AffectState):
-            return payload
-        if hasattr(payload, "__dict__"):
-            payload = payload.__dict__
-        if isinstance(payload, dict):
-            urgency = str(payload.get("urgency_level", "medium") or "medium")
-            return AffectState.model_validate(
-                {
-                    "frustration_level": float(payload.get("frustration_level", 0.0) or 0.0),
-                    "confidence_level": float(payload.get("confidence_level", 0.5) or 0.5),
-                    "momentum_level": float(payload.get("momentum_level", 0.5) or 0.5),
-                    "needs_reassurance": bool(payload.get("needs_reassurance", False)),
-                    "urgency_level": urgency if urgency in {"low", "medium", "high"} else "medium",
-                    "recovery_signal": (
-                        str(payload.get("recovery_signal", "steady") or "steady")
-                        if str(payload.get("recovery_signal", "steady") or "steady")
-                        in {"steady", "recovering", "fragile", "overloaded"}
-                        else "steady"
-                    ),
-                }
-            )
-        return None
-
-    def model_tone_decision(self, payload: object) -> ToneDecision | None:
-        if payload is None:
-            return None
-        if isinstance(payload, ToneDecision):
-            return payload
-        if hasattr(payload, "__dict__"):
-            payload = payload.__dict__
-        if isinstance(payload, dict):
-            tone = str(payload.get("tone", "steady") or "steady")
-            verbosity = str(payload.get("verbosity_bias", "medium") or "medium")
-            return ToneDecision.model_validate(
-                {
-                    "tone": tone
-                    if tone in {"steady", "encouraging", "concise_rescue", "reflective"}
-                    else "steady",
-                    "verbosity_bias": verbosity
-                    if verbosity in {"short", "medium", "expanded"}
-                    else "medium",
-                    "acknowledge_progress": bool(payload.get("acknowledge_progress", False)),
-                    "avoid_overwhelm": bool(payload.get("avoid_overwhelm", False)),
-                }
-            )
-        return None
-
     def model_implementation_guide(self, payload: object) -> ImplementationGuide | None:
         if payload is None:
             return None

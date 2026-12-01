@@ -787,80 +787,33 @@ class CoachTurnArtifactsDomainMixin(RouterDomainBase):
         grounding_context: dict[str, object] | None = None,
         snapshot: WorkbenchSnapshot | None = None,
     ) -> dict[str, object]:
-        bundle_stage = None
-        if plan:
-            bundle_stage = next(
-                (
-                    stage
-                    for stage in plan.stages
-                    if stage.id == plan.current_stage_id or stage.status == "active"
-                ),
-                plan.stages[0] if plan.stages else None,
-            )
-        persist_chrome = live_plan_update_persist_chrome(
-            plan=plan,
-            runtime=coach_focus_runtime_from_snapshot(snapshot),
-            existing=coach_focus_runtime_from_snapshot(snapshot),
-            stage_title=bundle_stage.title if bundle_stage else "",
-            task_title=task.title if task else "",
+        from ..coach_support_domains.context_and_resolution import (
+            resolve_coach_focus_and_continuity,
         )
-        stage_focus = persist_chrome["stage_focus"] or None
-        task_focus = persist_chrome["active_task"] or None
-        scenario_focus = self.canonical_focus_for_scenario(scenario, response_language) or ""
-        turn_focus_hint = self.resolve_turn_focus_hint(
-            user_message=message,
-            task_focus=task_focus,
-            stage_focus=stage_focus,
-        )
-        preserve_active_thread = self.should_preserve_active_thread_for_turn(
-            scenario,
-            memory.active_thread,
+
+        shared = resolve_coach_focus_and_continuity(
+            self.coach_support_deps,
+            memory=memory,
+            response_language=response_language,
+            scenario=scenario,
+            coaching_state=coaching_state,
             message=message,
+            task=task,
+            plan=plan,
             grounding_context=grounding_context,
+            snapshot=snapshot,
         )
-        fresh_lane = not preserve_active_thread and (scenario != "general" or bool(turn_focus_hint))
-        suppress_review_signals = fresh_lane and not self.fresh_lane_keeps_review_signals(scenario)
-        lane_focus = (
-            turn_focus_hint
-            or scenario_focus
-            or task_focus
-            or stage_focus
-            or (coaching_state.summary if coaching_state else "")
-        )
-        due_review_concepts = {
-            str(getattr(item, "concept", "") or "").strip().lower()
-            for item in getattr(memory, "due_reviews", []) or []
-        }
-        synthetic_due_reviews = bool(due_review_concepts) and due_review_concepts.issubset(
-            {"new-workspace", "plan-discipline", "resource-grounding"}
-        )
-        relationship_stage = "active" if (
-            memory.active_thread
-            or memory.learning_outcomes
-            or (memory.due_reviews and not synthetic_due_reviews)
-        ) else "intake"
-        if scenario == "onboarding":
-            relationship_stage = "intake"
-        elif fresh_lane:
-            relationship_stage = "intake"
-        first_turn_priority = (
-            "orient, reassure, clarify learner goal and choose one coaching lane"
-            if relationship_stage == "intake"
-            else ""
-        )
-        if fresh_lane:
-            first_turn_priority = "re-anchor on the newly requested coaching lane and keep the first move compact"
-        strategy_preference_summary = ""
-        teaching_strategy_effectiveness = getattr(memory, "teaching_strategy_effectiveness", []) or []
-        if teaching_strategy_effectiveness and not fresh_lane:
-            top_strategy = teaching_strategy_effectiveness[0]
-            if isinstance(top_strategy, dict):
-                focus_label = top_strategy.get("focus_area") or top_strategy.get("scenario") or "current lane"
-                strategy_preference_summary = (
-                    f"{focus_label}: {top_strategy.get('success_count')}/{top_strategy.get('total_count')} useful outcomes with "
-                    f"{top_strategy.get('challenge_level')}/{top_strategy.get('hint_depth')}/"
-                    f"{top_strategy.get('explanation_mode')}/{top_strategy.get('next_step_bias')}"
-                )
+        stage_focus = shared["stage_focus"]
+        task_focus = shared["task_focus"]
+        fresh_lane = bool(shared["fresh_lane"])
+        suppress_review_signals = bool(shared["suppress_review_signals"])
+        lane_focus = str(shared["lane_focus"] or "")
+        relationship_stage = str(shared["relationship_stage"])
+        first_turn_priority = str(shared["first_turn_priority"] or "")
+        strategy_preference_summary = str(shared["strategy_preference_summary"] or "")
+        maturity_tier = str(shared["maturity_tier"])
+        topic_thread_state = str(shared["topic_thread_state"])
+
         recent_teaching_signals: list[str] = []
         workspace = getattr(memory, "workspace", {}) or {}
         if not fresh_lane:
@@ -921,6 +874,8 @@ class CoachTurnArtifactsDomainMixin(RouterDomainBase):
             "active_task": task_focus,
             "scenario": scenario,
             "relationship_stage": relationship_stage,
+            "user_relationship_maturity": maturity_tier,
+            "topic_thread_state": topic_thread_state,
             "first_turn_priority": first_turn_priority,
             "strategy_preference_summary": visible_strategy_preference_summary,
             "teaching_observations": language_aligned_context_list(
@@ -2119,6 +2074,8 @@ class CoachTurnArtifactsDomainMixin(RouterDomainBase):
                     "next_step_hint": next_step_hint or coach_context.get("next_step_hint"),
                     "scenario": coach_context.get("scenario"),
                     "relationship_stage": coach_context.get("relationship_stage"),
+                    "user_relationship_maturity": coach_context.get("user_relationship_maturity"),
+                    "topic_thread_state": coach_context.get("topic_thread_state"),
                     "first_turn_priority": coach_context.get("first_turn_priority"),
                     "strategy_preference_summary": coach_context.get("strategy_preference_summary"),
                     "continuity_summary": coach_context.get("continuity_summary"),

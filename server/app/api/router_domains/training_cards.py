@@ -206,7 +206,7 @@ class TrainingCardsDomainMixin(RouterDomainBase, TrainingCardsActivationMixin):
         )
 
     def resolved_profile(self, workspace_id: str) -> UserProfile:
-        return self.runtime.repository.get_profile(workspace_id) or self.default_profile()
+        return self.runtime.memory_service.effective_profile(workspace_id) or self.default_profile()
 
     def normalize_answer_mode(self, value: str | None) -> str:
         if value == "auto":
@@ -518,6 +518,17 @@ class TrainingCardsDomainMixin(RouterDomainBase, TrainingCardsActivationMixin):
         saved_language = supported_response_language(workspace.get("response_language"))
         if saved_language is not None:
             return saved_language
+        gp_fn = getattr(self.runtime.memory_service, "global_user_profile", None)
+        if callable(gp_fn):
+            try:
+                global_profile = gp_fn()
+                global_lang = supported_response_language(
+                    getattr(global_profile, "response_language", None)
+                )
+                if global_lang is not None:
+                    return global_lang
+            except Exception:
+                pass
         if isinstance(message, str) and any("\u3400" <= char <= "\u9fff" for char in message):
             return "zh-CN"
         return None

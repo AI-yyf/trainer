@@ -1054,6 +1054,23 @@ def derive_coaching_state(deps: CoachSupportDeps,
         }
     )
     resolved_scenario = coaching_state_seed.scenario
+    if resolved_scenario == "onboarding":
+        from .context_and_resolution import (
+            _has_synthetic_due_reviews,
+            resolve_relationship_and_topic_state,
+        )
+
+        continuity_probe = resolve_relationship_and_topic_state(
+            memory=memory,
+            snapshot=snapshot,
+            fresh_lane=False,
+            has_active_thread=bool(getattr(memory, "active_thread", None)),
+            synthetic_due_reviews=_has_synthetic_due_reviews(memory),
+            onboarding_scenario=True,
+            runtime=deps.runtime,
+        )
+        if continuity_probe["established_user"]:
+            resolved_scenario = "general"
     resolved_mode = coaching_state_seed.answer_mode
     resolved_signal = coaching_state_seed.learner_signal
     active_thread = snapshot.memory.active_thread

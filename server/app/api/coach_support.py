@@ -24,6 +24,9 @@ from .coach_support_domains.context_and_resolution import (
 from .coach_support_domains.context_and_resolution import (
     resolve_coach_turn as resolve_coach_turn,
 )
+from .coach_support_domains.context_and_resolution import (
+    with_runtime_coach_context as with_runtime_coach_context,
+)
 from .coach_support_domains.session_and_turn_execution import (
     build_session_response as build_session_response,
 )
@@ -60,6 +63,7 @@ __all__ = [
     "persist_turn_reflection",
     "build_coach_context",
     "resolve_coach_turn",
+    "with_runtime_coach_context",
     "build_session_response",
     "execute_turn",
 ]

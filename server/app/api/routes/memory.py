@@ -13,9 +13,6 @@ from ...core.models import (
     EvidenceQueueSnapshot,
     GlobalMemory,
     GlobalMemoryUpdateRequest,
-    MemoryShareGrant,
-    MemoryShareGrantRevokeRequest,
-    MemoryShareGrantUpsertRequest,
     TransferPromotionScopeRequest,
     UserProfile,
     WorkbenchSnapshot,
@@ -62,6 +59,7 @@ def build_memory_router(runtime: TrainerRuntime, deps: RouterDeps) -> APIRouter:
         return runtime.memory_service.global_memory()
 
     @router.post("/memory/global", response_model=WorkbenchSnapshot)
+    @router.put("/memory/global", response_model=WorkbenchSnapshot)
     def update_memory_global(request: GlobalMemoryUpdateRequest) -> WorkbenchSnapshot:
         workspace_id = current_workspace_id(session_id=request.session_id, workspace_id=request.workspace_id)
         runtime.memory_service.update_global_memory(
@@ -70,30 +68,6 @@ def build_memory_router(runtime: TrainerRuntime, deps: RouterDeps) -> APIRouter:
         )
         refresh_workspace_sessions(workspace_id)
         return current_snapshot(session_id=request.session_id, workspace_id=workspace_id)
-
-    @router.get("/memory/share-grants", response_model=list[MemoryShareGrant])
-    def memory_share_grants(
-        session_id: str | None = None,
-        workspace_id: str | None = None,
-    ) -> list[MemoryShareGrant]:
-        target_workspace_id = current_workspace_id(session_id=session_id, workspace_id=workspace_id)
-        return runtime.memory_service.list_memory_share_grants(target_workspace_id)
-
-    @router.post("/memory/share-grants", response_model=WorkbenchSnapshot)
-    def save_memory_share_grant(request: MemoryShareGrantUpsertRequest) -> WorkbenchSnapshot:
-        target_workspace_id = current_workspace_id(
-            session_id=request.session_id,
-            workspace_id=request.workspace_id,
-        )
-        if request.source_workspace_id == target_workspace_id:
-            raise HTTPException(status_code=422, detail="memory share source and target must differ")
-        runtime.memory_service.save_memory_share_grant(
-            source_workspace_id=request.source_workspace_id,
-            target_workspace_id=target_workspace_id,
-            categories=request.categories,
-        )
-        refresh_workspace_sessions(target_workspace_id)
-        return current_snapshot(session_id=request.session_id, workspace_id=target_workspace_id)
 
     @router.post("/memory/transfer/exclude-workspace")
     def exclude_workspace_from_transfer_promotion(request: TransferPromotionScopeRequest) -> dict[str, object]:
@@ -111,23 +85,10 @@ def build_memory_router(runtime: TrainerRuntime, deps: RouterDeps) -> APIRouter:
         included = runtime.memory_service.include_workspaces_in_transfer_promotion(workspace_ids)
         return {"ok": True, "workspace_ids": included}
 
-    @router.post("/memory/share-grants/revoke", response_model=WorkbenchSnapshot)
-    def revoke_memory_share_grant(request: MemoryShareGrantRevokeRequest) -> WorkbenchSnapshot:
-        target_workspace_id = current_workspace_id(
-            session_id=request.session_id,
-            workspace_id=request.workspace_id,
-        )
-        runtime.memory_service.revoke_memory_share_grant(
-            source_workspace_id=request.source_workspace_id,
-            target_workspace_id=target_workspace_id,
-        )
-        refresh_workspace_sessions(target_workspace_id)
-        return current_snapshot(session_id=request.session_id, workspace_id=target_workspace_id)
-
     @router.get("/memory/profile", response_model=UserProfile | None)
     def memory_profile(session_id: str | None = None, workspace_id: str | None = None) -> UserProfile | None:
         resolved_workspace_id = current_workspace_id(session_id=session_id, workspace_id=workspace_id)
-        return runtime.memory_service.profile(resolved_workspace_id)
+        return runtime.memory_service.effective_profile(resolved_workspace_id)
 
     @router.get("/memory/weaknesses", response_model=list[str])
     def memory_weaknesses(session_id: str | None = None, workspace_id: str | None = None) -> list[str]:

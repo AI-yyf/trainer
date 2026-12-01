@@ -7,6 +7,7 @@ import hashlib
 import inspect
 import json
 import logging
+import threading
 from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING, Any
 
@@ -20,6 +21,7 @@ from ...core.models import (
     TurnRequest,
 )
 from ...core.workspace_live_identity import is_formal_plan_live_for_fill
+from ...llm.harness import run_memory_extraction_hook, schedule_memory_extraction_hook
 from ...llm.provider_service import ProviderService
 from ...training.card_generator import CardGenerationProviderFailure
 from .._singleflight import remember_completed_request
@@ -67,6 +69,154 @@ async def drain_background_tail_tasks(timeout: float = 3.0) -> None:
     _, still_running = await asyncio.wait(pending, timeout=max(0.1, timeout))
     for task in still_running:
         task.cancel()
+
+
+def _normalize_distillation_messages(
+    messages: list[Any] | None,
+    *,
+    milestone_note: str = "",
+) -> list[dict[str, str]]:
+    normalized: list[dict[str, str]] = []
+    for entry in messages or []:
+        if isinstance(entry, dict):
+            role = str(entry.get("role") or "").strip().lower()
+            content = str(entry.get("content") or "").strip()
+        else:
+            role = str(getattr(entry, "role", "") or "").strip().lower()
+            content = str(getattr(entry, "content", "") or "").strip()
+        if role in {"user", "assistant"} and content:
+            normalized.append({"role": role, "content": content})
+    note = milestone_note.strip()
+    if note:
+        if normalized and normalized[-1]["role"] == "user":
+            normalized.append({"role": "assistant", "content": note})
+        elif not normalized:
+            normalized.extend(
+                [
+                    {"role": "user", "content": "Milestone check completed."},
+                    {"role": "assistant", "content": note},
+                ]
+            )
+        else:
+            normalized.append({"role": "user", "content": f"Milestone verification: {note}"})
+    return normalized
+
+
+def session_messages_for_workspace(
+    runtime: TrainerRuntime,
+    workspace_id: str,
+    *,
+    session_id: str | None = None,
+    milestone_note: str = "",
+) -> list[dict[str, str]]:
+    state = runtime.get_session(session_id) if session_id else None
+    if state is None and workspace_id:
+        for candidate in reversed(list(runtime.sessions.values())):
+            if candidate.workspace_id == workspace_id:
+                state = candidate
+                break
+    raw_messages = list(state.snapshot.messages) if state is not None else []
+    return _normalize_distillation_messages(raw_messages, milestone_note=milestone_note)
+
+
+def _has_usable_distillation_target(
+    runtime: Any,
+    extra: dict[str, Any],
+    *,
+    workspace_id: str = "",
+) -> bool:
+    if callable(extra.get("memory_extraction_hook")):
+        return True
+    if runtime is None:
+        return False
+    for attr in ("extract_personal_memories_from_turns", "extract_inferred_memories"):
+        if callable(getattr(runtime, attr, None)):
+            return True
+    for svc_name in ("personal_memory_service", "memory_service"):
+        svc = getattr(runtime, svc_name, None)
+        if svc is None:
+            continue
+        for method_name in (
+            "extract_from_turns",
+            "extract_inferred_memories",
+            "extract_from_compaction",
+            "record_inferred_memories_from_turns",
+        ):
+            if callable(getattr(svc, method_name, None)):
+                return True
+    ws_providers = getattr(runtime, "workspace_provider_services", None)
+    candidates = [getattr(runtime, "provider_service", None)]
+    if isinstance(ws_providers, dict) and workspace_id:
+        candidates.insert(0, ws_providers.get(workspace_id))
+    for provider_svc in candidates:
+        cred_fn = getattr(provider_svc, "has_usable_credential", None)
+        if callable(cred_fn):
+            try:
+                if cred_fn() is True:
+                    return True
+            except Exception:
+                continue
+    return False
+
+
+def trigger_memory_distillation(
+    runtime: TrainerRuntime | Any,
+    *,
+    messages: list[Any] | None,
+    workspace_id: str = "",
+    session_id: str = "",
+    reason: str = "milestone",
+    milestone_note: str = "",
+    extra: dict[str, Any] | None = None,
+) -> bool:
+    """Schedule non-blocking personal-memory distillation (compaction/milestone/wrap-up)."""
+    normalized = _normalize_distillation_messages(messages, milestone_note=milestone_note)
+    if len(normalized) < 2:
+        return False
+    extraction_extra: dict[str, Any] = {
+        **(extra or {}),
+        "_runtime": runtime,
+        "workspace_id": workspace_id,
+        "session_id": session_id,
+        "enable_async_memory_extraction": True,
+    }
+    if schedule_memory_extraction_hook(
+        messages=normalized,
+        extra=extraction_extra,
+        runtime=runtime,
+        workspace_id=workspace_id,
+        session_id=session_id,
+        reason=reason,
+    ):
+        return True
+    if not _has_usable_distillation_target(
+        runtime,
+        extraction_extra,
+        workspace_id=workspace_id,
+    ):
+        return False
+
+    def _run_background() -> None:
+        try:
+            asyncio.run(
+                run_memory_extraction_hook(
+                    messages=normalized,
+                    extra=extraction_extra,
+                    runtime=runtime,
+                    workspace_id=workspace_id,
+                    session_id=session_id,
+                    reason=reason,
+                )
+            )
+        except Exception:
+            logger.debug("Background memory distillation skipped (%s)", reason, exc_info=True)
+
+    threading.Thread(
+        target=_run_background,
+        name=f"trainer-distill-{reason.replace(':', '-')}",
+        daemon=True,
+    ).start()
+    return True
 
 
 def _build_stream_timings(

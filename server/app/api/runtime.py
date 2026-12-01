@@ -14,7 +14,6 @@ from typing import TYPE_CHECKING, Any, Callable, Iterable, cast
 from uuid import uuid4
 from weakref import WeakKeyDictionary
 
-from ..affect.service import AffectService
 from ..core.event_ledger import EVENT_AGENT_TURN_CHECKPOINTED, EventLedgerService
 from ..core.models import (
     ChatMessage,
@@ -282,7 +281,8 @@ class TrainerRuntime(RuntimeProviderCacheMixin, RuntimeResourceOrganizerMixin):
     spec_service: SpecService
     evaluator_service: EvaluatorService
     pedagogy_service: PedagogyService = field(default_factory=PedagogyService)
-    affect_service: AffectService = field(default_factory=AffectService)
+    # Kept as an optional unused compat field for legacy entrypoint kwargs until main.py drops it.
+    affect_service: Any = None
     goal_service: GoalService | None = None
     learner_state_service: LearnerStateService | None = None
     attempt_store: AttemptStore | None = None
@@ -571,6 +571,7 @@ class TrainerRuntime(RuntimeProviderCacheMixin, RuntimeResourceOrganizerMixin):
     def __post_init__(self) -> None:
         if self.event_ledger is not None and getattr(self.memory_service, "_event_ledger", None) is None:
             self.memory_service._event_ledger = self.event_ledger
+        self.memory_service.set_library_root_resolver(self.resolve_library_carrier_root)
         if not isinstance(self.sessions, BoundedSessionDict):
             self.sessions = BoundedSessionDict(
                 self.sessions,
@@ -656,7 +657,7 @@ class TrainerRuntime(RuntimeProviderCacheMixin, RuntimeResourceOrganizerMixin):
         snapshot = WorkbenchSnapshot.model_validate(snapshot_payload)
         snapshot.context_id = workspace_id
         snapshot.memory = self.memory_service.snapshot(workspace_id)
-        snapshot.profile = self.repository.get_profile(workspace_id)
+        snapshot.profile = self.memory_service.effective_profile(workspace_id)
         self.hydrate_plan_context(snapshot, workspace_id)
         snapshot.goal = self.goals().current(workspace_id)
         provisioning = self.repository.get_project_provisioning(workspace_id)
@@ -716,7 +717,7 @@ class TrainerRuntime(RuntimeProviderCacheMixin, RuntimeResourceOrganizerMixin):
         # Read workspace-level state once; each session receives independent copies so
         # later session-local mutations cannot alter another session's snapshot.
         memory = self.memory_service.snapshot(resolved_workspace_id)
-        profile = self.repository.get_profile(resolved_workspace_id)
+        profile = self.memory_service.effective_profile(resolved_workspace_id)
         workspace_snapshot = WorkbenchSnapshot(
             contextId=resolved_workspace_id,
             memory=memory,
@@ -1038,6 +1039,17 @@ class TrainerRuntime(RuntimeProviderCacheMixin, RuntimeResourceOrganizerMixin):
             if snapshot.global_plan is not None and current_plan is not None and current_plan.id
             else None
         )
+        snapshot.global_user_profile = (
+            snapshot.memory.global_user_profile
+            or self.memory_service.global_user_profile()
+        )
+        snapshot.user_relationship_maturity = (
+            snapshot.memory.user_relationship_maturity
+            or self.memory_service.user_relationship_maturity()
+        )
+        effective_profile = self.memory_service.effective_profile(workspace_id)
+        if effective_profile is not None:
+            snapshot.profile = effective_profile
         return snapshot
 
     def resolve_workspace_id(
@@ -1191,7 +1203,7 @@ class TrainerRuntime(RuntimeProviderCacheMixin, RuntimeResourceOrganizerMixin):
             workspace_name=provisioning.project_name,
         )
         state.workspace_name = provisioning.project_name
-        state.snapshot.profile = self.repository.get_profile(provisioning.context_id)
+        state.snapshot.profile = self.memory_service.effective_profile(provisioning.context_id)
         state.snapshot.memory = self.memory_service.snapshot(provisioning.context_id)
         self.hydrate_plan_context(state.snapshot, provisioning.context_id)
         self._persist_session(state)

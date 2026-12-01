@@ -46,7 +46,11 @@ from .._singleflight import (
     publish_session_request_singleflight,
 )
 from ..runtime import TrainerRuntime, _provider_test_record_matches
-from .core_shared import _card_generation_failure_response
+from .core_shared import (
+    _card_generation_failure_response,
+    session_messages_for_workspace,
+    trigger_memory_distillation,
+)
 
 if TYPE_CHECKING:
     from .core import CoreRouteDeps
@@ -756,6 +760,16 @@ def _register_training_drill_and_artifact_routes(
                 },
             )
         core.domain.refresh_workspace_sessions(request.workspace_id)
+        trigger_memory_distillation(
+            runtime,
+            messages=session_messages_for_workspace(
+                runtime,
+                request.workspace_id,
+                milestone_note=str(request.summary or "").strip(),
+            ),
+            workspace_id=request.workspace_id,
+            reason="milestone:practice_return",
+        )
         return {"ok": True, "workspace": updated}
 
     @router.post("/training/review-queue/action")
