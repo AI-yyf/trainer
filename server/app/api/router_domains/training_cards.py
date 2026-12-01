@@ -528,7 +528,7 @@ class TrainingCardsDomainMixin(RouterDomainBase, TrainingCardsActivationMixin):
                 if global_lang is not None:
                     return global_lang
             except Exception:
-                pass
+                logger.debug("Global response language lookup skipped", exc_info=True)
         if isinstance(message, str) and any("\u3400" <= char <= "\u9fff" for char in message):
             return "zh-CN"
         return None

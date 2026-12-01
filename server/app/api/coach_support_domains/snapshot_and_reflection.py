@@ -914,14 +914,14 @@ def hydrate_snapshot(deps: CoachSupportDeps,
             or deps.runtime.memory_service.global_user_profile()
         )
     except Exception:
-        pass
+        logger.debug("Global user profile unavailable for snapshot hydration", exc_info=True)
     try:
         snapshot.user_relationship_maturity = (
             snapshot.memory.user_relationship_maturity
             or deps.runtime.memory_service.user_relationship_maturity()
         )
     except Exception:
-        pass
+        logger.debug("Relationship maturity unavailable for snapshot hydration", exc_info=True)
     continuity_probe = resolve_relationship_and_topic_state(
         memory=snapshot.memory,
         snapshot=snapshot,

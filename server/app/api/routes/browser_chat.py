@@ -65,6 +65,7 @@ _MAX_LIST_ITEMS = 50
 _MAX_STRING_CHARS = 8_000
 _LANGUAGE_TAG_RE = re.compile(r"^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$")
 _SAFE_RESOURCE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:@+-]{0,127}$")
+_SAFE_SKILL_ID_RE = re.compile(r"^\$?[A-Za-z0-9][A-Za-z0-9._:@+-]{0,127}$")
 _PAGE_CONTEXT_LIMITS = {"url": 2048, "title": 160, "selection": 1200}
 _ALLOWED_RESOURCE_MODES = frozenset({"locate", "analyze", "download", "organize", "cards"})
 _ALLOWED_ANSWER_MODES = frozenset({"auto", "guided", "direct"})
@@ -1224,9 +1225,14 @@ def build_browser_chat_router(runtime: TrainerRuntime, deps: RouterDeps) -> APIR
             payload=payload,
         )
 
-    def _safe_opaque_path_id(value: str, label: str) -> str:
+    def _safe_opaque_path_id(
+        value: str,
+        label: str,
+        *,
+        pattern: re.Pattern[str] = _SAFE_RESOURCE_ID_RE,
+    ) -> str:
         cleaned = value.strip()
-        if not cleaned or not _SAFE_RESOURCE_ID_RE.match(cleaned):
+        if not cleaned or ".." in cleaned or not pattern.match(cleaned):
             raise HTTPException(
                 status_code=422,
                 detail={"code": f"invalid_{label}", "message": f"Invalid {label}."},
@@ -1296,7 +1302,11 @@ def build_browser_chat_router(runtime: TrainerRuntime, deps: RouterDeps) -> APIR
     @router.delete("/user/skills/{skill_id}")
     async def browser_chat_delete_user_skill(request: Request, skill_id: str) -> JSONResponse:
         credential = _require_browser_credential(runtime, request)
-        safe_skill_id = _safe_opaque_path_id(skill_id, "skill_id")
+        safe_skill_id = _safe_opaque_path_id(
+            skill_id,
+            "skill_id",
+            pattern=_SAFE_SKILL_ID_RE,
+        )
         return await proxy_json(
             request,
             method="DELETE",

@@ -39,32 +39,6 @@ def _optional_workspace_id(
     return None
 
 
-def _sync_custom_skills_to_loaded_workspaces(
-    runtime: TrainerRuntime,
-    custom_skills: list[CustomSkill],
-) -> None:
-    serialized_skills = [skill.model_dump(mode="json", by_alias=False) for skill in custom_skills]
-    seen_workspaces: set[str] = set()
-    for state in list(runtime.sessions.values()):
-        ws_id = str(state.workspace_id or "").strip()
-        if not ws_id or ws_id in seen_workspaces:
-            continue
-        seen_workspaces.add(ws_id)
-        try:
-            structured = runtime.memory_service._structured_for(ws_id)
-            current_defaults = (
-                dict(structured._workspace.get("coach_defaults") or {})
-                if isinstance(structured._workspace, dict)
-                else {}
-            )
-            current_defaults["custom_skills"] = serialized_skills
-            with runtime.memory_service.structured_write_batch(ws_id) as batch:
-                if batch is not None:
-                    batch.update_workspace(coach_defaults=current_defaults)
-        except Exception:
-            continue
-
-
 def _refresh_loaded_session_snapshots(
     runtime: TrainerRuntime,
     *,
@@ -143,8 +117,6 @@ def update_user_profile_payload(
         session_id=request.session_id or "",
         actor=actor,
     )
-    if request.custom_skills is not None:
-        _sync_custom_skills_to_loaded_workspaces(runtime, updated.custom_skills)
     refreshed_snapshot = _refresh_loaded_session_snapshots(
         runtime,
         workspace_id=resolved_ws,
@@ -338,6 +310,11 @@ def create_user_memory_payload(
     *,
     actor: str = "user",
 ) -> dict[str, Any]:
+    resolved_ws = _optional_workspace_id(
+        runtime,
+        workspace_id=request.source_workspace_id or None,
+        session_id=request.source_session_id or None,
+    )
     item = runtime.memory_service.remember_personal_memory(
         kind=request.kind,
         content=request.content,
@@ -346,13 +323,13 @@ def create_user_memory_payload(
         evidence_summary=request.evidence_summary,
         provenance=request.provenance,
         confidence=request.confidence,
-        source_workspace_id=request.source_workspace_id,
+        source_workspace_id=resolved_ws or "",
         source_session_id=request.source_session_id,
         actor=actor,
     )
     _refresh_loaded_session_snapshots(
         runtime,
-        workspace_id=request.source_workspace_id or None,
+        workspace_id=resolved_ws,
         session_id=request.source_session_id or None,
     )
     return {

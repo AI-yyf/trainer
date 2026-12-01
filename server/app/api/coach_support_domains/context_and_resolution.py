@@ -7,6 +7,7 @@ instead of hiding 45 names inside a 25k-line function.
 
 from __future__ import annotations
 
+import logging
 from dataclasses import replace
 from datetime import UTC, datetime
 from typing import Any
@@ -57,6 +58,8 @@ from ..router_support import (
 )
 from ..training_return_feedback import completed_return_feedback
 from .types_and_deps import CoachSupportDeps, CoachTurnPayload
+
+logger = logging.getLogger(__name__)
 
 _SYNTHETIC_DUE_CONCEPTS = frozenset(
     {"new-workspace", "plan-discipline", "resource-grounding"}
@@ -368,7 +371,7 @@ def resolve_continuity_prompt_inputs(
                                 seen_ids.add(item_id)
                             recalled_items.append(dumped)
                 except Exception:
-                    pass
+                    logger.debug("Personal memory search failed in continuity context", exc_info=True)
 
         for item in active_items:
             if len(recalled_items) >= 8:
