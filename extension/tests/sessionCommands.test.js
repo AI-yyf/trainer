@@ -650,7 +650,7 @@ test('restartSessionCommand forwards the workspace path to the sidecar', async (
   ]);
 });
 
-test('restartSessionCommand blocks incomplete workspace admission before starting the sidecar', async () => {
+test('restartSessionCommand creates a fresh personal conversation even when workspace admission is incomplete', async () => {
   const vscodeMock = {
     commands: {
       async executeCommand() {
@@ -660,13 +660,9 @@ test('restartSessionCommand blocks incomplete workspace admission before startin
     workspace: { name: 'trainer-a' },
   };
   const { restartSessionCommand } = loadWithVscodeMock(sessionCommandsModulePath, vscodeMock);
-  const cases = [
-    ['root-missing', /选择 Trainer 工作区/],
-    ['project-found', /加入 Trainer.*仅浏览.*忽略/],
-    ['ignored', /已被忽略/],
-  ];
+  const statuses = ['root-missing', 'project-found', 'ignored'];
 
-  for (const [status, expectedMessage] of cases) {
+  for (const status of statuses) {
     const context = createContext({
       trainerWorkspaceAdmission: { status },
     });
@@ -680,10 +676,9 @@ test('restartSessionCommand blocks incomplete workspace admission before startin
 
     const result = await restartSessionCommand(context);
 
-    assert.equal(result.ok, false);
-    assert.match(result.message ?? '', expectedMessage);
-    assert.equal(sidecarStarts, 0);
-    assert.deepEqual(context.__postCalls, []);
+    assert.equal(result.ok, true, status);
+    assert.ok(sidecarStarts >= 1, status);
+    assert.ok(context.__postCalls.length >= 1, status);
   }
 });
 
@@ -1590,13 +1585,14 @@ test('saveCoachSettingsCommand preserves persisted settings and uses the canonic
   }
 });
 
-test('saveCoachSettingsCommand keeps settings local until the project is admitted', async () => {
+test('saveCoachSettingsCommand syncs global coaching preferences via /user/profile and /memory/settings regardless of admission', async () => {
   const vscodeMock = {};
   const { saveCoachSettingsCommand } = loadWithVscodeMock(sessionCommandsModulePath, vscodeMock);
 
   for (const status of ['root-missing', 'project-found', 'ignored']) {
     let sidecarStarts = 0;
-    let writes = 0;
+    const puts = [];
+    const posts = [];
     const context = createContext({
       trainerWorkspaceAdmission: { status },
       sidecarManager: {
@@ -1606,36 +1602,32 @@ test('saveCoachSettingsCommand keeps settings local until the project is admitte
         },
       },
       sidecarClient: {
-        async postJson() {
-          writes += 1;
-          throw new Error('Settings must not be written before project admission.');
+        async putJson(_port, requestPath, body) {
+          puts.push({ requestPath, body });
+          return {
+            profile: {
+              ownerId: 'local-trainer',
+              teachingStyle: body.teachingStyle,
+              answerPolicy: body.answerPolicy,
+              responseLanguage: body.responseLanguage,
+            },
+          };
+        },
+        async postJson(_port, requestPath, body) {
+          posts.push({ requestPath, body });
+          return {
+            memory: {
+              workspace: {
+                trainerWorkspace: { status },
+                response_language: body.response_language,
+                answer_mode: body.answer_mode,
+                resource_search_mode: body.resource_search_mode,
+              },
+            },
+          };
         },
       },
     });
-    context.__hostState.bootstrap.memory.workspace = {
-      trainerWorkspace: { status },
-      responseLanguage: 'en-US',
-      answerMode: 'direct',
-      resourceSearchMode: 'lexical',
-      followCurrentFile: true,
-      contextDetail: 'focused',
-      includeCurrentFile: true,
-      includeSelection: true,
-      includeDiagnostics: true,
-      includeRelatedFiles: true,
-      coachDefaults: {
-        memoryScope: 'personal',
-        workingSetMode: 'focused',
-        reviewCadence: 'light',
-        reviewReminderMode: 'ahead',
-        workspaceMemoryToggles: {
-          decisions: false,
-          patterns: true,
-          resources: false,
-        },
-      },
-    };
-    context.__hostState.bootstrap.profile.preferredStyle = 'guided';
 
     const result = await saveCoachSettingsCommand(context, {
       responseLanguage: 'zh-CN',
@@ -1643,7 +1635,7 @@ test('saveCoachSettingsCommand keeps settings local until the project is admitte
       resourceSearchMode: 'semantic',
       teachingStyle: 'hands-on',
       coachDefaults: {
-        memoryScope: 'session',
+        memoryScope: 'personal',
         workingSetMode: 'broad',
         reviewCadence: 'active',
         reviewReminderMode: 'digest',
@@ -1658,45 +1650,41 @@ test('saveCoachSettingsCommand keeps settings local until the project is admitte
     });
 
     assert.equal(result.ok, true, status);
-    assert.match(result.message, /stay local/i, status);
-    assert.notEqual(
-      result.message ?? TRAINER_OPERATION_COMPLETED_MARKER,
-      TRAINER_OPERATION_COMPLETED_MARKER,
-      status,
-    );
-    assert.equal(
-      toOperationStatus(result.ok, result.message ?? TRAINER_OPERATION_COMPLETED_MARKER).payload.message,
-      result.message,
-      status,
-    );
-    assert.equal(sidecarStarts, 0, status);
-    assert.equal(writes, 0, status);
-    assert.equal(context.__patches.length, 1, status);
-    const localWorkspace = context.__patches[0].memory.workspace;
-    assert.equal(localWorkspace.trainerWorkspace.status, status, status);
-    assert.equal(localWorkspace.responseLanguage, 'zh-CN', status);
-    assert.equal(localWorkspace.answerMode, 'balanced', status);
-    assert.equal(localWorkspace.resourceSearchMode, 'lexical', status);
-    assert.equal(localWorkspace.followCurrentFile, false, status);
-    assert.equal(localWorkspace.contextDetail, 'full', status);
-    assert.equal(localWorkspace.includeCurrentFile, false, status);
-    assert.equal(localWorkspace.includeSelection, false, status);
-    assert.equal(localWorkspace.includeDiagnostics, false, status);
-    assert.equal(localWorkspace.includeRelatedFiles, false, status);
-    assert.deepEqual(localWorkspace.coachDefaults, {
-      memoryScope: 'session',
-      workingSetMode: 'broad',
-      reviewCadence: 'active',
-      reviewReminderMode: 'digest',
-      workspaceMemoryToggles: {
-        decisions: false,
-        patterns: false,
-        resources: false,
+    assert.equal(sidecarStarts, 1, status);
+    assert.deepEqual(puts, [
+      {
+        requestPath: '/user/profile',
+        body: {
+          teachingStyle: 'hands-on',
+          answerPolicy: 'balanced',
+          responseLanguage: 'zh-CN',
+        },
       },
-    }, status);
-    assert.equal(context.__patches[0].profile.preferredStyle, 'hands-on', status);
-    assert.equal(context.__synced.length, 0, status);
+    ]);
+    assert.equal(posts.length, 1, status);
+    assert.equal(posts[0].requestPath, '/memory/settings', status);
+    assert.equal(context.__synced.length, 1, status);
   }
+
+  // Non-404 /user/profile errors must fail honestly rather than reporting success.
+  const failingContext = createContext({
+    sidecarManager: {
+      async ensureRunning() {
+        return { lifecycle: 'ready', port: 34891 };
+      },
+    },
+    sidecarClient: {
+      async putJson() {
+        throw new Error('upstream /user/profile write failed');
+      },
+      async postJson() {
+        throw new Error('should not post /memory/settings after /user/profile failure');
+      },
+    },
+  });
+  const failed = await saveCoachSettingsCommand(failingContext, { responseLanguage: 'zh-CN' });
+  assert.equal(failed.ok, false);
+  assert.match(failed.message ?? '', /write failed/i);
 });
 
 test('resumeProjectLaneCommand stores a handoff anchor and opens another workspace', async () => {

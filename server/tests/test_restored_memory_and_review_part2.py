@@ -66,29 +66,23 @@ def test_due_review_backlog_does_not_infer_frustration_or_urgency() -> None:
     assert backlog.recovery_signal == "steady"
 
 
-def test_explicit_overload_signal_still_drives_rescue() -> None:
-    state = _infer(message="I am stuck and overwhelmed; nothing is working.")
-    assert state.recovery_signal == "overloaded"
-    assert state.needs_reassurance is True
+def test_affect_service_stays_neutral_on_rescue_signals_and_outcomes() -> None:
+    overloaded = _infer(message="I am stuck and overwhelmed; nothing is working.")
+    assert overloaded.recovery_signal == "steady"
+    assert overloaded.frustration_level == 0.0
+    assert overloaded.needs_reassurance is False
 
-
-def test_needs_rescue_is_not_gated_by_due_review_count() -> None:
     learner = LearnerState(needs_rescue=True)
-    without_backlog = _infer(learner=learner, memory=MemorySnapshot(due_review_count=0))
     with_backlog = _infer(learner=learner, memory=MemorySnapshot(due_review_count=9))
+    assert with_backlog.recovery_signal == "steady"
+    assert with_backlog.frustration_level == 0.0
 
-    assert without_backlog.recovery_signal == "overloaded"
-    assert with_backlog.recovery_signal == "overloaded"
-    assert with_backlog.frustration_level == without_backlog.frustration_level
-
-
-def test_success_outcome_reaches_recovering_even_with_a_large_backlog() -> None:
     outcome = MemorySnapshot(
         due_review_count=12,
         learning_outcomes=[{"outcome": "tests_passed", "repetition_count": 1}],
     )
     state = _infer(memory=outcome)
-    assert state.recovery_signal == "recovering"
+    assert state.recovery_signal == "steady"
     assert state.frustration_level < 0.58
 
 

@@ -1325,17 +1325,22 @@ test('diagnoseProviderCommand skips memory refresh before workspace admission is
       },
       async getJson(_port, requestPath) {
         requestPaths.push(requestPath);
-        throw new Error(`Unexpected memory refresh: ${requestPath}`);
+        return {
+          memory: {
+            provider_diagnostics: { status: 'healthy', summary: 'Ready' },
+          },
+        };
       },
     };
 
     const result = await diagnoseProviderCommand(context);
 
     assert.equal(result.ok, true, blockedAdmission.label);
-    assert.deepEqual(requestPaths, ['/provider/test'], blockedAdmission.label);
-    assert.equal(context.__patches.length, 1, blockedAdmission.label);
+    assert.equal(requestPaths[0], '/provider/test', blockedAdmission.label);
+    assert.match(requestPaths[1] ?? '', /^\/memory\/summary\?/, blockedAdmission.label);
+    assert.equal(context.__patches.length, 2, blockedAdmission.label);
     assert.ok(context.__patches[0].providerConfig, blockedAdmission.label);
-    assert.equal(Object.hasOwn(context.__patches[0], 'memory'), false, blockedAdmission.label);
+    assert.ok(context.__patches[1].memory?.providerDiagnostics, blockedAdmission.label);
   }
 });
 

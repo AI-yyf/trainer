@@ -72,7 +72,6 @@ const WORKSPACE_WORKFLOW_COMMANDS = [
   'trainer.resource.upload',
   'trainer.resource.restore',
   'trainer.sandbox.write',
-  'trainer.memory.refresh',
   'trainer.evidence.enqueue',
   'trainer.training.generateCard',
   'trainer.research.create',
@@ -129,23 +128,31 @@ test('workspace workflow commands stop before their handler for every incomplete
   }
 });
 
-test('provider setup commands remain available while workspace admission is incomplete', async () => {
+test('provider and personal user commands remain available while workspace admission is incomplete', async () => {
   const { CommandRegistry } = loadWithVscodeMock(commandRegistryModulePath, vscodeMock);
-  const context = createContext('root-missing');
-  const registry = new CommandRegistry(context.outputChannel);
-  const extensionContext = { subscriptions: [] };
-  let calls = 0;
-  registry.setContext(context);
-  registry.register(extensionContext, 'trainer.provider.test', async () => {
-    calls += 1;
-    return { ok: true, message: 'Provider is reachable.' };
-  });
-
-  const result = await registry.execute('trainer.provider.test');
-
-  assert.equal(result.ok, true);
-  assert.equal(calls, 1);
-  assert.equal(context.syncCount, 1);
+  for (const status of ['root-missing', 'project-found', 'browse', 'ignored']) {
+    const context = createContext(status);
+    const registry = new CommandRegistry(context.outputChannel);
+    const extensionContext = { subscriptions: [] };
+    let calls = 0;
+    registry.setContext(context);
+    for (const commandId of [
+      'trainer.provider.test',
+      'trainer.memory.refresh',
+      'trainer.user.profile.save',
+      'trainer.user.memory.create',
+      'trainer.user.soul.save',
+    ]) {
+      registry.register(extensionContext, commandId, async () => {
+        calls += 1;
+        return { ok: true, message: 'OK' };
+      });
+      const result = await registry.execute(commandId);
+      assert.equal(result.ok, true, `${status}: ${commandId}`);
+    }
+    assert.equal(calls, 5, status);
+    assert.equal(context.syncCount, 5, status);
+  }
 });
 
 test('a closed output channel does not mask the command failure', async () => {

@@ -232,13 +232,16 @@ test('refreshMemoryCommand keeps a managed context for the next dependency actio
   const result = await refreshMemoryCommand(context);
 
   assert.equal(result.ok, true);
-  assert.deepEqual(context.__gets, [
-    {
-      port: 34891,
-      requestPath: '/memory/summary?workspace_id=context-managed-123&session_id=session-1',
-    },
-  ]);
-  assert.equal(context.__patches.length, 1);
+  const getPaths = context.__gets.map((entry) => entry.requestPath);
+  assert.equal(
+    getPaths[0],
+    '/memory/summary?workspace_id=context-managed-123&session_id=session-1',
+  );
+  assert.ok(getPaths.includes('/user/profile'));
+  assert.ok(getPaths.includes('/user/memory'));
+  assert.ok(getPaths.includes('/user/identity-files?include_content=true'));
+  assert.ok(getPaths.includes('/user/capability'));
+  assert.equal(context.__patches.length, 2);
   assert.equal(
     context.__patches[0].memory.workspace?.trainerWorkspace?.contextId,
     'context-managed-123',
@@ -260,52 +263,68 @@ test('late memory and authority responses cannot overwrite a same-context restor
   }
 });
 
-test('revokeMemoryShareCommand removes the source through the current workspace and refreshes the snapshot', async () => {
-  const vscodeMock = {};
-  const { revokeMemoryShareCommand } = loadWithVscodeMock(memoryCommandsModulePath, vscodeMock);
+test('user memory & soul commands invoke human-centric endpoints and confirm with explicit_user provenance', async () => {
+  const {
+    userProfileSaveCommand,
+    userSkillsSaveCommand,
+    userMemoryCreateCommand,
+    userMemoryConfirmCommand,
+    userMemoryDeleteCommand,
+    userSoulSaveCommand,
+  } = loadWithVscodeMock(memoryCommandsModulePath, {});
   const context = createContext();
-
-  const result = await revokeMemoryShareCommand(context, {
-    sourceWorkspaceId: 'F:\\trainer\\workspace-source',
-  });
-
-  assert.equal(result.ok, true);
-  assert.deepEqual(context.__posts, [
-    {
-      port: 34891,
-      requestPath: '/memory/share-grants/revoke',
-      body: {
-        session_id: 'session-1',
-        workspace_id: 'F:\\trainer\\workspace-a',
-        source_workspace_id: 'F:\\trainer\\workspace-source',
+  const puts = [];
+  const deletes = [];
+  context.sidecarClient.putJson = async (port, requestPath, body) => {
+    puts.push({ port, requestPath, body });
+    return {
+      profile: { ownerId: 'local-trainer', name: 'Kai', customSkills: body.skills ?? [] },
+      skills: body.skills ?? [],
+      identityFiles: {
+        soul: {
+          filename: 'SOUL.md',
+          path: 'F:\\trainer\\Identity\\SOUL.md',
+          role: 'ssot_markdown',
+          exists: true,
+          readOnly: false,
+          content: body.content ?? '# Trainer Soul',
+        },
       },
-    },
-  ]);
-  assert.equal(context.__patches.length, 1);
-  assert.deepEqual(context.__patches[0].memory.memoryShareGrants, []);
-  assert.equal(context.__syncs.length, 1);
-});
-
-test('revokeMemoryShareCommand uses the managed target without changing the source workspace identity', async () => {
-  const vscodeMock = {};
-  const { revokeMemoryShareCommand } = loadWithVscodeMock(memoryCommandsModulePath, vscodeMock);
-  const context = createContext();
-  const managedContextId = 'context-memory-123';
-  const sourceWorkspaceId = 'F:\\trainer\\workspace-source';
-  context.getHostState().bootstrap.memory.workspace = {
-    ...(context.getHostState().bootstrap.memory.workspace ?? {}),
-    trainerWorkspace: {
-      status: 'managed',
-      contextId: managedContextId,
-      canonicalProjectPath: 'f:\\trainer\\workspace-a',
-      rootId: 'root-memory',
-      projectId: 'project-memory',
-    },
+    };
+  };
+  context.sidecarClient.deleteJson = async (port, requestPath) => {
+    deletes.push({ port, requestPath });
+    return { ok: true, deleted: true };
   };
 
-  const result = await revokeMemoryShareCommand(context, { sourceWorkspaceId });
+  assert.equal((await userProfileSaveCommand(context, { name: 'Kai', background: 'Systems' })).ok, true);
+  assert.equal(puts[0].requestPath, '/user/profile');
+  assert.equal(puts[0].body.name, 'Kai');
 
-  assert.equal(result.ok, true);
-  assert.equal(context.__posts[0].body.workspace_id, managedContextId);
-  assert.equal(context.__posts[0].body.source_workspace_id, sourceWorkspaceId);
+  assert.equal(
+    (await userSkillsSaveCommand(context, {
+      skills: [{ id: 's-1', trigger: '$trace', title: 'Trace', prompt: 'Trace state' }],
+    })).ok,
+    true,
+  );
+  assert.equal(puts[1].requestPath, '/user/skills');
+  assert.equal(puts[1].body.skills[0].trigger, '$trace');
+
+  assert.equal(
+    (await userMemoryCreateCommand(context, { kind: 'preference', content: 'Minimal example first.' })).ok,
+    true,
+  );
+  assert.equal(context.__posts[0].requestPath, '/user/memory');
+  assert.equal(context.__posts[0].body.provenance, 'explicit_user');
+
+  assert.equal((await userMemoryConfirmCommand(context, { id: 'pmem-1' })).ok, true);
+  assert.equal(context.__posts[1].requestPath, '/user/memory/pmem-1/confirm');
+  assert.deepEqual(context.__posts[1].body, { provenance: 'explicit_user' });
+
+  assert.equal((await userMemoryDeleteCommand(context, { id: 'pmem-1' })).ok, true);
+  assert.equal(deletes[0].requestPath, '/user/memory/pmem-1');
+
+  assert.equal((await userSoulSaveCommand(context, { content: '# Custom Soul\nStay candid.' })).ok, true);
+  assert.equal(puts[2].requestPath, '/user/soul');
+  assert.equal(puts[2].body.content, '# Custom Soul\nStay candid.');
 });

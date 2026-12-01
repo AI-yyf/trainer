@@ -317,7 +317,12 @@ test('runtime rehydration restores durable Trash with the sovereign workspace be
 
   await rehydrateWorkbenchRuntime(context);
 
-  assert.deepEqual(requests, [
+  const nonUserRequests = requests.filter((entry) => !entry.requestPath.startsWith('/user/'));
+  const userRequestPaths = requests
+    .filter((entry) => entry.requestPath.startsWith('/user/'))
+    .map((entry) => entry.requestPath)
+    .sort();
+  assert.deepEqual(nonUserRequests, [
     {
       port: 34891,
       requestPath: '/session/activate',
@@ -331,6 +336,12 @@ test('runtime rehydration restores durable Trash with the sovereign workspace be
       port: 34891,
       requestPath: '/resource/trash?workspace_id=F%3A%5Ctrainer%5Cworkspace-a',
     },
+  ]);
+  assert.deepEqual(userRequestPaths, [
+    '/user/capability',
+    '/user/identity-files?include_content=true',
+    '/user/memory',
+    '/user/profile',
   ]);
   assert.deepEqual(patches.find((patch) => patch.deletedResources)?.deletedResources, [
     {
@@ -583,7 +594,9 @@ test('a workspace change waits out an older rehydration and hydrates the new wor
   await secondRehydration;
 
   assert.deepEqual(
-    requests.map(({ requestPath }) => requestPath),
+    requests
+      .map(({ requestPath }) => requestPath)
+      .filter((requestPath) => !requestPath.startsWith('/user/')),
     [
       '/session/activate',
       `/memory/summary?workspace_id=${encodeURIComponent(workspaceA)}&session_id=session-a`,
@@ -593,6 +606,7 @@ test('a workspace change waits out an older rehydration and hydrates the new wor
       `/resource/trash?workspace_id=${encodeURIComponent(workspaceB)}`,
     ],
   );
+  assert.ok(requests.some(({ requestPath }) => requestPath === '/user/profile'));
   assert.equal(
     patches.some((patch) =>
       JSON.stringify(patch).includes('stale workspace memory'),
@@ -654,7 +668,7 @@ test('a startup request cannot be swallowed by an in-flight read-only rehydratio
 
 
 test('memory refresh scopes the transcript to the selected conversation', async () => {
-  let requestedPath;
+  const requestedPaths = [];
   const patches = [];
   const workspace = { trusted: true, activeWorkspaceRoot: '/trainer/project' };
   const bootstrap = createDefaultBootstrapData(workspace);
@@ -668,7 +682,7 @@ test('memory refresh scopes the transcript to the selected conversation', async 
     }),
     sidecarClient: {
       async getJson(port, requestPath) {
-        requestedPath = requestPath;
+        requestedPaths.push(requestPath);
         return { messages: [{ id: 'selected-message', role: 'assistant', content: 'Selected history' }] };
       },
     },
@@ -676,7 +690,8 @@ test('memory refresh scopes the transcript to the selected conversation', async 
     outputChannel: { appendLine() {} },
   };
   await refreshWorkbenchMemory(context, 34891);
-  assert.equal(new URL(requestedPath, 'http://localhost').searchParams.get('session_id'), 'selected-session');
+  assert.equal(new URL(requestedPaths[0], 'http://localhost').searchParams.get('session_id'), 'selected-session');
+  assert.ok(requestedPaths.includes('/user/profile'));
   assert.equal(patches[0].conversation[0].body, 'Selected history');
 });
 

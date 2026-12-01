@@ -22,7 +22,6 @@ from app.llm.prompts import (
     _has_execution_ready_next_step_request,
     build_coaching_messages,
     build_coaching_system_prompt,
-    coaching_scenario_label,
     extract_coaching_context,
     infer_coaching_scenario,
     infer_learner_signal,
@@ -38,8 +37,6 @@ from app.llm.provider_service import (
     _build_agent_tool_context_extra,
     _build_provider_error_recovery_override,
     _build_timeout_recovery_override,
-    _first_turn_guided_lane,
-    _sanitize_agentic_continuity_text,
     _visible_model_text,
     redact_provider_error,
 )
@@ -2572,50 +2569,48 @@ def test_system_prompt_handles_missing_optional_fields() -> None:
 def test_system_prompt_includes_coaching_context_fields() -> None:
     profile = _make_profile()
     current_file = _make_rich_current_file()
-    prompt = build_coaching_system_prompt(
+    messages = build_coaching_messages(
         profile,
-        response_language="zh-CN",
-        message="帮我继续看这个报",
+        "帮我继续看这个报",
         current_file=current_file,
+        response_language="zh-CN",
     )
-    assert "Main lane: next step after review. Learner signal: blocked." in prompt
-    assert "Stay with Tighten the FastAPI startup feedback loop." in prompt
-    assert "Review rhythm: 2 follow-up reviews are ready or coming due soon." in prompt
-    assert "Teaching observation:" in prompt or "Recent memory summary:" in prompt
-    assert "Adaptation bias:" in prompt
-    assert "Respond in natural, stable Simplified Chinese" in prompt
+    sys_prompt = messages[0]["content"]
+    tail = messages[-1]["content"]
+    assert "Respond in natural, stable Simplified Chinese" in sys_prompt
+    assert "Current focus: Tighten the FastAPI startup feedback loop." in tail
+    assert "Review rhythm to keep alive: 2 follow-up reviews are ready or coming due soon." in tail
+    assert "Teaching observation:" in tail
 
 
 def test_system_prompt_includes_turn_contract_from_live_context() -> None:
-    profile = _make_profile()
-    prompt = build_coaching_system_prompt(
-        profile,
-        coach_context={
-            "scenario": "review",
-            "current_focus": "tighten the startup recovery loop",
-            "next_step_hint": {
-                "title": "Patch the smallest failing branch first",
-            },
-            "failing_checks": ["pytest", "ruff"],
-            "review_queue_summary": "One follow-up review is still due.",
-            "pace_signal": "fragile",
-            "exercise_prompt": {
-                "success_signal": "the smallest focused check passes",
-                "fallback_step": "shrink the patch to one file",
-            },
-            "implementation_guide": {
-                "validation_strategy": ["rerun the focused test", "confirm the failure is gone"],
-            },
+    from app.llm.prompts import _build_turn_contract_block
+
+    context = {
+        "scenario": "review",
+        "current_focus": "tighten the startup recovery loop",
+        "next_step_hint": {"title": "Patch the smallest failing branch first"},
+        "failing_checks": ["pytest", "ruff"],
+        "review_queue_summary": "One follow-up review is still due.",
+        "pace_signal": "fragile",
+        "exercise_prompt": {
+            "success_signal": "the smallest focused check passes",
+            "fallback_step": "shrink the patch to one file",
         },
-    )
-    assert "## Turn Contract" in prompt
-    assert "stay on tighten the startup recovery loop" in prompt
-    assert "use this next move: Patch the smallest failing branch first" in prompt
-    assert "verify against pytest; ruff" in prompt
-    assert "shrink scope before widening" in prompt
-    assert "treat success as: the smallest focused check passes" in prompt
-    assert "fallback: shrink the patch to one file" in prompt
-    assert "validate with rerun the focused test; confirm the failure is gone" in prompt
+        "implementation_guide": {
+            "validation_strategy": ["rerun the focused test", "confirm the failure is gone"],
+        },
+    }
+    contract = _build_turn_contract_block(context)
+    assert "stay on tighten the startup recovery loop" in contract
+    assert "use this next move: Patch the smallest failing branch first" in contract
+    assert "verify against pytest; ruff" in contract
+    assert "shrink scope before widening" in contract
+
+    messages = build_coaching_messages(_make_profile(), "Continue the thread.", coach_context=context)
+    tail = messages[-1]["content"]
+    assert "tighten the startup recovery loop" in tail
+    assert "Reduce these checks first: pytest; ruff." in tail
 
 
 def test_build_coaching_messages_includes_explicit_active_thread_block() -> None:
@@ -2643,38 +2638,34 @@ def test_build_coaching_messages_includes_explicit_active_thread_block() -> None
         },
     )
     system_content = messages[0]["content"]
-    user_content = messages[1]["content"]
-    assert "## Active Thread" in system_content
-    assert "Thread summary: Stay on one async iterator boundary until it is verified." in system_content
-    assert "Next step: Patch the smallest async iterator call site and rerun the focused check." in system_content
-    assert "Latest finalized decision: Choose the smallest verified fix." in system_content
-    assert "Teaching note: Name the blocker before widening scope." in system_content
-    assert "Coach confidence: high." in system_content
-    assert "Evidence: The async iterator boundary is the only failing branch." in system_content
-    assert "keep the latest finalized decision in view: Choose the smallest verified fix" in system_content
-    assert "ground the turn in The async iterator boundary is the only failing branch" in system_content
-    assert "Resume hint: Continue the live thread instead of restarting." in system_content
-    assert "Active thread to resume:" in system_content
-    assert user_content == "Continue the thread."
+    user_content = messages[-1]["content"]
+    assert "Active thread to resume:" not in system_content
+    assert "Active thread to resume:" in user_content
+    assert "Thread summary: Stay on one async iterator boundary until it is verified." in user_content
+    assert "Next step: Patch the smallest async iterator call site and rerun the focused check." in user_content
+    assert "Latest finalized decision: Choose the smallest verified fix." in user_content
+    assert "Teaching note: Name the blocker before widening scope." in user_content
+    assert "Coach confidence: high." in user_content
+    assert "Evidence: The async iterator boundary is the only failing branch." in user_content
+    assert "Resume hint: Continue the live thread instead of restarting." in user_content
+    assert user_content.startswith("Continue the thread.")
 
 
 def test_system_prompt_prefers_natural_chat_over_report_style() -> None:
     profile = _make_profile()
     prompt = build_coaching_system_prompt(profile, response_language="zh-CN")
-    assert "Write like a strong coach in chat" in prompt
-    assert "Trainer can teach code, math, writing, English, Chinese, book-based study" in prompt
-    assert "Do not force section headings or rigid templates" in prompt
-    assert "When the learner writes in Chinese, answer fully in natural Simplified Chinese" in prompt
-    assert "Do not mirror the context block structure in the reply." in prompt
-    assert "Build trust before breadth" in prompt
+    assert "Thoughtful" in prompt or "thoughtful" in prompt
+    assert "zero filler" in prompt or "hollow filler" in prompt
+    assert "Respond in natural, stable Simplified Chinese" in prompt
     assert "## Request Priority" in prompt
     assert "requested format, requested length, and requested directness" in prompt
 
 
 def test_system_prompt_includes_exercise_prompt_when_available() -> None:
     profile = _make_profile()
-    prompt = build_coaching_system_prompt(
+    messages = build_coaching_messages(
         profile,
+        "Keep moving on this implementation step.",
         coach_context={
             "scenario": "idea_implementation",
             "exercise_prompt": {
@@ -2683,14 +2674,16 @@ def test_system_prompt_includes_exercise_prompt_when_available() -> None:
             },
         },
     )
-    assert "Exercise prompt: Patch one branch and verify it immediately." in prompt
-    assert "Success signal: The first focused check passes." in prompt
+    tail = messages[-1]["content"]
+    assert "Exercise prompt: Patch one branch and verify it immediately." in tail
+    assert "Exercise prompt:" not in messages[0]["content"]
 
 
 def test_system_prompt_includes_principle_and_project_execution_anchors() -> None:
     profile = _make_profile()
-    prompt = build_coaching_system_prompt(
+    messages = build_coaching_messages(
         profile,
+        "Guide my next step on this.",
         coach_context={
             "scenario": "principle",
             "principle_notes": {
@@ -2710,18 +2703,20 @@ def test_system_prompt_includes_principle_and_project_execution_anchors() -> Non
             "failing_checks": ["pytest", "semantic-review"],
         },
     )
-    assert "Why it matters: It prevents the learner from drifting into abstract theory." in prompt
-    assert "Apply-now move: Explain the first failing branch before changing code." in prompt
-    assert "Project idea worth reusing:" in prompt
-    assert "First step: Patch the first startup branch and rerun one focused check." in prompt
-    assert "Code entry points to name: app.py; server/app/api/routers.py." in prompt
-    assert "Reduce these failing checks first: pytest; semantic-review." in prompt
+    tail = messages[-1]["content"]
+    assert "Principle apply-now move: Explain the first failing branch before changing code." in tail
+    assert "Project idea anchor:" in tail
+    assert "Patch the first startup branch and rerun one focused check." in tail
+    assert "Code entry points: app.py; server/app/api/routers.py." in tail
+    assert "Reduce these checks first: pytest; semantic-review." in tail
+    assert "Review recovery drill" not in messages[0]["content"]
 
 
 def test_system_prompt_includes_recalled_coaching_memories() -> None:
     profile = _make_profile()
-    prompt = build_coaching_system_prompt(
+    messages = build_coaching_messages(
         profile,
+        "Help me check this branch.",
         coach_context={
             "scenario": "review",
             "recalled_memory_summary": (
@@ -2729,50 +2724,51 @@ def test_system_prompt_includes_recalled_coaching_memories() -> None:
             ),
         },
     )
-    assert "Useful recalled memory:" in prompt
-    assert "Keep the recovery inside one verified branch." in prompt
+    tail = messages[-1]["content"]
+    assert "Relevant recalled memory:" in tail
+    assert "Keep the recovery inside one verified branch." in tail
+    assert "Keep the recovery inside one verified branch." not in messages[0]["content"]
 
 
 def test_system_prompt_includes_explicit_teaching_style_bias() -> None:
     profile = _make_profile(teaching_style="concept-first")
     prompt = build_coaching_system_prompt(profile)
-    assert "## Teaching Style Bias" in prompt
-    assert "Active style: concept-first" in prompt
-    assert "Start by explaining the mechanism or concept" in prompt
+    assert "## Coaching Preferences" in prompt
+    assert "Teaching style (concept-first)" in prompt
+    assert "mechanism or concept" in prompt
 
 
 def test_system_prompt_uses_adaptive_teaching_style_for_auto() -> None:
     profile = _make_profile(teaching_style="auto")
     prompt = build_coaching_system_prompt(profile)
-    assert "## Teaching Style Bias" in prompt
-    assert "Active style: adaptive" in prompt
+    assert "## Coaching Preferences" in prompt
+    assert "Teaching style (adaptive)" in prompt
     assert "Adapt the teaching surface to the learner's evidence." in prompt
 
 
 def test_system_prompt_uses_adaptive_answer_policy_for_auto() -> None:
     profile = _make_profile(answer_policy="auto")
     prompt = build_coaching_system_prompt(profile)
-    assert "## Answer Policy Bias" in prompt
-    assert "Active policy: adaptive" in prompt
+    assert "## Coaching Preferences" in prompt
+    assert "Answer policy (adaptive)" in prompt
     assert "Choose the teaching surface per turn." in prompt
 
 
 def test_system_prompt_includes_state_driven_teaching_and_retrieval_rhythm() -> None:
     profile = _make_profile()
-    prompt = build_coaching_system_prompt(
+    messages = build_coaching_messages(
         profile,
-        message="Please search my resources for MirrorLock protocol before you answer.",
+        "Please search my resources for MirrorLock protocol before you answer.",
         agent_loop_enabled=True,
     )
-    assert "## Teaching Method" in prompt
-    assert "Teach in this order when understanding matters" in prompt
-    assert "Make concepts feel necessary before naming them." in prompt
-    assert "Every 2-3 new ideas, briefly recycle the state" in prompt
-    assert "broad -> narrow -> verify" in prompt
-    assert "library_read" in prompt
-    assert "web_fetch" in prompt
-    assert "explicitly requires a library/resource lookup" in prompt
-    assert "synthesize 2-5 key points cleanly" in prompt
+    sys_prompt = messages[0]["content"]
+    tail = messages[-1]["content"]
+    assert "Gap & Failure State First" in sys_prompt
+    assert "Constraints Before Formalism" in sys_prompt
+    assert "## Agent Loop & Tools" in sys_prompt
+    assert "library_read" in sys_prompt
+    assert "web_fetch" in sys_prompt
+    assert "explicitly requires a library/resource lookup" in tail
 
 
 def test_agent_prompt_prefers_direct_intake_when_no_evidence_lookup_was_requested() -> None:
@@ -2896,141 +2892,28 @@ def test_streak_blocks_denies_task_mint_tools_like_pressure() -> None:
     assert "next_task" in extra["denied_tool_names"]
 
 
-def test_system_prompt_includes_tone_and_intake_bias_when_available() -> None:
-    profile = _make_profile()
-    prompt = build_coaching_system_prompt(
-        profile,
-        coach_context={
-            "relationship_stage": "intake",
-            "first_turn_priority": "orient, reassure, clarify learner goal and choose one coaching lane",
-            "pace_signal": "fragile",
-            "coaching_adaptation": {
-                "summary": "Recent failures mean the next loop should shrink scope.",
-                "next_step_bias": "shrink",
-                "hint_depth": "direct",
-                "review_urgency": "high",
-            },
-            "tone_decision": {
-                "tone": "encouraging",
-                "verbosity_bias": "short",
-                "acknowledge_progress": True,
-                "avoid_overwhelm": True,
-            },
-            "learner_state": {
-                "needs_rescue": True,
-            },
-        },
-    )
-    assert "## Tone And Continuity Bias" in prompt
-    assert "Intake turn: start by orienting and understanding the learner" in prompt
-    assert "Pace signal: fragile" in prompt
-    assert "Scope bias: shrink." in prompt
-    assert "Surface tone: encouraging. Keep verbosity short." in prompt
-    assert "Rescue mode: stabilize the learner first" in prompt
-
-
-def test_system_prompt_prefers_execution_ready_next_step_over_intake_bias() -> None:
-    profile = _make_profile()
-    prompt = build_coaching_system_prompt(
-        profile,
-        message="Based on the current file and my goal, give me one very small next step with strong teaching value.",
-        current_file={
-            "path": "demo.py",
-            "language_id": "python",
-            "content": "def add(a, b):\n    return a + b\n",
-            "diagnostics": [],
-        },
-        coach_context={
-            "relationship_stage": "intake",
-            "first_turn_priority": "orient, reassure, clarify learner goal and choose one coaching lane",
-        },
-    )
-    assert "Execution-ready turn:" in prompt
-    assert "Intake turn: start by orienting and understanding the learner" not in prompt
-
-
-def test_system_prompt_explicitly_overrides_continuity_when_switching_lanes() -> None:
-    profile = _make_profile()
-    prompt = build_coaching_system_prompt(
-        profile,
-        message="Teach me the VS Code remote workflow for SSH and dev containers.",
-        coach_context={
-            "history_mode": "fresh_lane",
-            "relationship_stage": "intake",
-            "first_turn_priority": "re-anchor on the newly requested coaching lane and keep the first move compact",
-        },
-    )
-    assert "Lane switch: the learner clearly changed direction." in prompt
-    assert "do not narrate the previous thread" in prompt
-
-
 def test_system_prompt_tells_grounded_principle_turn_to_answer_resource_question_first() -> None:
     profile = _make_profile()
-    prompt = build_coaching_system_prompt(
+    messages = build_coaching_messages(
         profile,
-        message="我刚导入了一份设计文档。请直接告诉我 Resources 视图的 first viewport promise，以及它绝不能变成什么。",
+        "我刚导入了一份设计文档。请直接告诉我 Resources 视图的 first viewport promise，以及它绝不能变成什么。",
         coach_context={
             "scenario": "principle",
             "history_mode": "fresh_lane",
-            "auto_resource_lookup": True,
             "requested_resources": [
-                {"id": "doc-1", "title": "resources-view-contract.md", "kind": "markdown"}
+                {
+                    "id": "doc-1",
+                    "title": "resources-view-contract.md",
+                    "kind": "markdown",
+                    "summary": "First viewport promise: quick resource summary without clutter.",
+                }
             ],
             "resource_question_facets": ["Resources", "first viewport promise", "must not become"],
         },
     )
-    assert "answer the explicit resource question directly" in prompt
-    assert "cover every explicitly requested resource facet" in prompt
-    assert "state both the positive promise and the negative must-not-become boundary" in prompt
-
-
-def test_system_prompt_treats_vscode_guidance_lanes_as_first_class_playbooks() -> None:
-    profile = _make_profile()
-    prompt = build_coaching_system_prompt(
-        profile,
-        message="Continue.",
-        coach_context={
-            "scenario": "function_guidance",
-            "thread_summary": "Read one function boundary from one live call site.",
-            "thread_next_step": "Name what the function expects and which call site proves it.",
-            "active_thread": {
-                "scenario": "function_guidance",
-                "focus_area": "signature help",
-                "summary": "Read one function boundary from one live call site.",
-                "next_step": "Name what the function expects and which call site proves it.",
-            },
-        },
-    )
-    assert "remote_workspace: teach the real VS Code remote boundary first" in prompt
-    assert "debug_loop: keep debugging inside one trustworthy loop" in prompt
-    assert "function_guidance: read one live function contract" in prompt
-    assert coaching_scenario_label("function_guidance") == "function contract guidance"
-
-
-def test_system_prompt_hides_review_reflection_mode_when_function_guidance_is_explicit() -> None:
-    profile = _make_profile()
-    prompt = build_coaching_system_prompt(
-        profile,
-        message="Continue.",
-        coach_context={
-            "scenario": "function_guidance",
-            "summary": "Read one function boundary instead of the whole module.",
-            "thread_summary": "Read one function boundary instead of the whole module.",
-            "thread_next_step": "Inspect the first call site and name one parameter contract.",
-            "teaching_decision": {
-                "mode": "review_reflection",
-                "primary_goal": "Keep the learner inside one concrete function-reading loop.",
-            },
-            "active_thread": {
-                "scenario": "function_guidance",
-                "focus_area": "signature help",
-                "summary": "Read one function boundary instead of the whole module.",
-                "next_step": "Inspect the first call site and name one parameter contract.",
-            },
-        },
-    )
-    assert "Main lane: function contract guidance." in prompt
-    assert "Teaching mode: review_reflection." not in prompt
+    assert "Answer factual or conceptual questions directly" in messages[0]["content"]
+    assert "resources-view-contract.md" in messages[-1]["content"]
+    assert "## Attached material for this request" in messages[-1]["content"]
 
 
 def test_system_prompt_agent_loop_discourages_repeated_evidence_probing() -> None:
@@ -3276,16 +3159,6 @@ def test_generic_current_file_question_is_not_always_practice_verification() -> 
     ) is False
 
 
-def test_first_turn_guided_lane_recognizes_call_site_function_prompt() -> None:
-    assert (
-        _first_turn_guided_lane(
-            "general",
-            "Teach me a TypeScript function from one real call site before I edit it.",
-        )
-        == "function_guidance"
-    )
-
-
 def test_infer_learner_signal_handles_chinese_keywords() -> None:
     assert infer_learner_signal("我卡住了，搞不定") == "blocked"
     assert infer_learner_signal("我不确定，大概还差一") == "uncertain"
@@ -3298,9 +3171,9 @@ def test_build_coaching_messages_structure() -> None:
     assert len(messages) == 2
     assert messages[0]["role"] == "system"
     assert messages[1]["role"] == "user"
-    assert messages[1]["content"] == "Hello coach"
-    assert "Learner context:" in messages[0]["content"]
-    assert "- Treat this as `idea_implementation` with a `steady` learner." in messages[0]["content"]
+    assert messages[1]["content"].startswith("Hello coach")
+    assert "## Learner Profile" in messages[0]["content"]
+    assert "## Coaching Preferences" in messages[0]["content"]
     assert "Coaching defaults:" not in messages[0]["content"]
 
 
@@ -3367,11 +3240,12 @@ def test_current_file_included_in_system_context() -> None:
     current_file: dict[str, object] = {"path": "main.py", "language_id": "python", "content": "print('hello')"}
     messages = build_coaching_messages(profile, "Review this", current_file=current_file)
     assert len(messages) == 2
-    system_content = messages[0]["content"]
-    assert "main.py" in system_content
-    assert "python" in system_content
-    assert "print('hello')" in system_content
-    assert messages[1]["content"] == "Review this"
+    assert "main.py" not in messages[0]["content"]
+    user_tail = messages[-1]["content"]
+    assert user_tail.startswith("Review this")
+    assert "main.py" in user_tail
+    assert "python" in user_tail
+    assert "print('hello')" in user_tail
 
 
 def test_build_coaching_messages_ignores_html_preview_current_file_for_function_guidance() -> None:
@@ -3434,14 +3308,14 @@ def test_build_coaching_messages_surfaces_trainer_owned_function_guidance_starte
     )
     system_content = messages[0]["content"]
     user_content = messages[1]["content"]
-    assert "Trainer sandbox starter" in system_content
-    assert "Trainer sandbox starter: begin in knowledge/function-guidance/typescript/src/usage.ts" in system_content
-    assert "Trainer-owned sandbox starter" in system_content
-    assert "usage.ts" in system_content
-    assert "client.ts" in system_content
-    assert "fetchJson" in system_content
-    assert "signature help" in system_content
-    assert user_content == "Teach me this function in VS Code before you test me."
+    assert "Trainer sandbox starter" not in system_content
+    assert "Live call site: `knowledge/function-guidance/typescript/src/usage.ts`" in user_content
+    assert "Trainer-owned sandbox starter" in user_content
+    assert "usage.ts" in user_content
+    assert "client.ts" in user_content
+    assert "fetchJson" in user_content
+    assert "signature help" in user_content
+    assert user_content.startswith("Teach me this function in VS Code before you test me.")
 
 
 def test_finalize_coaching_reply_strips_leading_html_shell_artifact() -> None:
@@ -3502,13 +3376,12 @@ def test_finalize_coaching_reply_blocks_pure_provider_html_shell() -> None:
 def test_build_coaching_messages_includes_coach_context_block() -> None:
     profile = _make_profile()
     messages = build_coaching_messages(profile, "Please review this", current_file=_make_rich_current_file())
-    system_content = messages[0]["content"]
-    assert "Learner context:" in system_content
-    assert "- Treat this as `review` with a `blocked` learner." in system_content
-    assert "Adaptive bias:" in system_content
-    assert "Review rhythm to keep alive: 2 follow-up reviews are ready or coming due soon." in system_content
-    assert "Teaching observation:" in system_content
-    assert messages[1]["content"] == "Please review this"
+    tail = messages[-1]["content"]
+    assert "Workspace & learning snapshot:" in tail
+    assert "Review rhythm to keep alive: 2 follow-up reviews are ready or coming due soon." in tail
+    assert "Teaching observation:" in tail
+    assert "Review rhythm to keep alive" not in messages[0]["content"]
+    assert tail.startswith("Please review this")
 
 
 def test_build_coaching_messages_prefers_background_reference_summary_over_raw_snippet() -> None:
@@ -3527,11 +3400,11 @@ def test_build_coaching_messages_prefers_background_reference_summary_over_raw_s
             ],
         },
     )
-    system_content = messages[0]["content"]
-    assert "Background research summary: The distilled proof path is here." in system_content
-    assert "One useful reference: The distilled proof path is here. (https://example.com/paper)." in system_content
-    assert "Raw title and BOM noise should stay out of the prompt." not in system_content
-    assert "Teaching knowledge fragment:" not in system_content
+    tail = messages[-1]["content"]
+    assert "Background summary: The distilled proof path is here." in tail
+    assert "One useful reference: The distilled proof path is here. (https://example.com/paper)." in tail
+    assert "Raw title and BOM noise should stay out of the prompt." not in tail
+    assert "The distilled proof path is here." not in messages[0]["content"]
 
 
 def test_build_coaching_messages_compacts_runtime_bias() -> None:
@@ -3551,11 +3424,11 @@ def test_build_coaching_messages_compacts_runtime_bias() -> None:
             }
         },
     )
-    system_content = messages[0]["content"]
-    assert "Coaching defaults:" in system_content
-    assert "- Memory scope: project." in system_content
-    assert "- Working set mode: focused." in system_content
-    assert messages[1]["content"] == "Please keep going"
+    tail = messages[-1]["content"]
+    assert "Memory scope: project." in tail
+    assert "Working set mode: focused." in tail
+    assert "Memory scope:" not in messages[0]["content"]
+    assert tail.startswith("Please keep going")
 
 
 def test_build_coaching_messages_includes_exercise_prompt_block() -> None:
@@ -3571,10 +3444,11 @@ def test_build_coaching_messages_includes_exercise_prompt_block() -> None:
             },
         },
     )
-    system_content = messages[0]["content"]
-    assert "Exercise prompt: Patch one thin behavior first." in system_content
-    assert "Fallback if needed: Reduce it to one helper and one check." in system_content
-    assert messages[1]["content"] == "Help me implement this"
+    tail = messages[-1]["content"]
+    assert "Exercise prompt: Patch one thin behavior first." in tail
+    assert "Fallback if needed: Reduce it to one helper and one check." in tail
+    assert "Exercise prompt:" not in messages[0]["content"]
+    assert tail.startswith("Help me implement this")
 
 
 def test_build_coaching_messages_includes_reply_binding_hints() -> None:
@@ -3608,14 +3482,15 @@ def test_build_coaching_messages_includes_reply_binding_hints() -> None:
             ],
         },
     )
-    system_content = messages[0]["content"]
-    assert "Preferred teaching asset: implementation_pattern: keep one branch narrow." in system_content
-    assert "Reduce these checks first: pytest." in system_content
-    assert "Code entry points: app.py; server/app/api/routers.py." in system_content
-    assert "Project idea anchor: Startup recovery drill. First step: Patch the startup branch and rerun one focused check." in system_content
-    assert "Principle apply-now move: Name the first failing branch and why it breaks." in system_content
-    assert "Latest outcome: startup wiring / repeated_error." in system_content
-    assert messages[1]["content"] == "Please keep the next reply grounded."
+    tail = messages[-1]["content"]
+    assert "Preferred teaching asset: implementation_pattern: keep one branch narrow." in tail
+    assert "Reduce these checks first: pytest." in tail
+    assert "Code entry points: app.py; server/app/api/routers.py." in tail
+    assert "Project idea anchor: Startup recovery drill. First step: Patch the startup branch and rerun one focused check." in tail
+    assert "Principle apply-now move: Name the first failing branch and why it breaks." in tail
+    assert "Latest outcome: startup wiring / repeated_error." in tail
+    assert "Startup recovery drill" not in messages[0]["content"]
+    assert tail.startswith("Please keep the next reply grounded.")
 
 
 def test_build_coaching_messages_keeps_first_turn_onboarding_when_only_workspace_context_exists() -> None:
@@ -3633,9 +3508,10 @@ def test_build_coaching_messages_keeps_first_turn_onboarding_when_only_workspace
             "teaching_observations": [],
         },
     )
-    system_content = messages[0]["content"]
-    assert "First-turn rule:" in system_content
-    assert messages[1]["content"] == "我想先说丢下我现在的想法"
+    tail = messages[-1]["content"]
+    assert "First-turn rule:" in tail
+    assert "First-turn rule:" not in messages[0]["content"]
+    assert tail.startswith("我想先说丢下我现在的想法")
 
 
 def test_build_coaching_messages_keeps_direct_question_as_final_user_message() -> None:
@@ -3644,7 +3520,8 @@ def test_build_coaching_messages_keeps_direct_question_as_final_user_message() -
 
     messages = build_coaching_messages(profile, question)
 
-    assert messages[-1] == {"role": "user", "content": question}
+    assert messages[-1]["role"] == "user"
+    assert messages[-1]["content"].startswith(question)
 
 
 def test_direct_answer_mode_keeps_a_substantive_first_reply_intact() -> None:
@@ -3668,14 +3545,7 @@ def test_direct_answer_mode_keeps_a_substantive_first_reply_intact() -> None:
 
 
 def test_grounded_remote_reply_is_not_replaced_by_lane_reanchor() -> None:
-    """A successful tool run outranks incidental foreign-lane vocabulary.
-
-    Real 141s run: the model read src/queue_lock.py via tools and finalized a
-    correct answer, but the visible reply used the ordinary word "调用点"
-    (a function-guidance marker), so the fresh-lane guard replaced the whole
-    answer with remote-boundary boilerplate. Grounded completions must keep
-    their evidence-backed answer.
-    """
+    """Post-LLM lane re-anchoring is retired: natural replies remain intact whether grounded_completion is True or False."""
     service = ProviderService(api_key="sk-test")
     question = "这个远程项目的 Queue.pop 在什么情况下会抛 IndexError？请结合 src/queue_lock.py 讲清楚。"
     grounded_answer = (
@@ -3685,28 +3555,17 @@ def test_grounded_remote_reply_is_not_replaced_by_lane_reanchor() -> None:
     )
     context = {"scenario": "remote_workspace", "history_mode": "fresh_lane"}
 
-    preserved = service.finalize_coaching_reply(
-        grounded_answer,
-        profile=_make_profile(),
-        message=question,
-        response_language="zh-CN",
-        answer_mode="auto",
-        coach_context=context,
-        grounded_completion=True,
-    )
-    assert preserved == grounded_answer
-
-    reanchored = service.finalize_coaching_reply(
-        grounded_answer,
-        profile=_make_profile(),
-        message=question,
-        response_language="zh-CN",
-        answer_mode="auto",
-        coach_context=context,
-        grounded_completion=False,
-    )
-    assert reanchored != grounded_answer
-    assert "调用点不会抛 IndexError" not in reanchored
+    for flag in (True, False):
+        reply = service.finalize_coaching_reply(
+            grounded_answer,
+            profile=_make_profile(),
+            message=question,
+            response_language="zh-CN",
+            answer_mode="auto",
+            coach_context=context,
+            grounded_completion=flag,
+        )
+        assert reply == grounded_answer
 
 
 def test_clear_auto_mode_reply_is_not_replaced_with_intake_copy() -> None:
@@ -3725,7 +3584,6 @@ def test_clear_auto_mode_reply_is_not_replaced_with_intake_copy() -> None:
         response_language="en-US",
         answer_mode="auto",
         coach_context={
-            "relationship_stage": "intake",
             "scenario": "function_guidance",
             "function_guidance_starter": {
                 "call_site_path": "src/example.py",
@@ -3737,7 +3595,7 @@ def test_clear_auto_mode_reply_is_not_replaced_with_intake_copy() -> None:
     assert reply == reply_text
 
 
-def test_build_coaching_messages_keeps_file_context_out_of_final_user_message() -> None:
+def test_build_coaching_messages_keeps_file_context_in_dynamic_tail_and_out_of_system_prompt() -> None:
     profile = _make_profile()
     message = "Can you explain this error?"
     current_file = {
@@ -3749,10 +3607,13 @@ def test_build_coaching_messages_keeps_file_context_out_of_final_user_message() 
 
     messages = build_coaching_messages(profile, message, current_file=current_file)
 
-    assert messages[-1] == {"role": "user", "content": message}
-    assert "main.py" in messages[0]["content"]
-    assert "print(missing_value)" in messages[0]["content"]
-    assert "NameError: name 'missing_value' is not defined" in messages[0]["content"]
+    assert "main.py" not in messages[0]["content"]
+    assert "print(missing_value)" not in messages[0]["content"]
+    tail = messages[-1]["content"]
+    assert tail.startswith(message)
+    assert "main.py" in tail
+    assert "print(missing_value)" in tail
+    assert "NameError: name 'missing_value' is not defined" in tail
 
 
 def test_build_coaching_messages_skips_first_turn_priority_for_execution_ready_request() -> None:
@@ -3780,17 +3641,17 @@ def test_build_coaching_messages_skips_first_turn_priority_for_execution_ready_r
 
 def test_build_coaching_messages_skips_first_turn_priority_for_remote_learn_first_verification_request() -> None:
     profile = _make_profile()
+    question = "我在 VS Code 里通过 remote SSH 连到服务器后，哪些路径不该让 Trainer 直接写？先学习，再给我一个最小验证动作。"
     messages = build_coaching_messages(
         profile,
-        "我在 VS Code 里通过 remote SSH 连到服务器后，哪些路径不该让 Trainer 直接写？先学习，再给我一个最小验证动作。",
+        question,
         coach_context={
-            "relationship_stage": "intake",
-            "first_turn_priority": "orient, reassure, clarify learner goal and choose one coaching lane",
+            "topic_thread_state": "fresh_topic",
         },
     )
-    assert messages[1]["content"] == (
-        "我在 VS Code 里通过 remote SSH 连到服务器后，哪些路径不该让 Trainer 直接写？先学习，再给我一个最小验证动作。"
-    )
+    assert messages[1]["content"].startswith(question)
+    assert "Intake turn" not in messages[0]["content"]
+    assert "Topic continuity: fresh topic." in messages[1]["content"]
 
 
 def test_build_coaching_messages_treats_finalized_thread_metadata_as_live_context() -> None:
@@ -3809,9 +3670,11 @@ def test_build_coaching_messages_treats_finalized_thread_metadata_as_live_contex
         },
     )
     system_content = messages[0]["content"]
-    assert messages[1]["content"] == "Continue from the latest decision."
-    assert "Latest finalized decision: Choose the smallest verified fix." in system_content
-    assert "Coach confidence: high." in system_content
+    tail = messages[-1]["content"]
+    assert "Latest finalized decision:" not in system_content
+    assert tail.startswith("Continue from the latest decision.")
+    assert "Latest finalized decision: Choose the smallest verified fix." in tail
+    assert "Coach confidence: high." in tail
 
 
 def test_build_coaching_messages_includes_project_sources_when_available() -> None:
@@ -3831,10 +3694,12 @@ def test_build_coaching_messages_includes_project_sources_when_available() -> No
         },
     )
     system_content = messages[0]["content"]
-    assert "source angle" in system_content.lower() or "repo angle" in system_content.lower()
-    assert "FastAPI RealWorld" in system_content
-    assert "trace one request end to end" in system_content
-    assert messages[1]["content"] == "Help me find a good public training repo."
+    tail = messages[-1]["content"]
+    assert "FastAPI RealWorld" not in system_content
+    assert "source angle" in tail.lower() or "repo angle" in tail.lower()
+    assert "FastAPI RealWorld" in tail
+    assert "trace one request end to end" in tail
+    assert tail.startswith("Help me find a good public training repo.")
 
 
 # 鈹€鈹€ coaching_reply: no profile 鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€
@@ -3848,69 +3713,18 @@ async def test_no_profile_returns_onboarding_message() -> None:
     assert "API key" in reply
 
 
-def test_onboarding_reply_sets_relationship_first_tone_in_chinese() -> None:
+def test_onboarding_reply_stays_natural_in_chinese() -> None:
     service = ProviderService(api_key="sk-test")
     reply = service._onboarding_reply("zh-CN")
-    assert "先别急着直接上方案" in reply
-    assert "目标、项目语境" in reply
-    assert "手上的项目" in reply
-    assert "我会记住这些判断" in reply
-    assert "你现在更需要我带你做哪一类" in reply
+    assert "跟我说说你在做什么项目" in reply
+    assert "我们直接开始" in reply
 
 
-def test_onboarding_reply_sets_relationship_first_tone_in_english() -> None:
+def test_onboarding_reply_stays_natural_in_english() -> None:
     service = ProviderService(api_key="sk-test")
     reply = service._onboarding_reply("en-US")
-    assert "Let's not jump straight into a solution" in reply
-    assert "Let闂" not in reply
-    assert "not jump straight into a solution" in reply
-    assert "project context" in reply
-    assert "how you prefer to be coached" in reply
-    assert "few things that matter most" in reply
-    assert "implement an idea, adapt a project, or shape the training thread" in reply
-
-
-def test_postprocess_first_turn_reply_uses_clean_ascii_ellipsis_when_trimming() -> None:
-    service = ProviderService(api_key="sk-test")
-    reply = service._postprocess_first_turn_reply(
-        (
-            "Debugging should feel like one tight loop you can trust before you widen the lesson. "
-            "We will first stabilize the exact breakpoint, then verify one observed value before doing anything else. "
-            "That is the whole point of this first turn."
-            "\n\n"
-            "The first answer should stay compact even when the raw scaffold starts long, because the learner needs one calm entry point rather than a wall of instructions."
-        ),
-        response_language="en-US",
-        learner_message="Help me start this coaching thread with one tiny verified move.",
-    )
-    assert "..." in reply
-    assert "Next step: tell me where you will pause first" in reply
-
-
-def test_postprocess_first_turn_reply_describes_continuity_in_chinese() -> None:
-    service = ProviderService(api_key="sk-test")
-    reply = service._postprocess_first_turn_reply(
-        "先从你的目标开始，再决定怎么推进。",
-        response_language="zh-CN",
-        learner_message="我想让你带我把一个现有项目改成我真正想要的样子。",
-    )
-    assert "我会先理解你的目标、项目语境和当前阻塞点" in reply
-    assert "现有项目里哪些必须稳定、哪些必须改变" in reply
-    assert "真实例子或片段" in reply
-    assert "告诉我现在更接近哪一类" not in reply
-
-
-def legacy_postprocess_first_turn_reply_promises_continuity_in_english() -> None:
-    service = ProviderService(api_key="sk-test")
-    reply = service._postprocess_first_turn_reply(
-        "Let鈥檚 start from your goal before we choose a path.",
-        response_language="en-US",
-        learner_message="I want you to guide me while reshaping an existing project around my own intent.",
-    )
-    assert "remember that context for the next turn" in reply
-    assert "implementing an idea" in reply
-    assert "adapting a project" in reply
-    assert "training thread first" in reply
+    assert "Tell me what you're working on" in reply
+    assert "where you want to start" in reply
 
 
 # 鈹€鈹€ coaching_reply: no API key (scaffold mode) 鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€
@@ -4141,7 +3955,8 @@ async def test_agentic_reply_says_the_answer_was_empty_when_the_loop_returns_not
     )
 
     assert reply["fell_back"] is False
-    assert reply["stop_reason"] == "empty_response"
+    assert reply["stop_reason"] == "completed"
+    assert reply["recovered_stop_reason"] == "empty_response"
     assert reply["content"] == empty_reply_guidance
     assert "empty visible answer" not in reply["content"]
     assert reply["summary"] == "The provider returned an empty visible answer."
@@ -4150,7 +3965,7 @@ async def test_agentic_reply_says_the_answer_was_empty_when_the_loop_returns_not
 
 
 @pytest.mark.asyncio
-async def test_agentic_reply_marks_guided_lane_empty_response_as_recovered(
+async def test_agentic_reply_marks_empty_response_honestly_without_lane_template(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     service = ProviderService(config=_make_config(), api_key="sk-test")
@@ -4203,9 +4018,8 @@ async def test_agentic_reply_marks_guided_lane_empty_response_as_recovered(
 
     assert reply["stop_reason"] == "completed"
     assert reply["recovered_stop_reason"] == "empty_response"
-    assert "VS Code remote" in reply["content"]
-    assert "credential mode" in reply["content"]
-    assert "VS Code remote" in reply["summary"]
+    assert "返回了空内容" in reply["content"]
+    assert "credential mode" not in reply["content"]
 
 
 @pytest.mark.asyncio
@@ -4265,237 +4079,6 @@ async def test_agentic_reply_uses_plain_reply_when_finalize_has_no_visible_reply
     assert reply["content"] == direct_reply
     assert reply["stop_reason"] == "completed"
     assert "Wrapping up." not in reply["content"]
-
-
-def test_postprocess_first_turn_reply_stays_in_debug_lane_when_scenario_is_clear() -> None:
-    service = ProviderService(api_key="sk-test")
-    reply = service._postprocess_first_turn_reply(
-        (
-            "Debugging should feel like one tight loop you can trust before you widen the lesson. "
-            "We will stabilize the first breakpoint and verify one real value before changing more code."
-        ),
-        response_language="en-US",
-        learner_message="Help me debug this in VS Code with one breakpoint and one observed value first.",
-        scenario="debug_loop",
-    )
-    lowered = reply.lower()
-    assert "which lane is closest" not in lowered
-    assert "trustworthy debug loop" in lowered
-    assert "where you will pause first" in lowered
-    assert "single value, branch, or stack frame" in lowered
-
-
-def test_postprocess_first_turn_reply_stays_in_remote_lane_when_scenario_is_clear() -> None:
-    service = ProviderService(api_key="sk-test")
-    reply = service._postprocess_first_turn_reply(
-        "Remote work gets easier once we stop mixing local assumptions with the actual workspace boundary.",
-        response_language="en-US",
-        learner_message="Teach me VS Code remote for SSH and dev container work without skipping the setup logic.",
-        scenario="remote_workspace",
-    )
-    lowered = reply.lower()
-    assert "which lane is closest" not in lowered
-    assert "vs code remote lane" in lowered
-    assert "minimal verification move" in lowered
-    assert "explorer path" in lowered
-    assert "remote host label" in lowered
-
-
-def test_postprocess_first_turn_reply_stays_in_function_guidance_lane_when_scenario_is_clear() -> None:
-    service = ProviderService(api_key="sk-test")
-    reply = service._postprocess_first_turn_reply(
-        "We can understand this API faster if we anchor it to one live call site before the explanation drifts.",
-        response_language="en-US",
-        learner_message="Guide me through hover, signature help, and definition so I can understand this function.",
-        scenario="function_guidance",
-    )
-    lowered = reply.lower()
-    assert "which lane is closest" not in lowered
-    assert "one live call site" in lowered
-    assert "function contract stops moving" in lowered
-    assert "function name and one call site" in lowered
-
-
-def test_postprocess_first_turn_reply_anchors_function_guidance_to_current_file_selection() -> None:
-    service = ProviderService(api_key="sk-test")
-    reply = service._postprocess_first_turn_reply(
-        "We should learn this function from the code already on screen before we widen to a broader API explanation.",
-        response_language="en-US",
-        learner_message="Please teach me how to read this TypeScript function contract. Learn first, then give me a tiny try.",
-        scenario="function_guidance",
-        coach_context={
-            "scenario": "function_guidance",
-            "file_path": "src/demo.ts",
-            "selection_range": "2:1-4:2",
-            "selection_text": (
-                "export async function fetchLesson(lessonId: string, policy: RetryPolicy): Promise<Response> {\n"
-                "  return request(`/api/lessons/${lessonId}`, policy);\n"
-                "}"
-            ),
-        },
-    )
-    assert "give me the function name" not in reply.lower()
-    assert "src/demo.ts" in reply
-    assert "fetchLesson" in reply
-    assert "parameter contract" in reply
-    assert "return contract" in reply
-
-
-def test_postprocess_first_turn_reply_uses_trainer_owned_function_guidance_starter_when_available() -> None:
-    service = ProviderService(api_key="sk-test")
-    reply = service._postprocess_first_turn_reply(
-        "先从 `knowledge/function-guidance/typescript/src/usage.ts` 里的 `fetchJson` 看 call site，再跳到 `knowledge/function-guidance/typescript/src/client.ts`。",
-        response_language="zh-CN",
-        learner_message="请先基于一个真实 call site 教我 TypeScript fetch options，再测试我。",
-        scenario="function_guidance",
-        coach_context={
-            "scenario": "function_guidance",
-            "function_guidance_starter": {
-                "status": "ready",
-                "language": "TypeScript",
-                "call_site_path": "knowledge/function-guidance/typescript/src/usage.ts",
-                "definition_path": "knowledge/function-guidance/typescript/src/client.ts",
-                "call_site_symbol": "fetchJson",
-                "definition_symbol": "fetchJson",
-            },
-        },
-    )
-    assert "给我函数名" not in reply
-    assert "usage.ts" in reply
-    assert "fetchJson" in reply
-    assert reply.count("下一步") <= 1
-
-
-def test_sanitize_agentic_visible_reply_recovers_function_guidance_lane_from_message_when_context_stays_general() -> None:
-    service = ProviderService(api_key="sk-test")
-    reply = service._sanitize_agentic_visible_reply(
-        "先不急着把调试闭环讲完，我们先在一个真实 call site 上看 fetch options，再用 hover、signature help 和 definition 把 contract 读稳。",
-        profile=_make_profile(),
-        message="请先基于一个真实 call site 教我 TypeScript fetch options，再测试我。",
-        response_language="zh-CN",
-        answer_mode="guided",
-        coach_context={
-            "scenario": "general",
-            "history_mode": "fresh_lane",
-            "relationship_stage": "active",
-        },
-    )
-    reply_lower = reply.lower()
-    assert "调试闭环" not in reply
-    assert "debug loop" not in reply_lower
-    assert "call site" in reply_lower
-    assert "contract" in reply_lower
-
-
-def test_visible_empty_reply_guidance_keeps_function_guidance_lane_on_plain_continue() -> None:
-    service = ProviderService(api_key="sk-test")
-    reply = service._visible_empty_reply_guidance(
-        profile=_make_profile(),
-        message="Continue.",
-        response_language="en-US",
-        answer_mode="guided",
-        coach_context={
-            "scenario": "function_guidance",
-            "summary": "Read one function boundary instead of the whole module.",
-            "thread_summary": "Read one function boundary instead of the whole module.",
-            "thread_next_step": "Inspect the first call site and name one parameter contract.",
-            "active_thread": {
-                "scenario": "function_guidance",
-                "focus_area": "signature help",
-                "summary": "Read one function boundary instead of the whole module.",
-                "next_step": "Inspect the first call site and name one parameter contract.",
-            },
-        },
-    )
-    lowered = reply.lower()
-    assert "general coaching" not in lowered
-    assert "function-guidance lane" in lowered
-    assert "live call site" in lowered
-    assert "what the function expects" in lowered
-    assert "return in 2 short lines" in lowered
-
-
-def test_visible_empty_reply_guidance_keeps_remote_lane_coach_like_on_plain_continue() -> None:
-    service = ProviderService(api_key="sk-test")
-    reply = service._visible_empty_reply_guidance(
-        profile=_make_profile(),
-        message="Continue.",
-        response_language="en-US",
-        answer_mode="guided",
-        coach_context={
-            "scenario": "remote_workspace",
-            "summary": (
-                "Re-establish the real workspace boundary before changing tools."
-            ),
-            "thread_summary": (
-                "Re-establish the real workspace boundary before changing tools."
-            ),
-            "thread_next_step": (
-                "Identify the workspace type and the safe credential mode."
-            ),
-            "active_thread": {
-                "scenario": "remote_workspace",
-                "focus_area": "remote boundary",
-                "summary": (
-                    "Re-establish the real workspace boundary before changing tools."
-                ),
-                "next_step": (
-                    "Identify the workspace type and the safe credential mode."
-                ),
-            },
-        },
-    )
-    lowered = reply.lower()
-    assert "general coaching" not in lowered
-    assert "remote work gets easier" in lowered
-    assert "vs code remote lane" in lowered
-    assert "safe credential mode" in lowered
-    assert "return in 2 short lines" in lowered
-
-
-def test_postprocess_first_turn_reply_keeps_idea_lane_concrete_without_generic_lane_prompt() -> None:
-    service = ProviderService(api_key="sk-test")
-    reply = service._postprocess_first_turn_reply(
-        "先把这个 idea 压成一个最小可运行切片，再用一个清楚的 success signal 去证明第一步已经落地。",
-        response_language="zh-CN",
-        learner_message="我想把一个小工具 idea 做出来，先陪我把第一个最小功能走通。",
-        scenario="idea_implementation",
-    )
-
-    assert "告诉我现在更接近哪一类" not in reply
-    assert "which lane is closest" not in reply.lower()
-    assert "最小可运行切片" in reply
-    assert "真实例子或片段" in reply
-
-
-def test_postprocess_first_turn_reply_keeps_concrete_writing_request_out_of_generic_lane_prompt() -> None:
-    service = ProviderService(api_key="sk-test")
-    reply = service._postprocess_first_turn_reply(
-        "We can improve this writing faster if we keep one audience, one paragraph goal, and one revision target in view.",
-        response_language="en-US",
-        learner_message="Help me revise an English project update paragraph without turning this into a full study plan.",
-        scenario="general",
-    )
-
-    lowered = reply.lower()
-    assert "which lane is closest" not in lowered
-    assert "improve this writing faster" in lowered
-    assert "one real example or snippet" in lowered
-
-
-def test_postprocess_first_turn_reply_keeps_concrete_word_request_out_of_generic_lane_prompt() -> None:
-    service = ProviderService(api_key="sk-test")
-    reply = service._postprocess_first_turn_reply(
-        "We can learn this word better by pinning it to one sentence you would actually use today.",
-        response_language="en-US",
-        learner_message="Teach me the word resilient with one sentence, one contrast, and one correction if I misuse it.",
-        scenario="general",
-    )
-
-    lowered = reply.lower()
-    assert "which lane is closest" not in lowered
-    assert "learn this word better" in lowered
-    assert "one real example or snippet" in lowered
 
 
 def test_timeout_recovery_override_for_general_non_code_request_returns_learn_first_step() -> None:
@@ -4560,73 +4143,6 @@ def test_timeout_recovery_override_prefers_training_view_over_remote_timeout_lan
     assert "why now" in str(reply["next_step"])
 
 
-@pytest.mark.parametrize(
-    ("active_view", "field_kind", "value", "expected_token"),
-    [
-        ("plan", "summary", "先讲清当前 code 背后的机制，再扩大 patch 范围。", "Plan 视图"),
-        ("resources", "next_step", "Reduce the explanation to one branch, one boundary, and one breakage.", "sources、knowledge、cards"),
-        ("training", "next_step", "Reduce the explanation to one branch, one boundary, and one breakage.", "Learn -> Try -> Verify -> Reflect -> Return"),
-    ],
-)
-def test_sanitize_agentic_continuity_text_reanchors_structured_views(
-    active_view: str,
-    field_kind: str,
-    value: str,
-    expected_token: str,
-) -> None:
-    repaired = _sanitize_agentic_continuity_text(
-        value,
-        scenario="principle",
-        learner_message="请继续这一轮。",
-        chinese=True,
-        history_mode="fresh_lane",
-        field_kind=field_kind,
-        response_language="zh-CN",
-        coach_context={"active_view": active_view},
-    )
-
-    assert expected_token in repaired
-
-
-def test_postprocess_coaching_reply_reanchors_plan_view_from_stale_code_reply() -> None:
-    service = ProviderService(api_key="sk-test")
-
-    reply = service._postprocess_coaching_reply(  # noqa: SLF001
-        "先讲清当前 code 背后的机制，再扩大 patch 范围。",
-        profile=_make_profile(),
-        message="继续。",
-        response_language="zh-CN",
-        coach_context={
-            "active_view": "plan",
-            "scenario": "principle",
-            "execution_ready": True,
-        },
-    )
-
-    assert "Plan 视图" in reply
-    assert "下一步：" in reply
-    assert "正式计划" in reply
-
-
-def test_sanitize_agentic_visible_reply_reanchors_resources_view_from_stale_code_reply() -> None:
-    service = ProviderService(api_key="sk-test")
-
-    reply = service._sanitize_agentic_visible_reply(  # noqa: SLF001
-        "先讲清当前 code 背后的机制，再扩大 patch 范围。",
-        profile=_make_profile(),
-        message="继续。",
-        response_language="zh-CN",
-        coach_context={
-            "active_view": "resources",
-            "scenario": "principle",
-            "execution_ready": True,
-        },
-    )
-
-    assert "Resources 视图" in reply
-    assert "sources、knowledge、cards" in reply
-
-
 def test_sanitize_agentic_visible_reply_keeps_training_reply_when_card_loop_is_already_clear() -> None:
     service = ProviderService(api_key="sk-test")
     source = "先学这张卡，再尝试写出 deliverable，然后用 verify method 自查，最后 return。"
@@ -4663,476 +4179,6 @@ def test_provider_error_recovery_override_for_general_non_code_request_returns_l
     assert "local, visible, verifiable move" not in next_step
     assert "learn-first" in str(reply["reply"]).lower()
     assert "learning thread" in str(reply["summary"]).lower()
-
-
-def test_postprocess_first_turn_reply_promises_continuity_in_chinese() -> None:
-    service = ProviderService(api_key="sk-test")
-    reply = service._postprocess_first_turn_reply(
-        "先从你的目标开始，再决定怎么推进。",
-        response_language="zh-CN",
-        learner_message="我想让你带我把一个现有项目改成我真正想要的样子。",
-    )
-
-    assert "告诉我现在更接近哪一类" not in reply
-    assert "which lane is closest" not in reply.lower()
-    assert "先从你的目标开始，再决定怎么推进" in reply
-    assert "真实例子或片段" in reply
-
-
-@pytest.mark.parametrize(
-    ("scenario", "expected_fragment", "expected_term"),
-    [
-        ("remote_workspace", "请用 2 行回复", "credential mode"),
-        ("function_guidance", "请用 3 行回复", "函数名"),
-    ],
-)
-def test_visible_empty_reply_guidance_matches_chinese_default_language_in_guided_lanes(
-    scenario: str,
-    expected_fragment: str,
-    expected_term: str,
-) -> None:
-    service = ProviderService(api_key="sk-test")
-    reply = service._visible_empty_reply_guidance(
-        profile=_make_profile(),
-        message="继续。",
-        response_language="zh-CN",
-        answer_mode="guided",
-        coach_context={
-            "scenario": scenario,
-            "summary": "继续沿着同一条教学线往前走。",
-            "thread_summary": "继续沿着同一条教学线往前走。",
-            "thread_next_step": "返回当前这一步的最小可验证结论。",
-            "active_thread": {
-                "scenario": scenario,
-                "focus_area": "guided lane",
-                "summary": "继续沿着同一条教学线往前走。",
-                "next_step": "返回当前这一步的最小可验证结论。",
-            },
-        },
-    )
-    assert expected_fragment in reply
-    assert expected_term in reply
-
-
-@pytest.mark.parametrize(
-    ("scenario", "must_include"),
-    [
-        ("debug_loop", ("请用 2 行回复", "state change", "stack frame")),
-        ("project_adaptation", ("请用 3 行回复", "必须保持不变", "第一条边界")),
-    ],
-)
-def test_visible_empty_reply_guidance_covers_additional_guided_lanes_in_chinese(
-    scenario: str,
-    must_include: tuple[str, str, str],
-) -> None:
-    service = ProviderService(api_key="sk-test")
-    reply = service._visible_empty_reply_guidance(
-        profile=_make_profile(),
-        message="继续。",
-        response_language="zh-CN",
-        answer_mode="guided",
-        coach_context={
-            "scenario": scenario,
-            "summary": "继续沿着同一条教学线往前走。",
-            "thread_summary": "继续沿着同一条教学线往前走。",
-            "thread_next_step": "返回当前这一步的最小可验证结论。",
-        },
-    )
-    for fragment in must_include:
-        assert fragment in reply
-
-
-def test_postprocess_coaching_reply_adds_remote_lane_continuity_when_visible_reply_is_generic() -> None:
-    service = ProviderService(api_key="sk-test")
-    reply = service._postprocess_coaching_reply(
-        "Keep the reply visible and grounded in one small verified move.",
-        profile=_make_profile(),
-        message="Teach me the VS Code remote workflow for SSH and dev containers.",
-        response_language="en-US",
-        answer_mode="guided",
-        coach_context={
-            "scenario": "remote_workspace",
-            "pace_signal": "steady",
-        },
-    )
-    lowered = reply.lower()
-    assert "vs code remote lane" in lowered
-    assert "workspace boundary" in lowered
-    assert "debug loop" not in lowered
-
-
-def test_postprocess_coaching_reply_adds_function_lane_continuity_when_visible_reply_is_generic() -> None:
-    service = ProviderService(api_key="sk-test")
-    reply = service._postprocess_coaching_reply(
-        "Keep the reply visible and grounded in one small verified move.",
-        profile=_make_profile(),
-        message="Guide me through function hints in VS Code on one real call site first.",
-        response_language="en-US",
-        answer_mode="guided",
-        coach_context={
-            "scenario": "function_guidance",
-            "pace_signal": "steady",
-        },
-    )
-    lowered = reply.lower()
-    assert "live call site" in lowered
-    assert "signature help" in lowered
-    assert "credential mode" not in lowered
-
-
-def test_postprocess_coaching_reply_strips_generic_lane_chooser_when_remote_scenario_is_clear() -> None:
-    service = ProviderService(api_key="sk-test")
-    reply = service._postprocess_coaching_reply(
-        (
-            "Before we get into a full step-by-step, let me anchor on the workspace boundary first.\n\n"
-            "Tell me which lane is closest right now: implementing an idea, adapting a project, or shaping the training thread first."
-        ),
-        profile=_make_profile(),
-        message="Teach me the VS Code remote workflow for SSH and dev containers.",
-        response_language="en-US",
-        answer_mode="guided",
-        coach_context={
-            "scenario": "remote_workspace",
-        },
-    )
-    lowered = reply.lower()
-    assert "workspace boundary" in lowered
-    assert "which lane is closest right now" not in lowered
-
-
-def test_postprocess_coaching_reply_strips_generic_lane_chooser_when_function_scenario_is_clear() -> None:
-    service = ProviderService(api_key="sk-test")
-    reply = service._postprocess_coaching_reply(
-        (
-            "Start from one live call site, then read the contract from hover and signature help.\n\n"
-            "Tell me which lane is closest right now: implementing an idea, adapting a project, or shaping the training thread first."
-        ),
-        profile=_make_profile(),
-        message="Guide me through function hints in VS Code on one real call site first.",
-        response_language="en-US",
-        answer_mode="guided",
-        coach_context={
-            "scenario": "function_guidance",
-        },
-    )
-    lowered = reply.lower()
-    assert "live call site" in lowered
-    assert "which lane is closest right now" not in lowered
-
-
-def test_postprocess_coaching_reply_strips_generic_lane_chooser_when_function_lane_is_inferred() -> None:
-    service = ProviderService(api_key="sk-test")
-    reply = service._postprocess_coaching_reply(
-        (
-            "What signature help actually is.\n\n"
-            "Tell me which lane is closest right now: implementing an idea, adapting a project, or shaping the training thread first."
-        ),
-        profile=_make_profile(),
-        message="Teach me function hints and signature help in VS Code before any quiz.",
-        response_language="en-US",
-        answer_mode="guided",
-        coach_context=None,
-    )
-    lowered = reply.lower()
-    assert "what signature help actually is" in lowered
-    assert "which lane is closest right now" not in lowered
-
-
-def test_postprocess_coaching_reply_strips_previous_lane_carryover_on_fresh_lane_switch() -> None:
-    service = ProviderService(api_key="sk-test")
-    reply = service._postprocess_coaching_reply(
-        (
-            "Glad you want to ground this on one real call site - that's the right instinct, and it fits where we already were with the debug loop.\n\n"
-            "I will keep this anchored to one live call site, then use hover, signature help, and definition until the function contract stops moving."
-        ),
-        profile=_make_profile(),
-        message="Guide me through function hints in VS Code on one real call site first.",
-        response_language="en-US",
-        answer_mode="guided",
-        coach_context={
-            "scenario": "function_guidance",
-            "history_mode": "fresh_lane",
-            "relationship_stage": "active",
-            "current_focus": "function contract",
-        },
-    )
-    lowered = reply.lower()
-    assert "debug loop" not in lowered
-    assert "live call site" in lowered
-    assert "function contract" in lowered
-
-
-def test_postprocess_coaching_reply_strips_keep_circling_cross_lane_carryover_on_fresh_lane_switch() -> None:
-    service = ProviderService(api_key="sk-test")
-    reply = service._postprocess_coaching_reply(
-        (
-            "Good - function guidance is the right lane to start in, and it's a great fit for the VS Code debug loop we keep circling.\n\n"
-            "I will keep this anchored to one live call site, then use hover, signature help, and definition until the function contract stops moving."
-        ),
-        profile=_make_profile(),
-        message="Guide me through function hints in VS Code on one real call site first.",
-        response_language="en-US",
-        answer_mode="guided",
-        coach_context={
-            "scenario": "function_guidance",
-            "history_mode": "fresh_lane",
-            "relationship_stage": "active",
-            "current_focus": "function contract",
-        },
-    )
-    lowered = reply.lower()
-    assert "debug loop" not in lowered
-    assert "keep circling" not in lowered
-    assert "live call site" in lowered
-    assert "function contract" in lowered
-
-
-def test_postprocess_coaching_reply_strips_sentence_level_cross_lane_carryover_on_fresh_lane_switch_in_chinese() -> None:
-    service = ProviderService(api_key="sk-test")
-    reply = service._postprocess_coaching_reply(
-        (
-            "听起来你想从一个真实的调用点开始，先把“函数提示”这件事在 VS Code 里稳住，再去看 debug loop。"
-            "这是对的顺序。\n\n"
-            "我会先把函数理解锚定在一个 live call site 上，再用 hover、signature help 和 definition 把 contract 读稳。"
-        ),
-        profile=_make_profile(),
-        message="请先基于一个真实 call site 教我 TypeScript fetch options，再测试我。",
-        response_language="zh-CN",
-        answer_mode="guided",
-        coach_context={
-            "scenario": "function_guidance",
-            "history_mode": "fresh_lane",
-            "relationship_stage": "active",
-            "current_focus": "function contract",
-        },
-    )
-    lowered = reply.lower()
-    assert "debug loop" not in lowered
-    assert "live call site" in lowered
-    assert "contract" in lowered
-
-
-def test_postprocess_coaching_reply_strips_sentence_level_cross_lane_carryover_without_bridge_cue() -> None:
-    service = ProviderService(api_key="sk-test")
-    reply = service._postprocess_coaching_reply(
-        (
-            "If you can read one contract from one live call site, the bigger debug loop idea stops feeling abstract.\n\n"
-            "Start with one live call site, then use hover and signature help until the function contract is stable."
-        ),
-        profile=_make_profile(),
-        message="Guide me through function hints in VS Code on one real call site first.",
-        response_language="en-US",
-        answer_mode="guided",
-        coach_context={
-            "scenario": "function_guidance",
-            "history_mode": "fresh_lane",
-            "relationship_stage": "active",
-            "current_focus": "function contract",
-        },
-    )
-    lowered = reply.lower()
-    assert "debug loop" not in lowered
-    assert "live call site" in lowered
-    assert "function contract" in lowered
-
-
-def test_postprocess_coaching_reply_repairs_chinese_function_lane_when_debug_loop_lingers() -> None:
-    service = ProviderService(api_key="sk-test")
-    reply = service._postprocess_coaching_reply(
-        (
-            "先别急着铺开整套调试闭环，我们先在一个真实 call site 上看 fetch options，"
-            "再用 hover、signature help 和 definition 把 contract 读稳。"
-        ),
-        profile=_make_profile(),
-        message="请先基于一个真实 call site 教我 TypeScript fetch options，再测试我。",
-        response_language="zh-CN",
-        answer_mode="guided",
-        coach_context={
-            "scenario": "function_guidance",
-            "history_mode": "fresh_lane",
-            "relationship_stage": "active",
-            "current_focus": "function contract",
-        },
-    )
-    lowered = reply.lower()
-    assert "调试闭环" not in reply
-    assert "debug loop" not in lowered
-    assert "call site" in lowered
-    assert "contract" in lowered
-
-
-def test_postprocess_coaching_reply_repairs_function_lane_without_fresh_lane_metadata() -> None:
-    service = ProviderService(api_key="sk-test")
-    reply = service._postprocess_coaching_reply(
-        (
-            "好，咱们先把节奏放慢一点，定在一件很具体的小事上：你现在打开 VS Code，"
-            "先别想整个调试闭环，而是找一个「真实的 call site」，把一个真实的函数先看透。 "
-            "我会先把函数理解锚定在一个 live call site 上，再用 hover、signature help 和 definition 把 contract 读稳。"
-        ),
-        profile=_make_profile(),
-        message="Guide me through function hints in VS Code on one real call site first.",
-        response_language="zh-CN",
-        answer_mode="guided",
-        coach_context={
-            "scenario": "function_guidance",
-            "relationship_stage": "active",
-            "current_focus": "function contract",
-        },
-    )
-    lowered = reply.lower()
-    assert "调试闭环" not in reply
-    assert "debug loop" not in lowered
-    assert "call site" in lowered
-    assert "contract" in lowered
-
-
-def test_postprocess_coaching_reply_strips_debug_theory_preface_from_function_guidance_reply() -> None:
-    service = ProviderService(api_key="sk-test")
-    reply = service._postprocess_coaching_reply(
-        (
-            "好，我们先收住，不急着铺开「调试闭环」的全部理论。"
-            "函数提示（hover、签名帮助、转到定义）最有用的地方，就是它能让你在一个真实的调用现场看到这个函数到底要什么。"
-            "所以这一轮我们只做这一件小事：选一个真实的 call site。"
-            "我会先把函数理解锚定在一个 live call site 上，再用 hover、signature help 和 definition 把 contract 读稳。"
-        ),
-        profile=_make_profile(),
-        message="Guide me through function hints in VS Code on one real call site first.",
-        response_language="zh-CN",
-        answer_mode="guided",
-        coach_context={
-            "scenario": "function_guidance",
-            "relationship_stage": "active",
-            "current_focus": "function contract",
-        },
-    )
-    lowered = reply.lower()
-    assert "调试闭环" not in reply
-    assert "debug loop" not in lowered
-    assert "call site" in lowered
-    assert "contract" in lowered
-
-
-def test_postprocess_coaching_reply_strips_remote_carryover_from_debug_loop_in_chinese() -> None:
-    service = ProviderService(api_key="sk-test")
-    reply = service._postprocess_coaching_reply(
-        (
-            "好，我们就从「一个断点 + 一个值」开始。先不去碰 SSH、tunnels、dev container 这些远端的东西，"
-            "先把本地这条最小回路走通，因为远程场景下的 debug，本质上就是在这条回路外面再加一层“在哪台机器”的边界。\n\n"
-            "我会先把这一轮收束成一个可信的 debug loop：先复现一次，在第一个有意义的 state change 停下，再检查一个值。"
-        ),
-        profile=_make_profile(),
-        message="请先一步一步教我怎么在 VS Code 里 debug Python，再测试我。先从一个 breakpoint 和一个可验证的 value 开始。",
-        response_language="zh-CN",
-        answer_mode="guided",
-        coach_context={
-            "scenario": "debug_loop",
-            "history_mode": "fresh_lane",
-            "relationship_stage": "active",
-            "current_focus": "VS Code debug loop",
-        },
-    )
-    lowered = reply.lower()
-    assert "ssh" not in lowered
-    assert "tunnels" not in lowered
-    assert "dev container" not in lowered
-    assert "远程场景" not in reply
-    assert "debug loop" in lowered
-    assert "state change" in lowered
-
-
-def test_postprocess_coaching_reply_strips_remote_carryover_without_english_markers_in_debug_loop() -> None:
-    service = ProviderService(api_key="sk-test")
-    reply = service._postprocess_coaching_reply(
-        (
-            "好，我们先停在最小的一步上：今天只收束一个断点和一个值。先不去碰远程、容器这些边界。 "
-            "我会先把这一轮收束成一个可信的 debug loop：先复现一次，在第一个有意义的 state change 停下，再检查一个值。"
-        ),
-        profile=_make_profile(),
-        message="请先一步一步教我怎么在 VS Code 里 debug Python，再测试我。先从一个 breakpoint 和一个可验证的 value 开始。",
-        response_language="zh-CN",
-        answer_mode="guided",
-        coach_context={
-            "scenario": "debug_loop",
-            "history_mode": "fresh_lane",
-            "relationship_stage": "active",
-            "current_focus": "VS Code debug loop",
-        },
-    )
-    lowered = reply.lower()
-    assert "远程" not in reply
-    assert "容器" not in reply
-    assert "debug loop" in lowered
-    assert "state change" in lowered
-
-
-def test_postprocess_coaching_reply_strips_same_paragraph_remote_carryover_from_debug_loop_in_chinese() -> None:
-    service = ProviderService(api_key="sk-test")
-    reply = service._postprocess_coaching_reply(
-        (
-            "先不动其他配置，也不急着讲远程工作区那些分支。"
-            "我们先把这一轮收束成一个可信的 debug loop：先复现一次，在第一个有意义的 state change 停下，再检查一个值。"
-        ),
-        profile=_make_profile(),
-        message="请先一步一步教我怎么在 VS Code 里 debug Python，再测试我。先从一个 breakpoint 和一个可验证的 value 开始。",
-        response_language="zh-CN",
-        answer_mode="guided",
-        coach_context={
-            "scenario": "debug_loop",
-            "history_mode": "fresh_lane",
-            "relationship_stage": "active",
-            "current_focus": "VS Code debug loop",
-        },
-    )
-    lowered = reply.lower()
-    assert "远程工作区" not in reply
-    assert "那些分支" not in reply
-    assert "debug loop" in lowered
-    assert "state change" in lowered
-
-
-def test_postprocess_first_turn_reply_recovers_function_lane_from_reply_when_inputs_are_sparse() -> None:
-    service = ProviderService(api_key="sk-test")
-    reply = service._postprocess_first_turn_reply(
-        (
-            "Signature help becomes reliable once you anchor it to one live call site first.\n\n"
-            "Function hints are only useful when you keep the contract tied to one definition and one call site."
-        ),
-        response_language="en-US",
-        learner_message="",
-        scenario=None,
-    )
-    lowered = reply.lower()
-    assert "live call site" in lowered
-    assert "function name and one call site" in lowered
-    assert "which lane is closest right now" not in lowered
-
-
-def test_postprocess_first_turn_reply_keeps_project_adaptation_compact_in_english() -> None:
-    service = ProviderService(api_key="sk-test")
-    reply = service._postprocess_first_turn_reply(
-        "Let's start from your goal before we choose a path.",
-        response_language="en-US",
-        learner_message="I want you to guide me while reshaping an existing project around my own intent.",
-        scenario="project_adaptation",
-    )
-    lowered = reply.lower()
-    assert "which lane is closest" not in lowered
-    assert "existing-project lane" in lowered
-    assert "must stay stable" in lowered
-    assert "which boundary to adapt first" in lowered
-
-
-def test_postprocess_first_turn_reply_keeps_project_adaptation_compact_in_chinese() -> None:
-    service = ProviderService(api_key="sk-test")
-    reply = service._postprocess_first_turn_reply(
-        "先从你的目标开始，再决定怎么推进。",
-        response_language="zh-CN",
-        learner_message="我想让你带我把一个现有项目改成我真正想要的样子。",
-        scenario="project_adaptation",
-    )
-    assert "现有项目里哪些必须稳定" in reply
-    assert "必须改变" in reply
-    assert "哪条边界要先适配" in reply
 
 
 def test_missing_api_key_reply_is_clear_in_chinese() -> None:
@@ -5965,7 +5011,7 @@ async def test_coaching_reply_falls_back_to_lowercase_model_candidate() -> None:
 
 
 @pytest.mark.asyncio
-async def test_coaching_reply_postprocesses_principle_reply_when_apply_now_is_missing() -> None:
+async def test_coaching_reply_keeps_natural_model_prose_without_postprocessing_injections() -> None:
     config = _make_config()
     service = ProviderService(config=config, api_key="sk-test-key")
 
@@ -5984,10 +5030,7 @@ async def test_coaching_reply_postprocesses_principle_reply_when_apply_now_is_mi
             profile,
             "请你解释这里的原理，但要能马上落地。",
             current_file=_make_rich_current_file(
-                coaching_state={
-                    "scenario": "principle",
-                    "learner_signal": "curious",
-                }
+                coaching_state={"scenario": "principle", "learner_signal": "curious"}
             ),
             response_language="zh-CN",
             coach_context={
@@ -6001,206 +5044,10 @@ async def test_coaching_reply_postprocesses_principle_reply_when_apply_now_is_mi
             },
         )
 
-    assert "它在这里重要，是因为" in reply
-    assert "先指出 app.py 里第一个失败边界" in reply
-    assert "Boundary-first explanation" in reply
-    assert "先把这个原理落成动作" not in reply
-
-
-@pytest.mark.asyncio
-async def test_coaching_reply_does_not_paste_english_principle_prose_into_chinese() -> None:
-    config = _make_config()
-    service = ProviderService(config=config, api_key="sk-test-key")
-
-    mock_choice = MagicMock()
-    mock_choice.message.content = "先看这个边界背后的机制，它解释了为什么这里会出错。"
-    mock_response = MagicMock()
-    mock_response.choices = [mock_choice]
-
-    with patch.object(service, "_get_client") as mock_get_client:
-        mock_client = AsyncMock()
-        mock_client.chat.completions.create = AsyncMock(return_value=mock_response)
-        mock_get_client.return_value = mock_client
-
-        reply = await service.coaching_reply(
-            _make_profile(),
-            "请你解释这里的原理，但要能马上落地。",
-            current_file=_make_rich_current_file(
-                coaching_state={"scenario": "principle", "learner_signal": "curious"}
-            ),
-            response_language="zh-CN",
-            coach_context={
-                "scenario": "principle",
-                "principle_notes": {
-                    "current_principle": "先把规则钉在一处真实边界上。",
-                    "why_it_matters": (
-                        "Keep implementation grounded in one observable behavior "
-                        "before abstracting."
-                    ),
-                    "apply_now": "先指出 app.py 里第一个失败边界。",
-                    "source_asset_title": "Boundary-first explanation",
-                },
-            },
-        )
-
-    assert "它在这里重要" not in reply
-    assert "Keep implementation grounded" not in reply
-    assert "先指出 app.py 里第一个失败边界" in reply
-    assert "Boundary-first explanation" in reply
-
-
-@pytest.mark.asyncio
-async def test_coaching_reply_postprocesses_project_idea_with_first_step() -> None:
-    config = _make_config()
-    service = ProviderService(config=config, api_key="sk-test-key")
-
-    mock_choice = MagicMock()
-    mock_choice.message.content = "这个项目很适合拿来练工程判断，因为它已经有真实代码边界。"
-    mock_response = MagicMock()
-    mock_response.choices = [mock_choice]
-
-    with patch.object(service, "_get_client") as mock_get_client:
-        mock_client = AsyncMock()
-        mock_client.chat.completions.create = AsyncMock(return_value=mock_response)
-        mock_get_client.return_value = mock_client
-
-        profile = _make_profile()
-        reply = await service.coaching_reply(
-            profile,
-            "基于当前项目给我一个训练题。",
-            current_file=_make_rich_current_file(
-                coaching_state={
-                    "scenario": "project_idea",
-                    "learner_signal": "steady",
-                }
-            ),
-            response_language="zh-CN",
-            coach_context={
-                "scenario": "project_idea",
-                "project_entry_points": ["app.py"],
-                "project_ideas": [
-                    {
-                        "title": "Startup recovery drill",
-                        "why_now": "The startup branch is still unstable.",
-                        "first_step": "先补 app.py 里启动分支的一处防线，再只跑一个聚焦检查",
-                    }
-                ],
-            },
-        )
-
-    assert "先别把它讲成更大的计划" not in reply
-    # The scaffolded first step now travels as next-step metadata (icon strip),
-    # not as text appended onto the model's reply.
-    assert "先补 app.py 里启动分支的一处防线" not in reply
-
-
-@pytest.mark.asyncio
-async def test_coaching_reply_tightens_scope_after_repeated_failure() -> None:
-    config = _make_config()
-    service = ProviderService(config=config, api_key="sk-test-key")
-
-    mock_choice = MagicMock()
-    mock_choice.message.content = "我们可以把整个启动流程都重构一下，再顺便把相关模块一起整理。"
-    mock_response = MagicMock()
-    mock_response.choices = [mock_choice]
-
-    with patch.object(service, "_get_client") as mock_get_client:
-        mock_client = AsyncMock()
-        mock_client.chat.completions.create = AsyncMock(return_value=mock_response)
-        mock_get_client.return_value = mock_client
-
-        profile = _make_profile()
-        reply = await service.coaching_reply(
-            profile,
-            "继续帮我修这个启动问题。",
-            current_file=_make_rich_current_file(),
-            response_language="zh-CN",
-            coach_context={
-                "scenario": "review",
-                "failing_checks": ["pytest"],
-                "pace_signal": "fragile",
-                "learning_outcomes": [
-                    {
-                        "concept": "startup wiring",
-                        "outcome": "repeated_error",
-                        "summary": "The same branch failed twice.",
-                    }
-                ],
-            },
-        )
-
-    assert "先别扩范围" in reply
-    assert "`pytest`" in reply
-    assert "最小反馈链" in reply
-
-
-@pytest.mark.asyncio
-async def test_coaching_reply_postprocesses_success_signal_when_missing() -> None:
-    config = _make_config()
-    service = ProviderService(config=config, api_key="sk-test-key")
-
-    mock_choice = MagicMock()
-    mock_choice.message.content = "先把这条启动分支补起来，再跑一次聚焦检查。"
-    mock_response = MagicMock()
-    mock_response.choices = [mock_choice]
-
-    with patch.object(service, "_get_client") as mock_get_client:
-        mock_client = AsyncMock()
-        mock_client.chat.completions.create = AsyncMock(return_value=mock_response)
-        mock_get_client.return_value = mock_client
-
-        profile = _make_profile()
-        reply = await service.coaching_reply(
-            profile,
-            "继续带我做这个练习。",
-            response_language="zh-CN",
-            coach_context={
-                "scenario": "idea_implementation",
-                "exercise_prompt": {
-                    "prompt": "先补启动分支，再做一次聚焦验证。",
-                    "success_signal": "聚焦检查通过，并且你能说清这一步为什么足够证明判断。",
-                },
-            },
-        )
-
-    assert "这一步算过的信号是" in reply
-    assert "聚焦检查通过" in reply
-
-
-@pytest.mark.asyncio
-async def test_coaching_reply_reuses_recalled_memory_when_reply_drifts() -> None:
-    config = _make_config()
-    service = ProviderService(config=config, api_key="sk-test-key")
-
-    mock_choice = MagicMock()
-    mock_choice.message.content = "我们可以直接把启动流程整体重做一遍，这样以后也更省事"
-    mock_response = MagicMock()
-    mock_response.choices = [mock_choice]
-
-    with patch.object(service, "_get_client") as mock_get_client:
-        mock_client = AsyncMock()
-        mock_client.chat.completions.create = AsyncMock(return_value=mock_response)
-        mock_get_client.return_value = mock_client
-
-        profile = _make_profile()
-        reply = await service.coaching_reply(
-            profile,
-            "继续帮我修启动恢复这条线。",
-            response_language="zh-CN",
-            coach_context={
-                "scenario": "review",
-                "recalled_coaching_memories": [
-                    {
-                        "title": "Verified startup recovery lane",
-                        "lesson": "先把恢复动作压在一条已经验证过的分支里。",
-                    }
-                ],
-                "failing_checks": ["pytest"],
-            },
-        )
-
-    assert "之前已经验证过" in reply or "已经验证过的分支" in reply
-    assert "先把恢复动作压在一条已经验证过的分支里" in reply
+    assert reply == "先看这个边界背后的机制，它解释了为什么这里会出错。"
+    assert "它在这里重要，是因为" not in reply
+    assert "这一步算过的信号是" not in reply
+    assert "先别扩范围" not in reply
 
 
 @pytest.mark.asyncio
@@ -6275,27 +5122,7 @@ async def test_coaching_reply_postprocessor_does_not_expand_good_english_start_w
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(
-    ("message", "expected_snippet"),
-    [
-        (
-            "Teach me VS Code Remote SSH step by step before you test me.",
-            "SSH, tunnels, dev container, WSL, or local",
-        ),
-        (
-            "Teach me how to debug Python in VS Code before you quiz me.",
-            "state change",
-        ),
-        (
-            "Teach me function hints and signature help in VS Code before any quiz.",
-            "hover, signature help, and definition",
-        ),
-    ],
-)
-async def test_empty_reply_keeps_domain_specific_lane_locally(
-    message: str,
-    expected_snippet: str,
-) -> None:
+async def test_empty_reply_reports_honestly_without_inventing_lane_templates() -> None:
     config = _make_config()
     service = ProviderService(config=config, api_key="sk-test-key")
 
@@ -6311,12 +5138,11 @@ async def test_empty_reply_keeps_domain_specific_lane_locally(
 
         reply = await service.coaching_reply(
             _make_profile(),
-            message,
+            "Teach me VS Code Remote SSH step by step before you test me.",
             response_language="en-US",
         )
 
-    assert "without any visible coaching reply" not in reply
-    assert expected_snippet in reply
+    assert "empty response" in reply.lower()
     assert "Tell me which lane is closest right now" not in reply
 
 
@@ -6527,16 +5353,10 @@ async def test_coaching_reply_records_empty_response_override_for_guided_domain(
         )
         override = service.consume_last_reply_override()
 
-    assert "VS Code debug loop" in reply
+    assert "empty response" in reply.lower()
     assert override is not None
     assert override["stop_reason"] == "empty_response"
-    assert override["summary"] == (
-        "The provider returned no visible answer, so this turn stays in the VS Code debug lane."
-    )
-    assert override["next_step"] == (
-        "Tell me where you will pause first and which single value, branch, or stack frame you expect to inspect there."
-    )
-    assert override["fell_back"] is True
+    assert override["fell_back"] is False
     assert service.consume_last_reply_override() is None
 
 
@@ -7229,12 +6049,10 @@ async def test_coaching_reply_stream_appends_postprocessed_suffix() -> None:
             chunks.append(chunk)
 
     reply = "".join(chunks)
-    assert reply.startswith("先看这个边界背后的机制")
-    assert "它决定了启动分支为什么会错" in reply
-    assert "指出 app.py 里第一个失败边界" in reply
-    assert "Boundary-first explanation" in reply
+    assert reply == "先看这个边界背后的机制。"
+    assert "它决定了启动分支为什么会错" not in reply
     assert "先把这个原理落成动作" not in reply
-    assert len(chunks) >= 2
+    assert len(chunks) >= 1
 
 
 # 鈹€鈹€ has_api_key property 鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€
@@ -7737,211 +6555,6 @@ def test_visible_agentic_final_event_strips_internal_meta_from_visible_fields() 
     assert "Project implementation" not in str(final_event["summary"])
     assert str(final_event["summary"]).strip()
     assert final_event["next_step"] == "Re-open one workspace path."
-    assert "Resume the live thread around" not in str(final_event["resume_thread"])
-    assert "workspace boundary" in str(final_event["resume_thread"])
-    assert "minimal verification move" in str(final_event["resume_thread"])
-
-
-def test_visible_agentic_final_event_repairs_function_guidance_generic_fallback() -> None:
-    service = ProviderService(config=_make_config(), api_key="sk-test-key")
-    profile = _make_profile()
-
-    final_event = service._visible_agentic_final_event(
-        {
-            "type": "final",
-            "content": "Start with one live call site and keep the contract visible.",
-            "summary": "Ignore secondary issues and only describe the first fix plus one verification.",
-            "next_step": "Ignore secondary issues and only name the first fix plus one verification.",
-            "resume_thread": (
-                "Resume the live thread around the current function thread. "
-                "Next: Ignore secondary issues and only name the first fix plus one verification."
-            ),
-        },
-        profile=profile,
-        message="Guide me through one TypeScript function by reading a live call site first.",
-        current_file=None,
-        response_language="en-US",
-        answer_mode="guided",
-        coach_context={"scenario": "function_guidance"},
-        tool_events=[],
-    )
-
-    assert final_event["summary"] == (
-        "I will keep this anchored to one live call site, then use hover, signature help, "
-        "and definition until the function contract stops moving."
-    )
-    assert final_event["next_step"] == (
-        "Next step: give me the function name and one call site you can open right now, "
-        "and we will read the parameters, return value, and context from there."
-    )
-    assert final_event["resume_thread"] == (
-        "I will keep this anchored to one live call site, then use hover, signature help, and "
-        "definition until the function contract stops moving. Next: give me the function name "
-        "and one call site you can open right now, and we will read the parameters, return "
-        "value, and context from there."
-    )
-
-
-def test_visible_agentic_final_event_repairs_weak_remote_summary_in_chinese() -> None:
-    service = ProviderService(config=_make_config(), api_key="sk-test-key")
-    profile = _make_profile()
-
-    final_event = service._visible_agentic_final_event(
-        {
-            "type": "final",
-            "content": "好的，我们先把 VS Code remote 的工作区边界看清楚。",
-            "summary": "VS Code remote workspace",
-            "next_step": "告诉我当前工作区是 SSH、tunnels、dev container、WSL 还是 local。",
-            "resume_thread": (
-                "回到同一条教练线程：VS Code remote workspace。 "
-                "下一步：告诉我当前工作区是 SSH、tunnels、dev container、WSL 还是 local。"
-            ),
-        },
-        profile=profile,
-        message="请先一步一步教我 VS Code Remote SSH，再测试我。",
-        current_file=None,
-        response_language="zh-CN",
-        answer_mode="guided",
-        coach_context={"scenario": "remote_workspace"},
-        tool_events=[],
-    )
-
-    assert final_event["summary"] != "VS Code remote workspace"
-    assert "VS Code remote" in str(final_event["summary"])
-    assert "工作区边界" in str(final_event["summary"])
-    assert "最小验证动作" in str(final_event["summary"])
-    assert not str(final_event["resume_thread"]).startswith("回到同一条教练线程")
-    assert str(final_event["resume_thread"]).count("下一步") == 1
-    assert "工作区边界" in str(final_event["resume_thread"])
-
-
-def test_visible_agentic_final_event_repairs_duplicate_next_step_prefix_in_chinese() -> None:
-    service = ProviderService(config=_make_config(), api_key="sk-test-key")
-    profile = _make_profile()
-
-    final_event = service._visible_agentic_final_event(
-        {
-            "type": "final",
-            "content": "先从一个 live call site 读这个函数 contract。",
-            "summary": "function guidance call site",
-            "next_step": "下一步：给我函数名和一个你现在就能打开的 call site。",
-            "resume_thread": (
-                "回到同一条教练线程：function guidance call site。 "
-                "下一步：下一步：给我函数名和一个你现在就能打开的 call site。"
-            ),
-        },
-        profile=profile,
-        message="请先基于一个真实 call site 教我 TypeScript fetch options，再测试我。",
-        current_file=None,
-        response_language="zh-CN",
-        answer_mode="guided",
-        coach_context={"scenario": "function_guidance"},
-        tool_events=[],
-    )
-
-    assert final_event["summary"] != "function guidance call site"
-    assert "live call site" in str(final_event["summary"])
-    assert not str(final_event["resume_thread"]).startswith("回到同一条教练线程")
-    assert "下一步：下一步：" not in str(final_event["resume_thread"])
-    assert str(final_event["resume_thread"]).count("下一步") == 1
-
-
-def test_visible_agentic_final_event_repairs_function_guidance_next_step_with_trainer_starter() -> None:
-    service = ProviderService(config=_make_config(), api_key="sk-test-key")
-    profile = _make_profile()
-
-    final_event = service._visible_agentic_final_event(
-        {
-            "type": "final",
-            "content": "先从 `knowledge/function-guidance/typescript/src/usage.ts` 里的 `fetchJson` 看这个函数。",
-            "summary": "function guidance call site",
-            "next_step": "下一步：给我函数名和一个你现在就能打开的 call site。",
-            "resume_thread": (
-                "回到同一条教练线程：function guidance call site。 "
-                "下一步：下一步：给我函数名和一个你现在就能打开的 call site。"
-            ),
-        },
-        profile=profile,
-        message="请先基于一个真实 call site 教我 TypeScript fetch options，再测试我。",
-        current_file=None,
-        response_language="zh-CN",
-        answer_mode="guided",
-        coach_context={
-            "scenario": "function_guidance",
-            "function_guidance_starter": {
-                "status": "ready",
-                "language": "TypeScript",
-                "call_site_path": "knowledge/function-guidance/typescript/src/usage.ts",
-                "definition_path": "knowledge/function-guidance/typescript/src/client.ts",
-                "call_site_symbol": "fetchJson",
-                "definition_symbol": "fetchJson",
-            },
-        },
-        tool_events=[],
-    )
-
-    assert "给我函数名" not in str(final_event["next_step"])
-    assert "usage.ts" in str(final_event["next_step"])
-    assert "client.ts" in str(final_event["next_step"])
-    assert "给我函数名" not in str(final_event["resume_thread"])
-    assert str(final_event["resume_thread"]).count("下一步") == 1
-
-
-def test_visible_agentic_final_event_repairs_non_localized_function_next_step_in_chinese() -> None:
-    service = ProviderService(config=_make_config(), api_key="sk-test-key")
-    profile = _make_profile()
-
-    final_event = service._visible_agentic_final_event(
-        {
-            "type": "final",
-            "content": "先从一个 live call site 读这个函数 contract。",
-            "summary": "我会先把函数理解锚定在一个 live call site 上，再用 hover、signature help 和 definition 把 contract 读稳。",
-            "next_step": "Verify this slice, then decide whether to widen.",
-        },
-        profile=profile,
-        message="请先基于一个真实 call site 教我 TypeScript fetch options，再测试我。",
-        current_file=None,
-        response_language="zh-CN",
-        answer_mode="guided",
-        coach_context={"scenario": "function_guidance"},
-        tool_events=[],
-    )
-
-    assert final_event["next_step"] != "Verify this slice, then decide whether to widen."
-    assert "函数名" in str(final_event["next_step"])
-    assert "call site" in str(final_event["next_step"])
-    assert "Verify this slice" not in str(final_event["resume_thread"])
-
-
-def test_visible_agentic_final_event_repairs_overlong_remote_next_step_in_chinese() -> None:
-    service = ProviderService(config=_make_config(), api_key="sk-test-key")
-    profile = _make_profile()
-
-    final_event = service._visible_agentic_final_event(
-        {
-            "type": "final",
-            "content": "先把 VS Code Remote SSH 的工作区边界看清楚。",
-            "summary": "我会继续把这一轮留在 VS Code remote 这条线上：先确认工作区边界和文件实际在哪台机器上，再决定 credential move。",
-            "next_step": (
-                "先把你拉回到这一次的具体动作上：VS Code Remote SSH 这条线，我们最怕的就是一上来 wide-net "
-                "试一堆配置，所以你先把当前工作区类型、主机标签、路径、连接方式、扩展状态和报错位置都给我讲一遍，再决定下一步。"
-            ),
-        },
-        profile=profile,
-        message="请先一步一步教我 VS Code Remote SSH，再测试我。",
-        current_file=None,
-        response_language="zh-CN",
-        answer_mode="guided",
-        coach_context={"scenario": "remote_workspace"},
-        tool_events=[],
-    )
-
-    assert "工作区落点" in str(final_event["next_step"])
-    assert any(
-        marker in str(final_event["next_step"])
-        for marker in ("Explorer", "`pwd`", "remote host")
-    )
-    assert len(str(final_event["next_step"])) < 120
 
 
 @pytest.mark.asyncio
@@ -8069,27 +6682,6 @@ async def test_coaching_reply_keeps_model_answer_for_chinese_first_slice_request
     assert "assert add(-1, 1) == 0" in reply
     assert "先别直接给答案" not in reply
     assert "沿着你刚才这个具体任务继续" not in reply
-
-
-def test_success_signal_patch_never_doubles_sentence_stop() -> None:
-    """The wrapper adds its own full stop; a terminated signal must not yield "。。"."""
-    from app.llm.coaching_reply_drafts import _compose_success_signal_patch
-
-    terminated: dict[str, object] = {"success_signal": "断言通过且没有回归。"}
-    assert (
-        _compose_success_signal_patch(reply="", exercise_prompt=terminated, chinese=True)
-        == "这一步算过的信号是：断言通过且没有回归。"
-    )
-    unterminated: dict[str, object] = {"success_signal": "断言通过且没有回归"}
-    assert (
-        _compose_success_signal_patch(reply="", exercise_prompt=unterminated, chinese=True)
-        == "这一步算过的信号是：断言通过且没有回归。"
-    )
-    english: dict[str, object] = {"success_signal": "the assertion passes."}
-    assert (
-        _compose_success_signal_patch(reply="", exercise_prompt=english, chinese=False)
-        == "You can count this slice as done when: the assertion passes."
-    )
 
 
 def test_minimax_declared_thinking_survives_every_wire_path() -> None:

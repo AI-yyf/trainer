@@ -97,9 +97,12 @@ def test_fresh_lane_reanchors_on_the_current_question_over_stale_plan_and_traini
     )
 
     system_content = messages[0]["content"]
+    user_tail = messages[-1]["content"]
     assert len(messages) == 2
-    assert messages[-1] == {"role": "user", "content": current_question}
-    assert "Main lane: principle explanation." in system_content
-    assert "Request precedence:" in system_content
-    assert "The final learner message is the task for this turn." in system_content
+    assert user_tail.startswith(current_question)
+    assert "## Request Priority" in system_content
+    assert "Answer factual or conceptual questions directly before suggesting follow-ups." in system_content
+    if "The final user message is the learner's actual request" in user_tail:
+        assert user_tail.startswith(current_question)
     assert "STALE_" not in system_content
+    assert "STALE_" not in user_tail

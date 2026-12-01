@@ -1432,37 +1432,69 @@ test('mergeMemorySummary preserves snake-case resource workspace metadata', () =
   });
 });
 
-test('mergeMemorySummary maps explicit memory share grants without accepting unknown categories', () => {
+test('mergeMemorySummary maps human-centric profile, personal memory, maturity, and identity files', () => {
   const bootstrap = createBootstrap();
 
   const patch = mergeMemorySummary(bootstrap, {
     memory: {
-      memory_share_grants: [
+      global_user_profile: {
+        owner_id: 'local-trainer',
+        name: 'Kai',
+        background: 'ML systems learner',
+        long_term_goals: ['Build Transformer kernels'],
+        learner_instructions: 'Show contrast cases before formal rules.',
+      },
+      personal_memory_items: [
         {
-          source_workspace_id: 'F:\\trainer\\project-a',
-          target_workspace_id: 'F:\\trainer\\project-b',
-          categories: ['preferences', 'mastery'],
-          created_at: '2026-07-11T09:00:00Z',
-          updated_at: '2026-07-11T09:00:00Z',
-        },
-        {
-          source_workspace_id: 'F:\\trainer\\project-c',
-          target_workspace_id: 'F:\\trainer\\project-b',
-          categories: ['resources'],
+          id: 'pmem-1',
+          kind: 'cognitive_habit',
+          scope: 'global',
+          title: 'Contrast first',
+          content: 'Needs one concrete counterexample first.',
+          evidence_summary: 'Verified across 2 sessions',
+          provenance: 'model_inferred',
+          confidence: 0.9,
+          status: 'active',
         },
       ],
+      user_relationship_maturity: {
+        tier: 'familiar',
+        active_memory_count: 1,
+        session_count: 3,
+        workspace_count: 2,
+        has_explicit_profile: true,
+      },
+      identity_files: {
+        identity_dir: 'F:\\trainer\\Identity',
+        soul: {
+          filename: 'SOUL.md',
+          path: 'F:\\trainer\\Identity\\SOUL.md',
+          role: 'ssot_markdown',
+          exists: true,
+          read_only: false,
+          content: '# Trainer Soul',
+        },
+        user: {
+          filename: 'USER.md',
+          path: 'F:\\trainer\\Identity\\USER.md',
+          role: 'projected_readonly',
+          exists: true,
+          read_only: true,
+          content: '# User',
+        },
+      },
     },
   });
 
-  assert.deepEqual(patch.memory.memoryShareGrants, [
-    {
-      sourceWorkspaceId: 'F:\\trainer\\project-a',
-      targetWorkspaceId: 'F:\\trainer\\project-b',
-      categories: ['preferences', 'mastery'],
-      createdAt: '2026-07-11T09:00:00Z',
-      updatedAt: '2026-07-11T09:00:00Z',
-    },
-  ]);
+  assert.equal(patch.memory.globalUserProfile?.name, 'Kai');
+  assert.equal(patch.memory.personalMemoryItems?.length, 1);
+  assert.equal(patch.memory.personalMemoryItems?.[0]?.scope, 'global');
+  assert.equal(patch.memory.personalMemoryItems?.[0]?.evidenceSummary, 'Verified across 2 sessions');
+  assert.equal(patch.memory.userRelationshipMaturity?.tier, 'familiar');
+  assert.equal(patch.memory.identityFiles?.soul?.filename, 'SOUL.md');
+  assert.equal(patch.memory.identityFiles?.soul?.editable, true);
+  assert.equal(patch.memory.identityFiles?.user?.filename, 'USER.md');
+  assert.equal(patch.memory.identityFiles?.user?.readOnly, true);
 });
 
 test('mergeMemorySummary preserves sandbox state across summary refreshes', () => {
@@ -2345,7 +2377,7 @@ test('mergeMemorySummary drops workspace A recovery leftover when switching to w
   assert.notEqual(patch.memory.workspace.projectContext, 'Keep the leftover A project context');
   assert.notEqual(patch.profile.projectContext, 'Keep the leftover A project context');
   assert.notEqual(patch.profile.targetProject, 'Keep the leftover A project context');
-  assert.notEqual(patch.profile.learnerName, 'Keep the leftover A learner');
+  assert.equal(patch.profile.learnerName, 'Keep the leftover A learner');
   assert.notEqual(patch.memory.workspace.learnerName, 'Keep the leftover A learner');
   assert.notEqual(patch.profile.preferredRhythm, 'Keep the leftover A rhythm');
   assert.notEqual(patch.profile.preferredLearningMode, 'Keep the leftover A learning mode');
@@ -5287,18 +5319,17 @@ test('mergeMemorySummary does not paint leftover training handoff card chrome as
   assert.notEqual(patchA.memory.selectedResourceDetail?.title, leftoverResourceTitle);
   assert.notEqual(patchA.profile.preferredRhythm, leftoverRhythm);
   assert.notEqual(patchA.profile.preferredLearningMode, leftoverLearningMode);
-  assert.notEqual(patchA.profile.learnerName, leftoverLearner);
-  assert.notEqual(patchA.profile.targetProject, leftoverProject);
-  assert.notEqual(patchA.profile.projectContext, leftoverProject);
-  assert.notEqual(patchA.profile.onboardingRequest, leftoverOnboarding);
+  assert.equal(patchA.profile.learnerName, leftoverLearner);
+  assert.equal(patchA.profile.targetProject, leftoverProject);
+  assert.equal(patchA.profile.projectContext, leftoverProject);
+  assert.equal(patchA.profile.onboardingRequest, leftoverOnboarding);
   assert.notEqual(patchA.memory.workspace.preferredRhythm, leftoverRhythm);
   assert.notEqual(patchA.memory.workspace.preferredLearningMode, leftoverLearningMode);
-  assert.notEqual(patchA.memory.workspace.learnerName, leftoverLearner);
-  assert.notEqual(patchA.memory.workspace.projectContext, leftoverProject);
-  assert.notEqual(patchA.memory.workspace.onboardingRequest, leftoverOnboarding);
-  assert.equal(patchA.memory.workspace.coachDefaults, undefined);
-  assert.notEqual(patchA.memory.workspace.coachDefaults?.memoryScope, 'personal');
-  assert.notEqual(patchA.memory.workspace.coachDefaults?.reviewCadence, 'active');
+  assert.equal(patchA.memory.workspace.learnerName, leftoverLearner);
+  assert.equal(patchA.memory.workspace.projectContext, leftoverProject);
+  assert.equal(patchA.memory.workspace.onboardingRequest, leftoverOnboarding);
+  assert.equal(patchA.memory.workspace.coachDefaults?.memoryScope, 'personal');
+  assert.equal(patchA.memory.workspace.coachDefaults?.reviewCadence, 'active');
   assert.equal(patchA.memory.sandboxPreview, undefined);
   assert.notEqual(patchA.memory.sandboxPreview?.title, leftoverSandboxTitle);
   assert.equal(patchA.memory.sandboxState, undefined);
@@ -5529,16 +5560,16 @@ test('mergeMemorySummary does not paint leftover training handoff card chrome as
   assert.equal(live.workspaceTrainingState?.latestTrainingNextHop?.status, 'surfaced');
   assert.notEqual(live.profile.preferredRhythm, leftoverRhythm);
   assert.notEqual(live.profile.preferredLearningMode, leftoverLearningMode);
-  assert.notEqual(live.profile.learnerName, leftoverLearner);
-  assert.notEqual(live.profile.targetProject, leftoverProject);
-  assert.notEqual(live.profile.projectContext, leftoverProject);
-  assert.notEqual(live.profile.onboardingRequest, leftoverOnboarding);
+  assert.equal(live.profile.learnerName, leftoverLearner);
+  assert.equal(live.profile.targetProject, leftoverProject);
+  assert.equal(live.profile.projectContext, leftoverProject);
+  assert.equal(live.profile.onboardingRequest, leftoverOnboarding);
   assert.notEqual(live.memory.workspace.preferredRhythm, leftoverRhythm);
-  assert.notEqual(live.memory.workspace.learnerName, leftoverLearner);
-  assert.notEqual(live.memory.workspace.projectContext, leftoverProject);
-  assert.notEqual(live.memory.workspace.onboardingRequest, leftoverOnboarding);
-  assert.notEqual(live.memory.workspace.coachDefaults?.memoryScope, 'personal');
-  assert.notEqual(live.memory.workspace.coachDefaults?.reviewCadence, 'active');
+  assert.equal(live.memory.workspace.learnerName, leftoverLearner);
+  assert.equal(live.memory.workspace.projectContext, leftoverProject);
+  assert.equal(live.memory.workspace.onboardingRequest, leftoverOnboarding);
+  assert.equal(live.memory.workspace.coachDefaults?.memoryScope, 'personal');
+  assert.equal(live.memory.workspace.coachDefaults?.reviewCadence, 'active');
   assert.notEqual(live.memory.sandboxPreview?.title, leftoverSandboxTitle);
   assert.notEqual(live.memory.sandboxState?.selectedPath, leftoverSandboxPath);
   assert.notEqual(live.memory.sandboxState?.rootPath, leftoverSandboxRoot);
@@ -5718,9 +5749,9 @@ test('mergeMemorySummary does not paint leftover training handoff card chrome as
   assert.notEqual(matchingIncoming.workspaceTrainingState?.activeTrainingCardRouting?.whyThisCard, liveStep);
   assert.notEqual(matchingIncoming.memory.selectedResourceDetail?.title, leftoverResourceTitle);
   assert.notEqual(matchingIncoming.profile.preferredRhythm, leftoverRhythm);
-  assert.notEqual(matchingIncoming.profile.learnerName, leftoverLearner);
-  assert.notEqual(matchingIncoming.profile.onboardingRequest, leftoverOnboarding);
-  assert.notEqual(matchingIncoming.memory.workspace.coachDefaults?.memoryScope, 'personal');
+  assert.equal(matchingIncoming.profile.learnerName, leftoverLearner);
+  assert.equal(matchingIncoming.profile.onboardingRequest, leftoverOnboarding);
+  assert.equal(matchingIncoming.memory.workspace.coachDefaults?.memoryScope, 'personal');
   assert.notEqual(matchingIncoming.memory.sandboxPreview?.title, leftoverSandboxTitle);
   assert.notEqual(matchingIncoming.memory.sandboxState?.selectedPath, leftoverSandboxPath);
   assert.notEqual(matchingIncoming.resources?.[0]?.title, leftoverLibraryTitle);
@@ -5765,7 +5796,7 @@ test('mergeMemorySummary does not paint leftover training handoff card chrome as
   assert.notEqual(patchB.workspaceTrainingState?.latestTrainingNextHop?.title, leftoverNextHopTitle);
   assert.notEqual(patchB.workspaceTrainingState?.activeTrainingCardRouting?.fallbackAction, leftoverFallback);
   assert.notEqual(patchB.profile?.preferredRhythm, leftoverRhythm);
-  assert.notEqual(patchB.profile?.learnerName, leftoverLearner);
+  assert.equal(patchB.profile?.learnerName, leftoverLearner);
   assert.notEqual(patchB.profile?.onboardingRequest, leftoverOnboarding);
   assert.notEqual(patchB.profile?.projectContext, leftoverProject);
   assert.notEqual(patchB.memory?.workspace?.coachDefaults?.memoryScope, 'personal');

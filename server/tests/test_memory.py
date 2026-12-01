@@ -52,25 +52,33 @@ class MemoryServiceTests(unittest.TestCase):
         finally:
             service.close()
 
-    def test_hashing_embedder_is_seed_stable(self) -> None:
-        """HashingEmbedder must not use builtin hash(): str hashing is
-        randomized per process (PYTHONHASHSEED), which flipped semantic
-        search ordering between CI runners (flaky '2' != '1')."""
+    def test_semantic_memory_fts5_persistence_is_seed_stable(self) -> None:
+        """SQLite FTS5 semantic search order stays deterministic across restarts."""
+        from app.memory.semantic import SemanticMemory
 
-        import hashlib
+        index_dir = Path(".tmp-test/semantic-stable-fts5")
+        if index_dir.exists():
+            import shutil
+            shutil.rmtree(index_dir, ignore_errors=True)
+        first = SemanticMemory(index_dir)
+        try:
+            first.upsert_documents(
+                [
+                    MemoryDocument(id="doc-1", text="fastapi dependency injection guide", metadata={"kind": "resource"}),
+                    MemoryDocument(id="doc-2", text="pytest fixtures and assertions", metadata={"kind": "resource"}),
+                ]
+            )
+            first_hits = [hit.document.id for hit in first.search("dependency injection", top_k=2)]
+        finally:
+            first.close()
 
-        from app.memory.embedder import HashingEmbedder
-
-        embedder = HashingEmbedder(dimensions=64)
-        vector = embedder.embed(["dependency injection"])[0]
-        expected_index = int.from_bytes(
-            hashlib.sha1(b"dependency").digest()[:4], "big"
-        ) % 64
-        non_zero = [i for i, component in enumerate(vector) if component > 0]
-        self.assertIn(expected_index, non_zero)
-        # Instance-independent: a fresh embedder produces identical vectors.
-        again = HashingEmbedder(dimensions=64).embed(["dependency injection"])[0]
-        self.assertEqual(vector, again)
+        reopened = SemanticMemory(index_dir)
+        try:
+            second_hits = [hit.document.id for hit in reopened.search("dependency injection", top_k=2)]
+            self.assertEqual(first_hits, second_hits)
+            self.assertEqual(second_hits[0], "doc-1")
+        finally:
+            reopened.close()
 
     def test_structured_snapshot_contains_recent_state(self) -> None:
         memory = StructuredMemoryService()
@@ -436,7 +444,7 @@ class MemoryServiceTests(unittest.TestCase):
         self.assertEqual(snapshot.active_thread.evidence, ["The restore path is already persisted in sqlite."])
         self.assertTrue(any("Latest finalized decision:" in item for item in snapshot.memory_evidence))
 
-    def test_onboarding_intake_persists_project_and_learning_preferences(self) -> None:
+    def test_turn_memory_does_not_regex_scrape_onboarding_profile_fields(self) -> None:
         database_path = Path(".tmp-test/memory-intake-fields.db")
         if database_path.exists():
             database_path.unlink()
@@ -446,9 +454,9 @@ class MemoryServiceTests(unittest.TestCase):
         service.record_turn_memory(
             workspace_id=workspace_id,
             session_id="session-intake-fields",
-            scenario="onboarding",
+            scenario="general",
             focus_area="Trainer 插件改造",
-            summary="先了解目标、项目语境和偏好的带法。",
+            summary="围绕插件先推进一轮小改。",
             next_step="围绕当前插件先定这轮最小改造切片。",
             user_message=(
                 "你可以叫我阿泽。我想用 React + FastAPI 把现在这个 Trainer 插件继续打磨，"
@@ -461,13 +469,9 @@ class MemoryServiceTests(unittest.TestCase):
         workspace = snapshot.workspace
         profile = snapshot.profile
 
-        self.assertEqual(workspace.get("learner_name"), "阿泽")
-        self.assertEqual(workspace.get("preferred_learning_mode"), "concept-first")
-        self.assertEqual(workspace.get("preferred_rhythm"), "steady")
-        self.assertIn("Trainer 插件继续打磨", str(workspace.get("preferred_stack") or ""))
-        self.assertIn("长期代码教练", str(workspace.get("onboarding_request") or ""))
-        assert profile is not None
-        self.assertEqual(profile.target_project, "Trainer 插件改造")
+        self.assertIsNone(workspace.get("learner_name"))
+        self.assertIsNone(workspace.get("preferred_learning_mode"))
+        self.assertIsNone(profile)
 
     def test_learning_outcome_repeated_failure_increases_weakness_pressure(self) -> None:
         database_path = Path(".tmp-test/memory-learning-outcome-failure.db")
@@ -917,48 +921,39 @@ class MemoryServiceTests(unittest.TestCase):
         self.assertEqual(snapshot.active_thread.focus_area, "startup wiring")
         self.assertEqual(snapshot.memory_evidence[:4], evidence)
 
-    def test_onboarding_message_is_written_into_long_term_memory_and_profile(self) -> None:
+    def test_explicit_global_profile_and_personal_memory_persist_across_workspaces(self) -> None:
         database_path = Path(".tmp-test/memory-onboarding-signals.db")
         if database_path.exists():
             database_path.unlink()
         workspace_id = "workspace-onboarding-signals"
 
         service = MemoryService(TrainerRepository(database_path))
-        service.record_turn_memory(
-            workspace_id=workspace_id,
-            session_id="session-onboarding-signals",
-            user_message=(
-                "我的长期目标是成为更强的后端工程师。我现在是中级 Python 开发，"
-                "每周能投入 8 小时，希望你一步一步引导我。"
-                "我现在卡在 Trainer 的 session restore 这条链路。"
-            ),
-            scenario="idea_implementation",
-            focus_area="session restore",
-            summary="先把 session restore 主线压到一个可验证步骤。",
-            next_step="先验证 restore branch 是否拿到了正确 session id。",
-            response_language="zh-CN",
-            answer_mode="guided",
+        service.update_global_user_profile(
+            long_term_goals=["成为更强的后端工程师"],
+            background="中级 Python 开发",
+            weekly_hours=8,
+            learner_instructions="希望你一步一步引导我",
+        )
+        service.remember_personal_memory(
+            kind="cognitive_habit",
+            title="主目标",
+            content="成为更强的后端工程师，当前聚焦 session restore 链路。",
+            source_workspace_id=workspace_id,
+            provenance="explicit_user",
         )
 
-        profile = service.profile(workspace_id)
-        assert profile is not None
-        self.assertEqual(profile.long_term_goal, "成为更强的后端工程师")
-        self.assertIn("成为更强的后端工程师", profile.long_term_goals)
-        self.assertEqual(profile.background, "中级 Python 开发")
-        self.assertEqual(profile.weekly_hours, 8)
-        self.assertEqual(profile.teaching_style, "auto")
+        effective = service.effective_profile("brand-new-workspace")
+        self.assertIsNotNone(effective)
+        assert effective is not None
+        self.assertEqual(effective.long_term_goal, "成为更强的后端工程师")
+        self.assertIn("成为更强的后端工程师", effective.long_term_goals)
+        self.assertEqual(effective.background, "中级 Python 开发")
+        self.assertEqual(effective.weekly_hours, 8)
+        self.assertEqual(service.global_user_profile().learner_instructions, "希望你一步一步引导我")
 
-        snapshot = service.snapshot(workspace_id)
-        joined_observations = " ".join(snapshot.teaching_observations)
-        joined_evidence = " ".join(snapshot.memory_evidence)
-        self.assertIn("长期目标", joined_evidence)
-        self.assertTrue("session restore" in joined_observations.lower() or "session restore" in joined_evidence.lower())
-        self.assertTrue(
-            any(
-                item.key in {"long_term_goal", "learner_background", "preferred_rhythm", "current_blocker"}
-                for item in service.structured_for_workspace(workspace_id).snapshot().preferences
-            )
-        )
+        rebuilt = MemoryService(TrainerRepository(database_path))
+        recalled = rebuilt.search_personal_memories("session restore 后端工程师")
+        self.assertTrue(any("session restore" in hit.item.content for hit in recalled))
 
     def test_active_thread_continues_same_mainline_across_three_turns(self) -> None:
         database_path = Path(".tmp-test/memory-mainline-three-turns.db")
@@ -1065,14 +1060,17 @@ class MemoryServiceTests(unittest.TestCase):
         repository = TrainerRepository(database_path)
         service = MemoryService(repository)
 
-        service.record_profile(
-            "workspace-source",
-            UserProfile(
-                long_term_goal="Become excellent at codebase recovery and adaptation",
-                weekly_hours=7,
-                teaching_style="guided",
-                answer_policy="guided",
-            ),
+        service.update_global_user_profile(
+            long_term_goals=["Become excellent at codebase recovery and adaptation"],
+            teaching_style="guided",
+            answer_policy="guided",
+        )
+        service.remember_personal_memory(
+            kind="preference",
+            title="Narrow recovery preference",
+            content="Prefer guided narrow steps during codebase recovery.",
+            source_workspace_id="workspace-source",
+            provenance="explicit_user",
         )
         service.record_turn_memory(
             workspace_id="workspace-source",
@@ -1092,19 +1090,6 @@ class MemoryServiceTests(unittest.TestCase):
             next_step="Stay on one recovery branch until verified.",
             review_note="Expands into unrelated recovery paths before verifying the first branch.",
         )
-        service.save_memory_share_grant(
-            source_workspace_id="workspace-source",
-            target_workspace_id="workspace-live",
-            categories=["preferences"],
-        )
-        service.record_coaching_reflection(
-            workspace_id="workspace-source",
-            scenario="project_adaptation",
-            focus_area="runtime recovery",
-            summary="The learner still widens recovery scope too early.",
-            next_step="Keep the resume path isolated and verified first.",
-            review_note="Expands into unrelated recovery paths before verifying the first branch.",
-        )
 
         service.record_turn_memory(
             workspace_id="workspace-live",
@@ -1118,11 +1103,14 @@ class MemoryServiceTests(unittest.TestCase):
         )
 
         rebuilt = MemoryService(TrainerRepository(database_path))
+        effective = rebuilt.effective_profile("workspace-live")
+        self.assertIsNotNone(effective)
+        assert effective is not None
+        self.assertIn("Become excellent at codebase recovery and adaptation", effective.long_term_goals)
+        recalled = rebuilt.search_personal_memories("narrow steps recovery")
+        self.assertTrue(any(hit.item.source_workspace_id == "workspace-source" for hit in recalled))
         snapshot = rebuilt.snapshot("workspace-live")
-
         joined_observations = " ".join(snapshot.teaching_observations)
-        self.assertTrue("长期目标" in joined_observations or "long-term goal" in joined_observations.lower())
-        self.assertTrue("guided" in joined_observations.lower() or "偏好" in joined_observations)
         self.assertNotIn("recurring blocker pattern", joined_observations.lower())
 
     def test_personal_memory_stays_isolated_without_grant(self) -> None:
@@ -1262,6 +1250,13 @@ class MemoryServiceTests(unittest.TestCase):
             response_language="zh-CN",
             coach_defaults=CoachDefaults(memoryScope="personal"),
         )
+        service.remember_personal_memory(
+            kind="preference",
+            title="Prefer explicit state boundaries",
+            content="Keep component transitions explicit rather than ad hoc booleans.",
+            source_workspace_id="workspace-a",
+            provenance="explicit_user",
+        )
         service.record_coaching_reflection(
             workspace_id="workspace-b",
             scenario="project_adaptation",
@@ -1269,11 +1264,6 @@ class MemoryServiceTests(unittest.TestCase):
             summary="当前工作区继续保留对窄侧栏可读性的要求。",
             next_step="把长消息流先压成一条主线。",
             review_note="不要把计划页重新做成仪表盘。",
-        )
-        service.save_memory_share_grant(
-            source_workspace_id="workspace-a",
-            target_workspace_id="workspace-b",
-            categories=["preferences", "mastery"],
         )
 
         snapshot = service.snapshot("workspace-b")
@@ -1283,65 +1273,36 @@ class MemoryServiceTests(unittest.TestCase):
         self.assertTrue(
             "个人长期记忆" in snapshot.current_focus or "memory scope is personal" in snapshot.current_focus.lower()
         )
-        self.assertTrue(
-            any("remembered preference" in item.lower() or "已记住你的偏好" in item for item in snapshot.recent_wins)
-        )
         self.assertIn("streaming ui", snapshot.coach_anchor.lower())
-        self.assertTrue(any(concept in {"state machines", "streaming ui"} for concept in snapshot.lowest_mastery_concepts))
+        hits = service.search_personal_memories("explicit state boundaries")
+        self.assertTrue(any(hit.item.source_workspace_id == "workspace-a" for hit in hits))
 
-    def test_memory_share_grants_filter_categories_persist_and_revoke(self) -> None:
-        database_path = Path(".tmp-test/memory-share-grants.db")
+    def test_personal_memory_items_update_supersede_and_delete(self) -> None:
+        database_path = Path(".tmp-test/memory-personal-lifecycle.db")
         if database_path.exists():
             database_path.unlink()
-        repository = TrainerRepository(database_path)
-        service = MemoryService(repository)
-        source_workspace_id = "workspace-share-source"
-        target_workspace_id = "workspace-share-target"
+        service = MemoryService(TrainerRepository(database_path))
 
-        source = service.structured_for_workspace(source_workspace_id)
-        source.remember_preference("shared_preference", "source-only preference", source="test")
-        source.update_mastery("shared-mastery", delta=0.4)
-        service._persist_structured(source_workspace_id)
-
-        target = service.structured_for_workspace(target_workspace_id)
-        target.update_workspace(memory_scope="personal")
-        service._persist_structured(target_workspace_id)
-
-        def aggregated(current: MemoryService):
-            lane = current.structured_for_workspace(target_workspace_id).snapshot()
-            return current._build_personal_lane_snapshot(target_workspace_id, lane)
-
-        isolated = aggregated(service)
-        self.assertFalse(any(item.value == "source-only preference" for item in isolated.preferences))
-        self.assertFalse(any(item.concept == "shared-mastery" for item in isolated.mastery))
-
-        service.save_memory_share_grant(
-            source_workspace_id=source_workspace_id,
-            target_workspace_id=target_workspace_id,
-            categories=["preferences"],
+        first = service.remember_personal_memory(
+            kind="preference",
+            title="Preferred answer format",
+            content="Explain concepts with small Python snippets first.",
+            source_workspace_id="workspace-a",
+            provenance="explicit_user",
         )
-        preferences_only = aggregated(service)
-        self.assertTrue(any(item.value == "source-only preference" for item in preferences_only.preferences))
-        self.assertFalse(any(item.concept == "shared-mastery" for item in preferences_only.mastery))
-
-        service.save_memory_share_grant(
-            source_workspace_id=source_workspace_id,
-            target_workspace_id=target_workspace_id,
-            categories=["mastery"],
+        _superseded, replacement = service.supersede_personal_memory(
+            first.id,
+            content="Explain concepts with architecture diagrams first.",
         )
+        self.assertEqual(replacement.status, "active")
         rebuilt = MemoryService(TrainerRepository(database_path))
-        mastery_only = aggregated(rebuilt)
-        self.assertFalse(any(item.value == "source-only preference" for item in mastery_only.preferences))
-        self.assertTrue(any(item.concept == "shared-mastery" for item in mastery_only.mastery))
+        active_ids = {item.id for item in rebuilt.list_personal_memories(status="active")}
+        self.assertNotIn(first.id, active_ids)
+        self.assertIn(replacement.id, active_ids)
 
-        self.assertTrue(
-            rebuilt.revoke_memory_share_grant(
-                source_workspace_id=source_workspace_id,
-                target_workspace_id=target_workspace_id,
-            )
-        )
-        revoked = aggregated(rebuilt)
-        self.assertFalse(any(item.concept == "shared-mastery" for item in revoked.mastery))
+        deleted = rebuilt.delete_personal_memory(replacement.id)
+        self.assertTrue(deleted)
+        self.assertEqual(rebuilt.search_personal_memories("architecture diagrams"), [])
 
     def test_project_scope_current_focus_stays_concise_when_thread_next_step_is_already_present(self) -> None:
         database_path = Path(".tmp-test/memory-project-focus-compact.db")

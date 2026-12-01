@@ -66,14 +66,14 @@ function createContext(status) {
   };
 }
 
-test('opening Trainer with a missing root does not start the sidecar', async () => {
+test('opening Trainer without a workspace root still starts the sidecar for personal coaching', async () => {
   const { openWorkbenchCommand } = loadWithVscodeMock(openWorkbenchModulePath, {});
   const context = createContext('root-missing');
 
   const result = await openWorkbenchCommand(context);
 
   assert.equal(result.ok, true);
-  assert.deepEqual(context.observed(), { shown: 1, synced: 1, sidecarStarts: 0 });
+  assert.deepEqual(context.observed(), { shown: 1, synced: 1, sidecarStarts: 1 });
 });
 
 test('opening an admitted Trainer workspace preserves sidecar startup', async () => {

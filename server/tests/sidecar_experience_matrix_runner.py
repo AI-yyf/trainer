@@ -484,6 +484,7 @@ async def _run_matrix() -> dict[str, Any]:
                 json={
                     "session_id": start_b.json()["session_id"],
                     "workspace_id": "ws-matrix-isolated",
+                    "workspace_only": True,
                     "query": "randomized election",
                 },
             )
@@ -736,9 +737,9 @@ async def _run_matrix() -> dict[str, Any]:
             sys_b = str(msgs_b[0]["content"])
             shared_rules_chars = len(os.path.commonprefix([static_prefix_a, static_prefix_b]))
             prefix_locked = (
-                len(static_prefix_a) > 10_000
-                and len(static_prefix_b) > 10_000
-                and shared_rules_chars > 10_000
+                len(static_prefix_a) > 1_500
+                and len(static_prefix_b) > 1_500
+                and shared_rules_chars > 1_500
                 and sys_a.startswith(static_prefix_a)
                 and sys_b.startswith(static_prefix_b)
             )

@@ -34,8 +34,9 @@ const workbenchDataModulePath = path.resolve(
 );
 const { createDefaultBootstrapData } = require(workbenchDataModulePath);
 
-function createContext({ grants = [], globalStore = {} } = {}) {
+function createContext({ globalStore = {} } = {}) {
   const patches = [];
+  const gets = [];
   const posts = [];
   const bootstrap = createDefaultBootstrapData(
     {
@@ -50,7 +51,6 @@ function createContext({ grants = [], globalStore = {} } = {}) {
     },
     { lifecycle: 'ready', host: '127.0.0.1', port: 34891, canStart: true },
   );
-  bootstrap.memory.memoryShareGrants = grants;
   bootstrap.memory.workspace = {
     ...bootstrap.memory.workspace,
     workspaceId: 'F:\\trainer\\workspace-a',
@@ -75,25 +75,56 @@ function createContext({ grants = [], globalStore = {} } = {}) {
       async ensureRunning() {
         return { lifecycle: 'ready', port: 34891 };
       },
-    },
-    sidecarClient: {
-      async postJson(port, requestPath, body) {
-        posts.push({ requestPath, body });
-        return { memory: { memory_share_grants: grants } };
+      getStatus() {
+        return { lifecycle: 'ready', port: 34891 };
       },
     },
-    trainerWorkspace: {
-      async toSnapshot() {
-        return {
-          manifest: {
-            projects: {
-              'F:\\trainer\\workspace-a': { adoptionMode: 'managed', projectPath: 'F:\\trainer\\workspace-a' },
-              'F:\\trainer\\workspace-b': { adoptionMode: 'managed', projectPath: 'F:\\trainer\\workspace-b' },
-              'F:\\trainer\\workspace-c': { adoptionMode: 'managed', projectPath: 'F:\\trainer\\workspace-c' },
-              'F:\\trainer\\browse': { adoptionMode: 'browse', projectPath: 'F:\\trainer\\browse' },
-            },
-          },
-        };
+    sidecarClient: {
+      async getJson(_port, requestPath) {
+        gets.push(requestPath);
+        if (requestPath === '/user/profile') {
+          return {
+            profile: { ownerId: 'local-trainer', name: 'Ava', background: 'Systems' },
+            userRelationshipMaturity: { tier: 'familiar', activeMemoryCount: 2, sessionCount: 4, workspaceCount: 2, hasExplicitProfile: true },
+          };
+        }
+        if (requestPath === '/user/memory') {
+          return {
+            items: [
+              {
+                id: 'pmem-1',
+                kind: 'cognitive_habit',
+                scope: 'global',
+                title: 'Contrast first',
+                content: 'Start with a concrete failing example.',
+                evidenceSummary: 'Observed in 2 projects',
+                provenance: 'explicit_user',
+                confidence: 0.95,
+                status: 'active',
+              },
+            ],
+          };
+        }
+        if (requestPath.startsWith('/user/identity-files')) {
+          return {
+            identityDir: 'F:\\trainer\\Identity',
+            soul: { filename: 'SOUL.md', path: 'F:\\trainer\\Identity\\SOUL.md', role: 'ssot_markdown', exists: true, readOnly: false, content: '# Trainer Soul' },
+            user: { filename: 'USER.md', path: 'F:\\trainer\\Identity\\USER.md', role: 'projected_readonly', exists: true, readOnly: true, content: '# User' },
+          };
+        }
+        if (requestPath === '/user/capability') {
+          return {
+            ownerId: 'local-trainer',
+            capabilityProfile: {},
+            growthHistory: [],
+            teachingInsights: [{ title: 'Trace invariance', summary: 'Counterexamples stick fastest.' }],
+          };
+        }
+        return {};
+      },
+      async postJson(_port, requestPath, body) {
+        posts.push({ requestPath, body });
+        return { ok: true };
       },
     },
     trustGuard: {
@@ -121,56 +152,43 @@ function createContext({ grants = [], globalStore = {} } = {}) {
     async patchWorkbenchData(patch) {
       patches.push(patch);
     },
+    __gets: gets,
     __posts: posts,
     __patches: patches,
-    __globalStore: globalStore,
   };
 }
 
-test('setPersonalAccountTrustCommand grants preferences+mastery from every managed peer when enabled', async () => {
-  const { setPersonalAccountTrustCommand } = loadWithVscodeMock(memoryCommandsModulePath, {
-    window: {},
-  });
+test('human-centric continuity hydrates global user profile, personal memory, identity files, and capability insights without workspace grants', async () => {
+  const { refreshHumanCentricUserState } = loadWithVscodeMock(memoryCommandsModulePath, { window: {} });
   const context = createContext();
 
-  const result = await setPersonalAccountTrustCommand(context, { enabled: true });
+  await refreshHumanCentricUserState(context, 34891);
 
-  assert.equal(result.ok, true);
-  assert.equal(context.__posts.length, 2, 'one grant per managed peer project');
-  for (const post of context.__posts) {
-    assert.equal(post.requestPath, '/memory/share-grants');
-    assert.deepEqual(post.body.categories, ['preferences', 'mastery']);
-    assert.notEqual(post.body.source_workspace_id, 'F:\\trainer\\workspace-a', 'current project is not its own peer');
-  }
-  assert.equal(context.__globalStore['trainer.memory.personalAccountTrust'], true);
-  const memoryPatch = context.__patches.find((patch) => patch.memory?.workspace?.personalAccountTrusted === true);
-  assert.ok(memoryPatch, 'bootstrap patch flips the webview toggle');
+  assert.deepEqual(context.__gets.sort(), [
+    '/user/capability',
+    '/user/identity-files?include_content=true',
+    '/user/memory',
+    '/user/profile',
+  ]);
+  const patch = context.__patches[0];
+  assert.equal(patch.globalUserProfile?.name, 'Ava');
+  assert.equal(patch.profile.learnerName, 'Ava');
+  assert.equal(patch.userRelationshipMaturity?.tier, 'familiar');
+  assert.equal(patch.memory.personalMemoryItems?.[0]?.scope, 'global');
+  assert.equal(patch.memory.identityFiles?.soul?.filename, 'SOUL.md');
+  assert.equal(patch.memory.identityFiles?.soul?.editable, true);
+  assert.equal(patch.memory.identityFiles?.user?.readOnly, true);
+  assert.deepEqual(patch.memory.globalMemory?.teachingInsights, ['Trace invariance: Counterexamples stick fastest.']);
 });
 
-test('setPersonalAccountTrustCommand revokes incoming grants when disabled', async () => {
-  const { setPersonalAccountTrustCommand } = loadWithVscodeMock(memoryCommandsModulePath, {
-    window: {},
-  });
-  const context = createContext({
-    grants: [
-      { sourceWorkspaceId: 'F:\\trainer\\workspace-b', targetWorkspaceId: 'F:\\trainer\\workspace-a', categories: ['preferences'] },
-      { sourceWorkspaceId: 'F:\\trainer\\workspace-c', targetWorkspaceId: 'F:\\trainer\\workspace-a', categories: ['mastery'] },
-    ],
-    globalStore: { 'trainer.memory.personalAccountTrust': true },
-  });
+test('userMemoryConfirmCommand sends explicit_user provenance so unconfirmed habits settle', async () => {
+  const { userMemoryConfirmCommand } = loadWithVscodeMock(memoryCommandsModulePath, { window: {} });
+  const context = createContext();
 
-  const result = await setPersonalAccountTrustCommand(context, { enabled: false });
+  const result = await userMemoryConfirmCommand(context, { id: 'pmem-1' });
 
   assert.equal(result.ok, true);
-  assert.equal(context.__posts.length, 2);
-  assert.ok(context.__posts.every((post) => post.requestPath === '/memory/share-grants/revoke'));
-  assert.equal(context.__globalStore['trainer.memory.personalAccountTrust'], undefined);
-});
-
-test('personalAccountTrusted reads the persisted switch', async () => {
-  const { personalAccountTrusted } = loadWithVscodeMock(memoryCommandsModulePath, { window: {} });
-  const off = createContext();
-  assert.equal(personalAccountTrusted(off), false);
-  const on = createContext({ globalStore: { 'trainer.memory.personalAccountTrust': true } });
-  assert.equal(personalAccountTrusted(on), true);
+  assert.deepEqual(context.__posts, [
+    { requestPath: '/user/memory/pmem-1/confirm', body: { provenance: 'explicit_user' } },
+  ]);
 });

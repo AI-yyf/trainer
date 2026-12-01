@@ -29,7 +29,6 @@ from app.llm.harness import (
     tool_output_limit,
     tools_are_read_only,
 )
-from app.llm.prompts import build_coaching_system_prompt
 from app.llm.tools import ToolContext, ToolDefinition, ToolRegistry, build_default_tool_registry
 
 
@@ -423,6 +422,7 @@ async def test_overflow_compacts_and_retries_same_step() -> None:
 
 def test_core_prompt_stays_until_done_and_library_skill_is_gated() -> None:
     from app.core.models import UserProfile
+    from app.llm.prompts import build_coaching_messages
 
     profile = UserProfile(
         long_term_goal="Learn FastAPI",
@@ -431,19 +431,24 @@ def test_core_prompt_stays_until_done_and_library_skill_is_gated() -> None:
         teaching_style="guided",
         answer_policy="guided",
     )
-    core = build_coaching_system_prompt(profile, agent_loop_enabled=True)
-    assert "continue until the library or coaching question is settled" in core
-    assert "project_read" in core
-    assert "library_write" in core
-    assert "coach_finalize" not in core
-    assert "## Library Domain" not in core
-    library = build_coaching_system_prompt(
+    core_messages = build_coaching_messages(profile, "Explain FastAPI depends", agent_loop_enabled=True)
+    core_system = core_messages[0]["content"]
+    assert "continue until the library or coaching question is settled" in core_system
+    assert "project_read" in core_system
+    assert "library_write" in core_system
+    assert "coach_finalize" not in core_system
+    assert "## Library Domain" not in core_system
+    assert "## Library Domain" not in core_messages[-1]["content"]
+
+    library_messages = build_coaching_messages(
         profile,
+        "Organize my FastAPI study notes",
         agent_loop_enabled=True,
         coach_context={"active_view": "resources", "library_sandbox_work": True},
     )
-    assert "## Library Domain" in library
-    assert "library_exec" in library
+    assert library_messages[0]["content"] == core_system
+    assert "## Library Domain" in library_messages[-1]["content"]
+    assert "library_exec" in library_messages[-1]["content"]
 
 
 @pytest.mark.asyncio

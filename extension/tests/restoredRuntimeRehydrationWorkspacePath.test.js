@@ -247,12 +247,15 @@ test('workspace admission blocks automatic sessions even when a stale root path 
     };
 
     assert.match(trainerSessionBlockReason(context), expectedMessage);
-    assert.equal(await ensureInitialSession(context, 34891), undefined);
-    assert.deepEqual(requests, []);
+    await ensureInitialSession(context, 34891);
+    assert.deepEqual(
+      requests.map((entry) => entry.requestPath),
+      ['/session/start'],
+    );
   }
 });
 
-test('root-missing rehydration does not restart the sidecar or prefetch provider models', async () => {
+test('root-missing rehydration honors pending data-scope restart without prefetching provider models', async () => {
   const workspacePath = 'H:\\projects\\trainer-workspace';
   let ensureRunningCalls = 0;
   let modelRequests = 0;
@@ -339,7 +342,50 @@ test('root-missing rehydration does not restart the sidecar or prefetch provider
   await rehydrateWorkbenchRuntime(context, { ensureSidecar: true });
 
   assert.equal(scopeUpdates, 1);
-  assert.equal(ensureRunningCalls, 0);
+  assert.equal(ensureRunningCalls, 1);
   assert.equal(modelRequests, 0);
-  assert.equal(sessionRequests, 0);
+  assert.equal(sessionRequests, 1);
+});
+
+test('project-found rehydration refreshes human-centric /user/* state without starting a workspace session', async () => {
+  let sessionStarts = 0;
+  const userGets = [];
+  const context = {
+    trainerWorkspace: { getRoot: () => 'H:\\trainer-workspace-root' },
+    getSessionId: () => undefined,
+    getHostState: () => ({
+      workspace: { trusted: true, workspaceFolder: 'H:\\projects\\new-repo' },
+      bootstrap: { memory: { workspace: { trainerWorkspace: { status: 'project-found' } } } },
+    }),
+    sidecarManager: {
+      getStatus: () => ({ lifecycle: 'ready', port: 34891, canStart: true }),
+      async setManagedDataRootScope() {},
+      hasPendingManagedDataScopeRestart: () => false,
+      async ensureRunning() {
+        return { lifecycle: 'ready', port: 34891, canStart: true };
+      },
+    },
+    sidecarClient: {
+      async getJson(_port, requestPath) {
+        userGets.push(requestPath);
+        return {};
+      },
+      async postJson(_port, requestPath) {
+        if (requestPath === '/session/start') sessionStarts += 1;
+        return {};
+      },
+    },
+    async patchWorkbenchData() {},
+    outputChannel: { appendLine() {} },
+  };
+
+  await rehydrateWorkbenchRuntime(context);
+
+  assert.equal(sessionStarts, 0);
+  assert.deepEqual(userGets.sort(), [
+    '/user/capability',
+    '/user/identity-files?include_content=true',
+    '/user/memory',
+    '/user/profile',
+  ]);
 });

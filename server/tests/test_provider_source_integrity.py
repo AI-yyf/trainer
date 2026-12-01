@@ -19,10 +19,6 @@ COACHING_RECOVERY_SOURCES = (
     SERVER_ROOT / "app" / "llm" / "coaching_recovery.py",
     REPOSITORY_ROOT / "extension" / "bundled" / "server" / "app" / "llm" / "coaching_recovery.py",
 )
-COACHING_FIRST_TURN_SOURCES = (
-    SERVER_ROOT / "app" / "llm" / "coaching_first_turn.py",
-    REPOSITORY_ROOT / "extension" / "bundled" / "server" / "app" / "llm" / "coaching_first_turn.py",
-)
 COACHING_REPLIES_SOURCES = (
     SERVER_ROOT / "app" / "llm" / "coaching_replies.py",
     REPOSITORY_ROOT / "extension" / "bundled" / "server" / "app" / "llm" / "coaching_replies.py",
@@ -113,16 +109,6 @@ SOURCE_PAIRS = (
         / "training_reliability_mixin.py",
     ),
     (
-        SERVER_ROOT / "app" / "memory" / "onboarding_extraction.py",
-        REPOSITORY_ROOT
-        / "extension"
-        / "bundled"
-        / "server"
-        / "app"
-        / "memory"
-        / "onboarding_extraction.py",
-    ),
-    (
         SERVER_ROOT / "app" / "memory" / "teaching_asset_catalog_mixin.py",
         REPOSITORY_ROOT
         / "extension"
@@ -134,7 +120,6 @@ SOURCE_PAIRS = (
     ),
     PROVIDER_SOURCES,
     COACHING_RECOVERY_SOURCES,
-    COACHING_FIRST_TURN_SOURCES,
     COACHING_REPLIES_SOURCES,
     COACHING_SCAFFOLD_SOURCES,
     COACHING_PATCHES_SOURCES,
@@ -237,7 +222,7 @@ def _is_raw_provider_service_class(value: object) -> TypeGuard[type[_RawProvider
 
 
 class _MessageContextFunction[_ReturnValue](Protocol):
-    """Signature shared by ``_agentic_fallback_continuity`` and ``_build_empty_reply_override``."""
+    """Signature of ``_agentic_fallback_continuity``."""
 
     def __call__(
         self,
@@ -255,18 +240,11 @@ def _is_fallback_continuity(
     return callable(value)
 
 
-def _is_empty_reply_override(
-    value: object,
-) -> TypeGuard[_MessageContextFunction[dict[str, object]]]:
-    return callable(value)
-
-
 class _RawProviderModule(TypedDict):
     """The members of the exec'd ``provider_service`` namespace that this file calls."""
 
     ProviderService: type[_RawProviderService]
     _agentic_fallback_continuity: _MessageContextFunction[tuple[str, str]]
-    _build_empty_reply_override: _MessageContextFunction[dict[str, object]]
 
 
 def _load_provider_from_raw_source(source_path: Path) -> _RawProviderModule:
@@ -284,14 +262,11 @@ def _load_provider_from_raw_source(source_path: Path) -> _RawProviderModule:
     # fact the calls below depend on, and each guard names the shape the call site relies on.
     provider_service = namespace["ProviderService"]
     fallback_continuity = namespace["_agentic_fallback_continuity"]
-    empty_reply_override = namespace["_build_empty_reply_override"]
     assert _is_raw_provider_service_class(provider_service)
     assert _is_fallback_continuity(fallback_continuity)
-    assert _is_empty_reply_override(empty_reply_override)
     return {
         "ProviderService": provider_service,
         "_agentic_fallback_continuity": fallback_continuity,
-        "_build_empty_reply_override": empty_reply_override,
     }
 
 
@@ -336,12 +311,6 @@ def test_raw_provider_source_keeps_zh_cn_fallbacks_compact_and_clean(source_path
         coach_context=None,
         response_language="zh-CN",
     )
-    override = module["_build_empty_reply_override"](
-        "继续修这个 provider",
-        current_file=None,
-        coach_context=None,
-        response_language="zh-CN",
-    )
 
     replies = (
         service._onboarding_reply("zh-CN"),
@@ -355,10 +324,6 @@ def test_raw_provider_source_keeps_zh_cn_fallbacks_compact_and_clean(source_path
         ),
         summary,
         next_step,
-        override["summary"],
-        override["next_step"],
-        override["teaching_note"],
-        override["resume_thread"],
     )
 
     for reply in replies:

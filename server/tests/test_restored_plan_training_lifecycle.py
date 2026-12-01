@@ -82,7 +82,6 @@ from app.db.repository import TrainerRepository
 from app.evaluator.service import EvaluatorService
 from app.evaluator.verifiers import verifier_pack_for
 from app.llm.coaching_patches import _practice_verification_requested_or_claimed
-from app.llm.prompts import build_coaching_system_prompt
 from app.llm.provider_service import _build_agent_tool_context_extra
 from app.llm.tools import _explicit_formal_plan_stage_count
 from app.llm.training_review_context import active_training_review, apply_training_review_context
@@ -3718,17 +3717,19 @@ def test_explicit_execution_request_is_retained(message):
 
 def test_verified_return_authority_survives_minimal_prompt_context():
     from app.core.models import UserProfile
-    from app.llm.prompts import build_coaching_system_prompt
+    from app.llm.prompts import build_coaching_messages
 
     profile = UserProfile()
     context = {"context_tier": "minimal", "completed_training_return_feedback": True}
-    prompt = build_coaching_system_prompt(profile, message="请评估这次复盘", coach_context=context)
-    assert "current server-controlled evidence" in prompt
-    assert "not an unverified learner claim" in prompt
-    assert "Plan adoption is a separate explicit action" in prompt
+    messages = build_coaching_messages(profile, "请评估这次复盘", coach_context=context)
+    tail = messages[-1]["content"]
+    assert "server-controlled evidence" in tail
+    assert "Current returned training artifact:" in tail
+    assert "plan adoption" in tail.lower()
+    assert "Current returned training artifact:" not in messages[0]["content"]
     for context in ({"context_tier": "minimal"}, {"completed_training_return_feedback": False}):
-        prompt = build_coaching_system_prompt(profile, message="我说已经通过", coach_context=context)
-        assert "Current returned training artifact:" not in prompt
+        clean_messages = build_coaching_messages(profile, "我说已经通过", coach_context=context)
+        assert "Current returned training artifact:" not in clean_messages[-1]["content"]
 
 
 # ---------------------------------------------------------------------------
@@ -3920,11 +3921,13 @@ def test_english_exact_match_is_unchanged_when_cjk_appears_in_other_cards(tmp_pa
 
 
 def test_growth_loop_honesty_prompt_uses_first_look_and_does_not_invite_mint() -> None:
-    prompt = build_coaching_system_prompt(
+    from app.llm.prompts import build_coaching_messages
+
+    messages = build_coaching_messages(
         UserProfile(long_term_goal="Learn auth expiry", weekly_hours=5),
-        "en-US",
-        "guided",
-        message="Help me understand this project first.",
+        "Help me understand this project first.",
+        response_language="en-US",
+        answer_mode="guided",
         coach_context={
             "scenario": "onboarding",
             "workspace_understanding": {
@@ -3934,53 +3937,62 @@ def test_growth_loop_honesty_prompt_uses_first_look_and_does_not_invite_mint() -
             },
         },
     )
-    assert "## Growth Loop Honesty" in prompt
-    assert "Do not speak as if you created a learning plan" in prompt
-    assert "The next step is the first-look recommended next: Add a token expiry test" in prompt
-    assert "## Formal Plan Turn" not in prompt
+    tail = messages[-1]["content"]
+    assert "Do not speak as if you created a learning plan" in tail
+    assert "The next step is the first-look recommended next: Add a token expiry test" in tail
+    assert "## Formal Plan Turn" not in tail
+    assert "## Formal Plan Turn" not in messages[0]["content"]
 
 
 def test_explicit_formal_plan_turn_skips_growth_loop_honesty_block() -> None:
-    prompt = build_coaching_system_prompt(
+    from app.llm.prompts import build_coaching_messages
+
+    messages = build_coaching_messages(
         UserProfile(long_term_goal="Learn auth expiry", weekly_hours=5),
-        "en-US",
-        "guided",
-        message="Generate a formal learning plan.",
+        "Generate a formal learning plan.",
+        response_language="en-US",
+        answer_mode="guided",
         coach_context={"formal_plan_mutation": True},
     )
-    assert "## Formal Plan Turn" in prompt
-    assert "## Growth Loop Honesty" not in prompt
+    tail = messages[-1]["content"]
+    assert "## Formal Plan Turn" in tail
+    assert "Do not speak as if you created a learning plan" not in tail
+    assert "## Formal Plan Turn" not in messages[0]["content"]
 
 
 def test_pressure_blocks_keeps_growth_honesty_even_for_chat_card_ask() -> None:
-    prompt = build_coaching_system_prompt(
+    from app.llm.prompts import build_coaching_messages
+
+    messages = build_coaching_messages(
         UserProfile(long_term_goal="Learn auth expiry", weekly_hours=5),
-        "en-US",
-        "guided",
-        message="Create a practice card for token refresh.",
+        "Create a practice card for token refresh.",
+        response_language="en-US",
+        answer_mode="guided",
         coach_context={
             "explicit_training_card_request": True,
             "pressure_blocks_live_object_mint": True,
         },
     )
-    assert "## Growth Loop Honesty" in prompt
-    assert "hint-only" in prompt
-    assert "Do not invent or mint a LearningPlan" in prompt
+    tail = messages[-1]["content"]
+    assert "hint-only" in tail
+    assert "Do not invent or mint a LearningPlan" in tail
 
 
 def test_chat_card_ask_keeps_growth_honesty_without_pressure() -> None:
-    prompt = build_coaching_system_prompt(
+    from app.llm.prompts import build_coaching_messages
+
+    messages = build_coaching_messages(
         UserProfile(long_term_goal="Learn auth expiry", weekly_hours=5),
-        "en-US",
-        "guided",
-        message="Create a practice card for token refresh.",
+        "Create a practice card for token refresh.",
+        response_language="en-US",
+        answer_mode="guided",
         coach_context={
             "explicit_training_card_request": True,
         },
     )
-    assert "## Growth Loop Honesty" in prompt
-    assert "POST /training/generate-card" in prompt
-    assert "Do not invent a card_id" in prompt
+    tail = messages[-1]["content"]
+    assert "POST /training/generate-card" in tail
+    assert "Do not invent a card_id" in tail
 
 
 # ---------------------------------------------------------------------------
@@ -4264,7 +4276,7 @@ def test_current_review_prompt_reaches_the_model_without_old_coding_history():
     assert "Current Recall Review" in prompt
     assert "解释槽位与引用对象的区别。" in prompt
     assert "我的概念复述。" in prompt
-    assert "self-reported concept recall" in prompt
+    assert "Evaluate this recall's own prompt and answer directly" in prompt
     assert "旧断言" not in prompt
 
 

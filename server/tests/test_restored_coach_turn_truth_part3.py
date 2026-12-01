@@ -60,15 +60,16 @@ def test_current_file_answer_is_not_replaced_by_active_resources_lane() -> None:
     assert "Resources lane" not in reply
 
 
-def test_chinese_agent_finalize_reanchors_generic_summary_and_next_step() -> None:
+def test_chinese_agent_finalize_preserves_coach_prose_without_template_override() -> None:
     service = ProviderService(api_key="sk-test-key")
+    original = "当 `title` 为空字符串时，`renderCard` 中的 `title || 'Untitled'` 会回退到默认标题。"
     final_event = service._visible_agentic_final_event(
         {
             "type": "final",
-            "content": "这一轮我先在 Resources 视图里用一个更小的资料动作把它接住。",
-            "summary": "当前先留在 Resources 这条主线上。",
-            "next_step": "先定位最相关的资料，再整理进 sources、knowledge、cards。",
-            "stop_reason": "coach_finalize",
+            "content": f"Current focus: 整理旧资料库\n\n{original}",
+            "summary": "解释了 renderCard 空标题回退。",
+            "next_step": "",
+            "stop_reason": "completed",
         },
         profile=_profile(),
         message="请解释为什么 `renderCard` 遇到空标题时显示占位内容？",
@@ -86,11 +87,10 @@ def test_chinese_agent_finalize_reanchors_generic_summary_and_next_step() -> Non
         tool_events=[],
     )
 
-    assert "renderCard" in str(final_event["content"])
-    assert "空标题" in str(final_event["content"])
+    assert original in str(final_event["content"])
+    assert "Current focus:" not in str(final_event["content"])
     assert "Resources 视图" not in str(final_event["content"])
     assert "renderCard" in str(final_event["summary"])
-    assert "renderCard" in str(final_event["next_step"])
     assert "sources、knowledge、cards" not in str(final_event["next_step"])
 
 
@@ -117,46 +117,33 @@ def test_traceback_question_preserves_an_explanation_grounded_in_current_code_sy
     assert "我先回到你刚才问的" not in reply
 
 
-def test_common_code_vocabulary_does_not_prove_an_unrequested_workflow() -> None:
-    from app.llm.coaching_replies import _reply_needs_current_request_reanchor
-
-    assert _reply_needs_current_request_reanchor(
-        "默认参数在函数定义时创建，调试时可以比较两次调用使用的对象身份。",
+def test_common_code_vocabulary_and_grounded_completions_are_preserved_without_reanchoring() -> None:
+    service = ProviderService(api_key="sk-test-key")
+    explanation = "默认参数在函数定义时创建，调试时可以比较两次调用使用的对象身份。"
+    processed = service._postprocess_coaching_reply(
+        explanation,
+        profile=_profile(),
         message="lesson.py 报 AssertionError，为什么列表被共享？",
         current_file={"path": "lesson.py", "content": ""},
+        response_language="zh-CN",
         coach_context={"active_view": "coach"},
-    ) is False
+    )
+    assert processed == explanation
 
-
-def test_explicit_foreign_workflow_still_reanchors_without_a_current_code_symbol() -> None:
-    from app.llm.coaching_replies import _reply_needs_current_request_reanchor
-
-    assert _reply_needs_current_request_reanchor(
-        "First keep the remote workspace boundary stable and inspect credential mode.",
-        message="lesson.py 报 AssertionError，为什么列表被共享？",
-        current_file={"path": "lesson.py", "content": "def append_item(value): return value"},
-        coach_context={"active_view": "coach"},
-    ) is True
-
-
-def test_successful_tool_result_keeps_a_short_completion_reply() -> None:
-    from app.llm.coaching_replies import _reply_needs_current_request_reanchor
-
-    reply = "已把 Example Domain 导入资料库，并完成 Markdown 索引。"
-    message = "TEST_TOOL_IMPORT 把 https://example.com 加入资料库"
-    assert _reply_needs_current_request_reanchor(
-        reply,
-        message=message,
-        current_file=None,
-        coach_context=None,
-    ) is True
-    assert _reply_needs_current_request_reanchor(
-        reply,
-        message=message,
-        current_file=None,
-        coach_context=None,
-        grounded_completion=True,
-    ) is False
+    short_completion = "已把 Example Domain 导入资料库，并完成 Markdown 索引。"
+    assert (
+        service.finalize_coaching_reply(
+            short_completion,
+            profile=_profile(),
+            message="TEST_TOOL_IMPORT 把 https://example.com 加入资料库",
+            current_file=None,
+            response_language="zh-CN",
+            answer_mode="guided",
+            coach_context=None,
+            grounded_completion=True,
+        )
+        == short_completion
+    )
 
 
 def test_agent_final_event_with_a_successful_tool_result_is_not_reanchored() -> None:

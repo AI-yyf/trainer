@@ -65,14 +65,12 @@ def test_project_tour_requests_in_every_phrasing_get_no_implementation_guide(mes
 
 
 @pytest.mark.parametrize("message", ["帮我实现一个重试函数", "帮我写一个解析 CSV 的小工具"])
-def test_a_real_implementation_request_still_gets_its_guide_when_the_learner_asks_directly(
+def test_ordinary_chat_implementation_ask_does_not_forge_an_unrequested_guide(
     message: str,
 ) -> None:
-    """The guard for the fix above: only explanation requests are excluded from the guide."""
-    assert _guide(message, "direct").implementation_guide is not None, message
-    # In the default modes the coach still chooses how to teach; it must not crash on them.
+    """Under the retired-micromanagement contract, ordinary turns stay conversational unless requested_scenario opts in."""
     for mode in MODES:
-        _guide(message, mode)
+        assert _guide(message, mode).implementation_guide is None, (message, mode)
 
 
 @pytest.mark.parametrize(
@@ -83,10 +81,20 @@ def test_a_real_implementation_request_still_gets_its_guide_when_the_learner_ask
         ("这里报错了，帮我看下", "direct"),
     ],
 )
-def test_no_guide_text_carries_the_generic_focus_placeholder(
+def test_explicit_guide_never_carries_the_generic_focus_placeholder(
     message: str, mode: CoachRequestAnswerMode
 ) -> None:
-    guide = _guide(message, mode).implementation_guide
+    from app.pedagogy.implementation_coach import ImplementationCoachService
+
+    service = PedagogyService()
+    req = TurnRequest(message=message, answer_mode=mode)
+    state = service.infer_learner_state(request=req)
+    decision = service.decide_teaching(request=req, learner_state=state)
+    guide = ImplementationCoachService().build_guide(
+        request=req,
+        learner_state=state,
+        decision=decision,
+    )
     assert guide is not None, (message, mode)
 
     fields = dataclasses.asdict(guide)

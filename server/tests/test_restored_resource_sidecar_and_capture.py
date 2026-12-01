@@ -98,7 +98,7 @@ def test_workspace_path_keeps_managed_artifacts_under_sidecar_data_root(tmp_path
         expected_sandbox_root = (data_root / "sandboxes" / workspace_id).resolve(strict=False)
         sandbox_path.relative_to(expected_sandbox_root)
         assert sandbox_path.suffix == ".md"
-        assert (data_root / "search-indexes" / workspace_id / "index.sqlite3").exists()
+        assert (data_root / "search-indexes" / "library" / "index.sqlite3").exists()
         assert not (workspace_root / ".trainer" / "search" / "index.sqlite3").exists()
 
         csv_preview_path = sandbox_path.with_name("coach-table.csv")

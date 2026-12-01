@@ -55,7 +55,6 @@ from app.core.models import (
     GlobalPlan,
     GlobalPlanProjectLink,
     LearningPlan,
-    MemoryShareGrant,
     PlanStage,
     ResourceRecord,
     SubPlan,
@@ -66,7 +65,6 @@ from app.core.models import (
 from app.core.settings import AppSettings
 from app.db.repository import TrainerRepository
 from app.goal.service import detect_goal_candidate
-from app.llm.prompts import build_coaching_system_prompt
 from app.main import create_app
 from app.memory.coaching_adaptation_mixin import CoachingAdaptationMixin
 from app.memory.models import MemorySnapshot, PreferenceRecord
@@ -1462,29 +1460,25 @@ def test_trainer_repository_lists_general_and_personal_teaching_assets_for_works
     assert "Beta pitfall" not in titles
 
 
-def test_trainer_repository_persists_memory_share_grants(tmp_path: Path) -> None:
-    database_path = tmp_path / "trainer-memory-share-grants.db"
-    repository = TrainerRepository(database_path)
-    grant = MemoryShareGrant(
+def test_trainer_repository_persists_personal_memory_across_workspaces(tmp_path: Path) -> None:
+    database_path = tmp_path / "trainer-personal-memory-repo.db"
+    service = MemoryService(TrainerRepository(database_path))
+
+    created = service.remember_personal_memory(
+        kind="preference",
+        title="Concise first-principles explanations",
+        content="Prefer concise first-principles explanations with one concrete example.",
         source_workspace_id="workspace-source",
-        target_workspace_id="workspace-target",
-        categories=["preferences"],
+        provenance="explicit_user",
     )
 
-    repository.save_memory_share_grant(grant)
-
-    restored = repository.get_memory_share_grant("workspace-source", "workspace-target")
-    assert restored is not None
-    assert restored.categories == ["preferences"]
-
-    updated = grant.model_copy(update={"categories": ["mastery"]})
-    repository.save_memory_share_grant(updated)
-    rebuilt = TrainerRepository(database_path)
-    listed = rebuilt.list_memory_share_grants("workspace-target")
-    assert len(listed) == 1
-    assert listed[0].categories == ["mastery"]
-    assert rebuilt.delete_memory_share_grant("workspace-source", "workspace-target") is True
-    assert rebuilt.list_memory_share_grants("workspace-target") == []
+    rebuilt = MemoryService(TrainerRepository(database_path))
+    items = rebuilt.list_personal_memories()
+    assert len(items) == 1
+    assert items[0].id == created.id
+    assert items[0].source_workspace_id == "workspace-source"
+    hits = rebuilt.search_personal_memories("first-principles example")
+    assert hits and hits[0].item.id == created.id
 
 
 def test_trainer_repository_persists_subplans(tmp_path: Path) -> None:
@@ -1843,26 +1837,28 @@ def test_generic_plan_next_after_localizes_for_chinese_workspace() -> None:
 
 
 def test_goal_mode_prompt_requires_an_action_before_explanation() -> None:
-    prompt = build_coaching_system_prompt(
+    from app.llm.prompts import build_coaching_messages
+
+    messages = build_coaching_messages(
         UserProfile(),
+        "Help me practice implementing a small parser.",
         coach_context={"goal_mode": True},
     )
+    tail = messages[-1]["content"]
 
-    assert "Goal Mode" in prompt
-    assert "the learner does the work" in prompt
-    assert "Do not open with a lecture" in prompt
-    assert "ONE tiny concrete action" in prompt
-    assert "Wait for their attempt" in prompt
-    assert "correct action alone is not mastery" in prompt
-    assert "explain the reasoning" in prompt
-    assert "correct teach-back and transfer" in prompt
-    assert "Never declare the goal complete" in prompt
-    assert "never accept a self-claim" in prompt
-    assert "the learner ends it with the goal control" in prompt
-    assert "Do not claim formal evidence" in prompt
+    assert "Goal Mode" in tail
+    assert "the learner does the work" in tail
+    assert "ONE tiny concrete step" in tail
+    assert "Wait for their attempt" in tail
+    assert "never declare the goal complete" in tail
+    assert "without explanation + variation" in tail
+    assert "Goal Mode" not in messages[0]["content"]
 
 
 def test_goal_mode_prompt_is_opt_in() -> None:
-    prompt = build_coaching_system_prompt(UserProfile())
+    from app.llm.prompts import build_coaching_messages
 
-    assert "Goal Mode" not in prompt
+    messages = build_coaching_messages(UserProfile(), "Just explain closures.")
+
+    assert "Goal Mode" not in messages[0]["content"]
+    assert "Goal Mode" not in messages[-1]["content"]

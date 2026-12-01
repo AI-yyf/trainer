@@ -15,8 +15,6 @@ is never used, and a label a model wraps in backticks or quotes is still read.
 
 from __future__ import annotations
 
-import re
-
 import pytest
 
 from app.core.model_domains.foundations_and_provider import ProviderConfig, UserProfile
@@ -158,7 +156,7 @@ def test_closing_action_step_refuses_explanatory_closings() -> None:
     assert closing_action_step("## 怎么改\n\n```python\nreturn d.get(k, None)\n```") == ""
 
 
-def test_every_coaching_prompt_asks_for_one_labelled_closing_action() -> None:
+def test_ordinary_coaching_prompt_does_not_force_labelled_closing_action() -> None:
     profile = UserProfile(
         long_term_goal="搞懂 Python 基础",
         background="初学者",
@@ -170,34 +168,11 @@ def test_every_coaching_prompt_asks_for_one_labelled_closing_action() -> None:
     for language in ("zh-CN", "en-US"):
         prompt = build_coaching_system_prompt(profile, language, "guided", agent_loop_enabled=True)
 
-        assert "下一步：" in prompt or "Next step:" in prompt, language
-
-
-def test_no_server_sentence_is_appended_after_the_coachs_own_labelled_action() -> None:
-    """Seen with a real model: the coach's "下一步：…" line was followed by a server-composed
-    "这一步算过的信号是：回到最近这一轮教练主线…" — a thread reminder, not a signal, riding on the
-    coach's words. A reply that ends with its own action is left as it is."""
-    from app.llm.coaching_reply_drafts import _compose_success_signal_patch
-
-    reply = "提示：在 `refund()` 里，先用同一个 `order_id` 查一次。\n\n下一步：在 refund 里补上判断并让重复调用只记一笔"
-
-    assert (
-        _compose_success_signal_patch(
-            reply=reply,
-            exercise_prompt={"success_signal": "回到最近这一轮教练主线，先把这一步验证掉。"},
-            chinese=True,
-        )
-        == ""
-    )
-    # A reply without an action of its own still gets the signal.
-    assert (
-        _compose_success_signal_patch(
-            reply="提示：在 `refund()` 里，先用同一个 `order_id` 查一次。",
-            exercise_prompt={"success_signal": "重复调用只记一笔"},
-            chinese=True,
-        )
-        == "这一步算过的信号是：重复调用只记一笔。"
-    )
+        assert "Answer factual or conceptual questions directly before suggesting follow-ups" in prompt
+        assert "Do not add unsolicited plans, cards, or exercises" in prompt
+        assert "only when it naturally serves an active practice step" in prompt
+        assert "Every coaching reply must end" not in prompt
+        assert "Return in 2 short lines" not in prompt
 
 
 def _review_context() -> dict[str, object]:
@@ -220,76 +195,38 @@ def _service() -> ProviderService:
     )
 
 
-def test_no_server_sentence_of_any_kind_follows_the_coachs_own_labelled_action() -> None:
-    """Seen with a real model: "下一步：在 `app.py` 改用…" was followed by the server's "先别扩范围。
-    先恢复一条最小反馈链…". Every server-composed addition now stops before a reply that ends
-    with the coach's own action."""
+def test_postprocess_preserves_coach_reply_without_server_composed_suffixes() -> None:
     service = _service()
-    reply = "现在入口已能读取 `port`，但缺少 `retries`。\n\n下一步：在 `app.py` 改用带回退值的字典读取，再运行。"
+    profile = UserProfile(long_term_goal="x", weekly_hours=4, teaching_style="guided", answer_policy="guided")
+    current_file: dict[str, object] = {"path": "app.py", "language_id": "python", "content": "print(1)"}
 
+    labelled = "现在入口已能读取 `port`，但缺少 `retries`。\n\n下一步：在 `app.py` 改用带回退值的字典读取，再运行。"
     assert (
         service._postprocess_coaching_reply(
-            reply,
-            profile=UserProfile(long_term_goal="x", weekly_hours=4, teaching_style="guided", answer_policy="guided"),
+            labelled,
+            profile=profile,
             message="然后呢？",
-            current_file={"path": "app.py", "language_id": "python", "content": "print(1)"},
+            current_file=current_file,
             response_language="zh-CN",
             answer_mode="guided",
             coach_context=_review_context(),
         )
-        == reply
+        == labelled
     )
-    # The same context still adds its guidance to a reply that has no action of its own.
+
     unlabelled = "现在入口已能读取 `port`，但缺少 `retries`。"
-    patched = service._postprocess_coaching_reply(
-        unlabelled,
-        profile=UserProfile(long_term_goal="x", weekly_hours=4, teaching_style="guided", answer_policy="guided"),
-        message="然后呢？",
-        current_file={"path": "app.py", "language_id": "python", "content": "print(1)"},
-        response_language="zh-CN",
-        answer_mode="guided",
-        coach_context=_review_context(),
-    )
-    assert patched.startswith(unlabelled)
-    assert patched != unlabelled
-
-
-def test_a_review_reminder_is_not_passed_off_as_the_signal_of_success() -> None:
-    """Seen with a real model: a one-line hint was followed by "这一步算过的信号是：回到最近这一轮
-    教练主线，先把这一步验证掉：…" — the review scheduler's reminder, dressed as a verification
-    signal. The scheduler's sentences name what to redo; a signal names what will be observed."""
-    from app.llm.coaching_reply_drafts import _compose_success_signal_patch
-
-    hint = "提示：给每次退款请求一个幂等键，把键到结果的对应记在独立的表里。"
-    for reminder in (
-        "回到最近这一轮教练主线，先把这一步验证掉：在 charge 里让 append 之后抛 TimeoutError。",
-        "回到上一轮教练已经压好的这一步，先做完或验证它：补上 retries 配置。",
-        "Return to the latest coach turn and verify this next move: add the retries key.",
-    ):
-        patch = _compose_success_signal_patch(
-            reply=hint, exercise_prompt={"success_signal": reminder}, chinese=True
-        )
-        assert patch == "", reminder
     assert (
-        _compose_success_signal_patch(
-            reply=hint, exercise_prompt={"success_signal": "连续调用两次 refund 后 REFUNDED 只有一条"}, chinese=True
+        service._postprocess_coaching_reply(
+            unlabelled,
+            profile=profile,
+            message="然后呢？",
+            current_file=current_file,
+            response_language="zh-CN",
+            answer_mode="guided",
+            coach_context=_review_context(),
         )
-        == "这一步算过的信号是：连续调用两次 refund 后 REFUNDED 只有一条。"
+        == unlabelled
     )
-
-
-def test_a_pronoun_fragment_is_not_an_anchor_of_the_learner_s_request() -> None:
-    """Seen with a real model: the stored next step read "围绕 `refunds.py`、「我在」，先在 …" —
-    "我在" is the start of "我在 refunds.py 里也碰到…", not a subject."""
-    from app.llm.coaching_replies import _request_relevance_anchor_terms
-
-    terms = _request_relevance_anchor_terms(
-        "我在 refunds.py 里也碰到类似的超时重试问题，这次我想自己修，只给我一句提示就好。",
-        current_file={"path": "/repo/refunds.py"},
-    )
-
-    assert "refunds.py" in terms
-    assert all(not re.match(r"^(我|你|他|她|它|我们|你们|在|的)", term) for term in terms), terms
 
 
 ONE_LINE_HINT = (

@@ -23,7 +23,7 @@ import pytest
 
 from app.core.models import MemorySnapshot, TurnRequest, UserProfile
 from app.llm.agent_tool_context import _build_agent_tool_context_extra
-from app.llm.prompts import _build_context_block, _build_learner_context_block
+from app.llm.prompts import _build_learner_context_block, build_coaching_messages
 from app.llm.tools import ToolContext, ToolRegistry, build_default_tool_registry
 from app.pedagogy.service import PedagogyService
 from app.pedagogy.teaching_depth import resolve_teaching_depth, resolve_teaching_depth_skill_state
@@ -131,51 +131,42 @@ def test_decide_teaching_surfaces_depth_fields() -> None:
     assert decision.direct_answer_override is True
 
 
-def test_prompt_blocks_render_the_depth_directive() -> None:
-    teaching_decision = {
-        "mode": "guided",
-        "primary_goal": "Land one focused edit",
-        "depth_level": 4,
-        "depth_label": "independent practice",
-        "direct_answer_override": False,
-        "offer_light_practice": False,
-    }
-    context = {"teaching_decision": teaching_decision}
+def test_prompt_blocks_render_closed_book_and_direct_answer_boundaries() -> None:
+    closed_book_block = _build_learner_context_block(
+        {"teaching_decision": {"closed_book_assessment": True, "direct_answer_override": False}}
+    )
+    assert "Closed-book assessment is active" in closed_book_block
+    assert "withhold full solutions or spoilers" in closed_book_block
 
-    context_block = _build_context_block(context)
-    learner_block = _build_learner_context_block(context)
-    for block in (context_block, learner_block):
-        assert "Teaching depth: L4 independent practice." in block
-        assert "apply and verify the change in their own repository" in block
+    direct_block = _build_learner_context_block(
+        {"teaching_decision": {"direct_answer_override": True, "closed_book_assessment": False}}
+    )
+    assert "Direct answer requested" in direct_block
+    assert "without adding an unsolicited quiz" in direct_block
 
-
-def test_prompt_blocks_render_the_direct_answer_override() -> None:
-    teaching_decision = {
-        "mode": "direct_rescue",
-        "depth_level": 0,
-        "depth_label": "direct answer",
-        "direct_answer_override": True,
-        "offer_light_practice": False,
-    }
-    context = {"teaching_decision": teaching_decision}
-
-    for block in (_build_context_block(context), _build_learner_context_block(context)):
-        assert "The learner explicitly asked for the direct answer" in block
-        assert "Do not quiz" in block
+    messages = build_coaching_messages(
+        UserProfile(),
+        "Please help me recall this concept without spoilers.",
+        coach_context={"closed_book_assessment": True},
+    )
+    assert "Closed-Book Assessment" in messages[-1]["content"]
+    assert "Closed-Book Assessment" not in messages[0]["content"]
 
 
-def test_prompt_blocks_render_the_optional_practice_offer() -> None:
-    teaching_decision = {
-        "mode": "direct_rescue",
-        "depth_level": 0,
-        "depth_label": "direct answer",
-        "direct_answer_override": False,
-        "offer_light_practice": True,
-    }
-    context = {"teaching_decision": teaching_decision}
-
-    for block in (_build_context_block(context), _build_learner_context_block(context)):
-        assert "optionally offer one short practice" in block
+def test_normal_independent_depth_avoids_micromanaged_quiz_or_template_copy() -> None:
+    learner_block = _build_learner_context_block(
+        {
+            "teaching_decision": {
+                "mode": "guided",
+                "depth_level": 4,
+                "depth_label": "independent practice",
+                "direct_answer_override": False,
+                "closed_book_assessment": False,
+            }
+        }
+    )
+    assert "Teaching depth:" not in learner_block
+    assert "optionally offer one short practice" not in learner_block
 
 
 def test_select_skill_state_prefers_the_scenario_dimension() -> None:
@@ -266,9 +257,8 @@ def test_direct_answer_request_does_not_raise_frustration() -> None:
         memory_snapshot=MemorySnapshot(),
     )
 
-    assert direct.frustration_level == baseline.frustration_level
+    assert direct.frustration_level == baseline.frustration_level == 0.0
     assert direct.needs_rescue is False
-    assert "message_requests_rescue" in direct.evidence
 
 
 def test_direct_answer_request_suppresses_question_exercise_and_plan() -> None:
@@ -294,7 +284,7 @@ def test_direct_answer_request_suppresses_question_exercise_and_plan() -> None:
     assert decision.should_end_with_question is False
     assert decision.should_generate_exercise is False
     assert decision.should_produce_plan_artifact is False
-    assert "direct_answer_override" in decision.reason
+    assert "direct answer" in decision.reason.lower()
 
 
 def test_central_decision_direct_answer_has_no_formal_actions() -> None:

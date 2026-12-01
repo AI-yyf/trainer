@@ -1185,6 +1185,7 @@ test('searchResourcesCommand ignores legacy rerank flags and keeps real filters'
     body: {
       session_id: 'session-1',
       workspace_id: 'F:\\trainer\\workspace-a',
+      workspace_only: false,
       query: 'coach reply',
       top_k: 7,
       project_scope: 'workspace-a',
@@ -1225,6 +1226,7 @@ test('searchResourcesCommand applies the trusted mode as indexed and trusted FTS
   assert.deepEqual(context.__requests[0].body, {
     session_id: 'session-1',
     workspace_id: 'F:\\trainer\\workspace-a',
+    workspace_only: false,
     query: 'notes',
     trust_state: 'trusted',
     index_state: 'indexed',
@@ -2173,16 +2175,16 @@ test('chooseManagedDataFolderCommand restarts the backend and reinitializes the 
       },
     },
   ]);
-  assert.deepEqual(context.__gets, [
-    {
-      port: 34891,
-      requestPath: '/memory/summary?workspace_id=F%3A%5Ctrainer%5Cworkspace-a&session_id=session-restarted',
-    },
-    {
-      port: 34891,
-      requestPath: '/resource/trash?workspace_id=F%3A%5Ctrainer%5Cworkspace-a',
-    },
-  ]);
+  const getPaths = context.__gets.map((entry) => entry.requestPath);
+  assert.ok(
+    getPaths.includes('/memory/summary?workspace_id=F%3A%5Ctrainer%5Cworkspace-a&session_id=session-restarted'),
+  );
+  assert.ok(getPaths.includes('/user/profile'));
+  assert.ok(getPaths.includes('/user/memory'));
+  assert.ok(getPaths.includes('/user/identity-files?include_content=true'));
+  assert.ok(getPaths.includes('/user/capability'));
+  assert.ok(getPaths.includes('/resource/trash?workspace_id=F%3A%5Ctrainer%5Cworkspace-a'));
+  assert.ok(context.__gets.every((entry) => entry.port === 34891));
 });
 
 function setResourceAdmission(context, status) {
@@ -2321,11 +2323,35 @@ test('browse and ignored admissions keep resource search available as a read-onl
         body: {
           session_id: 'session-1',
           workspace_id: 'F:\\trainer\\workspace-a',
+          workspace_only: false,
           query: 'notes',
         },
       },
     ]);
   }
+});
+
+test('searchResourcesCommand scopes to workspace_only and project_id when projectOnly is enabled', async () => {
+  const vscodeMock = {};
+  const { searchResourcesCommand } = loadWithVscodeMock(resourceCommandsModulePath, vscodeMock);
+  const context = createContext();
+  context.sidecarClient.postJson = async (port, requestPath, body) => {
+    context.__requests.push({ port, requestPath, body });
+    return {
+      workspace_id: 'F:\\trainer\\workspace-a',
+      query: body.query,
+      total: 0,
+      ranking_strategy: 'lexical_first',
+      filters: {},
+      hits: [],
+    };
+  };
+
+  const result = await searchResourcesCommand(context, { query: 'notes', projectOnly: true });
+
+  assert.equal(result.ok, true);
+  assert.equal(context.__requests[0].body.workspace_only, true);
+  assert.equal(context.__requests[0].body.project_id, 'F:\\trainer\\workspace-a');
 });
 
 test('openResourceCommand keeps legacy external-open requests in VS Code', async () => {

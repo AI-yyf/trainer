@@ -181,24 +181,25 @@ def test_the_cue_stays_absent_without_a_matching_diagnostic(tmp_path: Path) -> N
 
 
 def test_the_prompt_carries_the_cue_in_the_minimal_tier_and_direct_mode_drops_it(tmp_path: Path) -> None:
-    from app.llm.prompt_domains.scenario_and_context_blocks import build_coaching_system_prompt
+    from app.llm.prompt_domains.scenario_and_context_blocks import build_coaching_messages
 
     hint = {"diagnostic_weakness_hint": {"concept": "idempotency", "diagnostic": DIAGNOSTIC}}
     for tier in ("minimal", "full"):
-        prompt = build_coaching_system_prompt(
+        messages = build_coaching_messages(
             UserProfile(),
-            "zh-CN",
-            message="然后呢？",
+            "然后呢？",
+            response_language="zh-CN",
             coach_context=dict(hint, context_tier=tier),
         )
-        assert "## Weakness Recall Cue" in prompt, tier
-        assert "idempotency" in prompt, tier
+        assert "overlaps previously noted gap" in messages[-1]["content"], tier
+        assert "idempotency" in messages[-1]["content"], tier
+        assert "overlaps previously noted gap" not in messages[0]["content"], tier
 
-    direct = build_coaching_system_prompt(
+    direct_messages = build_coaching_messages(
         UserProfile(),
-        "zh-CN",
+        "然后呢？",
+        response_language="zh-CN",
         answer_mode="direct",
-        message="然后呢？",
         coach_context=dict(hint, context_tier="minimal"),
     )
-    assert "## Weakness Recall Cue" not in direct
+    assert "overlaps previously noted gap" not in direct_messages[-1]["content"]

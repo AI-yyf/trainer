@@ -77,6 +77,7 @@ const SUPPORTED_COMMAND_IDS = new Set([
   'trainer.session.activateSession',
   'trainer.session.select',
   'trainer.goal.control',
+  'trainer.memory.refresh',
   'trainer.resource.search',
   'trainer.resource.upload',
   'trainer.resource.saveResearchBrief',
@@ -92,6 +93,14 @@ const SUPPORTED_COMMAND_IDS = new Set([
   'trainer.browserCapture.captureActiveTab',
   'trainer.browserCapture.status',
   'trainer.config.openWorkspace',
+  'trainer.user.profile.save',
+  'trainer.user.skills.save',
+  'trainer.user.memory.create',
+  'trainer.user.memory.update',
+  'trainer.user.memory.confirm',
+  'trainer.user.memory.delete',
+  'trainer.user.identity.refresh',
+  'trainer.user.soul.save',
 ]);
 const SUPPORTED_COMMAND_PREFIXES = [
   'trainer.training.',
@@ -231,10 +240,15 @@ test('a training/evidence command with no browser lane is acknowledged ok:false 
     assert.notEqual(ack.payload.message, 'Not connected', 'an unimplemented command is a different failure from being offline');
     messages.add(ack.payload.message);
     assert.equal(trainingLaneFetchesBefore(harness, ack).length, 0, `${commandId} must not be sent to the sidecar`);
-    assert.equal(
-      harness.events.filter((event) => event.kind === 'fetch').length,
-      1,
-      `${commandId} must cause no sidecar call beyond the initial bootstrap`,
+    const bootstrapUrls = harness.events
+      .filter((event) => event.kind === 'fetch')
+      .map((event) => event.url);
+    assert.ok(bootstrapUrls.some((url) => url.includes('/browser/chat/user/profile')));
+    assert.ok(
+      bootstrapUrls.every(
+        (url) => !url.includes('/browser/chat/training/'),
+      ),
+      `${commandId} must cause no training sidecar call beyond initial bootstrap + user hydration`,
     );
   }
 
@@ -384,7 +398,6 @@ test('a command/execute without a usable command id is answered, not lost to a c
 test('an action with no side panel handler fails out loud while receipts and diagnostics stay unanswered', async () => {
   const harness = await createHarness();
   const requests = [
-    'settings/saveCoach',
     'plan/generate',
     'plan/freeze',
     'task/specify',
@@ -540,4 +553,52 @@ test('zh-CN side panel emits localized VS Code guidance without leaking internal
   assert.equal(status.payload.tone, 'error');
   assert.match(status.payload.message, /VS Code/);
   assert.ok(!status.payload.message.includes('plan/generate'));
+});
+
+test('side panel settings/saveCoach updates /browser/chat/user/profile and fails honestly if profile save fails', async () => {
+  const seenCalls = [];
+  let profileOk = true;
+  const harness = await createHarness({
+    respond: (url) => {
+      seenCalls.push(url);
+      if (url.endsWith('/browser/chat/user/profile') && !profileOk) {
+        return jsonResponse(500, { detail: 'profile backend failure' });
+      }
+      if (url.endsWith('/browser/chat/user/profile')) {
+        return jsonResponse(200, { profile: { ownerId: 'local-trainer', teachingStyle: 'hands-on' } });
+      }
+      if (url.endsWith('/browser/chat/memory/settings')) {
+        return jsonResponse(200, { memory: { workspace: { teaching_style: 'hands-on' } } });
+      }
+      return jsonResponse(200, {});
+    },
+  });
+  await connect(harness);
+
+  const okStatus = nextMessage(
+    harness.transport,
+    (message) => message.type === 'operation/status' && message.payload.tone === 'success',
+    'settings save success',
+  );
+  harness.transport.postMessage({
+    type: 'settings/saveCoach',
+    payload: { teachingStyle: 'hands-on', responseLanguage: 'zh-CN' },
+  });
+  const okReply = await okStatus;
+  assert.equal(okReply.payload.message, 'OK');
+  assert.ok(seenCalls.some((url) => url.endsWith('/browser/chat/user/profile')));
+  assert.ok(seenCalls.some((url) => url.endsWith('/browser/chat/memory/settings')));
+
+  profileOk = false;
+  const errStatus = nextMessage(
+    harness.transport,
+    (message) => message.type === 'operation/status' && message.payload.tone === 'error',
+    'settings save error',
+  );
+  harness.transport.postMessage({
+    type: 'settings/saveCoach',
+    payload: { teachingStyle: 'socratic' },
+  });
+  const errReply = await errStatus;
+  assert.match(errReply.payload.message, /profile|Failed/i);
 });

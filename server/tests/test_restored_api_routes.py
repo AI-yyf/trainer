@@ -50,7 +50,6 @@ from app.llm.agent_loop import (
     _visible_coach_finalize_reply,
     run_with_scripted_responses,
 )
-from app.llm.coaching_first_turn import _resolve_first_turn_guided_lane
 from app.llm.prompts import infer_coaching_scenario
 from app.llm.provider.capability import (
     _allows_keyless_local_provider,
@@ -1161,10 +1160,6 @@ def test_late_attestation_for_old_card_keeps_current_selection(tmp_path: Path) -
 def test_data_containers_do_not_become_remote_workspace_coaching(message: str) -> None:
     scenario = infer_coaching_scenario(message, default="general")
     assert scenario != "remote_workspace"
-    assert _resolve_first_turn_guided_lane(
-        scenario=scenario, learner_message=message,
-        reply="先验证容器里的对象仍然能修改，然后带回运行结果。",
-    ) != "remote_workspace"
 
 
 @pytest.mark.parametrize("message", [
@@ -1177,31 +1172,21 @@ def test_actual_remote_development_requests_keep_remote_lane(message: str) -> No
 
 
 def test_concrete_reply_is_not_reframed_by_an_incidental_remote_word() -> None:
-    from app.llm.coaching_first_turn import _compact_first_turn_reply
+    from app.core.models import UserProfile
+    from app.llm.provider_service import ProviderService
 
     reply = (
         "The failing test is in auth.ts. Check the SSH key path in ~/.ssh, then rerun npm test."
     )
-    compacted = _compact_first_turn_reply(
+    processed = ProviderService(api_key="sk-test")._postprocess_coaching_reply(
         reply,
-        chinese=False,
-        scenario="general",
-        learner_message="Why does the login test fail?",
+        profile=UserProfile(),
+        message="Why does the login test fail?",
+        response_language="en-US",
+        coach_context={"scenario": "general"},
     )
-    assert "remote lane" not in compacted.lower()
-    assert "auth.ts" in compacted
-
-
-def test_explicit_remote_scenario_still_announces_the_lane() -> None:
-    from app.llm.coaching_first_turn import _compact_first_turn_reply
-
-    compacted = _compact_first_turn_reply(
-        "Let's verify the workspace boundary first.",
-        chinese=False,
-        scenario="remote_workspace",
-        learner_message="I am on Remote SSH and the file is missing.",
-    )
-    assert "remote lane" in compacted.lower()
+    assert "remote lane" not in processed.lower()
+    assert processed == reply
 
 
 # ---------------------------------------------------------------------------

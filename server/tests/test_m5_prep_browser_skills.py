@@ -26,9 +26,6 @@ from app.core.models import (
     UserProfile,
 )
 from app.core.settings import AppSettings
-from app.llm.prompt_domains.scenario_and_context_blocks import (
-    build_coaching_system_prompt,
-)
 from app.llm.provider_service import ProviderService
 from app.llm.tool_handlers.workspace_memory_and_plan import _handle_invoke_skill
 from app.llm.tools import ToolContext
@@ -151,14 +148,17 @@ def test_prepared_brief_feeds_coach_context_and_resource_provenance(
         assert prepared[0]["title"] == "Attention Variance Brief"
         assert prepared[0]["provenance"] == "trainer_brief"
 
-        prompt_block = build_coaching_system_prompt(
+        from app.llm.prompts import build_coaching_messages
+
+        messages = build_coaching_messages(
             UserProfile(target_project="Paper"),
+            "按刚才的备课讲稿继续讲",
             response_language="zh",
-            message="按刚才的备课讲稿继续讲",
             coach_context=ctx,
         )
-        assert "Prepared Lesson Briefs (trainer_brief)" in prompt_block
-        assert "Attention Variance Brief" in prompt_block
+        assert "## Prepared Lesson Briefs" in messages[-1]["content"]
+        assert "Attention Variance Brief" in messages[-1]["content"]
+        assert "Attention Variance Brief" not in messages[0]["content"]
 
 
 def test_browser_auto_pair_follows_host_focus_and_chat_events_stream(

@@ -55,7 +55,6 @@ from app.llm.harness import tool_output_limit
 from app.llm.provider_service import _agent_loop_max_steps
 from app.main import create_app
 from app.network_fetch import ControlledFetchResponse
-from app.pedagogy import PedagogyService
 from app.resources.asset_governance import (
     AssetGovernanceDisposition,
     AssetGovernanceOperation,
@@ -327,11 +326,15 @@ def test_url_index_persists_governance_without_bypassing_controlled_provenance(t
     assert "commercial_reuse_eligible" in promoted_reference["quality_flags"]
     assert "controlled_source" in promoted_reference["quality_flags"]
 
-    _, decision, artifacts = PedagogyService().analyze_turn(
-        request=TurnRequest(
-            message="Find a public project source for source governance practice.",
-            focus_area="source governance",
-        ),
+    from app.pedagogy.project_source_scout import ProjectSourceScoutService
+
+    scout_req = TurnRequest(
+        message="Find a public project source for source governance practice.",
+        focus_area="source governance",
+    )
+    suggestions = ProjectSourceScoutService().suggest_sources(
+        request=scout_req,
+        focus_area="source governance",
         profile=UserProfile(
             long_term_goal="Practice safe source reuse",
             weekly_hours=4,
@@ -341,9 +344,8 @@ def test_url_index_persists_governance_without_bypassing_controlled_provenance(t
         memory_snapshot=MemorySnapshot(),
         external_references=merged_references,
     )
-    assert decision.scenario == "project_sourcing"
     source_suggestion = next(
-        item for item in artifacts.project_sources if item.source_url == promoted_reference["source"]
+        item for item in suggestions if item.source_url == promoted_reference["source"]
     )
     assert "commercial_reuse_eligible" in source_suggestion.quality_flags
     assert "controlled_source" in source_suggestion.quality_flags

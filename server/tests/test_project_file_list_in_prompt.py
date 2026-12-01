@@ -34,14 +34,14 @@ def snapshot(paths: list[str]) -> dict[str, Any]:
     }
 
 
-def system_message(
+def user_turn_tail(
     language: str,
     message: str,
     coach_context: dict[str, Any],
     *,
     agent_loop_enabled: bool = False,
-) -> str:
-    """The system message of a real turn: the product builds it through build_coaching_messages."""
+) -> tuple[str, str]:
+    """Return (system_prompt, trailing_user_message) built through build_coaching_messages."""
     messages = build_coaching_messages(
         PROFILE,
         message,
@@ -51,23 +51,24 @@ def system_message(
         coach_context=coach_context,
         agent_loop_enabled=agent_loop_enabled,
     )
-    return str(messages[0]["content"])
+    return str(messages[0]["content"]), str(messages[-1]["content"])
 
 
 def test_the_project_file_names_are_in_the_turn_context() -> None:
-    prompt = system_message(
+    system_prompt, tail = user_turn_tail(
         "zh-CN",
         "讲解一下这个项目",
         {"workspace_file_snapshot": snapshot(["app.py", "src/payments.py", "README.md"])},
         agent_loop_enabled=True,
     )
 
-    assert "Project files" in prompt
-    listed = prompt[prompt.index("Project files"):]
+    assert "Project files" not in system_prompt
+    assert "Project files" in tail
+    listed = tail[tail.index("Project files"):]
     assert "- app.py" in listed and "- src/payments.py" in listed and "- README.md" in listed
     assert "do not call `project_read` with action `list` again" in listed
     # Names only: file bodies stay with the tool.
-    assert "secret body" not in prompt
+    assert "secret body" not in tail
 
 
 def test_the_open_file_is_marked_as_already_in_the_prompt() -> None:
@@ -84,11 +85,12 @@ def test_the_open_file_is_marked_as_already_in_the_prompt() -> None:
         answer_mode="guided",
         coach_context={"workspace_file_snapshot": snapshot(["/repo/app.py", "payments.py"])},
     )
-    listed = str(messages[0]["content"])
+    listed = str(messages[-1]["content"])
     listed = listed[listed.index("Project files"):]
 
     assert "- /repo/app.py — its content (the lines shown above) and its diagnostics are already in your context" in listed
     assert "\n- payments.py\n" in listed
+    assert "Project files" not in str(messages[0]["content"])
     # The same file under a relative snapshot path is recognised too.
     messages = build_coaching_messages(
         PROFILE,
@@ -98,25 +100,25 @@ def test_the_open_file_is_marked_as_already_in_the_prompt() -> None:
         answer_mode="guided",
         coach_context={"workspace_file_snapshot": snapshot(["app.py", "src/app.py"])},
     )
-    listed = str(messages[0]["content"])
+    listed = str(messages[-1]["content"])
     assert "- src/app.py — its content (the lines shown above) and its diagnostics are already in your context" in listed
     assert "\n- app.py\n" in listed or listed.endswith("\n- app.py")
 
 
 def test_without_a_snapshot_nothing_is_added() -> None:
-    assert "Project files" not in system_message("zh-CN", "hi", {})
-    assert "Project files" not in system_message(
+    assert "Project files" not in user_turn_tail("zh-CN", "hi", {})[1]
+    assert "Project files" not in user_turn_tail(
         "zh-CN", "hi", {"workspace_file_snapshot": snapshot([])}
-    )
-    assert "Project files" not in system_message(
+    )[1]
+    assert "Project files" not in user_turn_tail(
         "zh-CN", "hi", {"workspace_file_snapshot": {"files": "not a list"}}
-    )
+    )[1]
 
 
 def test_a_long_project_is_cut_and_says_so() -> None:
     paths = [f"pkg/mod_{i:03d}.py" for i in range(PROJECT_FILES_SHOWN_LIMIT + 12)]
-    prompt = system_message("en-US", "what is in here", {"workspace_file_snapshot": snapshot(paths)})
-    listed = prompt[prompt.index("Project files"):]
+    _system_prompt, tail = user_turn_tail("en-US", "what is in here", {"workspace_file_snapshot": snapshot(paths)})
+    listed = tail[tail.index("Project files"):]
 
     assert listed.count("\n- pkg/mod_") == PROJECT_FILES_SHOWN_LIMIT
     assert f"and {12} more" in listed
@@ -124,15 +126,15 @@ def test_a_long_project_is_cut_and_says_so() -> None:
 
 
 def test_a_short_follow_up_turn_still_sees_the_file_names() -> None:
-    prompt = system_message(
+    system_prompt, tail = user_turn_tail(
         "zh-CN",
         "然后呢？",
         {"context_tier": "minimal", "workspace_file_snapshot": snapshot(["app.py", "payments.py"])},
     )
 
-    assert "- payments.py" in prompt[prompt.index("Project files"):]
-    # The invariant part still comes first; the list is turn-scoped material.
-    assert prompt.index("## Learner Profile") < prompt.index("Project files")
+    assert "- payments.py" in tail[tail.index("Project files"):]
+    assert "## Learner Profile" in system_prompt
+    assert "Project files" not in system_prompt
 
 
 def test_the_tool_instructions_point_at_the_list() -> None:

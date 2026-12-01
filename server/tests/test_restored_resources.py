@@ -36,7 +36,7 @@ from pydantic import ValidationError
 from app.core.event_ledger import EventLedgerService
 from app.core.models import SessionMessageRequest, UserProfile
 from app.core.settings import AppSettings
-from app.llm.prompts import build_coaching_messages, build_coaching_system_prompt
+from app.llm.prompts import build_coaching_messages
 from app.llm.provider_service import ProviderService
 from app.llm.tools import ToolContext, build_default_tool_registry
 from app.main import create_app
@@ -884,9 +884,11 @@ def test_single_source_practice_keeps_both_cases_and_removes_the_models_drill() 
 
 
 def test_resource_composer_prompt_is_advisory_and_keeps_governance_explicit() -> None:
-    prompt = build_coaching_system_prompt(
+    from app.llm.prompts import build_coaching_messages
+
+    messages = build_coaching_messages(
         UserProfile(long_term_goal="Learn resource-grounded coaching"),
-        message="Help me decide what to do with this source.",
+        "Help me decide what to do with this source.",
         coach_context={
             "active_view": "resources",
             "resource_composer_intent": {
@@ -895,16 +897,18 @@ def test_resource_composer_prompt_is_advisory_and_keeps_governance_explicit() ->
             },
         },
     )
+    tail = messages[-1]["content"]
 
-    assert "Resource task: derive one or two grounded learning-card candidates" in prompt
-    assert "never authorizes writing the learner's project" in prompt
-    assert "Managed sandbox library tools may still list, edit, and index" in prompt
-    assert "Do not mention internal routing, metadata, or UI controls" in prompt
-    assert "Formal Plan changes still require the explicit formal-plan mutation path" in prompt
+    assert "Focus this Resources turn on: derive one or two grounded learning-card candidates" in tail
+    assert "never authorizes writing the learner's project" in tail
+    assert "Managed sandbox library tools may still list, edit, and index" in tail
+    assert "Do not mention internal routing, metadata, or UI controls" in tail
+    assert "Formal Plan changes still require the explicit formal-plan mutation path" in tail
     assert (
         "Do not create or activate a Training card solely because this Resources action was selected"
-        in prompt
+        in tail
     )
+    assert "Resource Task Boundary" not in messages[0]["content"]
 
 
 # ---------------------------------------------------------------------------

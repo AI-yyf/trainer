@@ -93,20 +93,31 @@ const HEALTHY = {
 /** Each launch takes the next candidate in `launches` (the last one repeats). */
 async function prepareLaunches(manager, launches) {
   const port = await reserveFreePort();
-  manager.resolveLaunchPort = async () => port;
-  let attempt = 0;
-  manager.buildLaunchCandidates = () => [launches[Math.min(attempt++, launches.length - 1)]];
+  let attempt = -1;
+  manager.resolveLaunchPort = async () => {
+    attempt += 1;
+    return port;
+  };
+  manager.buildLaunchCandidates = () => {
+    const index = Math.max(0, attempt);
+    return [launches[Math.min(index, launches.length - 1)]];
+  };
   return port;
 }
 
 const withTempRoot = async (run) => {
   const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'trainer-sidecar-switch-'));
   const manager = createManager(tempRoot);
+  let disposed = false;
+  const origProbe = manager.client.probeHealth.bind(manager.client);
+  manager.client.probeHealth = async (port) => (disposed ? true : origProbe(port));
   try {
     return await run(manager);
   } finally {
+    await manager.stop();
+    disposed = true;
     manager.dispose();
-    await delay(200);
+    await delay(150);
     fs.rmSync(tempRoot, { recursive: true, force: true });
   }
 };
@@ -161,12 +172,13 @@ test('a request that needs the sidecar waits for a managed-data switch and then 
 test('without a switch a stopped launch is not retried behind the caller\'s back', async () => {
   await withTempRoot(async (manager) => {
     const { SidecarStartInterruptedError } = require(modulePath);
+    const port = await reserveFreePort();
     let starts = 0;
-    manager.resolveLaunchPort = async () => reserveFreePort();
-    manager.buildLaunchCandidates = () => {
+    manager.resolveLaunchPort = async () => {
       starts += 1;
-      return [SILENT];
+      return port;
     };
+    manager.buildLaunchCandidates = () => [SILENT];
 
     const pending = manager.ensureRunning();
     await delay(500);

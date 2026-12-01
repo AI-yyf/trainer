@@ -797,7 +797,9 @@ def test_resource_delete_requires_trash_for_active_workspace_artifacts(tmp_path:
     assert "trash" in str(exc_info.value).lower()
 
 
-def test_workspace_scoped_search_indexes_use_distinct_fallback_paths(tmp_path: Path) -> None:
+def test_library_search_index_unifies_across_workspaces_and_supports_filters(tmp_path: Path) -> None:
+    from app.resources.search import SearchFilters
+
     repository = TrainerRepository(tmp_path / "db.sqlite3")
     resource_service = ResourceService(
         repository=repository,
@@ -809,9 +811,11 @@ def test_workspace_scoped_search_indexes_use_distinct_fallback_paths(tmp_path: P
     first_index.index_document(
         path="/workspace-a/notes.md",
         title="Workspace A",
-        content="workspace a only",
+        content="workspace a unique search token",
         resource_id="resource-a",
         metadata={
+            "workspace_id": "workspace-a",
+            "project_id": "workspace-a",
             "project_scope": "workspace-a",
             "source_type": "local:markdown",
             "file_type": "markdown",
@@ -830,11 +834,12 @@ def test_workspace_scoped_search_indexes_use_distinct_fallback_paths(tmp_path: P
     second_index = resource_service._search_index_for_workspace("workspace-b")
 
     assert first_index is resource_service._search_index_for_workspace("workspace-a")
-    assert first_index is not second_index
+    assert first_index is second_index
     assert first_index.document_count() == 1
-    assert second_index.document_count() == 0
-    assert (tmp_path / "search-indexes" / "workspace-a" / "index.sqlite3").exists()
-    assert (tmp_path / "search-indexes" / "workspace-b" / "index.sqlite3").exists()
+    assert len(second_index.search("unique search token").results) == 1
+    assert second_index.search("unique search token", filters=SearchFilters(workspace_id="workspace-b")).results == []
+    assert (tmp_path / "search-indexes" / "library" / "index.sqlite3").exists()
+    assert not (tmp_path / "search-indexes" / "workspace-a" / "index.sqlite3").exists()
     assert not (tmp_path / "trainer-search.db").exists()
 
 

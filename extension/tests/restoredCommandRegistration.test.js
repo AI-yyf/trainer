@@ -228,8 +228,14 @@ test('registerCommands wires internal recovery and training compatibility comman
   assert.ok(vscodeMock.__registeredCommandIds.includes(COMMAND_IDS.refreshProviderProfiles));
   assert.ok(vscodeMock.__registeredCommandIds.includes(COMMAND_IDS.refreshSandbox));
   assert.ok(vscodeMock.__registeredCommandIds.includes(COMMAND_IDS.refreshResourceTrash));
-  assert.ok(vscodeMock.__registeredCommandIds.includes(COMMAND_IDS.grantMemoryShare));
-  assert.ok(vscodeMock.__registeredCommandIds.includes(COMMAND_IDS.revokeMemoryShare));
+  assert.ok(vscodeMock.__registeredCommandIds.includes(COMMAND_IDS.userProfileSave));
+  assert.ok(vscodeMock.__registeredCommandIds.includes(COMMAND_IDS.userSkillsSave));
+  assert.ok(vscodeMock.__registeredCommandIds.includes(COMMAND_IDS.userMemoryCreate));
+  assert.ok(vscodeMock.__registeredCommandIds.includes(COMMAND_IDS.userMemoryUpdate));
+  assert.ok(vscodeMock.__registeredCommandIds.includes(COMMAND_IDS.userMemoryConfirm));
+  assert.ok(vscodeMock.__registeredCommandIds.includes(COMMAND_IDS.userMemoryDelete));
+  assert.ok(vscodeMock.__registeredCommandIds.includes(COMMAND_IDS.userIdentityRefresh));
+  assert.ok(vscodeMock.__registeredCommandIds.includes(COMMAND_IDS.userSoulSave));
   assert.ok(vscodeMock.__registeredCommandIds.includes(COMMAND_IDS.chooseSandboxRoot));
   assert.ok(vscodeMock.__registeredCommandIds.includes(COMMAND_IDS.resetSandboxRoot));
   assert.ok(vscodeMock.__registeredCommandIds.includes(COMMAND_IDS.chooseManagedDataFolder));

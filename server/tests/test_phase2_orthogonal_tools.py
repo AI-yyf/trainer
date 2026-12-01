@@ -13,7 +13,6 @@ from app.llm.agent_loop import AgentProvider, CoachAgentLoop
 from app.llm.agent_tool_context import _build_agent_tool_context_extra
 from app.llm.coaching_replies import enforce_truthful_saved_note_path
 from app.llm.harness import sandbox_operation_key, tool_output_limit, tools_are_read_only
-from app.llm.prompts import build_coaching_system_prompt
 from app.llm.resource_message_parts import build_resource_display_parts
 from app.llm.tool_primitives import (
     ORTHOGONAL_PRIMITIVE_NAMES,
@@ -220,12 +219,15 @@ def test_prompts_and_harness_have_zero_legacy_tool_disconnects() -> None:
         teaching_style="guided",
         answer_policy="guided",
     )
-    plan_prompt = build_coaching_system_prompt(
+    from app.llm.prompts import build_coaching_messages
+
+    plan_messages = build_coaching_messages(
         profile,
         message="请先搜索我的资料库，再制定并保存正式计划",
         coach_context={"active_view": "plan", "formal_plan_mutation": True, "scenario": "plan"},
         agent_loop_enabled=True,
     )
+    plan_prompt = f"{plan_messages[0]['content']}\n\n{plan_messages[-1]['content']}"
     assert "learning_action(action='save_formal_plan'" in plan_prompt
     assert "web_fetch(action='learning_materials'" in plan_prompt
     assert "web_fetch(action='assess_evidence'" in plan_prompt
@@ -233,14 +235,16 @@ def test_prompts_and_harness_have_zero_legacy_tool_disconnects() -> None:
     assert "Call `search_resources`" not in plan_prompt
     assert "Call `save_formal_plan`" not in plan_prompt
 
-    training_prompt = build_coaching_system_prompt(
+    training_messages = build_coaching_messages(
         profile,
         message="请把这份推导整理一份讲稿并保存到资料库",
         coach_context={"active_view": "training", "scenario": "practice"},
         agent_loop_enabled=True,
     )
+    training_prompt = f"{training_messages[0]['content']}\n\n{training_messages[-1]['content']}"
     assert "project_verify(action='verify_practice'" in training_prompt
-    assert "library_write(action='save_lecture_note'" in training_prompt
+    assert "save_lecture_note" in training_prompt
+    assert "library_write(" in training_prompt
     assert "verify_practice_current_file" not in training_prompt
 
     assert tool_output_limit("project_read") == 100_000
