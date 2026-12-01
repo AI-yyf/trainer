@@ -1274,22 +1274,30 @@ class ResourceService(
         *,
         top_k: int = 10,
         project_scope: str | None = None,
+        project_id: str | None = None,
+        workspace_only: bool = False,
         trust_state: str | None = None,
         file_type: str | None = None,
         source_type: str | None = None,
         kind: str | None = None,
         index_state: str | None = None,
     ) -> SearchResponse:
+        effective_workspace_id = (
+            workspace_id if (workspace_only and not project_scope) else None
+        )
         filters = SearchFilters(
-            project_scope=project_scope or workspace_id,
+            project_scope=project_scope,
+            workspace_id=effective_workspace_id,
+            project_id=project_id,
             trust_state=trust_state,
             file_type=file_type,
             source_type=source_type,
             kind=kind,
             index_state=index_state,
         )
+        scope_cache_tag = effective_workspace_id or "__library__"
         cache_key = (
-            str(workspace_id),
+            scope_cache_tag,
             query.strip().casefold(),
             max(1, min(top_k, 50)),
             tuple(sorted((k, v) for k, v in asdict(filters).items() if v)),
@@ -1320,7 +1328,7 @@ class ResourceService(
         materialised under instead of the folder the learner knows.
         """
 
-        by_id = {str(record.id): record for record in self.repository.list_resources(workspace_id)}
+        by_id = {str(record.id): record for record in self.repository.list_all_resources()}
         for hit in response.results:
             record = by_id.get(str(hit.resource_id))
             if record is None:
@@ -1340,9 +1348,19 @@ class ResourceService(
         agents can still read the library after a sidecar restart.
         """
 
-        record = self._require_workspace_resource(workspace_id, resource_id)
+        record = (
+            self.repository.get_resource(workspace_id, resource_id)
+            or self.repository.get_resource_by_id(resource_id)
+        )
+        if record is None:
+            raise KeyError(f"Unknown resource_id: {resource_id}")
+        meta = self._search_index(workspace_id).document_metadata(record.id)
+        target_workspace = (
+            str(meta.get("workspace_id") or meta.get("project_scope") or "").strip()
+            or workspace_id
+        )
         path = self._resolve_canonical_markdown_file(
-            workspace_id,
+            target_workspace,
             record.canonical_markdown_path,
         )
         if path is not None:
@@ -1429,12 +1447,8 @@ class ResourceService(
 
     def invalidate_search_cache(self, workspace_id: str | None = None) -> None:
         """Drop cached search responses after the corpus changes (P1 检索复用)."""
-        if workspace_id is None:
-            self._search_cache.clear()
-            return
-        prefix = str(workspace_id)
-        for key in [k for k in self._search_cache if k[0] == prefix]:
-            self._search_cache.pop(key, None)
+        del workspace_id
+        self._search_cache.clear()
 
     def _enrich_search_locations(
         self,
@@ -1496,8 +1510,9 @@ class ResourceService(
             indexed_version = str(hit.version_id or "").strip()
             if not indexed_version:
                 continue
+            hit_workspace = str(hit.workspace_id or hit.project_scope or workspace_id).strip() or workspace_id
             try:
-                current = self.version_store.current_version(workspace_id, hit.resource_id) or {}
+                current = self.version_store.current_version(hit_workspace, hit.resource_id) or {}
             except Exception as exc:
                 logger.debug("Failed to fetch current version for resource %s: %s", hit.resource_id, exc)
                 current = {}

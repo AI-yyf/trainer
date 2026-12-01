@@ -12,6 +12,10 @@ _last_utc_now: datetime | None = None
 _last_test_now_env: str | None = None
 
 
+def _contains_chinese(value: str) -> bool:
+    return any("\u4e00" <= char <= "\u9fff" for char in value)
+
+
 def utc_now() -> datetime:
     # Records written within the same clock tick share a timestamp and would
     # fall back to insertion order when sorted by updated_at. Keep the clock

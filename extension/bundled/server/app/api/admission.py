@@ -49,8 +49,62 @@ BROWSE_SAFE_POST_PATHS = frozenset(
         "/provider/test",
         "/provider/models",
         "/resource/search",
+        "/browser/chat/resource/search",
+        # Owner-global user identity, profile, memory, SOUL, and global custom skills.
+        "/user/profile",
+        "/user/skills",
+        "/user/memory",
+        "/user/soul",
+        "/user/identity-files",
+        "/user/capability",
+        "/browser/chat/user/profile",
+        "/browser/chat/user/skills",
+        "/browser/chat/user/memory",
+        "/browser/chat/user/soul",
+        "/browser/chat/user/identity-files",
+        "/browser/chat/user/capability",
+        "/memory/global",
+        "/memory/settings",
+        "/memory/profile",
+        "/browser/chat/memory/global",
+        "/browser/chat/memory/settings",
+        # Ephemeral chat/stream controls that never write project plans, cards, or <ProjectRoot>.
+        "/stream/cancel",
+        "/session/steer",
+        "/browser/chat/steer",
     }
 )
+
+BROWSE_SAFE_PREFIXES = (
+    "/user/memory/",
+    "/user/skills/",
+    "/browser/chat/user/memory/",
+    "/browser/chat/user/skills/",
+)
+
+BROWSE_SESSION_CONTROL_PATHS = frozenset(
+    {
+        "/session/start",
+        "/session/activate",
+        "/session/fork",
+        "/browser/chat/session/new",
+        "/browser/chat/session/select",
+        "/browser/chat/session/fork",
+    }
+)
+
+BROWSE_CHAT_MESSAGE_PATHS = frozenset(
+    {
+        "/session/message",
+        "/session/message/stream",
+        "/turn",
+        "/turn/stream",
+        "/browser/chat/message",
+        "/browser/chat/message/stream",
+    }
+)
+
+BROWSE_CHAT_TURN_PATHS = BROWSE_SESSION_CONTROL_PATHS | BROWSE_CHAT_MESSAGE_PATHS
 
 # The active-card selector writes the chosen routing back to structured
 # memory, despite using GET for the transport.
@@ -114,14 +168,82 @@ async def request_admission_mode(request: Request) -> str | None:
     return modes[0] if modes else None
 
 
-def request_would_persist_browse_state(method: str, path: str) -> bool:
+def _normalize_admission_path(path: str) -> str:
+    stripped = str(path or "").strip()
+    if not stripped or stripped == "/":
+        return "/"
+    return stripped.rstrip("/") or "/"
+
+
+def _is_browse_safe_path(normalized_path: str) -> bool:
+    if normalized_path in BROWSE_SAFE_POST_PATHS:
+        return True
+    return any(
+        normalized_path.startswith(prefix) and len(normalized_path) > len(prefix)
+        for prefix in BROWSE_SAFE_PREFIXES
+    )
+
+
+def _chat_turn_payload_persists_project_state(
+    normalized_path: str,
+    payload: Mapping[str, Any] | None,
+) -> bool:
+    """Keep project plan/card/resource mutations blocked while allowing natural coaching chat."""
+    if payload is None:
+        return True
+    if bool(payload.get("formal_plan_mutation") or payload.get("formalPlanMutation")):
+        return True
+    if bool(payload.get("goal_mode") or payload.get("goalMode")):
+        return True
+    if payload.get("plan_runtime_recovery") or payload.get("planRuntimeRecovery"):
+        return True
+    if bool(
+        payload.get("resource_organization_confirmed")
+        or payload.get("resourceOrganizationConfirmed")
+    ):
+        return True
+    if payload.get("resource_composer_intent") or payload.get("resourceComposerIntent"):
+        return True
+    if normalized_path in BROWSE_SESSION_CONTROL_PATHS:
+        return False
+    raw_intent = payload.get("intent")
+    if raw_intent is not None:
+        normalized_intent = str(raw_intent).strip().lower()
+        if normalized_intent and normalized_intent != "coach":
+            return True
+    return False
+
+
+async def _parse_request_json_mapping(request: Request) -> tuple[bool, Mapping[str, Any] | None]:
+    raw_body = await request.body()
+    if not raw_body or not raw_body.strip():
+        return True, {}
+    try:
+        parsed = json.loads(raw_body)
+    except (ValueError, UnicodeDecodeError):
+        return False, None
+    if isinstance(parsed, Mapping):
+        return True, parsed
+    return False, None
+
+
+def request_would_persist_browse_state(
+    method: str,
+    path: str,
+    payload: Mapping[str, Any] | None = None,
+) -> bool:
     """Whether a read-only request must be rejected before its handler runs."""
 
     normalized_method = method.upper()
+    normalized_path = _normalize_admission_path(path)
     if normalized_method in {"GET", "HEAD", "OPTIONS"}:
-        return path in BROWSE_BLOCKED_READ_PATHS
+        return normalized_path in BROWSE_BLOCKED_READ_PATHS
     if normalized_method in {"POST", "PUT", "PATCH", "DELETE"}:
-        return path not in BROWSE_SAFE_POST_PATHS
+        if _is_browse_safe_path(normalized_path):
+            return False
+        if normalized_method == "POST" and normalized_path in BROWSE_CHAT_TURN_PATHS:
+            return _chat_turn_payload_persists_project_state(normalized_path, payload)
+        return True
     return False
 
 
@@ -131,7 +253,13 @@ async def browse_only_rejection(request: Request) -> Response | None:
     admission_mode = await request_admission_mode(request)
     if admission_mode not in READ_ONLY_ADMISSION_MODES:
         return None
-    if not request_would_persist_browse_state(request.method, request.url.path):
+    normalized_path = _normalize_admission_path(request.url.path)
+    payload: Mapping[str, Any] | None = None
+    if request.method.upper() == "POST" and normalized_path in BROWSE_CHAT_TURN_PATHS:
+        valid_json, parsed_payload = await _parse_request_json_mapping(request)
+        if valid_json:
+            payload = parsed_payload
+    if not request_would_persist_browse_state(request.method, normalized_path, payload):
         return None
     return JSONResponse(
         status_code=409,

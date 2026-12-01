@@ -23,6 +23,7 @@ from ..core.models import (
     utc_now_iso,
 )
 from .repository_assets_and_transfer_mixin import RepositoryAssetsAndTransferMixin
+from .repository_personal_memory_mixin import RepositoryPersonalMemoryMixin
 from .repository_types import (
     _STRUCTURED_ITEM_ID_KEYS as _STRUCTURED_ITEM_ID_KEYS,
 )
@@ -50,9 +51,10 @@ from .repository_types import (
 from .repository_types import (
     _structured_item_identity as _structured_item_identity,
 )
+from .sqlite import open_sqlite_connection
 
 
-class TrainerRepository(RepositoryAssetsAndTransferMixin):
+class TrainerRepository(RepositoryPersonalMemoryMixin, RepositoryAssetsAndTransferMixin):
     @contextmanager
     def immediate_transaction(self):
         """Run multi-table writes in one immediate SQLite transaction."""
@@ -198,21 +200,9 @@ class TrainerRepository(RepositoryAssetsAndTransferMixin):
             self._discard_thread_connection(cached_conn)
 
         self._reap_dead_thread_connections()
-        self.database_path.parent.mkdir(parents=True, exist_ok=True)
         # check_same_thread=False allows deterministic cross-thread close() on shutdown
         # while threading.local() strictly confines active query execution to one thread.
-        connection = sqlite3.connect(self.database_path, timeout=5.0, check_same_thread=False)
-        connection.row_factory = sqlite3.Row
-        connection.execute("PRAGMA busy_timeout = 5000")
-        try:
-            mode_row = connection.execute("PRAGMA journal_mode").fetchone()
-            current_mode = str(mode_row[0]).strip().lower() if mode_row else ""
-            if current_mode not in {"wal", "memory"}:
-                connection.execute("PRAGMA journal_mode = WAL")
-            if current_mode != "memory":
-                connection.execute("PRAGMA synchronous = NORMAL")
-        except sqlite3.OperationalError:
-            pass
+        connection = open_sqlite_connection(self.database_path, check_same_thread=False)
         self._local.connection = connection
         self._local.database_path = target_path
         self._local.depth = 0
@@ -526,10 +516,74 @@ class TrainerRepository(RepositoryAssetsAndTransferMixin):
                 );
                 CREATE INDEX IF NOT EXISTS idx_request_idempotency_workspace_created
                 ON request_idempotency_cache(workspace_id, created_at DESC);
+                CREATE TABLE IF NOT EXISTS global_user_profile (
+                    owner_id TEXT PRIMARY KEY,
+                    name TEXT NOT NULL DEFAULT '',
+                    background TEXT NOT NULL DEFAULT '',
+                    long_term_goals_json TEXT NOT NULL DEFAULT '[]',
+                    weekly_hours INTEGER NOT NULL DEFAULT 4,
+                    teaching_style TEXT NOT NULL DEFAULT 'auto',
+                    answer_policy TEXT NOT NULL DEFAULT 'auto',
+                    response_language TEXT NOT NULL DEFAULT 'auto',
+                    learner_instructions TEXT NOT NULL DEFAULT '',
+                    preferred_libraries_json TEXT NOT NULL DEFAULT '[]',
+                    custom_skills_json TEXT NOT NULL DEFAULT '[]',
+                    created_at TEXT NOT NULL DEFAULT '',
+                    updated_at TEXT NOT NULL DEFAULT '',
+                    FOREIGN KEY(owner_id) REFERENCES local_owners(owner_id) ON DELETE CASCADE
+                );
+                CREATE TABLE IF NOT EXISTS project_profile_override (
+                    workspace_id TEXT PRIMARY KEY,
+                    owner_id TEXT NOT NULL,
+                    payload TEXT NOT NULL,
+                    updated_at TEXT NOT NULL DEFAULT '',
+                    FOREIGN KEY(owner_id) REFERENCES local_owners(owner_id) ON DELETE CASCADE
+                );
+                CREATE INDEX IF NOT EXISTS idx_project_profile_override_owner
+                ON project_profile_override(owner_id, updated_at DESC);
+                CREATE TABLE IF NOT EXISTS personal_memory_items (
+                    id TEXT PRIMARY KEY,
+                    owner_id TEXT NOT NULL,
+                    kind TEXT NOT NULL,
+                    scope TEXT NOT NULL DEFAULT 'global',
+                    title TEXT NOT NULL DEFAULT '',
+                    content TEXT NOT NULL,
+                    evidence_summary TEXT NOT NULL DEFAULT '',
+                    provenance TEXT NOT NULL DEFAULT 'explicit_user',
+                    confidence REAL NOT NULL DEFAULT 1.0,
+                    status TEXT NOT NULL DEFAULT 'active',
+                    superseded_by_id TEXT,
+                    source_workspace_id TEXT NOT NULL DEFAULT '',
+                    source_session_id TEXT NOT NULL DEFAULT '',
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    FOREIGN KEY(owner_id) REFERENCES local_owners(owner_id) ON DELETE CASCADE
+                );
+                CREATE INDEX IF NOT EXISTS idx_personal_memory_owner_status_kind
+                ON personal_memory_items(owner_id, status, kind, updated_at DESC);
+                CREATE INDEX IF NOT EXISTS idx_personal_memory_owner_scope
+                ON personal_memory_items(owner_id, scope, status);
+                CREATE VIRTUAL TABLE IF NOT EXISTS personal_memory_fts
+                USING fts5(
+                    memory_id UNINDEXED,
+                    owner_id UNINDEXED,
+                    title,
+                    content,
+                    evidence_summary,
+                    tokenize='porter unicode61'
+                );
+                CREATE VIRTUAL TABLE IF NOT EXISTS personal_memory_fts_cjk
+                USING fts5(
+                    memory_id UNINDEXED,
+                    owner_id UNINDEXED,
+                    cjk_text,
+                    tokenize='unicode61'
+                );
                 """
             )
             self._migrate_library_asset_schema(connection)
             self._migrate_legacy_workspace_identity(connection)
+            self._migrate_legacy_memory_to_global(connection)
             # Existing databases predate the structured-memory revision.
             self._ensure_column(
                 connection,
@@ -972,6 +1026,13 @@ class TrainerRepository(RepositoryAssetsAndTransferMixin):
                 (root_path,),
             ).fetchone()
         return TrainerRoot.model_validate_json(row["payload"]) if row else None
+
+    def list_trainer_roots(self) -> list[TrainerRoot]:
+        with self._connect() as connection:
+            rows = connection.execute(
+                "SELECT payload FROM trainer_roots ORDER BY rowid DESC"
+            ).fetchall()
+        return [TrainerRoot.model_validate_json(row["payload"]) for row in rows]
 
     def create_trainer_root(self, root_path: str) -> TrainerRoot:
         normalized_path = str(Path(root_path).expanduser().resolve(strict=False))
@@ -1504,6 +1565,18 @@ class TrainerRepository(RepositoryAssetsAndTransferMixin):
         connection.execute(
             "UPDATE memory_share_grants SET target_workspace_id = ? WHERE target_workspace_id = ?",
             (context_id, legacy_workspace_id),
+        )
+        connection.execute(
+            "UPDATE project_profile_override SET workspace_id = ? WHERE workspace_id = ?",
+            (context_id, legacy_workspace_id),
+        )
+        connection.execute(
+            "UPDATE personal_memory_items SET source_workspace_id = ? WHERE source_workspace_id = ?",
+            (context_id, legacy_workspace_id),
+        )
+        connection.execute(
+            "UPDATE personal_memory_items SET scope = ? WHERE scope = ?",
+            (f"project:{context_id}", f"project:{legacy_workspace_id}"),
         )
         session_rows = connection.execute(
             "SELECT session_id, payload FROM sessions WHERE workspace_id = ?",

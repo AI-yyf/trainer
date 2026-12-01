@@ -903,6 +903,41 @@ def hydrate_snapshot(deps: CoachSupportDeps,
                 **workspace_memory,
                 "latest_coach_orientation": orientation,
             }
+    from .context_and_resolution import (
+        _has_synthetic_due_reviews,
+        resolve_relationship_and_topic_state,
+    )
+
+    try:
+        snapshot.global_user_profile = (
+            snapshot.memory.global_user_profile
+            or deps.runtime.memory_service.global_user_profile()
+        )
+    except Exception:
+        logger.debug("Global user profile unavailable for snapshot hydration", exc_info=True)
+    try:
+        snapshot.user_relationship_maturity = (
+            snapshot.memory.user_relationship_maturity
+            or deps.runtime.memory_service.user_relationship_maturity()
+        )
+    except Exception:
+        logger.debug("Relationship maturity unavailable for snapshot hydration", exc_info=True)
+    continuity_probe = resolve_relationship_and_topic_state(
+        memory=snapshot.memory,
+        snapshot=snapshot,
+        fresh_lane=False,
+        has_active_thread=bool(getattr(snapshot.memory, "active_thread", None)),
+        synthetic_due_reviews=_has_synthetic_due_reviews(snapshot.memory),
+        onboarding_scenario=bool(
+            snapshot.coaching_state and snapshot.coaching_state.scenario == "onboarding"
+        ),
+        runtime=deps.runtime,
+    )
+    snapshot.coach_orientation = {
+        **(orientation if isinstance(orientation, dict) else {}),
+        "userRelationshipMaturity": continuity_probe["maturity_tier"],
+        "topicThreadState": continuity_probe["topic_thread_state"],
+    }
     from ...pedagogy.stage_material_state import stage_material_state
 
     snapshot.stage_materials = stage_material_state(

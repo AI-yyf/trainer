@@ -826,7 +826,7 @@ def build_plan_router(runtime: TrainerRuntime, deps: RouterDeps) -> APIRouter:
         # update_plan may rewrite current_step/why_now, and a stale runtime record
         # would make /task/next and /task/specify see this live plan as leftover-not-live.
         runtime.memory_service.bind_explicit_generated_plan(workspace_id, updated)
-        profile = runtime.repository.get_profile(workspace_id)
+        profile = runtime.memory_service.effective_profile(workspace_id)
         snapshot = current_snapshot(workspace_id=workspace_id)
         snapshot.plan = updated
         workspace_memory = snapshot.memory.workspace if isinstance(snapshot.memory.workspace, dict) else {}

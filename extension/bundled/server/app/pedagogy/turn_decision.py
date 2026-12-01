@@ -1,18 +1,22 @@
-"""One turn decision: explicit request, learner state and evidence are facts.
+"""Governance boundary gate for one coaching turn.
 
-The coach has one natural conversation entry. Modules such as send-intent
-analysis, goals, memory, affect and teaching depth provide facts; this module
-is the single authority that decides what this turn is allowed to do.
+Trainer separates **deterministic governance** (program authority) from
+**pedagogical intelligence** (model autonomy):
 
-Hard constraints:
-1. Ordinary chat never mints a formal task, training card or learning plan.
-2. An explicit user request outranks a stored teaching preference. "Direct
-   answer" means no quiz and no forced practice.
-3. Teaching may be proactive, but a formal practice/goal/plan flow starts only
-   when the learner asked for it. Review may be proactive when it is due and
-   the learner is not in a blocked/focused activity.
-4. Unknown is an answer: when intent, affect or mastery cannot be inferred,
-   the decision stays conversational and does not invent a state.
+- **Program decides**: whether a turn may mint a formal practice task
+  (``allow_formal_task``), commit a formal learning plan (``allow_formal_plan``),
+  withhold spoilers during closed-book assessment (``closed_book_assessment``),
+  monotonically downgrade assistance when revealing a closed-book answer
+  (``assessment_revealed_answer``), or suppress quizzes when the learner asks
+  for a direct answer / urgent rescue.
+- **Model decides**: how to explain, how deep to go, where the learner's
+  cognitive gap sits, whether to consult resources/skills, and when to pause
+  for learner action.
+
+Quoted text, code spans, meta-questions ("how should I review?"), and negated
+clauses ("今天先不要复习，继续给我讲 Transformer" / "don't quiz me, explain X")
+are stripped before matching formal governance triggers so natural learner
+language never accidentally hijacks the turn into an unwanted workflow.
 """
 
 from __future__ import annotations
@@ -67,9 +71,9 @@ REVEAL_ANSWER_PATTERN = re.compile(
 )
 _TEACH_PATTERN = re.compile(
     r"(\?|？|什么|为什么|怎么|如何|解释|原理|区别|学习|研究|方向|项目|实现|调试|错误|"
-    r"论文|概念|定义|举例|帮我看看|看看这个|"
+    r"论文|概念|定义|举例|帮我看看|看看这个|继续讲|给我讲|讲讲|推导|分析|"
     r"\bwhat\b|\bwhy\b|\bhow\b|\bexplain\b|\bimplement\b|\bdebug\b|"
-    r"\bproject\b|\bconcept\b|\blearn\b|\bresearch\b|\bpaper\b|"
+    r"\bproject\b|\bconcept\b|\blearn\b|\bresearch\b|\bpaper\b|\bderive\b|"
     r"\breview this (code|change|file)\b)",
     re.IGNORECASE,
 )
@@ -80,10 +84,42 @@ _PLAN_PATTERN = re.compile(
     re.IGNORECASE,
 )
 
+_CLAUSE_SPLIT_PATTERN = re.compile(r"[,，。！？!?;；\n]+")
+_FENCED_CODE_PATTERN = re.compile(r"```[\s\S]*?```")
+_INLINE_QUOTE_OR_CODE_PATTERN = re.compile(
+    r"`[^`\n]+`|「[^」\n]+」|『[^』\n]+』|“[^”\n]+”|\"[^\"\n]+\""
+)
+
+_NEGATED_REVIEW_CLAUSE = re.compile(
+    r"(?:不要|先不要|先别|别|不用|无需|暂不|暂时不|不想|不打算|跳过|取消|停止|免了)"
+    r"[^,，。！？!?;；\n]{0,14}?(?:复习|间隔重复|考考我|闭卷|抽查|测测我|回忆)|"
+    r"(?:如何|怎么|为什么)\s*(?:复习|做间隔重复|闭卷)|"
+    r"\b(?:don'?t|do not|never|not|no|skip|without|stop|avoid|postpone|instead of)\b"
+    r"[^.!?,;\n]{0,28}\b(?:review|reviewing|spaced repetition|quiz|closed[- ]book|test me|recall)\b|"
+    r"\bhow (?:do i|to|should i) (?:review|use spaced repetition)\b",
+    re.IGNORECASE,
+)
+_NEGATED_PRACTICE_CLAUSE = re.compile(
+    r"(?:不要|先不要|先别|别|不用|无需|暂不|暂时不|不想|跳过)"
+    r"[^,，。！？!?;；\n]{0,14}?(?:带我练|给我.{0,3}练习|出.{0,3}练习|出题|练习)|"
+    r"\b(?:don'?t|do not|never|not|no|skip|without|stop|avoid|instead of)\b"
+    r"[^.!?,;\n]{0,28}\b(?:exercise|exercises|practice|quiz)\b",
+    re.IGNORECASE,
+)
+_NEGATED_PLAN_CLAUSE = re.compile(
+    r"(?:不要|先不要|先别|别|不用|无需|暂不|暂时不|不想|跳过)"
+    r"[^,，。！？!?;；\n]{0,14}?(?:制定|生成|重排)?.{0,6}计划|"
+    r"(?:如何|怎么)\s*(?:制定|生成|规划).{0,6}计划|"
+    r"\b(?:don'?t|do not|never|not|no|skip|without|avoid|instead of)\b"
+    r"[^.!?,;\n]{0,28}\b(?:learning )?plan\b|"
+    r"\bhow (?:do i|to) (?:create|build|make) a (?:learning )?plan\b",
+    re.IGNORECASE,
+)
+
 
 @dataclass(slots=True)
 class TurnFacts:
-    """Facts supplied by the other modules. This object makes no decisions."""
+    """Facts supplied by surrounding runtime services. Makes no policy decisions."""
 
     message: str
     requested_intent: str = "coach"
@@ -122,53 +158,113 @@ def _matches(pattern: re.Pattern[str], text: str) -> str | None:
     return match.group(1) if match else None
 
 
+def _strip_quoted_material(raw_message: str) -> str:
+    """Remove blockquotes, code fences, inline code, and quoted citations."""
+    text = _FENCED_CODE_PATTERN.sub(" ", str(raw_message or ""))
+    non_blockquote = "\n".join(
+        line for line in text.splitlines() if not line.lstrip().startswith(">")
+    )
+    return _INLINE_QUOTE_OR_CODE_PATTERN.sub(" ", non_blockquote)
+
+
+def _governance_clauses(
+    raw_message: str,
+) -> tuple[str, str, str, set[str]]:
+    """Return clause-filtered text for (review_text, practice_text, plan_text, negations)."""
+    unquoted = _strip_quoted_material(raw_message)
+    clauses = [
+        " ".join(part.split())
+        for part in _CLAUSE_SPLIT_PATTERN.split(unquoted)
+        if part.strip()
+    ]
+    review_clauses: list[str] = []
+    practice_clauses: list[str] = []
+    plan_clauses: list[str] = []
+    negations: set[str] = set()
+    for clause in clauses:
+        if _NEGATED_REVIEW_CLAUSE.search(clause):
+            negations.add("review")
+        else:
+            review_clauses.append(clause)
+        if _NEGATED_PRACTICE_CLAUSE.search(clause):
+            negations.add("practice")
+        else:
+            practice_clauses.append(clause)
+        if _NEGATED_PLAN_CLAUSE.search(clause):
+            negations.add("plan")
+        else:
+            plan_clauses.append(clause)
+    return (
+        " ".join(review_clauses),
+        " ".join(practice_clauses),
+        " ".join(plan_clauses),
+        negations,
+    )
+
+
 def decide_turn(facts: TurnFacts) -> TurnDecision:
-    """Return the single decision for one turn.
+    """Return the governance boundary decision for one turn.
 
     ``requested_intent`` is only a fact. An inferred intent is never enough to
-    enter a formal practice/plan flow; that needs an explicit request.
+    enter a formal practice/plan flow; that needs an un-negated explicit request.
     """
 
-    message = " ".join(str(facts.message or "").split())
+    raw_message = str(facts.message or "")
+    message = " ".join(raw_message.split())
+    unquoted_message = " ".join(_strip_quoted_material(raw_message).split())
+    review_text, practice_text, plan_text, negations = _governance_clauses(raw_message)
     explicit_intent = facts.intent_source == "explicit"
     evidence: list[str] = []
 
-    direct_cue = _matches(_DIRECT_ANSWER_PATTERN, message)
+    direct_cue = _matches(_DIRECT_ANSWER_PATTERN, unquoted_message or message)
     explicit_direct = bool(direct_cue) or str(facts.answer_mode or "").strip().lower() == "direct"
     if direct_cue:
         evidence.append(f"direct_answer_request:{direct_cue}")
     elif explicit_direct:
         evidence.append("direct_answer_mode")
 
-    practice_cue = _matches(_PRACTICE_PATTERN, message)
+    if "practice" in negations:
+        evidence.append("negated_intent:practice")
+    if "review" in negations:
+        evidence.append("negated_intent:review")
+    if "plan" in negations:
+        evidence.append("negated_intent:plan")
+
+    practice_cue = _matches(_PRACTICE_PATTERN, practice_text)
     explicit_practice = bool(practice_cue) or (
-        explicit_intent and facts.requested_intent in {"task", "next_task"}
+        explicit_intent
+        and facts.requested_intent in {"task", "next_task"}
+        and "practice" not in negations
     )
     if practice_cue:
         evidence.append(f"explicit_practice_request:{practice_cue}")
     elif explicit_practice:
         evidence.append(f"explicit_practice_intent:{facts.requested_intent}")
 
-    review_cue = _matches(_REVIEW_PATTERN, message)
+    review_cue = _matches(_REVIEW_PATTERN, review_text)
     explicit_review = bool(review_cue) or (
-        explicit_intent and facts.requested_intent == "review"
+        explicit_intent
+        and facts.requested_intent == "review"
+        and "review" not in negations
     )
     if review_cue:
         evidence.append(f"explicit_review_request:{review_cue}")
     elif explicit_review:
         evidence.append("explicit_review_intent:review")
 
-    plan_cue = _matches(_PLAN_PATTERN, message)
+    plan_cue = _matches(_PLAN_PATTERN, plan_text)
     explicit_plan = bool(plan_cue) or (
-        explicit_intent and facts.requested_intent == "plan"
+        explicit_intent
+        and facts.requested_intent == "plan"
+        and "plan" not in negations
     )
     if plan_cue:
         evidence.append(f"explicit_plan_request:{plan_cue}")
     elif explicit_plan:
         evidence.append("explicit_plan_intent:plan")
 
-    closed_book_cue = _matches(CLOSED_BOOK_ENTER_PATTERN, message)
-    reveal_answer_cue = _matches(REVEAL_ANSWER_PATTERN, message)
+    closed_book_cue = _matches(CLOSED_BOOK_ENTER_PATTERN, review_text)
+    reveal_answer_cue = _matches(REVEAL_ANSWER_PATTERN, unquoted_message or message)
     if facts.active_closed_book and (explicit_direct or reveal_answer_cue):
         evidence.append("closed_book_exited:answer_requested")
         return TurnDecision(
@@ -202,7 +298,7 @@ def decide_turn(facts: TurnFacts) -> TurnDecision:
         )
 
     # 2. Formal practice starts only from an explicit request (or explicit
-    #    task/next-task action), never from an inferred chat phrase.
+    #    task/next-task action), never from an inferred or negated chat phrase.
     if explicit_practice:
         return TurnDecision(
             mode="practice",
@@ -217,8 +313,7 @@ def decide_turn(facts: TurnFacts) -> TurnDecision:
             evidence=evidence,
         )
 
-    # 3. Formal review can be explicit; a due review may also be proactive
-    #    when the learner is not in a blocked/focused activity.
+    # 3. Formal review / closed-book assessment.
     if explicit_review or closed_book_cue or facts.active_closed_book:
         is_closed_book = bool(closed_book_cue or facts.active_closed_book)
         if closed_book_cue:
@@ -275,7 +370,7 @@ def decide_turn(facts: TurnFacts) -> TurnDecision:
             evidence=evidence,
         )
 
-    teach_cue = _matches(_TEACH_PATTERN, message)
+    teach_cue = _matches(_TEACH_PATTERN, unquoted_message or message)
     if facts.due_review_count > 0 and not facts.intervention_allowed:
         evidence.append(
             f"intervention_blocked:{facts.intervention_reason or 'policy'}"
@@ -298,12 +393,11 @@ def decide_turn(facts: TurnFacts) -> TurnDecision:
             evidence=evidence,
         )
 
-    # 6. Proactive review is allowed only when it is due, the learner has not
-    #    just started a focused/debugging activity, affect permits it, and the
-    #    turn is not an explicit teaching question. A principle question is
-    #    more urgent than a background review.
+    # 6. Proactive review is allowed only when due, not explicitly declined,
+    #    affect permits it, and the learner is not asking a teaching question.
     if (
-        not teach_cue
+        "review" not in negations
+        and not teach_cue
         and facts.needs_review
         and facts.due_review_count > 0
         and facts.intervention_allowed
@@ -328,8 +422,7 @@ def decide_turn(facts: TurnFacts) -> TurnDecision:
             evidence=evidence,
         )
 
-    # 7. A concrete goal or trusted evidence supports teaching, not a formal
-    #    task/plan flow.
+    # 7. Active goal or trusted evidence supports model-driven teaching.
     if facts.has_active_goal or facts.has_trusted_evidence:
         source: TurnSource = "goal" if facts.has_active_goal else "evidence"
         evidence.append(f"turn_context:{source}")
@@ -337,7 +430,7 @@ def decide_turn(facts: TurnFacts) -> TurnDecision:
             mode="teach",
             source=source,
             confidence="known",
-            reason="There is enough learning context to teach this turn.",
+            reason="Model-autonomous teaching with active learning context.",
             allow_question=True,
             allow_formal_task=False,
             allow_formal_plan=False,
@@ -346,16 +439,14 @@ def decide_turn(facts: TurnFacts) -> TurnDecision:
             evidence=evidence,
         )
 
-    # 8. A substantive question or discussion is teachable without inventing
-    #    mastery, a task or a plan. This keeps natural questions from being
-    #    misread as an empty chat or as a formal learning flow.
+    # 8. Substantive question or discussion: model decides explanation strategy.
     if teach_cue:
         evidence.append(f"turn_context:teach:{teach_cue}")
         return TurnDecision(
             mode="teach",
             source="default",
             confidence="known",
-            reason="The learner is asking to understand or discuss something.",
+            reason="Model-autonomous teaching response.",
             allow_question=True,
             allow_formal_task=False,
             allow_formal_plan=False,
@@ -364,13 +455,13 @@ def decide_turn(facts: TurnFacts) -> TurnDecision:
             evidence=evidence,
         )
 
-    # 9. No usable signal: stay conversational instead of inventing a state.
+    # 9. Conversational turn: stay natural without inventing a formal state.
     evidence.append("turn_context:unknown")
     return TurnDecision(
         mode="chat",
         source="unknown",
         confidence="unknown",
-        reason="No explicit learning request, goal or trusted evidence was found.",
+        reason="No explicit governance trigger; converse naturally.",
         allow_question=False,
         allow_formal_task=False,
         allow_formal_plan=False,

@@ -1,24 +1,25 @@
 from __future__ import annotations
 
+import logging
+from pathlib import Path
 from typing import Any
 
 from ...core.models import UserProfile
 from ..library_practice import library_analysis_question, library_practice_requested
 from .messages_and_turn_signals import (
     _build_learner_context_block,
-    _build_turn_contract_block,
     _coerce_due_reviews,
     _coerce_resource_sequence_guidance,
     _coerce_str_list,
     _extract_next_step_hint_text,
     _first_str,
     _first_value,
-    _format_due_review_item,
     _function_guidance_prompt_inputs,
     _has_execution_ready_next_step_request,
     _library_analysis_system_prompt,
     _looks_like_first_turn,
     _nested_get,
+    build_stable_cognition_layer,
     build_static_coaching_prefix,
     infer_coaching_scenario,
     infer_learner_signal,
@@ -26,315 +27,23 @@ from .messages_and_turn_signals import (
 from .templates_and_system import (
     DEFAULT_COACHING_HISTORY_TOKEN_BUDGET,
     _agent_loop_lane_skill_suffix,
-    _append_depth_clauses,
     _attached_material_grounding,
     _budget_coaching_history,
     _build_active_thread_block,
     _build_resource_composer_boundary,
-    _build_state_driven_teaching_block,
-    _build_tone_adaptation_block,
     _coerce_resource_composer_intent,
     _compact_list,
     _compact_text,
     _estimate_coaching_history_tokens,
     _filter_function_guidance_entry_points,
-    _first_external_reference_summary,
-    _first_learning_outcome_summary,
-    _first_project_idea_summary,
-    _first_project_source_summary,
     _growth_loop_honesty_block,
-    _is_rethinkfun_lecture_request,
-    _join_clauses,
-    _pedagogy_mode_instruction,
     _prioritize_current_request_context,
-    _prompt_visible_teaching_mode,
-    _resolve_pedagogy_mode,
-    _resource_composer_focus,
     _resource_composer_mode,
     _truncate_coaching_history_content,
-    active_view_guidance,
-    active_view_label,
-    coaching_scenario_label,
     first_look_recommended_next_from_context,
-    learner_signal_label,
 )
 
-
-def _build_context_block(context: dict[str, Any]) -> str:
-    scenario = coaching_scenario_label(str(context.get("scenario", "idea_implementation")))
-    signal = learner_signal_label(str(context.get("learner_signal", "steady")))
-    lines: list[str] = [f"- Main lane: {scenario}. Learner signal: {signal}."]
-    active_view = _compact_text(context.get("active_view"), 24)
-    if active_view:
-        lines.append(
-            f"- Input surface: {active_view_label(active_view)}. {active_view_guidance(active_view)}"
-        )
-    recovery = context.get("plan_runtime_recovery")
-    if isinstance(recovery, dict) and recovery.get("recovered") is True:
-        recovered_step = _compact_text(recovery.get("current_step"), 120)
-        recovered_blocker = _compact_text(recovery.get("blocked_reason"), 140)
-        recovered_action = _compact_text(recovery.get("action"), 32)
-        recovery_clauses: list[str] = ["Resume recovered plan runtime. Do not invent a formal plan."]
-        if recovered_action:
-            recovery_clauses.append(f"Action: {recovered_action}.")
-        if recovered_step:
-            recovery_clauses.append(f"Recovered step: {recovered_step}.")
-        if recovered_blocker:
-            recovery_clauses.append(f"Recovered blocker: {recovered_blocker}.")
-        recovery_line = _join_clauses(*recovery_clauses)
-        if recovery_line:
-            lines.append(f"- {recovery_line}")
-
-    resource_composer_mode = _resource_composer_mode(context)
-    if resource_composer_mode:
-        lines.append(f"- Resource task: {_resource_composer_focus(resource_composer_mode)}.")
-
-    current_focus = _compact_text(context.get("current_focus"), 120)
-    continuity_summary = _compact_text(context.get("continuity_summary"), 140)
-    thread_clauses: list[str] = []
-    if current_focus:
-        thread_clauses.append(f"Stay with {current_focus}.")
-    if continuity_summary:
-        thread_clauses.append(f"Continuity thread: {continuity_summary}.")
-    thread_line = _join_clauses(*thread_clauses)
-    if thread_line:
-        lines.append(f"- {thread_line}")
-
-    teaching_decision = context.get("teaching_decision")
-    coaching_adaptation = context.get("coaching_adaptation")
-    tone_decision = context.get("tone_decision")
-    learner_state = context.get("learner_state")
-    coaching_bias_clauses: list[str] = []
-    if isinstance(teaching_decision, dict):
-        mode = _prompt_visible_teaching_mode(context)
-        primary_goal = _compact_text(teaching_decision.get("primary_goal"), 110)
-        reason = _compact_text(teaching_decision.get("reason"), 120)
-        if mode:
-            coaching_bias_clauses.append(f"Teaching mode: {mode}.")
-        if primary_goal:
-            coaching_bias_clauses.append(f"Primary teaching goal: {primary_goal}.")
-        if reason:
-            coaching_bias_clauses.append(f"Why this fits: {reason}.")
-        _append_depth_clauses(teaching_decision, coaching_bias_clauses)
-    if isinstance(coaching_adaptation, dict):
-        adaptation_summary = _compact_text(coaching_adaptation.get("summary"), 140)
-        if adaptation_summary:
-            coaching_bias_clauses.append(f"Adaptation bias: {adaptation_summary}.")
-    if isinstance(tone_decision, dict):
-        tone = _compact_text(tone_decision.get("tone"), 32)
-        verbosity = _compact_text(tone_decision.get("verbosity_bias"), 32)
-        if tone or verbosity:
-            coaching_bias_clauses.append(
-                f"Keep the tone {tone or 'steady'} and verbosity {verbosity or 'medium'}."
-            )
-        if tone_decision.get("avoid_overwhelm"):
-            coaching_bias_clauses.append("Keep cognitive load low.")
-    if isinstance(learner_state, dict):
-        confidence = learner_state.get("current_confidence")
-        frustration = learner_state.get("frustration_level")
-        if isinstance(confidence, (int, float)) or isinstance(frustration, (int, float)):
-            coaching_bias_clauses.append(
-                f"Confidence / frustration: {confidence or 0} / {frustration or 0}."
-            )
-        if learner_state.get("needs_rescue"):
-            coaching_bias_clauses.append("Bias toward rescue over breadth.")
-        if learner_state.get("needs_review"):
-            coaching_bias_clauses.append("Expect a follow-up review loop.")
-    coaching_bias_line = _join_clauses(*coaching_bias_clauses)
-    if coaching_bias_line:
-        lines.append(f"- {coaching_bias_line}")
-
-    summary = _compact_text(context.get("summary"), 140)
-    recent_wins = _compact_list(context.get("recent_wins"), 1)
-    weak_spots = _compact_list(context.get("weak_spots"), 2)
-    recalled_memory_summary = _compact_text(context.get("recalled_memory_summary"), 140)
-    memory_evidence = _compact_list(context.get("memory_evidence"), 2)
-    memory_clauses: list[str] = []
-    if summary:
-        memory_clauses.append(f"Recent memory summary: {summary}.")
-    if recent_wins:
-        memory_clauses.append(f"Recent win to preserve: {recent_wins[0]}.")
-    if weak_spots:
-        memory_clauses.append(f"Pattern to watch: {'; '.join(weak_spots)}.")
-    if recalled_memory_summary:
-        memory_clauses.append(f"Useful recalled memory: {recalled_memory_summary}.")
-    if memory_evidence:
-        memory_clauses.append(f"Continuity evidence: {'; '.join(memory_evidence)}.")
-    memory_line = _join_clauses(*memory_clauses)
-    if memory_line:
-        lines.append(f"- {memory_line}")
-
-    review_rhythm = _compact_text(context.get("review_rhythm"), 120)
-    due_reviews = context.get("due_reviews") or []
-    next_review_due = _compact_text(context.get("next_review_due"), 72)
-    review_queue_summary = _compact_text(context.get("review_queue_summary"), 120)
-    pace_signal = _compact_text(context.get("pace_signal"), 48)
-    review_clauses: list[str] = []
-    if review_rhythm:
-        review_clauses.append(f"Review rhythm: {review_rhythm}.")
-    if isinstance(due_reviews, list) and due_reviews:
-        due_text = "; ".join(_format_due_review_item(item) for item in due_reviews[:2])
-        if due_text:
-            review_clauses.append(f"Due review points: {due_text}.")
-    if review_queue_summary:
-        review_clauses.append(f"Review queue: {review_queue_summary}.")
-    if next_review_due:
-        review_clauses.append(f"Next review due: {next_review_due}.")
-    if pace_signal:
-        review_clauses.append(f"Pace signal: {pace_signal}.")
-    review_line = _join_clauses(*review_clauses)
-    if review_line:
-        lines.append(f"- {review_line}")
-
-    grounding_clauses: list[str] = []
-    requested_resource_summary = _compact_text(context.get("requested_resource_summary"), 120)
-    if requested_resource_summary:
-        grounding_clauses.append(f"Requested grounding: {requested_resource_summary}.")
-    resource_fragments = context.get("resource_fragments")
-    if isinstance(resource_fragments, list) and resource_fragments:
-        evidence_lines: list[str] = []
-        for item in resource_fragments[:4]:
-            if not isinstance(item, dict):
-                continue
-            resource_id = _compact_text(item.get("resource_id") or item.get("id"), 80)
-            title = _compact_text(item.get("title") or resource_id or "resource", 100)
-            snippet = _compact_text(
-                item.get("snippet") or item.get("summary") or item.get("evidence_summary"),
-                260,
-            )
-            if not snippet:
-                continue
-            label = f"{title} ({resource_id})" if resource_id else title
-            evidence_lines.append(f"{label}: {snippet}")
-        if evidence_lines:
-            grounding_clauses.append(
-                "Prepared library evidence: " + " | ".join(evidence_lines)
-            )
-    else:
-        requested_resource_ids = _compact_list(context.get("requested_resource_ids"), 4)
-        if requested_resource_ids:
-            grounding_clauses.append(
-                f"Prepared resource IDs: {', '.join(requested_resource_ids)}. Search them before making claims."
-            )
-    resource_question_facets = _compact_list(context.get("resource_question_facets"), 4)
-    if resource_question_facets:
-        grounding_clauses.append(f"Requested resource facets: {'; '.join(resource_question_facets)}.")
-    teaching_asset_summary = _compact_text(context.get("teaching_asset_summary"), 120)
-    if teaching_asset_summary:
-        grounding_clauses.append(f"Preferred teaching asset: {teaching_asset_summary}.")
-    background_reference_summary = _compact_text(context.get("background_reference_summary"), 120)
-    if background_reference_summary:
-        grounding_clauses.append(f"Background research summary: {background_reference_summary}.")
-    reference_summary = _first_external_reference_summary(context)
-    if reference_summary:
-        grounding_clauses.append(f"One useful reference: {reference_summary}.")
-    grounding_line = _join_clauses(*grounding_clauses)
-    if grounding_line:
-        lines.append(f"- {grounding_line}")
-
-    execution_clauses: list[str] = []
-    failing_checks = _compact_list(context.get("failing_checks"), 3)
-    if failing_checks:
-        execution_clauses.append(f"Reduce these failing checks first: {'; '.join(failing_checks)}.")
-    next_step_hint = _compact_text(_extract_next_step_hint_text(context.get("next_step_hint")), 110)
-    if next_step_hint:
-        execution_clauses.append(f"Prior next-step hint: {next_step_hint}.")
-    implementation_guide = context.get("implementation_guide")
-    if isinstance(implementation_guide, dict):
-        current_step = _compact_text(implementation_guide.get("current_step"), 120)
-        scope_boundary = _compact_text(implementation_guide.get("scope_boundary"), 120)
-        validation = implementation_guide.get("validation_strategy")
-        validation_items = _compact_list(validation, 2)
-        if current_step:
-            execution_clauses.append(f"Implementation anchor: {current_step}.")
-        if scope_boundary:
-            execution_clauses.append(f"Scope boundary: {scope_boundary}.")
-        if validation_items:
-            execution_clauses.append(f"Verification anchor: {'; '.join(validation_items)}.")
-    project_entry_points = _compact_list(context.get("project_entry_points"), 3)
-    if project_entry_points:
-        execution_clauses.append(f"Code entry points to name: {'; '.join(project_entry_points)}.")
-    project_summary = _compact_text(context.get("project_summary"), 120)
-    if project_summary:
-        execution_clauses.append(f"Project summary: {project_summary}.")
-    function_guidance_starter = context.get("function_guidance_starter")
-    if isinstance(function_guidance_starter, dict):
-        starter_call_site = _compact_text(function_guidance_starter.get("call_site_path"), 110)
-        starter_definition = _compact_text(function_guidance_starter.get("definition_path"), 110)
-        starter_boundary = _compact_text(function_guidance_starter.get("boundary_note"), 140)
-        starter_instruction = _compact_text(function_guidance_starter.get("coach_instruction"), 140)
-        starter_clauses: list[str] = []
-        if starter_call_site or starter_definition:
-            starter_clauses.append(
-                "Trainer sandbox starter: "
-                f"begin in {starter_call_site or 'the prepared call site'}"
-                + (
-                    f", then jump to {starter_definition}."
-                    if starter_definition
-                    else "."
-                )
-            )
-        if starter_instruction:
-            starter_clauses.append(starter_instruction)
-        if starter_boundary:
-            starter_clauses.append(f"Boundary note: {starter_boundary}.")
-        execution_clauses.extend(starter_clauses)
-    project_idea_summary = _first_project_idea_summary(context)
-    if project_idea_summary:
-        execution_clauses.append(f"Project idea worth reusing: {project_idea_summary}.")
-    project_source_summary = _first_project_source_summary(context)
-    if project_source_summary:
-        execution_clauses.append(f"Project source angle: {project_source_summary}.")
-    adaptation_guide = context.get("project_adaptation_guide") or context.get("adaptation_guide")
-    if isinstance(adaptation_guide, dict):
-        first_migration_step = _compact_text(adaptation_guide.get("first_migration_step"), 120)
-        if first_migration_step:
-            execution_clauses.append(f"Adaptation anchor: {first_migration_step}.")
-    principle_notes = context.get("principle_notes") or context.get("principle_note")
-    if isinstance(principle_notes, dict):
-        current_principle = _compact_text(principle_notes.get("current_principle"), 96)
-        apply_now = _compact_text(principle_notes.get("apply_now"), 110)
-        why_it_matters = _compact_text(principle_notes.get("why_it_matters"), 110)
-        if current_principle:
-            execution_clauses.append(f"Principle anchor: {current_principle}.")
-        if apply_now:
-            execution_clauses.append(f"Apply-now move: {apply_now}.")
-        if why_it_matters:
-            execution_clauses.append(f"Why it matters: {why_it_matters}.")
-    exercise_prompt = context.get("exercise_prompt")
-    if isinstance(exercise_prompt, dict):
-        prompt = _compact_text(exercise_prompt.get("prompt"), 110)
-        success_signal = _compact_text(exercise_prompt.get("success_signal"), 110)
-        fallback_step = _compact_text(exercise_prompt.get("fallback_step"), 110)
-        if prompt:
-            execution_clauses.append(f"Exercise prompt: {prompt}.")
-        if success_signal:
-            execution_clauses.append(f"Success signal: {success_signal}.")
-        if fallback_step:
-            execution_clauses.append(f"Fallback step: {fallback_step}.")
-    learning_outcome_summary = _first_learning_outcome_summary(context)
-    if learning_outcome_summary:
-        execution_clauses.append(learning_outcome_summary)
-    selection_range = _compact_text(context.get("selection_range"), 48)
-    selection_text = _compact_text(context.get("selection_text"), 140)
-    diagnostics_count = context.get("diagnostics_count")
-    if scenario == "function_guidance" and (selection_text or context.get("file_path")):
-        execution_clauses.append(
-            "Use the attached current file or selection as the first live function anchor before asking for another call site."
-        )
-    if scenario == "remote_workspace" and context.get("execution_ready"):
-        execution_clauses.append(
-            "Teach the remote boundary first, then end with one minimal verification move before asking for more setup detail."
-        )
-    if selection_range:
-        execution_clauses.append(f"Selection attached: {selection_range}.")
-    if diagnostics_count:
-        execution_clauses.append(f"Diagnostics attached: {diagnostics_count}.")
-    execution_line = _join_clauses(*execution_clauses)
-    if execution_line:
-        lines.append(f"- {execution_line}")
-
-    return "\n".join(lines)
+logger = logging.getLogger("trainer.llm.prompts")
 
 
 def _coerce_requested_resources(value: object | None) -> list[dict[str, str]]:
@@ -1096,6 +805,119 @@ def _build_project_files_block(
     )
 
 
+def _resolve_runtime_soul_and_cognition(
+    ctx: dict[str, Any],
+    *,
+    soul_markdown: str | None = None,
+    library_root: str | Path | None = None,
+) -> tuple[str | None, str | Path | None, dict[str, Any]]:
+    """Read SOUL.md + Tier 2 user cognition safely from `ctx['__runtime__']` without mutating `ctx`."""
+    resolved_soul = soul_markdown or (
+        str(ctx.get("soul_markdown") or "").strip() or None
+    )
+    resolved_library_root = library_root or ctx.get("library_root") or ctx.get("sandbox_root")
+    hydrated_ctx = dict(ctx)
+    runtime_obj = ctx.get("__runtime__")
+    if runtime_obj is None:
+        return resolved_soul, resolved_library_root, hydrated_ctx
+
+    workspace_id = str(ctx.get("workspace_id") or "").strip() or None
+    memory_svc = getattr(runtime_obj, "memory_service", None)
+    identity_svc = getattr(runtime_obj, "identity_service", None) or getattr(
+        memory_svc, "identity_service", None
+    )
+
+    if resolved_soul is None:
+        # Prefer read-only check on resolved Identity/SOUL.md first, then get_soul(workspace_id).
+        if identity_svc is not None:
+            resolver = getattr(identity_svc, "resolve_identity_dir", None)
+            if callable(resolver):
+                try:
+                    identity_dir = resolver(workspace_id)
+                    if isinstance(identity_dir, (str, Path)):
+                        soul_path = Path(identity_dir) / "SOUL.md"
+                        if soul_path.is_file():
+                            text = soul_path.read_text(encoding="utf-8", errors="replace").strip()
+                            if text:
+                                resolved_soul = text
+                except Exception as exc:
+                    logger.debug("Runtime Identity/SOUL.md lookup skipped: %s", exc)
+        if resolved_soul is None and memory_svc is not None:
+            get_soul_fn = getattr(memory_svc, "get_soul", None)
+            if callable(get_soul_fn):
+                try:
+                    candidate_soul = get_soul_fn(workspace_id)
+                    if isinstance(candidate_soul, str) and candidate_soul.strip():
+                        resolved_soul = candidate_soul.strip()
+                except Exception as exc:
+                    logger.debug("memory_service.get_soul lookup skipped: %s", exc)
+
+    if memory_svc is not None:
+        if (
+            hydrated_ctx.get("global_user_profile") is None
+            and hydrated_ctx.get("globalUserProfile") is None
+        ):
+            gp_fn = getattr(memory_svc, "global_user_profile", None)
+            if callable(gp_fn):
+                try:
+                    gp = gp_fn()
+                    if gp is not None and (
+                        isinstance(gp, dict)
+                        or hasattr(gp, "model_fields")
+                        or isinstance(getattr(gp, "long_term_goals", None), list)
+                        or isinstance(getattr(gp, "learner_instructions", None), str)
+                        or isinstance(getattr(gp, "long_term_goal", None), str)
+                    ):
+                        hydrated_ctx["global_user_profile"] = gp
+                except Exception as exc:
+                    logger.debug("global_user_profile lookup skipped: %s", exc)
+        if (
+            hydrated_ctx.get("user_relationship_maturity") is None
+            and hydrated_ctx.get("userRelationshipMaturity") is None
+        ):
+            rm_fn = getattr(memory_svc, "user_relationship_maturity", None)
+            if callable(rm_fn):
+                try:
+                    rm = rm_fn()
+                    if rm is not None and (
+                        isinstance(rm, (str, dict))
+                        or isinstance(getattr(rm, "tier", None), str)
+                    ):
+                        hydrated_ctx["user_relationship_maturity"] = rm
+                except Exception as exc:
+                    logger.debug("user_relationship_maturity lookup skipped: %s", exc)
+        if (
+            hydrated_ctx.get("confirmed_habits") is None
+            and hydrated_ctx.get("confirmedHabits") is None
+            and hydrated_ctx.get("teaching_insights") is None
+            and hydrated_ctx.get("teachingInsights") is None
+            and hydrated_ctx.get("confirmed_cognition_items") is None
+        ):
+            list_fn = getattr(memory_svc, "list_personal_memories", None)
+            if callable(list_fn):
+                try:
+                    items = list_fn(status="active", limit=24)
+                    if isinstance(items, list):
+                        stable_items = [
+                            entry
+                            for entry in items
+                            if str(getattr(entry, "kind", "") or (entry.get("kind") if isinstance(entry, dict) else "")).strip()
+                            in {"cognitive_habit", "teaching_insight"}
+                            and (
+                                str(getattr(entry, "provenance", "") or (entry.get("provenance") if isinstance(entry, dict) else "")).strip()
+                                in {"explicit_user", "verified_outcome"}
+                                or float(getattr(entry, "confidence", 0.0) if not isinstance(entry, dict) else entry.get("confidence", 0.0) or 0.0)
+                                >= 0.7
+                            )
+                        ]
+                        if stable_items:
+                            hydrated_ctx["confirmed_habits"] = stable_items
+                except Exception as exc:
+                    logger.debug("list_personal_memories lookup skipped: %s", exc)
+
+    return resolved_soul, resolved_library_root, hydrated_ctx
+
+
 def build_coaching_system_prompt(
     profile: UserProfile,
     response_language: str | None = None,
@@ -1106,218 +928,379 @@ def build_coaching_system_prompt(
     *,
     agent_loop_enabled: bool = False,
     omit_active_thread_block: bool = False,
+    soul_markdown: str | None = None,
+    library_root: str | Path | None = None,
 ) -> str:
+    """Build the KV-cache-invariant system prompt (Tier 1 static prefix + Tier 2 stable cognition)."""
+    _ = (current_file, omit_active_thread_block)
     if coach_context is not None and _resource_composer_mode(coach_context) == "analyze":
         return _library_analysis_system_prompt(profile, coach_context, response_language, message)
-    raw_answer_policy = answer_mode or profile.answer_policy
-    minimal_context = isinstance(coach_context, dict) and (
-        coach_context.get("context_tier") == "minimal"
+
+    ctx = coach_context if isinstance(coach_context, dict) else {}
+    resolved_soul, resolved_library_root, hydrated_ctx = _resolve_runtime_soul_and_cognition(
+        ctx,
+        soul_markdown=soul_markdown,
+        library_root=library_root,
     )
+
+    minimal_context = ctx.get("context_tier") == "minimal"
     use_minimal_template = minimal_context and not (
-        isinstance(coach_context, dict)
-        and (
-            coach_context.get("goal_mode") is True
-            or coach_context.get("completed_training_return_feedback") is True
-        )
+        ctx.get("goal_mode") is True
+        or ctx.get("completed_training_return_feedback") is True
     )
-    # 1. Session-invariant static prefix at byte 0 (protects LLM Prompt KV Cache across turns).
-    system_prompt = build_static_coaching_prefix(
+    # Tier 1: Byte-0 session/turn/profile-invariant static prefix.
+    tier1 = build_static_coaching_prefix(
         profile,
         response_language,
         answer_mode,
         minimal_context=minimal_context,
         use_minimal_template=use_minimal_template,
         agent_loop_enabled=agent_loop_enabled,
+        soul_markdown=resolved_soul,
+        library_root=resolved_library_root,
+    )
+    # Tier 2: Stable user cognition layer (GlobalUserProfile, learner_instructions,
+    # confirmed cognitive habits / teaching insights, relationship maturity).
+    tier2 = build_stable_cognition_layer(
+        profile,
+        answer_mode=answer_mode,
+        coach_context=hydrated_ctx,
+        minimal_context=minimal_context,
+        use_minimal_template=use_minimal_template,
+    )
+    return f"{tier1}\n\n{tier2}" if tier2 else tier1
+
+
+def _tier2_dedupe_sets(coach_context: dict[str, Any] | None) -> tuple[set[str], set[str]]:
+    seen_ids: set[str] = set()
+    seen_texts: set[str] = set()
+    if not isinstance(coach_context, dict):
+        return seen_ids, seen_texts
+    _, _, hydrated = _resolve_runtime_soul_and_cognition(coach_context)
+    sources: list[Any] = [
+        hydrated.get("confirmed_habits"),
+        hydrated.get("confirmedHabits"),
+        hydrated.get("teaching_insights"),
+        hydrated.get("teachingInsights"),
+        hydrated.get("confirmed_cognition_items"),
+    ]
+    for raw_list in sources:
+        if not isinstance(raw_list, list):
+            continue
+        for entry in raw_list:
+            if isinstance(entry, dict):
+                eid = str(entry.get("id") or "").strip()
+                title = _compact_text(entry.get("title"), 80) or ""
+                body = _compact_text(entry.get("content") or entry.get("summary"), 180) or ""
+            else:
+                raw_id = getattr(entry, "id", "")
+                eid = raw_id.strip() if isinstance(raw_id, str) else ""
+                title = _compact_text(getattr(entry, "title", None), 80) or ""
+                body = _compact_text(
+                    getattr(entry, "content", None) or getattr(entry, "summary", None), 180
+                ) or ""
+            if eid:
+                seen_ids.add(eid)
+            text = f"{title}: {body}" if (title and body and title not in body) else (body or title)
+            if text:
+                seen_texts.add(text.casefold())
+    return seen_ids, seen_texts
+
+
+def _format_personal_memory_items_block(
+    coach_context: dict[str, Any] | None,
+    coaching_context: dict[str, Any],
+) -> str:
+    """Format FTS5-recalled PersonalMemoryItems for Tier 3 (never duplicated from Tier 1/2)."""
+    raw_items: list[Any] = []
+    for source in (
+        coach_context.get("personal_memory_items") if isinstance(coach_context, dict) else None,
+        coach_context.get("recalled_personal_memories") if isinstance(coach_context, dict) else None,
+        coaching_context.get("recalled_coaching_memories"),
+    ):
+        if isinstance(source, list):
+            raw_items.extend(source)
+    seen_ids, seen = _tier2_dedupe_sets(coach_context)
+    lines: list[str] = []
+    for entry in raw_items:
+        item = entry
+        if isinstance(entry, dict) and "item" in entry and "content" not in entry:
+            item = entry.get("item")
+        elif not isinstance(entry, dict) and hasattr(entry, "item") and not hasattr(entry, "content"):
+            item = getattr(entry, "item", None)
+        if item is None:
+            continue
+        if isinstance(item, dict):
+            item_id = str(item.get("id") or "").strip()
+            kind = _compact_text(item.get("kind") or item.get("category"), 32) or "memory"
+            title = _compact_text(item.get("title"), 80) or ""
+            body = _compact_text(
+                item.get("content") or item.get("summary") or item.get("evidence_summary"),
+                180,
+            ) or ""
+        else:
+            raw_id = getattr(item, "id", "")
+            item_id = raw_id.strip() if isinstance(raw_id, str) else ""
+            kind = _compact_text(getattr(item, "kind", None), 32) or "memory"
+            title = _compact_text(getattr(item, "title", None), 80) or ""
+            body = _compact_text(
+                getattr(item, "content", None) or getattr(item, "evidence_summary", None),
+                180,
+            ) or ""
+        if item_id and item_id in seen_ids:
+            continue
+        text = f"{title}: {body}" if (title and body and title not in body) else (body or title)
+        if not text:
+            continue
+        key = text.casefold()
+        if key in seen:
+            continue
+        if item_id:
+            seen_ids.add(item_id)
+        seen.add(key)
+        lines.append(f"- [{kind}] {text}")
+        if len(lines) >= 6:
+            break
+    if not lines:
+        return ""
+    return (
+        "Relevant personal memory (use naturally only when helpful to this turn; "
+        "do not announce or brag about remembering):\n" + "\n".join(lines)
     )
 
-    # 2. Turn-dynamic state & progressive lane instructions appended after the cached prefix.
-    pedagogy_mode = None if minimal_context else _resolve_pedagogy_mode(coach_context)
-    if pedagogy_mode:
-        system_prompt += (
-            "\n\n## Pedagogy Mode\n"
-            f"- Active mode: {pedagogy_mode}\n"
-            f"- {_pedagogy_mode_instruction(pedagogy_mode)}"
-        )
 
-    if isinstance(coach_context, dict) and coach_context.get("completed_training_return_feedback") is True:
-        system_prompt += (
-            "\n\nCurrent returned training artifact: Trainer has verified the unchanged "
-            "current file against current server-controlled evidence for this card. "
-            "Verification, reflection and Return are already recorded. This is server "
-            "state, not an unverified learner claim. Evaluate the reflection and the "
-            "scope of the evidence. Do not demand pasted tool logs as a prerequisite "
-            "for acknowledging the recorded verification or ask to repeat it unless "
-            "the learner explicitly requests new checks. Do not infer unrecorded "
-            "test counts, outputs, plan adoption or stage completion. Plan adoption "
-            "is a separate explicit action."
-        )
-
-    coaching_scenario, current_file = _function_guidance_prompt_inputs(
-        message,
-        current_file,
-        coach_context,
+def _format_topic_thread_state_block(
+    coach_context: dict[str, Any] | None,
+    coaching_context: dict[str, Any],
+) -> str:
+    """Format current topic/active thread once cleanly for Tier 3."""
+    topic_state = (
+        (coach_context.get("topic_thread_state") or coach_context.get("topicThreadState"))
+        if isinstance(coach_context, dict)
+        else None
     )
+    if isinstance(topic_state, str) and topic_state.strip():
+        state_label = topic_state.strip().lower()
+        active_thread = _build_active_thread_block(coaching_context)
+        if state_label == "fresh_topic":
+            return (
+                f"Topic continuity: fresh topic.\n{active_thread}"
+                if active_thread
+                else "Topic continuity: fresh topic."
+            )
+        if active_thread:
+            return f"Topic continuity ({state_label}) — active thread:\n{active_thread}"
+        return f"Topic continuity: {state_label}."
+    if topic_state is not None and not isinstance(topic_state, dict):
+        parts = []
+        topic = _compact_text(getattr(topic_state, "topic", None) or getattr(topic_state, "focus_area", None), 100)
+        last_focus = _compact_text(getattr(topic_state, "last_focus", None) or getattr(topic_state, "summary", None), 180)
+        if topic:
+            parts.append(f"- Topic: {topic}")
+        if last_focus:
+            parts.append(f"- Focus: {last_focus}")
+        if parts:
+            return "Active topic thread:\n" + "\n".join(parts)
+    if isinstance(topic_state, dict) and topic_state:
+        parts: list[str] = []
+        topic = _compact_text(topic_state.get("topic") or topic_state.get("focus_area"), 100)
+        last_focus = _compact_text(
+            topic_state.get("last_focus") or topic_state.get("lastFocus") or topic_state.get("summary"), 180
+        )
+        open_q = _compact_text(topic_state.get("open_question") or topic_state.get("blocker"), 140)
+        next_s = _compact_text(topic_state.get("next_step"), 140)
+        if topic:
+            parts.append(f"- Topic: {topic}")
+        if last_focus:
+            parts.append(f"- Focus: {last_focus}")
+        if open_q:
+            parts.append(f"- Open gap: {open_q}")
+        if next_s:
+            parts.append(f"- Current next move: {next_s}")
+        if parts:
+            return "Active topic thread:\n" + "\n".join(parts)
+    active_thread = _build_active_thread_block(coaching_context)
+    return f"Active thread to resume:\n{active_thread}" if active_thread else ""
+
+
+def build_turn_dynamic_tail(
+    *,
+    profile: UserProfile,
+    message: str,
+    current_file: dict[str, object] | None = None,
+    answer_mode: str | None = None,
+    coach_context: dict[str, Any] | None = None,
+    agent_loop_enabled: bool = False,
+) -> str:
+    """Tier 3: per-turn dynamic tail appended ONLY to the latest user message."""
+    ctx = coach_context if isinstance(coach_context, dict) else {}
+    raw_answer_policy = answer_mode or getattr(profile, "answer_policy", "guided")
+    minimal_context = ctx.get("context_tier") == "minimal"
     coaching_context = _prioritize_current_request_context(
         extract_coaching_context(message, current_file, coach_context)
     )
-    coaching_context = _filter_function_guidance_entry_points(coaching_context, coaching_scenario)
-    context_block = _build_context_block(coaching_context)
-    if context_block:
-        system_prompt += f"\n\n## Current Coaching Context\n{context_block}"
-
-    active_thread_block = (
-        None
-        if (minimal_context or omit_active_thread_block)
-        else _build_active_thread_block(coaching_context)
+    coaching_context = _filter_function_guidance_entry_points(
+        coaching_context,
+        str(coaching_context.get("scenario") or ""),
     )
-    if active_thread_block:
-        system_prompt += f"\n\n## Active Thread\n{active_thread_block}"
 
-    turn_contract_block = (
-        None if minimal_context else _build_turn_contract_block(coaching_context)
-    )
-    if turn_contract_block:
-        system_prompt += f"\n\n## Turn Contract\n{turn_contract_block}"
+    runtime_context_blocks: list[str] = []
 
-    resource_composer_boundary = _build_resource_composer_boundary(coaching_context)
-    if resource_composer_boundary:
-        system_prompt += f"\n\n## Resource Task Boundary\n{resource_composer_boundary}"
+    memory_block = _format_personal_memory_items_block(ctx, coaching_context)
+    if memory_block:
+        runtime_context_blocks.append(memory_block)
 
-    if minimal_context:
-        pass
-    elif isinstance(coach_context, dict) and coach_context.get("formal_plan_mutation") is True:
-        system_prompt += (
-            "\n\n## Formal Plan Turn\n"
-            "This is an explicit request to create or revise the formal learning plan. "
-            "Treat the learner's message as a conversation step, not as permission to "
-            "silently synthesize a template. First use the current plan, learner profile, "
-            "and prepared resource evidence to identify what is known and what still needs "
-            "confirmation. Ask one concise clarification when the goal, weekly time, or "
-            "scope is ambiguous. Reuse facts already in the prompt and read only missing evidence. "
-            "Describe planned checks as acceptance criteria for the learner; executing them "
-            "is a separate learning step. Respect any explicit restriction on source scope. "
-            "Once the request is sufficiently clear, call `web_fetch(action='learning_materials', ...)` first "
-            "only when the requested plan depends on current external sources, then call "
-            "`learning_action(action='save_formal_plan', ...)` with concrete stages, outcomes, resources, and verification "
-            "signals, then explain the committed plan in natural language. The tool result "
-            "is the source of truth for persisted plan state."
+    if not minimal_context:
+        topic_block = _format_topic_thread_state_block(ctx, coaching_context)
+        if topic_block:
+            runtime_context_blocks.append(topic_block)
+
+    learner_context_block = _build_learner_context_block(coaching_context)
+    if learner_context_block:
+        runtime_context_blocks.append(f"Workspace & learning snapshot:\n{learner_context_block}")
+
+    resource_sequence_block = _build_resource_sequence_block(coaching_context)
+    if resource_sequence_block:
+        runtime_context_blocks.append(f"Prepared library sequence:\n{resource_sequence_block}")
+
+    if not current_file:
+        starter_block = _build_function_guidance_starter_block(coaching_context)
+        if starter_block:
+            runtime_context_blocks.append(f"Trainer sandbox starter:\n{starter_block}")
+
+    raw_coach_defaults = coaching_context.get("coach_defaults")
+    coach_defaults = raw_coach_defaults if isinstance(raw_coach_defaults, dict) else {}
+    raw_toggles = coach_defaults.get("workspace_memory_toggles")
+    workspace_memory_toggles = raw_toggles if isinstance(raw_toggles, dict) else {}
+
+    if current_file:
+        file_content = current_file.get("content_excerpt") or current_file.get("content", "")
+        file_span = current_file.get("content_line_span")
+        file_strategy = current_file.get("content_strategy")
+        file_block = (
+            f"Current file: `{current_file.get('path', 'unknown')}` "
+            f"({current_file.get('language_id', 'unknown')})"
         )
-    elif isinstance(coach_context, dict):
-        recovery = coach_context.get("plan_runtime_recovery")
-        if isinstance(recovery, dict) and recovery.get("recovered") is True:
-            recovered_action = str(recovery.get("action") or "").strip()
-            recovered_step = str(recovery.get("current_step") or "").strip()
-            recovered_step_id = str(recovery.get("current_step_id") or "").strip()
-            recovered_blocker = str(recovery.get("blocked_reason") or "").strip()
-            recovered_why = str(recovery.get("why_now") or "").strip()
-            resume_lines = [
-                "Resume the recovered current step. Do not create, replace, or invent a formal learning plan.",
-                "Do not call learning_action(action='save_formal_plan').",
+        if file_span:
+            file_block += f"\nContext window: lines {file_span}"
+        if file_strategy:
+            file_block += f"\nContext strategy: {file_strategy}"
+        file_block += f"\n```{current_file.get('language_id', '')}\n{file_content}\n```\n---"
+        file_context_parts = [file_block]
+
+        selection_text = current_file.get("selection_text")
+        selection_range = current_file.get("selection_range")
+        if selection_text:
+            file_context_parts.append(
+                f"\nSelected range: {selection_range or 'unspecified'}\n```\n{selection_text}\n```"
+            )
+
+        include_patterns = bool(workspace_memory_toggles.get("patterns", True))
+        include_resources = bool(workspace_memory_toggles.get("resources", False))
+        diagnostics = current_file.get("diagnostics")
+        if include_patterns and isinstance(diagnostics, list) and diagnostics:
+            file_context_parts.append(
+                "\nRecent diagnostics:\n" + "\n".join(f"- {item}" for item in diagnostics)
+            )
+        recent_edited = current_file.get("recent_edited_files")
+        if include_patterns and isinstance(recent_edited, list) and recent_edited:
+            file_context_parts.append(
+                "\nRecently edited files:\n" + "\n".join(f"- {item}" for item in recent_edited[:5])
+            )
+        recent_files = current_file.get("recent_files")
+        if include_patterns and isinstance(recent_files, list) and recent_files:
+            file_context_parts.append(
+                "\nRecently opened files:\n" + "\n".join(f"- {item}" for item in recent_files[:5])
+            )
+        related_files = current_file.get("related_files")
+        if include_resources and isinstance(related_files, list) and related_files:
+            related_lines = [
+                f"- {item.get('path', 'unknown')} ({item.get('reason', 'related')})"
+                + (f" lines {item['line_span']}" if item.get("line_span") else "")
+                for item in related_files[:4]
+                if isinstance(item, dict)
             ]
-            if recovered_action:
-                resume_lines.append(f"- Recovered action: {recovered_action}.")
-            if recovered_step:
-                resume_lines.append(f"- Recovered step: {recovered_step}.")
-            if recovered_step_id:
-                resume_lines.append(f"- Recovered step id: {recovered_step_id}.")
-            if recovered_blocker:
-                resume_lines.append(f"- Recovered blocker: {recovered_blocker}.")
-            if recovered_why:
-                resume_lines.append(f"- Why now: {recovered_why}.")
-            system_prompt += "\n\n## Recovered Plan Runtime\n" + "\n".join(resume_lines)
+            if related_lines:
+                file_context_parts.append("\nRelated files:\n" + "\n".join(related_lines))
+        runtime_context_blocks.append("".join(file_context_parts))
 
-    honesty_block = (
-        None
-        if minimal_context
-        else _growth_loop_honesty_block(coach_context if isinstance(coach_context, dict) else None)
-    )
-    if honesty_block:
-        system_prompt += honesty_block
+    project_files_block = _build_project_files_block(coach_context, current_file)
+    if project_files_block:
+        runtime_context_blocks.append(project_files_block)
 
-    recall = coaching_context.get("review_artifact")
-    if isinstance(recall, dict):
-        system_prompt += (
-            "\n\n## Current Recall Review\n"
-            "Evaluate this recall's own prompt and answer. This is self-reported concept recall; "
-            "do not require old coding checks, infer a passed verification, or invent test counts. "
-            "Other practice or plan requirements are outside this question.\n"
-            f"Prompt: {_compact_text(recall.get('summary'), 600)}\n"
-            f"Recall rule: {_compact_text(recall.get('guardrail'), 240)}\n"
-            f"Recorded answer: {_compact_text(recall.get('verified_result'), 1000)}"
-        )
-
-    tone_block = (
-        None
-        if minimal_context
-        else _build_tone_adaptation_block(coaching_context)
-    )
-    if tone_block:
-        system_prompt += f"\n\n## Tone And Continuity Bias\n{tone_block}"
-
-    if not minimal_context or _is_rethinkfun_lecture_request(message):
-        system_prompt += _build_state_driven_teaching_block(
-            message,
-            coach_context if isinstance(coach_context, dict) else None,
-            response_language=response_language,
-        )
-
-    if agent_loop_enabled:
-        system_prompt += _agent_loop_lane_skill_suffix(
-            message=message,
-            coach_context=coach_context if isinstance(coach_context, dict) else None,
-        )
-
-    if isinstance(coach_context, dict) and coach_context.get("closed_book_assessment") is True:
-        system_prompt += (
-            "\n\n## Closed-Book Assessment — withhold spoilers\n"
+    # Deterministic turn_decision boundary flags & task gates
+    if ctx.get("closed_book_assessment") is True:
+        runtime_context_blocks.append(
+            "## Closed-Book Assessment — withhold spoilers\n"
             "The learner is in an active closed-book recall or self-test turn.\n"
             "- Do NOT reveal the complete solution, exact answer key, or fixed implementation of the tested target.\n"
             "- Ask focused recall, output-prediction, or reasoning questions and judge their attempt honestly.\n"
             "- If the learner explicitly asks to see the answer, stop withholding and explain thoroughly."
         )
-    elif isinstance(coach_context, dict) and coach_context.get("assessment_revealed_answer") is True:
-        system_prompt += (
-            "\n\n## Assessment Exited — Answer Revealed\n"
-            "The learner requested the answer during closed-book assessment. End the closed-book test cleanly, "
-            "provide the complete explanation, derivation, or code using state-flow reasoning, and remind them concisely "
-            "that independent mastery can be re-verified later without looking at the solution."
+    elif ctx.get("assessment_revealed_answer") is True:
+        runtime_context_blocks.append(
+            "## Assessment Exited — Answer Revealed\n"
+            "The learner requested the answer during closed-book assessment. End the closed-book test cleanly "
+            "and provide the full explanation, derivation, or solution."
         )
 
-    if isinstance(coach_context, dict) and coach_context.get("goal_mode") is True:
-        system_prompt += (
-            "\n\n## Goal Mode — the learner does the work\n"
-            "The learner set ONE small goal and wants to be able to do it, not just hear about it.\n"
-            "- Do not open with a lecture or a full explanation. In the first reply, restate the target capability in one short sentence, then give exactly ONE tiny concrete action, question, or observation for the learner to do now.\n"
-            "- Wait for their attempt. Then judge it honestly, correct at most one misconception, and give the next micro-action.\n"
-            "- When they explicitly ask for the full code or are blocked after trying, explain it thoroughly using state-flow reasoning, while making clear that reading/copying the explanation is guided progress rather than independent mastery.\n"
-            "- A correct action alone is not mastery. After they can do it, ask them to explain the reasoning in their own words, then give one small variation or transfer task.\n"
-            "- Never declare the goal complete, never say the learner has mastered it, and never accept a self-claim such as \"I've got it\" or \"mark it done\". Even after a correct teach-back and transfer, name the capability and ask whether they want to end the goal; the learner ends it with the goal control. If they ask to finish before both checks, refuse and ask for the missing explanation or variation.\n"
-            "- Keep each reply under about 120 words. One action per turn. In each micro-step, state the current known/unknown/goal/obstacle in one short sentence before the action, and recycle it after the learner's attempt; no lecture.\n"
-            "- Do not claim formal evidence, do not write files, and do not create a plan unless the learner explicitly asks."
+    if ctx.get("completed_training_return_feedback") is True:
+        runtime_context_blocks.append(
+            "Current returned training artifact: Trainer has verified the unchanged current file against server-controlled "
+            "evidence for this card. Evaluate the reflection and evidence scope without demanding pasted logs or inventing "
+            "unrecorded test counts or plan adoption."
         )
-    raw_productivity = (
-        coach_context.get("productivity_convergence")
-        if isinstance(coach_context, dict)
-        else None
-    )
-    if (
-        isinstance(raw_productivity, dict)
-        and raw_productivity.get("should_converge") is True
-        and raw_answer_policy != "direct"
-    ):
-        unproductive_turns = int(raw_productivity.get("consecutive_unproductive_turns") or 2)
-        system_prompt += (
-            "\n\n## Conversation Productivity Convergence\n"
-            f"This learning thread has spent {unproductive_turns} turns explaining without a learner attempt, "
-            "verified evidence, or a scheduled review. Keep any explanation brief and end with ONE concrete "
-            "micro-attempt the learner can try right now, or offer to schedule a quick recall check — "
-            "do not open another long lecture, and do not fabricate a formal task or evidence."
+
+    if ctx.get("goal_mode") is True:
+        runtime_context_blocks.append(
+            "## Goal Mode — the learner does the work\n"
+            "- In the opening turn, restate the target capability briefly and give ONE tiny concrete step or observation.\n"
+            "- Wait for their attempt, judge honestly, and never declare the goal complete or accept a self-claim without explanation + variation."
         )
-    raw_diag_hint = (
-        coach_context.get("diagnostic_weakness_hint")
-        if isinstance(coach_context, dict)
-        else None
-    )
+
+    resource_boundary = _build_resource_composer_boundary(coaching_context)
+    if resource_boundary:
+        runtime_context_blocks.append(f"## Resource Task Boundary\n{resource_boundary}")
+
+    if not minimal_context:
+        if ctx.get("formal_plan_mutation") is True:
+            runtime_context_blocks.append(
+                "## Formal Plan Turn\n"
+                "Explicit request to create or revise the formal learning plan: confirm any missing goal/time/scope first, "
+                "fetch external materials only when needed, then commit via `learning_action(action='save_formal_plan', ...)`."
+            )
+        else:
+            recovery = ctx.get("plan_runtime_recovery")
+            if isinstance(recovery, dict) and recovery.get("recovered") is True:
+                lines = [
+                    "## Recovered Plan Runtime",
+                    "Resume the recovered current step. Do not call `learning_action(action='save_formal_plan')`.",
+                ]
+                for key, label in (
+                    ("action", "Recovered action"),
+                    ("current_step", "Recovered step"),
+                    ("blocked_reason", "Recovered blocker"),
+                    ("why_now", "Why now"),
+                ):
+                    val = str(recovery.get(key) or "").strip()
+                    if val:
+                        lines.append(f"- {label}: {val}")
+                runtime_context_blocks.append("\n".join(lines))
+        honesty_block = _growth_loop_honesty_block(ctx)
+        if honesty_block:
+            runtime_context_blocks.append(honesty_block.strip())
+
+    recall = coaching_context.get("review_artifact")
+    if isinstance(recall, dict):
+        runtime_context_blocks.append(
+            "## Current Recall Review\n"
+            "Evaluate this recall's own prompt and answer directly without requiring coding checks or inventing test counts.\n"
+            f"Prompt: {_compact_text(recall.get('summary'), 600)}\n"
+            f"Recall rule: {_compact_text(recall.get('guardrail'), 240)}\n"
+            f"Recorded answer: {_compact_text(recall.get('verified_result'), 1000)}"
+        )
+
+    raw_diag_hint = ctx.get("diagnostic_weakness_hint")
     if (
         isinstance(raw_diag_hint, dict)
         and str(raw_diag_hint.get("concept") or "").strip()
@@ -1325,49 +1308,48 @@ def build_coaching_system_prompt(
     ):
         hint_concept = _compact_text(raw_diag_hint.get("concept"), 80)
         hint_diag = _compact_text(raw_diag_hint.get("diagnostic"), 140)
-        system_prompt += (
-            "\n\n## Weakness Recall Cue\n"
-            f"Live IDE diagnostic ({hint_diag}) touches a previously recorded weakness around \"{hint_concept}\". "
-            "When relevant to the learner's question, connect this symptom back to that concept in one calm sentence "
-            "and suggest one small verification step; do not nag or interrupt if they asked about something else."
+        runtime_context_blocks.append(
+            f"Live IDE diagnostic ({hint_diag}) overlaps previously noted gap `{hint_concept}`; "
+            "connect calmly only if helpful for the current question."
         )
-    raw_briefs = None
-    if isinstance(coach_context, dict):
-        raw_briefs = coach_context.get("prepared_briefs")
-        if raw_briefs is None and isinstance(coach_context.get("coach_context"), dict):
-            raw_briefs = coach_context["coach_context"].get("prepared_briefs")
+
+    raw_briefs = ctx.get("prepared_briefs")
+    if raw_briefs is None and isinstance(ctx.get("coach_context"), dict):
+        raw_briefs = ctx["coach_context"].get("prepared_briefs")
     if isinstance(raw_briefs, list) and raw_briefs:
-        brief_lines: list[str] = []
-        for brief in raw_briefs[:3]:
-            if not isinstance(brief, dict):
-                continue
-            title = _compact_text(brief.get("title") or brief.get("goal"), 80)
-            if not title:
-                continue
-            concepts = [
-                text
-                for c in (brief.get("concepts") or [])[:4]
-                if (text := _compact_text(c, 40))
-            ]
-            sources = [
-                text
-                for s in (brief.get("source_labels") or [])[:3]
-                if (text := _compact_text(s, 40))
-            ]
-            line = f"- {title}"
-            if concepts:
-                line += f" (concepts: {', '.join(concepts)})"
-            if sources:
-                line += f" [sources: {', '.join(sources)}]"
-            brief_lines.append(line)
+        brief_lines = [
+            f"- {_compact_text(b.get('title') or b.get('goal'), 80)}"
+            for b in raw_briefs[:3]
+            if isinstance(b, dict) and _compact_text(b.get("title") or b.get("goal"), 80)
+        ]
         if brief_lines:
-            system_prompt += (
-                "\n\n## Prepared Lesson Briefs (trainer_brief)\n"
-                "Prior lesson-preparation briefs exist in this workspace's library. "
-                "Distinguish source-backed claims from your own inferences and cite source titles when drawing on them:\n"
-                + "\n".join(brief_lines)
-            )
-    return system_prompt
+            runtime_context_blocks.append("## Prepared Lesson Briefs\n" + "\n".join(brief_lines))
+
+    if agent_loop_enabled:
+        lane_suffix = _agent_loop_lane_skill_suffix(message=message, coach_context=ctx).strip()
+        if lane_suffix:
+            runtime_context_blocks.append(lane_suffix)
+
+    memory_scope = str(coach_defaults.get("memory_scope") or "").strip()
+    working_set_mode = str(coach_defaults.get("working_set_mode") or "").strip()
+    if memory_scope:
+        runtime_context_blocks.append(f"Memory scope: {memory_scope}.")
+    if working_set_mode:
+        runtime_context_blocks.append(f"Working set mode: {working_set_mode}.")
+
+    if _looks_like_first_turn(coaching_context) and not minimal_context:
+        runtime_context_blocks.append(
+            "First-turn rule: answer any clear question directly first; ask one short follow-up only if genuinely ambiguous."
+        )
+
+    if not runtime_context_blocks:
+        return ""
+    return (
+        "## Runtime Context\n"
+        "Use this only as background. The final user message is the learner's actual request: answer it first, "
+        "and do not treat these notes as a second request.\n\n"
+        + "\n\n".join(runtime_context_blocks)
+    )
 
 
 def _format_requested_resource(item: dict[str, str]) -> str:
@@ -1658,168 +1640,19 @@ def build_coaching_messages(
         coaching_context,
         str(coaching_context.get("scenario") or ""),
     )
-    runtime_context_blocks: list[str] = []
-    first_turn = _looks_like_first_turn(coaching_context)
-    raw_coach_defaults = coaching_context.get("coach_defaults")
-    coach_defaults = raw_coach_defaults if isinstance(raw_coach_defaults, dict) else {}
-    memory_scope = str(coach_defaults.get("memory_scope") or "").strip()
-    working_set_mode = str(coach_defaults.get("working_set_mode") or "").strip()
-    raw_workspace_memory_toggles = coach_defaults.get("workspace_memory_toggles")
-    workspace_memory_toggles = (
-        raw_workspace_memory_toggles if isinstance(raw_workspace_memory_toggles, dict) else {}
+    runtime_context_section = build_turn_dynamic_tail(
+        profile=profile,
+        message=message,
+        current_file=current_file,
+        answer_mode=answer_mode,
+        coach_context=coach_context,
+        agent_loop_enabled=agent_loop_enabled,
     )
-    learner_context_block = _build_learner_context_block(coaching_context)
-    if learner_context_block:
-        runtime_context_blocks.append(f"Learner context:\n{learner_context_block}")
-
-    active_thread_block = _build_active_thread_block(coaching_context)
-    if active_thread_block:
-        runtime_context_blocks.append(f"Active thread to resume:\n{active_thread_block}")
-
-    resource_sequence_block = _build_resource_sequence_block(coaching_context)
-    if resource_sequence_block:
-        runtime_context_blocks.append(
-            f"Prepared library sequence:\n{resource_sequence_block}"
-        )
-
-    function_guidance_starter_block = ""
-    if not current_file:
-        function_guidance_starter_block = _build_function_guidance_starter_block(coaching_context)
-    if function_guidance_starter_block:
-        runtime_context_blocks.append(
-            f"Trainer sandbox starter:\n{function_guidance_starter_block}"
-        )
-
-    if current_file:
-        file_content = current_file.get("content_excerpt") or current_file.get("content", "")
-        file_span = current_file.get("content_line_span")
-        file_strategy = current_file.get("content_strategy")
-        file_block = (
-            f"Current file: `{current_file.get('path', 'unknown')}` "
-            f"({current_file.get('language_id', 'unknown')})"
-        )
-        if file_span:
-            file_block += f"\nContext window: lines {file_span}"
-        if file_strategy:
-            file_block += f"\nContext strategy: {file_strategy}"
-        file_block += (
-            f"\n```{current_file.get('language_id', '')}\n"
-            f"{file_content}\n```\n---"
-        )
-        file_context_parts = [file_block]
-
-        selection_text = current_file.get("selection_text")
-        selection_range = current_file.get("selection_range")
-        if selection_text:
-            file_context_parts.append(
-                "\nSelected range: "
-                f"{selection_range or 'unspecified'}\n```\n{selection_text}\n```"
-            )
-
-        include_patterns = bool(workspace_memory_toggles.get("patterns", True))
-        include_resources = bool(workspace_memory_toggles.get("resources", False))
-        diagnostics = current_file.get("diagnostics")
-        if include_patterns and isinstance(diagnostics, list) and diagnostics:
-            file_context_parts.append(
-                "\nRecent diagnostics:\n" + "\n".join(f"- {item}" for item in diagnostics)
-            )
-
-        recent_edited_files = current_file.get("recent_edited_files")
-        if include_patterns and isinstance(recent_edited_files, list) and recent_edited_files:
-            file_context_parts.append(
-                "\nRecently edited files:\n"
-                + "\n".join(f"- {item}" for item in recent_edited_files[:5])
-            )
-
-        recent_files = current_file.get("recent_files")
-        if include_patterns and isinstance(recent_files, list) and recent_files:
-            file_context_parts.append(
-                "\nRecently opened files:\n"
-                + "\n".join(f"- {item}" for item in recent_files[:5])
-            )
-
-        related_files = current_file.get("related_files")
-        if include_resources and isinstance(related_files, list) and related_files:
-            related_lines: list[str] = []
-            for item in related_files[:4]:
-                if isinstance(item, dict):
-                    line = f"- {item.get('path', 'unknown')} ({item.get('reason', 'related')})"
-                    if item.get("line_span"):
-                        line += f" lines {item.get('line_span')}"
-                    related_lines.append(line)
-            if related_lines:
-                file_context_parts.append("\nRelated files:\n" + "\n".join(related_lines))
-
-            related_snippets: list[str] = []
-            for item in related_files[:3]:
-                if isinstance(item, dict) and item.get("excerpt"):
-                    related_snippets.append(
-                        f"\n# {item.get('path', 'unknown')}\n```{current_file.get('language_id', '')}\n{item.get('excerpt', '')}\n```"
-                    )
-            if related_snippets:
-                file_context_parts.append("\nRelated snippets:\n" + "\n".join(related_snippets))
-
-        runtime_context_blocks.append("".join(file_context_parts))
-
-    project_files_block = _build_project_files_block(coach_context, current_file)
-    if project_files_block:
-        runtime_context_blocks.append(project_files_block)
-
-    runtime_bias_lines: list[str] = []
-    if memory_scope == "session":
-        runtime_bias_lines.append(
-            "Memory scope: session. Resume the live coaching thread first and keep the next answer tied to the latest step."
-        )
-    elif memory_scope == "personal":
-        runtime_bias_lines.append(
-            "Memory scope: personal. Bias toward repeated preferences, habits, and recurring friction."
-        )
-    elif memory_scope:
-        runtime_bias_lines.append(
-            "Memory scope: project. Bias toward the current workspace plan, active thread, and directly related artifacts."
-        )
-    if working_set_mode == "focused":
-        runtime_bias_lines.append(
-            "Working set mode: focused. Prefer the smallest local boundary and the nearest files only."
-        )
-    elif working_set_mode == "broad":
-        runtime_bias_lines.append(
-            "Working set mode: broad. It is acceptable to widen into nearby context when it improves verification."
-        )
-    if runtime_bias_lines:
-        runtime_context_blocks.append(
-            "Coaching defaults:\n" + "\n".join(f"- {line}" for line in runtime_bias_lines)
-        )
-
-    if first_turn:
-        runtime_context_blocks.append(
-            "First-turn rule:\n"
-            "- The learner's final message is the task. If it asks a clear question, answer it directly before any orientation.\n"
-            "- Ask one short follow-up only when the request is genuinely ambiguous or lacks information needed to answer."
-        )
-
-    runtime_context_section = ""
-    if runtime_context_blocks:
-        runtime_context_section = (
-            "## Runtime Context\n"
-            "Use this only as background. The final user message is the learner's actual request: answer it first, "
-            "and do not treat these notes as a second request.\n\n"
-            + "\n\n".join(runtime_context_blocks)
-        )
-        if len(messages) == 1:
-            # Single-turn call with no prior history: append to messages[0].
-            system_prompt += "\n\n" + runtime_context_section
-            messages[0]["content"] = system_prompt
-
-    # The system prompt carries the same material under Runtime Context, but
-    # learners explicitly attach a file/resource to *this* request. Put the
-    # bounded source next to the request as well so instruction-following
-    # models cannot treat it as unrelated background.
+    # Tier 3 is appended ONLY onto the latest user message (never into messages[0]),
+    # even on single-turn conversations where len(messages) == 1.
     attached_material = _attached_material_grounding(coaching_context, current_file, message)
     user_message = message
-    if len(messages) > 1 and runtime_context_section:
-        # Multi-turn KV-cache preservation: keep messages[0] + prior history
-        # byte-stable and append per-turn dynamic runtime context to the latest turn.
+    if runtime_context_section:
         user_message = f"{user_message}\n\n{runtime_context_section}"
     if attached_material:
         user_message = (

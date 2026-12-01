@@ -11,7 +11,6 @@ from fastapi import HTTPException
 from ...core.models import (
     AgentCheckpointAccessRequest,
     EvaluationReport,
-    LearnerState,
     LearningPlan,
     ProjectProvisioning,
     ResourceRecord,
@@ -360,7 +359,7 @@ class WorkspaceAndHonestyDomainMixin(RouterDomainBase):
         snapshot = state.snapshot.model_copy(deep=True) if state and state.workspace_id == resolved_workspace_id else WorkbenchSnapshot()
         snapshot.context_id = resolved_workspace_id
         snapshot.memory = self.runtime.memory_service.snapshot(resolved_workspace_id)
-        snapshot.profile = self.runtime.repository.get_profile(resolved_workspace_id)
+        snapshot.profile = self.runtime.memory_service.effective_profile(resolved_workspace_id)
         self.runtime.hydrate_plan_context(snapshot, resolved_workspace_id)
         workspace_memory = snapshot.memory.workspace if isinstance(snapshot.memory.workspace, dict) else {}
         workspace_response_language = (
@@ -510,7 +509,7 @@ class WorkspaceAndHonestyDomainMixin(RouterDomainBase):
                 continue
             state.snapshot.context_id = workspace_id
             state.snapshot.memory = self.runtime.memory_service.snapshot(workspace_id)
-            state.snapshot.profile = self.runtime.repository.get_profile(workspace_id)
+            state.snapshot.profile = self.runtime.memory_service.effective_profile(workspace_id)
             self.runtime.hydrate_plan_context(state.snapshot, workspace_id)
             self.runtime.save_session_state(state.session_id)
 
@@ -915,26 +914,6 @@ class WorkspaceAndHonestyDomainMixin(RouterDomainBase):
             ).strip()
             if affect_urgency and normalize_task_urgency(affect_urgency) == "high":
                 task_urgency = "high"
-        # safe_activate runs before resolve_coach_turn persist; message-time high
-        # urgency must still fail-close invent (same as tight budget).
-        if message and normalize_task_urgency(task_urgency) != "high":
-            memory_for_affect = memory if memory is not None else live_memory
-            if memory_for_affect is not None:
-                learner_state = (
-                    getattr(snapshot, "learner_state", None) if snapshot is not None else None
-                )
-                if learner_state is None:
-                    learner_state = LearnerState()
-                turn_affect = self.runtime.affect_service.infer_state(
-                    message=str(message or ""),
-                    learner_state=learner_state,
-                    memory_snapshot=memory_for_affect,
-                )
-                if (
-                    turn_affect is not None
-                    and normalize_task_urgency(turn_affect.urgency_level) == "high"
-                ):
-                    task_urgency = "high"
         if workspace_state.get("time_budget") and normalize_time_budget(
             workspace_state.get("time_budget")
         ) == "tight":

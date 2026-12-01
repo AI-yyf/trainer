@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable
 from inspect import isawaitable
-from typing import Any
+from typing import Any, cast
 
 logger = logging.getLogger(__name__)
 
@@ -54,7 +54,7 @@ async def _iterate_provider_stream_with_cancellation(
     treated as ended, so a missing [DONE] cannot pin the turn in streaming.
     """
 
-    iterator = stream.__aiter__()  # type: ignore[attr-defined]
+    iterator = cast(AsyncIterator[Any], stream).__aiter__()
     iterator_closed = False
     iterator_exhausted = False
     resolved_post_finish = (

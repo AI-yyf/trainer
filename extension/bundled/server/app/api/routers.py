@@ -50,6 +50,7 @@ from .routes.project import build_project_router
 from .routes.provider import build_provider_router
 from .routes.resources import build_resources_router
 from .routes.sandbox import build_sandbox_router
+from .routes.user import build_user_router
 from .routes.workspace import build_workspace_router
 from .runtime import TrainerRuntime
 
@@ -91,5 +92,6 @@ def build_router(runtime: TrainerRuntime) -> APIRouter:
     router.include_router(build_provider_router(runtime, deps))
     router.include_router(build_sandbox_router(runtime, deps))
     router.include_router(build_plan_router(runtime, deps))
+    router.include_router(build_user_router(runtime, deps))
     router.include_router(build_mcp_router(runtime, deps))
     return router

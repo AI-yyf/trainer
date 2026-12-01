@@ -21,6 +21,7 @@ from contextlib import closing, nullcontext
 from pathlib import Path
 from typing import Any, cast
 
+from ..db.sqlite import open_sqlite_connection
 from .models import EventLedgerEntry, EventReversibility, utc_now_iso
 
 _EPOCH_BUMP_EVENT_TYPES = frozenset({"workspace_reset", "sandbox_workspace_cleared"})
@@ -122,8 +123,7 @@ class EventLedgerStore:
         self._ensure_schema()
 
     def _ensure_schema(self) -> None:
-        self._path.parent.mkdir(parents=True, exist_ok=True)
-        connection = sqlite3.connect(self._path, timeout=5.0)
+        connection = open_sqlite_connection(self._path)
         try:
             connection.executescript(_SCHEMA)
             cols = {str(r[1]) for r in connection.execute("PRAGMA table_info(event_ledger)").fetchall()}
@@ -163,10 +163,7 @@ class EventLedgerStore:
             connection.close()
 
     def _connect(self) -> sqlite3.Connection:
-        connection = sqlite3.connect(self._path, timeout=5.0)
-        connection.row_factory = sqlite3.Row
-        connection.execute("PRAGMA busy_timeout = 5000")
-        return connection
+        return open_sqlite_connection(self._path)
 
     def append(
         self,

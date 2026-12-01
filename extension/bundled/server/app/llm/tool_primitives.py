@@ -49,6 +49,15 @@ from .library_exec_process import (
     EXEC_OVERFLOW_FACTOR as _EXEC_OVERFLOW_FACTOR,
 )
 from .library_exec_process import (
+    PROTECTED_LIBRARY_READ_DENY_SUBPATHS as _PROTECTED_LIBRARY_READ_DENY_SUBPATHS,
+)
+from .library_exec_process import (
+    PROTECTED_LIBRARY_SUBPATHS as _PROTECTED_LIBRARY_SUBPATHS,
+)
+from .library_exec_process import (
+    PYTHON_AUDIT_SITECUSTOMIZE as _PYTHON_AUDIT_SITECUSTOMIZE,
+)
+from .library_exec_process import (
     SEATBELT_BRIDGING_HELPERS as _SEATBELT_BRIDGING_HELPERS,
 )
 from .library_exec_process import (
@@ -56,6 +65,15 @@ from .library_exec_process import (
 )
 from .library_exec_process import (
     collect_process_output as _collect_process_output,
+)
+from .library_exec_process import (
+    protected_library_relpath_reason as _protected_library_relpath_reason,
+)
+from .library_exec_process import (
+    sbpl_deny_file_read_subpaths as _sbpl_deny_file_read_subpaths,
+)
+from .library_exec_process import (
+    sbpl_deny_file_write_subpaths as _sbpl_deny_file_write_subpaths,
 )
 from .library_exec_process import (
     sbpl_deny_process_exec as _sbpl_deny_process_exec,
@@ -67,6 +85,10 @@ from .tool_handlers.organization_and_sandbox import (
     _INDEXABLE_LIBRARY_EXTENSIONS,
     _auto_index_library_path,
     _path_after_index,
+)
+from .tool_handlers.workspace_memory_and_plan import (
+    _handle_inspect_personal_memory,
+    _handle_remember_personal_memory,
 )
 from .tools import (
     ToolContext,
@@ -183,6 +205,20 @@ _LIBRARY_EXEC_FORBIDDEN_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
         ),
         "Recoverable deletions in trash storage are read-only inside library_exec; "
         "use library_write(action='restore').",
+    ),
+    (
+        re.compile(
+            r"\.trainer(?:/runtime|\\runtime|-runtime)(?:[/\\]|$|[\s'\"])",
+            re.IGNORECASE,
+        ),
+        ".trainer/runtime is protected sidecar storage and cannot be accessed in library_exec.",
+    ),
+    (
+        re.compile(
+            r"(?:>|>>|\b(?:tee|truncate|mv|cp|rm|chmod|chown|touch|mkdir|rmdir|dd)\b[^\n;|&]*)(?:^|[\s'\"=/\\(\[])(?:\./)?Identity(?:[/\\]|$|[\s'\"])",
+            re.IGNORECASE,
+        ),
+        "Identity/ is protected and non-writable inside library_exec.",
     ),
     (
         re.compile(r"\bsudo\b|\bsu\b|\bchmod\b|\bchown\b|\bmkfs\b|\bdd\s+if=", re.IGNORECASE),
@@ -320,149 +356,6 @@ _TRASH_DIRNAMES = (".trash", "trash", ".trainer-trash")
 
 _MACOS_SANDBOX_USABLE: bool | None = None
 _LINUX_BWRAP_BIN: str | None | bool = False
-
-_PYTHON_AUDIT_SITECUSTOMIZE = '''"""Trainer C-level PEP 578 sys.addaudithook sandbox guard for library_exec."""
-import os
-import sys
-from pathlib import Path
-
-_LIB_ROOT = Path(os.environ.get("TRAINER_LIBRARY_ROOT", os.getcwd())).resolve()
-_RAW_PROJ = os.environ.get("TRAINER_PROJECT_ROOT", "").strip()
-_PROJ_ROOT = Path(_RAW_PROJ).resolve() if _RAW_PROJ else None
-_SYS_READ_ROOTS = tuple(
-    Path(p).resolve()
-    for p in (
-        "/usr",
-        "/bin",
-        "/sbin",
-        "/opt",
-        "/Library",
-        "/System",
-        "/private/etc",
-        "/etc",
-        "/dev",
-        "/var/select",
-        "/private/var/select",
-        sys.prefix,
-        sys.base_prefix,
-        sys.exec_prefix,
-    )
-    if os.path.exists(p)
-)
-_WRITE_FLAGS = (
-    os.O_WRONLY
-    | os.O_RDWR
-    | getattr(os, "O_CREAT", 0)
-    | getattr(os, "O_TRUNC", 0)
-    | getattr(os, "O_APPEND", 0)
-)
-
-def _under(root: Path, target: Path) -> bool:
-    try:
-        target.relative_to(root)
-        return True
-    except ValueError:
-        return False
-
-def _resolve_arg(raw) -> Path | None:
-    if isinstance(raw, int) or raw is None:
-        return None
-    try:
-        p = Path(os.fsdecode(raw))
-        if not p.is_absolute():
-            p = Path(os.getcwd()) / p
-        return p.resolve()
-    except Exception:
-        return None
-
-def _check_read(target: Path, event: str) -> None:
-    if str(target).startswith("/dev/"):
-        return
-    if _under(_LIB_ROOT, target):
-        return
-    if _PROJ_ROOT is not None and _PROJ_ROOT != _LIB_ROOT and _under(_PROJ_ROOT, target):
-        raise PermissionError(f"Sandbox blocked {event} on <ProjectRoot>: {target}")
-    if any(_under(r, target) for r in _SYS_READ_ROOTS):
-        return
-    raise PermissionError(f"Sandbox blocked {event} outside <LibraryRoot>: {target}")
-
-def _check_write(target: Path, event: str) -> None:
-    if str(target) == "/dev/null":
-        return
-    if _PROJ_ROOT is not None and _PROJ_ROOT != _LIB_ROOT and _under(_PROJ_ROOT, target):
-        raise PermissionError(f"Sandbox blocked write to read-only <ProjectRoot>: {target}")
-    if not _under(_LIB_ROOT, target):
-        raise PermissionError(f"Sandbox blocked write outside <LibraryRoot>: {target}")
-    for trash_name in (".trash", "trash", ".trainer-trash"):
-        if _under(_LIB_ROOT / trash_name, target):
-            raise PermissionError(
-                f"Sandbox blocked {event} into recoverable storage {trash_name}/; "
-                "use library_write(action='restore')."
-            )
-
-def _audit(event: str, args: tuple) -> None:
-    if event == "open":
-        raw_path, mode, flags = (args + (None, None, 0))[:3]
-        target = _resolve_arg(raw_path)
-        if target is None:
-            return
-        is_write = bool(isinstance(flags, int) and (flags & _WRITE_FLAGS)) or (
-            isinstance(mode, str) and any(m in mode for m in ("w", "a", "x", "+"))
-        )
-        if is_write:
-            _check_write(target, event)
-        else:
-            _check_read(target, event)
-    elif event in ("os.chdir", "os.listdir", "os.scandir", "glob.glob", "glob.glob/2"):
-        target = _resolve_arg(args[0] if args else None)
-        if target is not None and not _under(_LIB_ROOT, target):
-            raise PermissionError(f"Sandbox blocked {event} outside <LibraryRoot>: {target}")
-    elif event in (
-        "os.remove",
-        "os.unlink",
-        "os.rmdir",
-        "shutil.rmtree",
-        "os.symlink",
-        "os.link",
-        "os.chmod",
-        "os.chown",
-    ):
-        raise PermissionError(f"Sandbox blocked destructive {event}; use library_write(action='soft_delete').")
-    elif event in ("os.rename", "os.replace"):
-        src = _resolve_arg(args[0] if len(args) > 0 else None)
-        dst = _resolve_arg(args[1] if len(args) > 1 else None)
-        if (src and not _under(_LIB_ROOT, src)) or (dst and not _under(_LIB_ROOT, dst)):
-            raise PermissionError(f"Sandbox blocked {event} outside <LibraryRoot>.")
-    elif event in ("os.mkdir", "os.makedirs"):
-        target = _resolve_arg(args[0] if args else None)
-        if target is not None:
-            _check_write(target, event)
-    elif event in (
-        "socket.connect",
-        "socket.bind",
-        "socket.sendto",
-        "socket.sendmsg",
-        "socket.getaddrinfo",
-        "urllib.Request",
-        "http.client.connect",
-        "ftplib.connect",
-        "smtplib.connect",
-    ):
-        raise PermissionError(f"Network access ({event}) is blocked inside library_exec; use web_fetch instead.")
-    elif event in ("subprocess.Popen", "os.system", "os.exec", "os.posix_spawn", "os.fork"):
-        raise PermissionError(f"Nested process spawning ({event}) is blocked inside library_exec Python scripts.")
-    elif event in ("ctypes.dlopen", "ctypes.dlsym"):
-        raise PermissionError(f"Direct native library loading ({event}) is blocked inside library_exec.")
-    elif event == "sqlite3.connect":
-        raw_db = args[0] if args else None
-        if isinstance(raw_db, str) and raw_db.strip() in {":memory:", ""}:
-            return
-        target = _resolve_arg(raw_db)
-        if target is None or not _under(_LIB_ROOT, target):
-            raise PermissionError(f"Sandbox blocked sqlite3.connect outside <LibraryRoot>: {raw_db}")
-
-sys.addaudithook(_audit)
-'''
 
 
 def _is_within_root(root: Path, candidate: Path) -> bool:
@@ -622,7 +515,15 @@ def _grep_library_root(
             dirnames[:] = [
                 d
                 for d in dirnames
-                if d not in {".trash", "trash", ".trainer-trash"} and not d.startswith(".git")
+                if d.casefold() not in {".trash", "trash", ".trainer-trash", ".trainer", ".trainer-runtime"}
+                and not d.startswith(".git")
+            ]
+        else:
+            dirnames[:] = [
+                d
+                for d in dirnames
+                if d.casefold() not in {".trainer", ".trainer-runtime"}
+                and not d.startswith(".git")
             ]
         for filename in sorted(filenames):
             file_path = Path(dirpath) / filename
@@ -864,6 +765,9 @@ async def _handle_library_write(context: ToolContext, args: dict[str, Any]) -> d
             relative = _safe_sandbox_relative_path(args.get("path"), field_name="path")
         except ValueError as exc:
             return {"ok": False, "error": "invalid_path", "detail": str(exc)}
+        protected_reason = _protected_library_relpath_reason(relative)
+        if protected_reason is not None:
+            return {"ok": False, "error": "protected_path", "detail": protected_reason}
         old_text = args.get("old_text")
         new_text = args.get("new_text")
         if not isinstance(old_text, str) or not old_text:
@@ -951,6 +855,9 @@ async def _handle_library_write(context: ToolContext, args: dict[str, Any]) -> d
             )
         except ValueError as exc:
             return {"ok": False, "error": "invalid_path", "detail": str(exc)}
+        protected_reason = _protected_library_relpath_reason(relative)
+        if protected_reason is not None:
+            return {"ok": False, "error": "protected_path", "detail": protected_reason}
         try:
             sandbox_service.mkdir(
                 context.workspace_id,
@@ -981,6 +888,10 @@ async def _handle_library_write(context: ToolContext, args: dict[str, Any]) -> d
             )
         except ValueError as exc:
             return {"ok": False, "error": "invalid_path", "detail": str(exc)}
+        for candidate_rel in (src_rel, dst_rel):
+            protected_reason = _protected_library_relpath_reason(candidate_rel)
+            if protected_reason is not None:
+                return {"ok": False, "error": "protected_path", "detail": protected_reason}
         try:
             sandbox_service.rename(
                 context.workspace_id,
@@ -1016,6 +927,9 @@ async def _handle_library_write(context: ToolContext, args: dict[str, Any]) -> d
             relative = _safe_sandbox_relative_path(args.get("path"), field_name="path")
         except ValueError as exc:
             return {"ok": False, "error": "invalid_path", "detail": str(exc)}
+        protected_reason = _protected_library_relpath_reason(relative)
+        if protected_reason is not None:
+            return {"ok": False, "error": "protected_path", "detail": protected_reason}
         try:
             sandbox_service.delete(
                 context.workspace_id,
@@ -1067,6 +981,10 @@ async def _handle_library_write(context: ToolContext, args: dict[str, Any]) -> d
                 "detail": "library_write(action='restore') requires path or resource_id.",
             }
         restore_path = str(args.get("restore_path") or "").strip() or None
+        for candidate_rel in (raw_path, restore_path):
+            protected_reason = _protected_library_relpath_reason(candidate_rel)
+            if protected_reason is not None:
+                return {"ok": False, "error": "protected_path", "detail": protected_reason}
         try:
             restored_state = sandbox_service.restore(
                 context.workspace_id,
@@ -1125,6 +1043,13 @@ async def _handle_library_write(context: ToolContext, args: dict[str, Any]) -> d
             mapped["markdown_content"] = mapped["content"]
         if not mapped.get("folder") and mapped.get("folder_path"):
             mapped["folder"] = mapped["folder_path"]
+        for candidate_field in ("folder", "path", "filename"):
+            protected_reason = _protected_library_relpath_reason(mapped.get(candidate_field))
+            if protected_reason is not None:
+                return _stamp_library_result(
+                    {"ok": False, "error": "protected_path", "detail": protected_reason},
+                    action,
+                )
         return _stamp_library_result(await _handle_save_lecture_note(context, mapped), action)
     if action == "refresh_index":
         if args.get("path") and not args.get("resource_id"):
@@ -1371,12 +1296,17 @@ def _build_macos_seatbelt_profile(library_root: Path, project_root: Path | None)
             proj_escaped = _sbpl_escape(resolved_proj)
             _emit_rule(f'(deny file-read* (subpath "{proj_escaped}"))')
 
-    # Recoverable deletions are written by library_write on the host side only,
-    # so the trash stores stay read-only even though they sit inside the library.
+    # Recoverable deletions and protected library areas (Identity/, .trainer/runtime)
+    # are never writable inside library_exec; runtime storage is also read-denied.
     _emit_rule(
-        "(deny file-write* {})".format(
-            " ".join(f'(subpath "{_sbpl_escape(resolved_lib / name)}")' for name in _TRASH_DIRNAMES)
-        ),
+        _sbpl_deny_file_write_subpaths(
+            [_sbpl_escape(resolved_lib / rel) for rel in (*_TRASH_DIRNAMES, *_PROTECTED_LIBRARY_SUBPATHS)]
+        )
+    )
+    _emit_rule(
+        _sbpl_deny_file_read_subpaths(
+            [_sbpl_escape(resolved_lib / rel) for rel in _PROTECTED_LIBRARY_READ_DENY_SUBPATHS]
+        )
     )
 
     return "\n".join(lines)
@@ -1507,15 +1437,24 @@ def _build_sandboxed_exec_argv(
             ):
                 mounted_targets.add(str(resolved_proj))
                 argv.extend(["--tmpfs", str(resolved_proj)])
-        # Same trash guarantee as the Seatbelt profile: readable, never writable.
-        for trash_name in _TRASH_DIRNAMES:
-            trash_dir = _lexical_norm_path(resolved_lib / trash_name)
-            is_existing_dir = False
+        # Private runtime sidecar storage is read- and write-isolated via empty tmpfs;
+        # trash stores and Identity/ stay read-only when present.
+        for read_deny_rel in _PROTECTED_LIBRARY_READ_DENY_SUBPATHS:
+            deny_path = _lexical_norm_path(resolved_lib / read_deny_rel)
+            deny_exists = False
             with contextlib.suppress(OSError):
-                is_existing_dir = trash_dir.is_dir()
-            if is_existing_dir and str(trash_dir) not in mounted_targets:
-                mounted_targets.add(str(trash_dir))
-                argv.extend(["--ro-bind", str(trash_dir), str(trash_dir)])
+                deny_exists = deny_path.exists()
+            if deny_exists and str(deny_path) not in mounted_targets:
+                mounted_targets.add(str(deny_path))
+                argv.extend(["--tmpfs", str(deny_path)])
+        for protected_rel in (*_TRASH_DIRNAMES, *_PROTECTED_LIBRARY_SUBPATHS):
+            protected_path = _lexical_norm_path(resolved_lib / protected_rel)
+            is_existing = False
+            with contextlib.suppress(OSError):
+                is_existing = protected_path.exists()
+            if is_existing and str(protected_path) not in mounted_targets:
+                mounted_targets.add(str(protected_path))
+                argv.extend(["--ro-bind", str(protected_path), str(protected_path)])
         for host_home in _resolve_real_host_homes():
             if _lexical_norm_path(host_home) == _lexical_norm_path(resolved_lib):
                 continue
@@ -1804,7 +1743,12 @@ async def _handle_library_exec(context: ToolContext, args: dict[str, Any]) -> di
     auto_indexed_paths: list[str] = []
     if proc.returncode == 0 and args.get("auto_index") is not False:
         for dirpath, dirnames, filenames in os.walk(library_root):
-            dirnames[:] = [d for d in dirnames if d != ".trash" and not d.startswith(".")]
+            dirnames[:] = [
+                d
+                for d in dirnames
+                if not d.startswith(".")
+                and d.casefold() not in {"identity", "trash", ".trash", ".trainer-trash"}
+            ]
             for filename in filenames:
                 file_path = Path(dirpath) / filename
                 if file_path.suffix.lower() not in _INDEXABLE_LIBRARY_EXTENSIONS:
@@ -1926,6 +1870,8 @@ async def _handle_learning_inspect(context: ToolContext, args: dict[str, Any]) -
         if not mapped.get("query") and mapped.get("focus"):
             mapped["query"] = mapped["focus"]
         result = await _handle_recall_memory(context, mapped)
+    elif action == "personal_memory":
+        result = await _handle_inspect_personal_memory(context, args)
     elif action == "skills":
         result = await _handle_list_skills(context, args)
     else:
@@ -1934,7 +1880,7 @@ async def _handle_learning_inspect(context: ToolContext, args: dict[str, Any]) -
             "error": "invalid_action",
             "detail": (
                 f"Unsupported learning_inspect action {action!r}. "
-                "Use one of: plan, truth, memory, skills."
+                "Use one of: plan, truth, memory, personal_memory, skills."
             ),
         }
     if inspect.isawaitable(result):
@@ -2003,6 +1949,8 @@ async def _handle_learning_action(context: ToolContext, args: dict[str, Any]) ->
         if not mapped.get("task_note") and mapped.get("prompt"):
             mapped["task_note"] = mapped["prompt"]
         result = await _handle_invoke_skill(context, mapped)
+    elif action == "remember_personal_memory":
+        result = await _handle_remember_personal_memory(context, args)
     elif action == "generate_image":
         result = await _handle_generate_image(context, args)
     else:
@@ -2011,7 +1959,7 @@ async def _handle_learning_action(context: ToolContext, args: dict[str, Any]) ->
             "error": "invalid_action",
             "detail": (
                 f"Unsupported learning_action action {action!r}. "
-                "Use one of: save_formal_plan, record_note, specify_task, next_task, invoke_skill, generate_image."
+                "Use one of: save_formal_plan, record_note, specify_task, next_task, invoke_skill, remember_personal_memory, generate_image."
             ),
         }
     if inspect.isawaitable(result):
@@ -2309,19 +2257,21 @@ def build_orthogonal_primitive_tools() -> list[ToolDefinition]:
         ),
         ToolDefinition(
             name="learning_inspect",
-            description="Inspect learning state: 'plan', 'truth', 'memory', or 'skills'.",
+            description="Inspect learning state: 'plan', 'truth', 'memory', 'personal_memory', or 'skills'.",
             parameters={
                 "type": "object",
                 "properties": {
-                    "action": _enum("Target.", ["plan", "truth", "memory", "skills"]),
+                    "action": _enum("Target.", ["plan", "truth", "memory", "personal_memory", "skills"]),
                     "query": _string("Lookup query."),
                     "focus": _string("Focus topic (memory)."),
                     "section": _enum(
                         "Section (truth).",
-                        ["all", "plan", "goal", "evidence", "progress", "mastery", "review", "practice"],
+                        ["all", "profile", "plan", "goal", "evidence", "progress", "mastery", "review", "practice"],
                     ),
+                    "scope": _string("Memory scope filter (e.g. 'global', 'workspace')."),
+                    "limit": {"type": "integer"},
                     "evidence_limit": {"type": "integer"},
-                    "kind": _enum("Skill kind.", ["tutor", "knowledge", "action", "custom"]),
+                    "kind": _string("Skill kind or personal memory kind filter."),
                 },
                 "required": ["action"],
             },
@@ -2331,7 +2281,7 @@ def build_orthogonal_primitive_tools() -> list[ToolDefinition]:
             name="learning_action",
             description=(
                 "Governed learning actions: 'save_formal_plan', 'record_note', "
-                "'specify_task', 'next_task', 'invoke_skill', or 'generate_image'."
+                "'specify_task', 'next_task', 'invoke_skill', 'remember_personal_memory', or 'generate_image'."
             ),
             parameters={
                 "type": "object",
@@ -2344,6 +2294,7 @@ def build_orthogonal_primitive_tools() -> list[ToolDefinition]:
                             "specify_task",
                             "next_task",
                             "invoke_skill",
+                            "remember_personal_memory",
                             "generate_image",
                         ],
                     ),
@@ -2371,9 +2322,13 @@ def build_orthogonal_primitive_tools() -> list[ToolDefinition]:
                     "verify_method": {"type": "array", "items": {"type": "string"}},
                     "blocked_reason": _string("Blocker."),
                     "next_after_current": _string("Next step."),
-                    "note": _string("Note text (record_note)."),
+                    "note": _string("Note text (record_note / remember_personal_memory)."),
                     "content": _string("Alias of note."),
-                    "kind": _string("Note kind."),
+                    "kind": _string(
+                        "Note or personal memory kind (preference, cognitive_habit, shared_episode, coach_correction, teaching_insight)."
+                    ),
+                    "scope": _string("Memory scope (e.g. 'global' or 'project:<id>')."),
+                    "evidence_summary": _string("Evidence summary for remember_personal_memory."),
                     "natural_language_goal": _string("Task objective (specify_task)."),
                     "goal": _string("Alias of natural_language_goal."),
                     "focus_area": _string("Focus area (next_task)."),
@@ -2506,13 +2461,31 @@ def select_orthogonal_tools_for_turn(
     if is_plan_turn:
         _add("learning_inspect", "learning_action", "library_read", "project_read", "web_fetch")
 
-    # Add learning_action when explicit learning-state writes or skills/images are requested.
+    # Add learning_action when explicit learning-state writes, skills, images, or personal memory saves apply.
     if (
         extra.get("explicit_learning_note_request") is True
         or extra.get("live_formal_plan_for_task_mint") is True
-        or any(k in lowered for k in ("画图", "配图", "示意图", "diagram", "skill", "技能"))
+        or any(
+            k in lowered
+            for k in (
+                "画图",
+                "配图",
+                "示意图",
+                "diagram",
+                "skill",
+                "技能",
+                "记住",
+                "以后",
+                "偏好",
+                "习惯",
+                "remember",
+                "prefer",
+                "from now on",
+                "how to coach",
+            )
+        )
     ):
-        _add("learning_action")
+        _add("learning_action", "learning_inspect")
 
     if not selected:
         # Fallback for generic tool-lane turns: mount the 8 orthogonal primitives (never 43).

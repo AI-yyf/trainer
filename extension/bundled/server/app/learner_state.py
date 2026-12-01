@@ -33,12 +33,12 @@ if TYPE_CHECKING:
 FactConfidence = Literal["known", "unknown", "insufficient_evidence"]
 
 STATE_OWNERSHIP: dict[str, str] = {
-    "profile": "MemoryService.record_profile / TrainerRepository (write); projection reads",
+    "profile": "PersonalMemoryService / GlobalUserProfile + ProjectProfileOverride (write); projection reads",
     "goal": "GoalService (write); projection reads the current GoalSession",
-    "memory": "MemoryService (write); projection reads a workspace-scoped snapshot",
-    "mastery": "AttemptStore + UnifiedEvidence projection (write); projection reads only",
+    "memory": "PersonalMemoryService + MemoryService (write); global cognition + workspace thread projection reads",
+    "mastery": "AttemptStore + UnifiedEvidence projection (write); workspace-isolated mastery reads only",
     "evidence": "AttemptStore / training handoff / memory evidence queue (write); projection reads",
-    "review": "ReviewScheduler + FSRS training state (write); projection reads due state",
+    "review": "ReviewScheduler + FSRS training state (write); workspace-isolated due state reads",
 }
 
 
@@ -211,16 +211,18 @@ class LearnerStateService:
         self.attempt_store = attempt_store
 
     def profile(self, workspace_id: str) -> UserProfile | None:
-        """Read the profile fact without collecting the heavier evidence list."""
+        """Read the unified owner profile (+ workspace override) without heavier evidence."""
 
-        return self.repository.get_profile(_scope(workspace_id))
+        return self.memory_service.effective_profile(_scope(workspace_id))
 
     def snapshot(self, workspace_id: str, *, evidence_limit: int = 50) -> LearnerStateSnapshot:
         scope = _scope(workspace_id)
         now = utc_now_iso()
-        profile = self.repository.get_profile(scope)
+        profile = self.memory_service.effective_profile(scope)
         goal = self.goal_service.current(scope)
         memory_snapshot = self.memory_service.snapshot(scope)
+        global_profile = self.memory_service.global_user_profile()
+        maturity = self.memory_service.user_relationship_maturity()
         workspace = memory_snapshot.workspace if isinstance(memory_snapshot.workspace, dict) else {}
         projection = workspace.get("training_skill_projection")
         dimensions = (
@@ -251,6 +253,9 @@ class LearnerStateService:
             "recent_summary": memory_snapshot.recent_summary,
             "review_rhythm": memory_snapshot.review_rhythm,
             "due_review_count": memory_snapshot.due_review_count,
+            "global_user_profile": global_profile.model_dump(mode="json", by_alias=False),
+            "user_relationship_maturity": maturity.model_dump(mode="json", by_alias=False),
+            "personal_memory_count": len(memory_snapshot.personal_memory_items),
         }
         review_intervention = derive_review_budget(
             workspace,
@@ -262,10 +267,10 @@ class LearnerStateService:
             generated_at=now,
             profile=FactEnvelope(
                 value=profile,
-                source="TrainerRepository.get_profile",
+                source="PersonalMemoryService.effective_user_profile",
                 confidence="known" if profile is not None else "unknown",
                 updated_at=now,
-                scope=scope,
+                scope="global",
             ),
             goal=FactEnvelope(
                 value=goal,

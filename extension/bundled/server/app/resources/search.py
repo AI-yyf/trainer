@@ -11,6 +11,8 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable, Protocol, cast
 
+from ..db.sqlite import open_sqlite_connection
+
 logger = logging.getLogger(__name__)
 
 _CJK_CHAR_CLASS = (
@@ -60,6 +62,8 @@ class SearchResult:
     citation_id: str
     can_inject_training_card: bool
     updated_at: datetime
+    workspace_id: str = ""
+    project_id: str = ""
     preview_tier: str = ""
     preview_kind: str = ""
     source_extension: str = ""
@@ -87,6 +91,8 @@ class SearchFilters:
     """Filters for search queries."""
 
     project_scope: str | None = None
+    workspace_id: str | None = None
+    project_id: str | None = None
     trust_state: str | None = None
     file_type: str | None = None
     source_type: str | None = None
@@ -153,10 +159,7 @@ class SearchIndex:
         raise RuntimeError("SearchIndex requires an explicit database path or path resolver")
 
     def _connect(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(str(self._resolved_db_path()), timeout=5.0)
-        conn.execute("PRAGMA busy_timeout = 5000")
-        conn.row_factory = sqlite3.Row
-        return conn
+        return open_sqlite_connection(self._resolved_db_path())
 
     def _close(self) -> None:
         """Close the in-memory connection if cached."""
@@ -168,9 +171,6 @@ class SearchIndex:
         """Create FTS5 virtual table and metadata table."""
         conn = self._connect()
         try:
-            conn.execute("PRAGMA journal_mode=WAL")
-            conn.execute("PRAGMA synchronous=NORMAL")
-
             # FTS5 virtual table for full-text search
             conn.execute("""
                 CREATE VIRTUAL TABLE IF NOT EXISTS resource_search
@@ -200,6 +200,8 @@ class SearchIndex:
                     title TEXT NOT NULL,
                     file_type TEXT NOT NULL DEFAULT '',
                     project_scope TEXT NOT NULL DEFAULT '',
+                    workspace_id TEXT NOT NULL DEFAULT '',
+                    project_id TEXT NOT NULL DEFAULT '',
                     source_type TEXT NOT NULL DEFAULT '',
                     index_state TEXT NOT NULL DEFAULT '',
                     summary TEXT NOT NULL DEFAULT '',
@@ -212,11 +214,21 @@ class SearchIndex:
                     metadata_json TEXT NOT NULL DEFAULT '{}'
                 )
             """)
+            self._ensure_column(conn, "search_metadata", "workspace_id", "TEXT NOT NULL DEFAULT ''")
+            self._ensure_column(conn, "search_metadata", "project_id", "TEXT NOT NULL DEFAULT ''")
 
             # Index for common filters
             conn.execute("""
                 CREATE INDEX IF NOT EXISTS idx_search_project
                 ON search_metadata(project_scope)
+            """)
+            conn.execute("""
+                CREATE INDEX IF NOT EXISTS idx_search_workspace
+                ON search_metadata(workspace_id)
+            """)
+            conn.execute("""
+                CREATE INDEX IF NOT EXISTS idx_search_project_id
+                ON search_metadata(project_id)
             """)
             conn.execute("""
                 CREATE INDEX IF NOT EXISTS idx_search_trust
@@ -242,6 +254,124 @@ class SearchIndex:
             conn.commit()
         finally:
             conn.close()
+
+    @staticmethod
+    def _ensure_column(
+        conn: sqlite3.Connection,
+        table: str,
+        column: str,
+        declaration: str,
+    ) -> None:
+        existing = {
+            str(row["name"])
+            for row in conn.execute(f"PRAGMA table_info({table})").fetchall()
+        }
+        if column not in existing:
+            conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {declaration}")
+
+    def ingest_legacy_index(self, legacy_db_path: Path) -> int:
+        """Idempotently copy unmigrated resource rows from a legacy per-workspace index."""
+        resolved_legacy = Path(legacy_db_path).expanduser().resolve(strict=False)
+        current_path = self._resolved_db_path()
+        if current_path != ":memory:" and resolved_legacy == Path(current_path).resolve(strict=False):
+            return 0
+        if not resolved_legacy.is_file():
+            return 0
+
+        legacy_conn = open_sqlite_connection(resolved_legacy)
+        try:
+            tables = {
+                str(row["name"])
+                for row in legacy_conn.execute(
+                    "SELECT name FROM sqlite_master WHERE type = 'table'"
+                ).fetchall()
+            }
+            if "search_metadata" not in tables or "resource_search" not in tables:
+                return 0
+            rows = legacy_conn.execute(
+                """
+                SELECT m.*, d.content AS fts_content
+                FROM search_metadata AS m
+                LEFT JOIN resource_search AS d ON d.resource_id = m.resource_id
+                """
+            ).fetchall()
+        finally:
+            legacy_conn.close()
+
+        if not rows:
+            return 0
+
+        migrated = 0
+        conn = self._connect()
+        try:
+            existing_ids = {
+                str(row["resource_id"])
+                for row in conn.execute("SELECT resource_id FROM search_metadata").fetchall()
+            }
+            for row in rows:
+                resource_id = str(row["resource_id"] or "").strip()
+                if not resource_id or resource_id in existing_ids:
+                    continue
+                row_keys = set(row.keys())
+                project_scope = str(row["project_scope"] or "").strip()
+                workspace_id = (
+                    str(row["workspace_id"] or "").strip()
+                    if "workspace_id" in row_keys
+                    else project_scope
+                ) or project_scope
+                project_id = (
+                    str(row["project_id"] or "").strip()
+                    if "project_id" in row_keys
+                    else ""
+                )
+                content = str(row["fts_content"] or row["summary"] or row["title"] or "")
+                conn.execute(
+                    """
+                    INSERT INTO resource_search (resource_id, path, title, content, file_type)
+                    VALUES (?, ?, ?, ?, ?)
+                    """,
+                    (resource_id, str(row["path"]), str(row["title"]), content, str(row["file_type"])),
+                )
+                cjk_terms = " ".join(self._cjk_index_terms(content))
+                if cjk_terms:
+                    conn.execute(
+                        "INSERT INTO resource_search_cjk (resource_id, terms) VALUES (?, ?)",
+                        (resource_id, cjk_terms),
+                    )
+                conn.execute(
+                    """
+                    INSERT OR IGNORE INTO search_metadata (
+                        resource_id, path, title, file_type, project_scope,
+                        workspace_id, project_id, source_type,
+                        index_state, summary, source, kind, symbols,
+                        trust_score, trust_state, updated_at, metadata_json
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        resource_id,
+                        str(row["path"]),
+                        str(row["title"]),
+                        str(row["file_type"] or ""),
+                        project_scope,
+                        workspace_id,
+                        project_id,
+                        str(row["source_type"] or ""),
+                        str(row["index_state"] or ""),
+                        str(row["summary"] or ""),
+                        str(row["source"] or ""),
+                        str(row["kind"] or ""),
+                        str(row["symbols"] or ""),
+                        float(row["trust_score"] or 0.0),
+                        str(row["trust_state"] or "unverified"),
+                        str(row["updated_at"] or utc_now().isoformat()),
+                        str(row["metadata_json"] or "{}"),
+                    ),
+                )
+                migrated += 1
+            conn.commit()
+        finally:
+            conn.close()
+        return migrated
 
     def index_document(
         self,
@@ -269,7 +399,11 @@ class SearchIndex:
 
         metadata = metadata or {}
         file_type = metadata.get("file_type", self._infer_file_type(path))
-        project_scope = metadata.get("project_scope", "")
+        project_scope = str(metadata.get("project_scope", "") or "")
+        workspace_id = str(metadata.get("workspace_id") or project_scope or "").strip()
+        project_id = str(metadata.get("project_id") or "").strip()
+        if not project_scope and workspace_id:
+            project_scope = workspace_id
         source_type = metadata.get("source_type", "")
         index_state = metadata.get("index_state", "")
         summary = metadata.get("summary", title)
@@ -311,17 +445,20 @@ class SearchIndex:
 
             conn.execute("""
                 INSERT OR REPLACE INTO search_metadata (
-                    resource_id, path, title, file_type, project_scope, source_type,
+                    resource_id, path, title, file_type, project_scope,
+                    workspace_id, project_id, source_type,
                     index_state, summary, source, kind, symbols,
                     trust_score, trust_state, updated_at, metadata_json
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """, (
                 resource_id,
                 path,
                 title,
                 file_type,
                 project_scope,
+                workspace_id,
+                project_id,
                 source_type,
                 index_state,
                 summary,
@@ -480,6 +617,8 @@ class SearchIndex:
                     title,
                     file_type,
                     project_scope,
+                    workspace_id,
+                    project_id,
                     source_type,
                     index_state,
                     summary,
@@ -520,7 +659,13 @@ class SearchIndex:
                     or meta_payload.get("source_extension")
                     or ""
                 ).strip()
+                row_workspace_id = str(meta["workspace_id"] or meta["project_scope"] or "").strip()
+                row_project_id = str(meta["project_id"] or "").strip()
                 if filters.project_scope and str(meta["project_scope"]) != filters.project_scope:
+                    continue
+                if filters.workspace_id and row_workspace_id != filters.workspace_id:
+                    continue
+                if filters.project_id and row_project_id != filters.project_id:
                     continue
                 if filters.trust_state and str(meta["trust_state"]) != filters.trust_state:
                     continue
@@ -627,6 +772,8 @@ class SearchIndex:
                     freshness=freshness,
                     file_type=str(meta["file_type"]),
                     project_scope=str(meta["project_scope"]),
+                    workspace_id=str(meta["workspace_id"] or meta["project_scope"] or ""),
+                    project_id=str(meta["project_id"] or ""),
                     kind=str(meta["kind"] or meta["file_type"]),
                     index_state=str(meta["index_state"]),
                     citation_id=versioned_citation,
@@ -760,6 +907,8 @@ class SearchIndex:
                     title,
                     file_type,
                     project_scope,
+                    workspace_id,
+                    project_id,
                     source_type,
                     index_state,
                     summary,
@@ -778,6 +927,12 @@ class SearchIndex:
             if filters.project_scope:
                 sql += " AND project_scope = ?"
                 params.append(filters.project_scope)
+            if filters.workspace_id:
+                sql += " AND (workspace_id = ? OR (workspace_id = '' AND project_scope = ?))"
+                params.extend([filters.workspace_id, filters.workspace_id])
+            if filters.project_id:
+                sql += " AND project_id = ?"
+                params.append(filters.project_id)
             if filters.trust_state:
                 sql += " AND trust_state = ?"
                 params.append(filters.trust_state)
@@ -875,6 +1030,8 @@ class SearchIndex:
                         freshness=freshness,
                         file_type=str(row["file_type"]),
                         project_scope=str(row["project_scope"]),
+                        workspace_id=str(row["workspace_id"] or row["project_scope"] or ""),
+                        project_id=str(row["project_id"] or ""),
                         kind=str(row["kind"] or row["file_type"]),
                         index_state=str(row["index_state"]),
                         citation_id=filtered_citation,

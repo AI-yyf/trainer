@@ -9,7 +9,7 @@ from typing import Any, Literal
 from .models import (
     SearchHit,
 )
-from .semantic import HashingEmbedder, SemanticMemory
+from .semantic import SemanticMemory
 
 logger = logging.getLogger(__name__)
 
@@ -67,28 +67,14 @@ def _normalize_source_freshness(value: object) -> Literal["fresh", "stale", "unk
 class SemanticMemoryService(SemanticMemory):
     def __init__(
         self,
-        storage_path: Path | None = None,
+        storage_path: Path | str | None = None,
         *,
         collection_name: str = "trainer_memory",
-        embedder: HashingEmbedder | None = None,
-        use_qdrant: bool = False,
     ) -> None:
-        resolved_path = storage_path or Path(".trainer-memory")
-        self.storage_path = resolved_path
-        self.storage_path.mkdir(parents=True, exist_ok=True)
-        self.collection = collection_name
-        self.embedder = embedder or HashingEmbedder()
-        self._documents = {}
-        self._client = None
-        self._client_initialized = False
-        self._point_struct = None
-        self._qdrant_enabled = use_qdrant
-        if use_qdrant:
-            super().__init__(
-                storage_path=resolved_path,
-                collection_name=collection_name,
-                embedder=self.embedder,
-            )
+        super().__init__(
+            storage_path=storage_path,
+            collection_name=collection_name,
+        )
 
     def search(
         self,

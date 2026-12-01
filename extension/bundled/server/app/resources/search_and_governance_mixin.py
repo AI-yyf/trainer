@@ -92,6 +92,8 @@ class SearchAndGovernanceMixin:
             content=content,
             resource_id=resource.id,
             metadata={
+                "workspace_id": workspace_id,
+                "project_id": "",
                 "project_scope": workspace_id,
                 "trust_score": resource.trust_score,
                 "trust_state": self._search_trust_state(resource),

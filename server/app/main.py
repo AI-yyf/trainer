@@ -13,7 +13,6 @@ from fastapi.middleware.cors import CORSMiddleware
 from starlette.middleware.base import RequestResponseEndpoint
 from starlette.responses import JSONResponse, Response
 
-from .affect.service import AffectService
 from .api.admission import browse_only_rejection
 from .api.routers import build_router
 from .api.routes.insights import build_insights_router
@@ -146,7 +145,6 @@ def create_app(settings_override: Settings | AppSettings | None = None) -> FastA
         spec_service=SpecService(),
         evaluator_service=EvaluatorService(),
         pedagogy_service=PedagogyService(),
-        affect_service=AffectService(),
         card_generation_service=CardGenerationService(
             provider_service=provider_service,
             event_ledger=event_ledger,

@@ -27,6 +27,84 @@ from typing import Any
 
 from .registry import SkillRegistry, parse_skill_md
 
+
+def normalize_custom_skill(item: Any) -> dict[str, Any] | None:
+    """Normalize a profile/context custom skill entry into canonical registry shape."""
+    if not isinstance(item, dict) or item.get("enabled") is False:
+        return None
+    raw_triggers = item.get("triggers")
+    triggers: list[str] = []
+    if isinstance(raw_triggers, list):
+        triggers.extend(str(t).strip() for t in raw_triggers if str(t).strip())
+    elif isinstance(raw_triggers, str):
+        triggers.extend(t.strip() for t in re.split(r"[,;、\n]+", raw_triggers) if t.strip())
+    single_trigger = str(item.get("trigger") or "").strip()
+    if single_trigger and single_trigger not in triggers:
+        triggers.append(single_trigger)
+    cid = str(
+        item.get("id")
+        or item.get("skill_id")
+        or (single_trigger.lstrip("/$") if single_trigger else "")
+        or (triggers[0].lstrip("/$") if triggers else "")
+    ).strip()
+    if not cid:
+        return None
+    cname = str(item.get("name") or item.get("title") or cid).strip() or cid
+    detail = str(item.get("detail") or item.get("description") or "").strip()
+    prompt = str(item.get("prompt") or detail or "").strip()
+    return {
+        "skill_id": cid,
+        "kind": "custom",
+        "name": cname,
+        "description": detail or prompt,
+        "triggers": triggers,
+        "prompt": prompt,
+        "active": True,
+        "reviewed": True,
+        "source": "custom",
+    }
+
+
+def extract_custom_skills(
+    *,
+    profile: Any = None,
+    coach_context: dict[str, Any] | None = None,
+) -> list[dict[str, Any]]:
+    """Collect deduplicated custom skills from global profile and coach context."""
+    raw_lists: list[Any] = []
+    if isinstance(coach_context, dict):
+        raw_lists.append(coach_context.get("custom_skills") or coach_context.get("customSkills"))
+        global_profile = coach_context.get("global_user_profile") or coach_context.get("globalUserProfile")
+        if isinstance(global_profile, dict):
+            raw_lists.append(global_profile.get("custom_skills") or global_profile.get("customSkills"))
+        elif global_profile is not None:
+            raw_lists.append(getattr(global_profile, "custom_skills", None))
+        coach_defaults = coach_context.get("coach_defaults")
+        if isinstance(coach_defaults, dict):
+            raw_lists.append(coach_defaults.get("custom_skills") or coach_defaults.get("customSkills"))
+    if profile is not None:
+        if isinstance(profile, dict):
+            raw_lists.append(profile.get("custom_skills") or profile.get("customSkills"))
+        else:
+            raw_lists.append(getattr(profile, "custom_skills", None))
+
+    out: list[dict[str, Any]] = []
+    seen_ids: set[str] = set()
+    for raw in raw_lists:
+        if not isinstance(raw, list):
+            continue
+        for item in raw:
+            normalized = normalize_custom_skill(item)
+            if normalized is None:
+                continue
+            sid = str(normalized["skill_id"]).strip().lower()
+            if not sid or sid in seen_ids:
+                continue
+            seen_ids.add(sid)
+            out.append(normalized)
+    return out
+
+
 _TRIGGER_KEYS = ("triggers", "trigger", "keywords")
 
 _TOKEN_SPLIT = re.compile(r"[\W_]+", re.UNICODE)
@@ -176,21 +254,26 @@ def select_active_skills(
         )
     seen_ids = {item[2] for item in scored}
     for custom in custom_skills or []:
-        if not isinstance(custom, dict) or custom.get("enabled") is False:
+        normalized = normalize_custom_skill(custom)
+        if normalized is None:
             continue
-        cid = str(custom.get("id") or custom.get("skill_id") or "").strip()
-        cname = str(custom.get("name") or cid).strip()
-        if not cid or cid in seen_ids:
+        cid = str(normalized["skill_id"])
+        cname = str(normalized["name"])
+        if cid in seen_ids:
             continue
-        raw_triggers = custom.get("triggers")
         triggers: list[str] = []
-        if isinstance(raw_triggers, list):
-            triggers = [str(t).strip().lower() for t in raw_triggers if str(t).strip()]
-        elif isinstance(raw_triggers, str):
-            triggers = [t.strip().lower() for t in re.split(r"[,;、\n]+", raw_triggers) if t.strip()]
-        slash_id = f"${cid}".lower()
-        if slash_id not in triggers:
-            triggers.append(slash_id)
+        for raw_term in normalized["triggers"]:
+            lowered_term = str(raw_term).strip().lower()
+            if not lowered_term:
+                continue
+            if lowered_term not in triggers:
+                triggers.append(lowered_term)
+            bare_term = lowered_term.lstrip("/$")
+            if bare_term and bare_term not in triggers:
+                triggers.append(bare_term)
+        for shortcut in (f"${cid}".lower(), f"/{cid}".lower()):
+            if shortcut not in triggers:
+                triggers.append(shortcut)
         if cname and cname.lower() not in triggers:
             triggers.append(cname.lower())
         matched_terms = [term for term in triggers if term and term in message]
@@ -199,14 +282,14 @@ def select_active_skills(
         else:
             desc_tokens = [
                 t
-                for t in _TOKEN_SPLIT.split(str(custom.get("description") or "").lower())
+                for t in _TOKEN_SPLIT.split(str(normalized["description"] or "").lower())
                 if len(t) >= 4 and t not in _TOKEN_STOPWORDS
             ]
             matched_terms = [t for t in desc_tokens if t in message_tokens]
             if not matched_terms:
                 continue
             cscore = len(matched_terms)
-        body_text = str(custom.get("prompt") or custom.get("description") or "").strip()
+        body_text = str(normalized["prompt"] or normalized["description"] or "").strip()
         if not body_text:
             continue
         seen_ids.add(cid)

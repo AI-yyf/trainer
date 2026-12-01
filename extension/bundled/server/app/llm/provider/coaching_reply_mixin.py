@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import sys as _sys
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 import httpx as _real_httpx
 
@@ -10,48 +10,16 @@ from ...core.models import (
     ProviderConfig,
     UserProfile,
 )
-from ..coaching_first_turn import (
-    _compact_first_turn_reply,
-    _first_turn_concrete_followthrough,
-    _first_turn_guided_lane,
-    _first_turn_lane_continuity_note,
-    _first_turn_lane_next_step,
-    _fresh_lane_comparison_requested,
-    _resolve_first_turn_guided_lane,
-    _should_offer_generic_first_turn_lane_prompt,
-)
-from ..coaching_patches import (
-    _build_empty_reply_override,
-    _compose_principle_followthrough_patch,
-    _structured_view_visible_reply_needs_repair,
-)
 from ..coaching_recovery import (
-    _GUIDED_DOMAIN_SCENARIOS,
-    _build_active_view_recovery_override,
     _coaching_active_view_name,
     _localized_text,
     _prefers_chinese,
-    _trim_sentence,
 )
 from ..coaching_replies import (
-    _fresh_lane_marker_map,
-    _reply_has_guided_lane_signal,
     _stream_holdback_chars,
-    _strip_fresh_lane_cross_lane_carryover,
     _strip_internal_coach_meta,
+    enforce_truthful_saved_note_path,
     preserve_streamed_reply_prefix,
-)
-from ..coaching_reply_drafts import (
-    _append_unique_paragraphs,
-    _compose_recalled_memory_patch,
-    _compose_review_tightening_patch,
-    _compose_success_signal_patch,
-    _fresh_lane_reanchor_reply,
-    _guided_domain_empty_reply,
-    _reanchor_visible_reply_to_current_request,
-    _reply_needs_first_turn_reframe,
-    _should_preserve_visible_reply,
-    _strip_generic_lane_prompt_artifacts,
 )
 from ..coaching_scaffold import (
     _learner_file_name,
@@ -71,14 +39,9 @@ from ..library_practice import (
 from ..prompts import (
     build_coaching_messages as _real_build_coaching_messages,
 )
-from ..prompts import (
-    extract_coaching_context,
-    infer_learner_signal,
-)
 from ..provider_protocols import (
     normalize_provider_response,
 )
-from ..reply_continuity import visible_next_step
 from ..vision_challenge import build_vision_challenge as _real_build_vision_challenge
 from .context_budget import (
     DEFAULT_COACHING_MAX_OUTPUT_TOKENS,
@@ -109,9 +72,6 @@ from .runtime_shared import (
     _require_provider_runtime_response,
     _strip_leading_html_shell_artifact,
     logger,
-)
-from .service_support import (
-    has_successful_agent_tool_result as _has_successful_agent_tool_result,
 )
 from .streaming import (
     _await_provider_stream_with_cancellation,
@@ -188,8 +148,7 @@ class CoachingReplyMixin:
         self.clear_last_reply_state()
         if not self.has_usable_credential():
             return self._missing_api_key_reply(response_language)
-        if not profile:
-            return self._onboarding_reply(response_language)
+        profile = profile or UserProfile()
         return await self._llm_reply(
             profile,
             message,
@@ -388,48 +347,7 @@ class CoachingReplyMixin:
             if practice and self.peek_last_reply_failure() is None:
                 analysis = remove_model_practice(reply)
                 return "\n\n".join(part for part in (analysis, practice) if part)
-        if _should_preserve_visible_reply(
-            message,
-            answer_mode=answer_mode,
-            profile=profile,
-        ):
-            return _reanchor_visible_reply_to_current_request(
-                reply,
-                message=message,
-                current_file=current_file,
-                coach_context=coach_context,
-                response_language=response_language,
-                grounded_completion=grounded_completion,
-            )
-        context = extract_coaching_context(message, current_file, coach_context)
-        is_non_execution_intake = (
-            str(context.get("relationship_stage") or "").strip().lower() == "intake"
-            and not bool(context.get("execution_ready"))
-        )
-        if not is_non_execution_intake or not _reply_needs_first_turn_reframe(visible_content):
-            return _reanchor_visible_reply_to_current_request(
-                reply,
-                message=message,
-                current_file=current_file,
-                coach_context=coach_context,
-                response_language=response_language,
-                grounded_completion=grounded_completion,
-            )
-        reframed_reply = self._postprocess_first_turn_reply(
-            reply,
-            response_language=response_language,
-            learner_message=message,
-            scenario=str(context.get("scenario") or "").strip() or None,
-            coach_context=context,
-        )
-        return _reanchor_visible_reply_to_current_request(
-            reframed_reply,
-            message=message,
-            current_file=current_file,
-            coach_context=coach_context,
-            response_language=response_language,
-            grounded_completion=grounded_completion,
-        )
+        return reply
 
     def _postprocess_coaching_reply(
         self,
@@ -443,7 +361,14 @@ class CoachingReplyMixin:
         coach_context: dict[str, Any] | None = None,
         grounded_completion: bool = False,
     ) -> str:
-        reply = content.strip()
+        _ = grounded_completion
+        reply = _strip_internal_coach_meta(content).strip()
+        if is_closed_book_turn(coach_context):
+            reply = redact_learner_code_rewrites(
+                reply,
+                LearnerCode.for_turn(current_file=current_file, message=message),
+                note=learner_code_note(chinese=_prefers_chinese(response_language)),
+            ).strip()
         if not reply:
             return self._fallback_empty_reply(
                 profile=profile,
@@ -453,232 +378,7 @@ class CoachingReplyMixin:
                 answer_mode=answer_mode,
                 coach_context=coach_context,
             )
-
-        # Mixed-script heuristics no longer intercept coaching replies: a
-        # legitimate zh/EN mixed answer used to be discarded wholesale as
-        # "corruption". The model's visible text is shown as it was written.
-
-        if _should_preserve_visible_reply(
-            message,
-            answer_mode=answer_mode,
-            profile=profile,
-        ):
-            return _reanchor_visible_reply_to_current_request(
-                reply,
-                message=message,
-                current_file=current_file,
-                coach_context=coach_context,
-                response_language=response_language,
-                grounded_completion=grounded_completion,
-            )
-
-        context = extract_coaching_context(message, current_file, coach_context)
-        scenario = str(context.get("scenario") or "idea_implementation").strip()
-        resolved_visible_scenario = _resolve_first_turn_guided_lane(
-            scenario=scenario,
-            learner_message=message,
-            reply=reply,
-        )
-        if resolved_visible_scenario in _GUIDED_DOMAIN_SCENARIOS:
-            scenario = resolved_visible_scenario
-        history_mode = str(context.get("history_mode") or "").strip().lower()
-        chinese = _prefers_chinese(response_language)
-        learner_signal = str(
-            context.get("learner_signal") or infer_learner_signal(message, current_file)
-        ).strip()
-        reply = _strip_generic_lane_prompt_artifacts(
-            reply,
-            scenario=scenario,
-            learner_message=message,
-            chinese=chinese,
-        )
-        should_strip_cross_lane = history_mode == "fresh_lane" or (
-            scenario in _GUIDED_DOMAIN_SCENARIOS
-            and not _fresh_lane_comparison_requested(message)
-        )
-        if should_strip_cross_lane and not grounded_completion:
-            reply = _strip_fresh_lane_cross_lane_carryover(
-                reply,
-                scenario=scenario,
-                learner_message=message,
-                chinese=chinese,
-            )
-            if (
-                scenario in _GUIDED_DOMAIN_SCENARIOS
-                and not _fresh_lane_comparison_requested(message)
-                and not grounded_completion
-                and _reply_mentions_other_guided_lane(
-                reply,
-                scenario=scenario,
-                chinese=chinese,
-                )
-            ):
-                repaired_reply = _fresh_lane_reanchor_reply(
-                    scenario,
-                    response_language=response_language,
-                    coach_context=context,
-                )
-                if repaired_reply.strip():
-                    reply = repaired_reply
-        active_view = _coaching_active_view_name(context)
-        active_view_override = (
-            _build_active_view_recovery_override(
-                active_view=active_view,
-                response_language=response_language,
-                reason="reanchor",
-            )
-            if active_view
-            else None
-        )
-        if (
-            isinstance(active_view_override, dict)
-            and _structured_view_visible_reply_needs_repair(
-                reply,
-                active_view=active_view,
-                chinese=chinese,
-                learner_message=message,
-                current_file=current_file,
-            )
-        ):
-            repaired_reply = str(active_view_override.get("reply") or "").strip()
-            if repaired_reply:
-                return _reanchor_visible_reply_to_current_request(
-                    repaired_reply,
-                    message=message,
-                    current_file=current_file,
-                    coach_context=coach_context,
-                    response_language=response_language,
-                    grounded_completion=grounded_completion,
-                    )
-        pace_signal = str(context.get("pace_signal") or "").strip()
-
-        implementation_guide = (
-            context.get("implementation_guide") if isinstance(context.get("implementation_guide"), dict) else {}
-        )
-        adaptation_guide = (
-            context.get("project_adaptation_guide")
-            if isinstance(context.get("project_adaptation_guide"), dict)
-            else context.get("adaptation_guide")
-            if isinstance(context.get("adaptation_guide"), dict)
-            else {}
-        )
-        principle_note = (
-            context.get("principle_notes")
-            if isinstance(context.get("principle_notes"), dict)
-            else context.get("principle_note")
-            if isinstance(context.get("principle_note"), dict)
-            else {}
-        )
-        project_ideas = (
-            [item for item in context.get("project_ideas", []) if isinstance(item, dict)]
-            if isinstance(context.get("project_ideas"), list)
-            else []
-        )
-        exercise_prompt = context.get("exercise_prompt") if isinstance(context.get("exercise_prompt"), dict) else {}
-        failing_checks = [
-            str(item).strip() for item in context.get("failing_checks", []) if str(item).strip()
-        ] if isinstance(context.get("failing_checks"), list) else []
-        project_entry_points = [
-            str(item).strip() for item in context.get("project_entry_points", []) if str(item).strip()
-        ] if isinstance(context.get("project_entry_points"), list) else []
-        learning_outcomes = [
-            item for item in context.get("learning_outcomes", []) if isinstance(item, dict)
-        ] if isinstance(context.get("learning_outcomes"), list) else []
-        recalled_coaching_memories = [
-            item for item in context.get("recalled_coaching_memories", []) if isinstance(item, dict)
-        ] if isinstance(context.get("recalled_coaching_memories"), list) else []
-
-        has_structured_context = any(
-            (
-                current_file,
-                implementation_guide,
-                adaptation_guide,
-                principle_note,
-                project_ideas,
-                exercise_prompt,
-                failing_checks,
-                project_entry_points,
-                learning_outcomes,
-                recalled_coaching_memories,
-                pace_signal,
-            )
-        )
-        if not has_structured_context:
-            return reply
-        # The coach ended with its own labelled action, and that is the last line the learner
-        # reads. A server-composed sentence after it rides on the coach's words (seen with a real
-        # model: "下一步：…" followed by "先别扩范围。先恢复一条最小反馈链…").
-        if visible_next_step(reply):
-            return reply
-
-        # Contract v3: do not append mechanical server-generated boilerplate onto
-        # already-substantive open teaching replies. Only apply structural tightening
-        # when the reply is thin/incomplete or when explicit rescue/exercise pressure applies.
-        substantive_reply = ("```" in reply or len(reply.strip()) >= 140)
-        needs_rescue_or_exercise = bool(
-            failing_checks
-            or exercise_prompt
-            or any(
-                str(item.get("outcome") or "").strip() == "repeated_error"
-                for item in learning_outcomes
-            )
-        )
-        if substantive_reply and not needs_rescue_or_exercise:
-            return reply
-
-        additions: list[str] = []
-
-        principle_patch = _compose_principle_followthrough_patch(
-            reply=reply,
-            principle_note=principle_note,
-            chinese=chinese,
-        )
-        if principle_patch:
-            additions.append(principle_patch)
-
-        guided_lane_patch = _compose_guided_lane_continuity_patch(
-            reply=reply,
-            scenario=scenario,
-            chinese=chinese,
-        )
-        if guided_lane_patch:
-            additions.append(guided_lane_patch)
-
-        # The next step no longer appends to the body: it reaches the learner
-        # through the reply's icon strip (coach_turn.next_step / next_step_hint
-        # metadata), so the text ends with the coach's own words.
-
-        review_patch = _compose_review_tightening_patch(
-            reply=reply,
-            scenario=scenario,
-            failing_checks=failing_checks,
-            learning_outcomes=learning_outcomes,
-            pace_signal=pace_signal,
-            learner_signal=learner_signal,
-            chinese=chinese,
-        )
-        if review_patch:
-            additions.append(review_patch)
-
-        success_signal_patch = _compose_success_signal_patch(
-            reply=reply,
-            exercise_prompt=exercise_prompt,
-            chinese=chinese,
-        )
-        if success_signal_patch:
-            additions.append(success_signal_patch)
-
-        recalled_memory_patch = _compose_recalled_memory_patch(
-            reply=reply,
-            recalled_coaching_memories=recalled_coaching_memories,
-            chinese=chinese,
-        )
-        if recalled_memory_patch:
-            additions.append(recalled_memory_patch)
-
-        if not additions:
-            return reply
-        return _append_unique_paragraphs(reply, additions[:3])
+        return reply
 
     def _sanitize_agentic_visible_reply(
         self,
@@ -692,240 +392,35 @@ class CoachingReplyMixin:
         coach_context: dict[str, Any] | None = None,
         tool_events: list[dict[str, Any]] | None = None,
     ) -> str:
-        grounded_completion = _has_successful_agent_tool_result(tool_events)
+        _ = (profile, answer_mode)
         reply = _strip_internal_coach_meta(content).strip()
+        reply = enforce_truthful_saved_note_path(reply, tool_events)
         if is_closed_book_turn(coach_context):
             reply = redact_learner_code_rewrites(
                 reply,
                 LearnerCode.for_turn(current_file=current_file, message=message),
                 note=learner_code_note(chinese=_prefers_chinese(response_language)),
-            )
-        if not reply:
-            return reply
-
-        if _should_preserve_visible_reply(
-            message,
-            answer_mode=answer_mode,
-            profile=profile,
-        ):
-            return _reanchor_visible_reply_to_current_request(
-                reply,
-                message=message,
-                current_file=current_file,
-                coach_context=coach_context,
-                response_language=response_language,
-                grounded_completion=grounded_completion,
-            )
-
-        context = extract_coaching_context(message, current_file, coach_context)
-        scenario = str(context.get("scenario") or "idea_implementation").strip()
-        resolved_visible_scenario = _resolve_first_turn_guided_lane(
-            scenario=scenario,
-            learner_message=message,
-            reply=reply,
-        )
-        if resolved_visible_scenario in _GUIDED_DOMAIN_SCENARIOS:
-            scenario = resolved_visible_scenario
-        history_mode = str(context.get("history_mode") or "").strip().lower()
-        chinese = _prefers_chinese(response_language)
-        reply = _strip_generic_lane_prompt_artifacts(
-            reply,
-            scenario=scenario,
-            learner_message=message,
-            chinese=chinese,
-        )
-        should_strip_cross_lane = history_mode == "fresh_lane" or (
-            scenario in _GUIDED_DOMAIN_SCENARIOS
-            and not _fresh_lane_comparison_requested(message)
-        )
-        if should_strip_cross_lane and not grounded_completion:
-            reply = _strip_fresh_lane_cross_lane_carryover(
-                reply,
-                scenario=scenario,
-                learner_message=message,
-                chinese=chinese,
-            )
-            if (
-                scenario in _GUIDED_DOMAIN_SCENARIOS
-                and not _fresh_lane_comparison_requested(message)
-                and not grounded_completion
-                and _reply_mentions_other_guided_lane(
-                reply,
-                scenario=scenario,
-                chinese=chinese,
-                )
-            ):
-                repaired_reply = _fresh_lane_reanchor_reply(
-                    scenario,
-                    response_language=response_language,
-                    coach_context=context,
-                )
-                if repaired_reply.strip():
-                    reply = repaired_reply
-        active_view = _coaching_active_view_name(context)
-        active_view_override = (
-            _build_active_view_recovery_override(
-                active_view=active_view,
-                response_language=response_language,
-                reason="reanchor",
-            )
-            if active_view
-            else None
-        )
-        if (
-            isinstance(active_view_override, dict)
-            and _structured_view_visible_reply_needs_repair(
-                reply,
-                active_view=active_view,
-                chinese=chinese,
-                learner_message=message,
-                current_file=current_file,
-            )
-        ):
-            repaired_reply = str(active_view_override.get("reply") or "").strip()
-            if repaired_reply:
-                return _reanchor_visible_reply_to_current_request(
-                    repaired_reply,
-                    message=message,
-                    current_file=current_file,
-                    coach_context=coach_context,
-                    response_language=response_language,
-                    grounded_completion=grounded_completion,
-                )
-        return _reanchor_visible_reply_to_current_request(
-            reply,
-            message=message,
-            current_file=current_file,
-            coach_context=coach_context,
-            response_language=response_language,
-            grounded_completion=grounded_completion,
-        )
-
-    def _postprocess_first_turn_reply(
-        self,
-        reply: str,
-        *,
-        response_language: str | None = None,
-        learner_message: str,
-        scenario: str | None = None,
-        coach_context: dict[str, Any] | None = None,
-    ) -> str:
-        chinese = _prefers_chinese(response_language)
-        is_non_execution_intake = (
-            isinstance(coach_context, dict)
-            and str(coach_context.get("relationship_stage") or "").strip().lower() == "intake"
-            and not bool(coach_context.get("execution_ready"))
-        )
-        condensed = ""
-        if not (is_non_execution_intake and _reply_needs_first_turn_reframe(reply)):
-            condensed = _compact_first_turn_reply(
-                reply,
-                chinese=chinese,
-                scenario=scenario,
-                learner_message=learner_message,
-                coach_context=coach_context,
-            )
-        if condensed:
-            return condensed
-
-        learner_excerpt = learner_message.strip()
-        guided_lane = _resolve_first_turn_guided_lane(
-            scenario=scenario,
-            learner_message=learner_message,
-            reply=reply,
-        )
-        guided_note = _first_turn_lane_continuity_note(
-            guided_lane,
-            chinese=chinese,
-            coach_context=coach_context,
-        )
-        guided_close = _first_turn_lane_next_step(
-            guided_lane,
-            chinese=chinese,
-            coach_context=coach_context,
-        )
-        if guided_note and guided_close:
-            if chinese:
-                lead = "\u5148\u522b\u76f4\u63a5\u7ed9\u7b54\u6848\u3002\u5148\u5b9a\u4f4f\u8fd9\u4e00\u8f6e\u7684\u8d77\u6b65\u52a8\u4f5c\uff0c\u518d\u7ee7\u7eed\u3002"
-                if learner_excerpt:
-                    lead += f" \u4f60\u521a\u521a\u5e26\u6765\u7684\u91cd\u70b9\u662f\uff1a{_trim_sentence(learner_excerpt, 72)}\u3002"
-                return f"{lead}\n\n{guided_note}\n\n{guided_close}"
-
-            lead = (
-                "I do not want to jump straight into a solution yet. "
-                "First I want to anchor this round in one trustworthy starting move and keep the thread continuous."
-            )
-            if learner_excerpt:
-                lead += f" What you just brought in is: {_trim_sentence(learner_excerpt, 72)}."
-            return f"{lead}\n\n{guided_note}\n\n{guided_close}"
-        if not _should_offer_generic_first_turn_lane_prompt(
-            scenario=scenario,
-            learner_message=learner_message,
-            reply=reply,
-        ):
-            lead = "I do not want to jump straight into a solution yet. First I want to stay on the concrete task you already named."
-            if chinese:
-                lead = "\u5148\u522b\u76f4\u63a5\u7ed9\u7b54\u6848\u3002\u5148\u6cbf\u7740\u4f60\u521a\u624d\u5df2\u7ecf\u8bf4\u6e05\u695a\u7684\u5177\u4f53\u4efb\u52a1\u7ee7\u7eed\u5f80\u524d\u3002"
-            if learner_excerpt:
-                lead += (
-                    f" \u4f60\u521a\u521a\u5e26\u6765\u7684\u91cd\u70b9\u662f\uff1a{_trim_sentence(learner_excerpt, 72)}\u3002"
-                    if chinese
-                    else f" What you just brought in is: {_trim_sentence(learner_excerpt, 72)}."
-                )
-            return f"{lead}\n\n{_first_turn_concrete_followthrough(chinese=chinese)}"
-        if chinese:
-            lead = "\u5148\u522b\u76f4\u63a5\u7ed9\u7b54\u6848\u3002\u5148\u5bf9\u9f50\u8fd9\u4e00\u8f6e\uff0c\u518d\u9009\u5408\u9002\u7684\u5f15\u5bfc\u65b9\u5f0f\u3002"
-            if learner_excerpt:
-                lead += f" \u4f60\u521a\u521a\u5e26\u6765\u7684\u91cd\u70b9\u662f\uff1a{_trim_sentence(learner_excerpt, 72)}\u3002"
-            return (
-                f"{lead}\n\n"
-                "\u7b2c\u4e00\u8f6e\u901a\u5e38\u4f1a\u5148\u843d\u5230\u4e09\u6761\u8def\u5f84\u4e4b\u4e00\uff1a\u5b9e\u73b0\u4e00\u4e2a idea\u3001\u6539\u9020\u73b0\u6709\u9879\u76ee\uff0c\u6216\u5148\u5b9a\u8bad\u7ec3\u4e3b\u7ebf\u3002\n\n\u544a\u8bc9\u6211\u73b0\u5728\u66f4\u63a5\u8fd1\u54ea\u4e00\u6761\u3002"
-            )
-
-        lead = "I do not want to jump straight into a solution yet. First I want to align on this round and choose the right way to guide you."
-        if learner_excerpt:
-            lead += f" What you just brought in is: {_trim_sentence(learner_excerpt, 72)}."
-        return (
-            f"{lead}\n\n"
-            "I usually sort the first turn into one of three lanes: turning an idea into code, guiding changes inside an existing project, or shaping the longer training thread and rhythm first. I will also remember the goal, project context, and coaching preference we make clear here so the next turn can continue the same thread.\n\n"
-            "Tell me which lane is closest right now: implementing an idea, adapting an existing project, or shaping the training thread first."
-        )
+            ).strip()
+        return reply
 
     def _onboarding_reply(self, response_language: str | None = None) -> str:
         if _prefers_chinese(response_language):
-            return (
-                "先别急着直接上方案。先把你的目标、项目语境和当前卡点对齐。"
-                "\n\n"
-                "先告诉我最重要的几件事：你想达到的目标、手上的项目、当前水平、希望我怎样带你，以及最想推进或卡住的地方。"
-                "\n\n"
-                "我会记住这些判断，再决定这更适合从想法实现、已有项目改造、原理解释，还是一条可持续的训练主线开始。"
-                "\n\n"
-                "你现在更需要我带你做哪一类：实现一个想法、改造一个项目，还是先搭建训练主线？"
-            )
-        return (
-            "Let's not jump straight into a solution yet. First I want to align on your goal, project context, and the coaching lane that fits you best."
-            "\n\n"
-            "Start with the few things that matter most right now: your goal, the project in front of you, your current level, "
-            "how you prefer to be coached, and the point you most want to move forward or feel stuck on."
-            "\n\n"
-            "Then I can decide whether this should become an idea implementation discussion, an existing-project adaptation lane shaped around your intent, "
-            "a principle explanation, or a training plan we shape together and keep over time."
-            "\n\n"
-            "If you want to keep it simple, answer just one thing first: do you mainly want to implement an idea, adapt a project, or shape the training thread?"
-        )
+            return "跟我说说你在做什么项目、想学到什么程度，我们直接开始。"
+        return "Tell me what you're working on and where you want to start."
 
     def _error_reply(self, exc: Exception, response_language: str | None = None) -> str:
-        if _prefers_chinese(response_language):
-            return (
-                "这次连接教练服务时遇到了一点问题。请检查模型连接后再试。"
-                "\n\n"
-                "在恢复前，先把目标行为说清楚，找出当前最不确定的一点，再做一个能快速验证的小改动。"
+        runtime_category = str(getattr(exc, "provider_error_category", "") or "").strip()
+        if runtime_category:
+            return self.provider_failure_reply(
+                runtime_category,
+                redact_provider_error(exc, api_key=self._api_key),
+                response_language,
             )
+        if _prefers_chinese(response_language):
+            return "这次没能连上模型服务。请在设置里检查服务地址、模型和 API 密钥后再试一次。"
         return (
-            "I hit an issue connecting to the coaching service. Please check your provider configuration and try again. "
-            "While that is blocked, keep moving: restate the target behavior, identify the single highest-uncertainty point, "
-            "and implement the smallest change you can verify quickly. "
-            f"Error: {redact_provider_error(exc, api_key=self._api_key)}"
+            "I could not reach the model service for this reply. "
+            "Check the provider address, model, and API key in Settings, then try again."
         )
 
     def _missing_api_key_reply(self, response_language: str | None = None) -> str:
@@ -944,12 +439,8 @@ class CoachingReplyMixin:
         coach_context: dict[str, Any] | None = None,
     ) -> str:
         self._record_last_reply_override(
-            **_build_empty_reply_override(
-                message,
-                current_file=current_file,
-                coach_context=coach_context,
-                response_language=response_language,
-            )
+            stop_reason="empty_response",
+            fell_back=False,
         )
         return self._visible_empty_reply_guidance(
             profile=profile,
@@ -970,25 +461,17 @@ class CoachingReplyMixin:
         answer_mode: str | None = None,
         coach_context: dict[str, Any] | None = None,
     ) -> str:
-        guided_lane_reply = _guided_domain_empty_reply(
-            message,
-            current_file=current_file,
-            coach_context=coach_context,
-            response_language=response_language,
-        )
-        if guided_lane_reply:
-            return guided_lane_reply
-
+        _ = (profile, message, answer_mode, coach_context)
         file_path = _learner_file_name(str(current_file.get("path") or "")) if current_file else None
         if file_path:
             return _localized_text(
-                f"I am still with you. Re-anchor on `{file_path}`, restate the target behavior, and tell me the one decision that feels most uncertain so we can reduce it to the next smallest verifiable step.",
-                f"\u6211\u8fd8\u5728\u8ddf\u7740\u4f60\u3002\u5148\u56de\u5230 `{file_path}` \u8fd9\u6761\u94fe\u8def\uff0c\u91cd\u65b0\u786e\u8ba4\u76ee\u6807\u884c\u4e3a\uff0c\u7136\u540e\u544a\u8bc9\u6211\u4f60\u6700\u4e0d\u786e\u5b9a\u7684\u90a3\u4e00\u4e2a\u5224\u65ad\u70b9\uff0c\u6211\u4eec\u628a\u5b83\u538b\u7f29\u6210\u4e00\u4e2a\u6700\u5c0f\u53ef\u9a8c\u8bc1\u52a8\u4f5c\u3002",
+                f"The model returned an empty response while looking at `{file_path}`. Try re-sending or narrowing your question.",
+                f"模型在查看 `{file_path}` 时返回了空内容，请重试或把问题再聚焦一点。",
                 response_language,
             )
         return _localized_text(
-            "I am still with you. Re-anchor on the target behavior and tell me the one decision that feels most uncertain so we can reduce it to the next smallest verifiable step.",
-            "\u6211\u8fd8\u5728\u8ddf\u7740\u4f60\u3002\u5148\u91cd\u65b0\u786e\u8ba4\u76ee\u6807\u884c\u4e3a\uff0c\u518d\u544a\u8bc9\u6211\u4f60\u73b0\u5728\u6700\u4e0d\u786e\u5b9a\u7684\u4e00\u70b9\uff0c\u6211\u4eec\u628a\u5b83\u538b\u7f29\u6210\u4e00\u4e2a\u6700\u5c0f\u53ef\u9a8c\u8bc1\u52a8\u4f5c\u3002",
+            "The model returned an empty response. Please try again.",
+            "模型返回了空内容，请重试。",
             response_language,
         )
 
@@ -1016,7 +499,7 @@ class CoachingReplyMixin:
         try:
             if self._plain_completion_uses_agent_binding():
                 return await self._completion_via_agent_binding(
-                    messages,  # type: ignore[arg-type]
+                    cast(Any, messages),
                     temperature=temperature,
                     max_tokens=effective_max_tokens,
                 )
@@ -1081,7 +564,7 @@ class CoachingReplyMixin:
         try:
             if self._plain_completion_uses_agent_binding():
                 async for chunk in self._completion_stream_via_agent_binding(
-                    messages,  # type: ignore[arg-type]
+                    cast(Any, messages),
                     temperature=temperature,
                     max_tokens=max_tokens,
                     cancel_event=cancel_event,
@@ -1328,34 +811,6 @@ class CoachingReplyMixin:
         return provider_obj, binding
 
 
-def _compose_guided_lane_continuity_patch(
-    *,
-    reply: str,
-    scenario: str,
-    chinese: bool,
-) -> str:
-    guided_lane = _first_turn_guided_lane(scenario, "")
-    if guided_lane not in {"remote_workspace", "debug_loop", "function_guidance", "project_adaptation"}:
-        return ""
-    if _reply_has_guided_lane_signal(reply, guided_lane, chinese):
-        return ""
-    return _first_turn_lane_continuity_note(guided_lane, chinese=chinese)
-
-
-def _reply_mentions_other_guided_lane(reply: str, *, scenario: str, chinese: bool) -> bool:
-    if not reply.strip() or scenario not in _GUIDED_DOMAIN_SCENARIOS:
-        return False
-    lowered = reply.casefold()
-    lane_markers = _fresh_lane_marker_map(chinese=chinese)
-    other_lane_markers = [
-        marker
-        for lane, markers in lane_markers.items()
-        if lane != scenario
-        for marker in markers
-    ]
-    return any(marker.casefold() in lowered for marker in other_lane_markers)
-
-
 async def _provider_service_coaching_reply_stream(
     self,
     profile: UserProfile | None,
@@ -1374,10 +829,7 @@ async def _provider_service_coaching_reply_stream(
     if not self.has_usable_credential():
         yield self._missing_api_key_reply(response_language)
         return
-    if not profile:
-        yield self._onboarding_reply(response_language)
-        return
-
+    profile = profile or UserProfile()
     learner = (
         LearnerCode.for_turn(current_file=current_file, message=message)
         if is_closed_book_turn(coach_context)

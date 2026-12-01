@@ -21,6 +21,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from ..db.sqlite import open_sqlite_connection
 from .assistance import merge_assistance_level, normalize_assistance_level
 from .skill_projection import normalize_evidence_result
 
@@ -69,8 +70,7 @@ class AttemptStore:
         self._ensure_schema()
 
     def _ensure_schema(self) -> None:
-        self._path.parent.mkdir(parents=True, exist_ok=True)
-        connection = sqlite3.connect(self._path, timeout=5.0)
+        connection = open_sqlite_connection(self._path)
         try:
             connection.executescript(_SCHEMA)
             connection.commit()
@@ -78,10 +78,7 @@ class AttemptStore:
             connection.close()
 
     def _connect(self) -> sqlite3.Connection:
-        connection = sqlite3.connect(self._path, timeout=5.0)
-        connection.row_factory = sqlite3.Row
-        connection.execute("PRAGMA busy_timeout = 5000")
-        return connection
+        return open_sqlite_connection(self._path)
 
     # -- attempts -----------------------------------------------------------
 

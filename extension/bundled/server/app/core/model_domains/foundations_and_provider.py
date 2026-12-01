@@ -96,9 +96,6 @@ CoachArtifactKind = Literal[
 CoachMemoryScope = Literal["project", "personal", "session"]
 
 
-MemoryShareCategory = Literal["preferences", "mastery"]
-
-
 WorkingSetMode = Literal["focused", "balanced", "broad"]
 
 

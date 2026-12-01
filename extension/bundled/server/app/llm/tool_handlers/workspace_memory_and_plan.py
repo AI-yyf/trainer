@@ -999,6 +999,74 @@ async def _handle_inspect_learning_truth(
             logger.debug("Suppressed exception in workspace_memory_and_plan: %s", exc)
             result["memory_error"] = str(exc)
 
+    if section in {"all", "profile", "mastery", "progress"}:
+        memory_svc = getattr(runtime, "memory_service", None)
+        identity_svc = getattr(runtime, "identity_service", None) or getattr(
+            memory_svc, "identity_service", None
+        )
+        raw_global_profile: Any = None
+        for svc, mnames in (
+            (memory_svc, ("global_user_profile", "get_global_profile", "get_profile")),
+            (identity_svc, ("get_global_profile", "load_global_profile", "global_user_profile")),
+            (repository, ("get_global_user_profile", "get_global_profile", "get_user_profile")),
+        ):
+            if svc is None or raw_global_profile is not None:
+                continue
+            for mname in mnames:
+                getter = getattr(svc, mname, None)
+                if callable(getter):
+                    try:
+                        raw_global_profile = getter()
+                    except Exception:
+                        raw_global_profile = None
+                    if raw_global_profile is not None:
+                        break
+        if raw_global_profile is not None:
+            dump_profile_fn = getattr(raw_global_profile, "model_dump", None)
+            dumped = (
+                dump_profile_fn(mode="json")
+                if callable(dump_profile_fn)
+                else dict(raw_global_profile)
+                if isinstance(raw_global_profile, dict)
+                else {}
+            )
+            if isinstance(dumped, dict) and dumped:
+                result["global_user_profile"] = _sanitize_learning_truth_value(dumped, is_zh=is_zh)
+        if memory_svc is not None:
+            maturity_fn = getattr(memory_svc, "user_relationship_maturity", None)
+            if callable(maturity_fn):
+                try:
+                    maturity_val: Any = maturity_fn()
+                    if maturity_val is not None:
+                        dump_maturity_fn = getattr(maturity_val, "model_dump", None)
+                        maturity_payload = (
+                            dump_maturity_fn(mode="json")
+                            if callable(dump_maturity_fn)
+                            else maturity_val
+                        )
+                        result["user_relationship_maturity"] = _sanitize_learning_truth_value(
+                            maturity_payload,
+                            is_zh=is_zh,
+                        )
+                except Exception as exc:
+                    logger.debug("user_relationship_maturity lookup skipped: %s", exc)
+        for svc in (repository, memory_svc):
+            if svc is None:
+                continue
+            found_mastery = False
+            for mname in ("get_cross_domain_mastery", "cross_domain_mastery_summary"):
+                getter = getattr(svc, mname, None)
+                if callable(getter):
+                    mastery_data = getter()
+                    if mastery_data is not None:
+                        result["cross_domain_mastery"] = _sanitize_learning_truth_value(
+                            mastery_data, is_zh=is_zh
+                        )
+                        found_mastery = True
+                    break
+            if found_mastery:
+                break
+
     return result
 
 
@@ -1988,34 +2056,13 @@ async def _handle_curate_library_resources(
 
 
 def _collect_custom_skills_from_context(context: ToolContext) -> list[dict[str, Any]]:
-    raw = context.extra.get("custom_skills") if isinstance(context.extra, dict) else None
-    if not isinstance(raw, list):
-        return []
-    out: list[dict[str, Any]] = []
-    for item in raw:
-        if not isinstance(item, dict):
-            continue
-        skill_id = str(item.get("id") or item.get("trigger") or "").strip()
-        trigger = str(item.get("trigger") or "").strip()
-        title = str(item.get("title") or skill_id or trigger).strip()
-        detail = str(item.get("detail") or "").strip()
-        prompt = str(item.get("prompt") or "").strip()
-        if not (skill_id or trigger):
-            continue
-        out.append(
-            {
-                "skill_id": skill_id or trigger.lstrip("$"),
-                "kind": "custom",
-                "name": title,
-                "description": detail,
-                "triggers": [trigger] if trigger else [],
-                "prompt": prompt,
-                "active": True,
-                "reviewed": True,
-                "source": "custom",
-            }
-        )
-    return out
+    from ...skills.runtime import extract_custom_skills
+
+    raw_extra_skills = context.extra.get("custom_skills") if isinstance(context.extra, dict) else None
+    merged_ctx: dict[str, Any] = {}
+    if isinstance(raw_extra_skills, list):
+        merged_ctx["custom_skills"] = raw_extra_skills
+    return extract_custom_skills(profile=context.profile, coach_context=merged_ctx)
 
 
 async def _handle_list_skills(context: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
@@ -2180,3 +2227,338 @@ async def _handle_generate_image(context: ToolContext, args: dict[str, Any]) -> 
         aspect_ratio=str(args.get("aspect_ratio") or "16:9"),
         save_to_library=args.get("save_to_library", True) is not False,
     )
+
+
+_PERSONAL_MEMORY_KIND_ALIASES = {
+    "correction": "coach_correction",
+}
+_VALID_PERSONAL_MEMORY_KINDS = frozenset(
+    {
+        "preference",
+        "cognitive_habit",
+        "shared_episode",
+        "coach_correction",
+        "teaching_insight",
+    }
+)
+
+
+def _normalize_personal_memory_kind(raw: object | None, *, default: str = "preference") -> str:
+    cleaned = str(raw or "").strip().lower()
+    if not cleaned:
+        return default
+    mapped = _PERSONAL_MEMORY_KIND_ALIASES.get(cleaned, cleaned)
+    return mapped if mapped in _VALID_PERSONAL_MEMORY_KINDS else default
+
+
+def _serialize_personal_memory_item(item: Any) -> dict[str, Any] | None:
+    if item is None:
+        return None
+    # Unwrap PersonalMemorySearchHit(item=..., score=..., matched_via=...) cleanly.
+    score: float | None = None
+    matched_via: str | None = None
+    if isinstance(item, dict) and "item" in item and "content" not in item:
+        raw_score = item.get("score")
+        if raw_score is not None:
+            try:
+                score = float(raw_score)
+            except (TypeError, ValueError):
+                score = None
+        matched_via = str(item.get("matched_via") or item.get("matchedVia") or "").strip() or None
+        item = item.get("item")
+    elif not isinstance(item, dict) and hasattr(item, "item") and not hasattr(item, "content"):
+        raw_score = getattr(item, "score", None)
+        if raw_score is not None:
+            try:
+                score = float(raw_score)
+            except (TypeError, ValueError):
+                score = None
+        matched_via = str(getattr(item, "matched_via", "") or "").strip() or None
+        item = getattr(item, "item", None)
+    if item is None:
+        return None
+    if isinstance(item, dict):
+        content = str(item.get("content") or item.get("summary") or "").strip()
+        title = str(item.get("title") or "").strip()
+        if not (content or title):
+            return None
+        payload: dict[str, Any] = {
+            "id": str(item.get("id") or ""),
+            "kind": str(item.get("kind") or "preference"),
+            "scope": str(item.get("scope") or "global"),
+            "title": title,
+            "content": content,
+            "evidence_summary": str(
+                item.get("evidence_summary") or item.get("evidenceSummary") or ""
+            ),
+            "provenance": str(item.get("provenance") or "explicit_user"),
+            "confidence": float(item.get("confidence", 1.0) or 1.0),
+            "status": str(item.get("status") or "active"),
+        }
+        if score is not None:
+            payload["score"] = score
+        if matched_via:
+            payload["matched_via"] = matched_via
+        return payload
+    if hasattr(item, "model_dump"):
+        serialized = _serialize_personal_memory_item(item.model_dump(mode="json"))
+        if serialized is not None:
+            if score is not None and "score" not in serialized:
+                serialized["score"] = score
+            if matched_via and "matched_via" not in serialized:
+                serialized["matched_via"] = matched_via
+        return serialized
+    content = str(getattr(item, "content", "") or getattr(item, "summary", "") or "").strip()
+    title = str(getattr(item, "title", "") or "").strip()
+    if not (content or title):
+        return None
+    payload = {
+        "id": str(getattr(item, "id", "") or ""),
+        "kind": str(getattr(item, "kind", "preference") or "preference"),
+        "scope": str(getattr(item, "scope", "global") or "global"),
+        "title": title,
+        "content": content,
+        "evidence_summary": str(getattr(item, "evidence_summary", "") or ""),
+        "provenance": str(getattr(item, "provenance", "explicit_user") or "explicit_user"),
+        "confidence": float(getattr(item, "confidence", 1.0) or 1.0),
+        "status": str(getattr(item, "status", "active") or "active"),
+    }
+    if score is not None:
+        payload["score"] = score
+    if matched_via:
+        payload["matched_via"] = matched_via
+    return payload
+
+
+async def _handle_inspect_personal_memory(
+    context: ToolContext,
+    args: dict[str, Any],
+) -> dict[str, Any]:
+    """Query FTS5-backed personal memory items and global cognition profile."""
+    runtime = context.runtime
+    query = str(args.get("query") or args.get("focus") or "").strip()
+    raw_kind = str(args.get("kind") or "").strip()
+    kind = _normalize_personal_memory_kind(raw_kind) if raw_kind else None
+    scope = str(args.get("scope") or "").strip() or None
+    try:
+        limit = max(1, min(int(args.get("limit") or 8), 25))
+    except (TypeError, ValueError):
+        limit = 8
+
+    items: list[dict[str, Any]] = []
+    if runtime is not None:
+        memory_svc = getattr(runtime, "memory_service", None)
+        personal_svc = getattr(runtime, "personal_memory_service", None) or getattr(
+            memory_svc, "personal_memory_service", None
+        )
+        method_order = (
+            (
+                "search_personal_memories",
+                "search",
+                "search_personal_memory",
+                "recall_personal_memories",
+                "list_personal_memories",
+                "list_items",
+                "query_personal_memory",
+            )
+            if query
+            else (
+                "list_personal_memories",
+                "list_items",
+                "search_personal_memories",
+                "search",
+                "recall_personal_memories",
+                "query_personal_memory",
+            )
+        )
+        for svc in (
+            memory_svc,
+            personal_svc,
+            getattr(runtime, "repository", None),
+        ):
+            if svc is None:
+                continue
+            for method_name in method_order:
+                fn = getattr(svc, method_name, None)
+                if not callable(fn):
+                    continue
+                raw: Any = None
+                if method_name in {"list_personal_memories", "list_items"}:
+                    try:
+                        raw = fn(kind=kind, scope=scope, status="active", limit=limit)
+                    except TypeError:
+                        try:
+                            raw = fn(kind=kind, scope=scope, limit=limit)
+                        except Exception:
+                            continue
+                    except Exception:
+                        continue
+                elif method_name in {"search_personal_memories", "search"}:
+                    try:
+                        raw = fn(
+                            query,
+                            kind=kind,
+                            scope=scope,
+                            workspace_id=context.workspace_id,
+                            limit=limit,
+                        )
+                    except TypeError:
+                        try:
+                            raw = fn(query, limit=limit)
+                        except Exception:
+                            continue
+                    except Exception:
+                        continue
+                else:
+                    try:
+                        raw = fn(
+                            query=query,
+                            kind=kind,
+                            scope=scope,
+                            workspace_id=context.workspace_id,
+                            limit=limit,
+                        )
+                    except TypeError:
+                        try:
+                            raw = fn(query, limit=limit)
+                        except Exception:
+                            continue
+                    except Exception:
+                        continue
+                if inspect.isawaitable(raw):
+                    try:
+                        raw = await raw
+                    except Exception:
+                        continue
+                if isinstance(raw, list):
+                    for entry in raw:
+                        serialized = _serialize_personal_memory_item(entry)
+                        if serialized is not None:
+                            items.append(serialized)
+                if items:
+                    break
+            if items:
+                break
+
+    if not items and isinstance(context.extra, dict):
+        for raw_key in ("personal_memory_items", "recalled_personal_memories"):
+            extra_items = context.extra.get(raw_key)
+            if isinstance(extra_items, list):
+                for entry in extra_items:
+                    serialized = _serialize_personal_memory_item(entry)
+                    if serialized is not None:
+                        if kind and serialized["kind"] != kind:
+                            continue
+                        if scope and serialized["scope"] != scope:
+                            continue
+                        if query and query.casefold() not in (
+                            f"{serialized['title']} {serialized['content']}".casefold()
+                        ):
+                            continue
+                        items.append(serialized)
+
+    return {
+        "ok": True,
+        "query": query,
+        "count": len(items[:limit]),
+        "items": items[:limit],
+    }
+
+
+async def _handle_remember_personal_memory(
+    context: ToolContext,
+    args: dict[str, Any],
+) -> dict[str, Any]:
+    """Persist an explicit learner preference, correction, habit, or episode."""
+    content = str(args.get("content") or args.get("note") or "").strip()
+    if not content:
+        return {
+            "ok": False,
+            "error": "missing_content",
+            "detail": "remember_personal_memory requires non-empty content.",
+        }
+    title = str(args.get("title") or "").strip() or content[:64]
+    kind = _normalize_personal_memory_kind(args.get("kind"), default="preference")
+    scope = str(args.get("scope") or "global").strip() or "global"
+    evidence_summary = str(args.get("evidence_summary") or args.get("evidence") or "").strip()
+
+    runtime = context.runtime
+    if runtime is None:
+        return {"ok": False, "error": "service_unavailable", "detail": "Runtime is unavailable."}
+
+    memory_svc = getattr(runtime, "memory_service", None)
+    personal_svc = getattr(runtime, "personal_memory_service", None) or getattr(
+        memory_svc, "personal_memory_service", None
+    )
+    for svc in (
+        memory_svc,
+        personal_svc,
+        getattr(runtime, "repository", None),
+    ):
+        if svc is None:
+            continue
+        for method_name in (
+            "remember_personal_memory",
+            "remember",
+            "save_personal_memory_item",
+            "add_personal_memory",
+            "upsert_personal_memory",
+        ):
+            fn = getattr(svc, method_name, None)
+            if not callable(fn):
+                continue
+            call_variants = (
+                {
+                    "kind": kind,
+                    "content": content,
+                    "title": title,
+                    "scope": scope,
+                    "evidence_summary": evidence_summary,
+                    "provenance": "explicit_user",
+                    "confidence": 1.0,
+                    "source_workspace_id": context.workspace_id,
+                    "source_session_id": context.session_id or "",
+                },
+                {
+                    "kind": kind,
+                    "scope": scope,
+                    "title": title,
+                    "content": content,
+                    "evidence_summary": evidence_summary,
+                    "provenance": "explicit_user",
+                    "confidence": 1.0,
+                    "workspace_id": context.workspace_id,
+                },
+            )
+            for kwargs in call_variants:
+                try:
+                    saved = fn(**kwargs)
+                    if inspect.isawaitable(saved):
+                        saved = await saved
+                    serialized = _serialize_personal_memory_item(saved)
+                    return {
+                        "ok": True,
+                        "saved": True,
+                        "provenance": "explicit_user",
+                        "item": serialized
+                        or {
+                            "kind": kind,
+                            "scope": scope,
+                            "title": title,
+                            "content": content,
+                            "evidence_summary": evidence_summary,
+                            "provenance": "explicit_user",
+                            "confidence": 1.0,
+                            "status": "active",
+                        },
+                    }
+                except TypeError:
+                    continue
+                except Exception as exc:
+                    return {"ok": False, "error": exc.__class__.__name__, "detail": str(exc)}
+
+    return {
+        "ok": False,
+        "error": "service_unavailable",
+        "detail": "Personal memory storage service is not yet configured on runtime.",
+    }

@@ -13,6 +13,7 @@ from ...training.reliability import busy_marker
 from ...workspace.remote_identity import validate_remote_verification_artifact
 from ..runtime import TrainerRuntime
 from ._deps import RouterDeps
+from .core_shared import session_messages_for_workspace, trigger_memory_distillation
 
 
 def build_learning_router(runtime: TrainerRuntime, deps: RouterDeps) -> APIRouter:
@@ -75,7 +76,7 @@ def build_learning_router(runtime: TrainerRuntime, deps: RouterDeps) -> APIRoute
         provider_config = provider_config_from_payload(payload)
         api_key = provider_api_key_from_payload(payload)
         provider_service = runtime.provider_service_for(provider_config, api_key)
-        profile = runtime.repository.get_profile(resolved_workspace_id)
+        profile = runtime.memory_service.effective_profile(resolved_workspace_id)
         profile_summary = "; ".join(
             item
             for item in (
@@ -432,5 +433,15 @@ def build_learning_router(runtime: TrainerRuntime, deps: RouterDeps) -> APIRoute
                     **updated,
                     "training_skill_projection": fresh["training_skill_projection"],
                 }
+        trigger_memory_distillation(
+            runtime,
+            messages=session_messages_for_workspace(
+                runtime,
+                resolved_workspace_id,
+                milestone_note=str(payload.get("summary") or tests_output or "").strip(),
+            ),
+            workspace_id=resolved_workspace_id,
+            reason="milestone:verification",
+        )
         return {"ok": True, "workspace": updated}
     return router

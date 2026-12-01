@@ -25,7 +25,7 @@ from ...llm.provider_service import ProviderService
 from ...resources.research_brief import preparation_requested
 from .. import coach_support
 from .._helpers import localized_text
-from ..coach_support import CoachTurnPayload
+from ..coach_support import CoachTurnPayload, with_runtime_coach_context
 from ..router_support import (
     _attach_requested_workspace_files,
     _normalize_resource_turn_request,
@@ -41,6 +41,7 @@ from .core_shared import (
     finish_research_preparation,
     observe_goal_for_request,
     overlay_completed_session_or_turn_response,
+    trigger_memory_distillation,
 )
 
 if TYPE_CHECKING:
@@ -278,10 +279,12 @@ async def _generate_session_assistant_reply(
         return assistant_content, coach_turn, scenario, agent_meta
 
     if use_agent_loop and not guided_training_prefers_local_reply:
-        agent_context = dict(coach_turn["coach_context"])
-        agent_context["__runtime__"] = runtime
-        agent_context["workspace_id"] = workspace_id
-        agent_context["session_id"] = state.session_id
+        agent_context = with_runtime_coach_context(
+            runtime,
+            coach_turn["coach_context"],
+            workspace_id=workspace_id,
+            session_id=state.session_id,
+        )
         _stamp_library_sandbox_work(agent_context, request, payload)
         agent_outcome = await coaching_service.coaching_reply_agentic(
             profile,
@@ -377,7 +380,12 @@ async def _generate_session_assistant_reply(
                     request.current_file.model_dump() if request.current_file else None,
                     response_language=request.response_language,
                     answer_mode=request.answer_mode,
-                    coach_context=dict(coach_turn["coach_context"]),
+                    coach_context=with_runtime_coach_context(
+                        runtime,
+                        coach_turn["coach_context"],
+                        workspace_id=workspace_id,
+                        session_id=state.session_id,
+                    ),
                     history=core.domain.build_conversation_history(
                         state.snapshot.messages,
                         active_view=request.active_view,
@@ -424,7 +432,12 @@ async def _generate_session_assistant_reply(
         request.current_file.model_dump() if request.current_file else None,
         response_language=request.response_language,
         answer_mode=request.answer_mode,
-        coach_context=dict(coach_turn["coach_context"]),
+        coach_context=with_runtime_coach_context(
+            runtime,
+            coach_turn["coach_context"],
+            workspace_id=workspace_id,
+            session_id=state.session_id,
+        ),
         history=core.domain.build_conversation_history(
             state.snapshot.messages,
             active_view=request.active_view,
@@ -827,7 +840,7 @@ async def _run_session_message_locked(
                 coach_turn_data=core.domain.coach_turn_mapping(coach_turn),
             )
         state.snapshot.memory = runtime.memory_service.snapshot(state.workspace_id)
-        state.snapshot.profile = runtime.repository.get_profile(workspace_id) or profile
+        state.snapshot.profile = runtime.memory_service.effective_profile(workspace_id) or profile
         runtime.hydrate_plan_context(state.snapshot, workspace_id)
         coach_support.hydrate_snapshot(
             core.coach_support_deps,
@@ -1031,7 +1044,7 @@ def _register_snapshot_and_session_lifecycle_routes(
             if restored is not None:
                 restored.workspace_name = request.workspace_name
                 restored.snapshot.context_id = workspace_id
-                restored.snapshot.profile = runtime.repository.get_profile(workspace_id)
+                restored.snapshot.profile = runtime.memory_service.effective_profile(workspace_id)
                 restored.snapshot.memory = runtime.memory_service.snapshot(workspace_id)
                 runtime.hydrate_plan_context(restored.snapshot, workspace_id)
                 restored_workspace_memory = (
@@ -1068,6 +1081,19 @@ def _register_snapshot_and_session_lifecycle_routes(
                     snapshot_payload["workspace_projection"] = projection_dict
                 return snapshot_payload
 
+        for previous_session in reversed(list(runtime.sessions.values())):
+            if (
+                previous_session.workspace_id == workspace_id
+                and len(previous_session.snapshot.messages) >= 2
+            ):
+                trigger_memory_distillation(
+                    runtime,
+                    messages=list(previous_session.snapshot.messages),
+                    workspace_id=workspace_id,
+                    session_id=previous_session.session_id,
+                    reason="session_wrap_up",
+                )
+                break
         state = runtime.start_session(workspace_id, request.workspace_name)
         if workspace_path:
             core.domain.maybe_persist_first_look_from_path(
@@ -1094,8 +1120,9 @@ def _register_snapshot_and_session_lifecycle_routes(
                     timestamp=datetime.now(UTC),
                 )
             )
-        state.snapshot.profile = runtime.repository.get_profile(workspace_id)
+        state.snapshot.profile = runtime.memory_service.effective_profile(workspace_id)
         state.snapshot.memory = runtime.memory_service.snapshot(workspace_id)
+        runtime.hydrate_plan_context(state.snapshot, workspace_id)
         coach_support.hydrate_snapshot(
             core.coach_support_deps,
             state.snapshot,

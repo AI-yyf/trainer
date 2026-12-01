@@ -7,6 +7,7 @@ from fastapi import APIRouter, HTTPException
 from ...core.models import GoalControlRequest
 from ..runtime import TrainerRuntime
 from ._deps import RouterDeps
+from .core_shared import trigger_memory_distillation
 
 
 def build_goal_router(runtime: TrainerRuntime, deps: RouterDeps) -> APIRouter:
@@ -68,6 +69,15 @@ def build_goal_router(runtime: TrainerRuntime, deps: RouterDeps) -> APIRouter:
         if goal is None and request.action == "start":
             raise HTTPException(status_code=404, detail="No goal is available for this action.")
         runtime.publish_goal(resolved_workspace_id)
+        if request.action == "complete":
+            trigger_memory_distillation(
+                runtime,
+                messages=list(state.snapshot.messages),
+                workspace_id=resolved_workspace_id,
+                session_id=state.session_id,
+                reason="session_wrap_up:goal_complete",
+                milestone_note=str(getattr(goal, "title", "") or request.title or "").strip(),
+            )
         return {
             "ok": True,
             "goal": goal.model_dump(by_alias=True) if goal is not None else None,

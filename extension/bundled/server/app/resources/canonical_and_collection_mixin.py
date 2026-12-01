@@ -1281,8 +1281,8 @@ class CanonicalAndCollectionMixin:
         return candidates[0] if candidates else None
 
     def _search_index_path(self, workspace_id: str) -> Path:
-        safe_workspace = self._safe_slug(workspace_id) or "workspace"
-        return self.data_root / "search-indexes" / safe_workspace / "index.sqlite3"
+        del workspace_id
+        return self.data_root / "search-indexes" / "library" / "index.sqlite3"
 
     def _inline_resource_root(self, workspace_id: str) -> Path:
         safe_workspace = self._safe_slug(workspace_id) or "workspace"
@@ -1357,6 +1357,15 @@ class CanonicalAndCollectionMixin:
         if cached is not None:
             return cached
         created = SearchIndex(database_path)
+        indexes_root = self.data_root / "search-indexes"
+        if indexes_root.is_dir():
+            for legacy_db in sorted(indexes_root.glob("*/index.sqlite3")):
+                if legacy_db.parent.name == "library":
+                    continue
+                try:
+                    created.ingest_legacy_index(legacy_db)
+                except Exception as exc:
+                    logger.debug("Skipping legacy search index %s: %s", legacy_db, exc)
         self._search_indexes[cache_key] = created
         return created
 

@@ -31,7 +31,7 @@ from ...llm.provider_service import ProviderService, redact_provider_error
 from ...llm.stream_agent_metadata import merge_stream_agent_metadata
 from ...resources.research_brief import preparation_requested
 from .. import coach_support
-from ..coach_support import CoachTurnPayload
+from ..coach_support import CoachTurnPayload, with_runtime_coach_context
 from ..router_support import (
     _normalize_resource_turn_request,
     _resolve_agent_loop_enabled,
@@ -92,10 +92,12 @@ async def _consume_agentic_coach_events(
     stream_cancelled: StreamCancelChecker,
     publish_fn: StreamPublishFn,
 ) -> AsyncIterator[str]:
-    agent_context = dict(coach_context)
-    agent_context["__runtime__"] = runtime
-    agent_context["workspace_id"] = workspace_id
-    agent_context["session_id"] = state.session_id
+    agent_context = with_runtime_coach_context(
+        runtime,
+        coach_context,
+        workspace_id=workspace_id,
+        session_id=state.session_id,
+    )
     agent_context["stream_cancel_event"] = core.domain.stream_cancellation_events.get(stream_id)
 
     # Said once, before the first model call: this turn can be steered while it
@@ -241,7 +243,7 @@ async def _consume_agentic_coach_events(
                 current_file=request.current_file.model_dump() if request.current_file else None,
                 response_language=request.response_language,
                 answer_mode=request.answer_mode,
-                coach_context=dict(coach_context),
+                coach_context=agent_context,
                 grounded_completion=has_successful_agent_tool_result(st.agent_tool_events),
             )
         st.full_content = preserve_streamed_reply_prefix(
@@ -595,7 +597,12 @@ async def _run_non_coach_prepared_turn_stream(
             profile=profile,
             request=request,
             state=state,
-            coach_context=coach_context,
+            coach_context=with_runtime_coach_context(
+                runtime,
+                coach_context,
+                workspace_id=workspace_id,
+                session_id=state.session_id,
+            ),
             stream_id=stream_id,
             request_id=request_id,
             stream_cancelled=stream_cancelled,
@@ -738,7 +745,7 @@ async def _run_non_coach_prepared_turn_stream(
             else None,
         )
         state.snapshot.memory = runtime.memory_service.snapshot(workspace_id)
-        state.snapshot.profile = runtime.repository.get_profile(workspace_id) or profile
+        state.snapshot.profile = runtime.memory_service.effective_profile(workspace_id) or profile
         runtime.hydrate_plan_context(state.snapshot, workspace_id)
         coach_support.hydrate_snapshot(
             core.coach_support_deps,
@@ -1010,7 +1017,12 @@ async def _run_coach_lane_stream(
                 profile=profile,
                 request=request,
                 state=state,
-                coach_context=dict(coach_turn["coach_context"]),
+                coach_context=with_runtime_coach_context(
+                    runtime,
+                    coach_turn["coach_context"],
+                    workspace_id=workspace_id,
+                    session_id=state.session_id,
+                ),
                 stream_id=stream_id,
                 request_id=request_id,
                 stream_cancelled=stream_cancelled,
@@ -1166,7 +1178,7 @@ async def _run_coach_lane_stream(
             else None,
         )
         state.snapshot.memory = runtime.memory_service.snapshot(state.workspace_id)
-        state.snapshot.profile = runtime.repository.get_profile(workspace_id) or profile
+        state.snapshot.profile = runtime.memory_service.effective_profile(workspace_id) or profile
         runtime.hydrate_plan_context(state.snapshot, workspace_id)
         coach_support.hydrate_snapshot(
             core.coach_support_deps,

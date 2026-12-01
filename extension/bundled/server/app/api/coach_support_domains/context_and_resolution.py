@@ -7,18 +7,19 @@ instead of hiding 45 names inside a 25k-line function.
 
 from __future__ import annotations
 
-import re
+import logging
 from dataclasses import replace
 from datetime import UTC, datetime
 from typing import Any
 
 from ...core.models import (
-    LearnerState,
+    AffectState,
+    CoachingState,
     LearningPlan,
     SessionMessageRequest,
     TaskSpec,
-    TeachingDecision,
     TeachingKnowledgeAsset,
+    ToneDecision,
     TurnRequest,
     UserProfile,
     WorkbenchSnapshot,
@@ -57,6 +58,527 @@ from ..router_support import (
 )
 from ..training_return_feedback import completed_return_feedback
 from .types_and_deps import CoachSupportDeps, CoachTurnPayload
+
+logger = logging.getLogger(__name__)
+
+_SYNTHETIC_DUE_CONCEPTS = frozenset(
+    {"new-workspace", "plan-discipline", "resource-grounding"}
+)
+
+
+def with_runtime_coach_context(
+    runtime: Any,
+    coach_context: dict[str, Any] | None,
+    *,
+    workspace_id: str | None = None,
+    session_id: str | None = None,
+) -> dict[str, Any]:
+    """Return a copy of ``coach_context`` with live ``__runtime__`` for LLM calls.
+
+    Keeping ``__runtime__`` off stored ``coach_turn['coach_context']`` preserves
+    JSON/deepcopy safety across snapshots while giving every LLM path (agentic,
+    plain, and streaming) access to ``SOUL.md``, memory services, and hooks.
+    """
+    payload = dict(coach_context) if isinstance(coach_context, dict) else {}
+    if runtime is not None:
+        payload["__runtime__"] = runtime
+    if workspace_id:
+        payload.setdefault("workspace_id", workspace_id)
+    if session_id:
+        payload.setdefault("session_id", session_id)
+    return payload
+
+
+def _dump_model_or_dict(value: Any) -> dict[str, Any] | None:
+    if value is None:
+        return None
+    if isinstance(value, dict):
+        return dict(value)
+    dump_fn = getattr(value, "model_dump", None)
+    if callable(dump_fn):
+        try:
+            dumped = dump_fn(mode="json", by_alias=False)
+            if isinstance(dumped, dict):
+                return dumped
+        except TypeError:
+            dumped = dump_fn()
+            if isinstance(dumped, dict):
+                return dumped
+    return None
+
+
+def _extract_global_profile_and_maturity(
+    runtime: Any,
+    memory: Any,
+    snapshot: WorkbenchSnapshot | None,
+) -> tuple[Any, Any]:
+    global_profile = (
+        getattr(memory, "global_user_profile", None)
+        or (getattr(snapshot, "global_user_profile", None) if snapshot is not None else None)
+    )
+    maturity = (
+        getattr(memory, "user_relationship_maturity", None)
+        or (
+            getattr(snapshot, "user_relationship_maturity", None)
+            if snapshot is not None
+            else None
+        )
+    )
+    memory_service = getattr(runtime, "memory_service", None) if runtime is not None else None
+    if global_profile is None and memory_service is not None:
+        gp_fn = getattr(memory_service, "global_user_profile", None)
+        if callable(gp_fn):
+            try:
+                global_profile = gp_fn()
+            except Exception:
+                global_profile = None
+    if maturity is None and memory_service is not None:
+        rm_fn = getattr(memory_service, "user_relationship_maturity", None)
+        if callable(rm_fn):
+            try:
+                maturity = rm_fn()
+            except Exception:
+                maturity = None
+    return global_profile, maturity
+
+
+def _has_synthetic_due_reviews(memory: Any) -> bool:
+    due_review_concepts = {
+        str(getattr(item, "concept", "") or "").strip().lower()
+        for item in (getattr(memory, "due_reviews", None) or [])
+    }
+    return bool(due_review_concepts) and due_review_concepts.issubset(_SYNTHETIC_DUE_CONCEPTS)
+
+
+def resolve_relationship_and_topic_state(
+    *,
+    memory: Any,
+    snapshot: WorkbenchSnapshot | None,
+    fresh_lane: bool,
+    has_active_thread: bool,
+    synthetic_due_reviews: bool,
+    onboarding_scenario: bool = False,
+    resource_fresh_lane: bool = False,
+    runtime: Any = None,
+) -> dict[str, Any]:
+    """Split global relationship maturity from local topic-thread state."""
+    global_profile, maturity = _extract_global_profile_and_maturity(runtime, memory, snapshot)
+    raw_tier = str(getattr(maturity, "tier", "") or "").strip().lower()
+    maturity_tier = raw_tier if raw_tier in {"new", "familiar", "long_term"} else "new"
+
+    has_meaningful_global = bool(
+        global_profile is not None
+        and callable(getattr(global_profile, "has_meaningful_fields", None))
+        and global_profile.has_meaningful_fields()
+    )
+    snapshot_profile = getattr(snapshot, "profile", None) if snapshot is not None else None
+    has_legacy_profile = bool(
+        snapshot_profile is not None
+        and (
+            str(getattr(snapshot_profile, "long_term_goal", "") or "").strip()
+            or bool(getattr(snapshot_profile, "long_term_goals", None))
+            or str(getattr(snapshot_profile, "background", "") or "").strip()
+            or bool(getattr(snapshot_profile, "target_project", None))
+            or bool(getattr(snapshot_profile, "preferred_libraries", None))
+            or getattr(snapshot_profile, "weekly_hours", 4) != 4
+        )
+    )
+    active_mem_count = int(getattr(maturity, "active_memory_count", 0) or 0)
+    if active_mem_count == 0:
+        active_mem_count = len(getattr(memory, "personal_memory_items", None) or [])
+    session_count = int(getattr(maturity, "session_count", 0) or 0)
+    workspace_count = int(getattr(maturity, "workspace_count", 0) or 0)
+    has_explicit_profile = bool(getattr(maturity, "has_explicit_profile", False)) or has_meaningful_global
+    has_workspace_history = bool(
+        getattr(memory, "active_thread", None)
+        or getattr(memory, "learning_outcomes", None)
+        or (getattr(memory, "due_reviews", None) and not synthetic_due_reviews)
+    )
+    established_user = (
+        maturity_tier in {"familiar", "long_term"}
+        or has_explicit_profile
+        or has_legacy_profile
+        or active_mem_count > 0
+        or session_count >= 2
+        or workspace_count >= 2
+        or has_workspace_history
+    )
+
+    if established_user:
+        relationship_stage = "active"
+        if maturity_tier == "new" and (
+            has_meaningful_global or active_mem_count > 0 or session_count >= 2
+        ):
+            maturity_tier = "familiar"
+    else:
+        relationship_stage = "intake"
+
+    message_count = len(getattr(snapshot, "messages", None) or []) if snapshot is not None else 0
+    if fresh_lane:
+        topic_thread_state = "fresh_topic"
+    elif has_active_thread:
+        restored = bool(getattr(snapshot, "session_history_restored", False)) if snapshot is not None else False
+        topic_thread_state = "resuming" if (restored or message_count <= 2) else "continuing"
+    elif message_count >= 2:
+        topic_thread_state = "continuing"
+    else:
+        topic_thread_state = "fresh_topic"
+
+    first_turn_priority = ""
+    if relationship_stage == "intake":
+        if onboarding_scenario and snapshot is not None:
+            first_turn_priority = "orient, reassure, clarify learner goal and choose one coaching lane"
+        else:
+            first_turn_priority = "orient, reassure, clarify learner goal and choose one coaching lane"
+    elif fresh_lane:
+        if resource_fresh_lane:
+            first_turn_priority = (
+                "answer the grounded library question directly before widening into adjacent coaching"
+            )
+        else:
+            first_turn_priority = (
+                "re-anchor on the newly requested coaching lane and keep the first move compact"
+            )
+
+    return {
+        "global_user_profile": global_profile,
+        "user_relationship_maturity": maturity,
+        "maturity_tier": maturity_tier,
+        "established_user": established_user,
+        "topic_thread_state": topic_thread_state,
+        "relationship_stage": relationship_stage,
+        "first_turn_priority": first_turn_priority,
+    }
+
+
+def _strategy_preference_summary_from_memory(
+    memory: Any,
+    response_language: str | None,
+    *,
+    align_text: Any,
+) -> str:
+    effectiveness = getattr(memory, "teaching_strategy_effectiveness", None) or []
+    preferred_strategy = effectiveness[0] if effectiveness else None
+    if not isinstance(preferred_strategy, dict):
+        return ""
+    focus_label = (
+        preferred_strategy.get("focus_area")
+        or preferred_strategy.get("scenario")
+        or "current lane"
+    )
+    success_count = preferred_strategy.get("success_count")
+    total_count = preferred_strategy.get("total_count")
+    challenge_level = preferred_strategy.get("challenge_level")
+    hint_depth = preferred_strategy.get("hint_depth")
+    explanation_mode = preferred_strategy.get("explanation_mode")
+    next_step_bias = preferred_strategy.get("next_step_bias")
+    return str(
+        align_text(
+            (
+                f"{focus_label}: {success_count}/{total_count} useful outcomes with "
+                f"{challenge_level}/{hint_depth}/{explanation_mode}/{next_step_bias}"
+            ),
+            response_language,
+        )
+        or ""
+    )
+
+
+def resolve_continuity_prompt_inputs(
+    runtime: Any,
+    *,
+    workspace_id: str,
+    message: str | None,
+    memory: Any,
+    snapshot: WorkbenchSnapshot | None,
+    coach_defaults: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Assemble owner-global identity, cognitive habits, FTS5 recall, and capabilities."""
+    global_profile, maturity = _extract_global_profile_and_maturity(runtime, memory, snapshot)
+    memory_service = getattr(runtime, "memory_service", None) if runtime is not None else None
+    ws_scope = workspace_id.strip() or None
+
+    soul_markdown = ""
+    if memory_service is not None:
+        get_soul_fn = getattr(memory_service, "get_soul", None)
+        if callable(get_soul_fn):
+            try:
+                raw_soul = get_soul_fn(ws_scope)
+                if isinstance(raw_soul, str) and raw_soul.strip():
+                    soul_markdown = raw_soul.strip()
+            except Exception:
+                soul_markdown = ""
+
+    library_root_str = ""
+    if runtime is not None:
+        resolver_fn = getattr(runtime, "resolve_library_carrier_root", None)
+        if callable(resolver_fn):
+            try:
+                resolved_root = resolver_fn(ws_scope)
+                if resolved_root is not None:
+                    library_root_str = str(resolved_root)
+            except Exception:
+                library_root_str = ""
+
+    confirmed_habits: list[dict[str, Any]] = []
+    recalled_items: list[dict[str, Any]] = []
+    seen_ids: set[str] = set()
+
+    if memory_service is not None:
+        list_fn = getattr(memory_service, "list_personal_memories", None)
+        active_items: list[Any] = []
+        if callable(list_fn):
+            try:
+                listed = list_fn(status="active", limit=32)
+                if isinstance(listed, list):
+                    active_items = listed
+            except Exception:
+                active_items = []
+
+        for item in active_items:
+            dumped = _dump_model_or_dict(item)
+            if not dumped:
+                continue
+            kind = str(dumped.get("kind") or "").strip()
+            provenance = str(dumped.get("provenance") or "").strip()
+            confidence = float(dumped.get("confidence") or 0.0)
+            if kind in {"cognitive_habit", "teaching_insight"} and (
+                provenance in {"explicit_user", "verified_outcome"} or confidence >= 0.7
+            ):
+                confirmed_habits.append(dumped)
+                item_id = str(dumped.get("id") or "").strip()
+                if item_id:
+                    seen_ids.add(item_id)
+                if len(confirmed_habits) >= 8:
+                    break
+
+        query_text = str(message or "").strip()
+        if query_text:
+            search_fn = getattr(memory_service, "search_personal_memories", None)
+            if callable(search_fn):
+                try:
+                    hits = search_fn(query_text, workspace_id=workspace_id or "", limit=8)
+                    if isinstance(hits, list):
+                        for hit in hits:
+                            raw_item = getattr(hit, "item", hit)
+                            dumped = _dump_model_or_dict(raw_item)
+                            if not dumped:
+                                continue
+                            item_id = str(dumped.get("id") or "").strip()
+                            if item_id and item_id in seen_ids:
+                                continue
+                            if item_id:
+                                seen_ids.add(item_id)
+                            recalled_items.append(dumped)
+                except Exception:
+                    logger.debug("Personal memory search failed in continuity context", exc_info=True)
+
+        for item in active_items:
+            if len(recalled_items) >= 8:
+                break
+            dumped = _dump_model_or_dict(item)
+            if not dumped:
+                continue
+            kind = str(dumped.get("kind") or "").strip()
+            if kind not in {"coach_correction", "shared_episode", "preference"}:
+                continue
+            item_id = str(dumped.get("id") or "").strip()
+            if item_id and item_id in seen_ids:
+                continue
+            if item_id:
+                seen_ids.add(item_id)
+            recalled_items.append(dumped)
+    else:
+        for raw_item in getattr(memory, "personal_memory_items", None) or []:
+            dumped = _dump_model_or_dict(raw_item)
+            if not dumped or str(dumped.get("status") or "active") != "active":
+                continue
+            kind = str(dumped.get("kind") or "").strip()
+            if kind in {"cognitive_habit", "teaching_insight"} and len(confirmed_habits) < 8:
+                confirmed_habits.append(dumped)
+            elif len(recalled_items) < 8:
+                recalled_items.append(dumped)
+
+    capability_overview: dict[str, Any] = {}
+    global_mem = getattr(memory, "global_memory", None)
+    if global_mem is None and memory_service is not None:
+        gm_fn = getattr(memory_service, "global_memory", None)
+        if callable(gm_fn):
+            try:
+                global_mem = gm_fn()
+            except Exception:
+                global_mem = None
+    dumped_global_mem = _dump_model_or_dict(global_mem)
+    if isinstance(dumped_global_mem, dict):
+        cap_profile = dumped_global_mem.get("capability_profile")
+        growth_hist = dumped_global_mem.get("growth_history")
+        if cap_profile or growth_hist:
+            capability_overview = {
+                "capability_profile": cap_profile or {},
+                "growth_history": (growth_hist or [])[-8:],
+            }
+
+    global_profile_dict = _dump_model_or_dict(global_profile)
+    maturity_dict = _dump_model_or_dict(maturity)
+
+    merged_custom_skills: list[dict[str, Any]] = []
+    seen_skill_keys: set[str] = set()
+    global_skills = (
+        getattr(global_profile, "custom_skills", None)
+        if global_profile is not None and not isinstance(global_profile, dict)
+        else (global_profile.get("custom_skills") if isinstance(global_profile, dict) else None)
+    ) or []
+    ws_skills = (
+        coach_defaults.get("custom_skills") if isinstance(coach_defaults, dict) else None
+    ) or []
+    for raw_skill in [*global_skills, *ws_skills]:
+        dumped_skill = _dump_model_or_dict(raw_skill)
+        if not dumped_skill:
+            continue
+        skill_key = (
+            str(dumped_skill.get("trigger") or "").strip().lower()
+            or str(dumped_skill.get("id") or "").strip()
+        )
+        if skill_key and skill_key in seen_skill_keys:
+            continue
+        if skill_key:
+            seen_skill_keys.add(skill_key)
+        merged_custom_skills.append(dumped_skill)
+
+    next_coach_defaults = dict(coach_defaults) if isinstance(coach_defaults, dict) else None
+    if merged_custom_skills:
+        next_coach_defaults = dict(next_coach_defaults or {})
+        next_coach_defaults["custom_skills"] = merged_custom_skills
+
+    learner_instructions = ""
+    if isinstance(global_profile_dict, dict):
+        learner_instructions = str(global_profile_dict.get("learner_instructions") or "").strip()
+
+    return {
+        "soul_markdown": soul_markdown,
+        "library_root": library_root_str,
+        "global_user_profile": global_profile_dict,
+        "user_relationship_maturity": maturity_dict,
+        "learner_instructions": learner_instructions,
+        "confirmed_habits": confirmed_habits,
+        "personal_memory_items": recalled_items,
+        "capability_overview": capability_overview,
+        "custom_skills": merged_custom_skills,
+        "coach_defaults": next_coach_defaults,
+    }
+
+
+def resolve_coach_focus_and_continuity(
+    deps: CoachSupportDeps,
+    *,
+    memory: Any,
+    response_language: str | None,
+    scenario: str,
+    coaching_state: CoachingState | None,
+    message: str | None = None,
+    task: TaskSpec | None = None,
+    plan: LearningPlan | None = None,
+    grounding_context: dict[str, object] | None = None,
+    snapshot: WorkbenchSnapshot | None = None,
+    active_view: str | None = None,
+    fresh_lane_override: bool | None = None,
+) -> dict[str, Any]:
+    """Single shared calculation for continuity, fresh-lane focus, and review signals."""
+    active_stage = deps.active_plan_stage(plan)
+    persist_chrome = live_plan_update_persist_chrome(
+        plan=plan,
+        runtime=coach_focus_runtime_from_snapshot(snapshot),
+        existing=coach_focus_runtime_from_snapshot(snapshot),
+        stage_title=active_stage.title if active_stage else "",
+        task_title=task.title if task else "",
+    )
+    stage_focus = persist_chrome["stage_focus"] or None
+    task_focus = persist_chrome["active_task"] or None
+    scenario_focus = deps.canonical_focus_for_scenario(scenario, response_language) or ""
+    turn_focus_hint = deps.resolve_turn_focus_hint(
+        user_message=message,
+        task_focus=task_focus,
+        stage_focus=stage_focus,
+    )
+    preserve_active_thread = deps.should_preserve_active_thread_for_turn(
+        scenario,
+        getattr(memory, "active_thread", None),
+        message=message,
+        grounding_context=grounding_context,
+    )
+    keeps_review_signals = deps.turn_keeps_review_signals(
+        scenario,
+        getattr(snapshot, "teaching_decision", None) if snapshot is not None else None,
+    )
+    resource_fresh_lane = deps.resource_grounding_turn_prefers_fresh_lane(
+        message,
+        grounding_context,
+    )
+    if fresh_lane_override is not None:
+        fresh_lane = fresh_lane_override
+    else:
+        view_owned_lane = False
+        if snapshot is not None:
+            has_prior_conversation = len(getattr(snapshot, "messages", None) or []) >= 2
+            view_owned_lane = bool(
+                str(active_view or "").strip().lower() in {"resources", "training", "plan", "progress"}
+            )
+            guided_domain_pack = scenario in {
+                "remote_workspace",
+                "debug_loop",
+                "function_guidance",
+            }
+            fresh_lane = view_owned_lane or resource_fresh_lane
+            if not preserve_active_thread and (not has_prior_conversation or guided_domain_pack):
+                fresh_lane = fresh_lane or scenario != "general" or bool(turn_focus_hint)
+        else:
+            fresh_lane = not preserve_active_thread and (
+                scenario != "general" or bool(turn_focus_hint) or resource_fresh_lane
+            )
+
+    suppress_review_signals = fresh_lane and not keeps_review_signals
+    lane_focus = (
+        turn_focus_hint
+        or scenario_focus
+        or task_focus
+        or stage_focus
+        or (coaching_state.summary if coaching_state else "")
+    )
+    synthetic_due_reviews = _has_synthetic_due_reviews(memory)
+    continuity = resolve_relationship_and_topic_state(
+        memory=memory,
+        snapshot=snapshot,
+        fresh_lane=fresh_lane,
+        has_active_thread=bool(preserve_active_thread and getattr(memory, "active_thread", None)),
+        synthetic_due_reviews=synthetic_due_reviews,
+        onboarding_scenario=scenario == "onboarding",
+        resource_fresh_lane=resource_fresh_lane,
+        runtime=deps.runtime,
+    )
+    strategy_preference_summary = _strategy_preference_summary_from_memory(
+        memory,
+        response_language,
+        align_text=deps.language_aligned_context_text,
+    )
+    if fresh_lane:
+        strategy_preference_summary = ""
+    return {
+        "persist_chrome": persist_chrome,
+        "active_stage": active_stage,
+        "stage_focus": stage_focus,
+        "task_focus": task_focus,
+        "scenario_focus": scenario_focus,
+        "turn_focus_hint": turn_focus_hint,
+        "preserve_active_thread": preserve_active_thread,
+        "keeps_review_signals": keeps_review_signals,
+        "resource_fresh_lane": resource_fresh_lane,
+        "fresh_lane": fresh_lane,
+        "suppress_review_signals": suppress_review_signals,
+        "lane_focus": lane_focus,
+        "synthetic_due_reviews": synthetic_due_reviews,
+        "strategy_preference_summary": strategy_preference_summary,
+        **continuity,
+    }
 
 
 def build_coach_context(deps: CoachSupportDeps, 
@@ -322,29 +844,23 @@ def build_coach_context(deps: CoachSupportDeps,
         str(memory.workspace.get("workspace_id") or "").strip()
         if isinstance(memory.workspace, dict)
         else ""
+    ) or str(getattr(snapshot, "context_id", "") or "").strip()
+    continuity_prompt_inputs = resolve_continuity_prompt_inputs(
+        deps.runtime,
+        workspace_id=workspace_id,
+        message=message,
+        memory=memory,
+        snapshot=snapshot,
+        coach_defaults=coach_defaults if isinstance(coach_defaults, dict) else None,
     )
+    if continuity_prompt_inputs["coach_defaults"] is not None:
+        coach_defaults = continuity_prompt_inputs["coach_defaults"]
     memory_evidence = deps.runtime.memory_service.memory_evidence(workspace_id) if workspace_id else []
-    preferred_strategy = (
-        memory.teaching_strategy_effectiveness[0]
-        if memory.teaching_strategy_effectiveness
-        else None
+    strategy_preference_summary = _strategy_preference_summary_from_memory(
+        memory,
+        response_language,
+        align_text=deps.language_aligned_context_text,
     )
-    strategy_preference_summary = ""
-    if isinstance(preferred_strategy, dict):
-        focus_label = preferred_strategy.get("focus_area") or preferred_strategy.get("scenario") or "current lane"
-        success_count = preferred_strategy.get("success_count")
-        total_count = preferred_strategy.get("total_count")
-        challenge_level = preferred_strategy.get("challenge_level")
-        hint_depth = preferred_strategy.get("hint_depth")
-        explanation_mode = preferred_strategy.get("explanation_mode")
-        next_step_bias = preferred_strategy.get("next_step_bias")
-        strategy_preference_summary = deps.language_aligned_context_text(
-            (
-            f"{focus_label}: {success_count}/{total_count} useful outcomes with "
-            f"{challenge_level}/{hint_depth}/{explanation_mode}/{next_step_bias}"
-            ),
-            response_language,
-        )
     if fresh_lane:
         strategy_preference_summary = ""
         memory_evidence = []
@@ -405,41 +921,32 @@ def build_coach_context(deps: CoachSupportDeps,
     continuity_summary = " -> ".join(continuity_parts[:2])
     if not preserve_active_thread and not preserve_relationship_continuity:
         continuity_summary = ""
-    due_review_concepts = {
-        str(getattr(item, "concept", "") or "").strip().lower()
-        for item in getattr(memory, "due_reviews", []) or []
-    }
-    synthetic_due_reviews = bool(due_review_concepts) and due_review_concepts.issubset(
-        {"new-workspace", "plan-discipline", "resource-grounding"}
+    synthetic_due_reviews = _has_synthetic_due_reviews(memory)
+    continuity_state = resolve_relationship_and_topic_state(
+        memory=memory,
+        snapshot=snapshot,
+        fresh_lane=fresh_lane,
+        has_active_thread=bool(continuity_thread),
+        synthetic_due_reviews=synthetic_due_reviews,
+        onboarding_scenario=bool(coaching_state and coaching_state.scenario == "onboarding"),
+        resource_fresh_lane=resource_fresh_lane,
+        runtime=deps.runtime,
     )
-    relationship_stage = "active"
-    first_turn_priority = ""
+    relationship_stage = continuity_state["relationship_stage"]
+    first_turn_priority = continuity_state["first_turn_priority"]
+    user_relationship_maturity = continuity_state["maturity_tier"]
+    topic_thread_state = continuity_state["topic_thread_state"]
     if (
-        not memory.active_thread
-        and not memory.learning_outcomes
-        and not (memory.due_reviews and not synthetic_due_reviews)
+        relationship_stage == "intake"
+        and coaching_state
+        and coaching_state.scenario == "onboarding"
     ):
-        relationship_stage = "intake"
-        first_turn_priority = "orient, reassure, clarify learner goal and choose one coaching lane"
-    if coaching_state and coaching_state.scenario == "onboarding":
-        relationship_stage = "intake"
         first_look_next = deps.first_look_recommended_next_from_snapshot(snapshot)
-        first_turn_priority = (
-            (
+        if first_look_next:
+            first_turn_priority = (
                 f"stay with the first-look next: {first_look_next}. "
                 "Do not invent a plan, card, or task."
             )
-            if first_look_next
-            else "orient, reassure, clarify learner goal and choose one coaching lane"
-        )
-    elif fresh_lane:
-        relationship_stage = "intake"
-        if deps.resource_grounding_turn_prefers_fresh_lane(message, resource_context):
-            first_turn_priority = (
-                "answer the grounded library question directly before widening into adjacent coaching"
-            )
-        else:
-            first_turn_priority = "re-anchor on the newly requested coaching lane and keep the first move compact"
     normalized_active_view_text = str(active_view or "").strip().lower()
     normalized_active_view = (
         normalized_active_view_text
@@ -507,7 +1014,20 @@ def build_coach_context(deps: CoachSupportDeps,
         },
         "learner_signal": coaching_state.learner_signal if coaching_state else "steady",
         "relationship_stage": relationship_stage,
+        "user_relationship_maturity": (
+            continuity_prompt_inputs["user_relationship_maturity"] or user_relationship_maturity
+        ),
+        "topic_thread_state": topic_thread_state,
         "first_turn_priority": first_turn_priority,
+        "workspace_id": workspace_id,
+        "soul_markdown": continuity_prompt_inputs["soul_markdown"],
+        "library_root": continuity_prompt_inputs["library_root"],
+        "global_user_profile": continuity_prompt_inputs["global_user_profile"],
+        "learner_instructions": continuity_prompt_inputs["learner_instructions"],
+        "confirmed_habits": continuity_prompt_inputs["confirmed_habits"],
+        "personal_memory_items": continuity_prompt_inputs["personal_memory_items"],
+        "capability_overview": continuity_prompt_inputs["capability_overview"],
+        "custom_skills": continuity_prompt_inputs["custom_skills"],
         "explicit_training_card_request": message_requests_explicit_training_card(message),
         "explicit_learning_note_request": message_requests_explicit_learning_note(message),
         "explicit_lecture_note_save_request": message_requests_lecture_note_save(message),
@@ -938,11 +1458,7 @@ def resolve_coach_turn(deps: CoachSupportDeps,
         memory_snapshot=decision_memory,
     )
     modeled_learner_state = deps.model_learner_state(pedagogy_learner_state_raw)
-    modeled_affect_state = deps.runtime.affect_service.infer_state(
-        message=message,
-        learner_state=modeled_learner_state or LearnerState(),
-        memory_snapshot=decision_memory,
-    )
+    modeled_affect_state = AffectState()
     memory_workspace_payload = (
         decision_memory.workspace
         if isinstance(getattr(decision_memory, "workspace", None), dict)
@@ -1005,199 +1521,6 @@ def resolve_coach_turn(deps: CoachSupportDeps,
             state.workspace_id,
             now=intervention_now,
         )
-    lowered_message = request.message.lower()
-    first_user_turn = sum(
-        1
-        for item in state.snapshot.messages
-        if str(getattr(item, "role", "") or "").strip().lower() == "user"
-    ) == 1
-    structured_onboarding_intake = first_user_turn and all(
-        (
-            any(
-                token in lowered_message
-                for token in (
-                    "long-term goal",
-                    "long term goal",
-                    "career goal",
-                    "\u957f\u671f\u76ee\u6807",
-                    "\u804c\u4e1a\u76ee\u6807",
-                )
-            ),
-            bool(
-                re.search(
-                    r"\b(?:right now\s+)?i(?:'m| am)\s+(?:an?\s+)?"
-                    r"(?:beginner|junior|intermediate|senior|experienced|self-taught)\b",
-                    lowered_message,
-                )
-                or re.search(
-                    r"(?:\u76ee\u524d|\u73b0\u5728|\u6211\u662f).{0,8}"
-                    r"(?:\u521d\u7ea7|\u4e2d\u7ea7|\u9ad8\u7ea7|\u6709\u7ecf\u9a8c)",
-                    lowered_message,
-                )
-            ),
-            bool(
-                re.search(
-                    r"\b\d+(?:\.\d+)?\s*(?:hours?|hrs?)\s*(?:per|a)\s+week\b",
-                    lowered_message,
-                )
-                or re.search(
-                    r"(?:\u6bcf\u5468.{0,8}\d+(?:\.\d+)?\s*\u5c0f\u65f6|"
-                    r"\d+(?:\.\d+)?\s*\u5c0f\u65f6.{0,8}\u6bcf\u5468)",
-                    lowered_message,
-                )
-            ),
-            any(
-                token in lowered_message
-                for token in (
-                    "guide me",
-                    "coach me",
-                    "help me learn",
-                    "teach me step by step",
-                    "\u5e26\u6211\u5b66",
-                    "\u6307\u5bfc\u6211",
-                    "\u4e00\u6b65\u4e00\u6b65\u5e26\u6211",
-                )
-            ),
-        )
-    )
-    beginner_goal_opening = first_user_turn and all(
-        (
-            pedagogy_request.current_file is None,
-            not resource_context,
-            any(
-                token in lowered_message
-                for token in (
-                    "complete beginner",
-                    "total beginner",
-                    "new to programming",
-                    "no programming experience",
-                    "never coded",
-                    "zero experience",
-                    "\u5b8c\u5168\u4e0d\u4f1a",
-                    "\u96f6\u57fa\u7840",
-                    "\u6ca1\u5b66\u8fc7\u7f16\u7a0b",
-                    "\u6ca1\u6709\u7f16\u7a0b\u7ecf\u9a8c",
-                    "\u4ece\u6ca1\u5199\u8fc7\u4ee3\u7801",
-                    "\u65b0\u624b",
-                    "\u521d\u5b66\u8005",
-                )
-            ),
-            any(
-                token in lowered_message
-                for token in (
-                    "i want to",
-                    "i'd like to",
-                    "want to learn",
-                    "want to build",
-                    "my goal",
-                    "\u60f3\u5b66",
-                    "\u60f3\u505a",
-                    "\u60f3\u5728",
-                    "\u76ee\u6807",
-                    "\u5e0c\u671b",
-                )
-            ),
-        )
-    )
-    preserve_requested_first_lane = requested_scenario in {
-        "remote_workspace",
-        "debug_loop",
-        "function_guidance",
-        "idea_implementation",
-        "project_adaptation",
-        "project_sourcing",
-    }
-    continuation_of_active_thread = (
-        deps.message_keeps_existing_thread(request.message)
-        and state.snapshot.memory.active_thread is not None
-    )
-    relationship_first_opening = (
-        not continuation_of_active_thread
-        and (
-            structured_onboarding_intake
-            or beginner_goal_opening
-            or (
-                not preserve_requested_first_lane
-        and pedagogy_request.current_file is None
-        and not resource_context
-        and any(
-            token in lowered_message
-            for token in (
-                "how do we start",
-                "where should we start",
-                "help me get started",
-                "before we start",
-                "want to practice with you",
-                "coach me through",
-                "不知道从哪里开始",
-                "从哪里开始",
-                "带我开始",
-                "帮我开始",
-                "\u600e\u4e48\u5f00\u59cb",
-                "\u5148\u5e2e\u6211\u770b\u770b\u600e\u4e48\u5f00\u59cb",
-                "\u4e00\u6b65\u4e00\u6b65\u5e26\u6211",
-                "\u5148\u966a\u6211\u770b\u770b",
-                "\u5148\u4e00\u8d77\u5b9a\u4e00\u4e2a",
-            )
-        )
-            )
-        )
-    )
-    if relationship_first_opening:
-        onboarding_focus = deps.runtime.pedagogy_service._onboarding_focus(  # noqa: SLF001
-            pedagogy_request,
-            pedagogy_learner_state_raw,
-            profile,
-            decision_memory,
-        )
-        adaptive_bias = deps.runtime.pedagogy_service._adaptive_bias(decision_memory)  # noqa: SLF001
-        (
-            lesson_shape,
-            exercise_shape,
-            teaching_strategy,
-            closing_move,
-            artifact_priority,
-        ) = deps.runtime.pedagogy_service._mode_playbook(  # noqa: SLF001
-            mode="onboarding",
-            scenario="guided",
-            focus_area=onboarding_focus or getattr(pedagogy_learner_state_raw, "active_focus", ""),
-            learner_state=pedagogy_learner_state_raw,
-            memory_snapshot=decision_memory,
-            adaptive_bias=adaptive_bias,
-            decision_should_generate_exercise=False,
-            decision_should_produce_plan_artifact=False,
-        )
-        reason_parts = [
-            *list(getattr(pedagogy_decision_raw, "evidence", []) or []),
-            "relationship_first_opening",
-        ]
-        override_payload = {
-            "mode": "onboarding",
-            "scenario": "guided",
-            "focus_area": onboarding_focus,
-            "reason": "; ".join(
-                item for item in reason_parts if str(item or "").strip()
-            ),
-            "primary_goal": deps.runtime.pedagogy_service._build_primary_goal(  # noqa: SLF001
-                "onboarding",
-                onboarding_focus,
-                getattr(pedagogy_learner_state_raw, "active_focus", ""),
-            ),
-            "lesson_shape": lesson_shape,
-            "exercise_shape": exercise_shape,
-            "teaching_strategy": teaching_strategy,
-            "closing_move": closing_move,
-            "artifact_priority": artifact_priority,
-            "should_end_with_question": True,
-            "should_generate_exercise": False,
-            "should_reveal_code": False,
-            "should_produce_plan_artifact": False,
-            "should_trigger_deep_analysis": False,
-            "should_focus_on_implementation_steps": False,
-            "tone_profile": "steady",
-            "evidence": reason_parts,
-        }
-        pedagogy_decision_raw = replace(pedagogy_decision_raw, **override_payload)
     if requested_scenario == "project_sourcing":
         scenario_override = {
             "mode": "project_sourcing",
@@ -1240,12 +1563,7 @@ def resolve_coach_turn(deps: CoachSupportDeps,
         external_references=resolved_external_references,
     )
     modeled_teaching_decision = deps.model_teaching_decision(pedagogy_decision_raw)
-    modeled_tone_decision = deps.runtime.affect_service.decide_tone(
-        profile=profile,
-        learner_state=modeled_learner_state or LearnerState(),
-        teaching_decision=modeled_teaching_decision or TeachingDecision(),
-        affect_state=modeled_affect_state,
-    )
+    modeled_tone_decision = ToneDecision()
     pedagogy_payload = pedagogy_artifacts_raw.to_payload()
     modeled_adaptation_guide = deps.model_project_adaptation_guide(
         pedagogy_payload.get("project_adaptation_guide") or pedagogy_payload.get("adaptation_guide")

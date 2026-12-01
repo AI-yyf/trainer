@@ -53,6 +53,7 @@ from ..router_support import (
 from ..router_support import (
     reset_provider_scheme_cache as reset_provider_scheme_cache,
 )
+from .context_and_resolution import with_runtime_coach_context
 from .types_and_deps import CoachSupportDeps, CoachTurnPayload
 
 
@@ -135,6 +136,12 @@ def build_session_response(deps: CoachSupportDeps,
         )
         if original_history_mode == "fresh_lane":
             refreshed_coach_context["history_mode"] = "fresh_lane"
+            refreshed_coach_context["topic_thread_state"] = "fresh_topic"
+            if (
+                isinstance(original_coach_context, dict)
+                and original_coach_context.get("relationship_stage") == "active"
+            ):
+                refreshed_coach_context["relationship_stage"] = "active"
             refreshed_coach_context["current_focus"] = (
                 str(original_coach_context.get("current_focus") or "").strip()
                 if isinstance(original_coach_context, dict)
@@ -809,10 +816,12 @@ async def execute_turn(deps: CoachSupportDeps,
             )
             coach_turn = deps.extract_coach_turn_payload(updated_coach_turn)
         elif use_agent_loop and not guided_training_prefers_local_reply:
-            agent_context = dict(coach_turn["coach_context"])
-            agent_context["__runtime__"] = deps.runtime
-            agent_context["workspace_id"] = workspace_id
-            agent_context["session_id"] = state.session_id
+            agent_context = with_runtime_coach_context(
+                deps.runtime,
+                coach_turn["coach_context"],
+                workspace_id=workspace_id,
+                session_id=state.session_id,
+            )
             _stamp_library_sandbox_work(agent_context, request, payload)
             agent_started_at = time.perf_counter()
             agent_outcome = await coaching_service.coaching_reply_agentic(
@@ -900,7 +909,12 @@ async def execute_turn(deps: CoachSupportDeps,
                         request.current_file.model_dump() if request.current_file else None,
                         response_language=request.response_language,
                         answer_mode=request.answer_mode,
-                        coach_context=dict(coach_turn["coach_context"]),
+                        coach_context=with_runtime_coach_context(
+                            deps.runtime,
+                            coach_turn["coach_context"],
+                            workspace_id=workspace_id,
+                            session_id=state.session_id,
+                        ),
                         history=deps.build_conversation_history(
                             state.snapshot.messages,
                             active_view=request.active_view,
@@ -949,7 +963,12 @@ async def execute_turn(deps: CoachSupportDeps,
                 request.current_file.model_dump() if request.current_file else None,
                 response_language=request.response_language,
                 answer_mode=request.answer_mode,
-                coach_context=dict(coach_turn["coach_context"]),
+                coach_context=with_runtime_coach_context(
+                    deps.runtime,
+                    coach_turn["coach_context"],
+                    workspace_id=workspace_id,
+                    session_id=state.session_id,
+                ),
                 history=deps.build_conversation_history(
                     state.snapshot.messages,
                     active_view=request.active_view,
@@ -1352,10 +1371,12 @@ async def execute_turn(deps: CoachSupportDeps,
             drop_latest_user=True,
         )
         if use_agent_loop:
-            agent_context = dict(request_coach_context or {})
-            agent_context["__runtime__"] = deps.runtime
-            agent_context["workspace_id"] = workspace_id
-            agent_context["session_id"] = state.session_id
+            agent_context = with_runtime_coach_context(
+                deps.runtime,
+                request_coach_context,
+                workspace_id=workspace_id,
+                session_id=state.session_id,
+            )
             _stamp_library_sandbox_work(agent_context, request, payload)
             agent_started_at = time.perf_counter()
             agent_outcome = await coaching_service.coaching_reply_agentic(
@@ -1420,7 +1441,12 @@ async def execute_turn(deps: CoachSupportDeps,
                 request.current_file.model_dump() if request.current_file else None,
                 response_language=request.response_language,
                 answer_mode=request.answer_mode,
-                coach_context=request_coach_context,
+                coach_context=with_runtime_coach_context(
+                    deps.runtime,
+                    request_coach_context,
+                    workspace_id=workspace_id,
+                    session_id=state.session_id,
+                ),
                 history=history,
             )
     if deps.should_attach_auto_resource_events(agent_meta):
@@ -1524,7 +1550,7 @@ async def execute_turn(deps: CoachSupportDeps,
                 request_id=str(request.request_id or "").strip() or None,
             )
         state.snapshot.memory = deps.runtime.memory_service.snapshot(state.workspace_id)
-        state.snapshot.profile = deps.runtime.repository.get_profile(workspace_id) or profile
+        state.snapshot.profile = deps.runtime.memory_service.effective_profile(workspace_id) or profile
         deps.hydrate_snapshot(
             state.snapshot,
             response_language=request.response_language,
@@ -1654,7 +1680,7 @@ async def execute_turn(deps: CoachSupportDeps,
             request_id=str(request.request_id or "").strip() or None,
         )
     state.snapshot.memory = deps.runtime.memory_service.snapshot(state.workspace_id)
-    state.snapshot.profile = deps.runtime.repository.get_profile(workspace_id) or profile
+    state.snapshot.profile = deps.runtime.memory_service.effective_profile(workspace_id) or profile
     deps.hydrate_snapshot(state.snapshot,
         response_language=request.response_language,
         answer_mode=request.answer_mode or profile.answer_policy,

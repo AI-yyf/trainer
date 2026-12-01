@@ -13,6 +13,7 @@ from ...core.models import (
 from ...training.reliability import busy_marker
 from ..runtime import TrainerRuntime
 from ..training_card_identity import require_live_selected_card_for_status
+from .core_shared import session_messages_for_workspace, trigger_memory_distillation
 
 
 def build_training_handoff_router(
@@ -46,7 +47,7 @@ def build_training_handoff_router(
             if state.workspace_id != workspace_id:
                 continue
             state.snapshot.memory = runtime.memory_service.snapshot(workspace_id)
-            state.snapshot.profile = runtime.repository.get_profile(workspace_id)
+            state.snapshot.profile = runtime.memory_service.effective_profile(workspace_id)
             runtime.hydrate_plan_context(state.snapshot, workspace_id)
             runtime.save_session_state(state.session_id)
 
@@ -75,6 +76,17 @@ def build_training_handoff_router(
             raise HTTPException(status_code=422, detail=str(exc)) from exc
         reject_busy(workspace)
         refresh(request.workspace_id)
+        if not request.cancel:
+            trigger_memory_distillation(
+                runtime,
+                messages=session_messages_for_workspace(
+                    runtime,
+                    request.workspace_id,
+                    milestone_note=str(request.reflection or "").strip(),
+                ),
+                workspace_id=request.workspace_id,
+                reason="milestone:handoff_reflect",
+            )
         return TrainingHandoffActionResponse(workspace=workspace)
 
     @router.post("/training/return", response_model=TrainingHandoffActionResponse)
@@ -111,6 +123,13 @@ def build_training_handoff_router(
             if attempt is not None:
                 runtime.attempt_store.close_attempt(attempt["attempt_id"], workspace_id=request.workspace_id)
         refresh(request.workspace_id)
+        if not request.cancel:
+            trigger_memory_distillation(
+                runtime,
+                messages=session_messages_for_workspace(runtime, request.workspace_id),
+                workspace_id=request.workspace_id,
+                reason="milestone:handoff_return",
+            )
         return TrainingHandoffActionResponse(workspace=workspace)
 
     @router.post("/training/reliability/control", response_model=TrainingHandoffActionResponse)
