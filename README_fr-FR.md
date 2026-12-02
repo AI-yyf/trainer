@@ -6,16 +6,16 @@
 
 **Un coach technique et de programmation au long cours intégré à ta barre latérale VS Code.**
 
-**Il planifie, entraîne, vérifie et mémorise d'une session à l'autre — mais refuse d'écrire ton code de production à ta place.**
+**Il enseigne librement dans le chat, garde ton dépôt strictement en lecture seule, vérifie sur ton vrai code et ne comptabilise que la maîtrise indépendante.**
 
-**// Produire ≠ Grandir // Vérifier + Réviser = Grandir**
+**// Réussite technique ≠ Maîtrise indépendante // Vérifier + Réviser = Grandir**
 
 [English](README.md) · [简体中文](README_zh-CN.md) · [Español](README_es-ES.md) · Français · [Deutsch](README_de-DE.md) · [日本語](README_ja-JP.md) · [한국어](README_ko-KR.md) · [Português](README_pt-BR.md)
 
 [![Release](https://img.shields.io/badge/source-v1.6.4-1f6feb)](https://github.com/AI-yyf/trainer/blob/main/extension/package.json)
 [![License](https://img.shields.io/badge/license-MIT-3fb950)](LICENSE)
 [![Platforms](https://img.shields.io/badge/platforms-macOS%20arm64%20%C2%B7%20Linux%20x64%20%C2%B7%20Windows%20x64-8b949e)](#installation)
-[![Tests](https://img.shields.io/badge/tests-6%2C606%20cases-F59E0B)](#garanties-de-qualité)
+[![Tests](https://img.shields.io/badge/tests-4%2C398%20cases-F59E0B)](#garanties-de-qualité)
 [![i18n](https://img.shields.io/badge/i18n-8%20languages-A78BFA)](#i18n--huit-langues)
 
 [Pourquoi](#pourquoi-trainer-existe) ·
@@ -54,7 +54,7 @@ Ce n'est pas un enrobage de chat : c'est un coach doté d'une mémoire durable, 
 - Il t'**entraîne** via des fiches, exercices théoriques et mises en pratique ciblées sur ton projet réel
 - Il **vérifie** ta maîtrise face à ton vrai code — discuter de FastAPI ne compte pas tant que ton fichier ne le prouve pas
 - Il se **souvient** d'une session et d'un projet à l'autre, planifiant les rappels sur la courbe d'oubli **FSRS**
-- Il **n'écrit jamais ton code de production** — tu écris, il enseigne, **vous grandissez ensemble**
+- Il **ne modifie jamais ton dépôt à ta place** — il enseigne librement dans le chat (explications complètes et code compris), garde `<ProjectRoot>` strictement en lecture seule et distingue les réussites guidées de la maîtrise indépendante
 
 **Et cette rigueur dépasse le code.** La même boucle « vérifier d'abord » couvre la lecture analytique, les démonstrations de fond et l'apprentissage des langues grâce à des packs de vérification dédiés.
 
@@ -122,27 +122,30 @@ Une carte d'entraînement ne progresse jamais tant que la vérification n'a pas 
 <p align="center"><img src="assets/feat-verify.png" alt="Portes de vérification" width="720" /></p>
 
 - **Bac à sable isolé local** (`server/app/evaluator/service.py` — `EvaluatorService`) : copie les fichiers cibles en répertoire temporaire, lance les vérifications sans polluer ton dépôt avec `.pytest_cache` et évalue chaque critère `acceptance_criteria` + `expected_symbols`
+- **Hooks déterministes multi-disciplines fail-closed** (`server/app/evaluator/verifiers.py`, `hooks.py`) : `combine_verdict()` maintient le verdict `PENDING` dès qu'un hook déterministe est `SKIPPED` ou `PENDING` (aucune validation partielle sans adoption humaine explicite), étendant les contrôles déterministes au-delà du code aux démonstrations mathématiques (`FormulaStructureHook`), aux citations d'articles et lectures (`CitationReferenceHook`), aux fenêtres de mots, phrases interdites, structure de paragraphes et équilibre des guillemets
+- **Suivi monotone du niveau d'assistance** (`server/app/training/attempt_store.py`) : les tentatives actives fusionnent `assistance_level` de manière strictement monotone (`independent` → `hint` → `guided` → `demonstrated`), empêchant tout passage guidé de redescendre silencieusement en maîtrise indépendante
 - **Attestation via VS Code Testing API** (`extension/src/testing/`) : les résultats réels des tests sont attestés auprès de `/training/verification/attest` — un test interrompu ou inconnu ne produit jamais de faux succès
 - **Proxy de lecture/vérification Remote-SSH** : exécute les vérifications à distance sans jamais exporter tes clés API ni ta bibliothèque
 
-### ② Mémoire long terme + `<LibraryRoot>` unifié
+### ② Identité inter-projets, mémoire long terme et `<LibraryRoot>` unifié
 
-Tout ce que Trainer retient, chaque ressource importée et chaque note Markdown sauvegardée résident dans **un seul dossier `<LibraryRoot>`** de ton choix — tes dépôts de code restent 100 % vierges (`git status` intact).
+Ton identité, ta mémoire personnelle, chaque ressource importée et chaque note Markdown sauvegardée résident dans **un seul dossier `<LibraryRoot>`** de ton choix — tes dépôts de code restent 100 % vierges (`git status` intact).
 
 <p align="center"><img src="assets/feat-memory.png" alt="Mémoire long terme et LibraryRoot unique" width="720" /></p>
 
 ```text
 <LibraryRoot>/
+├── Identity/                 # SOUL.md SSOT + projections lecture seule (0o444) USER.md / MEMORY.md / TEACHING.md
 ├── Trainer Library/          # Ressources consultables et notes Markdown sauvegardées
-│   ├── Notes de cours/       # Produites par `save_lecture_note` (lisibles directement)
+│   ├── Notes de cours/       # Produites par `library_write(action="save_lecture_note")`
 │   └── Papers/               # PDF importés, pages web extraites et synthèses
 └── .trainer/
-    └── runtime/              # SQLite (`trainer.sqlite3`), index Qdrant, checkpoints et journaux
+    └── runtime/              # SQLite + FTS5 (`trainer.db`), index Qdrant, checkpoints et journaux d'audit
 ```
 
-- **Mémoire à deux niveaux** : état SQLite structuré + rappel sémantique (`Qdrant` avec repli local) orchestrés sur la courbe **`py-fsrs`** (`server/app/memory/review_scheduler.py`)
-- **Silence pendant le flux actif** : les révisions dues s'effacent temporairement tant qu'une session de codage en cours exige ta concentration
-- **Isolation inter-projets fail-closed** : réussir dans un projet ne gonfle jamais artificiellement la maîtrise globale (`server/app/memory/transfer_skills.py`)
+- **`IdentityService` centré sur l'humain (`SOUL.md` SSOT)** (`server/app/core/identity.py`) : gère `<LibraryRoot>/Identity/SOUL.md` comme source unique de vérité ainsi que des projections autogénérées en lecture seule (`0o444` : `USER.md`, `MEMORY.md`, `TEACHING.md`), permettant à Trainer de reconnaître le même apprenant d'un projet et d'une matière à l'autre tout en exigeant des preuves propres à chaque discipline
+- **`PersonalMemoryService` (FTS5 + `EventLedger` + extraction non bloquante)** (`server/app/memory/personal_memory.py`) : indexe préférences, habitudes cognitives et corrections dans SQLite FTS5 avec traçabilité complète dans `EventLedger`, lance une distillation non bloquante en fin de tour et n'affiche dans le chat qu'une pilule discrète **Mémoire mise à jour** (voir ou annuler en un clic, sans remplissage dans les réponses)
+- **Répétition espacée et protection du flux actif** : état SQLite structuré + rappel sémantique (`Qdrant` avec repli local) orchestrés sur la courbe **`py-fsrs`** (`server/app/memory/review_scheduler.py`) ; les révisions dues s'effacent pendant un fil de codage actif et le transfert inter-projets exige des preuves sur plusieurs workspaces (`server/app/memory/transfer_skills.py`)
 
 ### ③ Boucle pédagogique RethinkFun State-Flow
 
@@ -156,18 +159,21 @@ La méthode d'enseignement par flux d'état de Trainer est directement inspirée
   - **Audit factuel de progression (`inspect_learning_truth`)** : répond sur les étapes et preuves vérifiées sans exposer d'ID internes ni de JSON brut
 - **Automate à 5 phases** (`LEARN → TRY → VERIFY → REFLECT → RETURN` dans `server/app/training/handoff.py`)
 
-### ④ Tu écris, le coach guide
+### ④ Boucle d'agent unifiée, réflexion en direct et `<ProjectRoot>` lecture seule
 
 Le coach lit fichiers, diagnostics et architecture à tes côtés, tandis que le code reste exclusivement écrit par toi (`server/app/workspace/authority.py` protège tes sources en lecture seule).
 
 <p align="center"><img src="assets/feat-youwrite.png" alt="Tu écris, le coach guide" width="720" /></p>
 
-- Rythme adaptatif (`AffectService` dans `server/app/affect/service.py`) repère les blocages répétés et passe en mode secours concis
+- **Boucle unifiée `_execute_turn_events` & harnais style Pi** (`server/app/llm/agent_loop.py`, `harness.py`) : exécute une boucle de streaming unifiée sur 8 primitives d'outils orthogonales (`project_read`, `project_verify`, `library_read`, `library_write`, `library_exec`, `web_fetch`, `learning_inspect`, `learning_action`), conserve un préfixe invariant dès l'octet 0 (`build_static_coaching_prefix`) pour maintenir le cache KV des LLM chaud, applique une troncature 65%/35% Head+Tail et prend en charge l'interruption `steering` en cours de lot
+- **Bloc de réflexion pliable en direct + chronologie d'outils multi-étapes** : diffuse `reasoning_delta` en temps réel dans un bloc pliable (replié automatiquement dès l'arrivée de la réponse ; les blocs `reasoning` persistés ne fuient jamais dans le texte visible) à côté d'une chronologie d'outils affichant statut et cibles cliquables
+- **`library_exec` confiné par le noyau OS** : les commandes dans `<LibraryRoot>` s'exécutent en mode fail-closed sous sandbox noyau (macOS `sandbox-exec` / Linux `bwrap`) tandis que `<ProjectRoot>` reste strictement en lecture seule
 
-### ⑤ Ancrage factuel et qualité des explications
+### ⑤ Ancrage factuel, honnêteté de compaction et télémétrie réelle de tokens
 
-- Les gardes déterministes (`coaching_recovery.py`, `coaching_replies.py`) bloquent flux vides, réponses cassées et dérives linguistiques
-- Un score non bloquant en 5 dimensions mesure l'ancrage réel sur les symboles et l'absence de solution toute faite
+- **Honnêteté stricte de compaction** (`structured_compaction_summary` dans `server/app/llm/harness.py`) : distingue les outils réussis (`### Done`) des appels échoués ou interrompus (`### Failed / Skipped`) et conserve `### Cognitive State / Misconceptions` afin de ne jamais effacer les angles morts ni maquiller un échec en réussite
+- **Anneau de contexte avec `ProviderUsage` réel sur 4 protocoles** : alimente l'anneau de contexte du compositeur et les snapshots avec les vrais compteurs `prompt_tokens`, `completion_tokens`, `cached_tokens` et `total_tokens` d'OpenAI Chat, OpenAI Responses, Anthropic Messages et Gemini
+- **Gardes déterministes de continuité et de reprise** (`coaching_recovery.py`, `coaching_replies.py`) : interceptent flux vides, charges d'outils malformées, dérives linguistiques et erreurs fournisseur sans boucle de chargement silencieuse
 
 ---
 
@@ -177,10 +183,10 @@ Le coach lit fichiers, diagnostics et architecture à tes côtés, tandis que le
 
 | Surface | Rôle | Contenu |
 |---|---|---|
-| **Chat** (`coach`) | Espace principal | Réponses en streaming State-Flow, badges de notes `.md` enregistrées, actions par message, cartes **FocusedPractice** pliables en ligne (sans second champ), bandeau d'apprentissage d'une ligne, palette `$` |
+| **Chat** (`coach`) | Espace principal | Réponses en streaming State-Flow, bloc **Thinking** pliable en direct, **chronologie d'outils** multi-étapes, pilule discrète **Mémoire mise à jour**, **anneau de contexte** `ProviderUsage` réel, sélecteur rapide d'intensité sur 6 niveaux dans le menu modèle, historique avec **renommage & suppression**, cartes **FocusedPractice** pliables (sans second champ), palette `$` |
 | **Ressources** (`resources`) | Bibliothèque & lecteur | Arborescence unifiée `<LibraryRoot>`, filtre local instantané, aperçu Markdown VS Code avec images et KaTeX/Shiki/Mermaid, import PDF/DOCX/URL, corbeille récupérable |
 | **Tiroir d'apprentissage** (`plan` / `training` / `progress`) | Mémoire en lecture seule | Feuille modale au-dessus du Chat (brouillon conservé) avec trois cartes homogènes : **Objectif actuel**, **Pratique à faire** et **Maîtrise** (une **barre à 4 segments**, zéro pourcentage) |
-| **Paramètres** (`settings`) | Console de réglage | Connexion 5 protocoles + **Contournement proxy direct**, style du coach & Skills `$`, **Workspace `<LibraryRoot>`** + Remote Companion, 8 langues et télémétrie opt-in |
+| **Paramètres** (`settings`) | Console de réglage | Connexion 5 protocoles + **Contournement proxy direct** + **intensité de réflexion sur 6 niveaux** (avec budget de tokens personnalisé), style du coach + identité `SOUL.md` + mémoire personnelle + Skills `$`, **Workspace `<LibraryRoot>`** + Remote Companion, 8 langues et télémétrie opt-in |
 
 *(Les six routes internes historiques — `coach`, `plan`, `resources`, `training`, `progress`, `settings` — restent valides pour les liens et restaurations.)*
 
@@ -226,13 +232,13 @@ Pour tes espaces de travail Linux/SSH distants, Trainer sépare **cerveau local 
 
 | Critère | Outils Vibe | IDE avec Chat | Apps de Flashcards | **Trainer** |
 |---|---|---|---|---|
-| Écrit le code à ta place | ✅ | ✅ | ❌ | ❌ (limite assumée) |
+| Modifie les fichiers de ton dépôt | ✅ | ✅ | ❌ | ❌ (`<ProjectRoot>` strictement lecture seule) |
 | Vérifie sur ton vrai code | ❌ | ❌ | ❌ | ✅ sandbox + VS Code Testing + Remote-SSH |
 | Mémoire inter-sessions | ⚠️ fenêtre | ⚠️ résumés | ✅ | ✅ SQLite + Qdrant sous `<LibraryRoot>` |
 | Laisse ton dépôt git vierge | ⚠️ mélange fichiers | ⚠️ | n/a | ✅ un seul `<LibraryRoot>`, zéro écriture dans le dépôt |
 | Répétition espacée FSRS | ❌ | ❌ | ✅ | ✅ avec pause en flux actif |
 | Contrôle des permissions | ❌ | ⚠️ Trust basique | ❌ | ✅ échelle à 6 niveaux + verrou Remote-SSH |
-| Suite de tests publique | fermé | fermé | fermé | ✅ **4 182 tests unitaires/intégration + 105 E2E** |
+| Suite de tests publique | fermé | fermé | fermé | ✅ **4 268 tests unitaires/intégration + 130 E2E** |
 | Internationalisation | ⚠️ | ⚠️ | ⚠️ | ✅ **8 langues** contrôlées en CI |
 
 > Les autres outils accélèrent la production de code ; **Trainer s'assure que tu maîtrises vraiment ce que tu livres.**
@@ -257,9 +263,9 @@ Pour tes espaces de travail Linux/SSH distants, Trainer sépare **cerveau local 
 - **Ignorer le proxy système (Direct)** contourne par profil les variables `HTTP_PROXY` / `HTTPS_PROXY` défaillantes
 - Les flux vides et erreurs d'auth affichent des actions de reprise explicites
 
-### Test de vitesse et intensité de raisonnement
+### Test de vitesse et intensité de réflexion sur 6 niveaux
 - Met en concurrence plusieurs endpoints avec préchauffage et adopte le plus rapide en un clic
-- Le mode de réflexion s'adapte uniquement aux capacités réellement vérifiées du modèle
+- **Intensité de réflexion sur 6 niveaux** (`auto` / `off` / `low` / `medium` / `high` / `xhigh` + budget de tokens personnalisé) traduite proprement sur les 4 protocoles (`OpenAI Chat`, `OpenAI Responses`, `Anthropic Messages`, `Gemini`) depuis les Paramètres et le menu modèle du compositeur, toujours selon les capacités réellement vérifiées
 
 <p align="center"><img src="assets/feat-speed.png" alt="Test de vitesse d'endpoint" width="720" /></p>
 
@@ -271,7 +277,7 @@ Pour tes espaces de travail Linux/SSH distants, Trainer sépare **cerveau local 
 
 ### Extension navigateur & Side Panel (`browser-extension/`)
 - Extension Chromium MV3 **sans code d'appairage** — découvre automatiquement le sidecar local (`127.0.0.1`)
-- Envoie pages, PDF arXiv, dépôts GitHub ou extraits sélectionnés directement vers `<LibraryRoot>/Trainer Library/` ou le brouillon du Chat, avec files hors-ligne FIFO et Side Panel complet en 8 langues
+- Envoie pages, PDF arXiv, dépôts GitHub ou extraits sélectionnés directement vers `<LibraryRoot>/Trainer Library/` ou le brouillon du Chat, avec files hors-ligne FIFO et Side Panel complet en 8 langues (avec streaming de réflexion, consommation réelle de tokens, pilule mémoire et renommage/suppression de session)
 
 <p align="center">
   <img src="assets/screenshots/fr-FR/browser-capture.png" alt="Popup de l'extension Trainer Capture" width="320" />
@@ -291,7 +297,7 @@ Pour tes espaces de travail Linux/SSH distants, Trainer sépare **cerveau local 
 │                             VS Code Window                              │
 │  ┌──────────────────────────────┐    ┌────────────────────────────────┐ │
 │  │  Barre Trainer (Hôte UI)     │    │  Workspace Remote-SSH (Distant)│ │
-│  │  React 19 + Zustand (8 i18n) │    │  remote-extension (Companion)  │ │
+│  │  React 18 + Zustand (8 i18n) │    │  remote-extension (Companion)  │ │
 │  │  Chat / Ressources + Tiroir  │◄──►│  Lecture / Recherche / Diagn.  │ │
 │  └──────────────┬───────────────┘    │  et Exécution de Tests Vérif.  │ │
 │                 │                    └────────────────────────────────┘ │
@@ -303,11 +309,11 @@ Pour tes espaces de travail Linux/SSH distants, Trainer sépare **cerveau local 
 │                 │ http://127.0.0.1 + flux SSE                           │
 │  ┌──────────────▼───────────────┐    ┌────────────────────────────────┐ │
 │  │  Sidecar FastAPI (Python)    │───►│  Racine Unique <LibraryRoot>   │ │
-│  │  • Boucle ReAct + Client MCP │    │  • Trainer Library/ (Notes/PDF)│ │
-│  │  • Noyau RethinkFun          │    │  • .trainer/runtime/           │ │
-│  │  • 5 Protocoles + Proxy Dir. │    │    trainer.sqlite3 · Qdrant ·  │ │
-│  │  • Planificateur FSRS + Mém. │    │    Checkpoints · Journal audit │ │
-│  │  • Autorité 6 niveaux        │    │  (Zéro écriture dans le dépôt) │ │
+│  │  • Boucle Unifiée + Pi Harn. │    │  • Identity/ (SOUL.md + 0o444) │ │
+│  │  • Identity + PersonalMemory │    │  • Trainer Library/ (Notes/PDF)│ │
+│  │  • Thinking 6 Niv. + Usage   │    │  • .trainer/runtime/           │ │
+│  │  • FSRS + Vérif. Monotones   │    │    trainer.db · FTS5 · Qdrant  │ │
+│  │  • Sandbox OS + Autorité     │    │    Checkpoints · EventLedger   │ │
 │  └──────────────────────────────┘    └────────────────────────────────┘ │
 └─────────────────────────────────────────────────────────────────────────┘
 ```
@@ -316,19 +322,19 @@ Pour tes espaces de travail Linux/SSH distants, Trainer sépare **cerveau local 
 
 | Dossier | Contenu | Taille mesurée |
 |---|---|---|
-| `extension/src/` | Hôte VS Code : commandes, SecretStorage, WorkspaceGateway, SidecarProcessManager | `79` fichiers TS (~`53 286` lignes) |
-| `extension/webview/src/` | Workbench React : 2 destinations, tiroir, compositeur unique, Shiki/KaTeX/Mermaid, 8 langues | `233` TS/TSX + `53` CSS (~`120 507` lignes) |
-| `extension/tests/` | Suite `node:test` : hôte, gouvernance partagée, i18n, capture web, sécurité | `161` fichiers · **`1 460` tests** |
-| `server/app/` | Sidecar FastAPI : agent ReAct, pédagogie RethinkFun, FSRS, ingestion, évaluateur | `234` fichiers Python (~`178 520` lignes) |
-| `server/tests/` | Suite backend `pytest` : routes API, pédagogie, mémoire, protocoles, autorité | `89` fichiers · **`2 810` tests collectés** |
-| `shared/src/` | Modules TypeScript purs déterministes partagés entre Hôte, Webview et Tests | `77` modules (~`30 414` lignes · `523` exports) |
-| `remote-extension/src/` | Companion Remote-SSH (`extensionKind: ["workspace"]`) | `2` fichiers TS (`746` lignes) |
-| `browser-extension/` | Extension Chromium MV3 : popup, files hors-ligne, menus contextuels et Side Panel | `9` fichiers (`7 245` lignes) |
+| `extension/src/` | Hôte VS Code : commandes, SecretStorage, WorkspaceGateway, SidecarProcessManager | `89` fichiers TS (`52 728` lignes) |
+| `extension/webview/src/` | Workbench React : 2 destinations, tiroir, compositeur unique, Thinking & Tool Timeline, Shiki/KaTeX/Mermaid, 8 langues | `227` fichiers TS/TSX/CSS (`121 231` lignes) |
+| `extension/tests/` | Suite `node:test` : hôte, gouvernance partagée, i18n, capture web, sécurité | `170` fichiers de test · **`1 526` tests** |
+| `server/app/` | Sidecar FastAPI : boucle unifiée `_execute_turn_events` + harnais Pi, `IdentityService` (`SOUL.md`), `PersonalMemoryService` (FTS5/`EventLedger`), FSRS, vérificateurs multi-disciplines, autorité | `244` fichiers Python (`169 165` lignes) |
+| `server/tests/` | Suite backend `pytest` : routes API, harnais Pi, identité/mémoire, pédagogie, protocoles, autorité | `109` fichiers de test (`117` `.py`) · **`2 742` tests** |
+| `shared/src/` | Modules TypeScript purs déterministes partagés entre Hôte, Webview et Tests | `50` fichiers TS (`23 281` lignes) |
+| `remote-extension/src/` | Companion Remote-SSH (`extensionKind: ["workspace"]`) | `2` fichiers TS (`1 080` lignes) |
+| `browser-extension/` | Extension Chromium MV3 : popup, files hors-ligne, menus contextuels et Side Panel | `6` fichiers source (`5 305` lignes) |
 | `extension/bundled/` | Binaire PyInstaller gelé + `trainer-workspace-companion.vsix` | ~`245 Mo` |
 
 ### Enveloppe canonique (`WorkbenchSnapshot`)
 
-Toutes les routes HTTP d'état retournent l'objet canonique **`WorkbenchSnapshot`** (`33` champs de premier niveau dans `server/app/core/models.py`), synchronisé de manière incrémentale via `snapshot_revision`.
+Toutes les routes HTTP d'état retournent l'objet canonique **`WorkbenchSnapshot`** (`39` champs de premier niveau dans `server/app/core/models.py`, incluant `latest_token_usage` réel, maturité relationnelle et état d'apprentissage), synchronisé de manière incrémentale via `snapshot_revision`.
 
 ---
 
@@ -336,7 +342,7 @@ Toutes les routes HTTP d'état retournent l'objet canonique **`WorkbenchSnapshot
 
 - **Clés API dans le trousseau du système / VS Code `SecretStorage`** — jamais stockées dans les dépôts, `<LibraryRoot>`, snapshots ou logs (`npm run verify:credentials`)
 - **Workspace Trust de VS Code fail-closed** — les fenêtres non approuvées bloquent inspection et vérification distante
-- **Échelle d'autorité à 6 niveaux** (`server/app/workspace/authority.py`) : lecture seule par défaut sur les projets utilisateur ; écritures structurelles interdites sur Remote-SSH
+- **Autorité asymétrique à deux espaces et sandbox noyau OS** (`server/app/workspace/authority.py`, `server/app/llm/tool_primitives.py`) : `<ProjectRoot>` reste strictement en lecture seule (et Remote-SSH interdit toute écriture structurelle), tandis que `library_exec` dans `<LibraryRoot>` tourne en fail-closed sous sandbox noyau (macOS `sandbox-exec` / Linux `bwrap`) avec arrêt complet du groupe de processus et flux bornés
 - **Corbeille récupérable + `<LibraryRoot>`** : toute suppression passe en corbeille récupérable sans jamais déposer de fichiers cachés dans tes dépôts git
 - **Partage de Skills pur JSON** : validation stricte de schéma et de taille sans exécution dynamique
 - **Télémétrie opt-in désactivée par défaut** : n'exporte jamais code source, chemins ni prompts
@@ -349,13 +355,13 @@ Toutes les routes HTTP d'état retournent l'objet canonique **`WorkbenchSnapshot
 
 | Garantie | Portée et résultat vérifié | Commande |
 |---|---|---|
-| **Tests serveur (`pytest`)** | **89 fichiers · 2 810 tests** (plus sous-tests) | `npm run test:server` |
-| **Tests extension (`node:test`)** | **161 fichiers · 1 460 tests** (`1 460` réussis, `0` ignoré selon plateforme, `0` échec) | `npm run test:extension` |
-| **Analyse statique & types** | `ruff check` (`0`) · `pyright` (`0`) · CSS + `tsc -b` (`0`) | `npm run check && npm run verify:server-pyright` |
+| **Tests serveur (`pytest`)** | **109 fichiers de test · 2 742 tests** (`2 742` réussis, `0` échec ; `28` sous-tests réussis) | `npm run test:server` |
+| **Tests extension (`node:test`)** | **170 fichiers de test · 1 526 tests** (`1 526` réussis, `0` échec) | `npm run test:extension` |
+| **Analyse statique & types** | `ruff check` (`0`) · `pyright` (`0`, sur `server/app` & `server/tests`) · CSS + `tsc` (`0`) | `npm run check && npm run verify:server-pyright` |
 | **Géométrie UI** | Souveraineté du compositeur unique, 2 destinations, sans débordement (`340/420/460px`, dark/light, zh/en) | `npm run verify:ui-geometry` |
-| **Complétude i18n** | **194** `appUiCopy` + **196** `settingsText` + **273** `hostCommandCopy` sur **8 langues** (`0` manque) | `npm run verify:i18n` |
-| **Vocabulaire & secrets** | **53** fichiers UI conformes · **4 753** fichiers scannés sans clé en clair | `npm run verify:copy-vocabulary && npm run verify:credentials` |
-| **Playwright E2E & Remote-SSH** | **6** specs Playwright (`105` tests) + matrice sidecar réel + Ubuntu Remote-SSH L2 (`20/20`) | `npm run test:experience-matrix` · `npm run test:remote-ssh-e2e` |
+| **Complétude i18n** | **174** `appUiCopy` + **194** `settingsText` + **280** `hostCommandCopy` sur **8 langues** (`0` manque) | `npm run verify:i18n` |
+| **Vocabulaire & secrets** | **49** fichiers UI conformes · **5 957** fichiers scannés sans clé en clair | `npm run verify:copy-vocabulary && npm run verify:credentials` |
+| **Playwright E2E & Remote-SSH** | **12** specs Playwright (`130` tests ; `e2e/trainer-model-picker.spec.js` `6/6` vérifié en local) + matrice sidecar réel + Ubuntu Remote-SSH L2 (`20/20`) | `npm run test:experience-matrix` · `npm run test:remote-ssh-e2e` |
 | **Cibles CI de release** | **3 cibles bureau** : `win32-x64`, `darwin-arm64`, `linux-x64` | `.github/workflows/release.yml` |
 
 *(Note : la validation pédagogique humaine `T-0028` reste suivie comme étape manuelle dans [`docs/TRIAL-1.5.0-RC.md`](docs/TRIAL-1.5.0-RC.md).)*
@@ -407,6 +413,6 @@ Garanti automatiquement par `npm run verify:i18n` (`extension/webview/src/lib/i1
 
 **// Entraîne ton IA · Grandis avec ton IA**
 
-`v1.6.4` · Fait avec du café, FSRS, la pédagogie RethinkFun State-Flow, 4 287 tests automatisés et un coach qui refuse d'écrire ton code à ta place.
+`v1.6.4` · Fait avec du café, FSRS, la pédagogie RethinkFun State-Flow, 4 398 tests automatisés et un coach qui enseigne librement sans jamais modifier ton dépôt.
 
 </div>
