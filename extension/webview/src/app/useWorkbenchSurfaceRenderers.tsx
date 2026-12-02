@@ -525,55 +525,73 @@ export function useWorkbenchSurfaceRenderers(ctx: WorkbenchCtxAfterK3) {
     </div>
   ) : undefined;
 
+  const handleOpenMemorySettings = useCallback(() => {
+    useWorkbenchState.getState().requestSettingsCategory("teaching");
+    setActiveView("settings");
+  }, [setActiveView]);
+
+  const handleUndoMemoryUpdate = useCallback((memoryId: string) => {
+    const trimmed = memoryId.trim();
+    if (!trimmed) {
+      return;
+    }
+    postMessage({
+      type: "command/execute",
+      payload: {
+        commandId: trainerCommands.userMemoryDelete,
+        payload: { id: trimmed },
+      },
+    });
+  }, []);
+
   const renderCoachConversationPane = (
     className: string,
     embedded = false,
     customEmptyState?: ReactNode,
-  ) => (
-    <CoachConversationView
-      messages={coachRenderConversation}
-      className={className}
-      surfaceTone="quiet"
-      eyebrow={undefined}
-      title={undefined}
-      subtitle={undefined}
-      openArtifactLabel={appUiCopy(layout.composerLanguage, "\u5c55\u5f00")}
-      userLabel={t.you}
-      assistantLabel={t.trainer}
-      systemLabel={appUiCopy(layout.composerLanguage, "\u7cfb\u7edf")}
-      language={layout.composerLanguage}
-      emptyState={
+  ) => {
+    const conversationViewProps = {
+      messages: coachRenderConversation,
+      className,
+      surfaceTone: "quiet" as const,
+      eyebrow: undefined,
+      title: undefined,
+      subtitle: undefined,
+      openArtifactLabel: appUiCopy(layout.composerLanguage, "\u5c55\u5f00"),
+      userLabel: t.you,
+      assistantLabel: t.trainer,
+      systemLabel: appUiCopy(layout.composerLanguage, "\u7cfb\u7edf"),
+      language: layout.composerLanguage,
+      emptyState:
         customEmptyState !== undefined
           ? customEmptyState
           : embedded
             ? null
-            : coachSuperEntryContent(false)
-      }
-      streamingMessage={
-        streaming.isStreaming
-          ? {
-              // R3: the in-flight body comes from the view's own store
-              // subscription; App never selects per-chunk content.
-              body: "",
-              author: t.trainer,
-              timestamp: t.streaming,
-              role: "assistant",
-              roleLabel: t.trainer,
-            }
-          : null
-      }
-      liveContentFromStore
-      listHead={branchBanner}
-      onArtifactOpen={stableHandleCoachArtifactOpen}
-      onMessageAction={handleCoachMessageAction}
-      onBranch={handleBranchFrom}
-      onEdit={!streaming.isStreaming ? handleEditMessage : undefined}
-      branchAnchors={branchAnchors}
-      onOpenBranch={handleOpenBranch}
-      pendingMessageAction={pendingMessageAction}
-      turnNextStepRequiresConfirmation={coachTurnNextStepRequiresConfirmation}
-      resources={data.resources}
-      footer={
+            : coachSuperEntryContent(false),
+      streamingMessage: streaming.isStreaming
+        ? {
+            // R3: the in-flight body comes from the view's own store
+            // subscription; App never selects per-chunk content.
+            body: "",
+            author: t.trainer,
+            timestamp: t.streaming,
+            role: "assistant" as const,
+            roleLabel: t.trainer,
+          }
+        : null,
+      liveContentFromStore: true,
+      listHead: branchBanner,
+      onArtifactOpen: stableHandleCoachArtifactOpen,
+      onMessageAction: handleCoachMessageAction,
+      onBranch: handleBranchFrom,
+      onEdit: !streaming.isStreaming ? handleEditMessage : undefined,
+      branchAnchors,
+      onOpenBranch: handleOpenBranch,
+      onOpenMemorySettings: handleOpenMemorySettings,
+      onUndoMemoryUpdate: handleUndoMemoryUpdate,
+      pendingMessageAction,
+      turnNextStepRequiresConfirmation: coachTurnNextStepRequiresConfirmation,
+      resources: data.resources,
+      footer:
         !embedded && (hasTrainingCard || (trainingReviewQueueRequested && trainingReviewItems.length > 0)) ? (
           <div
             className="inline-practice-slot"
@@ -627,10 +645,10 @@ export function useWorkbenchSurfaceRenderers(ctx: WorkbenchCtxAfterK3) {
               </>
             )}
           </div>
-        ) : undefined
-      }
-    />
-  );
+        ) : undefined,
+    };
+    return <CoachConversationView {...conversationViewProps} />;
+  };
 
   const renderContextualResultRail = (view: "plan" | "resources" | "training" | "settings") => {
     const isTraining = view === "training";

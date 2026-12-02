@@ -27,6 +27,7 @@ import type {
   CoachSettingsRequest,
   ComposerLanguage,
   HostMessage,
+  LatestTokenUsage,
   PersistedWorkbenchState,
   ResourceDetailRecord,
   ResourceSearchState,
@@ -34,6 +35,7 @@ import type {
   SidePanelProjectsPayload,
   SessionMessageRequest,
   StreamMessageRequest,
+  TurnMemoryUpdate,
   WebviewAction,
 } from "./types";
 
@@ -365,6 +367,70 @@ function resolveCurrentLanguage(persisted: PersistedWorkbenchState | undefined):
     return "zh-CN";
   }
   return "en-US";
+}
+
+function normalizeSidePanelNumber(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) ? value : undefined;
+}
+
+function normalizeSidePanelLatestTokenUsage(value: unknown): LatestTokenUsage | undefined {
+  const rec = asRecord(value);
+  if (!rec) return undefined;
+  const promptTokens = normalizeSidePanelNumber(rec.promptTokens ?? rec.prompt_tokens);
+  const completionTokens = normalizeSidePanelNumber(rec.completionTokens ?? rec.completion_tokens);
+  const cachedTokens = normalizeSidePanelNumber(rec.cachedTokens ?? rec.cached_tokens) ?? 0;
+  const totalTokens =
+    normalizeSidePanelNumber(rec.totalTokens ?? rec.total_tokens) ??
+    ((promptTokens ?? 0) + (completionTokens ?? 0));
+  if (promptTokens === undefined && completionTokens === undefined && totalTokens <= 0) {
+    return undefined;
+  }
+  const model = typeof rec.model === "string" && rec.model.trim() ? rec.model.trim() : undefined;
+  const updatedAtRaw = rec.updatedAt ?? rec.updated_at;
+  const updatedAt =
+    typeof updatedAtRaw === "string" && updatedAtRaw.trim() ? updatedAtRaw.trim() : undefined;
+  return {
+    promptTokens: Math.max(0, Math.floor(promptTokens ?? 0)),
+    completionTokens: Math.max(0, Math.floor(completionTokens ?? 0)),
+    cachedTokens: Math.max(0, Math.floor(cachedTokens)),
+    totalTokens: Math.max(0, Math.floor(totalTokens)),
+    ...(model ? { model } : {}),
+    ...(updatedAt ? { updatedAt } : {}),
+  };
+}
+
+function normalizeSidePanelTurnMemoryUpdates(value: unknown): TurnMemoryUpdate[] | undefined {
+  if (!Array.isArray(value) || value.length === 0) {
+    return undefined;
+  }
+  const items: TurnMemoryUpdate[] = [];
+  for (const entry of value) {
+    const rec = asRecord(entry);
+    if (!rec) continue;
+    const id = typeof rec.id === "string" ? rec.id.trim() : "";
+    const content = typeof rec.content === "string" ? rec.content.trim() : "";
+    if (!id || !content) continue;
+    items.push({
+      id,
+      kind: typeof rec.kind === "string" && rec.kind.trim() ? rec.kind.trim() : "preference",
+      content,
+      action: rec.action === "updated" ? "updated" : "added",
+    });
+  }
+  return items.length > 0 ? items : undefined;
+}
+
+function attachLatestTokenUsage(
+  target: BootstrapData,
+  usage: LatestTokenUsage | undefined,
+): BootstrapData {
+  if (!usage) {
+    return target;
+  }
+  return {
+    ...target,
+    ...( { latestTokenUsage: usage } as Record<string, unknown> ),
+  } as BootstrapData;
 }
 
 interface ChromeSidePanelPlatformAdapter {
@@ -865,11 +931,28 @@ export function createChromeSidePanelTransport(
       const userOverlay = await hydrateHumanCentricUserData(auth, basePayload).catch(
         (): Partial<BootstrapData> => ({}),
       );
-      const payload: BootstrapData = {
-        ...basePayload,
-        ...userOverlay,
-        memory: userOverlay.memory ?? basePayload.memory,
-      };
+      const snapshotTokenUsage = normalizeSidePanelLatestTokenUsage(
+        snapshot.latest_token_usage ?? snapshot.latestTokenUsage,
+      );
+      const workspaceProviderRecord = asRecord(snapshot.workspace_provider);
+      const workspaceThinkingConfig =
+        workspaceProviderRecord?.thinkingConfig ?? workspaceProviderRecord?.thinking_config;
+      const mergedProviderConfig =
+        workspaceThinkingConfig && typeof workspaceThinkingConfig === "object" && !basePayload.providerConfig.thinkingConfig
+          ? {
+              ...basePayload.providerConfig,
+              thinkingConfig: workspaceThinkingConfig as BootstrapData["providerConfig"]["thinkingConfig"],
+            }
+          : basePayload.providerConfig;
+      const payload: BootstrapData = attachLatestTokenUsage(
+        {
+          ...basePayload,
+          ...userOverlay,
+          providerConfig: mergedProviderConfig,
+          memory: userOverlay.memory ?? basePayload.memory,
+        },
+        snapshotTokenUsage,
+      );
       latestBootstrap = payload;
       emitHostMessage({
         type: "bootstrap",
@@ -1192,7 +1275,27 @@ export function createChromeSidePanelTransport(
           }
 
           const frameType = typeof parsed.type === "string" ? parsed.type : eventName;
-          if (typeof parsed.chunk === "string" && parsed.chunk.length > 0) {
+          if (frameType === "reasoning_delta") {
+            const delta =
+              typeof parsed.delta === "string"
+                ? parsed.delta
+                : typeof parsed.chunk === "string"
+                  ? parsed.chunk
+                  : typeof parsed.text === "string"
+                    ? parsed.text
+                    : "";
+            const durationMs = normalizeSidePanelNumber(parsed.duration_ms ?? parsed.durationMs);
+            if (delta) {
+              emitHostMessage({
+                type: "stream/reasoning",
+                payload: {
+                  messageId,
+                  delta,
+                  ...(durationMs !== undefined ? { durationMs } : {}),
+                },
+              });
+            }
+          } else if (typeof parsed.chunk === "string" && parsed.chunk.length > 0) {
             emitHostMessage({
               type: "stream/chunk",
               payload: { messageId, chunk: parsed.chunk },
@@ -1274,9 +1377,29 @@ export function createChromeSidePanelTransport(
               responseObj?.snapshot && typeof responseObj.snapshot === "object"
                 ? (responseObj.snapshot as Record<string, unknown>)
                 : undefined;
+            const latestTokenUsage = normalizeSidePanelLatestTokenUsage(
+              parsed.latest_token_usage ??
+                parsed.latestTokenUsage ??
+                responseObj?.latest_token_usage ??
+                responseObj?.latestTokenUsage ??
+                inlineSnapshot?.latest_token_usage ??
+                inlineSnapshot?.latestTokenUsage,
+            );
+            const memoryUpdates = normalizeSidePanelTurnMemoryUpdates(
+              parsed.memory_updates ??
+                parsed.memoryUpdates ??
+                responseObj?.memory_updates ??
+                responseObj?.memoryUpdates,
+            );
+            const reasoningDurationMs = normalizeSidePanelNumber(
+              parsed.reasoning_duration_ms ??
+                parsed.reasoningDurationMs ??
+                responseObj?.reasoning_duration_ms ??
+                responseObj?.reasoningDurationMs,
+            );
             if (inlineSnapshot) {
               const tab = await readPassiveActiveTab();
-              const mapped = mapSidecarSnapshotToBootstrapData(inlineSnapshot, {
+              const baseMapped = mapSidecarSnapshotToBootstrapData(inlineSnapshot, {
                 workspaceId: auth.workspaceId,
                 workspaceName: auth.workspaceName,
                 paired: true,
@@ -1293,12 +1416,30 @@ export function createChromeSidePanelTransport(
                     }
                   : undefined,
               });
+              const mapped = attachLatestTokenUsage(
+                latestBootstrap?.providerConfig?.thinkingConfig && !baseMapped.providerConfig.thinkingConfig
+                  ? {
+                      ...baseMapped,
+                      providerConfig: {
+                        ...baseMapped.providerConfig,
+                        thinkingConfig: latestBootstrap.providerConfig.thinkingConfig,
+                      },
+                    }
+                  : baseMapped,
+                latestTokenUsage,
+              );
               latestBootstrap = mapped;
               settledInlineSnapshot = true;
               emitHostMessage({
                 type: "state/patch",
                 sync: nextSyncEnvelope(auth.workspaceId, activeSessionId || "default"),
                 payload: mapped,
+              });
+            } else if (latestTokenUsage) {
+              emitHostMessage({
+                type: "state/patch",
+                sync: nextSyncEnvelope(auth.workspaceId, activeSessionId || "default"),
+                payload: { latestTokenUsage } as unknown as Partial<BootstrapData>,
               });
             }
             emitHostMessage({
@@ -1310,6 +1451,9 @@ export function createChromeSidePanelTransport(
                   typeof parsed.stop_reason === "string"
                     ? parsed.stop_reason
                     : "completed",
+                ...(latestTokenUsage ? { latestTokenUsage } : {}),
+                ...(memoryUpdates ? { memoryUpdates } : {}),
+                ...(reasoningDurationMs !== undefined ? { reasoningDurationMs } : {}),
               },
             });
           }
@@ -1667,6 +1811,120 @@ export function createChromeSidePanelTransport(
     if (commandId === trainerCommands.activateCoachSession || commandId === "trainer.session.select") {
       const nextSessionId = String(payload.sessionId ?? payload.session_id ?? "").trim();
       await fetchBootstrapSnapshot(nextSessionId);
+      return;
+    }
+
+    if (commandId === "trainer.session.rename") {
+      const targetSessionId = String(payload.sessionId ?? payload.session_id ?? activeSessionId ?? "").trim();
+      const nextTitle = String(payload.title ?? payload.summary ?? "").trim();
+      const { auth } = await loadPairedAuth(true);
+      if (!auth) {
+        emitHostMessage({
+          type: "operation/status",
+          payload: { tone: "error", message: activeBridgeCopy().notConnected },
+        });
+        return;
+      }
+      if (!targetSessionId || !nextTitle) {
+        emitHostMessage({
+          type: "operation/status",
+          payload: { tone: "error", message: "Session id and title are required." },
+        });
+        return;
+      }
+      const response = await doFetch(
+        `${auth.baseUrl}/browser/chat/session/${encodeURIComponent(targetSessionId)}`,
+        {
+          method: "PATCH",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${auth.credential}`,
+          },
+          body: JSON.stringify({ title: nextTitle, summary: nextTitle }),
+        },
+      ).catch(() => null);
+      if (!response?.ok) {
+        emitHostMessage({
+          type: "operation/status",
+          payload: {
+            tone: "error",
+            message: response ? `Rename session failed (HTTP ${response.status})` : "Rename session failed",
+          },
+        });
+        return;
+      }
+      const body = (await response.json().catch(() => ({}))) as { sessions?: CoachSessionSummary[] };
+      if (Array.isArray(body.sessions)) {
+        emitHostMessage({
+          type: "session/list",
+          payload: { ok: true, sessions: body.sessions },
+        });
+      } else {
+        await handleCommandExecute(trainerCommands.listCoachSessions, {});
+      }
+      return;
+    }
+
+    if (commandId === "trainer.session.delete") {
+      const targetSessionId = String(payload.sessionId ?? payload.session_id ?? "").trim();
+      const { auth } = await loadPairedAuth(true);
+      if (!auth) {
+        emitHostMessage({
+          type: "operation/status",
+          payload: { tone: "error", message: activeBridgeCopy().notConnected },
+        });
+        return;
+      }
+      if (!targetSessionId) {
+        emitHostMessage({
+          type: "operation/status",
+          payload: { tone: "error", message: "Session id is required." },
+        });
+        return;
+      }
+      const params = new URLSearchParams();
+      if (activeSessionId) {
+        params.set("active_session_id", activeSessionId);
+      }
+      const query = params.toString();
+      const response = await doFetch(
+        `${auth.baseUrl}/browser/chat/session/${encodeURIComponent(targetSessionId)}${query ? `?${query}` : ""}`,
+        {
+          method: "DELETE",
+          headers: { Authorization: `Bearer ${auth.credential}` },
+        },
+      ).catch(() => null);
+      if (!response?.ok) {
+        emitHostMessage({
+          type: "operation/status",
+          payload: {
+            tone: "error",
+            message: response ? `Delete session failed (HTTP ${response.status})` : "Delete session failed",
+          },
+        });
+        return;
+      }
+      const body = (await response.json().catch(() => ({}))) as {
+        active_session_id?: string | null;
+        sessions?: CoachSessionSummary[];
+      };
+      if (Array.isArray(body.sessions)) {
+        emitHostMessage({
+          type: "session/list",
+          payload: { ok: true, sessions: body.sessions },
+        });
+      } else {
+        await handleCommandExecute(trainerCommands.listCoachSessions, {});
+      }
+      const nextActiveId =
+        typeof body.active_session_id === "string" ? body.active_session_id.trim() : "";
+      if (targetSessionId === activeSessionId || nextActiveId !== activeSessionId) {
+        await saveStoredSessionId(nextActiveId);
+        await fetchBootstrapSnapshot(nextActiveId || "", {
+          createNewSession: !nextActiveId,
+          follow: false,
+        });
+      }
       return;
     }
 

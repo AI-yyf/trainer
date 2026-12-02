@@ -3,10 +3,12 @@ import type { ResourceSearchMode } from "../../../../shared/src/resourceSearch";
 import type {
   BootstrapData,
   BrowserUploadResourceInput,
+  CoachSessionSummary,
   CoachSettingsRequest,
   HostMessage,
   ProviderConfigView,
   SessionMessageRequest,
+  ThinkingConfigInput,
 } from "./types";
 
 type PreviewProviderActionResult = {
@@ -33,7 +35,7 @@ type PreviewProviderDraftInput = {
   apiKey?: string;
   capabilities?: ProviderConfigView["capabilities"] | Record<string, unknown>;
   requestDefaults?: Record<string, unknown>;
-  thinkingConfig?: ProviderConfigView["thinkingConfig"];
+  thinkingConfig?: ThinkingConfigInput | ProviderConfigView["thinkingConfig"];
 };
 
 interface BrowserPreviewResourceSearchRequest {
@@ -127,6 +129,17 @@ export interface BrowserPreviewAdapter {
     profileId: string,
     sessionId?: string,
   ): Promise<PreviewProviderActionResult>;
+  setBrowserPreviewProviderThinking(
+    thinking: ThinkingConfigInput,
+    sessionId?: string,
+  ): Promise<PreviewProviderActionResult>;
+  renameBrowserPreviewSession(
+    sessionId: string,
+    title: string,
+  ): Promise<{ ok: boolean; sessionId: string; title: string; sessions: CoachSessionSummary[] }>;
+  deleteBrowserPreviewSession(
+    sessionId: string,
+  ): Promise<{ ok: boolean; deletedSessionId: string; activeSessionId: string | null; sessions: CoachSessionSummary[] }>;
   testBrowserPreviewProvider(
     draftOrSessionId?: PreviewProviderDraftInput | string,
     sessionId?: string,

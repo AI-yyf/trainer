@@ -90,6 +90,7 @@ export function useTrainingAttemptAndComposerModes(ctx: WorkbenchCtxAfterE5a) {
     refreshComposerProviderModels,
     switchComposerProviderModel,
     switchComposerProviderModelForProfile,
+    setComposerProviderThinking,
     hasFormalPlan,
     activePlanStage,
     resolvedCoachFocus,
@@ -690,25 +691,25 @@ export function useTrainingAttemptAndComposerModes(ctx: WorkbenchCtxAfterE5a) {
     }
 
     if (openMenu === "model") {
-      return (
-        <ComposerModelMenu
-          copy={t}
-          providerCopy={composerProviderCopy}
-          composerLanguage={layout.composerLanguage}
-          localize={appUiCopy}
-          providerConfig={data.providerConfig}
-          menuItems={composerProviderMenuItems}
-          filteredMenuItems={filteredComposerProviderMenuItems}
-          hasSavedProfiles={composerHasSavedProfiles}
-          modelQuery={composerModelQuery}
-          onModelQueryChange={setComposerModelQuery}
-          modelSearchRef={composerModelSearchRef}
-          onRefreshModels={refreshComposerProviderModels}
-          onSwitchModel={switchComposerProviderModel}
-          onSwitchProviderModel={switchComposerProviderModelForProfile}
-          initialOptionLimit={COMPOSER_MODEL_PICKER_INITIAL_OPTION_LIMIT}
-        />
-      );
+      const modelMenuProps = {
+        copy: t,
+        providerCopy: composerProviderCopy,
+        composerLanguage: layout.composerLanguage,
+        localize: appUiCopy,
+        providerConfig: data.providerConfig,
+        menuItems: composerProviderMenuItems,
+        filteredMenuItems: filteredComposerProviderMenuItems,
+        hasSavedProfiles: composerHasSavedProfiles,
+        modelQuery: composerModelQuery,
+        onModelQueryChange: setComposerModelQuery,
+        modelSearchRef: composerModelSearchRef,
+        onRefreshModels: refreshComposerProviderModels,
+        onSwitchModel: switchComposerProviderModel,
+        onSwitchProviderModel: switchComposerProviderModelForProfile,
+        onSetThinking: setComposerProviderThinking,
+        initialOptionLimit: COMPOSER_MODEL_PICKER_INITIAL_OPTION_LIMIT,
+      };
+      return <ComposerModelMenu {...modelMenuProps} />;
     }
 
     return (

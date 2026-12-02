@@ -55,7 +55,8 @@ import { resolveCopy as resolveWorkbenchCopy } from "../lib/i18n/copy";
 import { resolvePlanViewCopy } from "../lib/i18n/planViewCopy";
 import { GOAL_MODE_COPY,composerAddCopy } from "../lib/i18n/segments/coachInlineText";
 import {
-  operationStatusMessageText
+  operationStatusMessageText,
+  recoverableFailureMessage,
 } from "../lib/operationMessageGovernance";
 import { coachReplyMarkdown } from "../lib/shareUtils";
 import type {
@@ -65,7 +66,8 @@ import type {
   UserFeedbackKind,
   HostMessage,
   MessageAttachment,
-  ResourceComposerIntent
+  ResourceComposerIntent,
+  ThinkingConfigInput,
 } from "../lib/types";
 import {
   normalizeSidebarView,
@@ -1160,6 +1162,18 @@ function useAppProviderComposerSetup(ctx: WorkbenchCtxAfterE1) {
   const isFirstCoachConversation =
     !data.conversation.some((message) => message.role === "user") &&
     !hasDurableCoachContext;
+  const composerProvider = useComposerProviderController({
+    providerConfig: data.providerConfig,
+    composerLanguage: layout.composerLanguage,
+    composerModelActionDensity,
+    isBrowserPreview,
+    previewSessionId,
+    setPreviewSessionId,
+    applyPreviewHostMessages,
+    setActiveView,
+    setOpenMenu,
+    setOperationMessage,
+  });
   const {
     composerHasSavedProfiles,
     composerProviderCopy,
@@ -1173,18 +1187,58 @@ function useAppProviderComposerSetup(ctx: WorkbenchCtxAfterE1) {
     refreshComposerProviderModels,
     switchComposerProviderModel,
     switchComposerProviderModelForProfile,
-  } = useComposerProviderController({
-    providerConfig: data.providerConfig,
-    composerLanguage: layout.composerLanguage,
-    composerModelActionDensity,
-    isBrowserPreview,
-    previewSessionId,
-    setPreviewSessionId,
-    applyPreviewHostMessages,
-    setActiveView,
-    setOpenMenu,
-    setOperationMessage,
-  });
+  } = composerProvider;
+  const setComposerProviderThinking = useCallback(
+    (config: ThinkingConfigInput) => {
+      const controllerSetter = (
+        composerProvider as {
+          setComposerProviderThinking?: (next: ThinkingConfigInput) => void;
+        }
+      ).setComposerProviderThinking;
+      if (controllerSetter) {
+        controllerSetter(config);
+        return;
+      }
+      if (isBrowserPreview) {
+        void requireBrowserPreviewAdapter()
+          .then((browserPreview) =>
+            browserPreview.setBrowserPreviewProviderThinking(config, previewSessionId),
+          )
+          .then(({ sessionId, messages }) => {
+            setPreviewSessionId(sessionId);
+            applyPreviewHostMessages(messages, true);
+          })
+          .catch(() => {
+            setOperationMessage({
+              tone: "error",
+              message: recoverableFailureMessage("provider", layout.composerLanguage),
+            });
+          });
+        return;
+      }
+      postMessage({
+        type: "command/execute",
+        payload: {
+          commandId: trainerCommands.setProviderThinking,
+          payload: {
+            thinking: config,
+            mode: config.mode,
+            ...(config.reasoningEffort ? { reasoningEffort: config.reasoningEffort } : {}),
+            ...(config.budgetTokens !== undefined ? { budgetTokens: config.budgetTokens } : {}),
+          },
+        },
+      });
+    },
+    [
+      applyPreviewHostMessages,
+      composerProvider,
+      isBrowserPreview,
+      layout.composerLanguage,
+      previewSessionId,
+      setOperationMessage,
+      setPreviewSessionId,
+    ],
+  );
 
   return {
     providerSendState,
@@ -1213,6 +1267,7 @@ function useAppProviderComposerSetup(ctx: WorkbenchCtxAfterE1) {
     refreshComposerProviderModels,
     switchComposerProviderModel,
     switchComposerProviderModelForProfile,
+    setComposerProviderThinking,
     shouldShowNeutralEmptyState,
     coachWelcomeVisible,
     isFirstCoachConversation,
@@ -1751,6 +1806,7 @@ export function App() {
     operationMessage,
     operationMessageVisible,
     operationMessageSurface,
+    setOperationMessage,
     dismissOperationMessage,
     trainingPersistencePending,
     settingsSectionRequest,
@@ -1785,6 +1841,7 @@ export function App() {
     uploadFolderInputRef,
     requestGoalControl,
     requestCoachComposerFocus,
+    applySessionListRef,
     editorPanelSurface,
     handleReviewQueueAction,
     showComposerShell,
@@ -1981,6 +2038,100 @@ export function App() {
     ],
   );
 
+  const handleRenameCoachSession = useCallback(
+    (sessionId: string, title: string) => {
+      const trimmedId = sessionId.trim();
+      const trimmedTitle = title.trim();
+      if (!trimmedId || !trimmedTitle) {
+        return;
+      }
+      if (isBrowserPreview) {
+        void requireBrowserPreviewAdapter()
+          .then((browserPreview) =>
+            browserPreview.renameBrowserPreviewSession(trimmedId, trimmedTitle),
+          )
+          .then((result) => {
+            if (result.ok) {
+              applySessionListRef.current?.({ ok: true, sessions: result.sessions });
+            }
+          })
+          .catch(() => {
+            setOperationMessage({
+              tone: "error",
+              message: recoverableFailureMessage("operation", layout.composerLanguage),
+            });
+          });
+        return;
+      }
+      const renameCommandId =
+        (trainerCommands as Record<string, string>).renameSession ?? "trainer.session.rename";
+      postMessage({
+        type: "command/execute",
+        payload: {
+          commandId: renameCommandId,
+          payload: { sessionId: trimmedId, title: trimmedTitle, summary: trimmedTitle },
+        },
+      });
+    },
+    [applySessionListRef, isBrowserPreview, layout.composerLanguage, setOperationMessage],
+  );
+
+  const handleDeleteCoachSession = useCallback(
+    (sessionId: string) => {
+      const trimmedId = sessionId.trim();
+      if (!trimmedId) {
+        return;
+      }
+      if (isBrowserPreview) {
+        void requireBrowserPreviewAdapter()
+          .then((browserPreview) => browserPreview.deleteBrowserPreviewSession(trimmedId))
+          .then((result) => {
+            if (result.ok) {
+              applySessionListRef.current?.({ ok: true, sessions: result.sessions });
+            }
+          })
+          .catch(() => {
+            setOperationMessage({
+              tone: "error",
+              message: recoverableFailureMessage("operation", layout.composerLanguage),
+            });
+          });
+        return;
+      }
+      const deleteCommandId =
+        (trainerCommands as Record<string, string>).deleteSession ?? "trainer.session.delete";
+      postMessage({
+        type: "command/execute",
+        payload: {
+          commandId: deleteCommandId,
+          payload: { sessionId: trimmedId },
+        },
+      });
+    },
+    [applySessionListRef, isBrowserPreview, layout.composerLanguage, setOperationMessage],
+  );
+
+  const historyDrawerProps = {
+    zh: layout.composerLanguage === "zh-CN",
+    language: layout.composerLanguage,
+    sessions: coachSessions,
+    status: coachSessionsStatus,
+    statusMessage: coachSessionsMessage,
+    onActivate: activateCoachSession,
+    onRefresh: requestCoachSessions,
+    onNewChat: () => {
+      clearGoal();
+      // A new conversation belongs to the Chat destination even when
+      // the drawer was opened from Resources; the host snapshot may
+      // still carry the previous active view.
+      setActiveView("coach");
+      startNewCoachChat();
+    },
+    onClose: () => setOpenMenu(undefined),
+    onRenameSession: handleRenameCoachSession,
+    onDeleteSession: handleDeleteCoachSession,
+  };
+
   // The learning drawer's content is assembled outside App: the shell file
   // wires the workbench, the drawer owns its own cards.
   const learningDrawerSections = useLearningDrawerSections({
@@ -2087,28 +2238,14 @@ export function App() {
           event.currentTarget.value = "";
         }}
       />
-      {openMenu === "history" ? (
-        <UtilityOverlay label={appUiCopy(layout.composerLanguage, "历史会话")} closeLabel={appUiCopy(layout.composerLanguage, "关闭")} onClose={() => setOpenMenu(undefined)}>
-            <CoachHistoryDrawer
-              zh={layout.composerLanguage === "zh-CN"}
-              language={layout.composerLanguage}
-              sessions={coachSessions}
-              status={coachSessionsStatus}
-              statusMessage={coachSessionsMessage}
-              onActivate={activateCoachSession}
-              onRefresh={requestCoachSessions}
-              onNewChat={() => {
-                clearGoal();
-                // A new conversation belongs to the Chat destination even when
-                // the drawer was opened from Resources; the host snapshot may
-                // still carry the previous active view.
-                setActiveView("coach");
-                startNewCoachChat();
-              }}
-              onClose={() => setOpenMenu(undefined)}
-            />
-        </UtilityOverlay>
-      ) : null}
+      <UtilityOverlay
+        open={openMenu === "history"}
+        label={appUiCopy(layout.composerLanguage, "历史会话")}
+        closeLabel={appUiCopy(layout.composerLanguage, "关闭")}
+        onClose={() => setOpenMenu(undefined)}
+      >
+        <CoachHistoryDrawer {...historyDrawerProps} />
+      </UtilityOverlay>
 
       {operationMessage && operationMessageVisible
         && operationMessageSurface !== "training"
@@ -2155,24 +2292,28 @@ export function App() {
             </div>
           </div>
         ) : null}
-        {layout.learningDrawerOpen === true ? (
-          <UtilityOverlay
-            label={viewLabels[layout.composerLanguage].plan}
-            closeLabel={appUiCopy(layout.composerLanguage, "关闭")}
-            overlay="learning"
-            panelClassName="learning-drawer-panel"
-            onClose={closeLearningDrawer}
-          >
-            <LearningDrawer
-              language={layout.composerLanguage}
-              section={layout.learningSection ?? "goal"}
-              onSectionChange={setLearningSection}
-              goal={learningDrawerSections.goal}
-              practice={learningDrawerSections.practice}
-              progress={learningDrawerSections.progress}
-            />
-          </UtilityOverlay>
-        ) : null}
+        <UtilityOverlay
+          open={layout.learningDrawerOpen === true}
+          label={viewLabels[layout.composerLanguage].plan}
+          closeLabel={appUiCopy(layout.composerLanguage, "关闭")}
+          overlay="learning"
+          panelClassName="learning-drawer-panel"
+          onClose={closeLearningDrawer}
+        >
+          <LearningDrawer
+            language={layout.composerLanguage}
+            section={layout.learningSection ?? "goal"}
+            onSectionChange={setLearningSection}
+            onAdjustInChat={() => {
+              closeLearningDrawer();
+              setActiveView("coach");
+              requestCoachComposerFocus();
+            }}
+            goal={learningDrawerSections.goal}
+            practice={learningDrawerSections.practice}
+            progress={learningDrawerSections.progress}
+          />
+        </UtilityOverlay>
       </main>
 
       {/* The composer stays mounted under the learning modal: the sheet covers

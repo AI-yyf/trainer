@@ -15,7 +15,10 @@ import { normalizeProviderRequestDefaults } from "../../../../shared/src/provide
 import { providerErrorHint } from "../../../../shared/src/providerStatus";
 import { PROVIDER_TEMPLATE_PRESETS } from "../../../../shared/src/providerTemplateCatalog";
 import { normalizeProviderCapabilityTruth } from "../../../../shared/src/providerTest";
-import { normalizeProviderThinkingConfig } from "../../../../shared/src/providerThinking";
+import {
+  normalizeProviderThinkingConfig,
+  updateProviderThinking,
+} from "../../../../shared/src/providerThinking";
 import { mapResearchBriefAsset, type ResearchBriefView } from "../../../../shared/src/researchBrief";
 import {
   normalizeResourceSearchMode,
@@ -59,10 +62,12 @@ import type {
   BootstrapData,
   BrowserUploadResourceInput,
   CapabilityFlags,
+  CoachSessionSummary,
   CoachSettingsRequest,
   ComposerLanguage,
   ConversationMessage,
   HostMessage,
+  LatestTokenUsage,
   ProviderConfigView,
   ProviderLastTestResult,
   ProviderProtocol,
@@ -71,6 +76,8 @@ import type {
   SessionMessageRequest,
   StreamCompleteEvent,
   StreamErrorEvent,
+  ThinkingConfigInput,
+  TurnMemoryUpdate,
 } from "./types";
 import {
   getInjectedBootstrapState,
@@ -392,8 +399,89 @@ type PreviewProviderDraftInput = {
   apiKey?: string;
   capabilities?: ProviderConfigView["capabilities"] | Record<string, unknown>;
   requestDefaults?: Record<string, unknown>;
-  thinkingConfig?: ProviderConfigView["thinkingConfig"];
+  thinkingConfig?: ThinkingConfigInput | ProviderConfigView["thinkingConfig"];
 };
+
+const PREVIEW_THINKING_EFFORT_BUDGETS = {
+  low: 2048,
+  medium: 8192,
+  high: 24576,
+  xhigh: 49152,
+} as const;
+
+function normalizePreviewThinkingConfig(
+  value: unknown,
+  protocol?: ProviderProtocol | string,
+): ProviderConfigView["thinkingConfig"] {
+  const base = normalizeProviderThinkingConfig(value, protocol);
+  const raw = asRecord(value);
+  const rawMode = raw?.mode;
+  const rawEffort = raw?.reasoningEffort ?? raw?.reasoning_effort;
+  const normalizedProtocol = normalizeProviderProtocol(protocol);
+  if (rawMode === "enabled" && rawEffort === "xhigh") {
+    if (
+      normalizedProtocol === "anthropic_messages" ||
+      normalizedProtocol === "gemini_generate_content"
+    ) {
+      const budget =
+        typeof base?.budgetTokens === "number" && base.budgetTokens > 0
+          ? base.budgetTokens
+          : PREVIEW_THINKING_EFFORT_BUDGETS.xhigh;
+      return { mode: "enabled", budgetTokens: budget };
+    }
+    return {
+      ...(base ?? { mode: "enabled" }),
+      mode: "enabled",
+      reasoningEffort: "xhigh" as NonNullable<ProviderConfigView["thinkingConfig"]>["reasoningEffort"],
+    };
+  }
+  return base;
+}
+
+function normalizePreviewLatestTokenUsage(value: unknown): LatestTokenUsage | undefined {
+  const rec = asRecord(value);
+  if (!rec) return undefined;
+  const promptTokens = asNumber(rec.promptTokens ?? rec.prompt_tokens);
+  const completionTokens = asNumber(rec.completionTokens ?? rec.completion_tokens);
+  const cachedTokens = asNumber(rec.cachedTokens ?? rec.cached_tokens) ?? 0;
+  const totalTokens =
+    asNumber(rec.totalTokens ?? rec.total_tokens) ??
+    ((promptTokens ?? 0) + (completionTokens ?? 0));
+  if (promptTokens === undefined && completionTokens === undefined && totalTokens <= 0) {
+    return undefined;
+  }
+  return {
+    promptTokens: Math.max(0, Math.floor(promptTokens ?? 0)),
+    completionTokens: Math.max(0, Math.floor(completionTokens ?? 0)),
+    cachedTokens: Math.max(0, Math.floor(cachedTokens)),
+    totalTokens: Math.max(0, Math.floor(totalTokens)),
+    ...(asString(rec.model) ? { model: asString(rec.model) } : {}),
+    ...(asString(rec.updatedAt ?? rec.updated_at)
+      ? { updatedAt: asString(rec.updatedAt ?? rec.updated_at) }
+      : {}),
+  };
+}
+
+function normalizePreviewTurnMemoryUpdates(value: unknown): TurnMemoryUpdate[] | undefined {
+  if (!Array.isArray(value) || value.length === 0) {
+    return undefined;
+  }
+  const items: TurnMemoryUpdate[] = [];
+  for (const entry of value) {
+    const rec = asRecord(entry);
+    if (!rec) continue;
+    const id = asString(rec.id)?.trim() ?? "";
+    const content = asString(rec.content)?.trim() ?? "";
+    if (!id || !content) continue;
+    items.push({
+      id,
+      kind: asString(rec.kind)?.trim() || "preference",
+      content,
+      action: rec.action === "updated" ? "updated" : "added",
+    });
+  }
+  return items.length > 0 ? items : undefined;
+}
 
 const STANDALONE_DEFAULT_PORT = 8765;
 const PREVIEW_SIDECAR_TOKEN_STORAGE_KEY = "trainer:webview:preview:sidecar-token";
@@ -1086,7 +1174,7 @@ function buildPreviewProviderView(value: unknown): ProviderConfigView | undefine
     { name, baseUrl, model },
     record.requestDefaults,
   );
-  const thinkingConfig = normalizeProviderThinkingConfig(
+  const thinkingConfig = normalizePreviewThinkingConfig(
     record.thinkingConfig ?? record.requestDefaults,
     protocol,
   );
@@ -2847,8 +2935,8 @@ async function saveBrowserPreviewProviderCore(
   // submitted defaults come next, and the stored intent carries over only while
   // the transport is unchanged.
   const thinkingConfig =
-    normalizeProviderThinkingConfig(draft.thinkingConfig, protocol) ??
-    normalizeProviderThinkingConfig(requestDefaultsInput, protocol) ??
+    normalizePreviewThinkingConfig(draft.thinkingConfig, protocol) ??
+    normalizePreviewThinkingConfig(requestDefaultsInput, protocol) ??
     (sameTransport ? current?.thinkingConfig : undefined);
   const currentProviderKey = current
     ? previewProviderKey({
@@ -3371,6 +3459,215 @@ export async function switchBrowserPreviewProviderModel(
       `已切换到模型「${nextModel}」。`,
     ),
   });
+}
+
+export async function setBrowserPreviewProviderThinking(
+  thinking: ThinkingConfigInput,
+  sessionId?: string,
+): Promise<PreviewProviderActionResult> {
+  const resolvedSessionId = await ensureBrowserPreviewSession(sessionId);
+  const current =
+    buildPreviewProviderView(activePreviewProviderRecord()) ??
+    buildPreviewProviderView(
+      (getInjectedBootstrapState<{ providerConfig?: unknown }>()?.providerConfig) ?? undefined,
+    );
+  if (!current?.configured) {
+    throw new Error(
+      previewText(
+        "Save a provider before adjusting thinking.",
+        "先保存连接，再调整思考强度。",
+      ),
+    );
+  }
+  const protocol = requirePreviewProviderProtocol(current.protocol);
+  const normalizedThinking = normalizePreviewThinkingConfig(thinking, protocol) ?? {
+    mode: "auto" as const,
+  };
+  let nextRequestDefaults = updateProviderThinking(
+    {
+      protocol,
+      model: current.model,
+      providerName: current.name,
+      baseUrl: current.baseUrl,
+      modelCapabilities: current.modelCapabilities?.[current.model],
+      profileCapabilities: current.capabilities,
+      contextWindowTokens: current.contextWindowTokens,
+      maxOutputTokens: current.maxOutputTokens,
+    },
+    current.requestDefaults,
+    normalizedThinking,
+  );
+  if (
+    normalizedThinking.mode === "enabled" &&
+    (normalizedThinking as { reasoningEffort?: string }).reasoningEffort === "xhigh" &&
+    (protocol === "openai_responses" ||
+      protocol === "openai_chat_completions" ||
+      protocol === "openai_chat_completions_compatible")
+  ) {
+    nextRequestDefaults = {
+      ...nextRequestDefaults,
+      reasoning_effort: "xhigh",
+    };
+  }
+  const profiles = normalizeProviderProfiles(current.providerProfiles);
+  const nextProfiles = current.profileId?.trim()
+    ? upsertPreviewProfile(
+        profiles,
+        buildPreviewProfileRecord({
+          id: current.profileId.trim(),
+          label: current.profileLabel?.trim() || current.name,
+          name: current.name,
+          protocol,
+          baseUrl: current.baseUrl,
+          model: current.model,
+          availableModels: current.availableModels,
+          contextWindowTokens: current.contextWindowTokens,
+          maxOutputTokens: current.maxOutputTokens,
+          modelTokenLimits: current.modelTokenLimits,
+          capabilities: current.capabilities,
+          requestDefaults: nextRequestDefaults,
+          thinkingConfig: normalizedThinking,
+          mode: current.profileMode,
+          credentialMode: current.credentialMode,
+        }),
+      )
+    : profiles;
+  const nextProvider = buildPreviewProviderView({
+    ...current,
+    requestDefaults: nextRequestDefaults,
+    thinkingConfig: normalizedThinking,
+    providerProfiles: nextProfiles,
+    profileCount: nextProfiles.length > 0 ? nextProfiles.length : current.profileCount,
+  });
+  if (!nextProvider) {
+    throw new Error("Preview thinking update failed.");
+  }
+  return buildPreviewProviderResult(resolvedSessionId, nextProvider, {
+    tone: "success",
+    message: previewText("Updated thinking intensity.", "已更新思考强度。"),
+  });
+}
+
+let previewFixtureSessionsStore: CoachSessionSummary[] | undefined;
+
+function ensurePreviewFixtureSessions(): CoachSessionSummary[] {
+  if (!previewFixtureSessionsStore) {
+    const bootstrap = getInjectedBootstrapState<BootstrapData>();
+    const activeId = bootstrap?.sessionLabel?.trim() || "preview-session";
+    previewFixtureSessionsStore = [
+      {
+        session_id: activeId,
+        summary: previewText("Current conversation", "当前会话"),
+        message_count: bootstrap?.conversation?.length ?? 0,
+        updated_at: new Date().toISOString(),
+        is_active: true,
+      },
+    ];
+  }
+  return previewFixtureSessionsStore;
+}
+
+export async function renameBrowserPreviewSession(
+  sessionId: string,
+  title: string,
+): Promise<{ ok: boolean; sessionId: string; title: string; sessions: CoachSessionSummary[] }> {
+  const trimmedId = sessionId.trim();
+  const trimmedTitle = title.trim();
+  if (!trimmedId || !trimmedTitle) {
+    return { ok: false, sessionId: trimmedId, title: trimmedTitle, sessions: [] };
+  }
+  if (isBrowserPreviewFixture()) {
+    const sessions = ensurePreviewFixtureSessions();
+    const existing = sessions.find((item) => item.session_id === trimmedId);
+    if (existing) {
+      existing.summary = trimmedTitle;
+      existing.updated_at = new Date().toISOString();
+    } else {
+      sessions.unshift({
+        session_id: trimmedId,
+        summary: trimmedTitle,
+        message_count: 0,
+        updated_at: new Date().toISOString(),
+        is_active: true,
+      });
+    }
+    return {
+      ok: true,
+      sessionId: trimmedId,
+      title: trimmedTitle,
+      sessions: sessions.map((item) => ({ ...item })),
+    };
+  }
+  await ensureBrowserPreviewSidecar();
+  const workspaceId = previewWorkspaceId();
+  const response = await fetch(`${baseUrl()}/session/${encodeURIComponent(trimmedId)}`, {
+    method: "PATCH",
+    headers: asJsonHeaders(),
+    body: JSON.stringify({
+      workspace_id: workspaceId,
+      title: trimmedTitle,
+      summary: trimmedTitle,
+    }),
+  });
+  if (!response.ok) {
+    throw new Error(`Rename session failed (HTTP ${response.status}).`);
+  }
+  const body = (await response.json().catch(() => ({}))) as { sessions?: CoachSessionSummary[] };
+  return {
+    ok: true,
+    sessionId: trimmedId,
+    title: trimmedTitle,
+    sessions: Array.isArray(body.sessions) ? body.sessions : [],
+  };
+}
+
+export async function deleteBrowserPreviewSession(
+  sessionId: string,
+): Promise<{ ok: boolean; deletedSessionId: string; activeSessionId: string | null; sessions: CoachSessionSummary[] }> {
+  const trimmedId = sessionId.trim();
+  if (!trimmedId) {
+    return { ok: false, deletedSessionId: "", activeSessionId: null, sessions: [] };
+  }
+  if (isBrowserPreviewFixture()) {
+    const sessions = ensurePreviewFixtureSessions().filter(
+      (item) => item.session_id !== trimmedId,
+    );
+    if (sessions.length > 0 && !sessions.some((item) => item.is_active)) {
+      sessions[0].is_active = true;
+    }
+    previewFixtureSessionsStore = sessions;
+    const active = sessions.find((item) => item.is_active)?.session_id ?? null;
+    return {
+      ok: true,
+      deletedSessionId: trimmedId,
+      activeSessionId: active,
+      sessions: sessions.map((item) => ({ ...item })),
+    };
+  }
+  await ensureBrowserPreviewSidecar();
+  const workspaceId = previewWorkspaceId();
+  const params = new URLSearchParams({ workspace_id: workspaceId });
+  const response = await fetch(
+    `${baseUrl()}/session/${encodeURIComponent(trimmedId)}?${params.toString()}`,
+    {
+      method: "DELETE",
+      headers: asJsonHeaders(),
+    },
+  );
+  if (!response.ok) {
+    throw new Error(`Delete session failed (HTTP ${response.status}).`);
+  }
+  const body = (await response.json().catch(() => ({}))) as {
+    active_session_id?: string | null;
+    sessions?: CoachSessionSummary[];
+  };
+  return {
+    ok: true,
+    deletedSessionId: trimmedId,
+    activeSessionId:
+      typeof body.active_session_id === "string" ? body.active_session_id : null,
+    sessions: Array.isArray(body.sessions) ? body.sessions : [],
+  };
 }
 
 type PreviewProviderModelRefresh = {
@@ -4138,10 +4435,44 @@ export async function streamBrowserPreviewMessage(
       return;
     }
 
-    if (eventName === "complete") {
-      let parsed: { tokens?: number; response?: unknown };
+    if (eventName === "reasoning_delta") {
       try {
-        parsed = JSON.parse(eventData) as { tokens?: number; response?: unknown };
+        const parsed = JSON.parse(eventData) as {
+          delta?: unknown;
+          chunk?: unknown;
+          text?: unknown;
+          duration_ms?: unknown;
+          durationMs?: unknown;
+        };
+        const delta =
+          typeof parsed.delta === "string"
+            ? parsed.delta
+            : typeof parsed.chunk === "string"
+              ? parsed.chunk
+              : typeof parsed.text === "string"
+                ? parsed.text
+                : "";
+        const durationMs = asNumber(parsed.duration_ms ?? parsed.durationMs);
+        if (delta) {
+          callbacks.onChunk({
+            type: "stream/reasoning",
+            payload: {
+              messageId,
+              delta,
+              ...(durationMs !== undefined ? { durationMs } : {}),
+            },
+          });
+        }
+      } catch {
+        // ignore malformed reasoning frame
+      }
+      return;
+    }
+
+    if (eventName === "complete") {
+      let parsed: Record<string, unknown>;
+      try {
+        parsed = JSON.parse(eventData) as Record<string, unknown>;
       } catch {
         streamFailed = true;
         emitStreamError("malformed response");
@@ -4164,12 +4495,30 @@ export async function streamBrowserPreviewMessage(
           item && typeof item === "object" && (item as Record<string, unknown>).type === "tool_call",
         );
       }).length;
+      const latestTokenUsage = normalizePreviewLatestTokenUsage(
+        parsed.latest_token_usage ??
+          parsed.latestTokenUsage ??
+          responseRecord?.latest_token_usage ??
+          responseRecord?.latestTokenUsage,
+      );
+      const memoryUpdates = normalizePreviewTurnMemoryUpdates(
+        parsed.memory_updates ??
+          parsed.memoryUpdates ??
+          responseRecord?.memory_updates ??
+          responseRecord?.memoryUpdates,
+      );
+      const reasoningDurationMs = asNumber(
+        parsed.reasoning_duration_ms ??
+          parsed.reasoningDurationMs ??
+          responseRecord?.reasoning_duration_ms ??
+          responseRecord?.reasoningDurationMs,
+      );
       callbacks.onComplete(
         {
           type: "stream/complete",
           payload: {
             messageId,
-            tokens: parsed.tokens ?? 0,
+            tokens: typeof parsed.tokens === "number" ? parsed.tokens : 0,
             agentic: Boolean(agentRecord?.agentic),
             summary:
               typeof agentRecord?.summary === "string" && agentRecord.summary.trim().length > 0
@@ -4188,15 +4537,24 @@ export async function streamBrowserPreviewMessage(
                   ? agentRecord.stopReason.trim()
                   : undefined,
             toolCount: toolCount > 0 ? toolCount : undefined,
+            ...(latestTokenUsage ? { latestTokenUsage } : {}),
+            ...(memoryUpdates ? { memoryUpdates } : {}),
+            ...(reasoningDurationMs !== undefined ? { reasoningDurationMs } : {}),
           } satisfies StreamCompleteEvent,
         },
         resolvedSessionId,
       );
       if (parsed.response) {
+        const mappedPatch = mapTurnPayloadToPatch(parsed.response) as Partial<BootstrapData> & {
+          latestTokenUsage?: LatestTokenUsage;
+        };
+        if (latestTokenUsage && !mappedPatch.latestTokenUsage) {
+          mappedPatch.latestTokenUsage = latestTokenUsage;
+        }
         callbacks.onComplete(
           {
             type: "state/patch",
-            payload: mapTurnPayloadToPatch(parsed.response),
+            payload: mappedPatch,
           },
           resolvedSessionId,
         );

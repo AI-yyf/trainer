@@ -190,7 +190,7 @@ export function WorkspaceAdmissionPanel(props: WorkspaceAdmissionPanelProps) {
           </h3>
           <p className="workspace-admission__detail">{t(stateCopy.detail)}</p>
           {props.subjectFamily === "literature" ? (
-            <p className="workspace-admission__detail">
+            <p className="workspace-admission__detail workspace-admission__detail--note">
               {t("workspaceAdmissionSubjectLiterature")}
             </p>
           ) : null}
@@ -199,11 +199,11 @@ export function WorkspaceAdmissionPanel(props: WorkspaceAdmissionPanelProps) {
 
       {props.reconciliation && reconciliationCopy ? (
         <div className="workspace-admission__reconciliation" role="status">
-          <p>
+          <strong className="workspace-admission__reconciliation-state">
             {reconciliationCopy.stateLabel}
             {reconciliationCopy.timestamp ? ` · ${reconciliationCopy.timestamp}` : ""}
-          </p>
-          <p>{reconciliationCopy.hint}</p>
+          </strong>
+          <p className="workspace-admission__reconciliation-hint">{reconciliationCopy.hint}</p>
         </div>
       ) : null}
 
@@ -211,13 +211,13 @@ export function WorkspaceAdmissionPanel(props: WorkspaceAdmissionPanelProps) {
         <dl className="workspace-admission__project">
           {projectName ? (
             <div className="workspace-admission__project-row">
-              <dt>{t("workspaceAdmissionProjectName")}</dt>
-              <dd>{projectName}</dd>
+              <dt className="sr-only">{t("workspaceAdmissionProjectName")}</dt>
+              <dd className="workspace-admission__project-name">{projectName}</dd>
             </div>
           ) : null}
           {projectPath ? (
             <div className="workspace-admission__project-row">
-              <dt>{t("workspaceAdmissionProjectPath")}</dt>
+              <dt className="sr-only">{t("workspaceAdmissionProjectPath")}</dt>
               <dd className="workspace-admission__path" title={projectPath}>
                 {projectPath}
               </dd>

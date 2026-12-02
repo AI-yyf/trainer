@@ -1,6 +1,13 @@
 /* ==========================================================================
-   App Shell
+   App Shell & Signature Trainer Motion Tokens ("Editorial Precision")
    ========================================================================== */
+
+:root {
+  --ease-trainer-spring: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-trainer-settle: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-trainer-exit: cubic-bezier(0.4, 0, 1, 1);
+  --motion-breathe: 2200ms;
+}
 
 .trainer-shell {
   --trainer-gutter: 12px;
@@ -89,21 +96,21 @@ body,
   min-width: 0;
   padding: 2px;
   border-radius: 9px;
-  border: 1px solid color-mix(in srgb, var(--line) 48%, transparent);
-  background: color-mix(in srgb, var(--bg-2) 62%, var(--bg-1));
+  border: 1px solid color-mix(in srgb, var(--line) 54%, transparent);
+  background: color-mix(in srgb, var(--bg-2) 72%, var(--bg-0));
 }
 
 .app-shell-nav__item {
   min-width: 0;
   min-height: 24px;
   padding: 2px 10px;
-  border: 0;
+  border: 1px solid transparent;
   border-radius: 7px;
   background: transparent;
   color: var(--fg-muted);
   font: inherit;
   font-size: 12px;
-  font-weight: 500;
+  font-weight: 400;
   line-height: 1.35;
   text-align: center;
   white-space: nowrap;
@@ -111,9 +118,11 @@ body,
   text-overflow: ellipsis;
   cursor: pointer;
   transition:
-    background var(--motion-fast) var(--motion-ease),
-    color var(--motion-fast) var(--motion-ease),
-    box-shadow var(--motion-fast) var(--motion-ease);
+    background-color 150ms var(--ease-trainer-spring),
+    color 150ms var(--ease-trainer-spring),
+    border-color 150ms var(--ease-trainer-spring),
+    box-shadow 150ms var(--ease-trainer-spring),
+    transform 120ms var(--ease-trainer-spring);
 }
 
 .app-shell-nav__item > span {
@@ -122,14 +131,35 @@ body,
   text-overflow: ellipsis;
 }
 
-.app-shell-nav__item:hover {
+.app-shell-nav__item:hover:not([aria-current="page"]) {
   color: var(--fg-0);
+  background: color-mix(in srgb, var(--bg-0) 38%, transparent);
+}
+
+.app-shell-nav__item:active {
+  transform: scale(0.97);
 }
 
 .app-shell-nav__item[aria-current="page"] {
   color: var(--fg-0);
+  font-weight: 500;
   background: var(--bg-0);
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.14);
+  border-color: color-mix(in srgb, var(--line) 46%, transparent);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.16);
+}
+
+:root[data-theme="light"] .app-shell-nav__item[aria-current="page"] {
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .app-shell-nav__item {
+    transition: none;
+  }
+
+  .app-shell-nav__item:active {
+    transform: none;
+  }
 }
 
 .trainer-shell[data-surface="editor"] {

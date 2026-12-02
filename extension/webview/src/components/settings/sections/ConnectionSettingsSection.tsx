@@ -116,6 +116,7 @@ export function ConnectionSettingsSectionBody({ controller }: { controller: Coac
     modelPickerRef,
     modelSearchInputRef,
     modelSelectRef,
+    thinkingBudgetInputRef,
     modelPickerAutoOpenRef,
     modelPickerOpen,
     setModelPickerOpen,
@@ -138,6 +139,15 @@ export function ConnectionSettingsSectionBody({ controller }: { controller: Coac
     draftCapabilities,
     inferredDraftLimits,
     smartTokenProfile,
+    thinkingBudgetMax,
+    thinkingUsesBudget,
+    draftThinkingBudgetTokens,
+    recommendedThinkingBudgetTokens,
+    showThinkingCustomBudget,
+    thinkingPresetOptions,
+    handleThinkingPresetChange,
+    handleThinkingBudgetChange,
+    thinkingPolicyNote,
     currentDraftModel,
     applyModelAdaptation,
     draftModelPolicy,
@@ -541,6 +551,84 @@ export function ConnectionSettingsSectionBody({ controller }: { controller: Coac
                     {modelDiscoveryActionLabel}
                   </button>
                 ) : null}
+
+                <div className="settings-field settings-thinking-field" data-testid="settings-thinking-control">
+                  <div className="settings-thinking-field__header">
+                    <span>{settingsText(language, "思考强度", "Thinking intensity")}</span>
+                    <span className="settings-thinking-field__mode">
+                      {thinkingUsesBudget
+                        ? settingsText(language, "按预算", "Token budget")
+                        : settingsText(language, "按档位", "Effort level")}
+                    </span>
+                  </div>
+                  <div
+                    className="settings-thinking-segmented"
+                    role="group"
+                    aria-label={settingsText(language, "思考强度", "Thinking intensity")}
+                  >
+                    {thinkingPresetOptions.map((option) => (
+                      <button
+                        key={option.preset}
+                        type="button"
+                        className={`settings-thinking-segmented__option${option.active ? " is-active" : ""}`}
+                        data-thinking-preset={option.preset}
+                        aria-pressed={option.active}
+                        onClick={() => handleThinkingPresetChange(option.preset)}
+                      >
+                        <span className="settings-thinking-segmented__label">{option.label}</span>
+                        {option.budgetHint ? (
+                          <span className="settings-thinking-segmented__hint">{option.budgetHint}</span>
+                        ) : null}
+                      </button>
+                    ))}
+                  </div>
+                  {showThinkingCustomBudget ? (
+                    <div className="settings-thinking-budget">
+                      <label className="settings-thinking-budget__label" htmlFor="settings-thinking-budget-input">
+                        <span>{settingsText(language, "思考预算 (Tokens)", "Thinking budget (Tokens)")}</span>
+                        <span className="settings-thinking-budget__max">
+                          {settingsText(language, "上限 {max}", "Max {max}").replace(
+                            "{max}",
+                            () =>
+                              formatCompactTokenLimit(thinkingBudgetMax) ||
+                              formatTokenValue(thinkingBudgetMax),
+                          )}
+                        </span>
+                      </label>
+                      <input
+                        id="settings-thinking-budget-input"
+                        ref={thinkingBudgetInputRef}
+                        data-testid="settings-thinking-budget-input"
+                        className="settings-thinking-budget__input"
+                        type="text"
+                        inputMode="numeric"
+                        value={draftThinkingBudgetTokens ?? ""}
+                        placeholder={
+                          thinkingUsesBudget
+                            ? settingsText(language, "例如 {tokens}", "e.g. {tokens}").replace(
+                                "{tokens}",
+                                () => formatTokenValue(recommendedThinkingBudgetTokens),
+                              )
+                            : settingsText(language, "留空则按档位发送", "Leave blank to use preset")
+                        }
+                        onChange={(event) => {
+                          handleThinkingBudgetChange(parsePositiveIntegerInput(event.target.value));
+                        }}
+                        onBlur={() => {
+                          if (
+                            typeof draftThinkingBudgetTokens === "number" &&
+                            draftThinkingBudgetTokens > thinkingBudgetMax
+                          ) {
+                            handleThinkingBudgetChange(thinkingBudgetMax);
+                          }
+                        }}
+                      />
+                    </div>
+                  ) : null}
+                  <p className="settings-sheet__note settings-sheet__note--compact settings-thinking-field__note">
+                    {thinkingPolicyNote}
+                  </p>
+                </div>
               </div>
 
               <details className="settings-sheet__minor-panel settings-connection-advanced" data-testid="connection-advanced-settings">

@@ -2738,3 +2738,209 @@
 .settings-sheet__authority-empty {
   padding: var(--space-3) var(--space-2);
 }
+
+/* ==========================================================================
+   Thinking Intensity Control (Linear / Cursor grade sunken segmented track)
+   ========================================================================== */
+
+.settings-thinking-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  margin-top: 2px;
+}
+
+.settings-thinking-field__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.settings-thinking-field__header > span:first-child {
+  color: var(--fg-1);
+  font-size: var(--trainer-font-2xs);
+  font-weight: var(--trainer-font-weight-medium, 500);
+}
+
+.settings-thinking-field__mode {
+  flex: none;
+  padding: 1px 6px;
+  border-radius: var(--radius-full);
+  border: 1px solid color-mix(in srgb, var(--line) 46%, transparent);
+  background: color-mix(in srgb, var(--bg-2) 52%, transparent);
+  color: var(--fg-muted);
+  font-size: 10.5px;
+  line-height: 1.4;
+}
+
+.settings-thinking-segmented {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 2px;
+  min-width: 0;
+  width: 100%;
+  box-sizing: border-box;
+  padding: 2px;
+  border-radius: 9px;
+  border: 1px solid color-mix(in srgb, var(--line) 56%, transparent);
+  background: color-mix(in srgb, var(--bg-2) 72%, var(--bg-0));
+}
+
+.settings-thinking-segmented__option {
+  appearance: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  min-width: 0;
+  min-height: 28px;
+  padding: 4px 3px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--fg-muted);
+  font: inherit;
+  font-size: var(--trainer-font-3xs);
+  font-weight: var(--trainer-font-weight-regular, 400);
+  line-height: 1.25;
+  text-align: center;
+  cursor: pointer;
+  transition:
+    background-color 145ms var(--ease-trainer-spring, cubic-bezier(0.22, 1, 0.36, 1)),
+    color 145ms var(--ease-trainer-spring, cubic-bezier(0.22, 1, 0.36, 1)),
+    border-color 145ms var(--ease-trainer-spring, cubic-bezier(0.22, 1, 0.36, 1)),
+    box-shadow 145ms var(--ease-trainer-spring, cubic-bezier(0.22, 1, 0.36, 1)),
+    transform 120ms var(--ease-trainer-spring, cubic-bezier(0.22, 1, 0.36, 1));
+}
+
+.settings-thinking-segmented__option:hover:not(.is-active) {
+  color: var(--fg-0);
+  background: color-mix(in srgb, var(--bg-0) 42%, transparent);
+}
+
+.settings-thinking-segmented__option:active {
+  transform: scale(0.97);
+}
+
+.settings-thinking-segmented__option:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -1px;
+}
+
+.settings-thinking-segmented__option.is-active,
+.settings-thinking-segmented__option[aria-pressed="true"] {
+  color: var(--fg-0);
+  font-weight: var(--trainer-font-weight-medium, 500);
+  background: var(--bg-0);
+  border-color: color-mix(in srgb, var(--line) 50%, transparent);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.14);
+}
+
+:root[data-theme="light"] .settings-thinking-segmented__option.is-active,
+:root[data-theme="light"] .settings-thinking-segmented__option[aria-pressed="true"] {
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
+}
+
+.settings-thinking-segmented__label {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.settings-thinking-segmented__hint {
+  display: block;
+  max-width: 100%;
+  color: var(--fg-muted);
+  font-size: 10px;
+  line-height: 1.1;
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.82;
+}
+
+.settings-thinking-segmented__option.is-active .settings-thinking-segmented__hint {
+  color: var(--fg-1);
+  opacity: 0.92;
+}
+
+@keyframes settings-thinking-budget-in {
+  from {
+    opacity: 0;
+    transform: translateY(-3px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.settings-thinking-budget {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  padding: 7px 9px;
+  border-radius: 9px;
+  border: 1px solid color-mix(in srgb, var(--line) 46%, transparent);
+  background: color-mix(in srgb, var(--bg-1) 64%, var(--bg-0));
+  animation: settings-thinking-budget-in 180ms var(--ease-trainer-settle, cubic-bezier(0.16, 1, 0.3, 1));
+}
+
+.settings-thinking-budget__label {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+  font-size: var(--trainer-font-3xs);
+  color: var(--fg-1);
+}
+
+.settings-thinking-budget__max {
+  flex: none;
+  color: var(--fg-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.settings-thinking-budget__input {
+  width: 100%;
+  box-sizing: border-box;
+  min-width: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.settings-thinking-field__note {
+  margin: 0;
+}
+
+@container trainer (max-width: 360px) {
+  .settings-thinking-segmented {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@container trainer (max-width: 210px) {
+  .settings-thinking-segmented {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .settings-thinking-segmented__option {
+    transition: none;
+  }
+
+  .settings-thinking-segmented__option:active {
+    transform: none;
+  }
+
+  .settings-thinking-budget {
+    animation: none;
+  }
+}

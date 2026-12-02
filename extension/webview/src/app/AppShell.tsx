@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { CloseIcon, HistoryIcon, LearningNavIcon, SettingsIcon } from "../components/icons";
 import type { ActiveWorkbenchView, ComposerLanguage } from "../lib/types";
 import { viewLabels } from "../lib/viewLabels";
@@ -132,8 +132,19 @@ export function AppShell({
   );
 }
 
+const OVERLAY_EXIT_MS = 160;
+
+function prefersReducedMotion(): boolean {
+  return (
+    typeof window !== "undefined" &&
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(prefers-reduced-motion: reduce)").matches
+  );
+}
+
 /** AppShell utilities keep focus inside the dialog and return it to their entry. */
 export function UtilityOverlay({
+  open = true,
   label,
   closeLabel,
   onClose,
@@ -141,6 +152,7 @@ export function UtilityOverlay({
   panelClassName,
   children,
 }: {
+  open?: boolean;
   label: string;
   closeLabel: string;
   onClose: () => void;
@@ -148,10 +160,39 @@ export function UtilityOverlay({
   panelClassName?: string;
   children: ReactNode;
 }) {
+  const [mounted, setMounted] = useState(open);
+  const [closing, setClosing] = useState(false);
+  const rootRef = useRef<HTMLDivElement>(null);
   const panel = useRef<HTMLDivElement>(null);
   const close = useRef(onClose);
   close.current = onClose;
+
   useEffect(() => {
+    if (open) {
+      setMounted(true);
+      setClosing(false);
+      return;
+    }
+    if (!mounted) {
+      return;
+    }
+    if (prefersReducedMotion()) {
+      setClosing(false);
+      setMounted(false);
+      return;
+    }
+    setClosing(true);
+    const timer = window.setTimeout(() => {
+      setMounted(false);
+      setClosing(false);
+    }, OVERLAY_EXIT_MS);
+    return () => window.clearTimeout(timer);
+  }, [mounted, open]);
+
+  useEffect(() => {
+    if (!open || !mounted) {
+      return;
+    }
     const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const element = panel.current;
     if (!element) return;
@@ -191,12 +232,35 @@ export function UtilityOverlay({
     document.addEventListener("keydown", keydown);
     return () => {
       document.removeEventListener("keydown", keydown);
-      if (previous?.isConnected) previous.focus();
+      const active = document.activeElement;
+      const overlayStillFocused =
+        active === null ||
+        active === document.body ||
+        Boolean(rootRef.current?.contains(active));
+      if (overlayStillFocused && previous?.isConnected) {
+        previous.focus();
+      }
     };
-  }, []);
+  }, [mounted, open, overlay]);
+
+  if (!mounted) {
+    return null;
+  }
+
   return (
-    <div className="app-shell-overlay" data-overlay={overlay}>
-      <button type="button" tabIndex={-1} className="app-shell-overlay__backdrop" aria-label={closeLabel} onClick={onClose} />
+    <div
+      ref={rootRef}
+      className="app-shell-overlay"
+      data-overlay={overlay}
+      data-state={closing ? "closing" : "open"}
+    >
+      <button
+        type="button"
+        tabIndex={-1}
+        className="app-shell-overlay__backdrop"
+        aria-label={closeLabel}
+        onClick={onClose}
+      />
       <div
         ref={panel}
         className={`app-shell-overlay__panel${panelClassName ? ` ${panelClassName}` : ""}`}
