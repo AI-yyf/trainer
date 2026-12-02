@@ -1,7 +1,15 @@
-import { useEffect,useRef,type MutableRefObject,type RefObject } from "react";
+import { useCallback, useEffect, useRef, type MutableRefObject, type RefObject } from "react";
 import type { ActiveWorkbenchView } from "../lib/types";
-import { getSurfaceScrollElement,resolveCoachBottomScrollTop } from "./useSurfaceScroll";
+import { getSurfaceScrollElement, resolveCoachBottomScrollTop } from "./useSurfaceScroll";
 import { useWorkbenchState } from "./useWorkbenchState";
+
+function prefersReducedMotion(): boolean {
+  return (
+    typeof window !== "undefined" &&
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(prefers-reduced-motion: reduce)").matches
+  );
+}
 
 /** Auto-follow owns live turns; saved reading positions belong to useSurfaceScroll. */
 export function useCoachAutoScroll({
@@ -27,11 +35,31 @@ export function useCoachAutoScroll({
   const activeViewRef = useRef(activeView);
   activeViewRef.current = activeView;
 
+  const smoothScrollToBottom = useCallback(() => {
+    const container =
+      viewContentRef.current && getSurfaceScrollElement(viewContentRef.current, "coach");
+    if (!container) {
+      return;
+    }
+    coachAutoScrollPinnedRef.current = true;
+    useWorkbenchState.getState().setCoachScrolledUp(false);
+    const targetTop = resolveCoachBottomScrollTop(container);
+    if (typeof container.scrollTo === "function") {
+      container.scrollTo({
+        top: targetTop,
+        behavior: prefersReducedMotion() ? "auto" : "smooth",
+      });
+    } else {
+      container.scrollTop = targetTop;
+    }
+  }, [coachAutoScrollPinnedRef, viewContentRef]);
+
   useEffect(() => {
     const viewChanged =
       coachViewIdentityRef.current !== null && coachViewIdentityRef.current !== activeView;
     coachViewIdentityRef.current = activeView;
     if (activeView !== "coach") {
+      useWorkbenchState.getState().setCoachScrolledUp(false);
       return;
     }
 
@@ -42,8 +70,13 @@ export function useCoachAutoScroll({
 
     // Stick-to-bottom only while the reader is already at (or near) the
     // bottom; scrolling up during a stream must stay respected.
-    const isPinnedToBottom = () =>
-      resolveCoachBottomScrollTop(container) - container.scrollTop < 120;
+    const distanceFromBottom = () =>
+      Math.max(0, resolveCoachBottomScrollTop(container) - container.scrollTop);
+    const isPinnedToBottom = () => distanceFromBottom() < 120;
+    const syncScrolledUp = () => {
+      const scrollable = container.scrollHeight - container.clientHeight > 140;
+      useWorkbenchState.getState().setCoachScrolledUp(scrollable && distanceFromBottom() > 140);
+    };
 
     let lastScrollTop = container.scrollTop;
     const handleScroll = () => {
@@ -56,6 +89,7 @@ export function useCoachAutoScroll({
       } else if (isPinnedToBottom()) {
         coachAutoScrollPinnedRef.current = true;
       }
+      syncScrolledUp();
     };
     container.addEventListener("scroll", handleScroll, { passive: true });
 
@@ -87,24 +121,36 @@ export function useCoachAutoScroll({
     if (restoringSavedPosition.current && !streamingStarted && !optimisticGrew) {
       coachAutoScrollPinnedRef.current = false;
     }
-    const scrollToBottom = () => {
+    const scrollToBottom = (smooth = false) => {
       if (restoringSavedPosition.current) return;
-      container.scrollTop = resolveCoachBottomScrollTop(container);
+      const targetTop = resolveCoachBottomScrollTop(container);
+      if (smooth && typeof container.scrollTo === "function" && !prefersReducedMotion()) {
+        container.scrollTo({ top: targetTop, behavior: "smooth" });
+      } else {
+        container.scrollTop = targetTop;
+      }
       lastScrollTop = container.scrollTop;
+      useWorkbenchState.getState().setCoachScrolledUp(false);
     };
     if (coachAutoScrollPinnedRef.current && (streamingStarted || learnerTurn || conversationGrew || streamingEnded)) {
-      scrollToBottom();
+      scrollToBottom(learnerTurn && !previouslyPinned);
+    } else {
+      syncScrolledUp();
     }
     const handle = window.requestAnimationFrame(() => {
       if (coachAutoScrollPinnedRef.current) {
-        scrollToBottom();
+        scrollToBottom(false);
+      } else {
+        syncScrolledUp();
       }
     });
     const settle =
       streamingStarted || conversationGrew || streamingEnded
         ? window.setTimeout(() => {
             if (coachAutoScrollPinnedRef.current) {
-              scrollToBottom();
+              scrollToBottom(false);
+            } else {
+              syncScrolledUp();
             }
           }, 90)
         : undefined;
@@ -118,26 +164,40 @@ export function useCoachAutoScroll({
     };
   }, [activeView, conversationLength, optimisticLength, isStreaming, lastMessageRole, scope, viewContentRef, coachAutoScrollPinnedRef, restoringSavedPosition]);
 
-  // Per-chunk content and agent stages are not part of App's subscription;
+  // Per-chunk content, reasoning, and agent stages are not part of App's subscription;
   // the stick-to-bottom pin follows the store directly so every live stage
-  // transition, tool call, and chunk re-sticks without an App re-render.
+  // transition, tool call, thinking chunk, and reply chunk re-sticks without an App re-render.
   useEffect(() => {
     let rafHandle: number | undefined;
     const unsubscribe = useWorkbenchState.subscribe((state, previous) => {
+      if (state.coachScrollToBottomNonce !== previous.coachScrollToBottomNonce) {
+        if (activeViewRef.current === "coach") {
+          smoothScrollToBottom();
+        }
+        return;
+      }
       const streamProgressed =
         state.streaming.streamedContent !== previous.streaming.streamedContent ||
+        state.streaming.streamedReasoning !== previous.streaming.streamedReasoning ||
         state.streaming.agentActivity.length !== previous.streaming.agentActivity.length ||
         state.streaming.liveStageKind !== previous.streaming.liveStageKind ||
         (state.streaming.isStreaming && !previous.streaming.isStreaming);
       if (!streamProgressed) {
         return;
       }
-      if (activeViewRef.current !== "coach" || !coachAutoScrollPinnedRef.current || restoringSavedPosition.current) {
+      if (activeViewRef.current !== "coach" || restoringSavedPosition.current) {
         return;
       }
       const container =
         viewContentRef.current && getSurfaceScrollElement(viewContentRef.current, "coach");
       if (!container) {
+        return;
+      }
+      if (!coachAutoScrollPinnedRef.current) {
+        const dist = Math.max(0, resolveCoachBottomScrollTop(container) - container.scrollTop);
+        if (dist > 140) {
+          useWorkbenchState.getState().setCoachScrolledUp(true);
+        }
         return;
       }
       container.scrollTop = resolveCoachBottomScrollTop(container);
@@ -157,6 +217,9 @@ export function useCoachAutoScroll({
       }
       unsubscribe();
     };
-  }, [coachAutoScrollPinnedRef, restoringSavedPosition, viewContentRef]);
+  }, [coachAutoScrollPinnedRef, restoringSavedPosition, smoothScrollToBottom, viewContentRef]);
 
+  return {
+    scrollToBottom: smoothScrollToBottom,
+  };
 }

@@ -65,6 +65,10 @@
   background: transparent;
 }
 
+.icon-button:active:not(:disabled) {
+  transform: scale(0.95);
+}
+
 .icon-button:disabled {
   opacity: 0.52;
   cursor: not-allowed;
@@ -86,32 +90,20 @@
   color: color-mix(in srgb, var(--fg-1) 50%, transparent);
   pointer-events: none;
   padding: 2px 6px;
+  font-variant-numeric: tabular-nums;
 }
 
 .composer__char-count--near-limit {
   color: color-mix(in srgb, var(--warning) 80%, transparent);
 }
 
-.composer__clear-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 32px;
-  height: 32px;
-  border-radius: var(--radius-sm);
-  font-size: var(--trainer-font-xs);
-  background: transparent;
-  border: 1px solid transparent;
-  color: var(--fg-1);
-  cursor: pointer;
-  transition:
-    background var(--motion-fast) var(--motion-ease),
-    border-color var(--motion-fast) var(--motion-ease),
-    color var(--motion-fast) var(--motion-ease);
-}
+@media (prefers-reduced-motion: reduce) {
+  .icon-button {
+    transition: none;
+  }
 
-.composer__clear-btn:hover {
-  background: color-mix(in srgb, var(--bg-2) 70%, transparent);
-  color: var(--fg-0);
+  .icon-button:active:not(:disabled) {
+    transform: none;
+  }
 }
 

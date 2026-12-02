@@ -18,6 +18,7 @@ import type { DocxPreviewContentProps } from "../preview/DocxPreviewContent";
 import { MermaidBlock } from "./MermaidBlock";
 import { MessageRichContent } from "./MessageRichContent";
 import { RichCodeBlock } from "./RichCodeBlock";
+import { CoachThinkingBlock } from "./CoachThinkingBlock";
 import { hasCoachToolResultFailure,resolveCoachToolResultCopy } from "./coachToolResultCopy";
 import { StructuredTable } from "./parts/StructuredTable";
 
@@ -407,9 +408,28 @@ function renderPart(
         </div>
       );
     }
-    case "reasoning":
-      // Internal reasoning stays out of the transcript.
-      return null;
+    case "reasoning": {
+      const raw = part as unknown as Record<string, unknown>;
+      const reasoningText = (
+        (typeof raw.text === "string" && raw.text.trim()) ||
+        (typeof part.detail === "string" && part.detail.trim()) ||
+        (typeof part.summary === "string" && part.summary.trim()) ||
+        ""
+      );
+      if (!reasoningText) {
+        return null;
+      }
+      const rawDuration = raw.durationMs ?? raw.duration_ms;
+      const durationMs =
+        typeof rawDuration === "number" && Number.isFinite(rawDuration) && rawDuration >= 0
+          ? rawDuration
+          : undefined;
+      return (
+        <div key={`part-${index}`} className="message-part message-part--reasoning">
+          <CoachThinkingBlock text={reasoningText} durationMs={durationMs} language={language} />
+        </div>
+      );
+    }
     case "coach_visible_status": {
       const blocker = part.blocker?.trim();
       const needsConfirmation = Boolean(options?.nextStepConfirmation);

@@ -166,3 +166,54 @@ export const COACH_MESSAGE_ACTION_LABELS: Record<
   "ko-KR": { copy: "복사", share: "공유", "save-resource": "라이브러리에 저장", "save-research-brief": "준비 브리프 저장", "flash-card": "플래시 카드 초안 만들기", "training-card": "카드 초안 만들기", "set-goal": "목표로 설정", retry: "다시 생성" },
   "pt-BR": { copy: "Copiar", share: "Compartilhar", "save-resource": "Salvar na Biblioteca", "save-research-brief": "Salvar preparação", "flash-card": "Propor um cartão flash", "training-card": "Propor um cartão", "set-goal": "Definir como meta", retry: "Regenerar" },
 };
+
+export const THINKING_BLOCK_COPY: Record<
+  ComposerLanguage,
+  {
+    thinkingLive: string;
+    thoughtFor: string;
+    thoughtTitle: string;
+    expand: string;
+    collapse: string;
+  }
+> = {
+  "zh-CN": { thinkingLive: "正在思考…", thoughtFor: "已思考 {t}", thoughtTitle: "思考过程", expand: "展开思考过程", collapse: "收起思考过程" },
+  "en-US": { thinkingLive: "Thinking…", thoughtFor: "Thought for {t}", thoughtTitle: "Thinking", expand: "Show thinking", collapse: "Hide thinking" },
+  "es-ES": { thinkingLive: "Pensando…", thoughtFor: "Pensó durante {t}", thoughtTitle: "Razonamiento", expand: "Mostrar razonamiento", collapse: "Ocultar razonamiento" },
+  "fr-FR": { thinkingLive: "Réflexion…", thoughtFor: "Réfléchi pendant {t}", thoughtTitle: "Réflexion", expand: "Afficher la réflexion", collapse: "Masquer la réflexion" },
+  "de-DE": { thinkingLive: "Denkt nach…", thoughtFor: "Nachgedacht ({t})", thoughtTitle: "Denkprozess", expand: "Denkprozess anzeigen", collapse: "Denkprozess ausblenden" },
+  "ja-JP": { thinkingLive: "思考中…", thoughtFor: "{t} 思考しました", thoughtTitle: "思考プロセス", expand: "思考を表示", collapse: "思考を隠す" },
+  "ko-KR": { thinkingLive: "생각하는 중…", thoughtFor: "{t} 동안 생각함", thoughtTitle: "사고 과정", expand: "사고 과정 보기", collapse: "사고 과정 숨기기" },
+  "pt-BR": { thinkingLive: "Pensando…", thoughtFor: "Pensou por {t}", thoughtTitle: "Raciocínio", expand: "Mostrar raciocínio", collapse: "Ocultar raciocínio" },
+};
+
+export const MEMORY_UPDATE_COPY: Record<
+  ComposerLanguage,
+  {
+    remembered: string;
+    rememberedMany: string;
+    view: string;
+    undo: string;
+    dismiss: string;
+  }
+> = {
+  "zh-CN": { remembered: "已记住：{text}", rememberedMany: "已记住 {n} 条：{text}", view: "查看", undo: "撤销", dismiss: "关闭记忆更新提示" },
+  "en-US": { remembered: "Remembered: {text}", rememberedMany: "Remembered {n}: {text}", view: "View", undo: "Undo", dismiss: "Dismiss memory update" },
+  "es-ES": { remembered: "Recordado: {text}", rememberedMany: "Recordados ({n}): {text}", view: "Ver", undo: "Deshacer", dismiss: "Cerrar aviso de memoria" },
+  "fr-FR": { remembered: "Mémorisé : {text}", rememberedMany: "{n} éléments mémorisés : {text}", view: "Voir", undo: "Annuler", dismiss: "Fermer l'avis de mémoire" },
+  "de-DE": { remembered: "Gemerkt: {text}", rememberedMany: "{n} gemerkt: {text}", view: "Ansehen", undo: "Rückgängig", dismiss: "Hinweis schließen" },
+  "ja-JP": { remembered: "記憶しました：{text}", rememberedMany: "{n} 件を記憶：{text}", view: "確認", undo: "取り消す", dismiss: "記憶更新の通知を閉じる" },
+  "ko-KR": { remembered: "기억함: {text}", rememberedMany: "{n}건 기억함: {text}", view: "보기", undo: "실행 취소", dismiss: "기억 업데이트 알림 닫기" },
+  "pt-BR": { remembered: "Lembrado: {text}", rememberedMany: "{n} lembrados: {text}", view: "Ver", undo: "Desfazer", dismiss: "Dispensar aviso de memória" },
+};
+
+export const SCROLL_TO_BOTTOM_COPY: Record<ComposerLanguage, string> = {
+  "zh-CN": "回到底部",
+  "en-US": "Jump to latest",
+  "es-ES": "Ir al final",
+  "fr-FR": "Aller en bas",
+  "de-DE": "Nach unten",
+  "ja-JP": "最新へ移動",
+  "ko-KR": "맨 아래로 이동",
+  "pt-BR": "Ir para o final",
+};

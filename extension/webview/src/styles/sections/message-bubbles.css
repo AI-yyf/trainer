@@ -14,7 +14,6 @@
   border-radius: var(--radius-sm);
   background: color-mix(in srgb, var(--bg-1) 96%, var(--bg-0));
   box-shadow: none;
-  animation: messageFadeIn var(--motion-in) var(--motion-ease);
 }
 
 .message-bubble--assistant {
@@ -36,17 +35,6 @@
 .message-bubble--system {
   background: color-mix(in srgb, var(--bg-2) 54%, var(--bg-1));
   border-style: dashed;
-}
-
-@keyframes messageFadeIn {
-  from {
-    opacity: 0;
-    transform: translateY(6px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
 }
 
 .message-bubble__avatar {
@@ -576,6 +564,12 @@
   margin-bottom: 2px;
   width: 100%;
   min-width: 0;
+}
+
+.message-bubble__assistant-rail--stacked {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
 }
 
 .message-bubble__assistant-label {

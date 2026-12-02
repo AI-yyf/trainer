@@ -1,8 +1,12 @@
 import { memo, useMemo } from "react";
 import { useShallow } from "zustand/react/shallow";
 
-import type { AgentToolActivity } from "../../app/useWorkbenchState";
+import type {
+  AgentToolActivity,
+  WorkbenchTurnMemoryUpdate,
+} from "../../app/useWorkbenchState";
 import { useWorkbenchState } from "../../app/useWorkbenchState";
+import { SCROLL_TO_BOTTOM_COPY } from "../../lib/i18n/segments/coachMessageBubbleCopy";
 import { currentTrainerStage } from "../../lib/trainerStage";
 import type { ComposerLanguage, ConversationMessage, ResourceRecord } from "../../lib/types";
 import { AgentActivityStrip } from "./AgentActivityStripSmart";
@@ -61,6 +65,10 @@ interface CoachConversationViewProps {
   /** Anchored message id → the branch opened from it. */
   branchAnchors?: Record<string, string>;
   onOpenBranch?: (sessionId: string) => void;
+  /** Optional explicit memory updates for the latest assistant reply (auto-reads store when omitted). */
+  memoryUpdates?: WorkbenchTurnMemoryUpdate[];
+  onOpenMemorySettings?: () => void;
+  onUndoMemoryUpdate?: (id: string) => void;
 }
 
 interface CoachConversationItem {
@@ -97,16 +105,29 @@ function CoachConversationViewImpl({
   onEdit,
   branchAnchors,
   onOpenBranch,
+  memoryUpdates,
+  onOpenMemorySettings,
+  onUndoMemoryUpdate,
 }: CoachConversationViewProps) {
   // Subscribe only to stream lifecycle flags (start/stop), NEVER per-chunk streamedContent:
   // the streaming bubble subscribes to chunk content inside LiveStreamingRichBody (O(1) per chunk).
-  const { storeIsStreaming, storeCompletionStopReason, storeStreamMessageId } = useWorkbenchState(
+  const {
+    storeIsStreaming,
+    storeCompletionStopReason,
+    storeStreamMessageId,
+    storeMemoryUpdates,
+    coachScrolledUp,
+  } = useWorkbenchState(
     useShallow((state) => ({
       storeIsStreaming: state.streaming.isStreaming,
       storeCompletionStopReason: state.streaming.completionStopReason,
       storeStreamMessageId: state.streaming.streamMessageId,
+      storeMemoryUpdates: state.streaming.latestMemoryUpdates,
+      coachScrolledUp: state.coachScrolledUp,
     })),
   );
+  const effectiveMemoryUpdates = memoryUpdates ?? storeMemoryUpdates;
+  const scrollToBottomLabel = SCROLL_TO_BOTTOM_COPY[language] ?? SCROLL_TO_BOTTOM_COPY["en-US"];
 
   const cancelledPartialBody =
     !streamingMessage &&
@@ -268,12 +289,16 @@ function CoachConversationViewImpl({
                 onEdit={onEdit}
                 branchChildSessionId={branchAnchors?.[item.message.id]}
                 onOpenBranch={onOpenBranch}
+                memoryUpdates={item.isLatestAssistant && !item.streaming ? effectiveMemoryUpdates : undefined}
+                onOpenMemorySettings={onOpenMemorySettings}
+                onUndoMemoryUpdate={onUndoMemoryUpdate}
                 headNote={
                   !liveContentFromStore && item.streaming && explicitStreamingStripVisible ? (
                     <AgentActivityStrip
                       activities={agentActivity ?? []}
                       step={agentStep}
                       language={language}
+                      resources={resources}
                     />
                   ) : undefined
                 }
@@ -287,6 +312,33 @@ function CoachConversationViewImpl({
         ))}
         {footer ? <div className="coach-conversation-view__footer">{footer}</div> : null}
       </div>
+      {hasMessages ? (
+        <button
+          type="button"
+          className={`coach-scroll-fab${coachScrolledUp ? " is-visible" : ""}`}
+          data-testid="coach-scroll-to-bottom"
+          aria-label={scrollToBottomLabel}
+          title={scrollToBottomLabel}
+          aria-hidden={!coachScrolledUp}
+          tabIndex={coachScrolledUp ? 0 : -1}
+          onClick={() => useWorkbenchState.getState().requestCoachScrollToBottom()}
+        >
+          <svg
+            viewBox="0 0 16 16"
+            width="15"
+            height="15"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.7"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            aria-hidden="true"
+          >
+            <path d="M8 3.25v9.25" />
+            <path d="M4.25 8.75 8 12.5l3.75-3.75" />
+          </svg>
+        </button>
+      ) : null}
     </section>
   );
 }

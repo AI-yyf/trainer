@@ -84,6 +84,7 @@ const GLYPH_MORE = (
   </>
 );
 
+import { trainerCommands } from "../../../../../shared/src/commands";
 import { sanitizeErrorSurfaceText } from "../../../../../shared/src/errorSurfaceSanitizer";
 import {
   deriveTrainerToolActivity,
@@ -93,6 +94,7 @@ import { resolveToolActivityLabel } from "../../lib/i18n/segments/agentActivityS
 import { artifactBlockCopy } from "../../lib/i18n/segments/coachArtifactBlockCopy";
 import {
   COACH_MESSAGE_ACTION_LABELS,
+  MEMORY_UPDATE_COPY,
   MESSAGE_TOOL_LABELS,
   USER_MESSAGE_ACTIONS_LABEL,
   coachMessageBubbleCopy,
@@ -111,11 +113,15 @@ import { branchCopy } from "../../lib/i18n/segments/branchCopy";
 import { currentTrainerStage } from "../../lib/trainerStage";
 import type { ComposerLanguage,ConversationMessage,ResourceRecord } from "../../lib/types";
 import { useShallow } from "zustand/react/shallow";
-import { useWorkbenchState } from "../../app/useWorkbenchState";
+import {
+  useWorkbenchState,
+  type WorkbenchTurnMemoryUpdate,
+} from "../../app/useWorkbenchState";
 import { postMessage } from "../../lib/vscode";
-import { AgentActivityStrip } from "./AgentActivityStripSmart";
+import { AgentActivityStrip, ToolTimelineStatusGlyph } from "./AgentActivityStripSmart";
 import { CoachArtifactBlock,type CoachArtifactBlockData } from "./CoachArtifactBlock";
 import { CoachMessageParts } from "./CoachMessageParts";
+import { CoachThinkingBlock } from "./CoachThinkingBlock";
 import {
   resolveCoachToolResultCopy,
   summarizeSafeCoachToolResult,
@@ -168,6 +174,10 @@ interface CoachMessageBubbleProps {
   /** The branch opened from this message, if any: the way into it. */
   branchChildSessionId?: string;
   onOpenBranch?: (sessionId: string) => void;
+  /** Quiet inline memory updates captured on this turn (dismissible, undoable). */
+  memoryUpdates?: WorkbenchTurnMemoryUpdate[];
+  onOpenMemorySettings?: () => void;
+  onUndoMemoryUpdate?: (id: string) => void;
 }
 
 const ROLE_FALLBACK_COPY: Record<ComposerLanguage, { you: string; system: string }> = {
@@ -258,9 +268,46 @@ const HIDDEN_ASSISTANT_PART_TYPES = new Set([
   "coach_visible_status",
   "tool_call",
   "tool_result",
-  "reasoning",
   "training_card",
 ]);
+
+function extractPersistedReasoning(
+  parts: ConversationMessage["parts"],
+): { text: string; durationMs?: number } | undefined {
+  if (!Array.isArray(parts) || parts.length === 0) {
+    return undefined;
+  }
+  const chunks: string[] = [];
+  let totalDuration = 0;
+  let hasDuration = false;
+  for (const part of parts) {
+    if (part.type !== "reasoning") {
+      continue;
+    }
+    const raw = part as unknown as Record<string, unknown>;
+    const text = (
+      (typeof raw.text === "string" && raw.text.trim()) ||
+      (typeof part.detail === "string" && part.detail.trim()) ||
+      (typeof part.summary === "string" && part.summary.trim()) ||
+      ""
+    );
+    if (text) {
+      chunks.push(text);
+    }
+    const rawDuration = raw.durationMs ?? raw.duration_ms;
+    if (typeof rawDuration === "number" && Number.isFinite(rawDuration) && rawDuration >= 0) {
+      totalDuration += rawDuration;
+      hasDuration = true;
+    }
+  }
+  if (chunks.length === 0) {
+    return undefined;
+  }
+  return {
+    text: chunks.join("\n\n"),
+    ...(hasDuration ? { durationMs: totalDuration } : {}),
+  };
+}
 
 function avatarGlyph(message: ConversationMessage): string {
   if (message.role === "user") {
@@ -479,21 +526,53 @@ function toolTrailHint(
 
 const LiveStreamingHeadNote = memo(function LiveStreamingHeadNote({
   language,
+  resources,
 }: {
   language: ComposerLanguage;
+  resources?: ResourceRecord[];
 }) {
-  const { agentActivity, agentStep } = useWorkbenchState(
+  const {
+    agentActivity,
+    agentStep,
+    streamedReasoning,
+    reasoningStartedAt,
+    reasoningDurationMs,
+    hasStreamedBody,
+  } = useWorkbenchState(
     useShallow((state) => ({
       agentActivity: state.streaming.agentActivity,
       agentStep: state.streaming.agentStep,
+      streamedReasoning: state.streaming.streamedReasoning,
+      reasoningStartedAt: state.streaming.reasoningStartedAt,
+      reasoningDurationMs: state.streaming.reasoningDurationMs,
+      hasStreamedBody: state.streaming.streamedContent.trim().length > 0,
     })),
   );
-  if (agentActivity.length === 0) {
+  const hasReasoning = streamedReasoning.trim().length > 0;
+  const hasTools = agentActivity.length > 0;
+  if (!hasReasoning && !hasTools) {
     return null;
   }
   return (
-    <div className="message-bubble__assistant-rail">
-      <AgentActivityStrip activities={agentActivity} step={agentStep} language={language} />
+    <div className="message-bubble__assistant-rail message-bubble__assistant-rail--stacked">
+      {hasReasoning ? (
+        <CoachThinkingBlock
+          text={streamedReasoning}
+          language={language}
+          liveThinking={!hasStreamedBody}
+          startedAt={reasoningStartedAt}
+          durationMs={reasoningDurationMs}
+        />
+      ) : null}
+      {hasTools ? (
+        <AgentActivityStrip
+          activities={agentActivity}
+          step={agentStep}
+          language={language}
+          resources={resources}
+          replyStarted={hasStreamedBody}
+        />
+      ) : null}
     </div>
   );
 });
@@ -509,14 +588,16 @@ const LiveStreamingBody = memo(function LiveStreamingBody({
   explicitChildren?: ReactNode;
   explicitHeadNote?: ReactNode;
 }) {
-  const { streamedContent, streamMessageId, agentActivity, liveStageKind } = useWorkbenchState(
-    useShallow((state) => ({
-      streamedContent: state.streaming.streamedContent,
-      streamMessageId: state.streaming.streamMessageId,
-      agentActivity: state.streaming.agentActivity,
-      liveStageKind: state.streaming.liveStageKind,
-    })),
-  );
+  const { streamedContent, streamedReasoning, streamMessageId, agentActivity, liveStageKind } =
+    useWorkbenchState(
+      useShallow((state) => ({
+        streamedContent: state.streaming.streamedContent,
+        streamedReasoning: state.streaming.streamedReasoning,
+        streamMessageId: state.streaming.streamMessageId,
+        agentActivity: state.streaming.agentActivity,
+        liveStageKind: state.streaming.liveStageKind,
+      })),
+    );
   const body = explicitBody.trim()
     ? explicitBody
     : streamMessageId?.startsWith("training_")
@@ -534,7 +615,7 @@ const LiveStreamingBody = memo(function LiveStreamingBody({
   if (explicitChildren) {
     return <>{explicitChildren}</>;
   }
-  if (explicitHeadNote || agentActivity.length > 0) {
+  if (explicitHeadNote || agentActivity.length > 0 || streamedReasoning.trim().length > 0) {
     return null;
   }
   return (
@@ -568,6 +649,9 @@ function CoachMessageBubbleImpl({
   onEdit,
   branchChildSessionId,
   onOpenBranch,
+  memoryUpdates,
+  onOpenMemorySettings,
+  onUndoMemoryUpdate,
 }: CoachMessageBubbleProps) {
   const openFile = useOpenFileReference();
   const resolvedRoleLabel =
@@ -601,10 +685,16 @@ function CoachMessageBubbleImpl({
   const hasImagePreviews = (message.imagePreviews?.length ?? 0) > 0;
 
   const primaryArtifact = message.artifacts?.find((artifact) => Boolean(artifact.recommendedAction));
+  const persistedReasoning =
+    message.role === "assistant" && !streaming ? extractPersistedReasoning(message.parts) : undefined;
   const visibleParts =
     message.role === "assistant" && message.parts?.length
-      ? message.parts.filter((part) => !HIDDEN_ASSISTANT_PART_TYPES.has(part.type) &&
-          !(hasBody && ["training_card", "plan_update", "test_result"].includes(part.type)))
+      ? message.parts.filter(
+          (part) =>
+            part.type !== "reasoning" &&
+            !HIDDEN_ASSISTANT_PART_TYPES.has(part.type) &&
+            !(hasBody && ["training_card", "plan_update", "test_result"].includes(part.type)),
+        )
       : message.parts;
   const turnRequiresConfirmation =
     nextStepRequiresConfirmation || nextStepRequiresConfirmationFromArtifacts(message.artifacts);
@@ -615,6 +705,12 @@ function CoachMessageBubbleImpl({
   });
   const artifactOwnsConfirmation = confirmationOwner === "artifact";
   const [nextActionRevealed, setNextActionRevealed] = useState(false);
+  const [trailOpen, setTrailOpen] = useState(false);
+  const [memoryPillDismissed, setMemoryPillDismissed] = useState(false);
+  const memoryUpdatesKey = (memoryUpdates ?? []).map((item) => item.id).join(",");
+  useEffect(() => {
+    setMemoryPillDismissed(false);
+  }, [memoryUpdatesKey]);
   const [moreOpen, setMoreOpen] = useState(false);
   const [morePlacement, setMorePlacement] = useState<"below" | "above">("below");
   const moreMenuRef = useRef<HTMLDivElement | null>(null);
@@ -703,9 +799,46 @@ function CoachMessageBubbleImpl({
     !streaming &&
     !hasBody &&
     !hasParts &&
+    !persistedReasoning &&
     !hasRunningActivities &&
     !fallbackStatusSummary &&
     !children;
+  const activeMemoryUpdates =
+    !streaming &&
+    message.role === "assistant" &&
+    !memoryPillDismissed &&
+    memoryUpdates &&
+    memoryUpdates.length > 0
+      ? memoryUpdates
+      : undefined;
+  const memoryCopy = MEMORY_UPDATE_COPY[language] ?? MEMORY_UPDATE_COPY["en-US"];
+  const handleViewMemory = () => {
+    if (onOpenMemorySettings) {
+      onOpenMemorySettings();
+      return;
+    }
+    const store = useWorkbenchState.getState();
+    store.requestSettingsCategory("teaching");
+    store.setActiveView("settings");
+  };
+  const handleUndoMemory = (id: string) => {
+    if (onUndoMemoryUpdate) {
+      onUndoMemoryUpdate(id);
+    } else {
+      postMessage({
+        type: "command/execute",
+        payload: { commandId: trainerCommands.userMemoryDelete, payload: { id } },
+      });
+    }
+    useWorkbenchState.getState().dismissMemoryUpdates(id);
+    if ((activeMemoryUpdates?.length ?? 0) <= 1) {
+      setMemoryPillDismissed(true);
+    }
+  };
+  const handleDismissMemory = () => {
+    setMemoryPillDismissed(true);
+    useWorkbenchState.getState().dismissMemoryUpdates();
+  };
 
   return (
     <article
@@ -738,7 +871,7 @@ function CoachMessageBubbleImpl({
               {headNote}
             </div>
           ) : (
-            <LiveStreamingHeadNote language={language} />
+            <LiveStreamingHeadNote language={language} resources={resources} />
           )
         ) : showAssistantRail ? (
           <div
@@ -747,64 +880,102 @@ function CoachMessageBubbleImpl({
             {headNote}
           </div>
         ) : null}
+        {persistedReasoning ? (
+          <CoachThinkingBlock
+            text={persistedReasoning.text}
+            durationMs={persistedReasoning.durationMs}
+            language={language}
+          />
+        ) : null}
         {hasRunningActivities && !children && !liveStreamFromStore ? (
           <CoachWorkingIndicator language={language} messageId={message.id} stage={currentTrainerStage(toolTrailActivities, language)} />
         ) : null}
         {!streaming && toolTrailActivities.length > 0 ? (
-          <details className="coach-work-trail">
-            <summary data-testid="coach-work-trail-summary">
-              {toolTrailSummary(toolTrailActivities, language, message.durationMs)}
-            </summary>
-            <ul className="coach-work-trail__rows">
-              {toolTrailActivities.map((activity) => {
-                const target = toolTrailTarget(activity);
-                const projectFileRef = activityFileReference(activity);
-                const libraryFileRef = activityLibraryFileReference(activity);
-                const fileReference = projectFileRef ?? libraryFileRef;
-                const resourceId = activityResourceId(activity, resources);
-                const url = activityUrl(activity);
-                const openResource = resourceId
-                  ? () => postMessage({ type: "resource/open", payload: { resourceId } })
-                  : undefined;
-                const openFileReference =
-                  fileReference && openFile ? () => openFile(fileReference) : undefined;
-                const open = openResource ?? openFileReference;
-                const content = (
-                  <>
-                    <span>{toolTrailLabel(activity, language)}</span>
-                    {target ? (
-                      <code className="coach-work-trail__target" data-file-target={fileReference ? describeFileReference(fileReference) : undefined}>
-                        {target}
-                      </code>
-                    ) : null}
-                  </>
-                );
-                return (
-                  <li key={activity.id} className="coach-work-trail__row">
-                    {open ? (
-                      <button
-                        type="button"
-                        className="coach-work-trail__jump"
-                        title={fileReference ? fileReferenceTitle(language, fileReference) : undefined}
-                        onClick={open}
+          <div className={`coach-work-trail${trailOpen ? " is-open" : ""}`} data-open={trailOpen ? "true" : "false"}>
+            <button
+              type="button"
+              className="coach-work-trail__summary"
+              data-testid="coach-work-trail-summary"
+              aria-expanded={trailOpen}
+              onClick={() => setTrailOpen((open) => !open)}
+            >
+              <span>{toolTrailSummary(toolTrailActivities, language, message.durationMs)}</span>
+              <svg
+                className="coach-work-trail__chevron"
+                viewBox="0 0 12 12"
+                width="11"
+                height="11"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.5"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M4.5 2.75 7.75 6 4.5 9.25" />
+              </svg>
+            </button>
+            <div className="coach-work-trail__collapse" aria-hidden={!trailOpen}>
+              <div className="coach-work-trail__collapse-inner">
+                <ul className="coach-work-trail__rows">
+                  {toolTrailActivities.map((activity, index) => {
+                    const target = toolTrailTarget(activity);
+                    const projectFileRef = activityFileReference(activity);
+                    const libraryFileRef = activityLibraryFileReference(activity);
+                    const fileReference = projectFileRef ?? libraryFileRef;
+                    const resourceId = activityResourceId(activity, resources);
+                    const url = activityUrl(activity);
+                    const openResource = resourceId
+                      ? () => postMessage({ type: "resource/open", payload: { resourceId } })
+                      : undefined;
+                    const openFileReference =
+                      fileReference && openFile ? () => openFile(fileReference) : undefined;
+                    const open = openResource ?? openFileReference;
+                    const content = (
+                      <>
+                        <span>{toolTrailLabel(activity, language)}</span>
+                        {target ? (
+                          <code className="coach-work-trail__target" data-file-target={fileReference ? describeFileReference(fileReference) : undefined}>
+                            {target}
+                          </code>
+                        ) : null}
+                      </>
+                    );
+                    return (
+                      <li
+                        key={activity.id}
+                        className="coach-work-trail__row"
+                        style={{ "--step-index": index } as React.CSSProperties}
                       >
-                        {content}
-                      </button>
-                    ) : url ? (
-                      <a className="coach-work-trail__jump" href={url} target="_blank" rel="noopener noreferrer">
-                        {content}
-                      </a>
-                    ) : (
-                      <span>{content}</span>
-                    )}
-                    <span className="coach-work-trail__hint">
-                      {toolTrailHint(activity, language)}
-                    </span>
-                  </li>
-                );
-              })}
-            </ul>
-          </details>
+                        <span className="coach-work-trail__step-lead">
+                          <ToolTimelineStatusGlyph status={activity.status} />
+                          {open ? (
+                            <button
+                              type="button"
+                              className="coach-work-trail__jump"
+                              title={fileReference ? fileReferenceTitle(language, fileReference) : undefined}
+                              onClick={open}
+                            >
+                              {content}
+                            </button>
+                          ) : url ? (
+                            <a className="coach-work-trail__jump" href={url} target="_blank" rel="noopener noreferrer">
+                              {content}
+                            </a>
+                          ) : (
+                            <span className="coach-work-trail__static">{content}</span>
+                          )}
+                        </span>
+                        <span className="coach-work-trail__hint">
+                          {toolTrailHint(activity, language)}
+                        </span>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
+            </div>
+          </div>
         ) : null}
         {!hasBody && !liveStreamFromStore && fallbackStatusSummary ? (
           <p className="message-bubble__agent-status-summary">
@@ -894,6 +1065,60 @@ function CoachMessageBubbleImpl({
           </div>
         )
       ) : null}
+        {activeMemoryUpdates ? (() => {
+          const primary = activeMemoryUpdates[0];
+          const excerpt =
+            primary.content.length > 42
+              ? `${primary.content.slice(0, 41)}…`
+              : primary.content;
+          const summaryLabel =
+            activeMemoryUpdates.length > 1
+              ? memoryCopy.rememberedMany
+                  .replace("{n}", String(activeMemoryUpdates.length))
+                  .replace("{text}", excerpt)
+              : memoryCopy.remembered.replace("{text}", excerpt);
+          return (
+            <div className="coach-memory-pill" role="status" data-testid="coach-memory-pill">
+              <span className="coach-memory-pill__icon" aria-hidden="true">
+                <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M8 2.2 9.3 6.2 13.3 7.5 9.3 8.8 8 12.8 6.7 8.8 2.7 7.5 6.7 6.2Z" />
+                </svg>
+              </span>
+              <span className="coach-memory-pill__text" title={activeMemoryUpdates.map((item) => item.content).join(" · ")}>
+                {summaryLabel}
+              </span>
+              <span className="coach-memory-pill__actions">
+                <button
+                  type="button"
+                  className="coach-memory-pill__action"
+                  data-testid="coach-memory-view"
+                  onClick={handleViewMemory}
+                >
+                  {memoryCopy.view}
+                </button>
+                <span className="coach-memory-pill__sep" aria-hidden="true">·</span>
+                <button
+                  type="button"
+                  className="coach-memory-pill__action"
+                  data-testid="coach-memory-undo"
+                  onClick={() => handleUndoMemory(primary.id)}
+                >
+                  {memoryCopy.undo}
+                </button>
+                <button
+                  type="button"
+                  className="coach-memory-pill__dismiss"
+                  data-testid="coach-memory-dismiss"
+                  aria-label={memoryCopy.dismiss}
+                  title={memoryCopy.dismiss}
+                  onClick={handleDismissMemory}
+                >
+                  ×
+                </button>
+              </span>
+            </div>
+          );
+        })() : null}
         {isLatestAssistant ? null : primaryNextAction}
         {showAssistantActions ? (
           <div className={`message-bubble__tools${moreOpen ? " is-menu-open" : ""}`}>
@@ -909,17 +1134,19 @@ function CoachMessageBubbleImpl({
               >
                 <ActionGlyph glyphs={GLYPH_COPY} />
               </button>
-              <button
-                type="button"
-                className="message-bubble__icon-action"
-                data-message-quick-action="training-card"
-                data-action-label={messageActionLabels["training-card"]}
-                aria-label={messageActionLabels["training-card"]}
-                disabled={Boolean(pendingAssistantAction)}
-                onClick={() => onMessageAction?.("training-card", message)}
-              >
-                <ActionGlyph glyphs={GLYPH_CARD} />
-              </button>
+              {isLatestAssistant ? (
+                <button
+                  type="button"
+                  className="message-bubble__icon-action"
+                  data-message-quick-action="retry"
+                  data-action-label={messageActionLabels.retry}
+                  aria-label={messageActionLabels.retry}
+                  disabled={Boolean(pendingAssistantAction)}
+                  onClick={() => onMessageAction?.("retry", message)}
+                >
+                  <ActionGlyph glyphs={GLYPH_RETRY} />
+                </button>
+              ) : null}
               {onBranch ? (
                 <button
                   type="button"
@@ -960,6 +1187,17 @@ function CoachMessageBubbleImpl({
                     role="menu"
                     aria-label={moreLabel}
                   >
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="message-bubble__more-item"
+                      data-message-quick-action="training-card"
+                      disabled={Boolean(pendingAssistantAction)}
+                      onClick={() => { setMoreOpen(false); onMessageAction?.("training-card", message); }}
+                    >
+                      <ActionGlyph glyphs={GLYPH_CARD} />
+                      <span>{messageActionLabels["training-card"]}</span>
+                    </button>
                     <button
                       type="button"
                       role="menuitem"
@@ -1019,19 +1257,6 @@ function CoachMessageBubbleImpl({
                       <ActionGlyph glyphs={GLYPH_SHARE} />
                       <span>{messageActionLabels.share}</span>
                     </button>
-                    {isLatestAssistant ? (
-                      <button
-                        type="button"
-                        role="menuitem"
-                        className="message-bubble__more-item"
-                        data-message-quick-action="retry"
-                        disabled={Boolean(pendingAssistantAction)}
-                        onClick={() => { setMoreOpen(false); onMessageAction?.("retry", message); }}
-                      >
-                        <ActionGlyph glyphs={GLYPH_RETRY} />
-                        <span>{messageActionLabels.retry}</span>
-                      </button>
-                    ) : null}
                     {isLatestAssistant && primaryNextAction ? (
                       <button
                         type="button"

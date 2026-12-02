@@ -1,49 +1,165 @@
 /* ==========================================================================
-   Trainer Agent Loop Activity Strip
-   Live tool-call/tool-result pills shown above the streaming bubble.
+   Trainer Agent Loop Activity Strip — Live Multi-Step Tool Timeline
+   Crisp vertical hairline timeline, 14px status indicator (concentric halo ->
+   emerald SVG stroke-draw checkmark / crimson X), clickable target chips,
+   smooth grid-template-rows fold. Tight layout at 340px narrow sidebar.
    ========================================================================== */
 
+@keyframes trainer-timeline-step-in {
+  from {
+    opacity: 0;
+    transform: translateY(5px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes trainer-timeline-pulse {
+  0%,
+  100% {
+    transform: scale(0.84);
+    opacity: 0.72;
+  }
+  50% {
+    transform: scale(1.06);
+    opacity: 1;
+  }
+}
+
+@keyframes trainer-timeline-halo {
+  0% {
+    transform: scale(0.78);
+    opacity: 0.58;
+  }
+  75%,
+  100% {
+    transform: scale(2.15);
+    opacity: 0;
+  }
+}
+
+@keyframes trainer-check-draw {
+  from {
+    stroke-dashoffset: 16;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes trainer-stage-progress {
+  from {
+    transform: translateX(-110%);
+  }
+  to {
+    transform: translateX(240%);
+  }
+}
+
 .agent-activity-strip {
+  position: relative;
   display: flex;
-  flex-wrap: wrap;
-  align-items: flex-start;
-  gap: 5px 6px;
-  padding: var(--space-1) 0 5px var(--space-2);
-  margin: 0 0 6px;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+  min-width: 0;
+  padding: 2px 0 4px;
+  margin: 0 0 4px;
   border: 0;
-  border-inline-start: 1px solid color-mix(in srgb, var(--accent) 28%, var(--line));
-  border-radius: 0;
   background: transparent;
   font-size: var(--trainer-font-2xs);
-  line-height: 1.35;
+  line-height: 1.38;
   color: var(--fg-muted);
   box-shadow: none;
 }
 
 .agent-activity-strip__summary {
+  appearance: none;
   display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 3px 6px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
   width: 100%;
   min-width: 0;
+  min-height: 24px;
+  padding: 2px 4px 2px 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--fg-muted);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+  user-select: none;
+  transition:
+    color var(--motion-fast) var(--ease-out),
+    transform 110ms var(--ease-trainer-spring, cubic-bezier(0.22, 1, 0.36, 1));
+}
+
+.agent-activity-strip__summary:hover,
+.agent-activity-strip__summary:focus-visible {
+  color: var(--fg-0);
+}
+
+.agent-activity-strip__summary:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.agent-activity-strip__summary:active {
+  transform: scale(0.99);
+}
+
+.agent-activity-strip__lead-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1 1 auto;
 }
 
 .agent-activity-strip__lead {
   min-width: 0;
-  flex: 1 1 auto;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  color: var(--fg-0);
-  font-weight: 400;
+  color: var(--fg-1);
+  font-weight: 450;
+}
+
+.agent-activity-strip--failed .agent-activity-strip__lead {
+  color: var(--danger);
+}
+
+.agent-activity-strip__count {
+  flex: none;
+  padding: 0 5px;
+  border-radius: var(--radius-full);
+  background: color-mix(in srgb, var(--bg-2) 72%, transparent);
+  border: 1px solid color-mix(in srgb, var(--line) 56%, transparent);
+  color: var(--fg-muted);
+  font-size: 10.5px;
+  line-height: 1.5;
+}
+
+.agent-activity-strip__chevron {
+  flex: none;
+  color: color-mix(in srgb, var(--fg-muted) 80%, transparent);
+  transition: transform 220ms var(--ease-trainer-settle, cubic-bezier(0.16, 1, 0.3, 1));
+}
+
+.agent-activity-strip.is-expanded .agent-activity-strip__chevron {
+  transform: rotate(90deg);
 }
 
 .agent-activity-strip__stop-reason {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 3px var(--space-2);
+  flex: none;
+  gap: 4px;
+  padding: 1px 6px;
   border-radius: var(--radius-full);
   background: color-mix(in srgb, var(--bg-2) 54%, transparent);
   border: 1px solid color-mix(in srgb, var(--line) 46%, transparent);
@@ -52,74 +168,230 @@
   line-height: 1.3;
 }
 
+/* Smooth grid-template-rows fold for live tool steps */
+.agent-timeline__collapse {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  visibility: hidden;
+  transition:
+    grid-template-rows 220ms var(--ease-trainer-settle, cubic-bezier(0.16, 1, 0.3, 1)),
+    opacity 180ms var(--ease-trainer-exit, cubic-bezier(0.4, 0, 1, 1)),
+    visibility 0s linear 220ms;
+}
 
-/* Live stage: one icon tile + one moving rail, so a long turn reads as
-   "Trainer is retrieving / downloading / organizing / creating cards" rather
-   than an undifferentiated spinner. */
-.agent-activity-strip {
+.agent-activity-strip.is-expanded .agent-timeline__collapse {
+  grid-template-rows: 1fr;
+  opacity: 1;
+  visibility: visible;
+  transition:
+    grid-template-rows 220ms var(--ease-trainer-settle, cubic-bezier(0.16, 1, 0.3, 1)),
+    opacity 200ms var(--ease-trainer-settle, cubic-bezier(0.16, 1, 0.3, 1)),
+    visibility 0s;
+}
+
+.agent-timeline__collapse-inner {
+  overflow: hidden;
+  min-height: 0;
+}
+
+.agent-timeline__list {
   position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 3px 0 4px 6px;
+  padding: 2px 0 2px 11px;
+  list-style: none;
+  border-inline-start: 1.5px solid color-mix(in srgb, var(--line) 66%, transparent);
 }
 
-.agent-activity-strip__stage {
-  display: inline-flex;
-  flex: none;
+.agent-timeline__step {
+  display: flex;
   align-items: center;
-  justify-content: center;
-  width: 20px;
-  height: 20px;
-  border-radius: 6px;
-  background: color-mix(in srgb, var(--accent) 9%, transparent);
-  color: var(--vscode-icon-foreground, var(--accent));
+  gap: 6px;
+  min-width: 0;
+  font-size: var(--trainer-font-2xs);
+  line-height: 1.45;
+  color: var(--fg-1);
+  animation: trainer-timeline-step-in 180ms var(--ease-trainer-spring, cubic-bezier(0.22, 1, 0.36, 1)) both;
+  animation-delay: calc(min(var(--step-index, 0), 6) * 26ms);
 }
 
-.agent-activity-strip__stage--download {
-  color: var(--accent);
+.agent-timeline__step--running .agent-timeline__verb {
+  color: var(--fg-0);
 }
 
-.agent-activity-strip__stage--organize {
-  color: var(--warning);
+.agent-timeline__step--failed .agent-timeline__verb {
+  color: var(--danger);
 }
 
-.agent-activity-strip__stage--cards {
-  color: var(--success);
-}
-
-.agent-activity-strip__stage--finalize,
-.agent-activity-strip__stage--think {
+.agent-timeline__step--skipped {
   color: var(--fg-muted);
 }
 
+/* 14px refined status indicators */
+.agent-timeline__status {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  flex: none;
+}
+
+.agent-timeline__pulse {
+  position: relative;
+  display: block;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+  animation: trainer-timeline-pulse var(--motion-breathe, 2200ms) ease-in-out infinite;
+}
+
+.agent-timeline__pulse::after {
+  content: "";
+  position: absolute;
+  inset: -3px;
+  border-radius: 50%;
+  border: 1.2px solid color-mix(in srgb, var(--accent) 44%, transparent);
+  animation: trainer-timeline-halo var(--motion-breathe, 2200ms) ease-out infinite;
+}
+
+.agent-timeline__status--succeeded {
+  color: var(--success);
+}
+
+.agent-timeline__check-path {
+  stroke-dasharray: 16;
+  stroke-dashoffset: 0;
+  animation: trainer-check-draw 220ms var(--ease-trainer-spring, cubic-bezier(0.22, 1, 0.36, 1)) both;
+}
+
+.agent-timeline__status--failed {
+  color: var(--danger);
+}
+
+.agent-timeline__status--skipped {
+  color: var(--fg-muted);
+}
+
+.agent-timeline__step-body {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow: hidden;
+}
+
+.agent-timeline__verb {
+  flex: none;
+  white-space: nowrap;
+  color: var(--fg-1);
+}
+
+.agent-timeline__target {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  max-width: 100%;
+  padding: 0 5px;
+  border-radius: 4px;
+  border: 1px solid color-mix(in srgb, var(--line) 56%, transparent);
+  background: color-mix(in srgb, var(--bg-2) 66%, transparent);
+  color: var(--fg-2);
+  font-family: var(--font-mono);
+  font-size: var(--trainer-font-3xs);
+  line-height: 1.45;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.agent-timeline__target code {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: inherit;
+  font-size: inherit;
+}
+
+.agent-timeline__target--link {
+  cursor: pointer;
+  text-decoration: none;
+  transition:
+    color var(--motion-fast) var(--ease-out),
+    border-color var(--motion-fast) var(--ease-out),
+    background-color var(--motion-fast) var(--ease-out),
+    transform 100ms var(--ease-trainer-spring, cubic-bezier(0.22, 1, 0.36, 1));
+}
+
+.agent-timeline__target--link:hover,
+.agent-timeline__target--link:focus-visible {
+  color: var(--fg-0);
+  border-color: color-mix(in srgb, var(--accent) 36%, var(--line));
+  background: color-mix(in srgb, var(--accent) 9%, var(--bg-2));
+}
+
+.agent-timeline__target--link:focus-visible {
+  outline: 1.5px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+
+.agent-timeline__target--link:active {
+  transform: scale(0.97);
+}
+
+/* Subtle bottom progress hairline while any tool is actively executing */
 .agent-activity-strip__progress {
   position: absolute;
   right: 0;
   bottom: 0;
-  left: var(--space-2);
+  left: 0;
   height: 1.5px;
   overflow: hidden;
   border-radius: var(--radius-full);
-  background: color-mix(in srgb, var(--line) 45%, transparent);
+  background: color-mix(in srgb, var(--line) 38%, transparent);
 }
 
 .agent-activity-strip__progress::after {
   content: "";
   position: absolute;
   inset: 0;
-  width: 45%;
+  width: 42%;
   border-radius: inherit;
   background: linear-gradient(90deg, transparent, var(--accent), transparent);
-  animation: trainer-stage-progress 1.6s var(--ease-out) infinite;
-}
-
-@keyframes trainer-stage-progress {
-  from { transform: translateX(-110%); }
-  to { transform: translateX(240%); }
+  animation: trainer-stage-progress 1.7s var(--ease-out) infinite;
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .agent-activity-strip__summary,
+  .agent-activity-strip__chevron,
+  .agent-timeline__collapse,
+  .agent-timeline__step,
+  .agent-timeline__pulse,
+  .agent-timeline__pulse::after,
+  .agent-timeline__check-path,
+  .agent-timeline__target--link {
+    animation: none;
+    transition: none;
+  }
+
+  .agent-timeline__check-path {
+    stroke-dashoffset: 0;
+  }
+
+  .agent-timeline__pulse::after {
+    opacity: 0;
+  }
+
   .agent-activity-strip__progress::after {
     animation: none;
     width: 100%;
-    opacity: 0.55;
+    opacity: 0.48;
     background: var(--accent);
   }
 }

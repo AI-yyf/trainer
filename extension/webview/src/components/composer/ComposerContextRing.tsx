@@ -4,8 +4,11 @@ import { useShallow } from "zustand/react/shallow";
 import { resolveEffectiveTokenBudgetProfile } from "../../../../../shared/src/smartTokenBudget";
 import { useWorkbenchState } from "../../app/useWorkbenchState";
 import { appUiCopy } from "../../lib/i18n/appUiCopy";
+import { CONTEXT_RING_COPY } from "../../lib/i18n/segments/coachInlineText";
 import type { ComposerLanguage } from "../../lib/types";
 import { ComposerIconButton } from "./ComposerIconButton";
+
+const RING_CIRCUMFERENCE = 2 * Math.PI * 7;
 
 function formatTokenCount(value: number | undefined): string {
   const tokens = typeof value === "number" && Number.isFinite(value) ? Math.max(0, Math.round(value)) : 0;
@@ -72,15 +75,17 @@ export const ComposerModelSwitchButton = memo(function ComposerModelSwitchButton
   language,
   onClick,
 }: ComposerModelSwitchButtonProps) {
-  const { conversation, providerConfig, isStreaming, streamMessageId, streamBucket } = useWorkbenchState(
-    useShallow((state) => ({
-      conversation: state.data.conversation,
-      providerConfig: state.data.providerConfig,
-      isStreaming: state.streaming.isStreaming,
-      streamMessageId: state.streaming.streamMessageId,
-      streamBucket: Math.floor((state.streaming.streamedContent?.length ?? 0) / 256),
-    })),
-  );
+  const { conversation, providerConfig, latestTokenUsage, isStreaming, streamMessageId, streamBucket } =
+    useWorkbenchState(
+      useShallow((state) => ({
+        conversation: state.data.conversation,
+        providerConfig: state.data.providerConfig,
+        latestTokenUsage: state.data.latestTokenUsage,
+        isStreaming: state.streaming.isStreaming,
+        streamMessageId: state.streaming.streamMessageId,
+        streamBucket: Math.floor((state.streaming.streamedContent?.length ?? 0) / 256),
+      })),
+    );
 
   const tallyRef = useRef<TallyCache>({
     conversation: undefined,
@@ -107,6 +112,27 @@ export const ComposerModelSwitchButton = memo(function ComposerModelSwitchButton
             providerName: providerConfig.name,
           }).effectiveContextWindowTokens
         : undefined);
+
+    const realPrompt = latestTokenUsage?.promptTokens ?? 0;
+    const realTotal = latestTokenUsage?.totalTokens ?? 0;
+    const realCached = latestTokenUsage?.cachedTokens ?? 0;
+    const realCompletion = latestTokenUsage?.completionTokens ?? 0;
+    const hasRealUsage = Boolean(latestTokenUsage && (realPrompt > 0 || realTotal > 0));
+
+    if (hasRealUsage) {
+      const used = realPrompt > 0 ? realPrompt : realTotal;
+      const ratio = limit && limit > 0 ? Math.min(1, used / limit) : undefined;
+      return {
+        source: "provider" as const,
+        used,
+        cachedTokens: realCached,
+        completionTokens: realCompletion,
+        totalTokens: realTotal,
+        limit,
+        ratio,
+      };
+    }
+
     const cache = tallyRef.current;
     if (cache.conversation !== conversation) {
       let cjk = 0;
@@ -141,28 +167,60 @@ export const ComposerModelSwitchButton = memo(function ComposerModelSwitchButton
     }
     const used = Math.ceil(cache.conversationCjk + cache.streamCjk + (cache.conversationOther + cache.streamOther) / 4) + 1200;
     const ratio = limit && limit > 0 ? Math.min(1, used / limit) : undefined;
-    return { used, limit, ratio };
-  }, [conversation, providerConfig, streamMessageId, streamBucket, isStreaming]);
+    return {
+      source: "estimate" as const,
+      used,
+      cachedTokens: 0,
+      completionTokens: 0,
+      totalTokens: used,
+      limit,
+      ratio,
+    };
+  }, [conversation, providerConfig, latestTokenUsage, streamMessageId, streamBucket, isStreaming]);
 
   const tone =
     usage.ratio === undefined ? "unknown" : usage.ratio >= 0.85 ? "critical" : usage.ratio >= 0.6 ? "warn" : "ok";
 
-  const detail = usage.limit
-    ? appUiCopy(
-        language,
-        "本会话已用约 {u} 个上下文，上限约 {l}（约 {p}%）。这是按消息长度估算的近似值。",
-      )
-        .replace("{u}", formatTokenCount(usage.used))
-        .replace("{l}", formatTokenCount(usage.limit))
-        .replace("{p}", String(Math.round((usage.ratio ?? 0) * 100)))
-    : appUiCopy(
-        language,
-        "本会话已用约 {u} 个上下文（按消息长度估算）。该连接没有可靠的上下文上限，所以只显示估算值。",
-      ).replace("{u}", formatTokenCount(usage.used));
+  const ringCopy = CONTEXT_RING_COPY[language] ?? CONTEXT_RING_COPY["en-US"];
+  const detail =
+    usage.source === "provider"
+      ? [
+          usage.limit
+            ? ringCopy.realWithLimit
+                .replace("{u}", formatTokenCount(usage.used))
+                .replace("{l}", formatTokenCount(usage.limit))
+                .replace("{p}", String(Math.round((usage.ratio ?? 0) * 100)))
+            : ringCopy.realNoLimit.replace("{u}", formatTokenCount(usage.used)),
+          usage.cachedTokens > 0
+            ? ringCopy.cachedHit.replace("{c}", formatTokenCount(usage.cachedTokens))
+            : "",
+          usage.completionTokens > 0
+            ? ringCopy.outputTokens.replace("{o}", formatTokenCount(usage.completionTokens))
+            : "",
+        ]
+          .filter(Boolean)
+          .join(" · ")
+      : usage.limit
+        ? appUiCopy(
+            language,
+            "本会话已用约 {u} 个上下文，上限约 {l}（约 {p}%）。这是按消息长度估算的近似值。",
+          )
+            .replace("{u}", formatTokenCount(usage.used))
+            .replace("{l}", formatTokenCount(usage.limit))
+            .replace("{p}", String(Math.round((usage.ratio ?? 0) * 100)))
+        : appUiCopy(
+            language,
+            "本会话已用约 {u} 个上下文（按消息长度估算）。该连接没有可靠的上下文上限，所以只显示估算值。",
+          ).replace("{u}", formatTokenCount(usage.used));
 
   const title = [baseTitle, detail || (usage.used ? formatTokenCount(usage.used) : "")]
     .filter(Boolean)
     .join(" · ");
+
+  const dashOffset =
+    usage.ratio !== undefined
+      ? ((1 - Math.max(0, Math.min(1, usage.ratio))) * RING_CIRCUMFERENCE).toFixed(2)
+      : RING_CIRCUMFERENCE.toFixed(2);
 
   const icon = (
     <svg
@@ -170,11 +228,13 @@ export const ComposerModelSwitchButton = memo(function ComposerModelSwitchButton
       width="18"
       height="18"
       aria-hidden="true"
+      data-usage-source={usage.source}
       className={`composer-context-ring composer-context-ring--${tone}`}
     >
-      <circle cx="9" cy="9" r="7" fill="none" stroke="currentColor" strokeOpacity="0.32" strokeWidth="2.2" />
+      <circle cx="9" cy="9" r="7" fill="none" stroke="currentColor" strokeOpacity="0.28" strokeWidth="2.2" />
       {usage.ratio !== undefined ? (
         <circle
+          className="composer-context-ring__arc"
           cx="9"
           cy="9"
           r="7"
@@ -182,7 +242,8 @@ export const ComposerModelSwitchButton = memo(function ComposerModelSwitchButton
           stroke="currentColor"
           strokeWidth="2.2"
           strokeLinecap="round"
-          strokeDasharray={`${(usage.ratio * 43.98).toFixed(2)} 43.98`}
+          strokeDasharray={RING_CIRCUMFERENCE.toFixed(2)}
+          strokeDashoffset={dashOffset}
           transform="rotate(-90 9 9)"
         />
       ) : (

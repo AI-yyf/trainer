@@ -124,6 +124,12 @@ export function useWorkbenchHostMessageHandler(ctx: WorkbenchCtxAfterK0) {
   const applyHostMessage = useCallback(
     (message: HostMessage, isProviderActionOverride = false) => {
       hostMessageSequenceRef.current += 1;
+      // Fast-path incremental reasoning frames directly into the streaming slice
+      // without paying full message-router / resource-status inspection per token.
+      if ((message as { type: string }).type === "stream/reasoning") {
+        applyRawHostMessage(message);
+        return;
+      }
       // Reply uploads settle through their request-id acknowledgement. An
       // unrelated status (for example Trash refresh) must not enable duplicates.
       if (message.type === "operation/status" || message.type === "stream/start") {

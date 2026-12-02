@@ -170,7 +170,34 @@ export const COACH_WORKING_LABELS: Record<ComposerLanguage, string> = {
   "pt-BR": "Trabalhando",
 };
 
-export const HISTORY_COPY: Record<ComposerLanguage, Record<"title" | "newChat" | "refresh" | "search" | "untitled" | "messages" | "loading" | "error" | "empty" | "noMatches" | "current" | "today" | "yesterday" | "last7" | "earlier", string>> = {
+export const HISTORY_COPY: Record<
+  ComposerLanguage,
+  Record<
+    | "title"
+    | "newChat"
+    | "refresh"
+    | "search"
+    | "untitled"
+    | "messages"
+    | "loading"
+    | "error"
+    | "empty"
+    | "noMatches"
+    | "current"
+    | "today"
+    | "yesterday"
+    | "last7"
+    | "earlier"
+    | "rename"
+    | "renamePlaceholder"
+    | "saveRename"
+    | "cancelRename"
+    | "deleteSession"
+    | "confirmDelete"
+    | "cancelDelete",
+    string
+  >
+> = {
   "zh-CN": {
     "title": "历史会话",
     "newChat": "+ 新对话",
@@ -186,7 +213,14 @@ export const HISTORY_COPY: Record<ComposerLanguage, Record<"title" | "newChat" |
     "today": "今天",
     "yesterday": "昨天",
     "last7": "过去 7 天",
-    "earlier": "更早"
+    "earlier": "更早",
+    "rename": "重命名会话",
+    "renamePlaceholder": "输入会话标题",
+    "saveRename": "保存名称",
+    "cancelRename": "取消重命名",
+    "deleteSession": "删除会话",
+    "confirmDelete": "确认删除",
+    "cancelDelete": "取消",
   },
   "en-US": {
     "title": "Conversations",
@@ -203,7 +237,14 @@ export const HISTORY_COPY: Record<ComposerLanguage, Record<"title" | "newChat" |
     "today": "Today",
     "yesterday": "Yesterday",
     "last7": "Last 7 Days",
-    "earlier": "Earlier"
+    "earlier": "Earlier",
+    "rename": "Rename conversation",
+    "renamePlaceholder": "Conversation title",
+    "saveRename": "Save title",
+    "cancelRename": "Cancel rename",
+    "deleteSession": "Delete conversation",
+    "confirmDelete": "Delete",
+    "cancelDelete": "Cancel",
   },
   "es-ES": {
     "title": "Conversaciones",
@@ -220,7 +261,14 @@ export const HISTORY_COPY: Record<ComposerLanguage, Record<"title" | "newChat" |
     "today": "Hoy",
     "yesterday": "Ayer",
     "last7": "Últimos 7 días",
-    "earlier": "Anterior"
+    "earlier": "Anterior",
+    "rename": "Renombrar conversación",
+    "renamePlaceholder": "Título de la conversación",
+    "saveRename": "Guardar título",
+    "cancelRename": "Cancelar cambio de nombre",
+    "deleteSession": "Eliminar conversación",
+    "confirmDelete": "Eliminar",
+    "cancelDelete": "Cancelar",
   },
   "fr-FR": {
     "title": "Conversations",
@@ -237,7 +285,14 @@ export const HISTORY_COPY: Record<ComposerLanguage, Record<"title" | "newChat" |
     "today": "Aujourd’hui",
     "yesterday": "Hier",
     "last7": "7 derniers jours",
-    "earlier": "Plus anciennes"
+    "earlier": "Plus anciennes",
+    "rename": "Renommer la conversation",
+    "renamePlaceholder": "Titre de la conversation",
+    "saveRename": "Enregistrer le titre",
+    "cancelRename": "Annuler le renommage",
+    "deleteSession": "Supprimer la conversation",
+    "confirmDelete": "Supprimer",
+    "cancelDelete": "Annuler",
   },
   "de-DE": {
     "title": "Unterhaltungen",
@@ -254,7 +309,14 @@ export const HISTORY_COPY: Record<ComposerLanguage, Record<"title" | "newChat" |
     "today": "Heute",
     "yesterday": "Gestern",
     "last7": "Letzte 7 Tage",
-    "earlier": "Früher"
+    "earlier": "Früher",
+    "rename": "Unterhaltung umbenennen",
+    "renamePlaceholder": "Titel der Unterhaltung",
+    "saveRename": "Titel speichern",
+    "cancelRename": "Umbenennen abbrechen",
+    "deleteSession": "Unterhaltung löschen",
+    "confirmDelete": "Löschen",
+    "cancelDelete": "Abbrechen",
   },
   "ja-JP": {
     "title": "会話履歴",
@@ -271,7 +333,14 @@ export const HISTORY_COPY: Record<ComposerLanguage, Record<"title" | "newChat" |
     "today": "今日",
     "yesterday": "昨日",
     "last7": "過去7日間",
-    "earlier": "それ以前"
+    "earlier": "それ以前",
+    "rename": "会話名を変更",
+    "renamePlaceholder": "会話タイトル",
+    "saveRename": "タイトルを保存",
+    "cancelRename": "名前変更をキャンセル",
+    "deleteSession": "会話を削除",
+    "confirmDelete": "削除する",
+    "cancelDelete": "キャンセル",
   },
   "ko-KR": {
     "title": "대화 기록",
@@ -288,7 +357,14 @@ export const HISTORY_COPY: Record<ComposerLanguage, Record<"title" | "newChat" |
     "today": "오늘",
     "yesterday": "어제",
     "last7": "최근 7일",
-    "earlier": "이전"
+    "earlier": "이전",
+    "rename": "대화 이름 바꾸기",
+    "renamePlaceholder": "대화 제목",
+    "saveRename": "제목 저장",
+    "cancelRename": "이름 바꾸기 취소",
+    "deleteSession": "대화 삭제",
+    "confirmDelete": "삭제",
+    "cancelDelete": "취소",
   },
   "pt-BR": {
     "title": "Conversas",
@@ -305,8 +381,96 @@ export const HISTORY_COPY: Record<ComposerLanguage, Record<"title" | "newChat" |
     "today": "Hoje",
     "yesterday": "Ontem",
     "last7": "Últimos 7 dias",
-    "earlier": "Anteriores"
+    "earlier": "Anteriores",
+    "rename": "Renomear conversa",
+    "renamePlaceholder": "Título da conversa",
+    "saveRename": "Salvar título",
+    "cancelRename": "Cancelar renomeação",
+    "deleteSession": "Excluir conversa",
+    "confirmDelete": "Excluir",
+    "cancelDelete": "Cancelar",
   }
+};
+
+export const THINKING_INTENSITY_COPY: Record<
+  ComposerLanguage,
+  {
+    heading: string;
+    auto: string;
+    disabled: string;
+    low: string;
+    medium: string;
+    high: string;
+    xhigh: string;
+  }
+> = {
+  "zh-CN": { heading: "思考强度", auto: "自动", disabled: "关闭", low: "低", medium: "中", high: "高", xhigh: "极高" },
+  "en-US": { heading: "Thinking", auto: "Auto", disabled: "Off", low: "Low", medium: "Med", high: "High", xhigh: "XHigh" },
+  "es-ES": { heading: "Razonamiento", auto: "Auto", disabled: "No", low: "Bajo", medium: "Medio", high: "Alto", xhigh: "Máx" },
+  "fr-FR": { heading: "Réflexion", auto: "Auto", disabled: "Off", low: "Bas", medium: "Moyen", high: "Haut", xhigh: "Max" },
+  "de-DE": { heading: "Denktiefe", auto: "Auto", disabled: "Aus", low: "Niedrig", medium: "Mittel", high: "Hoch", xhigh: "Max" },
+  "ja-JP": { heading: "思考強度", auto: "自動", disabled: "オフ", low: "低", medium: "中", high: "高", xhigh: "最高" },
+  "ko-KR": { heading: "사고 강도", auto: "자동", disabled: "끄기", low: "낮음", medium: "보통", high: "높음", xhigh: "최고" },
+  "pt-BR": { heading: "Raciocínio", auto: "Auto", disabled: "Off", low: "Baixo", medium: "Médio", high: "Alto", xhigh: "Máx" },
+};
+
+export const CONTEXT_RING_COPY: Record<
+  ComposerLanguage,
+  {
+    realWithLimit: string;
+    realNoLimit: string;
+    cachedHit: string;
+    outputTokens: string;
+  }
+> = {
+  "zh-CN": {
+    realWithLimit: "本轮上下文 {u} / {l}（{p}%）",
+    realNoLimit: "本轮上下文 {u} tokens",
+    cachedHit: "缓存命中 {c}",
+    outputTokens: "输出 {o}",
+  },
+  "en-US": {
+    realWithLimit: "Context {u} / {l} ({p}%)",
+    realNoLimit: "Context {u} tokens",
+    cachedHit: "{c} cached",
+    outputTokens: "{o} output",
+  },
+  "es-ES": {
+    realWithLimit: "Contexto {u} / {l} ({p}%)",
+    realNoLimit: "Contexto {u} tokens",
+    cachedHit: "{c} en caché",
+    outputTokens: "{o} salida",
+  },
+  "fr-FR": {
+    realWithLimit: "Contexte {u} / {l} ({p}%)",
+    realNoLimit: "Contexte {u} tokens",
+    cachedHit: "{c} en cache",
+    outputTokens: "{o} sortie",
+  },
+  "de-DE": {
+    realWithLimit: "Kontext {u} / {l} ({p}%)",
+    realNoLimit: "Kontext {u} Tokens",
+    cachedHit: "{c} im Cache",
+    outputTokens: "{o} Ausgabe",
+  },
+  "ja-JP": {
+    realWithLimit: "コンテキスト {u} / {l}（{p}%）",
+    realNoLimit: "コンテキスト {u} トークン",
+    cachedHit: "キャッシュ {c}",
+    outputTokens: "出力 {o}",
+  },
+  "ko-KR": {
+    realWithLimit: "컨텍스트 {u} / {l} ({p}%)",
+    realNoLimit: "컨텍스트 {u} 토큰",
+    cachedHit: "캐시 {c}",
+    outputTokens: "출력 {o}",
+  },
+  "pt-BR": {
+    realWithLimit: "Contexto {u} / {l} ({p}%)",
+    realNoLimit: "Contexto {u} tokens",
+    cachedHit: "{c} em cache",
+    outputTokens: "{o} saída",
+  },
 };
 
 export const workspaceAuthoritySummaryCopy: Record<

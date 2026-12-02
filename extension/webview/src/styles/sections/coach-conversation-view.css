@@ -40,7 +40,12 @@
   margin-bottom: 2px;
 }
 
+.coach-conversation-view {
+  position: relative;
+}
+
 .coach-conversation-view--quiet-surface {
+  position: relative;
   padding: 0;
   margin-bottom: 0;
   border: none;
@@ -125,6 +130,39 @@
    Narrow sidebar (320px): the row wraps, the icon group itself never does —
    the revealed next-action bar moves to its own line instead of squeezing or
    overflowing the icons. */
+@keyframes coach-tools-glide-in {
+  from {
+    opacity: 0;
+    transform: translateY(3px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes coach-more-pop-down {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes coach-more-pop-up {
+  from {
+    opacity: 0;
+    transform: translateY(5px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
 .coach-conversation-view .message-bubble__tools {
   display: flex;
   flex-wrap: wrap;
@@ -132,6 +170,7 @@
   gap: var(--space-1);
   margin-top: 2px;
   min-width: 0;
+  animation: coach-tools-glide-in 160ms var(--ease-trainer-spring, cubic-bezier(0.22, 1, 0.36, 1)) both;
 }
 
 @media (hover: hover) {
@@ -303,12 +342,16 @@
   border: 1px solid color-mix(in srgb, var(--line) 82%, transparent);
   border-radius: var(--radius-md);
   background: var(--bg-0);
-  box-shadow: 0 8px 20px color-mix(in srgb, var(--bg-0) 44%, transparent);
+  box-shadow: var(--shadow-md, 0 8px 20px color-mix(in srgb, var(--bg-0) 44%, transparent));
+  transform-origin: top left;
+  animation: coach-more-pop-down 160ms var(--ease-trainer-spring, cubic-bezier(0.22, 1, 0.36, 1)) both;
 }
 
 .coach-conversation-view .message-bubble__more-menu[data-menu-placement="above"] {
   top: auto;
   bottom: calc(100% + 4px);
+  transform-origin: bottom left;
+  animation: coach-more-pop-up 160ms var(--ease-trainer-spring, cubic-bezier(0.22, 1, 0.36, 1)) both;
 }
 
 .coach-conversation-view .message-bubble__more-item {
@@ -563,4 +606,83 @@
 .coach-conversation-view__list {
   scrollbar-width: thin;
   scrollbar-color: color-mix(in srgb, var(--line) 60%, transparent) transparent;
+}
+
+/* Floating Jump-to-Bottom FAB: translucent glass pill rising above composer */
+.coach-scroll-fab {
+  position: absolute;
+  left: 50%;
+  bottom: 12px;
+  z-index: 18;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--line) 86%, transparent);
+  background: color-mix(in srgb, var(--bg-1) 82%, transparent);
+  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
+  color: var(--fg-1);
+  box-shadow: var(--shadow-soft);
+  cursor: pointer;
+  opacity: 0;
+  pointer-events: none;
+  transform: translateX(-50%) translateY(10px) scale(0.92);
+  transition:
+    opacity 130ms var(--ease-trainer-exit, cubic-bezier(0.4, 0, 1, 1)),
+    transform 130ms var(--ease-trainer-exit, cubic-bezier(0.4, 0, 1, 1)),
+    background-color var(--motion-fast) var(--ease-out),
+    border-color var(--motion-fast) var(--ease-out),
+    color var(--motion-fast) var(--ease-out);
+}
+
+.coach-scroll-fab.is-visible {
+  opacity: 1;
+  pointer-events: auto;
+  transform: translateX(-50%) translateY(0) scale(1);
+  transition:
+    opacity 180ms var(--ease-trainer-spring, cubic-bezier(0.22, 1, 0.36, 1)),
+    transform 180ms var(--ease-trainer-spring, cubic-bezier(0.22, 1, 0.36, 1)),
+    background-color var(--motion-fast) var(--ease-out),
+    border-color var(--motion-fast) var(--ease-out),
+    color var(--motion-fast) var(--ease-out);
+}
+
+.coach-scroll-fab.is-visible:hover {
+  background: color-mix(in srgb, var(--bg-2) 92%, var(--bg-0));
+  border-color: color-mix(in srgb, var(--fg-0) 24%, var(--line));
+  color: var(--fg-0);
+  transform: translateX(-50%) translateY(-1px) scale(1.03);
+}
+
+.coach-scroll-fab:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.coach-scroll-fab.is-visible:active {
+  transform: translateX(-50%) translateY(0) scale(0.95);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .coach-conversation-view .message-bubble__tools,
+  .coach-conversation-view .message-bubble__more-menu,
+  .coach-conversation-view .message-bubble__more-menu[data-menu-placement="above"],
+  .coach-scroll-fab,
+  .coach-scroll-fab.is-visible {
+    animation: none;
+    transition: none;
+  }
+
+  .coach-scroll-fab {
+    transform: translateX(-50%);
+  }
+
+  .coach-scroll-fab.is-visible:hover,
+  .coach-scroll-fab.is-visible:active {
+    transform: translateX(-50%);
+  }
 }

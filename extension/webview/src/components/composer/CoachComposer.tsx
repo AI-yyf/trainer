@@ -565,11 +565,6 @@ export const CoachComposer = memo(function CoachComposer({
   const hasContextChips = Boolean(contextChips && contextChips.length > 0);
   const hasPageContext = Boolean(pageContextCapsule && (pageContextCapsule.selection || pageContextCapsule.pageTitle));
 
-  const handleClear = useCallback(() => {
-    onChange("");
-    textareaRef.current?.focus();
-  }, [onChange]);
-
   const focusModeOption = useCallback((index: number) => {
     modeOptionRefs.current[index]?.focus();
   }, []);
@@ -1418,18 +1413,6 @@ export const CoachComposer = memo(function CoachComposer({
             </div>
           ) : null}
 
-          {value && !disabled && (
-            <button
-              type="button"
-              className="composer__clear-btn"
-              onClick={handleClear}
-              aria-label={localizedCopy.clear}
-              title={localizedCopy.clear}
-            >
-              <CloseIcon size={16} />
-            </button>
-          )}
-
           {showToolbarDivider ? <span className="composer__toolbar-divider" aria-hidden="true" /> : null}
 
           <div className="composer__send-wrap">
@@ -1437,11 +1420,24 @@ export const CoachComposer = memo(function CoachComposer({
               <button
                 aria-label={queueButtonCopy.ariaLabel}
                 title={queueButtonCopy.title}
-                className="composer__queue-btn button button--ghost button--compact"
+                className="composer__queue-btn"
                 onClick={onQueueSubmit}
                 type="button"
               >
-                <SendIcon size={14} />
+                <svg
+                  viewBox="0 0 16 16"
+                  width="14"
+                  height="14"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.5"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M2.5 4.5h7.5M2.5 8h5.5M2.5 11.5h4.5" />
+                  <path d="M11.5 7.5v5M9.5 10.5l2 2 2-2" />
+                </svg>
               </button>
             ) : null}
             {canSteerWhileBusy ? (
@@ -1450,11 +1446,24 @@ export const CoachComposer = memo(function CoachComposer({
                   <button
                     aria-label={queueButtonCopy.ariaLabel}
                     title={queueButtonCopy.title}
-                    className="composer__queue-btn button button--ghost button--compact"
+                    className="composer__queue-btn"
                     onClick={onQueueSubmit}
                     type="button"
                   >
-                    <span>+</span>
+                    <svg
+                      viewBox="0 0 16 16"
+                      width="14"
+                      height="14"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="1.5"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      aria-hidden="true"
+                    >
+                      <path d="M2.5 4.5h7.5M2.5 8h5.5M2.5 11.5h4.5" />
+                      <path d="M11.5 7.5v5M9.5 10.5l2 2 2-2" />
+                    </svg>
                   </button>
                 ) : null}
                 <button
