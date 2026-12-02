@@ -5,11 +5,127 @@ import { resolveEffectiveTokenBudgetProfile } from './smartTokenBudget';
 type ProviderThinkingMode = 'disabled' | 'enabled' | 'auto';
 type ProviderThinkingBudget = number | 'auto';
 
+export const PROVIDER_THINKING_EFFORT_LEVELS = ['low', 'medium', 'high', 'xhigh'] as const;
+export type ProviderThinkingEffort = (typeof PROVIDER_THINKING_EFFORT_LEVELS)[number];
+export type ProviderThinkingPreset = 'auto' | 'disabled' | ProviderThinkingEffort;
+
+export const PROVIDER_THINKING_EFFORT_BUDGET_TOKENS: Readonly<
+  Record<ProviderThinkingEffort, number>
+> = {
+  low: 2048,
+  medium: 8192,
+  high: 24576,
+  xhigh: 49152,
+};
+
 /** Protocol-neutral thinking intent stored in a profile. */
 export interface ProviderThinkingConfig {
   mode: ProviderThinkingMode;
   budgetTokens?: ProviderThinkingBudget;
-  reasoningEffort?: 'low' | 'medium' | 'high';
+  reasoningEffort?: ProviderThinkingEffort;
+}
+
+function normalizeThinkingEffort(value: unknown): ProviderThinkingEffort | undefined {
+  if (typeof value !== 'string') return undefined;
+  const normalized = value.trim().toLowerCase();
+  if (
+    normalized === 'low' ||
+    normalized === 'medium' ||
+    normalized === 'high' ||
+    normalized === 'xhigh'
+  ) {
+    return normalized;
+  }
+  if (normalized === 'extra_high' || normalized === 'extra-high') {
+    return 'xhigh';
+  }
+  return undefined;
+}
+
+export function thinkingProtocolUsesBudget(
+  protocol?: ProviderProtocol | string,
+): boolean {
+  const normalized = normalizeProviderProtocol(protocol);
+  return normalized === 'anthropic_messages' || normalized === 'gemini_generate_content';
+}
+
+export function thinkingBudgetForPreset(
+  effort: ProviderThinkingEffort,
+  budgetMax?: number,
+): number {
+  const base = PROVIDER_THINKING_EFFORT_BUDGET_TOKENS[effort];
+  if (typeof budgetMax === 'number' && Number.isFinite(budgetMax) && budgetMax > 0) {
+    return Math.max(1, Math.min(base, Math.floor(budgetMax)));
+  }
+  return base;
+}
+
+function nearestThinkingEffortForBudget(
+  budgetTokens: number,
+  budgetMax?: number,
+): ProviderThinkingEffort {
+  let best: ProviderThinkingEffort = 'medium';
+  let bestDiff = Number.POSITIVE_INFINITY;
+  for (const level of PROVIDER_THINKING_EFFORT_LEVELS) {
+    const target = thinkingBudgetForPreset(level, budgetMax);
+    const diff = Math.abs(budgetTokens - target);
+    if (diff < bestDiff) {
+      bestDiff = diff;
+      best = level;
+    }
+  }
+  return best;
+}
+
+export function resolveThinkingPreset(
+  config: ProviderThinkingConfig | undefined,
+  protocol?: ProviderProtocol | string,
+  budgetMax?: number,
+): ProviderThinkingPreset {
+  if (!config || config.mode === 'auto') {
+    return 'auto';
+  }
+  if (config.mode === 'disabled') {
+    return 'disabled';
+  }
+  if (thinkingProtocolUsesBudget(protocol)) {
+    if (typeof config.budgetTokens === 'number' && config.budgetTokens > 0) {
+      return nearestThinkingEffortForBudget(config.budgetTokens, budgetMax);
+    }
+    const effort = normalizeThinkingEffort(config.reasoningEffort);
+    return effort ?? 'medium';
+  }
+  const effort = normalizeThinkingEffort(config.reasoningEffort);
+  if (effort) {
+    return effort;
+  }
+  if (typeof config.budgetTokens === 'number' && config.budgetTokens > 0) {
+    return nearestThinkingEffortForBudget(config.budgetTokens, budgetMax);
+  }
+  return 'medium';
+}
+
+export function buildThinkingConfigForPreset(
+  preset: ProviderThinkingPreset,
+  protocol?: ProviderProtocol | string,
+  budgetMax?: number,
+): ProviderThinkingConfig {
+  if (preset === 'auto') {
+    return { mode: 'auto' };
+  }
+  if (preset === 'disabled') {
+    return { mode: 'disabled' };
+  }
+  if (thinkingProtocolUsesBudget(protocol)) {
+    return {
+      mode: 'enabled',
+      budgetTokens: thinkingBudgetForPreset(preset, budgetMax),
+    };
+  }
+  return {
+    mode: 'enabled',
+    reasoningEffort: preset,
+  };
 }
 
 /** Normalize the protocol-neutral persisted shape from camelCase/snake_case inputs. */
@@ -36,8 +152,8 @@ export function normalizeProviderThinkingConfig(
     normalized = { mode: flatMode };
     const budget = positiveBudget(input.budgetTokens);
     if (budget) normalized.budgetTokens = budget;
-    const effort = input.reasoningEffort;
-    if (effort === 'low' || effort === 'medium' || effort === 'high') {
+    const effort = normalizeThinkingEffort(input.reasoningEffort);
+    if (effort) {
       normalized.reasoningEffort = effort;
     }
   } else {
@@ -47,6 +163,13 @@ export function normalizeProviderThinkingConfig(
   normalized = { ...normalized };
   const normalizedProtocol = normalizeProviderProtocol(protocol);
   if (normalizedProtocol === 'anthropic_messages' || normalizedProtocol === 'gemini_generate_content') {
+    if (
+      normalized.mode === 'enabled' &&
+      typeof normalized.budgetTokens !== 'number' &&
+      normalized.reasoningEffort
+    ) {
+      normalized.budgetTokens = thinkingBudgetForPreset(normalized.reasoningEffort);
+    }
     delete normalized.reasoningEffort;
   } else if (normalizedProtocol === 'openai_responses') {
     delete normalized.budgetTokens;
@@ -186,7 +309,7 @@ interface ProviderThinkingDescriptor {
   protocol: ProviderProtocol;
   kind: 'reasoning_effort' | 'thinking_budget' | 'gemini_thinking';
   config: ProviderThinkingConfig;
-  effortOptions?: readonly ('low' | 'medium' | 'high')[];
+  effortOptions?: readonly ProviderThinkingEffort[];
   budgetMin?: number;
   budgetMax?: number;
   nativeModelFamily?: 'deepseek' | 'qwen' | 'kimi' | 'glm' | 'mistral';
@@ -252,7 +375,7 @@ function readConfig(input: Record<string, unknown>): { config?: ProviderThinking
             ? 'enabled'
             : undefined
         : undefined;
-  const reasoningEffort = effort === 'low' || effort === 'medium' || effort === 'high' ? effort : undefined;
+  const reasoningEffort = normalizeThinkingEffort(effort);
   const hadLegacy = hasOwn(input, 'thinkingBudget') || hasOwn(input, 'thinking_budget') ||
     hasOwn(input, 'reasoningEffort') || hasOwn(input, 'reasoning_effort') || Boolean(old) ||
     Boolean(geminiThinking);
@@ -333,17 +456,29 @@ function emitThinking(target: Record<string, unknown>, protocol: ProviderProtoco
     // wire `reasoning` object — nesting it here would never reach the request.
     target.reasoning_effort = config.reasoningEffort ?? 'medium';
   } else if (protocol === 'anthropic_messages') {
+    const resolvedBudget =
+      typeof budget === 'number'
+        ? budget
+        : config.reasoningEffort
+          ? thinkingBudgetForPreset(config.reasoningEffort)
+          : ANTHROPIC_DEFAULT_THINKING_BUDGET;
     target.thinking = {
       type: 'enabled',
-      budget_tokens: typeof budget === 'number' ? budget : ANTHROPIC_DEFAULT_THINKING_BUDGET,
+      budget_tokens: resolvedBudget,
     };
   } else if (protocol === 'gemini_generate_content') {
     // Gemini consumes thinking config inside generationConfig; a top-level
     // thinkingConfig key is dropped by the send path.
+    const resolvedBudget =
+      typeof budget === 'number'
+        ? budget
+        : config.reasoningEffort
+          ? thinkingBudgetForPreset(config.reasoningEffort)
+          : undefined;
     const generation = record(target.generationConfig) ?? {};
     generation.thinkingConfig = {
       includeThoughts: true,
-      ...(typeof budget === 'number' ? { thinkingBudget: budget } : {}),
+      ...(typeof resolvedBudget === 'number' ? { thinkingBudget: resolvedBudget } : {}),
     };
     target.generationConfig = generation;
   } else if (protocol === 'openai_chat_completions' || protocol === 'openai_chat_completions_compatible') {
@@ -448,7 +583,7 @@ export function describeProviderThinking(
   const protocol = normalizeProviderProtocol(context.protocol);
   if (!protocol || !normalized.config || normalized.reason === 'unknown_model' || normalized.reason === 'unsupported_protocol') return undefined;
   if (protocol === 'openai_responses') {
-    return { protocol, kind: 'reasoning_effort', config: normalized.config, effortOptions: ['low', 'medium', 'high'], advanced: true };
+    return { protocol, kind: 'reasoning_effort', config: normalized.config, effortOptions: [...PROVIDER_THINKING_EFFORT_LEVELS], advanced: true };
   }
   if (protocol === 'anthropic_messages') {
     return { protocol, kind: 'thinking_budget', config: normalized.config, budgetMin: 1, budgetMax: resolvedSmartThinkingCap(context, 262_144), advanced: true };
@@ -457,7 +592,7 @@ export function describeProviderThinking(
     return { protocol, kind: 'gemini_thinking', config: normalized.config, budgetMin: 1, budgetMax: resolvedSmartThinkingCap(context, 65_536), advanced: true };
   }
   if (protocol === 'openai_chat_completions' || protocol === 'openai_chat_completions_compatible') {
-    return { protocol, kind: 'reasoning_effort', config: normalized.config, effortOptions: ['low', 'medium', 'high'], budgetMin: 1, budgetMax: resolvedSmartThinkingCap(context, 262_144), advanced: true };
+    return { protocol, kind: 'reasoning_effort', config: normalized.config, effortOptions: [...PROVIDER_THINKING_EFFORT_LEVELS], budgetMin: 1, budgetMax: resolvedSmartThinkingCap(context, 262_144), advanced: true };
   }
   return undefined;
 }

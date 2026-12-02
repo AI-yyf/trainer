@@ -10,7 +10,8 @@ import { mergeMemorySummarySnapshot, mergeSessionMessageSnapshot } from "../../c
 import { getRuntimeWorkspaceContext, getRuntimeWorkspaceId } from "../workspaceContext";
 import { providerBaseUrlIsLocalService } from "../../../../shared/src/providerStatus";
 import { buildWorkspaceFileSnapshot, noteRequestedWorkspaceFileToolResult, noteRequestedWorkspaceFilesFromSessionResponse } from "../../core/workspaceFileSnapshot";
-import { createEmptyTrainerStreamingState, normalizeTrainerStreamingState, upsertTrainerToolActivity } from "../../../../shared/src/protocol";
+import { createEmptyTrainerStreamingState, normalizeTrainerStreamingState, normalizeTurnMemoryUpdates, upsertTrainerToolActivity } from "../../../../shared/src/protocol";
+import { normalizeLatestTokenUsage } from "../../../../shared/src/snapshotMapper";
 import { mapStreamStatusToReliabilityPhase } from "../../../../shared/src/operationReliabilityGovernance";
 import type { ComposerLanguage } from "../../../../shared/src/types";
 import { sanitizeErrorSurfaceText, sanitizeHostToolResult } from "../../../../shared/src/errorSurfaceSanitizer";
@@ -335,10 +336,19 @@ export async function sendStreamMessageCommand(
   let streamedVisibleText = '';
   let lastChunkFlushAt = 0;
   let pendingFlushTimer: ReturnType<typeof setTimeout> | undefined;
+  let pendingReasoningText = '';
+  let lastReasoningFlushAt = 0;
+  let pendingReasoningFlushTimer: ReturnType<typeof setTimeout> | undefined;
+  let reasoningStartedAt: number | undefined;
+  let lastReasoningDurationMs: number | undefined;
   const clearPendingFlushTimer = (): void => {
     if (pendingFlushTimer !== undefined) {
       clearTimeout(pendingFlushTimer);
       pendingFlushTimer = undefined;
+    }
+    if (pendingReasoningFlushTimer !== undefined) {
+      clearTimeout(pendingReasoningFlushTimer);
+      pendingReasoningFlushTimer = undefined;
     }
   };
   try {
@@ -482,13 +492,68 @@ export async function sendStreamMessageCommand(
     const streamStartedAt = Date.now();
     let firstTokenRecorded = false;
 
+    const flushReasoningFrame = async (force = false): Promise<void> => {
+      if (!pendingReasoningText) {
+        if (pendingReasoningFlushTimer !== undefined) {
+          clearTimeout(pendingReasoningFlushTimer);
+          pendingReasoningFlushTimer = undefined;
+        }
+        return;
+      }
+      const now = Date.now();
+      const elapsed = now - lastReasoningFlushAt;
+      if (!force && elapsed < CHUNK_COALESCE_WINDOW_MS) {
+        if (pendingReasoningFlushTimer === undefined) {
+          pendingReasoningFlushTimer = setTimeout(() => {
+            pendingReasoningFlushTimer = undefined;
+            void flushReasoningFrame(true);
+          }, CHUNK_COALESCE_WINDOW_MS - elapsed);
+        }
+        return;
+      }
+      if (pendingReasoningFlushTimer !== undefined) {
+        clearTimeout(pendingReasoningFlushTimer);
+        pendingReasoningFlushTimer = undefined;
+      }
+      const frame = pendingReasoningText;
+      pendingReasoningText = '';
+      lastReasoningFlushAt = now;
+      const durationMs =
+        lastReasoningDurationMs ??
+        (reasoningStartedAt !== undefined ? Math.max(0, now - reasoningStartedAt) : undefined);
+      if (!activeCoachStream || !isCurrentCoachStream(context, activeCoachStream)) {
+        return;
+      }
+      await updateStreamingState(context, (state) => ({
+        ...state,
+        isStreaming: true,
+        streamedReasoning: (state.streamedReasoning ?? '') + frame,
+        ...(durationMs !== undefined ? { reasoningDurationMs: durationMs } : {}),
+        liveStageKind: 'reason',
+      }));
+      if (!activeCoachStream || !isCurrentCoachStream(context, activeCoachStream)) {
+        return;
+      }
+      await context.workbench.postMessage({
+        type: 'stream/reasoning',
+        payload: {
+          messageId,
+          delta: frame,
+          ...(durationMs !== undefined ? { durationMs } : {}),
+        },
+      });
+    };
+
     // Coalesce token deltas into ~66ms frames so the webview receives one
     // postMessage (and the host persists streaming state once) per frame
     // instead of per token. A trailing timer guarantees chunks emitted right
     // before a pause or tool call are never stranded until the next token.
     const flushChunkFrame = async (force = false): Promise<void> => {
       if (!pendingChunkText) {
-        clearPendingFlushTimer();
+        if (pendingFlushTimer !== undefined) {
+          clearTimeout(pendingFlushTimer);
+          pendingFlushTimer = undefined;
+        }
         return;
       }
       const now = Date.now();
@@ -502,7 +567,14 @@ export async function sendStreamMessageCommand(
         }
         return;
       }
-      clearPendingFlushTimer();
+      if (pendingFlushTimer !== undefined) {
+        clearTimeout(pendingFlushTimer);
+        pendingFlushTimer = undefined;
+      }
+      if (reasoningStartedAt !== undefined && lastReasoningDurationMs === undefined) {
+        lastReasoningDurationMs = Math.max(0, now - reasoningStartedAt);
+      }
+      await flushReasoningFrame(true);
       const frame = pendingChunkText;
       pendingChunkText = '';
       streamedVisibleText += frame;
@@ -552,16 +624,71 @@ export async function sendStreamMessageCommand(
         };
       }
 
+      if (event.event === 'reasoning_delta') {
+        const parsed = parseSseJson(event);
+        const delta =
+          typeof parsed?.delta === 'string'
+            ? parsed.delta
+            : typeof parsed?.chunk === 'string'
+              ? parsed.chunk
+              : typeof parsed?.text === 'string'
+                ? parsed.text
+                : undefined;
+        if (typeof parsed?.duration_ms === 'number' && Number.isFinite(parsed.duration_ms) && parsed.duration_ms >= 0) {
+          lastReasoningDurationMs = Math.round(parsed.duration_ms);
+        } else if (typeof parsed?.durationMs === 'number' && Number.isFinite(parsed.durationMs) && parsed.durationMs >= 0) {
+          lastReasoningDurationMs = Math.round(parsed.durationMs);
+        }
+        if (delta) {
+          if (reasoningStartedAt === undefined) {
+            reasoningStartedAt = Date.now();
+          }
+          pendingReasoningText += delta;
+          await flushReasoningFrame();
+        }
+        continue;
+      }
+
       if (event.event === 'complete') {
+        await flushReasoningFrame(true);
         const completion = parseSseJson(event);
         const response = completion?.response;
         if (!completion || !response || typeof response !== 'object' || Array.isArray(response)) {
           throw new Error('SSE stream ended without a valid completion response.');
         }
         sawCompletion = true;
-        completionMeta = extractStreamAgentCompletion(response);
+        const rawCompleteUsage = normalizeLatestTokenUsage(
+          completion.latest_token_usage ?? completion.latestTokenUsage ?? completion.usage,
+        );
+        const rawCompleteMemoryUpdates = normalizeTurnMemoryUpdates(
+          completion.memory_updates ?? completion.memoryUpdates,
+        );
+        const rawCompleteReasoningDuration =
+          typeof completion.reasoning_duration_ms === 'number' && Number.isFinite(completion.reasoning_duration_ms) && completion.reasoning_duration_ms >= 0
+            ? Math.round(completion.reasoning_duration_ms)
+            : typeof completion.reasoningDurationMs === 'number' && Number.isFinite(completion.reasoningDurationMs) && completion.reasoningDurationMs >= 0
+              ? Math.round(completion.reasoningDurationMs)
+              : undefined;
+        const extractedMeta = extractStreamAgentCompletion(response);
+        const mergedLatestTokenUsage = rawCompleteUsage ?? extractedMeta.latestTokenUsage;
+        const mergedMemoryUpdates = rawCompleteMemoryUpdates ?? extractedMeta.memoryUpdates;
+        const mergedReasoningDurationMs =
+          rawCompleteReasoningDuration ??
+          extractedMeta.reasoningDurationMs ??
+          lastReasoningDurationMs ??
+          (reasoningStartedAt !== undefined ? Math.max(0, Date.now() - reasoningStartedAt) : undefined);
+        completionMeta = {
+          ...extractedMeta,
+          ...(mergedLatestTokenUsage ? { latestTokenUsage: mergedLatestTokenUsage } : {}),
+          ...(mergedMemoryUpdates ? { memoryUpdates: mergedMemoryUpdates } : {}),
+          ...(mergedReasoningDurationMs !== undefined
+            ? { reasoningDurationMs: mergedReasoningDurationMs }
+            : {}),
+        };
         if (typeof completion?.tokens === 'number') {
           totalTokens = completion.tokens;
+        } else if (mergedLatestTokenUsage?.totalTokens) {
+          totalTokens = mergedLatestTokenUsage.totalTokens;
         }
 
         if (!activeCoachStream || !isCurrentCoachStream(context, activeCoachStream)) {
@@ -629,6 +756,17 @@ export async function sendStreamMessageCommand(
           getRuntimeWorkspaceId(context),
           streamedVisibleText,
         );
+        const finalLatestTokenUsage =
+          completionMeta.latestTokenUsage ?? patch.latestTokenUsage;
+        if (finalLatestTokenUsage) {
+          completionMeta = {
+            ...completionMeta,
+            latestTokenUsage: finalLatestTokenUsage,
+          };
+          if (!patch.latestTokenUsage) {
+            patch.latestTokenUsage = finalLatestTokenUsage;
+          }
+        }
         await context.setSessionId(sessionId ?? context.getSessionId());
         if (!activeCoachStream || !isCurrentCoachStream(context, activeCoachStream)) {
           return {
@@ -673,6 +811,7 @@ export async function sendStreamMessageCommand(
       }
 
       if (event.event === 'tool_call') {
+        await flushReasoningFrame(true);
         await flushChunkFrame(true);
         const parsed = parseSseJson(event);
         if (parsed) {
@@ -711,6 +850,7 @@ export async function sendStreamMessageCommand(
       }
 
       if (event.event === 'tool_result') {
+        await flushReasoningFrame(true);
         await flushChunkFrame(true);
         const parsed = parseSseJson(event);
         if (parsed) {
@@ -759,6 +899,7 @@ export async function sendStreamMessageCommand(
       }
 
       if (event.event === 'step') {
+        await flushReasoningFrame(true);
         await flushChunkFrame(true);
         const parsed = parseSseJson(event);
         if (parsed) {
@@ -872,6 +1013,29 @@ export async function sendStreamMessageCommand(
       }
 
       const parsed = parseSseJson(event);
+      if (parsed?.type === 'reasoning_delta') {
+        const delta =
+          typeof parsed.delta === 'string'
+            ? parsed.delta
+            : typeof parsed.chunk === 'string'
+              ? parsed.chunk
+              : typeof parsed.text === 'string'
+                ? parsed.text
+                : undefined;
+        if (typeof parsed.duration_ms === 'number' && Number.isFinite(parsed.duration_ms) && parsed.duration_ms >= 0) {
+          lastReasoningDurationMs = Math.round(parsed.duration_ms);
+        } else if (typeof parsed.durationMs === 'number' && Number.isFinite(parsed.durationMs) && parsed.durationMs >= 0) {
+          lastReasoningDurationMs = Math.round(parsed.durationMs);
+        }
+        if (delta) {
+          if (reasoningStartedAt === undefined) {
+            reasoningStartedAt = Date.now();
+          }
+          pendingReasoningText += delta;
+          await flushReasoningFrame();
+        }
+        continue;
+      }
       const chunkText = typeof parsed?.chunk === 'string' ? parsed.chunk : undefined;
       if (chunkText !== undefined) {
         if (chunkText) {
@@ -889,6 +1053,7 @@ export async function sendStreamMessageCommand(
     }
 
     clearPendingFlushTimer();
+    await flushReasoningFrame(true);
     await flushChunkFrame(true);
     context.outputChannel?.appendLine(
       `[stream] ${requestPath} loop-ended message=${messageId} complete=${sawCompletion} response=${completionResponse !== undefined}`,
@@ -914,6 +1079,9 @@ export async function sendStreamMessageCommand(
       ...state,
       isStreaming: false,
       streamError: undefined,
+      ...(completionMeta.reasoningDurationMs !== undefined
+        ? { reasoningDurationMs: completionMeta.reasoningDurationMs }
+        : {}),
       completionSummary: completionMeta.summary,
       completionNextStep: completionMeta.nextStep,
       completionStopReason: completionMeta.stopReason,
@@ -975,6 +1143,15 @@ export async function sendStreamMessageCommand(
         nextStepRequiresConfirmation: completionMeta.nextStepRequiresConfirmation,
         reliabilityPhase: reliability.phase,
         reliabilityOutcome: reliability.outcome,
+        ...(completionMeta.latestTokenUsage
+          ? { latestTokenUsage: completionMeta.latestTokenUsage }
+          : {}),
+        ...(completionMeta.memoryUpdates
+          ? { memoryUpdates: completionMeta.memoryUpdates }
+          : {}),
+        ...(completionMeta.reasoningDurationMs !== undefined
+          ? { reasoningDurationMs: completionMeta.reasoningDurationMs }
+          : {}),
       },
     });
     await context.workbench.syncState();

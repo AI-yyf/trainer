@@ -1,4 +1,4 @@
-import type { AffectState, BootstrapData, CapabilityFlags, CoachAnswerMode, CoachDefaults, CoachingAdaptationProfile, CoachingState, CoachMemoryScope, CoachTurnSummary, ComposerLanguage, ConversationArtifact, ConversationMessage, EvaluationCheck, EvaluationReport, EvidenceItem, FirstLookSummary, GlobalPlan, GlobalPlanProjectLink, GlobalUserProfile, GoalActivity, GoalSession, ImplementationGuide, LearnerState, LearningPlan, LiveContext, ManagedDataFolder, MemorySnapshot, NextStepHint, PersonalMemoryItem, PersonalMemoryKind, PersonalMemoryProvenance, PersonalMemorySearchHit, PersonalMemoryStatus, PlanChangeCandidate, PlanRuntimeStatus, PlanStage, PrincipleNote, ProjectAdaptationGuide, ProjectIdea, ProjectProfileOverride, ProjectSourceSuggestion, ProviderCapabilityEvidence, ProviderCapabilityVerificationState, ProviderConfig, ProviderConfigView, ProviderCredentialMode, ProviderLastTestResult, ProviderModelTokenLimit, ProviderProtocol, ProviderRequestDefaults, ProviderSummary, ProviderTaskBinding, RelationshipMaturityTier, RemoteWorkspaceType, ResearchCitationPin, ResourceCaptureReceipt, ResourceDetailRecord, ResourceRecord, ResourceSearchMode, ResourceTrainingHandoffResult, ResourceVersionCheckResult, ReviewCadence, ReviewQueueItem, ReviewReminderMode, SandboxPreview, SandboxState, StageMaterialItem, SubPlan, SuggestedAction, TaskSpec, TeachingDecision, TeachingStyle, TheoryDrillQuestion, ToneDecision, TopicThreadState, TrainerCustomSkill, TrainerProjectListEntry, TrainerProjectsList, TrainerStreamingState, TrainerWorkspaceAdmission, TrainerWorkspaceReconciliation, TrainingCardType, TrainingLearningFamily, UserIdentityFileInfo, UserIdentityFilesSnapshot, UserProfile, UserRelationshipMaturity, WorkingSetMode, WorkspaceAuthority, WorkspaceMemoryToggles, WorkspaceUnderstandingSnapshot } from '../../../shared/src/models';
+import type { AffectState, BootstrapData, CapabilityFlags, CoachAnswerMode, CoachDefaults, CoachingAdaptationProfile, CoachingState, CoachMemoryScope, CoachTurnSummary, ComposerLanguage, ConversationArtifact, ConversationMessage, EvaluationCheck, EvaluationReport, EvidenceItem, FirstLookSummary, GlobalPlan, GlobalPlanProjectLink, GlobalUserProfile, GoalActivity, GoalSession, ImplementationGuide, LatestTokenUsage, LearnerState, LearningPlan, LiveContext, ManagedDataFolder, MemorySnapshot, NextStepHint, PersonalMemoryItem, PersonalMemoryKind, PersonalMemoryProvenance, PersonalMemorySearchHit, PersonalMemoryStatus, PlanChangeCandidate, PlanRuntimeStatus, PlanStage, PrincipleNote, ProjectAdaptationGuide, ProjectIdea, ProjectProfileOverride, ProjectSourceSuggestion, ProviderCapabilityEvidence, ProviderCapabilityVerificationState, ProviderConfig, ProviderConfigView, ProviderCredentialMode, ProviderLastTestResult, ProviderModelTokenLimit, ProviderProtocol, ProviderRequestDefaults, ProviderSummary, ProviderTaskBinding, RelationshipMaturityTier, RemoteWorkspaceType, ResearchCitationPin, ResourceCaptureReceipt, ResourceDetailRecord, ResourceRecord, ResourceSearchMode, ResourceTrainingHandoffResult, ResourceVersionCheckResult, ReviewCadence, ReviewQueueItem, ReviewReminderMode, SandboxPreview, SandboxState, StageMaterialItem, SubPlan, SuggestedAction, TaskSpec, TeachingDecision, TeachingStyle, TheoryDrillQuestion, ToneDecision, TopicThreadState, TrainerCustomSkill, TrainerProjectListEntry, TrainerProjectsList, TrainerStreamingState, TrainerWorkspaceAdmission, TrainerWorkspaceReconciliation, TrainingCardType, TrainingLearningFamily, TurnMemoryUpdate, UserIdentityFileInfo, UserIdentityFilesSnapshot, UserProfile, UserRelationshipMaturity, WorkingSetMode, WorkspaceAuthority, WorkspaceMemoryToggles, WorkspaceUnderstandingSnapshot } from '../../../shared/src/models';
 import type {
   TrainerOperationCode,
   TrainerResourceOperationKind,
@@ -12,7 +12,7 @@ import type {
   WebviewSyncStatus,
 } from '../../../shared/src/webviewSync';
 
-export type { AffectState, BootstrapData, CapabilityFlags, CoachDefaults, CoachingAdaptationProfile, CoachingState, CoachMemoryScope, CoachTurnSummary, ComposerLanguage, EvaluationCheck, EvaluationReport, EvidenceItem, FirstLookSummary, GlobalPlan, GlobalPlanProjectLink, GlobalUserProfile, GoalActivity, GoalSession, ImplementationGuide, LearnerState, LearningPlan, MemorySnapshot, PersonalMemoryItem, PersonalMemoryKind, PersonalMemoryProvenance, PersonalMemorySearchHit, PersonalMemoryStatus, PlanChangeCandidate, PlanStage, PrincipleNote, ProjectAdaptationGuide, ProjectIdea, ProjectProfileOverride, ProjectSourceSuggestion, ProviderCapabilityEvidence, ProviderCapabilityVerificationState, ProviderConfig, ProviderConfigView, ProviderCredentialMode, ProviderLastTestResult, ProviderModelTokenLimit, ProviderProtocol, ProviderRequestDefaults, ProviderSummary, ProviderTaskBinding, RelationshipMaturityTier, ResourceRecord, ResourceTrainingHandoffResult, ResourceVersionCheckResult, ReviewCadence, ReviewQueueItem, ReviewReminderMode, SandboxPreview, SandboxState, StageMaterialItem, SubPlan, SuggestedAction, TaskSpec, TeachingDecision, TheoryDrillQuestion, ToneDecision, TopicThreadState, TrainingCardType, TrainingLearningFamily, UserIdentityFileInfo, UserIdentityFilesSnapshot, UserProfile, UserRelationshipMaturity, WorkingSetMode, WorkspaceAuthority, WorkspaceMemoryToggles, WorkspaceUnderstandingSnapshot };
+export type { AffectState, BootstrapData, CapabilityFlags, CoachDefaults, CoachingAdaptationProfile, CoachingState, CoachMemoryScope, CoachTurnSummary, ComposerLanguage, EvaluationCheck, EvaluationReport, EvidenceItem, FirstLookSummary, GlobalPlan, GlobalPlanProjectLink, GlobalUserProfile, GoalActivity, GoalSession, ImplementationGuide, LatestTokenUsage, LearnerState, LearningPlan, MemorySnapshot, PersonalMemoryItem, PersonalMemoryKind, PersonalMemoryProvenance, PersonalMemorySearchHit, PersonalMemoryStatus, PlanChangeCandidate, PlanStage, PrincipleNote, ProjectAdaptationGuide, ProjectIdea, ProjectProfileOverride, ProjectSourceSuggestion, ProviderCapabilityEvidence, ProviderCapabilityVerificationState, ProviderConfig, ProviderConfigView, ProviderCredentialMode, ProviderLastTestResult, ProviderModelTokenLimit, ProviderProtocol, ProviderRequestDefaults, ProviderSummary, ProviderTaskBinding, RelationshipMaturityTier, ResourceRecord, ResourceTrainingHandoffResult, ResourceVersionCheckResult, ReviewCadence, ReviewQueueItem, ReviewReminderMode, SandboxPreview, SandboxState, StageMaterialItem, SubPlan, SuggestedAction, TaskSpec, TeachingDecision, TheoryDrillQuestion, ToneDecision, TopicThreadState, TrainingCardType, TrainingLearningFamily, TurnMemoryUpdate, UserIdentityFileInfo, UserIdentityFilesSnapshot, UserProfile, UserRelationshipMaturity, WorkingSetMode, WorkspaceAuthority, WorkspaceMemoryToggles, WorkspaceUnderstandingSnapshot };
 
 // Legacy host `*View` aliases preserved for internal extension callers & existing tests.
 export type LiveContextView = LiveContext;
@@ -309,6 +309,12 @@ interface StreamChunkPayload {
   chunk: string;
 }
 
+interface StreamReasoningPayload {
+  messageId?: string;
+  delta: string;
+  durationMs?: number;
+}
+
 interface StreamCompletePayload {
   messageId?: string;
   tokens: number;
@@ -321,6 +327,9 @@ interface StreamCompletePayload {
   nextStepRequiresConfirmation?: boolean;
   reliabilityPhase?: string;
   reliabilityOutcome?: string;
+  latestTokenUsage?: LatestTokenUsage;
+  memoryUpdates?: TurnMemoryUpdate[];
+  reasoningDurationMs?: number;
 }
 
 interface StreamErrorPayload {
@@ -500,6 +509,7 @@ type HostMessageBody =
     }
   | { type: 'stream/start'; payload: { messageId: string } }
   | { type: 'stream/chunk'; payload: StreamChunkPayload }
+  | { type: 'stream/reasoning'; payload: StreamReasoningPayload }
   | { type: 'stream/complete'; payload: StreamCompletePayload }
   | { type: 'stream/error'; payload: StreamErrorPayload }
   | { type: 'stream/cancelled'; payload: { messageId?: string } }

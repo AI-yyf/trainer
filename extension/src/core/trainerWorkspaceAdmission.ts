@@ -77,7 +77,12 @@ export async function resolveTrainerWorkspaceAdmission(
   }
 
   const project = snapshot.currentProject;
-  const pending = trainerWorkspace.getManagedProvisioningPending(projectPath);
+  // Pending reconciliation applies only while a project is still unadmitted;
+  // an already managed, browse, or ignored project should never resurface a
+  // stale internal reconciliation prompt.
+  const pending = project
+    ? undefined
+    : trainerWorkspace.getManagedProvisioningPending(projectPath);
   return {
     status: project?.adoptionMode ?? 'project-found',
     rootPath: snapshot.rootPath,

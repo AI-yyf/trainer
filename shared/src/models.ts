@@ -366,6 +366,22 @@ export interface PersonalMemorySearchHit {
   matchReasons?: string[];
 }
 
+export interface TurnMemoryUpdate {
+  id: string;
+  kind: PersonalMemoryKind | string;
+  content: string;
+  action: "added" | "updated";
+}
+
+export interface LatestTokenUsage {
+  promptTokens: number;
+  completionTokens: number;
+  cachedTokens: number;
+  totalTokens: number;
+  model?: string;
+  updatedAt?: string;
+}
+
 export interface GlobalUserProfile {
   ownerId: string;
   name: string;
@@ -2068,6 +2084,7 @@ export interface BootstrapData {
   reviewQueueSummary: string;
   nextReviewDue?: string;
   streamingState: TrainerStreamingState;
+  latestTokenUsage?: LatestTokenUsage;
   resources: ResourceRecord[];
   deletedResources?: DeletedResource[];
   resourceSearch?: ResourceSearchState;

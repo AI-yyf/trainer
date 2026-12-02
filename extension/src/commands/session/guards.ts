@@ -7,7 +7,8 @@ import { describeProviderImageInputState, describeProviderSendState, providerBas
 import { normalizeProviderProtocol, providerProtocolFamily, sameProviderRequestIdentity } from "../../../../shared/src/providerProtocols";
 import { stripHostLastTestSecrets } from "../../../../shared/src/hostLastTestGovernance";
 import { evaluateProviderModelPolicy, type ProviderModelPolicyEvaluation } from "../../../../shared/src/providerModelPolicy";
-import { normalizeTrainerStreamingState, type TrainerStreamingState } from "../../../../shared/src/protocol";
+import { normalizeTrainerStreamingState, normalizeTurnMemoryUpdates, type TrainerStreamingState } from "../../../../shared/src/protocol";
+import { normalizeLatestTokenUsage } from "../../../../shared/src/snapshotMapper";
 import { operationReliabilityLooksSuccessful, readOperationReliability, type OperationReliabilityOutcome, type OperationReliabilityPhase } from "../../../../shared/src/operationReliabilityGovernance";
 import { isComposerLanguage, type ComposerLanguage } from "../../../../shared/src/types";
 import { sanitizeErrorSurfaceText } from "../../../../shared/src/errorSurfaceSanitizer";
@@ -949,6 +950,38 @@ export function extractStreamAgentCompletion(response: unknown): StreamAgentComp
   }
 
   const responseRecord = response as Record<string, unknown>;
+  const snapshotRecord =
+    typeof responseRecord.snapshot === 'object' && responseRecord.snapshot
+      ? (responseRecord.snapshot as Record<string, unknown>)
+      : undefined;
+  const replyRecord =
+    typeof responseRecord.reply === 'object' && responseRecord.reply
+      ? (responseRecord.reply as Record<string, unknown>)
+      : undefined;
+  const replyMetadata =
+    typeof replyRecord?.metadata === 'object' && replyRecord.metadata
+      ? (replyRecord.metadata as Record<string, unknown>)
+      : undefined;
+  const latestTokenUsage = normalizeLatestTokenUsage(
+    responseRecord.latest_token_usage ??
+      responseRecord.latestTokenUsage ??
+      snapshotRecord?.latest_token_usage ??
+      snapshotRecord?.latestTokenUsage ??
+      responseRecord.usage ??
+      replyMetadata?.usage,
+  );
+  const memoryUpdates = normalizeTurnMemoryUpdates(
+    responseRecord.memory_updates ?? responseRecord.memoryUpdates,
+  );
+  const rawReasoningDuration =
+    responseRecord.reasoning_duration_ms ??
+    responseRecord.reasoningDurationMs ??
+    replyMetadata?.reasoning_duration_ms ??
+    replyMetadata?.reasoningDurationMs;
+  const reasoningDurationMs =
+    typeof rawReasoningDuration === 'number' && Number.isFinite(rawReasoningDuration) && rawReasoningDuration >= 0
+      ? Math.round(rawReasoningDuration)
+      : undefined;
   const coachTurn =
     typeof responseRecord.coach_turn === 'object' && responseRecord.coach_turn
       ? (responseRecord.coach_turn as Record<string, unknown>)
@@ -973,6 +1006,9 @@ export function extractStreamAgentCompletion(response: unknown): StreamAgentComp
     return {
       agentic: false,
       nextStepRequiresConfirmation: nextStepRequiresConfirmation || agentFlag || undefined,
+      ...(latestTokenUsage ? { latestTokenUsage } : {}),
+      ...(memoryUpdates ? { memoryUpdates } : {}),
+      ...(reasoningDurationMs !== undefined ? { reasoningDurationMs } : {}),
     };
   }
 
@@ -1008,5 +1044,8 @@ export function extractStreamAgentCompletion(response: unknown): StreamAgentComp
       agent.next_step_requires_confirmation === true ||
       agent.nextStepRequiresConfirmation === true ||
       undefined,
+    ...(latestTokenUsage ? { latestTokenUsage } : {}),
+    ...(memoryUpdates ? { memoryUpdates } : {}),
+    ...(reasoningDurationMs !== undefined ? { reasoningDurationMs } : {}),
   };
 }

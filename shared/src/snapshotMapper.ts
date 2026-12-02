@@ -27,6 +27,7 @@ import {
   type GlobalMemoryProjection,
   type GlobalUserProfile,
   type ImplementationGuide,
+  type LatestTokenUsage,
   type PersonalMemoryItem,
   type PersonalMemoryKind,
   type PersonalMemoryProvenance,
@@ -1665,6 +1666,7 @@ export function mapConversationMessage(
     ? formatTimestamp(createdAt ?? rawTimestamp)
     : rawTimestamp ?? createdAt ?? "";
   const sourceView = normalizeConversationSourceView(asRawString(metadata?.active_view));
+  const durationMs = asNumber(metadata?.duration_ms ?? metadata?.durationMs);
   const parts = metadata ? normalizeTrainerMessageParts(metadata.parts) : undefined;
   const artifacts = mapMessageArtifacts(metadata?.artifacts, normalizeText);
   const imagePreviews = mapMessageImagePreviews(metadata?.image_previews);
@@ -1682,6 +1684,7 @@ export function mapConversationMessage(
     sourceResourceIds: asStringArray(
       record?.sourceResourceIds ?? record?.source_resource_ids ?? metadata?.resource_ids,
     ),
+    ...(durationMs !== undefined ? { durationMs } : {}),
     ...(researchPreparation ? { researchPreparation } : {}),
     ...(parts ? { parts } : {}),
     ...(imagePreviews ? { imagePreviews } : {}),
@@ -3617,6 +3620,64 @@ export function normalizeGoalSession(value: unknown): GoalSession | undefined {
 }
 
 
+export function normalizeLatestTokenUsage(value: unknown): LatestTokenUsage | undefined {
+  const record = asRecord(value);
+  if (!record) {
+    return undefined;
+  }
+  const readCount = (...candidates: unknown[]): number | undefined => {
+    for (const candidate of candidates) {
+      const numeric = asNumber(candidate);
+      if (numeric !== undefined && numeric >= 0) {
+        return Math.floor(numeric);
+      }
+    }
+    return undefined;
+  };
+  const promptTokens = readCount(
+    record.promptTokens,
+    record.prompt_tokens,
+    record.inputTokens,
+    record.input_tokens,
+  );
+  const completionTokens = readCount(
+    record.completionTokens,
+    record.completion_tokens,
+    record.outputTokens,
+    record.output_tokens,
+  );
+  const cachedTokens =
+    readCount(
+      record.cachedTokens,
+      record.cached_tokens,
+      record.cacheReadInputTokens,
+      record.cache_read_input_tokens,
+    ) ?? 0;
+  const explicitTotal = readCount(record.totalTokens, record.total_tokens);
+  if (
+    promptTokens === undefined &&
+    completionTokens === undefined &&
+    explicitTotal === undefined
+  ) {
+    return undefined;
+  }
+  const totalTokens =
+    explicitTotal ?? (promptTokens ?? 0) + (completionTokens ?? 0);
+  if (totalTokens <= 0 && (promptTokens ?? 0) <= 0 && (completionTokens ?? 0) <= 0) {
+    return undefined;
+  }
+  const model = asString(record.model);
+  const updatedAt = asString(record.updatedAt ?? record.updated_at);
+  return {
+    promptTokens: promptTokens ?? 0,
+    completionTokens: completionTokens ?? 0,
+    cachedTokens,
+    totalTokens,
+    ...(model ? { model } : {}),
+    ...(updatedAt ? { updatedAt } : {}),
+  };
+}
+
 /**
  * Canonical Sidecar snapshot -> BootstrapData mapper used by Browser Side Panel
  * and Browser Preview (and aligned with VS Code host workbenchData.ts).
@@ -3797,8 +3858,16 @@ export function mapCanonicalSidecarSnapshotToBootstrapData(
       : "unpaired_browser_sidepanel";
   const sandboxReady = options.previewMode ? true : options.paired;
 
+  const latestTokenUsage = normalizeLatestTokenUsage(
+    record?.latest_token_usage ??
+      record?.latestTokenUsage ??
+      memory?.latest_token_usage ??
+      memory?.latestTokenUsage,
+  );
+
   return {
     ...baseline,
+    ...(latestTokenUsage ? { latestTokenUsage } : {}),
     sessionHistoryRestored: options.previewMode ? baseline.sessionHistoryRestored : rawMessages.length > 0,
     workspaceName,
     sessionLabel: asString(record?.session_id ?? record?.sessionId) ?? baseline.sessionLabel,

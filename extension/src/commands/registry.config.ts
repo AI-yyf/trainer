@@ -83,7 +83,9 @@ import {
   linkCurrentProjectPlanCommand,
   nextTaskCommand,
   activateCoachSessionCommand,
+  deleteSessionCommand,
   listCoachSessionsCommand,
+  renameSessionCommand,
   restartSessionCommand,
   restartSidecarCommand,
   replayLatestCoachCheckpointCommand,
@@ -542,5 +544,16 @@ export function buildCommandRegistrations(context: CommandContext): CommandRegis
     { commandId: COMMAND_IDS.userMemoryDelete, register: (ctx, payload) => userMemoryDeleteCommand(ctx, payload) },
     { commandId: COMMAND_IDS.userIdentityRefresh, register: (ctx) => userIdentityRefreshCommand(ctx) },
     { commandId: COMMAND_IDS.userSoulSave, register: (ctx, payload) => userSoulSaveCommand(ctx, payload) },
+    // Session history rename & delete commands (registered last to preserve historical order).
+    {
+      commandId: COMMAND_IDS.renameSession,
+      register: (ctx, payload) =>
+        renameSessionCommand(ctx, payload as Parameters<typeof renameSessionCommand>[1]),
+    },
+    {
+      commandId: COMMAND_IDS.deleteSession,
+      register: (ctx, payload) =>
+        deleteSessionCommand(ctx, payload as Parameters<typeof deleteSessionCommand>[1]),
+    },
   ];
 }

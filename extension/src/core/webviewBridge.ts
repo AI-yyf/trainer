@@ -41,6 +41,8 @@ const SILENT_SUCCESS_COMMAND_IDS = new Set<string>([
   COMMAND_IDS.resumeLatestCoachCheckpoint,
   COMMAND_IDS.replayLatestCoachCheckpoint,
   COMMAND_IDS.goalControl,
+  COMMAND_IDS.renameSession,
+  COMMAND_IDS.deleteSession,
 ]);
 
 const TRAINING_PERSISTENCE_COMMAND_IDS = new Set<string>([
@@ -725,7 +727,11 @@ export class WorkbenchSidebarController
             // Query data channels (history list, speed test, companion state)
             // still need their settlement frame so pending UI loaders never hang
             // when a background startup rehydration advances sessionId.
-            if (command.commandId === COMMAND_IDS.listCoachSessions) {
+            if (
+              command.commandId === COMMAND_IDS.listCoachSessions ||
+              command.commandId === COMMAND_IDS.renameSession ||
+              command.commandId === COMMAND_IDS.deleteSession
+            ) {
               await this.deliverMessage({
                 type: 'session/list',
                 payload: {

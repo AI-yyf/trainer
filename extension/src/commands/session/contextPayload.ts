@@ -1,7 +1,7 @@
 import * as path from "node:path";
 import * as vscode from "vscode";
 import type { CommandContext } from "../../core/commandContext";
-import type { CoachSettingsPayload, MessageAttachmentPayload, ProviderConfig, SessionMessagePayload, StreamMessagePayload } from "../../core/types";
+import type { CoachSettingsPayload, LatestTokenUsage, MessageAttachmentPayload, ProviderConfig, SessionMessagePayload, StreamMessagePayload, TurnMemoryUpdate } from "../../core/types";
 import { normalizeRecoveredPlanResumeTurn } from "../../../../shared/src/planOrientationGovernance";
 import { normalizeResourceSearchMode } from "../../../../shared/src/resourceSearch";
 import { shouldAttachCurrentFile } from "../../../../shared/src/sendIntelligence";
@@ -41,6 +41,9 @@ export type StreamAgentCompletionMeta = {
   stopReason?: string;
   toolCount?: number;
   nextStepRequiresConfirmation?: boolean;
+  latestTokenUsage?: LatestTokenUsage;
+  memoryUpdates?: TurnMemoryUpdate[];
+  reasoningDurationMs?: number;
 };
 
 export type CoachCheckpointScope = {

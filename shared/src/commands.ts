@@ -32,6 +32,8 @@ export const trainerCommands = {
   listCoachSessions: "trainer.session.listSessions",
   activateCoachSession: "trainer.session.activateSession",
   newCoachSession: "trainer.session.new",
+  renameSession: "trainer.session.rename",
+  deleteSession: "trainer.session.delete",
   coachRemoteBoundary: "trainer.coach.remoteBoundary",
   remoteVerify: "trainer.remote.verify",
   remoteInstallCompanion: "trainer.remote.installCompanion",

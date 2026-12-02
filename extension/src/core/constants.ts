@@ -37,6 +37,8 @@ export const COMMAND_IDS = {
   listCoachSessions: trainerCommands.listCoachSessions,
   activateCoachSession: trainerCommands.activateCoachSession,
   newCoachSession: trainerCommands.newCoachSession,
+  renameSession: trainerCommands.renameSession,
+  deleteSession: trainerCommands.deleteSession,
   coachRemoteBoundary: trainerCommands.coachRemoteBoundary,
   remoteVerify: trainerCommands.remoteVerify,
   installRemoteCompanion: trainerCommands.remoteInstallCompanion,

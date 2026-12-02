@@ -4,7 +4,7 @@ import type { UnknownRecord } from "./workbenchData/coercion";
 import { asRecord, asString, asNumber, asStringArray, firstPresentRecordValue } from "./workbenchData/coercion";
 import { createDefaultBootstrapData, recoveryScopeFromProvider, workspaceIdsChanged, emptyLiveCoachingAdaptation } from "./workbenchData/defaults";
 import { mapRecoveredStreamingState, lastTestForRecoveryScope, mapReviewQueueChrome, applyRecoveryScopeToWorkspace, applyLeftoverBoundPlanFiveViewOmit, applyLeftoverNotLiveTaskGuideFocus, leftoverLibraryFallbackIsNotLiveForBoundPlan, applyAuthoritativeWorkspaceProjection } from "./workbenchData/recovery";
-import { mapWorkspaceTrainingState, normalizeGoalSession } from "../../../shared/src/snapshotMapper";
+import { mapWorkspaceTrainingState, normalizeGoalSession, normalizeLatestTokenUsage } from "../../../shared/src/snapshotMapper";
 import { mapProfile, applyWorkspaceProfileHints, mapStageMaterials, mapPlan, mapPlanRuntimeStatus, mapNextStepHint, turnRequiresConfirmationFrom, mapTask, mapEvaluation, mapGlobalPlan, mapGlobalPlanProjectLink, mapCoachingState, mapLearnerState, mapAffectState, mapTeachingDecision, mapToneDecision, mapImplementationGuide, mapProjectIdeas, mapProjectAdaptationGuide, mapPrincipleNote, mapCoachTurn, mapProjectSources, mapCoachOrientation, mapCoachFocus, resolveCurrentTaskPayload } from "./workbenchData/planAndCoachingMappers";
 import { mapMemory, mapActiveThread, mapResources, mapResource, mergeDefinedResourceFields, mapConversation, mapSuggestedActions, ensureLiveTurnBodies, createConversationMessage } from "./workbenchData/memoryAndResourceMappers";
 
@@ -114,8 +114,23 @@ export function mergeSessionMessage(
     asString(reply?.content) || fallbackReplyText,
     asString(reply?.id),
   );
+  const incomingLatestTokenUsage = normalizeLatestTokenUsage(
+    record?.latest_token_usage ??
+      record?.latestTokenUsage ??
+      snapshot?.latest_token_usage ??
+      snapshot?.latestTokenUsage ??
+      asRecord(snapshot?.memory)?.latest_token_usage ??
+      asRecord(snapshot?.memory)?.latestTokenUsage ??
+      record?.usage ??
+      replyMetadata?.usage,
+  );
   const patch: Partial<BootstrapData> = {
     conversation,
+    ...(incomingLatestTokenUsage
+      ? { latestTokenUsage: incomingLatestTokenUsage }
+      : workspaceChanged
+        ? { latestTokenUsage: undefined }
+        : {}),
     memory: {
       ...memoryWithPressureStamp,
       activeThread,
@@ -651,6 +666,20 @@ export function mergeMemorySummary(
       recovered: true,
     };
   }
+  const incomingLatestTokenUsage = normalizeLatestTokenUsage(
+    snapshot?.latest_token_usage ??
+      snapshot?.latestTokenUsage ??
+      asRecord(payload)?.latest_token_usage ??
+      asRecord(payload)?.latestTokenUsage ??
+      memoryRecord?.latest_token_usage ??
+      memoryRecord?.latestTokenUsage,
+  );
+  const usageExplicitlyNull =
+    Boolean(snapshot) &&
+    ((Object.prototype.hasOwnProperty.call(snapshot, 'latest_token_usage') &&
+      snapshot!.latest_token_usage == null) ||
+      (Object.prototype.hasOwnProperty.call(snapshot, 'latestTokenUsage') &&
+        snapshot!.latestTokenUsage == null));
   const mapped: Partial<BootstrapData> = {
     conversation: mapConversation(
       snapshot?.messages,
@@ -658,6 +687,11 @@ export function mergeMemorySummary(
       incomingWorkspaceId,
       currentWorkspaceId,
     ),
+    ...(incomingLatestTokenUsage
+      ? { latestTokenUsage: incomingLatestTokenUsage }
+      : usageExplicitlyNull || workspaceChanged
+        ? { latestTokenUsage: undefined }
+        : {}),
     profile: mappedProfile,
     ...(mappedMemory.globalUserProfile
       ? { globalUserProfile: mappedMemory.globalUserProfile }
@@ -889,6 +923,7 @@ export function resetWorkbenchAfterRuntimeDataChange(
     workspaceTrainingState: { workspaceId: incomingWorkspaceId },
     sessionLabel: '',
     sessionHistoryRestored: false,
+    latestTokenUsage: undefined,
   };
 }
 
@@ -1099,6 +1134,9 @@ export function mergeSessionMessageSnapshot(
       ...patch,
       plan: stamped.plan,
       task: stamped.task,
+      ...(patch.latestTokenUsage === undefined && stamped.latestTokenUsage !== undefined
+        ? { latestTokenUsage: stamped.latestTokenUsage }
+        : {}),
       ...(stamped.workspaceProjection !== undefined
         ? { workspaceProjection: stamped.workspaceProjection }
         : {}),

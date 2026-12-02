@@ -723,14 +723,18 @@ export async function activate(
     }).then(
       async () => {
         void postHostFocus();
+        // Stay quiet on normal startup (zero-workspace, unadmitted folder, or
+        // ready state); surface a startup banner only on genuine runtime errors.
         const runtimeStatus = buildTrainerRuntimeStatus(commandContext);
-        await workbench.postMessage({
-          type: 'operation/status',
-          payload: {
-            tone: runtimeStatus.tone,
-            message: runtimeStatus.message,
-          },
-        });
+        if (runtimeStatus.tone === 'error') {
+          await workbench.postMessage({
+            type: 'operation/status',
+            payload: {
+              tone: runtimeStatus.tone,
+              message: runtimeStatus.message,
+            },
+          });
+        }
       },
       async (error) => {
         outputChannel.appendLine(

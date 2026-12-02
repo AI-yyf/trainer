@@ -1,8 +1,10 @@
 import * as path from "node:path";
 import * as vscode from "vscode";
 import type { CommandContext } from "../../core/commandContext";
+import { SidecarHttpError } from "../../core/httpClient";
 import { bumpSessionActivationGeneration, isCurrentSessionActivation } from "../../core/runtimeRehydration";
 import type { CommandExecutionResult } from "../../core/types";
+import { hostCommandCopy, resolveHostCommandLanguage } from "../hostCommandCopy";
 import { mergeMemorySummary, mergeMemorySummarySnapshot, mergeSessionStartSnapshot } from "../../core/workbenchData";
 import { getRuntimeWorkspaceContext, getWorkspaceId } from "../workspaceContext";
 import { buildWorkspaceFileSnapshot } from "../../core/workspaceFileSnapshot";
@@ -632,7 +634,7 @@ export async function restartSessionCommand(
     : undefined;
   await context.patchWorkbenchData(
     responseMessages && responseMessages.length === 0
-      ? { ...startSnapshot, conversation: [] }
+      ? { ...startSnapshot, conversation: [], latestTokenUsage: undefined }
       : startSnapshot,
   );
 
@@ -730,6 +732,7 @@ export async function branchAndAdoptSession(
 
 interface CoachSessionSummary {
   session_id: string;
+  title?: string;
   summary: string;
   message_count: number;
   updated_at?: string | null;
@@ -752,9 +755,12 @@ function normalizeCoachSessionList(value: unknown): CoachSessionSummary[] {
     if (!sessionId) {
       continue;
     }
+    const title = asNonEmptyString(record?.title);
+    const summary = asNonEmptyString(record?.summary) ?? title ?? '';
     sessions.push({
       session_id: sessionId,
-      summary: asNonEmptyString(record?.summary) ?? '',
+      ...(title ? { title } : {}),
+      summary,
       message_count: typeof record?.message_count === 'number' ? record.message_count : 0,
       updated_at: asNonEmptyString(record?.updated_at) ?? null,
       is_active: record?.is_active === true,
@@ -767,6 +773,25 @@ function normalizeCoachSessionList(value: unknown): CoachSessionSummary[] {
   return sessions;
 }
 
+async function fetchCoachSessionList(
+  context: CommandContext,
+  port: number,
+  workspaceId: string,
+  activeSessionId?: string,
+): Promise<CoachSessionSummary[]> {
+  const params = new URLSearchParams();
+  params.set('workspace_id', workspaceId);
+  const resolvedActive = asNonEmptyString(activeSessionId ?? context.getSessionId());
+  if (resolvedActive) {
+    params.set('session_id', resolvedActive);
+  }
+  const response = await context.sidecarClient.getJson<unknown>(
+    port,
+    `/session/list?${params.toString()}`,
+  );
+  return normalizeCoachSessionList(response);
+}
+
 export async function listCoachSessionsCommand(
   context: CommandContext,
 ): Promise<CommandExecutionResult> {
@@ -775,22 +800,237 @@ export async function listCoachSessionsCommand(
     return { ok: false, message: status.detail ?? 'Trainer could not reach the Coach service.' };
   }
   const workspaceId = getRuntimeWorkspaceContext(context).workspaceId;
-  const params = new URLSearchParams();
-  params.set('workspace_id', workspaceId);
-  const sessionId = asNonEmptyString(context.getSessionId());
-  if (sessionId) {
-    params.set('session_id', sessionId);
-  }
   try {
-    const response = await context.sidecarClient.getJson<unknown>(
-      status.port,
-      `/session/list?${params.toString()}`,
-    );
-    return { ok: true, data: { sessions: normalizeCoachSessionList(response) } };
+    const sessions = await fetchCoachSessionList(context, status.port, workspaceId);
+    return { ok: true, data: { sessions } };
   } catch (error) {
     logCheckpointFailure(context, 'list', error);
     return { ok: false, message: 'Trainer could not load the conversation list.' };
   }
+}
+
+export async function renameSessionCommand(
+  context: CommandContext,
+  payload?: { sessionId?: string; session_id?: string; title?: string; summary?: string },
+): Promise<CommandExecutionResult> {
+  const lang = resolveHostCommandLanguage(context);
+  const sessionId = asNonEmptyString(payload?.sessionId ?? payload?.session_id);
+  if (!sessionId) {
+    return {
+      ok: false,
+      curated: true,
+      message: hostCommandCopy(lang, 'sessionRenameMissingId'),
+    };
+  }
+  const title = asNonEmptyString(payload?.title ?? payload?.summary);
+  if (!title) {
+    return {
+      ok: false,
+      curated: true,
+      message: hostCommandCopy(lang, 'sessionRenameEmptyTitle'),
+    };
+  }
+  const status = await context.sidecarManager.ensureRunning();
+  if (status.lifecycle !== 'ready' || !status.port) {
+    return {
+      ok: false,
+      curated: true,
+      message: status.detail ?? hostCommandCopy(lang, 'sessionServiceUnavailable'),
+    };
+  }
+  const workspaceId = getRuntimeWorkspaceContext(context).workspaceId;
+  let response: unknown;
+  try {
+    response = await context.sidecarClient.patchJson<unknown>(
+      status.port,
+      `/session/${encodeURIComponent(sessionId)}`,
+      {
+        workspace_id: workspaceId,
+        title,
+        summary: title,
+      },
+    );
+  } catch (error) {
+    logCheckpointFailure(context, 'rename', error);
+    return {
+      ok: false,
+      curated: true,
+      message: hostCommandCopy(lang, 'sessionRenameFailed'),
+    };
+  }
+
+  const responseRecord = asTrainingRecord(response);
+  let sessions: CoachSessionSummary[];
+  if (Array.isArray(responseRecord?.sessions)) {
+    sessions = normalizeCoachSessionList(responseRecord.sessions);
+  } else {
+    try {
+      sessions = await fetchCoachSessionList(context, status.port, workspaceId);
+    } catch (error) {
+      logCheckpointFailure(context, 'list', error);
+      sessions = [];
+    }
+  }
+  const resolvedTitle = asNonEmptyString(responseRecord?.title) ?? title;
+  const resolvedSummary = asNonEmptyString(responseRecord?.summary) ?? resolvedTitle;
+  await context.workbench.postMessage({
+    type: 'session/list',
+    payload: { ok: true, sessions },
+  });
+  return {
+    ok: true,
+    data: {
+      session_id: sessionId,
+      title: resolvedTitle,
+      summary: resolvedSummary,
+      sessions,
+    },
+  };
+}
+
+export async function deleteSessionCommand(
+  context: CommandContext,
+  payload?: { sessionId?: string; session_id?: string },
+): Promise<CommandExecutionResult> {
+  const lang = resolveHostCommandLanguage(context);
+  const sessionId = asNonEmptyString(payload?.sessionId ?? payload?.session_id);
+  if (!sessionId) {
+    return {
+      ok: false,
+      curated: true,
+      message: hostCommandCopy(lang, 'sessionDeleteMissingId'),
+    };
+  }
+  const currentSessionId = asNonEmptyString(context.getSessionId());
+  const deletingActiveSession = currentSessionId === sessionId;
+  const requestedWorkspaceId = getRuntimeWorkspaceContext(context).workspaceId;
+  const activationGeneration = deletingActiveSession
+    ? bumpSessionActivationGeneration(context)
+    : undefined;
+  if (deletingActiveSession) {
+    await invalidateActiveTrainerStreams(context);
+  }
+
+  const status = await context.sidecarManager.ensureRunning();
+  if (status.lifecycle !== 'ready' || !status.port) {
+    return {
+      ok: false,
+      curated: true,
+      message: status.detail ?? hostCommandCopy(lang, 'sessionServiceUnavailable'),
+    };
+  }
+
+  const params = new URLSearchParams();
+  params.set('workspace_id', requestedWorkspaceId);
+  if (currentSessionId) {
+    params.set('active_session_id', currentSessionId);
+  }
+
+  let response: unknown;
+  try {
+    response = await context.sidecarClient.deleteJson<unknown>(
+      status.port,
+      `/session/${encodeURIComponent(sessionId)}?${params.toString()}`,
+    );
+  } catch (error) {
+    logCheckpointFailure(context, 'delete', error);
+    if (error instanceof SidecarHttpError && error.statusCode === 409) {
+      return {
+        ok: false,
+        curated: true,
+        message: hostCommandCopy(lang, 'sessionDeleteBusy'),
+      };
+    }
+    return {
+      ok: false,
+      curated: true,
+      message: hostCommandCopy(lang, 'sessionDeleteFailed'),
+    };
+  }
+
+  const responseRecord = asTrainingRecord(response);
+  const nextActiveSessionId = asNonEmptyString(
+    responseRecord?.active_session_id ?? responseRecord?.activeSessionId,
+  );
+  let sessions: CoachSessionSummary[];
+  if (Array.isArray(responseRecord?.sessions)) {
+    sessions = normalizeCoachSessionList(responseRecord.sessions);
+  } else {
+    try {
+      sessions = await fetchCoachSessionList(
+        context,
+        status.port,
+        requestedWorkspaceId,
+        nextActiveSessionId,
+      );
+    } catch (error) {
+      logCheckpointFailure(context, 'list', error);
+      sessions = [];
+    }
+  }
+
+  if (deletingActiveSession && activationGeneration !== undefined) {
+    if (
+      !isCurrentSessionActivation(context, activationGeneration) ||
+      getRuntimeWorkspaceContext(context).workspaceId !== requestedWorkspaceId
+    ) {
+      return { ok: true, cancelled: true };
+    }
+    if (nextActiveSessionId) {
+      let adopted = false;
+      try {
+        const activateResponse = await context.sidecarClient.postJson<unknown>(
+          status.port,
+          '/session/activate',
+          { session_id: nextActiveSessionId, workspace_id: requestedWorkspaceId },
+        );
+        const adoptResult = await adoptRestoredSession(context, {
+          requestedSessionId: nextActiveSessionId,
+          activationGeneration,
+          requestedWorkspaceId,
+          response: activateResponse,
+        });
+        adopted = adoptResult.ok && !adoptResult.cancelled;
+      } catch (error) {
+        logCheckpointFailure(context, 'activate-after-delete', error);
+      }
+      if (!adopted) {
+        await context.setStreamingState(createEmptyTrainerStreamingState());
+        await context.setSessionId(nextActiveSessionId);
+        await context.clearBootstrapCache?.();
+        await context.workbench.syncState();
+        context.workbench.adoptOperationScope?.();
+      }
+    } else {
+      await context.setStreamingState(createEmptyTrainerStreamingState());
+      await context.setSessionId(undefined);
+      await context.patchWorkbenchData({
+        conversation: [],
+        latestTokenUsage: undefined,
+        sessionHistoryRestored: false,
+      });
+      await context.clearBootstrapCache?.();
+      await context.workbench.syncState();
+      context.workbench.adoptOperationScope?.();
+      await context.workbench.postMessage({
+        type: 'ui/restoreView',
+        payload: { activeView: 'coach' },
+      });
+    }
+  }
+
+  await context.workbench.postMessage({
+    type: 'session/list',
+    payload: { ok: true, sessions },
+  });
+  return {
+    ok: true,
+    data: {
+      deleted_session_id: sessionId,
+      active_session_id: nextActiveSessionId ?? null,
+      sessions,
+    },
+  };
 }
 
 // Session selection identity lives in core/sessionActivationFence.
@@ -859,6 +1099,11 @@ async function adoptRestoredSession(
   const snapshotMessages = Array.isArray(asTrainingRecord(snapshot)?.messages)
     ? (asTrainingRecord(snapshot)?.messages as unknown[])
     : undefined;
+  const snapshotRecord = asTrainingRecord(snapshot);
+  const snapshotHasUsage = Boolean(
+    snapshotRecord &&
+      (snapshotRecord.latest_token_usage != null || snapshotRecord.latestTokenUsage != null),
+  );
   await context.setStreamingState(createEmptyTrainerStreamingState());
   // Set the session id before patching so bootstrapCache persists the restored
   // session's transcript (never the previous session's) under resolvedSessionId.
@@ -869,11 +1114,11 @@ async function adoptRestoredSession(
     // empty session, explicitly clear conversation so the previous thread cannot
     // leak across sessions.
     const merged = mergeMemorySummary(context.getHostState().bootstrap, snapshotWithProjection);
-    await context.patchWorkbenchData(
-      snapshotMessages && snapshotMessages.length === 0
-        ? { ...merged, conversation: [] }
-        : merged,
-    );
+    await context.patchWorkbenchData({
+      ...merged,
+      ...(snapshotMessages && snapshotMessages.length === 0 ? { conversation: [] } : {}),
+      ...(!snapshotHasUsage ? { latestTokenUsage: undefined } : {}),
+    });
   } catch {
     // Fall through to a plain resync if the embedded snapshot fails to merge.
   }

@@ -320,7 +320,9 @@ export class WorkbenchEditorPanel implements vscode.Disposable {
           command.commandId === COMMAND_IDS.resumeLatestCoachCheckpoint ||
           command.commandId === COMMAND_IDS.replayLatestCoachCheckpoint ||
           command.commandId === COMMAND_IDS.goalControl ||
-          command.commandId === COMMAND_IDS.primeProviderModels);
+          command.commandId === COMMAND_IDS.primeProviderModels ||
+          command.commandId === COMMAND_IDS.renameSession ||
+          command.commandId === COMMAND_IDS.deleteSession);
       if (!result.cancelled && !silentOnSuccess) {
         await this.postMessage(
           operationStatusFromCommandResult(command.commandId, command.payload, result),

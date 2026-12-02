@@ -2373,9 +2373,13 @@ function normalizeThinkingPayload(payload?: SetProviderThinkingPayload): Provide
   } else if (typeof budget === 'number' && Number.isInteger(budget) && budget > 0) {
     config.budgetTokens = budget;
   }
-  const effort = source.reasoningEffort;
-  if (effort === 'low' || effort === 'medium' || effort === 'high') {
+  const effort = typeof source.reasoningEffort === 'string'
+    ? source.reasoningEffort.trim().toLowerCase()
+    : undefined;
+  if (effort === 'low' || effort === 'medium' || effort === 'high' || effort === 'xhigh') {
     config.reasoningEffort = effort;
+  } else if (effort === 'extra_high' || effort === 'extra-high') {
+    config.reasoningEffort = 'xhigh';
   }
   return config;
 }

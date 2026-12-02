@@ -1,5 +1,6 @@
 import type { StageMaterialItem } from './models';
-import type { AffectState, CoachingState, EvaluationReport, GlobalPlan, GlobalPlanProjectLink, ImplementationGuide, LearnerState, LearningPlan, MemorySnapshot, PlanRuntimeStatus, PrincipleNote, ProviderConfig, ProjectAdaptationGuide, ProjectIdea, ProjectSourceSuggestion, TaskSpec, TeachingDecision, ToneDecision, UserProfile } from "./models";
+import type { AffectState, CoachingState, EvaluationReport, GlobalPlan, GlobalPlanProjectLink, ImplementationGuide, LatestTokenUsage, LearnerState, LearningPlan, MemorySnapshot, PlanRuntimeStatus, PrincipleNote, ProviderConfig, ProjectAdaptationGuide, ProjectIdea, ProjectSourceSuggestion, TaskSpec, TeachingDecision, ToneDecision, TurnMemoryUpdate, UserProfile } from "./models";
+export type { LatestTokenUsage, TurnMemoryUpdate };
 import type { ComposerLanguage } from "./types";
 import { providerQuotaRecovery } from "./providerStatus";
 import {
@@ -100,6 +101,7 @@ export type WorkbenchSnapshot = {
   planRuntimeStatus?: PlanRuntimeStatus;
   suggestedActions?: WorkbenchSuggestedAction[];
   stageMaterials?: Record<string, StageMaterialItem[]>;
+  latestTokenUsage?: LatestTokenUsage;
 };
 
 export type SessionMessageRequest = {
@@ -279,6 +281,8 @@ type TrainerToolActivityUpdate = {
 export type TrainerStreamingState = {
   isStreaming: boolean;
   streamedContent: string;
+  streamedReasoning?: string;
+  reasoningDurationMs?: number;
   streamMessageId?: string;
   streamError?: string;
   agentActivity: TrainerToolActivity[];
@@ -362,9 +366,11 @@ export type TrainerOperationMessage = {
   openInVsCode?: string;
 };
 
-type ReasoningPart = {
+export type ReasoningPart = {
   type: "reasoning";
-  summary: string;
+  text?: string;
+  durationMs?: number;
+  summary?: string;
   detail?: string;
   redacted?: boolean;
   sourceChain?: string[];
@@ -480,6 +486,32 @@ export type TrainerMessagePart =
   | FilePreviewPart
   | ChecklistPart
   | AlertPart;
+
+export function normalizeTurnMemoryUpdates(
+  value: unknown,
+): TurnMemoryUpdate[] | undefined {
+  if (!Array.isArray(value) || value.length === 0) {
+    return undefined;
+  }
+  const updates: TurnMemoryUpdate[] = [];
+  for (const entry of value) {
+    const row = asObjectRecord(entry);
+    if (!row) {
+      continue;
+    }
+    const id = asString(row.id)?.trim();
+    const content = asString(row.content)?.trim();
+    if (!id || !content) {
+      continue;
+    }
+    const kind = asString(row.kind)?.trim() || "teaching_insight";
+    const rawAction = asString(row.action)?.trim().toLowerCase();
+    const action: TurnMemoryUpdate["action"] =
+      rawAction === "updated" ? "updated" : "added";
+    updates.push({ id, kind, content, action });
+  }
+  return updates.length > 0 ? updates : undefined;
+}
 
 export function normalizeTrainerMessageParts(value: unknown): TrainerMessagePart[] | undefined {
   if (!Array.isArray(value)) {
@@ -634,6 +666,11 @@ export function normalizeTrainerStreamingState(value: unknown): TrainerStreaming
     asNumber(record.tool_count) ??
     (agentActivity.length > 0 ? agentActivity.length : undefined);
 
+  const streamedReasoning =
+    asString(record.streamedReasoning) ?? asString(record.streamed_reasoning);
+  const reasoningDurationMs =
+    asNumber(record.reasoningDurationMs) ?? asNumber(record.reasoning_duration_ms);
+
   return {
     isStreaming:
       asBoolean(record.isStreaming) ?? asBoolean(record.is_streaming) ?? fallback.isStreaming,
@@ -641,6 +678,8 @@ export function normalizeTrainerStreamingState(value: unknown): TrainerStreaming
       asString(record.streamedContent) ??
       asString(record.streamed_content) ??
       fallback.streamedContent,
+    ...(streamedReasoning !== undefined ? { streamedReasoning } : {}),
+    ...(reasoningDurationMs !== undefined ? { reasoningDurationMs } : {}),
     streamMessageId:
       asString(record.streamMessageId) ?? asString(record.stream_message_id),
     streamError: asString(record.streamError) ?? asString(record.stream_error),
@@ -1153,11 +1192,16 @@ function normalizeTrainerMessagePart(value: unknown): TrainerMessagePart | undef
         : undefined;
     }
     case "reasoning": {
+      const text = asString(record.text);
       const summary = asString(record.summary) ?? asString(record.content);
-      return summary
+      const body = text || summary;
+      const durationMs = asNumber(record.durationMs) ?? asNumber(record.duration_ms);
+      return body
         ? {
             type,
-            summary,
+            text: text ?? summary,
+            summary: summary ?? text,
+            ...(durationMs !== undefined ? { durationMs } : {}),
             detail: asString(record.detail),
             redacted: asBoolean(record.redacted),
             sourceChain: asStringArray(record.sourceChain) ?? asStringArray(record.source_chain),

@@ -552,7 +552,7 @@ export { invalidateActiveTrainerStreams } from "./session/guards";
 
 export { isLibraryMutatingActivity, noteResourceOrganizationToolResult } from "./session/organizationHooks";
 
-export { resumeLatestCoachCheckpointCommand, replayLatestCoachCheckpointCommand, resumeProjectLaneCommand, restartSessionCommand, listCoachSessionsCommand, activateCoachSessionCommand } from "./session/checkpointsAndSessions";
+export { resumeLatestCoachCheckpointCommand, replayLatestCoachCheckpointCommand, resumeProjectLaneCommand, restartSessionCommand, listCoachSessionsCommand, activateCoachSessionCommand, renameSessionCommand, deleteSessionCommand } from "./session/checkpointsAndSessions";
 
 
 export { sendMessageCommand, sendStreamMessageCommand, steerStreamMessageCommand, cancelStreamMessageCommand } from "./session/streaming";

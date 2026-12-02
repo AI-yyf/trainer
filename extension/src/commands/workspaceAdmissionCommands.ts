@@ -790,15 +790,23 @@ export async function chooseTrainerWorkspaceRootCommand(
     defaultLocalPath && typeof vscode.Uri?.file === 'function'
       ? vscode.Uri.file(defaultLocalPath)
       : undefined;
-  const picks = await vscode.window.showOpenDialog({
-    canSelectFiles: false,
-    canSelectFolders: true,
-    canSelectMany: false,
-    defaultUri,
-    openLabel: hostCommandCopy(lang, 'pickRootOpenLabel'),
-    title: hostCommandCopy(lang, 'pickRootTitle'),
-  });
-  const pickedUri = picks?.[0];
+  let pickedUri: vscode.Uri | undefined;
+  let dialogUnavailable = typeof vscode.window?.showOpenDialog !== 'function';
+  if (!dialogUnavailable) {
+    try {
+      const picks = await vscode.window.showOpenDialog({
+        canSelectFiles: false,
+        canSelectFolders: true,
+        canSelectMany: false,
+        defaultUri,
+        openLabel: hostCommandCopy(lang, 'pickRootOpenLabel'),
+        title: hostCommandCopy(lang, 'pickRootTitle'),
+      });
+      pickedUri = picks?.[0];
+    } catch {
+      dialogUnavailable = true;
+    }
+  }
   if (pickedUri && pickedUri.scheme && pickedUri.scheme !== 'file') {
     return {
       ok: false,
@@ -806,10 +814,9 @@ export async function chooseTrainerWorkspaceRootCommand(
     };
   }
   let rootPath = pickedUri?.fsPath;
-  if (!rootPath) {
-    // The native folder dialog can be unusable in some window setups (remote
-    // windows, restricted mode). Offer a typed-path fallback so first-time
-    // setup never dead-ends: a missing folder is created for the learner.
+  if (!rootPath && dialogUnavailable && typeof vscode.window?.showInputBox === 'function') {
+    // Only fall back to a typed path when the native folder dialog is actually
+    // unavailable or fails; cancelling a working picker stays quiet.
     const typed = await vscode.window.showInputBox({
       prompt: hostCommandCopy(lang, 'pickRootPromptFallback'),
       placeHolder: '/Users/<you>/trainer-learning',
@@ -831,7 +838,7 @@ export async function chooseTrainerWorkspaceRootCommand(
     }
   }
   if (!rootPath) {
-    return { ok: false, message: hostCommandCopy(lang, 'pickRootCancelled') };
+    return { ok: false, cancelled: true, message: hostCommandCopy(lang, 'pickRootCancelled') };
   }
 
   let manifest: TrainerWorkspaceManifest;
