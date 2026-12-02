@@ -15,7 +15,7 @@
 [![릴리스](https://img.shields.io/badge/source-v1.6.4-1f6feb)](https://github.com/AI-yyf/trainer/blob/main/extension/package.json)
 [![라이선스](https://img.shields.io/badge/license-MIT-3fb950)](LICENSE)
 [![플랫폼](https://img.shields.io/badge/platforms-macOS%20arm64%20%C2%B7%20Linux%20x64%20%C2%B7%20Windows%20x64-8b949e)](#설치)
-[![테스트](https://img.shields.io/badge/tests-6%2C606%20cases-F59E0B)](#품질-게이트)
+[![테스트](https://img.shields.io/badge/tests-4%2C398%20cases-F59E0B)](#품질-게이트)
 [![i18n](https://img.shields.io/badge/i18n-8%20languages-A78BFA)](#i18n--8개-언어)
 
 [존재 이유](#trainer가-존재하는-이유) ·
@@ -238,7 +238,7 @@ Trainer 의 상태 흐름 기반 직관적 교수법은 AI 기술 크리에이�
 | Git 저장소를 깨끗이 유지 | ⚠️ 파일 혼재 | ⚠️ | 해당 없음 | ✅ 단일 `<LibraryRoot>`, 소스 저장소 쓰기 0 |
 | FSRS 간격 반복 | ❌ | ❌ | ✅ | ✅ 코딩 흐름 방해 방지 포함 |
 | 작업 영역 권한 계층 | ❌ | ⚠️ 기본 신뢰 창 | ❌ | ✅ 6단계 계층 + 원격 쓰기 차단 |
-| 공개 테스트 스위트 | 비공개 | 비공개 | 비공개 | ✅ **4,314 단위/통합 + 105 E2E** |
+| 공개 테스트 스위트 | 비공개 | 비공개 | 비공개 | ✅ **4,268 단위/통합 + 130 E2E** |
 | 다국어 완성도 | ⚠️ | ⚠️ | ⚠️ | ✅ **8개 언어** CI 완결성 게이트 |
 
 > 다른 도구는 코드를 더 빨리 뽑아내는 데 집중합니다; **Trainer는 당신이 만든 것을 진짜 자기 실력으로 만들게 합니다.**
@@ -322,19 +322,19 @@ Trainer 의 상태 흐름 기반 직관적 교수법은 AI 기술 크리에이�
 
 | 폴더 | 구성 내용 | 실측 규모 |
 |---|---|---|
-| `extension/src/` | VS Code 호스트: 명령 등록, SecretStorage, WorkspaceGateway, Sidecar 관리 | `79` TS 파일 (약 `53,286` 줄) |
-| `extension/webview/src/` | React 워크벤치: 2진입점, 서랍, 단일 입력창, Thinking & 도구 타임라인, Shiki/KaTeX/Mermaid, 8언어 | `233` TS/TSX + `53` CSS (약 `120,507` 줄) |
-| `extension/tests/` | `node:test` 스위트: 호스트, 공유 거버넌스, i18n, 브라우저 수집, 보안 | `161` 파일 · **`1,460` 테스트** |
-| `server/app/` | FastAPI sidecar: 통합 `_execute_turn_events` + Pi 하네스, `IdentityService` (`SOUL.md`), `PersonalMemoryService` (FTS5/`EventLedger`), FSRS, 다교과 검증기, 권한 | `234` Python 파일 (약 `178,520` 줄) |
-| `server/tests/` | `pytest` 백엔드 스위트(API, Pi 하네스, 아이덴티티/기억, 교육, 프로토콜, 권한) | `92` 파일 · **`2,854` 수집 테스트** |
-| `shared/src/` | Host·Webview·테스트가 공유하는 결정론적 거버넌스 순수 함수 모듈 | `77` 모듈 (약 `30,414` 줄 · `523` 익스포트) |
-| `remote-extension/src/` | Remote-SSH Companion (`extensionKind: ["workspace"]`) | `2` TS 파일 (`746` 줄) |
-| `browser-extension/` | Chromium MV3 팝업, 오프라인 큐, 컨텍스트 메뉴, Side Panel | `9` 파일 (`7,245` 줄) |
+| `extension/src/` | VS Code 호스트: 명령 등록, SecretStorage, WorkspaceGateway, Sidecar 관리 | `89` TS 파일 (`52,728` 줄) |
+| `extension/webview/src/` | React 워크벤치: 2진입점, 서랍, 단일 입력창, Thinking & 도구 타임라인, Shiki/KaTeX/Mermaid, 8언어 | `227` TS/TSX/CSS 파일 (`121,231` 줄) |
+| `extension/tests/` | `node:test` 스위트: 호스트, 공유 거버넌스, i18n, 브라우저 수집, 보안 | `170` 테스트 파일 · **`1,526` 테스트** |
+| `server/app/` | FastAPI sidecar: 통합 `_execute_turn_events` + Pi 하네스, `IdentityService` (`SOUL.md`), `PersonalMemoryService` (FTS5/`EventLedger`), FSRS, 다교과 검증기, 권한 | `244` Python 파일 (`169,165` 줄) |
+| `server/tests/` | `pytest` 백엔드 스위트(API, Pi 하네스, 아이덴티티/기억, 교육, 프로토콜, 권한) | `109` 테스트 파일 (`117` `.py`) · **`2,742` 테스트** |
+| `shared/src/` | Host·Webview·테스트가 공유하는 결정론적 거버넌스 순수 함수 모듈 | `50` TS 파일 (`23,281` 줄) |
+| `remote-extension/src/` | Remote-SSH Companion (`extensionKind: ["workspace"]`) | `2` TS 파일 (`1,080` 줄) |
+| `browser-extension/` | Chromium MV3 팝업, 오프라인 큐, 컨텍스트 메뉴, Side Panel | `6` 소스 파일 (`5,305` 줄) |
 | `extension/bundled/` | 동결된 PyInstaller sidecar & `trainer-workspace-companion.vsix` | 약 `270 MB` |
 
 ### 정규 스냅샷 계약 (`WorkbenchSnapshot`)
 
-모든 주요 상태 HTTP 라우트는 **`WorkbenchSnapshot`**(`server/app/core/models.py`, 실제 `latest_token_usage`·관계 성숙도·학습 상태 포함)을 반환하며 `snapshot_revision` 으로 증분 동기화합니다.
+모든 주요 상태 HTTP 라우트는 **`WorkbenchSnapshot`**(`server/app/core/models.py` 최상위 `39` 필드, 실제 `latest_token_usage`·관계 성숙도·학습 상태 포함)을 반환하며 `snapshot_revision` 으로 증분 동기화합니다.
 
 ---
 
@@ -355,13 +355,13 @@ Trainer 의 상태 흐름 기반 직관적 교수법은 AI 기술 크리에이�
 
 | 게이트 | 범위 및 검증 결과 | 명령어 |
 |---|---|---|
-| **서버 테스트 (`pytest`)** | **92 파일 · 2,854 테스트** (및 서브테스트) | `npm run test:server` |
-| **확장 테스트 (`node:test`)** | **161 파일 · 1,460 테스트** (`1,460` 통과, `0` 플랫폼 조건 스킵, `0` 실패) | `npm run test:extension` |
-| **정적 분석 & 타입** | `ruff check` (`0`) · `pyright` (`0`) · CSS + `tsc -b` (`0`) | `npm run check && npm run verify:server-pyright` |
+| **서버 테스트 (`pytest`)** | **109 테스트 파일 · 2,742 테스트** (`2,742` 통과, `0` 실패; `28` 서브테스트 통과) | `npm run test:server` |
+| **확장 테스트 (`node:test`)** | **170 테스트 파일 · 1,526 테스트** (`1,526` 통과, `0` 실패) | `npm run test:extension` |
+| **정적 분석 & 타입** | `ruff check` (`0`) · `pyright` (`0`, `server/app` & `server/tests`) · CSS + `tsc` (`0`) | `npm run check && npm run verify:server-pyright` |
 | **UI 지오메트리 게이트** | 단일 입력창 주권, 2진입점 셸, 오버플로우 검증 (`340/420/460px`, 다크/라이트, 중/영) | `npm run verify:ui-geometry` |
-| **i18n 완결성 게이트** | **194** `appUiCopy` + **196** `settingsText` + **273** `hostCommandCopy` × **8언어** (누락 0) | `npm run verify:i18n` |
-| **용어 & 시크릿 게이트** | UI 파일 **53개** 내부 용어 누출 0 · 저장소 **4,753개** 평문 시크릿 0 | `npm run verify:copy-vocabulary && npm run verify:credentials` |
-| **Playwright E2E & Remote-SSH** | **6** Playwright spec (`105` 케이스) + 실제 sidecar 매트릭스 + Ubuntu Remote-SSH L2 (`20/20`) | `npm run test:experience-matrix` · `npm run test:remote-ssh-e2e` |
+| **i18n 완결성 게이트** | **174** `appUiCopy` + **194** `settingsText` + **280** `hostCommandCopy` × **8언어** (누락 0) | `npm run verify:i18n` |
+| **용어 & 시크릿 게이트** | UI 파일 **49개** 내부 용어 누출 0 · 저장소 **5,957개** 평문 시크릿 0 | `npm run verify:copy-vocabulary && npm run verify:credentials` |
+| **Playwright E2E & Remote-SSH** | **12** Playwright spec (`130` 케이스; `e2e/trainer-model-picker.spec.js` `6/6` 로컬 검증 완료) + 실제 sidecar 매트릭스 + Ubuntu Remote-SSH L2 (`20/20`) | `npm run test:experience-matrix` · `npm run test:remote-ssh-e2e` |
 | **CI 릴리스 빌드 대상** | **3개 데스크톱 타겟**: `win32-x64`, `darwin-arm64`, `linux-x64` | `.github/workflows/release.yml` |
 
 *(참고: 수동 교육 품질 승인 `T-0028` 은 [`docs/TRIAL-1.5.0-RC.md`](docs/TRIAL-1.5.0-RC.md) 에서 수동 게이트로 관리됩니다.)*
@@ -413,6 +413,6 @@ Trainer 의 상태 흐름 기반 직관적 교수법은 AI 기술 크리에이�
 
 **// AI를 훈련하고 · AI와 함께 성장하세요**
 
-`v1.6.4` · 커피와 FSRS, RethinkFun State-Flow 교육 커널, 4,419개의 자동화 테스트, 그리고 저장소를 절대 건드리지 않으면서 자유롭게 가르치는 코치가 만들었습니다.
+`v1.6.4` · 커피와 FSRS, RethinkFun State-Flow 교육 커널, 4,398개의 자동화 테스트, 그리고 저장소를 절대 건드리지 않으면서 자유롭게 가르치는 코치가 만들었습니다.
 
 </div>

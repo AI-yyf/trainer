@@ -15,7 +15,7 @@
 [![Versão](https://img.shields.io/badge/source-v1.6.4-1f6feb)](https://github.com/AI-yyf/trainer/blob/main/extension/package.json)
 [![Licença](https://img.shields.io/badge/license-MIT-3fb950)](LICENSE)
 [![Plataformas](https://img.shields.io/badge/platforms-macOS%20arm64%20%C2%B7%20Linux%20x64%20%C2%B7%20Windows%20x64-8b949e)](#instalação)
-[![Tests](https://img.shields.io/badge/tests-6%2C606%20cases-F59E0B)](#portões-de-qualidade)
+[![Tests](https://img.shields.io/badge/tests-4%2C398%20cases-F59E0B)](#portões-de-qualidade)
 [![i18n](https://img.shields.io/badge/i18n-8%20languages-A78BFA)](#i18n--oito-idiomas)
 
 [Por quê](#por-que-o-trainer-existe) ·
@@ -238,7 +238,7 @@ Para projetos em Linux/SSH remotos, o Trainer divide **cérebro local e mãos re
 | Mantém seu repo git intacto | ⚠️ mistura arquivos | ⚠️ | n/a | ✅ `<LibraryRoot>` único, zero escrita no repo |
 | Repetição espaçada FSRS | ❌ | ❌ | ✅ | ✅ com supressão em fluxo ativo |
 | Modelo de permissões | ❌ | ⚠️ Trust básico | ❌ | ✅ escada de 6 níveis + trava remota |
-| Suíte de testes aberta | fechada | fechada | fechada | ✅ **4.182 unit/integração + 105 E2E** |
+| Suíte de testes aberta | fechada | fechada | fechada | ✅ **4.268 unit/integração + 130 E2E** |
 | Internacionalização | ⚠️ | ⚠️ | ⚠️ | ✅ **8 idiomas** com gate automático em CI |
 
 > Outras ferramentas fazem você gerar código mais rápido; **o Trainer garante que você domine o que constrói.**
@@ -322,19 +322,19 @@ Para projetos em Linux/SSH remotos, o Trainer divide **cérebro local e mãos re
 
 | Pasta | Conteúdo | Tamanho medido |
 |---|---|---|
-| `extension/src/` | Host VS Code: comandos, SecretStorage, WorkspaceGateway, SidecarProcessManager | `79` arquivos TS (~`53.286` linhas) |
-| `extension/webview/src/` | Workbench React: 2 destinos, gaveta, compositor único, Thinking e Tool Timeline, Shiki/KaTeX/Mermaid, 8 idiomas | `233` TS/TSX + `53` CSS (~`120.507` linhas) |
-| `extension/tests/` | Suíte `node:test`: host, governança compartilhada, i18n, captura web, segurança | `161` arquivos · **`1.460` testes** |
-| `server/app/` | Sidecar FastAPI: loop unificado `_execute_turn_events` + harness Pi, `IdentityService` (`SOUL.md`), `PersonalMemoryService` (FTS5/`EventLedger`), FSRS, verificadores multi-disciplina, autoridade | `234` arquivos Python (~`178.520` linhas) |
-| `server/tests/` | Suíte backend `pytest` de rotas API, harness Pi, identidade/memória, pedagogia, protocolos e autoridade | `89` arquivos · **`2.810` testes coletados** |
-| `shared/src/` | Módulos TypeScript puros determinísticos compartilhados entre Host, Webview e Testes | `77` módulos (~`30.414` linhas · `523` exports) |
-| `remote-extension/src/` | Companion Remote-SSH (`extensionKind: ["workspace"]`) | `2` arquivos TS (`746` linhas) |
-| `browser-extension/` | Extensão Chromium MV3: popup, filas offline, menus de contexto e Side Panel | `9` arquivos (`7.245` linhas) |
+| `extension/src/` | Host VS Code: comandos, SecretStorage, WorkspaceGateway, SidecarProcessManager | `89` arquivos TS (`52.728` linhas) |
+| `extension/webview/src/` | Workbench React: 2 destinos, gaveta, compositor único, Thinking e Tool Timeline, Shiki/KaTeX/Mermaid, 8 idiomas | `227` arquivos TS/TSX/CSS (`121.231` linhas) |
+| `extension/tests/` | Suíte `node:test`: host, governança compartilhada, i18n, captura web, segurança | `170` arquivos de teste · **`1.526` testes** |
+| `server/app/` | Sidecar FastAPI: loop unificado `_execute_turn_events` + harness Pi, `IdentityService` (`SOUL.md`), `PersonalMemoryService` (FTS5/`EventLedger`), FSRS, verificadores multi-disciplina, autoridade | `244` arquivos Python (`169.165` linhas) |
+| `server/tests/` | Suíte backend `pytest` de rotas API, harness Pi, identidade/memória, pedagogia, protocolos e autoridade | `109` arquivos de teste (`117` `.py`) · **`2.742` testes** |
+| `shared/src/` | Módulos TypeScript puros determinísticos compartilhados entre Host, Webview e Testes | `50` arquivos TS (`23.281` linhas) |
+| `remote-extension/src/` | Companion Remote-SSH (`extensionKind: ["workspace"]`) | `2` arquivos TS (`1.080` linhas) |
+| `browser-extension/` | Extensão Chromium MV3: popup, filas offline, menus de contexto e Side Panel | `6` arquivos fonte (`5.305` linhas) |
 | `extension/bundled/` | Binário PyInstaller congelado + `trainer-workspace-companion.vsix` | ~`270 MB` |
 
 ### Contrato canônico (`WorkbenchSnapshot`)
 
-Todas as rotas HTTP principais de estado retornam o objeto único **`WorkbenchSnapshot`** (`server/app/core/models.py`, incluindo `latest_token_usage` real, maturidade de identidade e estado de aprendizado), sincronizado incrementalmente via `snapshot_revision`.
+Todas as rotas HTTP principais de estado retornam o objeto único **`WorkbenchSnapshot`** (`39` campos de nível superior em `server/app/core/models.py`, incluindo `latest_token_usage` real, maturidade de identidade e estado de aprendizado), sincronizado incrementalmente via `snapshot_revision`.
 
 ---
 
@@ -355,13 +355,13 @@ Todas as rotas HTTP principais de estado retornam o objeto único **`WorkbenchSn
 
 | Portão | Escopo e resultado verificado | Comando |
 |---|---|---|
-| **Testes do servidor (`pytest`)** | **89 arquivos · 2.810 testes** (mais subtestes) | `npm run test:server` |
-| **Testes da extensão (`node:test`)** | **161 arquivos · 1.460 testes** (`1.460` aprovados, `0` skip condicional, `0` falhas) | `npm run test:extension` |
-| **Análise estática e tipos** | `ruff check` (`0`) · `pyright` (`0`) · CSS + `tsc -b` (`0`) | `npm run check && npm run verify:server-pyright` |
+| **Testes do servidor (`pytest`)** | **109 arquivos de teste · 2.742 testes** (`2.742` aprovados, `0` falhas; `28` subtestes aprovados) | `npm run test:server` |
+| **Testes da extensão (`node:test`)** | **170 arquivos de teste · 1.526 testes** (`1.526` aprovados, `0` falhas) | `npm run test:extension` |
+| **Análise estática e tipos** | `ruff check` (`0`) · `pyright` (`0`, em `server/app` & `server/tests`) · CSS + `tsc` (`0`) | `npm run check && npm run verify:server-pyright` |
 | **Geometria de UI** | Soberanía do compositor único, 2 destinos, zero overflow (`340/420/460px`, dark/light, zh/en) | `npm run verify:ui-geometry` |
-| **Completude i18n** | **194** `appUiCopy` + **196** `settingsText` + **273** `hostCommandCopy` em **8 idiomas** (`0` faltas) | `npm run verify:i18n` |
-| **Vocabulário e segredos** | **53** arquivos UI limpos · **4.753** arquivos escaneados sem credenciais em texto claro | `npm run verify:copy-vocabulary && npm run verify:credentials` |
-| **Playwright E2E & Remote-SSH** | **6** specs Playwright (`105` casos) + matriz sidecar real + Ubuntu Remote-SSH L2 (`20/20`) | `npm run test:experience-matrix` · `npm run test:remote-ssh-e2e` |
+| **Completude i18n** | **174** `appUiCopy` + **194** `settingsText` + **280** `hostCommandCopy` em **8 idiomas** (`0` faltas) | `npm run verify:i18n` |
+| **Vocabulário e segredos** | **49** arquivos UI limpos · **5.957** arquivos escaneados sem credenciais em texto claro | `npm run verify:copy-vocabulary && npm run verify:credentials` |
+| **Playwright E2E & Remote-SSH** | **12** specs Playwright (`130` casos; `e2e/trainer-model-picker.spec.js` `6/6` verificado localmente) + matriz sidecar real + Ubuntu Remote-SSH L2 (`20/20`) | `npm run test:experience-matrix` · `npm run test:remote-ssh-e2e` |
 | **Targets CI de release** | **3 plataformas desktop**: `win32-x64`, `darwin-arm64`, `linux-x64` | `.github/workflows/release.yml` |
 
 *(Nota: o aceite pedagógico humano `T-0028` permanece registrado como portão manual em [`docs/TRIAL-1.5.0-RC.md`](docs/TRIAL-1.5.0-RC.md).)*
@@ -413,6 +413,6 @@ Verificado automaticamente via `npm run verify:i18n` (`extension/webview/src/lib
 
 **// Treine sua IA · Cresça com sua IA**
 
-`v1.6.4` · Feito com café, FSRS, pedagogia RethinkFun State-Flow, 4.287 testes automatizados e um coach que ensina livremente sem nunca modificar seu repositório.
+`v1.6.4` · Feito com café, FSRS, pedagogia RethinkFun State-Flow, 4.398 testes automatizados e um coach que ensina livremente sem nunca modificar seu repositório.
 
 </div>
