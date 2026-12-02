@@ -97,6 +97,54 @@ def test_structured_summary_keeps_goal_and_sandbox_paths() -> None:
     assert "## Next Steps" in summary
 
 
+def test_structured_compaction_summary_separates_failed_skipped_tools_and_preserves_misconceptions() -> None:
+    messages = [
+        _user("Debug why refresh token validation fails"),
+        _assistant(
+            "",
+            [
+                {"id": "c1", "name": "project_read"},
+                {"id": "c2", "name": "project_verify"},
+                {"id": "c3", "name": "library_write"},
+            ],
+        ),
+        _tool_message("c1", "project_read", {"ok": True, "path": "src/auth.py"}),
+        _tool_message("c2", "project_verify", {"ok": False, "error": "AssertionError: token expired"}),
+        _tool_message(
+            "c3",
+            "library_write",
+            {"ok": False, "skipped": True, "reason": "Skipped due to user steering interruption."},
+        ),
+    ]
+    summary = structured_compaction_summary(
+        messages,
+        extra={
+            "thread_summary": "Debug auth refresh flow.",
+            "thread_next_step": "Check clock skew boundary.",
+            "misconceptions": ["Confused refresh token expiry with access token TTL"],
+            "open_gaps": ["Needs to verify clock skew handling"],
+        },
+    )
+
+    assert "### Done" in summary
+    assert "### Failed / Skipped" in summary
+    assert "### Cognitive State / Misconceptions" in summary
+
+    done_section = summary.split("### Done", 1)[1].split("### ", 1)[0]
+    failed_section = summary.split("### Failed / Skipped", 1)[1].split("##", 1)[0]
+    misconceptions_section = summary.split("### Cognitive State / Misconceptions", 1)[1].split("##", 1)[0]
+
+    assert "- [x] project_read" in done_section
+    assert "project_verify" not in done_section
+    assert "library_write" not in done_section
+
+    assert "- [!] project_verify" in failed_section
+    assert "- [!] library_write" in failed_section
+
+    assert "Confused refresh token expiry with access token TTL" in misconceptions_section
+    assert "Needs to verify clock skew handling" in misconceptions_section
+
+
 def test_compact_history_inserts_summary_and_keeps_recent_turn() -> None:
     history = [{"role": "system", "content": "You are Trainer."}]
     for index in range(8):
@@ -484,15 +532,29 @@ async def test_scripted_echo_loop_still_completes() -> None:
 
 
 def test_shrink_helper_still_delegates_to_harness_prune() -> None:
-    history = [
+    # Below MAX_TURN_HISTORY_CHARS (80k), older tool bodies stay untouched to preserve within-turn KV cache.
+    small_history = [
         _tool_message("call-old-1", "list_sandbox", {"ok": True, "items": ["a" * 5_000]}),
         _tool_message("call-old-2", "read_sandbox_file", {"ok": True, "content": "b" * 5_000}),
         _tool_message("call-old-3", "read_sandbox_file", {"ok": True, "content": "c" * 5_000}),
         _tool_message("call-new", "write_sandbox_file", {"ok": True, "path": "notes.md"}),
     ]
-    _shrink_older_tool_history(history)
-    assert len(str(history[0]["content"])) <= CoachAgentLoop.MAX_KEPT_TOOL_RESULT_CHARS + 20
-    assert "notes.md" in str(history[3]["content"])
+    before_contents = [str(item["content"]) for item in small_history]
+    _shrink_older_tool_history(small_history)
+    assert [str(item["content"]) for item in small_history] == before_contents
+
+    # Above MAX_TURN_HISTORY_CHARS, older non-recent tool bodies are shrunk/stubbed while recent ones survive.
+    large_history = [
+        {"role": "user", "content": "x" * 70_000},
+        _tool_message("call-old-1", "list_sandbox", {"ok": True, "items": ["a" * 5_000]}),
+        _tool_message("call-old-2", "read_sandbox_file", {"ok": True, "content": "b" * 5_000}),
+        _tool_message("call-old-3", "read_sandbox_file", {"ok": True, "content": "c" * 5_000}),
+        _tool_message("call-new", "write_sandbox_file", {"ok": True, "path": "notes.md"}),
+    ]
+    assert sum(len(str(item["content"])) for item in large_history) > CoachAgentLoop.MAX_TURN_HISTORY_CHARS
+    _shrink_older_tool_history(large_history)
+    assert len(str(large_history[1]["content"])) <= CoachAgentLoop.MAX_KEPT_TOOL_RESULT_CHARS + 20
+    assert "notes.md" in str(large_history[4]["content"])
 
 
 def test_sandbox_operation_log_enforces_lru_bound_and_path_invalidation() -> None:

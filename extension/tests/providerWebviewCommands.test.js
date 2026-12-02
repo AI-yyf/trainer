@@ -4034,3 +4034,352 @@ test('setProviderThinkingCommand persists an explicit disabled intent even when 
   assert.deepEqual(saved.requestDefaults.thinking, { type: 'disabled' });
   assert.equal(saved.requestDefaults.reasoning_effort, undefined);
 });
+
+test('setProviderThinkingCommand persists xhigh across OpenAI, Responses, and Anthropic protocols', async () => {
+  const { setProviderThinkingCommand, switchProviderModelCommand } = loadWithVscodeMock(
+    providerWebviewCommandsModulePath,
+    {},
+  );
+
+  // OpenAI-compatible wire emits reasoning_effort: 'xhigh'
+  const compatContext = createThinkingTestContext({
+    name: 'Local Compatible',
+    protocol: 'openai_chat_completions_compatible',
+    baseUrl: 'http://localhost:1234/v1',
+    apiKeyRef: 'trainer.default',
+    model: 'deepseek-reasoner',
+    availableModels: ['deepseek-reasoner', 'glm-5.3'],
+    catalogModels: ['deepseek-reasoner', 'glm-5.3'],
+    capabilities: { chat: true, responses: true, streaming: true, thinking: true },
+    requestDefaults: { temperature: 0.2 },
+  });
+  const compatRes = await setProviderThinkingCommand(compatContext, {
+    mode: 'enabled',
+    reasoningEffort: 'xhigh',
+  });
+  assert.equal(compatRes.ok, true);
+  assert.deepEqual(compatContext.__savedConfigs[0].thinkingConfig, {
+    mode: 'enabled',
+    reasoningEffort: 'xhigh',
+  });
+  assert.equal(compatContext.__savedConfigs[0].requestDefaults.reasoning_effort, 'xhigh');
+  assert.equal(compatContext.__savedConfigs[0].requestDefaults.temperature, 0.2);
+
+  // Persists across model switches on the profile
+  await switchProviderModelCommand(compatContext, { model: 'glm-5.3' });
+  const afterSwitch = compatContext.__savedConfigs[compatContext.__savedConfigs.length - 1];
+  assert.equal(afterSwitch.model, 'glm-5.3');
+  assert.deepEqual(afterSwitch.thinkingConfig, { mode: 'enabled', reasoningEffort: 'xhigh' });
+
+  // OpenAI Responses wire emits flat reasoning_effort: 'xhigh'
+  const respContext = createThinkingTestContext({
+    name: 'OpenAI Responses',
+    protocol: 'openai_responses',
+    baseUrl: 'https://api.openai.com/v1',
+    apiKeyRef: 'trainer.openai',
+    model: 'o3',
+    capabilities: { chat: true, responses: true, streaming: true, thinking: true },
+    requestDefaults: {},
+  });
+  const respRes = await setProviderThinkingCommand(respContext, {
+    mode: 'enabled',
+    reasoningEffort: 'xhigh',
+  });
+  assert.equal(respRes.ok, true);
+  assert.deepEqual(respContext.__savedConfigs[0].thinkingConfig, {
+    mode: 'enabled',
+    reasoningEffort: 'xhigh',
+  });
+  assert.equal(respContext.__savedConfigs[0].requestDefaults.reasoning_effort, 'xhigh');
+
+  // Anthropic Messages maps xhigh effort fallback to budget_tokens: 49152
+  const anthContext = createThinkingTestContext({
+    name: 'Anthropic',
+    protocol: 'anthropic_messages',
+    baseUrl: 'https://api.anthropic.com/v1',
+    apiKeyRef: 'trainer.anthropic',
+    model: 'claude-sonnet-4-5',
+    capabilities: { chat: true, responses: false, streaming: true, thinking: true },
+    requestDefaults: {},
+  });
+  const anthRes = await setProviderThinkingCommand(anthContext, {
+    mode: 'enabled',
+    reasoningEffort: 'xhigh',
+  });
+  assert.equal(anthRes.ok, true);
+  assert.deepEqual(anthContext.__savedConfigs[0].thinkingConfig, {
+    mode: 'enabled',
+    budgetTokens: 49152,
+  });
+  assert.deepEqual(anthContext.__savedConfigs[0].requestDefaults.thinking, {
+    type: 'enabled',
+    budget_tokens: 49152,
+  });
+});
+
+test('registered session rename and delete commands call PATCH/DELETE and refresh webview sessions', async () => {
+  const commandIndexModulePath = path.resolve(
+    __dirname,
+    '..',
+    'dist',
+    'extension',
+    'src',
+    'commands',
+    'index.js',
+  );
+  const constantsModulePath = path.resolve(
+    __dirname,
+    '..',
+    'dist',
+    'extension',
+    'src',
+    'core',
+    'constants.js',
+  );
+  const commandsSharedModulePath = path.resolve(
+    __dirname,
+    '..',
+    'dist',
+    'shared',
+    'src',
+    'commands.js',
+  );
+
+  const { COMMAND_IDS } = require(constantsModulePath);
+  const { trainerCommands } = require(commandsSharedModulePath);
+  assert.equal(COMMAND_IDS.renameSession, 'trainer.session.rename');
+  assert.equal(COMMAND_IDS.deleteSession, 'trainer.session.delete');
+  assert.equal(trainerCommands.renameSession, 'trainer.session.rename');
+  assert.equal(trainerCommands.deleteSession, 'trainer.session.delete');
+
+  const vscodeMock = {
+    commands: {
+      registerCommand() {
+        return { dispose() {} };
+      },
+    },
+    window: {
+      showInformationMessage: async () => undefined,
+      showWarningMessage: async () => undefined,
+      showErrorMessage: async () => undefined,
+    },
+    workspace: {},
+  };
+
+  const { registerCommands } = loadWithVscodeMock(commandIndexModulePath, vscodeMock);
+  const httpCalls = [];
+  const postedMessages = [];
+  const patches = [];
+  const sessionIds = [];
+  let syncCount = 0;
+  let currentSessionId = 'session-active';
+
+  const bootstrap = createDefaultBootstrapData(
+    { trusted: true, workspaceFolder: '/tmp/ws-sessions' },
+    undefined,
+    { lifecycle: 'ready', host: '127.0.0.1', port: 34891, canStart: true },
+  );
+  // Leave workspace admission incomplete to confirm rename/delete stay available without admission.
+  bootstrap.memory = {
+    ...bootstrap.memory,
+    workspace: { trainerWorkspace: { status: 'project-found' } },
+  };
+  let streamingState = {
+    isStreaming: false,
+    streamedContent: '',
+    agentActivity: [],
+  };
+  const hostState = {
+    sessionId: currentSessionId,
+    workspace: { trusted: true, workspaceFolder: '/tmp/ws-sessions' },
+    sidecar: { lifecycle: 'ready', host: '127.0.0.1', port: 34891, canStart: true },
+    bootstrap,
+    streamingState,
+  };
+
+  const context = {
+    outputChannel: { appendLine() {} },
+    sidecarManager: {
+      async ensureRunning() {
+        return { lifecycle: 'ready', port: 34891 };
+      },
+    },
+    sidecarClient: {
+      async patchJson(port, requestPath, body) {
+        httpCalls.push({ method: 'PATCH', port, requestPath, body });
+        return {
+          ok: true,
+          session_id: 'session-active',
+          workspace_id: '/tmp/ws-sessions',
+          title: body.title ?? body.summary ?? 'Renamed Topic',
+          summary: body.summary ?? body.title ?? 'Renamed Topic',
+          sessions: [
+            {
+              session_id: 'session-active',
+              summary: body.title ?? 'Renamed Topic',
+              message_count: 4,
+              is_active: true,
+            },
+            {
+              session_id: 'session-other',
+              summary: 'Other Topic',
+              message_count: 2,
+              is_active: false,
+            },
+          ],
+        };
+      },
+      async deleteJson(port, requestPath, body) {
+        httpCalls.push({ method: 'DELETE', port, requestPath, body });
+        if (requestPath.includes('session-active')) {
+          return {
+            ok: true,
+            deleted_session_id: 'session-active',
+            active_session_id: 'session-other',
+            sessions: [
+              {
+                session_id: 'session-other',
+                summary: 'Other Topic',
+                message_count: 2,
+                is_active: true,
+              },
+            ],
+          };
+        }
+        return {
+          ok: true,
+          deleted_session_id: 'session-other',
+          active_session_id: null,
+          sessions: [],
+        };
+      },
+      async postJson(port, requestPath, body) {
+        httpCalls.push({ method: 'POST', port, requestPath, body });
+        if (requestPath === '/session/activate') {
+          return {
+            session_id: body.session_id,
+            snapshot: {
+              session_id: body.session_id,
+              messages: [{ role: 'user', content: 'Other Topic', metadata: {} }],
+              memory: {},
+              plan: null,
+            },
+          };
+        }
+        return { ok: true };
+      },
+      async getJson(port, requestPath) {
+        httpCalls.push({ method: 'GET', port, requestPath });
+        if (requestPath.startsWith('/session/list')) {
+          return [];
+        }
+        return { session_id: currentSessionId, messages: [], memory: {}, plan: null };
+      },
+    },
+    workbench: {
+      async show() {},
+      async postMessage(message) {
+        postedMessages.push(message);
+        return true;
+      },
+      async syncState() {
+        syncCount += 1;
+      },
+      adoptOperationScope() {},
+    },
+    getHostState() {
+      return hostState;
+    },
+    getSessionId() {
+      return currentSessionId;
+    },
+    async setSessionId(nextId) {
+      currentSessionId = nextId;
+      hostState.sessionId = nextId;
+      sessionIds.push(nextId);
+    },
+    getStreamingState() {
+      return streamingState;
+    },
+    async setStreamingState(next) {
+      streamingState = next;
+      hostState.streamingState = next;
+    },
+    async patchWorkbenchData(patch) {
+      patches.push(patch);
+      hostState.bootstrap = { ...hostState.bootstrap, ...patch };
+    },
+  };
+
+  const extensionContext = { subscriptions: [] };
+  const registry = registerCommands(extensionContext, context);
+
+  // 1. Empty title is rejected cleanly without hitting the sidecar
+  const emptyRenameResult = await registry.execute(COMMAND_IDS.renameSession, {
+    sessionId: 'session-active',
+    title: '   ',
+  });
+  assert.equal(emptyRenameResult.ok, false);
+  assert.equal(httpCalls.length, 0);
+
+  // 2. Rename active session via PATCH /session/{id}
+  const renameResult = await registry.execute(COMMAND_IDS.renameSession, {
+    sessionId: 'session-active',
+    title: 'Rust Ownership Deep Dive',
+  });
+  assert.equal(renameResult.ok, true, renameResult.message);
+  const patchCall = httpCalls.find((call) => call.method === 'PATCH');
+  assert.ok(patchCall, 'renameSession must call sidecarClient.patchJson');
+  assert.equal(patchCall.requestPath, '/session/session-active');
+  assert.equal(patchCall.body.title, 'Rust Ownership Deep Dive');
+  const renameListMsg = postedMessages.find((msg) => msg && msg.type === 'session/list');
+  assert.ok(renameListMsg, 'renameSession must push updated session/list to webview');
+  assert.equal(renameListMsg.payload.ok, true);
+  assert.equal(renameListMsg.payload.sessions[0].summary, 'Rust Ownership Deep Dive');
+
+  // 3. Delete active session switches cleanly to remaining active_session_id
+  postedMessages.length = 0;
+  const syncBeforeDelete = syncCount;
+  const deleteActiveResult = await registry.execute(COMMAND_IDS.deleteSession, {
+    sessionId: 'session-active',
+  });
+  assert.equal(deleteActiveResult.ok, true, deleteActiveResult.message);
+  const deleteCall = httpCalls.find(
+    (call) => call.method === 'DELETE' && call.requestPath.startsWith('/session/session-active'),
+  );
+  assert.ok(deleteCall, 'deleteSession must call sidecarClient.deleteJson');
+  assert.match(deleteCall.requestPath, /workspace_id=/);
+  assert.equal(currentSessionId, 'session-other');
+  assert.equal(deleteActiveResult.data?.deleted_session_id, 'session-active');
+  assert.equal(deleteActiveResult.data?.active_session_id, 'session-other');
+  assert.ok(syncCount > syncBeforeDelete, 'deleteSession must trigger syncState');
+  assert.ok(
+    postedMessages.some((msg) => msg && msg.type === 'session/list' && msg.payload.ok === true),
+    'deleteSession must push updated session/list to webview',
+  );
+
+  // 4. Delete busy session (HTTP 409) surfaces curated failure and preserves active session
+  const { SidecarHttpError } = require(
+    path.resolve(__dirname, '..', 'dist', 'extension', 'src', 'core', 'httpClient.js'),
+  );
+  const originalDeleteJson = context.sidecarClient.deleteJson;
+  context.sidecarClient.deleteJson = async () => {
+    throw new SidecarHttpError(409, 'Turn in flight');
+  };
+  const busyDeleteResult = await registry.execute(COMMAND_IDS.deleteSession, {
+    sessionId: 'session-other',
+  });
+  assert.equal(busyDeleteResult.ok, false);
+  assert.equal(busyDeleteResult.curated, true);
+  assert.equal(currentSessionId, 'session-other');
+  context.sidecarClient.deleteJson = originalDeleteJson;
+
+  // 5. Delete last remaining session clears active session cleanly
+  const deleteLastResult = await registry.execute(COMMAND_IDS.deleteSession, {
+    sessionId: 'session-other',
+  });
+  assert.equal(deleteLastResult.ok, true, deleteLastResult.message);
+  assert.equal(deleteLastResult.data?.deleted_session_id, 'session-other');
+  assert.equal(deleteLastResult.data?.active_session_id ?? null, null);
+  assert.ok(!currentSessionId, 'deleting the last session must clear the active sessionId');
+});

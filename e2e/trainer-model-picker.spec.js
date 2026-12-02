@@ -78,6 +78,7 @@ async function openModelPicker(page, lang = "zh-CN") {
       ...current.providerConfig,
       configured: true,
       name: "OpenCode Go (Chat)",
+      protocol: "openai_chat_completions_compatible",
       profileId: "opencode-go-chat",
       profileLabel: "OpenCode Go (Chat)",
       profileCount: providerProfiles.length,
@@ -113,9 +114,11 @@ async function openModelPicker(page, lang = "zh-CN") {
         ],
       },
     };
+    const nextBootstrap = { ...current, providerConfig };
+    window.__TRAINER_BOOTSTRAP__ = nextBootstrap;
     window.__TRAINER_PREVIEW_APPLY_HOST_MESSAGE__({
       type: "bootstrap",
-      payload: { ...current, providerConfig },
+      payload: nextBootstrap,
     });
   }, MODELS);
   await page.waitForTimeout(400);
@@ -140,8 +143,18 @@ test("the context ring opens the flat provider/model list", async ({ page }) => 
   const active = page.locator(".composer-provider-list__item.is-active").first();
   await expect(active).toContainText("deepseek-v4.1-flash");
   await expect(page.locator(".composer-model-menu__vision").first()).toBeVisible();
-  // No thinking control anywhere in the menu: the model's own default governs.
-  await expect(page.locator(".composer-model-menu__thinking")).toHaveCount(0);
+
+  // Multi-level thinking intensity bar is visible with 6 presets and active highlight.
+  const thinkingBar = page.locator(".composer-model-menu__thinking");
+  await expect(thinkingBar).toBeVisible();
+  const expectedPresets = ["auto", "disabled", "low", "medium", "high", "xhigh"];
+  await expect(thinkingBar.locator("[data-thinking-preset]")).toHaveCount(expectedPresets.length);
+  for (const preset of expectedPresets) {
+    await expect(thinkingBar.locator(`[data-thinking-preset="${preset}"]`)).toBeVisible();
+  }
+  const highPreset = thinkingBar.locator('[data-thinking-preset="high"]');
+  await expect(highPreset).toHaveAttribute("aria-pressed", "true");
+  await expect(highPreset).toHaveClass(/is-active/);
 
   // Other saved providers are groups, not a hidden "saved connections" fold.
   await expect(page.locator(".composer-model-menu__provider-group")).toHaveCount(2);
@@ -155,6 +168,35 @@ test("the context ring opens the flat provider/model list", async ({ page }) => 
   await expect(
     page.locator(".composer-model-menu__group-name").filter({ hasText: "GLM Workspace" }),
   ).toBeVisible();
+});
+
+test("the thinking intensity bar switches active level cleanly", async ({ page }) => {
+  await openModelPicker(page);
+  const thinkingBar = page.locator(".composer-model-menu__thinking");
+  await expect(thinkingBar).toBeVisible();
+
+  const highPreset = thinkingBar.locator('[data-thinking-preset="high"]');
+  const xhighPreset = thinkingBar.locator('[data-thinking-preset="xhigh"]');
+  const offPreset = thinkingBar.locator('[data-thinking-preset="disabled"]');
+  const autoPreset = thinkingBar.locator('[data-thinking-preset="auto"]');
+
+  await expect(highPreset).toHaveAttribute("aria-pressed", "true");
+  await expect(highPreset).toHaveClass(/is-active/);
+
+  await xhighPreset.click();
+  await expect(xhighPreset).toHaveAttribute("aria-pressed", "true");
+  await expect(xhighPreset).toHaveClass(/is-active/);
+  await expect(highPreset).toHaveAttribute("aria-pressed", "false");
+
+  await offPreset.click();
+  await expect(offPreset).toHaveAttribute("aria-pressed", "true");
+  await expect(offPreset).toHaveClass(/is-active/);
+  await expect(xhighPreset).toHaveAttribute("aria-pressed", "false");
+
+  await autoPreset.click();
+  await expect(autoPreset).toHaveAttribute("aria-pressed", "true");
+  await expect(autoPreset).toHaveClass(/is-active/);
+  await expect(offPreset).toHaveAttribute("aria-pressed", "false");
 });
 
 test("search filters every provider group from one field", async ({ page }) => {
@@ -182,7 +224,13 @@ test("the model picker fits a narrow sidebar without horizontal overflow", async
   expect(box.width).toBeLessThanOrEqual(340);
   const overflow = await panel.evaluate((element) => element.scrollWidth - element.clientWidth);
   expect(overflow).toBeLessThanOrEqual(1);
-  await expect(page.locator(".composer-model-menu__thinking")).toHaveCount(0);
+  const thinkingBar = page.locator(".composer-model-menu__thinking");
+  await expect(thinkingBar).toBeVisible();
+  await expect(thinkingBar.locator("[data-thinking-preset]")).toHaveCount(6);
+  const thinkingOverflow = await thinkingBar.evaluate(
+    (element) => element.scrollWidth - element.clientWidth,
+  );
+  expect(thinkingOverflow).toBeLessThanOrEqual(1);
 });
 
 test("the model picker keeps its provider identity at 200% zoom width", async ({ page }) => {
@@ -194,7 +242,13 @@ test("the model picker keeps its provider identity at 200% zoom width", async ({
   expect(await panel.evaluate((element) => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1);
   await expect(page.locator(".composer-model-menu__provider-name")).toBeVisible();
   await expect(page.locator(".composer-model-menu__provider-name")).not.toHaveText("");
-  await expect(page.locator(".composer-model-menu__thinking")).toHaveCount(0);
+  const thinkingBar = page.locator(".composer-model-menu__thinking");
+  await expect(thinkingBar).toBeVisible();
+  await expect(thinkingBar.locator("[data-thinking-preset]")).toHaveCount(6);
+  const thinkingOverflow = await thinkingBar.evaluate(
+    (element) => element.scrollWidth - element.clientWidth,
+  );
+  expect(thinkingOverflow).toBeLessThanOrEqual(1);
 });
 
 test("selecting a model in another provider switches the provider too", async ({ page }) => {

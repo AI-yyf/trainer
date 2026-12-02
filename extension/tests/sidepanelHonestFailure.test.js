@@ -38,6 +38,8 @@ const SUPPORTED_COMMAND_IDS = new Set([
   'trainer.session.new',
   'trainer.session.activateSession',
   'trainer.session.select',
+  'trainer.session.rename',
+  'trainer.session.delete',
   'trainer.goal.control',
   'trainer.memory.refresh',
   'trainer.resource.search',

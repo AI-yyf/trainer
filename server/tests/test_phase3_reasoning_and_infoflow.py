@@ -6,7 +6,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from app.core.models import ProviderConfig
+from app.core.models import ProviderConfig, ProviderProtocol
 from app.llm.agent_binding import ProviderAgentBinding
 from app.llm.provider.thinking import (
     REASONING_EFFORT_BUDGET_TOKENS,
@@ -21,10 +21,23 @@ from app.llm.provider.thinking import (
         ("off", "off"),
         ("none", "off"),
         ("disabled", "off"),
+        ("false", "off"),
+        ("0", "off"),
         ("low", "low"),
+        ("minimal", "low"),
         ("medium", "medium"),
+        ("med", "medium"),
+        ("balanced", "medium"),
         ("high", "high"),
+        ("max", "high"),
+        ("deep", "high"),
+        ("xhigh", "xhigh"),
+        ("extra_high", "xhigh"),
+        ("extra-high", "xhigh"),
+        ("very_high", "xhigh"),
+        ("ultra", "xhigh"),
         ("auto", None),
+        ("default", None),
         ("", None),
         (None, None),
     ],
@@ -34,48 +47,90 @@ def test_normalize_reasoning_effort(raw: object, expected: str | None) -> None:
 
 
 def test_apply_reasoning_effort_maps_all_four_protocols() -> None:
+    assert REASONING_EFFORT_BUDGET_TOKENS == {
+        "off": 0,
+        "low": 2048,
+        "medium": 8192,
+        "high": 24576,
+        "xhigh": 49152,
+    }
+
     # OpenAI Chat Completions
     chat_high = apply_reasoning_effort_to_payload({"model": "o3-mini"}, "high", "openai_chat_completions")
     assert chat_high["reasoning_effort"] == "high"
+    chat_xhigh = apply_reasoning_effort_to_payload({"model": "o3-mini"}, "xhigh", "openai_chat_completions")
+    assert chat_xhigh["reasoning_effort"] == "xhigh"
+    chat_compat_xhigh = apply_reasoning_effort_to_payload(
+        {"model": "deepseek-reasoner"}, "ultra", "openai_chat_completions_compatible"
+    )
+    assert chat_compat_xhigh["reasoning_effort"] == "xhigh"
     chat_off = apply_reasoning_effort_to_payload({"model": "o3-mini", "reasoning_effort": "high"}, "off", "openai_chat_completions")
     assert "reasoning_effort" not in chat_off
 
     # OpenAI Responses
     resp_med = apply_reasoning_effort_to_payload({"model": "o3-mini"}, "medium", "openai_responses")
     assert resp_med["reasoning"] == {"effort": "medium"}
+    resp_xhigh = apply_reasoning_effort_to_payload({"model": "o3-mini"}, "xhigh", "openai_responses")
+    assert resp_xhigh["reasoning"] == {"effort": "xhigh"}
     resp_off = apply_reasoning_effort_to_payload({"model": "o3-mini", "reasoning": {"effort": "high"}}, "off", "openai_responses")
     assert "reasoning" not in resp_off
 
     # Anthropic Messages
     anth_low = apply_reasoning_effort_to_payload({"model": "claude-sonnet-4-5"}, "low", "anthropic_messages")
     assert anth_low["thinking"] == {"type": "enabled", "budget_tokens": REASONING_EFFORT_BUDGET_TOKENS["low"]}
+    anth_xhigh = apply_reasoning_effort_to_payload({"model": "claude-sonnet-4-5"}, "xhigh", "anthropic_messages")
+    assert anth_xhigh["thinking"] == {"type": "enabled", "budget_tokens": 49152}
     anth_off = apply_reasoning_effort_to_payload({"model": "claude-sonnet-4-5"}, "off", "anthropic_messages")
     assert anth_off["thinking"] == {"type": "disabled"}
 
     # Gemini GenerateContent
     gem_high = apply_reasoning_effort_to_payload({"generationConfig": {"maxOutputTokens": 32768}}, "high", "gemini_generate_content")
     assert gem_high["generationConfig"]["thinkingConfig"]["thinkingBudget"] == REASONING_EFFORT_BUDGET_TOKENS["high"]
+    gem_xhigh = apply_reasoning_effort_to_payload({"generationConfig": {"maxOutputTokens": 65536}}, "xhigh", "gemini_generate_content")
+    assert gem_xhigh["generationConfig"]["thinkingConfig"]["thinkingBudget"] == 49152
     gem_off = apply_reasoning_effort_to_payload({"generationConfig": {"maxOutputTokens": 4096}}, "off", "gemini_generate_content")
     assert gem_off["generationConfig"]["thinkingConfig"]["thinkingBudget"] == 0
 
 
 def test_agent_binding_applies_reasoning_effort_to_anthropic_and_gemini_and_responses() -> None:
-    def _binding(protocol: str, effort: str) -> ProviderAgentBinding:
+    def _binding(
+        protocol: ProviderProtocol,
+        effort: str,
+        *,
+        max_output_cap: int | None = None,
+    ) -> ProviderAgentBinding:
         config = ProviderConfig(
             name="phase3-effort",
             baseUrl="https://api.example.com/v1",
             apiKeyRef="trainer.phase3",
             model="demo-model",
-            protocol=protocol,  # type: ignore[arg-type]
+            protocol=protocol,
             requestDefaults={"reasoning_effort": effort},
         )
         fake_service = SimpleNamespace(_config=config, _api_key="sk-test")
+        if max_output_cap is not None:
+            fake_service._configured_token_limits = lambda _cfg: (200_000, max_output_cap)
         return ProviderAgentBinding(provider_service=fake_service)
 
     anth_payload = _binding("anthropic_messages", "medium")._apply_anthropic_request_defaults(
         {"model": "claude-sonnet-4-5", "max_tokens": 16384}
     )
     assert anth_payload["thinking"] == {"type": "enabled", "budget_tokens": 8192}
+
+    anth_xhigh_payload = _binding("anthropic_messages", "xhigh")._apply_anthropic_request_defaults(
+        {"model": "claude-sonnet-4-5", "max_tokens": 65536}
+    )
+    assert anth_xhigh_payload["thinking"] == {"type": "enabled", "budget_tokens": 49152}
+
+    # Clamping: when configured output cap is below 49152, xhigh budget is clamped below cap
+    anth_clamped = _binding(
+        "anthropic_messages",
+        "xhigh",
+        max_output_cap=32768,
+    )._apply_anthropic_request_defaults({"model": "claude-sonnet-4-5", "max_tokens": 32768})
+    assert anth_clamped["thinking"]["type"] == "enabled"
+    assert 1024 <= anth_clamped["thinking"]["budget_tokens"] < 32768
+    assert anth_clamped["max_tokens"] > anth_clamped["thinking"]["budget_tokens"]
 
     anth_off_payload = _binding("anthropic_messages", "off")._apply_anthropic_request_defaults(
         {"model": "claude-sonnet-4-5", "max_tokens": 4096}
@@ -87,7 +142,30 @@ def test_agent_binding_applies_reasoning_effort_to_anthropic_and_gemini_and_resp
     )
     assert gem_payload["generationConfig"]["thinkingConfig"]["thinkingBudget"] == 2048
 
+    gem_xhigh_payload = _binding("gemini_generate_content", "xhigh")._apply_gemini_request_defaults(
+        {"generationConfig": {"maxOutputTokens": 65536}}
+    )
+    assert gem_xhigh_payload["generationConfig"]["thinkingConfig"]["thinkingBudget"] == 49152
+
+    # Clamping: Gemini thinkingBudget stays strictly below maxOutputTokens
+    gem_clamped = _binding("gemini_generate_content", "xhigh")._apply_gemini_request_defaults(
+        {"generationConfig": {"maxOutputTokens": 16384}}
+    )
+    assert 0 < gem_clamped["generationConfig"]["thinkingConfig"]["thinkingBudget"] < 16384
+
     resp_payload = _binding("openai_responses", "high")._apply_openai_responses_request_defaults(
         {"model": "o3-mini"}
     )
     assert resp_payload["reasoning"] == {"effort": "high"}
+
+    resp_xhigh_payload = _binding("openai_responses", "xhigh")._apply_openai_responses_request_defaults(
+        {"model": "o3-mini"}
+    )
+    assert resp_xhigh_payload["reasoning"] == {"effort": "xhigh"}
+
+    chat_xhigh_payload = _binding("openai_chat_completions", "xhigh")._apply_effort(
+        {"model": "o3-mini"},
+        {"reasoning_effort": "xhigh"},
+        "openai_chat_completions",
+    )
+    assert chat_xhigh_payload["reasoning_effort"] == "xhigh"

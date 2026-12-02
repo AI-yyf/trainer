@@ -288,3 +288,51 @@ def test_review_artifact_resolved_does_not_forge_mastery(tmp_path: Path) -> None
         # Resolving a review note must NOT fabricate +0.08 mastery without independent evidence.
         assert structured._mastery.get("pointer_math") is None
 
+
+def test_start_attempt_monotonically_merges_assistance_level_on_active_reuse(tmp_path: Path) -> None:
+    store = AttemptStore(tmp_path / "m2_reuse.db")
+    initial = store.start_attempt(
+        workspace_id="ws-reuse",
+        card_id="card-reuse-1",
+        assistance_level="independent",
+    )
+    assert initial["assistance_level"] == "independent"
+
+    # Re-opening active attempt with higher assistance upgrades monotonically.
+    upgraded = store.start_attempt(
+        workspace_id="ws-reuse",
+        card_id="card-reuse-1",
+        assistance_level="hint",
+    )
+    assert upgraded["attempt_id"] == initial["attempt_id"]
+    assert upgraded["assistance_level"] == "hint"
+    reloaded = store.get_attempt(initial["attempt_id"], workspace_id="ws-reuse")
+    assert reloaded is not None and reloaded["assistance_level"] == "hint"
+
+    # Upgrading to demonstrated persists on active reuse.
+    demonstrated = store.start_attempt(
+        workspace_id="ws-reuse",
+        card_id="card-reuse-1",
+        assistance_level="demonstrated",
+    )
+    assert demonstrated["attempt_id"] == initial["attempt_id"]
+    assert demonstrated["assistance_level"] == "demonstrated"
+
+    # Re-opening with independent or unknown MUST NEVER downgrade demonstrated.
+    after_independent = store.start_attempt(
+        workspace_id="ws-reuse",
+        card_id="card-reuse-1",
+        assistance_level="independent",
+    )
+    assert after_independent["attempt_id"] == initial["attempt_id"]
+    assert after_independent["assistance_level"] == "demonstrated"
+
+    after_unknown = store.start_attempt(
+        workspace_id="ws-reuse",
+        card_id="card-reuse-1",
+        assistance_level="unknown",
+    )
+    assert after_unknown["attempt_id"] == initial["attempt_id"]
+    assert after_unknown["assistance_level"] == "demonstrated"
+
+

@@ -12,13 +12,20 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const {
+  PROVIDER_THINKING_EFFORT_BUDGET_TOKENS,
+  PROVIDER_THINKING_EFFORT_LEVELS,
+  buildThinkingConfigForPreset,
   classifyProviderThinkingSupport,
   describeProviderThinking,
+  normalizeProviderThinking,
   normalizeProviderThinkingConfig,
   providerThinkingMayEmit,
   providerThinkingProbeObserved,
-  updateProviderThinking,
+  resolveThinkingPreset,
+  thinkingBudgetForPreset,
   thinkingProtocolSupportsWire,
+  thinkingProtocolUsesBudget,
+  updateProviderThinking,
 } = require('../dist/shared/src/providerThinking.js');
 const {
   normalizeProviderRequestDefaults,
@@ -27,7 +34,7 @@ const {
 const CAPABLE = { supported: true };
 
 test('openai_responses emits flat reasoning_effort for all levels', () => {
-  for (const effort of ['low', 'medium', 'high']) {
+  for (const effort of ['low', 'medium', 'high', 'xhigh']) {
     const out = updateProviderThinking(
       { protocol: 'openai_responses', model: 'o3', ...CAPABLE },
       {},
@@ -132,7 +139,7 @@ test('descriptor exposes effort options only for reasoning-effort protocols', ()
     { protocol: 'openai_responses', model: 'o3', ...CAPABLE },
     { reasoning: { effort: 'medium' } },
   );
-  assert.deepEqual(openai.effortOptions, ['low', 'medium', 'high']);
+  assert.deepEqual(openai.effortOptions, ['low', 'medium', 'high', 'xhigh']);
   const anthropic = describeProviderThinking(
     { protocol: 'anthropic_messages', model: 'claude-sonnet-4', ...CAPABLE },
     { thinking: { type: 'enabled', budget_tokens: 8000 } },
@@ -290,7 +297,7 @@ test('OpenAI-compatible gateways preserve custom budgetTokens and reasoningEffor
   assert.equal(descriptorMiniMax.config.mode, 'enabled');
   assert.equal(descriptorMiniMax.config.reasoningEffort, 'medium');
   assert.equal(descriptorMiniMax.config.budgetTokens, 8192);
-  assert.deepEqual(descriptorMiniMax.effortOptions, ['low', 'medium', 'high']);
+  assert.deepEqual(descriptorMiniMax.effortOptions, ['low', 'medium', 'high', 'xhigh']);
 
   // Enabled without a custom budget falls to the effort field every
   // OpenAI-compatible gateway understands; no vendor-specific shape exists.
@@ -325,4 +332,133 @@ test('OpenAI-compatible gateways preserve custom budgetTokens and reasoningEffor
   );
   assert.equal(disabledCompat.reasoning_effort, undefined);
   assert.equal(disabledCompat.extra_body, undefined);
+});
+
+test('xhigh effort maps across OpenAI Chat, Responses, Anthropic, and Gemini', () => {
+  assert.deepEqual(PROVIDER_THINKING_EFFORT_LEVELS, ['low', 'medium', 'high', 'xhigh']);
+  assert.deepEqual(PROVIDER_THINKING_EFFORT_BUDGET_TOKENS, {
+    low: 2048,
+    medium: 8192,
+    high: 24576,
+    xhigh: 49152,
+  });
+
+  // OpenAI Chat / Compatible
+  for (const protocol of ['openai_chat_completions', 'openai_chat_completions_compatible']) {
+    const out = updateProviderThinking(
+      { protocol, model: 'deepseek-reasoner', ...CAPABLE },
+      {},
+      { mode: 'enabled', reasoningEffort: 'xhigh' },
+    );
+    assert.equal(out.reasoning_effort, 'xhigh', protocol);
+    const descriptor = describeProviderThinking({ protocol, model: 'deepseek-reasoner', ...CAPABLE }, out);
+    assert.equal(descriptor.config.mode, 'enabled');
+    assert.equal(descriptor.config.reasoningEffort, 'xhigh');
+    assert.deepEqual(descriptor.effortOptions, ['low', 'medium', 'high', 'xhigh']);
+  }
+
+  // OpenAI Responses
+  const respOut = updateProviderThinking(
+    { protocol: 'openai_responses', model: 'o3', ...CAPABLE },
+    {},
+    { mode: 'enabled', reasoningEffort: 'xhigh' },
+  );
+  assert.equal(respOut.reasoning_effort, 'xhigh');
+  const respNormalized = normalizeProviderThinking(
+    { reasoning: { effort: 'xhigh' } },
+    { protocol: 'openai_responses', model: 'o3', ...CAPABLE },
+  );
+  assert.deepEqual(respNormalized.config, { mode: 'enabled', reasoningEffort: 'xhigh' });
+  assert.equal(respNormalized.requestDefaults.reasoning_effort, 'xhigh');
+
+  // Anthropic Messages: reasoningEffort without budgetTokens falls back to xhigh budget
+  const anthFromEffort = updateProviderThinking(
+    { protocol: 'anthropic_messages', model: 'claude-sonnet-4', ...CAPABLE },
+    {},
+    { mode: 'enabled', reasoningEffort: 'xhigh' },
+  );
+  assert.deepEqual(anthFromEffort.thinking, { type: 'enabled', budget_tokens: 49152 });
+  const anthNormalized = normalizeProviderThinkingConfig(
+    { mode: 'enabled', reasoningEffort: 'xhigh' },
+    'anthropic_messages',
+  );
+  assert.deepEqual(anthNormalized, { mode: 'enabled', budgetTokens: 49152 });
+
+  // Gemini GenerateContent: reasoningEffort without budgetTokens falls back to xhigh budget
+  const gemFromEffort = updateProviderThinking(
+    { protocol: 'gemini_generate_content', model: 'gemini-2.5-pro', ...CAPABLE },
+    {},
+    { mode: 'enabled', reasoningEffort: 'xhigh' },
+  );
+  assert.deepEqual(gemFromEffort.generationConfig, {
+    thinkingConfig: { includeThoughts: true, thinkingBudget: 49152 },
+  });
+  const gemNormalized = normalizeProviderThinkingConfig(
+    { mode: 'enabled', reasoningEffort: 'xhigh' },
+    'gemini_generate_content',
+  );
+  assert.deepEqual(gemNormalized, { mode: 'enabled', budgetTokens: 49152 });
+});
+
+test('thinking preset helpers round-trip all 6 presets across OpenAI, Responses, Anthropic, and Gemini', () => {
+  assert.equal(thinkingProtocolUsesBudget('anthropic_messages'), true);
+  assert.equal(thinkingProtocolUsesBudget('gemini_generate_content'), true);
+  assert.equal(thinkingProtocolUsesBudget('openai_responses'), false);
+  assert.equal(thinkingProtocolUsesBudget('openai_chat_completions'), false);
+  assert.equal(thinkingProtocolUsesBudget('openai_chat_completions_compatible'), false);
+
+  assert.equal(thinkingBudgetForPreset('low'), 2048);
+  assert.equal(thinkingBudgetForPreset('medium'), 8192);
+  assert.equal(thinkingBudgetForPreset('high'), 24576);
+  assert.equal(thinkingBudgetForPreset('xhigh'), 49152);
+  assert.equal(thinkingBudgetForPreset('xhigh', 32768), 32768);
+  assert.equal(thinkingBudgetForPreset('low', 32768), 2048);
+
+  const presets = ['auto', 'disabled', 'low', 'medium', 'high', 'xhigh'];
+
+  for (const protocol of ['openai_chat_completions', 'openai_chat_completions_compatible', 'openai_responses']) {
+    assert.equal(resolveThinkingPreset(undefined, protocol), 'auto', protocol);
+    for (const preset of presets) {
+      const config = buildThinkingConfigForPreset(preset, protocol);
+      if (preset === 'auto' || preset === 'disabled') {
+        assert.equal(config.mode, preset, `${protocol}:${preset}`);
+      } else {
+        assert.deepEqual(config, { mode: 'enabled', reasoningEffort: preset }, `${protocol}:${preset}`);
+      }
+      assert.equal(resolveThinkingPreset(config, protocol), preset, `${protocol}:${preset}`);
+    }
+    // Explicit disabled/auto survives even with retained effort
+    assert.equal(
+      resolveThinkingPreset({ mode: 'disabled', reasoningEffort: 'xhigh' }, protocol),
+      'disabled',
+      protocol,
+    );
+    assert.equal(
+      resolveThinkingPreset({ mode: 'auto', reasoningEffort: 'xhigh' }, protocol),
+      'auto',
+      protocol,
+    );
+  }
+
+  for (const protocol of ['anthropic_messages', 'gemini_generate_content']) {
+    assert.equal(resolveThinkingPreset(undefined, protocol), 'auto', protocol);
+    for (const preset of presets) {
+      const config = buildThinkingConfigForPreset(preset, protocol);
+      if (preset === 'auto' || preset === 'disabled') {
+        assert.equal(config.mode, preset, `${protocol}:${preset}`);
+      } else {
+        assert.deepEqual(
+          config,
+          { mode: 'enabled', budgetTokens: PROVIDER_THINKING_EFFORT_BUDGET_TOKENS[preset] },
+          `${protocol}:${preset}`,
+        );
+      }
+      assert.equal(resolveThinkingPreset(config, protocol), preset, `${protocol}:${preset}`);
+    }
+
+    // Clamped budgetMax still resolves xhigh cleanly
+    const clampedXhigh = buildThinkingConfigForPreset('xhigh', protocol, 32768);
+    assert.deepEqual(clampedXhigh, { mode: 'enabled', budgetTokens: 32768 });
+    assert.equal(resolveThinkingPreset(clampedXhigh, protocol, 32768), 'xhigh');
+  }
 });
