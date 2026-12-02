@@ -456,6 +456,9 @@ class ProviderAgentBinding:
         flushed_piece = reasoning_filter.flush()
         if think_tail := reasoning_filter.consume_reasoning():
             if self._emit_activity:
+                if not emitted_reasoning:
+                    emitted_reasoning = True
+                    yield {"type": "provider_activity", "phase": "model_reasoning"}
                 if r_event := reasoning_tracker.push(think_tail):
                     yield r_event
         if tail := trimmer.push(flushed_piece):
@@ -598,6 +601,9 @@ class ProviderAgentBinding:
                 flushed_piece = reasoning_filter.flush()
                 if think_tail := reasoning_filter.consume_reasoning():
                     if self._emit_activity:
+                        if not emitted_reasoning:
+                            emitted_reasoning = True
+                            yield {"type": "provider_activity", "phase": "model_reasoning"}
                         if r_event := reasoning_tracker.push(think_tail):
                             yield r_event
                 if tail := trimmer.push(flushed_piece):
@@ -639,10 +645,37 @@ class ProviderAgentBinding:
 
     @staticmethod
     def _events_from_retry_result(
-        result: dict[str, Any], *, stop_reason_override: str | None = None
+        result: dict[str, Any],
+        *,
+        stop_reason_override: str | None = None,
+        emit_activity: bool = False,
     ) -> list[dict[str, Any]]:
         text, tools = str(result.get("content") or ""), list(result.get("tool_calls") or [])
-        events: list[dict[str, Any]] = [{"type": "delta", "delta": text}] if text else []
+        events: list[dict[str, Any]] = []
+        raw_reasoning_text = result.get("reasoning_text")
+        cleaned_reasoning = (
+            raw_reasoning_text.strip()
+            if isinstance(raw_reasoning_text, str) and raw_reasoning_text.strip()
+            else ""
+        )
+        raw_duration_ms = result.get("reasoning_duration_ms")
+        duration_ms = (
+            int(raw_duration_ms)
+            if isinstance(raw_duration_ms, int) and not isinstance(raw_duration_ms, bool) and raw_duration_ms >= 0
+            else 0
+        )
+        if cleaned_reasoning:
+            if emit_activity:
+                events.append({"type": "provider_activity", "phase": "model_reasoning"})
+            events.append(
+                {
+                    "type": "reasoning_delta",
+                    "delta": cleaned_reasoning,
+                    "duration_ms": duration_ms,
+                }
+            )
+        if text:
+            events.append({"type": "delta", "delta": text})
         final_event: dict[str, Any] = {
             "type": "final",
             "content": text,
@@ -654,10 +687,10 @@ class ProviderAgentBinding:
         for optional_key in ("usage", "provider_reasoning"):
             if isinstance(result.get(optional_key), dict):
                 final_event[optional_key] = result[optional_key]
-        if isinstance(result.get("reasoning_text"), str) and result["reasoning_text"].strip():
-            final_event["reasoning_text"] = result["reasoning_text"]
-        if isinstance(result.get("reasoning_duration_ms"), int):
-            final_event["reasoning_duration_ms"] = result["reasoning_duration_ms"]
+        if cleaned_reasoning:
+            final_event["reasoning_text"] = cleaned_reasoning
+        if isinstance(raw_duration_ms, int) and not isinstance(raw_duration_ms, bool):
+            final_event["reasoning_duration_ms"] = raw_duration_ms
         events.append(final_event)
         return events
 
@@ -841,6 +874,9 @@ class ProviderAgentBinding:
         flushed_piece = reasoning_filter.flush()
         if think_tail := reasoning_filter.consume_reasoning():
             if self._emit_activity:
+                if not emitted_reasoning:
+                    emitted_reasoning = True
+                    yield {"type": "provider_activity", "phase": "model_reasoning"}
                 if r_event := reasoning_tracker.push(think_tail):
                     yield r_event
         if tail := trimmer.push(flushed_piece):
@@ -854,16 +890,26 @@ class ProviderAgentBinding:
                 json_text = trimmer.push(str(parsed_json.get("content") or ""))
                 json_tools = list(parsed_json.get("tool_calls") or [])
                 if json_text.strip() or json_tools:
-                    for ev in self._events_from_retry_result({**parsed_json, "content": json_text, "tool_calls": json_tools}):
+                    for ev in self._events_from_retry_result(
+                        {**parsed_json, "content": json_text, "tool_calls": json_tools},
+                        emit_activity=self._emit_activity,
+                    ):
                         yield ev
                     return
             if retry_result := await self._openai_visible_retry_result(client, messages=formatted, tools=tools, model=chosen_model):
-                for ev in self._events_from_retry_result(retry_result, stop_reason_override="stop"):
+                for ev in self._events_from_retry_result(
+                    retry_result,
+                    stop_reason_override="stop",
+                    emit_activity=self._emit_activity,
+                ):
                     yield ev
                 return
         if not text_buffer.strip() and (not tool_calls or _finish_reason_is_truncated(finish_reason)):
             if budget_result := await self._openai_truncated_budget_retry(client, messages=formatted, tools=tools, model=chosen_model):
-                for ev in self._events_from_retry_result(budget_result):
+                for ev in self._events_from_retry_result(
+                    budget_result,
+                    emit_activity=self._emit_activity,
+                ):
                     yield ev
                 return
 
@@ -1040,6 +1086,9 @@ class ProviderAgentBinding:
                 flushed_piece = reasoning_filter.flush()
                 if think_tail := reasoning_filter.consume_reasoning():
                     if self._emit_activity:
+                        if not emitted_reasoning:
+                            emitted_reasoning = True
+                            yield {"type": "provider_activity", "phase": "model_reasoning"}
                         if r_event := reasoning_tracker.push(think_tail):
                             yield r_event
                 if tail := trimmer.push(flushed_piece):
@@ -1049,7 +1098,11 @@ class ProviderAgentBinding:
         tool_calls = self._ordered_tool_calls(tool_block_states, sort_keys=False)
         if not text_buffer.strip() and not tool_calls:
             if retry_result := await self._anthropic_retry_visible_result(payload, api_key):
-                for ev in self._events_from_retry_result(retry_result, stop_reason_override="stop"):
+                for ev in self._events_from_retry_result(
+                    retry_result,
+                    stop_reason_override="stop",
+                    emit_activity=self._emit_activity,
+                ):
                     yield ev
                 return
             if not _url_is_anthropic(self._base_url):

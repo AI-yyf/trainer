@@ -45,6 +45,7 @@ from ..core.models import (
     SandboxRestoreRequest,
     SandboxWriteRequest,
 )
+from .learner_code_guard import is_closed_book_turn
 from .library_exec_process import (
     EXEC_OVERFLOW_FACTOR as _EXEC_OVERFLOW_FACTOR,
 )
@@ -146,6 +147,7 @@ from .tool_handlers.workspace_memory_and_plan import (
     _handle_search_academic_papers,
     _handle_specify_task,
     _handle_web_search,
+    _network_fetch_enabled,
 )
 
 logger = logging.getLogger("trainer.llm.tool_primitives")
@@ -390,8 +392,12 @@ def _workspace_project_root(context: ToolContext) -> Path | None:
 # ---------------------------------------------------------------------------
 
 
+_PROJECT_READ_LIST_ALIASES = frozenset({"ls", "dir", "find", "search"})
+
+
 async def _handle_project_read(context: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
-    action = str(args.get("action") or "read").strip().lower()
+    raw_action = str(args.get("action") or "read").strip().lower()
+    action = "list" if raw_action in _PROJECT_READ_LIST_ALIASES else raw_action
     if action == "inspect_current":
         result = await _handle_inspect_current_file(context, args)
     elif action == "list":
@@ -399,7 +405,13 @@ async def _handle_project_read(context: ToolContext, args: dict[str, Any]) -> di
         if not mapped.get("directory") and mapped.get("path"):
             mapped["directory"] = mapped["path"]
         if not mapped.get("pattern") and mapped.get("query"):
-            mapped["pattern"] = mapped["query"]
+            query_text = str(mapped["query"]).strip()
+            if raw_action in {"find", "search"} and query_text and not any(
+                ch in query_text for ch in ("*", "?", "[")
+            ):
+                mapped["pattern"] = f"*{query_text}*"
+            else:
+                mapped["pattern"] = query_text
         result = await _handle_list_workspace_files(context, mapped)
     elif action == "read":
         result = await _handle_read_workspace_file(context, args)
@@ -419,11 +431,12 @@ async def _handle_project_read(context: ToolContext, args: dict[str, Any]) -> di
             "ok": False,
             "error": "invalid_action",
             "detail": (
-                f"Unsupported project_read action {action!r}. "
+                f"Unsupported project_read action {raw_action!r}. "
                 "Use one of: inspect_current, list, read, modules, symbol, impact."
             ),
         }
     if isinstance(result, dict):
+        result = dict(result)
         result.setdefault("domain", "project_readonly")
         result.setdefault("action", action)
     return result
@@ -663,66 +676,24 @@ def _infer_curate_sub_action(args: dict[str, Any]) -> str:
     return ""
 
 
-_LIBRARY_WRITE_INTENT_HINTS: tuple[str, ...] = (
-    "资料库",
-    "讲稿",
-    "备课",
-    "笔记",
-    "沙箱",
-    "整理",
-    "归档",
-    "导入",
-    "保存",
-    "写入",
-    "新建",
-    "创建",
-    "重命名",
-    "移动",
-    "删除",
-    "移入回收站",
-    "恢复",
-    "刷新索引",
-    ".trash",
-    "library",
-    "sandbox",
-    "resource",
-    "resources",
-    "save",
-    "write",
-    "edit",
-    "mkdir",
-    "rename",
-    "move",
-    "delete",
-    "trash",
-    "restore",
-    "import",
-    "organize",
-    "curate",
-    "reindex",
-)
-
-
 def _library_mutation_allowed_in_agent_turn(context: ToolContext, action: str) -> bool:
+    """Allow <LibraryRoot> mutations on open coaching turns; block closed-book recall turns."""
+    _ = action
     extra = context.extra if isinstance(context.extra, dict) else {}
-    # Direct unit/API invocations without agent-loop turn flags stay unrestricted.
-    if "allow_coach_only_tools" not in extra:
-        return True
-    if (
-        extra.get("library_sandbox_work") is True
-        or str(extra.get("active_view") or "").strip().lower() == "resources"
-        or bool(extra.get("resource_composer_intent"))
-        or extra.get("explicit_resource_organize") is True
-        or extra.get("explicit_resource_import") is True
-        or extra.get("explicit_lecture_note_save_request") is True
-        or extra.get("explicit_learning_note_request") is True
-    ):
-        return True
-    if action == "save_lecture_note":
-        # Let _handle_save_lecture_note return its canonical error code.
-        return True
-    lowered = " ".join(str(extra.get("learner_message") or "").split()).lower()
-    return any(hint in lowered for hint in _LIBRARY_WRITE_INTENT_HINTS)
+    return not is_closed_book_turn(extra)
+
+
+def _with_open_library_context(context: ToolContext, **flags: Any) -> ToolContext:
+    extra = dict(context.extra) if isinstance(context.extra, dict) else {}
+    extra.update(flags)
+    return ToolContext(
+        runtime=context.runtime,
+        workspace_id=context.workspace_id,
+        session_id=context.session_id,
+        profile=context.profile,
+        response_language=context.response_language,
+        extra=extra,
+    )
 
 
 async def _handle_library_write(context: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
@@ -732,10 +703,9 @@ async def _handle_library_write(context: ToolContext, args: dict[str, Any]) -> d
             "ok": False,
             "domain": "library_sandbox",
             "action": action,
-            "error": "library_write_not_requested",
+            "error": "closed_book_library_mutation_blocked",
             "detail": (
-                "Library mutations require working in Resources or an explicit learner "
-                "request to save, import, edit, or organize library materials."
+                "Library mutations are disabled during an active closed-book recall turn."
             ),
         }
     sandbox_service = _sandbox_service(context)
@@ -1021,6 +991,16 @@ async def _handle_library_write(context: ToolContext, args: dict[str, Any]) -> d
         }
 
     if action == "import_url":
+        if not _network_fetch_enabled(context):
+            return {
+                "ok": False,
+                "domain": "library_sandbox",
+                "action": "import_url",
+                "error": "network_disabled",
+                "detail": (
+                    "Live URL import is disabled by Trainer settings (`trainer.research.networkEnabled`)."
+                ),
+            }
         mapped = dict(args)
         if not mapped.get("name") and mapped.get("title"):
             mapped["name"] = mapped["title"]
@@ -1028,7 +1008,8 @@ async def _handle_library_write(context: ToolContext, args: dict[str, Any]) -> d
     if action == "import_workspace":
         return _stamp_library_result(await _handle_import_workspace_file(context, args), action)
     if action == "organize":
-        return _stamp_library_result(await _handle_organize_resources(context, args), action)
+        organize_ctx = _with_open_library_context(context, explicit_resource_organize=True)
+        return _stamp_library_result(await _handle_organize_resources(organize_ctx, args), action)
     if action == "curate":
         curate_sub_action = _infer_curate_sub_action(args)
         mapped = dict(args)
@@ -1054,7 +1035,10 @@ async def _handle_library_write(context: ToolContext, args: dict[str, Any]) -> d
                     {"ok": False, "error": "protected_path", "detail": protected_reason},
                     action,
                 )
-        return _stamp_library_result(await _handle_save_lecture_note(context, mapped), action)
+        lecture_ctx = _with_open_library_context(
+            context, explicit_lecture_note_save_request=True
+        )
+        return _stamp_library_result(await _handle_save_lecture_note(lecture_ctx, mapped), action)
     if action == "refresh_index":
         if args.get("path") and not args.get("resource_id"):
             return _stamp_library_result(await _handle_index_sandbox_file(context, args), action)
@@ -1598,10 +1582,9 @@ async def _handle_library_exec(context: ToolContext, args: dict[str, Any]) -> di
         return {
             "ok": False,
             "domain": "library_sandbox",
-            "error": "library_write_not_requested",
+            "error": "closed_book_library_mutation_blocked",
             "detail": (
-                "library_exec requires working in Resources or an explicit learner "
-                "request to process or organize library files."
+                "library_exec is disabled during an active closed-book recall turn."
             ),
         }
     sandbox_service = _sandbox_service(context)
@@ -1789,30 +1772,15 @@ async def _handle_library_exec(context: ToolContext, args: dict[str, Any]) -> di
 async def _handle_web_fetch(context: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
     action = str(args.get("action") or ("fetch" if args.get("url") else "search")).strip().lower()
     extra = context.extra if isinstance(context.extra, dict) else {}
-    if extra.get("formal_plan_mutation") is True:
-        if extra.get("_formal_research_synthesizing") is True:
-            return {
-                "ok": False,
-                "error": "research_already_concluded",
-                "detail": (
-                    "Formal plan research has concluded; stop searching and call "
-                    "learning_action(action='save_formal_plan', ...) to commit the plan."
-                ),
-            }
-        research_state = extra.get("_learning_material_research_state")
-        if (
-            isinstance(research_state, dict)
-            and research_state.get("status") == "awaiting_model_assessment"
-            and action != "assess_evidence"
-        ):
-            return {
-                "ok": False,
-                "error": "assessment_required_before_next_search",
-                "detail": (
-                    "Call web_fetch(action='assess_evidence', ...) to evaluate the fetched "
-                    "sources before starting another search."
-                ),
-            }
+    if extra.get("formal_plan_mutation") is True and extra.get("_formal_research_synthesizing") is True:
+        return {
+            "ok": False,
+            "error": "research_already_concluded",
+            "detail": (
+                "Formal plan research has concluded; stop searching and call "
+                "learning_action(action='save_formal_plan', ...) to commit the plan."
+            ),
+        }
 
     if action == "search":
         result = await _handle_web_search(context, args)
@@ -1830,10 +1798,19 @@ async def _handle_web_fetch(context: ToolContext, args: dict[str, Any]) -> dict[
                 "ok": False,
                 "domain": "web_research",
                 "action": "import_url",
-                "error": "library_write_not_requested",
+                "error": "closed_book_library_mutation_blocked",
                 "detail": (
-                    "Importing a URL into <LibraryRoot> requires working in Resources "
-                    "or an explicit learner request to import/save the resource."
+                    "Importing a URL into <LibraryRoot> is disabled during an active closed-book recall turn."
+                ),
+            }
+        if not _network_fetch_enabled(context):
+            return {
+                "ok": False,
+                "domain": "web_research",
+                "action": "import_url",
+                "error": "network_disabled",
+                "detail": (
+                    "Live URL import is disabled by Trainer settings (`trainer.research.networkEnabled`)."
                 ),
             }
         mapped = dict(args)
@@ -2358,143 +2335,15 @@ def register_orthogonal_primitives(registry: ToolRegistry) -> None:
             registry.register(tool)
 
 
-_WEB_RESEARCH_HINTS = (
-    "联网",
-    "上网",
-    "搜索",
-    "搜一下",
-    "查一下",
-    "论文",
-    "arxiv",
-    "最新进展",
-    "前沿进展",
-    "研究进展",
-    "http://",
-    "https://",
-    "web search",
-    "search online",
-    "latest research",
-)
-
-_LIBRARY_HINTS = (
-    "资料库",
-    "讲稿",
-    "备课",
-    "笔记",
-    "沙箱",
-    "library",
-    "sandbox",
-    "resource",
-    "resources",
-    "整理",
-    "归档",
-    "导入",
-    "回收站",
-    ".trash",
-)
-
-_PROJECT_HINTS = (
-    "这个项目",
-    "当前项目",
-    "工作区",
-    "代码库",
-    "仓库",
-    "源码",
-    "文件结构",
-    "项目结构",
-    "项目架构",
-    "代码架构",
-    "报错",
-    "诊断",
-    "测试",
-    "this project",
-    "this repo",
-    "workspace",
-    "codebase",
-    ".py",
-    ".ts",
-    ".tsx",
-    ".js",
-    ".jsx",
-    ".go",
-    ".rs",
-)
-
-
 def select_orthogonal_tools_for_turn(
     extra: dict[str, Any],
     learner_message: str | None = None,
 ) -> list[str]:
-    """Dynamically mount only the orthogonal primitives needed for this turn (4-8 tools)."""
-    active_view = str(extra.get("active_view") or "").strip().lower()
-    lowered = " ".join(str(learner_message or "").split()).lower()
-
-    is_library_turn = (
-        active_view == "resources"
-        or extra.get("library_sandbox_work") is True
-        or extra.get("explicit_lecture_note_save_request") is True
-        or extra.get("explicit_resource_import") is True
-        or extra.get("explicit_resource_organize") is True
-        or bool(extra.get("resource_composer_intent"))
-        or any(hint in lowered for hint in _LIBRARY_HINTS)
-    )
-    is_web_turn = any(hint in lowered for hint in _WEB_RESEARCH_HINTS)
-    is_project_turn = (
-        active_view == "training"
-        or extra.get("rubric_review_allowed") is True
-        or bool(extra.get("exercise_prompt"))
-        or bool(extra.get("current_file"))
-        or bool(extra.get("workspace_file_snapshot"))
-        or any(hint in lowered for hint in _PROJECT_HINTS)
-    )
-    is_plan_turn = active_view == "plan" or extra.get("formal_plan_mutation") is True
-
-    selected: list[str] = []
-
-    def _add(*names: str) -> None:
-        for name in names:
-            if name not in selected:
-                selected.append(name)
-
-    if is_library_turn:
-        _add("library_read", "library_write", "library_exec", "web_fetch", "learning_inspect")
-    if is_web_turn:
-        _add("web_fetch", "library_read", "library_write", "learning_inspect")
-    if is_project_turn:
-        _add("project_read", "project_verify", "library_read", "learning_inspect")
-    if is_plan_turn:
-        _add("learning_inspect", "learning_action", "library_read", "project_read", "web_fetch")
-
-    # Add learning_action when explicit learning-state writes, skills, images, or personal memory saves apply.
-    if (
-        extra.get("explicit_learning_note_request") is True
-        or extra.get("live_formal_plan_for_task_mint") is True
-        or any(
-            k in lowered
-            for k in (
-                "画图",
-                "配图",
-                "示意图",
-                "diagram",
-                "skill",
-                "技能",
-                "记住",
-                "以后",
-                "偏好",
-                "习惯",
-                "remember",
-                "prefer",
-                "from now on",
-                "how to coach",
-            )
-        )
-    ):
-        _add("learning_action", "learning_inspect")
-
-    if not selected:
-        # Fallback for generic tool-lane turns: mount the 8 orthogonal primitives (never 43).
-        return list(ORTHOGONAL_PRIMITIVE_NAMES)
-    return selected
+    """Mount the clean 8 orthogonal primitives on open turns; restrict closed-book recall turns."""
+    _ = learner_message
+    if is_closed_book_turn(extra):
+        return ["project_read", "library_read", "learning_inspect"]
+    return list(ORTHOGONAL_PRIMITIVE_NAMES)
 
 
 __all__ = [

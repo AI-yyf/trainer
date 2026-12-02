@@ -1123,9 +1123,7 @@ def _append_bounded_coaching_history(
                             "role": "tool",
                             "tool_call_id": tc_id,
                             **({"name": str(nxt["name"])} if nxt.get("name") else {}),
-                            "content": _truncate_coaching_history_content(
-                                str(nxt.get("content") or ""), token_budget=600
-                            ),
+                            "content": str(nxt.get("content") or ""),
                         }
                     )
                 lookahead += 1
@@ -1162,17 +1160,46 @@ def _append_bounded_coaching_history(
         return
     kept_groups: list[list[dict[str, Any]]] = []
     remaining_msgs = max(0, int(history_limit))
-    remaining_tokens = max(0, int(history_token_budget))
+    total_budget = max(0, int(history_token_budget))
+    remaining_tokens = total_budget
+    # Preserve full diagnostic stacks/code snippets in the most recent turns until
+    # true compaction thresholds trigger, instead of squashing 1-turn-old tool
+    # outputs down to 600 tokens.
+    recent_tool_token_cap = min(8_000, max(2_400, total_budget // 3))
+    older_tool_token_cap = min(2_400, max(900, total_budget // 10))
+    tool_group_rank = 0
     for group in reversed(atomic_groups):
         if remaining_msgs <= 0 or remaining_tokens <= 0:
             break
+        is_tool_group = len(group) > 1
+        if is_tool_group:
+            per_tool_cap = (
+                recent_tool_token_cap if tool_group_rank < 3 else older_tool_token_cap
+            )
+            bounded_group: list[dict[str, Any]] = []
+            for entry in group:
+                if entry.get("role") == "tool":
+                    bounded_group.append(
+                        {
+                            **entry,
+                            "content": _truncate_coaching_history_content(
+                                str(entry.get("content") or ""),
+                                token_budget=min(per_tool_cap, max(600, remaining_tokens)),
+                            ),
+                        }
+                    )
+                else:
+                    bounded_group.append(entry)
+            tool_group_rank += 1
+        else:
+            bounded_group = group
         group_tokens = sum(
             _estimate_coaching_history_tokens(str(m.get("content") or ""))
-            for m in group
+            for m in bounded_group
         )
         if kept_groups and group_tokens > remaining_tokens:
             break
-        kept_groups.append(group)
+        kept_groups.append(bounded_group)
         remaining_msgs -= 1
         remaining_tokens = max(0, remaining_tokens - group_tokens)
     for group in reversed(kept_groups):
