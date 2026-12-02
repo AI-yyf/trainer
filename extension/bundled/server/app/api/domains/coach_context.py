@@ -1547,6 +1547,9 @@ def resolve_coach_turn(domain: DomainState,
         coach_context["first_turn_priority"] = ""
     if getattr(request, "goal_mode", False):
         coach_context["goal_mode"] = True
+    raw_browser_page_context = str(getattr(request, "browser_page_context", None) or "").strip()
+    if raw_browser_page_context:
+        coach_context["browser_page_context"] = raw_browser_page_context
     if completed_return and current_evaluation is not None and current_evaluation.passed:
         coach_context["completed_training_return_feedback"] = True
         coach_context["next_step_hint"] = current_evaluation.next_step

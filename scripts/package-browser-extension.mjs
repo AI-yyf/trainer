@@ -11,35 +11,15 @@ import { dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { deflateRawSync } from 'node:zlib';
 
-const scriptDir = dirname(fileURLToPath(import.meta.url));
-const repoRoot = resolve(scriptDir, '..');
-const sourceDir = join(repoRoot, 'browser-extension');
-const outputPath = join(repoRoot, 'dist', 'trainer-capture-extension.zip');
+import {
+  isExcludedBrowserExtensionEntry,
+  resolveBrowserExtensionIncludeRoots,
+  verifyBrowserExtensionSource,
+} from './browser-extension-manifest.mjs';
 
-// Only shipping-relevant entries are packaged; anything else in the directory
-// (screenshots, scratch files, OS metadata) is deliberately left out.
-// `_locales` carries the manifest-level strings (name/description via
-// __MSG_*__) for all eight supported languages, so it must ship next to the
-// runtime copy map in shared.js.
-const INCLUDE_ROOTS = [
-  'manifest.json',
-  'background.js',
-  'shared.js',
-  'pdf-float.js',
-  'popup',
-  'sidepanel',
-  'icons',
-  '_locales',
-  'README.md'
-];
-const EXCLUDED_PATTERNS = [
-  /^\.DS_Store$/,
-  /^\._/,
-  /\.map$/,
-  /\.zip$/,
-  /\.tmp$/,
-  /~$/
-];
+const __filename = fileURLToPath(import.meta.url);
+const scriptDir = dirname(__filename);
+const defaultRepoRoot = resolve(scriptDir, '..');
 
 const CRC_TABLE = (() => {
   const table = new Uint32Array(256);
@@ -64,7 +44,7 @@ function crc32(buffer) {
 function collectFiles(directory, prefix = '') {
   const entries = [];
   for (const name of readdirSync(directory).sort()) {
-    if (EXCLUDED_PATTERNS.some((pattern) => pattern.test(name))) {
+    if (isExcludedBrowserExtensionEntry(name)) {
       continue;
     }
     const absolute = join(directory, name);
@@ -142,38 +122,22 @@ function buildZip(files) {
   return Buffer.concat([...localChunks, ...centralChunks, end]);
 }
 
-function assertManifestReferences() {
-  const manifestPath = join(sourceDir, 'manifest.json');
-  const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
-  const referenced = [
-    manifest.background?.service_worker,
-    manifest.action?.default_popup,
-    manifest.side_panel?.default_path,
-    ...Object.values(manifest.icons ?? {}),
-    ...Object.values(manifest.action?.default_icon ?? {})
-  ].filter((value) => typeof value === 'string' && value.length > 0);
-
-  const problems = [];
-  for (const reference of new Set(referenced)) {
-    const absolute = join(sourceDir, reference);
-    try {
-      if (!statSync(absolute).isFile()) {
-        problems.push(reference);
-      }
-    } catch {
-      problems.push(reference);
-    }
+export function packageBrowserExtension({
+  repoRoot = defaultRepoRoot,
+  sourceDir = join(repoRoot, 'browser-extension'),
+  outputPath = join(repoRoot, 'dist', 'trainer-capture-extension.zip'),
+  quiet = false,
+} = {}) {
+  const verification = verifyBrowserExtensionSource({ sourceDir });
+  if (!verification.ok || !verification.manifest) {
+    throw new Error(
+      `Browser extension verification failed:\n${verification.errors.map((e) => `  - ${e}`).join('\n')}`,
+    );
   }
-  if (problems.length > 0) {
-    throw new Error(`manifest.json references missing files: ${problems.join(', ')}`);
-  }
-  return manifest;
-}
+  const manifest = verification.manifest;
+  const includeRoots = resolveBrowserExtensionIncludeRoots(manifest);
 
-function main() {
-  const manifest = assertManifestReferences();
-
-  const roots = INCLUDE_ROOTS.map((name) => join(sourceDir, name));
+  const roots = includeRoots.map((name) => join(sourceDir, name));
   const files = [];
   for (const root of roots) {
     let stats;
@@ -194,11 +158,21 @@ function main() {
   mkdirSync(dirname(outputPath), { recursive: true });
   writeFileSync(outputPath, zip);
 
-  console.log(`Trainer Capture v${manifest.version} → ${relative(repoRoot, outputPath)}`);
-  for (const file of files) {
-    console.log(`  ${file.name} (${file.size} bytes)`);
+  if (!quiet) {
+    console.log(`Trainer Capture v${manifest.version} → ${relative(repoRoot, outputPath)}`);
+    for (const file of files) {
+      console.log(`  ${file.name} (${file.size} bytes)`);
+    }
+    console.log(`  ${files.length} files, ${zip.length} bytes packed`);
   }
-  console.log(`  ${files.length} files, ${zip.length} bytes packed`);
+  return {
+    manifest,
+    outputPath,
+    files,
+    byteLength: zip.length,
+  };
 }
 
-main();
+if (process.argv[1] && resolve(process.argv[1]) === __filename) {
+  packageBrowserExtension();
+}

@@ -132,19 +132,24 @@ function stripLeadingCalloutMarker(children: ReactNode): {
     const inner = Array.isArray(firstNode.props.children)
       ? firstNode.props.children
       : [firstNode.props.children];
-    const firstInnerIdx = inner.findIndex(
-      (item) => typeof item === "string" && item.trim().length > 0,
+    const firstMeaningfulIdx = inner.findIndex(
+      (item) => isValidElement(item) || (typeof item === "string" && item.trim().length > 0),
     );
-    if (firstInnerIdx < 0) return null;
-    const firstStr = String(inner[firstInnerIdx]);
-    const match = CALLOUT_MARKER_RE.exec(firstStr.trimStart());
+    if (firstMeaningfulIdx < 0) return null;
+    const firstChild = inner[firstMeaningfulIdx];
+    if (typeof firstChild !== "string") return null;
+    const match = CALLOUT_MARKER_RE.exec(firstChild.trimStart());
     if (!match) return null;
     const kind = match[1].toLowerCase() as CalloutKind;
     const nextInner = [...inner];
-    const rest = firstStr.trimStart().slice(match[0].length);
-    nextInner[firstInnerIdx] = rest;
-    if (!rest && isValidElement(nextInner[firstInnerIdx + 1]) && nextInner[firstInnerIdx + 1]?.type === "br") {
-      nextInner.splice(firstInnerIdx, 2);
+    const rest = firstChild.trimStart().slice(match[0].length);
+    nextInner[firstMeaningfulIdx] = rest;
+    if (
+      !rest &&
+      isValidElement(nextInner[firstMeaningfulIdx + 1]) &&
+      nextInner[firstMeaningfulIdx + 1]?.type === "br"
+    ) {
+      nextInner.splice(firstMeaningfulIdx, 2);
     }
     const updated = [...nodes];
     updated[firstElementIndex] = cloneElement(firstNode, undefined, ...nextInner);
@@ -666,13 +671,17 @@ function RichMarkdownRenderer({
           return <blockquote {...props}>{children}</blockquote>;
         },
         // 处理代码元素 - 区分行内代码和代码块
-        code({ node, className, children, ...props }) {
-          const value = String(children ?? "").replace(/\n$/, "");
-          const match = /language-(\w+)/.exec(className || "");
+        code({ node, className, children }) {
+          const rawText = String(children ?? "");
+          const value = rawText.replace(/\n$/, "");
+          const match = /language-([A-Za-z0-9_+#.-]+)/.exec(className || "");
           const languageId = match ? match[1] : "";
+          const spansMultipleSourceLines = Boolean(
+            node?.position && node.position.start.line !== node.position.end.line,
+          );
 
-          // 如果没有语言标识且没有换行，认为是行内代码
-          const isInline = !languageId && !value.includes("\n");
+          // 围栏代码块在 AST 中带有末尾换行且跨越多行源码，即使只有 1 行且无语言标签也必须渲染为代码块
+          const isInline = !languageId && !rawText.includes("\n") && !spansMultipleSourceLines;
 
           if (isInline) {
             return (

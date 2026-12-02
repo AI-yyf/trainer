@@ -15,6 +15,7 @@ const MAX_CACHED_PAGE_RENDERS = 24;
 const MAX_EXCERPT_CHARS = 3600;
 const MIN_ZOOM_SCALE = 0.5;
 const MAX_ZOOM_SCALE = 3.0;
+const MAX_RENDER_SCALE = 4.0;
 
 interface PdfOutlineItem {
   title: string;
@@ -96,6 +97,20 @@ function clampScale(value: number): number {
   return Math.max(MIN_ZOOM_SCALE, Math.min(MAX_ZOOM_SCALE, Math.round(value * 100) / 100));
 }
 
+function clampRenderScale(value: number): number {
+  if (!Number.isFinite(value)) {
+    return 1.5;
+  }
+  return Math.max(MIN_ZOOM_SCALE, Math.min(MAX_RENDER_SCALE, Math.round(value * 100) / 100));
+}
+
+function clampDpr(value: unknown): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    return 1;
+  }
+  return Math.max(1, Math.min(2, value));
+}
+
 function normalizeMatchCandidate(raw: string | null | undefined): string {
   const trimmed = raw?.trim() ?? '';
   if (!trimmed) {
@@ -112,6 +127,30 @@ function normalizeMatchCandidate(raw: string | null | undefined): string {
 }
 
 export class PdfStudyEditorProvider implements vscode.CustomReadonlyEditorProvider<PdfStudyDocument> {
+  private static readonly activePanelNavigators = new Map<string, Set<(page: number) => void>>();
+  private static readonly pendingInitialPages = new Map<string, { page: number; expiresAt: number }>();
+
+  static requestOpenAtPage(uri: vscode.Uri, page: number | undefined): void {
+    if (typeof page !== 'number' || !Number.isFinite(page) || page < 1) {
+      return;
+    }
+    const targetPage = Math.max(1, Math.floor(page));
+    const key = normalizeMatchCandidate(uri.scheme === 'file' ? uri.fsPath : uri.path);
+    if (!key) {
+      return;
+    }
+    PdfStudyEditorProvider.pendingInitialPages.set(key, {
+      page: targetPage,
+      expiresAt: Date.now() + 15_000,
+    });
+    const navigators = PdfStudyEditorProvider.activePanelNavigators.get(key);
+    if (navigators && navigators.size > 0) {
+      for (const navigate of navigators) {
+        navigate(targetPage);
+      }
+    }
+  }
+
   constructor(private readonly context: CommandContext) {}
 
   openCustomDocument(uri: vscode.Uri): PdfStudyDocument {
@@ -262,18 +301,23 @@ export class PdfStudyEditorProvider implements vscode.CustomReadonlyEditorProvid
       });
     };
 
+    let lastDpr = 1;
+
     const fetchPagePng = async (
       port: number,
       page: number,
       scale: number,
+      dpr = lastDpr,
     ): Promise<{ dataUrl: string; pageWidthPts?: number } | undefined> => {
       const clampedScale = clampScale(scale);
-      const cacheKey = `${page}@${clampedScale.toFixed(2)}`;
+      const effectiveDpr = clampDpr(dpr);
+      const renderScale = clampRenderScale(clampedScale * effectiveDpr);
+      const cacheKey = `${page}@${renderScale.toFixed(2)}`;
       const cached = pageDataCache.get(cacheKey);
       if (cached) {
         return cached;
       }
-      const query = buildQuery({ page, scale: clampedScale });
+      const query = buildQuery({ page, scale: renderScale });
       const result = await this.context.sidecarClient.getBytes(port, `/resource/pdf/page?${query}`);
       const dataUrl = `data:image/png;base64,${result.bytes.toString('base64')}`;
       const rawWidthHeader = result.headers?.['x-pdf-page-width'];
@@ -305,7 +349,42 @@ export class PdfStudyEditorProvider implements vscode.CustomReadonlyEditorProvid
       return payload;
     };
 
-    const loadDocumentInfoAndFirstPage = async (initialScale = 1.5): Promise<void> => {
+    const docKey = normalizeMatchCandidate(
+      document.uri.scheme === 'file' ? document.uri.fsPath : document.uri.path,
+    );
+
+    const navigateActivePanelToPage = (requestedPage: number): void => {
+      if (disposed || !activeInfo || activeInfo.page_count < 1) {
+        return;
+      }
+      const clamped = Math.max(1, Math.min(activeInfo.page_count, Math.floor(requestedPage)));
+      PdfStudyEditorProvider.pendingInitialPages.delete(docKey);
+      post({ type: 'pdf/goToPage', payload: { page: clamped } });
+    };
+
+    if (docKey) {
+      let set = PdfStudyEditorProvider.activePanelNavigators.get(docKey);
+      if (!set) {
+        set = new Set();
+        PdfStudyEditorProvider.activePanelNavigators.set(docKey, set);
+      }
+      set.add(navigateActivePanelToPage);
+    }
+
+    const consumeInitialPage = (pageCount: number): number => {
+      if (!docKey) {
+        return 1;
+      }
+      const pending = PdfStudyEditorProvider.pendingInitialPages.get(docKey);
+      PdfStudyEditorProvider.pendingInitialPages.delete(docKey);
+      if (!pending || pending.expiresAt < Date.now()) {
+        return 1;
+      }
+      return Math.max(1, Math.min(Math.max(1, pageCount), Math.floor(pending.page)));
+    };
+
+    const loadDocumentInfoAndFirstPage = async (initialScale = 1.5, dpr = lastDpr): Promise<void> => {
+      lastDpr = clampDpr(dpr);
       pageDataCache.clear();
       pageTextCache.clear();
       activeTarget = this.resolveTargetForUri(document.uri);
@@ -325,9 +404,10 @@ export class PdfStudyEditorProvider implements vscode.CustomReadonlyEditorProvid
         if (info.resource_id && !activeTarget.resourceId) {
           activeTarget = { ...activeTarget, resourceId: info.resource_id };
         }
-        post({ type: 'pdf/info', payload: info });
+        const initialPage = consumeInitialPage(info.page_count);
+        post({ type: 'pdf/info', payload: { ...info, initial_page: initialPage } });
         if (info.page_count > 0) {
-          await loadAndSendPage(1, initialScale);
+          await loadAndSendPage(initialPage, initialScale, false, lastDpr);
         }
       } catch (error) {
         if (!disposed) {
@@ -336,14 +416,20 @@ export class PdfStudyEditorProvider implements vscode.CustomReadonlyEditorProvid
       }
     };
 
-    const loadAndSendPage = async (page: number, scale: number, forceText = false): Promise<void> => {
+    const loadAndSendPage = async (
+      page: number,
+      scale: number,
+      forceText = false,
+      dpr = lastDpr,
+    ): Promise<void> => {
+      lastDpr = clampDpr(dpr);
       const port = activePort ?? (await ensureReadyPort());
       if (!port || disposed) {
         return;
       }
       try {
         const [pageRender, textPayload] = await Promise.all([
-          fetchPagePng(port, page, scale),
+          fetchPagePng(port, page, scale, lastDpr),
           forceText || page === 1 || pageTextCache.has(page)
             ? fetchPageText(port, page).catch(() => undefined)
             : Promise.resolve(pageTextCache.get(page)),
@@ -368,7 +454,7 @@ export class PdfStudyEditorProvider implements vscode.CustomReadonlyEditorProvid
         // Quietly warm the next page so sequential reading feels instantaneous.
         if (activeInfo && page < activeInfo.page_count) {
           const nextPage = page + 1;
-          void fetchPagePng(port, nextPage, scale).catch(() => undefined);
+          void fetchPagePng(port, nextPage, scale, lastDpr).catch(() => undefined);
         }
       } catch (error) {
         if (!disposed) {
@@ -439,6 +525,7 @@ export class PdfStudyEditorProvider implements vscode.CustomReadonlyEditorProvid
         type?: unknown;
         page?: unknown;
         scale?: unknown;
+        dpr?: unknown;
         query?: unknown;
         quote?: unknown;
         forceText?: unknown;
@@ -446,12 +533,12 @@ export class PdfStudyEditorProvider implements vscode.CustomReadonlyEditorProvid
       switch (message.type) {
         case 'ready': {
           const initialScale = typeof message.scale === 'number' ? clampScale(message.scale) : 1.5;
-          void loadDocumentInfoAndFirstPage(initialScale);
+          void loadDocumentInfoAndFirstPage(initialScale, clampDpr(message.dpr));
           break;
         }
         case 'retry': {
           const initialScale = typeof message.scale === 'number' ? clampScale(message.scale) : 1.5;
-          void loadDocumentInfoAndFirstPage(initialScale);
+          void loadDocumentInfoAndFirstPage(initialScale, clampDpr(message.dpr));
           break;
         }
         case 'loadPage': {
@@ -460,7 +547,7 @@ export class PdfStudyEditorProvider implements vscode.CustomReadonlyEditorProvid
             : 1;
           const scale = typeof message.scale === 'number' ? clampScale(message.scale) : 1.5;
           const forceText = message.forceText === true;
-          void loadAndSendPage(page, scale, forceText);
+          void loadAndSendPage(page, scale, forceText, clampDpr(message.dpr));
           break;
         }
         case 'loadText': {
@@ -589,6 +676,15 @@ export class PdfStudyEditorProvider implements vscode.CustomReadonlyEditorProvid
 
     webviewPanel.onDidDispose(() => {
       disposed = true;
+      if (docKey) {
+        const set = PdfStudyEditorProvider.activePanelNavigators.get(docKey);
+        if (set) {
+          set.delete(navigateActivePanelToPage);
+          if (set.size === 0) {
+            PdfStudyEditorProvider.activePanelNavigators.delete(docKey);
+          }
+        }
+      }
       pageDataCache.clear();
       pageTextCache.clear();
       subscription.dispose();
@@ -849,7 +945,7 @@ function renderPdfViewerHtml(webview: vscode.Webview, data: PdfViewerTemplateDat
       overflow: auto;
       display: flex;
       flex-direction: column;
-      align-items: center;
+      align-items: flex-start;
       padding: 20px 24px 36px;
       position: relative;
       background: color-mix(in srgb, var(--vscode-editor-background) 88%, var(--vscode-sideBar-background));
@@ -859,11 +955,11 @@ function renderPdfViewerHtml(webview: vscode.Webview, data: PdfViewerTemplateDat
       display: inline-flex;
       justify-content: center;
       align-items: flex-start;
-      max-width: 100%;
+      flex: 0 0 auto;
+      margin: 0 auto;
     }
     .pdf-page-img {
       display: block;
-      max-width: 100%;
       height: auto;
       background: #ffffff;
       border-radius: 6px;
@@ -1164,6 +1260,7 @@ function renderPdfViewerHtml(webview: vscode.Webview, data: PdfViewerTemplateDat
           type: 'loadPage',
           page: clamped,
           scale: state.scale,
+          dpr: Math.max(1, Math.min(2, Number(window.devicePixelRatio) || 1)),
           forceText: state.textOpen,
         });
       }
@@ -1342,6 +1439,17 @@ function renderPdfViewerHtml(webview: vscode.Webview, data: PdfViewerTemplateDat
         const fit = available / Math.max(300, state.pageWidthPts);
         setScale(fit);
       });
+      el.stage.addEventListener(
+        'wheel',
+        (event) => {
+          if (event.ctrlKey || event.metaKey) {
+            event.preventDefault();
+            const step = event.deltaY < 0 ? 0.15 : -0.15;
+            setScale(state.scale + step);
+          }
+        },
+        { passive: false },
+      );
 
       el.askCoachBtn.addEventListener('click', () => {
         vscode.postMessage({ type: 'askCoach', page: state.page });
@@ -1359,7 +1467,11 @@ function renderPdfViewerHtml(webview: vscode.Webview, data: PdfViewerTemplateDat
         el.errorCard.hidden = true;
         el.loadingBanner.textContent = strings.loading;
         el.loadingBanner.hidden = false;
-        vscode.postMessage({ type: 'retry', scale: state.scale });
+        vscode.postMessage({
+          type: 'retry',
+          scale: state.scale,
+          dpr: Math.max(1, Math.min(2, Number(window.devicePixelRatio) || 1)),
+        });
       });
       el.importBtn.addEventListener('click', () => {
         vscode.postMessage({ type: 'importToLibrary' });
@@ -1425,7 +1537,11 @@ function renderPdfViewerHtml(webview: vscode.Webview, data: PdfViewerTemplateDat
         }
         if (msg.type === 'pdf/info') {
           state.info = msg.payload;
-          state.page = 1;
+          const initialPage =
+            typeof msg.payload.initial_page === 'number' && Number.isFinite(msg.payload.initial_page)
+              ? Math.max(1, Math.min(Math.max(1, msg.payload.page_count || 1), Math.floor(msg.payload.initial_page)))
+              : 1;
+          state.page = initialPage;
           el.docTitle.textContent = msg.payload.title || bootstrap.documentTitle;
           el.errorCard.hidden = true;
           if (!state.outlineOpen && Array.isArray(msg.payload.outline) && msg.payload.outline.length > 0) {
@@ -1433,6 +1549,12 @@ function renderPdfViewerHtml(webview: vscode.Webview, data: PdfViewerTemplateDat
           }
           renderOutline();
           updateToolbarState();
+          return;
+        }
+        if (msg.type === 'pdf/goToPage') {
+          if (msg.payload && typeof msg.payload.page === 'number' && Number.isFinite(msg.payload.page)) {
+            goToPage(msg.payload.page);
+          }
           return;
         }
         if (msg.type === 'pdf/pageData') {
@@ -1443,9 +1565,12 @@ function renderPdfViewerHtml(webview: vscode.Webview, data: PdfViewerTemplateDat
             if (typeof msg.payload.pageWidthPts === 'number' && msg.payload.pageWidthPts > 0) {
               state.pageWidthPts = msg.payload.pageWidthPts;
             }
+            const displayWidthPx = Math.max(120, Math.round(state.pageWidthPts * state.scale));
             state.loading = false;
             el.loadingBanner.hidden = true;
             el.errorCard.hidden = true;
+            el.pageImage.style.width = displayWidthPx + 'px';
+            el.pageImage.style.height = 'auto';
             el.pageImage.src = msg.payload.dataUrl;
             el.pageImage.alt = formatTpl(strings.pageIndicator, {
               page: msg.payload.page,
@@ -1490,7 +1615,11 @@ function renderPdfViewerHtml(webview: vscode.Webview, data: PdfViewerTemplateDat
       });
 
       updateToolbarState();
-      vscode.postMessage({ type: 'ready', scale: state.scale });
+      vscode.postMessage({
+        type: 'ready',
+        scale: state.scale,
+        dpr: Math.max(1, Math.min(2, Number(window.devicePixelRatio) || 1)),
+      });
     })();
   </script>
 </body>

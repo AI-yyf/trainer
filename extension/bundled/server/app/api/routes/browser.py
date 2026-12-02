@@ -921,7 +921,7 @@ def build_browser_router(runtime: TrainerRuntime, deps: object = None) -> APIRou
         cdp_synced = False
         if imported:
             try:
-                cdp_synced = sync_cookies_to_cdp(imported)
+                cdp_synced = await asyncio.to_thread(sync_cookies_to_cdp, imported)
             except Exception as exc:  # noqa: BLE001 - best-effort live browser sync
                 logger.warning(
                     "Best-effort CDP cookie sync failed after vault import: %s",
@@ -943,7 +943,8 @@ def build_browser_router(runtime: TrainerRuntime, deps: object = None) -> APIRou
         summary, cleared = get_cookie_vault().clear(domain=domain)
         cdp_cleared = False
         try:
-            cdp_cleared = clear_cdp_cookies(
+            cdp_cleared = await asyncio.to_thread(
+                clear_cdp_cookies,
                 cleared_cookies=cleared,
                 clear_all=(domain is None),
             )

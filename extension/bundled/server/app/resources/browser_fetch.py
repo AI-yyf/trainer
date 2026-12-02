@@ -40,7 +40,8 @@ import threading
 import time
 import urllib.parse
 from collections import deque
-from collections.abc import Sequence
+from collections.abc import Callable, Iterator, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -975,6 +976,92 @@ def _cdp_send_command(
             return result if isinstance(result, dict) else {}
 
 
+@contextmanager
+def _cdp_network_session(
+    ws_url: str,
+    *,
+    timeout_seconds: float,
+    label: str,
+) -> Iterator[Callable[[str, dict[str, Any] | None], dict[str, Any]] | None]:
+    """Open an ephemeral blank CDP target with ``Network.enable`` and guarantee target cleanup."""
+    import websockets.sync.client as ws_client
+
+    target_id: str | None = None
+    next_id = 1
+    with ws_client.connect(
+        ws_url,
+        proxy=None,
+        open_timeout=min(timeout_seconds, 3.0),
+        close_timeout=2.0,
+        max_size=4 * 1024 * 1024,
+    ) as ws:
+        try:
+            created = _cdp_send_command(
+                ws,
+                next_id,
+                "Target.createTarget",
+                {"url": "about:blank"},
+                timeout_seconds=timeout_seconds,
+            )
+            next_id += 1
+            target_id = str(created.get("targetId") or "").strip()
+            if not target_id:
+                yield None
+                return
+            attached = _cdp_send_command(
+                ws,
+                next_id,
+                "Target.attachToTarget",
+                {"targetId": target_id, "flatten": True},
+                timeout_seconds=timeout_seconds,
+            )
+            next_id += 1
+            session_id = str(attached.get("sessionId") or "").strip()
+            if not session_id:
+                yield None
+                return
+            _cdp_send_command(
+                ws,
+                next_id,
+                "Network.enable",
+                cmd_session_id=session_id,
+                timeout_seconds=timeout_seconds,
+            )
+            next_id += 1
+
+            def send_network_cmd(
+                method: str,
+                params: dict[str, Any] | None = None,
+            ) -> dict[str, Any]:
+                nonlocal next_id
+                call_id = next_id
+                next_id += 1
+                return _cdp_send_command(
+                    ws,
+                    call_id,
+                    method,
+                    params,
+                    cmd_session_id=session_id,
+                    timeout_seconds=timeout_seconds,
+                )
+
+            yield send_network_cmd
+        finally:
+            if target_id:
+                try:
+                    ws.send(
+                        json.dumps(
+                            {
+                                "id": next_id + 1,
+                                "method": "Target.closeTarget",
+                                "params": {"targetId": target_id},
+                            }
+                        )
+                    )
+                except Exception as exc:
+                    logger.debug("Ignoring CDP %s Target.closeTarget error: %s", label, exc)
+
+
 def sync_cookies_to_cdp(
     cookies: Sequence[StoredCookie],
     *,
@@ -988,72 +1075,27 @@ def sync_cookies_to_cdp(
     if not ws_url:
         return False
 
-    import websockets.sync.client as ws_client
-
-    target_id: str | None = None
-    next_id = 1
     try:
-        with ws_client.connect(
-            ws_url,
-            proxy=None,
-            open_timeout=min(timeout_seconds, 3.0),
-            close_timeout=2.0,
-            max_size=4 * 1024 * 1024,
-        ) as ws:
+        with _cdp_network_session(ws_url, timeout_seconds=timeout_seconds, label="cookie-sync") as send_cmd:
+            if send_cmd is None:
+                return False
+            cdp_cookies = [cookie.to_cdp_param() for cookie in items]
             try:
-                created = _cdp_send_command(
-                    ws,
-                    next_id,
-                    "Target.createTarget",
-                    {"url": "about:blank"},
-                    timeout_seconds=timeout_seconds,
-                )
-                next_id += 1
-                target_id = str(created.get("targetId") or "").strip()
-                if not target_id:
-                    return False
-                attached = _cdp_send_command(
-                    ws,
-                    next_id,
-                    "Target.attachToTarget",
-                    {"targetId": target_id, "flatten": True},
-                    timeout_seconds=timeout_seconds,
-                )
-                next_id += 1
-                session_id = str(attached.get("sessionId") or "").strip()
-                if not session_id:
-                    return False
-                _cdp_send_command(
-                    ws,
-                    next_id,
-                    "Network.enable",
-                    cmd_session_id=session_id,
-                    timeout_seconds=timeout_seconds,
-                )
-                next_id += 1
-                _cdp_send_command(
-                    ws,
-                    next_id,
-                    "Network.setCookies",
-                    {"cookies": [cookie.to_cdp_param() for cookie in items]},
-                    cmd_session_id=session_id,
-                    timeout_seconds=timeout_seconds,
-                )
+                send_cmd("Network.setCookies", {"cookies": cdp_cookies})
                 return True
-            finally:
-                if target_id:
+            except Exception:
+                any_synced = False
+                for single_cookie in cdp_cookies:
                     try:
-                        ws.send(
-                            json.dumps(
-                                {
-                                    "id": next_id + 1,
-                                    "method": "Target.closeTarget",
-                                    "params": {"targetId": target_id},
-                                }
-                            )
+                        send_cmd("Network.setCookies", {"cookies": [single_cookie]})
+                        any_synced = True
+                    except Exception as cookie_exc:
+                        logger.debug(
+                            "Skipping rejected CDP cookie %s: %s",
+                            single_cookie.get("name", ""),
+                            redact_sensitive_text(str(cookie_exc)),
                         )
-                    except Exception as exc:
-                        logger.debug("Ignoring CDP cookie-sync Target.closeTarget error: %s", exc)
+                return any_synced
     except Exception as exc:
         logger.debug("CDP cookie sync skipped: %s", redact_sensitive_text(str(exc)))
         return False
@@ -1072,87 +1114,32 @@ def clear_cdp_cookies(
     if not ws_url:
         return False
 
-    import websockets.sync.client as ws_client
-
-    target_id: str | None = None
-    next_id = 1
     try:
-        with ws_client.connect(
-            ws_url,
-            proxy=None,
-            open_timeout=min(timeout_seconds, 3.0),
-            close_timeout=2.0,
-            max_size=4 * 1024 * 1024,
-        ) as ws:
-            try:
-                created = _cdp_send_command(
-                    ws,
-                    next_id,
-                    "Target.createTarget",
-                    {"url": "about:blank"},
-                    timeout_seconds=timeout_seconds,
-                )
-                next_id += 1
-                target_id = str(created.get("targetId") or "").strip()
-                if not target_id:
-                    return False
-                attached = _cdp_send_command(
-                    ws,
-                    next_id,
-                    "Target.attachToTarget",
-                    {"targetId": target_id, "flatten": True},
-                    timeout_seconds=timeout_seconds,
-                )
-                next_id += 1
-                session_id = str(attached.get("sessionId") or "").strip()
-                if not session_id:
-                    return False
-                _cdp_send_command(
-                    ws,
-                    next_id,
-                    "Network.enable",
-                    cmd_session_id=session_id,
-                    timeout_seconds=timeout_seconds,
-                )
-                next_id += 1
-                if clear_all:
-                    _cdp_send_command(
-                        ws,
-                        next_id,
-                        "Network.clearBrowserCookies",
-                        cmd_session_id=session_id,
-                        timeout_seconds=timeout_seconds,
-                    )
-                else:
-                    for cookie in cleared_cookies:
-                        _cdp_send_command(
-                            ws,
-                            next_id,
-                            "Network.deleteCookies",
-                            {
-                                "name": cookie.name,
-                                "domain": cookie.domain,
-                                "path": cookie.path,
-                            },
-                            cmd_session_id=session_id,
-                            timeout_seconds=timeout_seconds,
-                        )
-                        next_id += 1
+        with _cdp_network_session(ws_url, timeout_seconds=timeout_seconds, label="cookie-clear") as send_cmd:
+            if send_cmd is None:
+                return False
+            if clear_all:
+                send_cmd("Network.clearBrowserCookies", None)
                 return True
-            finally:
-                if target_id:
-                    try:
-                        ws.send(
-                            json.dumps(
-                                {
-                                    "id": next_id + 1,
-                                    "method": "Target.closeTarget",
-                                    "params": {"targetId": target_id},
-                                }
-                            )
-                        )
-                    except Exception as exc:
-                        logger.debug("Ignoring CDP cookie-clear Target.closeTarget error: %s", exc)
+            any_cleared = False
+            for cookie in cleared_cookies:
+                try:
+                    send_cmd(
+                        "Network.deleteCookies",
+                        {
+                            "name": cookie.name,
+                            "domain": cookie.domain,
+                            "path": cookie.path,
+                        },
+                    )
+                    any_cleared = True
+                except Exception as cookie_exc:
+                    logger.debug(
+                        "Skipping failed CDP cookie delete %s: %s",
+                        cookie.name,
+                        redact_sensitive_text(str(cookie_exc)),
+                    )
+            return any_cleared
     except Exception as exc:
         logger.debug("CDP cookie clear skipped: %s", redact_sensitive_text(str(exc)))
         return False

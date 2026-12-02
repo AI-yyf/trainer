@@ -20,7 +20,33 @@
   let timer = null;
   let lastSentKey = '';
 
+  function isEditableTarget(node) {
+    if (!node || typeof node !== 'object') {
+      return false;
+    }
+    const el = node instanceof Element ? node : node.parentElement;
+    if (!el) {
+      return false;
+    }
+    const tag = String(el.tagName || '').toUpperCase();
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') {
+      return true;
+    }
+    if (el.isContentEditable) {
+      return true;
+    }
+    if (typeof el.closest === 'function') {
+      return Boolean(
+        el.closest('input, textarea, [contenteditable=""], [contenteditable="true"], [contenteditable="plaintext-only"]'),
+      );
+    }
+    return false;
+  }
+
   function readSelectionSnapshot() {
+    if (isEditableTarget(document.activeElement)) {
+      return { selection: '', anchor: '' };
+    }
     let sel = null;
     try {
       sel = window.getSelection();
@@ -35,6 +61,9 @@
     try {
       if (sel.rangeCount >= 1) {
         const common = sel.getRangeAt(0).commonAncestorContainer;
+        if (isEditableTarget(common)) {
+          return { selection: '', anchor: '' };
+        }
         const el = common instanceof Element ? common : common ? common.parentElement : null;
         const anchorEl = el && typeof el.closest === 'function' ? el.closest('[id]') : null;
         if (anchorEl && anchorEl.id && String(anchorEl.id).length <= 200) {

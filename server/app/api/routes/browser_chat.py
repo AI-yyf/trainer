@@ -25,7 +25,6 @@ import logging
 import os
 import re
 from typing import Any
-from urllib.parse import quote
 
 import httpx
 from fastapi import APIRouter, HTTPException, Request
@@ -38,7 +37,12 @@ from ...resources.browser_cookies import (
     wrap_untrusted_web_page_context,
 )
 from ...resources.browser_fetch import clear_cdp_cookies
-from ...resources.pdf_export import render_markdown_pdf_bytes
+from ...resources.pdf_export import (
+    ExportRenderError,
+    parse_export_render_payload,
+    render_export_bytes_async,
+    safe_unicode_filename_stem,
+)
 from ..runtime import TrainerRuntime
 from .browser import _browser_bridge, _require_browser_credential
 
@@ -62,6 +66,8 @@ _BROWSER_FORBIDDEN_FIELDS = frozenset(
         "workspaceContext",
         "workspace_file_snapshot",
         "workspaceFileSnapshot",
+        "browser_page_context",
+        "browserPageContext",
     }
 )
 
@@ -656,8 +662,9 @@ def build_browser_chat_router(runtime: TrainerRuntime, deps: object = None) -> A
             if provider_svc is not None and provider_svc.supports_executable_tools():
                 payload["use_agent_loop"] = True
         context = _page_context_text(payload)
+        payload.pop("page_context", None)
         if context:
-            payload["message"] = f"{payload['message'].strip()}\n\n{context}".strip()
+            payload["browser_page_context"] = context
         return payload
 
     def register_simple_get(
@@ -806,7 +813,7 @@ def build_browser_chat_router(runtime: TrainerRuntime, deps: object = None) -> A
                 status_code=413,
                 detail={"code": "browser_payload_too_large", "message": "Inline note content is too large."},
             )
-        safe_stem = re.sub(r"[^A-Za-z0-9._\u4e00-\u9fff-]+", "-", name).strip("-")[:80] or "coach-note"
+        safe_stem = safe_unicode_filename_stem(name, fallback="coach-note", max_len=80)
         if not safe_stem.lower().endswith(".md"):
             safe_stem = f"{safe_stem}.md"
         raw_tags = first.get("tags")
@@ -1167,14 +1174,26 @@ def build_browser_chat_router(runtime: TrainerRuntime, deps: object = None) -> A
 
         upstream_task = asyncio.create_task(run_upstream())
 
+        async def _cleanup_upstream() -> None:
+            disconnect_event.set()
+            if not upstream_task.done():
+                upstream_task.cancel()
+                try:
+                    await upstream_task
+                except asyncio.CancelledError:
+                    pass
+                except Exception as exc:
+                    logger.debug("Browser chat upstream task cleanup failed: %s", exc)
+
         status_code = 500
         first = await queue.get()
         if isinstance(first, Exception):
-            upstream_task.cancel()
+            await _cleanup_upstream()
             return JSONResponse({"detail": "Browser chat stream failed."}, status_code=500)
         if isinstance(first, dict) and first.get("type") == "http.response.start":
             status_code = int(first.get("status", 200))
         elif first is None:
+            await _cleanup_upstream()
             return JSONResponse({"detail": "Browser chat stream ended unexpectedly."}, status_code=502)
 
         if status_code >= 400:
@@ -1191,10 +1210,19 @@ def build_browser_chat_router(runtime: TrainerRuntime, deps: object = None) -> A
                         if not item.get("more_body", False):
                             break
             finally:
-                disconnect_event.set()
-                upstream_task.cancel()
-            detail = b"".join(error_chunks).decode("utf-8", errors="replace") or "Browser chat stream failed."
-            return JSONResponse({"detail": detail}, status_code=status_code)
+                await _cleanup_upstream()
+            raw_error_text = b"".join(error_chunks).decode("utf-8", errors="replace").strip()
+            if raw_error_text:
+                try:
+                    parsed_error = json.loads(raw_error_text)
+                    if isinstance(parsed_error, dict):
+                        return JSONResponse(parsed_error, status_code=status_code)
+                except ValueError:
+                    pass
+            return JSONResponse(
+                {"detail": raw_error_text or "Browser chat stream failed."},
+                status_code=status_code,
+            )
 
         async def body_stream():
             try:
@@ -1211,15 +1239,7 @@ def build_browser_chat_router(runtime: TrainerRuntime, deps: object = None) -> A
                         if not item.get("more_body", False):
                             break
             finally:
-                disconnect_event.set()
-                if not upstream_task.done():
-                    upstream_task.cancel()
-                    try:
-                        await upstream_task
-                    except asyncio.CancelledError:
-                        pass
-                    except Exception as exc:
-                        logger.debug("Browser chat upstream task cleanup failed: %s", exc)
+                await _cleanup_upstream()
 
         return StreamingResponse(
             body_stream(),
@@ -1384,7 +1404,8 @@ def build_browser_chat_router(runtime: TrainerRuntime, deps: object = None) -> A
         summary, cleared = get_cookie_vault().clear(domain=clean_domain)
         cdp_cleared = False
         try:
-            cdp_cleared = clear_cdp_cookies(
+            cdp_cleared = await asyncio.to_thread(
+                clear_cdp_cookies,
                 cleared_cookies=cleared,
                 clear_all=(clean_domain is None),
             )
@@ -1454,53 +1475,18 @@ def build_browser_chat_router(runtime: TrainerRuntime, deps: object = None) -> A
                 status_code=422,
                 detail={"code": "invalid_json", "message": "Request body must be valid JSON."},
             ) from exc
-        if not isinstance(body, dict):
+        try:
+            parsed = parse_export_render_payload(body)
+        except ExportRenderError as exc:
             raise HTTPException(
-                status_code=422,
-                detail={"code": "invalid_json", "message": "Request body must be a JSON object."},
-            )
-        raw_markdown = body.get("markdown")
-        if not isinstance(raw_markdown, str) or not raw_markdown.strip():
-            raise HTTPException(
-                status_code=422,
-                detail={"code": "markdown_required", "message": "Non-empty markdown content is required."},
-            )
-        if len(raw_markdown) > 500_000:
-            raise HTTPException(
-                status_code=413,
-                detail={"code": "markdown_too_large", "message": "Markdown content exceeds 500,000 characters."},
-            )
-        raw_format = str(body.get("format") or "pdf").strip().lower()
-        if raw_format in {"md", "markdown"}:
-            fmt = "markdown"
-        elif raw_format == "pdf":
-            fmt = "pdf"
-        else:
-            raise HTTPException(
-                status_code=422,
-                detail={"code": "unsupported_format", "message": f"Unsupported export format: {raw_format}"},
-            )
-        clean_title = " ".join(str(body.get("title") or "").split()).strip()[:200]
-        raw_filename = str(body.get("filename") or clean_title or "trainer-notes").strip()
-        safe_stem = re.sub(r"[^A-Za-z0-9._\u4e00-\u9fff -]+", "-", raw_filename).strip(" .-_")[:100] or "trainer-notes"
-        ext = ".pdf" if fmt == "pdf" else ".md"
-        if safe_stem.lower().endswith((".pdf", ".md")):
-            safe_stem = safe_stem.rsplit(".", 1)[0] or "trainer-notes"
-        ascii_stem = re.sub(r"[^A-Za-z0-9._-]+", "-", safe_stem).strip(".-_")[:80] or "trainer-notes"
-        disposition = (
-            f"attachment; filename=\"{ascii_stem}{ext}\"; filename*=UTF-8''{quote(f'{safe_stem}{ext}')}"
-        )
-        if fmt == "markdown":
-            return Response(
-                content=raw_markdown.encode("utf-8"),
-                media_type="text/markdown; charset=utf-8",
-                headers={"Content-Disposition": disposition},
-            )
-        pdf_bytes = render_markdown_pdf_bytes(clean_title, raw_markdown)
+                status_code=exc.status_code,
+                detail={"code": exc.code, "message": exc.message},
+            ) from exc
+        content_bytes, media_type = await render_export_bytes_async(parsed)
         return Response(
-            content=pdf_bytes,
-            media_type="application/pdf",
-            headers={"Content-Disposition": disposition},
+            content=content_bytes,
+            media_type=media_type,
+            headers={"Content-Disposition": parsed.disposition},
         )
 
     @router.get("/snapshot")

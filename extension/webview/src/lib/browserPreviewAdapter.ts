@@ -5,6 +5,7 @@ import type {
   BrowserUploadResourceInput,
   CoachSessionSummary,
   CoachSettingsRequest,
+  ConversationMessage,
   HostMessage,
   ProviderConfigView,
   SessionMessageRequest,
@@ -61,6 +62,14 @@ export interface BrowserPreviewAdapter {
     sessionId?: string,
     forceLive?: boolean,
   ): Promise<{ sessionId: string; message: HostMessage }>;
+  fetchBrowserPreviewSessionConversation(
+    sessionId: string,
+  ): Promise<ConversationMessage[]>;
+  renderBrowserPreviewExportPdf(payload: {
+    title: string;
+    markdown: string;
+    filename: string;
+  }): Promise<Blob>;
   generateBrowserPreviewSkillDraft(
     description: string,
   ): Promise<

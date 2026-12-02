@@ -298,6 +298,7 @@ type TrainerWebviewMessageBody =
       payload: {
         resourceId: string;
         line?: number;
+        page?: number;
         openSource?: boolean;
         researchCitation?: ResearchCitationPin;
       };

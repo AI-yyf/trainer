@@ -4,96 +4,14 @@
  */
 
 import type { ComposerLanguage, ConversationMessage } from "./types";
+import {
+  formatChatConversationMarkdown,
+  formatChatReplyMarkdown,
+  sanitizeExportFilename,
+  stripUntrustedWebPageContext,
+} from "../../../../shared/src/chatExport";
 
-type ShareLocaleCopy = {
-  titleFallback: string;
-  conversationFallback: string;
-  userHeading: string;
-  assistantHeading: string;
-  thinkingHeading: string;
-  artifactsHeading: string;
-  referencesHeading: string;
-};
-
-/** §十五: share/export copy in eight languages (no zh/en binary). */
-const SHARE_TEXT: Record<ComposerLanguage, ShareLocaleCopy> = {
-  "zh-CN": {
-    titleFallback: "教练回复",
-    conversationFallback: "对话记录",
-    userHeading: "你",
-    assistantHeading: "Trainer",
-    thinkingHeading: "思考摘要",
-    artifactsHeading: "### 产物",
-    referencesHeading: "### 引用",
-  },
-  "en-US": {
-    titleFallback: "Coach reply",
-    conversationFallback: "Conversation",
-    userHeading: "You",
-    assistantHeading: "Trainer",
-    thinkingHeading: "Reasoning summary",
-    artifactsHeading: "### Artifacts",
-    referencesHeading: "### References",
-  },
-  "es-ES": {
-    titleFallback: "Respuesta del coach",
-    conversationFallback: "Conversación",
-    userHeading: "Tú",
-    assistantHeading: "Trainer",
-    thinkingHeading: "Resumen del razonamiento",
-    artifactsHeading: "### Productos",
-    referencesHeading: "### Referencias",
-  },
-  "fr-FR": {
-    titleFallback: "Réponse du coach",
-    conversationFallback: "Conversation",
-    userHeading: "Vous",
-    assistantHeading: "Trainer",
-    thinkingHeading: "Résumé de la réflexion",
-    artifactsHeading: "### Produits",
-    referencesHeading: "### Références",
-  },
-  "de-DE": {
-    titleFallback: "Coach-Antwort",
-    conversationFallback: "Unterhaltung",
-    userHeading: "Du",
-    assistantHeading: "Trainer",
-    thinkingHeading: "Denkzusammenfassung",
-    artifactsHeading: "### Artefakte",
-    referencesHeading: "### Referenzen",
-  },
-  "ja-JP": {
-    titleFallback: "コーチの回答",
-    conversationFallback: "会話記録",
-    userHeading: "あなた",
-    assistantHeading: "Trainer",
-    thinkingHeading: "思考の要約",
-    artifactsHeading: "### 生成物",
-    referencesHeading: "### 参照",
-  },
-  "ko-KR": {
-    titleFallback: "코치 답변",
-    conversationFallback: "대화 기록",
-    userHeading: "나",
-    assistantHeading: "Trainer",
-    thinkingHeading: "사고 요약",
-    artifactsHeading: "### 산출물",
-    referencesHeading: "### 참조",
-  },
-  "pt-BR": {
-    titleFallback: "Resposta do coach",
-    conversationFallback: "Conversa",
-    userHeading: "Você",
-    assistantHeading: "Trainer",
-    thinkingHeading: "Resumo do raciocínio",
-    artifactsHeading: "### Produtos",
-    referencesHeading: "### Referências",
-  },
-};
-
-function shareCopy(language: ComposerLanguage): ShareLocaleCopy {
-  return SHARE_TEXT[language] ?? SHARE_TEXT["en-US"];
-}
+export { sanitizeExportFilename, stripUntrustedWebPageContext };
 
 type ExportStatusCopy = {
   exported: string;
@@ -207,59 +125,11 @@ export function triggerBlobDownload(blob: Blob, fileName: string): boolean {
   }
 }
 
-export function sanitizeExportFilename(title: string, extension: "md" | "pdf"): string {
-  const cleaned = String(title ?? "")
-    .replace(/[\\/:*?"<>|\u0000-\u001f]+/g, " ")
-    .replace(/\s+/g, " ")
-    .trim()
-    .slice(0, 64);
-  const stem = cleaned || "trainer-export";
-  return stem.toLowerCase().endsWith(`.${extension}`) ? stem : `${stem}.${extension}`;
-}
-
-function coachReplyTitle(
-  message: ConversationMessage,
-  language: ComposerLanguage,
-): string {
-  const firstLine = message.body
-    .split("\n")
-    .map((line) => line.replace(/^[#>*`\-\s]+/, "").trim())
-    .find((line) => line.length > 0);
-  const fallback = shareCopy(language).titleFallback;
-  if (!firstLine) {
-    return fallback;
-  }
-  return firstLine.length > 48 ? `${firstLine.slice(0, 48)}\u2026` : firstLine;
-}
-
 export function coachReplyMarkdown(
   message: ConversationMessage,
   language: ComposerLanguage,
 ): { title: string; markdown: string } {
-  const copy = shareCopy(language);
-  const title = coachReplyTitle(message, language);
-  const sections = [`# ${title}`, ""];
-  if (message.body.trim()) {
-    sections.push(message.body.trim(), "");
-  }
-  const artifacts = message.artifacts ?? [];
-  if (artifacts.length > 0) {
-    sections.push(copy.artifactsHeading.replace(/^###/, "##"));
-    for (const artifact of artifacts) {
-      const detail = artifact.summary ?? artifact.teaser ?? "";
-      sections.push(`- **${artifact.title}**${detail ? ` \u2014 ${detail}` : ""}`);
-    }
-    sections.push("");
-  }
-  const attachments = message.attachments ?? [];
-  if (attachments.length > 0) {
-    sections.push(copy.referencesHeading.replace(/^###/, "##"));
-    for (const attachment of attachments) {
-      sections.push(`- ${attachment.label}: ${attachment.value}`);
-    }
-    sections.push("");
-  }
-  return { title, markdown: sections.join("\n").trim() };
+  return formatChatReplyMarkdown(message, language);
 }
 
 export function coachConversationMarkdown(
@@ -267,49 +137,7 @@ export function coachConversationMarkdown(
   sessionTitle: string | undefined,
   language: ComposerLanguage,
 ): { title: string; markdown: string } {
-  const copy = shareCopy(language);
-  const firstUserLine = conversation
-    .find((msg) => msg.role === "user" && msg.body.trim())
-    ?.body.split("\n")
-    .map((line) => line.replace(/^[#>*`\-\s]+/, "").trim())
-    .find((line) => line.length > 0);
-  const rawTitle =
-    sessionTitle?.trim() ||
-    (firstUserLine
-      ? firstUserLine.length > 48
-        ? `${firstUserLine.slice(0, 48)}\u2026`
-        : firstUserLine
-      : copy.conversationFallback);
-  const lines: string[] = [`# ${rawTitle}`, ""];
-  for (const message of conversation) {
-    if (message.role === "system") {
-      continue;
-    }
-    const speaker = message.role === "user" ? copy.userHeading : copy.assistantHeading;
-    const stamp = message.timestamp?.trim() ? ` (${message.timestamp.trim()})` : "";
-    lines.push(`## ${speaker}${stamp}`, "");
-    if (message.body.trim()) {
-      lines.push(message.body.trim(), "");
-    }
-    const artifacts = message.artifacts ?? [];
-    if (artifacts.length > 0) {
-      lines.push(copy.artifactsHeading);
-      for (const artifact of artifacts) {
-        const detail = artifact.summary ?? artifact.teaser ?? "";
-        lines.push(`- **${artifact.title}**${detail ? ` \u2014 ${detail}` : ""}`);
-      }
-      lines.push("");
-    }
-    const attachments = message.attachments ?? [];
-    if (attachments.length > 0) {
-      lines.push(copy.referencesHeading);
-      for (const attachment of attachments) {
-        lines.push(`- ${attachment.label}: ${attachment.value}`);
-      }
-      lines.push("");
-    }
-  }
-  return { title: rawTitle, markdown: lines.join("\n").trim() };
+  return formatChatConversationMarkdown(conversation, sessionTitle, language);
 }
 
 export async function runBrowserPreviewChatExport(options: {
@@ -319,40 +147,87 @@ export async function runBrowserPreviewChatExport(options: {
   fileName: string;
   language: ComposerLanguage;
   fixtureMode: boolean;
-  ensureSidecarBaseUrl: () => Promise<string>;
+  ensureSidecarBaseUrl?: () => Promise<string>;
+  resolveMarkdown?: () => Promise<{ title?: string; markdown: string } | undefined>;
+  renderPdfBlob?: (payload: { title: string; markdown: string; filename: string }) => Promise<Blob>;
 }): Promise<{ tone: "info" | "success" | "error"; message: string }> {
-  const { format, title, markdown, fileName, language, fixtureMode, ensureSidecarBaseUrl } = options;
-  if (!markdown.trim()) {
+  const {
+    format,
+    language,
+    fixtureMode,
+    ensureSidecarBaseUrl,
+    resolveMarkdown,
+    renderPdfBlob,
+  } = options;
+  let effectiveTitle = options.title;
+  let effectiveMarkdown = options.markdown;
+  let effectiveFileName = options.fileName;
+
+  if (!effectiveMarkdown.trim() && resolveMarkdown && !fixtureMode) {
+    try {
+      const resolved = await resolveMarkdown();
+      if (resolved?.markdown?.trim()) {
+        effectiveMarkdown = resolved.markdown;
+        if (resolved.title?.trim()) {
+          effectiveTitle = resolved.title.trim();
+          effectiveFileName = sanitizeExportFilename(
+            effectiveTitle,
+            format === "pdf" ? "pdf" : "md",
+          );
+        }
+      }
+    } catch {
+      return { tone: "error", message: exportChatStatusText(language, "failed") };
+    }
+  }
+
+  if (!effectiveMarkdown.trim()) {
     return { tone: "info", message: exportChatStatusText(language, "empty") };
   }
   if (format === "markdown") {
     const ok = triggerBlobDownload(
-      new Blob([markdown], { type: "text/markdown;charset=utf-8" }),
-      fileName,
+      new Blob([effectiveMarkdown], { type: "text/markdown;charset=utf-8" }),
+      effectiveFileName,
     );
     return {
       tone: ok ? "success" : "error",
-      message: exportChatStatusText(language, ok ? "exported" : "failed", fileName),
+      message: exportChatStatusText(language, ok ? "exported" : "failed", effectiveFileName),
     };
   }
   if (fixtureMode) {
     return { tone: "info", message: exportChatStatusText(language, "previewPdfHint") };
   }
   try {
-    const baseUrl = await ensureSidecarBaseUrl();
-    const response = await fetch(`${baseUrl}/resource/export/render`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ title, markdown, format: "pdf", filename: fileName }),
-    });
-    if (!response.ok) {
-      throw new Error(`HTTP ${response.status}`);
+    let blob: Blob;
+    if (renderPdfBlob) {
+      blob = await renderPdfBlob({
+        title: effectiveTitle,
+        markdown: effectiveMarkdown,
+        filename: effectiveFileName,
+      });
+    } else if (ensureSidecarBaseUrl) {
+      const baseUrl = await ensureSidecarBaseUrl();
+      const response = await fetch(`${baseUrl}/resource/export/render`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          title: effectiveTitle,
+          markdown: effectiveMarkdown,
+          format: "pdf",
+          filename: effectiveFileName,
+        }),
+      });
+      if (!response.ok) {
+        throw new Error(`HTTP ${response.status}`);
+      }
+      blob = await response.blob();
+    } else {
+      throw new Error("PDF export renderer unavailable");
     }
-    const blob = await response.blob();
-    const ok = triggerBlobDownload(blob, fileName);
+    const ok = triggerBlobDownload(blob, effectiveFileName);
     return {
       tone: ok ? "success" : "error",
-      message: exportChatStatusText(language, ok ? "exported" : "failed", fileName),
+      message: exportChatStatusText(language, ok ? "exported" : "failed", effectiveFileName),
     };
   } catch {
     return { tone: "error", message: exportChatStatusText(language, "failed") };

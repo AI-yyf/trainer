@@ -4,6 +4,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { createSidecarRuntimeSnapshot } from "./bundle-sidecar.mjs";
+import { sanitizePackagedSymlinks } from "./vsix-build-helpers.mjs";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -220,7 +221,11 @@ function copyBundle(paths) {
 
   fs.rmSync(bundleRoot, { recursive: true, force: true });
   fs.mkdirSync(path.dirname(bundleRoot), { recursive: true });
-  fs.cpSync(sourceDir, bundleRoot, { recursive: true });
+  fs.cpSync(sourceDir, bundleRoot, { recursive: true, verbatimSymlinks: true });
+  sanitizePackagedSymlinks({
+    extensionDir: paths.extensionDir,
+    packagedTrees: [path.join("bundled", "bin", paths.platform)],
+  });
   copyCondaRuntimeDlls({ serverDir: paths.serverDir, internalDir: path.join(bundleRoot, "_internal") });
 
   const bundledExecutable = path.join(bundleRoot, entryName);

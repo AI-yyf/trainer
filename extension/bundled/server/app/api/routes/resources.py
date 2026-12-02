@@ -71,7 +71,11 @@ from ...resources.library import (
 )
 from ...resources.library_copy import library_message
 from ...resources.library_downloads import ArtifactNote
-from ...resources.pdf_export import render_markdown_pdf_bytes
+from ...resources.pdf_export import (
+    ExportRenderError,
+    parse_export_render_payload,
+    render_export_bytes,
+)
 from ...resources.pdf_viewer import (
     PdfViewerError,
     extract_pdf_page_text,
@@ -1986,49 +1990,18 @@ def build_resources_router(runtime: TrainerRuntime) -> tuple[APIRouter, PrepareR
     @router.post("/resource/export/render")
     def resource_export_render(payload: dict[str, Any]) -> Response:
         """Render arbitrary Markdown (e.g. a coach reply or full session) to Markdown or PDF bytes."""
-        body = payload if isinstance(payload, dict) else {}
-        raw_markdown = body.get("markdown")
-        if not isinstance(raw_markdown, str) or not raw_markdown.strip():
+        try:
+            parsed = parse_export_render_payload(payload if isinstance(payload, dict) else {})
+        except ExportRenderError as exc:
             raise HTTPException(
-                status_code=422,
-                detail={"code": "markdown_required", "message": "Non-empty markdown content is required."},
-            )
-        if len(raw_markdown) > 500_000:
-            raise HTTPException(
-                status_code=413,
-                detail={"code": "markdown_too_large", "message": "Markdown content exceeds the 500,000 character limit."},
-            )
-        raw_format = str(body.get("format") or "pdf").strip().lower()
-        if raw_format in {"md", "markdown"}:
-            fmt = "markdown"
-        elif raw_format == "pdf":
-            fmt = "pdf"
-        else:
-            raise HTTPException(
-                status_code=422,
-                detail={"code": "unsupported_format", "message": f"Unsupported export format: {raw_format}"},
-            )
-        clean_title = " ".join(str(body.get("title") or "").split()).strip()[:200]
-        raw_filename = str(body.get("filename") or clean_title or "trainer-notes").strip()
-        safe_stem = re.sub(r"[^A-Za-z0-9._\u4e00-\u9fff -]+", "-", raw_filename).strip(" .-_")[:100] or "trainer-notes"
-        ext = ".pdf" if fmt == "pdf" else ".md"
-        if safe_stem.lower().endswith((".pdf", ".md")):
-            safe_stem = safe_stem.rsplit(".", 1)[0] or "trainer-notes"
-        ascii_stem = re.sub(r"[^A-Za-z0-9._-]+", "-", safe_stem).strip(".-_")[:80] or "trainer-notes"
-        disposition = (
-            f"attachment; filename=\"{ascii_stem}{ext}\"; filename*=UTF-8''{quote(f'{safe_stem}{ext}')}"
-        )
-        if fmt == "markdown":
-            return Response(
-                content=raw_markdown.encode("utf-8"),
-                media_type="text/markdown; charset=utf-8",
-                headers={"Content-Disposition": disposition},
-            )
-        pdf_bytes = render_markdown_pdf_bytes(clean_title, raw_markdown)
+                status_code=exc.status_code,
+                detail={"code": exc.code, "message": exc.message},
+            ) from exc
+        content_bytes, media_type = render_export_bytes(parsed)
         return Response(
-            content=pdf_bytes,
-            media_type="application/pdf",
-            headers={"Content-Disposition": disposition},
+            content=content_bytes,
+            media_type=media_type,
+            headers={"Content-Disposition": parsed.disposition},
         )
 
     def _run_pdf_viewer_op(

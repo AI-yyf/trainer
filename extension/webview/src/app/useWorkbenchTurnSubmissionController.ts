@@ -249,7 +249,7 @@ export function useWorkbenchTurnSenderAndHistory(ctx: WorkbenchCtxAfterK2) {
     const branchDraft = useWorkbenchState.getState().branchDraft;
     const pageContext = useWorkbenchState.getState().pageContext;
     const stagedSelection = pageContext?.selection?.trim() || "";
-    const attachPage = Boolean(stagedSelection) || pageContext?.includePage === true;
+    const includePageEnabled = pageContext?.includePage === true;
     const payload = {
       text,
       intent,
@@ -257,7 +257,9 @@ export function useWorkbenchTurnSenderAndHistory(ctx: WorkbenchCtxAfterK2) {
       goals,
       resourceIds,
       resourceComposerIntent: resolvedResourceComposerIntent,
-      includeCurrentFile: inSidePanel ? (includeCurrentFile ?? attachPage) : (resolvedIncludeCurrentFile || attachPage),
+      includeCurrentFile: inSidePanel
+        ? (includeCurrentFile ?? includePageEnabled)
+        : (resolvedIncludeCurrentFile || includePageEnabled),
       includeSelection:
         (resolvedIncludeCurrentFile && layout.includeSelection && selectionRequested) ||
         Boolean(stagedSelection),

@@ -1,9 +1,9 @@
 'use strict';
 
 /**
- * Minimal PDF-only dual-action pill (< 3.2 KB): mounted strictly on `*://*/*.pdf*`
- * documents so normal web pages never pay floating UI overhead. Offers both
- * 1-click capture into the Trainer Library and opening the Coach Side Panel.
+ * Minimal PDF-only dual-action pill: mounted strictly on HTTP(S) PDF URLs
+ * so normal web pages never pay floating UI overhead. Offers both 1-click
+ * capture into the Trainer Library and opening the Coach Side Panel.
  */
 (function mountTrainerPdfAffordance() {
   const BAR_ID = 'trainer-capture-pdf-float';
@@ -25,6 +25,7 @@
         title: '将当前 PDF 收录到配对的 Trainer 资料库',
         ask: '问教练',
         askTitle: '打开 Trainer 侧边栏并结合当前 PDF 提问',
+        askFallback: '请点扩展图标打开',
         working: '正在收录…',
         done: '已加入资料库',
         duplicate: '已在资料库中',
@@ -37,6 +38,7 @@
         title: 'Capture this PDF into the paired Trainer library',
         ask: 'Ask Coach',
         askTitle: 'Open Trainer Side Panel for this PDF',
+        askFallback: 'Click toolbar icon',
         working: 'Saving…',
         done: 'Saved',
         duplicate: 'In library',
@@ -128,11 +130,23 @@
       );
     });
 
+    let askResetTimer = null;
     askBtn.addEventListener('click', () => {
       chrome.runtime.sendMessage(
         { type: 'trainer:open-ask-panel', url: location.href, title: document.title || '' },
-        () => {
-          void chrome.runtime.lastError;
+        (response) => {
+          const failed = Boolean(chrome.runtime.lastError) || !response || response.ok !== true;
+          if (!failed) {
+            return;
+          }
+          askBtn.textContent = labels.askFallback;
+          if (askResetTimer !== null) {
+            clearTimeout(askResetTimer);
+          }
+          askResetTimer = setTimeout(() => {
+            askBtn.textContent = labels.ask;
+            askResetTimer = null;
+          }, 2600);
         },
       );
     });

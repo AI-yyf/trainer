@@ -4,7 +4,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { formatSearchHitTeachingSummary, normalizeResourceSearchMode, resourceSearchModeRequest } from "../../../../shared/src/resourceSearch";
 import { isPdfPreviewPath, resolveResourceOpenTarget, resolveResourceReadCandidates } from "../../../../shared/src/resourceOpen";
-import { PDF_STUDY_VIEW_TYPE } from "../../pdf/pdfStudyEditorProvider";
+import { PDF_STUDY_VIEW_TYPE, PdfStudyEditorProvider } from "../../pdf/pdfStudyEditorProvider";
 import { resolveResearchCitationLine } from "../../../../shared/src/researchBrief";
 import type { CommandContext } from "../../core/commandContext";
 import type { BootstrapData, CommandExecutionResult, ResourceDetailRecordView, ResourceRecordView } from "../../core/types";
@@ -27,6 +27,10 @@ export async function openResourceCommand(
   const requestedLine =
     typeof payloadRecord?.line === 'number' && Number.isFinite(payloadRecord.line)
       ? Math.max(1, Math.floor(payloadRecord.line))
+      : undefined;
+  const requestedPage =
+    typeof payloadRecord?.page === 'number' && Number.isFinite(payloadRecord.page) && payloadRecord.page >= 1
+      ? Math.max(1, Math.floor(payloadRecord.page))
       : undefined;
   const language = resourceResponseLanguage(context);
 
@@ -95,6 +99,9 @@ export async function openResourceCommand(
   const isPdfDocument = isPdfPreviewPath(targetUri.fsPath) || isPdfPreviewPath(targetUri.path);
   if (isPdfDocument && !openMarkdown && line === undefined) {
     try {
+      if (requestedPage !== undefined) {
+        PdfStudyEditorProvider.requestOpenAtPage(targetUri, requestedPage);
+      }
       await vscode.commands.executeCommand('vscode.openWith', targetUri, PDF_STUDY_VIEW_TYPE, {
         preview: false,
         preserveFocus: false,

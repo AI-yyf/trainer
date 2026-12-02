@@ -1253,10 +1253,17 @@ def build_coaching_messages(
                 history_limit=history_limit,
                 history_token_budget=history_token_budget,
             )
+        analyze_user_message = (
+            library_analysis_question(message)
+            if library_practice_requested(message, coach_context)
+            else message
+        )
+        analyze_page_context = str((coach_context or {}).get("browser_page_context") or "").strip()
+        if analyze_page_context:
+            analyze_user_message = f"{analyze_user_message.strip()}\n\n{analyze_page_context}".strip()
         analyze_messages.append({
             "role": "user",
-            "content": library_analysis_question(message)
-            if library_practice_requested(message, coach_context) else message,
+            "content": analyze_user_message,
         })
         return analyze_messages
     _, current_file = _function_guidance_prompt_inputs(
@@ -1323,7 +1330,10 @@ def build_coaching_messages(
     # Tier 3 is appended ONLY onto the latest user message (never into messages[0]),
     # even on single-turn conversations where len(messages) == 1.
     attached_material = _attached_material_grounding(coaching_context, current_file, message)
+    browser_page_context = str((coach_context or {}).get("browser_page_context") or "").strip()
     user_message = message
+    if browser_page_context:
+        user_message = f"{user_message.strip()}\n\n{browser_page_context}".strip()
     if runtime_context_section:
         user_message = f"{user_message}\n\n{runtime_context_section}"
     if attached_material:

@@ -846,7 +846,7 @@
   flex-direction: column;
   gap: 3px;
   width: max-content;
-  max-width: min(260px, 78vw);
+  max-width: min(240px, calc(100vw - 28px));
   padding: 6px 8px;
   border: 1px solid color-mix(in srgb, var(--line) 82%, transparent);
   border-radius: var(--radius-sm);
@@ -859,6 +859,11 @@
   transition:
     opacity var(--motion-fast) var(--ease-out),
     visibility 0s linear var(--motion-fast);
+}
+
+.resource-citation-chip[data-popover-align="end"] .resource-citation-chip__popover {
+  inset-inline-start: auto;
+  inset-inline-end: 0;
 }
 
 .resource-citation-chip:hover .resource-citation-chip__popover,

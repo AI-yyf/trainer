@@ -250,7 +250,6 @@ async function renderTabLine() {
   if (downloadable && lastTabUrl !== url) {
     revealPanel(elements.downloadBlock);
   }
-  elements.downloadBlock.hidden = !downloadable;
   lastTabUrl = url;
 }
 

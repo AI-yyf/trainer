@@ -623,6 +623,7 @@ export function createChromeSidePanelTransport(
   let eventStreamRefreshPending = false;
   let stagedSelection: { selection: string; url?: string; title?: string } | null = null;
   let liveSelection: { selection: string; url?: string; title?: string; anchor?: string } | null = null;
+  let autoIncludePageUrl: string | null = null;
   const effectiveSelection = () => stagedSelection ?? liveSelection;
   let sidePanelProjects: SidePanelProject[] | undefined;
   let pinnedWorkspaceName = "";
@@ -800,7 +801,8 @@ export function createChromeSidePanelTransport(
       payload: {
         ...(activeSel ? { selection: activeSel.selection } : {}),
         ...(typeof extra?.includePage === "boolean" ? { includePage: extra.includePage } : {}),
-        ...(activeTabMeta ? { title: activeTabMeta.title, url: activeTabMeta.url } : {}),
+        title: activeTabMeta?.title ?? "",
+        url: activeTabMeta?.url ?? "",
       },
     });
   };
@@ -1157,7 +1159,15 @@ export function createChromeSidePanelTransport(
         workspaceName: auth.workspaceName,
         pinnedWorkspaceId,
       });
-      emitPageContext(takenMeta.autoIncludePage ? { includePage: true } : undefined);
+      if (takenMeta.autoIncludePage) {
+        autoIncludePageUrl = tab?.url ?? null;
+        emitPageContext({ includePage: true });
+      } else if (autoIncludePageUrl && (!tab || tab.url !== autoIncludePageUrl)) {
+        autoIncludePageUrl = null;
+        emitPageContext({ includePage: false });
+      } else {
+        emitPageContext();
+      }
       ensureWorkspaceEventStream(auth);
       return payload;
     } catch {
@@ -2309,13 +2319,22 @@ export function createChromeSidePanelTransport(
         await fetchBootstrapSnapshot(activeSessionId);
         return;
       case "resource/open": {
-        const openPayload = (action as { payload: { resourceId: string } }).payload;
+        const openPayload = (action as { payload: { resourceId: string; page?: number } }).payload;
+        const requestedPage =
+          typeof openPayload.page === "number" && Number.isFinite(openPayload.page) && openPayload.page >= 1
+            ? Math.floor(openPayload.page)
+            : undefined;
         const resource = latestBootstrap?.resources.find((item) => item.id === openPayload.resourceId);
         const externalUrl = resource?.canonicalSource ?? resource?.source;
         if (isHttpUrl(externalUrl) && getChromeApi()?.tabs?.create) {
-          void getChromeApi()?.tabs?.create?.({ url: externalUrl });
+          const targetUrl =
+            requestedPage !== undefined && !externalUrl.includes("#") && /\.pdf(?:$|[?])/i.test(externalUrl)
+              ? `${externalUrl}#page=${requestedPage}`
+              : externalUrl;
+          void getChromeApi()?.tabs?.create?.({ url: targetUrl });
         } else {
-          await openInVsCode(`library/${encodeURIComponent(openPayload.resourceId)}`);
+          const suffix = requestedPage !== undefined ? `?page=${requestedPage}` : "";
+          await openInVsCode(`library/${encodeURIComponent(openPayload.resourceId)}${suffix}`);
         }
         return;
       }
@@ -2348,7 +2367,12 @@ export function createChromeSidePanelTransport(
           if (liveSelection && (!tab || (liveSelection.url && liveSelection.url !== tab.url))) {
             liveSelection = null;
           }
-          emitPageContext();
+          let resetAutoInclude = false;
+          if (autoIncludePageUrl && (!tab || tab.url !== autoIncludePageUrl)) {
+            autoIncludePageUrl = null;
+            resetAutoInclude = true;
+          }
+          emitPageContext(resetAutoInclude ? { includePage: false } : undefined);
           if (!latestBootstrap) return;
           emitStatePatch({
             liveContext: {

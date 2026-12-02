@@ -2727,6 +2727,14 @@ export const useWorkbenchState = create<WorkbenchStore>((set, get) => ({
 
       if (message.type === "ui/pageContext") {
         const selection = message.payload.selection?.trim() || undefined;
+        const nextTitle =
+          typeof message.payload.title === "string"
+            ? message.payload.title.trim() || undefined
+            : state.pageContext?.title;
+        const nextUrl =
+          typeof message.payload.url === "string"
+            ? message.payload.url.trim() || undefined
+            : state.pageContext?.url;
         return {
           pageContext: {
             ...(state.pageContext ?? { includePage: false }),
@@ -2734,8 +2742,8 @@ export const useWorkbenchState = create<WorkbenchStore>((set, get) => ({
             ...(typeof message.payload.includePage === "boolean"
               ? { includePage: message.payload.includePage }
               : {}),
-            ...(message.payload.title ? { title: message.payload.title } : {}),
-            ...(message.payload.url ? { url: message.payload.url } : {}),
+            title: nextTitle,
+            url: nextUrl,
           },
         };
       }

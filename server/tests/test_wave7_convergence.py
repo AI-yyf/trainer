@@ -33,8 +33,12 @@ from app.llm.agent_loop import AgentProvider, CoachAgentLoop
 from app.llm.resource_message_parts import format_clean_citation_location
 from app.llm.tools import ToolContext, ToolRegistry
 from app.main import create_app
-from app.resources.browser_cookies import set_active_cookie_vault_dir
-from app.resources.pdf_export import markdown_to_export_html, render_markdown_pdf_bytes
+from app.resources.browser_cookies import StoredCookie, set_active_cookie_vault_dir
+from app.resources.pdf_export import (
+    build_export_content_disposition,
+    markdown_to_export_html,
+    render_markdown_pdf_bytes,
+)
 from tests.client_fixtures import make_app_settings
 
 
@@ -391,3 +395,249 @@ async def test_wave7_agent_loop_emits_stream_restart_and_honors_active_reasoning
     assert len(final_events) == 1
     assert final_events[0]["content"] == "Symplectic form is conserved."
     assert final_events[0].get("reasoning_text") == "Checking symplectic structure..."
+
+
+def test_wave7_pdf_export_escaping_unicode_filenames_and_cdp_cookie_fallback(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # 1. Ordinary multi-line blockquotes must emit real <br/> (never escaped &lt;br/&gt;),
+    #    and links with '&' query parameters must be escaped once (never &amp;amp;).
+    md = (
+        "> First quoted line\n"
+        "> Second **quoted** line\n\n"
+        "See [API **docs** & `spec`](https://example.com/search?a=1&b=2&c=3)."
+    )
+    html_doc = markdown_to_export_html("Escaping Check", md)
+    assert "<br/>" in html_doc
+    assert "&lt;br/&gt;" not in html_doc
+    assert 'href="https://example.com/search?a=1&amp;b=2&amp;c=3"' in html_doc
+    assert "&amp;amp;" not in html_doc
+    assert "<strong>docs</strong> &amp; <code>spec</code>" in html_doc
+
+    # 2. Content-Disposition preserves Unicode stems across Japanese, Korean, and accented Latin.
+    from urllib.parse import unquote
+
+    for sample_name, expected_fragment in (
+        ("量子力学のノート.pdf", "量子力学のノート.pdf"),
+        ("양자역학 노트", "양자역학 노트.pdf"),
+        ("Mécanique analytique", "Mécanique analytique.pdf"),
+    ):
+        header = build_export_content_disposition(sample_name, "pdf")
+        assert "filename*=UTF-8''" in header
+        utf8_part = header.split("filename*=UTF-8''", 1)[1]
+        assert unquote(utf8_part) == expected_fragment
+
+    # 3. sync_cookies_to_cdp falls back per-cookie when batch Network.setCookies rejects one entry.
+    from app.resources import browser_fetch
+
+    seen_set_cookie_batches: list[list[str]] = []
+
+    class _FakeWs:
+        def __enter__(self) -> _FakeWs:
+            return self
+
+        def __exit__(self, *_args: object) -> None:
+            return None
+
+        def send(self, _raw: str) -> None:
+            return None
+
+    def _fake_cdp_send(
+        _ws: object,
+        _call_id: int,
+        method: str,
+        params: dict[str, Any] | None = None,
+        **_kwargs: Any,
+    ) -> dict[str, Any]:
+        if method == "Target.createTarget":
+            return {"targetId": "t-1"}
+        if method == "Target.attachToTarget":
+            return {"sessionId": "s-1"}
+        if method == "Network.setCookies":
+            cookies_arg = list((params or {}).get("cookies") or [])
+            names = [str(c.get("name")) for c in cookies_arg]
+            seen_set_cookie_batches.append(names)
+            if "bad_cookie" in names:
+                raise RuntimeError("CDP rejected bad_cookie")
+            return {}
+        return {}
+
+    import websockets.sync.client as ws_client
+
+    monkeypatch.setattr(browser_fetch, "_resolve_active_cdp_ws_url", lambda: "ws://127.0.0.1:9222/devtools/browser/test")
+    monkeypatch.setattr(ws_client, "connect", lambda *_a, **_kw: _FakeWs())
+    monkeypatch.setattr(browser_fetch, "_cdp_send_command", _fake_cdp_send)
+
+    synced = browser_fetch.sync_cookies_to_cdp(
+        [
+            StoredCookie(name="good_cookie", value="v1", domain=".example.com", path="/", secure=True),
+            StoredCookie(name="bad_cookie", value="v2", domain=".example.com", path="/", secure=True),
+        ]
+    )
+    assert synced is True
+    assert seen_set_cookie_batches == [
+        ["good_cookie", "bad_cookie"],
+        ["good_cookie"],
+        ["bad_cookie"],
+    ]
+
+
+def test_wave7_browser_page_context_stays_out_of_persisted_messages_and_enters_tier3_prompt(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from provider_fixtures import seed_verified_capabilities
+
+    from app.core.models import CapabilityFlags, ProviderConfig, UserProfile
+    from app.llm.prompts import build_coaching_messages
+    from app.llm.provider_service import ProviderService
+
+    host_tok = "host-wave7-ctx-sep"
+    host_headers = {"x-trainer-token": host_tok}
+    monkeypatch.setenv("TRAINER_SIDECAR_TOKEN", host_tok)
+
+    captured_coach_contexts: list[dict[str, Any]] = []
+    captured_messages_arg: list[str] = []
+
+    async def _fake_coaching_reply(self: ProviderService, *args: Any, **kwargs: Any) -> str:
+        del self
+        if len(args) >= 2:
+            captured_messages_arg.append(str(args[1]))
+        elif "message" in kwargs:
+            captured_messages_arg.append(str(kwargs["message"]))
+        ctx = kwargs.get("coach_context")
+        if isinstance(ctx, dict):
+            captured_coach_contexts.append(dict(ctx))
+        return "Here is the concise explanation."
+
+    monkeypatch.setattr(ProviderService, "coaching_reply", _fake_coaching_reply)
+
+    settings = make_app_settings(
+        tmp_path,
+        app_name="Trainer Wave 7 Page Context Isolation Test",
+        database_name="trainer-wave7-ctx.db",
+        enable_network_fetch=False,
+    )
+    app = create_app(settings)
+    try:
+        with TestClient(app) as client:
+            runtime = app.state.runtime
+            provider = ProviderConfig(
+                name="wave7-ctx-sep",
+                baseUrl="http://127.0.0.1:9/v1",
+                apiKeyRef="trainer.wave7-ctx-sep",
+                model="mock-model",
+                capabilities=CapabilityFlags(
+                    chat=True,
+                    responses=True,
+                    vision=False,
+                    embeddings=True,
+                    tools=False,
+                    jsonSchema=False,
+                    streaming=True,
+                ),
+            )
+            runtime.provider_config = provider
+            runtime.provider_api_key = "test-key-value"
+            runtime.provider_service = ProviderService(config=provider, api_key="test-key-value")
+            runtime.provider_service_cache.clear()
+            seed_verified_capabilities(runtime, provider, "test-key-value", tools=False)
+
+            started = client.post(
+                "/session/start",
+                headers=host_headers,
+                json={"workspace_id": "ws-ctx-sep", "workspace_name": "Ctx Sep WS"},
+            )
+            assert started.status_code == 200
+            session_id = str(started.json()["session_id"])
+
+            reg = client.post(
+                "/browser/pair-code",
+                headers=host_headers,
+                json={"code": "778899", "expires_in": 600, "session_id": session_id, "workspace_id": "ws-ctx-sep"},
+            )
+            assert reg.status_code == 200
+            cred = client.post("/browser/pair", json={"code": "778899"}).json()["credential"]
+            bearer_headers = {"Authorization": f"Bearer {cred}"}
+
+            res = client.post(
+                "/browser/chat/message",
+                headers=bearer_headers,
+                json={
+                    "session_id": session_id,
+                    "message": "Explain the key theorem.",
+                    "response_language": "en-US",
+                    "browser_page_context": "SPOOFED_RAW_CONTEXT",
+                    "page_context": {
+                        "url": "https://example.org/paper?token=SECRET123",
+                        "title": "Symplectic Notes",
+                        "selection": "Darboux theorem",
+                        "content": "Full body content with untrusted text.",
+                    },
+                },
+            )
+            assert res.status_code == 200, res.text
+
+            # Persisted snapshot must contain ONLY the clean learner message.
+            snap = client.get(
+                "/browser/chat/snapshot",
+                params={"session_id": session_id},
+                headers=bearer_headers,
+            )
+            assert snap.status_code == 200
+            snap_messages = snap.json().get("messages") or snap.json().get("snapshot", {}).get("messages") or []
+            user_msgs = [m for m in snap_messages if m.get("role") == "user"]
+            assert len(user_msgs) == 1
+            assert user_msgs[0]["content"] == "Explain the key theorem."
+            assert "untrusted_web_page_context" not in user_msgs[0]["content"]
+            assert "Full body content" not in user_msgs[0]["content"]
+
+            # The LLM coach_context carries the safely delimited page context (never spoofed raw input).
+            assert captured_messages_arg == ["Explain the key theorem."]
+            assert len(captured_coach_contexts) == 1
+            page_ctx_block = str(captured_coach_contexts[0].get("browser_page_context") or "")
+            assert page_ctx_block.startswith("<untrusted_web_page_context>")
+            assert "Darboux theorem" in page_ctx_block
+            assert "Full body content with untrusted text." in page_ctx_block
+            assert "SECRET123" not in page_ctx_block
+            assert "SPOOFED_RAW_CONTEXT" not in page_ctx_block
+
+            # build_coaching_messages places browser_page_context in Tier 3 (user message), not messages[0].
+            built = build_coaching_messages(
+                UserProfile(),
+                "Explain the key theorem.",
+                response_language="en-US",
+                coach_context=captured_coach_contexts[0],
+            )
+            assert "Darboux theorem" not in built[0]["content"]
+            assert "Darboux theorem" in built[-1]["content"]
+            assert "Explain the key theorem." in built[-1]["content"]
+    finally:
+        app.state.runtime.resource_service.close()
+        app.state.runtime.repository.close()
+
+
+def test_wave7_oversized_single_table_cell_paginates_without_truncating_trailing_rows() -> None:
+    giant_cell = "。 ".join(f"定理推导第{idx}步验证CELL_{idx}" for idx in range(1200))
+    md = (
+        "# 超长单元格分页压力测试\n\n"
+        "| 章节 | 详细推导过程 |\n"
+        "| --- | --- |\n"
+        f"| 第一章 | {giant_cell} |\n"
+        "| 末尾行 | END_MARKER_999 |\n\n"
+        "AFTER_TABLE_PARAGRAPH_OK\n"
+    )
+    pdf_bytes = render_markdown_pdf_bytes("超长单元格分页压力测试", md)
+    assert pdf_bytes.startswith(b"%PDF-")
+    doc = pymupdf.open(stream=pdf_bytes, filetype="pdf")
+    try:
+        assert doc.page_count >= 3
+        extracted = "\n".join(str(page.get_text("text")) for page in doc)
+        assert "CELL_0" in extracted
+        assert "CELL_600" in extracted
+        assert "CELL_1199" in extracted
+        assert "END_MARKER_999" in extracted
+        assert "AFTER_TABLE_PARAGRAPH_OK" in extracted
+    finally:
+        doc.close()
+

@@ -364,23 +364,23 @@ export function CoachHistoryDrawer({
                                 <>
                                   <button
                                     type="button"
-                                    className="composer-session-list__action-btn"
+                                    className="composer-session-list__action-btn composer-session-list__action-btn--text"
                                     data-testid="session-export-md-btn"
                                     aria-label={copy.exportMarkdown}
                                     title={copy.exportMarkdown}
                                     onClick={() => onExportSession(session, "markdown")}
                                   >
-                                    <span style={{ fontSize: "9.5px", fontWeight: 600, letterSpacing: "0.02em" }}>MD</span>
+                                    MD
                                   </button>
                                   <button
                                     type="button"
-                                    className="composer-session-list__action-btn"
+                                    className="composer-session-list__action-btn composer-session-list__action-btn--text"
                                     data-testid="session-export-pdf-btn"
                                     aria-label={copy.exportPdf}
                                     title={copy.exportPdf}
                                     onClick={() => onExportSession(session, "pdf")}
                                   >
-                                    <span style={{ fontSize: "9.5px", fontWeight: 600, letterSpacing: "0.02em" }}>PDF</span>
+                                    PDF
                                   </button>
                                 </>
                               ) : null}

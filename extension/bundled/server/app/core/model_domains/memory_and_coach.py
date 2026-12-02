@@ -1375,6 +1375,11 @@ class SessionMessageRequest(BaseModel):
         default=None,
         alias="planRuntimeRecovery",
     )
+    browser_page_context: str | None = Field(
+        default=None,
+        alias="browserPageContext",
+        max_length=40_000,
+    )
 
     @model_validator(mode="after")
     def validate_attachment_budget(self) -> SessionMessageRequest:

@@ -792,7 +792,8 @@ function useAppFoundation() {
               fileName,
               language: layout.composerLanguage,
               fixtureMode: isBrowserPreviewFixtureMode(),
-              ensureSidecarBaseUrl: async () => (await requireBrowserPreviewAdapter()).ensureBrowserPreviewSidecar(),
+              renderPdfBlob: async (payload) =>
+                (await requireBrowserPreviewAdapter()).renderBrowserPreviewExportPdf(payload),
             }),
           );
           return;
@@ -2175,7 +2176,22 @@ export function App() {
           fileName,
           language: layout.composerLanguage,
           fixtureMode: isBrowserPreviewFixtureMode(),
-          ensureSidecarBaseUrl: async () => (await requireBrowserPreviewAdapter()).ensureBrowserPreviewSidecar(),
+          resolveMarkdown: !built?.markdown
+            ? async () => {
+                const adapter = await requireBrowserPreviewAdapter();
+                const messages = await adapter.fetchBrowserPreviewSessionConversation(trimmedId);
+                if (messages.length === 0) {
+                  return undefined;
+                }
+                return coachConversationMarkdown(
+                  messages,
+                  session.summary ?? rawTitle,
+                  layout.composerLanguage,
+                );
+              }
+            : undefined,
+          renderPdfBlob: async (payload) =>
+            (await requireBrowserPreviewAdapter()).renderBrowserPreviewExportPdf(payload),
         }).then(setOperationMessage);
         return;
       }

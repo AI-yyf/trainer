@@ -2,6 +2,11 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import {
+  isExcludedBrowserExtensionEntry,
+  resolveBrowserExtensionRequiredEntries,
+  verifyBrowserExtensionSource,
+} from "../../scripts/browser-extension-manifest.mjs";
 import { readZipEntries } from "./vsix-archive.mjs";
 
 /**
@@ -11,29 +16,22 @@ import { readZipEntries } from "./vsix-archive.mjs";
  *
  * The staged tree is the *unpacked* extension (manifest + scripts + popup +
  * icons): the install flow loads it with "Load unpacked", so an archive would
- * not be usable. Junk patterns mirror scripts/package-browser-extension.mjs.
+ * not be usable. Junk patterns and required manifest entries come from the
+ * single shared contract in scripts/browser-extension-manifest.mjs.
  */
 
 export const BROWSER_CAPTURE_DIRNAME = "browser-capture";
 export const BROWSER_CAPTURE_VERSION_FILE = "trainer-browser-capture.json";
-export const BROWSER_CAPTURE_REQUIRED_ENTRIES = [
-  "manifest.json",
-  "background.js",
-  "shared.js",
-  "content-selection.js",
-  "pdf-float.js",
-  "popup/popup.html",
-  "sidepanel/sidepanel.html",
-  "README.md",
-];
-
-const EXCLUDED_PATTERNS = [/^\.DS_Store$/, /^\._/, /\.map$/, /\.zip$/, /\.tmp$/, /~$/];
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
+const defaultSourceDir = path.resolve(__dirname, "..", "..", "browser-extension");
+
+export const BROWSER_CAPTURE_REQUIRED_ENTRIES =
+  resolveBrowserExtensionRequiredEntries(defaultSourceDir);
 
 function isExcludedEntry(name) {
-  return EXCLUDED_PATTERNS.some((pattern) => pattern.test(name));
+  return isExcludedBrowserExtensionEntry(name);
 }
 
 export function resolveBrowserCaptureDirs({
@@ -190,19 +188,24 @@ export function verifyBrowserCaptureBundle({
     };
   }
 
+  const sourceValidation = verifyBrowserExtensionSource({ sourceDir });
+  if (!sourceValidation.ok) {
+    errors.push(...sourceValidation.errors);
+  }
+  const requiredEntries = resolveBrowserExtensionRequiredEntries(sourceDir);
   const sourceFiles = collectBrowserCaptureFiles(sourceDir);
   const targetFiles = collectBrowserCaptureFiles(targetDir).filter(
     (relative) => relative !== BROWSER_CAPTURE_VERSION_FILE,
   );
   const missingEntries = [
-    ...BROWSER_CAPTURE_REQUIRED_ENTRIES.filter(
+    ...requiredEntries.filter(
       (relative) => !fs.existsSync(path.join(targetDir, relative)),
     ),
-    ...BROWSER_CAPTURE_REQUIRED_ENTRIES.filter(
+    ...requiredEntries.filter(
       (relative) => !sourceFiles.includes(relative),
     ).map((relative) => `../browser-extension/${relative}`),
   ];
-  for (const entry of BROWSER_CAPTURE_REQUIRED_ENTRIES) {
+  for (const entry of requiredEntries) {
     if (!sourceFiles.includes(entry)) {
       errors.push(`Browser capture source is missing required entry: browser-extension/${entry}`);
     }

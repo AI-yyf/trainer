@@ -1,4 +1,4 @@
-import { lazy, Suspense } from "react";
+import { lazy, Suspense, useState } from "react";
 import {
   sanitizeErrorSurface,
   sanitizeErrorSurfaceText,
@@ -138,8 +138,33 @@ function citationStartLine(part: CitationPart): number | undefined {
   return typeof raw === "number" && Number.isFinite(raw) ? raw : undefined;
 }
 
+export function citationPageNumber(part: CitationPart): number | undefined {
+  const rawLoc = part.location?.page ?? part.location?.page_number ?? part.location?.pageNumber;
+  if (typeof rawLoc === "number" && Number.isFinite(rawLoc) && rawLoc >= 1) {
+    return Math.trunc(rawLoc);
+  }
+  if (typeof rawLoc === "string" && /^\d+$/.test(rawLoc.trim())) {
+    const parsed = Number(rawLoc.trim());
+    if (Number.isInteger(parsed) && parsed >= 1) {
+      return parsed;
+    }
+  }
+  if (typeof part.displayLocation === "string") {
+    const match = /(?:^|\b)p\.?\s*(\d+)\b|第\s*(\d+)\s*页/i.exec(part.displayLocation);
+    const digits = match?.[1] ?? match?.[2];
+    if (digits) {
+      const parsed = Number(digits);
+      if (Number.isInteger(parsed) && parsed >= 1) {
+        return parsed;
+      }
+    }
+  }
+  return undefined;
+}
+
 function openCitationResource(part: CitationPart): void {
   const line = citationStartLine(part);
+  const page = citationPageNumber(part);
   const researchCitation = part.referenceOrigin === "research_brief" && part.versionId && part.contentHash && part.snippet && line
     ? { versionId: part.versionId, contentHash: part.contentHash, excerpt: part.snippet,
         lineEnd: typeof part.location?.line_end === "number" ? part.location.line_end : line }
@@ -149,12 +174,29 @@ function openCitationResource(part: CitationPart): void {
     payload: {
       resourceId: part.resourceId,
       ...(line !== undefined ? { line } : {}),
+      ...(page !== undefined ? { page } : {}),
       ...(researchCitation ? { researchCitation } : {}),
     },
   });
 }
 
 
+
+function safeCitationHttpUrl(raw: string | undefined): string | undefined {
+  const trimmed = raw?.trim();
+  if (!trimmed) {
+    return undefined;
+  }
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+      return trimmed;
+    }
+    return undefined;
+  } catch {
+    return undefined;
+  }
+}
 
 function compactSourceLabel(source: string | undefined): string | undefined {
   const normalized = source?.trim();
@@ -310,14 +352,30 @@ function CitationPartView({
       currentHash &&
       part.contentHash !== currentHash,
   );
+  const safeUrl = safeCitationHttpUrl(part.url);
+  const unsafeUrl = Boolean(part.url?.trim() && !safeUrl);
   const unconfirmedBriefPin = part.referenceOrigin === "research_brief" &&
     (part.versionId !== currentVersion || part.contentHash !== currentHash);
-  const invalid = part.stale === true || resourceMissing || versionChanged || hashChanged || unconfirmedBriefPin;
-  const invalidLabel = part.referenceOrigin === "research_brief" && (resourceMissing || !currentVersion || !currentHash)
-    ? copy(language, "原文不可用")
-    : resourceMissing ? copy(language, "资料已删除") : copy(language, "资料已更新");
+  const invalid = part.stale === true || resourceMissing || versionChanged || hashChanged || unconfirmedBriefPin || unsafeUrl;
+  const invalidLabel =
+    unsafeUrl || (part.referenceOrigin === "research_brief" && (resourceMissing || !currentVersion || !currentHash))
+      ? copy(language, "原文不可用")
+      : resourceMissing ? copy(language, "资料已删除") : copy(language, "资料已更新");
   const safeTooltip = invalid ? `${tooltip} · ${invalidLabel}` : tooltip;
   const previewSnippet = typeof part.snippet === "string" ? part.snippet.replace(/\s+/g, " ").trim().slice(0, 220) : "";
+  const [alignEnd, setAlignEnd] = useState(false);
+  const page = citationPageNumber(part);
+  const resolvedHref =
+    safeUrl && page !== undefined && !safeUrl.includes("#") && /\.pdf(?:$|[?])/i.test(safeUrl)
+      ? `${safeUrl}#page=${page}`
+      : safeUrl;
+  const updatePopoverAlignment = (el: HTMLElement | null): void => {
+    if (!previewSnippet || !el || typeof window === "undefined" || window.innerWidth <= 0) {
+      return;
+    }
+    const rect = el.getBoundingClientRect();
+    setAlignEnd(rect.left > window.innerWidth * 0.45);
+  };
   const content = (
     <>
       <span className="resource-citation-chip__title">{title}</span>
@@ -336,16 +394,19 @@ function CitationPartView({
       data-resource-id={part.resourceId}
       data-reference-origin={part.referenceOrigin}
       data-citation-invalid={invalid ? "true" : undefined}
+      data-popover-align={alignEnd ? "end" : undefined}
       title={previewSnippet ? undefined : safeTooltip}
+      onMouseEnter={(event) => updatePopoverAlignment(event.currentTarget)}
+      onFocus={(event) => updatePopoverAlignment(event.currentTarget)}
     >
       {invalid ? (
         <span className="resource-citation-chip__action is-invalid" aria-disabled="true">
           {content}
         </span>
-      ) : part.url ? (
+      ) : resolvedHref ? (
         <a
           className="resource-citation-chip__action"
-          href={part.url}
+          href={resolvedHref}
           target="_blank"
           rel="noopener noreferrer"
           aria-label={accessibleLabel}

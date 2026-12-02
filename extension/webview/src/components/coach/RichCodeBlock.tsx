@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import type { ComposerLanguage } from "../../lib/types";
 import { resolveCodeBlockCopy } from "./codeBlockCopy";
@@ -39,6 +39,15 @@ export function RichCodeBlock({
 }: RichCodeBlockProps) {
   const [copied, setCopied] = useState(false);
   const [expanded, setExpanded] = useState(false);
+  const copyTimerRef = useRef<number | undefined>(undefined);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== undefined) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
   const copy = useMemo(() => resolveCodeBlockCopy(language), [language]);
   const headerLabel = useMemo(
     () => languageLabel(language, languageId),
@@ -68,9 +77,14 @@ export function RichCodeBlock({
         ok = false;
       }
     }
+    if (copyTimerRef.current !== undefined) {
+      window.clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = undefined;
+    }
     if (ok) {
       setCopied(true);
-      window.setTimeout(() => {
+      copyTimerRef.current = window.setTimeout(() => {
+        copyTimerRef.current = undefined;
         setCopied(false);
       }, 1400);
     } else {

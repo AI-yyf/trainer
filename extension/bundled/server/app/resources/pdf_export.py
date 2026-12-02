@@ -1,8 +1,12 @@
 from __future__ import annotations
 
+import asyncio
 import html
 import io
 import re
+import unicodedata
+from dataclasses import dataclass
+from urllib.parse import quote
 
 import pymupdf
 
@@ -220,6 +224,15 @@ def _render_image_token(alt: str, src: str) -> str:
     return f'<span class="img-link">[Image: {clean_alt}]</span>'
 
 
+def _format_emphasis_html(text: str) -> str:
+    escaped = html.escape(text, quote=False)
+    escaped = re.sub(r"\*\*\*([^*]+)\*\*\*", r"<strong><em>\1</em></strong>", escaped)
+    escaped = re.sub(r"\*\*([^*]+)\*\*", r"<strong>\1</strong>", escaped)
+    escaped = re.sub(r"(?<!\*)\*([^*\n]+)\*(?!\*)", r"<em>\1</em>", escaped)
+    escaped = re.sub(r"~~([^~\n]+)~~", r"<del>\1</del>", escaped)
+    return escaped
+
+
 def _format_inline_html(text: str) -> str:
     """Convert inline Markdown spans (code, math, images, links, bold, italic, del) into escaped HTML."""
     tokens: list[str] = []
@@ -254,20 +267,112 @@ def _format_inline_html(text: str) -> str:
         lambda m: _stash(f'<span class="math-inline">{_humanize_latex_math_to_html(m.group(1))}</span>'),
         protected,
     )
-
-    escaped = html.escape(protected, quote=False)
-    escaped = re.sub(
+    protected = re.sub(
         r"\[([^\]]+)\]\((https?://[^)\s]+)\)",
-        lambda m: f'<a href="{html.escape(m.group(2), quote=True)}">{m.group(1)}</a>',
-        escaped,
+        lambda m: _stash(
+            f'<a href="{html.escape(m.group(2), quote=True)}">{_format_emphasis_html(m.group(1))}</a>'
+        ),
+        protected,
     )
-    escaped = re.sub(r"\*\*\*([^*]+)\*\*\*", r"<strong><em>\1</em></strong>", escaped)
-    escaped = re.sub(r"\*\*([^*]+)\*\*", r"<strong>\1</strong>", escaped)
-    escaped = re.sub(r"(?<!\*)\*([^*\n]+)\*(?!\*)", r"<em>\1</em>", escaped)
-    escaped = re.sub(r"~~([^~\n]+)~~", r"<del>\1</del>", escaped)
-    for idx, replacement in enumerate(tokens):
-        escaped = escaped.replace(f"\x00TOK{idx}\x00", replacement)
+
+    escaped = _format_emphasis_html(protected)
+    for idx in range(len(tokens) - 1, -1, -1):
+        escaped = escaped.replace(f"\x00TOK{idx}\x00", tokens[idx])
     return escaped
+
+
+class ExportRenderError(ValueError):
+    """Typed HTTP-mapped validation error for Markdown/PDF export rendering."""
+
+    def __init__(self, status_code: int, code: str, message: str) -> None:
+        super().__init__(message)
+        self.status_code = status_code
+        self.code = code
+        self.message = message
+
+
+@dataclass(frozen=True, slots=True)
+class ExportRenderRequest:
+    """Validated Markdown/PDF render parameters shared across host and browser export routes."""
+
+    fmt: str
+    title: str
+    markdown: str
+    disposition: str
+
+
+def safe_unicode_filename_stem(
+    raw_name: str,
+    *,
+    fallback: str = "trainer-notes",
+    max_len: int = 100,
+    strip_doc_extensions: bool = True,
+) -> str:
+    """Sanitize a user-provided title/filename stem while preserving all Unicode scripts."""
+    normalized = unicodedata.normalize("NFC", str(raw_name or "").strip())
+    cleaned = re.sub(r'[\\/:*?"<>|\x00-\x1f\x7f]+', "-", normalized)
+    cleaned = re.sub(r"\s+", " ", cleaned).strip(" .-_")
+    if strip_doc_extensions and cleaned.lower().endswith((".pdf", ".md", ".markdown")):
+        cleaned = cleaned.rsplit(".", 1)[0].strip(" .-_")
+    cleaned = cleaned[:max_len].strip(" .-_")
+    return cleaned or fallback
+
+
+def build_export_content_disposition(raw_filename: str, fmt: str) -> str:
+    """Build an RFC 5987 Content-Disposition header preserving Unicode filenames across locales."""
+    ext = ".pdf" if fmt == "pdf" else ".md"
+    safe_stem = safe_unicode_filename_stem(raw_filename, fallback="trainer-notes", max_len=100)
+    ascii_stem = re.sub(r"[^A-Za-z0-9._-]+", "-", safe_stem).strip(".-_")[:80] or "trainer-notes"
+    return (
+        f'attachment; filename="{ascii_stem}{ext}"; '
+        f"filename*=UTF-8''{quote(f'{safe_stem}{ext}', safe='')}"
+    )
+
+
+def parse_export_render_payload(body: object) -> ExportRenderRequest:
+    """Validate a JSON export payload identically for VS Code host and Chrome Side Panel routes."""
+    if not isinstance(body, dict):
+        raise ExportRenderError(422, "invalid_json", "Request body must be a JSON object.")
+    raw_markdown = body.get("markdown")
+    if not isinstance(raw_markdown, str) or not raw_markdown.strip():
+        raise ExportRenderError(422, "markdown_required", "Non-empty markdown content is required.")
+    if len(raw_markdown) > 500_000:
+        raise ExportRenderError(
+            413,
+            "markdown_too_large",
+            "Markdown content exceeds the 500,000 character limit.",
+        )
+    raw_format = str(body.get("format") or "pdf").strip().lower()
+    if raw_format in {"md", "markdown"}:
+        fmt = "markdown"
+    elif raw_format == "pdf":
+        fmt = "pdf"
+    else:
+        raise ExportRenderError(422, "unsupported_format", f"Unsupported export format: {raw_format}")
+    clean_title = " ".join(str(body.get("title") or "").split()).strip()[:200]
+    raw_filename = str(body.get("filename") or clean_title or "trainer-notes").strip()
+    disposition = build_export_content_disposition(raw_filename, fmt)
+    return ExportRenderRequest(
+        fmt=fmt,
+        title=clean_title,
+        markdown=raw_markdown,
+        disposition=disposition,
+    )
+
+
+def render_export_bytes(req: ExportRenderRequest) -> tuple[bytes, str]:
+    """Render a validated ExportRenderRequest synchronously to ``(content_bytes, media_type)``."""
+    if req.fmt == "markdown":
+        return req.markdown.encode("utf-8"), "text/markdown; charset=utf-8"
+    return render_markdown_pdf_bytes(req.title, req.markdown), "application/pdf"
+
+
+async def render_export_bytes_async(req: ExportRenderRequest) -> tuple[bytes, str]:
+    """Render a validated ExportRenderRequest off the asyncio event loop for PDF output."""
+    if req.fmt == "markdown":
+        return req.markdown.encode("utf-8"), "text/markdown; charset=utf-8"
+    pdf_bytes = await asyncio.to_thread(render_markdown_pdf_bytes, req.title, req.markdown)
+    return pdf_bytes, "application/pdf"
 
 
 def _split_table_row(line: str) -> list[str]:
@@ -277,6 +382,62 @@ def _split_table_row(line: str) -> list[str]:
     if stripped.endswith("|"):
         stripped = stripped[:-1]
     return [cell.strip() for cell in stripped.split("|")]
+
+
+def _split_oversized_cell_text(text: str, max_chars: int) -> list[str]:
+    """Slice an oversized table cell at safe natural boundaries so no `<tr>` exceeds 1 PDF page."""
+    cleaned = text.strip()
+    if len(cleaned) <= max_chars:
+        return [cleaned]
+    chunks: list[str] = []
+    remaining = cleaned
+    boundary_chars = ("。 ", "！ ", "？ ", "； ", "。", "！", "？", "；", ". ", "! ", "? ", "; ", "，", ", ", " ")
+    while len(remaining) > max_chars:
+        window = remaining[:max_chars]
+        cut = -1
+        floor = max(48, max_chars // 2)
+        for token in boundary_chars:
+            pos = window.rfind(token)
+            if pos >= floor:
+                cut = pos + len(token)
+                break
+        if cut <= 0:
+            cut = max_chars
+        prefix = remaining[:cut]
+        if prefix.count("`") % 2 == 1:
+            last_tick = prefix.rfind("`")
+            if last_tick >= floor // 2:
+                cut = last_tick
+        chunks.append(remaining[:cut].strip())
+        remaining = remaining[cut:].lstrip()
+    if remaining:
+        chunks.append(remaining)
+    return chunks or [cleaned]
+
+
+def _expand_oversized_table_rows(rows: list[list[str]], col_count: int) -> list[list[str]]:
+    """Split rows with giant cells into continuation rows so `pymupdf.Story` never drops overflow."""
+    max_cell_chars = max(180, min(520, 1100 // max(1, col_count)))
+    expanded: list[list[str]] = []
+    for row in rows:
+        padded = (row + [""] * max(0, col_count - len(row)))[:col_count]
+        if all(len(cell) <= max_cell_chars for cell in padded):
+            expanded.append(padded)
+            continue
+        per_col_slices = [_split_oversized_cell_text(cell, max_cell_chars) for cell in padded]
+        slice_count = max(len(slices) for slices in per_col_slices)
+        lead_label = padded[0].strip() if col_count > 1 and len(per_col_slices[0]) == 1 else ""
+        for idx in range(slice_count):
+            sub_row: list[str] = []
+            for col_idx, slices in enumerate(per_col_slices):
+                if idx < len(slices):
+                    sub_row.append(slices[idx])
+                elif col_idx == 0 and lead_label and len(lead_label) <= 48:
+                    sub_row.append(f"↳ {lead_label}")
+                else:
+                    sub_row.append("")
+            expanded.append(sub_row)
+    return expanded
 
 
 def _indent_level(raw_indent: str) -> int:
@@ -415,13 +576,14 @@ def markdown_to_export_html(title: str, markdown_text: str) -> str:
             while i < len(lines) and "|" in lines[i] and lines[i].strip():
                 rows.append(_split_table_row(lines[i]))
                 i += 1
+            col_count = max(1, len(headers))
+            expanded_rows = _expand_oversized_table_rows(rows, col_count)
             thead = "".join(f"<th>{_format_inline_html(cell)}</th>" for cell in headers)
             tbody_rows: list[str] = []
-            for row_idx, row in enumerate(rows):
-                padded = row + [""] * max(0, len(headers) - len(row))
+            for row_idx, padded in enumerate(expanded_rows):
                 row_cls = ' class="alt-row"' if row_idx % 2 == 1 else ""
                 tds = "".join(
-                    f"<td>{_format_inline_html(cell)}</td>" for cell in padded[: len(headers)]
+                    f"<td>{_format_inline_html(cell)}</td>" for cell in padded[:col_count]
                 )
                 tbody_rows.append(f"<tr{row_cls}>{tds}</tr>")
             parts.append(
@@ -478,12 +640,12 @@ def markdown_to_export_html(title: str, markdown_text: str) -> str:
                 for qline in quote_lines:
                     if not qline.strip():
                         if cur_buf:
-                            q_paras.append(_format_inline_html("<br/>".join(cur_buf)))
+                            q_paras.append("<br/>".join(_format_inline_html(item) for item in cur_buf))
                             cur_buf = []
                     else:
                         cur_buf.append(qline.strip())
                 if cur_buf:
-                    q_paras.append(_format_inline_html("<br/>".join(cur_buf)))
+                    q_paras.append("<br/>".join(_format_inline_html(item) for item in cur_buf))
                 parts.append(f"<blockquote>{''.join(f'<p>{p}</p>' for p in q_paras)}</blockquote>")
             continue
 
@@ -559,7 +721,7 @@ def markdown_to_export_html(title: str, markdown_text: str) -> str:
 
     css = """
     body {
-      font-family: "china-s", "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif;
+      font-family: "china-s", "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Noto Sans CJK JP", "Noto Sans CJK KR", "WenQuanYi Micro Hei", "Microsoft YaHei", "Arial Unicode MS", sans-serif;
       font-size: 10.5pt;
       line-height: 1.66;
       color: #0f172a;

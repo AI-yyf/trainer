@@ -5235,3 +5235,66 @@ function mapTurnPayloadToPatch(payload: unknown): Partial<BootstrapData> {
     nextReviewDue: base.nextReviewDue,
   };
 }
+
+export async function fetchBrowserPreviewSessionConversation(
+  sessionId: string,
+): Promise<ConversationMessage[]> {
+  const trimmed = sessionId.trim();
+  if (!trimmed || isBrowserPreviewFixture()) {
+    return [];
+  }
+  const params = new URLSearchParams({
+    session_id: trimmed,
+    workspace_id: previewWorkspaceId(),
+    fields: "full",
+  });
+  const response = await fetchPreview(
+    `${baseUrl()}/snapshot?${params.toString()}`,
+    {
+      method: "GET",
+      headers: asJsonHeaders(),
+    },
+    "session",
+  );
+  if (!response.ok) {
+    await throwPreviewHttpFailure(response, "session");
+  }
+  const raw = await readPreviewJson<Record<string, unknown>>(response, "session");
+  const inner = (
+    raw.snapshot && typeof raw.snapshot === "object" && !Array.isArray(raw.snapshot)
+      ? raw.snapshot
+      : raw
+  ) as Record<string, unknown>;
+  const messages = Array.isArray(inner.messages) ? inner.messages : [];
+  return messages.map((item, index) =>
+    mapConversationMessage(item, index, {
+      previewMode: true,
+      normalizeText: normalizeCoachSurfaceText,
+    }),
+  );
+}
+
+export async function renderBrowserPreviewExportPdf(payload: {
+  title: string;
+  markdown: string;
+  filename: string;
+}): Promise<Blob> {
+  const response = await fetchPreview(
+    `${baseUrl()}/resource/export/render`,
+    {
+      method: "POST",
+      headers: asJsonHeaders(),
+      body: JSON.stringify({
+        title: payload.title,
+        markdown: payload.markdown,
+        format: "pdf",
+        filename: payload.filename,
+      }),
+    },
+    "session",
+  );
+  if (!response.ok) {
+    await throwPreviewHttpFailure(response, "session");
+  }
+  return await response.blob();
+}

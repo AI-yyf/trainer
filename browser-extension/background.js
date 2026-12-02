@@ -1613,7 +1613,8 @@ async function importSiteCookies(options = {}) {
           domain: String(cookie.domain),
           path: String(cookie.path || '/'),
           httpOnly: Boolean(cookie.httpOnly),
-          secure: Boolean(cookie.secure)
+          secure: Boolean(cookie.secure),
+          hostOnly: Boolean(cookie.hostOnly)
         };
         if (typeof cookie.expirationDate === 'number' && Number.isFinite(cookie.expirationDate)) {
           serialized.expirationDate = cookie.expirationDate;
@@ -1846,24 +1847,112 @@ async function extractTabSelectionOnDemand(tabId, expectedUrl) {
         const anchor = anchorElement && anchorElement.id ? String(anchorElement.id) : '';
         let content = '';
         try {
+          const SKIP_TAGS = new Set([
+            'SCRIPT',
+            'STYLE',
+            'NOSCRIPT',
+            'SVG',
+            'CANVAS',
+            'NAV',
+            'FOOTER',
+            'HEADER',
+            'ASIDE',
+            'TEMPLATE',
+            'IFRAME',
+          ]);
+          const BLOCK_TAGS = new Set([
+            'ADDRESS',
+            'ARTICLE',
+            'BLOCKQUOTE',
+            'DD',
+            'DETAILS',
+            'DIALOG',
+            'DIV',
+            'DL',
+            'DT',
+            'FIELDSET',
+            'FIGCAPTION',
+            'FIGURE',
+            'H1',
+            'H2',
+            'H3',
+            'H4',
+            'H5',
+            'H6',
+            'HR',
+            'LI',
+            'MAIN',
+            'OL',
+            'P',
+            'PRE',
+            'SECTION',
+            'SUMMARY',
+            'TABLE',
+            'TR',
+            'UL',
+          ]);
+          const extractVisibleText = (rootNode) => {
+            const chunks = [];
+            let charCount = 0;
+            const LIMIT = 28000;
+            const push = (piece) => {
+              if (!piece || charCount >= LIMIT) return;
+              chunks.push(piece);
+              charCount += piece.length;
+            };
+            const walk = (node, inPre) => {
+              if (!node || charCount >= LIMIT) return;
+              if (node.nodeType === 3) {
+                const raw = String(node.nodeValue || '');
+                const text = inPre ? raw : raw.replace(/\s+/g, ' ');
+                if (text) push(text);
+                return;
+              }
+              if (node.nodeType !== 1) return;
+              const tag = node.tagName;
+              if (SKIP_TAGS.has(tag)) return;
+              if (node.hidden || node.getAttribute('aria-hidden') === 'true') return;
+              if (typeof window.getComputedStyle === 'function') {
+                const style = window.getComputedStyle(node);
+                if (
+                  style &&
+                  (style.display === 'none' ||
+                    style.visibility === 'hidden' ||
+                    style.visibility === 'collapse')
+                ) {
+                  return;
+                }
+              }
+              if (tag === 'BR') {
+                push('\n');
+                return;
+              }
+              const isBlock = BLOCK_TAGS.has(tag);
+              const isCell = tag === 'TD' || tag === 'TH';
+              if (isBlock) push('\n');
+              const nextPre = inPre || tag === 'PRE';
+              for (let child = node.firstChild; child && charCount < LIMIT; child = child.nextSibling) {
+                walk(child, nextPre);
+              }
+              if (isCell) push('\t');
+              else if (isBlock) push('\n');
+            };
+            walk(rootNode, false);
+            return chunks
+              .join('')
+              .replace(/\r\n/g, '\n')
+              .replace(/[ \t]+\n/g, '\n')
+              .replace(/\n[ \t]+/g, '\n')
+              .replace(/\n{3,}/g, '\n\n')
+              .trim();
+          };
           const rootCandidate =
             document.querySelector('article') ||
             document.querySelector('main') ||
             document.querySelector('[role="main"]') ||
             document.body;
           if (rootCandidate) {
-            const clone = rootCandidate.cloneNode(true);
-            const noise = clone.querySelectorAll(
-              'script, style, noscript, svg, canvas, nav, footer, header, aside, [aria-hidden="true"]'
-            );
-            for (const node of noise) {
-              node.remove();
-            }
-            const rawText = String(clone.innerText || clone.textContent || '')
-              .replace(/\r\n/g, '\n')
-              .replace(/[ \t]+\n/g, '\n')
-              .replace(/\n{3,}/g, '\n\n')
-              .trim();
+            const rawText = extractVisibleText(rootCandidate);
             const fallbackBody = document.body
               ? String(document.body.innerText || '')
                   .replace(/\r\n/g, '\n')
@@ -2166,8 +2255,18 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     sendResponse({ ok: false, message: `Unknown Trainer Capture message: ${type}` });
     return false;
   }
-  Promise.resolve()
-    .then(() => handler(message, sender))
+  // Invoke handler synchronously on the incoming message tick so user-gesture
+  // APIs like chrome.sidePanel.open() do not lose transient activation to a
+  // preceding microtask hop.
+  let pending;
+  try {
+    pending = handler(message, sender);
+  } catch (error) {
+    console.warn('Trainer Capture message failed:', error);
+    sendResponse({ ok: false, status: 'failed', message: String((error && error.message) || error) });
+    return false;
+  }
+  Promise.resolve(pending)
     .then((result) => sendResponse(result))
     .catch((error) => {
       console.warn('Trainer Capture message failed:', error);

@@ -7,58 +7,12 @@ import { hostCommandCopy, resolveHostCommandLanguage } from '../hostCommandCopy'
 
 import { getRuntimeWorkspaceId } from '../workspaceContext';
 
-function sanitizeExportFilename(raw: string, ext: '.md' | '.pdf'): string {
-  const cleaned = raw
-    .replace(/[\\/:*?"<>|\u0000-\u001f]+/g, '_')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .slice(0, 120);
-  const base = (cleaned || 'trainer-notes').replace(/\.(md|markdown|pdf)$/i, '').trim() || 'trainer-notes';
-  return `${base}${ext}`;
-}
-
-function formatSnapshotMessagesMarkdown(
-  rawSnapshot: unknown,
-  fallbackTitle: string,
-  language: string,
-): { title: string; markdown: string } | undefined {
-  const outer =
-    rawSnapshot && typeof rawSnapshot === 'object' && !Array.isArray(rawSnapshot)
-      ? (rawSnapshot as Record<string, unknown>)
-      : undefined;
-  const inner =
-    outer?.snapshot && typeof outer.snapshot === 'object' && !Array.isArray(outer.snapshot)
-      ? (outer.snapshot as Record<string, unknown>)
-      : outer;
-  const messages = Array.isArray(inner?.messages) ? inner.messages : [];
-  const isZh = language.toLowerCase().startsWith('zh');
-  const userLabel = isZh ? '你' : 'You';
-  const assistantLabel = 'Trainer';
-  const title = fallbackTitle.trim() || (isZh ? '对话记录' : 'Conversation');
-  const lines: string[] = [`# ${title}`, ''];
-  let count = 0;
-  for (const item of messages) {
-    if (!item || typeof item !== 'object' || Array.isArray(item)) {
-      continue;
-    }
-    const msg = item as Record<string, unknown>;
-    const role = String(msg.role ?? '').trim();
-    if (role !== 'user' && role !== 'assistant') {
-      continue;
-    }
-    const content = String(msg.content ?? msg.body ?? '').trim();
-    if (!content) {
-      continue;
-    }
-    const speaker = role === 'user' ? userLabel : assistantLabel;
-    lines.push(`## ${speaker}`, '', content, '');
-    count += 1;
-  }
-  if (count === 0) {
-    return undefined;
-  }
-  return { title, markdown: lines.join('\n').trim() };
-}
+import {
+  chatExportCopy,
+  extractSnapshotExportMessages,
+  formatChatConversationMarkdown,
+  sanitizeExportFilename,
+} from '../../../../shared/src/chatExport';
 
 export async function exportChatCommand(
   context: CommandContext,
@@ -71,10 +25,11 @@ export async function exportChatCommand(
   const language = resolveHostCommandLanguage(context, record.language);
   let markdown = typeof record.markdown === 'string' ? record.markdown : '';
   const sessionId = typeof record.sessionId === 'string' ? record.sessionId.trim() : '';
-  let title =
+  const explicitTitle =
     typeof record.title === 'string' && record.title.trim()
       ? record.title.trim().slice(0, 240)
-      : 'Trainer Study Notes';
+      : undefined;
+  let title = explicitTitle ?? chatExportCopy(language).conversationFallback;
 
   if (!markdown.trim() && sessionId) {
     const status = await context.sidecarManager.ensureRunning();
@@ -99,8 +54,9 @@ export async function exportChatCommand(
         `/snapshot?${params.toString()}`,
         { timeoutMs: 15_000 },
       );
-      const formatted = formatSnapshotMessagesMarkdown(snapshotPayload, title, language);
-      if (formatted) {
+      const messages = extractSnapshotExportMessages(snapshotPayload);
+      const formatted = formatChatConversationMarkdown(messages, explicitTitle, language);
+      if (formatted.markdown) {
         markdown = formatted.markdown;
         title = formatted.title;
       }
@@ -129,8 +85,7 @@ export async function exportChatCommand(
     typeof record.filename === 'string' && record.filename.trim()
       ? record.filename.trim()
       : title;
-  const ext = format === 'pdf' ? '.pdf' : '.md';
-  const suggestedName = sanitizeExportFilename(rawFilename, ext);
+  const suggestedName = sanitizeExportFilename(rawFilename, format === 'pdf' ? 'pdf' : 'md');
 
   const workspaceRoot =
     vscode.workspace.workspaceFolders?.[0]?.uri.fsPath ||
