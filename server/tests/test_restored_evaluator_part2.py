@@ -29,11 +29,13 @@ import pytest
 
 from app.core.models import EvaluateCurrentFileRequest
 from app.evaluator.check_cache import CheckResultCache
+from app.evaluator.hooks import hooks_from_card_config, run_hooks
 from app.evaluator.models import CheckCommand, CheckResult, CheckStatus
 from app.evaluator.service import EvaluationPipeline, EvaluatorService, SubprocessCommandRunner
 from app.evaluator.verifiers import (
     IDE_CURRENT_FILE_EVIDENCE_SOURCE,
     RUBRIC_DUAL_REVIEW_EVIDENCE_SOURCE,
+    combine_verdict,
     literature_pack,
     python_toolchain_pack,
     verify_submission_with_pack,
@@ -218,6 +220,104 @@ def test_pack_trust_declarations() -> None:
     lit_pack = literature_pack()
     assert lit_pack.evidence_source == RUBRIC_DUAL_REVIEW_EVIDENCE_SOURCE
     assert lit_pack.persists_practice_evidence is True
+
+
+@pytest.mark.parametrize("incomplete_status", [CheckStatus.SKIPPED, CheckStatus.PENDING])
+def test_combine_verdict_holds_pending_when_sibling_hook_is_incomplete(
+    incomplete_status: CheckStatus,
+) -> None:
+    """A passing sibling hook must never override a SKIPPED or PENDING deterministic hook."""
+    results = (
+        CheckResult(name="word_count", status=CheckStatus.PASSED, summary="Within range"),
+        CheckResult(name="citation_check", status=incomplete_status, summary="Not evaluated"),
+    )
+    verdict = combine_verdict(results, rubric_review=None, human_adopted=False)
+    assert verdict.status == CheckStatus.PENDING
+    assert "citation_check" in verdict.summary
+
+    # Explicit human adoption may still pass when zero hooks failed/errored.
+    adopted = combine_verdict(results, rubric_review=None, human_adopted=True)
+    assert adopted.status == CheckStatus.PASSED
+
+    # All deterministic hooks passed yields PASSED without human adoption.
+    all_passed = combine_verdict(
+        (
+            CheckResult(name="word_count", status=CheckStatus.PASSED, summary="Within range"),
+            CheckResult(name="citation_check", status=CheckStatus.PASSED, summary="2 citations found"),
+        ),
+        rubric_review=None,
+        human_adopted=False,
+    )
+    assert all_passed.status == CheckStatus.PASSED
+
+
+def test_formula_structure_and_citation_reference_hooks_from_card_config() -> None:
+    """Math formula and citation reference hooks load via card config and fail closed."""
+    assert hooks_from_card_config({}) == ()
+
+    # FormulaStructureHook via "formula" dict config
+    formula_hooks = hooks_from_card_config(
+        {
+            "formula": {
+                "required_symbols": ["\\frac", "\\sqrt{d_k}"],
+                "require_delimiters": True,
+                "min_formulas": 1,
+            }
+        }
+    )
+    assert len(formula_hooks) == 1
+    assert formula_hooks[0].name == "formula-structure"
+    assert type(formula_hooks[0]).__name__ == "FormulaStructureHook"
+
+    valid_derivation = (
+        "Scaled dot-product attention is "
+        "$\\text{Attention}(Q,K,V) = \\text{softmax}(\\frac{QK^T}{\\sqrt{d_k}})V$."
+    )
+    assert run_hooks(formula_hooks, valid_derivation)[0].status == CheckStatus.PASSED
+    assert run_hooks(formula_hooks, "Plain prose without any formula delimiters.")[0].status == CheckStatus.FAILED
+    assert run_hooks(formula_hooks, "Formula missing required symbol: $\\frac{a}{b}$")[0].status == CheckStatus.FAILED
+    assert run_hooks(formula_hooks, "Unbalanced delimiter: $\\frac{QK^T}{\\sqrt{d_k}}")[0].status == CheckStatus.FAILED
+
+    # Alias "math_formula": True
+    alias_formula_hooks = hooks_from_card_config({"math_formula": True})
+    assert len(alias_formula_hooks) == 1
+    assert alias_formula_hooks[0].name == "formula-structure"
+    assert run_hooks(alias_formula_hooks, "$$E = mc^2$$")[0].status == CheckStatus.PASSED
+    assert run_hooks(alias_formula_hooks, "No math delimiters here.")[0].status == CheckStatus.FAILED
+
+    # CitationReferenceHook via "citations" dict config
+    citation_hooks = hooks_from_card_config(
+        {
+            "citations": {
+                "min_citations": 2,
+                "required_citations": ["Section 3.2", "Vaswani"],
+            }
+        }
+    )
+    assert len(citation_hooks) == 1
+    assert citation_hooks[0].name == "citation-reference"
+    assert type(citation_hooks[0]).__name__ == "CitationReferenceHook"
+
+    valid_reading = (
+        "As derived in Section 3.2 (p. 4) of (Vaswani et al., 2017), "
+        "multi-head attention projects queries across subspaces [1]."
+    )
+    assert run_hooks(citation_hooks, valid_reading)[0].status == CheckStatus.PASSED
+    assert run_hooks(citation_hooks, "A summary with zero citations.")[0].status == CheckStatus.FAILED
+    assert run_hooks(citation_hooks, "Only one reference in Section 3.2.")[0].status == CheckStatus.FAILED
+
+    # Alias "page_citations": int
+    page_citation_hooks = hooks_from_card_config({"page_citations": 2})
+    assert len(page_citation_hooks) == 1
+    assert page_citation_hooks[0].name == "citation-reference"
+    assert run_hooks(page_citation_hooks, "See p. 12 and Fig. 2 for the ablation.")[0].status == CheckStatus.PASSED
+    assert run_hooks(page_citation_hooks, "See p. 12 only.")[0].status == CheckStatus.FAILED
+
+    # Governance: unbounded flag rejected on both new hooks
+    with pytest.raises(ValueError):
+        hooks_from_card_config({"formula": {"unbounded": True}})
+    with pytest.raises(ValueError):
+        hooks_from_card_config({"citations": {"unbounded": True}})
 
 
 # ---------------------------------------------------------------------------

@@ -94,3 +94,64 @@ test('the fork and steer frames keep their payloads', () => {
   assert.deepEqual(received[3].payload.projects, [{ workspaceId: 'ws-a', workspaceName: 'Algorithms project', focused: true }]);
   assert.equal(received[4].payload.trainingCardId, 'card-42');
 });
+
+test('the reasoning stream, real token usage, and memory-update frames pass host schema validation', () => {
+  const received = deliver([
+    {
+      type: 'stream/reasoning',
+      payload: {
+        messageId: 'msg-reasoning-1',
+        delta: 'Tracing tensor dimensions before answering.',
+        durationMs: 420,
+      },
+    },
+    {
+      type: 'stream/complete',
+      payload: {
+        messageId: 'msg-reasoning-1',
+        reasoningDurationMs: 880,
+        latestTokenUsage: {
+          promptTokens: 2400,
+          completionTokens: 320,
+          cachedTokens: 1600,
+          totalTokens: 2720,
+          model: 'o3-mini',
+          updatedAt: '2026-12-02T01:00:00Z',
+        },
+        memoryUpdates: [
+          {
+            id: 'mem-1',
+            kind: 'preference',
+            content: 'Show concrete tensor shapes before equations.',
+            action: 'added',
+          },
+        ],
+      },
+    },
+  ]);
+
+  assert.equal(received.length, 2);
+  assert.equal(received[0].type, 'stream/reasoning');
+  assert.equal(received[0].payload.messageId, 'msg-reasoning-1');
+  assert.equal(received[0].payload.delta, 'Tracing tensor dimensions before answering.');
+  assert.equal(received[0].payload.durationMs, 420);
+
+  assert.equal(received[1].type, 'stream/complete');
+  assert.equal(received[1].payload.reasoningDurationMs, 880);
+  assert.deepEqual(received[1].payload.latestTokenUsage, {
+    promptTokens: 2400,
+    completionTokens: 320,
+    cachedTokens: 1600,
+    totalTokens: 2720,
+    model: 'o3-mini',
+    updatedAt: '2026-12-02T01:00:00Z',
+  });
+  assert.deepEqual(received[1].payload.memoryUpdates, [
+    {
+      id: 'mem-1',
+      kind: 'preference',
+      content: 'Show concrete tensor shapes before equations.',
+      action: 'added',
+    },
+  ]);
+});
