@@ -199,7 +199,7 @@ export interface StreamReasoningEvent {
 
 export interface StreamCompleteEvent {
   messageId?: string;
-  tokens: number;
+  tokens?: number;
   agentic?: boolean;
   summary?: string;
   nextStep?: string;

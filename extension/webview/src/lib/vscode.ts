@@ -363,7 +363,7 @@ const hostMessageSchema = z.discriminatedUnion("type", [
     type: z.literal("stream/complete"),
     payload: z.object({
       messageId: z.string().nullish().transform((value) => value ?? undefined),
-      tokens: z.number(),
+      tokens: z.number().nullish().transform((value) => value ?? undefined),
       agentic: z.boolean().nullish().transform((value) => value ?? undefined),
       summary: z.string().nullish().transform((value) => value ?? undefined),
       nextStep: z.string().nullish().transform((value) => value ?? undefined),

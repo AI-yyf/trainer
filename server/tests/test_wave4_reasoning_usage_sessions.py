@@ -314,7 +314,9 @@ def test_streaming_reasoning_delta_and_persisted_reasoning_part_never_leak_into_
             params={"workspace_id": workspace_id, "session_id": session_id, "fields": "full"},
         )
         assert snap_res.status_code == 200, snap_res.text
-        messages = snap_res.json()["messages"]
+        snap_payload = snap_res.json()
+        snap_body = snap_payload.get("snapshot") if isinstance(snap_payload.get("snapshot"), dict) else snap_payload
+        messages = snap_body["messages"]
         assistant_msgs = [msg for msg in messages if msg.get("role") == "assistant"]
         assert assistant_msgs
         latest_assistant = assistant_msgs[-1]
@@ -409,8 +411,10 @@ def test_latest_token_usage_exposed_on_sse_complete_sync_turn_and_snapshots(
             params={"workspace_id": workspace_id, "session_id": session_id, "fields": "full"},
         )
         assert snap.status_code == 200, snap.text
-        snap_usage = snap.json().get("latest_token_usage")
-        assert isinstance(snap_usage, dict), snap.json()
+        snap_payload = snap.json()
+        snap_body = snap_payload.get("snapshot") if isinstance(snap_payload.get("snapshot"), dict) else snap_payload
+        snap_usage = snap_body.get("latest_token_usage")
+        assert isinstance(snap_usage, dict), snap_payload
         assert snap_usage["prompt_tokens"] == 1840
         assert snap_usage["cached_tokens"] == 1200
         assert snap_usage["completion_tokens"] == 64
