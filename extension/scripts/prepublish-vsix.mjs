@@ -48,17 +48,16 @@ export function assertReusableSidecarBinary({
   };
 }
 
-function runNpmScript(scriptName, { extensionDir, env }) {
-  const npmExecPath = resolveNpmExecPath();
-  const result = spawnSync(process.execPath, [npmExecPath, "run", scriptName], {
-    cwd: extensionDir,
+function runCheckedCommand(command, args, { cwd, env, label }) {
+  const result = spawnSync(command, args, {
+    cwd,
     env,
     encoding: "utf8",
   });
   if (result.status !== 0) {
     throw new Error(
       [
-        `VSIX prepublish step failed: npm run ${scriptName}`,
+        `VSIX prepublish step failed: ${label}`,
         result.error ? `${result.error.name}: ${result.error.message}` : "",
         (result.stdout ?? "").trim(),
         (result.stderr ?? "").trim(),
@@ -69,45 +68,90 @@ function runNpmScript(scriptName, { extensionDir, env }) {
   }
 }
 
+function runNpmScript(scriptName, { extensionDir, env }) {
+  const npmExecPath = resolveNpmExecPath();
+  runCheckedCommand(process.execPath, [npmExecPath, "run", scriptName], {
+    cwd: extensionDir,
+    env,
+    label: `npm run ${scriptName}`,
+  });
+}
+
+function runNodeScript(scriptPath, { cwd, env, label = path.basename(scriptPath) }) {
+  runCheckedCommand(process.execPath, [scriptPath], { cwd, env, label });
+}
+
 export function prepublishVsix({
   extensionDir = path.resolve(__dirname, ".."),
-  repoRoot = path.resolve(extensionDir, ".."),
+  repoRoot = path.resolve(path.resolve(extensionDir), ".."),
   env = process.env,
   runScript = runNpmScript,
+  runNode = runNodeScript,
 } = {}) {
-  verifyProductVersion({ repoRoot, ref: env.GITHUB_REF ?? "" });
-  for (const scriptName of ["clean", "build", "build:webview"]) {
-    runScript(scriptName, { extensionDir, env });
+  const resolvedExtensionDir = path.resolve(extensionDir);
+  const resolvedRepoRoot = path.resolve(repoRoot);
+  verifyProductVersion({ repoRoot: resolvedRepoRoot, ref: env.GITHUB_REF ?? "" });
+
+  // Authoritative build sequence matching root `package.json`:
+  // 1) build extension/webview
+  // 2) sync compiled sidepanel into browser-extension/sidepanel/
+  // 3) clean + build extension
+  // 4) stage browser-extension/ (including sidepanel/) into extension/browser-capture/
+  runScript("build:webview", { extensionDir: resolvedExtensionDir, env });
+  const syncSidepanelScript = path.join(resolvedRepoRoot, "scripts", "sync-browser-sidepanel.mjs");
+  if (fs.existsSync(syncSidepanelScript)) {
+    runNode(syncSidepanelScript, {
+      cwd: resolvedRepoRoot,
+      env,
+      label: "node ./scripts/sync-browser-sidepanel.mjs",
+    });
   }
+  for (const scriptName of ["clean", "build"]) {
+    runScript(scriptName, { extensionDir: resolvedExtensionDir, env });
+  }
+  // The VSIX ships the unpacked browser capture extension so a user can load it
+  // with "Load unpacked" straight from ~/.trainer/browser-capture. Staging runs
+  // after browser-extension/sidepanel is synced and before package verification,
+  // which asserts the staged tree when this repository carries browser-extension/ source.
+  const browserCapture = syncBrowserCaptureExtension({
+    extensionDir: resolvedExtensionDir,
+    repoRoot: resolvedRepoRoot,
+    env,
+  });
 
   const targetPlatform = resolveNativeSidecarTarget();
   const reusedBinary = shouldReuseVerifiedSidecarBinary(env);
   let binaryReport;
   if (reusedBinary) {
-    binaryReport = assertReusableSidecarBinary({ extensionDir, repoRoot });
+    binaryReport = assertReusableSidecarBinary({
+      extensionDir: resolvedExtensionDir,
+      repoRoot: resolvedRepoRoot,
+    });
   } else {
-    runScript("bundle:sidecar:binary", { extensionDir, env });
+    runScript("bundle:sidecar:binary", { extensionDir: resolvedExtensionDir, env });
   }
 
-  const removedForeignTargets = clearForeignSidecarBinaries({ extensionDir, targetPlatform });
-  runScript("bundle:sidecar", { extensionDir, env });
+  const removedForeignTargets = clearForeignSidecarBinaries({
+    extensionDir: resolvedExtensionDir,
+    targetPlatform,
+  });
+  runScript("bundle:sidecar", { extensionDir: resolvedExtensionDir, env });
   // The final gate checks the Companion as well as the native runtime.
   // Build it inside this dependency chain, before any verification runs.
-  runScript("package:remote-companion", { extensionDir, env });
+  runScript("package:remote-companion", { extensionDir: resolvedExtensionDir, env });
   // Materialize or drop symlinks before the packaged trees are verified and
   // zipped: the vsce secret scanner reads every packaged file and aborts
   // packaging when it hits a symlinked directory or a dangling link (the
   // PyInstaller onedir bundle preserves dylib symlinks on macOS/Linux).
   // Runs before verify:sidecar-runtime so the runtime check validates the
   // sanitized bundle.
-  const sanitizedSymlinks = sanitizePackagedSymlinks({ extensionDir });
-  runScript("verify:sidecar-runtime", { extensionDir, env });
-  // The VSIX ships the unpacked browser capture extension so a user can load it
-  // with "Load unpacked" straight from ~/.trainer/browser-capture. Staging runs
-  // before package verification, which asserts the staged tree when this
-  // repository carries browser-extension/ source.
-  const browserCapture = syncBrowserCaptureExtension({ extensionDir, repoRoot, env });
-  const packageReport = assertPackageVerified({ extensionDir, repoRoot, env });
+  const sanitizedSymlinks = sanitizePackagedSymlinks({ extensionDir: resolvedExtensionDir });
+  runScript("verify:sidecar-runtime", { extensionDir: resolvedExtensionDir, env });
+  const packageReport = assertPackageVerified({
+    extensionDir: resolvedExtensionDir,
+    repoRoot: resolvedRepoRoot,
+    env,
+  });
   return {
     targetPlatform,
     removedForeignTargets,

@@ -65,7 +65,13 @@ jobs:
           PYTHON=".venv/bin/python"
           if [ "$RUNNER_OS" = "Windows" ]; then PYTHON=".venv/Scripts/python.exe"; fi
           "$PYTHON" -m ruff check app tests
-          "$PYTHON" -m pyright app
+          "$PYTHON" -m pyright app tests
+
+      - name: Bundled server parity gate
+        run: |
+          node extension/scripts/sync-bundled-server.mjs
+          git diff --exit-code extension/bundled/server
+          test -z "$(git ls-files --others --exclude-standard -- extension/bundled/server)"
 
       - name: TypeScript and CSS gate
         run: npm run check
