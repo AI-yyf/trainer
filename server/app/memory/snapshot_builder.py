@@ -233,6 +233,24 @@ def build_memory_snapshot(
     coach_defaults = service._coach_defaults_from_workspace(workspace)
     toggles = service._workspace_memory_toggles(workspace)
     memory_scope = service._memory_scope(workspace)
+    allowed_project_scopes = {
+        f"project:{ws}"
+        for ws in (workspace_id, context_id or "")
+        if ws and ws.strip()
+    }
+    if memory_scope == "project":
+        personal_memory_items = [
+            item
+            for item in personal_memory_items
+            if item.scope in allowed_project_scopes
+        ]
+    else:
+        personal_memory_items = [
+            item
+            for item in personal_memory_items
+            if not item.scope.startswith("project:")
+            or item.scope in allowed_project_scopes
+        ]
     active_lane_snapshot = lane_snapshot
     active_thread = service._adaptation._active_thread_snapshot(lane_snapshot)
     provider_recovery_blocked = service._adaptation._is_provider_recovery_thread(
