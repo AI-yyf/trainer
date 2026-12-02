@@ -11,6 +11,7 @@ import { ReloadIcon } from "../../icons/inline";
 import { SettingsSkillsIcon } from "../../icons/navigation/settingsNav";
 import { IdentityAndMemoryPanel } from "../IdentityAndMemoryPanel";
 import {
+  formatBrowserCookieStatusSummary,
   settingsPhrase
 } from "../coachSettingsHelpers";
 import { settingsText } from "../settingsText";
@@ -106,17 +107,15 @@ export function TeachingSettingsSection({ controller }: { controller: CoachSetti
 
 interface PreferencesSettingsSectionProps {
   controller: CoachSettingsSheetController;
-  onLaunchBrowserCapture: () => void;
   onInstallBrowserCapture: () => void;
-  onOpenBrowserExtensionsPage: () => void;
+  onImportBrowserCookies?: () => void;
   onOpenBrowserLoginProfile?: () => void;
 }
 
 export function PreferencesSettingsSection({
   controller,
-  onLaunchBrowserCapture,
   onInstallBrowserCapture,
-  onOpenBrowserExtensionsPage,
+  onImportBrowserCookies,
   onOpenBrowserLoginProfile,
 }: PreferencesSettingsSectionProps) {
   const {
@@ -137,6 +136,7 @@ export function PreferencesSettingsSection({
     copy,
     settingsGlobalCopy,
     browserCaptureCopy,
+    browserCookieStatus,
     surfaceAlignmentCopy,
     memoryScope,
     workingSetMode,
@@ -210,45 +210,60 @@ export function PreferencesSettingsSection({
 
             <div className="settings-subsection" data-settings-subsection="browser-capture">
               <span className="eyebrow settings-subsection__title">{browserCaptureCopy.title}</span>
-              <p className="settings-sheet__note settings-sheet__note--compact">{browserCaptureCopy.body}</p>
-              <div className="settings-actions settings-actions--compact">
-                <button
-                  type="button"
-                  className="button"
-                  data-browser-capture-action="launch"
-                  onClick={onLaunchBrowserCapture}
-                >
-                  {browserCaptureCopy.launch}
-                </button>
-                <button
-                  type="button"
-                  className="toolbar-button"
-                  data-browser-capture-action="install"
-                  onClick={onInstallBrowserCapture}
-                >
-                  {browserCaptureCopy.install}
-                </button>
-                <button
-                  type="button"
-                  className="toolbar-button"
-                  data-browser-capture-action="open-extensions"
-                  onClick={onOpenBrowserExtensionsPage}
-                >
-                  {browserCaptureCopy.open}
-                </button>
-                {onOpenBrowserLoginProfile ? (
-                  <button
-                    type="button"
-                    className="toolbar-button"
-                    data-browser-capture-action="open-login-profile"
-                    data-testid="settings-browser-open-login-profile"
-                    onClick={onOpenBrowserLoginProfile}
+              <div className="settings-sheet__utility-grid">
+                <section className="settings-sheet__workspace-card">
+                  <span className="eyebrow">{browserCaptureCopy.extensionTitle}</span>
+                  <p className="settings-sheet__note settings-sheet__note--compact">{browserCaptureCopy.body}</p>
+                  <div className="settings-actions settings-actions--compact">
+                    <button
+                      type="button"
+                      className="button"
+                      data-browser-capture-action="install"
+                      data-testid="settings-browser-install-extension"
+                      onClick={onInstallBrowserCapture}
+                    >
+                      {browserCaptureCopy.install}
+                    </button>
+                  </div>
+                  <p className="settings-sheet__note settings-sheet__note--compact">{browserCaptureCopy.hint}</p>
+                </section>
+
+                <section className="settings-sheet__workspace-card">
+                  <span className="eyebrow">{browserCaptureCopy.cookiesTitle}</span>
+                  <p className="settings-sheet__note settings-sheet__note--compact">{browserCaptureCopy.cookiesBody}</p>
+                  <p
+                    className="settings-sheet__note settings-sheet__note--compact"
+                    data-testid="settings-browser-cookie-status"
                   >
-                    {settingsText(language, "打开内置浏览器登录站点", "Open Browser to Sign In")}
-                  </button>
-                ) : null}
+                    {formatBrowserCookieStatusSummary(language, browserCookieStatus)}
+                  </p>
+                  <div className="settings-actions settings-actions--compact">
+                    {onImportBrowserCookies ? (
+                      <button
+                        type="button"
+                        className="button"
+                        data-browser-capture-action="import-cookies"
+                        data-testid="settings-browser-import-cookies"
+                        onClick={onImportBrowserCookies}
+                      >
+                        {browserCaptureCopy.importCookies}
+                      </button>
+                    ) : null}
+                    {onOpenBrowserLoginProfile ? (
+                      <button
+                        type="button"
+                        className="toolbar-button"
+                        data-browser-capture-action="open-login-profile"
+                        data-testid="settings-browser-open-login-profile"
+                        onClick={onOpenBrowserLoginProfile}
+                      >
+                        {browserCaptureCopy.openLoginWindow}
+                      </button>
+                    ) : null}
+                  </div>
+                  <p className="settings-sheet__note settings-sheet__note--compact">{browserCaptureCopy.openLoginWindowNote}</p>
+                </section>
               </div>
-              <p className="settings-sheet__note settings-sheet__note--compact">{browserCaptureCopy.hint}</p>
             </div>
 
             <div className="settings-subsection" data-settings-subsection="memory">

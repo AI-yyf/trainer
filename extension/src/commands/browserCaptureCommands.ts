@@ -4,7 +4,7 @@ import * as path from 'node:path';
 import * as vscode from 'vscode';
 
 import type { ComposerLanguage } from '../../../shared/src/types';
-import { BROWSER_CAPTURE, SIDECAR_DEFAULTS } from '../core/constants';
+import { BROWSER_CAPTURE, COMMAND_IDS, SIDECAR_DEFAULTS } from '../core/constants';
 import type { CommandContext } from '../core/commandContext';
 import type { CommandExecutionResult } from '../core/types';
 import { hostCommandCopy, resolveHostCommandLanguage } from './hostCommandCopy';
@@ -386,18 +386,14 @@ export async function maybePromptCaptureOnboarding(context: CommandContext): Pro
     return;
   }
   await context.extensionContext.globalState.update(CAPTURE_ONBOARDING_PROMPTED_FLAG, true);
-  const launchLabel = copy('onboardingLaunch');
   const installLabel = copy('onboardingInstall');
   const choice = await vscode.window.showInformationMessage(
     copy('onboardingPrompt'),
-    launchLabel,
     installLabel,
     copy('onboardingNotNow'),
   );
-  if (choice === launchLabel) {
-    await launchBrowserCaptureCommand(context);
-  } else if (choice === installLabel) {
-    await installBrowserCaptureForBrowserCommand(context);
+  if (choice === installLabel) {
+    await installBrowserCaptureCommand(context);
   }
 }
 
@@ -629,6 +625,304 @@ export async function openBrowserLoginProfileCommand(
       : rawDetail.includes('invalid_url')
         ? hostCommandCopy(language, 'browserLoginProfileInvalidUrl')
         : hostCommandCopy(language, 'browserLoginProfileFailed', { reason: rawDetail });
+    void vscode.window.showWarningMessage(message);
+    return { ok: false, message };
+  }
+}
+
+export interface BrowserCookieDomainStatus {
+  domain: string;
+  count: number;
+  updated_at?: string;
+}
+
+export interface BrowserCookieStatusPayload {
+  ok: boolean;
+  total_count: number;
+  domains: BrowserCookieDomainStatus[];
+  updated_at: string | null;
+}
+
+interface BrowserCookiesImportResponse {
+  ok?: boolean;
+  imported_count?: number;
+  total_count?: number;
+  domains?: string[];
+  cdp_synced?: boolean;
+  updated_at?: string;
+}
+
+interface BrowserCookiesDeleteResponse {
+  ok?: boolean;
+  cleared_count?: number;
+  remaining_count?: number;
+  updated_at?: string;
+}
+
+function emptyCookieStatus(): BrowserCookieStatusPayload {
+  return { ok: false, total_count: 0, domains: [], updated_at: null };
+}
+
+function looksLikeCookiePayload(text: string): boolean {
+  const trimmed = text.trim();
+  if (!trimmed) {
+    return false;
+  }
+  if (trimmed.startsWith('[') || trimmed.startsWith('{')) {
+    try {
+      const parsed = JSON.parse(trimmed) as unknown;
+      return Array.isArray(parsed) || (Boolean(parsed) && typeof parsed === 'object' && Array.isArray((parsed as { cookies?: unknown }).cookies));
+    } catch {
+      return false;
+    }
+  }
+  const lines = trimmed.split(/\r?\n/);
+  return lines.some((rawLine) => {
+    const line = rawLine.trim();
+    if (!line) {
+      return false;
+    }
+    const candidate = line.startsWith('#HttpOnly_') ? line.slice('#HttpOnly_'.length) : line;
+    if (candidate.startsWith('#')) {
+      return false;
+    }
+    return candidate.split('\t').length >= 7;
+  });
+}
+
+async function fetchCookieStatusFromSidecar(
+  context: CommandContext,
+): Promise<BrowserCookieStatusPayload> {
+  const status = context.sidecarManager.getStatus();
+  if (status.lifecycle !== 'ready' || !status.port) {
+    return emptyCookieStatus();
+  }
+  try {
+    const response = await context.sidecarClient.getJson<Partial<BrowserCookieStatusPayload>>(
+      status.port,
+      BROWSER_CAPTURE.cookiesStatusPath,
+      { timeoutMs: 5_000 },
+    );
+    return {
+      ok: response.ok !== false,
+      total_count: typeof response.total_count === 'number' ? response.total_count : 0,
+      domains: Array.isArray(response.domains) ? response.domains : [],
+      updated_at: typeof response.updated_at === 'string' ? response.updated_at : null,
+    };
+  } catch (error) {
+    context.outputChannel.appendLine(
+      `[browser-cookies] status probe failed: ${error instanceof Error ? error.name : 'error'}`,
+    );
+    return emptyCookieStatus();
+  }
+}
+
+async function postCookieStatusAck(
+  context: CommandContext,
+  data: BrowserCookieStatusPayload,
+  requestId: string | undefined,
+  ok: boolean,
+  message?: string,
+): Promise<void> {
+  await context.workbench.postMessage({
+    type: 'training/persistenceAck',
+    payload: {
+      requestId: requestId ?? `cookie-status-${Date.now()}`,
+      commandId: COMMAND_IDS.browserCookieStatus,
+      ok,
+      data,
+      ...(message ? { message } : {}),
+    },
+  });
+}
+
+export async function browserCookieStatusCommand(
+  context: CommandContext,
+  payload?: unknown,
+): Promise<CommandExecutionResult> {
+  const record =
+    payload && typeof payload === 'object' && !Array.isArray(payload)
+      ? (payload as Record<string, unknown>)
+      : {};
+  const requestId =
+    typeof record.__trainerTrainingPersistenceId === 'string'
+      ? record.__trainerTrainingPersistenceId
+      : undefined;
+  const statusData = await fetchCookieStatusFromSidecar(context);
+  await postCookieStatusAck(context, statusData, requestId, true);
+  return { ok: true, data: statusData, message: '' };
+}
+
+/**
+ * `trainer.browser.importCookies`: Streamlined 1-click flow to import login cookies
+ * from a file (JSON / cookies.txt), clipboard (auto-detected), or clear stored cookies.
+ */
+export async function importBrowserCookiesCommand(
+  context: CommandContext,
+  payload?: unknown,
+): Promise<CommandExecutionResult> {
+  const copy = hostCopy(resolveHostLanguage());
+  const record =
+    payload && typeof payload === 'object' && !Array.isArray(payload)
+      ? (payload as Record<string, unknown>)
+      : {};
+  const requestId =
+    typeof record.__trainerTrainingPersistenceId === 'string'
+      ? record.__trainerTrainingPersistenceId
+      : undefined;
+
+  const sidecarStatus = await context.sidecarManager.ensureRunning();
+  if (sidecarStatus.lifecycle !== 'ready' || !sidecarStatus.port) {
+    const message = copy('cookieImportSidecarUnavailable');
+    void vscode.window.showWarningMessage(message);
+    await postCookieStatusAck(context, emptyCookieStatus(), requestId, false, message);
+    return { ok: false, message };
+  }
+
+  let mode = typeof record.mode === 'string' ? record.mode.trim().toLowerCase() : '';
+  const directRawText = typeof record.rawText === 'string' ? record.rawText.trim() : '';
+  const format = typeof record.format === 'string' && record.format.trim() ? record.format.trim() : 'auto';
+  const domainFilter = typeof record.domain === 'string' ? record.domain.trim() : '';
+
+  if (!directRawText && !mode) {
+    type CookiePickItem = vscode.QuickPickItem & { action: 'file' | 'clipboard' | 'clear' };
+    const picked = await vscode.window.showQuickPick<CookiePickItem>(
+      [
+        {
+          action: 'file',
+          label: copy('cookieImportFromFile'),
+          detail: copy('cookieImportFromFileDetail'),
+        },
+        {
+          action: 'clipboard',
+          label: copy('cookieImportFromClipboard'),
+          detail: copy('cookieImportFromClipboardDetail'),
+        },
+        {
+          action: 'clear',
+          label: copy('cookieClearAll'),
+          detail: copy('cookieClearAllDetail'),
+        },
+      ],
+      {
+        placeHolder: copy('cookieImportPlaceholder'),
+        ignoreFocusOut: true,
+      },
+    );
+    if (!picked) {
+      return { ok: true, cancelled: true, message: 'cancelled' };
+    }
+    mode = picked.action;
+  }
+
+  if (mode === 'clear') {
+    try {
+      const clearPath = domainFilter
+        ? `${BROWSER_CAPTURE.cookiesDeletePath}?domain=${encodeURIComponent(domainFilter)}`
+        : BROWSER_CAPTURE.cookiesDeletePath;
+      const cleared = await context.sidecarClient.deleteJson<BrowserCookiesDeleteResponse>(
+        sidecarStatus.port,
+        clearPath,
+        undefined,
+        { timeoutMs: 10_000 },
+      );
+      const latestStatus = await fetchCookieStatusFromSidecar(context);
+      const clearedCount = typeof cleared.cleared_count === 'number' ? cleared.cleared_count : 0;
+      const message = copy('cookieClearDone', { count: clearedCount });
+      await postCookieStatusAck(context, latestStatus, requestId, true, message);
+      void vscode.window.showInformationMessage(message);
+      return {
+        ok: true,
+        message,
+        data: { clearedCount, status: latestStatus },
+      };
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error);
+      const message = copy('cookieClearFailed', { reason });
+      void vscode.window.showWarningMessage(message);
+      return { ok: false, message };
+    }
+  }
+
+  let rawCookieText = directRawText;
+  if (!rawCookieText && mode === 'file') {
+    const uris = await vscode.window.showOpenDialog({
+      canSelectMany: false,
+      openLabel: copy('cookieImportConfirmButton'),
+      filters: {
+        'Cookie Files': ['json', 'txt'],
+        'All Files': ['*'],
+      },
+    });
+    const selectedUri = uris?.[0];
+    if (!selectedUri) {
+      return { ok: true, cancelled: true, message: 'cancelled' };
+    }
+    const stat = await fs.promises.stat(selectedUri.fsPath);
+    if (stat.size > 5 * 1024 * 1024) {
+      const message = copy('cookieImportFailed', { reason: 'File exceeds 5 MiB limit' });
+      void vscode.window.showWarningMessage(message);
+      return { ok: false, message };
+    }
+    rawCookieText = (await fs.promises.readFile(selectedUri.fsPath, 'utf-8')).trim();
+  } else if (!rawCookieText) {
+    const clip = await vscode.env.clipboard.readText().then((value) => value ?? '', () => '');
+    const trimmed = clip.trim();
+    if (trimmed && looksLikeCookiePayload(trimmed)) {
+      const confirmLabel = copy('cookieImportConfirmButton');
+      const confirmed = await vscode.window.showInformationMessage(
+        copy('cookieImportConfirmClipboard', { count: trimmed.length }),
+        confirmLabel,
+      );
+      if (confirmed !== confirmLabel) {
+        return { ok: true, cancelled: true, message: 'cancelled' };
+      }
+      rawCookieText = trimmed;
+    } else {
+      const entered = await vscode.window.showInputBox({
+        prompt: copy('cookieImportClipboardPrompt'),
+        placeHolder: copy('cookieImportClipboardEmpty'),
+        value: trimmed.length <= 8192 ? trimmed : '',
+        ignoreFocusOut: true,
+      });
+      if (!entered || !entered.trim()) {
+        return { ok: true, cancelled: true, message: 'cancelled' };
+      }
+      rawCookieText = entered.trim();
+    }
+  }
+
+  try {
+    const imported = await context.sidecarClient.postJson<BrowserCookiesImportResponse>(
+      sidecarStatus.port,
+      BROWSER_CAPTURE.cookiesImportPath,
+      { content: rawCookieText, format },
+      { timeoutMs: 15_000 },
+    );
+    const latestStatus = await fetchCookieStatusFromSidecar(context);
+    const count = typeof imported.imported_count === 'number' ? imported.imported_count : 0;
+    const domains = Array.isArray(imported.domains) ? imported.domains : [];
+    const message =
+      count > 0
+        ? copy('cookieImportDone', { count, domains: domains.length })
+        : copy('cookieImportDoneZero');
+    context.outputChannel.appendLine(
+      `[browser-cookies] imported=${count} domains=${domains.length} cdpSynced=${Boolean(imported.cdp_synced)}`,
+    );
+    await postCookieStatusAck(context, latestStatus, requestId, true, message);
+    void vscode.window.showInformationMessage(message);
+    return {
+      ok: true,
+      message,
+      data: {
+        ...imported,
+        status: latestStatus,
+      },
+    };
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    context.outputChannel.appendLine(`[browser-cookies] import failed: ${reason}`);
+    const message = copy('cookieImportFailed', { reason });
     void vscode.window.showWarningMessage(message);
     return { ok: false, message };
   }

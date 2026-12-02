@@ -315,6 +315,10 @@
         "title": "Trainer: Open Built-in Browser to Sign In"
       },
       {
+        "command": "trainer.browser.importCookies",
+        "title": "Trainer: Import Login Cookies"
+      },
+      {
         "command": "trainer.library.folders.list",
         "title": "Trainer: List Library Folders"
       },
@@ -649,6 +653,10 @@
           "when": "false"
         },
         {
+          "command": "trainer.browserCapture.pairingCode",
+          "when": "false"
+        },
+        {
           "command": "trainer.browserCapture.revokePairing",
           "when": "false"
         },
@@ -732,6 +740,18 @@
         "mac": "cmd+alt+t q",
         "command": "trainer.editor.quizSelection",
         "when": "editorTextFocus"
+      }
+    ],
+    "customEditors": [
+      {
+        "viewType": "trainer.pdfViewer",
+        "displayName": "Trainer PDF Study Reader",
+        "selector": [
+          {
+            "filenamePattern": "*.pdf"
+          }
+        ],
+        "priority": "default"
       }
     ]
   },

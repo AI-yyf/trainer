@@ -165,6 +165,8 @@ export const COMMAND_IDS = {
   browserCapturePairingCode: 'trainer.browserCapture.pairingCode',
   browserCaptureRevokePairing: 'trainer.browserCapture.revokePairing',
   browserOpenLoginProfile: trainerCommands.openBrowserLoginProfile,
+  browserImportCookies: trainerCommands.importBrowserCookies,
+  browserCookieStatus: 'trainer.browser.cookieStatus',
   userProfileSave: trainerCommands.userProfileSave,
   userSkillsSave: trainerCommands.userSkillsSave,
   userMemoryCreate: trainerCommands.userMemoryCreate,
@@ -227,6 +229,9 @@ export const BROWSER_CAPTURE = {
   libraryRevisionPath: '/browser/library-revision',
   eventsStreamPath: '/browser/events/stream',
   profileOpenPath: '/browser/profile/open',
+  cookiesImportPath: '/browser/cookies/import',
+  cookiesStatusPath: '/browser/cookies/status',
+  cookiesDeletePath: '/browser/cookies',
   eventsReconnectBaseMs: 1_000,
   eventsReconnectMaxMs: 30_000,
 } as const;

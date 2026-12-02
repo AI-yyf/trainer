@@ -37,7 +37,8 @@
     coachDraft: '/browser/coach-draft',
     relayNext: '/browser/relay/next',
     relayResultPrefix: '/browser/relay/',
-    relayStatus: '/browser/relay/status'
+    relayStatus: '/browser/relay/status',
+    cookiesImport: '/browser/cookies/import'
   };
 
   // Deep links open the Trainer host (VS Code) on the resource library.
@@ -84,7 +85,8 @@
     connection: 'trainerCapture.connection',
     statusCache: 'trainerCapture.statusCache',
     notice: 'trainerCapture.notice',
-    consumedBootstrapCode: 'trainerCapture.consumedBootstrapCode'
+    consumedBootstrapCode: 'trainerCapture.consumedBootstrapCode',
+    openPanelOnActionClick: 'trainerCapture.openPanelOnActionClick'
   };
 
   const BOOTSTRAP_PAIR_FILE = 'bootstrap-pair.json';
@@ -162,7 +164,7 @@
       connectHeading: '连接 Trainer',
       pairCodePlaceholder: '6 位配对码',
       autoReconnectAction: '一键自动连接',
-      pairCodeHint: '在 VS Code 的 Trainer 设置中点击「一键启动适配浏览器」或「安装浏览器扩展」，即可通过预置单次握手自动连接，无需输入配对码。',
+      pairCodeHint: '在 VS Code 的 Trainer 设置中点击「准备扩展目录并复制路径」，在浏览器扩展页加载后即可通过预置单次握手自动连接，无需输入配对码。',
       pairAction: '配对',
       pairInvalidCode: '配对码应为 6 位数字。',
       pairCodeRejected: '配对码不正确或已过期。',
@@ -247,7 +249,16 @@
       queueClearConfirm: '清空待投递队列？尚未投递的采集将丢失。',
       queueDelete: '删除',
       queueDeleteTitle: '从队列删除：{title}',
-      queueAttempts: '已尝试 {count} 次'
+      queueAttempts: '已尝试 {count} 次',
+      openSidePanel: '打开 Trainer 学习侧边栏',
+      openPanelOnClickLabel: '点击工具栏图标直接打开侧边栏',
+      importSiteCookies: '一键导入当前网站登录 Cookie',
+      importSiteCookiesBusy: '正在同步当前网站登录 Cookie…',
+      importSiteCookiesDone: '已导入 {domain} 的 {count} 条登录 Cookie',
+      importSiteCookiesEmpty: '当前网站没有可导入的登录 Cookie（请先登录目标页面）',
+      importSiteCookiesUnpaired: '请先连接 Trainer，再同步当前网站登录 Cookie',
+      importSiteCookiesNoUrl: '请切换到已打开的 http/https 网页再导入 Cookie',
+      importSiteCookiesFailed: '同步登录 Cookie 失败：{message}'
     },
     en: {
       askPanelPageChanged: 'The page changed. Review the current page, then ask again.',
@@ -256,7 +267,7 @@
       connectHeading: 'Connect to Trainer',
       pairCodePlaceholder: '6-digit code',
       autoReconnectAction: 'Connect automatically',
-      pairCodeHint: 'In VS Code Trainer Settings, click Launch Trainer Browser or Install Browser Extension to connect automatically via a pre-seeded handshake — no code needed.',
+      pairCodeHint: 'In VS Code Trainer Settings, click Prepare Extension Folder & Copy Path and load it on your browser extensions page to connect automatically via a pre-seeded handshake — no code needed.',
       pairAction: 'Pair',
       pairInvalidCode: 'The pairing code must be 6 digits.',
       pairCodeRejected: 'That pairing code is wrong or has expired.',
@@ -341,7 +352,16 @@
       queueClearConfirm: 'Clear the pending queue? Captures that were not delivered yet will be lost.',
       queueDelete: 'Delete',
       queueDeleteTitle: 'Remove from the queue: {title}',
-      queueAttempts: 'Attempts: {count}'
+      queueAttempts: 'Attempts: {count}',
+      openSidePanel: 'Open Trainer Side Panel',
+      openPanelOnClickLabel: 'Open side panel when clicking toolbar icon',
+      importSiteCookies: 'Import Current Site Login Cookies',
+      importSiteCookiesBusy: 'Importing site login cookies…',
+      importSiteCookiesDone: 'Imported {count} login cookies for {domain}',
+      importSiteCookiesEmpty: 'No cookies found for this site (sign in on the page first)',
+      importSiteCookiesUnpaired: 'Connect Trainer before importing site login cookies',
+      importSiteCookiesNoUrl: 'Switch to an open http/https page to import cookies',
+      importSiteCookiesFailed: 'Failed importing login cookies: {message}'
     },
     es: {
       askPanelPageChanged: 'La página ha cambiado. Revísala y vuelve a preguntar.',
@@ -350,7 +370,7 @@
       connectHeading: 'Conectar con Trainer',
       pairCodePlaceholder: 'Código de 6 dígitos',
       autoReconnectAction: 'Conectar automáticamente',
-      pairCodeHint: 'En Ajustes de Trainer en VS Code, pulsa Abrir navegador adaptado o Instalar extensión para conectar automáticamente sin código.',
+      pairCodeHint: 'En Ajustes de Trainer en VS Code, pulsa Preparar carpeta y copiar ruta y carga la extensión en tu navegador para conectar automáticamente sin código.',
       pairAction: 'Emparejar',
       pairInvalidCode: 'El código de emparejamiento debe tener 6 dígitos.',
       pairCodeRejected: 'Ese código de emparejamiento es incorrecto o ha caducado.',
@@ -435,7 +455,16 @@
       queueClearConfirm: '¿Vaciar la cola de entrega? Las capturas aún no entregadas se perderán.',
       queueDelete: 'Eliminar',
       queueDeleteTitle: 'Quitar de la cola: {title}',
-      queueAttempts: 'Intentos: {count}'
+      queueAttempts: 'Intentos: {count}',
+      openSidePanel: 'Abrir panel lateral de Trainer',
+      openPanelOnClickLabel: 'Abrir panel lateral al pulsar el icono',
+      importSiteCookies: 'Importar cookies de sesión del sitio',
+      importSiteCookiesBusy: 'Importando cookies de sesión del sitio…',
+      importSiteCookiesDone: 'Se importaron {count} cookies de sesión de {domain}',
+      importSiteCookiesEmpty: 'No hay cookies en este sitio (inicia sesión en la página primero)',
+      importSiteCookiesUnpaired: 'Conecta Trainer antes de importar las cookies del sitio',
+      importSiteCookiesNoUrl: 'Cambia a una página http/https abierta para importar cookies',
+      importSiteCookiesFailed: 'Error al importar cookies de sesión: {message}'
     },
     fr: {
       askPanelPageChanged: 'La page a changé. Vérifiez la page actuelle, puis posez de nouveau votre question.',
@@ -444,7 +473,7 @@
       connectHeading: 'Connexion à Trainer',
       pairCodePlaceholder: 'Code à 6 chiffres',
       autoReconnectAction: 'Connecter automatiquement',
-      pairCodeHint: 'Dans les réglages Trainer de VS Code, cliquez sur Lancer le navigateur adapté ou Installer l’extension pour une connexion automatique sans code.',
+      pairCodeHint: 'Dans les réglages Trainer de VS Code, cliquez sur Préparer le dossier et copier le chemin puis chargez l’extension dans votre navigateur pour une connexion automatique sans code.',
       pairAction: 'Associer',
       pairInvalidCode: 'Le code d’association doit comporter 6 chiffres.',
       pairCodeRejected: 'Ce code d’association est incorrect ou a expiré.',
@@ -529,7 +558,16 @@
       queueClearConfirm: 'Vider la file d’attente ? Les captures non envoyées seront perdues.',
       queueDelete: 'Supprimer',
       queueDeleteTitle: 'Retirer de la file : {title}',
-      queueAttempts: 'Tentatives : {count}'
+      queueAttempts: 'Tentatives : {count}',
+      openSidePanel: 'Ouvrir le panneau latéral Trainer',
+      openPanelOnClickLabel: 'Ouvrir le panneau latéral au clic sur l’icône',
+      importSiteCookies: 'Importer les cookies de connexion du site',
+      importSiteCookiesBusy: 'Import des cookies de connexion du site…',
+      importSiteCookiesDone: '{count} cookies de connexion importés pour {domain}',
+      importSiteCookiesEmpty: 'Aucun cookie trouvé sur ce site (connectez-vous d’abord)',
+      importSiteCookiesUnpaired: 'Connectez Trainer avant d’importer les cookies du site',
+      importSiteCookiesNoUrl: 'Ouvrez une page http/https pour importer les cookies',
+      importSiteCookiesFailed: 'Échec de l’import des cookies : {message}'
     },
     de: {
       askPanelPageChanged: 'Die Seite hat gewechselt. Prüfe die aktuelle Seite und frage erneut.',
@@ -538,7 +576,7 @@
       connectHeading: 'Mit Trainer verbinden',
       pairCodePlaceholder: '6-stelliger Code',
       autoReconnectAction: 'Automatisch verbinden',
-      pairCodeHint: 'Klicke in den VS-Code-Einstellungen von Trainer auf Trainer-Browser starten oder Erweiterung installieren – die Verbindung erfolgt automatisch ohne Code.',
+      pairCodeHint: 'Klicke in den VS-Code-Einstellungen von Trainer auf Erweiterungsordner vorbereiten & Pfad kopieren und lade die Erweiterung im Browser – die Verbindung erfolgt automatisch ohne Code.',
       pairAction: 'Koppeln',
       pairInvalidCode: 'Der Kopplungscode muss aus 6 Ziffern bestehen.',
       pairCodeRejected: 'Dieser Kopplungscode ist falsch oder abgelaufen.',
@@ -623,7 +661,16 @@
       queueClearConfirm: 'Warteschlange leeren? Noch nicht übertragene Erfassungen gehen verloren.',
       queueDelete: 'Löschen',
       queueDeleteTitle: 'Aus der Warteschlange entfernen: {title}',
-      queueAttempts: 'Versuche: {count}'
+      queueAttempts: 'Versuche: {count}',
+      openSidePanel: 'Trainer-Seitenleiste öffnen',
+      openPanelOnClickLabel: 'Seitenleiste beim Klick auf das Symbol öffnen',
+      importSiteCookies: 'Login-Cookies dieser Website importieren',
+      importSiteCookiesBusy: 'Login-Cookies werden importiert…',
+      importSiteCookiesDone: '{count} Login-Cookies für {domain} importiert',
+      importSiteCookiesEmpty: 'Keine Cookies für diese Website gefunden (zuerst anmelden)',
+      importSiteCookiesUnpaired: 'Trainer verbinden, bevor Cookies importiert werden',
+      importSiteCookiesNoUrl: 'Wechsle zu einer offenen http/https-Seite, um Cookies zu importieren',
+      importSiteCookiesFailed: 'Cookie-Import fehlgeschlagen: {message}'
     },
     ja: {
       askPanelPageChanged: 'ページが切り替わりました。現在のページを確認してから、もう一度質問してください。',
@@ -632,7 +679,7 @@
       connectHeading: 'Trainer に接続',
       pairCodePlaceholder: '6 桁のコード',
       autoReconnectAction: '自動で接続する',
-      pairCodeHint: 'VS Code の Trainer 設定で「専用ブラウザーを起動」または「拡張機能をインストール」をクリックすると、事前ハンドシェイクによりコード不要で自動接続されます。',
+      pairCodeHint: 'VS Code の Trainer 設定で「拡張機能フォルダーを準備してパスをコピー」をクリックし、ブラウザーの拡張機能ページから読み込むと事前ハンドシェイクでコード不要で自動接続されます。',
       pairAction: 'ペアリング',
       pairInvalidCode: 'ペアリングコードは 6 桁の数字です。',
       pairCodeRejected: 'そのペアリングコードは正しくないか、有効期限が切れています。',
@@ -717,7 +764,16 @@
       queueClearConfirm: '配信待ちキューを空にしますか？未配信のキャプチャは失われます。',
       queueDelete: '削除',
       queueDeleteTitle: 'キューから削除：{title}',
-      queueAttempts: '試行回数：{count}'
+      queueAttempts: '試行回数：{count}',
+      openSidePanel: 'Trainer 学習サイドパネルを開く',
+      openPanelOnClickLabel: 'アイコンをクリックして直接サイドパネルを開く',
+      importSiteCookies: '現在のサイトのログイン Cookie を一括取り込み',
+      importSiteCookiesBusy: 'ログイン Cookie を同期しています…',
+      importSiteCookiesDone: '{domain} のログイン Cookie を {count} 件取り込みました',
+      importSiteCookiesEmpty: 'このサイトに取り込める Cookie がありません（先にログインしてください）',
+      importSiteCookiesUnpaired: 'サイト Cookie を取り込む前に Trainer へ接続してください',
+      importSiteCookiesNoUrl: 'Cookie を取り込むには http/https ページを開いてください',
+      importSiteCookiesFailed: 'ログイン Cookie の同期に失敗しました：{message}'
     },
     ko: {
       askPanelPageChanged: '페이지가 바뀌었습니다. 현재 페이지를 확인하고 다시 질문하세요.',
@@ -726,7 +782,7 @@
       connectHeading: 'Trainer 연결',
       pairCodePlaceholder: '6자리 코드',
       autoReconnectAction: '자동으로 연결',
-      pairCodeHint: 'VS Code의 Trainer 설정에서 전용 브라우저 실행 또는 확장 프로그램 설치를 클릭하면 사전 핸드셰이크로 코드 없이 자동 연결됩니다.',
+      pairCodeHint: 'VS Code의 Trainer 설정에서 확장 폴더 준비 및 경로 복사를 클릭하고 브라우저 확장 페이지에서 불러오면 사전 핸드셰이크로 코드 없이 자동 연결됩니다.',
       pairAction: '페어링',
       pairInvalidCode: '페어링 코드는 6자리 숫자여야 합니다.',
       pairCodeRejected: '페어링 코드가 잘못되었거나 만료되었습니다.',
@@ -811,7 +867,16 @@
       queueClearConfirm: '전송 대기 큐를 비울까요? 아직 전송되지 않은 캡처는 사라집니다.',
       queueDelete: '삭제',
       queueDeleteTitle: '대기열에서 삭제: {title}',
-      queueAttempts: '시도 {count}회'
+      queueAttempts: '시도 {count}회',
+      openSidePanel: 'Trainer 학습 사이드 패널 열기',
+      openPanelOnClickLabel: '툴바 아이콘 클릭 시 사이드 패널 바로 열기',
+      importSiteCookies: '현재 사이트 로그인 쿠키 한 번에 가져오기',
+      importSiteCookiesBusy: '현재 사이트 로그인 쿠키를 동기화하는 중…',
+      importSiteCookiesDone: '{domain}의 로그인 쿠키 {count}개를 가져왔습니다',
+      importSiteCookiesEmpty: '이 사이트에 가져올 쿠키가 없습니다 (먼저 페이지에 로그인하세요)',
+      importSiteCookiesUnpaired: '사이트 쿠키를 가져오기 전에 Trainer에 연결하세요',
+      importSiteCookiesNoUrl: '쿠키를 가져오려면 열린 http/https 페이지로 이동하세요',
+      importSiteCookiesFailed: '로그인 쿠키 동기화 실패: {message}'
     },
     pt: {
       askPanelPageChanged: 'A página mudou. Confira a página atual e pergunte novamente.',
@@ -820,7 +885,7 @@
       connectHeading: 'Conectar ao Trainer',
       pairCodePlaceholder: 'Código de 6 dígitos',
       autoReconnectAction: 'Conectar automaticamente',
-      pairCodeHint: 'Nas Configurações do Trainer no VS Code, clique em Iniciar navegador adaptado ou Instalar extensão para conectar automaticamente sem código.',
+      pairCodeHint: 'Nas Configurações do Trainer no VS Code, clique em Preparar pasta e copiar caminho e carregue a extensão no navegador para conectar automaticamente sem código.',
       pairAction: 'Emparelhar',
       pairInvalidCode: 'O código de emparelhamento deve ter 6 dígitos.',
       pairCodeRejected: 'Esse código de emparelhamento está incorreto ou expirou.',
@@ -905,7 +970,16 @@
       queueClearConfirm: 'Limpar a fila de entrega? As capturas ainda não entregues serão perdidas.',
       queueDelete: 'Excluir',
       queueDeleteTitle: 'Remover da fila: {title}',
-      queueAttempts: 'Tentativas: {count}'
+      queueAttempts: 'Tentativas: {count}',
+      openSidePanel: 'Abrir painel lateral do Trainer',
+      openPanelOnClickLabel: 'Abrir painel lateral ao clicar no ícone',
+      importSiteCookies: 'Importar cookies de login deste site',
+      importSiteCookiesBusy: 'Importando cookies de login do site…',
+      importSiteCookiesDone: '{count} cookies de login importados de {domain}',
+      importSiteCookiesEmpty: 'Nenhum cookie encontrado neste site (faça login na página primeiro)',
+      importSiteCookiesUnpaired: 'Conecte o Trainer antes de importar cookies do site',
+      importSiteCookiesNoUrl: 'Mude para uma página http/https aberta para importar cookies',
+      importSiteCookiesFailed: 'Falha ao importar cookies de login: {message}'
     }
   };
 
@@ -2222,6 +2296,29 @@
     };
   }
 
+  async function importSiteCookies(baseUrl, credential, payload) {
+    const base = normalizeBaseUrl(baseUrl);
+    const token = String(credential || '').trim();
+    if (!base || !token) {
+      return { ok: false, status: 0, unauthorized: false, transportError: 'missing_auth', body: null };
+    }
+    const result = await requestJson({
+      baseUrl: base,
+      path: API.cookiesImport,
+      method: 'POST',
+      credential: token,
+      body: payload && typeof payload === 'object' ? payload : { cookies: [] },
+      timeoutMs: STATUS_TIMEOUT_MS
+    });
+    return {
+      ok: result.ok,
+      status: result.status,
+      unauthorized: result.status === 401 || result.status === 403,
+      transportError: result.transportError,
+      body: result.body || null
+    };
+  }
+
   async function loadAuth() {
     const stored = await chrome.storage.local.get({
       [STORAGE_KEYS.baseUrl]: '',
@@ -2512,6 +2609,7 @@
     sendCoachDraft,
     pollRelayNext,
     postRelayResult,
+    importSiteCookies,
     loadAuth,
     saveAuth,
     clearAuth,

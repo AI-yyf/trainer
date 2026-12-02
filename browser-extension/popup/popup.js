@@ -38,6 +38,9 @@ const elements = {
   pairFeedback: document.getElementById('pair-feedback'),
   revoke: document.getElementById('revoke'),
   openTrainer: document.getElementById('open-trainer'),
+  panelActionToggle: document.getElementById('panel-action-toggle'),
+  importCookies: document.getElementById('import-cookies'),
+  cookiesResult: document.getElementById('cookies-result'),
   notice: document.getElementById('notice'),
   close: document.getElementById('popup-close')
 };
@@ -141,11 +144,13 @@ function drawSuccessCheck() {
 function setFeedback(node, message, tone) {
   node.hidden = false;
   node.textContent = message || '';
-  node.classList.remove('feedback--error', 'feedback--warn');
+  node.classList.remove('feedback--error', 'feedback--warn', 'feedback--success');
   if (tone === 'error') {
     node.classList.add('feedback--error');
   } else if (tone === 'warn') {
     node.classList.add('feedback--warn');
+  } else if (tone === 'success') {
+    node.classList.add('feedback--success');
   }
   if (tone === 'error') {
     shake(node);
@@ -170,6 +175,9 @@ function renderState(state) {
   // state to render and no reason to block the primary action.
   revealCapturePanel();
   elements.revoke.hidden = !paired;
+  if (elements.panelActionToggle) {
+    elements.panelActionToggle.checked = Boolean(state && state.openPanelOnActionClick);
+  }
 
   // Trainer is running but has not authorised this browser extension yet.
   // Entering the pairing code once is the only thing the learner has to do;
@@ -231,6 +239,9 @@ async function renderTabLine() {
   };
   elements.pageLine.textContent = http ? title : t('captureNoUrl');
   elements.capturePage.disabled = !http;
+  if (elements.importCookies) {
+    elements.importCookies.disabled = !http;
+  }
 
   // Download is an additional action for sources that map to files/folders.
   const downloadable = http && TrainerCapture.supportsDownload(currentTab.kind);
@@ -291,6 +302,27 @@ async function downloadToProject() {
   }
   await refreshStateFromHost();
   await renderTabLine();
+}
+
+async function importCurrentSiteCookies() {
+  if (!elements.importCookies || !elements.cookiesResult) {
+    return;
+  }
+  elements.importCookies.disabled = true;
+  setFeedback(elements.cookiesResult, t('importSiteCookiesBusy'), '');
+  const result = await send({
+    type: 'trainer:import-site-cookies',
+    tabId: currentTab.id,
+    url: currentTab.url
+  });
+  const tone =
+    result && result.ok
+      ? 'success'
+      : result && result.status === 'empty'
+        ? 'warn'
+        : 'error';
+  setFeedback(elements.cookiesResult, (result && result.message) || '', tone);
+  elements.importCookies.disabled = !TrainerCapture.httpUrlOnly(currentTab.url);
 }
 
 async function disconnectAndRepair() {
@@ -400,14 +432,57 @@ if (elements.close) {
 }
 
 elements.openTrainer.addEventListener('click', () => {
-  // Opens the full conversation side panel. The previous "Ask Trainer" short
-  // form was removed; this click is the user gesture the panel API requires.
-  void send({ type: 'trainer:open-ask-panel' }).then((result) => {
+  // Opens the full conversation side panel synchronously on the user click tick
+  // so MV3 never drops transient user activation.
+  let openPromise = null;
+  if (
+    Number.isInteger(currentTab.id) &&
+    typeof chrome !== 'undefined' &&
+    chrome.sidePanel &&
+    typeof chrome.sidePanel.open === 'function'
+  ) {
+    try {
+      openPromise = chrome.sidePanel.open({ tabId: currentTab.id });
+    } catch (_error) {
+      openPromise = null;
+    }
+  }
+  void (async () => {
+    let alreadyOpened = false;
+    if (openPromise) {
+      try {
+        await openPromise;
+        alreadyOpened = true;
+      } catch (_error) {
+        alreadyOpened = false;
+      }
+    }
+    const result = await send({
+      type: 'trainer:open-ask-panel',
+      tabId: currentTab.id,
+      alreadyOpened
+    });
     if (result && result.ok === false) {
       setFeedback(elements.captureResult, result.message || '', 'error');
     }
-  });
+  })();
 });
+
+if (elements.panelActionToggle) {
+  elements.panelActionToggle.addEventListener('change', () => {
+    const enabled = Boolean(elements.panelActionToggle.checked);
+    void send({
+      type: 'trainer:set-panel-behavior',
+      openPanelOnActionClick: enabled
+    });
+  });
+}
+
+if (elements.importCookies) {
+  elements.importCookies.addEventListener('click', () => {
+    void importCurrentSiteCookies();
+  });
+}
 
 document.addEventListener('DOMContentLoaded', () => {
   void init();

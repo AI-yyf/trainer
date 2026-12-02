@@ -256,87 +256,179 @@ export function learningSurfaceAlignmentCopy(language: ComposerLanguage): {
   }
 }
 
+export interface BrowserCookieDomainView {
+  domain: string;
+  count: number;
+  updated_at?: string;
+}
+
+export interface BrowserCookieStatusView {
+  ok: boolean;
+  total_count: number;
+  domains: BrowserCookieDomainView[];
+  updated_at: string | null;
+}
+
 export function browserCaptureSettingsCopy(language: ComposerLanguage): {
   title: string;
+  extensionTitle: string;
   body: string;
-  launch: string;
   install: string;
-  open: string;
   hint: string;
+  cookiesTitle: string;
+  cookiesBody: string;
+  importCookies: string;
+  openLoginWindow: string;
+  openLoginWindowNote: string;
+  cookiesEmpty: string;
 } {
   switch (language) {
     case "zh-CN":
       return {
-        title: "浏览器伴随侧边栏与采集",
-        body: "在浏览器侧边栏直接复用完整的 Trainer 对话、学习计划、训练与网页/PDF 采集能力。支持 Chrome、Edge、Brave、Arc、Opera、Vivaldi 等 Chromium 浏览器。",
-        launch: "一键启动适配浏览器",
-        install: "安装到常用浏览器",
-        open: "打开扩展页",
-        hint: "点击“一键启动适配浏览器”可直接拉起预装好扩展的专属浏览器窗口；若安装到常用浏览器，只需在扩展页开启开发者模式并拖入自动打开的目录。单次握手凭据已自动预置，全程无需输入配对码。",
+        title: "浏览器侧边栏与网站登录态",
+        extensionTitle: "1. 安装浏览器侧边栏扩展",
+        body: "在浏览器侧边栏直接打开 Trainer 对话、采集网页/PDF，并在扩展弹窗中一键导入当前网站登录 Cookie。支持 Chrome、Edge、Brave、Arc、Opera、Vivaldi 等浏览器。",
+        install: "准备扩展目录并复制路径",
+        hint: "现代浏览器（Chrome 137+）禁用外部自动载入扩展。点击上方按钮会准备完整扩展目录（含 sidepanel）、复制路径并打开文件夹：请打开 chrome://extensions（或 edge://extensions）→ 开启右上角“开发者模式”→ 点击“加载已解压的扩展程序”并粘贴路径，加载后凭预置单次握手自动连接，无需配对码。",
+        cookiesTitle: "2. 网站登录态与 Cookie 一键导入",
+        cookiesBody: "需要读取登录态页面时，可从 JSON / cookies.txt 文件或剪贴板一键导入，也可在已安装的浏览器扩展弹窗中点击“一键导入当前网站登录 Cookie”。Cookie 仅保存在本机用户运行时状态（~/.trainer/runtime/，0o600 权限），绝不写入工作区。",
+        importCookies: "一键导入登录 Cookie",
+        openLoginWindow: "打开登录窗口",
+        openLoginWindowNote: "若不想手动导出 Cookie，可点击“打开登录窗口”启动独立持久化浏览器档案并直接登录目标网站。",
+        cookiesEmpty: "未导入 Cookie",
       };
     case "es-ES":
       return {
-        title: "Panel lateral y captura del navegador",
-        body: "Usa la barra lateral completa de Trainer (chat, plan, práctica y captura de páginas o PDF) directamente en Chrome, Edge, Brave, Arc, Opera o Vivaldi.",
-        launch: "Iniciar navegador adaptado",
-        install: "Instalar en tu navegador",
-        open: "Abrir página de extensiones",
-        hint: "«Iniciar navegador adaptado» abre una ventana con la extensión ya cargada; para tu perfil habitual, activa el modo desarrollador y arrastra la carpeta abierta. La conexión es automática y sin código.",
+        title: "Panel lateral del navegador e inicio de sesión",
+        extensionTitle: "1. Instalar la extensión del panel lateral",
+        body: "Usa el panel lateral completo de Trainer, captura páginas/PDF y sincroniza cookies del sitio con un clic en Chrome, Edge, Brave, Arc, Opera o Vivaldi.",
+        install: "Preparar carpeta y copiar ruta",
+        hint: "Los navegadores modernos (Chrome 137+) bloquean la carga automática externa. Al pulsar arriba se prepara la carpeta completa (incluyendo sidepanel/), se copia su ruta y se abre la carpeta: abre chrome://extensions, activa el modo desarrollador, pulsa «Cargar descomprimida» y pega la ruta; se conectará automáticamente sin código.",
+        cookiesTitle: "2. Sesión web e importación de cookies",
+        cookiesBody: "Para leer páginas con sesión iniciada, importa cookies desde un archivo (JSON / cookies.txt) o el portapapeles, o usa «Importar cookies de sesión del sitio» en el popup de la extensión. Se guardan solo en ~/.trainer/runtime/ (0o600), nunca en el proyecto.",
+        importCookies: "Importar cookies de sesión",
+        openLoginWindow: "Abrir ventana de acceso",
+        openLoginWindowNote: "Si prefieres iniciar sesión directamente en lugar de importar cookies, abre la ventana persistente del navegador de Trainer.",
+        cookiesEmpty: "Sin cookies importadas",
       };
     case "fr-FR":
       return {
-        title: "Panneau latéral et capture navigateur",
-        body: "Retrouvez toute la barre latérale Trainer (discussion, plan, entraînement et capture web/PDF) directement dans Chrome, Edge, Brave, Arc, Opera ou Vivaldi.",
-        launch: "Lancer le navigateur adapté",
-        install: "Installer dans le navigateur",
-        open: "Ouvrir la page des extensions",
-        hint: "« Lancer le navigateur adapté » ouvre une fenêtre avec l’extension préchargée ; pour votre profil habituel, activez le mode développeur et glissez le dossier ouvert. Connexion automatique sans code.",
+        title: "Panneau latéral du navigateur et connexion aux sites",
+        extensionTitle: "1. Installer l’extension du panneau latéral",
+        body: "Accédez au panneau latéral Trainer, capturez pages et PDF, et importez les cookies du site en un clic dans Chrome, Edge, Brave, Arc, Opera ou Vivaldi.",
+        install: "Préparer le dossier et copier le chemin",
+        hint: "Les navigateurs récents (Chrome 137+) désactivent le chargement automatique externe. Le bouton ci-dessus prépare le dossier complet (avec sidepanel/), copie son chemin et l’ouvre : allez sur chrome://extensions, activez le mode développeur, cliquez sur « Charger l’extension non empaquetée » et collez le chemin. Connexion automatique sans code.",
+        cookiesTitle: "2. Session web et import de cookies",
+        cookiesBody: "Pour lire des pages authentifiées, importez des cookies depuis un fichier (JSON / cookies.txt) ou le presse-papiers, ou cliquez sur « Importer les cookies de connexion du site » dans la fenêtre de l’extension. Stockage strictement local dans ~/.trainer/runtime/ (0o600), jamais dans le projet.",
+        importCookies: "Importer des cookies de connexion",
+        openLoginWindow: "Ouvrir la fenêtre de connexion",
+        openLoginWindowNote: "Vous préférez vous connecter directement ? Ouvrez le profil persistant du navigateur Trainer.",
+        cookiesEmpty: "Aucun cookie importé",
       };
     case "de-DE":
       return {
-        title: "Browser-Seitenleiste und Erfassung",
-        body: "Nutze die komplette Trainer-Seitenleiste (Chat, Lernplan, Training sowie Webseiten- und PDF-Erfassung) direkt in Chrome, Edge, Brave, Arc, Opera oder Vivaldi.",
-        launch: "Trainer-Browser starten",
-        install: "Im Browser installieren",
-        open: "Erweiterungsseite öffnen",
-        hint: "„Trainer-Browser starten“ öffnet sofort ein Fenster mit geladener Erweiterung; für dein Hauptprofil aktiviere den Entwicklermodus und ziehe den geöffneten Ordner hinein. Automatische Verbindung ohne Code.",
+        title: "Browser-Seitenleiste & Website-Anmeldung",
+        extensionTitle: "1. Seitenleisten-Erweiterung installieren",
+        body: "Nutze die Trainer-Seitenleiste, Seiten-/PDF-Erfassung und den 1-Klick-Cookie-Import direkt in Chrome, Edge, Brave, Arc, Opera oder Vivaldi.",
+        install: "Erweiterungsordner vorbereiten & Pfad kopieren",
+        hint: "Moderne Browser (Chrome 137+) sperren das automatische Laden von außen. Oben klicken bereitet den vollständigen Ordner (inkl. sidepanel/) vor, kopiert den Pfad und öffnet ihn: Öffne chrome://extensions, aktiviere den Entwicklermodus, wähle „Entpackte Erweiterung laden“ und füge den Pfad ein – die Verbindung erfolgt automatisch ohne Code.",
+        cookiesTitle: "2. Website-Login & Cookie-Import",
+        cookiesBody: "Importiere Login-Cookies aus Datei (JSON / cookies.txt) oder Zwischenablage oder nutze den Button im Erweiterungs-Popup. Cookies liegen geschützt unter ~/.trainer/runtime/ (0o600) und niemals im Workspace.",
+        importCookies: "Login-Cookies importieren",
+        openLoginWindow: "Anmeldefenster öffnen",
+        openLoginWindowNote: "Alternativ öffnet „Anmeldefenster öffnen“ das persistente Browser-Profil zum direkten Anmelden.",
+        cookiesEmpty: "Keine Cookies importiert",
       };
     case "ja-JP":
       return {
-        title: "ブラウザーサイドパネルと取り込み",
-        body: "Chrome、Edge、Brave、Arc、Opera、Vivaldi のサイドパネルで Trainer の対話・学習プラン・トレーニング・Web/PDF 取り込みをそのまま利用できます。",
-        launch: "専用ブラウザーを起動",
-        install: "通常ブラウザーに導入",
-        open: "拡張機能ページを開く",
-        hint: "「専用ブラウザーを起動」で拡張機能組み込み済みのウィンドウを即座に開けます。既存のブラウザーに導入する場合はデベロッパーモードをオンにして開いたフォルダーをドロップするだけです（コード不要で自動接続）。",
+        title: "ブラウザーサイドパネルとサイトログイン状態",
+        extensionTitle: "1. サイドパネル拡張機能をインストール",
+        body: "Chrome、Edge、Brave、Arc、Opera、Vivaldi で Trainer 学習サイドパネル、Web/PDF 取り込み、サイト Cookie のワンクリック同期を利用できます。",
+        install: "拡張機能フォルダーを準備してパスをコピー",
+        hint: "Chrome 137 以降では外部からの自動読み込みが無効化されています。上のボタンで sidepanel を含む拡張機能一式を準備し、パスをコピーしてフォルダーを開きます。chrome://extensions 等でデベロッパーモードをオンにし、「パッケージ化されていない拡張機能を読み込む」にパスを貼り付けてください。事前ハンドシェイクによりコード不要で自動接続されます。",
+        cookiesTitle: "2. サイトログイン状態と Cookie 一括取り込み",
+        cookiesBody: "ログインが必要なページを読むには、ファイル（JSON / cookies.txt）やクリップボードから Cookie を取り込むか、拡張機能ポップアップの「現在のサイトのログイン Cookie を一括取り込み」を実行します。Cookie は ~/.trainer/runtime/（0o600）のみに保存され、ワークスペースには書き込まれません。",
+        importCookies: "ログイン Cookie を一括取り込み",
+        openLoginWindow: "ログインウィンドウを開く",
+        openLoginWindowNote: "Cookie を書き出す代わりに、永続ブラウザープロファイルを開いて直接サインインすることもできます。",
+        cookiesEmpty: "Cookie 未取り込み",
       };
     case "ko-KR":
       return {
-        title: "브라우저 사이드 패널 및 캡처",
-        body: "Chrome, Edge, Brave, Arc, Opera, Vivaldi 사이드 패널에서 Trainer 대화, 학습 계획, 훈련, 웹/PDF 캡처를 그대로 사용합니다.",
-        launch: "전용 브라우저 실행",
-        install: "기존 브라우저에 설치",
-        open: "확장 프로그램 페이지 열기",
-        hint: "'전용 브라우저 실행'을 누르면 확장이 미리 로드된 브라우저가 바로 열립니다. 기존 프로필에 설치하려면 개발자 모드를 켜고 열린 폴더를 끌어놓으세요. 사전 핸드셰이크로 코드 없이 자동 연결됩니다.",
+        title: "브라우저 사이드 패널 및 사이트 로그인",
+        extensionTitle: "1. 브라우저 사이드 패널 확장 설치",
+        body: "Chrome, Edge, Brave, Arc, Opera, Vivaldi에서 Trainer 사이드 패널, 웹/PDF 캡처 및 사이트 쿠키 원클릭 동기화를 사용하세요.",
+        install: "확장 폴더 준비 및 경로 복사",
+        hint: "Chrome 137+ 등 최신 브라우저는 외부 자동 로드를 차단합니다. 위 버튼을 누르면 sidepanel 포함 확장 폴더를 준비하고 경로를 복사한 뒤 폴더를 엽니다. chrome://extensions에서 개발자 모드를 켜고 '압축해제된 확장 프로그램을 로드합니다'로 경로를 붙여넣으세요. 사전 핸드셰이크로 코드 없이 자동 연결됩니다.",
+        cookiesTitle: "2. 사이트 로그인 및 쿠키 한 번에 가져오기",
+        cookiesBody: "로그인이 필요한 문서를 읽으려면 JSON / cookies.txt 파일이나 클립보드에서 쿠키를 가져오거나, 브라우저 확장 팝업에서 '현재 사이트 로그인 쿠키 한 번에 가져오기'를 누르세요. 쿠키는 ~/.trainer/runtime/(0o600)에만 저장되며 작업 영역에는 저장되지 않습니다.",
+        importCookies: "로그인 쿠키 한 번에 가져오기",
+        openLoginWindow: "로그인 창 열기",
+        openLoginWindowNote: "쿠키를 내보내지 않고 영구 브라우저 프로필 창을 열어 직접 로그인할 수도 있습니다.",
+        cookiesEmpty: "가져온 쿠키 없음",
       };
     case "pt-BR":
       return {
-        title: "Painel lateral e captura no navegador",
-        body: "Use toda a barra lateral do Trainer (chat, plano, prática e captura de páginas/PDF) diretamente no Chrome, Edge, Brave, Arc, Opera ou Vivaldi.",
-        launch: "Iniciar navegador adaptado",
-        install: "Instalar no navegador",
-        open: "Abrir página de extensões",
-        hint: "“Iniciar navegador adaptado” abre uma janela já com a extensão carregada; no seu perfil habitual, ative o modo desenvolvedor e arraste a pasta aberta. Conexão automática e sem código.",
+        title: "Painel lateral do navegador e sessão em sites",
+        extensionTitle: "1. Instalar extensão do painel lateral",
+        body: "Use o painel lateral do Trainer, captura de páginas/PDF e importação de cookies em 1 clique no Chrome, Edge, Brave, Arc, Opera ou Vivaldi.",
+        install: "Preparar pasta e copiar caminho",
+        hint: "Navegadores modernos (Chrome 137+) bloqueiam o carregamento automático externo. Clicar acima prepara a pasta completa (com sidepanel/), copia o caminho e abre a pasta: acesse chrome://extensions, ative o modo desenvolvedor, clique em “Carregar sem compactação” e cole o caminho. Conexão automática sem código.",
+        cookiesTitle: "2. Sessão em sites e importação de cookies",
+        cookiesBody: "Para ler páginas autenticadas, importe cookies de um arquivo (JSON / cookies.txt) ou da área de transferência, ou use o botão no popup da extensão. Os cookies ficam somente em ~/.trainer/runtime/ (0o600), nunca no projeto.",
+        importCookies: "Importar cookies de login",
+        openLoginWindow: "Abrir janela de login",
+        openLoginWindowNote: "Se preferir entrar diretamente em vez de importar cookies, abra a janela persistente do perfil do navegador.",
+        cookiesEmpty: "Nenhum cookie importado",
       };
     default:
       return {
-        title: "Browser side panel and capture",
-        body: "Use the full Trainer sidebar — chat, learning plan, practice, and web/PDF capture — directly inside Chrome, Edge, Brave, Arc, Opera, or Vivaldi.",
-        launch: "Launch Trainer browser",
-        install: "Install to browser",
-        open: "Open extensions page",
-        hint: "Click “Launch Trainer browser” to open a ready-to-use browser window with the extension pre-loaded, or install once to your regular profile via Developer mode. A pre-seeded handshake connects automatically with zero pairing code.",
+        title: "Browser Side Panel & Site Sign-In",
+        extensionTitle: "1. Install Browser Side Panel Extension",
+        body: "Use the full Trainer side panel, web/PDF capture, and 1-click site cookie sync in Chrome, Edge, Brave, Arc, Opera, or Vivaldi.",
+        install: "Prepare Extension Folder & Copy Path",
+        hint: "Modern browsers (Chrome 137+) disable external automatic unpacked loading. Clicking above prepares the complete extension folder (with sidepanel/), copies its path, and opens the folder: open chrome://extensions (or edge://extensions), enable Developer mode, click Load unpacked, and paste the path — it connects automatically via a pre-seeded handshake.",
+        cookiesTitle: "2. Site Sign-In & 1-Click Login Cookies",
+        cookiesBody: "To read authenticated pages, import login cookies from a file (JSON / cookies.txt) or clipboard, or click “Import Current Site Login Cookies” in the browser extension popup. Cookies stay in owner-only runtime state (~/.trainer/runtime/, 0o600), never inside your workspace.",
+        importCookies: "Import Login Cookies",
+        openLoginWindow: "Open Login Window",
+        openLoginWindowNote: "Prefer signing in directly instead of importing cookies? Click “Open Login Window” to open Trainer's persistent browser profile.",
+        cookiesEmpty: "No cookies imported",
       };
+  }
+}
+
+export function formatBrowserCookieStatusSummary(
+  language: ComposerLanguage,
+  status: BrowserCookieStatusView | null | undefined,
+): string {
+  const total = status?.total_count ?? 0;
+  const domains = Array.isArray(status?.domains) ? status.domains : [];
+  if (!total || domains.length === 0) {
+    return browserCaptureSettingsCopy(language).cookiesEmpty;
+  }
+  const preview = domains
+    .slice(0, 3)
+    .map((item) => `${item.domain} (${item.count})`)
+    .join(", ");
+  const overflow = domains.length > 3 ? ` +${domains.length - 3}` : "";
+  switch (language) {
+    case "zh-CN":
+      return `已同步 ${total} 条 Cookie（${domains.length} 个域名：${preview}${overflow}）`;
+    case "es-ES":
+      return `${total} cookies sincronizadas (${domains.length} dominio(s): ${preview}${overflow})`;
+    case "fr-FR":
+      return `${total} cookies synchronisés (${domains.length} domaine(s) : ${preview}${overflow})`;
+    case "de-DE":
+      return `${total} Cookies synchronisiert (${domains.length} Domain(s): ${preview}${overflow})`;
+    case "ja-JP":
+      return `${total} 件の Cookie を同期済み（${domains.length} ドメイン: ${preview}${overflow}）`;
+    case "ko-KR":
+      return `쿠키 ${total}개 동기화됨 (${domains.length}개 도메인: ${preview}${overflow})`;
+    case "pt-BR":
+      return `${total} cookies sincronizados (${domains.length} domínio(s): ${preview}${overflow})`;
+    default:
+      return `${total} cookies synced (${domains.length} domain(s): ${preview}${overflow})`;
   }
 }
 
