@@ -674,6 +674,152 @@ function scheduleComposerDraftPersist(getLayout: () => PersistedWorkbenchState):
   composerDraftPersistTimer = window.setTimeout(flushComposerDraftPersist, COMPOSER_DRAFT_PERSIST_DEBOUNCE_MS);
 }
 
+function isTerminalAgentActivityStatus(status: TrainerToolActivity["status"]): boolean {
+  return status === "succeeded" || status === "failed" || status === "skipped";
+}
+
+function hasNonEmptyActivityArgs(args: Record<string, unknown> | undefined): boolean {
+  return Boolean(args && typeof args === "object" && !Array.isArray(args) && Object.keys(args).length > 0);
+}
+
+function hasNonEmptyActivityResult(result: unknown): boolean {
+  if (result === undefined || result === null) {
+    return false;
+  }
+  if (typeof result === "string") {
+    return result.trim().length > 0;
+  }
+  if (Array.isArray(result)) {
+    return result.length > 0;
+  }
+  if (typeof result === "object") {
+    return Object.keys(result as Record<string, unknown>).length > 0;
+  }
+  return true;
+}
+
+/**
+ * Merge live tool activity timelines by `id` without losing terminal tool
+ * outcomes or non-empty arguments/results when a lagging host `state/patch`
+ * or `bootstrap` overlaps with live SSE frames.
+ */
+export function mergeAgentActivities(
+  current: readonly TrainerToolActivity[] | undefined,
+  incoming: readonly TrainerToolActivity[] | undefined,
+): TrainerToolActivity[] {
+  const result: TrainerToolActivity[] = [];
+  const indexById = new Map<string, number>();
+
+  for (const item of current ?? []) {
+    if (!item?.id) continue;
+    const existingIdx = indexById.get(item.id);
+    if (existingIdx !== undefined) {
+      result[existingIdx] = { ...item };
+    } else {
+      indexById.set(item.id, result.length);
+      result.push({ ...item });
+    }
+  }
+
+  for (const inc of incoming ?? []) {
+    if (!inc?.id) continue;
+    const existingIdx = indexById.get(inc.id);
+    if (existingIdx === undefined) {
+      indexById.set(inc.id, result.length);
+      result.push({ ...inc });
+      continue;
+    }
+    const cur = result[existingIdx];
+    const curTerminal = isTerminalAgentActivityStatus(cur.status);
+    const incTerminal = isTerminalAgentActivityStatus(inc.status);
+    let status: TrainerToolActivity["status"] = cur.status;
+    if (curTerminal && !incTerminal) {
+      status = cur.status;
+    } else if (!curTerminal && incTerminal) {
+      status = inc.status;
+    } else if (curTerminal && incTerminal) {
+      status =
+        !hasNonEmptyActivityResult(cur.result) && hasNonEmptyActivityResult(inc.result)
+          ? inc.status
+          : cur.status;
+    }
+    const mergedArgs =
+      hasNonEmptyActivityArgs(cur.args) && hasNonEmptyActivityArgs(inc.args)
+        ? { ...inc.args, ...cur.args }
+        : hasNonEmptyActivityArgs(cur.args)
+          ? cur.args
+          : hasNonEmptyActivityArgs(inc.args)
+            ? inc.args
+            : (cur.args ?? inc.args);
+    const mergedResult =
+      status === inc.status && hasNonEmptyActivityResult(inc.result)
+        ? inc.result
+        : hasNonEmptyActivityResult(cur.result)
+          ? cur.result
+          : hasNonEmptyActivityResult(inc.result)
+            ? inc.result
+            : (cur.result ?? inc.result);
+    const mergedStep =
+      typeof cur.step === "number" && typeof inc.step === "number"
+        ? Math.max(cur.step, inc.step)
+        : (cur.step ?? inc.step);
+    result[existingIdx] = {
+      id: cur.id,
+      name: cur.name?.trim() ? cur.name : inc.name,
+      status,
+      ...(mergedArgs !== undefined ? { args: mergedArgs } : {}),
+      ...(mergedResult !== undefined ? { result: mergedResult } : {}),
+      ...(mergedStep !== undefined ? { step: mergedStep } : {}),
+    };
+  }
+
+  return result;
+}
+
+function mergeLiveStreamingStates(
+  current: StreamingState,
+  incoming: StreamingState,
+  retainedMemoryUpdates: Pick<
+    StreamingState,
+    "latestMemoryUpdates" | "latestMemoryUpdatesMessageId"
+  >,
+): StreamingState {
+  const currentDuration = current.reasoningDurationMs;
+  const incomingDuration = incoming.reasoningDurationMs;
+  const mergedDuration =
+    typeof currentDuration === "number" && typeof incomingDuration === "number"
+      ? Math.max(currentDuration, incomingDuration)
+      : (currentDuration ?? incomingDuration);
+  const mergedStep =
+    typeof current.agentStep === "number" && typeof incoming.agentStep === "number"
+      ? Math.max(current.agentStep, incoming.agentStep)
+      : (current.agentStep ?? incoming.agentStep);
+  const mergedStageKind =
+    current.liveStageKind && current.liveStageKind !== "think"
+      ? current.liveStageKind
+      : (incoming.liveStageKind ?? current.liveStageKind);
+  return {
+    ...incoming,
+    streamedContent:
+      current.streamedContent.length >= incoming.streamedContent.length
+        ? current.streamedContent
+        : incoming.streamedContent,
+    streamedReasoning:
+      current.streamedReasoning.length >= incoming.streamedReasoning.length
+        ? current.streamedReasoning
+        : incoming.streamedReasoning,
+    reasoningStartedAt: current.reasoningStartedAt ?? incoming.reasoningStartedAt,
+    reasoningDurationMs: mergedDuration,
+    agentActivity: mergeAgentActivities(current.agentActivity, incoming.agentActivity),
+    agentStep: mergedStep,
+    liveStageKind: mergedStageKind,
+    pendingVisibleContent: current.pendingVisibleContent,
+    hasRejectedVisibleContent: current.hasRejectedVisibleContent,
+    completionAppliedMessageId: current.completionAppliedMessageId,
+    ...retainedMemoryUpdates,
+  };
+}
+
 function normalizeWorkbenchStreamingState(value: unknown): StreamingState {
   const base = normalizeTrainerStreamingState(value);
   const record =
@@ -686,6 +832,11 @@ function normalizeWorkbenchStreamingState(value: unknown): StreamingState {
       : typeof record?.streamed_reasoning === "string"
         ? record.streamed_reasoning
         : "";
+  const rawStartedAt = record?.reasoningStartedAt ?? record?.reasoning_started_at;
+  const reasoningStartedAt =
+    typeof rawStartedAt === "number" && Number.isFinite(rawStartedAt) && rawStartedAt > 0
+      ? Math.round(rawStartedAt)
+      : base.reasoningStartedAt;
   const rawDuration = record?.reasoningDurationMs ?? record?.reasoning_duration_ms;
   const reasoningDurationMs =
     typeof rawDuration === "number" && Number.isFinite(rawDuration) && rawDuration >= 0
@@ -694,7 +845,7 @@ function normalizeWorkbenchStreamingState(value: unknown): StreamingState {
   return {
     ...base,
     streamedReasoning: rawReasoning,
-    reasoningStartedAt: undefined,
+    reasoningStartedAt,
     reasoningDurationMs,
     latestMemoryUpdates: undefined,
     latestMemoryUpdatesMessageId: undefined,
@@ -1693,23 +1844,31 @@ export const useWorkbenchState = create<WorkbenchStore>((set, get) => ({
             })
           : nextData;
         const incomingStreaming = normalizeWorkbenchStreamingState(resolvedData.streamingState);
-        const scopeOrGenerationChanged =
+        const bootstrapWorkspaceChanged =
           runtimeDataChanged ||
+          workspaceIdentityChanged(effectiveWorkspaceId, previousWorkspaceId) ||
           Boolean(
             versionedState &&
-              (versionedState.generation !== state.syncCursor.generation ||
-                versionedState.sessionId !== state.syncCursor.sessionId ||
-                versionedState.workspaceId !== state.syncCursor.workspaceId),
+              state.syncCursor.workspaceId &&
+              versionedState.workspaceId !== state.syncCursor.workspaceId,
           );
+        const bootstrapSessionChanged = Boolean(
+          versionedState &&
+            state.syncCursor.sessionId &&
+            versionedState.sessionId !== state.syncCursor.sessionId,
+        );
+        // Never wipe live streaming state on a same-workspace, same-session
+        // generation bump; only an actual workspace/session scope switch resets it.
+        const streamScopeChanged = bootstrapWorkspaceChanged || bootstrapSessionChanged;
         const preserveOptimisticStream = Boolean(
-          !scopeOrGenerationChanged &&
+          !streamScopeChanged &&
           state.streaming.isStreaming &&
           !state.streaming.streamMessageId &&
           !incomingStreaming.isStreaming &&
           resolvedData.conversation.length <= state.data.conversation.length,
         );
         const preserveLiveStream = Boolean(
-          !scopeOrGenerationChanged &&
+          !streamScopeChanged &&
           state.streaming.isStreaming &&
           state.streaming.streamMessageId &&
           (
@@ -1720,7 +1879,7 @@ export const useWorkbenchState = create<WorkbenchStore>((set, get) => ({
               incomingStreaming.streamMessageId === state.streaming.streamMessageId)
           ),
         );
-        const retainedMemoryUpdates = !scopeOrGenerationChanged
+        const retainedMemoryUpdates = !streamScopeChanged
           ? {
               latestMemoryUpdates: state.streaming.latestMemoryUpdates,
               latestMemoryUpdatesMessageId: state.streaming.latestMemoryUpdatesMessageId,
@@ -1730,37 +1889,16 @@ export const useWorkbenchState = create<WorkbenchStore>((set, get) => ({
           ? state.streaming
           : preserveLiveStream
             ? incomingStreaming.isStreaming
-              ? {
-                  ...incomingStreaming,
-                  streamedContent:
-                    state.streaming.streamedContent.length >= incomingStreaming.streamedContent.length
-                      ? state.streaming.streamedContent
-                      : incomingStreaming.streamedContent,
-                  streamedReasoning:
-                    state.streaming.streamedReasoning.length >= incomingStreaming.streamedReasoning.length
-                      ? state.streaming.streamedReasoning
-                      : incomingStreaming.streamedReasoning,
-                  reasoningStartedAt: state.streaming.reasoningStartedAt,
-                  reasoningDurationMs:
-                    state.streaming.reasoningDurationMs ?? incomingStreaming.reasoningDurationMs,
-                  agentActivity:
-                    state.streaming.agentActivity.length >= incomingStreaming.agentActivity.length
-                      ? state.streaming.agentActivity
-                      : incomingStreaming.agentActivity,
-                  agentStep:
-                    Math.max(state.streaming.agentStep ?? 0, incomingStreaming.agentStep ?? 0) ||
-                    incomingStreaming.agentStep,
-                  liveStageKind: state.streaming.liveStageKind ?? incomingStreaming.liveStageKind,
-                  pendingVisibleContent: state.streaming.pendingVisibleContent,
-                  hasRejectedVisibleContent: state.streaming.hasRejectedVisibleContent,
-                  completionAppliedMessageId: state.streaming.completionAppliedMessageId,
-                  ...retainedMemoryUpdates,
-                }
+              ? mergeLiveStreamingStates(state.streaming, incomingStreaming, retainedMemoryUpdates)
               : state.streaming
-            : {
-                ...incomingStreaming,
-                ...retainedMemoryUpdates,
-              };
+            : !streamScopeChanged &&
+                state.streaming.streamMessageId &&
+                incomingStreaming.streamMessageId === state.streaming.streamMessageId
+              ? mergeLiveStreamingStates(state.streaming, incomingStreaming, retainedMemoryUpdates)
+              : {
+                  ...incomingStreaming,
+                  ...retainedMemoryUpdates,
+                };
         return {
           data: resolvedData,
           layout: nextLayout,
@@ -1827,15 +1965,23 @@ export const useWorkbenchState = create<WorkbenchStore>((set, get) => ({
           message.payload.streamingState !== undefined
             ? normalizeWorkbenchStreamingState(message.payload.streamingState)
             : undefined;
-        const scopeOrGenerationChanged =
+        const patchWorkspaceChanged =
           workspaceChanged ||
           Boolean(
             versionedState &&
-              (versionedState.generation !== state.syncCursor.generation ||
-                versionedState.sessionId !== state.syncCursor.sessionId),
+              state.syncCursor.workspaceId &&
+              versionedState.workspaceId !== state.syncCursor.workspaceId,
           );
+        const patchSessionChanged = Boolean(
+          versionedState &&
+            state.syncCursor.sessionId &&
+            versionedState.sessionId !== state.syncCursor.sessionId,
+        );
+        // Never wipe live streaming state just because generation bumped on the
+        // same workspaceId and same sessionId.
+        const streamScopeChanged = patchWorkspaceChanged || patchSessionChanged;
         const preserveOptimisticStream = Boolean(
-          !scopeOrGenerationChanged &&
+          !streamScopeChanged &&
           state.streaming.isStreaming &&
           !state.streaming.streamMessageId &&
           incomingStreaming &&
@@ -1843,7 +1989,7 @@ export const useWorkbenchState = create<WorkbenchStore>((set, get) => ({
           nextData.conversation.length <= state.data.conversation.length,
         );
         const preserveLiveStream = Boolean(
-          !scopeOrGenerationChanged &&
+          !streamScopeChanged &&
           state.streaming.isStreaming &&
           state.streaming.streamMessageId &&
           incomingStreaming &&
@@ -1856,7 +2002,7 @@ export const useWorkbenchState = create<WorkbenchStore>((set, get) => ({
           ),
         );
         const preserveCancelledPartial = Boolean(
-          !scopeOrGenerationChanged &&
+          !streamScopeChanged &&
           !state.streaming.isStreaming &&
           state.streaming.completionStopReason === "cancelled" &&
           state.streaming.streamedContent &&
@@ -1866,44 +2012,19 @@ export const useWorkbenchState = create<WorkbenchStore>((set, get) => ({
           incomingStreaming.streamMessageId === state.streaming.streamMessageId &&
           incomingStreaming.streamedContent.length < state.streaming.streamedContent.length,
         );
-        const retainedMemoryUpdates = !scopeOrGenerationChanged
+        const retainedMemoryUpdates = !streamScopeChanged
           ? {
               latestMemoryUpdates: state.streaming.latestMemoryUpdates,
               latestMemoryUpdatesMessageId: state.streaming.latestMemoryUpdatesMessageId,
             }
           : {};
-        const nextStreaming: StreamingState = workspaceChanged
+        const nextStreaming: StreamingState = patchWorkspaceChanged
           ? freshStreamingState()
           : preserveOptimisticStream
             ? state.streaming
             : preserveLiveStream && incomingStreaming
               ? incomingStreaming.isStreaming
-                ? {
-                    ...incomingStreaming,
-                    streamedContent:
-                      state.streaming.streamedContent.length >= incomingStreaming.streamedContent.length
-                        ? state.streaming.streamedContent
-                        : incomingStreaming.streamedContent,
-                    streamedReasoning:
-                      state.streaming.streamedReasoning.length >= incomingStreaming.streamedReasoning.length
-                        ? state.streaming.streamedReasoning
-                        : incomingStreaming.streamedReasoning,
-                    reasoningStartedAt: state.streaming.reasoningStartedAt,
-                    reasoningDurationMs:
-                      state.streaming.reasoningDurationMs ?? incomingStreaming.reasoningDurationMs,
-                    agentActivity:
-                      state.streaming.agentActivity.length >= incomingStreaming.agentActivity.length
-                        ? state.streaming.agentActivity
-                        : incomingStreaming.agentActivity,
-                    agentStep:
-                      Math.max(state.streaming.agentStep ?? 0, incomingStreaming.agentStep ?? 0) ||
-                      incomingStreaming.agentStep,
-                    liveStageKind: state.streaming.liveStageKind ?? incomingStreaming.liveStageKind,
-                    pendingVisibleContent: state.streaming.pendingVisibleContent,
-                    hasRejectedVisibleContent: state.streaming.hasRejectedVisibleContent,
-                    completionAppliedMessageId: state.streaming.completionAppliedMessageId,
-                    ...retainedMemoryUpdates,
-                  }
+                ? mergeLiveStreamingStates(state.streaming, incomingStreaming, retainedMemoryUpdates)
                 : state.streaming
               : preserveCancelledPartial && incomingStreaming
                 ? {
@@ -1914,11 +2035,15 @@ export const useWorkbenchState = create<WorkbenchStore>((set, get) => ({
                     ...retainedMemoryUpdates,
                   }
                 : incomingStreaming
-                  ? {
-                      ...incomingStreaming,
-                      ...retainedMemoryUpdates,
-                    }
-                  : scopeOrGenerationChanged
+                  ? !streamScopeChanged &&
+                    state.streaming.streamMessageId &&
+                    incomingStreaming.streamMessageId === state.streaming.streamMessageId
+                    ? mergeLiveStreamingStates(state.streaming, incomingStreaming, retainedMemoryUpdates)
+                    : {
+                        ...incomingStreaming,
+                        ...retainedMemoryUpdates,
+                      }
+                  : streamScopeChanged
                     ? freshStreamingState()
                     : state.streaming;
         const patchedStageMaterials = message.payload.stageMaterials;
@@ -1974,6 +2099,20 @@ export const useWorkbenchState = create<WorkbenchStore>((set, get) => ({
         ) {
           return {};
         }
+        // If an optimistic stream already adopted this messageId via an early
+        // stream/reasoning or stream/stage event, preserve the buffered progress.
+        if (
+          state.streaming.isStreaming &&
+          state.streaming.streamMessageId === message.payload.messageId
+        ) {
+          return {
+            streaming: {
+              ...state.streaming,
+              reliabilityPhase: state.streaming.reliabilityPhase ?? "pending",
+            },
+            ...operationBannerState(undefined),
+          };
+        }
         return {
           streaming: {
             ...freshStreamingState(),
@@ -2006,13 +2145,16 @@ export const useWorkbenchState = create<WorkbenchStore>((set, get) => ({
         const now = Date.now();
         const startedAt = state.streaming.reasoningStartedAt ?? now;
         const explicitDurationMs = asNonNegativeInt(payload.durationMs ?? payload.duration_ms);
+        const adoptedMessageId =
+          state.streaming.streamMessageId ?? (messageId?.trim() ? messageId : undefined);
         return {
           streaming: {
             ...state.streaming,
+            ...(adoptedMessageId ? { streamMessageId: adoptedMessageId } : {}),
             streamedReasoning: (state.streaming.streamedReasoning ?? "") + rawDelta,
             reasoningStartedAt: startedAt,
             reasoningDurationMs: explicitDurationMs ?? Math.max(0, now - startedAt),
-            liveStageKind: state.streaming.liveStageKind ?? "reason",
+            liveStageKind: "reason",
           },
         };
       }
@@ -2021,6 +2163,9 @@ export const useWorkbenchState = create<WorkbenchStore>((set, get) => ({
         if (!isCurrentStreamEvent(state.streaming, message.payload.messageId)) {
           return {};
         }
+        const adoptedMessageId =
+          state.streaming.streamMessageId ??
+          (message.payload.messageId?.trim() ? message.payload.messageId : undefined);
         const hadVisibleBody = state.streaming.streamedContent.trim().length > 0;
         const safeContent = appendSafeStreamContent(state.streaming, message.payload.chunk);
         const nowHasVisibleBody = safeContent.streamedContent.trim().length > 0;
@@ -2040,6 +2185,7 @@ export const useWorkbenchState = create<WorkbenchStore>((set, get) => ({
         return {
           streaming: {
             ...state.streaming,
+            ...(adoptedMessageId ? { streamMessageId: adoptedMessageId } : {}),
             ...safeContent,
             reasoningDurationMs: settledReasoningDurationMs,
             streamError: recoveryMessage ?? state.streaming.streamError,
@@ -2054,25 +2200,31 @@ export const useWorkbenchState = create<WorkbenchStore>((set, get) => ({
         if (!isCurrentStreamEvent(state.streaming, message.payload.messageId)) {
           return {};
         }
+        const adoptedMessageId =
+          state.streaming.streamMessageId ??
+          (message.payload.messageId?.trim() ? message.payload.messageId : undefined);
         const safeToolName =
           sanitizeVisibleText(message.payload.name).trim() ||
           appUiCopy(state.layout.composerLanguage, "工具操作");
+        const safeArgs =
+          message.payload.arguments &&
+          typeof message.payload.arguments === "object" &&
+          !Array.isArray(message.payload.arguments)
+            ? sanitizeVisibleData(message.payload.arguments as Record<string, unknown>)
+            : undefined;
         const next = upsertTrainerToolActivity(state.streaming.agentActivity, {
           id: message.payload.id,
           name: safeToolName,
           status: "running",
-          args:
-            message.payload.arguments &&
-            typeof message.payload.arguments === "object" &&
-            !Array.isArray(message.payload.arguments)
-              ? sanitizeVisibleData(message.payload.arguments as Record<string, unknown>)
-              : undefined,
+          args: safeArgs,
           step: message.payload.step,
         });
         return {
           streaming: {
             ...state.streaming,
+            ...(adoptedMessageId ? { streamMessageId: adoptedMessageId } : {}),
             agentActivity: next,
+            liveStageKind: trainerStageKindForTool(safeToolName, safeArgs),
           },
         };
       }
@@ -2081,6 +2233,9 @@ export const useWorkbenchState = create<WorkbenchStore>((set, get) => ({
         if (!isCurrentStreamEvent(state.streaming, message.payload.messageId)) {
           return {};
         }
+        const adoptedMessageId =
+          state.streaming.streamMessageId ??
+          (message.payload.messageId?.trim() ? message.payload.messageId : undefined);
         const safeToolName =
           sanitizeVisibleText(message.payload.name).trim() ||
           appUiCopy(state.layout.composerLanguage, "工具操作");
@@ -2099,6 +2254,7 @@ export const useWorkbenchState = create<WorkbenchStore>((set, get) => ({
         return {
           streaming: {
             ...state.streaming,
+            ...(adoptedMessageId ? { streamMessageId: adoptedMessageId } : {}),
             agentActivity: next,
           },
         };
@@ -2108,9 +2264,13 @@ export const useWorkbenchState = create<WorkbenchStore>((set, get) => ({
         if (!isCurrentStreamEvent(state.streaming, message.payload.messageId)) {
           return {};
         }
+        const adoptedMessageId =
+          state.streaming.streamMessageId ??
+          (message.payload.messageId?.trim() ? message.payload.messageId : undefined);
         return {
           streaming: {
             ...state.streaming,
+            ...(adoptedMessageId ? { streamMessageId: adoptedMessageId } : {}),
             agentStep: message.payload.index,
           },
         };
@@ -2120,12 +2280,16 @@ export const useWorkbenchState = create<WorkbenchStore>((set, get) => ({
         if (!isCurrentStreamEvent(state.streaming, message.payload.messageId)) {
           return {};
         }
+        const adoptedMessageId =
+          state.streaming.streamMessageId ??
+          (message.payload.messageId?.trim() ? message.payload.messageId : undefined);
         const liveStageKind = message.payload.toolName
           ? trainerStageKindForTool(message.payload.toolName)
           : (message.payload.kind ?? state.streaming.liveStageKind);
         return {
           streaming: {
             ...state.streaming,
+            ...(adoptedMessageId ? { streamMessageId: adoptedMessageId } : {}),
             liveStageKind,
             ...(message.payload.agentic ? { agentic: true } : {}),
           },

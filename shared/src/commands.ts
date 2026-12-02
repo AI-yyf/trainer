@@ -43,6 +43,7 @@ export const trainerCommands = {
   installBrowserCaptureForBrowser: "trainer.browserCapture.installForBrowser",
   openBrowserExtensionsPage: "trainer.browserCapture.openExtensionsPage",
   showBrowserPairingCode: "trainer.browserCapture.pairingCode",
+  openBrowserLoginProfile: "trainer.browser.openLoginProfile",
   coachDebugLoop: "trainer.coach.debugLoop",
   coachFunctionContract: "trainer.coach.functionContract",
   coachConceptMastery: "trainer.coach.conceptMastery",
@@ -450,6 +451,13 @@ export const trainerCommandCatalog: TrainerCommandCatalogItem[] = [
     section: "Resources",
     detail: "Fetch a web page or document URL and file it into the library as readable, searchable material.",
     keywords: ["capture", "url", "web", "snapshot", "import", "resource"],
+  },
+  {
+    id: trainerCommands.openBrowserLoginProfile,
+    title: "Open built-in browser to sign in",
+    section: "Resources",
+    detail: "Launch the persistent Trainer browser profile so sites you sign into stay available for web research and capture.",
+    keywords: ["browser", "login", "sign in", "profile", "cookies", "web"],
   },
   {
     id: trainerCommands.organizeResource,

@@ -311,6 +311,10 @@
         "title": "Trainer: Revoke Browser Pairing"
       },
       {
+        "command": "trainer.browser.openLoginProfile",
+        "title": "Trainer: Open Built-in Browser to Sign In"
+      },
+      {
         "command": "trainer.library.folders.list",
         "title": "Trainer: List Library Folders"
       },
@@ -646,6 +650,10 @@
         },
         {
           "command": "trainer.browserCapture.revokePairing",
+          "when": "false"
+        },
+        {
+          "command": "trainer.browser.openLoginProfile",
           "when": "false"
         },
         {

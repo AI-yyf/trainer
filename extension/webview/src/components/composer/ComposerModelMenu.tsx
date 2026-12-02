@@ -1,10 +1,13 @@
 import { trainerCommands } from "../../../../../shared/src/commands";
 import { filterProviderModelOptions } from "../../../../../shared/src/providerModelPolicy";
-import { normalizeProviderProtocol } from "../../../../../shared/src/providerProtocols";
 import { providerBaseUrlIsLocalService } from "../../../../../shared/src/providerStatus";
 import {
+  buildThinkingConfigForPreset,
   classifyProviderThinkingSupport,
+  resolveThinkingPreset,
   thinkingProtocolSupportsWire,
+  thinkingProtocolUsesBudget,
+  type ProviderThinkingConfig,
 } from "../../../../../shared/src/providerThinking";
 import {
   formatCompactTokenLimit,
@@ -12,7 +15,6 @@ import {
 } from "../../../../../shared/src/smartTokenBudget";
 import type {
   ComposerThinkingConfig,
-  ComposerThinkingEffort,
   ComposerThinkingPreset,
 } from "../../app/useComposerProviderController";
 import { useWorkbenchState } from "../../app/useWorkbenchState";
@@ -22,6 +24,7 @@ import type { Copy } from "../../lib/i18n/copyTypes";
 import { THINKING_INTENSITY_COPY } from "../../lib/i18n/segments/coachInlineText";
 import type { ComposerLanguage,ProviderConfigView } from "../../lib/types";
 import { inVsCodeWebview, postMessage } from "../../lib/vscode";
+import { ThinkingIntensitySlider } from "../common/ThinkingIntensitySlider";
 import {
   CheckMarkIcon,
   EyeIcon,
@@ -30,110 +33,6 @@ import {
   TerminalIcon,
 } from "../icons";
 import { ComposerIconButton } from "./ComposerIconButton";
-
-const THINKING_PRESET_ORDER: readonly ComposerThinkingPreset[] = [
-  "auto",
-  "disabled",
-  "low",
-  "medium",
-  "high",
-  "xhigh",
-];
-
-const EFFORT_BUDGET_TOKENS: Readonly<Record<ComposerThinkingEffort, number>> = {
-  low: 2048,
-  medium: 8192,
-  high: 24576,
-  xhigh: 49152,
-};
-
-function protocolUsesBudget(protocol?: string): boolean {
-  const normalized = normalizeProviderProtocol(protocol);
-  return normalized === "anthropic_messages" || normalized === "gemini_generate_content";
-}
-
-function budgetForEffort(effort: ComposerThinkingEffort, budgetMax?: number): number {
-  const target = EFFORT_BUDGET_TOKENS[effort];
-  if (typeof budgetMax === "number" && Number.isFinite(budgetMax) && budgetMax > 0) {
-    return Math.min(target, Math.floor(budgetMax));
-  }
-  return target;
-}
-
-function formatCompactBudget(tokens: number): string {
-  if (tokens >= 1024) {
-    return `${Math.round(tokens / 1024)}k`;
-  }
-  return String(tokens);
-}
-
-function resolveActiveThinkingPreset(
-  rawConfig: unknown,
-  budgetMax?: number,
-): ComposerThinkingPreset {
-  if (!rawConfig || typeof rawConfig !== "object" || Array.isArray(rawConfig)) {
-    return "auto";
-  }
-  const record = rawConfig as Record<string, unknown>;
-  const mode = record.mode;
-  if (mode === "disabled") {
-    return "disabled";
-  }
-  if (mode !== "enabled") {
-    return "auto";
-  }
-  const effort = record.reasoningEffort;
-  if (effort === "low" || effort === "medium" || effort === "high" || effort === "xhigh") {
-    return effort;
-  }
-  const budget = record.budgetTokens;
-  if (typeof budget === "number" && Number.isFinite(budget) && budget > 0) {
-    const lowCap = budgetForEffort("low", budgetMax);
-    const medCap = budgetForEffort("medium", budgetMax);
-    const highCap = budgetForEffort("high", budgetMax);
-    const xhighCap = budgetForEffort("xhigh", budgetMax);
-    const candidates: Array<[ComposerThinkingEffort, number]> = [
-      ["low", lowCap],
-      ["medium", medCap],
-      ["high", highCap],
-      ["xhigh", xhighCap],
-    ];
-    let best: ComposerThinkingEffort = "medium";
-    let bestDelta = Number.POSITIVE_INFINITY;
-    for (const [preset, target] of candidates) {
-      const delta = Math.abs(budget - target);
-      if (delta <= bestDelta) {
-        bestDelta = delta;
-        best = preset;
-      }
-    }
-    return best;
-  }
-  return "medium";
-}
-
-function buildThinkingConfig(
-  preset: ComposerThinkingPreset,
-  protocol?: string,
-  budgetMax?: number,
-): ComposerThinkingConfig {
-  if (preset === "auto") {
-    return { mode: "auto" };
-  }
-  if (preset === "disabled") {
-    return { mode: "disabled" };
-  }
-  if (protocolUsesBudget(protocol)) {
-    return {
-      mode: "enabled",
-      budgetTokens: budgetForEffort(preset, budgetMax),
-    };
-  }
-  return {
-    mode: "enabled",
-    reasoningEffort: preset,
-  };
-}
 
 interface ComposerModelMenuProps {
   copy: Copy;
@@ -392,7 +291,7 @@ export function ComposerModelMenu({
     providerApplied &&
     thinkingProtocolSupportsWire(providerConfig.protocol) &&
     thinkingSupport !== "unsupported";
-  const usesBudgetThinking = protocolUsesBudget(providerConfig.protocol);
+  const usesBudgetThinking = thinkingProtocolUsesBudget(providerConfig.protocol);
   const thinkingBudgetMax = showThinkingControl
     ? resolveEffectiveTokenBudgetProfile({
         model: activeModelName || undefined,
@@ -409,15 +308,20 @@ export function ComposerModelMenu({
             : undefined) ?? providerConfig.maxOutputTokens,
       }).thinkingBudget.max
     : undefined;
-  const currentThinkingConfig = providerConfig.thinkingConfig;
-  const activeThinkingPreset = resolveActiveThinkingPreset(
+  const currentThinkingConfig = providerConfig.thinkingConfig as ProviderThinkingConfig | undefined;
+  const activeThinkingPreset = resolveThinkingPreset(
     currentThinkingConfig,
+    providerConfig.protocol,
     thinkingBudgetMax,
   );
   const thinkingCopy =
     THINKING_INTENSITY_COPY[composerLanguage] ?? THINKING_INTENSITY_COPY["en-US"];
   const handleSelectThinkingPreset = (preset: ComposerThinkingPreset) => {
-    const nextConfig = buildThinkingConfig(preset, providerConfig.protocol, thinkingBudgetMax);
+    const nextConfig = buildThinkingConfigForPreset(
+      preset,
+      providerConfig.protocol,
+      thinkingBudgetMax,
+    );
     if (onSetThinking) {
       onSetThinking(nextConfig);
       return;
@@ -599,46 +503,14 @@ export function ComposerModelMenu({
           role="group"
           aria-label={thinkingCopy.heading}
         >
-          <div className="composer-model-menu__thinking-head">
-            <span className="composer-model-menu__thinking-label">{thinkingCopy.heading}</span>
-            <span className="composer-model-menu__thinking-active coach-meta-nums">
-              {thinkingCopy[activeThinkingPreset]}
-              {usesBudgetThinking &&
-              activeThinkingPreset !== "auto" &&
-              activeThinkingPreset !== "disabled"
-                ? ` · ${formatCompactBudget(budgetForEffort(activeThinkingPreset, thinkingBudgetMax))}`
-                : ""}
-            </span>
-          </div>
-          <div className="composer-model-menu__thinking-track">
-            {THINKING_PRESET_ORDER.map((preset) => {
-              const isActive = activeThinkingPreset === preset;
-              const budgetSub =
-                usesBudgetThinking && preset !== "auto" && preset !== "disabled"
-                  ? formatCompactBudget(budgetForEffort(preset, thinkingBudgetMax))
-                  : undefined;
-              return (
-                <button
-                  key={preset}
-                  type="button"
-                  className={`composer-model-menu__thinking-btn${isActive ? " is-active" : ""}`}
-                  data-thinking-preset={preset}
-                  aria-pressed={isActive}
-                  title={budgetSub ? `${thinkingCopy[preset]} (${budgetSub})` : thinkingCopy[preset]}
-                  onClick={() => handleSelectThinkingPreset(preset)}
-                >
-                  <span className="composer-model-menu__thinking-btn-label">
-                    {thinkingCopy[preset]}
-                  </span>
-                  {budgetSub ? (
-                    <span className="composer-model-menu__thinking-btn-sub coach-meta-nums">
-                      {budgetSub}
-                    </span>
-                  ) : null}
-                </button>
-              );
-            })}
-          </div>
+          <ThinkingIntensitySlider
+            variant="composer"
+            value={activeThinkingPreset}
+            onChange={handleSelectThinkingPreset}
+            language={composerLanguage}
+            usesBudget={usesBudgetThinking}
+            budgetMax={thinkingBudgetMax}
+          />
         </div>
       ) : null}
     </section>

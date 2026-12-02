@@ -45,18 +45,32 @@ export const CoachThinkingBlock = memo(function CoachThinkingBlock({
     startedAt ? Math.max(0, Date.now() - startedAt) : durationMs ?? 0,
   );
   const previousLiveRef = useRef(liveThinking);
+  const previousTextLenRef = useRef(text.trim().length);
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const viewportPinnedRef = useRef(true);
 
-  // When transitioning from live thinking -> settled (reply text arrived or turn
-  // ended), reset any open auto-state so the block folds gracefully unless the
-  // learner explicitly interacted after thinking ended.
+  // Reset manual override whenever live thinking starts a new step (false -> true)
+  // or settles (true -> false), so multi-step turns never trap Step 2+ reasoning
+  // permanently closed while still auto-folding cleanly once tools or reply begin.
   useEffect(() => {
-    if (previousLiveRef.current && !liveThinking) {
+    if (previousLiveRef.current !== liveThinking) {
       setManualOpen(null);
+      if (liveThinking) {
+        viewportPinnedRef.current = true;
+      }
     }
     previousLiveRef.current = liveThinking;
   }, [liveThinking]);
+
+  // If new reasoning text streams in during a multi-step turn while liveThinking
+  // is active, re-pin viewport follow so Step 2+ reasoning is always visible.
+  useEffect(() => {
+    const nextLen = text.trim().length;
+    if (liveThinking && nextLen > previousTextLenRef.current) {
+      viewportPinnedRef.current = true;
+    }
+    previousTextLenRef.current = nextLen;
+  }, [text, liveThinking]);
 
   useEffect(() => {
     if (!liveThinking || !startedAt) {

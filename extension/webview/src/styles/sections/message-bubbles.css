@@ -741,14 +741,17 @@
 }
 
 
-/* Inline resource citation: plain link text in the conversation flow, zero
-   pasted passages. No pill chrome — a citation reads like any other link. */
+/* Inline resource citation: quiet muted pill when explicitly rendered
+   outside ordinary chat replies (never raw browser-default blue links). */
 .resource-citation-chip {
-  display: inline;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
   max-width: 100%;
-  color: var(--link);
-  font-size: inherit;
-  line-height: inherit;
+  color: var(--fg-2);
+  font-size: var(--trainer-font-3xs);
+  line-height: 1.4;
+  vertical-align: baseline;
 }
 
 .resource-citation-chip.is-stale {
@@ -757,50 +760,60 @@
 
 .resource-citation-chip__action {
   appearance: none;
-  display: inline;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
   min-width: 0;
-  padding: 0;
-  border: 0;
-  background: transparent;
+  max-width: 100%;
+  padding: 1px 7px;
+  border: 1px solid color-mix(in srgb, var(--line) 56%, transparent);
+  border-radius: var(--radius-full);
+  background: color-mix(in srgb, var(--bg-2) 64%, transparent);
   color: inherit;
   font: inherit;
   cursor: pointer;
-  text-decoration: underline;
-  text-decoration-color: color-mix(in srgb, var(--link) 45%, transparent);
-  text-underline-offset: 2px;
+  text-decoration: none;
+  transition:
+    color var(--motion-fast) var(--ease-out),
+    border-color var(--motion-fast) var(--ease-out),
+    background-color var(--motion-fast) var(--ease-out);
+}
+
+.resource-citation-chip__action:hover,
+.resource-citation-chip__action:focus-visible {
+  color: var(--fg-0);
+  border-color: color-mix(in srgb, var(--accent) 36%, var(--line));
+  background: color-mix(in srgb, var(--accent) 9%, var(--bg-2));
 }
 
 .resource-citation-chip__title {
   overflow: hidden;
-  max-width: 34ch;
+  max-width: 30ch;
   color: inherit;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .resource-citation-chip__anchor {
-  color: color-mix(in srgb, var(--link) 72%, var(--fg-muted));
+  color: var(--fg-muted);
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 
 .resource-citation-chip__arrow {
-  color: inherit;
+  color: var(--fg-muted);
   font-size: 0.85em;
-}
-
-.resource-citation-chip__action:hover .resource-citation-chip__title,
-.resource-citation-chip__action:focus-visible .resource-citation-chip__title {
-  text-decoration-color: var(--link);
+  margin-inline-start: 1px;
 }
 
 .resource-citation-chip__action:focus-visible {
-  outline: 2px solid var(--link);
-  outline-offset: 2px;
-  border-radius: var(--radius-sm);
+  outline: 1.5px solid var(--focus-ring);
+  outline-offset: 1px;
 }
 
 .resource-citation-chip__stale {
-  padding-inline-start: 6px;
+  padding-inline-start: 4px;
   color: var(--warning);
 }
 
@@ -811,6 +824,8 @@
 
 .resource-citation-chip__action.is-invalid {
   cursor: default;
+  border-color: color-mix(in srgb, var(--warning) 36%, var(--line));
+  background: color-mix(in srgb, var(--warning) 8%, transparent);
 }
 
 .resource-citation-chip__action.is-invalid .resource-citation-chip__title {

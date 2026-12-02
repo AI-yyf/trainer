@@ -19,6 +19,7 @@ import {
 
 import { ChevronLeftIcon,ChevronRightIcon,CloseIcon,EyeIcon } from "../../icons";
 import { ReloadIcon } from "../../icons/inline";
+import { ThinkingIntensitySlider } from "../../common/ThinkingIntensitySlider";
 import { StatusPill } from "../../common/WorkbenchStateBlocks";
 import {
   CAPABILITY_VERDICT_LABELS,
@@ -141,10 +142,10 @@ export function ConnectionSettingsSectionBody({ controller }: { controller: Coac
     smartTokenProfile,
     thinkingBudgetMax,
     thinkingUsesBudget,
+    activeThinkingPreset,
     draftThinkingBudgetTokens,
     recommendedThinkingBudgetTokens,
     showThinkingCustomBudget,
-    thinkingPresetOptions,
     handleThinkingPresetChange,
     handleThinkingBudgetChange,
     thinkingPolicyNote,
@@ -553,35 +554,20 @@ export function ConnectionSettingsSectionBody({ controller }: { controller: Coac
                 ) : null}
 
                 <div className="settings-field settings-thinking-field" data-testid="settings-thinking-control">
-                  <div className="settings-thinking-field__header">
-                    <span>{settingsText(language, "思考强度", "Thinking intensity")}</span>
-                    <span className="settings-thinking-field__mode">
-                      {thinkingUsesBudget
+                  <ThinkingIntensitySlider
+                    variant="settings"
+                    value={activeThinkingPreset}
+                    onChange={handleThinkingPresetChange}
+                    language={language}
+                    usesBudget={thinkingUsesBudget}
+                    budgetMax={thinkingBudgetMax}
+                    heading={settingsText(language, "思考强度", "Thinking intensity")}
+                    modeBadge={
+                      thinkingUsesBudget
                         ? settingsText(language, "按预算", "Token budget")
-                        : settingsText(language, "按档位", "Effort level")}
-                    </span>
-                  </div>
-                  <div
-                    className="settings-thinking-segmented"
-                    role="group"
-                    aria-label={settingsText(language, "思考强度", "Thinking intensity")}
-                  >
-                    {thinkingPresetOptions.map((option) => (
-                      <button
-                        key={option.preset}
-                        type="button"
-                        className={`settings-thinking-segmented__option${option.active ? " is-active" : ""}`}
-                        data-thinking-preset={option.preset}
-                        aria-pressed={option.active}
-                        onClick={() => handleThinkingPresetChange(option.preset)}
-                      >
-                        <span className="settings-thinking-segmented__label">{option.label}</span>
-                        {option.budgetHint ? (
-                          <span className="settings-thinking-segmented__hint">{option.budgetHint}</span>
-                        ) : null}
-                      </button>
-                    ))}
-                  </div>
+                        : settingsText(language, "按档位", "Effort level")
+                    }
+                  />
                   {showThinkingCustomBudget ? (
                     <div className="settings-thinking-budget">
                       <label className="settings-thinking-budget__label" htmlFor="settings-thinking-budget-input">

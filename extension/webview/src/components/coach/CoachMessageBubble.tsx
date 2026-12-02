@@ -269,6 +269,7 @@ const HIDDEN_ASSISTANT_PART_TYPES = new Set([
   "tool_call",
   "tool_result",
   "training_card",
+  "citation",
 ]);
 
 function extractPersistedReasoning(
@@ -537,6 +538,7 @@ const LiveStreamingHeadNote = memo(function LiveStreamingHeadNote({
     streamedReasoning,
     reasoningStartedAt,
     reasoningDurationMs,
+    liveStageKind,
     hasStreamedBody,
   } = useWorkbenchState(
     useShallow((state) => ({
@@ -545,6 +547,7 @@ const LiveStreamingHeadNote = memo(function LiveStreamingHeadNote({
       streamedReasoning: state.streaming.streamedReasoning,
       reasoningStartedAt: state.streaming.reasoningStartedAt,
       reasoningDurationMs: state.streaming.reasoningDurationMs,
+      liveStageKind: state.streaming.liveStageKind,
       hasStreamedBody: state.streaming.streamedContent.trim().length > 0,
     })),
   );
@@ -553,13 +556,16 @@ const LiveStreamingHeadNote = memo(function LiveStreamingHeadNote({
   if (!hasReasoning && !hasTools) {
     return null;
   }
+  const hasRunningTool = agentActivity.some((activity) => activity.status === "running");
+  const isActivelyReasoning =
+    !hasStreamedBody && !hasRunningTool && (!hasTools || liveStageKind === "reason");
   return (
     <div className="message-bubble__assistant-rail message-bubble__assistant-rail--stacked">
       {hasReasoning ? (
         <CoachThinkingBlock
           text={streamedReasoning}
           language={language}
-          liveThinking={!hasStreamedBody}
+          liveThinking={isActivelyReasoning}
           startedAt={reasoningStartedAt}
           durationMs={reasoningDurationMs}
         />
@@ -615,7 +621,23 @@ const LiveStreamingBody = memo(function LiveStreamingBody({
   if (explicitChildren) {
     return <>{explicitChildren}</>;
   }
-  if (explicitHeadNote || agentActivity.length > 0 || streamedReasoning.trim().length > 0) {
+  const hasRunningTool = agentActivity.some((activity) => activity.status === "running");
+  if (hasRunningTool) {
+    return null;
+  }
+  if (agentActivity.length > 0) {
+    // Tools settled and visible body hasn't arrived yet: keep a subtle live
+    // stage indicator below the Tool Timeline so multi-step pauses never look frozen.
+    return (
+      <CoachWorkingIndicator
+        language={language}
+        className="coach-working--post-tools"
+        messageId={streamMessageId ?? undefined}
+        stage={currentTrainerStage([], language, liveStageKind ?? "finalize")}
+      />
+    );
+  }
+  if (explicitHeadNote || streamedReasoning.trim().length > 0) {
     return null;
   }
   return (

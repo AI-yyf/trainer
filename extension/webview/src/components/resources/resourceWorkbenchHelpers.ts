@@ -266,60 +266,6 @@ export function normalizeSearchText(value: string | undefined): string {
   return (value ?? "").trim().toLocaleLowerCase();
 }
 
-export type ResourceProvenanceFilter = "all" | "original_source" | "research_brief" | "coach_note";
-
-export function classifyResourceProvenance(resource: ResourceRecord): Exclude<ResourceProvenanceFilter, "all"> {
-  const tokens = [
-    resource.sourceType,
-    resource.source,
-    resource.canonicalSource,
-    resource.collectionPath,
-    ...(resource.tags ?? []),
-  ]
-    .filter((item): item is string => Boolean(item))
-    .map((item) => item.toLowerCase());
-  if (
-    tokens.some(
-      (token) =>
-        token.includes("coach-reply") ||
-        token.includes("coach_note") ||
-        token.includes("personal-note") ||
-        token.includes("coach-note"),
-    )
-  ) {
-    return "coach_note";
-  }
-  if (
-    tokens.some(
-      (token) =>
-        token.includes("research-brief") ||
-        token.includes("research_brief") ||
-        token.includes("brief"),
-    )
-  ) {
-    return "research_brief";
-  }
-  return "original_source";
-}
-
-export const PROVENANCE_FILTER_LABELS: Record<
-  "zh" | "en",
-  Record<ResourceProvenanceFilter, string>
-> = {
-  zh: {
-    all: "全部",
-    original_source: "原始资料",
-    research_brief: "备课讲稿",
-    coach_note: "个人笔记",
-  },
-  en: {
-    all: "All",
-    original_source: "Sources",
-    research_brief: "Briefs",
-    coach_note: "Notes",
-  },
-};
-
 export function sourceChain(resource: ResourceRecord): string[] {
   return Array.from(
     new Set(

@@ -2556,27 +2556,64 @@ button.composer__page-context-chip:focus-visible {
   line-height: 1.35;
 }
 
-/* Refined 6-level Thinking Intensity segmented control inside Model Picker */
+/* Shared 6-stop Thinking Intensity stepped slider (Composer Model Menu & Settings) */
 .composer-model-menu__thinking {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 4px;
   min-width: 0;
   padding: 9px 10px 10px;
   border-top: 1px solid color-mix(in srgb, var(--line) 42%, transparent);
   background: color-mix(in srgb, var(--bg-1) 96%, var(--bg-0));
 }
 
-.composer-model-menu__thinking-head {
+.thinking-intensity-slider {
+  --thinking-thumb-size: 14px;
+  --thinking-track-height: 4px;
+  --thinking-track-bg: color-mix(in srgb, var(--line) 74%, var(--bg-2));
+  --thinking-fill-start: color-mix(in srgb, var(--accent) 68%, var(--fg-muted));
+  --thinking-fill-end: var(--accent);
+  --thinking-thumb-bg: var(--bg-0);
+  --thinking-thumb-ring: var(--accent);
+  --thinking-thumb-shadow:
+    0 1px 3px rgba(0, 0, 0, 0.28),
+    0 0 0 1px color-mix(in srgb, var(--line) 42%, transparent);
   display: flex;
-  align-items: baseline;
+  flex-direction: column;
+  gap: 5px;
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+}
+
+:root[data-theme="light"] .thinking-intensity-slider {
+  --thinking-track-bg: color-mix(in srgb, var(--line) 78%, var(--bg-2));
+  --thinking-thumb-bg: #ffffff;
+  --thinking-thumb-shadow:
+    0 1px 3px rgba(15, 23, 42, 0.16),
+    0 0 0 1px color-mix(in srgb, var(--line) 56%, transparent);
+}
+
+.thinking-intensity-slider[data-active-preset="disabled"] {
+  --thinking-fill-start: color-mix(in srgb, var(--fg-muted) 40%, transparent);
+  --thinking-fill-end: color-mix(in srgb, var(--fg-muted) 64%, transparent);
+  --thinking-thumb-ring: var(--fg-muted);
+}
+
+.thinking-intensity-slider[data-active-preset="auto"] {
+  --thinking-thumb-ring: color-mix(in srgb, var(--fg-1) 66%, var(--accent));
+}
+
+.thinking-intensity-slider__head {
+  display: flex;
+  align-items: center;
   justify-content: space-between;
   gap: 6px;
   min-width: 0;
   padding-inline: 2px;
 }
 
-.composer-model-menu__thinking-label {
+.thinking-intensity-slider__label {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -2587,106 +2624,263 @@ button.composer__page-context-chip:focus-visible {
   line-height: 1.3;
 }
 
-.composer-model-menu__thinking-active {
+.thinking-intensity-slider--settings .thinking-intensity-slider__label {
+  color: var(--fg-1);
+  font-size: var(--trainer-font-2xs);
+  font-weight: var(--trainer-font-weight-medium, 500);
+}
+
+.thinking-intensity-slider__meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   flex: none;
+  min-width: 0;
+  max-width: 68%;
+}
+
+.thinking-intensity-slider__value {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   color: var(--fg-1);
   font-size: var(--trainer-font-3xs);
+  font-weight: 500;
   line-height: 1.3;
 }
 
-.composer-model-menu__thinking-track {
-  display: grid;
-  grid-template-columns: repeat(6, minmax(0, 1fr));
-  gap: 2px;
-  padding: 2px;
-  min-width: 0;
-  border-radius: 9px;
-  border: 1px solid color-mix(in srgb, var(--line) 66%, transparent);
-  background: color-mix(in srgb, var(--bg-2) 72%, var(--bg-0));
+.thinking-intensity-slider__badge {
+  flex: none;
+  padding: 1px 6px;
+  border-radius: var(--radius-full);
+  border: 1px solid color-mix(in srgb, var(--line) 46%, transparent);
+  background: color-mix(in srgb, var(--bg-2) 52%, transparent);
+  color: var(--fg-muted);
+  font-size: 10.5px;
+  line-height: 1.4;
 }
 
-.composer-model-menu__thinking-btn {
+.thinking-intensity-slider__track-area {
+  width: 100%;
+  min-width: 0;
+  padding-block: 1px;
+}
+
+.thinking-intensity-slider__rail {
+  position: relative;
+  display: flex;
+  align-items: center;
+  width: calc((100% * 5 / 6) + var(--thinking-thumb-size));
+  max-width: 100%;
+  height: 22px;
+  margin-inline: auto;
+}
+
+.thinking-intensity-slider__track {
+  position: absolute;
+  left: calc(var(--thinking-thumb-size) / 2);
+  right: calc(var(--thinking-thumb-size) / 2);
+  top: 50%;
+  height: var(--thinking-track-height);
+  transform: translateY(-50%);
+  border-radius: var(--radius-full);
+  background: var(--thinking-track-bg);
+  pointer-events: none;
+}
+
+.thinking-intensity-slider__fill {
+  position: absolute;
+  inset-block: 0;
+  left: 0;
+  width: var(--slider-pct, 0%);
+  border-radius: inherit;
+  background: linear-gradient(90deg, var(--thinking-fill-start), var(--thinking-fill-end));
+  transition: width 160ms var(--ease-trainer-spring, cubic-bezier(0.22, 1, 0.36, 1));
+}
+
+.thinking-intensity-slider__tick {
+  position: absolute;
+  top: 50%;
+  left: calc(var(--tick-index, 0) * 20%);
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--fg-muted) 48%, var(--bg-0));
+  transform: translate(-50%, -50%);
+  transition:
+    background-color 140ms var(--ease-out),
+    transform 140ms var(--ease-trainer-spring, cubic-bezier(0.22, 1, 0.36, 1));
+}
+
+.thinking-intensity-slider__tick.is-passed {
+  background: color-mix(in srgb, var(--thinking-thumb-bg) 76%, var(--thinking-fill-end));
+}
+
+.thinking-intensity-slider__tick.is-current {
+  opacity: 0;
+}
+
+.thinking-intensity-slider__input {
+  position: relative;
+  z-index: 2;
+  width: 100%;
+  height: 22px;
+  margin: 0;
+  padding: 0;
+  appearance: none;
+  -webkit-appearance: none;
+  background: transparent;
+  cursor: pointer;
+}
+
+.thinking-intensity-slider__input:disabled {
+  cursor: default;
+  opacity: 0.55;
+}
+
+.thinking-intensity-slider__input:focus {
+  outline: none;
+}
+
+.thinking-intensity-slider__input::-webkit-slider-runnable-track {
+  height: var(--thinking-track-height);
+  border-radius: var(--radius-full);
+  background: transparent;
+}
+
+.thinking-intensity-slider__input::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: var(--thinking-thumb-size);
+  height: var(--thinking-thumb-size);
+  margin-top: calc((var(--thinking-track-height) - var(--thinking-thumb-size)) / 2);
+  border-radius: 50%;
+  border: 2px solid var(--thinking-thumb-ring);
+  background: var(--thinking-thumb-bg);
+  box-shadow: var(--thinking-thumb-shadow);
+  cursor: grab;
+  transition:
+    transform 140ms var(--ease-trainer-spring, cubic-bezier(0.22, 1, 0.36, 1)),
+    box-shadow 140ms var(--ease-out),
+    border-color 140ms var(--ease-out);
+}
+
+.thinking-intensity-slider__input:hover:not(:disabled)::-webkit-slider-thumb {
+  transform: scale(1.12);
+}
+
+.thinking-intensity-slider__input:active:not(:disabled)::-webkit-slider-thumb {
+  cursor: grabbing;
+  transform: scale(1.18);
+  box-shadow:
+    var(--thinking-thumb-shadow),
+    0 0 0 4px color-mix(in srgb, var(--thinking-thumb-ring) 22%, transparent);
+}
+
+.thinking-intensity-slider__input:focus-visible::-webkit-slider-thumb {
+  box-shadow:
+    var(--thinking-thumb-shadow),
+    0 0 0 3px color-mix(in srgb, var(--focus-ring) 45%, transparent);
+}
+
+.thinking-intensity-slider__input::-moz-range-track {
+  height: var(--thinking-track-height);
+  border-radius: var(--radius-full);
+  background: transparent;
+}
+
+.thinking-intensity-slider__input::-moz-range-thumb {
+  width: var(--thinking-thumb-size);
+  height: var(--thinking-thumb-size);
+  box-sizing: border-box;
+  border-radius: 50%;
+  border: 2px solid var(--thinking-thumb-ring);
+  background: var(--thinking-thumb-bg);
+  box-shadow: var(--thinking-thumb-shadow);
+  cursor: grab;
+  transition:
+    transform 140ms var(--ease-trainer-spring, cubic-bezier(0.22, 1, 0.36, 1)),
+    box-shadow 140ms var(--ease-out),
+    border-color 140ms var(--ease-out);
+}
+
+.thinking-intensity-slider__input:hover:not(:disabled)::-moz-range-thumb {
+  transform: scale(1.12);
+}
+
+.thinking-intensity-slider__input:active:not(:disabled)::-moz-range-thumb {
+  cursor: grabbing;
+  transform: scale(1.18);
+  box-shadow:
+    var(--thinking-thumb-shadow),
+    0 0 0 4px color-mix(in srgb, var(--thinking-thumb-ring) 22%, transparent);
+}
+
+.thinking-intensity-slider__input:focus-visible::-moz-range-thumb {
+  box-shadow:
+    var(--thinking-thumb-shadow),
+    0 0 0 3px color-mix(in srgb, var(--focus-ring) 45%, transparent);
+}
+
+.thinking-intensity-slider__stops {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 0;
+  width: 100%;
+  min-width: 0;
+}
+
+.thinking-intensity-slider__stop {
   appearance: none;
   display: flex;
-  flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 1px;
   min-width: 0;
-  min-height: 26px;
-  padding: 4px 2px;
-  border: 1px solid transparent;
-  border-radius: 7px;
+  min-height: 20px;
+  padding: 2px 1px;
+  border: 0;
+  border-radius: 5px;
   background: transparent;
   color: var(--fg-muted);
   font: inherit;
   font-size: var(--trainer-font-3xs);
   font-weight: 400;
-  line-height: 1.2;
+  line-height: 1.25;
+  text-align: center;
   cursor: pointer;
   user-select: none;
   transition:
-    background-color 150ms var(--ease-trainer-spring, cubic-bezier(0.22, 1, 0.36, 1)),
-    border-color 150ms var(--ease-trainer-spring, cubic-bezier(0.22, 1, 0.36, 1)),
     color 140ms var(--ease-out),
-    box-shadow 150ms var(--ease-trainer-spring, cubic-bezier(0.22, 1, 0.36, 1)),
+    background-color 140ms var(--ease-out),
     transform 110ms var(--ease-trainer-spring, cubic-bezier(0.22, 1, 0.36, 1));
 }
 
-.composer-model-menu__thinking-btn:hover:not(.is-active) {
+.thinking-intensity-slider__stop:hover:not(.is-active):not(:disabled) {
   color: var(--fg-0);
   background: color-mix(in srgb, var(--fg-0) 5%, transparent);
 }
 
-.composer-model-menu__thinking-btn:focus-visible {
-  outline: 2px solid var(--focus-ring);
+.thinking-intensity-slider__stop:focus-visible {
+  outline: 1.5px solid var(--focus-ring);
   outline-offset: -1px;
 }
 
-.composer-model-menu__thinking-btn:active {
-  transform: scale(0.97);
+.thinking-intensity-slider__stop:active:not(:disabled) {
+  transform: scale(0.96);
 }
 
-.composer-model-menu__thinking-btn.is-active {
-  background: var(--bg-0);
-  border-color: color-mix(in srgb, var(--line) 74%, transparent);
+.thinking-intensity-slider__stop.is-active,
+.thinking-intensity-slider__stop[aria-pressed="true"] {
   color: var(--fg-0);
-  font-weight: 500;
-  box-shadow:
-    0 1px 3px color-mix(in srgb, black 16%, transparent),
-    0 0.5px 1px color-mix(in srgb, black 10%, transparent);
+  font-weight: var(--trainer-font-weight-medium, 500);
 }
 
-.composer-model-menu__thinking-btn-label {
+.thinking-intensity-slider__stop-label {
   display: block;
   max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.composer-model-menu__thinking-btn-sub {
-  display: block;
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 9.5px;
-  line-height: 1.1;
-  color: var(--fg-muted);
-  opacity: 0.85;
-}
-
-@container trainer (max-width: 280px) {
-  .composer-model-menu__thinking-track {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
-}
-
-@media (max-width: 280px) {
-  .composer-model-menu__thinking-track {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
 }
 
 /* 200% zoom leaves ~133px for the panel. Keep the provider name readable:
@@ -2733,13 +2927,19 @@ button.composer__page-context-chip:focus-visible {
     padding: 7px 6px 8px;
   }
 
-  .composer-model-menu__thinking-active,
-  .composer-model-menu__thinking-btn-sub {
+  .thinking-intensity-slider {
+    --thinking-thumb-size: 12px;
+    gap: 4px;
+  }
+
+  .thinking-intensity-slider__badge {
     display: none;
   }
 
-  .composer-model-menu__thinking-track {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+  .thinking-intensity-slider__stop {
+    padding: 2px 0;
+    font-size: 9px;
+    letter-spacing: -0.02em;
   }
 }
 
@@ -2748,13 +2948,19 @@ button.composer__page-context-chip:focus-visible {
     padding: 7px 6px 8px;
   }
 
-  .composer-model-menu__thinking-active,
-  .composer-model-menu__thinking-btn-sub {
+  .thinking-intensity-slider {
+    --thinking-thumb-size: 12px;
+    gap: 4px;
+  }
+
+  .thinking-intensity-slider__badge {
     display: none;
   }
 
-  .composer-model-menu__thinking-track {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+  .thinking-intensity-slider__stop {
+    padding: 2px 0;
+    font-size: 9px;
+    letter-spacing: -0.02em;
   }
 }
 
@@ -2763,7 +2969,11 @@ button.composer__page-context-chip:focus-visible {
   .composer-menu-panel--provider.composer-model-menu,
   .composer-context-ring,
   .composer-context-ring__arc,
-  .composer-model-menu__thinking-btn,
+  .thinking-intensity-slider__fill,
+  .thinking-intensity-slider__tick,
+  .thinking-intensity-slider__stop,
+  .thinking-intensity-slider__input::-webkit-slider-thumb,
+  .thinking-intensity-slider__input::-moz-range-thumb,
   .composer__queue-btn,
   .composer__stop-btn,
   .composer-session-list__actions,
@@ -2772,5 +2982,13 @@ button.composer__page-context-chip:focus-visible {
   .composer-session-list__cancel-btn {
     animation: none;
     transition: none;
+  }
+
+  .thinking-intensity-slider__input:hover:not(:disabled)::-webkit-slider-thumb,
+  .thinking-intensity-slider__input:active:not(:disabled)::-webkit-slider-thumb,
+  .thinking-intensity-slider__input:hover:not(:disabled)::-moz-range-thumb,
+  .thinking-intensity-slider__input:active:not(:disabled)::-moz-range-thumb,
+  .thinking-intensity-slider__stop:active:not(:disabled) {
+    transform: none;
   }
 }

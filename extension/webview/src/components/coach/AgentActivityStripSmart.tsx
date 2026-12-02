@@ -287,7 +287,7 @@ export const AgentActivityStrip = memo(function AgentActivityStrip({
   const prevAutoOpenRef = useRef(shouldAutoOpen);
 
   useEffect(() => {
-    if (prevAutoOpenRef.current && !shouldAutoOpen) {
+    if (prevAutoOpenRef.current !== shouldAutoOpen) {
       setManualOpen(null);
     }
     prevAutoOpenRef.current = shouldAutoOpen;

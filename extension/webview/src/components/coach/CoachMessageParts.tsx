@@ -170,6 +170,75 @@ function compactSourceLabel(source: string | undefined): string | undefined {
   }
 }
 
+function citationLineFromChunk(chunkId: string | undefined): number | undefined {
+  if (!chunkId) {
+    return undefined;
+  }
+  const match = /@(\d+)\b/.exec(chunkId);
+  if (!match) {
+    return undefined;
+  }
+  const parsed = Number(match[1]);
+  return Number.isInteger(parsed) && parsed >= 1 ? parsed : undefined;
+}
+
+function looksLikeInternalFilesystemPath(value: string): boolean {
+  return (
+    value.startsWith("/") ||
+    value.startsWith("~/") ||
+    /^[A-Za-z]:[\\/]/.test(value) ||
+    /[\\/]sandboxes[\\/]/i.test(value) ||
+    /[\\/]context-[A-Za-z0-9_-]+[\\/]/i.test(value)
+  );
+}
+
+function sanitizeCitationSegment(raw: string | undefined): string | undefined {
+  if (typeof raw !== "string") {
+    return undefined;
+  }
+  let cleaned = raw
+    .replace(/¶[^\s·,;()[\]]*/g, "")
+    .replace(/\bcitation:[^\s·,;()[\]]+/gi, "")
+    .replace(/\brv-[A-Za-z0-9_-]+\b/gi, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!cleaned) {
+    return undefined;
+  }
+  if (/^https?:\/\//i.test(cleaned)) {
+    return compactSourceLabel(cleaned);
+  }
+  if (looksLikeInternalFilesystemPath(cleaned)) {
+    cleaned = cleaned.split(/[\\/]/).filter(Boolean).pop() ?? "";
+  }
+  cleaned = cleaned.replace(/^[·:\s-]+|[·:\s-]+$/g, "").trim();
+  if (!cleaned || /^(?:rv-|citation:)/i.test(cleaned)) {
+    return undefined;
+  }
+  return cleaned;
+}
+
+export function sanitizeCitationDisplay(part: CitationPart): {
+  label: string;
+  lineSuffix: string;
+  tooltip: string;
+} {
+  const rawTitle = sanitizeCitationSegment(part.title);
+  const rawSource = sanitizeCitationSegment(part.source);
+  const rawLabel = sanitizeCitationSegment(part.label);
+  const urlHost = compactSourceLabel(part.url);
+  const label = rawTitle || rawSource || rawLabel || urlHost || "source";
+  const line = citationStartLine(part) ?? citationLineFromChunk(part.chunkId);
+  const lineSuffix =
+    line !== undefined && !part.url && !label.endsWith(`:${line}`) ? `:${line}` : "";
+  const tooltip = part.url
+    ? urlHost && !label.toLowerCase().includes(urlHost.toLowerCase())
+      ? `${label} · ${urlHost}`
+      : label
+    : `${label}${lineSuffix}`;
+  return { label, lineSuffix, tooltip };
+}
+
 function CitationPartView({
   part,
   language,
@@ -179,13 +248,8 @@ function CitationPartView({
   language: ComposerLanguage;
   resources?: ResourceRecord[];
 }) {
-  const sourceLabel = compactSourceLabel(part.source);
-  const title = part.title || sourceLabel || part.label;
-  const anchor = part.chunkId;
-  const provenance = [part.label, part.source, part.versionId, part.citationId]
-    .filter(Boolean)
-    .join(" · ");
-  const accessibleLabel = [copy(language, "打开原文"), title, anchor]
+  const { label: title, lineSuffix, tooltip } = sanitizeCitationDisplay(part);
+  const accessibleLabel = [copy(language, "打开原文"), `${title}${lineSuffix}`]
     .filter(Boolean)
     .join(" ");
   const currentResource =
@@ -214,18 +278,11 @@ function CitationPartView({
   const invalidLabel = part.referenceOrigin === "research_brief" && (resourceMissing || !currentVersion || !currentHash)
     ? copy(language, "原文不可用")
     : resourceMissing ? copy(language, "资料已删除") : copy(language, "资料已更新");
-  const provenanceTitle = [
-    provenance,
-    currentVersion && currentVersion !== part.versionId
-      ? `${copy(language, "当前版本")}: ${currentVersion}`
-      : "",
-  ]
-    .filter(Boolean)
-    .join("\n");
+  const safeTooltip = invalid ? `${tooltip} · ${invalidLabel}` : tooltip;
   const content = (
     <>
       <span className="resource-citation-chip__title">{title}</span>
-      {anchor ? <span className="resource-citation-chip__anchor">{anchor}</span> : null}
+      {lineSuffix ? <span className="resource-citation-chip__anchor">{lineSuffix}</span> : null}
       {invalid ? null : (
         <span className="resource-citation-chip__arrow" aria-hidden="true">
           ↗
@@ -238,12 +295,9 @@ function CitationPartView({
       className={`resource-citation-chip${invalid ? " is-stale" : ""}`}
       data-citation-part="true"
       data-resource-id={part.resourceId}
-      data-resource-version-id={part.versionId}
-      data-resource-chunk-id={part.chunkId}
-      data-citation-id={part.citationId}
       data-reference-origin={part.referenceOrigin}
       data-citation-invalid={invalid ? "true" : undefined}
-      title={provenanceTitle}
+      title={safeTooltip}
     >
       {invalid ? (
         <span className="resource-citation-chip__action is-invalid" aria-disabled="true">

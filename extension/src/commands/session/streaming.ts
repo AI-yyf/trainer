@@ -10,7 +10,7 @@ import { mergeMemorySummarySnapshot, mergeSessionMessageSnapshot } from "../../c
 import { getRuntimeWorkspaceContext, getRuntimeWorkspaceId } from "../workspaceContext";
 import { providerBaseUrlIsLocalService } from "../../../../shared/src/providerStatus";
 import { buildWorkspaceFileSnapshot, noteRequestedWorkspaceFileToolResult, noteRequestedWorkspaceFilesFromSessionResponse } from "../../core/workspaceFileSnapshot";
-import { createEmptyTrainerStreamingState, normalizeTrainerStreamingState, normalizeTurnMemoryUpdates, upsertTrainerToolActivity } from "../../../../shared/src/protocol";
+import { createEmptyTrainerStreamingState, normalizeTrainerStreamingState, normalizeTurnMemoryUpdates, upsertTrainerToolActivity, type TrainerStreamingState } from "../../../../shared/src/protocol";
 import { normalizeLatestTokenUsage } from "../../../../shared/src/snapshotMapper";
 import { mapStreamStatusToReliabilityPhase } from "../../../../shared/src/operationReliabilityGovernance";
 import type { ComposerLanguage } from "../../../../shared/src/types";
@@ -528,6 +528,7 @@ export async function sendStreamMessageCommand(
         ...state,
         isStreaming: true,
         streamedReasoning: (state.streamedReasoning ?? '') + frame,
+        ...(reasoningStartedAt !== undefined ? { reasoningStartedAt } : {}),
         ...(durationMs !== undefined ? { reasoningDurationMs: durationMs } : {}),
         liveStageKind: 'reason',
       }));
@@ -818,17 +819,20 @@ export async function sendStreamMessageCommand(
           if (!activeCoachStream || !isCurrentCoachStream(context, activeCoachStream)) {
             return { ok: true, message: 'Stream invalidated.' };
           }
+          const toolName = typeof parsed.name === 'string' ? parsed.name : String(parsed.name ?? '');
+          const sanitizedArgs =
+            parsed.arguments && typeof parsed.arguments === 'object' && !Array.isArray(parsed.arguments)
+              ? (sanitizeHostToolResult(parsed.arguments, responseLanguage) as Record<string, unknown>)
+              : undefined;
           await updateStreamingState(context, (state) => ({
             ...state,
             isStreaming: true,
+            liveStageKind: resolveHostLiveStageKind(toolName, sanitizedArgs),
             agentActivity: upsertTrainerToolActivity(state.agentActivity, {
               id: typeof parsed.id === 'string' ? parsed.id : String(parsed.id ?? ''),
-              name: typeof parsed.name === 'string' ? parsed.name : String(parsed.name ?? ''),
+              name: toolName,
               status: 'running',
-              args:
-                parsed.arguments && typeof parsed.arguments === 'object' && !Array.isArray(parsed.arguments)
-                  ? (sanitizeHostToolResult(parsed.arguments, responseLanguage) as Record<string, unknown>)
-                  : undefined,
+              args: sanitizedArgs,
               step: typeof parsed.step === 'number' ? parsed.step : undefined,
             }),
           }));
@@ -946,6 +950,24 @@ export async function sendStreamMessageCommand(
           });
         }
         if (phase === 'model_reasoning' || phase === 'tool_intent') {
+          await flushReasoningFrame(true);
+          if (!activeCoachStream || !isCurrentCoachStream(context, activeCoachStream)) {
+            return { ok: true, message: 'Stream invalidated.' };
+          }
+          const toolName = typeof parsed?.name === 'string' ? parsed.name : undefined;
+          const nextLiveStageKind: NonNullable<TrainerStreamingState['liveStageKind']> =
+            phase === 'model_reasoning'
+              ? 'reason'
+              : resolveHostLiveStageKind(toolName);
+          if (phase === 'model_reasoning' && reasoningStartedAt === undefined) {
+            reasoningStartedAt = Date.now();
+          }
+          await updateStreamingState(context, (state) => ({
+            ...state,
+            isStreaming: true,
+            liveStageKind: nextLiveStageKind,
+            ...(reasoningStartedAt !== undefined ? { reasoningStartedAt } : {}),
+          }));
           if (!activeCoachStream || !isCurrentCoachStream(context, activeCoachStream)) {
             return { ok: true, message: 'Stream invalidated.' };
           }
@@ -953,8 +975,8 @@ export async function sendStreamMessageCommand(
             type: 'stream/stage',
             payload: {
               messageId,
-              kind: phase === 'model_reasoning' ? 'reason' : undefined,
-              toolName: typeof parsed?.name === 'string' ? parsed.name : undefined,
+              kind: nextLiveStageKind,
+              toolName,
             },
           });
         }
@@ -1425,6 +1447,61 @@ export async function cancelStreamMessageCommand(  context: CommandContext,
       ? '已取消本轮回复，已保留已生成内容。'
       : 'Reply cancelled. Generated content was kept.',
   };
+}
+
+function resolveHostLiveStageKind(
+  toolName: string | undefined,
+  args?: Record<string, unknown>,
+): NonNullable<TrainerStreamingState['liveStageKind']> {
+  const normalized = String(toolName ?? '').trim();
+  const action =
+    args && typeof args === 'object' ? String(args.action ?? '').trim().toLowerCase() : '';
+  if (normalized === 'library_write') {
+    return action === 'import_url' || action === 'import_workspace' ? 'download' : 'organize';
+  }
+  if (normalized === 'web_fetch') {
+    return action === 'import_url' ? 'download' : 'retrieve';
+  }
+  if (normalized === 'learning_action') {
+    if (action === 'invoke_skill') return 'reason';
+    if (action === 'record_note') return 'organize';
+    return 'finalize';
+  }
+  switch (normalized) {
+    case 'project_read':
+    case 'project_verify':
+    case 'library_read':
+    case 'learning_inspect':
+    case 'search_resources':
+    case 'list_resources':
+    case 'read_resource_excerpt':
+    case 'list_workspace_files':
+    case 'read_workspace_file':
+    case 'web_search':
+    case 'search_academic_papers':
+    case 'fetch_web_page':
+    case 'recall_memory':
+    case 'inspect_plan':
+      return 'retrieve';
+    case 'import_resource_url':
+    case 'import_workspace_file':
+      return 'download';
+    case 'library_exec':
+    case 'organize_resources':
+    case 'write_sandbox_file':
+    case 'save_lecture_note':
+      return 'organize';
+    case 'invoke_skill':
+      return 'reason';
+    case 'generate_training_card':
+    case 'generate_cards':
+      return 'cards';
+    case 'coach_finalize':
+    case 'save_formal_plan':
+      return 'finalize';
+    default:
+      return 'think';
+  }
 }
 
 function parseSseJson(event: SSEMessage): Record<string, unknown> | undefined {

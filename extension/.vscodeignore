@@ -31,3 +31,7 @@ tsconfig.json
 **/.claude/**
 **/test-results/**
 **/playwright-report/**
+*.vsix
+*.vsix.build.json
+**/*.vsix
+**/*.vsix.build.json
