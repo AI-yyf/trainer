@@ -142,9 +142,10 @@ export function OnboardingWizard({
 
   return (
     <div className="onboarding-setup" role="group" aria-label={t("onboardingTitle")}>
-      <p className="onboarding-setup__invite">{t("onboardingSetupInvite")}</p>
-      <p className="onboarding-setup__hint">{t("onboardingSetupCaption")}</p>
-      <p className="onboarding-setup__hint">{t("onboardingProjectDiscoveryNote")}</p>
+      <div className="onboarding-setup__header">
+        <h3 className="onboarding-setup__invite">{t("onboardingSetupInvite")}</h3>
+        <p className="onboarding-setup__hint">{t("onboardingSetupCaption")}</p>
+      </div>
 
       <div className="onboarding-setup__rows">
         <div

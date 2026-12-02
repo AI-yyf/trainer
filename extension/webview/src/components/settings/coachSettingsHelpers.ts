@@ -10,6 +10,7 @@ import {
 import {
   looksLikeSchemelessProviderUrl,
   normalizeProviderBaseUrl,
+  normalizeProviderProtocol,
   providerProtocolCompletionLabel
 } from "../../../../../shared/src/providerProtocols";
 import type { ProviderImageInputState } from "../../../../../shared/src/providerStatus";
@@ -1721,4 +1722,171 @@ export function protocolChoiceLabel(protocol: ProviderProtocol | undefined, lang
   }
 
   return providerProtocolCompletionLabel(protocol);
+}
+
+export type SettingsThinkingEffort = "low" | "medium" | "high" | "xhigh";
+export type SettingsThinkingPreset = "auto" | "disabled" | SettingsThinkingEffort;
+
+export const SETTINGS_THINKING_PRESETS: readonly SettingsThinkingPreset[] = [
+  "auto",
+  "disabled",
+  "low",
+  "medium",
+  "high",
+  "xhigh",
+] as const;
+
+export const SETTINGS_THINKING_EFFORT_BUDGET_TOKENS: Readonly<Record<SettingsThinkingEffort, number>> = {
+  low: 2048,
+  medium: 8192,
+  high: 24576,
+  xhigh: 49152,
+};
+
+function isSettingsThinkingEffort(value: unknown): value is SettingsThinkingEffort {
+  return value === "low" || value === "medium" || value === "high" || value === "xhigh";
+}
+
+export function thinkingProtocolUsesBudget(protocol: ProviderProtocol | string | undefined): boolean {
+  const normalized = normalizeProviderProtocol(protocol);
+  return normalized === "anthropic_messages" || normalized === "gemini_generate_content";
+}
+
+export function thinkingProtocolSupportsCustomBudget(
+  protocol: ProviderProtocol | string | undefined,
+): boolean {
+  const normalized = normalizeProviderProtocol(protocol);
+  return (
+    normalized === "anthropic_messages" ||
+    normalized === "gemini_generate_content" ||
+    normalized === "openai_chat_completions" ||
+    normalized === "openai_chat_completions_compatible"
+  );
+}
+
+export function thinkingBudgetForPreset(
+  effort: SettingsThinkingEffort,
+  budgetMax?: number,
+): number {
+  const base = SETTINGS_THINKING_EFFORT_BUDGET_TOKENS[effort];
+  if (typeof budgetMax === "number" && Number.isFinite(budgetMax) && budgetMax > 0) {
+    return Math.min(base, Math.floor(budgetMax));
+  }
+  return base;
+}
+
+export function formatCompactThinkingBudgetHint(tokens: number): string {
+  if (tokens >= 1024) {
+    return `${Math.max(1, Math.round(tokens / 1024))}k`;
+  }
+  return String(Math.max(1, Math.floor(tokens)));
+}
+
+export function comparableThinkingConfig(
+  config: ProviderThinkingConfig | undefined,
+  protocol?: ProviderProtocol | string,
+): { mode: "disabled" | "enabled" | "auto"; budgetTokens?: number | "auto"; reasoningEffort?: SettingsThinkingEffort } | null {
+  if (!config || (config.mode !== "auto" && config.mode !== "disabled" && config.mode !== "enabled")) {
+    return null;
+  }
+  const normalizedProtocol = normalizeProviderProtocol(protocol);
+  const result: {
+    mode: "disabled" | "enabled" | "auto";
+    budgetTokens?: number | "auto";
+    reasoningEffort?: SettingsThinkingEffort;
+  } = { mode: config.mode };
+  if (config.mode === "enabled") {
+    const budget = config.budgetTokens;
+    const effort = (config as { reasoningEffort?: unknown }).reasoningEffort;
+    if (
+      (budget === "auto" || (typeof budget === "number" && Number.isInteger(budget) && budget > 0)) &&
+      thinkingProtocolSupportsCustomBudget(normalizedProtocol)
+    ) {
+      result.budgetTokens = budget;
+    }
+    if (isSettingsThinkingEffort(effort) && !thinkingProtocolUsesBudget(normalizedProtocol)) {
+      result.reasoningEffort = effort;
+    }
+  }
+  return result;
+}
+
+export function resolveSettingsThinkingPreset(
+  config: ProviderThinkingConfig | undefined,
+  protocol?: ProviderProtocol | string,
+  budgetMax?: number,
+): SettingsThinkingPreset {
+  if (!config || config.mode === "auto") {
+    return "auto";
+  }
+  if (config.mode === "disabled") {
+    return "disabled";
+  }
+  const effort = (config as { reasoningEffort?: unknown }).reasoningEffort;
+  if (!thinkingProtocolUsesBudget(protocol) && isSettingsThinkingEffort(effort)) {
+    return effort;
+  }
+  if (typeof config.budgetTokens === "number" && Number.isFinite(config.budgetTokens) && config.budgetTokens > 0) {
+    const tokens = Math.floor(config.budgetTokens);
+    const tiers: readonly SettingsThinkingEffort[] = ["low", "medium", "high", "xhigh"];
+    const budgets = tiers.map((tier) => thinkingBudgetForPreset(tier, budgetMax));
+    const exactIndex = budgets.findIndex((budget) => budget === tokens);
+    if (exactIndex >= 0) {
+      return tiers[exactIndex];
+    }
+    for (let i = 0; i < budgets.length - 1; i += 1) {
+      const midpoint = (budgets[i] + budgets[i + 1]) / 2;
+      if (tokens <= midpoint) {
+        return tiers[i];
+      }
+    }
+    return "xhigh";
+  }
+  if (isSettingsThinkingEffort(effort)) {
+    return effort;
+  }
+  return "medium";
+}
+
+export function buildSettingsThinkingConfigForPreset(
+  preset: SettingsThinkingPreset,
+  protocol?: ProviderProtocol | string,
+  budgetMax?: number,
+): ProviderThinkingConfig {
+  if (preset === "auto") {
+    return { mode: "auto" };
+  }
+  if (preset === "disabled") {
+    return { mode: "disabled" };
+  }
+  if (thinkingProtocolUsesBudget(protocol)) {
+    return {
+      mode: "enabled",
+      budgetTokens: thinkingBudgetForPreset(preset, budgetMax),
+    };
+  }
+  return {
+    mode: "enabled",
+    reasoningEffort: preset as ProviderThinkingConfig["reasoningEffort"],
+  };
+}
+
+export function settingsThinkingPresetLabel(
+  preset: SettingsThinkingPreset,
+  language: ComposerLanguage,
+): string {
+  switch (preset) {
+    case "auto":
+      return settingsText(language, "自动", "Auto");
+    case "disabled":
+      return settingsText(language, "关闭", "Off");
+    case "low":
+      return settingsText(language, "低", "Low");
+    case "medium":
+      return settingsText(language, "中", "Medium");
+    case "high":
+      return settingsText(language, "高", "High");
+    case "xhigh":
+      return settingsText(language, "极高", "XHigh");
+  }
 }

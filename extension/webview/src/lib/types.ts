@@ -161,9 +161,40 @@ interface TrainingPersistenceAck {
   continueInVsCode?: boolean;
 }
 
+export type ProviderThinkingEffortLevel = "low" | "medium" | "high" | "xhigh";
+export type ProviderThinkingPresetLevel = "auto" | "disabled" | ProviderThinkingEffortLevel;
+
+export interface ThinkingConfigInput {
+  mode: "disabled" | "enabled" | "auto";
+  budgetTokens?: number | "auto";
+  reasoningEffort?: ProviderThinkingEffortLevel;
+}
+
+export interface LatestTokenUsage {
+  promptTokens: number;
+  completionTokens: number;
+  cachedTokens: number;
+  totalTokens: number;
+  model?: string;
+  updatedAt?: string;
+}
+
+export interface TurnMemoryUpdate {
+  id: string;
+  kind: PersonalMemoryKind | string;
+  content: string;
+  action: "added" | "updated";
+}
+
 interface StreamChunkEvent {
   messageId?: string;
   chunk: string;
+}
+
+export interface StreamReasoningEvent {
+  messageId?: string;
+  delta: string;
+  durationMs?: number;
 }
 
 export interface StreamCompleteEvent {
@@ -177,6 +208,9 @@ export interface StreamCompleteEvent {
   nextStepRequiresConfirmation?: boolean;
   reliabilityPhase?: string;
   reliabilityOutcome?: string;
+  latestTokenUsage?: LatestTokenUsage;
+  memoryUpdates?: TurnMemoryUpdate[];
+  reasoningDurationMs?: number;
 }
 
 export interface StreamErrorEvent {
@@ -517,6 +551,7 @@ type HostMessageBody =
     }
   | { type: "stream/start"; payload: { messageId: string } }
   | { type: "stream/chunk"; payload: StreamChunkEvent }
+  | { type: "stream/reasoning"; payload: StreamReasoningEvent }
   | { type: "stream/complete"; payload: StreamCompleteEvent }
   | { type: "stream/error"; payload: StreamErrorEvent }
   | { type: "stream/cancelled"; payload: { messageId?: string; partialContent?: string } }

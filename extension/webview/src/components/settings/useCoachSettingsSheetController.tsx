@@ -37,13 +37,17 @@ import {
   providerErrorHint,
   type ProviderSendStateStatus
 } from "../../../../../shared/src/providerStatus";
-import { normalizeProviderThinkingConfig } from "../../../../../shared/src/providerThinking";
+import {
+  normalizeProviderThinkingConfig,
+  type ProviderThinkingConfig,
+} from "../../../../../shared/src/providerThinking";
 import {
   selectScopedSettingsLastTest,
   settingsCapabilityChipsVisible,
   settingsCapabilitySurfaceStatus
 } from "../../../../../shared/src/settingsCapabilityGovernance";
 import {
+  formatCompactTokenLimit,
   inferModelDefaultTokenLimits,
   resolveEffectiveTokenBudgetProfile
 } from "../../../../../shared/src/smartTokenBudget";
@@ -80,13 +84,16 @@ import {
   asString,
   asStringArray,
   browserCaptureSettingsCopy,
+  buildSettingsThinkingConfigForPreset,
   compactSummaryValue,
+  comparableThinkingConfig,
   deriveAnswerStylePreset,
   describeProbeUsageDetail,
   describeStreamingVerificationFact,
   describeThinkingVerificationFact,
   describeToolsVerificationFact,
   describeVisionVerificationFact,
+  formatCompactThinkingBudgetHint,
   formatDraftStringList,
   formatDurationSeconds,
   formatRequestDefaultsDraft,
@@ -113,23 +120,30 @@ import {
   providerModelPickerCopy,
   readStoredAnswerStyle,
   requestDefaultsKey,
+  resolveSettingsThinkingPreset,
   SETTINGS_SECTION_FLASH_MS,
+  SETTINGS_THINKING_PRESETS,
   settingsPhrase,
   settingsStatusPhrase,
   settingsSupportPhrase,
+  settingsThinkingPresetLabel,
   shortenSummary,
   streamingProbeIsVerified,
   streamingVerificationCopy,
   stringArrayKey,
   stringifyNode,
   summarizeProviderRequestDefaults,
+  thinkingBudgetForPreset,
+  thinkingProtocolSupportsCustomBudget,
+  thinkingProtocolUsesBudget,
   thinkingVerificationCopy,
   toolsVerificationCopy,
   visionVerificationCopy,
   writeStoredAnswerStyle,
   type AnswerStylePreset,
   type CoachSettingsLabels,
-  type CoachSettingsViewSheetProps
+  type CoachSettingsViewSheetProps,
+  type SettingsThinkingPreset,
 } from "./coachSettingsHelpers";
 import { settingsText } from "./settingsText";
 import { useCoachSettingsViewState } from "./useCoachSettingsViewState";
@@ -795,10 +809,10 @@ function useCoachSettingsCoreState({
     // normalized forms so key order and protocol-inapplicable fields (budget on
     // OpenAI, effort on Anthropic) never register as phantom changes.
     JSON.stringify(
-      normalizeProviderThinkingConfig(providerDraft.thinkingConfig, draftProtocol) ?? null,
+      comparableThinkingConfig(providerDraft.thinkingConfig, draftProtocol),
     ) !==
       JSON.stringify(
-        normalizeProviderThinkingConfig(provider.thinkingConfig, savedProtocol) ?? null,
+        comparableThinkingConfig(provider.thinkingConfig, savedProtocol),
       ) ||
     providerCapabilitiesKey(providerDraft.capabilities ?? provider.capabilities) !==
       providerCapabilitiesKey(provider.capabilities) ||
@@ -938,6 +952,153 @@ function useCoachSettingsCoreState({
       providerDraft.name,
     ],
   );
+  const thinkingBudgetMax = smartTokenProfile.thinkingBudget.max;
+  const thinkingUsesBudget = thinkingProtocolUsesBudget(draftProtocol);
+  const thinkingSupportsCustomBudget = thinkingProtocolSupportsCustomBudget(draftProtocol);
+  const draftThinkingConfig = useMemo(
+    () =>
+      providerDraft.thinkingConfig ??
+      normalizeProviderThinkingConfig(draftRequestDefaults, draftProtocol),
+    [draftProtocol, draftRequestDefaults, providerDraft.thinkingConfig],
+  );
+  const activeThinkingPreset = useMemo(
+    () => resolveSettingsThinkingPreset(draftThinkingConfig, draftProtocol, thinkingBudgetMax),
+    [draftProtocol, draftThinkingConfig, thinkingBudgetMax],
+  );
+  const draftThinkingBudgetTokens =
+    draftThinkingConfig?.mode === "enabled" && typeof draftThinkingConfig.budgetTokens === "number"
+      ? draftThinkingConfig.budgetTokens
+      : undefined;
+  const recommendedThinkingBudgetTokens =
+    activeThinkingPreset === "low" ||
+    activeThinkingPreset === "medium" ||
+    activeThinkingPreset === "high" ||
+    activeThinkingPreset === "xhigh"
+      ? thinkingBudgetForPreset(activeThinkingPreset, thinkingBudgetMax)
+      : thinkingBudgetForPreset("medium", thinkingBudgetMax);
+  const showThinkingCustomBudget =
+    draftThinkingConfig?.mode === "enabled" && thinkingSupportsCustomBudget;
+  const thinkingPresetOptions = useMemo(
+    () =>
+      SETTINGS_THINKING_PRESETS.map((preset) => {
+        const isEffort =
+          preset === "low" || preset === "medium" || preset === "high" || preset === "xhigh";
+        return {
+          preset,
+          label: settingsThinkingPresetLabel(preset, language),
+          active: activeThinkingPreset === preset,
+          budgetHint:
+            thinkingUsesBudget && isEffort
+              ? formatCompactThinkingBudgetHint(thinkingBudgetForPreset(preset, thinkingBudgetMax))
+              : undefined,
+        };
+      }),
+    [activeThinkingPreset, language, thinkingBudgetMax, thinkingUsesBudget],
+  );
+  const handleThinkingPresetChange = useCallback(
+    (preset: SettingsThinkingPreset) => {
+      const nextConfig = buildSettingsThinkingConfigForPreset(
+        preset,
+        draftProtocol,
+        thinkingBudgetMax,
+      );
+      if (
+        preset === "auto" &&
+        !providerDraft.thinkingConfig &&
+        !provider.thinkingConfig &&
+        activeThinkingPreset === "auto"
+      ) {
+        return;
+      }
+      if (
+        JSON.stringify(comparableThinkingConfig(providerDraft.thinkingConfig, draftProtocol)) ===
+        JSON.stringify(comparableThinkingConfig(nextConfig, draftProtocol))
+      ) {
+        return;
+      }
+      onProviderDraftChange({ thinkingConfig: nextConfig });
+    },
+    [
+      activeThinkingPreset,
+      draftProtocol,
+      onProviderDraftChange,
+      provider.thinkingConfig,
+      providerDraft.thinkingConfig,
+      thinkingBudgetMax,
+    ],
+  );
+  const handleThinkingBudgetChange = useCallback(
+    (budgetTokens: number | undefined) => {
+      const preservedEffort = !thinkingUsesBudget
+        ? activeThinkingPreset === "low" ||
+          activeThinkingPreset === "medium" ||
+          activeThinkingPreset === "high" ||
+          activeThinkingPreset === "xhigh"
+          ? activeThinkingPreset
+          : "medium"
+        : undefined;
+      onProviderDraftChange({
+        thinkingConfig: {
+          mode: "enabled",
+          ...(preservedEffort
+            ? {
+                reasoningEffort:
+                  preservedEffort as ProviderThinkingConfig["reasoningEffort"],
+              }
+            : {}),
+          ...(budgetTokens !== undefined ? { budgetTokens } : {}),
+        },
+      });
+    },
+    [activeThinkingPreset, onProviderDraftChange, thinkingUsesBudget],
+  );
+  const thinkingPolicyNote = useMemo(() => {
+    if (activeThinkingPreset === "auto") {
+      return settingsText(
+        language,
+        "自动：不主动发送思考参数，由模型默认策略决定。",
+        "Auto: omits thinking fields and lets the model decide.",
+      );
+    }
+    if (activeThinkingPreset === "disabled") {
+      return settingsText(
+        language,
+        "关闭：显式禁用思考模式，直接输出回复。",
+        "Off: explicitly disables thinking for direct replies.",
+      );
+    }
+    if (thinkingUsesBudget) {
+      const effectiveTokens = draftThinkingBudgetTokens ?? recommendedThinkingBudgetTokens;
+      const maxLabel =
+        formatCompactTokenLimit(thinkingBudgetMax) || formatTokenValue(thinkingBudgetMax);
+      return settingsText(
+        language,
+        "已开启：发送思考预算 {tokens} tokens（上限 {max}）。",
+        "Enabled: sends a thinking budget of {tokens} tokens (max {max}).",
+      )
+        .replace("{tokens}", () => formatTokenValue(effectiveTokens))
+        .replace("{max}", () => maxLabel);
+    }
+    if (draftThinkingBudgetTokens !== undefined) {
+      return settingsText(
+        language,
+        "已开启：发送自定义思考预算 {tokens} tokens。",
+        "Enabled: sends a custom thinking budget of {tokens} tokens.",
+      ).replace("{tokens}", () => formatTokenValue(draftThinkingBudgetTokens));
+    }
+    return settingsText(
+      language,
+      "已开启：发送推理强度 {effort}。",
+      "Enabled: sends reasoning effort {effort}.",
+    ).replace("{effort}", () => settingsThinkingPresetLabel(activeThinkingPreset, language));
+  }, [
+    activeThinkingPreset,
+    draftThinkingBudgetTokens,
+    language,
+    recommendedThinkingBudgetTokens,
+    thinkingBudgetMax,
+    thinkingUsesBudget,
+  ]);
   const currentDraftModel = providerDraft.model.trim();
   const currentLiveModel = canUseSavedModelMetadata ? provider.model.trim() : "";
   // Picking a model only seeds the capability flags a model family is known
@@ -2500,6 +2661,18 @@ function useCoachSettingsCoreState({
     draftCapabilities,
     inferredDraftLimits,
     smartTokenProfile,
+    thinkingBudgetMax,
+    thinkingUsesBudget,
+    thinkingSupportsCustomBudget,
+    draftThinkingConfig,
+    activeThinkingPreset,
+    draftThinkingBudgetTokens,
+    recommendedThinkingBudgetTokens,
+    showThinkingCustomBudget,
+    thinkingPresetOptions,
+    handleThinkingPresetChange,
+    handleThinkingBudgetChange,
+    thinkingPolicyNote,
     currentDraftModel,
     currentLiveModel,
     applyModelAdaptation,

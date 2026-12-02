@@ -820,6 +820,15 @@ export const APP_UI_TEXT: Record<string, Record<string, string>> = {
     "ko-KR": "높음",
     "pt-BR": "Alto",
   },
+  "极高": {
+    "en-US": "XHigh",
+    "es-ES": "Máx",
+    "fr-FR": "Max",
+    "de-DE": "Max",
+    "ja-JP": "極高",
+    "ko-KR": "최고",
+    "pt-BR": "Máx",
+  },
   "中": {
     "en-US": "Medium",
     "es-ES": "Medio",

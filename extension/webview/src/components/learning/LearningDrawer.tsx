@@ -20,6 +20,7 @@ const COPY: Record<ComposerLanguage, {
       appears as a stray line. */
   currentCard: string;
   composerHint: string;
+  adjustInChat: string;
   conceptStatus: {
     independent_verified: string;
     guided: string;
@@ -32,7 +33,8 @@ const COPY: Record<ComposerLanguage, {
     emptyProgress: "完成并验证一次练习后，此处将记录各维度的掌握进度。", due: "{n} 项待复习",
     evidence: "{n} 次", totalChecks: "已验证 {n} 次", open: "打开",
     currentCard: "当前练习：",
-    composerHint: "如需查看完整阶段、核查具体验证证据或调整计划，请直接在下方输入框询问教练。",
+    composerHint: "需要查看完整阶段、核查验证证据或调整计划时，可随时回到对话中询问教练。",
+    adjustInChat: "去对话中调整",
     conceptStatus: { independent_verified: "独立验证", guided: "引导完成", learning: "学习中" },
   },
   "en-US": {
@@ -41,7 +43,8 @@ const COPY: Record<ComposerLanguage, {
     emptyProgress: "Complete a verified practice to record mastery across dimensions.", due: "{n} due",
     evidence: "{n}×", totalChecks: "{n} verified", open: "Open",
     currentCard: "Current exercise:",
-    composerHint: "Ask the coach in the input box below to inspect all stages, review concrete evidence, or adjust your plan.",
+    composerHint: "Return to chat anytime to inspect all stages, review concrete evidence, or adjust your plan.",
+    adjustInChat: "Adjust in chat",
     conceptStatus: { independent_verified: "Independently verified", guided: "Guided", learning: "Learning" },
   },
   "es-ES": {
@@ -50,7 +53,8 @@ const COPY: Record<ComposerLanguage, {
     emptyProgress: "Tras completar una práctica verificada, aquí se registrará el dominio.", due: "{n} pendientes",
     evidence: "{n}×", totalChecks: "{n} verificadas", open: "Abrir",
     currentCard: "Ejercicio actual:",
-    composerHint: "Pregunta al entrenador en el cuadro inferior para ver todas las etapas, revisar evidencias o ajustar el plan.",
+    composerHint: "Vuelve al chat en cualquier momento para ver todas las etapas, revisar evidencias o ajustar el plan.",
+    adjustInChat: "Ajustar en el chat",
     conceptStatus: { independent_verified: "Verificado sin ayuda", guided: "Guiado", learning: "En aprendizaje" },
   },
   "fr-FR": {
@@ -59,7 +63,8 @@ const COPY: Record<ComposerLanguage, {
     emptyProgress: "Après une pratique vérifiée, la maîtrise s'affichera ici.", due: "{n} à revoir",
     evidence: "{n}×", totalChecks: "{n} vérif.", open: "Ouvrir",
     currentCard: "Exercice actuel :",
-    composerHint: "Utilisez la zone de saisie ci-dessous pour consulter toutes les étapes, vérifier les preuves ou ajuster le plan.",
+    composerHint: "Revenez au chat à tout moment pour consulter toutes les étapes, vérifier les preuves ou ajuster le plan.",
+    adjustInChat: "Ajuster dans le chat",
     conceptStatus: { independent_verified: "Validé en autonomie", guided: "Guidé", learning: "En cours" },
   },
   "de-DE": {
@@ -68,7 +73,8 @@ const COPY: Record<ComposerLanguage, {
     emptyProgress: "Nach einer überprüften Übung wird hier der Fortschritt erfasst.", due: "{n} fällig",
     evidence: "{n}×", totalChecks: "{n} geprüft", open: "Öffnen",
     currentCard: "Aktuelle Übung:",
-    composerHint: "Nutzen Sie das Eingabefeld unten, um alle Phasen, konkrete Nachweise oder Planänderungen abzufragen.",
+    composerHint: "Wechseln Sie jederzeit zurück in den Chat, um alle Phasen, Nachweise oder Planänderungen anzufragen.",
+    adjustInChat: "Im Chat anpassen",
     conceptStatus: { independent_verified: "Selbstständig bestätigt", guided: "Mit Anleitung", learning: "Im Lernprozess" },
   },
   "ja-JP": {
@@ -77,7 +83,8 @@ const COPY: Record<ComposerLanguage, {
     emptyProgress: "検証済みの練習を完了すると、各領域の習得状況がここに記録されます。", due: "{n} 件",
     evidence: "{n} 回", totalChecks: "検証 {n} 回", open: "開く",
     currentCard: "現在の課題：",
-    composerHint: "全段階の確認、具体的な検証根拠の参照、計画の調整は下の入力欄からコーチに質問できます。",
+    composerHint: "全段階の確認や検証根拠の参照、計画の調整はいつでもチャットでコーチに相談できます。",
+    adjustInChat: "チャットで調整",
     conceptStatus: { independent_verified: "独力で確認済み", guided: "ガイド付きで完了", learning: "学習中" },
   },
   "ko-KR": {
@@ -86,7 +93,8 @@ const COPY: Record<ComposerLanguage, {
     emptyProgress: "검증된 연습을 완료하면 각 영역의 숙달 현황이 여기에 기록됩니다.", due: "{n}개",
     evidence: "{n}회", totalChecks: "검증 {n}회", open: "열기",
     currentCard: "현재 과제:",
-    composerHint: "전체 단계, 구체적인 검증 근거 확인 및 계획 조정은 아래 입력창에서 코치에게 바로 질문하세요.",
+    composerHint: "전체 단계와 검증 근거 확인, 계획 조정은 언제든 대화로 돌아가 코치에게 요청하세요.",
+    adjustInChat: "대화에서 조정",
     conceptStatus: { independent_verified: "독립 검증됨", guided: "가이드와 완료", learning: "학습 중" },
   },
   "pt-BR": {
@@ -95,7 +103,8 @@ const COPY: Record<ComposerLanguage, {
     emptyProgress: "Após concluir uma prática verificada, o domínio será registrado aqui.", due: "{n} pendentes",
     evidence: "{n}×", totalChecks: "{n} verificadas", open: "Abrir",
     currentCard: "Exercício atual:",
-    composerHint: "Use a caixa de entrada abaixo para consultar todas as etapas, verificar evidências ou ajustar seu plano.",
+    composerHint: "Volte ao chat quando quiser para consultar todas as etapas, verificar evidências ou ajustar seu plano.",
+    adjustInChat: "Ajustar no chat",
     conceptStatus: { independent_verified: "Verificado sem ajuda", guided: "Guiado", learning: "Em aprendizado" },
   },
 };
@@ -175,6 +184,7 @@ interface LearningDrawerProps {
   language: ComposerLanguage;
   section: LearningSection;
   onSectionChange?: (section: LearningSection) => void;
+  onAdjustInChat?: () => void;
   goal?: LearningDrawerGoal;
   practice?: LearningDrawerPractice;
   progress?: LearningDrawerProgress;
@@ -189,7 +199,15 @@ function format(template: string, value: number): string {
  * compact sections share one scroll, and each section owns at most one action.
  * The requested section only decides where the drawer starts.
  */
-export function LearningDrawer({ language, section, onSectionChange, goal, practice, progress }: LearningDrawerProps) {
+export function LearningDrawer({
+  language,
+  section,
+  onSectionChange,
+  onAdjustInChat,
+  goal,
+  practice,
+  progress,
+}: LearningDrawerProps) {
   const copy = COPY[language];
   const sectionRefs = useRef<Record<LearningSection, HTMLElement | null>>({
     goal: null,
@@ -199,7 +217,14 @@ export function LearningDrawer({ language, section, onSectionChange, goal, pract
 
   useEffect(() => {
     const target = sectionRefs.current[section];
-    target?.scrollIntoView?.({ block: "start" });
+    const reducedMotion =
+      typeof window !== "undefined" &&
+      typeof window.matchMedia === "function" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    target?.scrollIntoView?.({
+      block: "start",
+      behavior: reducedMotion ? "auto" : "smooth",
+    });
   }, [section]);
 
   const sectionProps = (key: LearningSection) => ({
@@ -367,9 +392,21 @@ export function LearningDrawer({ language, section, onSectionChange, goal, pract
         ) : <p className="learning-drawer__empty">{copy.emptyProgress}</p>}
         </div>
       </section>
-      <p className="learning-drawer__meta" data-learning-drawer-composer-hint="true">
-        {copy.composerHint}
-      </p>
+      <footer className="learning-drawer__footer">
+        <p className="learning-drawer__meta" data-learning-drawer-composer-hint="true">
+          {copy.composerHint}
+        </p>
+        {onAdjustInChat ? (
+          <button
+            type="button"
+            className="button button--ghost learning-drawer__chat-action"
+            data-testid="learning-drawer-adjust-in-chat"
+            onClick={onAdjustInChat}
+          >
+            {copy.adjustInChat}
+          </button>
+        ) : null}
+      </footer>
     </div>
   );
 }

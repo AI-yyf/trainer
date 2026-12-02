@@ -26,6 +26,7 @@ import {
   cancelBrowserPreviewStream,
   steerBrowserPreviewStream,
   clearBrowserPreviewProvider,
+  deleteBrowserPreviewSession,
   ensureBrowserPreviewSidecar,
   fetchBrowserPreviewBootstrap,
   generateBrowserPreviewSkillDraft,
@@ -35,12 +36,14 @@ import {
   refreshBrowserPreviewProviderProfiles,
   registerBrowserPreviewStream,
   releaseBrowserPreviewStream,
+  renameBrowserPreviewSession,
   saveBrowserPreviewCoachSettings,
   saveBrowserPreviewProvider,
   saveBrowserPreviewProviderProfile,
   saveBrowserPreviewResearchBrief,
   searchBrowserPreviewResources,
   sendBrowserPreviewMessage,
+  setBrowserPreviewProviderThinking,
   streamBrowserPreviewMessage,
   switchBrowserPreviewProviderModel,
   switchBrowserPreviewProviderProfile,
@@ -5610,18 +5613,21 @@ function createBrowserPreviewSidecarAdapter(): BrowserPreviewAdapter {
   return {
     browserUploadLimit,
     clearBrowserPreviewProvider,
+    deleteBrowserPreviewSession,
     ensureBrowserPreviewSidecar,
     fetchBrowserPreviewBootstrap,
     generateBrowserPreviewSkillDraft,
     listBrowserPreviewDraftModels,
     refreshBrowserPreviewProviderModels,
     refreshBrowserPreviewProviderProfiles,
+    renameBrowserPreviewSession,
     saveBrowserPreviewCoachSettings,
     saveBrowserPreviewProvider,
     saveBrowserPreviewProviderProfile,
     saveBrowserPreviewResearchBrief,
     searchBrowserPreviewResources,
     sendBrowserPreviewMessage,
+    setBrowserPreviewProviderThinking,
     steerBrowserPreviewStream,
     streamBrowserPreviewMessage,
     switchBrowserPreviewProviderModel,
@@ -5735,6 +5741,102 @@ function configureBrowserPreviewEnvironment(state: BrowserPreviewState): void {
         previewPinnedWorkspaceId = String(action.payload?.workspaceId ?? "");
       }
       emitBrowserPreviewSidePanelProjects();
+      return;
+    }
+    if (
+      action.type === "command/execute" &&
+      action.payload.commandId === trainerCommands.setProviderThinking
+    ) {
+      const cmdPayload = browserPreviewActionPayload(action);
+      const rawThinking =
+        (cmdPayload?.thinking && typeof cmdPayload.thinking === "object"
+          ? cmdPayload.thinking
+          : cmdPayload?.thinkingConfig && typeof cmdPayload.thinkingConfig === "object"
+            ? cmdPayload.thinkingConfig
+            : cmdPayload) as { mode?: string; budgetTokens?: number | "auto"; reasoningEffort?: string } | undefined;
+      if (
+        rawThinking &&
+        (rawThinking.mode === "auto" || rawThinking.mode === "disabled" || rawThinking.mode === "enabled")
+      ) {
+        void setBrowserPreviewProviderThinking(
+          {
+            mode: rawThinking.mode,
+            ...(rawThinking.budgetTokens !== undefined ? { budgetTokens: rawThinking.budgetTokens } : {}),
+            ...(rawThinking.reasoningEffort === "low" ||
+            rawThinking.reasoningEffort === "medium" ||
+            rawThinking.reasoningEffort === "high" ||
+            rawThinking.reasoningEffort === "xhigh"
+              ? { reasoningEffort: rawThinking.reasoningEffort }
+              : {}),
+          },
+          livePreviewSessionId,
+        )
+          .then(({ sessionId, messages }) => {
+            livePreviewSessionId = sessionId;
+            for (const msg of messages) {
+              emitBrowserPreviewHostMessage(msg);
+            }
+          })
+          .catch((error) => {
+            emitBrowserPreviewHostMessage({
+              type: "operation/status",
+              payload: {
+                tone: "error",
+                message: error instanceof Error ? error.message : String(error),
+              },
+            });
+          });
+      }
+      return;
+    }
+    if (
+      action.type === "command/execute" &&
+      action.payload.commandId === "trainer.session.rename"
+    ) {
+      const cmdPayload = browserPreviewActionPayload(action);
+      const targetId = browserPreviewString(cmdPayload?.sessionId ?? cmdPayload?.session_id);
+      const nextTitle = browserPreviewString(cmdPayload?.title ?? cmdPayload?.summary);
+      void renameBrowserPreviewSession(targetId, nextTitle)
+        .then((res) => {
+          if (res.ok) {
+            emitBrowserPreviewHostMessage({
+              type: "session/list",
+              payload: { ok: true, sessions: res.sessions },
+            });
+          }
+        })
+        .catch((error) => {
+          emitBrowserPreviewHostMessage({
+            type: "operation/status",
+            payload: { tone: "error", message: error instanceof Error ? error.message : String(error) },
+          });
+        });
+      return;
+    }
+    if (
+      action.type === "command/execute" &&
+      action.payload.commandId === "trainer.session.delete"
+    ) {
+      const cmdPayload = browserPreviewActionPayload(action);
+      const targetId = browserPreviewString(cmdPayload?.sessionId ?? cmdPayload?.session_id);
+      void deleteBrowserPreviewSession(targetId)
+        .then((res) => {
+          if (res.ok) {
+            if (res.activeSessionId) {
+              livePreviewSessionId = res.activeSessionId;
+            }
+            emitBrowserPreviewHostMessage({
+              type: "session/list",
+              payload: { ok: true, sessions: res.sessions },
+            });
+          }
+        })
+        .catch((error) => {
+          emitBrowserPreviewHostMessage({
+            type: "operation/status",
+            payload: { tone: "error", message: error instanceof Error ? error.message : String(error) },
+          });
+        });
       return;
     }
     void runBrowserPreviewLiveAction(action, state.composerLanguage);

@@ -185,10 +185,13 @@
   background: transparent;
   color: var(--fg-muted);
   cursor: pointer;
-  transition: background var(--motion-fast) var(--motion-ease), color var(--motion-fast) var(--motion-ease);
+  transition:
+    background-color 140ms var(--ease-trainer-spring, cubic-bezier(0.22, 1, 0.36, 1)),
+    color 140ms var(--ease-trainer-spring, cubic-bezier(0.22, 1, 0.36, 1)),
+    transform 120ms var(--ease-trainer-spring, cubic-bezier(0.22, 1, 0.36, 1));
 }
 .app-shell-header__utility:hover { background: var(--bg-1); color: var(--fg-0); }
-.app-shell-header__utility:active { background: var(--bg-2); }
+.app-shell-header__utility:active:not(:disabled) { background: var(--bg-2); transform: scale(0.94); }
 .app-shell-header__utility[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent); }
 .app-shell-header__utility:disabled { opacity: 0.45; cursor: default; background: transparent; color: var(--fg-muted); }
 :where(.app-shell-header button, .template-back):focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
@@ -238,12 +241,78 @@
 .template-practice-response textarea:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 .template-surface { display: flex; flex-direction: column; flex: 1; min-height: 0; }
 .template-surface[hidden] { display: none; }
+@keyframes trainer-overlay-backdrop-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@keyframes trainer-overlay-backdrop-out {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+@keyframes trainer-overlay-panel-in {
+  from { opacity: 0; transform: translateY(10px) scale(0.985); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+@keyframes trainer-overlay-panel-out {
+  from { opacity: 1; transform: translateY(0) scale(1); }
+  to { opacity: 0; transform: translateY(8px) scale(0.985); }
+}
+@keyframes trainer-history-panel-in {
+  from { opacity: 0; transform: translateY(-6px) scale(0.985); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+@keyframes trainer-history-panel-out {
+  from { opacity: 1; transform: translateY(0) scale(1); }
+  to { opacity: 0; transform: translateY(-5px) scale(0.985); }
+}
 .app-shell-overlay { position: absolute; inset: 0; z-index: 10; }
-.app-shell-overlay__backdrop { position: absolute; inset: 0; border: 0; background: transparent; }
-.app-shell-overlay__panel { position: absolute; inset: 68px 8px auto; max-height: calc(100% - 80px); overflow-y: auto; padding: 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--bg-0); box-shadow: var(--shadow-md); }
+.app-shell-overlay[data-state="closing"] { pointer-events: none; }
+.app-shell-overlay__backdrop {
+  position: absolute;
+  inset: 0;
+  border: 0;
+  background: transparent;
+  animation: trainer-overlay-backdrop-in 200ms var(--ease-trainer-settle, cubic-bezier(0.16, 1, 0.3, 1)) both;
+}
+.app-shell-overlay[data-state="closing"] .app-shell-overlay__backdrop {
+  animation: trainer-overlay-backdrop-out 130ms var(--ease-trainer-exit, cubic-bezier(0.4, 0, 1, 1)) forwards;
+}
+.app-shell-overlay__panel {
+  position: absolute;
+  inset: 68px 8px auto;
+  max-height: calc(100% - 80px);
+  overflow-y: auto;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--bg-0);
+  box-shadow: var(--shadow-md);
+  transform-origin: top right;
+  animation: trainer-history-panel-in 200ms var(--ease-trainer-spring, cubic-bezier(0.22, 1, 0.36, 1)) both;
+}
+.app-shell-overlay[data-state="closing"] .app-shell-overlay__panel {
+  animation: trainer-history-panel-out 135ms var(--ease-trainer-exit, cubic-bezier(0.4, 0, 1, 1)) forwards;
+}
 .app-shell-overlay__panel:focus { outline: none; }
-.app-shell-overlay__close { display: grid; place-items: center; width: 28px; height: 28px; margin: -4px 0 4px -4px; padding: 0; border: 0; border-radius: 7px; background: transparent; color: var(--fg-muted); cursor: pointer; transition: background-color var(--motion-fast) var(--ease-out), color var(--motion-fast) var(--ease-out); }
+.app-shell-overlay__close {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  margin: -4px 0 4px -4px;
+  padding: 0;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--fg-muted);
+  cursor: pointer;
+  transition:
+    background-color 140ms var(--ease-trainer-spring, cubic-bezier(0.22, 1, 0.36, 1)),
+    color 140ms var(--ease-trainer-spring, cubic-bezier(0.22, 1, 0.36, 1)),
+    transform 120ms var(--ease-trainer-spring, cubic-bezier(0.22, 1, 0.36, 1));
+}
 .app-shell-overlay__close:hover { background: var(--bg-1); color: var(--fg-0); }
+.app-shell-overlay__close:active { transform: scale(0.94); }
 .app-shell-overlay__close:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
 .app-shell-overlay[data-overlay="history"] .app-shell-overlay__close { position: absolute; top: 8px; right: 8px; z-index: 2; margin: 0; }
 /* The learning sheet starts below the header, and the header stays above its
@@ -273,6 +342,29 @@
   border-radius: 14px;
   background: var(--bg-1);
   box-shadow: var(--shadow-md);
+  transform-origin: center top;
+  animation: trainer-overlay-panel-in 210ms var(--ease-trainer-spring, cubic-bezier(0.22, 1, 0.36, 1)) both;
+}
+.app-shell-overlay[data-overlay="learning"][data-state="closing"] .app-shell-overlay__panel {
+  animation: trainer-overlay-panel-out 135ms var(--ease-trainer-exit, cubic-bezier(0.4, 0, 1, 1)) forwards;
+}
+@media (prefers-reduced-motion: reduce) {
+  .app-shell-header__utility,
+  .app-shell-overlay__close {
+    transition: none;
+  }
+  .app-shell-header__utility:active:not(:disabled),
+  .app-shell-overlay__close:active {
+    transform: none;
+  }
+  .app-shell-overlay__backdrop,
+  .app-shell-overlay__panel,
+  .app-shell-overlay[data-overlay="learning"] .app-shell-overlay__panel,
+  .app-shell-overlay[data-state="closing"] .app-shell-overlay__backdrop,
+  .app-shell-overlay[data-state="closing"] .app-shell-overlay__panel,
+  .app-shell-overlay[data-overlay="learning"][data-state="closing"] .app-shell-overlay__panel {
+    animation: none;
+  }
 }
 .inline-practice-slot {
   width: 100%;
@@ -444,6 +536,20 @@
 .learning-drawer__title { color: var(--fg-0); font-size: var(--trainer-font-sm); font-weight: 500; line-height: 1.45; overflow-wrap: anywhere; }
 .learning-drawer__detail { margin: 0; color: var(--fg-1); font-size: var(--trainer-font-xs); line-height: 1.55; overflow-wrap: anywhere; }
 .learning-drawer__meta { margin: 0; color: var(--fg-muted); font-size: var(--trainer-font-2xs); line-height: 1.45; font-variant-numeric: tabular-nums; }
+.learning-drawer__footer {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  margin-top: 2px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line-hair);
+}
+.learning-drawer__chat-action {
+  min-height: 28px;
+  padding: 4px 10px;
+  font-size: var(--trainer-font-xs);
+}
 .learning-drawer__empty { margin: 0; color: var(--fg-muted); font-size: var(--trainer-font-xs); line-height: 1.55; }
 /* A practice-scoped notice belongs to its section, never to a global banner. */
 .learning-drawer__notice { width: 100%; }
