@@ -44,6 +44,7 @@ export const trainerCommands = {
   openBrowserExtensionsPage: "trainer.browserCapture.openExtensionsPage",
   showBrowserPairingCode: "trainer.browserCapture.pairingCode",
   openBrowserLoginProfile: "trainer.browser.openLoginProfile",
+  importBrowserCookies: "trainer.browser.importCookies",
   coachDebugLoop: "trainer.coach.debugLoop",
   coachFunctionContract: "trainer.coach.functionContract",
   coachConceptMastery: "trainer.coach.conceptMastery",
@@ -458,6 +459,13 @@ export const trainerCommandCatalog: TrainerCommandCatalogItem[] = [
     section: "Resources",
     detail: "Launch the persistent Trainer browser profile so sites you sign into stay available for web research and capture.",
     keywords: ["browser", "login", "sign in", "profile", "cookies", "web"],
+  },
+  {
+    id: trainerCommands.importBrowserCookies,
+    title: "Import browser login cookies",
+    section: "Resources",
+    detail: "Import site login cookies from JSON/cookies.txt file or clipboard into Trainer's local runtime cookie vault.",
+    keywords: ["browser", "login", "cookies", "import", "session", "auth"],
   },
   {
     id: trainerCommands.organizeResource,

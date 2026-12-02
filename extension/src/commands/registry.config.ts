@@ -112,6 +112,8 @@ import {
 } from './remoteVerificationCommands';
 import {
   browserCapturePairingCodeCommand,
+  browserCookieStatusCommand,
+  importBrowserCookiesCommand,
   launchBrowserCaptureCommand,
   installBrowserCaptureCommand,
   installBrowserCaptureForBrowserCommand,
@@ -560,6 +562,14 @@ export function buildCommandRegistrations(context: CommandContext): CommandRegis
     {
       commandId: COMMAND_IDS.browserOpenLoginProfile,
       register: (ctx, payload) => openBrowserLoginProfileCommand(ctx, payload),
+    },
+    {
+      commandId: COMMAND_IDS.browserImportCookies,
+      register: (ctx, payload) => importBrowserCookiesCommand(ctx, payload),
+    },
+    {
+      commandId: COMMAND_IDS.browserCookieStatus,
+      register: (ctx, payload) => browserCookieStatusCommand(ctx, payload),
     },
   ];
 }

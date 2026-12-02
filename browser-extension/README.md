@@ -6,9 +6,9 @@
 
 ## 设计边界
 
-- **纯数据通道**：不注入页面脚本执行代码，不读取 cookie，不读取页面正文；只发送用户明确触发的内容（`url` / `kind` / `title` / 选中的文本）。
+- **纯数据通道与显式 Cookie 同步**：默认不主动读取页面正文或后台偷窥 Cookie；页面采集只发送用户明确触发的内容（`url` / `kind` / `title` / 选中的文本）。仅当用户**主动点击**「一键导入当前网站登录 Cookie」时，拓展通过 `cookies` 权限读取当前标签页所在网站的 Cookie，并仅通过已配对的本机 `POST /browser/cookies/import` 写入受 `0o600` 权限保护的 `~/.trainer/runtime/browser-cookies.json`（永不写入项目工作区，接口永不回显明文 Cookie 值）。
 - **服务端抓取**：正文、快照、权威去重全部由本地 Trainer sidecar 完成（网页 → 正文抽取；PDF → 下载后 PDF ingest；GitHub → repo URL + README/结构）。
-- **面向本机的权限**：`host_permissions` 仅覆盖 `http://127.0.0.1/*` 与 `http://localhost/*`。content script 只在 http(s) 页面按 `document.contentType` 判断是否为 PDF，非 PDF 页面完全静默。
+- **面向本机的权限**：`host_permissions` 覆盖本机回环（`http://127.0.0.1/*`、`http://localhost/*`）与网页中继任务；`cookies` 权限仅在用户显式点击同步当前站登录 Cookie 时读取；content script 只在 http(s) 页面按 `document.contentType` 判断是否为 PDF，非 PDF 页面完全静默。
 
 ## 加载（开发者模式）
 
@@ -106,11 +106,11 @@ vscode://local.trainer-extension/library/<resource_id>
 | 区块 | 内容 |
 | --- | --- |
 | 右上角 | 关闭按钮 |
+| 顶部主入口 | 「打开 Trainer 学习侧边栏」主按钮 + 「点击工具栏图标直接打开侧边栏」开关（持久化 `sidePanel.setPanelBehavior`） |
 | 标题 | 「加入资料库」 |
-| 主操作 | 当前页面 / PDF / GitHub 仓库一行，点击即采集 |
-| 绑定 | 学习目标下拉（可选） |
-| 下载 | 仅 PDF / GitHub 页出现：目标文件夹输入 + 下载按钮 |
-| 底部 | 「打开 Trainer」；已连接时显示「撤销连接」 |
+| 主操作 | 当前页面 / PDF / GitHub 仓库一行，点击即采集；以及「一键导入当前网站登录 Cookie」 |
+| 下载 | 仅 PDF / GitHub 页出现：目标文件夹只读显示 + 下载按钮 |
+| 底部 | 已连接时显示「撤销连接」 |
 
 ### 设计语言与动效
 

@@ -131,6 +131,38 @@ html, body {
 .row__plus { color: var(--muted); transition: transform var(--dur) ease, color var(--dur) ease; }
 .row--action:hover:not(:disabled) .row__plus { color: var(--fg); transform: scale(1.08); }
 
+.row--primary {
+  background: var(--fg);
+  color: var(--bg);
+}
+.row--primary:hover:not(:disabled) {
+  background: var(--fg);
+  opacity: 0.9;
+}
+
+.toggle-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 2px 2px 4px;
+  color: var(--muted);
+  font-size: 11.5px;
+  cursor: pointer;
+  user-select: none;
+}
+.toggle-row__input {
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  accent-color: var(--fg);
+  cursor: pointer;
+}
+.toggle-row__label {
+  flex: 1;
+  min-width: 0;
+  line-height: 1.3;
+}
+
 /* ---------------------------------------------------------------- inputs */
 
 input[type="text"], select {

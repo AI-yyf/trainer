@@ -1253,10 +1253,14 @@ async function buildState() {
       TrainerCapture.loadWorkspaceName()
     ]);
   const disabledState = await chrome.storage.local.get({
-    [TrainerCapture.STORAGE_KEYS.autoPairDisabled]: false
+    [TrainerCapture.STORAGE_KEYS.autoPairDisabled]: false,
+    [TrainerCapture.STORAGE_KEYS.openPanelOnActionClick]: false
   });
   const autoPairDisabled = Boolean(
     disabledState[TrainerCapture.STORAGE_KEYS.autoPairDisabled]
+  );
+  const openPanelOnActionClick = Boolean(
+    disabledState[TrainerCapture.STORAGE_KEYS.openPanelOnActionClick]
   );
   const paired = Boolean(auth.credential && auth.baseUrl);
   // Trainer is running but has not authorised this extension yet: the popup
@@ -1266,6 +1270,7 @@ async function buildState() {
     paired,
     needsPairing,
     autoPairDisabled,
+    openPanelOnActionClick,
     pinnedWorkspaceId: await loadPinnedWorkspaceId(),
     pinnedWorkspaceName: await loadPinnedWorkspaceName(),
     // 'connected' is only asserted from an actual sidecar answer.
@@ -1489,17 +1494,187 @@ async function askCoach(info, tab) {
 }
 
 async function ensureSidePanelDefaults() {
-  if (!chrome.sidePanel || typeof chrome.sidePanel.setOptions !== 'function') {
+  if (!chrome.sidePanel) {
     return;
   }
   try {
-    await chrome.sidePanel.setOptions({
-      path: 'sidepanel/sidepanel.html',
-      enabled: true
-    });
+    if (typeof chrome.sidePanel.setOptions === 'function') {
+      await chrome.sidePanel.setOptions({
+        path: 'sidepanel/sidepanel.html',
+        enabled: true
+      });
+    }
+    if (typeof chrome.sidePanel.setPanelBehavior === 'function') {
+      const stored = await chrome.storage.local.get({
+        [TrainerCapture.STORAGE_KEYS.openPanelOnActionClick]: false
+      });
+      await chrome.sidePanel.setPanelBehavior({
+        openPanelOnActionClick: Boolean(
+          stored[TrainerCapture.STORAGE_KEYS.openPanelOnActionClick]
+        )
+      });
+    }
   } catch (_error) {
     // Ignore in environments where global sidePanel defaults are unsupported.
   }
+}
+
+async function setPanelBehaviorOnActionClick(enabled) {
+  const value = Boolean(enabled);
+  await chrome.storage.local.set({
+    [TrainerCapture.STORAGE_KEYS.openPanelOnActionClick]: value
+  });
+  if (chrome.sidePanel && typeof chrome.sidePanel.setPanelBehavior === 'function') {
+    try {
+      await chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: value });
+    } catch (_error) {
+      // Ignore when the runtime omits setPanelBehavior.
+    }
+  }
+  return { ok: true, openPanelOnActionClick: value };
+}
+
+function collectCookieDomainCandidates(targetUrl) {
+  let hostname = '';
+  try {
+    hostname = String(new URL(targetUrl).hostname || '').trim().toLowerCase();
+  } catch (_error) {
+    return { hostname: '', domains: [] };
+  }
+  if (!hostname) {
+    return { hostname: '', domains: [] };
+  }
+  const domains = [hostname];
+  // Include the apex when browsing a www.* host so path-scoped root cookies
+  // are captured cleanly without broadening to a public suffix.
+  if (hostname.startsWith('www.')) {
+    const parent = hostname.slice(4);
+    if (parent.includes('.')) {
+      domains.push(parent);
+    }
+  }
+  return { hostname, domains };
+}
+
+async function importSiteCookies(options = {}) {
+  const copy = dict();
+  let targetUrl = typeof options.url === 'string' ? options.url.trim() : '';
+  if (!targetUrl && Number.isInteger(options.tabId) && chrome.tabs && typeof chrome.tabs.get === 'function') {
+    const requestedTab = await chrome.tabs.get(options.tabId).catch(() => undefined);
+    targetUrl = requestedTab && requestedTab.url ? String(requestedTab.url).trim() : '';
+  }
+  if (!targetUrl) {
+    const tab = await activeTab();
+    targetUrl = tab && tab.url ? String(tab.url).trim() : '';
+  }
+  if (!TrainerCapture.httpUrlOnly(targetUrl) || !TrainerCapture.isPublicHttpUrl(targetUrl)) {
+    return { ok: false, status: 'invalid_url', message: copy.importSiteCookiesNoUrl };
+  }
+
+  let auth = await usableAuth(await TrainerCapture.loadAuth());
+  if (!auth.baseUrl || !auth.credential) {
+    const auto = await ensureAutoPair({ force: true });
+    if (auto.ok && auto.auth) {
+      auth = auto.auth;
+    }
+  }
+  if (!auth.baseUrl || !auth.credential) {
+    return { ok: false, status: 'unpaired', message: copy.importSiteCookiesUnpaired };
+  }
+
+  if (!chrome.cookies || typeof chrome.cookies.getAll !== 'function') {
+    return {
+      ok: false,
+      status: 'failed',
+      message: TrainerCapture.formatCopy(copy.importSiteCookiesFailed, { message: 'cookies API unavailable' })
+    };
+  }
+
+  const { hostname, domains } = collectCookieDomainCandidates(targetUrl);
+  const queries = [chrome.cookies.getAll({ url: targetUrl })];
+  for (const domain of domains) {
+    queries.push(chrome.cookies.getAll({ domain }));
+  }
+  const settled = await Promise.allSettled(queries);
+  const deduped = new Map();
+  for (const item of settled) {
+    if (item.status !== 'fulfilled' || !Array.isArray(item.value)) {
+      continue;
+    }
+    for (const cookie of item.value) {
+      if (!cookie || !cookie.name || !cookie.domain) {
+        continue;
+      }
+      const key = `${cookie.domain}|${cookie.path || '/'}|${cookie.name}`;
+      if (!deduped.has(key)) {
+        const serialized = {
+          name: String(cookie.name),
+          value: String(cookie.value || ''),
+          domain: String(cookie.domain),
+          path: String(cookie.path || '/'),
+          httpOnly: Boolean(cookie.httpOnly),
+          secure: Boolean(cookie.secure)
+        };
+        if (typeof cookie.expirationDate === 'number' && Number.isFinite(cookie.expirationDate)) {
+          serialized.expirationDate = cookie.expirationDate;
+        }
+        if (typeof cookie.sameSite === 'string' && cookie.sameSite) {
+          serialized.sameSite = cookie.sameSite;
+        }
+        deduped.set(key, serialized);
+      }
+    }
+  }
+
+  const cookies = Array.from(deduped.values());
+  if (!cookies.length) {
+    return {
+      ok: false,
+      status: 'empty',
+      domain: hostname,
+      importedCount: 0,
+      message: copy.importSiteCookiesEmpty
+    };
+  }
+
+  const result = await TrainerCapture.importSiteCookies(auth.baseUrl, auth.credential, {
+    cookies,
+    format: 'chrome'
+  });
+  if (result.unauthorized) {
+    await TrainerCapture.clearStaleCredential();
+    resetAutoPairCache();
+    return { ok: false, status: 'unpaired', message: copy.importSiteCookiesUnpaired };
+  }
+  if (!result.ok) {
+    const detailMessage =
+      (result.body && result.body.detail && result.body.detail.message) ||
+      result.transportError ||
+      String(result.status || 'failed');
+    return {
+      ok: false,
+      status: 'failed',
+      message: TrainerCapture.formatCopy(copy.importSiteCookiesFailed, { message: detailMessage })
+    };
+  }
+
+  const body = result.body && typeof result.body === 'object' ? result.body : {};
+  const importedCount = Number.isFinite(Number(body.imported_count))
+    ? Number(body.imported_count)
+    : cookies.length;
+  return {
+    ok: true,
+    status: 'ok',
+    domain: hostname,
+    importedCount,
+    totalCount: Number(body.total_count) || importedCount,
+    domains: Array.isArray(body.domains) ? body.domains : [hostname],
+    cdpSynced: Boolean(body.cdp_synced),
+    message: TrainerCapture.formatCopy(copy.importSiteCookiesDone, {
+      count: String(importedCount),
+      domain: hostname
+    })
+  };
 }
 
 async function stageQuestionAndOpenPanel(question) {
@@ -1779,22 +1954,44 @@ const MESSAGE_HANDLERS = {
       },
     };
   },
-  'trainer:open-ask-panel': async () => {
-    // The side panel keeps the popup capture-only; this entry is opened from
-    // a user click (popup button or panel context menu), so the gesture
-    // requirement for sidePanel.open is satisfied.
-    const tab = await activeTab();
+  'trainer:open-ask-panel': async (message) => {
+    if (!chrome.sidePanel || typeof chrome.sidePanel.open !== 'function') {
+      return { ok: false, message: dict().captureNoUrl };
+    }
+    const requestedTabId = message && Number.isInteger(message.tabId) ? message.tabId : null;
+    const alreadyOpened = Boolean(message && message.alreadyOpened);
+    let openPromise = null;
+    if (!alreadyOpened && requestedTabId !== null) {
+      try {
+        openPromise = chrome.sidePanel.open({ tabId: requestedTabId });
+      } catch (_error) {
+        openPromise = null;
+      }
+    }
+    const tab = requestedTabId !== null ? { id: requestedTabId } : await activeTab();
     if (!tab || !Number.isInteger(tab.id)) {
       return { ok: false, message: dict().captureNoUrl };
     }
     try {
-      await chrome.sidePanel.open({ tabId: tab.id });
-      await chrome.sidePanel.setOptions({ tabId: tab.id, path: 'sidepanel/sidepanel.html' });
+      if (!alreadyOpened) {
+        if (openPromise) {
+          await openPromise;
+        } else {
+          await chrome.sidePanel.open({ tabId: tab.id });
+        }
+      }
+      if (typeof chrome.sidePanel.setOptions === 'function') {
+        await chrome.sidePanel.setOptions({ tabId: tab.id, path: 'sidepanel/sidepanel.html', enabled: true });
+      }
+      await rememberSidePanelTab(tab.id);
       return { ok: true };
     } catch (error) {
       return { ok: false, message: String((error && error.message) || error) };
     }
   },
+  'trainer:set-panel-behavior': async (message) =>
+    setPanelBehaviorOnActionClick(Boolean(message && message.openPanelOnActionClick)),
+  'trainer:import-site-cookies': async (message) => importSiteCookies(message || {}),
   'trainer:capture-tab': async (message) =>
     captureActiveTab({
       download: message && message.download === true,
@@ -2064,12 +2261,16 @@ async function executeRelayTask(task) {
       return { ok: false, url, error: 'extract_failed' };
     }
     const authGate = String(snapshot.auth_gate || '').trim();
+    const finalUrl = String(snapshot.final_url || url).trim() || url;
+    if (!TrainerCapture.isPublicHttpUrl(finalUrl)) {
+      return { ok: false, url, final_url: finalUrl, error: 'blocked_redirect_target' };
+    }
     const text = String(snapshot.text || '');
     const links = Array.isArray(snapshot.links) ? snapshot.links : [];
     return {
       ok: !authGate && (text.length > 0 || links.length > 0),
       url,
-      final_url: String(snapshot.final_url || url),
+      final_url: finalUrl,
       title: String(snapshot.title || ''),
       text,
       links,

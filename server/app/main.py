@@ -50,6 +50,9 @@ def create_app(settings_override: Settings | AppSettings | None = None) -> FastA
     data_dir = settings.data_dir
     database_path = settings.database_path
     data_dir.mkdir(parents=True, exist_ok=True)
+    from .resources.browser_cookies import set_active_cookie_vault_dir
+
+    set_active_cookie_vault_dir(data_dir)
 
     repository = TrainerRepository(database_path)
     try:
@@ -185,6 +188,7 @@ def create_app(settings_override: Settings | AppSettings | None = None) -> FastA
         await drain_background_tail_tasks(timeout=3.0)
         await aclose_runtime_mcp_sessions(runtime)
         shutdown_managed_browser()
+        set_active_cookie_vault_dir(None)
         runtime.resource_service.close()
         runtime.repository.close()
 
@@ -227,6 +231,9 @@ def create_app(settings_override: Settings | AppSettings | None = None) -> FastA
             or (path.startswith("/browser/relay/") and path.endswith("/result"))
         ) and request.headers.get("authorization"):
             return str(request.headers.get("authorization") or "").strip().lower().startswith("bearer ")
+        if path == "/browser/cookies/import" and request.method.upper() == "POST":
+            authorization = str(request.headers.get("authorization") or "").strip().lower()
+            return authorization.startswith("bearer ")
         if path == "/browser/pair":
             # T-0045: the exemption is method-scoped. The browser's code
             # exchange (POST) and a Bearer-authenticated self-revoke (DELETE)

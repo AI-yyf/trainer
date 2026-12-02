@@ -444,7 +444,7 @@ async function consumeSseFrames(
   while (!signal?.aborted) {
     const { value, done } = await reader.read();
     if (done) break;
-    buffer += decoder.decode(value, { stream: true });
+    buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, "\n");
     let boundary = buffer.indexOf("\n\n");
     while (boundary >= 0) {
       const frame = buffer.slice(0, boundary);
@@ -1297,7 +1297,9 @@ export function createChromeSidePanelTransport(
         let dataText = "";
         for (const line of frame.split("\n")) {
           if (line.startsWith("event:")) eventName = line.slice(6).trim();
-          else if (line.startsWith("data:")) dataText += line.slice(5).trim();
+          else if (line.startsWith("data:")) {
+            dataText += (dataText ? "\n" : "") + line.slice(5).trim();
+          }
         }
         if (!dataText) return;
         let parsed: Record<string, unknown>;
@@ -1330,6 +1332,14 @@ export function createChromeSidePanelTransport(
           });
         } else if (frameType === "status" && parsed.phase === "agent_loop") {
           emitHostMessage({ type: "stream/stage", payload: { messageId, agentic: true } });
+        } else if (frameType === "status" && parsed.phase === "model_reasoning") {
+          emitHostMessage({ type: "stream/stage", payload: { messageId, kind: "reason" } });
+        } else if (frameType === "status" && parsed.phase === "tool_intent") {
+          const toolName = typeof parsed.name === "string" ? parsed.name.trim() : "";
+          emitHostMessage({
+            type: "stream/stage",
+            payload: { messageId, ...(toolName ? { toolName } : {}) },
+          });
         } else if (frameType === "tool_call" || frameType === "tool_result") {
           const baseTool = {
             messageId,
@@ -1844,6 +1854,45 @@ export function createChromeSidePanelTransport(
           payload: { prepared: true, paired: Boolean(currentAuth), capturedCount: latestBootstrap?.resources.length ?? null },
         });
         return;
+      case trainerCommands.importBrowserCookies: {
+        const res = await sendToRuntime({
+          type: "trainer:import-site-cookies",
+          url: nonEmptyString(payload.url),
+          tabId: typeof payload.tabId === "number" ? payload.tabId : undefined,
+        });
+        const ok = res.ok === true;
+        const message =
+          typeof res.message === "string" && res.message.trim()
+            ? res.message.trim()
+            : ok
+              ? "OK"
+              : activeBridgeCopy().notConnected;
+        emitOperationStatus(ok ? "success" : "error", message);
+        emitHostMessage({
+          type: "training/persistenceAck",
+          payload: {
+            requestId: trainingPersistenceRequestId(payload) ?? opId ?? `cookies-${Date.now()}`,
+            commandId,
+            ok,
+            ...(message ? { message } : {}),
+            ...(ok
+              ? {
+                  data: {
+                    total_count: Number(res.totalCount) || Number(res.importedCount) || 0,
+                    domains: Array.isArray(res.domains)
+                      ? (res.domains as string[]).map((d) => ({
+                          domain: String(d),
+                          count: Number(res.importedCount) || 0,
+                          updated_at: new Date().toISOString(),
+                        }))
+                      : [],
+                  },
+                }
+              : {}),
+          },
+        });
+        return;
+      }
       case trainerCommands.refreshMemory:
         await fetchBootstrapSnapshot(activeSessionId || undefined, { follow: false });
         return;

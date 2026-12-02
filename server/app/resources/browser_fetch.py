@@ -40,6 +40,7 @@ import threading
 import time
 import urllib.parse
 from collections import deque
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -47,6 +48,13 @@ from typing import Any, Literal
 from uuid import uuid4
 
 from ..network_fetch import ControlledFetchError, validate_public_http_url
+from .browser_cookies import (
+    StoredCookie,
+    get_cookie_vault,
+    redact_sensitive_text,
+    redact_url_secrets,
+    wrap_untrusted_web_page_context,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -81,6 +89,15 @@ _DOM_EXTRACTOR_JS = r"""(() => {
   const MAX_TEXT = 40000;
   const MAX_LINKS = 25;
   const finalUrl = String(window.location.href || '');
+  if (!/^https?:\/\//i.test(finalUrl)) {
+    return {
+      final_url: finalUrl,
+      title: '',
+      text: '',
+      links: [],
+      auth_gate: '',
+    };
+  }
   const title = String(document.title || '').trim();
 
   const cleanText = (raw) =>
@@ -230,6 +247,15 @@ class BrowserFetchResult:
     auth_gate: str = ""
     fetched_at: str = field(default_factory=lambda: datetime.now(UTC).isoformat())
 
+    def to_untrusted_context(self) -> str:
+        """Return extracted text safely wrapped in ``<untrusted_web_page_context>``."""
+        return wrap_untrusted_web_page_context(
+            self.text,
+            url=self.final_url or self.url,
+            title=self.title,
+            via=self.via,
+        )
+
     def to_dict(self) -> dict[str, Any]:
         return {
             "ok": self.ok,
@@ -238,6 +264,7 @@ class BrowserFetchResult:
             "final_url": self.final_url or self.url,
             "title": self.title,
             "text": self.text,
+            "untrusted_context": self.to_untrusted_context(),
             "links": list(self.links),
             "status_code": self.status_code,
             "error": self.error,
@@ -245,6 +272,18 @@ class BrowserFetchResult:
             "auth_hint": auth_gate_hint(self.auth_gate),
             "fetched_at": self.fetched_at,
         }
+
+
+def _validate_final_url(raw_final_url: str) -> tuple[bool, str]:
+    """Validate final post-navigation URL fail-closed against SSRF/scheme redirects."""
+    candidate = str(raw_final_url or "").strip()
+    if not candidate:
+        return False, "blocked_redirect_target: empty_url"
+    try:
+        normalized = validate_public_http_url(candidate)
+        return True, normalized
+    except ControlledFetchError as exc:
+        return False, f"blocked_redirect_target: {exc.code}"
 
 
 def _normalize_links(raw_links: object) -> list[dict[str, str]]:
@@ -491,14 +530,38 @@ class BrowserRelayHub:
                 return False
 
         raw_ok = bool(payload.get("ok"))
-        final_url = str(payload.get("final_url") or payload.get("url") or task.url).strip() or task.url
+        raw_final_url = str(payload.get("final_url") or payload.get("url") or task.url).strip() or task.url
+        valid_final, final_or_err = _validate_final_url(raw_final_url)
+        if not valid_final:
+            logger.warning(
+                "Blocked Chrome relay redirect target from %s to %s (%s)",
+                redact_url_secrets(task.url),
+                redact_url_secrets(raw_final_url),
+                final_or_err,
+            )
+            task.result = BrowserFetchResult(
+                ok=False,
+                via="chrome_relay",
+                url=task.url,
+                final_url="",
+                title="",
+                text="",
+                links=[],
+                status_code=None,
+                error=final_or_err,
+                auth_gate="",
+            )
+            task.done.set()
+            return True
+
+        final_url = final_or_err
         title = " ".join(str(payload.get("title") or "").split()).strip()[:500]
         text = str(payload.get("text") or "").strip()[:_MAX_EXTRACTED_TEXT_CHARS]
         links = _normalize_links(payload.get("links"))
         raw_status = payload.get("status_code")
         status_code = int(raw_status) if isinstance(raw_status, int) else None
         auth_gate = str(payload.get("auth_gate") or "").strip().lower()
-        error = str(payload.get("error") or "").strip()
+        error = redact_sensitive_text(str(payload.get("error") or "").strip())
 
         if auth_gate in {"captcha_required", "login_required"}:
             raw_ok = False
@@ -829,6 +892,14 @@ class _ManagedHeadlessBrowser:
             self._reset_idle_timer_locked()
             return ws_url
 
+    def live_ws_url(self) -> str | None:
+        """Return the active managed CDP WebSocket URL if already running (never spawns)."""
+        with self._lock:
+            if self._is_alive_locked() and self._ws_url:
+                self._reset_idle_timer_locked()
+                return self._ws_url
+            return None
+
     def shutdown(self) -> None:
         with self._lock:
             self._terminate_process_locked()
@@ -843,6 +914,235 @@ def shutdown_managed_browser() -> None:
 
 
 atexit.register(shutdown_managed_browser)
+
+
+def _resolve_active_cdp_ws_url() -> str | None:
+    """Return a live loopback CDP WebSocket URL (direct attach or already-warm managed headless)."""
+    _cdp_url, direct_ws = discover_cdp_endpoint(timeout_seconds=0.2)
+    if direct_ws:
+        return direct_ws
+    return _MANAGED_BROWSER.live_ws_url()
+
+
+def _cdp_send_command(
+    ws: Any,
+    call_id: int,
+    method: str,
+    params: dict[str, Any] | None = None,
+    *,
+    cmd_session_id: str | None = None,
+    timeout_seconds: float = 5.0,
+) -> dict[str, Any]:
+    frame: dict[str, Any] = {"id": call_id, "method": method}
+    if params is not None:
+        frame["params"] = params
+    if cmd_session_id:
+        frame["sessionId"] = cmd_session_id
+    ws.send(json.dumps(frame))
+    deadline = time.monotonic() + max(0.5, timeout_seconds)
+    while True:
+        rem = deadline - time.monotonic()
+        if rem <= 0:
+            raise TimeoutError(f"CDP {method} timed out.")
+        raw_msg = ws.recv(timeout=rem)
+        msg_text = raw_msg.decode("utf-8", errors="replace") if isinstance(raw_msg, bytes) else str(raw_msg)
+        msg = json.loads(msg_text)
+        if not isinstance(msg, dict):
+            continue
+        if msg.get("id") == call_id:
+            if "error" in msg:
+                err_obj = msg["error"]
+                err_msg = (
+                    str(err_obj.get("message") or err_obj)
+                    if isinstance(err_obj, dict)
+                    else str(err_obj)
+                )
+                raise RuntimeError(f"CDP {method} failed: {err_msg}")
+            result = msg.get("result")
+            return result if isinstance(result, dict) else {}
+
+
+def sync_cookies_to_cdp(
+    cookies: Sequence[StoredCookie],
+    *,
+    timeout_seconds: float = 5.0,
+) -> bool:
+    """Inject cookies via CDP ``Network.setCookies`` into an active Chromium session when available."""
+    items = [cookie for cookie in cookies if not cookie.is_expired()]
+    if not items:
+        return False
+    ws_url = _resolve_active_cdp_ws_url()
+    if not ws_url:
+        return False
+
+    import websockets.sync.client as ws_client
+
+    target_id: str | None = None
+    next_id = 1
+    try:
+        with ws_client.connect(
+            ws_url,
+            proxy=None,
+            open_timeout=min(timeout_seconds, 3.0),
+            close_timeout=2.0,
+            max_size=4 * 1024 * 1024,
+        ) as ws:
+            try:
+                created = _cdp_send_command(
+                    ws,
+                    next_id,
+                    "Target.createTarget",
+                    {"url": "about:blank"},
+                    timeout_seconds=timeout_seconds,
+                )
+                next_id += 1
+                target_id = str(created.get("targetId") or "").strip()
+                if not target_id:
+                    return False
+                attached = _cdp_send_command(
+                    ws,
+                    next_id,
+                    "Target.attachToTarget",
+                    {"targetId": target_id, "flatten": True},
+                    timeout_seconds=timeout_seconds,
+                )
+                next_id += 1
+                session_id = str(attached.get("sessionId") or "").strip()
+                if not session_id:
+                    return False
+                _cdp_send_command(
+                    ws,
+                    next_id,
+                    "Network.enable",
+                    cmd_session_id=session_id,
+                    timeout_seconds=timeout_seconds,
+                )
+                next_id += 1
+                _cdp_send_command(
+                    ws,
+                    next_id,
+                    "Network.setCookies",
+                    {"cookies": [cookie.to_cdp_param() for cookie in items]},
+                    cmd_session_id=session_id,
+                    timeout_seconds=timeout_seconds,
+                )
+                return True
+            finally:
+                if target_id:
+                    try:
+                        ws.send(
+                            json.dumps(
+                                {
+                                    "id": next_id + 1,
+                                    "method": "Target.closeTarget",
+                                    "params": {"targetId": target_id},
+                                }
+                            )
+                        )
+                    except Exception as exc:
+                        logger.debug("Ignoring CDP cookie-sync Target.closeTarget error: %s", exc)
+    except Exception as exc:
+        logger.debug("CDP cookie sync skipped: %s", redact_sensitive_text(str(exc)))
+        return False
+
+
+def clear_cdp_cookies(
+    *,
+    cleared_cookies: Sequence[StoredCookie] = (),
+    clear_all: bool = False,
+    timeout_seconds: float = 5.0,
+) -> bool:
+    """Clear matching cookies via CDP when an active Chromium session is running."""
+    if not clear_all and not cleared_cookies:
+        return False
+    ws_url = _resolve_active_cdp_ws_url()
+    if not ws_url:
+        return False
+
+    import websockets.sync.client as ws_client
+
+    target_id: str | None = None
+    next_id = 1
+    try:
+        with ws_client.connect(
+            ws_url,
+            proxy=None,
+            open_timeout=min(timeout_seconds, 3.0),
+            close_timeout=2.0,
+            max_size=4 * 1024 * 1024,
+        ) as ws:
+            try:
+                created = _cdp_send_command(
+                    ws,
+                    next_id,
+                    "Target.createTarget",
+                    {"url": "about:blank"},
+                    timeout_seconds=timeout_seconds,
+                )
+                next_id += 1
+                target_id = str(created.get("targetId") or "").strip()
+                if not target_id:
+                    return False
+                attached = _cdp_send_command(
+                    ws,
+                    next_id,
+                    "Target.attachToTarget",
+                    {"targetId": target_id, "flatten": True},
+                    timeout_seconds=timeout_seconds,
+                )
+                next_id += 1
+                session_id = str(attached.get("sessionId") or "").strip()
+                if not session_id:
+                    return False
+                _cdp_send_command(
+                    ws,
+                    next_id,
+                    "Network.enable",
+                    cmd_session_id=session_id,
+                    timeout_seconds=timeout_seconds,
+                )
+                next_id += 1
+                if clear_all:
+                    _cdp_send_command(
+                        ws,
+                        next_id,
+                        "Network.clearBrowserCookies",
+                        cmd_session_id=session_id,
+                        timeout_seconds=timeout_seconds,
+                    )
+                else:
+                    for cookie in cleared_cookies:
+                        _cdp_send_command(
+                            ws,
+                            next_id,
+                            "Network.deleteCookies",
+                            {
+                                "name": cookie.name,
+                                "domain": cookie.domain,
+                                "path": cookie.path,
+                            },
+                            cmd_session_id=session_id,
+                            timeout_seconds=timeout_seconds,
+                        )
+                        next_id += 1
+                return True
+            finally:
+                if target_id:
+                    try:
+                        ws.send(
+                            json.dumps(
+                                {
+                                    "id": next_id + 1,
+                                    "method": "Target.closeTarget",
+                                    "params": {"targetId": target_id},
+                                }
+                            )
+                        )
+                    except Exception as exc:
+                        logger.debug("Ignoring CDP cookie-clear Target.closeTarget error: %s", exc)
+    except Exception as exc:
+        logger.debug("CDP cookie clear skipped: %s", redact_sensitive_text(str(exc)))
+        return False
 
 
 def _cdp_fetch_page(
@@ -940,13 +1240,21 @@ def _cdp_fetch_page(
 
                 send_cmd("Page.enable", cmd_session_id=session_id)
                 send_cmd("Runtime.enable", cmd_session_id=session_id)
+                matching_cookies = get_cookie_vault().cookies_for_url(normalized_url)
+                if matching_cookies:
+                    send_cmd("Network.enable", cmd_session_id=session_id)
+                    send_cmd(
+                        "Network.setCookies",
+                        {"cookies": [cookie.to_cdp_param() for cookie in matching_cookies]},
+                        cmd_session_id=session_id,
+                    )
                 seen_load_event = False
                 nav_res = send_cmd(
                     "Page.navigate",
                     {"url": normalized_url},
                     cmd_session_id=session_id,
                 )
-                nav_error = str(nav_res.get("errorText") or "").strip()
+                nav_error = redact_sensitive_text(str(nav_res.get("errorText") or "").strip())
                 if nav_error:
                     return BrowserFetchResult(
                         ok=False,
@@ -999,7 +1307,27 @@ def _cdp_fetch_page(
                         error="cdp_empty_evaluation",
                     )
 
-                final_url = str(value.get("final_url") or normalized_url).strip() or normalized_url
+                raw_final_url = str(value.get("final_url") or normalized_url).strip() or normalized_url
+                valid_final, final_or_err = _validate_final_url(raw_final_url)
+                if not valid_final:
+                    logger.warning(
+                        "Blocked CDP redirect target from %s to %s (%s)",
+                        redact_url_secrets(normalized_url),
+                        redact_url_secrets(raw_final_url),
+                        final_or_err,
+                    )
+                    return BrowserFetchResult(
+                        ok=False,
+                        via=via,
+                        url=normalized_url,
+                        final_url="",
+                        title="",
+                        text="",
+                        links=[],
+                        error=final_or_err,
+                    )
+
+                final_url = final_or_err
                 title = " ".join(str(value.get("title") or "").split()).strip()[:500]
                 text = str(value.get("text") or "").strip()[:_MAX_EXTRACTED_TEXT_CHARS]
                 links = _normalize_links(value.get("links"))
@@ -1046,15 +1374,21 @@ def _cdp_fetch_page(
             ok=False,
             via=via,
             url=normalized_url,
-            error=f"browser_timeout: {exc}",
+            error=f"browser_timeout: {redact_sensitive_text(str(exc))}",
         )
     except Exception as exc:
-        logger.debug("CDP browser fetch failed for %s via %s: %s", normalized_url, via, exc)
+        safe_exc = redact_sensitive_text(str(exc))
+        logger.debug(
+            "CDP browser fetch failed for %s via %s: %s",
+            redact_url_secrets(normalized_url),
+            via,
+            safe_exc,
+        )
         return BrowserFetchResult(
             ok=False,
             via=via,
             url=normalized_url,
-            error=f"cdp_error: {exc}",
+            error=f"cdp_error: {safe_exc}",
         )
 
 
@@ -1070,14 +1404,18 @@ def _fetch_via_channels(
         return BrowserFetchResult(
             ok=False,
             via="none",
-            url=str(url or ""),
-            error=f"{exc.code}: {exc.detail}",
+            url=redact_url_secrets(str(url or "")),
+            error=f"{exc.code}: {redact_sensitive_text(exc.detail)}",
         )
 
     hub = get_browser_relay_hub()
     if hub.is_connected():
         relay_result = hub.submit_task(kind, normalized_url, timeout_seconds=timeout_seconds)
-        if relay_result.ok or relay_result.auth_gate:
+        if (
+            relay_result.ok
+            or relay_result.auth_gate
+            or relay_result.error.startswith("blocked_redirect_target")
+        ):
             return relay_result
 
     _cdp_url, direct_ws_url = discover_cdp_endpoint(timeout_seconds=0.25)
@@ -1088,7 +1426,11 @@ def _fetch_via_channels(
             via="chrome_cdp",
             timeout_seconds=timeout_seconds,
         )
-        if cdp_result.ok or cdp_result.auth_gate:
+        if (
+            cdp_result.ok
+            or cdp_result.auth_gate
+            or cdp_result.error.startswith("blocked_redirect_target")
+        ):
             return cdp_result
 
     managed_ws_url = _MANAGED_BROWSER.ensure_ws_url()
@@ -1284,6 +1626,7 @@ __all__ = [
     "BrowserVia",
     "RelayTaskKind",
     "auth_gate_hint",
+    "clear_cdp_cookies",
     "discover_browser_executable",
     "discover_cdp_endpoint",
     "fetch_page_via_browser",
@@ -1293,4 +1636,6 @@ __all__ = [
     "open_persistent_browser_profile",
     "search_web_via_browser",
     "shutdown_managed_browser",
+    "sync_cookies_to_cdp",
+    "wrap_untrusted_web_page_context",
 ]

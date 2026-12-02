@@ -232,22 +232,16 @@ function CoachSettingsViewSheet(props: CoachSettingsViewSheetProps) {
     workspaceTrustSentence,
   } = controller;
 
-  const handleLaunchBrowserCapture = () =>
-    postWebviewMessage({
-      type: "command/execute",
-      payload: { commandId: trainerCommands.launchBrowserCapture },
-    });
-
   const handleInstallBrowserCapture = () =>
     postWebviewMessage({
       type: "command/execute",
-      payload: { commandId: trainerCommands.installBrowserCaptureForBrowser },
+      payload: { commandId: trainerCommands.installBrowserCapture },
     });
 
-  const handleOpenBrowserExtensionsPage = () =>
+  const handleImportBrowserCookies = () =>
     postWebviewMessage({
       type: "command/execute",
-      payload: { commandId: trainerCommands.openBrowserExtensionsPage },
+      payload: { commandId: trainerCommands.importBrowserCookies },
     });
 
   const handleOpenBrowserLoginProfile = () =>
@@ -392,9 +386,8 @@ function CoachSettingsViewSheet(props: CoachSettingsViewSheetProps) {
               >
                 <PreferencesSettingsSection
                   controller={controller}
-                  onLaunchBrowserCapture={handleLaunchBrowserCapture}
                   onInstallBrowserCapture={handleInstallBrowserCapture}
-                  onOpenBrowserExtensionsPage={handleOpenBrowserExtensionsPage}
+                  onImportBrowserCookies={handleImportBrowserCookies}
                   onOpenBrowserLoginProfile={handleOpenBrowserLoginProfile}
                 />
               </section>

@@ -74,7 +74,12 @@ import {
 import type {
   WorkspaceMemoryToggles
 } from "../../lib/types";
-import { requestLocalUsageInsights } from "../../lib/vscode";
+import { trainerCommands } from "../../../../../shared/src/commands";
+import {
+  postMessage as postWebviewMessage,
+  requestLocalUsageInsights,
+  subscribeToHostMessages,
+} from "../../lib/vscode";
 import { DoneIcon,ReloadIcon } from "../icons/inline";
 import { SettingsPreferencesIcon,SettingsSkillsIcon } from "../icons/navigation/settingsNav";
 import {
@@ -93,6 +98,8 @@ import {
   describeThinkingVerificationFact,
   describeToolsVerificationFact,
   describeVisionVerificationFact,
+  type BrowserCookieDomainView,
+  type BrowserCookieStatusView,
   formatCompactThinkingBudgetHint,
   formatDraftStringList,
   formatDurationSeconds,
@@ -306,6 +313,49 @@ function useCoachSettingsCoreState({
   const [settingsIndexOpen, setSettingsIndexOpen] = useState(!providerApiKeyFocusRequest);
   const [activeSettingsCategory, setActiveSettingsCategory] =
     useState<SettingsCategory>("connection");
+  const [browserCookieStatus, setBrowserCookieStatus] = useState<BrowserCookieStatusView | null>(null);
+  useEffect(() => {
+    return subscribeToHostMessages((message) => {
+      if (message.type !== "training/persistenceAck") {
+        return;
+      }
+      const ack = message.payload;
+      if (
+        ack.commandId !== "trainer.browser.cookieStatus" &&
+        ack.commandId !== trainerCommands.importBrowserCookies
+      ) {
+        return;
+      }
+      const raw = asRecord(ack.data);
+      if (!raw) {
+        return;
+      }
+      const domainsRaw = Array.isArray(raw.domains) ? raw.domains : [];
+      const domains: BrowserCookieDomainView[] = domainsRaw
+        .map((entry) => asRecord(entry))
+        .filter((entry): entry is Record<string, unknown> => Boolean(entry && typeof entry.domain === "string"))
+        .map((entry) => ({
+          domain: String(entry.domain),
+          count: typeof entry.count === "number" ? entry.count : Number(entry.count) || 0,
+          updated_at: typeof entry.updated_at === "string" ? entry.updated_at : undefined,
+        }));
+      setBrowserCookieStatus({
+        ok: raw.ok !== false,
+        total_count: typeof raw.total_count === "number" ? raw.total_count : Number(raw.total_count) || 0,
+        domains,
+        updated_at: typeof raw.updated_at === "string" ? raw.updated_at : null,
+      });
+    });
+  }, []);
+  useEffect(() => {
+    if (activeSettingsCategory !== "preferences") {
+      return;
+    }
+    postWebviewMessage({
+      type: "command/execute",
+      payload: { commandId: "trainer.browser.cookieStatus" },
+    });
+  }, [activeSettingsCategory]);
   const openSettingsCategorySection = (id: SettingsCategory) => {
     setSettingsIndexOpen(false);
     setActiveSettingsCategory(id);
@@ -2551,6 +2601,7 @@ function useCoachSettingsCoreState({
     copy,
     settingsGlobalCopy,
     browserCaptureCopy,
+    browserCookieStatus,
     surfaceAlignmentCopy,
     classes,
     providerDirectoryRef,
