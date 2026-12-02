@@ -186,15 +186,15 @@ export function resolveSystemPython({ platform = process.platform, env = process
   fail(`Python 3.12+ is required. Checked:\n${attempted.map((item) => `- ${item}`).join("\n")}`);
 }
 
-function installNpmPackage(prefix, label, { frozen, strict }) {
-  const manifest = path.join(repoRoot, prefix, "package.json");
+function installNpmPackage(root, prefix, label, { frozen, strict }) {
+  const manifest = path.join(root, prefix, "package.json");
   if (!requireFile(manifest, `${label} manifest`, strict)) {
     return;
   }
-  const lockfile = path.join(repoRoot, prefix, "package-lock.json");
+  const lockfile = path.join(root, prefix, "package-lock.json");
   const command = frozen && fs.existsSync(lockfile) ? "ci" : "install";
   console.log(`[RUN] npm ${command} --prefix ${prefix}`);
-  runNpm([command, "--prefix", prefix], { label: `${label} dependency install` });
+  runNpm([command, "--prefix", prefix], { cwd: root, label: `${label} dependency install` });
 }
 
 function bootstrapServer({ root, options }) {
@@ -247,10 +247,10 @@ export function bootstrap({ root = repoRoot, options = {} } = {}) {
     fail("npm is required.");
   }
   if (!options.skipExtension) {
-    installNpmPackage("extension", "Extension", options);
+    installNpmPackage(root, "extension", "Extension", options);
   }
   if (!options.skipWebview) {
-    installNpmPackage("extension/webview", "Webview", options);
+    installNpmPackage(root, "extension/webview", "Webview", options);
   }
   if (!options.skipServer) {
     bootstrapServer({ root, options });
@@ -258,14 +258,29 @@ export function bootstrap({ root = repoRoot, options = {} } = {}) {
   console.log("[OK] Bootstrap completed.");
 }
 
-function buildWorkspace(root) {
+/**
+ * Run the single authoritative workspace build sequence matching root `package.json`:
+ * webview -> browser sidepanel sync -> extension -> browser capture bundle -> remote companion.
+ */
+export function buildWorkspace(root = repoRoot) {
   runNpm(["run", "build", "--prefix", "extension/webview"], {
     cwd: root,
     label: "Webview build",
   });
+  const syncSidepanelScript = path.join(root, "scripts", "sync-browser-sidepanel.mjs");
+  if (fs.existsSync(syncSidepanelScript)) {
+    run(process.execPath, [syncSidepanelScript], {
+      cwd: root,
+      label: "Browser sidepanel sync",
+    });
+  }
   runNpm(["run", "build", "--prefix", "extension"], {
     cwd: root,
     label: "Extension build",
+  });
+  runNpm(["run", "bundle:browser-capture", "--prefix", "extension"], {
+    cwd: root,
+    label: "Browser capture bundle",
   });
   // The Remote Workspace Companion is compiled by the root `npm run build`
   // but was not by this lifecycle. The extension test suite loads the
@@ -383,7 +398,7 @@ function runOptionalSmoke(script, prefix, options) {
   if (prefix !== "PROVIDER" && !environment[`TRAINER_${prefix}_PROVIDER_BASE_URL`]) {
     return { status: "missing", detail: "Provider base URL is required for this live smoke." };
   }
-  const result = spawnSync("node", [path.join(repoRoot, "scripts", script)], {
+  const result = spawnSync(process.execPath, [path.join(repoRoot, "scripts", script)], {
     cwd: repoRoot,
     env: environment,
     stdio: "inherit",
@@ -422,7 +437,9 @@ export async function smoke({ root = repoRoot, options = {} } = {}) {
     ["Server manifest", "server/pyproject.toml"],
     ["Server entrypoint", "server/app/main.py"],
     ["Webview build", "extension/webview/dist/index.html"],
+    ["Browser sidepanel build", "browser-extension/sidepanel/sidepanel.html"],
     ["Extension build", "extension/dist/extension/src/extension.js"],
+    ["Browser capture bundle", "extension/browser-capture/sidepanel/sidepanel.html"],
     ["Remote companion build", "remote-extension/dist/remote-extension/src/extension.js"],
   ]) {
     addReport(report, area, fs.existsSync(path.join(root, relativePath)) ? "ok" : "pending", relativePath);

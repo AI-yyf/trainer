@@ -2,6 +2,10 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import {
+  BROWSER_CAPTURE_REQUIRED_ENTRIES,
+  inspectBrowserCaptureVsixContents,
+} from "../extension/scripts/bundle-browser-capture.mjs";
 import { verifyVsixTargetArtifact } from "../extension/scripts/package-vsix.mjs";
 import { readZipEntries, readZipEntry } from "../extension/scripts/vsix-archive.mjs";
 
@@ -35,6 +39,15 @@ export function verifyReleaseArtifacts({ directory, ref, commit }) {
     const targetReport = verifyVsixTargetArtifact({ vsixPath, targetPlatform: target });
     if (targetReport.errors.length) throw new Error(targetReport.errors.join("\n"));
     const entries = readZipEntries(archive);
+    const browserCaptureReport = inspectBrowserCaptureVsixContents({
+      entryNames: [...entries.keys()],
+      bundleEntries: BROWSER_CAPTURE_REQUIRED_ENTRIES.map(
+        (relative) => `browser-capture/${relative}`,
+      ),
+    });
+    if (browserCaptureReport.errors.length) {
+      throw new Error(browserCaptureReport.errors.join("\n"));
+    }
     const packaged = JSON.parse(readZipEntry(archive, entries.get("extension/package.json")).toString("utf8"));
     const sidecar = JSON.parse(readZipEntry(archive, entries.get(`extension/bundled/bin/${target}/trainer-sidecar-manifest.json`)).toString("utf8"));
     if (packaged.version !== version || sidecar.platform !== target ||

@@ -174,7 +174,7 @@ jobs:
           PYTHONUTF8: "1"
         run: |
           set -o pipefail
-          .venv/bin/python -m pytest tests/ -q --tb=short --durations=10 2>&1 | tail -20
+          .venv/bin/python -m pytest tests/ -q --tb=short --durations=10
 
       - name: Ruff (server)
         working-directory: server
@@ -182,4 +182,4 @@ jobs:
 
       - name: Pyright (server)
         working-directory: server
-        run: .venv/bin/python -m pyright app
+        run: .venv/bin/python -m pyright app tests

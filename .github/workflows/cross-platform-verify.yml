@@ -86,7 +86,7 @@ jobs:
             PYTHON=".venv/Scripts/python.exe"
           fi
           set -o pipefail
-          "$PYTHON" -m pytest tests/ -q --tb=short --durations=25 2>&1 | tail -45
+          "$PYTHON" -m pytest tests/ -q --tb=short --durations=25
 
       - name: Remote-SSH transport E2E (§十 layer 1, Linux only)
         if: runner.os == 'Linux'
@@ -109,7 +109,7 @@ jobs:
         working-directory: server
         run: |
           PYTHON=".venv/bin/python"
-          "$PYTHON" -m pyright app
+          "$PYTHON" -m pyright app tests
 
   # Job B — UI / Experience: webview build, unit guards, the 200-scenario
   # preview matrix and browser recovery.
