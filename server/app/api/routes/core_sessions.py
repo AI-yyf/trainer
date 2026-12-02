@@ -16,12 +16,14 @@ from ...core.models import (
     ChatMessage,
     SessionMessageRequest,
     SessionMessageResponse,
+    SessionRenameRequest,
     SessionStartRequest,
     TurnRequest,
     UserProfile,
 )
 from ...core.workspace_state_projector import resolve_and_apply_workspace_projection
 from ...llm.provider_service import ProviderService
+from ...memory.personal_memory import collect_turn_memory_updates
 from ...resources.research_brief import preparation_requested
 from .._helpers import localized_text
 from ..domains.coach_context import with_runtime_coach_context
@@ -416,7 +418,7 @@ async def _run_session_message_locked(
     state: SessionState,
     finish_session_response: Callable[[dict[str, object]], dict[str, object]],
 ) -> object:
-    with scoped_turn_memory_cache():
+    with scoped_turn_memory_cache(), collect_turn_memory_updates():
         return await _run_session_message_scoped(
             runtime,
             core,
@@ -1015,6 +1017,7 @@ def _register_snapshot_and_session_lifecycle_routes(
             "session_id": getattr(state, "session_id", session_id or ""),
             "workspace_id": getattr(state, "workspace_id", resolved_workspace_id),
             "workspace_name": getattr(state, "workspace_name", "") or "",
+            "title": str(getattr(state, "title", "") or "").strip() or summary,
             "summary": summary,
             "message_count": message_count,
             "updated_at": updated_at,
@@ -1107,6 +1110,111 @@ def _register_snapshot_and_session_lifecycle_routes(
         }
 
     return session_message
+
+
+def _register_session_management_routes(
+    router: APIRouter,
+    runtime: TrainerRuntime,
+) -> None:
+    """Register session rename (PATCH) and delete (DELETE) endpoints."""
+
+    def _workspace_session_list_items(
+        workspace_id: str,
+        *,
+        active_session_id: str | None = None,
+        limit: int = 30,
+    ) -> list[dict[str, object]]:
+        canonical_ws = runtime.repository.resolve_context_id(workspace_id) or workspace_id
+        payloads = runtime.repository.list_sessions_for_workspace(
+            canonical_ws,
+            limit=max(1, min(limit, 100)),
+        )
+        items: list[dict[str, object]] = []
+        for entry in payloads:
+            summarized = summarize_session_list_payload(entry)
+            if summarized is None:
+                continue
+            summarized["is_active"] = bool(
+                active_session_id and summarized.get("session_id") == active_session_id
+            )
+            items.append(summarized)
+        return items
+
+    @router.patch("/session/{session_id}", response_model=None)
+    def rename_session(
+        session_id: str,
+        body: SessionRenameRequest,
+        workspace_id: str | None = None,
+    ) -> dict[str, object]:
+        resolved_ws = str(body.workspace_id or workspace_id or "").strip() or None
+        try:
+            state = runtime.rename_session(
+                session_id,
+                workspace_id=resolved_ws,
+                title=body.title,
+                summary=body.summary,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        if state is None:
+            raise HTTPException(status_code=404, detail="Session was not found for this workspace.")
+        sessions = _workspace_session_list_items(
+            state.workspace_id,
+            active_session_id=state.session_id,
+        )
+        session_item = next(
+            (item for item in sessions if item.get("session_id") == state.session_id),
+            {
+                "session_id": state.session_id,
+                "workspace_id": state.workspace_id,
+                "workspace_name": state.workspace_name,
+                "title": state.title,
+                "summary": state.summary,
+                "message_count": len(state.snapshot.messages),
+                "is_active": True,
+            },
+        )
+        return {
+            "ok": True,
+            "session_id": state.session_id,
+            "workspace_id": state.workspace_id,
+            "title": state.title,
+            "summary": state.summary,
+            "session": session_item,
+            "sessions": sessions,
+        }
+
+    @router.delete("/session/{session_id}", response_model=None)
+    def delete_session(
+        session_id: str,
+        workspace_id: str | None = None,
+        active_session_id: str | None = None,
+    ) -> dict[str, object]:
+        try:
+            deleted, resolved_ws, next_active_session_id = runtime.delete_session(
+                session_id,
+                workspace_id=workspace_id,
+                active_session_id=active_session_id,
+            )
+        except RuntimeError as exc:
+            if str(exc) == "session_in_flight":
+                raise HTTPException(
+                    status_code=409,
+                    detail="Cannot delete a session while a turn is currently running.",
+                ) from exc
+            raise
+        if not deleted or not resolved_ws:
+            raise HTTPException(status_code=404, detail="Session was not found for this workspace.")
+        sessions = _workspace_session_list_items(
+            resolved_ws,
+            active_session_id=next_active_session_id,
+        )
+        return {
+            "ok": True,
+            "deleted_session_id": session_id.strip(),
+            "active_session_id": next_active_session_id,
+            "sessions": sessions,
+        }
 
 
 def _register_checkpoint_turn_and_control_routes(
@@ -1477,6 +1585,7 @@ def register_core_session_routes(
 ) -> SessionMessageHandler:
     """Register snapshot, health, session, checkpoint, turn, cancel, and steer routes."""
     session_message = _register_snapshot_and_session_lifecycle_routes(router, runtime, core)
+    _register_session_management_routes(router, runtime)
     _register_session_branch_route(router, runtime, core)
     _register_checkpoint_turn_and_control_routes(
         router,

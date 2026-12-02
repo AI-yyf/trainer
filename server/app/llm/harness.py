@@ -24,6 +24,7 @@ import json
 import logging
 import re
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import Any
 
 _BACKGROUND_EXTRACTION_TASKS: set[asyncio.Task[Any]] = set()
@@ -181,6 +182,79 @@ def extract_provider_usage(response: object | None) -> ProviderUsage | None:
         output_cost=_float("output_cost") or _float("completion_cost"),
         total_cost=_float("total_cost"),
     )
+
+
+def build_latest_token_usage(
+    raw_usage: ProviderUsage | dict[str, Any] | None,
+    *,
+    model: str = "",
+    updated_at: str | None = None,
+) -> dict[str, Any] | None:
+    """Normalize real 4-protocol ``ProviderUsage`` into the wire ``latest_token_usage`` shape."""
+    if raw_usage is None:
+        return None
+
+    def _non_neg_int(val: Any) -> int | None:
+        if isinstance(val, int) and not isinstance(val, bool) and val >= 0:
+            return val
+        return None
+
+    def _first_non_neg_int(*values: Any) -> int:
+        for val in values:
+            parsed = _non_neg_int(val)
+            if parsed is not None:
+                return parsed
+        return 0
+
+    if isinstance(raw_usage, ProviderUsage):
+        prompt_tokens = _first_non_neg_int(raw_usage.input_tokens)
+        completion_tokens = _first_non_neg_int(raw_usage.output_tokens)
+        cached_tokens = _first_non_neg_int(raw_usage.cache_read_tokens)
+        raw_total = _non_neg_int(raw_usage.total_tokens)
+        total_tokens = raw_total if raw_total is not None else (prompt_tokens + completion_tokens)
+    elif isinstance(raw_usage, dict):
+        prompt_tokens = _first_non_neg_int(
+            raw_usage.get("prompt_tokens"),
+            raw_usage.get("promptTokens"),
+            raw_usage.get("input_tokens"),
+        )
+        completion_tokens = _first_non_neg_int(
+            raw_usage.get("completion_tokens"),
+            raw_usage.get("completionTokens"),
+            raw_usage.get("output_tokens"),
+        )
+        cached_tokens = _first_non_neg_int(
+            raw_usage.get("cached_tokens"),
+            raw_usage.get("cachedTokens"),
+            raw_usage.get("cache_read_tokens"),
+        )
+        raw_total = _non_neg_int(raw_usage.get("total_tokens"))
+        if raw_total is None:
+            raw_total = _non_neg_int(raw_usage.get("totalTokens"))
+        total_tokens = raw_total if raw_total is not None else (prompt_tokens + completion_tokens)
+    else:
+        return None
+
+    if prompt_tokens <= 0 and completion_tokens <= 0 and total_tokens <= 0:
+        return None
+
+    resolved_model = str(model or "").strip()
+    if not resolved_model and isinstance(raw_usage, dict):
+        resolved_model = str(raw_usage.get("model") or "").strip()
+    resolved_updated = str(updated_at or "").strip()
+    if not resolved_updated and isinstance(raw_usage, dict):
+        resolved_updated = str(raw_usage.get("updated_at") or raw_usage.get("updatedAt") or "").strip()
+    if not resolved_updated:
+        resolved_updated = datetime.now(UTC).isoformat()
+
+    return {
+        "prompt_tokens": prompt_tokens,
+        "completion_tokens": completion_tokens,
+        "cached_tokens": cached_tokens,
+        "total_tokens": total_tokens,
+        "model": resolved_model,
+        "updated_at": resolved_updated,
+    }
 COMPACTION_TOOL_SERIALIZE_CHARS = 2_000
 COMPACTION_RESEARCH_SOURCE_LIMIT = 48
 COMPACTION_RESEARCH_ASSESSMENT_LIMIT = 8
@@ -722,6 +796,128 @@ def _research_evidence_ledger(extra: dict[str, Any]) -> list[str]:
     return lines
 
 
+_TOOL_FAILURE_STATUSES = frozenset({"failed", "error", "skipped", "interrupted", "cancelled", "timeout"})
+_DIAGNOSTIC_ERROR_LINE_RE = re.compile(
+    r"(?:AssertionError|TypeError|ValueError|KeyError|AttributeError|IndexError|SyntaxError|NameError|RuntimeError|ZeroDivisionError|ImportError)\s*:[^\n]{1,160}"
+)
+
+
+def _classify_compacted_tool_message(content: str) -> tuple[bool, str, list[str]]:
+    """Return ``(succeeded, failure_reason, diagnostic_cues)`` for one compacted tool message."""
+    diagnostics: list[str] = []
+    parsed: Any = None
+    stripped = content.strip()
+    if stripped.startswith("{") or stripped.startswith("["):
+        try:
+            parsed = json.loads(stripped)
+        except ValueError:
+            parsed = None
+
+    if isinstance(parsed, dict):
+        raw_diags = parsed.get("diagnostics")
+        if isinstance(raw_diags, list):
+            for entry in raw_diags[:4]:
+                text = " ".join(str(entry).split()).strip()[:160]
+                if text:
+                    diagnostics.append(text)
+        status = str(parsed.get("status") or "").strip().lower()
+        is_skipped = parsed.get("skipped") is True or status in {"skipped", "interrupted", "cancelled"}
+        is_failed = (
+            parsed.get("ok") is False
+            or bool(parsed.get("error"))
+            or status in _TOOL_FAILURE_STATUSES
+        )
+        if is_skipped or is_failed:
+            reason = str(
+                parsed.get("detail")
+                or parsed.get("error")
+                or parsed.get("reason")
+                or parsed.get("summary")
+                or ("skipped (steering/interrupted)" if is_skipped else "failed")
+            )
+            compact_reason = " ".join(reason.split()).strip()[:120] or ("skipped" if is_skipped else "failed")
+            return False, compact_reason, diagnostics
+        return True, "", diagnostics
+
+    lowered = stripped.lower()
+    for match in _DIAGNOSTIC_ERROR_LINE_RE.findall(content):
+        cleaned = " ".join(match.split()).strip()[:160]
+        if cleaned and cleaned not in diagnostics:
+            diagnostics.append(cleaned)
+    if (
+        '"ok": false' in lowered
+        or '"ok":false' in lowered
+        or '"skipped": true' in lowered
+        or '"skipped":true' in lowered
+        or "skipped because" in lowered
+        or "steering message" in lowered
+        or "interrupted" in lowered
+        or '"error":' in lowered
+    ):
+        reason_match = re.search(
+            r'"(?:detail|error|reason)"\s*:\s*"([^"]+)"',
+            content,
+            re.IGNORECASE,
+        )
+        compact_reason = (
+            " ".join(reason_match.group(1).split()).strip()[:120]
+            if reason_match
+            else ("skipped (steering/interrupted)" if ("skipped" in lowered or "steering" in lowered) else "failed")
+        )
+        return False, compact_reason, diagnostics
+    return True, "", diagnostics
+
+
+def _collect_cognitive_state_notes(
+    extra: dict[str, Any],
+    diagnostic_cues: list[str],
+    messages: list[dict[str, Any]],
+) -> list[str]:
+    notes: list[str] = []
+
+    def _add_note(raw: Any) -> None:
+        if isinstance(raw, str):
+            text = " ".join(raw.split()).strip()[:200]
+            if text and text not in notes:
+                notes.append(text)
+        elif isinstance(raw, dict):
+            parts = [
+                str(raw.get(k) or "").strip()
+                for k in ("concept", "topic", "title", "summary", "misconception", "gap", "description", "reason", "text")
+                if str(raw.get(k) or "").strip()
+            ]
+            if parts:
+                joined = " — ".join(dict.fromkeys(parts))[:200]
+                if joined and joined not in notes:
+                    notes.append(joined)
+        elif isinstance(raw, (list, tuple)):
+            for item in raw:
+                _add_note(item)
+
+    for key in (
+        "misconceptions",
+        "cognitive_gaps",
+        "open_gaps",
+        "misconception",
+        "weak_concepts",
+        "weaknesses",
+    ):
+        if key in extra:
+            _add_note(extra.get(key))
+
+    for cue in diagnostic_cues:
+        _add_note(cue)
+
+    for message in messages[-8:]:
+        if message_role(message) not in {"user", "tool"}:
+            continue
+        text = str(message.get("content") or "")
+        for match in _DIAGNOSTIC_ERROR_LINE_RE.findall(text):
+            _add_note(match)
+
+    return notes[:8]
+
+
 def structured_compaction_summary(
     messages: list[dict[str, Any]],
     *,
@@ -743,17 +939,30 @@ def structured_compaction_summary(
     blocker = str(extra.get("blocker") or "").strip()
 
     done: list[str] = []
+    failed_or_skipped: list[tuple[str, str]] = []
+    diagnostic_cues: list[str] = []
     sandbox_paths: list[str] = []
+    seen_tool_messages = 0
     for message in messages:
         if message_role(message) != "tool":
             continue
+        seen_tool_messages += 1
         name = str(message.get("name") or "tool").strip()
         content = str(message.get("content") or "")
-        done.append(name)
-        for match in re.findall(r'(?:path|sandbox_path)"?\s*:\s*"([^"]+)"', content):
-            if match and match not in sandbox_paths:
-                sandbox_paths.append(match)
-        if len(done) >= 12:
+        succeeded, failure_reason, cues = _classify_compacted_tool_message(content)
+        for cue in cues:
+            if cue not in diagnostic_cues:
+                diagnostic_cues.append(cue)
+        if succeeded:
+            done.append(name)
+            for match in re.findall(r'(?:path|sandbox_path)"?\s*:\s*"([^"]+)"', content):
+                if match and match not in sandbox_paths:
+                    sandbox_paths.append(match)
+        else:
+            entry = (name, failure_reason)
+            if entry not in failed_or_skipped:
+                failed_or_skipped.append(entry)
+        if len(done) + len(failed_or_skipped) >= 16:
             break
 
     unique_done = list(dict.fromkeys(done))
@@ -763,18 +972,30 @@ def structured_compaction_summary(
             last_user = str(message.get("content") or "").strip()[:400]
             break
 
+    cognitive_notes = _collect_cognitive_state_notes(extra, diagnostic_cues, messages)
+
     lines = ["## Goal", goal or last_user or "Continue the live coaching thread.", ""]
     lines.extend(["## Progress", "### Done"])
     if unique_done:
         for name in unique_done[:8]:
             lines.append(f"- [x] {name}")
-    else:
+    elif seen_tool_messages == 0:
         lines.append("- [x] Earlier turns compacted")
+    else:
+        lines.append("- None yet")
+    if failed_or_skipped:
+        lines.extend(["", "### Failed / Skipped"])
+        for name, reason in failed_or_skipped[:8]:
+            lines.append(f"- [!] {name}: {reason}")
     lines.append("")
     lines.append("### In Progress")
     lines.append(f"- [ ] {last_user or 'Current learner request'}")
     if blocker:
         lines.extend(["", "### Blocked", f"- {blocker}"])
+    if cognitive_notes:
+        lines.extend(["", "### Cognitive State / Misconceptions"])
+        for note in cognitive_notes:
+            lines.append(f"- {note}")
     lines.extend(["", "## Next Steps"])
     lines.append(f"1. {next_step or 'Continue from the latest tool evidence.'}")
     research_ledger = _research_evidence_ledger(extra)
@@ -797,29 +1018,33 @@ def prune_older_tool_results(
     kept_chars: int = MAX_KEPT_TOOL_RESULT_CHARS,
     history_char_budget: int | None = None,
 ) -> None:
-    """OpenCode/Pi within-turn prune: shrink then stub older tool bodies."""
+    """OpenCode/Pi within-turn prune: preserve KV prefix until over budget, then shrink/stub."""
 
     tool_indexes = [
         index for index, message in enumerate(history) if message_role(message) == "tool"
     ]
     if not tool_indexes:
         return
+
+    def _chars() -> int:
+        return sum(len(str(item.get("content") or "")) for item in history)
+
+    if history_char_budget is not None and _chars() <= history_char_budget:
+        return
+
     keep_count = max(1, int(recent_keep))
     keep = set(tool_indexes[-keep_count:])
     for index in tool_indexes:
         if index in keep:
             continue
+        if history_char_budget is not None and _chars() <= history_char_budget:
+            return
         message = history[index]
         content = str(message.get("content") or "")
         if len(content) > kept_chars:
             message["content"] = truncate_tool_payload(content, limit=kept_chars)
 
-    if history_char_budget is None:
-        return
-    def _chars() -> int:
-        return sum(len(str(item.get("content") or "")) for item in history)
-
-    if _chars() <= history_char_budget:
+    if history_char_budget is None or _chars() <= history_char_budget:
         return
     for index in tool_indexes:
         if index in keep:

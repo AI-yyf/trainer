@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import time
 from collections.abc import Callable
 from typing import Any, cast
 
@@ -15,6 +16,7 @@ from ..coaching_replies import (
     enforce_truthful_saved_note_path,
     preserve_streamed_reply_prefix,
 )
+from ..harness import extract_provider_usage
 from ..learner_code_guard import (
     LearnerCode,
     LearnerCodeStreamEmitter,
@@ -46,7 +48,23 @@ from .streaming import (
     _stream_cancel_event,
     extract_non_sse_json_stream_payload,
 )
-from .text import ReasoningBlockFilter
+from .text import ReasoningBlockFilter, extract_think_blocks_text
+
+
+def _extract_chat_response_reasoning(response: Any) -> str:
+    choices = response.get("choices") if isinstance(response, dict) else getattr(response, "choices", None)
+    first = choices[0] if isinstance(choices, list) and choices else None
+    message = first.get("message") if isinstance(first, dict) else getattr(first, "message", None)
+    if message is None:
+        return ""
+    for field_name in ("reasoning_content", "reasoningContent", "reasoning", "thinking"):
+        val = message.get(field_name) if isinstance(message, dict) else getattr(message, field_name, None)
+        if isinstance(val, str) and val.strip():
+            return val.strip()
+    raw_content = message.get("content") if isinstance(message, dict) else getattr(message, "content", None)
+    if isinstance(raw_content, str):
+        return extract_think_blocks_text(raw_content)
+    return ""
 
 
 def _leading_whitespace_trimmer() -> Callable[[str], str]:
@@ -298,9 +316,13 @@ async def run_llm_reply(
             )
         else:
             client = service._get_client()
-            response, _ = await service._create_chat_completion(
+            response, chosen_model = await service._create_chat_completion(
                 client=client, model=model, messages=messages, temperature=0.7, max_tokens=max_tokens,
             )
+            if (real_usage := extract_provider_usage(response)) is not None:
+                service._record_last_reply_usage(real_usage, model=chosen_model or model)
+            if extracted_reasoning := _extract_chat_response_reasoning(response):
+                service._record_last_reply_reasoning(extracted_reasoning)
             try:
                 content = _require_provider_runtime_response(
                     "openai_chat_completions", response, api_key=service._api_key, allow_local_empty_fallback=True,
@@ -310,9 +332,13 @@ async def run_llm_reply(
                     raise
                 escalated = service._escalated_reply_budget(max_tokens) or max_tokens
                 logger.warning("[provider] coaching reply truncated; retrying once with max_tokens=%s", escalated)
-                response, _ = await service._create_chat_completion(
+                response, chosen_model = await service._create_chat_completion(
                     client=client, model=model, messages=messages, temperature=0.7, max_tokens=escalated,
                 )
+                if (real_usage := extract_provider_usage(response)) is not None:
+                    service._record_last_reply_usage(real_usage, model=chosen_model or model)
+                if extracted_reasoning := _extract_chat_response_reasoning(response):
+                    service._record_last_reply_reasoning(extracted_reasoning)
                 content = _require_provider_runtime_response(
                     "openai_chat_completions", response, api_key=service._api_key, allow_local_empty_fallback=True,
                 )
@@ -629,29 +655,69 @@ async def run_coaching_reply_stream(
                     yield safe_prefix
         else:
             client = service._get_client()
-            stream, _ = await _await_provider_stream_with_cancellation(
+            stream, chosen_model = await _await_provider_stream_with_cancellation(
                 service._create_chat_completion(
                     client=client, model=model, messages=messages, temperature=0.7, max_tokens=max_tokens, stream=True,
                 ),
                 cancel_event,
             )
             reasoning_filter, normalize_chunk = ReasoningBlockFilter(), _leading_whitespace_trimmer()
+            reasoning_chunks: list[str] = []
+            reasoning_started_at: float | None = None
+            reasoning_ended_at: float | None = None
             finish_reason: str | None = None
             done = [False]
             async for chunk in _iterate_provider_stream_with_cancellation(stream, cancel_event, finish_seen=lambda d=done: d[0]):
+                if (chunk_usage := extract_provider_usage(chunk)) is not None:
+                    service._record_last_reply_usage(chunk_usage, model=chosen_model or model)
                 choice = chunk.choices[0] if getattr(chunk, "choices", None) else None
                 if isinstance(cf := getattr(choice, "finish_reason", None), str) and cf.strip():
                     finish_reason, done[0] = cf, True
                 delta = getattr(choice, "delta", None)
+                if delta is not None:
+                    for r_field in ("reasoning_content", "reasoningContent", "reasoning", "thinking"):
+                        r_val = getattr(delta, r_field, None)
+                        if isinstance(r_val, str) and r_val:
+                            now_ts = time.perf_counter()
+                            if reasoning_started_at is None:
+                                reasoning_started_at = now_ts
+                            reasoning_ended_at = now_ts
+                            reasoning_chunks.append(r_val)
+                            break
                 if delta is not None and getattr(delta, "content", None):
-                    if text := normalize_chunk(reasoning_filter.push(delta.content)):
+                    filtered = reasoning_filter.push(delta.content)
+                    if think_piece := reasoning_filter.consume_reasoning():
+                        now_ts = time.perf_counter()
+                        if reasoning_started_at is None:
+                            reasoning_started_at = now_ts
+                        reasoning_ended_at = now_ts
+                        reasoning_chunks.append(think_piece)
+                    if text := normalize_chunk(filtered):
                         raw_content += text
                         if safe_prefix := emitter.push(raw_content):
                             yielded_visible = True
                             yield safe_prefix
-            if tail := normalize_chunk(reasoning_filter.flush()):
+            flushed_tail = reasoning_filter.flush()
+            if think_tail := reasoning_filter.consume_reasoning():
+                now_ts = time.perf_counter()
+                if reasoning_started_at is None:
+                    reasoning_started_at = now_ts
+                reasoning_ended_at = now_ts
+                reasoning_chunks.append(think_tail)
+            if tail := normalize_chunk(flushed_tail):
                 raw_content += tail
+            if reasoning_chunks:
+                r_ms = (
+                    max(0, int((reasoning_ended_at - reasoning_started_at) * 1000))
+                    if reasoning_started_at is not None and reasoning_ended_at is not None
+                    else None
+                )
+                service._record_last_reply_reasoning("".join(reasoning_chunks), r_ms)
             if not raw_content.strip() and finish_reason is None and (json_fb := extract_non_sse_json_stream_payload(stream)) is not None:
+                if (fb_usage := extract_provider_usage(json_fb)) is not None:
+                    service._record_last_reply_usage(fb_usage, model=chosen_model or model)
+                if fb_reasoning := _extract_chat_response_reasoning(json_fb):
+                    service._record_last_reply_reasoning(fb_reasoning)
                 recovered = _require_provider_runtime_response(
                     "openai_chat_completions", json_fb, api_key=service._api_key, allow_local_empty_fallback=True,
                 )
@@ -669,12 +735,16 @@ async def run_coaching_reply_stream(
                     raise asyncio.CancelledError
                 logger.warning("[provider] coaching stream %s; retrying once with max_tokens=%s", assessment.outcome, escalated)
                 try:
-                    retry_resp, _ = await _await_provider_stream_with_cancellation(
+                    retry_resp, retry_model = await _await_provider_stream_with_cancellation(
                         service._create_chat_completion(
                             client=client, model=model, messages=messages, temperature=0.7, max_tokens=escalated,
                         ),
                         cancel_event,
                     )
+                    if (retry_usage := extract_provider_usage(retry_resp)) is not None:
+                        service._record_last_reply_usage(retry_usage, model=retry_model or model)
+                    if retry_reasoning := _extract_chat_response_reasoning(retry_resp):
+                        service._record_last_reply_reasoning(retry_reasoning)
                     retry_text = _require_provider_runtime_response(
                         "openai_chat_completions", retry_resp, api_key=service._api_key, allow_local_empty_fallback=True,
                     )

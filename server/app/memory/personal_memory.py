@@ -1,6 +1,9 @@
 from __future__ import annotations
 
-from typing import Any
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
+from typing import Any, Literal
 from uuid import uuid4
 
 from ..core.event_ledger import (
@@ -31,6 +34,60 @@ from ..core.models import (
 )
 from ..db.repository import TrainerRepository
 from ..db.repository_types import DEFAULT_LOCAL_OWNER_ID
+
+_TURN_MEMORY_UPDATES_COLLECTOR: ContextVar[list[dict[str, str]] | None] = ContextVar(
+    "trainer_turn_memory_updates_collector",
+    default=None,
+)
+_MAX_TURN_MEMORY_UPDATES = 12
+_MAX_TURN_MEMORY_UPDATE_CONTENT_CHARS = 240
+
+
+@contextmanager
+def collect_turn_memory_updates() -> Iterator[list[dict[str, str]]]:
+    """Collect compact PersonalMemoryItem add/update records within a coaching turn."""
+    bucket: list[dict[str, str]] = []
+    token = _TURN_MEMORY_UPDATES_COLLECTOR.set(bucket)
+    try:
+        yield bucket
+    finally:
+        _TURN_MEMORY_UPDATES_COLLECTOR.reset(token)
+
+
+def current_turn_memory_updates() -> list[dict[str, str]]:
+    bucket = _TURN_MEMORY_UPDATES_COLLECTOR.get()
+    return [dict(item) for item in bucket] if isinstance(bucket, list) else []
+
+
+def _record_turn_memory_update(
+    item: PersonalMemoryItem,
+    action: Literal["added", "updated"],
+) -> None:
+    bucket = _TURN_MEMORY_UPDATES_COLLECTOR.get()
+    if not isinstance(bucket, list):
+        return
+    item_id = str(item.id or "").strip()
+    content = " ".join(str(item.content or "").split()).strip()[:_MAX_TURN_MEMORY_UPDATE_CONTENT_CHARS]
+    if not item_id or not content:
+        return
+    kind = str(item.kind or "preference").strip() or "preference"
+    for existing in bucket:
+        if existing.get("id") == item_id:
+            existing["kind"] = kind
+            existing["content"] = content
+            # Keep "added" if the item was created in this same turn.
+            if existing.get("action") != "added":
+                existing["action"] = action
+            return
+    if len(bucket) < _MAX_TURN_MEMORY_UPDATES:
+        bucket.append(
+            {
+                "id": item_id,
+                "kind": kind,
+                "content": content,
+                "action": action,
+            }
+        )
 
 
 def _make_memory_id() -> str:
@@ -443,6 +500,7 @@ class PersonalMemoryService:
             audit_note=f"Created personal memory item ({saved.kind}).",
         )
         self._materialize(owner_id=resolved_owner, workspace_id=source_workspace_id)
+        _record_turn_memory_update(saved, "updated" if supersede_id else "added")
         return saved
 
     def confirm(
@@ -491,6 +549,7 @@ class PersonalMemoryService:
             owner_id=resolved_owner,
             workspace_id=workspace_id or saved.source_workspace_id,
         )
+        _record_turn_memory_update(saved, "updated")
         return saved
 
     def update(
@@ -545,6 +604,7 @@ class PersonalMemoryService:
             owner_id=resolved_owner,
             workspace_id=workspace_id or saved.source_workspace_id,
         )
+        _record_turn_memory_update(saved, "updated")
         return saved
 
     def supersede(

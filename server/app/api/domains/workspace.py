@@ -429,6 +429,12 @@ def fork_session(
 
 
 def summarize_session_state(runtime: TrainerRuntime, state: object) -> str:
+    custom_title = str(getattr(state, "title", "") or "").strip()
+    if custom_title:
+        return custom_title
+    custom_summary = str(getattr(state, "summary", "") or "").strip()
+    if custom_summary:
+        return custom_summary
     snapshot = getattr(state, "snapshot", None)
     messages = list(getattr(snapshot, "messages", []) or [])
     latest_user = next(
@@ -1114,8 +1120,12 @@ def summarize_session_list_payload(payload: dict[str, object]) -> dict[str, obje
         ),
         None,
     )
+    custom_title = str(payload.get("title") or "").strip()
+    custom_summary = str(payload.get("summary") or "").strip()
     summary = str(
-        (latest_user_message or {}).get("content")
+        custom_title
+        or custom_summary
+        or (latest_user_message or {}).get("content")
         or (latest_assistant_message or {}).get("content")
         or payload.get("workspace_name")
         or ""
@@ -1133,7 +1143,8 @@ def summarize_session_list_payload(payload: dict[str, object]) -> dict[str, obje
         "session_id": str(payload.get("session_id") or "").strip(),
         "workspace_id": str(payload.get("workspace_id") or "").strip(),
         "workspace_name": str(payload.get("workspace_name") or "").strip(),
-        "summary": summary,
+        "title": custom_title or summary,
+        "summary": custom_summary or summary,
         "message_count": len(messages),
         "updated_at": updated_at or None,
     }

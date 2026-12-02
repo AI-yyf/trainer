@@ -187,6 +187,28 @@ def _prefers_chinese(response_language: str | None) -> bool:
     return bool(response_language and response_language.lower().startswith("zh"))
 
 
+def extract_think_blocks_text(value: object | None) -> str:
+    """Extract inner text of ``<think>`` / ``<mm:think>`` blocks without leaking tags."""
+    if not isinstance(value, str) or not value:
+        return ""
+    parts: list[str] = []
+    pos = 0
+    for match in _THINK_BLOCK_PATTERN.finditer(value):
+        raw_block = match.group(0)
+        inner = _THINK_OPEN_TAG_PATTERN.sub("", raw_block, count=1)
+        inner = _THINK_CLOSE_TAG_PATTERN.sub("", inner, count=1)
+        if inner:
+            parts.append(inner)
+        pos = match.end()
+    remainder = value[pos:]
+    open_match = _THINK_OPEN_TAG_PATTERN.search(remainder)
+    if open_match:
+        tail = remainder[open_match.end() :]
+        if tail:
+            parts.append(tail)
+    return "".join(parts).strip()
+
+
 class ReasoningBlockFilter:
     """Keeps reasoning and provider protocol out of the visible stream.
 
@@ -200,6 +222,7 @@ class ReasoningBlockFilter:
         self._buffer = ""
         self._inside_think = False
         self._inside_tool_call = False
+        self._reasoning_chunks: list[str] = []
 
     def push(self, chunk: str) -> str:
         self._buffer += chunk
@@ -209,6 +232,14 @@ class ReasoningBlockFilter:
         buffered = self._drain(final=True)
         self._buffer = ""
         return buffered
+
+    def consume_reasoning(self) -> str:
+        """Drain any reasoning text captured from ``<think>`` blocks since the last call."""
+        if not self._reasoning_chunks:
+            return ""
+        text = "".join(self._reasoning_chunks)
+        self._reasoning_chunks.clear()
+        return text
 
     @staticmethod
     def _tail(text: str, length: int) -> str:
@@ -231,10 +262,21 @@ class ReasoningBlockFilter:
             if self._inside_think:
                 close_match = _THINK_CLOSE_TAG_PATTERN.search(self._buffer)
                 if close_match:
+                    if close_match.start() > 0:
+                        self._reasoning_chunks.append(self._buffer[: close_match.start()])
                     self._buffer = self._buffer[close_match.end() :]
                     self._inside_think = False
                     continue
-                self._buffer = "" if final else self._tail(self._buffer, _THINK_CLOSE_TAIL)
+                if final:
+                    if self._buffer:
+                        self._reasoning_chunks.append(self._buffer)
+                    self._buffer = ""
+                else:
+                    keep = self._tail(self._buffer, _THINK_CLOSE_TAIL)
+                    emit_len = len(self._buffer) - len(keep)
+                    if emit_len > 0:
+                        self._reasoning_chunks.append(self._buffer[:emit_len])
+                    self._buffer = keep
                 break
 
             found: list[tuple[int, str, re.Match[str]]] = []
@@ -253,6 +295,12 @@ class ReasoningBlockFilter:
             if found:
                 start, kind, match = min(found, key=lambda item: item[0])
                 emitted.append(self._buffer[:start])
+                if kind == "block":
+                    raw_block = match.group(0)
+                    inner = _THINK_OPEN_TAG_PATTERN.sub("", raw_block, count=1)
+                    inner = _THINK_CLOSE_TAG_PATTERN.sub("", inner, count=1)
+                    if inner:
+                        self._reasoning_chunks.append(inner)
                 self._buffer = self._buffer[match.end() :]
                 if kind == "open":
                     self._inside_think = True

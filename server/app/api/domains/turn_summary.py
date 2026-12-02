@@ -903,6 +903,32 @@ def build_next_step_hint(runtime: TrainerRuntime,
     return hint_payload
 
 
+_MAX_PERSISTED_REASONING_CHARS = 16_000
+
+
+def _build_reasoning_message_part(agent_meta: dict[str, object]) -> dict[str, object] | None:
+    raw_reasoning = agent_meta.get("reasoning_text")
+    if not isinstance(raw_reasoning, str) or not raw_reasoning.strip():
+        raw_reasoning = agent_meta.get("_reasoning_text")
+    if not isinstance(raw_reasoning, str):
+        return None
+    cleaned = raw_reasoning.strip()
+    if not cleaned:
+        return None
+    capped = cleaned[:_MAX_PERSISTED_REASONING_CHARS]
+    first_line = next((line.strip() for line in capped.splitlines() if line.strip()), "")
+    summary = first_line[:160] + ("…" if len(first_line) > 160 else "")
+    part: dict[str, object] = {
+        "type": "reasoning",
+        "text": capped,
+        "summary": summary or capped[:160],
+    }
+    raw_duration = agent_meta.get("reasoning_duration_ms")
+    if isinstance(raw_duration, int) and not isinstance(raw_duration, bool) and raw_duration >= 0:
+        part["duration_ms"] = raw_duration
+    return part
+
+
 def build_agent_message_parts(
     agent_meta: dict[str, object] | None,
     *,
@@ -910,11 +936,14 @@ def build_agent_message_parts(
 ) -> list[dict[str, object]]:
     if not isinstance(agent_meta, dict):
         return []
+    parts: list[dict[str, object]] = []
+    reasoning_part = _build_reasoning_message_part(agent_meta)
+    if reasoning_part is not None:
+        parts.append(reasoning_part)
     raw_events = agent_meta.get("tool_events")
     if not isinstance(raw_events, list) or not raw_events:
-        return []
+        return parts
 
-    parts: list[dict[str, object]] = []
     for index, item in enumerate(raw_events, start=1):
         if not isinstance(item, dict):
             continue

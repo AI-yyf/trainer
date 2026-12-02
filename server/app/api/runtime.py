@@ -155,6 +155,8 @@ class SessionState:
     workspace_id: str
     workspace_name: str
     snapshot: WorkbenchSnapshot
+    title: str = ""
+    summary: str = ""
 
 
 class BoundedSessionDict(dict[str, SessionState]):
@@ -606,15 +608,20 @@ class TrainerRuntime:
             self.save_session_state(state.session_id)
 
     def _persist_session(self, state: SessionState) -> None:
+        payload: dict[str, Any] = {
+            "session_id": state.session_id,
+            "workspace_id": state.workspace_id,
+            "workspace_name": state.workspace_name,
+            "snapshot": state.snapshot.model_dump(mode="json"),
+        }
+        if state.title.strip():
+            payload["title"] = state.title.strip()
+        if state.summary.strip():
+            payload["summary"] = state.summary.strip()
         self.repository.save_session(
             state.session_id,
             state.workspace_id,
-            {
-                "session_id": state.session_id,
-                "workspace_id": state.workspace_id,
-                "workspace_name": state.workspace_name,
-                "snapshot": state.snapshot.model_dump(mode="json"),
-            },
+            payload,
         )
 
     def _restore_session(self, payload: dict[str, Any]) -> SessionState | None:
@@ -644,7 +651,128 @@ class TrainerRuntime:
             workspace_id=workspace_id,
             workspace_name=workspace_name,
             snapshot=snapshot,
+            title=str(payload.get("title") or "").strip(),
+            summary=str(payload.get("summary") or "").strip(),
         )
+
+    def rename_session(
+        self,
+        session_id: str,
+        *,
+        workspace_id: str | None = None,
+        title: str | None = None,
+        summary: str | None = None,
+    ) -> SessionState | None:
+        """Persist an explicit custom title/summary for an existing session."""
+        cleaned_session_id = str(session_id or "").strip()
+        if not cleaned_session_id:
+            return None
+        resolved_workspace = (
+            self.repository.resolve_context_id(workspace_id) or str(workspace_id).strip()
+            if workspace_id
+            else None
+        )
+        state = self.sessions.get(cleaned_session_id)
+        if state is None:
+            stored = self.repository.load_session(cleaned_session_id)
+            if stored is None:
+                return None
+            state = self._restore_session(stored)
+            if state is None:
+                return None
+            self.sessions[state.session_id] = state
+        if resolved_workspace and state.workspace_id != resolved_workspace:
+            return None
+        cleaned_title = str(title or "").strip()[:240]
+        cleaned_summary = str(summary or "").strip()[:240]
+        resolved_label = cleaned_title or cleaned_summary
+        if not resolved_label:
+            raise ValueError("A non-empty title or summary is required.")
+        state.title = cleaned_title or resolved_label
+        state.summary = cleaned_summary or resolved_label
+        self._persist_session(state)
+        return state
+
+    def delete_session(
+        self,
+        session_id: str,
+        *,
+        workspace_id: str | None = None,
+        active_session_id: str | None = None,
+    ) -> tuple[bool, str | None, str | None]:
+        """Delete a session + its messages/checkpoints and pick the next active session."""
+        cleaned_session_id = str(session_id or "").strip()
+        if not cleaned_session_id:
+            return False, None, None
+        resolved_workspace = (
+            self.repository.resolve_context_id(workspace_id) or str(workspace_id).strip()
+            if workspace_id
+            else None
+        )
+        state = self.sessions.get(cleaned_session_id)
+        stored_ws: str | None = state.workspace_id if state is not None else None
+        if stored_ws is None:
+            stored = self.repository.load_session(cleaned_session_id)
+            if stored is None:
+                return False, None, None
+            raw_ws = str(stored.get("workspace_id") or "").strip()
+            stored_ws = self.repository.resolve_context_id(raw_ws) or raw_ws
+        if not stored_ws:
+            return False, None, None
+        if resolved_workspace and stored_ws != resolved_workspace:
+            return False, None, None
+        if self.is_turn_in_flight(cleaned_session_id):
+            raise RuntimeError("session_in_flight")
+
+        deleted_from_db = self.repository.delete_session(
+            cleaned_session_id,
+            workspace_id=stored_ws,
+        )
+        existed_in_ram = self.sessions.pop(cleaned_session_id, None) is not None
+        if not deleted_from_db and not existed_in_ram:
+            return False, None, None
+        with self._steer_guard:
+            self.steer_queues.pop(cleaned_session_id, None)
+            self.steerable_sessions.discard(cleaned_session_id)
+        # Clean any session-scoped transcript mirror in structured memory.
+        try:
+            structured = self.memory_service._structured_for(stored_ws)  # noqa: SLF001
+            if cleaned_session_id in getattr(structured, "_sessions", {}):
+                structured._sessions.pop(cleaned_session_id, None)  # noqa: SLF001
+                self.memory_service._persist_structured(stored_ws)  # noqa: SLF001
+        except Exception:  # noqa: BLE001
+            logger.debug("Optional structured session cleanup skipped for %s", cleaned_session_id)
+
+        cleaned_active = str(active_session_id or "").strip()
+        next_active_session_id: str | None = None
+        if cleaned_active and cleaned_active != cleaned_session_id:
+            candidate_state = self.sessions.get(cleaned_active)
+            if candidate_state is not None and candidate_state.workspace_id == stored_ws:
+                next_active_session_id = cleaned_active
+            else:
+                stored_active = self.repository.load_session(cleaned_active)
+                if stored_active is not None:
+                    active_ws = (
+                        self.repository.resolve_context_id(stored_active.get("workspace_id"))
+                        or str(stored_active.get("workspace_id") or "").strip()
+                    )
+                    if active_ws == stored_ws:
+                        next_active_session_id = cleaned_active
+
+        if next_active_session_id is None:
+            latest_payload = self.repository.load_latest_session_for_workspace(stored_ws)
+            if isinstance(latest_payload, dict):
+                restored = self._restore_session(latest_payload)
+                if restored is not None:
+                    self.sessions[restored.session_id] = restored
+                    next_active_session_id = restored.session_id
+            if next_active_session_id is None:
+                for candidate in reversed(list(self.sessions.values())):
+                    if candidate.workspace_id == stored_ws:
+                        next_active_session_id = candidate.session_id
+                        break
+
+        return True, stored_ws, next_active_session_id
 
     def start_session(self, workspace_id: str, workspace_name: str) -> SessionState:
         workspace_id = self.repository.resolve_context_id(workspace_id) or workspace_id
