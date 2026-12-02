@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 from typing import Any
 
@@ -865,7 +866,7 @@ def test_library_exec_blocks_quoted_tilde_env_and_inline_delete_escapes(
         "PYTHONHOME",
     ):
         assert stripped not in clean_env
-    path_parts = clean_env["PATH"].split(":")
+    path_parts = clean_env["PATH"].split(os.pathsep)
     assert all("_MEI" not in part for part in path_parts)
     assert path_parts[:2] == ["/opt/homebrew/bin", "/usr/local/bin"]
     assert clean_env["HOME"] == str(library_root)
@@ -879,6 +880,7 @@ async def test_library_exec_seatbelt_denies_network_and_host_secrets_and_fails_c
     from app.llm.tool_primitives import (
         _build_macos_seatbelt_profile,
         _build_sandboxed_exec_argv,
+        _sbpl_escape_str,
     )
 
     _runtime, ctx, project_root, library_root = _setup_ctx(tmp_path)
@@ -896,9 +898,9 @@ async def test_library_exec_seatbelt_denies_network_and_host_secrets_and_fails_c
 
     profile = _build_macos_seatbelt_profile(library_root, project_root)
     assert "(deny network*)" in profile
-    assert f'(deny file-read* (subpath "{ssh_dir.resolve()}"))' in profile
-    assert f'(deny file-read* (literal "{netrc_file.resolve()}"))' in profile
-    assert f'(deny file-read* (subpath "{project_root.resolve()}"))' in profile
+    assert f'(deny file-read* (subpath "{_sbpl_escape_str(ssh_dir.resolve())}"))' in profile
+    assert f'(deny file-read* (literal "{_sbpl_escape_str(netrc_file.resolve())}"))' in profile
+    assert f'(deny file-read* (subpath "{_sbpl_escape_str(project_root.resolve())}"))' in profile
 
     # Static command validator blocks outbound CLI network tools upfront.
     for net_cmd in ("curl https://example.com", "wget -qO- https://example.com", "nc 1.1.1.1 80"):

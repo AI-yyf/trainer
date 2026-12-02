@@ -5,6 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { pathToFileURL, fileURLToPath } = require('node:url');
 
 const { loadWithVscodeMock } = require('./helpers/loadWithVscodeMock');
 
@@ -24,8 +25,6 @@ const ROOT = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'trainer-open
 
 /** The slice of the VS Code API the command touches, over an in-memory file tree. */
 function createVscodeMock({ files = [], search = {}, symlinks = [], folders } = {}) {
-  const existing = new Set(files);
-  const links = new Set(symlinks);
   const editors = [];
   const decorationTypes = [];
 
@@ -37,11 +36,17 @@ function createVscodeMock({ files = [], search = {}, symlinks = [], folders } = 
     }
 
     get fsPath() {
-      return this.path;
+      if (this.scheme !== 'file') {
+        return this.path;
+      }
+      const url = new URL('file:///');
+      url.pathname = this.path.startsWith('/') ? this.path : `/${this.path}`;
+      return fileURLToPath(url);
     }
 
     static file(p) {
-      return new Uri('file', '', p);
+      const parsed = pathToFileURL(String(p));
+      return new Uri('file', '', decodeURIComponent(parsed.pathname));
     }
 
     static from({ scheme, authority, path: p }) {
@@ -49,25 +54,53 @@ function createVscodeMock({ files = [], search = {}, symlinks = [], folders } = 
     }
 
     static parse(value, strict) {
+      if (/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(value)) {
+        const parsed = new URL(value);
+        return new Uri(
+          parsed.protocol.slice(0, -1),
+          parsed.host,
+          decodeURIComponent(parsed.pathname),
+        );
+      }
       if (strict) {
-        const match = /^([a-z-]+):\/\/([^/]*)(\/.*)$/.exec(value);
-        return match ? new Uri(match[1], match[2], match[3]) : new Uri('file', '', value);
+        const normalized = String(value).replace(/\\/g, '/');
+        return new Uri('file', '', normalized.startsWith('/') ? normalized : `/${normalized}`);
       }
       return Uri.file(value);
     }
 
     static joinPath(base, ...parts) {
       // As the real one: `.` and `..` segments are resolved lexically.
-      const joined = [base.path.replace(/\/$/, ''), ...parts].join('/').replace(/\/+/g, '/');
+      const joined = [
+        base.path.replace(/\\/g, '/').replace(/\/$/, ''),
+        ...parts.map((part) => String(part).replace(/\\/g, '/')),
+      ]
+        .join('/')
+        .replace(/\/+/g, '/');
       const resolved = [];
       for (const segment of joined.split('/')) {
-        if (segment === '.') continue;
-        if (segment === '..') resolved.pop();
-        else resolved.push(segment);
+        if (segment === '' && resolved.length === 0) {
+          resolved.push('');
+          continue;
+        }
+        if (!segment || segment === '.') continue;
+        if (segment === '..') {
+          if (resolved.length > 1 || (resolved.length === 1 && resolved[0] !== '')) {
+            resolved.pop();
+          }
+        } else {
+          resolved.push(segment);
+        }
       }
       return new Uri(base.scheme, base.authority, resolved.join('/') || '/');
     }
   }
+
+  const workspaceFolders = folders ? folders(Uri) : [{ uri: Uri.file(ROOT) }];
+  const isRemoteRoot = workspaceFolders.some((folder) => folder.uri.scheme !== 'file');
+  const normalizeMockPath = (p) => (isRemoteRoot ? String(p).replace(/\\/g, '/') : Uri.file(p).path);
+  const existing = new Set(files.map(normalizeMockPath));
+  const links = new Set(symlinks.map(normalizeMockPath));
 
   class Range {
     constructor(startLine, startCharacter, endLine, endCharacter) {
@@ -95,7 +128,7 @@ function createVscodeMock({ files = [], search = {}, symlinks = [], folders } = 
       }
     },
     workspace: {
-      workspaceFolders: folders ? folders(Uri) : [{ uri: Uri.file(ROOT) }],
+      workspaceFolders,
       fs: {
         async stat(uri) {
           // A path is a folder when something registered lives below it; an
@@ -181,7 +214,8 @@ test('a named file opens in preview at its line, revealed and briefly highlighte
 
   assert.equal(result.ok, true);
   const editor = vscodeMock.__editors[0];
-  assert.equal(editor.document.uri.path, `${ROOT}/payments.py`);
+  assert.equal(editor.document.uri.fsPath, path.join(ROOT, 'payments.py'));
+  assert.equal(editor.document.uri.path, vscodeMock.Uri.file(path.join(ROOT, 'payments.py')).path);
   // Read-only by construction: a preview tab, never a pinned or dirty editor.
   assert.equal(editor.options.preview, true);
   // Line 42 is 0-based 41 in the editor.
@@ -240,7 +274,10 @@ test('a file the coach named by the tail of its path is found by a workspace sea
   const result = await openWorkspaceFileCommand(createContext(), { path: 'trainer/payments.py', line: 3 });
 
   assert.equal(result.ok, true);
-  assert.equal(vscodeMock.__editors[0].document.uri.path, `${ROOT}/src/trainer/payments.py`);
+  assert.equal(
+    vscodeMock.__editors[0].document.uri.fsPath,
+    path.join(ROOT, 'src', 'trainer', 'payments.py'),
+  );
 });
 
 test('a file that is not in the project is reported and nothing opens', async () => {
@@ -295,7 +332,7 @@ test('a file named by its full path opens when it is inside the project', async 
   const result = await openWorkspaceFileCommand(createContext(), { path: `${ROOT}/src/app.py`, line: 2 });
 
   assert.equal(result.ok, true);
-  assert.equal(vscodeMock.__editors[0].document.uri.path, `${ROOT}/src/app.py`);
+  assert.equal(vscodeMock.__editors[0].document.uri.fsPath, path.join(ROOT, 'src', 'app.py'));
 });
 
 test('an absolute path outside the project is refused, however it is reached', async () => {
@@ -331,7 +368,7 @@ test('a path that climbs out of the project with .. is refused; one that lands b
   assert.equal(parent.ok, false);
   assert.equal(backInside.ok, true);
   assert.equal(vscodeMock.__editors.length, 1);
-  assert.equal(vscodeMock.__editors[0].document.uri.path, `${ROOT}/payments.py`);
+  assert.equal(vscodeMock.__editors[0].document.uri.fsPath, path.join(ROOT, 'payments.py'));
 });
 
 test('a link inside the project that leads out of it is refused; one that stays in opens', async () => {
@@ -348,7 +385,7 @@ test('a link inside the project that leads out of it is refused; one that stays 
   assert.equal(refused.ok, false, 'the link resolves to a file outside the project');
   assert.equal(allowed.ok, true);
   assert.equal(vscodeMock.__editors.length, 1);
-  assert.equal(vscodeMock.__editors[0].document.uri.path, inLink);
+  assert.equal(vscodeMock.__editors[0].document.uri.fsPath, inLink);
 });
 
 test('on a remote file system a link that cannot be resolved is not trusted', async () => {

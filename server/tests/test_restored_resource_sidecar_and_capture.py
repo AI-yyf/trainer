@@ -232,13 +232,16 @@ def test_pdf_capture_downloads_bounded_bytes_and_uses_existing_pdf_ingest(
         assert response.status_code == 200, response.text
         payload = response.json()
         assert fetch_calls == [(pdf_url, PDF_MAX_RESPONSE_BYTES, PDF_FETCH_TIMEOUT_SECONDS)]
-        # md-only: the captured PDF is converted to canonical Markdown and the
-        # inline binary upload is removed after indexing.
-        assert payload["kind"] == "markdown"
+        # PDF resources preserve a managed reading copy in originals/<id>/ alongside
+        # canonical Markdown while removing the temporary inline source upload.
+        assert payload["kind"] == "pdf"
         assert payload["index_status"] == "indexed"
         assert f"captured-from:{pdf_url}" in payload["tags"]
         assert not Path(payload["source"]).exists()
-        assert payload["canonical_original_path"] == ""
+        assert str(payload["canonical_original_path"]).endswith(".pdf")
+        assert (
+            managed_workspace_root(tmp_path, workspace_id) / payload["canonical_original_path"]
+        ).is_file()
         assert "Trainer capture PDF ingest marker 4471" in payload["summary"]
         # The capture client's data root is ``tmp_path``: a cold start keeps the
         # canonical copy under it, never in the workspace folder.

@@ -26,7 +26,9 @@ def _setup_ctx(tmp_path: Path, layout: str) -> tuple[Any, ToolContext, Path, Pat
     """An adopted-style layout: the project is registered, never adopted as a library."""
     project_root = tmp_path / "learner_project"
     project_root.mkdir(parents=True, exist_ok=True)
-    (project_root / "app.py").write_text("def greet():\n    return 'hi'\n", encoding="utf-8")
+    (project_root / "app.py").write_text(
+        "def greet():\n    return 'hi'\n", encoding="utf-8", newline="\n"
+    )
     if layout == "bound_library_root":
         # What the host passes once a library folder is bound: <LibraryRoot>/.trainer/runtime.
         data_dir = tmp_path / "Trainer Library Root" / ".trainer" / "runtime"

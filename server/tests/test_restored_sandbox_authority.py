@@ -26,6 +26,7 @@ objects; nothing here asserts on source text or code shape):
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 from datetime import UTC, datetime
@@ -710,10 +711,17 @@ def test_child_environment_drops_the_sidecar_token(monkeypatch: pytest.MonkeyPat
 
     environment = child_process_environment()
 
-    assert "TRAINER_SIDECAR_TOKEN" not in environment
-    assert environment["PATH"] == "/usr/bin"
-    # Nothing else about the learner's environment is hidden from their own tools.
-    assert "TRAINER learner_KEEP_ME" in environment
+    if os.name == "nt":
+        env_casefolded = {key.upper(): value for key, value in environment.items()}
+        assert "TRAINER_SIDECAR_TOKEN" not in env_casefolded
+        assert env_casefolded.get("PATH") == "/usr/bin"
+        # Windows os.environ uppercases env keys; verify retention case-insensitively.
+        assert env_casefolded.get("TRAINER LEARNER_KEEP_ME") == "kept"
+    else:
+        assert "TRAINER_SIDECAR_TOKEN" not in environment
+        assert environment["PATH"] == "/usr/bin"
+        # Nothing else about the learner's environment is hidden from their own tools.
+        assert "TRAINER learner_KEEP_ME" in environment
     assert SIDECAR_SECRET_ENV_VARS == ("TRAINER_SIDECAR_TOKEN",)
 
 

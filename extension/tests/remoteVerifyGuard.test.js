@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { pathToFileURL } = require('node:url');
+const { pathToFileURL, fileURLToPath } = require('node:url');
 const { loadWebviewModule } = require('./helpers/loadWebviewModule');
 
 const fixture = fs.mkdtempSync(path.join(os.tmpdir(), 'trainer-remote-guard-'));
@@ -14,11 +14,12 @@ const workspaceRoot = pathToFileURL(fixture).href;
 
 function uri(value) {
   const parsed = new URL(value);
+  const decodedPath = decodeURIComponent(parsed.pathname);
   return {
     scheme: parsed.protocol.slice(0, -1),
     authority: decodeURIComponent(parsed.host),
-    path: decodeURIComponent(parsed.pathname),
-    fsPath: decodeURIComponent(parsed.pathname),
+    path: decodedPath,
+    fsPath: parsed.protocol === 'file:' ? fileURLToPath(parsed) : decodedPath,
     toString: () => parsed.href,
   };
 }

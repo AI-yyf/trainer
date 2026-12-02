@@ -315,16 +315,22 @@ test('BrowserWorkspaceEventStream pushes real-time drafts and library updates wh
   libraryPoller.dispose();
 });
 
-test('Commands catalog, 8-locale host copy, and CoachSettingsView expose one-click launch and zero-code install', () => {
+test('Commands catalog, 8-locale host copy, and CoachSettingsView expose extension setup and 1-click Cookie import', () => {
   assert.equal(commandsMod.trainerCommands.launchBrowserCapture, 'trainer.browserCapture.launch');
+  assert.equal(commandsMod.trainerCommands.importBrowserCookies, 'trainer.browser.importCookies');
+  assert.equal(commandsMod.trainerCommands.installBrowserCapture, 'trainer.browserCapture.install');
   for (const lang of ['zh-CN', 'en-US', 'es-ES', 'fr-FR', 'de-DE', 'ja-JP', 'ko-KR', 'pt-BR']) {
     const launchText = hostCopyMod.browserCaptureHostCopy(lang, 'launchBrowserDone', { browser: 'DemoBrowser' });
     assert.ok(launchText.includes('DemoBrowser'), `Missing launchBrowserDone for ${lang}`);
+    const cookieDone = hostCopyMod.browserCaptureHostCopy(lang, 'cookieImportDone', { count: 3, domains: 2 });
+    assert.ok(cookieDone.includes('3') && cookieDone.includes('2'), `Missing cookieImportDone for ${lang}`);
   }
   const settingsSource = fs.readFileSync(
     path.join(repoRoot, 'extension', 'webview', 'src', 'components', 'settings', 'CoachSettingsView.tsx'),
     'utf8',
   );
-  assert.ok(settingsSource.includes('trainerCommands.launchBrowserCapture'));
-  assert.ok(settingsSource.includes('trainerCommands.installBrowserCaptureForBrowser'));
+  assert.equal(settingsSource.includes('trainerCommands.launchBrowserCapture'), false);
+  assert.ok(settingsSource.includes('trainerCommands.installBrowserCapture'));
+  assert.ok(settingsSource.includes('trainerCommands.importBrowserCookies'));
+  assert.ok(settingsSource.includes('trainerCommands.openBrowserLoginProfile'));
 });
