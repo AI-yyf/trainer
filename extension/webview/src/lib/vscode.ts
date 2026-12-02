@@ -267,6 +267,7 @@ const hostMessageSchema = z.discriminatedUnion("type", [
       sessions: z.array(
         z.object({
           session_id: z.string(),
+          title: z.string().nullish().transform((value) => value ?? undefined),
           summary: z.string(),
           message_count: z.number(),
           updated_at: z.string().nullable().optional(),
@@ -351,6 +352,14 @@ const hostMessageSchema = z.discriminatedUnion("type", [
     }),
   }),
   z.object({
+    type: z.literal("stream/reasoning"),
+    payload: z.object({
+      messageId: z.string().nullish().transform((value) => value ?? undefined),
+      delta: z.string(),
+      durationMs: z.number().nullish().transform((value) => value ?? undefined),
+    }),
+  }),
+  z.object({
     type: z.literal("stream/complete"),
     payload: z.object({
       messageId: z.string().nullish().transform((value) => value ?? undefined),
@@ -363,6 +372,29 @@ const hostMessageSchema = z.discriminatedUnion("type", [
       nextStepRequiresConfirmation: z.boolean().nullish().transform((value) => value ?? undefined),
       reliabilityPhase: z.string().nullish().transform((value) => value ?? undefined),
       reliabilityOutcome: z.string().nullish().transform((value) => value ?? undefined),
+      latestTokenUsage: z
+        .object({
+          promptTokens: z.number(),
+          completionTokens: z.number(),
+          cachedTokens: z.number(),
+          totalTokens: z.number(),
+          model: z.string().nullish().transform((value) => value ?? undefined),
+          updatedAt: z.string().nullish().transform((value) => value ?? undefined),
+        })
+        .nullish()
+        .transform((value) => value ?? undefined),
+      memoryUpdates: z
+        .array(
+          z.object({
+            id: z.string(),
+            kind: z.string(),
+            content: z.string(),
+            action: z.enum(["added", "updated"]),
+          }),
+        )
+        .nullish()
+        .transform((value) => value ?? undefined),
+      reasoningDurationMs: z.number().nullish().transform((value) => value ?? undefined),
     }),
   }),
   z.object({
