@@ -28,7 +28,7 @@ from threading import Lock
 from typing import Any, Literal
 
 ThinkingPolicy = Literal["disabled", "omit", "enabled"]
-ReasoningEffortLevel = Literal["off", "low", "medium", "high"]
+ReasoningEffortLevel = Literal["off", "low", "medium", "high", "xhigh"]
 
 #: Canonical token budgets when mapping request-level ``reasoning_effort`` to
 #: budget-based protocols (Anthropic ``thinking.budget_tokens`` and Gemini
@@ -38,11 +38,12 @@ REASONING_EFFORT_BUDGET_TOKENS: dict[ReasoningEffortLevel, int] = {
     "low": 2048,
     "medium": 8192,
     "high": 24576,
+    "xhigh": 49152,
 }
 
 
 def normalize_reasoning_effort(value: object) -> ReasoningEffortLevel | None:
-    """Normalize any user/config reasoning_effort alias to ``off|low|medium|high``.
+    """Normalize any user/config reasoning_effort alias to ``off|low|medium|high|xhigh``.
 
     Returns ``None`` for empty / ``auto`` / unrecognized values so callers leave
     the model's native default untouched.
@@ -60,6 +61,8 @@ def normalize_reasoning_effort(value: object) -> ReasoningEffortLevel | None:
         return "medium"
     if cleaned in {"high", "max", "deep"}:
         return "high"
+    if cleaned in {"xhigh", "extra_high", "extra-high", "very_high", "ultra"}:
+        return "xhigh"
     return None
 
 
@@ -67,6 +70,9 @@ def apply_reasoning_effort_to_payload(
     payload: dict[str, Any],
     effort: object,
     protocol: str,
+    *,
+    max_output_tokens: int | None = None,
+    clamp: bool = True,
 ) -> dict[str, Any]:
     """Map a unified request-level ``reasoning_effort`` onto the wire protocol.
 
@@ -103,12 +109,12 @@ def apply_reasoning_effort_to_payload(
     if proto == "anthropic_messages":
         if level == "off":
             out["thinking"] = {"type": "disabled"}
-        else:
-            out["thinking"] = {
-                "type": "enabled",
-                "budget_tokens": REASONING_EFFORT_BUDGET_TOKENS[level],
-            }
-        return out
+            return out
+        out["thinking"] = {
+            "type": "enabled",
+            "budget_tokens": REASONING_EFFORT_BUDGET_TOKENS[level],
+        }
+        return clamp_wire_thinking_budget(out, max_output_tokens) if clamp else out
 
     if proto == "gemini_generate_content":
         gen_cfg = dict(out.get("generationConfig") or {}) if isinstance(out.get("generationConfig"), dict) else {}
@@ -117,7 +123,7 @@ def apply_reasoning_effort_to_payload(
         next_tc["thinkingBudget"] = REASONING_EFFORT_BUDGET_TOKENS[level]
         gen_cfg["thinkingConfig"] = next_tc
         out["generationConfig"] = gen_cfg
-        return out
+        return clamp_wire_thinking_budget(out, max_output_tokens) if (clamp and level != "off") else out
 
     return out
 

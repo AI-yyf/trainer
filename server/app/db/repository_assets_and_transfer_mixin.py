@@ -1083,6 +1083,42 @@ class RepositoryAssetsAndTransferMixin:
                 sessions.append(payload)
         return sessions
 
+    def delete_session(
+        self,
+        session_id: str,
+        *,
+        workspace_id: str | None = None,
+    ) -> bool:
+        """Delete a persisted session and its turn checkpoints from SQLite."""
+        cleaned_session_id = str(session_id or "").strip()
+        if not cleaned_session_id:
+            return False
+        cleaned_workspace_id = str(workspace_id or "").strip()
+        with self._connect() as connection:
+            if cleaned_workspace_id:
+                cursor = connection.execute(
+                    "DELETE FROM sessions WHERE session_id = ? AND workspace_id = ?",
+                    (cleaned_session_id, cleaned_workspace_id),
+                )
+            else:
+                cursor = connection.execute(
+                    "DELETE FROM sessions WHERE session_id = ?",
+                    (cleaned_session_id,),
+                )
+            deleted = cursor.rowcount > 0
+            if deleted:
+                if cleaned_workspace_id:
+                    connection.execute(
+                        "DELETE FROM agent_turn_checkpoints WHERE session_id = ? AND workspace_id = ?",
+                        (cleaned_session_id, cleaned_workspace_id),
+                    )
+                else:
+                    connection.execute(
+                        "DELETE FROM agent_turn_checkpoints WHERE session_id = ?",
+                        (cleaned_session_id,),
+                    )
+        return deleted
+
     def save_agent_turn_checkpoint(
         self,
         *,

@@ -27,7 +27,7 @@ from ..coaching_replies import (
     _streamable_visible_prefix,
     _strip_internal_coach_meta,
 )
-from ..harness import estimate_tokens
+from ..harness import build_latest_token_usage, estimate_tokens
 from ..learner_code_guard import (
     LearnerCode,
     is_closed_book_turn,
@@ -575,6 +575,25 @@ async def run_coaching_reply_agentic(
     final_text = _resolve_generated_images(
         final_text, prepared.runtime_obj, list(prepared.context.extra.get("generated_image_ids") or []),
     )
+    resolved_model = service._resolve_model() if hasattr(service, "_resolve_model") else ""
+    raw_real_usage = (
+        getattr(result, "latest_step_usage", None)
+        or getattr(result, "usage", None)
+        or prepared.context.extra.get("_latest_step_provider_usage")
+        or prepared.context.extra.get("_last_provider_usage")
+    )
+    latest_token_usage = build_latest_token_usage(raw_real_usage, model=resolved_model)
+    if latest_token_usage is not None and hasattr(service, "_record_last_reply_usage"):
+        service._record_last_reply_usage(latest_token_usage, model=resolved_model)
+    token_usage = build_agentic_token_usage(prepared.messages, final_text, tool_events)
+    if latest_token_usage is not None:
+        token_usage = {
+            **token_usage,
+            "prompt_tokens": latest_token_usage["prompt_tokens"],
+            "completion_tokens": latest_token_usage["completion_tokens"],
+            "cached_tokens": latest_token_usage["cached_tokens"],
+            "total_tokens": latest_token_usage["total_tokens"],
+        }
     return {
         "content": final_text,
         "steps": [step_to_dict(s) for s in result.steps],
@@ -590,7 +609,14 @@ async def run_coaching_reply_agentic(
         "tool_events": tool_events,
         "fell_back": fell_back,
         "recovered_stop_reason": recovered_stop_reason,
-        "token_usage": build_agentic_token_usage(prepared.messages, final_text, tool_events),
+        "token_usage": token_usage,
+        **({"latest_token_usage": latest_token_usage} if latest_token_usage is not None else {}),
+        **({"reasoning_text": result.reasoning_text} if getattr(result, "reasoning_text", None) else {}),
+        **(
+            {"reasoning_duration_ms": result.reasoning_duration_ms}
+            if isinstance(getattr(result, "reasoning_duration_ms", None), int)
+            else {}
+        ),
         **delivery,
     }
 
@@ -833,9 +859,15 @@ async def run_coaching_reply_agentic_stream(
                             plain_chunks = []
                         plain_failure = service.consume_last_reply_failure()
                         if (plain_text := "".join(plain_chunks).strip()) and plain_failure is None:
+                            plain_usage = service.peek_last_reply_usage() if hasattr(service, "peek_last_reply_usage") else None
+                            plain_reasoning = service.peek_last_reply_reasoning() if hasattr(service, "peek_last_reply_reasoning") else None
                             yield {
                                 "type": "final", "content": plain_text, "summary": None, "next_step": None,
-                                "stop_reason": "completed", "fell_back": True, **delivery,
+                                "stop_reason": "completed", "fell_back": True,
+                                **({"latest_token_usage": plain_usage} if isinstance(plain_usage, dict) else {}),
+                                **({"reasoning_text": plain_reasoning["text"]} if isinstance(plain_reasoning, dict) and plain_reasoning.get("text") else {}),
+                                **({"reasoning_duration_ms": plain_reasoning["duration_ms"]} if isinstance(plain_reasoning, dict) and isinstance(plain_reasoning.get("duration_ms"), int) else {}),
+                                **delivery,
                             }
                             return
                     if pending_tool_error is not None:
@@ -868,9 +900,31 @@ async def run_coaching_reply_agentic_stream(
                     str(event.get("content") or ""), prepared.runtime_obj,
                     list(prepared.context.extra.get("generated_image_ids") or []),
                 )
+                resolved_model = service._resolve_model() if hasattr(service, "_resolve_model") else ""
+                raw_real_usage = (
+                    event.get("latest_step_usage")
+                    or event.get("usage")
+                    or prepared.context.extra.get("_latest_step_provider_usage")
+                    or prepared.context.extra.get("_last_provider_usage")
+                )
+                latest_token_usage = build_latest_token_usage(raw_real_usage, model=resolved_model)
+                if latest_token_usage is not None and hasattr(service, "_record_last_reply_usage"):
+                    service._record_last_reply_usage(latest_token_usage, model=resolved_model)
+                token_usage = build_agentic_token_usage(prepared.messages, resolved_content, tool_events)
+                if latest_token_usage is not None:
+                    token_usage = {
+                        **token_usage,
+                        "prompt_tokens": latest_token_usage["prompt_tokens"],
+                        "completion_tokens": latest_token_usage["completion_tokens"],
+                        "cached_tokens": latest_token_usage["cached_tokens"],
+                        "total_tokens": latest_token_usage["total_tokens"],
+                    }
                 event = {
-                    **event, "content": resolved_content, "visible_finalized": True,
-                    "token_usage": build_agentic_token_usage(prepared.messages, resolved_content, tool_events),
+                    **event,
+                    "content": resolved_content,
+                    "visible_finalized": True,
+                    "token_usage": token_usage,
+                    **({"latest_token_usage": latest_token_usage} if latest_token_usage is not None else {}),
                 }
             elif event_type == "error":
                 event = {

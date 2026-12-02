@@ -286,6 +286,9 @@ def sse_complete_frame(domain: DomainState,
             "next_step_requires_confirmation",
             "provider_failure_detected",
             "requested_workspace_files",
+            "latest_token_usage",
+            "memory_updates",
+            "reasoning_duration_ms",
         )
         attached = {
             key: value for key, value in attached.items() if key in slim_keep

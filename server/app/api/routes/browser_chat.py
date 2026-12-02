@@ -400,6 +400,21 @@ def _clean_page_context(value: Any) -> dict[str, str] | None:
     return context or None
 
 
+def _safe_opaque_path_id(
+    value: str,
+    label: str,
+    *,
+    pattern: re.Pattern[str] = _SAFE_RESOURCE_ID_RE,
+) -> str:
+    cleaned = value.strip()
+    if not cleaned or ".." in cleaned or not pattern.match(cleaned):
+        raise HTTPException(
+            status_code=422,
+            detail={"code": f"invalid_{label}", "message": f"Invalid {label}."},
+        )
+    return cleaned
+
+
 def _clean_safe_resource_ids(raw: Any, *, limit: int = 12) -> list[str]:
     if not isinstance(raw, list):
         return []
@@ -715,9 +730,45 @@ def build_browser_chat_router(runtime: TrainerRuntime, deps: object = None) -> A
             payload={
                 "workspace_id": credential.workspace_id,
                 "workspace_name": credential.workspace_name or credential.workspace_id,
+                "force_new": True,
                 "force_new_session": True,
                 "new_session": True,
             },
+        )
+
+    @router.patch("/session/{session_id}")
+    async def browser_chat_rename_session(request: Request, session_id: str) -> JSONResponse:
+        credential = _require_browser_credential(runtime, request)
+        safe_id = _safe_opaque_path_id(session_id, "session_id")
+        body = await _read_json_object(request)
+        payload = _browser_payload(credential.workspace_id, body, ("title", "summary"))
+        return await proxy_json(
+            request,
+            method="PATCH",
+            path=f"/session/{safe_id}",
+            workspace_id=credential.workspace_id,
+            payload=payload,
+        )
+
+    @router.delete("/session/{session_id}")
+    async def browser_chat_delete_session(
+        request: Request,
+        session_id: str,
+        active_session_id: str | None = None,
+    ) -> JSONResponse:
+        credential = _require_browser_credential(runtime, request)
+        safe_id = _safe_opaque_path_id(session_id, "session_id")
+        params: dict[str, Any] = {"workspace_id": credential.workspace_id}
+        if isinstance(active_session_id, str) and active_session_id.strip():
+            params["active_session_id"] = _safe_opaque_path_id(
+                active_session_id, "active_session_id"
+            )
+        return await proxy_json(
+            request,
+            method="DELETE",
+            path=f"/session/{safe_id}",
+            workspace_id=credential.workspace_id,
+            params=params,
         )
 
     @router.post("/resource/upload")
@@ -1160,20 +1211,6 @@ def build_browser_chat_router(runtime: TrainerRuntime, deps: object = None) -> A
             media_type="text/event-stream",
             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
         )
-
-    def _safe_opaque_path_id(
-        value: str,
-        label: str,
-        *,
-        pattern: re.Pattern[str] = _SAFE_RESOURCE_ID_RE,
-    ) -> str:
-        cleaned = value.strip()
-        if not cleaned or ".." in cleaned or not pattern.match(cleaned):
-            raise HTTPException(
-                status_code=422,
-                detail={"code": f"invalid_{label}", "message": f"Invalid {label}."},
-            )
-        return cleaned
 
     def register_memory_id_body(
         browser_path: str,

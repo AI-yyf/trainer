@@ -18,6 +18,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import StreamingResponse
 
 from ...core.models import (
+    LatestTokenUsage,
     SessionMessageRequest,
     SessionMessageResponse,
     TurnRequest,
@@ -28,6 +29,7 @@ from ...core.workspace_live_identity import is_formal_plan_live_for_fill
 from ...llm.coaching_replies import preserve_streamed_reply_prefix
 from ...llm.provider.service_support import has_successful_agent_tool_result
 from ...llm.provider_service import ProviderService, redact_provider_error
+from ...memory.personal_memory import collect_turn_memory_updates, current_turn_memory_updates
 from ...resources.research_brief import preparation_requested
 from .._helpers import normalized_object_mapping
 from ..domains.coach_context import with_runtime_coach_context
@@ -244,6 +246,7 @@ async def _consume_agentic_coach_events(
         event_type = str(event.get("type") or "")
         if st.provider_first_event_at is None and event_type in {
             "provider_activity",
+            "reasoning_delta",
             "text",
             "tool_call",
             "final",
@@ -258,6 +261,30 @@ async def _consume_agentic_coach_events(
                     "tool_intent",
                     stream_id,
                     detail={"name": str(event.get("name"))},
+                )
+        elif event_type == "reasoning_delta":
+            r_delta = str(event.get("delta") or "")
+            if r_delta:
+                now_ts = time.perf_counter()
+                if st.reasoning_started_at is None:
+                    st.reasoning_started_at = now_ts
+                st.reasoning_ended_at = now_ts
+                if st.reasoning_chars < 16_000:
+                    clipped = r_delta[: 16_000 - st.reasoning_chars]
+                    if clipped:
+                        st.reasoning_chunks.append(clipped)
+                        st.reasoning_chars += len(clipped)
+                raw_duration = event.get("duration_ms")
+                duration_ms = (
+                    int(raw_duration)
+                    if isinstance(raw_duration, int) and not isinstance(raw_duration, bool) and raw_duration >= 0
+                    else max(0, int((st.reasoning_ended_at - st.reasoning_started_at) * 1000))
+                )
+                st.reasoning_duration_ms = duration_ms
+                yield stream_frame(
+                    "reasoning_delta",
+                    {"type": "reasoning_delta", "delta": r_delta, "duration_ms": duration_ms},
+                    stream_id,
                 )
         elif event_type == "text":
             delta = str(event.get("delta") or "")
@@ -298,6 +325,15 @@ async def _consume_agentic_coach_events(
             token_usage_val = event.get("token_usage")
             if isinstance(token_usage_val, dict):
                 st.agent_token_usage = dict(token_usage_val)
+            latest_usage_val = event.get("latest_token_usage")
+            if isinstance(latest_usage_val, dict):
+                st.latest_token_usage = dict(latest_usage_val)
+            final_reasoning_text = event.get("reasoning_text")
+            if isinstance(final_reasoning_text, str) and final_reasoning_text.strip() and not st.reasoning_chunks:
+                st.reasoning_text = final_reasoning_text.strip()[:16_000]
+            final_reasoning_ms = event.get("reasoning_duration_ms")
+            if isinstance(final_reasoning_ms, int) and not isinstance(final_reasoning_ms, bool) and final_reasoning_ms >= 0:
+                st.reasoning_duration_ms = final_reasoning_ms
             summary_val = event.get("summary")
             st.agent_summary = summary_val if isinstance(summary_val, str) else None
             next_step_val = event.get("next_step")
@@ -444,6 +480,18 @@ async def _consume_plain_coach_chunks(
         )
     else:
         st.full_content = candidate_final
+    if hasattr(coaching_service, "consume_last_reply_usage"):
+        plain_usage = coaching_service.consume_last_reply_usage()
+        if isinstance(plain_usage, dict):
+            st.latest_token_usage = dict(plain_usage)
+    if hasattr(coaching_service, "consume_last_reply_reasoning"):
+        plain_reasoning = coaching_service.consume_last_reply_reasoning()
+        if isinstance(plain_reasoning, dict) and str(plain_reasoning.get("text") or "").strip():
+            if not st.reasoning_chunks and not st.reasoning_text:
+                st.reasoning_text = str(plain_reasoning["text"]).strip()[:16_000]
+            raw_rd = plain_reasoning.get("duration_ms")
+            if st.reasoning_duration_ms is None and isinstance(raw_rd, int) and raw_rd >= 0:
+                st.reasoning_duration_ms = raw_rd
 
 
 def _apply_stream_provider_overrides(
@@ -678,6 +726,35 @@ async def _finalize_and_build_stream_response(
         )
         if pre_build_hook is not None:
             pre_build_hook(coach_turn_data)
+        combined_reasoning = "".join(st.reasoning_chunks).strip() or st.reasoning_text.strip()
+        resolved_reasoning_ms = st.reasoning_duration_ms
+        if (
+            resolved_reasoning_ms is None
+            and combined_reasoning
+            and st.reasoning_started_at is not None
+            and st.reasoning_ended_at is not None
+        ):
+            resolved_reasoning_ms = max(
+                0, int((st.reasoning_ended_at - st.reasoning_started_at) * 1000)
+            )
+        build_agent_meta: dict[str, object] | None = (
+            dict(st.final_agent_meta) if st.final_agent_meta else None
+        )
+        if combined_reasoning:
+            if build_agent_meta is None:
+                build_agent_meta = {"agentic": False}
+            build_agent_meta["reasoning_text"] = combined_reasoning[:16_000]
+            if resolved_reasoning_ms is not None:
+                build_agent_meta["reasoning_duration_ms"] = resolved_reasoning_ms
+                st.final_agent_meta["reasoning_duration_ms"] = resolved_reasoning_ms
+        service_usage = (
+            coaching_service.consume_last_reply_usage()
+            if hasattr(coaching_service, "consume_last_reply_usage")
+            else None
+        )
+        resolved_usage = st.latest_token_usage or service_usage
+        turn_mem_updates = current_turn_memory_updates()
+        st.memory_updates = list(turn_mem_updates)
         built = build_session_response(
             core.domain,
             state=state,
@@ -689,9 +766,12 @@ async def _finalize_and_build_stream_response(
             learner_signal=learner_signal,
             coach_turn_data=coach_turn_data,
             response_snapshot=response_snapshot,
-            agent_meta=st.final_agent_meta or None,
+            agent_meta=build_agent_meta,
             attachment_delivery=attachment_delivery,
             streamed_prefix=st.streamed_reply_content if not st.provider_failure_detected else "",
+            latest_token_usage=resolved_usage if isinstance(resolved_usage, (dict, LatestTokenUsage)) else None,
+            memory_updates=turn_mem_updates,
+            reasoning_duration_ms=resolved_reasoning_ms,
         )
         return built, json_object_payload(built)
 
@@ -1662,7 +1742,7 @@ async def _serve_streaming_turn(
         return _normalize_recovered_stream_payload(await recover_fn(payload, request))
 
     async def _generate_stream() -> AsyncIterator[str]:
-        with scoped_turn_memory_cache():
+        with scoped_turn_memory_cache(), collect_turn_memory_updates():
             st = StreamExecutionState(stream_started_at=time.perf_counter())
             resolved_state: SessionState = state
             resolved_service: ProviderService = active_service

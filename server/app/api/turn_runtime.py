@@ -83,6 +83,14 @@ class StreamExecutionState:
     final_agent_meta: dict[str, object] = field(default_factory=dict)
     reply_finalized: bool = False
     agent_token_usage: dict[str, object] | None = None
+    latest_token_usage: dict[str, object] | None = None
+    reasoning_chunks: list[str] = field(default_factory=list)
+    reasoning_chars: int = 0
+    reasoning_started_at: float | None = None
+    reasoning_ended_at: float | None = None
+    reasoning_text: str = ""
+    reasoning_duration_ms: int | None = None
+    memory_updates: list[dict[str, str]] = field(default_factory=list)
     provider_failure_detected: bool = False
     stream_user_message: Any | None = None
     stream_assistant_message_ids: set[str] = field(default_factory=set)
