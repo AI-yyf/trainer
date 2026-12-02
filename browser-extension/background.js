@@ -33,6 +33,11 @@ const MENU_IDS = {
 
 const FLUSH_ALARM = 'trainer-capture-flush';
 const FLUSH_PERIOD_MINUTES = 1;
+const RELAY_ALARM = 'trainer-capture-relay';
+const RELAY_PERIOD_MINUTES = 1;
+const RELAY_POLL_WAIT_SECONDS = 10;
+const RELAY_MAX_TAB_TIMEOUT_MS = 12000;
+const RELAY_MAX_EMPTY_POLLS_PER_WAKE = 6;
 const RESULT_NOTIFICATION_ID = 'trainer-capture-result';
 const NOTIFICATION_LINKS_KEY = 'trainerCapture.notificationLinks';
 const BADGE_BACKGROUND = '#4338CA';
@@ -1216,6 +1221,7 @@ async function pairWithCode(rawCode) {
       await recordConnection('ok');
       await rememberPairingNeededUrl('');
       resetAutoPairCache();
+      void startRelayLoop();
       return { ok: true, auth: saved, workspaceName: paired.workspaceName || '' };
     }
     if (paired.reason === 'rejected' && paired.status !== 404) {
@@ -1674,6 +1680,9 @@ const MESSAGE_HANDLERS = {
     lastAutoPairAt = 0;
     lastAutoPairResult = null;
     const result = await ensureAutoPair({ force: true });
+    if (result.ok) {
+      void startRelayLoop();
+    }
     return { ok: result.ok, needsPairing: result.needsPairing === true, message: result.message || '', state: await buildState() };
   },
   // The learner pasted the one-time pairing code Trainer shows in VS Code.
@@ -1838,6 +1847,292 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   return true;
 });
 
+// ------------------------------------------------------- browser relay ------
+
+let relayLoopActive = false;
+
+function canRunRelay() {
+  return Boolean(
+    typeof chrome !== 'undefined' &&
+      chrome.tabs &&
+      typeof chrome.tabs.create === 'function' &&
+      typeof chrome.tabs.remove === 'function' &&
+      chrome.scripting &&
+      typeof chrome.scripting.executeScript === 'function'
+  );
+}
+
+/**
+ * Self-contained read-only DOM snapshot extractor executed inside a temporary
+ * background tab for Channel A relay tasks. Never clicks, submits forms, or
+ * bypasses login/CAPTCHA walls — reports auth gates honestly.
+ */
+function extractRelayPageSnapshot() {
+  const MAX_TEXT = 40000;
+  const MAX_LINKS = 25;
+  const finalUrl = String(window.location.href || '');
+  const title = String(document.title || '').trim();
+
+  const cleanText = (raw) =>
+    String(raw || '')
+      .replace(/\r\n/g, '\n')
+      .replace(/[ \t]+\n/g, '\n')
+      .replace(/\n{3,}/g, '\n\n')
+      .trim();
+
+  const bodyText = cleanText(document.body ? document.body.innerText : '');
+  const mainEl =
+    document.querySelector('article') ||
+    document.querySelector('main') ||
+    document.querySelector('[role="main"]');
+  const mainText = mainEl ? cleanText(mainEl.innerText) : '';
+  const text = (mainText.length >= 200 ? mainText : bodyText).slice(0, MAX_TEXT);
+
+  let authGate = '';
+  const captchaNode = document.querySelector(
+    'iframe[src*="recaptcha"],iframe[src*="hcaptcha"],iframe[src*="turnstile"],' +
+      '.g-recaptcha,.h-captcha,.cf-turnstile,#challenge-form,#cf-challenge-running,' +
+      'form[action*="captcha"]'
+  );
+  const sampleLower = (title + '\n' + bodyText.slice(0, 2200)).toLowerCase();
+  const captchaTextMatch =
+    bodyText.length < 3000 &&
+    /(verify you are human|are you a robot|unusual traffic|complete the security check|just a moment\.\.\.|checking your browser|human verification|please solve the captcha|\bcaptcha\b)/i.test(
+      sampleLower
+    );
+  if (captchaNode || captchaTextMatch) {
+    authGate = 'captcha_required';
+  } else {
+    let pathname = '';
+    try {
+      pathname = new URL(finalUrl).pathname.toLowerCase();
+    } catch (_err) {
+      pathname = '';
+    }
+    const loginPath = /\/(login|signin|sign-in|log-in|accounts\/login|auth\/login|session\/new)(\b|\/|$)/i.test(
+      pathname
+    );
+    const hasPassword = Boolean(document.querySelector('input[type="password"]'));
+    if (loginPath || (hasPassword && text.length < 800)) {
+      authGate = 'login_required';
+    }
+  }
+
+  const links = [];
+  const seenUrls = new Set();
+  const pushLink = (rawHref, rawTitle, rawSnippet) => {
+    if (links.length >= MAX_LINKS) return;
+    let href = String(rawHref || '').trim();
+    if (!href) return;
+    try {
+      const parsed = new URL(href, finalUrl);
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return;
+      href = parsed.href;
+    } catch (_err) {
+      return;
+    }
+    if (seenUrls.has(href)) return;
+    const linkTitle = String(rawTitle || '').replace(/\s+/g, ' ').trim().slice(0, 240);
+    if (linkTitle.length < 3) return;
+    const snippet = String(rawSnippet || '').replace(/\s+/g, ' ').trim().slice(0, 320);
+    seenUrls.add(href);
+    links.push({ title: linkTitle, url: href, snippet });
+  };
+
+  const structuredCards = document.querySelectorAll(
+    'article[data-testid="result"], div.result, li.b_algo, div.g, div.snippet[data-type="web"]'
+  );
+  for (const card of structuredCards) {
+    if (links.length >= MAX_LINKS) break;
+    const anchor = card.querySelector(
+      'h2 a[href], h3 a[href], a[data-testid="result-title-a"][href], a.result__a[href], a.result-link[href], a[href]'
+    );
+    if (!anchor) continue;
+    const snippetEl = card.querySelector(
+      '[data-result="snippet"], .result__snippet, .b_caption p, .VwiC3b, .snippet-description, p'
+    );
+    pushLink(
+      anchor.getAttribute('href') || anchor.href,
+      anchor.innerText || anchor.textContent || anchor.getAttribute('title') || '',
+      snippetEl ? snippetEl.innerText || snippetEl.textContent || '' : ''
+    );
+  }
+
+  if (links.length < MAX_LINKS) {
+    const scope = mainEl || document.body;
+    if (scope) {
+      for (const anchor of scope.querySelectorAll('a[href]')) {
+        if (links.length >= MAX_LINKS) break;
+        const linkText = anchor.innerText || anchor.textContent || '';
+        const parentText =
+          anchor.parentElement && anchor.parentElement.innerText
+            ? anchor.parentElement.innerText
+            : '';
+        const snippet =
+          parentText && parentText !== linkText
+            ? parentText.replace(linkText, '').trim()
+            : '';
+        pushLink(anchor.getAttribute('href') || anchor.href, linkText, snippet);
+      }
+    }
+  }
+
+  return {
+    final_url: finalUrl,
+    title,
+    text,
+    links,
+    auth_gate: authGate
+  };
+}
+
+function waitForTabComplete(tabId, timeoutMs) {
+  return new Promise((resolve) => {
+    let settled = false;
+    let timer = null;
+    const hasListener = Boolean(
+      chrome.tabs &&
+        chrome.tabs.onUpdated &&
+        typeof chrome.tabs.onUpdated.addListener === 'function'
+    );
+
+    const finish = (completed) => {
+      if (settled) return;
+      settled = true;
+      if (timer) clearTimeout(timer);
+      if (hasListener && typeof chrome.tabs.onUpdated.removeListener === 'function') {
+        try {
+          chrome.tabs.onUpdated.removeListener(onUpdated);
+        } catch (_error) {
+          /* ignore */
+        }
+      }
+      resolve(completed);
+    };
+
+    const onUpdated = (updatedTabId, changeInfo) => {
+      if (updatedTabId === tabId && changeInfo && changeInfo.status === 'complete') {
+        finish(true);
+      }
+    };
+
+    if (hasListener) {
+      chrome.tabs.onUpdated.addListener(onUpdated);
+    }
+    timer = setTimeout(() => finish(false), timeoutMs);
+
+    if (chrome.tabs && typeof chrome.tabs.get === 'function') {
+      chrome.tabs
+        .get(tabId)
+        .then((current) => {
+          if (current && current.status === 'complete') {
+            finish(true);
+          }
+        })
+        .catch(() => {
+          /* wait for listener or timeout */
+        });
+    }
+  });
+}
+
+async function executeRelayTask(task) {
+  const url = String((task && task.url) || '').trim();
+  if (!TrainerCapture.isPublicHttpUrl(url)) {
+    return { ok: false, url, error: 'blocked_address' };
+  }
+  const requestedTimeout = Number(task && task.timeout_ms);
+  const boundedTimeoutMs = Number.isFinite(requestedTimeout)
+    ? Math.max(1500, Math.min(requestedTimeout, RELAY_MAX_TAB_TIMEOUT_MS))
+    : 10000;
+
+  let tab = null;
+  try {
+    tab = await chrome.tabs.create({ url, active: false });
+    if (!tab || !Number.isInteger(tab.id)) {
+      return { ok: false, url, error: 'tab_create_failed' };
+    }
+    await waitForTabComplete(tab.id, boundedTimeoutMs);
+    await new Promise((resolve) => setTimeout(resolve, 250));
+
+    const injections = await chrome.scripting.executeScript({
+      target: { tabId: tab.id, frameIds: [0] },
+      func: extractRelayPageSnapshot
+    });
+    const snapshot = injections && injections[0] ? injections[0].result : null;
+    if (!snapshot || typeof snapshot !== 'object') {
+      return { ok: false, url, error: 'extract_failed' };
+    }
+    const authGate = String(snapshot.auth_gate || '').trim();
+    const text = String(snapshot.text || '');
+    const links = Array.isArray(snapshot.links) ? snapshot.links : [];
+    return {
+      ok: !authGate && (text.length > 0 || links.length > 0),
+      url,
+      final_url: String(snapshot.final_url || url),
+      title: String(snapshot.title || ''),
+      text,
+      links,
+      auth_gate: authGate,
+      error: authGate ? authGate : text.length > 0 || links.length > 0 ? '' : 'empty_page'
+    };
+  } catch (error) {
+    return {
+      ok: false,
+      url,
+      error: String((error && error.message) || error || 'relay_execution_failed')
+    };
+  } finally {
+    if (tab && Number.isInteger(tab.id)) {
+      try {
+        await chrome.tabs.remove(tab.id);
+      } catch (_error) {
+        /* tab may already be closed */
+      }
+    }
+  }
+}
+
+async function startRelayLoop() {
+  if (!canRunRelay() || relayLoopActive) {
+    return;
+  }
+  relayLoopActive = true;
+  try {
+    let emptyPolls = 0;
+    while (emptyPolls < RELAY_MAX_EMPTY_POLLS_PER_WAKE) {
+      const auth = await usableAuth(await TrainerCapture.loadAuth());
+      if (!auth.baseUrl || !auth.credential) {
+        break;
+      }
+      const polled = await TrainerCapture.pollRelayNext(
+        auth.baseUrl,
+        auth.credential,
+        RELAY_POLL_WAIT_SECONDS
+      );
+      if (!polled.ok) {
+        break;
+      }
+      if (!polled.task || !polled.task.task_id) {
+        emptyPolls += 1;
+        continue;
+      }
+      emptyPolls = 0;
+      const result = await executeRelayTask(polled.task);
+      await TrainerCapture.postRelayResult(
+        auth.baseUrl,
+        auth.credential,
+        polled.task.task_id,
+        result
+      );
+    }
+  } catch (error) {
+    console.warn('Trainer Capture relay loop stopped:', error);
+  } finally {
+    relayLoopActive = false;
+  }
+}
+
 // ------------------------------------------------------- lifecycle/alarms ---
 
 async function ensureAlarm() {
@@ -1848,11 +2143,23 @@ async function ensureAlarm() {
       periodInMinutes: FLUSH_PERIOD_MINUTES
     });
   }
+  if (canRunRelay()) {
+    const existingRelay = await chrome.alarms.get(RELAY_ALARM);
+    if (!existingRelay) {
+      chrome.alarms.create(RELAY_ALARM, {
+        delayInMinutes: RELAY_PERIOD_MINUTES,
+        periodInMinutes: RELAY_PERIOD_MINUTES
+      });
+    }
+  }
 }
 
 chrome.alarms.onAlarm.addListener((alarm) => {
   if (alarm && alarm.name === FLUSH_ALARM) {
     void flushQueue({ notify: true });
+    void startRelayLoop();
+  } else if (alarm && alarm.name === RELAY_ALARM) {
+    void startRelayLoop();
   }
 });
 
@@ -1862,7 +2169,8 @@ chrome.runtime.onInstalled.addListener(() => {
   void ensureAlarm();
   void ensureAutoPair({ force: true })
     .then(() => flushQueue({ notify: true }))
-    .then(() => updateBadge());
+    .then(() => updateBadge())
+    .then(() => startRelayLoop());
 });
 
 chrome.runtime.onStartup.addListener(() => {
@@ -1873,7 +2181,8 @@ chrome.runtime.onStartup.addListener(() => {
   // should not wait for the first alarm tick when Trainer is already open.
   void ensureAutoPair({ force: true })
     .then(() => flushQueue({ notify: true }))
-    .then(() => updateBadge());
+    .then(() => updateBadge())
+    .then(() => startRelayLoop());
 });
 
 // Cold-start safety: a service worker can spin up long after profile startup,
@@ -1881,6 +2190,7 @@ chrome.runtime.onStartup.addListener(() => {
 void ensureSidePanelDefaults();
 void ensureAlarm();
 void updateBadge();
+void startRelayLoop();
 
 // -------------------------------------------------------------- command ----
 

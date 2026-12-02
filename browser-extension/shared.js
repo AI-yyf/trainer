@@ -34,7 +34,10 @@
     capture: '/resources/capture',
     autoPair: '/browser/auto-pair',
     autoPairCandidates: '/browser/auto-pair/candidates',
-    coachDraft: '/browser/coach-draft'
+    coachDraft: '/browser/coach-draft',
+    relayNext: '/browser/relay/next',
+    relayResultPrefix: '/browser/relay/',
+    relayStatus: '/browser/relay/status'
   };
 
   // Deep links open the Trainer host (VS Code) on the resource library.
@@ -996,6 +999,86 @@
 
   function httpUrlOnly(url) {
     return /^https?:\/\//i.test(String(url || '').trim());
+  }
+
+  function isNonPublicIpv4Octets(a, b) {
+    if (a === 0 || a === 10 || a === 127) return true;
+    if (a === 100 && b >= 64 && b <= 127) return true;
+    if (a === 169 && b === 254) return true;
+    if (a === 172 && b >= 16 && b <= 31) return true;
+    if (a === 192 && b === 168) return true;
+    if (a === 198 && (b === 18 || b === 19)) return true;
+    if (a >= 224) return true;
+    return false;
+  }
+
+  function isPublicHttpUrl(rawUrl) {
+    const input = String(rawUrl || '').trim();
+    if (!httpUrlOnly(input)) {
+      return false;
+    }
+    let parsed;
+    try {
+      parsed = new URL(input);
+    } catch (_error) {
+      return false;
+    }
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return false;
+    }
+    if (parsed.username || parsed.password) {
+      return false;
+    }
+    if (parsed.port) {
+      const expected = parsed.protocol === 'https:' ? '443' : '80';
+      if (parsed.port !== expected) {
+        return false;
+      }
+    }
+    const host = String(parsed.hostname || '')
+      .replace(/^\[|\]$/g, '')
+      .replace(/\.+$/, '')
+      .toLowerCase();
+    if (!host) {
+      return false;
+    }
+    if (
+      host === 'localhost' ||
+      host.endsWith('.localhost') ||
+      host.endsWith('.local') ||
+      host.endsWith('.internal')
+    ) {
+      return false;
+    }
+    const ipv4Match = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+    if (ipv4Match) {
+      const octets = ipv4Match.slice(1).map((part) => Number(part));
+      if (octets.some((num) => !Number.isInteger(num) || num < 0 || num > 255)) {
+        return false;
+      }
+      return !isNonPublicIpv4Octets(octets[0], octets[1]);
+    }
+    if (/^(?:0x[0-9a-f]+|\d+)$/i.test(host)) {
+      return false;
+    }
+    if (host.includes(':')) {
+      const compact = host.replace(/^::ffff:/, '');
+      if (compact !== host && /^\d+\.\d+\.\d+\.\d+$/.test(compact)) {
+        const parts = compact.split('.').map((part) => Number(part));
+        return !isNonPublicIpv4Octets(parts[0], parts[1]);
+      }
+      if (
+        host === '::' ||
+        host === '::1' ||
+        /^0*:0*:0*:0*:0*:0*:0*:[01]$/.test(host) ||
+        /^f[cd][0-9a-f]{2}:/.test(host) ||
+        /^fe[89ab][0-9a-f]:/.test(host) ||
+        /^ff[0-9a-f]{2}:/.test(host)
+      ) {
+        return false;
+      }
+    }
+    return true;
   }
 
   /**
@@ -2089,6 +2172,56 @@
     return { ok: true, status: result.status, accepted: !(result.body && result.body.ok === false) };
   }
 
+  async function pollRelayNext(baseUrl, credential, waitSeconds) {
+    const base = normalizeBaseUrl(baseUrl);
+    const token = String(credential || '').trim();
+    if (!base || !token) {
+      return { ok: false, status: 0, unauthorized: true, transportError: '', task: null };
+    }
+    const rawWait = Number(waitSeconds);
+    const clampedWait = Number.isFinite(rawWait) ? Math.max(0, Math.min(rawWait, 25)) : 10;
+    const result = await requestJson({
+      baseUrl: base,
+      path: `${API.relayNext}?wait_seconds=${clampedWait}`,
+      method: 'GET',
+      credential: token,
+      timeoutMs: (clampedWait + 6) * 1000
+    });
+    if (!result.ok) {
+      return {
+        ok: false,
+        status: result.status,
+        unauthorized: result.status === 401 || result.status === 403,
+        transportError: result.transportError,
+        task: null
+      };
+    }
+    const task = result.body && typeof result.body === 'object' ? result.body.task || null : null;
+    return { ok: true, status: result.status, unauthorized: false, transportError: '', task };
+  }
+
+  async function postRelayResult(baseUrl, credential, taskId, payload) {
+    const base = normalizeBaseUrl(baseUrl);
+    const token = String(credential || '').trim();
+    const id = String(taskId || '').trim();
+    if (!base || !token || !id) {
+      return { ok: false, status: 0 };
+    }
+    const result = await requestJson({
+      baseUrl: base,
+      path: `${API.relayResultPrefix}${encodeURIComponent(id)}/result`,
+      method: 'POST',
+      credential: token,
+      body: payload && typeof payload === 'object' ? payload : { ok: false, error: 'empty_result' },
+      timeoutMs: STATUS_TIMEOUT_MS
+    });
+    return {
+      ok: result.ok,
+      status: result.status,
+      unauthorized: result.status === 401 || result.status === 403
+    };
+  }
+
   async function loadAuth() {
     const stored = await chrome.storage.local.get({
       [STORAGE_KEYS.baseUrl]: '',
@@ -2311,6 +2444,7 @@
     formatCopy,
     isTrackingParam,
     httpUrlOnly,
+    isPublicHttpUrl,
     normalizeCaptureUrl,
     buildDedupKey,
     buildDedupVariant,
@@ -2376,6 +2510,8 @@
     fetchStatus,
     sendCapture,
     sendCoachDraft,
+    pollRelayNext,
+    postRelayResult,
     loadAuth,
     saveAuth,
     clearAuth,
