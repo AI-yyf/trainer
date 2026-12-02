@@ -45,7 +45,7 @@ import logging
 import math
 import time
 from dataclasses import dataclass, field
-from typing import Any, AsyncIterator, Awaitable, Callable, NoReturn, cast
+from typing import Any, AsyncIterator, Awaitable, Callable, Literal, NoReturn, cast
 
 from .agent_loop_copy import (
     _BLOCKER_PREFIX_BY_LOCALE as _BLOCKER_PREFIX_BY_LOCALE,
@@ -307,20 +307,22 @@ async def _iterate_with_stream_cancellation(
         assert has_output is not None and output_deadline is not None
         return not has_output()
 
-    def remaining() -> float | None:
+    def remaining() -> tuple[float | None, Literal["first_output", "idle", "step"] | None]:
         now = loop.time()
-        bounds = [
-            bound - now
-            for bound, active in (
-                (deadline, True),
-                (idle_deadline, True),
-                (output_deadline, output_deadline is not None and waiting_for_output()),
-            )
-            if active and bound is not None
-        ]
-        return min(bounds) if bounds else None
+        candidates: list[tuple[float, Literal["first_output", "idle", "step"]]] = []
+        if output_deadline is not None and waiting_for_output():
+            candidates.append((output_deadline - now, "first_output"))
+        if idle_deadline is not None:
+            candidates.append((idle_deadline - now, "idle"))
+        if deadline is not None:
+            candidates.append((deadline - now, "step"))
+        if not candidates:
+            return None, None
+        # Priority on exact ties preserves first_output > idle > step.
+        best_left, best_owner = min(candidates, key=lambda item: item[0])
+        return best_left, best_owner
 
-    async def fail_closed(budget: float | None) -> NoReturn:
+    async def fail_closed(owner: Literal["first_output", "idle", "step"] | None) -> NoReturn:
         # Close the upstream stream first, then say which budget ended the step.
         await close_iterator()
         now = loop.time()
@@ -328,18 +330,18 @@ async def _iterate_with_stream_cancellation(
             output_deadline is not None
             and first_output_budget is not None
             and waiting_for_output()
-            and now >= output_deadline
+            and (now >= output_deadline or owner == "first_output")
         ):
             raise FirstOutputBudgetExceeded(float(first_output_budget))
-        if idle_deadline is not None and now >= idle_deadline:
+        if idle_deadline is not None and (now >= idle_deadline or owner == "idle"):
             raise ProviderStreamStalledError(idle_seconds)
         raise asyncio.TimeoutError
 
     try:
         while True:
-            left = remaining()
+            left, owner = remaining()
             if left is not None and left <= 0:
-                await fail_closed(left)
+                await fail_closed(owner)
             if cancel_event is None:
                 try:
                     if left is None:
@@ -350,7 +352,7 @@ async def _iterate_with_stream_cancellation(
                     iterator_exhausted = True
                     return
                 except asyncio.TimeoutError:
-                    await fail_closed(left)
+                    await fail_closed(owner)
                 if idle_deadline is not None:
                     assert idle_seconds is not None
                     idle_deadline = loop.time() + idle_seconds
@@ -370,7 +372,7 @@ async def _iterate_with_stream_cancellation(
                 if not done:
                     next_event.cancel()
                     await asyncio.gather(next_event, return_exceptions=True)
-                    await fail_closed(left)
+                    await fail_closed(owner)
                 if cancellation in done and cancel_event.is_set():
                     next_event.cancel()
                     await asyncio.gather(next_event, return_exceptions=True)

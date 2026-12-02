@@ -51,10 +51,17 @@ from ...browser_bridge import BrowserBridgeService, BrowserCredential, BrowserPa
 from ...browser_bridge.service import BOOTSTRAP_PAIR_PREFIX, normalize_extension_origin
 from ...core.event_ledger import EVENT_BROWSER_SOURCE_RECEIVED
 from ...network_fetch import ControlledFetchError
+from ...resources.browser_cookies import (
+    CookieImportError,
+    get_cookie_vault,
+    redact_sensitive_text,
+)
 from ...resources.browser_fetch import (
+    clear_cdp_cookies,
     get_browser_engine_status,
     get_browser_relay_hub,
     open_persistent_browser_profile,
+    sync_cookies_to_cdp,
 )
 from ...resources.library import LibraryService
 from ..domains.training import effective_response_language
@@ -236,6 +243,71 @@ def _require_relay_caller(runtime: TrainerRuntime, request: Request) -> None:
             detail={
                 "code": "auth_required",
                 "message": "Browser relay requires a paired extension credential or the instance token.",
+            },
+        )
+
+
+def _require_cookie_import_caller(runtime: TrainerRuntime, request: Request) -> None:
+    """Authorize cookie import from either a paired extension (Bearer) or the VS Code host."""
+    if not _loopback_request(request):
+        raise HTTPException(
+            status_code=403,
+            detail={
+                "code": "loopback_only",
+                "message": "Cookie import is only available on the local machine.",
+            },
+        )
+    auth_header = str(request.headers.get("authorization") or "").strip()
+    if auth_header:
+        _require_browser_credential(runtime, request)
+        return
+    expected_instance = str(getattr(request.app.state, "instance_token", "") or "").strip()
+    if expected_instance and not _instance_token_proven(request):
+        raise HTTPException(
+            status_code=401,
+            detail={
+                "code": "auth_required",
+                "message": "Cookie import requires a paired extension credential or the host token.",
+            },
+        )
+    origin = str(request.headers.get("origin") or "").strip()
+    if origin and not _instance_token_proven(request) and not normalize_extension_origin(origin):
+        raise HTTPException(
+            status_code=403,
+            detail={
+                "code": "host_or_extension_only",
+                "message": "Cookie import from untrusted web origins is forbidden.",
+            },
+        )
+
+
+def _require_host_only_cookie_caller(request: Request) -> None:
+    """Authorize host-only cookie status/clear operations on loopback."""
+    if not _loopback_request(request):
+        raise HTTPException(
+            status_code=403,
+            detail={
+                "code": "loopback_only",
+                "message": "Cookie vault inspection is only available on the local machine.",
+            },
+        )
+    expected_instance = str(getattr(request.app.state, "instance_token", "") or "").strip()
+    if expected_instance and not _instance_token_proven(request):
+        raise HTTPException(
+            status_code=401,
+            detail={
+                "code": "auth_required",
+                "message": "Cookie vault status and clearing require the host instance token.",
+            },
+        )
+    auth_header = str(request.headers.get("authorization") or "").strip()
+    origin = str(request.headers.get("origin") or "").strip()
+    if (auth_header or origin) and not _instance_token_proven(request):
+        raise HTTPException(
+            status_code=403,
+            detail={
+                "code": "host_only",
+                "message": "Cookie vault status and clearing are host-only endpoints.",
             },
         )
 
@@ -802,6 +874,92 @@ def build_browser_router(runtime: TrainerRuntime, deps: object = None) -> APIRou
                 },
             )
         return result
+
+    @router.post("/browser/cookies/import")
+    async def import_browser_cookies(request: Request) -> dict[str, object]:
+        """Parse, store (0o600 runtime state), and CDP-sync imported login cookies without echoing secrets."""
+        _require_cookie_import_caller(runtime, request)
+        raw_bytes = await request.body()
+        if len(raw_bytes) > 5 * 1024 * 1024:
+            raise HTTPException(
+                status_code=413,
+                detail={"code": "payload_too_large", "message": "Cookie payload exceeds the 5 MiB limit."},
+            )
+        body_text = raw_bytes.decode("utf-8", errors="replace").strip()
+        if not body_text:
+            raise HTTPException(
+                status_code=422,
+                detail={"code": "empty_cookie_input", "message": "Request body did not include any cookie data."},
+            )
+
+        fmt = str(request.query_params.get("format") or "auto").strip() or "auto"
+        raw_payload: object = body_text
+        if body_text.startswith(("[", "{")):
+            try:
+                decoded = json.loads(body_text)
+            except ValueError as exc:
+                raise HTTPException(
+                    status_code=422,
+                    detail={"code": "invalid_json", "message": "Cookie JSON payload could not be parsed."},
+                ) from exc
+            if isinstance(decoded, dict):
+                if isinstance(decoded.get("format"), str) and decoded.get("format", "").strip():
+                    fmt = str(decoded["format"]).strip()
+                for key in ("content", "text", "raw"):
+                    if key in decoded and decoded.get(key) is not None:
+                        raw_payload = decoded[key]
+                        break
+                else:
+                    if isinstance(decoded.get("cookies"), str):
+                        raw_payload = decoded["cookies"]
+                    else:
+                        raw_payload = decoded
+            else:
+                raw_payload = decoded
+
+        try:
+            summary, imported = get_cookie_vault().import_cookies(raw_payload, fmt=fmt)
+        except CookieImportError as exc:
+            raise HTTPException(
+                status_code=422,
+                detail={"code": exc.code, "message": redact_sensitive_text(exc.message)},
+            ) from exc
+
+        cdp_synced = False
+        if imported:
+            try:
+                cdp_synced = sync_cookies_to_cdp(imported)
+            except Exception as exc:  # noqa: BLE001 - best-effort live browser sync
+                logger.warning(
+                    "Best-effort CDP cookie sync failed after vault import: %s",
+                    redact_sensitive_text(str(exc)),
+                )
+        return {**summary, "cdp_synced": bool(cdp_synced)}
+
+    @router.get("/browser/cookies/status")
+    async def get_browser_cookies_status(request: Request) -> dict[str, object]:
+        """Return imported cookie domain counts without exposing cookie names or values."""
+        _require_host_only_cookie_caller(request)
+        return dict(get_cookie_vault().status())
+
+    @router.delete("/browser/cookies")
+    async def clear_browser_cookies(request: Request) -> dict[str, object]:
+        """Clear all imported login cookies or those matching an optional ``domain`` query parameter."""
+        _require_host_only_cookie_caller(request)
+        domain = str(request.query_params.get("domain") or "").strip() or None
+        summary, cleared = get_cookie_vault().clear(domain=domain)
+        cdp_cleared = False
+        try:
+            cdp_cleared = clear_cdp_cookies(
+                cleared_cookies=cleared,
+                clear_all=(domain is None),
+            )
+        except Exception as exc:  # noqa: BLE001 - best-effort live browser cleanup
+            logger.warning(
+                "Best-effort CDP cookie cleanup failed after vault clear: %s",
+                redact_sensitive_text(str(exc)),
+            )
+        return {**summary, "cdp_cleared": bool(cdp_cleared)}
 
     return router
 

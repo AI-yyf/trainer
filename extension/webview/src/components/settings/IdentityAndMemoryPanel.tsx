@@ -21,6 +21,8 @@ const MEMORY_KIND_ORDER: PersonalMemoryKind[] = [
   "teaching_insight",
 ];
 
+const EMPTY_PERSONAL_MEMORIES: PersonalMemoryItem[] = [];
+
 type IdentityFileKey = "soul" | "user" | "memory" | "teaching";
 
 function splitListInput(text: string): string[] {
@@ -50,7 +52,7 @@ export function IdentityAndMemoryPanel({
       profileData: state.data.profile,
       globalProfile: state.data.memory.globalUserProfile ?? state.data.globalUserProfile,
       maturity: state.data.memory.userRelationshipMaturity ?? state.data.userRelationshipMaturity,
-      personalMemories: state.data.memory.personalMemoryItems ?? [],
+      personalMemories: state.data.memory.personalMemoryItems ?? EMPTY_PERSONAL_MEMORIES,
       identityFiles: state.data.memory.identityFiles,
       globalMemory: state.data.memory.globalMemory,
     })),

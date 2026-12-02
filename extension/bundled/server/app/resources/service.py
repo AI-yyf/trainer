@@ -41,9 +41,13 @@ from .canonical_store import (
     inline_resource_root,
     is_managed_inline_source,
     is_managed_sandbox_source,
+    is_pdf_original_path,
     managed_workspace_root,
     materialize_canonical_resources,
+    original_filename_for,
+    persist_pdf_original_copy,
     resolve_canonical_markdown_file,
+    resolve_canonical_original_file,
     run_markdown_only_migration,
     url_snapshot_filename,
 )
@@ -178,6 +182,17 @@ class ResourceService:
             self.data_root,
             workspace_id,
             canonical_markdown_path,
+            library_root_path=self._resolved_library_root(workspace_id),
+            workspace_root_path=self._resolved_workspace_path(workspace_id),
+        )
+
+    def _resolve_canonical_original_file(
+        self, workspace_id: str, canonical_original_path: str | None
+    ) -> Path | None:
+        return resolve_canonical_original_file(
+            self.data_root,
+            workspace_id,
+            canonical_original_path,
             library_root_path=self._resolved_library_root(workspace_id),
             workspace_root_path=self._resolved_workspace_path(workspace_id),
         )
@@ -318,6 +333,19 @@ class ResourceService:
         )
         source_path = governance.local_source_path(resource.source)
         if source_path is not None and source_path.is_file():
+            if resource.kind == "pdf" and source_path.suffix.lower() == ".pdf":
+                try:
+                    raw_pdf = source_path.read_bytes()
+                    if raw_pdf:
+                        _, original_rel = persist_pdf_original_copy(
+                            self._canonical_writable_root(workspace_id),
+                            resource.id,
+                            original_bytes=raw_pdf,
+                            original_filename=original_filename_for(resource, source_path),
+                        )
+                        resource.canonical_original_path = original_rel
+                except OSError as exc:
+                    logger.debug("Initial PDF original copy skipped for %s: %s", resource.id, exc)
             try:
                 if canonicalizable(source_path):
                     document = build_canonical_document(
@@ -830,6 +858,12 @@ class ResourceService:
             )
         )
         indexing_failed = any(flag in _INDEX_FAILURE_FLAGS for flag in qflags)
+        meta_original_path = str(canonical_meta.get("canonical_original_path") or resource.canonical_original_path or "").strip()
+        meta_source_type = str(canonical_meta.get("source_type") or resource.source_type or "").strip().lower()
+        meta_preserve_pdf = (
+            (resource.kind == "pdf" or meta_source_type == "pdf")
+            and is_pdf_original_path(meta_original_path)
+        )
         self.registry.attach_chunks(
             resource.id,
             normalized_chunks,
@@ -837,7 +871,11 @@ class ResourceService:
             summary=ingest_result.summary.text_preview or resource.summary,
             metadata_updates={
                 "workspace_id": workspace_id,
-                "kind": "markdown" if canonical_meta.get("canonical_markdown_path") else resource.kind,
+                "kind": (
+                    "pdf"
+                    if meta_preserve_pdf
+                    else ("markdown" if canonical_meta.get("canonical_markdown_path") else resource.kind)
+                ),
                 "name": resource.name,
                 "chunk_count": len(normalized_chunks),
                 "character_count": ingest_result.summary.extracted_characters,
@@ -857,7 +895,7 @@ class ResourceService:
                 "paragraph_anchors": paragraph_anchors[:64],
                 "content_language": detected_lang or "",
                 "canonical_markdown_path": str(canonical_meta.get("canonical_markdown_path") or ""),
-                "canonical_original_path": str(canonical_meta.get("canonical_original_path") or ""),
+                "canonical_original_path": meta_original_path if meta_preserve_pdf else "",
                 "parser": str(canonical_meta.get("parser") or ""),
                 "parser_version": str(canonical_meta.get("parser_version") or ""),
                 "page_count": canonical_meta.get("page_count"),
@@ -880,7 +918,13 @@ class ResourceService:
             value = canonical_meta.get(name)
             return fallback if value in {None, ""} else value
         canonical_markdown_path = str(canon_field("canonical_markdown_path", resource.canonical_markdown_path) or "").strip()
-        md_only = bool(canonical_markdown_path)
+        preserved_original_path = str(canon_field("canonical_original_path", resource.canonical_original_path) or "").strip()
+        canonical_source_type = str(canon_field("source_type", resource.source_type) or "").strip().lower()
+        preserve_pdf = (
+            (resource.kind == "pdf" or canonical_source_type == "pdf")
+            and is_pdf_original_path(preserved_original_path)
+        )
+        md_only = bool(canonical_markdown_path) and not preserve_pdf
         updated = resource.model_copy(
             update={
                 "parse_status": "failed" if indexing_failed else "parsed",
@@ -890,8 +934,12 @@ class ResourceService:
                     if canonical_duplicate and canonical_duplicate.summary
                     else ingest_result.summary.text_preview or resource.summary
                 ),
-                "kind": "markdown" if md_only else resource.kind,
-                "source_type": "markdown" if md_only else governance.source_type_for(resource.kind, resource.source),
+                "kind": "pdf" if preserve_pdf else ("markdown" if md_only else resource.kind),
+                "source_type": (
+                    "pdf"
+                    if preserve_pdf
+                    else ("markdown" if md_only else governance.source_type_for(resource.kind, resource.source))
+                ),
                 "canonical_source": canon_source,
                 "fetched_at": fetched_at,
                 "trust_score": score,
@@ -905,7 +953,7 @@ class ResourceService:
                 "indexed_source_hash": initial_source_hash or resource.indexed_source_hash,
                 "content_language": detected_lang or resource.content_language,
                 "canonical_markdown_path": canonical_markdown_path,
-                "canonical_original_path": "",
+                "canonical_original_path": preserved_original_path if preserve_pdf else "",
                 "parser": canon_field("parser", resource.parser),
                 "parser_version": canon_field("parser_version", resource.parser_version),
                 "page_count": canon_field("page_count", resource.page_count),
@@ -922,6 +970,8 @@ class ResourceService:
                 }
             )
         self.repository.save_resource(workspace_id, updated)
+        if preserve_pdf and canonical_markdown_path:
+            self._discard_managed_inline_source(workspace_id, updated)
         if updated.index_status == "indexed":
             doc_anchors = source_provenance.get("document_anchors")
             index_search_resource(

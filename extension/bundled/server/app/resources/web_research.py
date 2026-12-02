@@ -29,6 +29,14 @@ from ..network_fetch import (
     ControlledFetchError,
     ControlledFetchResponse,
     fetch_url,
+    validate_public_http_url,
+)
+from .browser_cookies import (
+    get_cookie_vault,
+    merge_cookie_headers,
+    redact_sensitive_text,
+    redact_url_secrets,
+    wrap_untrusted_web_page_context,
 )
 from .browser_fetch import (
     auth_gate_hint,
@@ -357,6 +365,22 @@ class WebSearchClient:
             ranked.append({**paper, "rank": idx})
         return ranked
 
+    def _inject_vault_cookies(self, url: str, headers: dict[str, str]) -> dict[str, str]:
+        try:
+            matched = get_cookie_vault().cookies_for_url(url)
+        except Exception as exc:
+            logger.debug("Skipping cookie vault lookup for %s: %s", redact_url_secrets(url), redact_sensitive_text(str(exc)))
+            return headers
+        if not matched:
+            return headers
+        merged = dict(headers)
+        existing_key = next((key for key in merged if key.lower() == "cookie"), None)
+        existing_val = merged.pop(existing_key, "") if existing_key else ""
+        cookie_val = merge_cookie_headers(existing_val, matched)
+        if cookie_val:
+            merged["Cookie"] = cookie_val
+        return merged
+
     def _fetch_text(
         self,
         url: str,
@@ -370,6 +394,7 @@ class WebSearchClient:
             headers["Accept-Language"] = accept_language
         if extra_headers:
             headers.update(extra_headers)
+        headers = self._inject_vault_cookies(url, headers)
         response = fetch_url(
             url,
             network_enabled=self.network_enabled,
@@ -640,6 +665,22 @@ class WebSearchClient:
             )
         ]
 
+    @staticmethod
+    def _ensure_safe_final_url(candidate_url: str) -> str:
+        cleaned = str(candidate_url or "").strip()
+        if not cleaned:
+            raise ControlledFetchError(
+                "blocked_redirect_target",
+                "Redirected target resolved to an empty URL.",
+            )
+        try:
+            return validate_public_http_url(cleaned)
+        except ControlledFetchError as exc:
+            raise ControlledFetchError(
+                "blocked_redirect_target",
+                "Redirected target resolved to a non-public address.",
+            ) from exc
+
     def fetch_page_excerpt(self, url: str, max_length: int = 4000) -> dict[str, Any]:
         """Fetch page excerpt via Tier-1 HTTP with automatic browser fallback on blocks or JS shells."""
         if not self.network_enabled:
@@ -647,26 +688,47 @@ class WebSearchClient:
                 "network_disabled",
                 "Network source acquisition is disabled by Trainer configuration.",
             )
+        request_headers = self._inject_vault_cookies(
+            url,
+            {
+                "User-Agent": self._user_agent,
+                "Accept": "text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.1",
+            },
+        )
         try:
             response = fetch_url(
                 url,
                 network_enabled=True,
                 timeout_seconds=self.timeout,
                 max_response_bytes=self.max_response_bytes,
-                headers={
-                    "User-Agent": self._user_agent,
-                    "Accept": "text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.1",
-                },
+                headers=request_headers,
             )
         except ControlledFetchError as exc:
             if not _should_escalate_fetch_error(exc):
-                raise
+                raise ControlledFetchError(
+                    exc.code,
+                    redact_sensitive_text(exc.detail),
+                    status_code=exc.status_code,
+                ) from exc
             browser_res = fetch_page_via_browser(url, timeout_seconds=float(self.timeout))
+            if browser_res.error.startswith(("blocked_redirect_target", "blocked_address")):
+                raise ControlledFetchError(
+                    "blocked_redirect_target",
+                    "Redirected target resolved to a non-public address.",
+                ) from exc
             if browser_res.ok:
+                safe_final_url = self._ensure_safe_final_url(browser_res.final_url or url)
+                content = browser_res.text[:max_length]
                 return {
-                    "content": browser_res.text[:max_length],
+                    "content": content,
+                    "untrusted_context": wrap_untrusted_web_page_context(
+                        content,
+                        url=safe_final_url,
+                        title=browser_res.title,
+                        via=browser_res.via,
+                    ),
                     "title": browser_res.title,
-                    "final_url": browser_res.final_url or url,
+                    "final_url": safe_final_url,
                     "fetched_at": browser_res.fetched_at,
                     "content_type": "text/html",
                     "via": browser_res.via,
@@ -674,18 +736,31 @@ class WebSearchClient:
                     "auth_hint": "",
                 }
             if browser_res.auth_gate:
+                safe_final_url = self._ensure_safe_final_url(browser_res.final_url or url)
+                content = browser_res.text[:max_length]
                 return {
-                    "content": browser_res.text[:max_length],
+                    "content": content,
+                    "untrusted_context": wrap_untrusted_web_page_context(
+                        content,
+                        url=safe_final_url,
+                        title=browser_res.title,
+                        via=browser_res.via,
+                    ),
                     "title": browser_res.title,
-                    "final_url": browser_res.final_url or url,
+                    "final_url": safe_final_url,
                     "fetched_at": browser_res.fetched_at,
                     "content_type": "text/html",
                     "via": browser_res.via,
                     "auth_gate": browser_res.auth_gate,
                     "auth_hint": auth_gate_hint(browser_res.auth_gate),
                 }
-            raise
+            raise ControlledFetchError(
+                exc.code,
+                redact_sensitive_text(exc.detail),
+                status_code=exc.status_code,
+            ) from exc
 
+        safe_http_final = self._ensure_safe_final_url(response.final_url or url)
         raw_text = response.body.decode("utf-8", errors="replace")
         content_type = response.content_type or ""
         is_html = "html" in content_type.lower() or "<html" in raw_text[:1024].lower()
@@ -698,14 +773,28 @@ class WebSearchClient:
 
         if is_html and _looks_like_js_spa_shell(raw_text, extracted):
             browser_res = fetch_page_via_browser(
-                response.final_url or url,
+                safe_http_final,
                 timeout_seconds=float(self.timeout),
             )
+            if browser_res.error.startswith(("blocked_redirect_target", "blocked_address")):
+                raise ControlledFetchError(
+                    "blocked_redirect_target",
+                    "Redirected target resolved to a non-public address.",
+                )
             if browser_res.ok and browser_res.text.strip():
+                safe_browser_final = self._ensure_safe_final_url(browser_res.final_url or safe_http_final)
+                content = browser_res.text[:max_length]
+                merged_title = browser_res.title or title
                 return {
-                    "content": browser_res.text[:max_length],
-                    "title": browser_res.title or title,
-                    "final_url": browser_res.final_url or response.final_url,
+                    "content": content,
+                    "untrusted_context": wrap_untrusted_web_page_context(
+                        content,
+                        url=safe_browser_final,
+                        title=merged_title,
+                        via=browser_res.via,
+                    ),
+                    "title": merged_title,
+                    "final_url": safe_browser_final,
                     "fetched_at": browser_res.fetched_at or response.fetched_at,
                     "content_type": content_type or "text/html",
                     "via": browser_res.via,
@@ -713,10 +802,19 @@ class WebSearchClient:
                     "auth_hint": "",
                 }
             if browser_res.auth_gate:
+                safe_browser_final = self._ensure_safe_final_url(browser_res.final_url or safe_http_final)
+                content = browser_res.text[:max_length] or extracted
+                merged_title = browser_res.title or title
                 return {
-                    "content": browser_res.text[:max_length] or extracted,
-                    "title": browser_res.title or title,
-                    "final_url": browser_res.final_url or response.final_url,
+                    "content": content,
+                    "untrusted_context": wrap_untrusted_web_page_context(
+                        content,
+                        url=safe_browser_final,
+                        title=merged_title,
+                        via=browser_res.via,
+                    ),
+                    "title": merged_title,
+                    "final_url": safe_browser_final,
                     "fetched_at": browser_res.fetched_at or response.fetched_at,
                     "content_type": content_type or "text/html",
                     "via": browser_res.via,
@@ -726,8 +824,14 @@ class WebSearchClient:
 
         return {
             "content": extracted,
+            "untrusted_context": wrap_untrusted_web_page_context(
+                extracted,
+                url=safe_http_final,
+                title=title,
+                via="http",
+            ),
             "title": title,
-            "final_url": response.final_url,
+            "final_url": safe_http_final,
             "fetched_at": response.fetched_at,
             "content_type": content_type,
             "via": "http",
@@ -745,6 +849,8 @@ class WebSearchClient:
             "content_type": str(excerpt.get("content_type") or ""),
             "via": str(excerpt.get("via") or "http"),
         }
+        if excerpt.get("untrusted_context"):
+            result["untrusted_context"] = str(excerpt["untrusted_context"])
         if excerpt.get("title"):
             result["title"] = str(excerpt["title"])
         if excerpt.get("auth_gate"):
@@ -773,8 +879,8 @@ class WebSearchClient:
         try:
             return urllib.parse.urlparse(url).netloc.replace("www.", "")
         except Exception as exc:
-            logger.debug("Failed to parse domain from URL %r: %s", url, exc)
-            return url
+            logger.debug("Failed to parse domain from URL %r: %s", redact_url_secrets(url), redact_sensitive_text(str(exc)))
+            return redact_url_secrets(url)
 
     def _fetch_public_with_optional_proxy(
         self,
@@ -783,12 +889,13 @@ class WebSearchClient:
         headers: dict[str, str],
     ) -> ControlledFetchResponse:
         """Fetch a public URL via the shared proxy-aware ``fetch_url`` transport."""
+        merged_headers = self._inject_vault_cookies(url, dict(headers))
         return fetch_url(
             url,
             network_enabled=True,
             timeout_seconds=self.timeout,
             max_response_bytes=self.max_response_bytes,
-            headers=headers,
+            headers=merged_headers,
         )
 
     def _fetch_structured_endpoint(self, url: str, accept: str) -> str | None:
@@ -1479,14 +1586,15 @@ class WebResearchService:
             results = self._search_enricher.enrich(query, limit=limit)
         except ControlledFetchError as exc:
             return {
-                "error": exc.detail,
+                "error": redact_sensitive_text(exc.detail),
                 "reason_code": exc.code,
                 "query": query,
                 "results": [],
             }
         except Exception as exc:
-            logger.warning("Research web search failed for query %r: %s", query, exc)
-            return {"error": str(exc), "query": query, "results": []}
+            safe_exc = redact_sensitive_text(str(exc))
+            logger.warning("Research web search failed for query %r: %s", query, safe_exc)
+            return {"error": safe_exc, "query": query, "results": []}
 
         if not results:
             return {"query": query, "results": [], "message": "No results found."}
