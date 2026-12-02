@@ -1,11 +1,18 @@
-import { useMemo,useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import { SystemState } from "../common/WorkbenchStateBlocks";
 
-import { HISTORY_COPY } from "../../lib/i18n/segments/coachInlineText";
 import { branchCopy } from "../../lib/i18n/segments/branchCopy";
-import type { CoachSessionSummary,ComposerLanguage } from "../../lib/types";
-import { PlusIcon,SearchIcon } from "../icons";
+import { HISTORY_COPY } from "../../lib/i18n/segments/coachInlineText";
+import type { CoachSessionSummary, ComposerLanguage } from "../../lib/types";
+import {
+  CheckMarkIcon,
+  CloseIcon,
+  EditRenameIcon,
+  PlusIcon,
+  SearchIcon,
+  TrashIcon,
+} from "../icons";
 
 type CoachHistoryGroupKey = "today" | "yesterday" | "last7" | "earlier";
 
@@ -28,12 +35,9 @@ function dayStart(value: Date): number {
  */
 function groupSessionsByRecency(
   sessions: CoachSessionSummary[],
-  zh: boolean,
+  labels: Record<CoachHistoryGroupKey, string>,
   now: Date = new Date(),
 ): CoachHistoryGroup[] {
-  const labels: Record<CoachHistoryGroupKey, string> = zh
-    ? { today: "今天", yesterday: "昨天", last7: "过去 7 天", earlier: "更早" }
-    : { today: "Today", yesterday: "Yesterday", last7: "Last 7 Days", earlier: "Earlier" };
   const todayStart = dayStart(now);
   const yesterdayStart = todayStart - 86_400_000;
   const last7Start = todayStart - 7 * 86_400_000;
@@ -45,7 +49,8 @@ function groupSessionsByRecency(
   };
   for (const session of sessions) {
     const stamp = session.updated_at ? new Date(session.updated_at) : undefined;
-    const time = stamp && !Number.isNaN(stamp.getTime()) ? stamp.getTime() : Number.NEGATIVE_INFINITY;
+    const time =
+      stamp && !Number.isNaN(stamp.getTime()) ? stamp.getTime() : Number.NEGATIVE_INFINITY;
     if (time >= todayStart) {
       buckets.today.push(session);
     } else if (time >= yesterdayStart) {
@@ -82,9 +87,7 @@ function filterSessions(
 }
 
 function sessionTitle(session: CoachSessionSummary, untitledLabel: string): string {
-  return (
-    session.summary?.trim() || session.latest_user_message?.trim() || untitledLabel
-  );
+  return session.summary?.trim() || session.latest_user_message?.trim() || untitledLabel;
 }
 
 interface CoachHistoryDrawerProps {
@@ -97,9 +100,11 @@ interface CoachHistoryDrawerProps {
   onRefresh: () => void;
   onNewChat: () => void;
   onClose: () => void;
+  onRenameSession?: (sessionId: string, title: string) => void;
+  onDeleteSession?: (sessionId: string) => void;
 }
 
-/** ChatGPT-style history: new chat on top, search, grouped by recency. */
+/** ChatGPT-style history: new chat on top, search, recency groups, inline rename & delete. */
 export function CoachHistoryDrawer({
   zh,
   language = zh ? "zh-CN" : "en-US",
@@ -109,17 +114,48 @@ export function CoachHistoryDrawer({
   onActivate,
   onRefresh,
   onNewChat,
+  onRenameSession,
+  onDeleteSession,
 }: CoachHistoryDrawerProps) {
   const [query, setQuery] = useState("");
-  const copy = HISTORY_COPY[language];
+  const [renamingSessionId, setRenamingSessionId] = useState<string | null>(null);
+  const [renameDraft, setRenameDraft] = useState("");
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const renameInputRef = useRef<HTMLInputElement | null>(null);
+
+  const copy = HISTORY_COPY[language] ?? HISTORY_COPY["en-US"];
   const untitledLabel = copy.untitled;
+
+  useEffect(() => {
+    if (!renamingSessionId) {
+      return;
+    }
+    window.requestAnimationFrame(() => {
+      renameInputRef.current?.focus();
+      renameInputRef.current?.select();
+    });
+  }, [renamingSessionId]);
+
+  // Clear stale inline edit/delete states if that session vanished after refresh.
+  useEffect(() => {
+    if (renamingSessionId && !sessions.some((s) => s.session_id === renamingSessionId)) {
+      setRenamingSessionId(null);
+      setRenameDraft("");
+    }
+    if (confirmDeleteId && !sessions.some((s) => s.session_id === confirmDeleteId)) {
+      setConfirmDeleteId(null);
+    }
+  }, [confirmDeleteId, renamingSessionId, sessions]);
+
   const visible = useMemo(
     () => filterSessions(sessions, query, untitledLabel),
     [sessions, query, untitledLabel],
   );
-  const groups = useMemo(() => groupSessionsByRecency(visible, zh).map(group => ({ ...group, label: copy[group.key] })), [visible, zh, copy]);
-  const messageCountLabel = (count: number) =>
-    copy.messages.replace("{n}", String(count));
+  const groups = useMemo(
+    () => groupSessionsByRecency(visible, copy),
+    [visible, copy],
+  );
+  const messageCountLabel = (count: number) => copy.messages.replace("{n}", String(count));
   const formatSessionTime = (value?: string | null) => {
     if (!value) {
       return "";
@@ -138,6 +174,29 @@ export function CoachHistoryDrawer({
     }
     return stamp.toLocaleDateString(language, { month: "short", day: "numeric" });
   };
+
+  const startRename = (session: CoachSessionSummary) => {
+    setConfirmDeleteId(null);
+    setRenamingSessionId(session.session_id);
+    setRenameDraft(session.summary?.trim() || session.latest_user_message?.trim() || "");
+  };
+
+  const cancelRename = () => {
+    setRenamingSessionId(null);
+    setRenameDraft("");
+  };
+
+  const commitRename = (session: CoachSessionSummary) => {
+    const trimmed = renameDraft.trim();
+    const previous = sessionTitle(session, untitledLabel);
+    setRenamingSessionId(null);
+    setRenameDraft("");
+    if (trimmed && trimmed !== previous) {
+      onRenameSession?.(session.session_id, trimmed);
+    }
+  };
+
+  const canMutate = Boolean(onRenameSession || onDeleteSession);
 
   return (
     <>
@@ -160,7 +219,11 @@ export function CoachHistoryDrawer({
       </button>
       <div className="composer-menu-panel__section">
         {status === "error" && sessions.length === 0 ? (
-          <SystemState kind="recoverable-error" title={statusMessage ?? copy.error} action={{ label: copy.refresh, onClick: onRefresh }} />
+          <SystemState
+            kind="recoverable-error"
+            title={statusMessage ?? copy.error}
+            action={{ label: copy.refresh, onClick: onRefresh }}
+          />
         ) : sessions.length === 0 && status !== "loading" ? (
           <SystemState kind="empty" title={copy.empty} />
         ) : groups.length === 0 && status !== "loading" ? (
@@ -174,32 +237,159 @@ export function CoachHistoryDrawer({
                   const active = session.is_active === true;
                   const title = sessionTitle(session, untitledLabel);
                   const time = formatSessionTime(session.updated_at);
-                  return (
-                    <button
-                      key={session.session_id}
-                      className={`composer-provider-list__item composer-session-list__item ${
-                        active ? "is-active" : ""
-                      }`}
-                      type="button"
-                      disabled={active}
-                      aria-current={active ? "true" : undefined}
-                      title={title}
-                      onClick={() => onActivate(session.session_id)}
-                    >
-                      <div className="composer-provider-list__row">
-                        <span className="composer-provider-list__stack">
-                          <span className="composer-provider-list__model composer-session-list__title">
-                            {title}
-                          </span>
-                          <span className="composer-provider-list__label">
-                            {[messageCountLabel(session.message_count), time, session.parent_session_id ? branchCopy(language, "historyTag") : ""]
-                              .filter(Boolean)
-                              .join(" · ")}
-                          </span>
-                        </span>
-                        {active ? <span className="sr-only">{copy.current}</span> : null}
+                  const isRenaming = renamingSessionId === session.session_id;
+                  const isConfirmingDelete = confirmDeleteId === session.session_id;
+                  const metaLine = [
+                    messageCountLabel(session.message_count),
+                    time,
+                    session.parent_session_id ? branchCopy(language, "historyTag") : "",
+                  ]
+                    .filter(Boolean)
+                    .join(" · ");
+
+                  if (isRenaming) {
+                    return (
+                      <div
+                        key={session.session_id}
+                        role="listitem"
+                        className={`composer-session-list__entry composer-session-list__entry--editing${
+                          active ? " is-active" : ""
+                        }`}
+                      >
+                        <input
+                          ref={renameInputRef}
+                          type="text"
+                          className="composer-session-list__rename-input"
+                          data-testid="session-rename-input"
+                          value={renameDraft}
+                          placeholder={copy.renamePlaceholder}
+                          aria-label={copy.rename}
+                          maxLength={120}
+                          onChange={(event) => setRenameDraft(event.target.value)}
+                          onKeyDown={(event) => {
+                            if (event.key === "Enter") {
+                              event.preventDefault();
+                              commitRename(session);
+                            } else if (event.key === "Escape") {
+                              event.preventDefault();
+                              event.stopPropagation();
+                              cancelRename();
+                            }
+                          }}
+                        />
+                        <div className="composer-session-list__inline-actions">
+                          <button
+                            type="button"
+                            className="composer-session-list__action-btn composer-session-list__action-btn--confirm"
+                            aria-label={copy.saveRename}
+                            title={copy.saveRename}
+                            onClick={() => commitRename(session)}
+                          >
+                            <CheckMarkIcon size={14} />
+                          </button>
+                          <button
+                            type="button"
+                            className="composer-session-list__action-btn"
+                            aria-label={copy.cancelRename}
+                            title={copy.cancelRename}
+                            onClick={cancelRename}
+                          >
+                            <CloseIcon size={14} />
+                          </button>
+                        </div>
                       </div>
-                    </button>
+                    );
+                  }
+
+                  return (
+                    <div
+                      key={session.session_id}
+                      role="listitem"
+                      className={`composer-session-list__entry${active ? " is-active" : ""}${
+                        isConfirmingDelete ? " is-confirming-delete" : ""
+                      }`}
+                    >
+                      <button
+                        className={`composer-provider-list__item composer-session-list__item ${
+                          active ? "is-active" : ""
+                        }`}
+                        type="button"
+                        disabled={active}
+                        aria-current={active ? "true" : undefined}
+                        title={title}
+                        onClick={() => onActivate(session.session_id)}
+                      >
+                        <div className="composer-provider-list__row">
+                          <span className="composer-provider-list__stack">
+                            <span className="composer-provider-list__model composer-session-list__title">
+                              {title}
+                            </span>
+                            <span className="composer-provider-list__label coach-meta-nums">
+                              {metaLine}
+                            </span>
+                          </span>
+                          {active ? <span className="sr-only">{copy.current}</span> : null}
+                        </div>
+                      </button>
+
+                      {canMutate ? (
+                        <div className="composer-session-list__actions">
+                          {isConfirmingDelete ? (
+                            <div className="composer-session-list__delete-confirm">
+                              <button
+                                type="button"
+                                className="composer-session-list__confirm-btn"
+                                data-testid="session-delete-confirm"
+                                onClick={() => {
+                                  setConfirmDeleteId(null);
+                                  onDeleteSession?.(session.session_id);
+                                }}
+                              >
+                                {copy.confirmDelete}
+                              </button>
+                              <button
+                                type="button"
+                                className="composer-session-list__cancel-btn"
+                                data-testid="session-delete-cancel"
+                                onClick={() => setConfirmDeleteId(null)}
+                              >
+                                {copy.cancelDelete}
+                              </button>
+                            </div>
+                          ) : (
+                            <>
+                              {onRenameSession ? (
+                                <button
+                                  type="button"
+                                  className="composer-session-list__action-btn"
+                                  data-testid="session-rename-btn"
+                                  aria-label={copy.rename}
+                                  title={copy.rename}
+                                  onClick={() => startRename(session)}
+                                >
+                                  <EditRenameIcon size={14} />
+                                </button>
+                              ) : null}
+                              {onDeleteSession ? (
+                                <button
+                                  type="button"
+                                  className="composer-session-list__action-btn composer-session-list__action-btn--danger"
+                                  data-testid="session-delete-btn"
+                                  aria-label={copy.deleteSession}
+                                  title={copy.deleteSession}
+                                  onClick={() => {
+                                    setRenamingSessionId(null);
+                                    setConfirmDeleteId(session.session_id);
+                                  }}
+                                >
+                                  <TrashIcon size={14} />
+                                </button>
+                              ) : null}
+                            </>
+                          )}
+                        </div>
+                      ) : null}
+                    </div>
                   );
                 })}
               </div>
@@ -219,7 +409,9 @@ export function CoachHistoryDrawer({
         {status === "error" && sessions.length > 0 ? (
           <p className="composer-history-error">
             <span>{statusMessage ?? copy.error}</span>
-            <button type="button" onClick={onRefresh}>{copy.refresh}</button>
+            <button type="button" onClick={onRefresh}>
+              {copy.refresh}
+            </button>
           </p>
         ) : null}
       </div>

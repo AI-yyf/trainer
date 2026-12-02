@@ -162,6 +162,15 @@
   border-color: color-mix(in srgb, var(--danger) 38%, var(--line));
 }
 
+.composer__stop-btn:active:not(:disabled) {
+  transform: scale(0.95);
+}
+
+.composer__stop-btn:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
 .composer-shell--quiet .composer__send {
   border-radius: var(--radius-full);
   background: var(--fg-0);
@@ -691,10 +700,41 @@ button.composer__page-context-chip:focus-visible {
 }
 
 .composer__queue-btn {
-  min-width: 24px;
-  height: 24px;
-  padding: 0 5px;
-  border-radius: var(--radius-sm);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border-radius: var(--radius-full);
+  border: 1px solid color-mix(in srgb, var(--line) 72%, transparent);
+  background: color-mix(in srgb, var(--bg-2) 66%, transparent);
+  color: var(--fg-1);
+  cursor: pointer;
+  transition:
+    background var(--motion-fast) var(--ease-out),
+    border-color var(--motion-fast) var(--ease-out),
+    color var(--motion-fast) var(--ease-out),
+    transform 110ms var(--ease-trainer-spring, cubic-bezier(0.22, 1, 0.36, 1));
+}
+
+.composer__queue-btn:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--bg-2) 96%, var(--bg-0));
+  border-color: color-mix(in srgb, var(--accent) 34%, var(--line));
+  color: var(--fg-0);
+}
+
+.composer__queue-btn:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.composer__queue-btn:active:not(:disabled) {
+  transform: scale(0.95);
+}
+
+.composer__send--steer {
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 20%, transparent);
 }
 
 .composer__queue-banner {
@@ -897,6 +937,17 @@ button.composer__page-context-chip:focus-visible {
   white-space: nowrap;
 }
 
+@keyframes composer-popover-pop {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
 .composer-mode-menu {
   position: absolute;
   z-index: 30;
@@ -914,6 +965,8 @@ button.composer__page-context-chip:focus-visible {
     inset 0 1px 0 color-mix(in srgb, var(--fg-0) 4%, transparent),
     0 10px 20px color-mix(in srgb, var(--bg-0) 18%, transparent);
   overscroll-behavior: contain;
+  transform-origin: bottom;
+  animation: composer-popover-pop 160ms var(--ease-trainer-spring, cubic-bezier(0.22, 1, 0.36, 1)) both;
 }
 
 .composer-mode-menu__option {
@@ -1700,6 +1753,182 @@ button.composer__page-context-chip:focus-visible {
   color: var(--fg-muted);
 }
 
+.composer-session-list__entry {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  border-radius: var(--radius-md);
+}
+
+.composer-session-list__entry > .composer-session-list__item {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.composer-session-list__entry--editing {
+  padding: 5px 7px;
+  border: 1px solid color-mix(in srgb, var(--accent) 44%, var(--line));
+  background: color-mix(in srgb, var(--bg-1) 92%, var(--bg-0));
+}
+
+.composer-session-list__rename-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 26px;
+  padding: 0 7px;
+  border: 1px solid color-mix(in srgb, var(--line) 68%, transparent);
+  border-radius: 6px;
+  background: var(--bg-0);
+  color: var(--fg-0);
+  font: inherit;
+  font-size: var(--trainer-font-2xs);
+  outline: none;
+}
+
+.composer-session-list__rename-input:focus-visible {
+  border-color: color-mix(in srgb, var(--accent) 60%, var(--line));
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 14%, transparent);
+}
+
+.composer-session-list__inline-actions,
+.composer-session-list__actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+}
+
+.composer-session-list__actions {
+  position: absolute;
+  inset-inline-end: 6px;
+  top: 50%;
+  transform: translateY(-50%);
+  padding: 2px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--bg-1) 94%, var(--bg-0));
+  box-shadow: -8px 0 12px color-mix(in srgb, var(--bg-1) 88%, transparent);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--motion-fast) var(--ease-out);
+}
+
+.composer-session-list__entry:hover .composer-session-list__actions,
+.composer-session-list__entry:focus-within .composer-session-list__actions,
+.composer-session-list__entry.is-confirming-delete .composer-session-list__actions {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+@media (hover: none) {
+  .composer-session-list__actions {
+    position: static;
+    transform: none;
+    background: transparent;
+    box-shadow: none;
+    opacity: 1;
+    pointer-events: auto;
+  }
+}
+
+.composer-session-list__action-btn {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--fg-muted);
+  cursor: pointer;
+  transition:
+    background-color var(--motion-fast) var(--ease-out),
+    color var(--motion-fast) var(--ease-out),
+    transform 100ms var(--ease-trainer-spring, cubic-bezier(0.22, 1, 0.36, 1));
+}
+
+.composer-session-list__action-btn:hover,
+.composer-session-list__action-btn:focus-visible {
+  background: color-mix(in srgb, var(--fg-0) 9%, transparent);
+  color: var(--fg-0);
+}
+
+.composer-session-list__action-btn:focus-visible {
+  outline: 1.5px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+
+.composer-session-list__action-btn:active {
+  transform: scale(0.94);
+}
+
+.composer-session-list__action-btn--confirm:hover,
+.composer-session-list__action-btn--confirm:focus-visible {
+  color: var(--success);
+  background: color-mix(in srgb, var(--success) 14%, transparent);
+}
+
+.composer-session-list__action-btn--danger:hover,
+.composer-session-list__action-btn--danger:focus-visible {
+  color: var(--danger);
+  background: color-mix(in srgb, var(--danger) 14%, transparent);
+}
+
+.composer-session-list__delete-confirm {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.composer-session-list__confirm-btn,
+.composer-session-list__cancel-btn {
+  appearance: none;
+  height: 22px;
+  padding: 0 7px;
+  border-radius: 5px;
+  font: inherit;
+  font-size: var(--trainer-font-3xs);
+  line-height: 1;
+  cursor: pointer;
+  transition:
+    background-color var(--motion-fast) var(--ease-out),
+    color var(--motion-fast) var(--ease-out),
+    transform 100ms var(--ease-trainer-spring, cubic-bezier(0.22, 1, 0.36, 1));
+}
+
+.composer-session-list__confirm-btn {
+  border: 1px solid color-mix(in srgb, var(--danger) 48%, transparent);
+  background: color-mix(in srgb, var(--danger) 14%, var(--bg-1));
+  color: var(--danger);
+  font-weight: 500;
+}
+
+.composer-session-list__confirm-btn:hover,
+.composer-session-list__confirm-btn:focus-visible {
+  background: color-mix(in srgb, var(--danger) 24%, var(--bg-1));
+}
+
+.composer-session-list__cancel-btn {
+  border: 1px solid color-mix(in srgb, var(--line) 66%, transparent);
+  background: var(--bg-0);
+  color: var(--fg-muted);
+}
+
+.composer-session-list__cancel-btn:hover,
+.composer-session-list__cancel-btn:focus-visible {
+  color: var(--fg-0);
+  background: var(--bg-2);
+}
+
+.composer-session-list__confirm-btn:active,
+.composer-session-list__cancel-btn:active {
+  transform: scale(0.95);
+}
+
 .composer-session-list__title {
   font-weight: 400;
 }
@@ -1774,6 +2003,13 @@ button.composer__page-context-chip:focus-visible {
 
 .composer-context-ring {
   display: block;
+  transition: color 220ms var(--ease-out);
+}
+
+.composer-context-ring__arc {
+  transition:
+    stroke-dashoffset 320ms var(--ease-trainer-settle, cubic-bezier(0.16, 1, 0.3, 1)),
+    stroke 220ms var(--ease-out);
 }
 
 .composer-context-ring--ok {
@@ -2092,6 +2328,8 @@ button.composer__page-context-chip:focus-visible {
   padding: 0;
   overflow: hidden;
   border-radius: 14px;
+  transform-origin: bottom;
+  animation: composer-popover-pop 160ms var(--ease-trainer-spring, cubic-bezier(0.22, 1, 0.36, 1)) both;
 }
 
 .composer-model-menu__provider {
@@ -2318,6 +2556,139 @@ button.composer__page-context-chip:focus-visible {
   line-height: 1.35;
 }
 
+/* Refined 6-level Thinking Intensity segmented control inside Model Picker */
+.composer-model-menu__thinking {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  padding: 9px 10px 10px;
+  border-top: 1px solid color-mix(in srgb, var(--line) 42%, transparent);
+  background: color-mix(in srgb, var(--bg-1) 96%, var(--bg-0));
+}
+
+.composer-model-menu__thinking-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
+  padding-inline: 2px;
+}
+
+.composer-model-menu__thinking-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--fg-muted);
+  font-size: var(--trainer-font-3xs);
+  font-weight: 500;
+  line-height: 1.3;
+}
+
+.composer-model-menu__thinking-active {
+  flex: none;
+  color: var(--fg-1);
+  font-size: var(--trainer-font-3xs);
+  line-height: 1.3;
+}
+
+.composer-model-menu__thinking-track {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 2px;
+  padding: 2px;
+  min-width: 0;
+  border-radius: 9px;
+  border: 1px solid color-mix(in srgb, var(--line) 66%, transparent);
+  background: color-mix(in srgb, var(--bg-2) 72%, var(--bg-0));
+}
+
+.composer-model-menu__thinking-btn {
+  appearance: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  min-width: 0;
+  min-height: 26px;
+  padding: 4px 2px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--fg-muted);
+  font: inherit;
+  font-size: var(--trainer-font-3xs);
+  font-weight: 400;
+  line-height: 1.2;
+  cursor: pointer;
+  user-select: none;
+  transition:
+    background-color 150ms var(--ease-trainer-spring, cubic-bezier(0.22, 1, 0.36, 1)),
+    border-color 150ms var(--ease-trainer-spring, cubic-bezier(0.22, 1, 0.36, 1)),
+    color 140ms var(--ease-out),
+    box-shadow 150ms var(--ease-trainer-spring, cubic-bezier(0.22, 1, 0.36, 1)),
+    transform 110ms var(--ease-trainer-spring, cubic-bezier(0.22, 1, 0.36, 1));
+}
+
+.composer-model-menu__thinking-btn:hover:not(.is-active) {
+  color: var(--fg-0);
+  background: color-mix(in srgb, var(--fg-0) 5%, transparent);
+}
+
+.composer-model-menu__thinking-btn:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -1px;
+}
+
+.composer-model-menu__thinking-btn:active {
+  transform: scale(0.97);
+}
+
+.composer-model-menu__thinking-btn.is-active {
+  background: var(--bg-0);
+  border-color: color-mix(in srgb, var(--line) 74%, transparent);
+  color: var(--fg-0);
+  font-weight: 500;
+  box-shadow:
+    0 1px 3px color-mix(in srgb, black 16%, transparent),
+    0 0.5px 1px color-mix(in srgb, black 10%, transparent);
+}
+
+.composer-model-menu__thinking-btn-label {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.composer-model-menu__thinking-btn-sub {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 9.5px;
+  line-height: 1.1;
+  color: var(--fg-muted);
+  opacity: 0.85;
+}
+
+@container trainer (max-width: 280px) {
+  .composer-model-menu__thinking-track {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 280px) {
+  .composer-model-menu__thinking-track {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
 /* 200% zoom leaves ~133px for the panel. Keep the provider name readable:
    drop the decorative API pill and row badges, and tighten the identity row
    instead of ellipsising the name to nothing. */
@@ -2356,5 +2727,50 @@ button.composer__page-context-chip:focus-visible {
 
   .composer-model-menu .composer-provider-list__item {
     padding-inline: 8px;
+  }
+
+  .composer-model-menu__thinking {
+    padding: 7px 6px 8px;
+  }
+
+  .composer-model-menu__thinking-active,
+  .composer-model-menu__thinking-btn-sub {
+    display: none;
+  }
+
+  .composer-model-menu__thinking-track {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 195px) {
+  .composer-model-menu__thinking {
+    padding: 7px 6px 8px;
+  }
+
+  .composer-model-menu__thinking-active,
+  .composer-model-menu__thinking-btn-sub {
+    display: none;
+  }
+
+  .composer-model-menu__thinking-track {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .composer-mode-menu,
+  .composer-menu-panel--provider.composer-model-menu,
+  .composer-context-ring,
+  .composer-context-ring__arc,
+  .composer-model-menu__thinking-btn,
+  .composer__queue-btn,
+  .composer__stop-btn,
+  .composer-session-list__actions,
+  .composer-session-list__action-btn,
+  .composer-session-list__confirm-btn,
+  .composer-session-list__cancel-btn {
+    animation: none;
+    transition: none;
   }
 }

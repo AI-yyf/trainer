@@ -28,6 +28,15 @@ import { providerSettingsLocale,requireBrowserPreviewAdapter } from "./appHelper
 import { type ContextMenu, useComposerModelQuery } from "./composerHooks";
 import { useWorkbenchState } from "./useWorkbenchState";
 
+export type ComposerThinkingEffort = "low" | "medium" | "high" | "xhigh";
+export type ComposerThinkingPreset = "auto" | "disabled" | ComposerThinkingEffort;
+
+export interface ComposerThinkingConfig {
+  mode: "auto" | "disabled" | "enabled";
+  reasoningEffort?: ComposerThinkingEffort;
+  budgetTokens?: number | "auto";
+}
+
 interface UseComposerProviderControllerParams {
   providerConfig: ProviderConfigView;
   composerLanguage: ComposerLanguage;
@@ -347,6 +356,61 @@ export function useComposerProviderController({
     ],
   );
 
+  const setComposerProviderThinking = useCallback(
+    (config: ComposerThinkingConfig) => {
+      if (isBrowserPreview) {
+        void requireBrowserPreviewAdapter()
+          .then((browserPreview) => {
+            const candidate = (
+              browserPreview as unknown as {
+                setBrowserPreviewProviderThinking?: (
+                  thinking: ComposerThinkingConfig,
+                  sessionId?: string,
+                ) => Promise<{ sessionId: string; messages: HostMessage[] }>;
+              }
+            ).setBrowserPreviewProviderThinking;
+            if (typeof candidate === "function") {
+              return candidate(config, previewSessionId).then(({ sessionId, messages }) => {
+                setPreviewSessionId(sessionId);
+                applyPreviewHostMessages(messages, true);
+              });
+            }
+            useWorkbenchState.getState().patchData({
+              providerConfig: {
+                ...providerConfig,
+                thinkingConfig: config as ProviderConfigView["thinkingConfig"],
+              },
+            });
+            return undefined;
+          })
+          .catch(() => {
+            setOperationMessage({
+              tone: "error",
+              message: recoverableFailureMessage("provider", composerLanguage),
+            });
+          });
+        return;
+      }
+
+      postMessage({
+        type: "command/execute",
+        payload: {
+          commandId: trainerCommands.setProviderThinking,
+          payload: config,
+        },
+      });
+    },
+    [
+      applyPreviewHostMessages,
+      composerLanguage,
+      isBrowserPreview,
+      previewSessionId,
+      providerConfig,
+      setOperationMessage,
+      setPreviewSessionId,
+    ],
+  );
+
   return {
     composerHasSavedProfiles,
     composerProviderProfileLabel,
@@ -365,5 +429,6 @@ export function useComposerProviderController({
     refreshComposerProviderModels,
     switchComposerProviderModel,
     switchComposerProviderModelForProfile,
+    setComposerProviderThinking,
   };
 }
