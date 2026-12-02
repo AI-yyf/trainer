@@ -824,16 +824,22 @@ export async function sendStreamMessageCommand(
             parsed.arguments && typeof parsed.arguments === 'object' && !Array.isArray(parsed.arguments)
               ? (sanitizeHostToolResult(parsed.arguments, responseLanguage) as Record<string, unknown>)
               : undefined;
+          const parsedStep = typeof parsed.step === 'number' ? parsed.step : undefined;
           await updateStreamingState(context, (state) => ({
             ...state,
             isStreaming: true,
             liveStageKind: resolveHostLiveStageKind(toolName, sanitizedArgs),
+            ...(parsedStep !== undefined ? { agentStep: parsedStep } : {}),
+            ...(reasoningStartedAt !== undefined ? { reasoningStartedAt } : {}),
+            ...(lastReasoningDurationMs !== undefined
+              ? { reasoningDurationMs: lastReasoningDurationMs }
+              : {}),
             agentActivity: upsertTrainerToolActivity(state.agentActivity, {
               id: typeof parsed.id === 'string' ? parsed.id : String(parsed.id ?? ''),
               name: toolName,
               status: 'running',
               args: sanitizedArgs,
-              step: typeof parsed.step === 'number' ? parsed.step : undefined,
+              step: parsedStep,
             }),
           }));
           if (!activeCoachStream || !isCurrentCoachStream(context, activeCoachStream)) {
@@ -864,17 +870,28 @@ export async function sendStreamMessageCommand(
           const toolName =
             typeof parsed.name === 'string' ? parsed.name : String(parsed.name ?? '');
           const sanitizedResult = sanitizeHostToolResult(parsed.result, responseLanguage);
-          await updateStreamingState(context, (state) => ({
-            ...state,
-            isStreaming: true,
-            agentActivity: upsertTrainerToolActivity(state.agentActivity, {
+          const parsedStep = typeof parsed.step === 'number' ? parsed.step : undefined;
+          await updateStreamingState(context, (state) => {
+            const nextActivities = upsertTrainerToolActivity(state.agentActivity, {
               id: typeof parsed.id === 'string' ? parsed.id : String(parsed.id ?? ''),
               name: toolName,
               status: Boolean(parsed.ok) ? 'succeeded' : 'failed',
               result: sanitizedResult,
-              step: typeof parsed.step === 'number' ? parsed.step : undefined,
-            }),
-          }));
+              step: parsedStep,
+            });
+            const hasRemainingRunning = nextActivities.some((item) => item.status === 'running');
+            return {
+              ...state,
+              isStreaming: true,
+              ...(parsedStep !== undefined ? { agentStep: parsedStep } : {}),
+              ...(!hasRemainingRunning ? { liveStageKind: 'finalize' as const } : {}),
+              ...(reasoningStartedAt !== undefined ? { reasoningStartedAt } : {}),
+              ...(lastReasoningDurationMs !== undefined
+                ? { reasoningDurationMs: lastReasoningDurationMs }
+                : {}),
+              agentActivity: nextActivities,
+            };
+          });
           if (!activeCoachStream || !isCurrentCoachStream(context, activeCoachStream)) {
             return { ok: true, message: 'Stream invalidated.' };
           }
@@ -949,16 +966,37 @@ export async function sendStreamMessageCommand(
             payload: { messageId, agentic: true },
           });
         }
+        if (phase === 'preparing_context' || phase === 'requesting_model') {
+          if (!activeCoachStream || !isCurrentCoachStream(context, activeCoachStream)) {
+            return { ok: true, message: 'Stream invalidated.' };
+          }
+          const currentStageKind = context.getStreamingState().liveStageKind;
+          if (!currentStageKind) {
+            await updateStreamingState(context, (state) => ({
+              ...state,
+              isStreaming: true,
+              liveStageKind: 'think',
+            }));
+            await context.workbench.postMessage({
+              type: 'stream/stage',
+              payload: { messageId, kind: 'think' },
+            });
+          }
+        }
         if (phase === 'model_reasoning' || phase === 'tool_intent') {
           await flushReasoningFrame(true);
           if (!activeCoachStream || !isCurrentCoachStream(context, activeCoachStream)) {
             return { ok: true, message: 'Stream invalidated.' };
           }
           const toolName = typeof parsed?.name === 'string' ? parsed.name : undefined;
+          const toolArgs =
+            parsed?.arguments && typeof parsed.arguments === 'object' && !Array.isArray(parsed.arguments)
+              ? (parsed.arguments as Record<string, unknown>)
+              : undefined;
           const nextLiveStageKind: NonNullable<TrainerStreamingState['liveStageKind']> =
             phase === 'model_reasoning'
               ? 'reason'
-              : resolveHostLiveStageKind(toolName);
+              : resolveHostLiveStageKind(toolName, toolArgs);
           if (phase === 'model_reasoning' && reasoningStartedAt === undefined) {
             reasoningStartedAt = Date.now();
           }
@@ -967,6 +1005,9 @@ export async function sendStreamMessageCommand(
             isStreaming: true,
             liveStageKind: nextLiveStageKind,
             ...(reasoningStartedAt !== undefined ? { reasoningStartedAt } : {}),
+            ...(lastReasoningDurationMs !== undefined
+              ? { reasoningDurationMs: lastReasoningDurationMs }
+              : {}),
           }));
           if (!activeCoachStream || !isCurrentCoachStream(context, activeCoachStream)) {
             return { ok: true, message: 'Stream invalidated.' };
@@ -1001,6 +1042,51 @@ export async function sendStreamMessageCommand(
           return { ok: true, message: 'Stream invalidated.' };
         }
         await postStreamReliabilityStatus(context, phase, responseLanguage);
+        continue;
+      }
+
+      if (event.event === 'stage') {
+        await flushChunkFrame(true);
+        const parsed = parseSseJson(event);
+        if (!activeCoachStream || !isCurrentCoachStream(context, activeCoachStream)) {
+          return { ok: true, message: 'Stream invalidated.' };
+        }
+        const rawToolName =
+          typeof parsed?.tool_name === 'string'
+            ? parsed.tool_name
+            : typeof parsed?.toolName === 'string'
+              ? parsed.toolName
+              : typeof parsed?.name === 'string'
+                ? parsed.name
+                : undefined;
+        const rawArgs =
+          parsed?.arguments && typeof parsed.arguments === 'object' && !Array.isArray(parsed.arguments)
+            ? (parsed.arguments as Record<string, unknown>)
+            : undefined;
+        const resolvedKind = resolveHostStageKindFromEvent(parsed?.kind, rawToolName, rawArgs);
+        if (resolvedKind === 'reason' && reasoningStartedAt === undefined) {
+          reasoningStartedAt = Date.now();
+        }
+        await updateStreamingState(context, (state) => ({
+          ...state,
+          isStreaming: true,
+          liveStageKind: resolvedKind,
+          ...(reasoningStartedAt !== undefined ? { reasoningStartedAt } : {}),
+          ...(lastReasoningDurationMs !== undefined
+            ? { reasoningDurationMs: lastReasoningDurationMs }
+            : {}),
+        }));
+        if (!activeCoachStream || !isCurrentCoachStream(context, activeCoachStream)) {
+          return { ok: true, message: 'Stream invalidated.' };
+        }
+        await context.workbench.postMessage({
+          type: 'stream/stage',
+          payload: {
+            messageId,
+            kind: resolvedKind,
+            ...(rawToolName ? { toolName: rawToolName } : {}),
+          },
+        });
         continue;
       }
 
@@ -1447,6 +1533,27 @@ export async function cancelStreamMessageCommand(  context: CommandContext,
       ? '已取消本轮回复，已保留已生成内容。'
       : 'Reply cancelled. Generated content was kept.',
   };
+}
+
+const HOST_STAGE_KINDS = new Set<NonNullable<TrainerStreamingState['liveStageKind']>>([
+  'think',
+  'reason',
+  'retrieve',
+  'download',
+  'organize',
+  'cards',
+  'finalize',
+]);
+
+function resolveHostStageKindFromEvent(
+  rawKind: unknown,
+  toolName: string | undefined,
+  args?: Record<string, unknown>,
+): NonNullable<TrainerStreamingState['liveStageKind']> {
+  if (typeof rawKind === 'string' && HOST_STAGE_KINDS.has(rawKind as NonNullable<TrainerStreamingState['liveStageKind']>)) {
+    return rawKind as NonNullable<TrainerStreamingState['liveStageKind']>;
+  }
+  return resolveHostLiveStageKind(toolName, args);
 }
 
 function resolveHostLiveStageKind(

@@ -1,13 +1,14 @@
-"""On-disk store for canonical Markdown documents.
+"""On-disk store for canonical Markdown documents and preserved PDF reading copies.
 
 Layout (relative to the Trainer Library root)::
 
     <Trainer Library>/.trainer-resources/markdown/<resource_id>.md
     <Trainer Library>/.trainer-resources/markdown/assets/<resource_id>/<asset filename>
+    <Trainer Library>/.trainer-resources/originals/<resource_id>/<name>.pdf  (PDFs only)
 
-The Markdown document is the only library artifact. Original binaries are
-never persisted; any legacy ``originals/`` directory is removed after a
-successful Markdown write.
+Non-PDF sources remain Markdown-only; any legacy ``originals/`` directory for
+non-PDF resources is removed after a successful Markdown write. PDF resources
+preserve a managed `.pdf` reading copy alongside their indexed Markdown.
 """
 
 from __future__ import annotations
@@ -105,11 +106,12 @@ def write_canonical_artifact(
     original_bytes: bytes | None = None,
     original_filename: str = "",
 ) -> CanonicalArtifact:
-    """Persist the Markdown document and its assets.
+    """Persist the canonical Markdown document, its assets, and PDF originals.
 
-    ``original_bytes`` is accepted for call-site compatibility but never
-    written: the library is Markdown-only. Any legacy originals for this
-    resource are removed after the new Markdown is safely on disk.
+    Non-PDF documents are stored Markdown-only and any legacy ``originals/``
+    directory is removed after a successful write. PDF documents preserve their
+    original ``.pdf`` bytes under ``originals/<resource_id>/<name>.pdf`` so the
+    VS Code PDF Study Reader can render crisp pages directly.
     """
 
     resource_id = _safe_segment(document.resource_id)
@@ -133,8 +135,31 @@ def write_canonical_artifact(
             if child.is_file():
                 child.unlink(missing_ok=True)
 
-    # md-only: remove the legacy original directory after a successful write.
     original_dir = original_dir_for(workspace_root, resource_id)
+    if (
+        document.source_type == "pdf"
+        and isinstance(original_bytes, (bytes, bytearray))
+        and len(original_bytes) > 0
+    ):
+        safe_name = _safe_original_name(original_filename or f"{resource_id}.pdf")
+        if not safe_name.lower().endswith(".pdf"):
+            safe_name = f"{Path(safe_name).stem or 'document'}.pdf"
+        original_dir.mkdir(parents=True, exist_ok=True)
+        original_path = original_dir / safe_name
+        _write_bytes_atomic(original_path, bytes(original_bytes))
+        for child in original_dir.iterdir():
+            if child.is_file() and child != original_path:
+                child.unlink(missing_ok=True)
+        return CanonicalArtifact(
+            markdown_path=markdown_path,
+            markdown_relative=workspace_relative(workspace_root, markdown_path),
+            original_path=original_path,
+            original_relative=workspace_relative(workspace_root, original_path),
+            assets_dir=assets_dir,
+            created=True,
+        )
+
+    # md-only for non-PDF resources: remove any legacy original directory.
     if original_dir.is_dir():
         for child in original_dir.rglob("*"):
             if child.is_file():
@@ -152,6 +177,32 @@ def write_canonical_artifact(
         assets_dir=assets_dir,
         created=True,
     )
+
+
+def is_pdf_original_path(value: str | None) -> bool:
+    return str(value or "").strip().lower().endswith(".pdf")
+
+
+def persist_pdf_original_copy(
+    workspace_root: Path,
+    resource_id: str,
+    *,
+    original_bytes: bytes,
+    original_filename: str,
+) -> tuple[Path, str]:
+    """Write a preserved ``.pdf`` reading copy into ``originals/<id>/``."""
+    safe_id = _safe_segment(resource_id)
+    safe_name = _safe_original_name(original_filename or f"{safe_id}.pdf")
+    if not safe_name.lower().endswith(".pdf"):
+        safe_name = f"{Path(safe_name).stem or 'document'}.pdf"
+    original_dir = original_dir_for(workspace_root, safe_id)
+    original_dir.mkdir(parents=True, exist_ok=True)
+    original_path = original_dir / safe_name
+    _write_bytes_atomic(original_path, original_bytes)
+    for child in original_dir.iterdir():
+        if child.is_file() and child != original_path:
+            child.unlink(missing_ok=True)
+    return original_path, workspace_relative(workspace_root, original_path)
 
 
 
@@ -290,6 +341,38 @@ def resolve_canonical_markdown_file(
     return candidates[0] if candidates else None
 
 
+def resolve_canonical_original_file(
+    data_root: Path,
+    workspace_id: str,
+    canonical_original_path: str | None,
+    *,
+    library_root_path: Path | None = None,
+    workspace_root_path: Path | None = None,
+) -> Path | None:
+    """Resolve preserved canonical original path (e.g. `.pdf`) across managed roots."""
+    original = str(canonical_original_path or "").strip()
+    if not original:
+        return None
+    path = Path(original)
+    if path.is_absolute():
+        return path
+    candidates: list[Path] = []
+    if library_root_path is not None:
+        candidates.append(library_root_path / path)
+    managed_root = managed_workspace_root(data_root, workspace_id)
+    if managed_root != library_root_path:
+        candidates.append(managed_root / path)
+    if workspace_root_path is not None and workspace_root_path not in {library_root_path, managed_root}:
+        candidates.append(workspace_root_path / path)
+    for candidate in candidates:
+        try:
+            if candidate.is_file():
+                return candidate
+        except OSError:
+            continue
+    return candidates[0] if candidates else None
+
+
 def inline_resource_root(data_root: Path, workspace_id: str) -> Path:
     return data_root / "inline-resources" / (safe_slug(workspace_id) or "workspace")
 
@@ -365,6 +448,16 @@ def discard_managed_inline_source(
     )
     if not has_readable_markdown(markdown_file):
         return
+    if resource.kind == "pdf" or local_path.suffix.lower() == ".pdf":
+        original_file = resolve_canonical_original_file(
+            data_root,
+            workspace_id,
+            resource.canonical_original_path,
+            library_root_path=library_root_path,
+            workspace_root_path=workspace_root_path,
+        )
+        if not has_readable_markdown(original_file):
+            return
     try:
         local_path.unlink(missing_ok=True)
     except OSError:
@@ -476,6 +569,7 @@ def build_canonical_result(
     }
     if prewritten is not None:
         canonical_meta["canonical_markdown_path"] = str(prewritten.get("canonical_markdown_path") or "")
+        canonical_meta["canonical_original_path"] = str(prewritten.get("canonical_original_path") or "")
     elif writable_root is None:
         store_warnings.append("Canonical Markdown was generated but no workspace root is available to store it.")
     else:
@@ -490,6 +584,7 @@ def build_canonical_result(
             store_warnings.append(f"Canonical Markdown could not be written to the library: {exc}")
         else:
             canonical_meta["canonical_markdown_path"] = artifact.markdown_relative
+            canonical_meta["canonical_original_path"] = artifact.original_relative or ""
     chunks, paragraph_anchors = build_canonical_chunks(
         resource,
         document,
@@ -729,7 +824,7 @@ def canonical_local_ingest(
     if not canonicalizable(source_path):
         return None
     try:
-        source_path.read_bytes()
+        raw_bytes = source_path.read_bytes()
     except OSError as exc:
         return build_canonical_failure(registry, resource, [f"Could not read the source file: {exc}"]), {}
 
@@ -747,7 +842,7 @@ def canonical_local_ingest(
             writable_root=writable_root,
             resource=resource,
             document=document,
-            original_bytes=md_bytes,
+            original_bytes=raw_bytes,
             original_filename=original_filename_for(resource, source_path),
             prewritten=prepared,
         )
@@ -771,7 +866,7 @@ def canonical_local_ingest(
         writable_root=writable_root,
         resource=resource,
         document=document,
-        original_bytes=md_bytes,
+        original_bytes=raw_bytes,
         original_filename=original_filename_for(resource, source_path),
     )
 
@@ -853,6 +948,15 @@ def run_markdown_only_migration(
             continue
         original_dir = original_dir_for(writable_root, resource.id)
         original_files = [p for p in original_dir.rglob("*") if p.is_file()] if original_dir.is_dir() else []
+        is_pdf_resource = (
+            resource.kind == "pdf"
+            or resource.source_type == "pdf"
+            or is_pdf_original_path(resource.canonical_original_path)
+        )
+        if is_pdf_resource:
+            # Preserved PDF reading copies are intentional library assets; never
+            # strip `.pdf` originals or downgrade PDF metadata to md-only.
+            continue
         if original_files:
             if has_markdown:
                 manifest.append(

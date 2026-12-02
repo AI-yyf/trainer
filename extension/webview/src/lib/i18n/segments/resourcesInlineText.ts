@@ -47,6 +47,39 @@ export const resourceRowOpenPreviewLabel: Record<ComposerLanguage, string> = {
   "pt-BR": "Abrir visualização",
 };
 
+export const resourceImportPdfLabel: Record<ComposerLanguage, string> = {
+  "zh-CN": "导入 PDF 教材 / 论文",
+  "en-US": "Import PDF textbook / paper",
+  "es-ES": "Importar PDF (libro o artículo)",
+  "fr-FR": "Importer un manuel ou article PDF",
+  "de-DE": "PDF-Lehrbuch / Paper importieren",
+  "ja-JP": "PDF 教材・論文をインポート",
+  "ko-KR": "PDF 교재 / 논문 가져오기",
+  "pt-BR": "Importar livro ou artigo em PDF",
+};
+
+export const resourceRowOpenPdfReaderLabel: Record<ComposerLanguage, string> = {
+  "zh-CN": "在 PDF 阅读器中打开",
+  "en-US": "Open in PDF reader",
+  "es-ES": "Abrir en el lector PDF",
+  "fr-FR": "Ouvrir dans la liseuse PDF",
+  "de-DE": "Im PDF-Leser öffnen",
+  "ja-JP": "PDF リーダーで開く",
+  "ko-KR": "PDF 리더에서 열기",
+  "pt-BR": "Abrir no leitor de PDF",
+};
+
+export const resourceRowOpenMarkdownNotesLabel: Record<ComposerLanguage, string> = {
+  "zh-CN": "打开提炼版 Markdown 笔记",
+  "en-US": "Open Markdown notes",
+  "es-ES": "Abrir notas Markdown",
+  "fr-FR": "Ouvrir les notes Markdown",
+  "de-DE": "Markdown-Notizen öffnen",
+  "ja-JP": "Markdown ノートを開く",
+  "ko-KR": "Markdown 노트 열기",
+  "pt-BR": "Abrir notas em Markdown",
+};
+
 export const englishSingularResourceMutationText: Partial<Record<ResourceTextKey, string>> = {
   deletePending: "Moving {count} resource to Trash...",
   restorePending: "Restoring {count} resource...",

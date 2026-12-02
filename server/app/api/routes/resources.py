@@ -71,6 +71,14 @@ from ...resources.library import (
 )
 from ...resources.library_copy import library_message
 from ...resources.library_downloads import ArtifactNote
+from ...resources.pdf_viewer import (
+    PdfViewerError,
+    extract_pdf_page_text,
+    read_pdf_info,
+    render_pdf_page_png,
+    resolve_authorized_pdf,
+    search_pdf_text,
+)
 from ...resources.research_brief import BriefPassage, brief_passages, preparation_requested
 from ...resources.version_check import ResourceVersionCheckResult, effective_capture_tags
 from ...training.course_fork import fork_course_manifest
@@ -1972,6 +1980,118 @@ def build_resources_router(runtime: TrainerRuntime) -> tuple[APIRouter, PrepareR
             export["path"],
             media_type=str(export["media_type"]),
             filename=str(export["filename"]),
+        )
+
+    def _run_pdf_viewer_op(
+        *,
+        path: str | None,
+        resource_id: str | None,
+        workspace_id: str | None,
+        session_id: str | None,
+        action: Callable[[Any], Any],
+    ) -> Any:
+        resolved_workspace_id = current_workspace_id(
+            runtime,
+            session_id=session_id,
+            workspace_id=workspace_id,
+        )
+        try:
+            target = resolve_authorized_pdf(
+                runtime,
+                resolved_workspace_id,
+                resource_id=resource_id,
+                path=path,
+            )
+            return action(target)
+        except PdfViewerError as exc:
+            raise HTTPException(
+                status_code=exc.status_code,
+                detail={"code": exc.code, "message": exc.detail},
+            ) from exc
+
+    @router.get("/resource/pdf/info")
+    def resource_pdf_info(
+        path: str | None = None,
+        resource_id: str | None = None,
+        workspace_id: str | None = None,
+        session_id: str | None = None,
+    ) -> dict[str, object]:
+        """Inspect PDF metadata, page count, and outline for the VS Code PDF Reader."""
+        return cast(
+            dict[str, object],
+            _run_pdf_viewer_op(
+                path=path,
+                resource_id=resource_id,
+                workspace_id=workspace_id,
+                session_id=session_id,
+                action=read_pdf_info,
+            ),
+        )
+
+    @router.get("/resource/pdf/page")
+    def resource_pdf_page(
+        path: str | None = None,
+        resource_id: str | None = None,
+        workspace_id: str | None = None,
+        session_id: str | None = None,
+        page: int = 1,
+        scale: float = 1.5,
+    ) -> Response:
+        """Render a single 1-indexed PDF page to crisp PNG bytes via PyMuPDF."""
+        png_bytes = cast(
+            bytes,
+            _run_pdf_viewer_op(
+                path=path,
+                resource_id=resource_id,
+                workspace_id=workspace_id,
+                session_id=session_id,
+                action=lambda target: render_pdf_page_png(target, page=page, scale=scale),
+            ),
+        )
+        return Response(
+            content=png_bytes,
+            media_type="image/png",
+            headers={"Cache-Control": "private, max-age=60"},
+        )
+
+    @router.get("/resource/pdf/text")
+    def resource_pdf_text(
+        path: str | None = None,
+        resource_id: str | None = None,
+        workspace_id: str | None = None,
+        session_id: str | None = None,
+        page: int = 1,
+    ) -> dict[str, object]:
+        """Extract text blocks and bounding boxes for one PDF page."""
+        return cast(
+            dict[str, object],
+            _run_pdf_viewer_op(
+                path=path,
+                resource_id=resource_id,
+                workspace_id=workspace_id,
+                session_id=session_id,
+                action=lambda target: extract_pdf_page_text(target, page=page),
+            ),
+        )
+
+    @router.get("/resource/pdf/search")
+    def resource_pdf_search(
+        path: str | None = None,
+        resource_id: str | None = None,
+        workspace_id: str | None = None,
+        session_id: str | None = None,
+        q: str = "",
+    ) -> dict[str, object]:
+        """Search across all pages of an authorized PDF for matching snippets."""
+        return cast(
+            dict[str, object],
+            _run_pdf_viewer_op(
+                path=path,
+                resource_id=resource_id,
+                workspace_id=workspace_id,
+                session_id=session_id,
+                action=lambda target: search_pdf_text(target, query=q),
+            ),
         )
 
     @router.post("/resource/search")

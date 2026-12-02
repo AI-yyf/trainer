@@ -46,6 +46,7 @@ import type {
   BootstrapData,
   CoachDefaults,
   ComposerLanguage,
+  ConversationMessage,
   HostMessage,
   LearningSection,
   LearningSurfaceAlignment,
@@ -816,6 +817,135 @@ function mergeLiveStreamingStates(
     pendingVisibleContent: current.pendingVisibleContent,
     hasRejectedVisibleContent: current.hasRejectedVisibleContent,
     completionAppliedMessageId: current.completionAppliedMessageId,
+    ...retainedMemoryUpdates,
+  };
+}
+
+function incomingPatchHasTerminalStreamOutcome(
+  prevConversation: ConversationMessage[],
+  nextConversation: ConversationMessage[],
+  prevStreaming: StreamingState,
+  incomingStreaming: StreamingState,
+): boolean {
+  if (!prevStreaming.streamMessageId || incomingStreaming.streamMessageId !== prevStreaming.streamMessageId) {
+    return false;
+  }
+  const lastPrev = prevConversation[prevConversation.length - 1];
+  const lastNext = nextConversation[nextConversation.length - 1];
+  const appendedAssistantReply =
+    nextConversation.length > prevConversation.length &&
+    lastNext?.role === "assistant" &&
+    lastNext.id !== lastPrev?.id;
+  return Boolean(
+    incomingStreaming.completionStopReason ||
+      incomingStreaming.streamError ||
+      incomingStreaming.completionAppliedMessageId === prevStreaming.streamMessageId ||
+      appendedAssistantReply,
+  );
+}
+
+function resolvePatchedStreamingState(params: {
+  prevStreaming: StreamingState;
+  incomingStreaming: StreamingState | undefined;
+  prevConversation: ConversationMessage[];
+  nextConversation: ConversationMessage[];
+  streamScopeChanged: boolean;
+  resetOnWorkspaceChange?: boolean;
+}): StreamingState {
+  const {
+    prevStreaming,
+    incomingStreaming,
+    prevConversation,
+    nextConversation,
+    streamScopeChanged,
+    resetOnWorkspaceChange = false,
+  } = params;
+  const retainedMemoryUpdates = !streamScopeChanged
+    ? {
+        latestMemoryUpdates: prevStreaming.latestMemoryUpdates,
+        latestMemoryUpdatesMessageId: prevStreaming.latestMemoryUpdatesMessageId,
+      }
+    : {};
+
+  if (resetOnWorkspaceChange) {
+    return freshStreamingState();
+  }
+  if (!incomingStreaming) {
+    return streamScopeChanged ? freshStreamingState() : prevStreaming;
+  }
+  if (streamScopeChanged) {
+    return {
+      ...incomingStreaming,
+      ...retainedMemoryUpdates,
+    };
+  }
+
+  // Protect an active optimistic or live stream on the SAME workspace + session:
+  // a concurrent host state/patch or bootstrap refresh carrying a new user message
+  // or idle snapshot (`isStreaming: false`) must NEVER wipe live process messages,
+  // reasoning, or stages until a real terminal outcome arrives for that stream.
+  if (prevStreaming.isStreaming) {
+    if (incomingStreaming.isStreaming) {
+      if (
+        !prevStreaming.streamMessageId ||
+        !incomingStreaming.streamMessageId ||
+        incomingStreaming.streamMessageId === prevStreaming.streamMessageId
+      ) {
+        return mergeLiveStreamingStates(prevStreaming, incomingStreaming, retainedMemoryUpdates);
+      }
+      return {
+        ...incomingStreaming,
+        ...retainedMemoryUpdates,
+      };
+    }
+
+    if (
+      incomingPatchHasTerminalStreamOutcome(
+        prevConversation,
+        nextConversation,
+        prevStreaming,
+        incomingStreaming,
+      )
+    ) {
+      return mergeLiveStreamingStates(prevStreaming, incomingStreaming, retainedMemoryUpdates);
+    }
+
+    if (prevStreaming.streamMessageId && incomingStreaming.streamMessageId === prevStreaming.streamMessageId) {
+      return mergeLiveStreamingStates(
+        prevStreaming,
+        { ...incomingStreaming, isStreaming: true },
+        retainedMemoryUpdates,
+      );
+    }
+    return prevStreaming;
+  }
+
+  const preserveCancelledPartial = Boolean(
+    prevStreaming.completionStopReason === "cancelled" &&
+      prevStreaming.streamedContent &&
+      !incomingStreaming.isStreaming &&
+      incomingStreaming.completionStopReason === "cancelled" &&
+      incomingStreaming.streamMessageId === prevStreaming.streamMessageId &&
+      incomingStreaming.streamedContent.length < prevStreaming.streamedContent.length,
+  );
+  if (preserveCancelledPartial) {
+    return {
+      ...incomingStreaming,
+      streamedContent: prevStreaming.streamedContent,
+      streamedReasoning: prevStreaming.streamedReasoning,
+      reasoningDurationMs: prevStreaming.reasoningDurationMs,
+      ...retainedMemoryUpdates,
+    };
+  }
+
+  if (
+    prevStreaming.streamMessageId &&
+    incomingStreaming.streamMessageId === prevStreaming.streamMessageId
+  ) {
+    return mergeLiveStreamingStates(prevStreaming, incomingStreaming, retainedMemoryUpdates);
+  }
+  return {
+    ...incomingStreaming,
     ...retainedMemoryUpdates,
   };
 }
@@ -1860,45 +1990,13 @@ export const useWorkbenchState = create<WorkbenchStore>((set, get) => ({
         // Never wipe live streaming state on a same-workspace, same-session
         // generation bump; only an actual workspace/session scope switch resets it.
         const streamScopeChanged = bootstrapWorkspaceChanged || bootstrapSessionChanged;
-        const preserveOptimisticStream = Boolean(
-          !streamScopeChanged &&
-          state.streaming.isStreaming &&
-          !state.streaming.streamMessageId &&
-          !incomingStreaming.isStreaming &&
-          resolvedData.conversation.length <= state.data.conversation.length,
-        );
-        const preserveLiveStream = Boolean(
-          !streamScopeChanged &&
-          state.streaming.isStreaming &&
-          state.streaming.streamMessageId &&
-          (
-            (!incomingStreaming.isStreaming &&
-              incomingStreaming.streamMessageId !== state.streaming.streamMessageId &&
-              resolvedData.conversation.length <= state.data.conversation.length) ||
-            (incomingStreaming.isStreaming &&
-              incomingStreaming.streamMessageId === state.streaming.streamMessageId)
-          ),
-        );
-        const retainedMemoryUpdates = !streamScopeChanged
-          ? {
-              latestMemoryUpdates: state.streaming.latestMemoryUpdates,
-              latestMemoryUpdatesMessageId: state.streaming.latestMemoryUpdatesMessageId,
-            }
-          : {};
-        const nextStreaming: StreamingState = preserveOptimisticStream
-          ? state.streaming
-          : preserveLiveStream
-            ? incomingStreaming.isStreaming
-              ? mergeLiveStreamingStates(state.streaming, incomingStreaming, retainedMemoryUpdates)
-              : state.streaming
-            : !streamScopeChanged &&
-                state.streaming.streamMessageId &&
-                incomingStreaming.streamMessageId === state.streaming.streamMessageId
-              ? mergeLiveStreamingStates(state.streaming, incomingStreaming, retainedMemoryUpdates)
-              : {
-                  ...incomingStreaming,
-                  ...retainedMemoryUpdates,
-                };
+        const nextStreaming: StreamingState = resolvePatchedStreamingState({
+          prevStreaming: state.streaming,
+          incomingStreaming,
+          prevConversation: state.data.conversation,
+          nextConversation: resolvedData.conversation,
+          streamScopeChanged,
+        });
         return {
           data: resolvedData,
           layout: nextLayout,
@@ -1980,72 +2078,14 @@ export const useWorkbenchState = create<WorkbenchStore>((set, get) => ({
         // Never wipe live streaming state just because generation bumped on the
         // same workspaceId and same sessionId.
         const streamScopeChanged = patchWorkspaceChanged || patchSessionChanged;
-        const preserveOptimisticStream = Boolean(
-          !streamScopeChanged &&
-          state.streaming.isStreaming &&
-          !state.streaming.streamMessageId &&
-          incomingStreaming &&
-          !incomingStreaming.isStreaming &&
-          nextData.conversation.length <= state.data.conversation.length,
-        );
-        const preserveLiveStream = Boolean(
-          !streamScopeChanged &&
-          state.streaming.isStreaming &&
-          state.streaming.streamMessageId &&
-          incomingStreaming &&
-          (
-            (!incomingStreaming.isStreaming &&
-              incomingStreaming.streamMessageId !== state.streaming.streamMessageId &&
-              nextData.conversation.length <= state.data.conversation.length) ||
-            (incomingStreaming.isStreaming &&
-              incomingStreaming.streamMessageId === state.streaming.streamMessageId)
-          ),
-        );
-        const preserveCancelledPartial = Boolean(
-          !streamScopeChanged &&
-          !state.streaming.isStreaming &&
-          state.streaming.completionStopReason === "cancelled" &&
-          state.streaming.streamedContent &&
-          incomingStreaming &&
-          !incomingStreaming.isStreaming &&
-          incomingStreaming.completionStopReason === "cancelled" &&
-          incomingStreaming.streamMessageId === state.streaming.streamMessageId &&
-          incomingStreaming.streamedContent.length < state.streaming.streamedContent.length,
-        );
-        const retainedMemoryUpdates = !streamScopeChanged
-          ? {
-              latestMemoryUpdates: state.streaming.latestMemoryUpdates,
-              latestMemoryUpdatesMessageId: state.streaming.latestMemoryUpdatesMessageId,
-            }
-          : {};
-        const nextStreaming: StreamingState = patchWorkspaceChanged
-          ? freshStreamingState()
-          : preserveOptimisticStream
-            ? state.streaming
-            : preserveLiveStream && incomingStreaming
-              ? incomingStreaming.isStreaming
-                ? mergeLiveStreamingStates(state.streaming, incomingStreaming, retainedMemoryUpdates)
-                : state.streaming
-              : preserveCancelledPartial && incomingStreaming
-                ? {
-                    ...incomingStreaming,
-                    streamedContent: state.streaming.streamedContent,
-                    streamedReasoning: state.streaming.streamedReasoning,
-                    reasoningDurationMs: state.streaming.reasoningDurationMs,
-                    ...retainedMemoryUpdates,
-                  }
-                : incomingStreaming
-                  ? !streamScopeChanged &&
-                    state.streaming.streamMessageId &&
-                    incomingStreaming.streamMessageId === state.streaming.streamMessageId
-                    ? mergeLiveStreamingStates(state.streaming, incomingStreaming, retainedMemoryUpdates)
-                    : {
-                        ...incomingStreaming,
-                        ...retainedMemoryUpdates,
-                      }
-                  : streamScopeChanged
-                    ? freshStreamingState()
-                    : state.streaming;
+        const nextStreaming: StreamingState = resolvePatchedStreamingState({
+          prevStreaming: state.streaming,
+          incomingStreaming,
+          prevConversation: state.data.conversation,
+          nextConversation: nextData.conversation,
+          streamScopeChanged,
+          resetOnWorkspaceChange: patchWorkspaceChanged,
+        });
         const patchedStageMaterials = message.payload.stageMaterials;
         const stageScopeChanged = workspaceChanged || nextData.plan.id !== state.data.plan.id;
         return {
@@ -2182,11 +2222,18 @@ export const useWorkbenchState = create<WorkbenchStore>((set, get) => ({
         const recoveryMessage = hasNewEncodingIssue
           ? streamEncodingRecoveryText(state.layout.composerLanguage)
           : undefined;
+        const nextLiveStageKind =
+          !hadVisibleBody &&
+          nowHasVisibleBody &&
+          (state.streaming.liveStageKind === "reason" || state.streaming.liveStageKind === "think" || !state.streaming.liveStageKind)
+            ? "finalize"
+            : state.streaming.liveStageKind;
         return {
           streaming: {
             ...state.streaming,
             ...(adoptedMessageId ? { streamMessageId: adoptedMessageId } : {}),
             ...safeContent,
+            liveStageKind: nextLiveStageKind,
             reasoningDurationMs: settledReasoningDurationMs,
             streamError: recoveryMessage ?? state.streaming.streamError,
           },
@@ -2251,11 +2298,13 @@ export const useWorkbenchState = create<WorkbenchStore>((set, get) => ({
           result: sanitizeVisibleData(message.payload.result),
           step: message.payload.step,
         });
+        const hasRemainingRunning = next.some((activity) => activity.status === "running");
         return {
           streaming: {
             ...state.streaming,
             ...(adoptedMessageId ? { streamMessageId: adoptedMessageId } : {}),
             agentActivity: next,
+            ...(!hasRemainingRunning ? { liveStageKind: "finalize" } : {}),
           },
         };
       }

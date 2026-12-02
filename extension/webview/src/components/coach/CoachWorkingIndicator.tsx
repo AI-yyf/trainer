@@ -1,6 +1,9 @@
-import { useEffect,useState } from "react";
+import { useEffect, useState } from "react";
 
-import { COACH_WORKING_LABELS } from "../../lib/i18n/segments/coachInlineText";
+import {
+  COACH_PIPELINE_PHASES,
+  COACH_WORKING_LABELS,
+} from "../../lib/i18n/segments/coachInlineText";
 import type { TrainerStage } from "../../lib/trainerStage";
 import type { ComposerLanguage } from "../../lib/types";
 
@@ -22,6 +25,24 @@ function elapsedLabel(seconds: number, language: ComposerLanguage): string {
   }
 }
 
+type PipelinePhase = 0 | 1 | 2;
+
+function resolvePipelinePhase(kind: TrainerStage["kind"]): PipelinePhase {
+  switch (kind) {
+    case "retrieve":
+    case "download":
+    case "organize":
+      return 1;
+    case "cards":
+    case "finalize":
+      return 2;
+    case "think":
+    case "reason":
+    default:
+      return 0;
+  }
+}
+
 interface CoachWorkingIndicatorProps {
   language: ComposerLanguage;
   className?: string;
@@ -29,6 +50,8 @@ interface CoachWorkingIndicatorProps {
   messageId?: string;
   /** The live tool stage, e.g. searching, downloading, organizing or creating cards. */
   stage?: TrainerStage;
+  /** Render a calm staggered shimmer skeleton beneath the working line while awaiting body tokens. */
+  showSkeleton?: boolean;
 }
 
 // One live turn at a time; the newest stream id prunes the rest.
@@ -39,6 +62,7 @@ export function CoachWorkingIndicator({
   className,
   messageId,
   stage,
+  showSkeleton = false,
 }: CoachWorkingIndicatorProps) {
   const key = messageId?.trim() || "default";
   const [elapsedMs, setElapsedMs] = useState(0);
@@ -72,12 +96,22 @@ export function CoachWorkingIndicator({
   const label = stage?.label ?? COACH_WORKING_LABELS[language] ?? COACH_WORKING_LABELS["en-US"];
   const seconds = Math.floor(elapsedMs / 1000);
   const stageKind = stage?.kind ?? "think";
+  const phaseIndex = resolvePipelinePhase(stageKind);
+  const phaseTitles = COACH_PIPELINE_PHASES[language] ?? COACH_PIPELINE_PHASES["en-US"];
+  const phases = [
+    { id: "understand", title: phaseTitles.understand },
+    { id: "gather", title: phaseTitles.gather },
+    { id: "compose", title: phaseTitles.compose },
+  ];
   const classes = [
     "coach-streaming-dots",
     "coach-working",
     `coach-working--${stageKind}`,
+    showSkeleton ? "coach-working--with-skeleton" : "",
     className,
-  ].filter(Boolean).join(" ");
+  ]
+    .filter(Boolean)
+    .join(" ");
 
   return (
     <div
@@ -87,16 +121,36 @@ export function CoachWorkingIndicator({
       aria-label={label}
       data-stage={stageKind}
     >
-      <span className="coach-working__dots" aria-hidden="true">
-        <i />
-        <i />
-        <i />
-      </span>
-      <span className="coach-working__label">{label}</span>
-      {seconds >= 1 ? (
-        <span className="coach-working__elapsed" aria-hidden="true">
-          {elapsedLabel(seconds, language)}
+      <div className="coach-working__bar">
+        <span className="coach-working__orb" aria-hidden="true">
+          <span className="coach-working__orb-core" />
         </span>
+        <span className="coach-working__label coach-working__label--shimmer">{label}</span>
+        <span className="coach-working__pipeline" aria-hidden="true">
+          {phases.map((phase, idx) => {
+            const state =
+              idx < phaseIndex ? "done" : idx === phaseIndex ? "active" : "pending";
+            return (
+              <span
+                key={phase.id}
+                className={`coach-working__pip coach-working__pip--${state}`}
+                title={phase.title}
+              />
+            );
+          })}
+        </span>
+        {seconds >= 1 ? (
+          <span className="coach-working__elapsed coach-meta-nums" aria-hidden="true">
+            {elapsedLabel(seconds, language)}
+          </span>
+        ) : null}
+      </div>
+      {showSkeleton ? (
+        <div className="coach-working__skeleton" aria-hidden="true">
+          <span className="coach-working__skeleton-line coach-working__skeleton-line--long" />
+          <span className="coach-working__skeleton-line coach-working__skeleton-line--mid" />
+          <span className="coach-working__skeleton-line coach-working__skeleton-line--short" />
+        </div>
       ) : null}
     </div>
   );

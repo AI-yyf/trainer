@@ -476,7 +476,10 @@ export function useWorkbenchSurfaceRenderers(ctx: WorkbenchCtxAfterK3) {
       // nothing before it to branch from, so it simply goes back as a draft.
       const { data, setComposerDraft, startBranchFrom } = useWorkbenchState.getState();
       const index = data.conversation.findIndex((item) => item.id === message.id);
-      const before = data.conversation.slice(0, index).reverse().find((item) => item.role !== "system");
+      const before =
+        index > 0
+          ? data.conversation.slice(0, index).reverse().find((item) => item.role !== "system")
+          : undefined;
       if (before) {
         startBranchFrom({
           anchorMessageId: before.id,
@@ -487,6 +490,30 @@ export function useWorkbenchSurfaceRenderers(ctx: WorkbenchCtxAfterK3) {
       requestCoachComposerFocus();
     },
     [requestCoachComposerFocus],
+  );
+  const handleEditSubmit = useCallback(
+    (message: ConversationMessage, nextBody: string) => {
+      const trimmed = nextBody.trim();
+      if (!trimmed) {
+        return;
+      }
+      const { data: currentData, startBranchFrom, cancelBranch } = useWorkbenchState.getState();
+      const index = currentData.conversation.findIndex((item) => item.id === message.id);
+      const before =
+        index > 0
+          ? currentData.conversation.slice(0, index).reverse().find((item) => item.role !== "system")
+          : undefined;
+      if (before) {
+        startBranchFrom({
+          anchorMessageId: before.id,
+          excerpt: before.body.replace(/\s+/g, " ").trim().slice(0, 40),
+        });
+      } else {
+        cancelBranch();
+      }
+      void ctx.handleSubmitRef.current?.(undefined, { text: trimmed }, { steer: false });
+    },
+    [ctx.handleSubmitRef],
   );
   const handleOpenBranch = useCallback((sessionId: string) => {
     useWorkbenchState.getState().resetStream();
@@ -584,6 +611,7 @@ export function useWorkbenchSurfaceRenderers(ctx: WorkbenchCtxAfterK3) {
       onMessageAction: handleCoachMessageAction,
       onBranch: handleBranchFrom,
       onEdit: !streaming.isStreaming ? handleEditMessage : undefined,
+      onEditSubmit: !streaming.isStreaming ? handleEditSubmit : undefined,
       branchAnchors,
       onOpenBranch: handleOpenBranch,
       onOpenMemorySettings: handleOpenMemorySettings,

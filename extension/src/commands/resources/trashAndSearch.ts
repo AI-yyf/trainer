@@ -3,7 +3,8 @@ import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
 import { formatSearchHitTeachingSummary, normalizeResourceSearchMode, resourceSearchModeRequest } from "../../../../shared/src/resourceSearch";
-import { resolveResourceOpenTarget, resolveResourceReadCandidates } from "../../../../shared/src/resourceOpen";
+import { isPdfPreviewPath, resolveResourceOpenTarget, resolveResourceReadCandidates } from "../../../../shared/src/resourceOpen";
+import { PDF_STUDY_VIEW_TYPE } from "../../pdf/pdfStudyEditorProvider";
 import { resolveResearchCitationLine } from "../../../../shared/src/researchBrief";
 import type { CommandContext } from "../../core/commandContext";
 import type { BootstrapData, CommandExecutionResult, ResourceDetailRecordView, ResourceRecordView } from "../../core/types";
@@ -22,6 +23,7 @@ export async function openResourceCommand(
   const resourceId = payloadRecord?.resourceId;
   const researchCitation = asRecord(payloadRecord?.researchCitation);
   const openSource = payloadRecord?.openSource === true;
+  const openMarkdown = payloadRecord?.openMarkdown === true;
   const requestedLine =
     typeof payloadRecord?.line === 'number' && Number.isFinite(payloadRecord.line)
       ? Math.max(1, Math.floor(payloadRecord.line))
@@ -42,9 +44,10 @@ export async function openResourceCommand(
     return unavailablePin();
   }
 
-  // The library is Markdown-only: a row opens the canonical Markdown
-  // document. There is no original binary to open.
-  const target = resolveResourceOpenTarget(resource);
+  // Citations or explicit Markdown requests open the canonical Markdown note;
+  // PDF resources default to opening their preserved PDF in the interactive VS Code reader.
+  const preferMarkdown = openMarkdown || Boolean(researchCitation) || requestedLine !== undefined;
+  const target = resolveResourceOpenTarget(resource, { openMarkdown: preferMarkdown });
   if (target.kind === 'unavailable') {
     if (researchCitation) return unavailablePin();
     return libraryFailure(
@@ -53,10 +56,19 @@ export async function openResourceCommand(
     );
   }
 
-  const targetUri = await resolveExistingResourceUri(
+  let targetUri = await resolveExistingResourceUri(
     context,
-    resolveResourceReadCandidates(resource),
+    resolveResourceReadCandidates(resource, { openMarkdown: preferMarkdown }),
   );
+  if (!targetUri && !preferMarkdown && isPdfResourceTarget(resource)) {
+    targetUri = await resolveSidecarPdfUri(context, resource.id);
+    if (!targetUri) {
+      targetUri = await resolveExistingResourceUri(
+        context,
+        resolveResourceReadCandidates(resource, { openMarkdown: true }),
+      );
+    }
+  }
   if (!targetUri) {
     if (researchCitation) return unavailablePin();
     return libraryFailure('openMissingFile', language);
@@ -80,6 +92,21 @@ export async function openResourceCommand(
     }
   }
   const startLine = line ? line - 1 : 0;
+  const isPdfDocument = isPdfPreviewPath(targetUri.fsPath) || isPdfPreviewPath(targetUri.path);
+  if (isPdfDocument && !openMarkdown && line === undefined) {
+    try {
+      await vscode.commands.executeCommand('vscode.openWith', targetUri, PDF_STUDY_VIEW_TYPE, {
+        preview: false,
+        preserveFocus: false,
+      });
+      return {
+        ok: true,
+        message: hostCommandCopy(language, 'openedPdfViewer', { title: resource.title }),
+      };
+    } catch {
+      // Fall back to default VS Code opener if custom editor execution fails in a test/host shim.
+    }
+  }
   const isMarkdownDocument = /\.(?:md|markdown)$/i.test(targetUri.path);
   if (isMarkdownDocument && !openSource && line === undefined) {
     try {
@@ -101,6 +128,56 @@ export async function openResourceCommand(
     ok: true,
     message: hostCommandCopy(language, 'openedResource', { title: resource.title }),
   };
+}
+
+function isPdfResourceTarget(resource: ResourceRecordView): boolean {
+  return (
+    resource.kind === 'pdf' ||
+    isPdfPreviewPath(resource.canonicalOriginalPath ?? undefined) ||
+    isPdfPreviewPath(resource.sandboxPath) ||
+    isPdfPreviewPath(resource.source)
+  );
+}
+
+async function resolveSidecarPdfUri(
+  context: CommandContext,
+  resourceId: string,
+): Promise<vscode.Uri | undefined> {
+  if (
+    typeof context.sidecarManager?.ensureRunning !== 'function' ||
+    typeof context.sidecarClient?.getJson !== 'function'
+  ) {
+    return undefined;
+  }
+  try {
+    const status = await context.sidecarManager.ensureRunning();
+    if (status.lifecycle !== 'ready' || !status.port) {
+      return undefined;
+    }
+    const workspaceId = getRuntimeWorkspaceId(context);
+    const info = await context.sidecarClient.getJson<{ path?: unknown }>(
+      status.port,
+      `/resource/pdf/info?workspace_id=${encodeURIComponent(workspaceId)}&resource_id=${encodeURIComponent(resourceId)}`,
+    );
+    const resolvedPath = typeof info?.path === 'string' ? info.path.trim() : '';
+    if (!resolvedPath || !isPdfPreviewPath(resolvedPath)) {
+      return undefined;
+    }
+    if (isRemoteWorkspaceSnapshot(context.getHostState().workspace)) {
+      const remoteFolder = (vscode.workspace?.workspaceFolders ?? []).find(
+        (folder) => folder.uri.scheme !== 'file',
+      );
+      if (remoteFolder) {
+        return remoteFolder.uri.with({ path: resolvedPath });
+      }
+    }
+    if (await localResourceFileExists(resolvedPath)) {
+      return vscode.Uri.file(resolvedPath);
+    }
+  } catch {
+    return undefined;
+  }
+  return undefined;
 }
 
 function expandResourceHomePath(value: string): string {
@@ -139,6 +216,11 @@ function resourceOpenRoots(context: CommandContext): string[] {
   add(sandbox?.sandboxRootPath);
   add(sandbox?.workspaceRootPath);
   add(sandbox?.activeWorkspaceRoot);
+  if (sandbox?.sandboxRootPath && (looksLikeWindowsAbsolutePath(sandbox.sandboxRootPath) || path.isAbsolute(sandbox.sandboxRootPath))) {
+    const slug = getRuntimeWorkspaceId(context).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'workspace';
+    add(path.resolve(sandbox.sandboxRootPath, '..', '..', 'canonical-resources', slug));
+    add(path.resolve(sandbox.sandboxRootPath, '..', 'canonical-resources', slug));
+  }
   for (const folder of vscode.workspace?.workspaceFolders ?? []) {
     if (folder.uri.scheme === 'file') {
       add(folder.uri.fsPath);

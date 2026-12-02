@@ -1,5 +1,6 @@
 import type { CoachOrientationState } from "../../../../../shared/src/coachOrientationGovernance";
 import type { ResearchBriefView } from "../../../../../shared/src/researchBrief";
+import { isPdfPreviewPath } from "../../../../../shared/src/resourceOpen";
 import type { ResourcesOrientationRecord } from "../../../../../shared/src/resourcesOrientationGovernance";
 import { resolveCopy } from "../../lib/i18n/copy";
 import { managedGroupSegmentsFromResource, normalizeLibraryFolderPath, type LibraryFolderListResult, type LibraryFolderNode } from "../../lib/libraryFolders";
@@ -645,9 +646,18 @@ export function visibleTreeItemIds(nodes: ResourceTreeNode[], expandedIds: Set<s
 const NON_MARKDOWN_DOC_EXTENSION_PATTERN =
   /\.(?:pdf|docx|docm|doc|pptx|pptm|ppt|xlsx|xls|csv|tsv|txt|rst|html|htm|xhtml|epub|rtf)$/i;
 
+export function isPdfLibraryResource(resource: ResourceRecord): boolean {
+  return (
+    resource.kind === "pdf" ||
+    isPdfPreviewPath(resource.canonicalOriginalPath ?? undefined) ||
+    isPdfPreviewPath(resource.sandboxPath) ||
+    isPdfPreviewPath(resource.source)
+  );
+}
+
 export function formatLibraryResourceTitle(resource: ResourceRecord): string {
   const title = resource.title;
-  if (resource.kind === "image") {
+  if (resource.kind === "image" || isPdfLibraryResource(resource)) {
     return title;
   }
   return NON_MARKDOWN_DOC_EXTENSION_PATTERN.test(title)
@@ -656,10 +666,11 @@ export function formatLibraryResourceTitle(resource: ResourceRecord): string {
 }
 
 export function resourceRowMeta(resource: ResourceRecord): string | undefined {
-  const kind = resource.kind === "image" ? "IMAGE" : "MD";
+  const isPdf = isPdfLibraryResource(resource);
+  const kind = resource.kind === "image" ? "IMAGE" : isPdf ? "PDF" : "MD";
   const rawContext = resource.collectionPath?.trim() || resource.source?.trim() || "";
   const context =
-    resource.kind !== "image" && NON_MARKDOWN_DOC_EXTENSION_PATTERN.test(rawContext)
+    resource.kind !== "image" && !isPdf && NON_MARKDOWN_DOC_EXTENSION_PATTERN.test(rawContext)
       ? rawContext.replace(NON_MARKDOWN_DOC_EXTENSION_PATTERN, ".md")
       : rawContext;
   const meta = [kind, context].filter(Boolean).join(" \u00b7 ");

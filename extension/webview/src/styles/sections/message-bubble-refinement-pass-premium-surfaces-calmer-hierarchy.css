@@ -54,46 +54,157 @@
   padding: 3px 0;
 }
 
-/* Compact working line: three quiet pulsing dots, then the label. The elapsed
- * duration is a separate tabular span. One loading idiom, no text sheen. */
+/* Sleek Stage Pipeline HUD: breathing stage orb + calibrated shimmering verb
+ * + 3-phase micro-pipeline + tabular duration + subtle skeleton bars before
+ * the first reply token arrives. */
 .coach-working {
-  display: inline-flex;
-  align-items: baseline;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
   gap: 8px;
-  padding: 5px 0 2px;
+  width: 100%;
+  min-width: 0;
+  padding: 5px 0 3px;
 }
 
-.coach-working__dots {
+.coach-working__bar {
   display: inline-flex;
-  align-items: baseline;
-  gap: 3px;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  max-width: 100%;
+  min-width: 0;
 }
 
-.coach-working__dots i {
-  width: 4px;
-  height: 4px;
+.coach-working__orb {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  color: var(--accent);
+}
+
+.coach-working--retrieve .coach-working__orb {
+  color: var(--accent);
+}
+
+.coach-working--download .coach-working__orb {
+  color: var(--accent);
+}
+
+.coach-working--organize .coach-working__orb {
+  color: var(--warning, var(--accent));
+}
+
+.coach-working--cards .coach-working__orb {
+  color: var(--success, var(--accent));
+}
+
+.coach-working--finalize .coach-working__orb,
+.coach-working--think .coach-working__orb {
+  color: var(--fg-1);
+}
+
+.coach-working__orb-core {
+  position: relative;
+  display: block;
+  width: 6px;
+  height: 6px;
   border-radius: 50%;
-  background: color-mix(in srgb, var(--fg-1) 72%, transparent);
-  animation: coach-dot-pulse 1.2s ease-in-out infinite;
+  background: currentColor;
+  animation: coach-dot-pulse 1.5s ease-in-out infinite;
 }
 
-.coach-working__dots i:nth-child(2) {
-  animation-delay: 0.15s;
+.coach-working__orb-core::after {
+  content: "";
+  position: absolute;
+  inset: -4px;
+  border-radius: 50%;
+  border: 1.5px solid color-mix(in srgb, currentColor 42%, transparent);
+  animation: coach-orb-halo 1.9s ease-out infinite;
 }
 
-.coach-working__dots i:nth-child(3) {
-  animation-delay: 0.3s;
+@keyframes coach-working-shimmer {
+  0% {
+    background-position: 120% 0;
+  }
+  100% {
+    background-position: -120% 0;
+  }
+}
+
+.coach-working__pipeline {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  margin-inline-start: 2px;
+}
+
+.coach-working__pip {
+  height: 3px;
+  width: 10px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--line) 72%, transparent);
+  transition: width 180ms var(--ease-out), background-color 180ms var(--ease-out);
+}
+
+.coach-working__pip--done {
+  background: color-mix(in srgb, var(--accent) 52%, transparent);
+}
+
+.coach-working__pip--active {
+  width: 16px;
+  background: var(--accent);
+}
+
+.coach-working__skeleton {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: min(100%, 340px);
+  padding-top: 2px;
+}
+
+.coach-working__skeleton-line {
+  display: block;
+  height: 7px;
+  border-radius: 999px;
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--fg-muted) 12%, transparent) 0%,
+    color-mix(in srgb, var(--fg-muted) 26%, transparent) 50%,
+    color-mix(in srgb, var(--fg-muted) 12%, transparent) 100%
+  );
+  background-size: 220% 100%;
+  animation: coach-working-shimmer 1.8s linear infinite;
+}
+
+.coach-working__skeleton-line--long {
+  width: 90%;
+}
+
+.coach-working__skeleton-line--mid {
+  width: 72%;
+  animation-delay: 140ms;
+}
+
+.coach-working__skeleton-line--short {
+  width: 44%;
+  animation-delay: 280ms;
 }
 
 @keyframes coach-dot-pulse {
   0%,
   100% {
-    opacity: 0.3;
-    transform: translateY(0);
+    opacity: 0.45;
+    transform: scale(0.9);
   }
   50% {
     opacity: 1;
-    transform: translateY(-1px);
+    transform: scale(1.06);
   }
 }
 
@@ -107,8 +218,24 @@
 .coach-working__label {
   color: var(--fg-1);
   font-size: var(--trainer-font-sm);
-  font-weight: 400;
-  letter-spacing: 0.02em;
+  font-weight: 450;
+  letter-spacing: 0.01em;
+}
+
+.coach-working__label--shimmer {
+  background: linear-gradient(
+    105deg,
+    color-mix(in srgb, var(--fg-1) 82%, transparent) 0%,
+    color-mix(in srgb, var(--fg-1) 82%, transparent) 38%,
+    var(--fg-0) 50%,
+    color-mix(in srgb, var(--fg-1) 82%, transparent) 62%,
+    color-mix(in srgb, var(--fg-1) 82%, transparent) 100%
+  );
+  background-size: 240% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: coach-working-shimmer 2.1s linear infinite;
 }
 
 .coach-work-trail {
@@ -354,20 +481,26 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .coach-working__dots i {
+  .coach-working__orb-core,
+  .coach-working__orb-core::after,
+  .coach-working__skeleton-line,
+  .coach-streaming-orb {
     animation: none;
-    opacity: 0.55;
     transform: none;
   }
 
-  .coach-streaming-orb {
-    animation: none;
-    opacity: 0.85;
-    transform: none;
-  }
+  .coach-working__orb-core::after,
   .coach-streaming-orb::after {
     animation: none;
     opacity: 0;
+  }
+
+  .coach-working__label--shimmer {
+    background: none;
+    -webkit-background-clip: initial;
+    background-clip: initial;
+    color: var(--fg-1);
+    animation: none;
   }
 }
 
@@ -734,7 +867,7 @@
    existing shimmering label keeps the live turn legible without a second
    spinner. */
 .coach-working {
-  align-items: center;
+  align-items: flex-start;
 }
 
 .coach-working__stage-icon {
@@ -767,7 +900,9 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .coach-working__stage-icon {
+  .coach-working__stage-icon,
+  .coach-working__pip {
     opacity: 0.9;
+    transition: none;
   }
 }

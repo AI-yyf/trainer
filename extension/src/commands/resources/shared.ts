@@ -9,7 +9,7 @@ import { hostCommandCopy, resolveHostCommandLanguage } from "../hostCommandCopy"
 
 export const MAX_RESOURCE_UPLOADS = 100;
 
-export type ResourceSourceMode = 'files' | 'folder' | 'workspace' | 'url';
+export type ResourceSourceMode = 'pdf' | 'files' | 'folder' | 'workspace' | 'url';
 
 export const RESOURCE_FILTER_EXTENSIONS = [
   'pdf',

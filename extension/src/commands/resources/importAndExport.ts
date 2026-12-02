@@ -30,11 +30,21 @@ export async function uploadResourceCommand(
       : undefined;
 
   const directMode: ResourceSourceMode | undefined =
+    requestedMode === 'pdf' ||
     requestedMode === 'files' ||
     requestedMode === 'folder' ||
     requestedMode === 'workspace' ||
     requestedMode === 'url'
       ? requestedMode
+      : undefined;
+  const requestedFilePaths =
+    payload &&
+    typeof payload === 'object' &&
+    'filePaths' in payload &&
+    Array.isArray((payload as { filePaths?: unknown }).filePaths)
+      ? (payload as { filePaths: unknown[] }).filePaths
+          .filter((entry): entry is string => typeof entry === 'string' && entry.trim().length > 0)
+          .map((entry) => entry.trim())
       : undefined;
   const inlineUploadResult = parseInlineResourceUploads(payload, lang);
   if (inlineUploadResult.error) {
@@ -54,7 +64,9 @@ export async function uploadResourceCommand(
     : directMode
     ? {
         label:
-          directMode === 'files'
+          directMode === 'pdf'
+            ? hostCommandCopy(lang, 'resourceLabelPdf')
+            : directMode === 'files'
             ? hostCommandCopy(lang, 'resourceLabelLocalFiles')
             : directMode === 'folder'
               ? hostCommandCopy(lang, 'resourceLabelFolder')
@@ -65,6 +77,11 @@ export async function uploadResourceCommand(
       }
     : await vscode.window.showQuickPick(
     [
+      {
+        label: hostCommandCopy(lang, 'resourceLabelPdf'),
+        description: hostCommandCopy(lang, 'resourceDescPdf'),
+        value: 'pdf' as const,
+      },
       {
         label: hostCommandCopy(lang, 'resourceLabelLocalFiles'),
         description: hostCommandCopy(lang, 'resourceDescLocalFiles'),
@@ -150,28 +167,39 @@ export async function uploadResourceCommand(
       recordUploaded,
     );
     failedUploads += uploadResult.failedCount;
-  } else if (sourceMode.value === 'files') {
-    const picks = await vscode.window.showOpenDialog({
-      canSelectFiles: true,
-      canSelectFolders: false,
-      canSelectMany: true,
-      openLabel: hostCommandCopy(lang, 'uploadToTrainerLabel'),
-      filters: {
-        Resources: RESOURCE_FILTER_EXTENSIONS,
-        All: ['*'],
-      },
-    });
+  } else if (sourceMode.value === 'files' || sourceMode.value === 'pdf') {
+    const isPdfMode = sourceMode.value === 'pdf';
+    const picks = requestedFilePaths?.length
+      ? undefined
+      : await vscode.window.showOpenDialog({
+          canSelectFiles: true,
+          canSelectFolders: false,
+          canSelectMany: true,
+          openLabel: hostCommandCopy(lang, 'uploadToTrainerLabel'),
+          filters: isPdfMode
+            ? {
+                PDF: ['pdf'],
+              }
+            : {
+                Resources: RESOURCE_FILTER_EXTENSIONS,
+                All: ['*'],
+              },
+        });
 
     // The native file dialog can be unusable in some window setups (the same
     // environment limitation the workspace-admission lane documents). Offer a
     // typed-path fallback so importing never dead-ends silently.
-    const allFiles = picks?.length
-      ? picks.map((uri) => uri.fsPath)
-      : await typedResourcePathFallback('file', lang);
+    const allFiles = requestedFilePaths?.length
+      ? requestedFilePaths
+      : picks?.length
+        ? picks.map((uri) => uri.fsPath)
+        : await typedResourcePathFallback('file', lang);
     if (!allFiles?.length) {
       return { ok: false, cancelled: true };
     }
-    const supportedFiles = allFiles.filter((filePath) => isSupportedResourceFile(filePath));
+    const supportedFiles = allFiles.filter((filePath) =>
+      isPdfMode ? /\.pdf$/i.test(filePath) : isSupportedResourceFile(filePath),
+    );
     skippedUnsupported = allFiles.length - supportedFiles.length;
     if (supportedFiles.length === 0) {
       return {
