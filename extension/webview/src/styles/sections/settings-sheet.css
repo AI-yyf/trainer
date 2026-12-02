@@ -2730,3 +2730,11 @@
   font-size: var(--trainer-font-2xs);
   line-height: var(--leading-body);
 }
+
+.settings-section-count {
+  font-variant-numeric: tabular-nums;
+}
+
+.settings-sheet__authority-empty {
+  padding: var(--space-3) var(--space-2);
+}
