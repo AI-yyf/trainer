@@ -199,12 +199,59 @@ def resolve_continuity_prompt_inputs(
     recalled_items: list[dict[str, Any]] = []
     seen_ids: set[str] = set()
 
+    raw_memory_scope = ""
+    if isinstance(coach_defaults, dict):
+        raw_memory_scope = str(
+            coach_defaults.get("memory_scope") or coach_defaults.get("memoryScope") or ""
+        ).strip()
+    if not raw_memory_scope and memory is not None:
+        ws_meta = getattr(memory, "workspace", None)
+        if isinstance(ws_meta, dict):
+            nested_defaults = ws_meta.get("coach_defaults")
+            if isinstance(nested_defaults, dict):
+                raw_memory_scope = str(
+                    nested_defaults.get("memory_scope")
+                    or nested_defaults.get("memoryScope")
+                    or ""
+                ).strip()
+            if not raw_memory_scope:
+                raw_memory_scope = str(
+                    ws_meta.get("memory_scope") or ws_meta.get("memoryScope") or ""
+                ).strip()
+    memory_scope = raw_memory_scope.lower() or "personal"
+    ws_clean = workspace_id.strip()
+    allowed_project_scopes: set[str] = set()
+    if ws_clean:
+        allowed_project_scopes.add(f"project:{ws_clean}")
+        repo = getattr(runtime, "repository", None) if runtime is not None else None
+        resolve_ctx = getattr(repo, "resolve_context_id", None) if repo is not None else None
+        if callable(resolve_ctx):
+            resolved_ctx = resolve_ctx(ws_clean)
+            if isinstance(resolved_ctx, str) and resolved_ctx.strip():
+                allowed_project_scopes.add(f"project:{resolved_ctx.strip()}")
+    query_scope = (
+        f"project:{ws_clean}"
+        if memory_scope == "project" and ws_clean and len(allowed_project_scopes) == 1
+        else None
+    )
+
+    def _item_allowed_for_scope(dumped: dict[str, Any]) -> bool:
+        item_scope = str(dumped.get("scope") or "").strip()
+        if memory_scope == "project":
+            return bool(allowed_project_scopes) and item_scope in allowed_project_scopes
+        if item_scope.startswith("project:"):
+            return item_scope in allowed_project_scopes
+        return True
+
     if memory_service is not None:
         list_fn = getattr(memory_service, "list_personal_memories", None)
         active_items: list[Any] = []
-        if callable(list_fn):
+        if callable(list_fn) and (memory_scope != "project" or bool(allowed_project_scopes)):
             try:
-                listed = list_fn(status="active", limit=32)
+                try:
+                    listed = list_fn(scope=query_scope, status="active", limit=32)
+                except TypeError:
+                    listed = list_fn(status="active", limit=32)
                 if isinstance(listed, list):
                     active_items = listed
             except Exception:
@@ -212,7 +259,7 @@ def resolve_continuity_prompt_inputs(
 
         for item in active_items:
             dumped = _dump_model_or_dict(item)
-            if not dumped:
+            if not dumped or not _item_allowed_for_scope(dumped):
                 continue
             kind = str(dumped.get("kind") or "").strip()
             provenance = str(dumped.get("provenance") or "").strip()
@@ -228,16 +275,24 @@ def resolve_continuity_prompt_inputs(
                     break
 
         query_text = str(message or "").strip()
-        if query_text:
+        if query_text and (memory_scope != "project" or bool(allowed_project_scopes)):
             search_fn = getattr(memory_service, "search_personal_memories", None)
             if callable(search_fn):
                 try:
-                    hits = search_fn(query_text, workspace_id=workspace_id or "", limit=8)
+                    try:
+                        hits = search_fn(
+                            query_text,
+                            scope=query_scope,
+                            workspace_id=workspace_id or "",
+                            limit=8,
+                        )
+                    except TypeError:
+                        hits = search_fn(query_text, workspace_id=workspace_id or "", limit=8)
                     if isinstance(hits, list):
                         for hit in hits:
                             raw_item = getattr(hit, "item", hit)
                             dumped = _dump_model_or_dict(raw_item)
-                            if not dumped:
+                            if not dumped or not _item_allowed_for_scope(dumped):
                                 continue
                             item_id = str(dumped.get("id") or "").strip()
                             if item_id and item_id in seen_ids:
@@ -252,7 +307,7 @@ def resolve_continuity_prompt_inputs(
             if len(recalled_items) >= 8:
                 break
             dumped = _dump_model_or_dict(item)
-            if not dumped:
+            if not dumped or not _item_allowed_for_scope(dumped):
                 continue
             kind = str(dumped.get("kind") or "").strip()
             if kind not in {"coach_correction", "shared_episode", "preference"}:
@@ -266,7 +321,11 @@ def resolve_continuity_prompt_inputs(
     else:
         for raw_item in getattr(memory, "personal_memory_items", None) or []:
             dumped = _dump_model_or_dict(raw_item)
-            if not dumped or str(dumped.get("status") or "active") != "active":
+            if (
+                not dumped
+                or str(dumped.get("status") or "active") != "active"
+                or not _item_allowed_for_scope(dumped)
+            ):
                 continue
             kind = str(dumped.get("kind") or "").strip()
             if kind in {"cognitive_habit", "teaching_insight"} and len(confirmed_habits) < 8:

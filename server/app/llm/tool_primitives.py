@@ -35,9 +35,11 @@ import subprocess
 import sys
 import tempfile
 import time
-from pathlib import Path
+from collections.abc import Mapping
+from pathlib import Path, PureWindowsPath
 from typing import Any
 
+from ..core.config import SIDECAR_SECRET_ENV_VARS
 from ..core.models import (
     SandboxDeleteRequest,
     SandboxMkdirRequest,
@@ -1068,6 +1070,32 @@ def _stamp_library_result(result: dict[str, Any], action: str) -> dict[str, Any]
 # ---------------------------------------------------------------------------
 
 
+_WIN_DRIVE_PREFIX_RE = re.compile(r"^[A-Za-z]:(?:\\\\|[/\\])")
+_UNC_PREFIX_RE = re.compile(r"^(?:\\\\|//)[^/\\]+[/\\][^/\\]+")
+
+
+def _normalize_candidate_path(raw_token: str) -> str:
+    token = raw_token.strip().strip("'\"")
+    if not token:
+        return ""
+    if token.startswith("\\\\"):
+        rest = re.sub(r"\\+", r"\\", token.lstrip("\\"))
+        return f"\\\\{rest}" if rest else ""
+    if _WIN_DRIVE_PREFIX_RE.match(token):
+        return re.sub(r"\\+", r"\\", token)
+    return token
+
+
+def _is_windows_absolute_path(token: str) -> bool:
+    return bool(_WIN_DRIVE_PREFIX_RE.match(token) or _UNC_PREFIX_RE.match(token))
+
+
+def _is_candidate_absolute_path(token: str) -> bool:
+    if token.startswith("/") and not token.startswith("//") and len(token) > 1:
+        return True
+    return _is_windows_absolute_path(token)
+
+
 def _extract_candidate_absolute_paths(cleaned: str) -> tuple[list[str], str | None]:
     try:
         lexed_tokens = shlex.split(cleaned, posix=True)
@@ -1077,25 +1105,48 @@ def _extract_candidate_absolute_paths(cleaned: str) -> tuple[list[str], str | No
     candidates: list[str] = []
 
     def _add(raw_token: str) -> None:
-        token = raw_token.strip().strip("'\"")
-        if token.startswith("/") and len(token) > 1 and token not in candidates:
+        token = _normalize_candidate_path(raw_token)
+        if _is_candidate_absolute_path(token) and token not in candidates:
             candidates.append(token)
+
+    def _scan_text(text: str, *, include_embedded_posix: bool = False) -> None:
+        if include_embedded_posix:
+            for embedded in re.findall(
+                r"(?:^|[\s'\"=(,\[])(/(?!/)[A-Za-z0-9._+@~-]+(?:/[A-Za-z0-9._+@~ -]*)*)",
+                text,
+            ):
+                _add(embedded)
+        for quoted in re.findall(r"['\"](/(?!/)[^'\"\n;|&<>()]+)['\"]", text):
+            _add(quoted)
+        for unquoted in re.findall(r"(?:^|[\s=(,\[])(/(?!/)[^\s'\"|;&<>()]+)", text):
+            _add(unquoted)
+        for win_quoted in re.findall(
+            r"['\"]([A-Za-z]:(?:\\\\|[/\\])[^'\"\n;|&<>()]*)['\"]", text
+        ):
+            _add(win_quoted)
+        for win_unquoted in re.findall(
+            r"(?:^|[\s=(,\[])([A-Za-z]:(?:\\\\|[/\\])[^\s'\"|;&<>()]*)", text
+        ):
+            _add(win_unquoted)
+        for unc_quoted in re.findall(
+            r"['\"]((?:\\\\\\\\|\\\\|//)[^/\\\s'\"\n;|&<>()]+(?:\\\\|[/\\])[^'\"\n;|&<>()]*)['\"]",
+            text,
+        ):
+            _add(unc_quoted)
+        for unc_unquoted in re.findall(
+            r"(?:^|[\s=(,\[])((?:\\\\\\\\|\\\\|//)[^/\\\s'\"\n;|&<>()]+(?:\\\\|[/\\])[^\s'\"|;&<>()]*)",
+            text,
+        ):
+            _add(unc_unquoted)
 
     for token in lexed_tokens:
         _add(token)
         if "=" in token:
             _, rhs = token.split("=", 1)
             _add(rhs)
-        for embedded in re.findall(
-            r"(?:^|[\s'\"=(,\[])(/(?!/)[A-Za-z0-9._+@~-]+(?:/[A-Za-z0-9._+@~ -]*)*)",
-            token,
-        ):
-            _add(embedded)
+        _scan_text(token, include_embedded_posix=True)
 
-    for quoted in re.findall(r"['\"](/(?!/)[^'\"\n;|&<>()]+)['\"]", cleaned):
-        _add(quoted)
-    for unquoted in re.findall(r"(?:^|[\s=(,\[])(/(?!/)[^\s'\"|;&<>()]+)", cleaned):
-        _add(unquoted)
+    _scan_text(cleaned, include_embedded_posix=False)
     return candidates, None
 
 
@@ -1361,6 +1412,7 @@ def _build_sandboxed_exec_argv(
     *,
     library_root: Path,
     project_root: Path | None,
+    env: Mapping[str, str] | None = None,
 ) -> tuple[list[str] | None, str]:
     """Return (argv, sandbox_backend) preferring OS kernel sandboxes and forbidding raw /bin/sh."""
     resolved_lib = library_root.resolve()
@@ -1370,52 +1422,73 @@ def _build_sandboxed_exec_argv(
         return [sb, "-p", profile, "/bin/sh", "-c", command], "macos_seatbelt"
     bwrap = _linux_bwrap_bin()
     if bwrap:
+        bwrap_env = (
+            dict(env)
+            if env is not None
+            else _build_library_exec_env(
+                resolved_lib,
+                project_root=project_root,
+                inject_audit_guard=True,
+            )
+        )
+        secret_env_names = {name.casefold() for name in SIDECAR_SECRET_ENV_VARS}
+        bwrap_env = {
+            str(k): str(v)
+            for k, v in bwrap_env.items()
+            if str(k).casefold() not in secret_env_names
+            and not str(k).upper().startswith(("_MEI", "PYINSTALLER_"))
+        }
+        (resolved_lib / ".trainer-tmp").mkdir(parents=True, exist_ok=True)
+        bwrap_env["HOME"] = str(resolved_lib)
+        bwrap_env["PWD"] = str(resolved_lib)
+        bwrap_env["TMPDIR"] = str(resolved_lib / ".trainer-tmp")
+        bwrap_env["TRAINER_LIBRARY_ROOT"] = str(resolved_lib)
+        if project_root is not None:
+            bwrap_env["TRAINER_PROJECT_ROOT"] = str(project_root.resolve())
+        raw_pythonpath = str(bwrap_env.get("PYTHONPATH") or "").strip()
+        guard_dir = (
+            Path(raw_pythonpath)
+            if raw_pythonpath
+            else _ensure_python_audit_guard_dir(resolved_lib)
+        )
+        bwrap_env["PYTHONPATH"] = str(guard_dir)
+        bwrap_env.setdefault("PYTHONIOENCODING", "utf-8")
+        bwrap_env.setdefault("PYTHONNOUSERSITE", "1")
+        bwrap_env.setdefault("LANG", "en_US.UTF-8")
+        bwrap_env.setdefault("LC_ALL", "en_US.UTF-8")
+        bwrap_env.setdefault("PATH", "/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin")
+
         argv = [
             bwrap,
             "--unshare-net",
             "--unshare-pid",
             "--unshare-ipc",
             "--clearenv",
-            "--setenv",
-            "HOME",
-            str(resolved_lib),
-            "--setenv",
-            "PWD",
-            str(resolved_lib),
-            "--setenv",
-            "TMPDIR",
-            str(resolved_lib / ".trainer-tmp"),
-            "--setenv",
-            "TRAINER_LIBRARY_ROOT",
-            str(resolved_lib),
-            "--setenv",
-            "PYTHONIOENCODING",
-            "utf-8",
-            "--setenv",
-            "PYTHONNOUSERSITE",
-            "1",
-            "--setenv",
-            "LANG",
-            "en_US.UTF-8",
-            "--setenv",
-            "LC_ALL",
-            "en_US.UTF-8",
-            "--setenv",
-            "PATH",
-            "/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin",
-            "--die-with-parent",
-            "--ro-bind",
-            "/",
-            "/",
-            "--bind",
-            str(resolved_lib),
-            str(resolved_lib),
-            "--dev",
-            "/dev",
-            "--proc",
-            "/proc",
         ]
+        for env_key, env_value in bwrap_env.items():
+            argv.extend(["--setenv", env_key, env_value])
+        argv.extend(
+            [
+                "--die-with-parent",
+                "--ro-bind",
+                "/",
+                "/",
+                "--bind",
+                str(resolved_lib),
+                str(resolved_lib),
+                "--dev",
+                "/dev",
+                "--proc",
+                "/proc",
+            ]
+        )
         mounted_targets: set[str] = set()
+        guard_exists = False
+        with contextlib.suppress(OSError):
+            guard_exists = guard_dir.exists()
+        if guard_exists and str(guard_dir) not in mounted_targets:
+            mounted_targets.add(str(guard_dir))
+            argv.extend(["--ro-bind", str(guard_dir), str(guard_dir)])
         if project_root is not None and project_root.resolve() != resolved_lib:
             resolved_proj = project_root.resolve()
             if (
@@ -1424,7 +1497,14 @@ def _build_sandboxed_exec_argv(
                 and resolved_proj.exists()
             ):
                 mounted_targets.add(str(resolved_proj))
-                argv.extend(["--tmpfs", str(resolved_proj)])
+                if resolved_proj.is_dir():
+                    empty_readonly_dir = resolved_lib / ".trainer-runtime" / "empty-readonly"
+                    empty_readonly_dir.mkdir(parents=True, exist_ok=True)
+                    with contextlib.suppress(OSError):
+                        os.chmod(empty_readonly_dir, 0o555)
+                    argv.extend(["--ro-bind", str(empty_readonly_dir), str(resolved_proj)])
+                else:
+                    argv.extend(["--ro-bind", "/dev/null", str(resolved_proj)])
         # Private runtime sidecar storage is read- and write-isolated via empty tmpfs;
         # trash stores and Identity/ stay read-only when present.
         for read_deny_rel in _PROTECTED_LIBRARY_READ_DENY_SUBPATHS:
@@ -1486,11 +1566,13 @@ def _build_library_exec_env(
     inject_audit_guard: bool = False,
 ) -> dict[str, str]:
     """Build an isolated subprocess environment safe under packaged PyInstaller sidecars."""
+    secret_env_names = {name.casefold() for name in SIDECAR_SECRET_ENV_VARS}
     clean_env: dict[str, str] = {}
     for key, value in os.environ.items():
         upper_key = key.upper()
         if (
             upper_key not in _ALLOWED_SUBPROCESS_ENV_KEYS
+            or key.casefold() in secret_env_names
             or key in _STRIPPED_SUBPROCESS_ENV_KEYS
             or upper_key in _STRIPPED_SUBPROCESS_ENV_KEYS
             or upper_key.startswith(("_MEI", "PYINSTALLER_"))
@@ -1556,10 +1638,20 @@ def _validate_library_exec_command(
     for token in candidates:
         if token == "/dev/null":
             continue
-        if ".." in Path(token).parts:
-            return f"Path traversal in {token!r} escapes <LibraryRoot>."
-        if token.startswith(_ALLOWED_SYSTEM_EXEC_PREFIXES):
-            continue
+        if _is_windows_absolute_path(token):
+            if ".." in PureWindowsPath(token).parts:
+                return f"Path traversal in {token!r} escapes <LibraryRoot>."
+            if sys.platform != "win32":
+                return f"Absolute path {token!r} escapes <LibraryRoot>."
+            if _UNC_PREFIX_RE.match(token) and not _UNC_PREFIX_RE.match(
+                str(resolved_library_root)
+            ):
+                return f"Absolute path {token!r} escapes <LibraryRoot>."
+        else:
+            if ".." in Path(token).parts:
+                return f"Path traversal in {token!r} escapes <LibraryRoot>."
+            if token.startswith(_ALLOWED_SYSTEM_EXEC_PREFIXES):
+                continue
         try:
             candidate = Path(token).resolve()
         except Exception as exc:
@@ -1633,6 +1725,7 @@ async def _handle_library_exec(context: ToolContext, args: dict[str, Any]) -> di
         command,
         library_root=library_root,
         project_root=project_root,
+        env=exec_env,
     )
     if argv is None:
         return {

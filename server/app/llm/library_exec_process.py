@@ -92,8 +92,11 @@ def terminate_process_group(proc: asyncio.subprocess.Process) -> None:
     # children then still own the pgid, which keeps the id reserved and the
     # signal safe. Only a leader that is alive and unreachable through the
     # group needs the direct kill.
-    with contextlib.suppress(ProcessLookupError, PermissionError, OSError, AttributeError):
-        os.killpg(proc.pid, signal.SIGKILL)
+    killpg = getattr(os, "killpg", None)
+    sigkill = getattr(signal, "SIGKILL", getattr(signal, "SIGTERM", 9))
+    if callable(killpg) and proc.pid:
+        with contextlib.suppress(ProcessLookupError, PermissionError, OSError, AttributeError):
+            killpg(proc.pid, sigkill)
     if proc.pid and proc.returncode is None:
         with contextlib.suppress(ProcessLookupError, OSError):
             proc.kill()
@@ -189,6 +192,8 @@ _SYS_READ_ROOTS = tuple(
         "/usr",
         "/bin",
         "/sbin",
+        "/lib",
+        "/lib64",
         "/opt",
         "/Library",
         "/System",
@@ -289,8 +294,11 @@ def _audit(event: str, args: tuple) -> None:
             _check_read(target, event)
     elif event in ("os.chdir", "os.listdir", "os.scandir", "glob.glob", "glob.glob/2"):
         target = _resolve_arg(args[0] if args else None)
-        if target is not None and not _under(_LIB_ROOT, target):
-            raise PermissionError(f"Sandbox blocked {event} outside <LibraryRoot>: {target}")
+        if target is not None:
+            if not _under(_LIB_ROOT, target):
+                raise PermissionError(f"Sandbox blocked {event} outside <LibraryRoot>: {target}")
+            if _under_casefold_parts(_LIB_ROOT, target, _PROTECTED_READ_SUBPATH_PARTS) is not None:
+                raise PermissionError(f"Sandbox blocked {event} on protected runtime storage: {target}")
     elif event in (
         "os.remove",
         "os.unlink",

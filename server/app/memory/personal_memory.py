@@ -396,14 +396,25 @@ class PersonalMemoryService:
         owner_id: str | None = None,
     ) -> list[PersonalMemorySearchHit]:
         resolved_owner = self._resolve_owner(owner_id)
-        return self.repository.search_personal_memory_items(
+        cleaned_ws = workspace_id.strip()
+        fetch_limit = max(limit * 3, 24) if (scope is None and cleaned_ws) else limit
+        hits = self.repository.search_personal_memory_items(
             query,
             owner_id=resolved_owner,
             kind=kind,
             scope=scope,
-            workspace_id=workspace_id,
-            limit=limit,
+            workspace_id=cleaned_ws,
+            limit=fetch_limit,
         )
+        if scope is None and cleaned_ws:
+            allowed_project_scope = f"project:{cleaned_ws}"
+            hits = [
+                hit
+                for hit in hits
+                if not hit.item.scope.startswith("project:")
+                or hit.item.scope == allowed_project_scope
+            ]
+        return hits[:limit]
 
     def remember(
         self,

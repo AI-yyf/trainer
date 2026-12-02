@@ -81,6 +81,7 @@ class IdentityService:
         self.fallback_data_dir = fallback_data_dir
         self._library_root_resolver = library_root_resolver
         self.default_owner_id = owner_id
+        self._bound_identity_dirs: dict[str, Path] = {}
 
     def set_library_root_resolver(
         self,
@@ -88,22 +89,137 @@ class IdentityService:
     ) -> None:
         self._library_root_resolver = resolver
 
-    def resolve_identity_dir(self, workspace_id: str | None = None) -> Path:
+    def _resolved_owner_id(self, owner_id: str | None = None) -> str:
+        return (owner_id or self.default_owner_id).strip() or self.default_owner_id
+
+    @staticmethod
+    def _normalize_dir(path: str | Path) -> Path:
+        return Path(path).expanduser().resolve(strict=False)
+
+    def _read_bound_identity_dir(self, owner_id: str) -> Path | None:
+        connect = getattr(self.repository, "_connect", None)
+        if not callable(connect):
+            return self._bound_identity_dirs.get(owner_id)
+        with self.repository._connect() as connection:
+            connection.execute(
+                """
+                CREATE TABLE IF NOT EXISTS owner_identity_roots (
+                    owner_id TEXT PRIMARY KEY,
+                    root_id TEXT NOT NULL DEFAULT '',
+                    identity_dir TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                )
+                """
+            )
+            row = connection.execute(
+                "SELECT root_id, identity_dir FROM owner_identity_roots WHERE owner_id = ? LIMIT 1",
+                (owner_id,),
+            ).fetchone()
+        if row is None:
+            return None
+        root_id = str(row["root_id"] or "").strip()
+        stored_dir = self._normalize_dir(str(row["identity_dir"]))
+        if root_id:
+            root = self.repository.get_trainer_root(root_id)
+            if root is not None:
+                reconciled_dir = self._normalize_dir(root.root_path) / "Identity"
+                if reconciled_dir != stored_dir:
+                    now = datetime.now(timezone.utc).isoformat()
+                    with self.repository._connect() as connection:
+                        connection.execute(
+                            """
+                            UPDATE owner_identity_roots
+                            SET identity_dir = ?, updated_at = ?
+                            WHERE owner_id = ?
+                            """,
+                            (str(reconciled_dir), now, owner_id),
+                        )
+                    self._bound_identity_dirs[owner_id] = reconciled_dir
+                    return reconciled_dir
+        self._bound_identity_dirs[owner_id] = stored_dir
+        return stored_dir
+
+    def _bind_identity_dir(
+        self,
+        owner_id: str,
+        identity_dir: Path,
+        *,
+        root_id: str = "",
+    ) -> None:
+        normalized = self._normalize_dir(identity_dir)
+        self._bound_identity_dirs.setdefault(owner_id, normalized)
+        connect = getattr(self.repository, "_connect", None)
+        if not callable(connect):
+            return
+        now = datetime.now(timezone.utc).isoformat()
+        with self.repository._connect() as connection:
+            connection.execute(
+                """
+                CREATE TABLE IF NOT EXISTS owner_identity_roots (
+                    owner_id TEXT PRIMARY KEY,
+                    root_id TEXT NOT NULL DEFAULT '',
+                    identity_dir TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                )
+                """
+            )
+            connection.execute(
+                """
+                INSERT INTO owner_identity_roots (owner_id, root_id, identity_dir, updated_at)
+                VALUES (?, ?, ?, ?)
+                ON CONFLICT(owner_id) DO NOTHING
+                """,
+                (owner_id, root_id, str(normalized), now),
+            )
+
+    def resolve_identity_dir(
+        self,
+        workspace_id: str | None = None,
+        *,
+        owner_id: str | None = None,
+    ) -> Path:
+        resolved_owner = self._resolved_owner_id(owner_id)
+        bound = self._read_bound_identity_dir(resolved_owner)
+        if bound is not None:
+            return bound
+
+        candidates: list[tuple[Path, str, bool]] = []
+        seen_paths: set[Path] = set()
+
+        def _add_candidate(raw_root: str | Path | None, *, root_id: str = "", authoritative: bool) -> None:
+            if raw_root is None or not str(raw_root).strip():
+                return
+            identity_dir = self._normalize_dir(raw_root) / "Identity"
+            if identity_dir not in seen_paths:
+                seen_paths.add(identity_dir)
+                candidates.append((identity_dir, root_id, authoritative))
+
         if self._library_root_resolver is not None:
-            resolved = self._library_root_resolver(workspace_id)
-            if resolved is not None:
-                return Path(resolved).expanduser().resolve(strict=False) / "Identity"
+            _add_candidate(self._library_root_resolver(None), authoritative=True)
+        roots = self.repository.list_trainer_roots()
+        for root in reversed(roots):
+            _add_candidate(root.root_path, root_id=root.root_id, authoritative=True)
         if workspace_id:
+            if self._library_root_resolver is not None:
+                _add_candidate(self._library_root_resolver(workspace_id), authoritative=True)
             context = self.repository.get_project_context(workspace_id)
             if context is not None and context.root_id:
                 root = self.repository.get_trainer_root(context.root_id)
                 if root is not None:
-                    return Path(root.root_path).expanduser().resolve(strict=False) / "Identity"
-        roots = self.repository.list_trainer_roots()
-        if roots:
-            return Path(roots[0].root_path).expanduser().resolve(strict=False) / "Identity"
+                    _add_candidate(root.root_path, root_id=root.root_id, authoritative=True)
+
         base_dir = self.fallback_data_dir or self.repository.database_path.parent
-        return Path(base_dir).expanduser().resolve(strict=False) / "Identity"
+        _add_candidate(base_dir, authoritative=False)
+
+        for candidate_dir, root_id, _authoritative in candidates:
+            if (candidate_dir / "SOUL.md").is_file():
+                self._bind_identity_dir(resolved_owner, candidate_dir, root_id=root_id)
+                return candidate_dir
+
+        chosen_dir, chosen_root_id, authoritative = candidates[0]
+        if authoritative:
+            self._bind_identity_dir(resolved_owner, chosen_dir, root_id=chosen_root_id)
+        return chosen_dir
 
     @staticmethod
     def _write_atomic_text(path: Path, content: str, *, read_only: bool) -> None:
@@ -123,16 +239,28 @@ class IdentityService:
                 tmp.unlink(missing_ok=True)
         os.chmod(path, target_mode)
 
-    def ensure_soul_file(self, workspace_id: str | None = None) -> Path:
-        identity_dir = self.resolve_identity_dir(workspace_id)
+    def ensure_soul_file(
+        self,
+        workspace_id: str | None = None,
+        *,
+        owner_id: str | None = None,
+    ) -> Path:
+        resolved_owner = self._resolved_owner_id(owner_id)
+        identity_dir = self.resolve_identity_dir(workspace_id, owner_id=resolved_owner)
         identity_dir.mkdir(parents=True, exist_ok=True)
         soul_path = identity_dir / "SOUL.md"
         if not soul_path.exists() or not soul_path.read_text(encoding="utf-8").strip():
             self._write_atomic_text(soul_path, DEFAULT_SOUL_MARKDOWN, read_only=False)
+        self._bind_identity_dir(resolved_owner, identity_dir)
         return soul_path
 
-    def get_soul(self, workspace_id: str | None = None) -> str:
-        soul_path = self.ensure_soul_file(workspace_id)
+    def get_soul(
+        self,
+        workspace_id: str | None = None,
+        *,
+        owner_id: str | None = None,
+    ) -> str:
+        soul_path = self.ensure_soul_file(workspace_id, owner_id=owner_id)
         return soul_path.read_text(encoding="utf-8")
 
     def update_soul(
@@ -147,11 +275,11 @@ class IdentityService:
         cleaned = content.strip()
         if not cleaned:
             raise ValueError("SOUL.md content cannot be empty.")
-        soul_path = self.ensure_soul_file(workspace_id)
+        resolved_owner = self._resolved_owner_id(owner_id)
+        soul_path = self.ensure_soul_file(workspace_id, owner_id=resolved_owner)
         previous_content = soul_path.read_text(encoding="utf-8") if soul_path.exists() else ""
         normalized = cleaned + "\n"
         self._write_atomic_text(soul_path, normalized, read_only=False)
-        resolved_owner = (owner_id or self.default_owner_id).strip() or self.default_owner_id
         if self.ledger is not None:
             self.ledger.record_event(
                 EVENT_SOUL_UPDATED,
@@ -325,10 +453,10 @@ class IdentityService:
         owner_id: str | None = None,
         include_content: bool = True,
     ) -> UserIdentityFilesSnapshot:
-        resolved_owner = (owner_id or self.default_owner_id).strip() or self.default_owner_id
-        identity_dir = self.resolve_identity_dir(workspace_id)
+        resolved_owner = self._resolved_owner_id(owner_id)
+        identity_dir = self.resolve_identity_dir(workspace_id, owner_id=resolved_owner)
         identity_dir.mkdir(parents=True, exist_ok=True)
-        soul_path = self.ensure_soul_file(workspace_id)
+        soul_path = self.ensure_soul_file(workspace_id, owner_id=resolved_owner)
 
         profile = self.repository.get_global_user_profile(resolved_owner) or GlobalUserProfile(
             ownerId=resolved_owner
@@ -379,12 +507,13 @@ class IdentityService:
         materialize_if_missing: bool = True,
         include_content: bool = True,
     ) -> UserIdentityFilesSnapshot:
-        identity_dir = self.resolve_identity_dir(workspace_id)
+        resolved_owner = self._resolved_owner_id(owner_id)
+        identity_dir = self.resolve_identity_dir(workspace_id, owner_id=resolved_owner)
         required = ("SOUL.md", "USER.md", "MEMORY.md", "TEACHING.md")
         if materialize_if_missing and any(not (identity_dir / name).exists() for name in required):
             return self.materialize_projections(
                 workspace_id,
-                owner_id=owner_id,
+                owner_id=resolved_owner,
                 include_content=include_content,
             )
         return UserIdentityFilesSnapshot(

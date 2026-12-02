@@ -83,8 +83,11 @@ def child_process_environment(
     applied last so an explicit per-process setting still wins.
     """
     source = os.environ if base is None else base
+    secret_names = {name.casefold() for name in SIDECAR_SECRET_ENV_VARS}
     environment = {
-        key: value for key, value in source.items() if key not in SIDECAR_SECRET_ENV_VARS
+        key: value
+        for key, value in source.items()
+        if str(key).casefold() not in secret_names
     }
     if overrides:
         environment.update({str(key): str(value) for key, value in overrides.items()})
