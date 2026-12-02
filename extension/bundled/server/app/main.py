@@ -180,9 +180,11 @@ def create_app(settings_override: Settings | AppSettings | None = None) -> FastA
             await organizer_task
         from .api.routes.core import drain_background_tail_tasks
         from .llm.mcp_client import aclose_runtime_mcp_sessions
+        from .resources.browser_fetch import shutdown_managed_browser
 
         await drain_background_tail_tasks(timeout=3.0)
         await aclose_runtime_mcp_sessions(runtime)
+        shutdown_managed_browser()
         runtime.resource_service.close()
         runtime.repository.close()
 
@@ -217,6 +219,13 @@ def create_app(settings_override: Settings | AppSettings | None = None) -> FastA
         # The full browser chat client authenticates with the same paired
         # Bearer credential; the router enforces that credential itself.
         if path.startswith("/browser/chat/") and request.headers.get("authorization"):
+            return str(request.headers.get("authorization") or "").strip().lower().startswith("bearer ")
+        # Chrome Extension Relay poll/result routes accept a paired Bearer
+        # credential validated inside browser.py (status/profile remain host-only).
+        if (
+            path == "/browser/relay/next"
+            or (path.startswith("/browser/relay/") and path.endswith("/result"))
+        ) and request.headers.get("authorization"):
             return str(request.headers.get("authorization") or "").strip().lower().startswith("bearer ")
         if path == "/browser/pair":
             # T-0045: the exemption is method-scoped. The browser's code

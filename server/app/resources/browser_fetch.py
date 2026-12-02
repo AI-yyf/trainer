@@ -740,8 +740,8 @@ class _ManagedHeadlessBrowser:
                 try:
                     proc.kill()
                     proc.wait(timeout=2.0)
-                except Exception:
-                    pass
+                except Exception as exc:
+                    logger.debug("Ignoring headless browser kill error during cleanup: %s", exc)
         if self._fallback_profile_dir is not None:
             shutil.rmtree(self._fallback_profile_dir, ignore_errors=True)
             self._fallback_profile_dir = None
@@ -795,8 +795,8 @@ class _ManagedHeadlessBrowser:
         except Exception:
             try:
                 proc.kill()
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.debug("Ignoring headless browser kill error after startup timeout: %s", exc)
         return None
 
     def ensure_ws_url(self) -> str | None:
@@ -1039,8 +1039,8 @@ def _cdp_fetch_page(
                                 }
                             )
                         )
-                    except Exception:
-                        pass
+                    except Exception as exc:
+                        logger.debug("Ignoring CDP Target.closeTarget cleanup error: %s", exc)
     except TimeoutError as exc:
         return BrowserFetchResult(
             ok=False,

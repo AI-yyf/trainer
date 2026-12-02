@@ -2720,17 +2720,28 @@ button.composer__page-context-chip:focus-visible {
   opacity: 0;
 }
 
-.thinking-intensity-slider__input {
+.thinking-intensity-slider .thinking-intensity-slider__input {
   position: relative;
   z-index: 2;
   width: 100%;
   height: 22px;
+  min-height: 0;
   margin: 0;
   padding: 0;
+  border: 0;
+  border-radius: 0;
   appearance: none;
   -webkit-appearance: none;
   background: transparent;
+  box-shadow: none;
   cursor: pointer;
+}
+
+.thinking-intensity-slider .thinking-intensity-slider__input:hover,
+.thinking-intensity-slider .thinking-intensity-slider__input:focus {
+  border: 0;
+  outline: none;
+  background: transparent;
 }
 
 .thinking-intensity-slider__input:disabled {

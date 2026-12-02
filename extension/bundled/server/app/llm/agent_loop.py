@@ -613,16 +613,21 @@ class CoachAgentLoop:
         turn_reasoning_duration_ms_accum = 0
         max_turn_reasoning_chars = 16_000
 
-        def _append_turn_reasoning(piece: str, *, separate: bool = False) -> None:
+        def _append_turn_reasoning(piece: str, *, separate: bool = False) -> str:
             nonlocal turn_reasoning_chars
             if not piece or turn_reasoning_chars >= max_turn_reasoning_chars:
-                return
-            prefix = "\n\n" if separate and turn_reasoning_chunks else ""
+                return ""
+            prefix = ""
+            if separate and turn_reasoning_chunks:
+                tail = turn_reasoning_chunks[-1]
+                if not (tail.endswith("\n\n") or piece.startswith("\n\n")):
+                    prefix = "\n" if (tail.endswith("\n") or piece.startswith("\n")) else "\n\n"
             available = max_turn_reasoning_chars - turn_reasoning_chars
             clipped = f"{prefix}{piece}"[:available]
             if clipped:
                 turn_reasoning_chunks.append(clipped)
                 turn_reasoning_chars += len(clipped)
+            return clipped
 
         def _with_turn_telemetry(final_payload: dict[str, Any]) -> dict[str, Any]:
             enriched = dict(final_payload)
@@ -681,6 +686,7 @@ class CoachAgentLoop:
             stream_stop_reason: str | None = None
             stream_provider_reasoning: dict[str, Any] | None = None
             step_saw_reasoning_delta = False
+            step_emitted_reasoning_activity = False
             provider_final_received = False
             step_timeout = self._step_timeout_for(index)
             if restart_step == index:
@@ -762,6 +768,10 @@ class CoachAgentLoop:
                                 }
                                 streamed_text += delta
                                 streamed_text_safe = True
+                    elif event_type == "provider_activity":
+                        if event.get("phase") == "model_reasoning":
+                            step_emitted_reasoning_activity = True
+                        yield (event if "step" in event else {**event, "step": index})
                     elif event_type == "reasoning_delta":
                         r_delta = str(event.get("delta") or "")
                         if r_delta:
@@ -769,7 +779,14 @@ class CoachAgentLoop:
                             if turn_reasoning_started_at is None:
                                 turn_reasoning_started_at = now_ts
                             turn_reasoning_ended_at = now_ts
-                            _append_turn_reasoning(
+                            if not step_emitted_reasoning_activity:
+                                step_emitted_reasoning_activity = True
+                                yield {
+                                    "type": "provider_activity",
+                                    "phase": "model_reasoning",
+                                    "step": index,
+                                }
+                            emitted_delta = _append_turn_reasoning(
                                 r_delta,
                                 separate=(not step_saw_reasoning_delta and bool(turn_reasoning_chunks)),
                             )
@@ -778,11 +795,13 @@ class CoachAgentLoop:
                                 0,
                                 int((turn_reasoning_ended_at - turn_reasoning_started_at) * 1000),
                             )
-                            yield {
-                                "type": "reasoning_delta",
-                                "delta": r_delta,
-                                "duration_ms": running_ms,
-                            }
+                            if emitted_delta:
+                                yield {
+                                    "type": "reasoning_delta",
+                                    "delta": emitted_delta,
+                                    "duration_ms": running_ms,
+                                    "step": index,
+                                }
                     elif event_type == "final":
                         assistant_text = str(event.get("content") or assistant_text)
                         tool_calls = list(
@@ -796,13 +815,39 @@ class CoachAgentLoop:
                             stream_provider_reasoning = {
                                 str(k): v for k, v in raw_reasoning.items()
                             }
-                        if not step_saw_reasoning_delta:
-                            step_r_text = event.get("reasoning_text")
-                            if isinstance(step_r_text, str) and step_r_text.strip():
-                                _append_turn_reasoning(step_r_text.strip(), separate=True)
                         step_r_ms = event.get("reasoning_duration_ms")
                         if isinstance(step_r_ms, int) and not isinstance(step_r_ms, bool) and step_r_ms >= 0:
                             turn_reasoning_duration_ms_accum += step_r_ms
+                        if not step_saw_reasoning_delta:
+                            step_r_text = event.get("reasoning_text")
+                            if isinstance(step_r_text, str) and step_r_text.strip():
+                                now_ts = time.perf_counter()
+                                if turn_reasoning_started_at is None:
+                                    turn_reasoning_started_at = now_ts
+                                turn_reasoning_ended_at = now_ts
+                                emitted_delta = _append_turn_reasoning(
+                                    step_r_text.strip(),
+                                    separate=bool(turn_reasoning_chunks),
+                                )
+                                step_saw_reasoning_delta = True
+                                if emitted_delta:
+                                    if not step_emitted_reasoning_activity:
+                                        step_emitted_reasoning_activity = True
+                                        yield {
+                                            "type": "provider_activity",
+                                            "phase": "model_reasoning",
+                                            "step": index,
+                                        }
+                                    wall_ms = max(
+                                        0,
+                                        int((turn_reasoning_ended_at - turn_reasoning_started_at) * 1000),
+                                    )
+                                    yield {
+                                        "type": "reasoning_delta",
+                                        "delta": emitted_delta,
+                                        "duration_ms": max(wall_ms, turn_reasoning_duration_ms_accum),
+                                        "step": index,
+                                    }
                         provider_final_received = True
                     else:
                         yield event
@@ -1024,15 +1069,18 @@ class CoachAgentLoop:
                 return
             last_tool_calls_signature = tool_calls_signature
 
-            finalize_payload, finalize_arguments, tool_events = await self._invoke_tool_batch(
+            batch_outcome: dict[str, Any] = {"finalize_payload": None, "finalize_arguments": None}
+            async for tool_event in self._stream_tool_batch(
                 tool_calls,
                 history,
                 step,
                 truncated=is_truncated_stop(stream_stop_reason),
                 cancel_event=cancel_event,
-            )
-            for tool_event in tool_events:
+                outcome=batch_outcome,
+            ):
                 yield tool_event
+            finalize_payload = cast("dict[str, Any] | None", batch_outcome["finalize_payload"])
+            finalize_arguments = batch_outcome["finalize_arguments"]
 
             if finalize_payload is not None:
                 finalize_data = _normalize_coach_finalize_payload(
@@ -1296,7 +1344,7 @@ class CoachAgentLoop:
             )
         return tool_id, tool_name, arguments, tool_result
 
-    async def _invoke_tool_batch(
+    async def _stream_tool_batch(
         self,
         tool_calls: list[dict[str, Any]],
         history: list[dict[str, Any]],
@@ -1304,8 +1352,8 @@ class CoachAgentLoop:
         *,
         truncated: bool,
         cancel_event: asyncio.Event | None = None,
-    ) -> tuple[dict[str, Any] | None, Any, list[dict[str, Any]]]:
-        events: list[dict[str, Any]] = []
+        outcome: dict[str, Any] | None = None,
+    ) -> AsyncIterator[dict[str, Any]]:
         if tool_calls and not truncated:
             # A boundary in its own right: an interjection typed while the
             # model chose these calls is read before any of them runs — the
@@ -1325,109 +1373,134 @@ class CoachAgentLoop:
                         "skipped": True,
                         "detail": "Skipped because the learner sent a steering message.",
                     }
-                    events.append(
-                        {"type": "tool_call", "id": skipped_id, "name": skipped_name, "arguments": call.get("arguments")}
-                    )
-                    events.append(
-                        {
-                            "type": "tool_result",
-                            "id": skipped_id,
-                            "name": skipped_name,
-                            "ok": False,
-                            "result": skipped_result,
-                        }
-                    )
+                    yield {
+                        "type": "tool_call",
+                        "id": skipped_id,
+                        "name": skipped_name,
+                        "arguments": call.get("arguments"),
+                        "step": step.index,
+                    }
+                    yield {
+                        "type": "tool_result",
+                        "id": skipped_id,
+                        "name": skipped_name,
+                        "ok": False,
+                        "result": skipped_result,
+                        "step": step.index,
+                    }
                     history.append(_tool_message(skipped_id, skipped_name, skipped_result))
                 append_steering_messages(history, steered)
-                return None, None, events
+                return
         if truncated and tool_calls:
             for call in tool_calls:
                 tool_name = str(call.get("name") or "")
                 tool_id = str(call.get("id") or tool_name)
                 tool_result = truncated_tool_failure(tool_name)
-                events.append(
-                    {"type": "tool_call", "id": tool_id, "name": tool_name, "arguments": call.get("arguments")}
-                )
-                events.append(
-                    {
-                        "type": "tool_result",
-                        "id": tool_id,
-                        "name": tool_name,
-                        "ok": False,
-                        "result": tool_result,
-                    }
-                )
+                yield {
+                    "type": "tool_call",
+                    "id": tool_id,
+                    "name": tool_name,
+                    "arguments": call.get("arguments"),
+                    "step": step.index,
+                }
+                yield {
+                    "type": "tool_result",
+                    "id": tool_id,
+                    "name": tool_name,
+                    "ok": False,
+                    "result": tool_result,
+                    "step": step.index,
+                }
                 step.tool_results.append({"id": tool_id, "name": tool_name, "result": tool_result})
                 history.append(_tool_message(tool_id, tool_name, tool_result))
-            return None, None, events
+            return
 
         parallel = tools_are_read_only(tool_calls) and len(tool_calls) > 1
         if parallel:
             for call in tool_calls:
                 tool_name = str(call.get("name") or "")
                 tool_id = str(call.get("id") or tool_name)
-                events.append(
-                    {
-                        "type": "tool_call",
-                        "id": tool_id,
-                        "name": tool_name,
-                        "arguments": call.get("arguments"),
-                    }
-                )
-            invoked = await asyncio.gather(
-                *[self._invoke_one_tool(call, cancel_event) for call in tool_calls]
-            )
-            for tool_id, tool_name, arguments, tool_result in invoked:
-                llm_content, ui_details = split_tool_result_channels(tool_name, tool_result)
-                events.append(
-                    {
+                yield {
+                    "type": "tool_call",
+                    "id": tool_id,
+                    "name": tool_name,
+                    "arguments": call.get("arguments"),
+                    "step": step.index,
+                }
+
+            async def _run_indexed(
+                pos: int, call: dict[str, Any]
+            ) -> tuple[int, str, str, Any, dict[str, Any]]:
+                tid, tname, targs, tres = await self._invoke_one_tool(call, cancel_event)
+                return pos, tid, tname, targs, tres
+
+            tasks = [
+                asyncio.create_task(_run_indexed(pos, call))
+                for pos, call in enumerate(tool_calls)
+            ]
+            ordered_results: list[tuple[str, str, Any, Any, dict[str, Any]] | None] = [
+                None
+            ] * len(tool_calls)
+            try:
+                for completed_fut in asyncio.as_completed(tasks):
+                    pos, tool_id, tool_name, arguments, tool_result = await completed_fut
+                    llm_content, ui_details = split_tool_result_channels(tool_name, tool_result)
+                    ordered_results[pos] = (tool_id, tool_name, arguments, llm_content, ui_details)
+                    yield {
                         "type": "tool_result",
                         "id": tool_id,
                         "name": tool_name,
                         "ok": bool(ui_details.get("ok")) if isinstance(ui_details, dict) else True,
                         "result": ui_details,
+                        "step": step.index,
                     }
-                )
+            except BaseException:
+                for task in tasks:
+                    if not task.done():
+                        task.cancel()
+                await asyncio.gather(*tasks, return_exceptions=True)
+                raise
+            for entry in ordered_results:
+                if entry is None:
+                    continue
+                tool_id, tool_name, arguments, llm_content, ui_details = entry
                 step.tool_results.append(
                     {"id": tool_id, "name": tool_name, "arguments": arguments, "result": ui_details}
                 )
                 history.append(_tool_message(tool_id, tool_name, llm_content))
-            return None, None, events
+            return
 
-        finalize_payload: dict[str, Any] | None = None
-        finalize_arguments: Any = None
         for call_idx, call in enumerate(tool_calls):
             tool_name = str(call.get("name") or "")
             tool_id = str(call.get("id") or tool_name)
             arguments = call.get("arguments")
-            events.append(
-                {
-                    "type": "tool_call",
-                    "id": tool_id,
-                    "name": tool_name,
-                    "arguments": arguments,
-                }
-            )
+            yield {
+                "type": "tool_call",
+                "id": tool_id,
+                "name": tool_name,
+                "arguments": arguments,
+                "step": step.index,
+            }
             _tool_id, _tool_name, _arguments, tool_result = await self._invoke_one_tool(
                 call, cancel_event
             )
             llm_content, ui_details = split_tool_result_channels(tool_name, tool_result)
-            events.append(
-                {
-                    "type": "tool_result",
-                    "id": tool_id,
-                    "name": tool_name,
-                    "ok": bool(ui_details.get("ok")) if isinstance(ui_details, dict) else True,
-                    "result": ui_details,
-                }
-            )
+            yield {
+                "type": "tool_result",
+                "id": tool_id,
+                "name": tool_name,
+                "ok": bool(ui_details.get("ok")) if isinstance(ui_details, dict) else True,
+                "result": ui_details,
+                "step": step.index,
+            }
             step.tool_results.append(
                 {"id": tool_id, "name": tool_name, "arguments": arguments, "result": ui_details}
             )
             history.append(_tool_message(tool_id, tool_name, llm_content))
             if tool_name == "coach_finalize" and isinstance(ui_details, dict) and ui_details.get("final"):
-                finalize_payload = ui_details
-                finalize_arguments = arguments
+                if outcome is not None:
+                    outcome["finalize_payload"] = ui_details
+                    outcome["finalize_arguments"] = arguments
                 for skipped in tool_calls[call_idx + 1 :]:
                     skipped_name = str(skipped.get("name") or "")
                     skipped_id = str(skipped.get("id") or skipped_name)
@@ -1448,15 +1521,14 @@ class CoachAgentLoop:
                         "skipped": True,
                         "detail": "Skipped because the learner sent a steering message.",
                     }
-                    events.append(
-                        {
-                            "type": "tool_result",
-                            "id": skipped_id,
-                            "name": skipped_name,
-                            "ok": False,
-                            "result": skipped_result,
-                        }
-                    )
+                    yield {
+                        "type": "tool_result",
+                        "id": skipped_id,
+                        "name": skipped_name,
+                        "ok": False,
+                        "result": skipped_result,
+                        "step": step.index,
+                    }
                     step.tool_results.append(
                         {
                             "id": skipped_id,
@@ -1468,7 +1540,32 @@ class CoachAgentLoop:
                     history.append(_tool_message(skipped_id, skipped_name, skipped_result))
                 append_steering_messages(history, mid_steered)
                 break
-        return finalize_payload, finalize_arguments, events
+
+    async def _invoke_tool_batch(
+        self,
+        tool_calls: list[dict[str, Any]],
+        history: list[dict[str, Any]],
+        step: AgentStep,
+        *,
+        truncated: bool,
+        cancel_event: asyncio.Event | None = None,
+    ) -> tuple[dict[str, Any] | None, Any, list[dict[str, Any]]]:
+        events: list[dict[str, Any]] = []
+        outcome: dict[str, Any] = {"finalize_payload": None, "finalize_arguments": None}
+        async for tool_event in self._stream_tool_batch(
+            tool_calls,
+            history,
+            step,
+            truncated=truncated,
+            cancel_event=cancel_event,
+            outcome=outcome,
+        ):
+            events.append(tool_event)
+        return (
+            cast("dict[str, Any] | None", outcome["finalize_payload"]),
+            outcome["finalize_arguments"],
+            events,
+        )
 
 def _assistant_message(
     content: str,

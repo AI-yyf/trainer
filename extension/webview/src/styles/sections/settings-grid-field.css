@@ -33,7 +33,7 @@
   color: var(--fg-0);
 }
 
-.settings-field input,
+.settings-field input:not([type="range"]),
 .settings-field select,
 .settings-field textarea {
   min-height: 30px;
@@ -50,13 +50,13 @@
   font-family: inherit;
 }
 
-.settings-field input:hover,
+.settings-field input:not([type="range"]):hover,
 .settings-field select:hover,
 .settings-field textarea:hover {
   border-color: color-mix(in srgb, var(--line) 82%, transparent);
 }
 
-.settings-field input:focus,
+.settings-field input:not([type="range"]):focus,
 .settings-field select:focus,
 .settings-field textarea:focus {
   /* Settings focus language: one inset ring everywhere. */
@@ -64,7 +64,7 @@
   outline-offset: -1px;
 }
 
-.settings-field input::placeholder,
+.settings-field input:not([type="range"])::placeholder,
 .settings-field textarea::placeholder {
   color: var(--fg-muted);
 }

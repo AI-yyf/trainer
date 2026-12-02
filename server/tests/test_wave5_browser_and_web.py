@@ -12,6 +12,12 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from fastapi.testclient import TestClient
+
+from app.core.config import AppSettings
+from app.main import create_app
+from app.network_fetch import ControlledFetchError, ControlledFetchResponse
+from app.resources import browser_fetch
 from app.resources.browser_fetch import (
     BrowserFetchResult,
     BrowserRelayHub,
@@ -21,12 +27,6 @@ from app.resources.browser_fetch import (
     fetch_page_via_browser,
     get_browser_relay_hub,
 )
-from fastapi.testclient import TestClient
-
-from app.core.config import AppSettings
-from app.main import create_app
-from app.network_fetch import ControlledFetchError, ControlledFetchResponse
-from app.resources import browser_fetch
 from app.resources.web_research import WebSearchClient
 
 

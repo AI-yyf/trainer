@@ -9,7 +9,6 @@ background reference recording backed by SQLite.
 from __future__ import annotations
 
 import base64
-import ipaddress
 import json
 import logging
 import os
@@ -25,14 +24,16 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
-import httpx
-
 from ..db.sqlite import open_sqlite_connection
 from ..network_fetch import (
     ControlledFetchError,
     ControlledFetchResponse,
-    _is_non_public_address,
     fetch_url,
+)
+from .browser_fetch import (
+    auth_gate_hint,
+    fetch_page_via_browser,
+    search_web_via_browser,
 )
 
 logger = logging.getLogger(__name__)
@@ -147,8 +148,113 @@ def _evidence_summary(content: str, *, source: str = "", title: str = "") -> str
     return text[:160]
 
 
+_ESCALATABLE_FETCH_ERROR_CODES = frozenset(
+    {
+        "timeout",
+        "connection_failed",
+        "request_failed",
+        "tls_failed",
+        "proxy_connect_failed",
+    }
+)
+_ESCALATABLE_HTTP_STATUSES = frozenset({401, 403, 429})
+_JS_SHELL_MARKERS = (
+    "<noscript",
+    "enable javascript",
+    "javascript is required",
+    "javascript must be enabled",
+    "please enable js",
+    "just a moment",
+    "checking your browser",
+    "cf-browser-verification",
+    'id="root"',
+    "id='root'",
+    'id="app"',
+    "id='app'",
+    'id="__next"',
+    "__next_data__",
+    "window.__initial_state__",
+)
+
+
+def _should_escalate_fetch_error(exc: ControlledFetchError) -> bool:
+    if exc.code in _ESCALATABLE_FETCH_ERROR_CODES:
+        return True
+    if exc.code == "http_status":
+        if exc.status_code in _ESCALATABLE_HTTP_STATUSES:
+            return True
+        detail = str(exc.detail or "")
+        return any(f"HTTP {code}" in detail for code in _ESCALATABLE_HTTP_STATUSES)
+    return False
+
+
+def _looks_like_js_spa_shell(html: str, extracted_text: str) -> bool:
+    cleaned = extracted_text.strip()
+    if len(cleaned) >= 200:
+        return False
+    raw = html.strip()
+    if not raw:
+        return True
+    if not cleaned:
+        return True
+    lowered = raw.lower()
+    if any(marker in lowered for marker in _JS_SHELL_MARKERS):
+        return True
+    if len(raw) > 1200 and "<script" in lowered:
+        return True
+    return False
+
+
+def _extract_html_title(html: str) -> str:
+    match = re.search(r"<title\b[^>]*>(.*?)</title>", html, flags=re.DOTALL | re.IGNORECASE)
+    if not match:
+        return ""
+    return unescape(re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", match.group(1)))).strip()[:500]
+
+
+def _normalize_arxiv_id(raw: str) -> str:
+    text = str(raw or "").strip()
+    if not text:
+        return ""
+    match = re.search(r"arxiv\.org/(?:abs|pdf)/([a-z\-]+/\d{7}|\d{4}\.\d{4,5})(?:v\d+)?", text, re.IGNORECASE)
+    if match:
+        return match.group(1).lower()
+    match = re.match(r"^(?:arxiv:)?([a-z\-]+/\d{7}|\d{4}\.\d{4,5})(?:v\d+)?$", text, re.IGNORECASE)
+    if match:
+        return match.group(1).lower()
+    return ""
+
+
+def _normalize_doi(raw: str) -> str:
+    text = str(raw or "").strip().lower()
+    for prefix in ("https://doi.org/", "http://doi.org/", "http://dx.doi.org/", "https://dx.doi.org/", "doi:"):
+        if text.startswith(prefix):
+            text = text[len(prefix) :]
+    return text.strip()
+
+
+def _normalize_paper_title_key(title: str) -> str:
+    return "".join(re.findall(r"[a-z0-9]+", str(title or "").lower()))
+
+
+def _reconstruct_openalex_abstract(inverted_index: object) -> str:
+    if not isinstance(inverted_index, dict) or not inverted_index:
+        return ""
+    positioned: list[tuple[int, str]] = []
+    for word, positions in inverted_index.items():
+        if not isinstance(word, str) or not isinstance(positions, list):
+            continue
+        for pos in positions:
+            if isinstance(pos, int) and pos >= 0:
+                positioned.append((pos, word))
+    if not positioned:
+        return ""
+    positioned.sort(key=lambda item: item[0])
+    return " ".join(word for _pos, word in positioned).strip()
+
+
 class WebSearchClient:
-    """Controlled web search and page-excerpt client (no API key required)."""
+    """Controlled web search, academic paper search, and page-excerpt client."""
 
     def __init__(
         self,
@@ -166,7 +272,7 @@ class WebSearchClient:
         )
 
     def search(self, query: str, limit: int = 5) -> list[dict[str, Any]]:
-        """Perform a web search and return structured results."""
+        """Perform a web search and return structured results (HTTP cascade -> Browser fallback)."""
         if not self.network_enabled or not query or not query.strip():
             return []
 
@@ -208,9 +314,48 @@ class WebSearchClient:
                 except Exception as exc:
                     logger.debug("Fallback web search provider failed: %s", exc)
 
+        try:
+            browser_results = self._apply_site_constraint(
+                search_web_via_browser(cleaned, limit=limit, timeout_seconds=float(self.timeout)),
+                cleaned,
+            )
+            if browser_results:
+                return browser_results[:limit]
+        except Exception as exc:
+            logger.debug("Browser search fallback failed for %r: %s", query, exc)
+
         if failures:
             raise failures[-1]
         return []
+
+    def search_papers(self, query: str, limit: int = 5) -> list[dict[str, Any]]:
+        """Search academic literature via arXiv + OpenAlex + graceful Semantic Scholar fallback."""
+        if not self.network_enabled or not query or not query.strip():
+            return []
+        cleaned = " ".join(query.split()).strip()
+        target_limit = max(1, min(int(limit), 12))
+        per_source = max(target_limit, 6)
+
+        collected: list[dict[str, Any]] = []
+        for provider in (self._search_arxiv_papers, self._search_openalex_papers):
+            try:
+                collected.extend(provider(cleaned, limit=per_source))
+            except Exception as exc:
+                logger.debug("Academic paper provider %s failed: %s", provider.__name__, exc)
+
+        deduped = self._dedupe_papers(collected)
+        if len(deduped) < target_limit:
+            try:
+                s2_papers = self._search_semantic_scholar_papers(cleaned, limit=target_limit)
+                if s2_papers:
+                    deduped = self._dedupe_papers([*deduped, *s2_papers])
+            except Exception as exc:
+                logger.debug("Semantic Scholar fallback failed: %s", exc)
+
+        ranked: list[dict[str, Any]] = []
+        for idx, paper in enumerate(deduped[:target_limit], start=1):
+            ranked.append({**paper, "rank": idx})
+        return ranked
 
     def _fetch_text(
         self,
@@ -218,10 +363,13 @@ class WebSearchClient:
         *,
         accept: str = "text/html",
         accept_language: str | None = "en-US,en;q=0.9",
+        extra_headers: dict[str, str] | None = None,
     ) -> str:
         headers = {"User-Agent": self._user_agent, "Accept": accept}
         if accept_language:
             headers["Accept-Language"] = accept_language
+        if extra_headers:
+            headers.update(extra_headers)
         response = fetch_url(
             url,
             network_enabled=self.network_enabled,
@@ -291,6 +439,43 @@ class WebSearchClient:
         return results
 
     def _search_brave(self, query: str, limit: int) -> list[dict[str, Any]]:
+        api_key = str(os.getenv("BRAVE_SEARCH_API_KEY", "") or "").strip()
+        if api_key:
+            try:
+                raw = self._fetch_text(
+                    f"https://api.search.brave.com/res/v1/web/search?q={urllib.parse.quote_plus(query)}"
+                    f"&count={max(1, min(limit, 10))}",
+                    accept="application/json",
+                    extra_headers={"X-Subscription-Token": api_key},
+                )
+                payload = json.loads(raw or "{}")
+                web_section = payload.get("web") if isinstance(payload, dict) else None
+                items = web_section.get("results") if isinstance(web_section, dict) else None
+                if isinstance(items, list):
+                    api_results: list[dict[str, Any]] = []
+                    for entry in items:
+                        if not isinstance(entry, dict):
+                            continue
+                        title = " ".join(str(entry.get("title") or "").split()).strip()
+                        url = str(entry.get("url") or "").strip()
+                        snippet = " ".join(str(entry.get("description") or "").split()).strip()
+                        if not title or not url.startswith(("http://", "https://")):
+                            continue
+                        item: dict[str, Any] = {
+                            "title": title,
+                            "url": url,
+                            "source": self._extract_domain(url),
+                            "rank": len(api_results) + 1,
+                        }
+                        if snippet:
+                            item["snippet"] = snippet[:320]
+                        api_results.append(item)
+                        if len(api_results) >= limit:
+                            break
+                    if api_results:
+                        return api_results
+            except Exception as exc:
+                logger.debug("Brave API search failed, falling back to HTML: %s", exc)
         html = self._fetch_text(
             f"https://search.brave.com/search?q={urllib.parse.quote_plus(query)}&source=web"
         )
@@ -311,29 +496,57 @@ class WebSearchClient:
         )
         return self._parse_bing_results(html, limit)
 
+    def _decode_duckduckgo_redirect(self, href: str) -> str:
+        url = unescape(href).strip()
+        if url.startswith("//"):
+            url = "https:" + url
+        elif url.startswith("/"):
+            url = "https://duckduckgo.com" + url
+        try:
+            parsed = urllib.parse.urlparse(url)
+            if "duckduckgo.com" in parsed.netloc.lower() and parsed.path.startswith("/l/"):
+                uddg = urllib.parse.parse_qs(parsed.query).get("uddg", [""])[0]
+                if uddg.startswith(("http://", "https://")):
+                    return uddg
+        except ValueError:
+            pass
+        return url
+
     def _parse_duckduckgo_results(self, html: str, limit: int) -> list[dict[str, Any]]:
         results: list[dict[str, Any]] = []
         blocks = re.findall(
-            r'<a[^>]*class="result-link"[^>]*href="([^"]*)"[^>]*>(.*?)</a>',
+            r'<a[^>]*class="[^"]*\b(?:result-link|result__a)\b[^"]*"[^>]*href="([^"]*)"[^>]*>(.*?)</a>',
             html,
             re.DOTALL | re.IGNORECASE,
         )
-        for i, (href, title_html) in enumerate(blocks[:limit]):
-            title = re.sub(r"<[^>]+>", "", title_html).strip()
+        if not blocks:
+            blocks = re.findall(
+                r'<a[^>]*href="([^"]*)"[^>]*class="[^"]*\b(?:result-link|result__a)\b[^"]*"[^>]*>(.*?)</a>',
+                html,
+                re.DOTALL | re.IGNORECASE,
+            )
+        snippets = [
+            unescape(re.sub(r"<[^>]+>", " ", raw_snip)).strip()
+            for raw_snip in re.findall(
+                r'<a[^>]*class="[^"]*\bresult__snippet\b[^"]*"[^>]*>(.*?)</a>',
+                html,
+                re.DOTALL | re.IGNORECASE,
+            )
+        ]
+        for i, (raw_href, title_html) in enumerate(blocks[:limit]):
+            title = unescape(re.sub(r"<[^>]+>", "", title_html)).strip()
+            href = self._decode_duckduckgo_redirect(raw_href)
             if not title or not href:
                 continue
-            if href.startswith("//"):
-                href = "https:" + href
-            elif href.startswith("/"):
-                href = "https://duckduckgo.com" + href
-            results.append(
-                {
-                    "title": title,
-                    "url": href,
-                    "source": self._extract_domain(href),
-                    "rank": i + 1,
-                }
-            )
+            entry: dict[str, Any] = {
+                "title": title,
+                "url": href,
+                "source": self._extract_domain(href),
+                "rank": len(results) + 1,
+            }
+            if i < len(snippets) and snippets[i]:
+                entry["snippet"] = re.sub(r"\s+", " ", snippets[i]).strip()[:320]
+            results.append(entry)
         return results
 
     def _parse_brave_results(self, html: str, limit: int) -> list[dict[str, Any]]:
@@ -427,30 +640,117 @@ class WebSearchClient:
             )
         ]
 
-    def fetch_page(self, url: str, max_length: int = 2000) -> dict[str, str]:
-        """Fetch page text together with verified source provenance."""
+    def fetch_page_excerpt(self, url: str, max_length: int = 4000) -> dict[str, Any]:
+        """Fetch page excerpt via Tier-1 HTTP with automatic browser fallback on blocks or JS shells."""
         if not self.network_enabled:
             raise ControlledFetchError(
                 "network_disabled",
                 "Network source acquisition is disabled by Trainer configuration.",
             )
-        response = fetch_url(
-            url,
-            network_enabled=True,
-            timeout_seconds=self.timeout,
-            max_response_bytes=self.max_response_bytes,
-            headers={
-                "User-Agent": self._user_agent,
-                "Accept": "text/html,application/xhtml+xml",
-            },
+        try:
+            response = fetch_url(
+                url,
+                network_enabled=True,
+                timeout_seconds=self.timeout,
+                max_response_bytes=self.max_response_bytes,
+                headers={
+                    "User-Agent": self._user_agent,
+                    "Accept": "text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.1",
+                },
+            )
+        except ControlledFetchError as exc:
+            if not _should_escalate_fetch_error(exc):
+                raise
+            browser_res = fetch_page_via_browser(url, timeout_seconds=float(self.timeout))
+            if browser_res.ok:
+                return {
+                    "content": browser_res.text[:max_length],
+                    "title": browser_res.title,
+                    "final_url": browser_res.final_url or url,
+                    "fetched_at": browser_res.fetched_at,
+                    "content_type": "text/html",
+                    "via": browser_res.via,
+                    "auth_gate": "",
+                    "auth_hint": "",
+                }
+            if browser_res.auth_gate:
+                return {
+                    "content": browser_res.text[:max_length],
+                    "title": browser_res.title,
+                    "final_url": browser_res.final_url or url,
+                    "fetched_at": browser_res.fetched_at,
+                    "content_type": "text/html",
+                    "via": browser_res.via,
+                    "auth_gate": browser_res.auth_gate,
+                    "auth_hint": auth_gate_hint(browser_res.auth_gate),
+                }
+            raise
+
+        raw_text = response.body.decode("utf-8", errors="replace")
+        content_type = response.content_type or ""
+        is_html = "html" in content_type.lower() or "<html" in raw_text[:1024].lower()
+        title = _extract_html_title(raw_text) if is_html else ""
+        extracted = (
+            self._extract_text_from_html(raw_text, max_length)
+            if is_html
+            else raw_text.strip()[:max_length]
         )
-        html = response.body.decode("utf-8", errors="replace")
+
+        if is_html and _looks_like_js_spa_shell(raw_text, extracted):
+            browser_res = fetch_page_via_browser(
+                response.final_url or url,
+                timeout_seconds=float(self.timeout),
+            )
+            if browser_res.ok and browser_res.text.strip():
+                return {
+                    "content": browser_res.text[:max_length],
+                    "title": browser_res.title or title,
+                    "final_url": browser_res.final_url or response.final_url,
+                    "fetched_at": browser_res.fetched_at or response.fetched_at,
+                    "content_type": content_type or "text/html",
+                    "via": browser_res.via,
+                    "auth_gate": "",
+                    "auth_hint": "",
+                }
+            if browser_res.auth_gate:
+                return {
+                    "content": browser_res.text[:max_length] or extracted,
+                    "title": browser_res.title or title,
+                    "final_url": browser_res.final_url or response.final_url,
+                    "fetched_at": browser_res.fetched_at or response.fetched_at,
+                    "content_type": content_type or "text/html",
+                    "via": browser_res.via,
+                    "auth_gate": browser_res.auth_gate,
+                    "auth_hint": auth_gate_hint(browser_res.auth_gate),
+                }
+
         return {
-            "content": self._extract_text_from_html(html, max_length),
+            "content": extracted,
+            "title": title,
             "final_url": response.final_url,
             "fetched_at": response.fetched_at,
-            "content_type": response.content_type,
+            "content_type": content_type,
+            "via": "http",
+            "auth_gate": "",
+            "auth_hint": "",
         }
+
+    def fetch_page(self, url: str, max_length: int = 2000) -> dict[str, str]:
+        """Fetch page text together with verified source provenance."""
+        excerpt = self.fetch_page_excerpt(url, max_length=max_length)
+        result: dict[str, str] = {
+            "content": str(excerpt.get("content") or ""),
+            "final_url": str(excerpt.get("final_url") or url),
+            "fetched_at": str(excerpt.get("fetched_at") or ""),
+            "content_type": str(excerpt.get("content_type") or ""),
+            "via": str(excerpt.get("via") or "http"),
+        }
+        if excerpt.get("title"):
+            result["title"] = str(excerpt["title"])
+        if excerpt.get("auth_gate"):
+            result["auth_gate"] = str(excerpt["auth_gate"])
+            result["auth_hint"] = str(excerpt.get("auth_hint") or "")
+        return result
 
     def fetch_page_content(self, url: str, max_length: int = 2000) -> str:
         try:
@@ -482,54 +782,14 @@ class WebSearchClient:
         *,
         headers: dict[str, str],
     ) -> ControlledFetchResponse:
-        """Fetch a public URL via ``fetch_url`` and only use ambient HTTP(S) proxy on transport failure."""
-        try:
-            return fetch_url(
-                url,
-                network_enabled=True,
-                timeout_seconds=self.timeout,
-                max_response_bytes=self.max_response_bytes,
-                headers=headers,
-            )
-        except ControlledFetchError as exc:
-            proxy_url = (
-                os.getenv("HTTPS_PROXY")
-                or os.getenv("https_proxy")
-                or os.getenv("HTTP_PROXY")
-                or os.getenv("http_proxy")
-                or ""
-            ).strip()
-            if not proxy_url or exc.code not in {
-                "network_unreachable",
-                "request_timeout",
-                "dns_resolution_failed",
-                "connection_failed",
-                "tls_error",
-            }:
-                raise
-            parsed = urllib.parse.urlsplit(url)
-            host = (parsed.hostname or "").strip().lower()
-            if parsed.scheme not in {"http", "https"} or not host or host in {"localhost", "127.0.0.1", "::1"}:
-                raise
-            try:
-                addr = ipaddress.ip_address(host)
-            except ValueError:
-                addr = None
-            if addr is not None and _is_non_public_address(addr):
-                raise
-            with httpx.Client(
-                proxy=proxy_url,
-                timeout=self.timeout,
-                follow_redirects=False,
-            ) as client:
-                response = client.get(url, headers=headers)
-            return ControlledFetchResponse(
-                body=response.content[: self.max_response_bytes],
-                final_url=str(response.url),
-                status=int(response.status_code),
-                headers={k.lower(): v for k, v in response.headers.items()},
-                fetched_at="",
-            )
+        """Fetch a public URL via the shared proxy-aware ``fetch_url`` transport."""
+        return fetch_url(
+            url,
+            network_enabled=True,
+            timeout_seconds=self.timeout,
+            max_response_bytes=self.max_response_bytes,
+            headers=headers,
+        )
 
     def _fetch_structured_endpoint(self, url: str, accept: str) -> str | None:
         response = self._fetch_public_with_optional_proxy(
@@ -575,13 +835,13 @@ class WebSearchClient:
                 break
         return results
 
-    def _search_arxiv(self, query: str, limit: int) -> list[dict[str, Any]]:
+    def _search_arxiv_papers(self, query: str, limit: int) -> list[dict[str, Any]]:
         cleaned = " ".join(query.split()).strip()
         if not cleaned:
             return []
         xml_text = self._fetch_structured_endpoint(
             f"https://export.arxiv.org/api/query?search_query=all:{urllib.parse.quote_plus(cleaned)}"
-            f"&start=0&max_results={max(1, min(limit, 8))}&sortBy=submittedDate&sortOrder=descending",
+            f"&start=0&max_results={max(1, min(limit, 12))}&sortBy=relevance&sortOrder=descending",
             "application/atom+xml,application/xml",
         )
         if xml_text is None:
@@ -590,26 +850,298 @@ class WebSearchClient:
             root = ET.fromstring(xml_text)
         except ET.ParseError:
             return []
-        ns = {"atom": "http://www.w3.org/2005/Atom"}
+        ns = {
+            "atom": "http://www.w3.org/2005/Atom",
+            "arxiv": "http://arxiv.org/schemas/atom",
+        }
         results: list[dict[str, Any]] = []
         for entry in root.findall("atom:entry", ns):
             title = " ".join((entry.findtext("atom:title", default="", namespaces=ns) or "").split()).strip()
             entry_id = str(entry.findtext("atom:id", default="", namespaces=ns) or "").strip()
+            if entry_id.startswith("http://arxiv.org/"):
+                entry_id = "https://arxiv.org/" + entry_id[len("http://arxiv.org/") :]
             summary = " ".join((entry.findtext("atom:summary", default="", namespaces=ns) or "").split()).strip()
             published = str(entry.findtext("atom:published", default="", namespaces=ns) or "").strip()[:10]
+            year = int(published[:4]) if len(published) >= 4 and published[:4].isdigit() else None
+            authors = [
+                " ".join((author.findtext("atom:name", default="", namespaces=ns) or "").split()).strip()
+                for author in entry.findall("atom:author", ns)
+            ]
+            authors = [name for name in authors if name][:12]
+            arxiv_id = _normalize_arxiv_id(entry_id)
+            doi = _normalize_doi(entry.findtext("arxiv:doi", default="", namespaces=ns) or "")
+            journal_ref = " ".join((entry.findtext("arxiv:journal_ref", default="", namespaces=ns) or "").split()).strip()
+            pdf_url = ""
+            for link_el in entry.findall("atom:link", ns):
+                href = str(link_el.attrib.get("href") or "").strip()
+                if str(link_el.attrib.get("title") or "").lower() == "pdf" or str(link_el.attrib.get("type") or "").lower() == "application/pdf":
+                    pdf_url = href
+                    break
+            if not pdf_url and arxiv_id:
+                pdf_url = f"https://arxiv.org/pdf/{arxiv_id}.pdf"
+            if pdf_url.startswith("http://arxiv.org/"):
+                pdf_url = "https://arxiv.org/" + pdf_url[len("http://arxiv.org/") :]
             if not title or not entry_id:
                 continue
+            paper: dict[str, Any] = {
+                "title": title,
+                "authors": authors,
+                "year": year,
+                "published": published,
+                "venue": journal_ref or "arXiv",
+                "abstract": summary[:1200],
+                "snippet": summary[:360],
+                "url": entry_id,
+                "pdf_url": pdf_url,
+                "source": "arxiv.org",
+                "rank": len(results) + 1,
+            }
+            if arxiv_id:
+                paper["arxiv_id"] = arxiv_id
+            if doi:
+                paper["doi"] = doi
+            results.append(paper)
+            if len(results) >= limit:
+                break
+        return results
+
+    def _search_openalex_papers(self, query: str, limit: int) -> list[dict[str, Any]]:
+        cleaned = " ".join(query.split()).strip()
+        if not cleaned:
+            return []
+        raw = self._fetch_structured_endpoint(
+            f"https://api.openalex.org/works?search={urllib.parse.quote_plus(cleaned)}"
+            f"&per-page={max(1, min(limit, 12))}",
+            "application/json",
+        )
+        if raw is None:
+            return []
+        try:
+            payload = json.loads(raw or "{}")
+        except ValueError:
+            return []
+        works = payload.get("results") if isinstance(payload, dict) else None
+        if not isinstance(works, list):
+            return []
+
+        results: list[dict[str, Any]] = []
+        for work in works:
+            if not isinstance(work, dict):
+                continue
+            title = " ".join(str(work.get("display_name") or work.get("title") or "").split()).strip()
+            if not title:
+                continue
+            authorships = work.get("authorships")
+            authors: list[str] = []
+            if isinstance(authorships, list):
+                for entry in authorships:
+                    if not isinstance(entry, dict):
+                        continue
+                    author_obj = entry.get("author")
+                    name = (
+                        " ".join(str(author_obj.get("display_name") or "").split()).strip()
+                        if isinstance(author_obj, dict)
+                        else ""
+                    )
+                    if name:
+                        authors.append(name)
+                    if len(authors) >= 12:
+                        break
+            raw_year = work.get("publication_year")
+            year = int(raw_year) if isinstance(raw_year, int) else None
+            raw_primary = work.get("primary_location")
+            primary_location: dict[str, Any] = raw_primary if isinstance(raw_primary, dict) else {}
+            raw_source = primary_location.get("source")
+            source_obj: dict[str, Any] = raw_source if isinstance(raw_source, dict) else {}
+            venue = " ".join(str(source_obj.get("display_name") or "").split()).strip()
+            doi = _normalize_doi(str(work.get("doi") or ""))
+            raw_open_access = work.get("open_access")
+            open_access: dict[str, Any] = raw_open_access if isinstance(raw_open_access, dict) else {}
+            landing_url = str(primary_location.get("landing_page_url") or "").strip()
+            oa_url = str(open_access.get("oa_url") or "").strip()
+            pdf_url = str(primary_location.get("pdf_url") or oa_url or "").strip()
+            url = landing_url or (f"https://doi.org/{doi}" if doi else str(work.get("id") or "").strip())
+            if url.startswith("http://arxiv.org/"):
+                url = "https://arxiv.org/" + url[len("http://arxiv.org/") :]
+            if pdf_url.startswith("http://arxiv.org/"):
+                pdf_url = "https://arxiv.org/" + pdf_url[len("http://arxiv.org/") :]
+            if not url.startswith(("http://", "https://")):
+                continue
+            arxiv_id = _normalize_arxiv_id(url) or _normalize_arxiv_id(pdf_url)
+            if not arxiv_id and doi.startswith("10.48550/arxiv."):
+                arxiv_id = _normalize_arxiv_id(doi[len("10.48550/arxiv.") :])
+            abstract = _reconstruct_openalex_abstract(work.get("abstract_inverted_index"))
+            paper: dict[str, Any] = {
+                "title": title,
+                "authors": authors,
+                "year": year,
+                "venue": venue or ("arXiv" if arxiv_id else ""),
+                "abstract": abstract[:1200],
+                "snippet": abstract[:360],
+                "url": url,
+                "pdf_url": pdf_url,
+                "source": "arxiv.org" if "arxiv.org" in url.lower() else "openalex.org",
+                "rank": len(results) + 1,
+            }
+            if arxiv_id:
+                paper["arxiv_id"] = arxiv_id
+            if doi:
+                paper["doi"] = doi
+            cited_by = work.get("cited_by_count")
+            if isinstance(cited_by, int):
+                paper["cited_by_count"] = cited_by
+            results.append(paper)
+            if len(results) >= limit:
+                break
+        return results
+
+    def _search_semantic_scholar_papers(self, query: str, limit: int) -> list[dict[str, Any]]:
+        cleaned = " ".join(query.split()).strip()
+        if not cleaned:
+            return []
+        fields = "title,authors,year,venue,abstract,url,externalIds,openAccessPdf"
+        raw = self._fetch_structured_endpoint(
+            f"https://api.semanticscholar.org/graph/v1/paper/search?query={urllib.parse.quote_plus(cleaned)}"
+            f"&limit={max(1, min(limit, 10))}&fields={fields}",
+            "application/json",
+        )
+        if raw is None:
+            return []
+        try:
+            payload = json.loads(raw or "{}")
+        except ValueError:
+            return []
+        data = payload.get("data") if isinstance(payload, dict) else None
+        if not isinstance(data, list):
+            return []
+
+        results: list[dict[str, Any]] = []
+        for item in data:
+            if not isinstance(item, dict):
+                continue
+            title = " ".join(str(item.get("title") or "").split()).strip()
+            if not title:
+                continue
+            raw_authors = item.get("authors")
+            authors = [
+                " ".join(str(a.get("name") or "").split()).strip()
+                for a in (raw_authors if isinstance(raw_authors, list) else [])
+                if isinstance(a, dict) and str(a.get("name") or "").strip()
+            ][:12]
+            raw_year = item.get("year")
+            year = int(raw_year) if isinstance(raw_year, int) else None
+            venue = " ".join(str(item.get("venue") or "").split()).strip()
+            abstract = " ".join(str(item.get("abstract") or "").split()).strip()
+            raw_ext_ids = item.get("externalIds")
+            ext_ids: dict[str, Any] = raw_ext_ids if isinstance(raw_ext_ids, dict) else {}
+            arxiv_id = _normalize_arxiv_id(str(ext_ids.get("ArXiv") or ""))
+            doi = _normalize_doi(str(ext_ids.get("DOI") or ""))
+            raw_oa_pdf = item.get("openAccessPdf")
+            oa_pdf: dict[str, Any] = raw_oa_pdf if isinstance(raw_oa_pdf, dict) else {}
+            pdf_url = str(oa_pdf.get("url") or "").strip()
+            if not pdf_url and arxiv_id:
+                pdf_url = f"https://arxiv.org/pdf/{arxiv_id}.pdf"
+            url = str(item.get("url") or "").strip()
+            if not url and arxiv_id:
+                url = f"https://arxiv.org/abs/{arxiv_id}"
+            elif not url and doi:
+                url = f"https://doi.org/{doi}"
+            if not url.startswith(("http://", "https://")):
+                continue
+            paper: dict[str, Any] = {
+                "title": title,
+                "authors": authors,
+                "year": year,
+                "venue": venue or ("arXiv" if arxiv_id else ""),
+                "abstract": abstract[:1200],
+                "snippet": abstract[:360],
+                "url": url,
+                "pdf_url": pdf_url,
+                "source": "semanticscholar.org",
+                "rank": len(results) + 1,
+            }
+            if arxiv_id:
+                paper["arxiv_id"] = arxiv_id
+            if doi:
+                paper["doi"] = doi
+            results.append(paper)
+            if len(results) >= limit:
+                break
+        return results
+
+    @staticmethod
+    def _dedupe_papers(papers: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        deduped: list[dict[str, Any]] = []
+        index_by_key: dict[str, int] = {}
+        for candidate in papers:
+            arxiv_id = _normalize_arxiv_id(
+                str(candidate.get("arxiv_id") or candidate.get("url") or candidate.get("pdf_url") or "")
+            )
+            doi = _normalize_doi(str(candidate.get("doi") or ""))
+            title_key = _normalize_paper_title_key(str(candidate.get("title") or ""))
+            keys: list[str] = []
+            if arxiv_id:
+                keys.append(f"arxiv:{arxiv_id}")
+            if doi:
+                keys.append(f"doi:{doi}")
+            if title_key:
+                keys.append(f"title:{title_key}")
+            if not keys:
+                continue
+
+            existing_idx: int | None = None
+            for key in keys:
+                if key in index_by_key:
+                    existing_idx = index_by_key[key]
+                    break
+
+            if existing_idx is None:
+                entry = dict(candidate)
+                if arxiv_id:
+                    entry["arxiv_id"] = arxiv_id
+                if doi:
+                    entry["doi"] = doi
+                pos = len(deduped)
+                deduped.append(entry)
+                for key in keys:
+                    index_by_key[key] = pos
+            else:
+                existing = deduped[existing_idx]
+                for key in keys:
+                    index_by_key[key] = existing_idx
+                if not existing.get("authors") and candidate.get("authors"):
+                    existing["authors"] = list(candidate["authors"])
+                if not existing.get("year") and candidate.get("year"):
+                    existing["year"] = candidate["year"]
+                if (not existing.get("venue") or existing.get("venue") == "arXiv") and candidate.get("venue"):
+                    existing["venue"] = candidate["venue"]
+                if len(str(candidate.get("abstract") or "")) > len(str(existing.get("abstract") or "")):
+                    existing["abstract"] = candidate["abstract"]
+                if len(str(candidate.get("snippet") or "")) > len(str(existing.get("snippet") or "")):
+                    existing["snippet"] = candidate["snippet"]
+                if not existing.get("pdf_url") and candidate.get("pdf_url"):
+                    existing["pdf_url"] = candidate["pdf_url"]
+                if arxiv_id and not existing.get("arxiv_id"):
+                    existing["arxiv_id"] = arxiv_id
+                if doi and not existing.get("doi"):
+                    existing["doi"] = doi
+                if "cited_by_count" not in existing and isinstance(candidate.get("cited_by_count"), int):
+                    existing["cited_by_count"] = candidate["cited_by_count"]
+        return deduped
+
+    def _search_arxiv(self, query: str, limit: int) -> list[dict[str, Any]]:
+        papers = self._search_arxiv_papers(query, limit=limit)
+        results: list[dict[str, Any]] = []
+        for paper in papers:
+            published = str(paper.get("published") or "")
+            title = str(paper.get("title") or "")
             results.append(
                 {
+                    **paper,
                     "title": f"{title} ({published})" if published else title,
-                    "url": entry_id,
-                    "source": "arxiv.org",
-                    "snippet": summary[:360],
                     "rank": len(results) + 1,
                 }
             )
-            if len(results) >= limit:
-                break
         return results
 
     def _search_github(self, query: str, limit: int) -> list[dict[str, Any]]:
