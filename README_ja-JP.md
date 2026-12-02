@@ -6,9 +6,9 @@
 
 **VS Code のサイドバーに住み着く、長期のコーディング＆学習コーチ。**
 
-**計画し、鍛え、検証し、セッションをまたいで記憶します — しかし、本番コードを代わりに書くことは決してありません。**
+**チャットで自由に教え、プロジェクトリポジトリを厳格に読み取り専用に保ち、実コードで検証して「独力での習得」だけを認定します。**
 
-**// 出力 ≠ 成長 // 検証 + 復習 = 成長**
+**// 実装通過 ≠ 独力習得 // 検証 + 復習 = 成長**
 
 [English](README.md) · [简体中文](README_zh-CN.md) · [Español](README_es-ES.md) · [Français](README_fr-FR.md) · [Deutsch](README_de-DE.md) · 日本語 · [한국어](README_ko-KR.md) · [Português](README_pt-BR.md)
 
@@ -54,7 +54,7 @@ LLM との会話は閉じた瞬間に蒸発し、動画は一方通行。火曜�
 - 実際のプロジェクトに根ざしたカード、理論ドリル、インライン演習であなたを**鍛えます**
 - 実際のコードで習得を**検証**します — 現在のファイルが証明しない限り、FastAPI について語っても習得とは認めません
 - セッション・プロジェクト・週をまたいであなたを**記憶**し、**FSRS** の忘却曲線に沿って復習をスケジューリングします
-- 本番コードをあなたの代わりに書くことは**決してありません** — あなたが書き、Trainer が教える。**ともに成長する**のです
+- リポジトリを代わりに書き換えることは**決してありません** — チャットでは原理も完全なコードも自由に教えつつ、`<ProjectRoot>` は厳格に読み取り専用に保ち、支援ありの通過と独力習得を明確に区別します
 
 **そして、この規律はコードの外へも広がります。** 同じ「まず検証」のループは、精読・原理講義・人文／語学学習も専用の検証パックと成長軸で支えます。
 
@@ -122,27 +122,30 @@ Trainer がライブモデル一覧を取得し、ストリーミング・ツー
 <p align="center"><img src="assets/feat-verify.png" alt="検証ゲート" width="720" /></p>
 
 - **独立したローカルサンドボックス**（`server/app/evaluator/service.py` — `EvaluatorService`）：一時ディレクトリへ対象ファイルをコピーして検査を実行し、リポジトリに `.pytest_cache` を残さず `acceptance_criteria` と `expected_symbols` を項目別に採点
+- **多教科 fail-closed 決定論的検証フック**（`server/app/evaluator/verifiers.py`, `hooks.py`）：`combine_verdict()` は決定論的フックに `SKIPPED` や `PENDING` が 1 つでも含まれる場合（明示的な人手採択がない限り）`PENDING` を維持し、不完全な検証を通過させません。コード以外にも数式導出（`FormulaStructureHook`）、論文・精読の引用参照（`CitationReferenceHook`）、文字数・語数範囲、禁止表現、段落構成、括弧・引用符の対応を検証
+- **単調増加アシスト記録**（`server/app/training/attempt_store.py`）：進行中の試行を再利用する際に `assistance_level` を単調マージ（`independent` → `hint` → `guided` → `demonstrated`）し、ヒントや手本付きの通過が静かに「独力習得」へ戻るのを防止
 - **VS Code Testing API 証明**（`extension/src/testing/`）：実際のテスト成否を `/training/verification/attest` へ報告 — 中断や不明結果を合格と偽装しません
 - **Remote-SSH 読み取り／検証プロキシ**：API キーやライブラリを外に出さずリモートホスト上で検証を実行
 
-### ② 長期記憶 + 単一統合 `<LibraryRoot>`
+### ② プロジェクト横断アイデンティティ・長期記憶 & 単一統合 `<LibraryRoot>`
 
-Trainer が覚えた学習履歴、収集資料、保存された講義ノートはすべて**1 つの `<LibraryRoot>` ディレクトリ**に統合され、あなたの開発リポジトリを 100% クリーンに保ちます（`git status` 汚染ゼロ）。
+Trainer が覚えた学習者像・記憶・収集資料・講義ノートはすべて**1 つの `<LibraryRoot>` ディレクトリ**に統合され、あなたの開発リポジトリを 100% クリーンに保ちます（`git status` 汚染ゼロ）。
 
 <p align="center"><img src="assets/feat-memory.png" alt="長期記憶と単一ルート LibraryRoot" width="720" /></p>
 
 ```text
 <LibraryRoot>/
+├── Identity/                 # SOUL.md SSOT + 読み取り専用 (0o444) USER.md / MEMORY.md / TEACHING.md 投影
 ├── Trainer Library/          # 直接開ける資料群 & 自動保存 Markdown 講義ノート
-│   ├── 講義ノート/            # `save_lecture_note` で出力（Finder / Explorer で即閲覧可能）
+│   ├── 講義ノート/            # `library_write(action="save_lecture_note")` で出力
 │   └── Papers/               # 取り込んだ PDF、Web 抜粋、リファレンスノート
 └── .trainer/
-    └── runtime/              # SQLite (`trainer.sqlite3`)、Qdrant ベクトル索引、チェックポイント、ログ
+    └── runtime/              # SQLite + FTS5 (`trainer.db`)、Qdrant ベクトル索引、チェックポイント、監査ログ
 ```
 
-- **2 層メモリ**：構造化 SQLite + セマンティック検索（`Qdrant` + ローカルフォールバック）を **`py-fsrs`** の忘却曲線でスケジューリング（`server/app/memory/review_scheduler.py`）
-- **実装集中中の割り込み抑止**：進行中の実装スレッドがある間は期限の復習通知を一時抑制
-- **ワークスペース間の厳格隔離（fail-closed）**：単一プロジェクトでの合格を全体習熟へ過大評価しません（`server/app/memory/transfer_skills.py`）
+- **人中心のクロスプロジェクト `IdentityService`（`SOUL.md` SSOT）**（`server/app/core/identity.py`）：`<LibraryRoot>/Identity/SOUL.md` を単一情報源として管理し、自動生成される読み取り専用（`0o444`）プロファイル（`USER.md`, `MEMORY.md`, `TEACHING.md`）を同期。プロジェクトや教科をまたいで同一人物を理解しつつ、各教科の習熟は独自の検証証拠でのみ認定
+- **`PersonalMemoryService`（FTS5 + `EventLedger` + 非ブロッキング抽出）**（`server/app/memory/personal_memory.py`）：学習の好み・思考習慣・修正指示を SQLite FTS5 に索引化し `EventLedger` で監査記録。ターン後の非ブロッキングフックで静かに記憶を抽出し、チャットには控えめな **記憶を更新しました** ピルのみを表示（ワンクリックで確認・取消、本文への定型文追加なし）
+- **間隔反復 & 実装集中の保護**：構造化 SQLite + セマンティック検索（`Qdrant` + ローカルフォールバック）を **`py-fsrs`** の忘却曲線でスケジューリング（`server/app/memory/review_scheduler.py`）。進行中の実装スレッド中は復習通知を抑止し、プロジェクト横断の転移スキルには複数ワークスペースの証拠を要求（`server/app/memory/transfer_skills.py`）
 
 ### ③ RethinkFun State-Flow トレーニングループ
 
@@ -156,18 +159,21 @@ Trainer の状態フロー型直観指導メソッドは、AI 技術系クリエ
   - **事実に基づく進捗照会（`inspect_learning_truth`）**：サーバー記録を直接参照し、内部 UUID や生 JSON を漏らさず回答（証拠 0 件なら正直に 0 と伝えます）
 - **5 フェーズ状態遷移マシン**（`LEARN → TRY → VERIFY → REFLECT → RETURN`、`server/app/training/handoff.py`）
 
-### ④ あなたが書き、コーチが導く
+### ④ 統一エージェントループ・ライブ思考ブロック & 読み取り専用 `<ProjectRoot>`
 
 コーチはファイル・診断結果・ワークスペース構成を読み取りますが、本番コードを書くのは常にあなたです（`server/app/workspace/authority.py` がソース書き換えを遮断）。
 
 <p align="center"><img src="assets/feat-youwrite.png" alt="あなたが書き、コーチが導く" width="720" /></p>
 
-- 適応ペース調整（`AffectService`、`server/app/affect/service.py`）が連続失敗を検知すると、簡潔なレスキューモードへ切り替えます
+- **単一統一 `_execute_turn_events` ループ & Pi スタイルハーネス**（`server/app/llm/agent_loop.py`, `harness.py`）：8 つの直交ツールプリミティブ（`project_read`, `project_verify`, `library_read`, `library_write`, `library_exec`, `web_fetch`, `learning_inspect`, `learning_action`）を統一ストリーミングループで実行。`build_static_coaching_prefix` を先頭バイトに固定して KV キャッシュを維持し、65%/35% Head+Tail 出力切り詰めとバッチ途中での `steering` 割り込みに対応
+- **ライブ折り畳み Thinking ブロック + 多段階ツールタイムライン**：`reasoning_delta` を落ち着いた折り畳み思考ブロックへリアルタイム描画（本文出力が始まると自動で折り畳まれ、永続化された `reasoning` パートが回答本文に漏れることはありません）し、ステップ状態やクリック可能なファイル／資料チップ付きのツールタイムラインを併設
+- **カーネルサンドボックス隔離 `library_exec`**：`<LibraryRoot>` 内のコマンド実行は OS カーネルサンドボックス（macOS `sandbox-exec` / Linux `bwrap`）下で fail-closed に実行され、`<ProjectRoot>` は厳格に読み取り専用を維持
 
-### ⑤ グラウンディングと説明品質の監視
+### ⑤ グラウンディング・圧縮の誠実性 & 実トークン計測
 
-- 決定論的な応答継続・リカバリガード（`coaching_recovery.py`、`coaching_replies.py`）が空ストリームや言語ずれを防止
-- 非ゲート型 5 次元スコアラーがコンテキスト結合・シンボル参照・答え丸投げ防止・因果明確性を継続観測
+- **厳格な圧縮の誠実性**（`server/app/llm/harness.py` の `structured_compaction_summary`）：長期セッションの圧縮時に成功ツール（`### Done`）と失敗／割り込みスキップ（`### Failed / Skipped`）を厳密に分離し、`### Cognitive State / Misconceptions` を保持することで、露出済みのつまずきや失敗を完了済みに偽装しません
+- **4 プロトコル実測 `ProviderUsage` コンテキストリング**：OpenAI Chat・OpenAI Responses・Anthropic Messages・Gemini の実測 `prompt_tokens` / `completion_tokens` / `cached_tokens` / `total_tokens` を入力欄のコンテキストリングとセッションスナップショットへ直接反映し、実際の占有率と KV キャッシュヒット数を表示
+- **決定論的な応答継続・リカバリガード**（`coaching_recovery.py`, `coaching_replies.py`）：空ストリーム・破損ツール応答・言語ずれ・プロバイダ障害を的確に捕捉し、無意味なスピナーを排除
 
 ---
 
@@ -177,10 +183,10 @@ Trainer の状態フロー型直観指導メソッドは、AI 技術系クリエ
 
 | サーフェス | 役割 | 内容 |
 |---|---|---|
-| **対話** (`coach`) | メイン作業面 | State-Flow ストリーミング応答、保存済み `.md` ノートバッジ、メッセージ単位のアクション、折り畳み可能な**インライン練習カード**（第 2 テキスト欄なし）、1 行学習ストリップ、`$` スキルパレット |
+| **対話** (`coach`) | メイン作業面 | State-Flow ストリーミング応答、ライブ折り畳み **Thinking** ブロック、多段階**ツールタイムライン**、控えめなインライン**記憶更新**ピル、実測 `ProviderUsage` **コンテキストリング**、モデルメニュー内 6 段階思考強度ピッカー、セッション履歴の**名前変更＆削除**、折り畳み可能な**インライン練習カード**（第 2 テキスト欄なし）、`$` スキルパレット |
 | **資料** (`resources`) | ライブラリ & リーダー | 単一 `<LibraryRoot>` フォルダツリー、高速ローカル検索、画像・KaTeX・Shiki・Mermaid 対応 VS Code Markdown プレビュー、PDF/DOCX/URL 取り込み、復元可能なゴミ箱 |
 | **学習ドロワー** (`plan` / `training` / `progress`) | 読み取り専用メモリ | 対話の上に重なるモーダルシート（入力中の下書きを保持）。**現在の目標**・**期限の練習**・**習得状況**（％表記なしの**統一 4 セグメント能力バー**）を 3 枚で提示 |
-| **設定** (`settings`) | 設定コンソール | 5 プロトコル接続 + **直接プロキシバイパス**、コーチ設定 & `$` スキル、**ワークスペース `<LibraryRoot>`** + Remote Companion、8 言語・オプトイン計測 |
+| **設定** (`settings`) | 設定コンソール | 5 プロトコル接続 + **直接プロキシバイパス** + **6 段階思考強度**（任意トークン予算対応）、コーチ設定 + `SOUL.md` アイデンティティ + 個人記憶 + `$` スキル、**ワークスペース `<LibraryRoot>`** + Remote Companion、8 言語・オプトイン計測 |
 
 *（既存の 6 内部ルート `coach` / `plan` / `resources` / `training` / `progress` / `settings` はディープリンクや状態復元の互換性のため維持されています。）*
 
@@ -226,7 +232,7 @@ Trainer の状態フロー型直観指導メソッドは、AI 技術系クリエ
 
 | 観点 | Vibe ツール | チャット IDE | 暗記カードアプリ | **Trainer** |
 |---|---|---|---|---|
-| コードを代筆する | ✅ | ✅ | ❌ | ❌（意図的な境界） |
+| リポジトリのファイルを変更する | ✅ | ✅ | ❌ | ❌（`<ProjectRoot>` 厳格読み取り専用） |
 | 実コードに対する検証 | ❌ | ❌ | ❌ | ✅ ローカルサンドボックス + Testing + Remote-SSH |
 | セッションをまたぐ記憶 | ⚠️ コンテキスト依存 | ⚠️ 要約 | ✅ | ✅ `<LibraryRoot>` 配下の SQLite + Qdrant |
 | Git リポジトリを汚さない | ⚠️ ファイル混入 | ⚠️ | n/a | ✅ 単一 `<LibraryRoot>`、リポ書き込みゼロ |
@@ -257,9 +263,9 @@ Trainer の状態フロー型直観指導メソッドは、AI 技術系クリエ
 - **システムプロキシを無視（直接接続）** を接続プロファイル単位で切り替え、ローカル `HTTP_PROXY` / `HTTPS_PROXY` 起因の 502／タイムアウトを回避
 - 空ストリームや認証不備はスピナーで誤魔化さず具体的な復旧アクションを提示
 
-### エンドポイント速度テスト & 推論強度制御
+### エンドポイント速度テスト & 6 段階思考強度制御
 - 複数候補 URL をウォームアップ除外込みで並列計測し、ワンクリックで最速ルートを採用
-- 実測済み能力に基づいて思考パラメータを安全に送信
+- **6 段階モデル思考強度**（`auto` / `off` / `low` / `medium` / `high` / `xhigh` + 任意のカスタムトークン予算）を設定画面とコンポーザのモデルメニュー両方から切り替え可能。OpenAI Chat・OpenAI Responses・Anthropic Messages・Gemini の全 4 プロトコルと実測済みモデル能力へ的確にマッピングします
 
 <p align="center"><img src="assets/feat-speed.png" alt="エンドポイント速度テスト" width="720" /></p>
 
@@ -271,7 +277,7 @@ Trainer の状態フロー型直観指導メソッドは、AI 技術系クリエ
 
 ### ブラウザ拡張キャプチャ & Side Panel（`browser-extension/`）
 - Chromium MV3 拡張機能が**ペアリングコード不要**でローカル sidecar（`127.0.0.1`）を自動検出
-- Web ページ・arXiv PDF・GitHub リポジトリ（`docs/` 含む選択可）・選択テキストを `<LibraryRoot>/Trainer Library/` や入力欄下書きへ即投入（オフライン FIFO キュー＋8 言語 Side Panel チャット完備）
+- Web ページ・arXiv PDF・GitHub リポジトリ（`docs/` 含む選択可）・選択テキストを `<LibraryRoot>/Trainer Library/` や入力欄下書きへ即投入（オフライン FIFO キュー＋8 言語 Side Panel チャット完備、ライブ思考ストリーム・実トークン使用量・記憶更新通知・セッション名変更／削除にも対応）
 
 <p align="center">
   <img src="assets/screenshots/ja-JP/browser-capture.png" alt="Trainer Capture ブラウザ拡張ポップアップ" width="320" />
@@ -291,7 +297,7 @@ Trainer の状態フロー型直観指導メソッドは、AI 技術系クリエ
 │                             VS Code Window                              │
 │  ┌──────────────────────────────┐    ┌────────────────────────────────┐ │
 │  │  Trainer サイドバー (ローカル)│    │  Remote-SSH 環境 (リモート)     │ │
-│  │  React 19 + Zustand (8言語)  │    │  remote-extension (Companion)  │ │
+│  │  React 18 + Zustand (8言語)  │    │  remote-extension (Companion)  │ │
 │  │  対話 / 資料 + 学習ドロワー   │◄──►│  読取専用参照 / 検索 / 診断 /  │ │
 │  └──────────────┬───────────────┘    │  検証テスト実行のみ            │ │
 │                 │                    └────────────────────────────────┘ │
@@ -303,11 +309,11 @@ Trainer の状態フロー型直観指導メソッドは、AI 技術系クリエ
 │                 │ http://127.0.0.1 + SSE ストリーム                     │
 │  ┌──────────────▼───────────────┐    ┌────────────────────────────────┐ │
 │  │  FastAPI Sidecar (Python)    │───►│  単一統合ルート <LibraryRoot>  │ │
-│  │  • ReAct ループ + MCP        │    │  • Trainer Library/ (ノート等) │ │
-│  │  • RethinkFun 教育カーネル    │    │  • .trainer/runtime/           │ │
-│  │  • 5 プロトコル + 直連バイパス│    │    trainer.sqlite3 · Qdrant ·  │ │
-│  │  • FSRS  scheduler + 記憶     │    │    チェックポイント · 監査ログ │ │
-│  │  • 6 段階権限ガード           │    │  (ユーザーリポ書込ゼロ)        │ │
+│  │  • 統一エージェント + Pi     │    │  • Identity/ (SOUL.md + 0o444) │ │
+│  │  • Identity + PersonalMemory │    │  • Trainer Library/ (ノート等) │ │
+│  │  • 6段階思考 + 4プロトコル計測│    │  • .trainer/runtime/           │ │
+│  │  • FSRS + 単調検証フック     │    │    trainer.db · FTS5 · Qdrant  │ │
+│  │  • OS サンドボックス + 権限   │    │    チェックポイント · EventLedger│ │
 │  └──────────────────────────────┘    └────────────────────────────────┘ │
 └─────────────────────────────────────────────────────────────────────────┘
 ```
@@ -317,10 +323,10 @@ Trainer の状態フロー型直観指導メソッドは、AI 技術系クリエ
 | ディレクトリ | 内容 | 実測規模 |
 |---|---|---|
 | `extension/src/` | VS Code ホスト：コマンド、SecretStorage、WorkspaceGateway、Sidecar 管理 | `79` TS ファイル（約 `53,286` 行） |
-| `extension/webview/src/` | React ワークベンチ：2 入口、ドロワー、単一入力欄、Shiki/KaTeX/Mermaid、8 言語 | `233` TS/TSX + `53` CSS（約 `120,507` 行） |
+| `extension/webview/src/` | React ワークベンチ：2 入口、ドロワー、単一入力欄、Thinking & ツールタイムライン、Shiki/KaTeX/Mermaid、8 言語 | `233` TS/TSX + `53` CSS（約 `120,507` 行） |
 | `extension/tests/` | `node:test` スイート：ホスト、共有ガバナンス、i18n、ブラウザ拡張、セキュリティ | `161` ファイル · **`1,460` テスト** |
-| `server/app/` | FastAPI sidecar：ReAct、RethinkFun、FSRS/メモリ、取り込み、サンドボックス検証 | `234` Python ファイル（約 `178,520` 行） |
-| `server/tests/` | `pytest` バックエンドテスト（API、教育カーネル、メモリ、プロバイダ、権限） | `92` ファイル · **`2,854` 収集テスト** |
+| `server/app/` | FastAPI sidecar：統一 `_execute_turn_events` + Pi ハーネス、`IdentityService`（`SOUL.md`）、`PersonalMemoryService`（FTS5/`EventLedger`）、FSRS、多教科検証器、権限 | `234` Python ファイル（約 `178,520` 行） |
+| `server/tests/` | `pytest` バックエンドテスト（API、Pi ハーネス、アイデンティティ／記憶、教育カーネル、プロバイダ、権限） | `92` ファイル · **`2,854` 収集テスト** |
 | `shared/src/` | Host・Webview・テストで共有する決定論的ガバナンス純粋関数モジュール | `77` モジュール（約 `30,414` 行 · `523` エクスポート） |
 | `remote-extension/src/` | Remote-SSH Companion (`extensionKind: ["workspace"]`) | `2` TS ファイル（`746` 行） |
 | `browser-extension/` | Chromium MV3 ポップアップ、オフラインキュー、コンテキストメニュー、Side Panel | `9` ファイル（`7,245` 行） |
@@ -328,7 +334,7 @@ Trainer の状態フロー型直観指導メソッドは、AI 技術系クリエ
 
 ### 統一スナップショット契約（`WorkbenchSnapshot`）
 
-すべての主要状態 HTTP ルートは **`WorkbenchSnapshot`**（`server/app/core/models.py` 内のトップレベル `33` フィールド）を返し、`snapshot_revision` により差分同期します。
+すべての主要状態 HTTP ルートは **`WorkbenchSnapshot`**（`server/app/core/models.py`、実測 `latest_token_usage`・関係成熟度・学習状態を含む）を返し、`snapshot_revision` により差分同期します。
 
 ---
 
@@ -336,7 +342,7 @@ Trainer の状態フロー型直観指導メソッドは、AI 技術系クリエ
 
 - **API キーは OS キーチェーン / VS Code `SecretStorage` のみ** — リポジトリ・`<LibraryRoot>`・ログへ平文保存しません（`npm run verify:credentials`）
 - **VS Code Workspace Trust を fail-closed で強制** — 未信頼ウィンドウではファイル検査・検証を遮断
-- **6 段階ワークスペース権限ラダー**（`server/app/workspace/authority.py`）：開発リポジトリは既定で読み取り専用、Remote-SSH 環境では書き込みを強制ロック
+- **非対称デュアルスペース権限 & OS カーネルサンドボックス**（`server/app/workspace/authority.py`, `server/app/llm/tool_primitives.py`）：`<ProjectRoot>` は既定で厳格な読み取り専用（Remote-SSH 環境では書き込みを無条件ロック）、`<LibraryRoot>` 内の `library_exec` は OS カーネルサンドボックス（macOS `sandbox-exec` / Linux `bwrap`）下で fail-closed に実行され、プロセスグループ全体の停止とストリーム出力上限を強制します
 - **復元可能なゴミ箱 + `<LibraryRoot>`**：削除してもゴミ箱へ移動し、開発リポジトリへ隠し設定やキャッシュを一切残しません
 - **純粋 JSON スキル共有**：スキーマ／文字数検査のみ、動的コード実行なし
 - **テレメトリは既定オフのオプトイン**：コードやパス・プロンプトは一切送信しません
@@ -407,6 +413,6 @@ UI、設定画面、ホスト通知、ブラウザ拡張機能、README が **8 
 
 **// AIを鍛える · AIとともに成長する**
 
-`v1.6.4` · コーヒーと FSRS、RethinkFun State-Flow 教育カーネル、4,419 個の自動テスト、そしてあなたの代わりにコードを書くことを拒むコーチで作られています。
+`v1.6.4` · コーヒーと FSRS、RethinkFun State-Flow 教育カーネル、4,419 個の自動テスト、そしてリポジトリを書き換えずに自由に教えるコーチで作られています。
 
 </div>

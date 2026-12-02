@@ -6,9 +6,9 @@
 
 **Ein langfristiger Coding- und Lern-Coach direkt in deiner VS-Code-Sidebar.**
 
-**Er plant, trainiert, verifiziert und erinnert sich über Sitzungen hinweg — und weigert sich, deinen Produktionscode für dich zu schreiben.**
+**Er lehrt frei im Chat, hält dein Projekt-Repository strikt schreibgeschützt, verifiziert an echtem Code und zählt nur eigenständige Beherrschung.**
 
-**// Output ≠ Wachstum // Verifizieren + Wiederholen = Wachstum**
+**// Engineering-Pass ≠ Eigenständige Beherrschung // Verifizieren + Wiederholen = Wachstum**
 
 [English](README.md) · [简体中文](README_zh-CN.md) · [Español](README_es-ES.md) · [Français](README_fr-FR.md) · Deutsch · [日本語](README_ja-JP.md) · [한국어](README_ko-KR.md) · [Português](README_pt-BR.md)
 
@@ -54,7 +54,7 @@ Er ist kein Chat-Wrapper — er ist ein Coach mit Gedächtnis, Lehrplan und Prü
 - Er **trainiert** dich mit Lernkarten, Theorie-Drills und eingebetteten Übungen direkt an deinem echten Projekt
 - Er **verifiziert** dein Können an deinem realen Code — über FastAPI reden zählt nichts, solange deine aktuelle Datei es nicht beweist
 - Er **erinnert** sich über Sitzungen, Projekte und Wochen hinweg und plant Wiederholungen auf der **FSRS**-Vergessenskurve
-- Er **schreibt niemals Produktionscode für dich** — du schreibst, er lehrt, **ihr wachst zusammen**
+- Er **bearbeitet niemals dein Repository für dich** — er erklärt frei im Chat (inklusive vollständiger Herleitungen und Code), hält `<ProjectRoot>` strikt schreibgeschützt und trennt angeleitete Durchläufe sauber von eigenständiger Beherrschung
 
 **Und diese Disziplin geht über Code hinaus.** Dieselbe „erst verifizieren“-Schleife trägt auch Close Reading, Prinzipien-Vorlesungen und geistes- oder sprachwissenschaftliches Lernen mit eigenen Verifier-Paketen und Fähigkeitsdimensionen.
 
@@ -122,27 +122,30 @@ Eine Trainingskarte rückt niemals weiter, bevor die Verifikation gegen deinen e
 <p align="center"><img src="assets/feat-verify.png" alt="Verifikationsgates" width="720" /></p>
 
 - **Isolierte lokale Sandbox** (`server/app/evaluator/service.py` — `EvaluatorService`): kopiert Zieldateien in ein temporäres Verzeichnis, führt Prüfungen ohne `.pytest_cache`-Müll im Projekt aus und bewertet jedes Kriterium in `acceptance_criteria` + `expected_symbols`
+- **Fail-closed deterministische Multi-Fach-Hooks** (`server/app/evaluator/verifiers.py`, `hooks.py`): `combine_verdict()` hält den Status `PENDING`, sobald ein deterministischer Hook `SKIPPED` oder `PENDING` ist (niemals stilles Bestehen ohne menschliche Übernahme), und erweitert deterministische Prüfungen über Code hinaus auf Mathematik-Herleitungen (`FormulaStructureHook`), Literatur-/Quellenbelege (`CitationReferenceHook`), Wortzahlfenster, verbotene Phrasen, Absatzstruktur und Zitatbalance
+- **Monotones Assistenz-Protokoll** (`server/app/training/attempt_store.py`): laufende Versuche führen `assistance_level` streng monoton zusammen (`independent` → `hint` → `guided` → `demonstrated`), sodass unterstützte Durchläufe niemals stillschweigend zu eigenständiger Beherrschung herabgestuft werden
 - **VS Code Testing API Attestation** (`extension/src/testing/`): echte Test-Resultate testieren direkt an `/training/verification/attest` — unbekannte oder abgebrochene Läufe fälschen niemals ein Bestehen
 - **Remote-SSH Lese-/Prüf-Proxy**: verifiziert Dateien auf Remote-Hosts, ohne API-Keys oder deine Bibliothek vom lokalen Rechner wegzubewegen
 
-### ② Langzeitgedächtnis + Einheitliches `<LibraryRoot>`
+### ② Projektübergreifende Identität, Langzeitgedächtnis & Einheitliches `<LibraryRoot>`
 
-Alle gelernten Signale, gesammelten Materialien und gespeicherten Vorlesungsnotizen liegen in **einem einzigen `<LibraryRoot>`-Verzeichnis** deiner Wahl — deine Code-Repositories bleiben zu 100 % sauber (`git status` ohne Fremddateien).
+Deine Identitätsdatei, dein persönliches Gedächtnis, alle gesammelten Materialien und gespeicherten Vorlesungsnotizen liegen in **einem einzigen `<LibraryRoot>`-Verzeichnis** deiner Wahl — deine Code-Repositories bleiben zu 100 % sauber (`git status` ohne Fremddateien).
 
 <p align="center"><img src="assets/feat-memory.png" alt="Langzeitgedächtnis und einheitliches LibraryRoot" width="720" /></p>
 
 ```text
 <LibraryRoot>/
+├── Identity/                 # SOUL.md SSOT + schreibgeschützte (0o444) USER.md / MEMORY.md / TEACHING.md
 ├── Trainer Library/          # Durchsuchbare Ressourcen & automatisch gespeicherte Markdown-Notizen
-│   ├── Vorlesungsnotizen/    # Von `save_lecture_note` erzeugt (direkt im Finder/Explorer lesbar)
+│   ├── Vorlesungsnotizen/    # Von `library_write(action="save_lecture_note")` erzeugt
 │   └── Papers/               # Importierte PDFs, Webseiten-Snapshots & Referenzblätter
 └── .trainer/
-    └── runtime/              # SQLite (`trainer.sqlite3`), Qdrant-Vektorindex, Checkpoints & Logs
+    └── runtime/              # SQLite + FTS5 (`trainer.db`), Qdrant-Vektorindex, Checkpoints & Audit-Logs
 ```
 
-- **Zweischichtiges Gedächtnis**: strukturierter SQLite-Zustand + semantischer Abruf (`Qdrant` mit lokalem Fallback) auf der **`py-fsrs`**-Vergessenskurve (`server/app/memory/review_scheduler.py`)
-- **Unterdrückung im Live-Flow**: fällige Wiederholungen pausieren während aktiver Implementierungsstränge
-- **Fail-closed über Workspaces**: Erfolg in einem einzelnen Projekt wird niemals global aufgebläht (`server/app/memory/transfer_skills.py`)
+- **Menschzentrierter `IdentityService` (`SOUL.md` SSOT)** (`server/app/core/identity.py`): pflegt `<LibraryRoot>/Identity/SOUL.md` als zentrale Quelle sowie automatisch erzeugte schreibgeschützte (`0o444`) Projektionen (`USER.md`, `MEMORY.md`, `TEACHING.md`), damit Trainer denselben Lernenden projekt- und fachübergreifend kennt, während jede fachliche Beherrschung eigenständig nachgewiesen wird
+- **`PersonalMemoryService` (FTS5 + `EventLedger` + nicht-blockierende Extraktion)** (`server/app/memory/personal_memory.py`): indexiert Vorlieben, Denkgewohnheiten und Korrekturen in SQLite FTS5 mit vollständiger `EventLedger`-Nachvollziehbarkeit, extrahiert neue Erinnerungen asynchron nach jedem Zug und zeigt im Chat nur eine dezente **Erinnerung aktualisiert**-Pille (Ansehen/Rückgängig mit einem Klick, ohne Floskeln im Antworttext)
+- **Spaced Repetition & Live-Flow-Schutz**: strukturierter SQLite-Zustand + semantischer Abruf (`Qdrant` mit lokalem Fallback) auf der **`py-fsrs`**-Vergessenskurve (`server/app/memory/review_scheduler.py`); fällige Wiederholungen pausieren während aktiver Implementierung, und projektübergreifender Transfer erfordert Nachweise über mehrere Workspaces (`server/app/memory/transfer_skills.py`)
 
 ### ③ RethinkFun State-Flow Trainingsschleife
 
@@ -156,18 +159,21 @@ Die zustandsbasierte, intuitionsgeleitete Lehrmethode von Trainer ist direkt vom
   - **Geerdete Status- & Evidenzabfrage (`inspect_learning_truth`)**: beantwortet Fortschrittsfragen direkt aus verifizierten Server-Fakten ohne interne UUIDs oder JSON-Felder zu leaken
 - **5-Phasen-Zustandsmaschine** (`LEARN → TRY → VERIFY → REFLECT → RETURN` in `server/app/training/handoff.py`)
 
-### ④ Du schreibst, der Coach führt
+### ④ Einheitliche Agent-Schleife, Live-Thinking & Schreibgeschütztes `<ProjectRoot>`
 
 Der Coach liest Dateien, Diagnostics und Workspace-Struktur für dich — produktive Edits bleiben immer in deinen Händen (`server/app/workspace/authority.py` erzwingt schreibgeschützte Quell-Boundaries).
 
 <p align="center"><img src="assets/feat-youwrite.png" alt="Du schreibst, der Coach führt" width="720" /></p>
 
-- Adaptives Pacing (`AffectService` in `server/app/affect/service.py`) erkennt wiederholte Fehlschläge und wechselt automatisch in einen ruhigen, fokussierten Rettungsmodus
+- **Einheitliche `_execute_turn_events`-Agent-Schleife & Pi-Harness** (`server/app/llm/agent_loop.py`, `harness.py`): führt eine durchgängige Streaming-Schleife über 8 orthogonale Tool-Primitive (`project_read`, `project_verify`, `library_read`, `library_write`, `library_exec`, `web_fetch`, `learning_inspect`, `learning_action`), hält einen sitzungsinvarianten Prompt-Präfix ab Byte 0 (`build_static_coaching_prefix`) für warme KV-Caches, nutzt 65%/35%-Head+Tail-Kürzung und unterstützt `steering`-Unterbrechungen mitten im Tool-Batch
+- **Live-einklappbarer Thinking-Block + mehrstufige Tool-Timeline**: streamt inkrementelle `reasoning_delta`-Ereignisse in einen ruhigen einklappbaren Thinking-Block (klappt automatisch ein, sobald der Antworttext startet; persistierte `reasoning`-Teile gelangen niemals in den sichtbaren Antworttext) neben einer Live-Tool-Timeline mit Schrittstatus und klickbaren Zielen
+- **Kernel-gesandboxtes `library_exec`**: Befehle in `<LibraryRoot>` laufen fail-closed in einer OS-Kernel-Sandbox (macOS `sandbox-exec` / Linux `bwrap`), während `<ProjectRoot>` strikt schreibgeschützt bleibt
 
-### ⑤ Grounding & Erklärungsqualität
+### ⑤ Grounding, ehrliche Kompaktierung & echte Token-Telemetrie
 
-- Deterministische Antwort-Kontinuitäts- und Recovery-Guards (`coaching_recovery.py`, `coaching_replies.py`) fangen leere Streams, fehlerhafte Tool-Antworten und Sprachdrift zuverlässig ab
-- Nicht-blockierendes 5-Dimensionen-Qualitätsmonitoring beobachtet Kontextbindung, Symbolanker und das Verbot direkter Musterlösungen
+- **Strikte Kompaktierungs-Ehrlichkeit** (`structured_compaction_summary` in `server/app/llm/harness.py`): trennt erfolgreiche Tool-Läufe (`### Done`) sauber von fehlgeschlagenen oder abgebrochenen Läufen (`### Failed / Skipped`) und bewahrt `### Cognitive State / Misconceptions`, damit aufgedeckte Wissenslücken niemals verloren gehen oder als erledigt gelten
+- **Echter 4-Protokoll-`ProviderUsage`-Kontext-Ring**: speist reale `prompt_tokens`, `completion_tokens`, `cached_tokens` und `total_tokens` über OpenAI Chat, OpenAI Responses, Anthropic Messages und Gemini direkt in den Composer-Kontext-Ring und Sitzungs-Snapshots
+- **Deterministische Antwort-Kontinuitäts- und Recovery-Guards** (`coaching_recovery.py`, `coaching_replies.py`): fangen leere Streams, fehlerhafte Tool-Antworten und Sprachdrift zuverlässig ab
 
 ---
 
@@ -177,10 +183,10 @@ Der Coach liest Dateien, Diagnostics und Workspace-Struktur für dich — produk
 
 | Oberfläche | Rolle | Inhalt |
 |---|---|---|
-| **Chat** (`coach`) | Hauptarbeitsfläche | Streaming-Antworten im State-Flow, gespeicherte `.md`-Notiz-Badges, Nachrichtenaktionen, einklappbare **Inline-Übungskarten** (ohne zweites Textfeld), einzeiliger Lernstreifen, `$`-Skill-Palette |
+| **Chat** (`coach`) | Hauptarbeitsfläche | Streaming-Antworten im State-Flow, Live-einklappbarer **Thinking**-Block, mehrstufige **Tool-Timeline**, dezente **Erinnerung aktualisiert**-Pille, realer `ProviderUsage`-**Kontext-Ring**, 6-Stufen-Thinking-Auswahl im Modellmenü, Sitzungsverlauf mit **Umbenennen & Löschen**, einklappbare **Inline-Übungskarten** (ohne zweites Textfeld), `$`-Skill-Palette |
 | **Materialien** (`resources`) | Bibliothek & Reader | Einheitlicher `<LibraryRoot>`-Ordnerbaum, lokaler Schnellfilter, gerenderte VS-Code-Markdown-Vorschau mit Bildern & KaTeX/Shiki/Mermaid, PDF/DOCX/URL-Ingest, wiederherstellbarer Papierkorb |
 | **Lernen-Schublade** (`plan` / `training` / `progress`) | Schreibgeschütztes Gedächtnis | Modales Panel über dem Chat (Entwurf bleibt erhalten) mit drei ruhigen Karten: **Aktuelles Ziel**, **Fällige Übung** und **Beherrschung** (ein **4-Segment-Kompetenzbalken**, ohne Prozente) |
-| **Einstellungen** (`settings`) | Zentrale Konsole | 5-Protokoll-Verbindung + **Direkter Proxy-Bypass**, Coach-Stil & `$`-Skills, **Workspace `<LibraryRoot>`** + Remote Companion, 8 Sprachen & Telemetrie-Opt-in |
+| **Einstellungen** (`settings`) | Zentrale Konsole | 5-Protokoll-Verbindung + **Direkter Proxy-Bypass** + **6-Stufen-Thinking-Intensität** (mit optionalem Token-Budget), Coach-Stil + `SOUL.md`-Identität + persönliches Gedächtnis + `$`-Skills, **Workspace `<LibraryRoot>`** + Remote Companion, 8 Sprachen & Telemetrie-Opt-in |
 
 *(Alle sechs internen Kompatibilitätsrouten — `coach`, `plan`, `resources`, `training`, `progress`, `settings` — bleiben für Deep Links und Wiederherstellung gültig.)*
 
@@ -226,7 +232,7 @@ Für Remote-Linux/SSH-Workspaces trennt Trainer sauber zwischen **lokalem Gehirn
 
 | Dimension | Vibe-Tools | Chat-IDEs | Flashcard-Apps | **Trainer** |
 |---|---|---|---|---|
-| Schreibt Code für dich | ✅ | ✅ | ❌ | ❌ (bewusste Grenze) |
+| Ändert deine Repo-Dateien | ✅ | ✅ | ❌ | ❌ (strikt schreibgeschütztes `<ProjectRoot>`) |
 | Verifiziert an realem Code | ❌ | ❌ | ❌ | ✅ Sandbox + VS Code Testing + Remote-SSH |
 | Langzeitgedächtnis | ⚠️ Kontextfenster | ⚠️ Kurz-Zusammenfassung | ✅ | ✅ SQLite + Qdrant unter `<LibraryRoot>` |
 | Hält dein Git-Repo sauber | ⚠️ mischt Dateien | ⚠️ | n/v | ✅ ein `<LibraryRoot>`, null Repo-Schreibzugriffe |
@@ -257,9 +263,9 @@ Für Remote-Linux/SSH-Workspaces trennt Trainer sauber zwischen **lokalem Gehirn
 - **System-Proxy ignorieren (Direkt)** umgeht störende lokale `HTTP_PROXY` / `HTTPS_PROXY`-Variablen pro Verbindungsprofil
 - Leere Streams, Auth-Fehler und abgebrochene Tool-Calls zeigen sofort klare Recovery-Hinweise statt Endlos-Spinner
 
-### Endpoint-Speedtest & Thinking-Steuerung
+### Endpoint-Speedtest & 6-Stufen-Thinking-Steuerung
 - Mehrere Kandidaten-Endpoints treten parallel mit Warm-up-Bereinigung gegeneinander an
-- Thinking-Intensität richtet sich streng nach verifizierten Modellfähigkeiten
+- **6-Stufen-Thinking-Intensität** (`auto` / `off` / `low` / `medium` / `high` / `xhigh` + optionales eigenes Token-Budget) sauber auf alle 4 Wire-Protokolle (`OpenAI Chat`, `OpenAI Responses`, `Anthropic Messages`, `Gemini`) abgebildet — umschaltbar in den Einstellungen und im Composer-Modellmenü, stets abgestimmt auf verifizierte Modellfähigkeiten
 
 <p align="center"><img src="assets/feat-speed.png" alt="Endpoint-Speedtest" width="720" /></p>
 
@@ -271,7 +277,7 @@ Für Remote-Linux/SSH-Workspaces trennt Trainer sauber zwischen **lokalem Gehirn
 
 ### Browser Quick Capture & Side Panel (`browser-extension/`)
 - Chromium MV3-Erweiterung **ohne Pairing-Code** mit automatischer Sidecar-Erkennung (`127.0.0.1`)
-- Webseiten, arXiv-PDFs, GitHub-Repos oder markierten Text direkt nach `<LibraryRoot>/Trainer Library/` oder als Entwurf in das Chat-Eingabefeld senden — inklusive Offline-Warteschlange und vollständigem Side-Panel-Chat in 8 Sprachen
+- Webseiten, arXiv-PDFs, GitHub-Repos oder markierten Text direkt nach `<LibraryRoot>/Trainer Library/` oder als Entwurf in das Chat-Eingabefeld senden — inklusive Offline-Warteschlange und vollständigem Side-Panel-Chat in 8 Sprachen (inkl. Live-Reasoning-Stream, realer Token-Nutzung, Erinnerungs-Pille sowie Umbenennen/Löschen von Sitzungen)
 
 <p align="center">
   <img src="assets/screenshots/de-DE/browser-capture.png" alt="Trainer Capture Browser-Popup" width="320" />
@@ -291,7 +297,7 @@ Für Remote-Linux/SSH-Workspaces trennt Trainer sauber zwischen **lokalem Gehirn
 │                             VS Code Window                              │
 │  ┌──────────────────────────────┐    ┌────────────────────────────────┐ │
 │  │  Trainer-Sidebar (Lokal)     │    │  Remote-SSH Workspace (Remote) │ │
-│  │  React 19 + Zustand (8 i18n) │    │  remote-extension (Companion)  │ │
+│  │  React 18 + Zustand (8 i18n) │    │  remote-extension (Companion)  │ │
 │  │  Chat / Materialien + Drawer │◄──►│  Nur Lesen / Suche / Diagnose  │ │
 │  └──────────────┬───────────────┘    │  & verifizierte Testausführung │ │
 │                 │                    └────────────────────────────────┘ │
@@ -303,11 +309,11 @@ Für Remote-Linux/SSH-Workspaces trennt Trainer sauber zwischen **lokalem Gehirn
 │                 │ http://127.0.0.1 + SSE Stream                         │
 │  ┌──────────────▼───────────────┐    ┌────────────────────────────────┐ │
 │  │  FastAPI Sidecar (Python)    │───►│  Einheitliches <LibraryRoot>   │ │
-│  │  • ReAct Loop + MCP Client   │    │  • Trainer Library/ (Notizen)  │ │
-│  │  • RethinkFun State-Flow     │    │  • .trainer/runtime/           │ │
-│  │  • 5 Protokolle + Proxy-Byp. │    │    trainer.sqlite3 · Qdrant ·  │ │
-│  │  • FSRS Scheduler + Memory   │    │    Checkpoints · Audit-Ledger  │ │
-│  │  • 6-Stufen Authority Guard  │    │  (Null Schreibzugriff im Repo) │ │
+│  │  • Einheitl. Loop + Pi-Harn. │    │  • Identity/ (SOUL.md + 0o444) │ │
+│  │  • Identity + PersonalMemory │    │  • Trainer Library/ (Notizen)  │ │
+│  │  • 6-Stufen-Thinking + Usage │    │  • .trainer/runtime/           │ │
+│  │  • FSRS + Monoton-Verifiers  │    │    trainer.db · FTS5 · Qdrant  │ │
+│  │  • OS-Sandbox + Authority    │    │    Checkpoints · EventLedger   │ │
 │  └──────────────────────────────┘    └────────────────────────────────┘ │
 └─────────────────────────────────────────────────────────────────────────┘
 ```
@@ -317,10 +323,10 @@ Für Remote-Linux/SSH-Workspaces trennt Trainer sauber zwischen **lokalem Gehirn
 | Ordner | Inhalt | Gemessene Größe |
 |---|---|---|
 | `extension/src/` | VS Code Host: Commands, SecretStorage, WorkspaceGateway, SidecarProcessManager | `79` TS-Dateien (~`53.286` Zeilen) |
-| `extension/webview/src/` | React-Workbench: 2 Ziele, Drawer, Single-Composer, Shiki/KaTeX/Mermaid, 8 Sprachen | `233` TS/TSX + `53` CSS (~`120.507` Zeilen) |
+| `extension/webview/src/` | React-Workbench: 2 Ziele, Drawer, Single-Composer, Thinking & Tool-Timeline, Shiki/KaTeX/Mermaid, 8 Sprachen | `233` TS/TSX + `53` CSS (~`120.507` Zeilen) |
 | `extension/tests/` | `node:test`-Suite: Host, Governance, i18n, Browser-Capture, Security | `161` Dateien · **`1.460` Tests** |
-| `server/app/` | FastAPI-Sidecar: Agent Loop, RethinkFun-Pädagogik, Memory/FSRS, Ingest, Evaluator | `234` Python-Dateien (~`178.520` Zeilen) |
-| `server/tests/` | Backend-`pytest`-Suite für API, Pädagogik, Memory, Protokolle & Authority | `89` Dateien · **`2.810` gesammelte Tests** |
+| `server/app/` | FastAPI-Sidecar: einheitlicher `_execute_turn_events` + Pi-Harness, `IdentityService` (`SOUL.md`), `PersonalMemoryService` (FTS5/`EventLedger`), FSRS, Multi-Fach-Verifier, Authority | `234` Python-Dateien (~`178.520` Zeilen) |
+| `server/tests/` | Backend-`pytest`-Suite für API, Pi-Harness, Identität/Memory, Pädagogik, Protokolle & Authority | `89` Dateien · **`2.810` gesammelte Tests** |
 | `shared/src/` | Geteilte deterministische Governance-Module für Host, Webview & Tests | `77` Module (~`30.414` Zeilen · `523` Exporte) |
 | `remote-extension/src/` | Remote-SSH Companion (`extensionKind: ["workspace"]`) | `2` TS-Dateien (`746` Zeilen) |
 | `browser-extension/` | Chromium MV3 Popup, Offline-Queues, Kontextmenüs & Side Panel | `9` Dateien (`7.245` Zeilen) |
@@ -328,7 +334,7 @@ Für Remote-Linux/SSH-Workspaces trennt Trainer sauber zwischen **lokalem Gehirn
 
 ### Kanonischer Snapshot-Vertrag (`WorkbenchSnapshot`)
 
-Alle zustandsführenden Haupt-HTTP-Routen liefern ein einheitliches **`WorkbenchSnapshot`** (`33` Top-Level-Felder in `server/app/core/models.py`), inkrementell synchronisiert über `snapshot_revision`.
+Alle zustandsführenden Haupt-HTTP-Routen liefern ein einheitliches **`WorkbenchSnapshot`** (`server/app/core/models.py`, inkl. realem `latest_token_usage`, Identitätsreife und Lernzustand), inkrementell synchronisiert über `snapshot_revision`.
 
 ---
 
@@ -336,7 +342,7 @@ Alle zustandsführenden Haupt-HTTP-Routen liefern ein einheitliches **`Workbench
 
 - **API-Keys ausschließlich in OS Keychain / VS Code `SecretStorage`** — nie in Workspaces, `<LibraryRoot>`, Snapshots oder Logs (`npm run verify:credentials`)
 - **VS Code Workspace Trust wird fail-closed durchgesetzt** — nicht vertraute Fenster blockieren Inspektion und Verifikation
-- **6-stufige Workspace-Authority-Leiter** (`server/app/workspace/authority.py`): Nutzer-Repositories bleiben standardmäßig read-only; Remote-Workspaces sperren Schreibzugriffe vollständig
+- **Asymmetrische Dual-Space-Authority & OS-Kernel-Sandbox** (`server/app/workspace/authority.py`, `server/app/llm/tool_primitives.py`): `<ProjectRoot>` bleibt strikt read-only (und Remote-Workspaces sperren Schreibzugriffe vollständig); `library_exec` in `<LibraryRoot>` läuft fail-closed in einer OS-Kernel-Sandbox (macOS `sandbox-exec` / Linux `bwrap`) mit Prozessgruppen-Abbruch und begrenzten Streams
 - **Wiederherstellbarer Papierkorb + `<LibraryRoot>`**: Löschungen verschieben sicher in den Papierkorb statt endgültig zu vernichten
 - **Reines JSON-Skill-Sharing**: strikte Schema- und Längenlimits ohne dynamische Code-Ausführung
 - **Telemetrie Opt-in (standardmäßig aus)**: überträgt ausschließlich grobe lokale Zähler — niemals Code, Pfade oder Inhalte
@@ -407,6 +413,6 @@ Automatisch abgesichert über `npm run verify:i18n` (`extension/webview/src/lib/
 
 **// Trainiere deine KI · Wachse mit deiner KI**
 
-`v1.6.4` · Gemacht mit Kaffee, FSRS, RethinkFun State-Flow-Pädagogik, 4.287 automatisierten Tests und einem Coach, der sich weigert, für dich Code zu schreiben.
+`v1.6.4` · Gemacht mit Kaffee, FSRS, RethinkFun State-Flow-Pädagogik, 4.287 automatisierten Tests und einem Coach, der frei lehrt, ohne jemals dein Repository zu verändern.
 
 </div>

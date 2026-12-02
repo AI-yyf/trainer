@@ -1,11 +1,11 @@
 # Trainer 规格说明书
 
-版本：v1.3
-最后更新：2026-11-30
+版本：v1.4
+最后更新：2026-12-02
 项目路径：本仓库根目录（`trainer/`）
-状态：与 v1.6.4 清单及产品契约 v3.1 同步；教练工具面已收敛为 8 个正交原语（Trainer 2.0 重构）；跨周真实学习总验收（契约 §10）仍待人工签核
+状态：与 v1.6.4 Wave 4 RC 及产品契约 v3（`.trainer-convergence/product-contract.md`）同步；教练工具面收敛为 8 个正交原语、单一 `_execute_turn_events` + Pi 风格 Harness、跨项目 `IdentityService`（`SOUL.md` SSOT）+ `PersonalMemoryService`、6 档思考强度与实时思考块、多步工具时间线、4 协议真实 `ProviderUsage`、会话重命名/删除、严格压缩诚实性、单调帮助度记录及多学科 fail-closed 确定性校验钩子；跨周真实学习总验收（契约 §10、`.trainer-convergence/acceptance-matrix.json`）仍待人工签核
 
-> 产品真相以 `.trainer-convergence/product-contract.md`（v3.1）与 [`docs/STRATEGY.md`](docs/STRATEGY.md) 为准；本文描述规格与实现细节，与契约冲突时以契约为准并在同一提交中修正本文。所有数据、资料与记忆统一保存在用户选定的资料库根目录 `<LibraryRoot>` 下。
+> 产品真相以 `.trainer-convergence/product-contract.md`（v3）、`.trainer-convergence/acceptance-matrix.json` 与 [`docs/STRATEGY.md`](docs/STRATEGY.md) 为准；本文描述规格与实现细节，与契约冲突时以契约为准并在同一提交中修正本文。所有数据、资料与记忆统一保存在用户选定的资料库根目录 `<LibraryRoot>` 下。
 
 ## 1. 产品定位
 
@@ -41,41 +41,50 @@ Trainer = **通用技术教练（编程起点） / General Technology Coach, cod
 
 - **练习卡**：练习以一张克制、可折叠的「当前动作/验证卡」出现在对话流中；不渲染第二作答输入框，作答、提示请求、验证、反思与下一张全部通过底部唯一 `CoachComposer` 提交
 - **进度卡**：练习完成后在消息流中出现，只显示本次变化
-- **History**（历史）：Header 抽屉，ChatGPT 式时间线
+- **History**（历史）：Header 抽屉，ChatGPT 式时间线，支持行内重命名（`PATCH /session/{id}`）与轻量二次确认删除（`DELETE /session/{id}`）
 - **Settings**（设置）：Header 齿轮，Utility Surface
 
 > Route ≠ Primary Navigation
 > 内部 route（coach/plan/resources/training/progress/settings）继续存在
 > 一级导航始终只有对话、资料两个目的地。plan/training/progress 是兼容 alias，统一重定向到"对话 + 学习抽屉对应段"；命令 ID、深链与恢复入口全部保留。
-> `lib/workbenchDestinations.ts` 负责六个内部 route 到这两个目的地的映射。
+> `extension/webview/src/lib/viewLabels.ts` 与 `composerDock.ts` 负责六个内部 route 的标签与两目的地宿主落位。
 
 ## 3. 五层技术架构
 
 ```text
 1. Webview Product Layer
    React 18 / Zustand / 8 语言 i18n / CSS design tokens
-   components: coach/ learning/ resources/ training/ settings/
-               progress/ common/ composer/ firstlook/ preview/
+   components: coach/ (含实时折叠 Thinking 块、多步 Tool Timeline、行内记忆胶囊)
+               composer/ (单输入框、真实 ProviderUsage Context Ring、6 档思考强度菜单)
+               learning/ plan/ resources/ training/ settings/
+               common/ firstlook/ icons/ preview/
 
 2. VS Code Extension Host
-   commands/ (25+) / core/ (workspace/sidecar/webview bridge)
+   commands/ (含 trainer.session.rename / delete、trainer.provider.setThinking)
+   core/ (workspace/sidecar/SSE reasoning_delta + latestTokenUsage + memoryUpdates 桥接)
    provider/ (SecretStorage) / testing/ (VS Code Testing API)
    workspace/ (gateway: local + remote)
 
 3. Shared Governance Layer
-   shared/src/ (50+ modules: protocol/models/commands/tokens
-   + training/workspace/provider/recovery/plan governance
-   + remoteProtocol (v2 ProcessSpec) + skillCatalog
-   + settingsCapability + trainingHandoff 等)
+   shared/src/ (protocol/models/commands/snapshotMapper/providerThinking (6 档思考强度)
+   + settingsCapabilityGovernance + trainingExecutionGovernance + assistanceLevel
+   + workspaceAuthority + remoteProtocol (v2 ProcessSpec) + skillCatalog 等)
 
 4. Python Trainer Runtime (FastAPI)
-   api/ (routers + routes/ 领域路由)
-   llm/ (provider_service + coaching_* 子模块 + provider/ 包)
-   pedagogy/ (service + teaching_depth + implementation_coach + turn_decision)
-   training/ (card_generator + card_router + fsrs_scheduler + handoff
-             + skill_projection + plan_revision + attempt_store)
-   planner/ resources/ evaluator/ affect/ workspace/ specs/
-   db/ (repository + research_repository)
+   api/ (routers + routes/ 领域路由，含 PATCH/DELETE /session/{id} 与 browser_chat 对等路由)
+   core/ (identity.py IdentityService [SOUL.md SSOT + 0o444 投影] + event_ledger.py EventLedgerService + models.py)
+   llm/ (单一统一 _execute_turn_events 代理循环 agent_loop.py + Pi 风格 harness.py
+         [ProviderUsage / 严格诚实 structured_compaction_summary / 65%-35% 截断 / steering]
+         + 8 正交原语 tool_primitives.py + provider/ [6 档 thinking.py + 4 协议流式 reasoning_delta])
+   memory/ (personal_memory.py PersonalMemoryService [SQLite FTS5 + EventLedger + 非阻塞提取]
+            + review_scheduler.py + transfer_skills.py + turn_memory.py)
+   pedagogy/ (service + turn_decision + coach_orientation + context_pressure + evidence_controls + quality)
+   training/ (attempt_store [单调 assistance_level 合并] + assistance + card_generator + card_router
+              + fsrs_scheduler + handoff + skill_projection + plan_revision + outcomes)
+   evaluator/ (service + verifiers [fail-closed combine_verdict]
+               + hooks [FormulaStructureHook / CitationReferenceHook / WordCount / BannedPhrases / Paragraph / QuoteBalance])
+   planner/ resources/ sandbox/ skills/ workspace/ (authority)
+   db/ (repository + sqlite)
 
 5. Remote Companion (workspace-kind extension)
    read / search / hash / diagnostics / environment / verify (ProcessSpec v2)
@@ -88,12 +97,12 @@ Trainer = **通用技术教练（编程起点） / General Technology Coach, cod
 **定位**：超级入口，教练核心交互，日常默认视图
 
 **核心**：
-- Composer (Ask Trainer / context chips / + 附件 / Send)
-- 消息流（用户 + AI，cards + actions + artifacts）
+- Composer (Ask Trainer / context chips / + 附件 / 真实 4 协议 `ProviderUsage` Context Ring / 模型菜单 6 档思考强度快选 / Send)
+- 消息流（用户 + AI，实时可折叠 Thinking 块 + 多步 Tool Timeline + cards + actions + artifacts + 静默行内记忆更新胶囊）
 - 学习条（当前目标 · 当前步骤 · 待复习数）
 - 练习卡与进度卡（学习内容以卡片形式出现在消息流中）
-- Coach streaming dots + streaming cancellation
-- History drawer（Header 入口）
+- Coach streaming（含增量 `reasoning_delta`、正文开始自动折叠思考块、streaming cancellation 与批中 steering）
+- History drawer（Header 入口，支持行内重命名与安全删除）
 - 学习抽屉入口（Header 学习图标）
 
 **交互**：页面主角永远是消息流，禁止变成完整工作台
@@ -149,8 +158,8 @@ Skill Projection 的能力状态与可信证据继续存在，通过学习抽屉
 
 **四个索引入口**（原生 VSIX 窗口验收，2026-10-08）：
 
-- 连接：模型服务、密钥与连接测试
-- 教练：教学偏好与 Skills
+- 连接：模型服务、密钥、连接测试与 6 档模型思考强度（`auto / off / low / medium / high / xhigh` + 可选自定义 Token 预算）
+- 教练：教学偏好、`SOUL.md` 身份与个人记忆管理、Skills
 - 工作区：项目、数据与远程支持
 - 偏好：语言、主题与高级配置
 
@@ -163,17 +172,19 @@ Remote-SSH E2E nightly + 远程验证面板（流式 + 停止 + 诚实中断态�
 
 | 能力 | 状态 | 说明 |
 |------|------|------|
-| Provider | ✅ | 5 协议 + Capability Truth + SecretStorage |
-| Workspace Authority | ✅ | 六级权限梯度 + ledger + checkpoint |
+| Provider | ✅ | 5 协议入口（4 线协议）+ 6 档思考强度 + 4 协议真实 `ProviderUsage` + Capability Truth + SecretStorage |
+| Agent Loop & Harness | ✅ | 单一 `_execute_turn_events` + Pi Harness + 8 正交原语 + byte-0 KV-Cache 前缀 + 严格压缩诚实性（`### Done` / `### Failed / Skipped` / `### Cognitive State / Misconceptions`） |
+| Identity & Personal Memory | ✅ | 跨项目 `IdentityService`（`<LibraryRoot>/Identity/SOUL.md` SSOT + `0o444` 只读投影）+ `PersonalMemoryService`（SQLite FTS5 + `EventLedger` + 非阻塞提取 + 行内记忆胶囊） |
+| Workspace Authority & Sandbox | ✅ | `<ProjectRoot>` 严格只读 + 六级权限梯度 + `library_exec` OS 内核沙箱（`sandbox-exec` / `bwrap`, fail-closed）+ checkpoint + `EventLedger` |
 | Library | ✅ | md-only：canonical Markdown 唯一产物，导出也是 md |
 | Search | ✅ | SQLite FTS5 + metadata filters |
-| Training | ✅ | FSRS + 单卡片状态机 + 尝试持久化 |
-| Memory | ✅ | Master/Session/Project/Resource 分层 |
+| Training | ✅ | FSRS + 单卡片状态机 + 尝试持久化 + 单调 `assistance_level` 合并 |
+| Session History | ✅ | 持久化时间线 + 行内重命名（`PATCH /session/{id}`）+ 删除（`DELETE /session/{id}`）+ 浏览器 Side Panel 对等 |
 | Remote v2 | ✅ | ProcessSpec + streaming + cancel + timeout |
-| Rendering | ✅ | Markdown/Code/Diff/Table/Citation |
-| Evidence | ✅ | AttemptStore + hash 绑定 + 可失效 + drilldown |
+| Rendering | ✅ | Markdown/Code/Diff/Table/Citation + 实时可折叠 Thinking 块 + 多步 Tool Timeline |
+| Evidence & Verifiers | ✅ | `AttemptStore`（单调帮助度）+ hash 绑定 + fail-closed `combine_verdict` + 多学科确定性钩子（含 `FormulaStructureHook` / `CitationReferenceHook`） |
 | Skill Projection | ✅ | 4 维度确定性投影 + AST parity |
-| Teaching Depth | ✅ | L0-L5 + 过度教学抑制 |
+| Teaching Engine | ✅ | L0-L5 + RethinkFun 状态流 + 过度教学抑制 |
 | i18n | ✅ | 8 语言（Progress/Remote/Settings/SpeedTest/Integrity 全覆盖） |
 
 ## 6. Evidence 与 Skill Projection
@@ -181,8 +192,9 @@ Remote-SSH E2E nightly + 远程验证面板（流式 + 停止 + 诚实中断态�
 ### Evidence 核心原则
 - 说会了 ≠ 验证过
 - 一次通过 ≠ 长期掌握
-- AI 帮用户做出来 ≠ 用户独立会做
+- AI 帮用户做出来 ≠ 用户独立会做（`AttemptStore.start_attempt` 复用进行中的尝试时严格单调合并 `assistance_level`，`hint`/`guided`/`demonstrated` 绝不静默回退为 `independent`）
 - 文件改变 → hash 变化 → 旧 Evidence 失效
+- **多学科 fail-closed 校验门禁**：`combine_verdict()` 只要检测到任一确定性钩子处于 `SKIPPED` 或 `PENDING`（且未显式 `human_adopted=True`），即保持 `PENDING` 绝不放行；除代码验证外，`hooks.py` 内置数学公式结构检查（`FormulaStructureHook`）、论文/精读引用检查（`CitationReferenceHook`）及字数窗口、禁用词、段落结构与引号平衡检查
 
 ### Skill Projection（确定性，非 LLM）
 ```
@@ -284,11 +296,13 @@ context chips / Ask Trainer... / + / Send
 ## 13. 安全底线
 
 1. API Key 只存 VS Code SecretStorage
-2. write_file / apply_patch / edit_file 不向 Coach Agent 注册
-3. destructive 需用户明确授权 + trash + checkpoint + ledger
-4. Provider Capability Truth：不信任声明，真实 probe
-5. Sidecar 生命周期：sidebar reopen ≠ restart / switch view ≠ model reload
-6. 遥测默认关闭、可选加入：导出仅含白名单事件的粗粒度本地计数聚合 —— 无内容、无路径、无身份；opt-out 导出为空（fail-closed），consent 变更入本地事件账本审计，载荷由 CI schema 门禁守卫（`scripts/verify-telemetry-payload.mjs`）
+2. write_file / apply_patch / edit_file 不向 Coach Agent 注册；`<ProjectRoot>` 绝对只读
+3. `library_exec` 强制运行于 OS 内核沙箱（macOS `sandbox-exec` / Linux `bwrap`，无内核沙箱时 fail-closed），超时与取消终止整个进程组并限制流输出上限
+4. `<LibraryRoot>/Identity/SOUL.md` 为唯一身份真相，`USER.md` / `MEMORY.md` / `TEACHING.md` 以只读 `0o444` 投影写出
+5. destructive 需用户明确授权 + trash + checkpoint + `EventLedger`
+6. Provider Capability Truth：不信任声明，真实 probe
+7. Sidecar 生命周期：sidebar reopen ≠ restart / switch view ≠ model reload
+8. 遥测默认关闭、可选加入：导出仅含白名单事件的粗粒度本地计数聚合 —— 无内容、无路径、无身份；opt-out 导出为空（fail-closed），consent 变更入本地 `EventLedger` 审计，载荷由 CI schema 门禁守卫（`scripts/verify-telemetry-payload.mjs`）
 
 ## 14. CI / Release
 

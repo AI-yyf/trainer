@@ -122,27 +122,30 @@ Trainer 会实时拉取模型列表、探测流式、工具调用与推理思考
 <p align="center"><img src="assets/feat-verify.png" alt="验证门禁" width="720" /></p>
 
 - **独立临时沙箱验证**（`server/app/evaluator/service.py` —— `EvaluatorService`）：复制当前文件到隔离临时目录执行检查（不往用户仓库乱写 `.pytest_cache`），逐项核对 `acceptance_criteria` 与 `expected_symbols`
+- **多学科 fail-closed 确定性校验钩子**（`server/app/evaluator/verifiers.py`、`hooks.py`）：`combine_verdict()` 只要检测到任一确定性钩子处于 `SKIPPED` 或 `PENDING`（且未经人工显式采纳）即保持 `PENDING` 绝不放行，将确定性核验扩展到数学公式推导（`FormulaStructureHook`）、论文/精读引用（`CitationReferenceHook`）以及字数窗口、禁用词、段落结构与引号配对检查
+- **单调递增帮助度记录**（`server/app/training/attempt_store.py`）：复用进行中的尝试时严格单调合并 `assistance_level`（`independent` → `hint` → `guided` → `demonstrated`），有提示或示范辅助的工程跑通绝不会静默回落成「独立掌握」
 - **VS Code Testing API 宿主签名回传**（`extension/src/testing/`）：真实测试跑通或失败结果直接回传 `/training/verification/attest`，超时或中断绝不编造通过结论
 - **Remote-SSH 只读验测代理**：远端执行检查并将核验凭据安全回传本机，API Key 与学习库全程不离开本机
 
-### ② 长期记忆 + 统一 `<LibraryRoot>` 单根存储
+### ② 跨项目身份记忆（`SOUL.md`）+ 统一 `<LibraryRoot>` 单根存储
 
-Trainer 彻底告别分散存储与目录污染：一切学习资料、讲稿笔记、记忆索引与运行时状态全部收拢在你指定的 **唯一学习库根目录 `<LibraryRoot>`** 下，**用户代码工程目录零写入**（`git status` 永远干净）。
+Trainer 彻底告别分散存储与目录污染：你的身份设定、长期记忆、学习资料、讲稿笔记与运行时状态全部收拢在你指定的 **唯一学习库根目录 `<LibraryRoot>`** 下，**用户代码工程目录零写入**（`git status` 永远干净）。
 
 <p align="center"><img src="assets/feat-memory.png" alt="长期记忆与单根存储" width="720" /></p>
 
 ```text
 <LibraryRoot>/
+├── Identity/                 # SOUL.md 唯一真相 + 只读 (0o444) USER.md / MEMORY.md / TEACHING.md 视图
 ├── Trainer Library/          # 可直接浏览的资料库与自动保存的 Markdown 讲稿
-│   ├── 学习讲稿/              # 由 save_lecture_note 生成（访达 / 资源管理器直接可读）
+│   ├── 学习讲稿/              # 由 library_write(action="save_lecture_note") 生成
 │   └── Papers/               # 导入的 PDF、网页正文快照与参考笔记
 └── .trainer/
-    └── runtime/              # SQLite (`trainer.sqlite3`)、Qdrant 向量索引、检查点与事件账本
+    └── runtime/              # SQLite + FTS5 (`trainer.db`)、Qdrant 向量索引、检查点与 EventLedger 审计日志
 ```
 
-- **双层持久记忆**：SQLite 结构化账本 + `Qdrant` 语义召回，由 **`py-fsrs`** 遗忘曲线精准安排复习时机（`server/app/memory/review_scheduler.py`）
-- **实时开发防打断**：当检测到你正在专注实现某个函数或排查调试主线时，系统自动延后复习推送，不打断心流
-- **跨工作区严格隔离**：单项目通关不会虚高全域掌握度；只有跨多个工作区复现的能力才会沉淀为可迁移技能（`server/app/memory/transfer_skills.py`）
+- **以人为中心的跨项目 `IdentityService`（`SOUL.md` SSOT）**（`server/app/core/identity.py`）：维护 `<LibraryRoot>/Identity/SOUL.md` 唯一真相与自动同步的只读（`0o444`）个人视图（`USER.md`、`MEMORY.md`、`TEACHING.md`），跨工作区、跨学科记住同一位学习者，同时确保每个学科的掌握状态都必须凭各自真实证据赢得
+- **`PersonalMemoryService`（FTS5 + `EventLedger` + 非阻塞记忆提取）**（`server/app/memory/personal_memory.py`）：将学习偏好、认知习惯与纠偏反馈索引至 SQLite FTS5 并接入 `EventLedger` 全程留痕；回合结束后经非阻塞钩子静默提炼记忆，在对话内仅以克制的 **记忆已更新** 胶囊呈现（支持一键查看或撤销，绝不往回复正文拼接套话）
+- **间隔复习与心流保护**：SQLite 结构化存储 + `Qdrant` 语义召回由 **`py-fsrs`** 遗忘曲线精准排期（`server/app/memory/review_scheduler.py`）；专注编码时自动延后复习打断，且跨项目迁移能力需多工作区复现证据（`server/app/memory/transfer_skills.py`）
 
 ### ③ RethinkFun 状态流教学内核 —— 快节奏引导、深推导讲稿、实事求是问答
 
@@ -153,21 +156,26 @@ Trainer 的状态流直观教学法直接受技术博主 **[RethinkFun](https://
 - **三条教学泳道精准分流**（`server/app/pedagogy/` + `server/app/llm/`）：
   - **快节奏代码引导**：锚定当前报错与符号契约，一步一点拨，不堆砌废话长文
   - **状态流深度讲透（`save_lecture_note`）**：从旧思路卡点切入逐帧消解认知缺口（零“显然 / 易得 / 众所周知”垫词），代码逐行回指原理，并一键沉淀成可读 Markdown 讲稿进 `<LibraryRoot>/Trainer Library/`
-  - **真值审计与推理复习（`inspect_learning_truth`）**：问“我现在学到哪了 / 有多少验证证据”，教练直接查询服务端账本如实回答——0 证据时绝不编造掌握度，回复零内部 ID / 字段泄露
+  - **真值审计与推理复习（`inspect_learning_truth`）**：问“我现在学到哪了 / 有多少验证证据”，教练直接查询服务端记录如实回答——0 证据时绝不编造掌握度，回复零内部 ID / 字段泄露
 - **五相状态机**（`LEARN → TRY → VERIFY → REFLECT → RETURN`，`server/app/training/handoff.py`），仅承认白名单可信验证源
 
-### ④ 你动手写，教练只负责点拨与把关
+### ④ 统一代理环、实时思考折叠块与 `<ProjectRoot>` 绝对只读
 
 教练会替你通读相关源码、诊断报错与调用链，但**修改源码的手永远是你自己**（`server/app/workspace/authority.py` 从底层保证对用户工程目录只读）。
 
 <p align="center"><img src="assets/feat-youwrite.png" alt="你来写，教练引导" width="720" /></p>
 
-- **情绪感知自适应**（`AffectService`）：连续多次出错时自动切换到更克制聚焦的 `concise_rescue` 语气，给你可执行的最小下一步
+- **单一统一 `_execute_turn_events` 代理循环与 Pi 风格 Harness**（`server/app/llm/agent_loop.py`、`harness.py`）：基于 8 个正交工具原语（`project_read`、`project_verify`、`library_read`、`library_write`、`library_exec`、`web_fetch`、`learning_inspect`、`learning_action`）驱动全链路流式执行；`build_static_coaching_prefix` 稳定锚定在首字节以保持 LLM KV Cache 常温；工具输出采用 65%/35% 首尾截断并支持批中 `steering` 打断纠偏
+- **实时可折叠思考块 + 多步工具时间线**：增量流式渲染 `reasoning_delta` 到克制的思考折叠块（正文流出后自动平滑收起，持久化 `reasoning` 片段绝不泄漏进正文），并同步展示含运行状态与可点击文件/资料锚点的多步工具时间线
+- **内核沙箱受控执行 `library_exec`**：学习库内命令强制在操作系统内核沙箱（macOS `sandbox-exec` / Linux `bwrap`）下 fail-closed 运行，同时保持 `<ProjectRoot>` 绝对只读
 
-### ⑤ 事实锚定与解释质量保障
+### ⑤ 事实锚定、压缩诚实性与真实 Token 遥测
 
-- 确定性回复续接与纠偏守卫（`coaching_recovery.py` / `coaching_replies.py`）自动拦截空流、跨语言跑偏与异常网关响应
-- 非阻塞 5 维解释质量观测器持续监测“是否结合当前学习者上下文 / 是否锚定代码符号 / 因果推导是否清晰”，在非闭卷考核模式下不限制完整讲解与代码示例
+长对话始终保持事实可追溯、上下文透明：
+
+- **严格压缩诚实性**（`server/app/llm/harness.py` 中的 `structured_compaction_summary`）：长会话压缩严格区分成功工具（`### Done`）与失败或被中途跳过的工具（`### Failed / Skipped`），并显式保留 `### Cognitive State / Misconceptions`，绝不把失败调用冒充已完成或抹掉暴露的认知盲点
+- **四协议真实 `ProviderUsage` 上下文占用环**：将 OpenAI Chat、OpenAI Responses、Anthropic Messages、Gemini 四协议返回的真实 `prompt_tokens`、`completion_tokens`、`cached_tokens` 与 `total_tokens` 实时回灌输入框上下文环与会话快照，直观展示真实窗口占用与 KV-Cache 命中量
+- **确定性回复续接与纠偏守卫**（`coaching_recovery.py` / `coaching_replies.py`）：自动拦截空流、畸形工具载荷、跨语言跑偏与异常网关响应，给出明确恢复动作而非死循环转圈
 
 ---
 
@@ -177,10 +185,10 @@ Trainer 的状态流直观教学法直接受技术博主 **[RethinkFun](https://
 
 | 界面区 | 定位 | 承载内容 |
 |---|---|---|
-| **对话** (`coach`) | 核心工作面 | 流式状态流讲解、Markdown 讲稿落盘徽标、单条回复快捷操作、可平滑折叠的 **内联练习卡片**、顶部一行学习条、`$` 技能面板 |
+| **对话** (`coach`) | 核心工作面 | 流式状态流讲解、实时可折叠**思考块**、多步**工具时间线**、克制的行内**记忆已更新**胶囊、真实 `ProviderUsage` **上下文环**、模型菜单 6 档思考强度切换、会话历史**重命名与删除**、可折叠**内联练习卡片**（无第二文本框）、`$` 技能面板 |
 | **资料** (`resources`) | 知识库与阅读器 | `<LibraryRoot>` 文件夹树、本地快速筛选框、图文并茂的 VS Code Markdown 渲染预览（含 KaTeX / Shiki / Mermaid）、PDF/网页导入、可恢复回收站 |
 | **学习抽屉** (`plan`/`training`/`progress` 兼容路由) | 只读记忆浮层 | 浮动于对话之上且完整保留底部输入草稿；叠放三张同语法卡片：**当前目标**、**到期练习**、**掌握进度**（单一 **4 段正式能力条**，零百分比、零系统内词） |
-| **设置** (`settings`) | 全局控制台 | 五协议连接 + **忽略系统代理直连**、教练风格与 `$` 技能、**工作区 `<LibraryRoot>`** 与远端边界、8 语言与遥测开关 |
+| **设置** (`settings`) | 全局控制台 | 五协议连接 + **忽略系统代理直连** + **6 档模型思考强度**（支持自定义 Token 预算）、教练风格 + `SOUL.md` 身份与个人记忆 + `$` 技能、**工作区 `<LibraryRoot>`** 与远端边界、8 语言与遥测开关 |
 
 *（原有 `coach / plan / resources / training / progress / settings` 六条内部路由全部保持兼容解析，命令面板与深链继续可用。）*
 
@@ -257,9 +265,9 @@ Trainer 的状态流直观教学法直接受技术博主 **[RethinkFun](https://
 - **忽略系统代理（直连）** 单项开关绕开本机代理端口干扰导致的 502 / 超时，无需改动系统环境
 - 流式空包、鉴权错误或中断恢复直接提示明确原因，绝不靠转圈掩盖错误
 
-### 端点并发测速与推理适配
+### 端点并发测速与 6 档思考强度控制
 - 预热剔除冷启动波动后并发测速多路地址，毫秒级反馈一键切换最快通道
-- 依据实测 + 模型族推断 `Tools / Thinking / Vision / Streaming`，不向不支持的接口硬塞思考参数
+- 支持 **6 档模型思考强度**（`自动 / 关闭 / 低 / 中 / 高 / 极高`，对应 `auto / off / low / medium / high / xhigh` + 可选自定义 Token 预算），在设置与输入框模型菜单中均可一键切换，并按 OpenAI Chat、OpenAI Responses、Anthropic Messages、Gemini 四协议及实测模型能力精准映射，绝不向不支持的接口硬塞参数
 
 <p align="center"><img src="assets/feat-speed.png" alt="端点测速" width="720" /></p>
 
@@ -271,7 +279,7 @@ Trainer 的状态流直观教学法直接受技术博主 **[RethinkFun](https://
 
 ### 浏览器拓展极速采集与 Side Panel（`browser-extension/`）
 - Chromium MV3 扩展**零配对码**自动发现本机 Trainer sidecar（`127.0.0.1`）
-- 网页、arXiv PDF、GitHub 仓库（可选 `含 docs/`）或划词内容一键入 `<LibraryRoot>/Trainer Library/` 或预填教练输入框，自带离线双队列与 **8 语言完整对话 Side Panel**
+- 网页、arXiv PDF、GitHub 仓库（可选 `含 docs/`）或划词内容一键入 `<LibraryRoot>/Trainer Library/` 或预填教练输入框，自带离线双队列与 **8 语言完整对话 Side Panel**（同步支持实时思考流、真实 Token 用量、行内记忆提示与会话重命名/删除）
 
 <p align="center">
   <img src="assets/screenshots/zh-CN/browser-capture.png" alt="Trainer Capture 浏览器扩展弹窗" width="320" />
@@ -290,7 +298,7 @@ Trainer 的状态流直观教学法直接受技术博主 **[RethinkFun](https://
 ┌─────────────────────────────────────────────────────────────────────────┐
 │                             VS Code Window                              │
 │  ┌──────────────────────────────┐    ┌────────────────────────────────┐ │
-│  │  Trainer 侧边栏 (React 19)    │    │  Remote-SSH 远端编码窗口        │ │
+│  │  Trainer 侧边栏 (React 18)    │    │  Remote-SSH 远端编码窗口        │ │
 │  │  对话 / 资料 + 学习抽屉        │◄──►│  remote-extension (Companion)  │ │
 │  │  8 语言 · 唯一输入框主权       │    │  远端只读查文件与测试执行代理   │ │
 │  └──────────────┬───────────────┘    └────────────────────────────────┘ │
@@ -303,11 +311,11 @@ Trainer 的状态流直观教学法直接受技术博主 **[RethinkFun](https://
 │                 │ http://127.0.0.1 + SSE 流式通道                        │
 │  ┌──────────────▼───────────────┐    ┌────────────────────────────────┐ │
 │  │  FastAPI Sidecar (Python)    │───►│  唯一学习库根 <LibraryRoot>     │ │
-│  │  • ReAct 工具代理环 + MCP     │    │  • Trainer Library/ (讲稿/资料) │ │
-│  │  • RethinkFun 状态流教学内核  │    │  • .trainer/runtime/           │ │
-│  │  • 5 协议网关 + 代理直连开关  │    │    trainer.sqlite3 · Qdrant ·  │ │
-│  │  • FSRS 遗忘调度 + 结构化记忆 │    │    检查点 · 审计事件账本        │ │
-│  │  • 六级工作区权限守卫         │    │  (用户代码仓库保持零写入污染)   │ │
+│  │  • 统一代理环 + Pi Harness    │    │  • Identity/ (SOUL.md+0o444)   │ │
+│  │  • Identity + PersonalMemory │    │  • Trainer Library/ (讲稿/资料) │ │
+│  │  • 6 档思考强度 + 4 协议用量  │    │  • .trainer/runtime/           │ │
+│  │  • FSRS + 单调帮助度 + 校验器 │    │    trainer.db · FTS5 · Qdrant  │ │
+│  │  • 内核沙箱 + 权限守卫        │    │    检查点 · EventLedger 审计    │ │
 │  └──────────────────────────────┘    └────────────────────────────────┘ │
 └─────────────────────────────────────────────────────────────────────────┘
 ```
@@ -317,10 +325,10 @@ Trainer 的状态流直观教学法直接受技术博主 **[RethinkFun](https://
 | 目录 | 职责内容 | 实测规模 |
 |---|---|---|
 | `extension/src/` | VS Code 宿主：命令注册、钥匙串 Provider、WorkspaceGateway、Sidecar 进程管理 | `78` 个 TS 文件（`54,968` 行） |
-| `extension/webview/src/` | React 工作台：两入口一对话、学习抽屉、唯一输入框、Shiki/KaTeX/Mermaid、8 语言文案 | `281` 个 TS/TSX/CSS 文件（`122,879` 行） |
+| `extension/webview/src/` | React 工作台：两入口一对话、学习抽屉、唯一输入框、思考块与工具时间线、Shiki/KaTeX/Mermaid、8 语言 | `281` 个 TS/TSX/CSS 文件（`122,879` 行） |
 | `extension/tests/` | `node:test` 测试集：宿主行为、共享治理、i18n 完整性、浏览器采集、权限安全 | `161` 个文件 · **`1,465` 个用例** |
-| `server/app/` | FastAPI 后端：ReAct 代理、RethinkFun 内核、记忆/FSRS、文档解析、沙箱验证、权限门控 | `315` 个 Python 文件（`192,626` 行） |
-| `server/tests/` | 后端 `pytest` 测试集：API 路由、教学内核、FSRS/记忆、5 协议、安全隔离 | `101` 个文件 · **`2,892` 个收集用例** |
+| `server/app/` | FastAPI 后端：统一 `_execute_turn_events` + Pi Harness、`IdentityService`（`SOUL.md`）、`PersonalMemoryService`（FTS5/`EventLedger`）、FSRS、多学科校验器、权限门控 | `315` 个 Python 文件（`192,626` 行） |
+| `server/tests/` | 后端 `pytest` 测试集：API 路由、Pi Harness、身份/记忆、教学内核、FSRS、多学科校验、安全隔离 | `101` 个文件 · **`2,892` 个收集用例** |
 | `shared/src/` | 宿主、Webview 与测试共用的确定性治理纯函数与协议定义 | `64` 个模块（`20,085` 行） |
 | `remote-extension/src/` | Remote-SSH 远端伴侣扩展（`extensionKind: ["workspace"]`） | `2` 个 TS 文件（`766` 行） |
 | `browser-extension/` | Chromium MV3 快速采集弹窗、离线投递队列、右键菜单与 Side Panel 对话端 | `6` 个源码文件（`5,681` 行） |
@@ -328,7 +336,7 @@ Trainer 的状态流直观教学法直接受技术博主 **[RethinkFun](https://
 
 ### 统一快照契约（`WorkbenchSnapshot`）
 
-全部主状态读取接口均返回统一规范 **`WorkbenchSnapshot`**（`server/app/core/models.py` 共 `33` 个顶层字段），借助 `snapshot_revision` 实现轻量增量同步，前后端状态严丝合缝。
+全部主状态读取接口均返回统一规范 **`WorkbenchSnapshot`**（`server/app/core/models.py`，包含真实 `latest_token_usage`、用户关系成熟度与学习状态），借助 `snapshot_revision` 实现轻量增量同步，前后端状态严丝合缝。
 
 ---
 
@@ -336,7 +344,7 @@ Trainer 的状态流直观教学法直接受技术博主 **[RethinkFun](https://
 
 - **密钥只入操作系统钥匙串 / VS Code `SecretStorage`**：永不落盘至工作区、`<LibraryRoot>`、快照或日志（`npm run verify:credentials` 全仓扫描门禁守护）
 - **Workspace Trust 强制拦截**：未信任窗口自动阻止文件分析、沙箱与远端核验动作
-- **六级权限阶梯**（`server/app/workspace/authority.py`）：默认对用户源码仅只读，Remote-SSH 远端工作区从底层硬性锁死任何破坏性或重组写入
+- **非对称双空间权限与操作系统内核沙箱**（`server/app/workspace/authority.py`、`server/app/llm/tool_primitives.py`）：用户源码仓 `<ProjectRoot>` 默认绝对只读（Remote-SSH 远端工作区从底层硬性锁死写入）；`<LibraryRoot>` 内的 `library_exec` 强制在操作系统内核沙箱（macOS `sandbox-exec` / Linux `bwrap`）下 fail-closed 执行，配合进程组完整回收与流输出上限截断
 - **单根库 + 可恢复回收站**：删除资料仅移入可恢复回收站；用户代码仓永不被写入缓存目录或状态文件
 - **纯 JSON 技能分享**：严格字段大小校验与内置 Trigger 保护，杜绝脚本注入
 - **遥测默认关闭（Opt-in）**：开启后也只含本地事件粗糙计数，不含源码、路径与个人对话内容
