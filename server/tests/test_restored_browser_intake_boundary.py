@@ -15,6 +15,7 @@ objects; nothing here asserts on source text or code shape):
 
 from __future__ import annotations
 
+import io
 import json
 import socket
 from pathlib import Path
@@ -61,6 +62,7 @@ def _public_record(ip: str = "93.184.216.34", port: int = 443):
     ],
 )
 def test_controlled_fetch_rejects_non_public_dns_answers(monkeypatch, address: str) -> None:
+    monkeypatch.setenv("TRAINER_DISABLE_SYSTEM_PROXY", "1")
     family = socket.AF_INET6 if ":" in address else socket.AF_INET
     sockaddr = (address, 443, 0, 0) if family == socket.AF_INET6 else (address, 443)
     monkeypatch.setattr(
@@ -69,7 +71,7 @@ def test_controlled_fetch_rejects_non_public_dns_answers(monkeypatch, address: s
     )
 
     with pytest.raises(ControlledFetchError) as raised:
-        ControlledHttpFetcher()._resolve_target("https://source.example/article")
+        ControlledHttpFetcher(use_system_proxy=False)._resolve_target("https://source.example/article")
 
     assert raised.value.code == "blocked_address"
 
@@ -265,6 +267,267 @@ def test_controlled_fetch_rejects_hosts_with_too_many_public_addresses(monkeypat
         ControlledHttpFetcher(max_resolved_addresses=2)._resolve_target("https://source.example/article")
 
     assert raised.value.code == "dns_too_many_addresses"
+
+
+def test_controlled_fetch_http_connect_proxy_tunnel_and_plain_http_proxy(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.network_fetch import DEFAULT_TIMEOUT_SECONDS
+
+    assert DEFAULT_TIMEOUT_SECONDS >= 12.0
+
+    monkeypatch.delenv("TRAINER_DISABLE_SYSTEM_PROXY", raising=False)
+    monkeypatch.delenv("NO_PROXY", raising=False)
+    monkeypatch.delenv("no_proxy", raising=False)
+    monkeypatch.setenv("HTTPS_PROXY", "http://127.0.0.1:29290")
+    monkeypatch.setenv("HTTP_PROXY", "http://127.0.0.1:29290")
+    monkeypatch.setattr("app.network_fetch.urllib.request.getproxies", lambda: {})
+    monkeypatch.setattr("app.network_fetch.urllib.request.proxy_bypass", lambda _host: False)
+    monkeypatch.setattr(
+        "app.network_fetch.socket.getaddrinfo",
+        lambda _host, port, **_kwargs: _public_record(port=int(port)),
+    )
+
+    connect_targets: list[tuple[str, int]] = []
+    sent_connect_chunks: list[bytes] = []
+    sent_http_chunks: list[bytes] = []
+    tls_hostnames: list[str] = []
+
+    class _FakeWrappedSocket:
+        def __init__(self, wire_response: bytes) -> None:
+            self._wire_response = wire_response
+            self.closed = False
+
+        def settimeout(self, _timeout: float) -> None:
+            pass
+
+        def sendall(self, data: bytes) -> None:
+            sent_http_chunks.append(data)
+
+        def makefile(self, mode: str, *_args: object, **_kwargs: object) -> io.BytesIO:
+            assert "b" in mode
+            return io.BytesIO(self._wire_response)
+
+        def close(self) -> None:
+            self.closed = True
+
+    class _FakeProxySocket:
+        def __init__(self, connect_reply: bytes, direct_http_reply: bytes = b"") -> None:
+            self._connect_reply = io.BytesIO(connect_reply)
+            self._direct_http_reply = direct_http_reply
+            self.closed = False
+
+        def settimeout(self, _timeout: float) -> None:
+            pass
+
+        def sendall(self, data: bytes) -> None:
+            sent_connect_chunks.append(data)
+
+        def recv(self, size: int) -> bytes:
+            return self._connect_reply.read(size)
+
+        def makefile(self, mode: str, *_args: object, **_kwargs: object) -> io.BytesIO:
+            assert "b" in mode
+            return io.BytesIO(self._direct_http_reply)
+
+        def close(self) -> None:
+            self.closed = True
+
+    https_response = (
+        b"HTTP/1.1 200 OK\r\n"
+        b"Content-Type: text/plain\r\n"
+        b"Content-Length: 14\r\n\r\n"
+        b"proxied-secure"
+    )
+    proxy_sockets = iter(
+        [
+            _FakeProxySocket(b"HTTP/1.1 200 Connection Established\r\n\r\n"),
+            _FakeProxySocket(
+                b"",
+                direct_http_reply=(
+                    b"HTTP/1.1 200 OK\r\n"
+                    b"Content-Type: text/plain\r\n"
+                    b"Content-Length: 13\r\n\r\n"
+                    b"proxied-plain"
+                ),
+            ),
+            _FakeProxySocket(b"HTTP/1.1 407 Proxy Authentication Required\r\n\r\n"),
+        ]
+    )
+
+    def fake_create_connection(
+        address: tuple[str, int],
+        timeout: float | None = None,
+    ) -> _FakeProxySocket:
+        del timeout
+        connect_targets.append(address)
+        return next(proxy_sockets)
+
+    class _FakeTlsContext:
+        def wrap_socket(self, _sock: object, *, server_hostname: str) -> _FakeWrappedSocket:
+            tls_hostnames.append(server_hostname)
+            return _FakeWrappedSocket(https_response)
+
+    monkeypatch.setattr("app.network_fetch.socket.create_connection", fake_create_connection)
+    monkeypatch.setattr("app.network_fetch._create_tls_context", lambda: _FakeTlsContext())
+
+    fetcher = ControlledHttpFetcher(use_system_proxy=True)
+
+    # 1. HTTPS goes through CONNECT host:443 + TLS wrap with SNI server_hostname.
+    https_res = fetcher.fetch("https://source.example/article", network_enabled=True)
+    assert https_res.status == 200
+    assert https_res.body == b"proxied-secure"
+    assert https_res.final_url == "https://source.example/article"
+    assert connect_targets[0] == ("127.0.0.1", 29290)
+    assert any(b"CONNECT source.example:443 HTTP/1.1\r\n" in chunk for chunk in sent_connect_chunks)
+    assert tls_hostnames == ["source.example"]
+    assert any(b"GET /article HTTP/1.1\r\n" in chunk for chunk in sent_http_chunks)
+
+    # 2. Plain HTTP sends absolute-form URL directly to the proxy without CONNECT.
+    sent_connect_chunks.clear()
+    http_res = fetcher.fetch("http://source.example/plain?k=1", network_enabled=True)
+    assert http_res.status == 200
+    assert http_res.body == b"proxied-plain"
+    assert connect_targets[1] == ("127.0.0.1", 29290)
+    assert any(b"GET http://source.example/plain?k=1 HTTP/1.1\r\n" in chunk for chunk in sent_connect_chunks)
+
+    # 3. Non-200 CONNECT failure reports stable proxy_connect_failed with status_code.
+    with pytest.raises(ControlledFetchError) as failed_connect:
+        fetcher.fetch("https://source.example/blocked-proxy", network_enabled=True)
+    assert failed_connect.value.code == "proxy_connect_failed"
+    assert failed_connect.value.status_code == 407
+
+
+def test_controlled_fetch_no_proxy_bypass_and_socks_preference(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("TRAINER_DISABLE_SYSTEM_PROXY", raising=False)
+    monkeypatch.delenv("http_proxy", raising=False)
+    monkeypatch.delenv("https_proxy", raising=False)
+    monkeypatch.delenv("HTTP_PROXY", raising=False)
+    monkeypatch.delenv("HTTPS_PROXY", raising=False)
+    monkeypatch.delenv("all_proxy", raising=False)
+    monkeypatch.delenv("ALL_PROXY", raising=False)
+    monkeypatch.delenv("no_proxy", raising=False)
+    monkeypatch.setenv("NO_PROXY", "bypass.example,.sub-bypass.test")
+    monkeypatch.setattr("app.network_fetch.urllib.request.proxy_bypass", lambda _host: False)
+    monkeypatch.setattr(
+        "app.network_fetch.urllib.request.getproxies",
+        lambda: {
+            "socks": "socks5://127.0.0.1:29290",
+            "http": "http://127.0.0.1:29290",
+            "https": "http://127.0.0.1:29290",
+        },
+    )
+
+    fetcher = ControlledHttpFetcher(use_system_proxy=True)
+    assert fetcher._resolve_proxy("https", "bypass.example") is None
+    assert fetcher._resolve_proxy("https", "docs.bypass.example") is None
+    assert fetcher._resolve_proxy("https", "api.sub-bypass.test") is None
+
+    selected = fetcher._resolve_proxy("https", "arxiv.org")
+    assert selected is not None
+    assert selected.scheme == "http"
+    assert selected.host == "127.0.0.1"
+    assert selected.port == 29290
+
+    # Explicit opt-outs disable proxy routing.
+    assert ControlledHttpFetcher(use_system_proxy=False)._resolve_proxy("https", "arxiv.org") is None
+    monkeypatch.setenv("TRAINER_DISABLE_SYSTEM_PROXY", "1")
+    assert fetcher._resolve_proxy("https", "arxiv.org") is None
+
+    # Pure socks entries without HTTP(S) proxy are ignored cleanly.
+    monkeypatch.delenv("TRAINER_DISABLE_SYSTEM_PROXY", raising=False)
+    monkeypatch.setattr(
+        "app.network_fetch.urllib.request.getproxies",
+        lambda: {"socks": "socks5://127.0.0.1:29290", "all": "socks5://127.0.0.1:29290"},
+    )
+    assert fetcher._resolve_proxy("https", "arxiv.org") is None
+
+
+def test_controlled_fetch_fake_ip_public_domain_vs_literal_ip_rejection(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.network_fetch import validate_public_http_url
+
+    dns_calls: list[str] = []
+
+    def fake_getaddrinfo(host: str, port: int, **_kwargs: object) -> list[tuple[object, ...]]:
+        dns_calls.append(host)
+        return [(socket.AF_INET, socket.SOCK_STREAM, socket.IPPROTO_TCP, "", ("198.18.0.42", int(port)))]
+
+    monkeypatch.setattr("app.network_fetch.socket.getaddrinfo", fake_getaddrinfo)
+    monkeypatch.delenv("TRAINER_DISABLE_SYSTEM_PROXY", raising=False)
+    monkeypatch.setenv("HTTPS_PROXY", "http://127.0.0.1:29290")
+    monkeypatch.setenv("TRAINER_ALLOW_FAKE_IP_DNS", "1")
+
+    fetcher = ControlledHttpFetcher(use_system_proxy=True, allow_fake_ip_dns=True)
+
+    # 1. Literal non-public hosts and literal Fake-IPs MUST be rejected BEFORE DNS or proxy.
+    for blocked_url in (
+        "https://198.18.0.1/article",
+        "https://198.19.255.10/article",
+        "https://169.254.169.254/latest/meta-data/",
+        "http://127.1/secret",
+        "https://localhost/admin",
+        "https://printer.local/status",
+        "https://metadata.internal/token",
+    ):
+        with pytest.raises(ControlledFetchError) as literal_err:
+            validate_public_http_url(blocked_url)
+        assert literal_err.value.code == "blocked_address", blocked_url
+        with pytest.raises(ControlledFetchError) as resolve_err:
+            fetcher._resolve_target(blocked_url)
+        assert resolve_err.value.code == "blocked_address", blocked_url
+
+    assert dns_calls == [], f"Literal non-public hosts must not reach DNS: {dns_calls}"
+
+    # 2. Public domain resolving to Fake-IP 198.18.x.x succeeds when TUN/proxy Fake-IP is active.
+    resolved = fetcher._resolve_target("https://arxiv.org/abs/2409.18869")
+    assert resolved.host == "arxiv.org"
+    assert resolved.addresses[0].sockaddr == ("198.18.0.42", 443)
+
+    # 3. Direct non-TUN mode (allow_fake_ip_dns=False) rejects 198.18.x.x DNS answers.
+    with pytest.raises(ControlledFetchError) as disabled_fake_ip:
+        ControlledHttpFetcher(use_system_proxy=False, allow_fake_ip_dns=False)._resolve_target(
+            "https://arxiv.org/abs/2409.18869"
+        )
+    assert disabled_fake_ip.value.code == "blocked_address"
+
+    # 4. Even with allow_fake_ip_dns=True, RFC1918 / loopback / link-local DNS answers stay blocked.
+    for private_ip in ("127.0.0.1", "10.0.0.8", "169.254.169.254", "192.168.1.5"):
+        monkeypatch.setattr(
+            "app.network_fetch.socket.getaddrinfo",
+            lambda _host, port, ip=private_ip, **_kwargs: [
+                (socket.AF_INET, socket.SOCK_STREAM, socket.IPPROTO_TCP, "", (ip, int(port)))
+            ],
+        )
+        with pytest.raises(ControlledFetchError) as private_err:
+            fetcher._resolve_target("https://arxiv.org/abs/2409.18869")
+        assert private_err.value.code == "blocked_address", private_ip
+
+
+def test_controlled_fetch_tls_context_wires_certifi_ca_bundle(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import certifi
+
+    from app.network_fetch import _certifi_cafile, _create_tls_context
+
+    expected_cafile = certifi.where()
+    assert _certifi_cafile() == expected_cafile
+
+    seen_cafiles: list[str | None] = []
+    sentinel_ctx = object()
+
+    def fake_create_default_context(*, cafile: str | None = None) -> object:
+        seen_cafiles.append(cafile)
+        return sentinel_ctx
+
+    monkeypatch.setattr("app.network_fetch.ssl.create_default_context", fake_create_default_context)
+    created = _create_tls_context()
+    assert created is sentinel_ctx
+    assert seen_cafiles == [expected_cafile]
 
 
 def test_legacy_url_helper_uses_shared_fetch_and_defaults_to_network_disabled(monkeypatch) -> None:
