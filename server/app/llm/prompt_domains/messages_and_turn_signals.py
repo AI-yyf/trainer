@@ -557,38 +557,17 @@ def infer_coaching_scenario(
         "做成原型",
         "想实现",
         "想做",
-        "我有个 idea",
-        "我有一个 idea",
-        "我有个 ai idea",
-        "我有一个 ai idea",
     )
-    resource_contract_request = _has_any(
+    resource_doc_request = _has_any(
         "design doc",
         "design document",
         "resource contract",
         "view contract",
-        "first viewport promise",
-        "must not become",
-        "resources view",
-        "resource view",
         "设计文档",
         "文档",
         "资料",
         "资源",
-        "首屏承诺",
-        "绝不能变成什么",
-        "不能变成什么",
-        "不要变成什么",
         "视图",
-        "\u8bbe\u8ba1\u6587\u6863",
-        "\u6587\u6863",
-        "\u8d44\u6599",
-        "\u8d44\u6e90",
-        "\u9996\u5c4f\u627f\u8bfa",
-        "\u7edd\u4e0d\u80fd\u53d8\u6210\u4ec0\u4e48",
-        "\u4e0d\u80fd\u53d8\u6210\u4ec0\u4e48",
-        "\u4e0d\u8981\u53d8\u6210\u4ec0\u4e48",
-        "\u89c6\u56fe",
     )
     direct_explanation_request = _has_any(
         "tell me",
@@ -604,37 +583,11 @@ def infer_coaching_scenario(
         "是什么",
         "讲解",
         "说明",
-        "\u8bf7\u544a\u8bc9\u6211",
-        "\u76f4\u63a5\u544a\u8bc9\u6211",
-        "\u8bf7\u76f4\u63a5\u544a\u8bc9\u6211",
-        "\u662f\u4ec0\u4e48",
-        "\u8bb2\u89e3",
-        "\u8bf4\u660e",
-    )
-    resource_contract_definition_request = (
-        _has_any(
-            "first viewport promise",
-            "must not become",
-            "resources view",
-            "resource view",
-            "\u9996\u5c4f\u627f\u8bfa",
-            "\u7edd\u4e0d\u80fd\u53d8\u6210\u4ec0\u4e48",
-            "\u8d44\u6599\u89c6\u56fe",
-            "\u8d44\u6e90\u89c6\u56fe",
-        )
-        and _has_any(
-            "first viewport promise",
-            "must not become",
-            "\u9996\u5c4f\u627f\u8bfa",
-            "\u7edd\u4e0d\u80fd\u53d8\u6210\u4ec0\u4e48",
-            "\u4e0d\u80fd\u53d8\u6210\u4ec0\u4e48",
-            "\u4e0d\u8981\u53d8\u6210\u4ec0\u4e48",
-        )
     )
     if (
-        resource_contract_request
+        resource_doc_request
         and not has_diagnostics
-        and (direct_explanation_request or resource_contract_definition_request)
+        and direct_explanation_request
     ):
         return "principle"
 
@@ -1217,13 +1170,6 @@ def _build_turn_contract_block(context: dict[str, Any]) -> str:
             contract_clauses.append(
                 "answer the explicit resource question directly before you widen into generic teaching or another coaching lane"
             )
-            if {
-                "first viewport promise",
-                "must not become",
-            }.issubset({item.casefold() for item in resource_question_facets}):
-                contract_clauses.append(
-                    "state both the positive promise and the negative must-not-become boundary in the visible reply"
-                )
     if resource_sequence_summary:
         contract_clauses.append(
             f"preserve this prepared library sequence exactly: {resource_sequence_summary}"

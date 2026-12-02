@@ -13,11 +13,89 @@ not return.
 
 from __future__ import annotations
 
+import re
+from pathlib import PurePosixPath
 from typing import Any
 
 _MAX_READ_EXCERPTS = 3
 _MAX_SEARCH_CITATIONS = 3
 _MAX_WEB_CITATIONS = 4
+
+_SANDBOX_PREFIX_RE = re.compile(
+    r"(?:^|.+?)(?:/sandboxes/context-[^/]+/|/sandboxes/[^/]+/|/\.trainer/runtime/|/Trainer Library/)(.+)$",
+    re.IGNORECASE,
+)
+_WINDOWS_ABS_PATH_RE = re.compile(r"^[A-Za-z]:/")
+_RAW_ANCHOR_RE = re.compile(r"¶[^\s,;)\]]+")
+_RAW_INTERNAL_ID_RE = re.compile(
+    r"(?:\bcitation:[^\s,;)\]]+|\brv-[0-9a-zA-Z_-]{3,}\b|\bresource-[0-9a-f-]{8,}\b)",
+    re.IGNORECASE,
+)
+_INTERNAL_PATH_FRAGMENT_RE = re.compile(
+    r"(?:/Users/|/home/|/private/|/var/|/tmp/|/sandboxes/|/\.trainer/runtime/)",
+    re.IGNORECASE,
+)
+
+
+def sanitize_citation_source(raw_source: object) -> str:
+    """Strip internal sandbox or host filesystem prefixes from citation sources."""
+    text = str(raw_source or "").strip()
+    if not text:
+        return ""
+    lowered = text.lower()
+    if lowered.startswith(("http://", "https://")):
+        return text
+    normalized = text.replace("\\", "/")
+    match = _SANDBOX_PREFIX_RE.match(normalized)
+    if match:
+        cleaned = match.group(1).strip().lstrip("/")
+        if cleaned:
+            return cleaned
+    if normalized.startswith("/") or _WINDOWS_ABS_PATH_RE.match(normalized):
+        basename = PurePosixPath(normalized).name.strip()
+        return basename or normalized.rsplit("/", 1)[-1].strip()
+    return normalized
+
+
+def sanitize_citation_title(raw_title: object, *, fallback_source: str = "") -> str:
+    """Remove raw internal sandbox paths, ¶ anchors, and rv-/citation: IDs from citation titles."""
+    text = str(raw_title or "").strip()
+    if text:
+        normalized = text.replace("\\", "/")
+        if (
+            normalized.startswith("/")
+            or _WINDOWS_ABS_PATH_RE.match(normalized)
+            or _INTERNAL_PATH_FRAGMENT_RE.search(normalized)
+        ):
+            clean_src = sanitize_citation_source(normalized)
+            text = PurePosixPath(clean_src).name or clean_src
+        text = _RAW_ANCHOR_RE.sub("", text)
+        text = _RAW_INTERNAL_ID_RE.sub("", text)
+        text = re.sub(r"\s*[·|]\s*(?=[·|]|$)", "", text)
+        text = re.sub(r"\s{2,}", " ", text).strip(" ·|")
+    if text:
+        return text
+    clean_fallback = sanitize_citation_source(fallback_source)
+    if clean_fallback and not clean_fallback.lower().startswith(("http://", "https://")):
+        return PurePosixPath(clean_fallback).name or clean_fallback
+    return clean_fallback
+
+
+def format_clean_citation_location(
+    *,
+    start_line: int | None,
+    end_line: int | None,
+    heading: str = "",
+    response_language: str | None = None,
+) -> str:
+    """Format a human-readable location without raw ¶ paragraph anchors."""
+    is_zh = str(response_language or "").lower().startswith("zh")
+    if start_line is not None and start_line > 0:
+        if end_line is not None and end_line > start_line:
+            return f"第 {start_line}-{end_line} 行" if is_zh else f"lines {start_line}-{end_line}"
+        return f"第 {start_line} 行" if is_zh else f"line {start_line}"
+    clean_heading = _RAW_ANCHOR_RE.sub("", str(heading or "")).strip()
+    return clean_heading
 
 
 def _as_dict(value: object) -> dict[str, Any]:
@@ -142,6 +220,13 @@ def _provenance_location(
     end_line: int | None,
 ) -> dict[str, Any]:
     location = _as_dict(base)
+    for path_key in ("path", "source"):
+        if path_key in location and isinstance(location[path_key], str):
+            sanitized_path = sanitize_citation_source(location[path_key])
+            if sanitized_path:
+                location[path_key] = sanitized_path
+            else:
+                location.pop(path_key, None)
     if anchor:
         location.setdefault("anchor", anchor)
     if start_line is not None:
@@ -169,6 +254,8 @@ def _read_resource_ids(events: list[dict[str, Any]]) -> set[str]:
 def _read_citation_parts(
     result: dict[str, Any],
     labels: dict[str, str],
+    *,
+    response_language: str | None = None,
 ) -> list[dict[str, Any]]:
     """Compact citations for the passages a read tool actually returned.
 
@@ -180,8 +267,11 @@ def _read_citation_parts(
     resource_id = _as_text(resource.get("id"))
     if not resource_id:
         return []
-    resource_name = _as_text(resource.get("name")) or resource_id
-    source = _as_text(resource.get("source"))
+    source = sanitize_citation_source(resource.get("source"))
+    resource_name = (
+        sanitize_citation_title(resource.get("name"), fallback_source=source)
+        or resource_id
+    )
     kind = _as_text(resource.get("kind"))
     content_hash = _as_text(resource.get("content_hash"))
     trust_score = _as_float(resource.get("trust_score"))
@@ -201,19 +291,28 @@ def _read_citation_parts(
         version_id = _as_text(excerpt.get("version_id")) or _as_text(resource.get("version_id"))
         excerpt_hash = _as_text(excerpt.get("content_hash")) or content_hash
         citation_id = _as_text(excerpt.get("citation_id"))
+        location_payload = _provenance_location(
+            excerpt.get("location"),
+            anchor=anchor,
+            start_line=start_line,
+            end_line=end_line,
+        )
+        display_location = format_clean_citation_location(
+            start_line=start_line,
+            end_line=end_line,
+            heading=_as_text(location_payload.get("heading")),
+            response_language=response_language,
+        )
         part: dict[str, Any] = {
             "type": "citation",
             "resourceId": resource_id,
             "label": labels["excerpt"],
             "title": resource_name,
             "referenceOrigin": "library_read",
-            "location": _provenance_location(
-                excerpt.get("location"),
-                anchor=anchor,
-                start_line=start_line,
-                end_line=end_line,
-            ),
+            "location": location_payload,
         }
+        if display_location:
+            part["displayLocation"] = display_location
         if anchor:
             part["chunkId"] = anchor
         if version_id:
@@ -247,6 +346,7 @@ def _search_hit_parts(
     *,
     read_resource_ids: set[str],
     auto: bool,
+    response_language: str | None = None,
 ) -> list[dict[str, Any]]:
     raw_hits = result.get("hits")
     if not isinstance(raw_hits, list):
@@ -259,13 +359,25 @@ def _search_hit_parts(
         resource_id = _as_text(hit.get("resource_id")) or _as_text(hit.get("id"))
         if not resource_id or resource_id in read_resource_ids:
             continue
-        title = _as_text(hit.get("title")) or resource_id
+        source = sanitize_citation_source(hit.get("source") or hit.get("path"))
+        title = (
+            sanitize_citation_title(hit.get("title"), fallback_source=source)
+            or resource_id
+        )
         location = _as_dict(hit.get("location"))
         anchor = (
             _as_text(hit.get("anchor_id"))
             or _as_text(location.get("anchor_id"))
             or _as_text(location.get("paragraph_anchor"))
             or _as_text(location.get("chunk_id"))
+        )
+        start_line = _as_int(hit.get("line_start")) or _as_int(location.get("line_start"))
+        end_line = _as_int(hit.get("line_end")) or _as_int(location.get("line_end"))
+        display_location = format_clean_citation_location(
+            start_line=start_line,
+            end_line=end_line,
+            heading=_as_text(location.get("heading")),
+            response_language=response_language,
         )
         part: dict[str, Any] = {
             "type": "citation",
@@ -274,7 +386,8 @@ def _search_hit_parts(
             "title": f"[{number}] {title}" if analysis else title,
             "referenceOrigin": "library_auto" if auto else "library",
         }
-        source = _as_text(hit.get("source")) or _as_text(hit.get("path"))
+        if display_location:
+            part["displayLocation"] = display_location
         if source:
             part["source"] = source
         source_type = _as_text(hit.get("source_type")) or _as_text(hit.get("kind"))
@@ -292,8 +405,8 @@ def _search_hit_parts(
             part["location"] = _provenance_location(
                 location,
                 anchor=anchor,
-                start_line=_as_int(hit.get("line_start")) or _as_int(location.get("line_start")),
-                end_line=_as_int(hit.get("line_end")) or _as_int(location.get("line_end")),
+                start_line=start_line,
+                end_line=end_line,
             )
         citation_id = _as_text(hit.get("citation_id"))
         if citation_id:
@@ -387,7 +500,11 @@ def build_resource_display_parts(
             continue
         tool_name = _event_tool_name(item, result)
         if _is_excerpt_read_event(tool_name, result):
-            for part in _read_citation_parts(result, labels):
+            for part in _read_citation_parts(
+                result,
+                labels,
+                response_language=response_language,
+            ):
                 _append_unique(parts, seen, part)
         elif _is_resource_search_event(tool_name, result):
             for part in _search_hit_parts(
@@ -395,6 +512,7 @@ def build_resource_display_parts(
                 labels,
                 read_resource_ids=read_resource_ids,
                 auto=result.get("auto") is True or item.get("auto") is True,
+                response_language=response_language,
             ):
                 _append_unique(parts, seen, part)
         elif _is_web_source_event(tool_name, result):

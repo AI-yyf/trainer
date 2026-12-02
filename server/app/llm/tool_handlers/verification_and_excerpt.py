@@ -49,6 +49,7 @@ from .registry_core import (
     _normalize_workspace_relpath,
     _resolve_workspace_root,
     _safe_path_under,
+    _snapshot_file_list,
     _snapshot_file_listed,
     _snapshot_file_record,
 )
@@ -1461,6 +1462,20 @@ async def _handle_read_workspace_file(context: ToolContext, args: dict[str, Any]
     end_line_raw = args.get("end_line")
     root = _resolve_workspace_root(context)
     target = _safe_path_under(root, path_raw) if root is not None else None
+    if target is not None and target.is_dir():
+        from .workspace_memory_and_plan import _handle_list_workspace_files
+
+        rel_dir = str(target.relative_to(root)).replace("\\", "/") if root is not None else path_raw
+        dir_args: dict[str, Any] = {"directory": rel_dir}
+        for key in ("pattern", "max_depth", "limit"):
+            if key in args and args[key] is not None:
+                dir_args[key] = args[key]
+        listed = await _handle_list_workspace_files(context, dir_args)
+        if isinstance(listed, dict):
+            listed = dict(listed)
+            listed["action"] = "list"
+            listed["resolved_from"] = "read_directory"
+        return listed
     if target is not None and target.is_file():
         try:
             text = target.read_text(encoding="utf-8", errors="replace")
@@ -1514,6 +1529,29 @@ async def _handle_read_workspace_file(context: ToolContext, args: dict[str, Any]
                 "or import it on a later turn after the host refreshes the snapshot."
             ),
         }
+    if root is None:
+        snapshot_items = _snapshot_file_list(context)
+        rel_dir = _normalize_workspace_relpath(path_raw).strip("/")
+        is_snapshot_dir = bool(snapshot_items) and (
+            rel_dir in {"", "."}
+            or any(
+                str(item.get("path") or "").replace("\\", "/").startswith(f"{rel_dir}/")
+                for item in snapshot_items
+            )
+        )
+        if is_snapshot_dir:
+            from .workspace_memory_and_plan import _handle_list_workspace_files
+
+            dir_args = {"directory": rel_dir or "."}
+            for key in ("pattern", "max_depth", "limit"):
+                if key in args and args[key] is not None:
+                    dir_args[key] = args[key]
+            listed = await _handle_list_workspace_files(context, dir_args)
+            if isinstance(listed, dict):
+                listed = dict(listed)
+                listed["action"] = "list"
+                listed["resolved_from"] = "read_directory"
+            return listed
     return {
         "ok": False,
         "error": "not_found",

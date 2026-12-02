@@ -174,8 +174,9 @@ async def _handle_web_search(context: ToolContext, args: dict[str, Any]) -> dict
         "arxiv.org" in str(item.get("url") or "") for item in hits
     ):
         try:
+            papers_fn = getattr(client, "search_papers", None) or client._search_arxiv
             extra_arxiv = await asyncio.to_thread(
-                client._search_arxiv, query, limit=max(2, limit - len(hits))
+                papers_fn, query, limit=max(2, limit - len(hits))
             )
             seen_urls = {str(item.get("url") or "") for item in hits}
             for item in extra_arxiv:
@@ -244,8 +245,9 @@ async def _handle_fetch_web_page(context: ToolContext, args: dict[str, Any]) -> 
     from ...resources.web_research import WebSearchClient
 
     client = WebSearchClient(network_enabled=True, timeout=15)
+    fetch_fn = getattr(client, "fetch_page_excerpt", None) or client.fetch_page
     try:
-        page = await asyncio.to_thread(client.fetch_page, url, max_length=max_chars)
+        page = await asyncio.to_thread(fetch_fn, url, max_length=max_chars)
     except ControlledFetchError as exc:
         try:
             response = await asyncio.to_thread(
@@ -278,7 +280,7 @@ async def _handle_fetch_web_page(context: ToolContext, args: dict[str, Any]) -> 
 
     content = str(page.get("content") or "").strip()
     lines = len(content.splitlines()) if content else 0
-    return {
+    payload: dict[str, Any] = {
         "ok": True,
         "url": url,
         "final_url": page.get("final_url") or url,
@@ -288,6 +290,10 @@ async def _handle_fetch_web_page(context: ToolContext, args: dict[str, Any]) -> 
         "line_count": lines,
         "note": client._extract_domain(str(page.get("final_url") or url)),
     }
+    for optional_key in ("title", "via", "auth_gate", "auth_hint"):
+        if optional_key in page and page[optional_key] not in (None, ""):
+            payload[optional_key] = page[optional_key]
+    return payload
 
 
 def _walk_workspace_files(
@@ -1629,8 +1635,9 @@ async def _handle_search_academic_papers(
     from ...resources.web_research import WebSearchClient
 
     client = WebSearchClient(network_enabled=True, timeout=12)
+    papers_fn = getattr(client, "search_papers", None) or client._search_arxiv
     try:
-        results = await asyncio.to_thread(client._search_arxiv, query, limit=limit)
+        results = await asyncio.to_thread(papers_fn, query, limit=limit)
     except Exception as exc:
         logger.debug("Suppressed exception in workspace_memory_and_plan: %s", exc)
         return {

@@ -212,6 +212,9 @@ async def _consume_agentic_coach_events(
     # Said once, before the first model call: this turn can be steered while it
     # runs, because the loop reads the session's steer queue at every boundary.
     yield stream_status_event("agent_loop", stream_id)
+    current_step_index: int | None = None
+    last_reasoning_step_index: int | None = None
+    step_reasoning_status_emitted = False
     async for event in coaching_service.coaching_reply_agentic_stream(
         profile,
         request.message,
@@ -254,13 +257,25 @@ async def _consume_agentic_coach_events(
             st.provider_first_event_at = time.perf_counter()
         if event_type == "provider_activity":
             activity_phase = str(event.get("phase") or "")
+            raw_step = event.get("step")
+            step_detail: dict[str, object] | None = (
+                {"step": int(raw_step)}
+                if isinstance(raw_step, int) and not isinstance(raw_step, bool)
+                else ({"step": current_step_index} if current_step_index is not None else None)
+            )
             if activity_phase == "model_reasoning":
-                yield stream_status_event("model_reasoning", stream_id)
+                if not step_reasoning_status_emitted:
+                    step_reasoning_status_emitted = True
+                    yield stream_status_event("model_reasoning", stream_id, detail=step_detail)
             elif activity_phase == "tool_drafting" and event.get("name"):
+                step_reasoning_status_emitted = False
+                tool_detail: dict[str, object] = {"name": str(event.get("name"))}
+                if step_detail is not None:
+                    tool_detail.update(step_detail)
                 yield stream_status_event(
                     "tool_intent",
                     stream_id,
-                    detail={"name": str(event.get("name"))},
+                    detail=tool_detail,
                 )
         elif event_type == "reasoning_delta":
             r_delta = str(event.get("delta") or "")
@@ -269,6 +284,24 @@ async def _consume_agentic_coach_events(
                 if st.reasoning_started_at is None:
                     st.reasoning_started_at = now_ts
                 st.reasoning_ended_at = now_ts
+                raw_r_step = event.get("step")
+                resolved_r_step = (
+                    int(raw_r_step)
+                    if isinstance(raw_r_step, int) and not isinstance(raw_r_step, bool)
+                    else current_step_index
+                )
+                if (
+                    st.reasoning_chunks
+                    and resolved_r_step is not None
+                    and last_reasoning_step_index is not None
+                    and resolved_r_step != last_reasoning_step_index
+                    and not r_delta.startswith("\n")
+                    and not st.reasoning_chunks[-1].endswith("\n\n")
+                ):
+                    sep = "\n" if st.reasoning_chunks[-1].endswith("\n") else "\n\n"
+                    r_delta = f"{sep}{r_delta}"
+                if resolved_r_step is not None:
+                    last_reasoning_step_index = resolved_r_step
                 if st.reasoning_chars < 16_000:
                     clipped = r_delta[: 16_000 - st.reasoning_chars]
                     if clipped:
@@ -281,9 +314,16 @@ async def _consume_agentic_coach_events(
                     else max(0, int((st.reasoning_ended_at - st.reasoning_started_at) * 1000))
                 )
                 st.reasoning_duration_ms = duration_ms
+                reasoning_frame_payload: dict[str, object] = {
+                    "type": "reasoning_delta",
+                    "delta": r_delta,
+                    "duration_ms": duration_ms,
+                }
+                if resolved_r_step is not None:
+                    reasoning_frame_payload["step"] = resolved_r_step
                 yield stream_frame(
                     "reasoning_delta",
-                    {"type": "reasoning_delta", "delta": r_delta, "duration_ms": duration_ms},
+                    reasoning_frame_payload,
                     stream_id,
                 )
         elif event_type == "text":
@@ -306,16 +346,31 @@ async def _consume_agentic_coach_events(
                         st.streamed_reply_content += visible_delta
                         yield f"data: {json.dumps({'chunk': visible_delta})}\n\n"
         elif event_type == "tool_call":
+            step_reasoning_status_emitted = False
             if st.visible_first_at is None:
                 st.visible_first_at = time.perf_counter()
             st.agent_tool_events.append(dict(event))
             yield stream_frame("tool_call", event, stream_id)
         elif event_type == "tool_result":
+            step_reasoning_status_emitted = False
             st.agent_tool_events.append(dict(event))
             yield stream_frame("tool_result", event, stream_id)
         elif event_type == "step":
+            raw_index = event.get("index")
+            current_step_index = (
+                int(raw_index)
+                if isinstance(raw_index, int) and not isinstance(raw_index, bool)
+                else len(st.agent_steps)
+            )
+            step_reasoning_status_emitted = False
             st.agent_steps.append(dict(event))
             yield stream_frame("step", event, stream_id)
+            step_reasoning_status_emitted = True
+            yield stream_status_event(
+                "model_reasoning",
+                stream_id,
+                detail={"step": current_step_index},
+            )
         elif event_type == "final":
             final_content = str(event.get("content") or "")
             if final_content:
@@ -329,8 +384,11 @@ async def _consume_agentic_coach_events(
             if isinstance(latest_usage_val, dict):
                 st.latest_token_usage = dict(latest_usage_val)
             final_reasoning_text = event.get("reasoning_text")
-            if isinstance(final_reasoning_text, str) and final_reasoning_text.strip() and not st.reasoning_chunks:
-                st.reasoning_text = final_reasoning_text.strip()[:16_000]
+            if isinstance(final_reasoning_text, str) and final_reasoning_text.strip():
+                cleaned_final_reasoning = final_reasoning_text.strip()[:16_000]
+                streamed_joined = "".join(st.reasoning_chunks).strip()
+                if not streamed_joined or len(cleaned_final_reasoning) > len(streamed_joined):
+                    st.reasoning_text = cleaned_final_reasoning
             final_reasoning_ms = event.get("reasoning_duration_ms")
             if isinstance(final_reasoning_ms, int) and not isinstance(final_reasoning_ms, bool) and final_reasoning_ms >= 0:
                 st.reasoning_duration_ms = final_reasoning_ms
@@ -563,16 +621,34 @@ def _apply_stream_guided_repairs_and_card(
         "agentic": use_agent_stream and not guided_training_prefers_local_reply,
         **st.final_agent_meta,
     }
-    candidate_guided_reply, updated_coach_turn, st.final_agent_meta, _ = (
-        apply_guided_lane_visible_fallback(
-            reply=st.full_content,
-            scenario=str(coach_turn.get("scenario") or scenario),
-            learner_message=request.message,
-            response_language=request.response_language,
-            coach_turn=coach_turn_mapping(coach_turn),
-            agent_meta=visible_agent_meta,
-        )
+    stop_reason_norm = str(visible_agent_meta.get("stop_reason") or "").strip().lower()
+    needs_template_fallback = (
+        not str(st.full_content or "").strip()
+        or visible_agent_meta.get("fell_back") is True
+        or stop_reason_norm
+        in {
+            "empty_response",
+            "timeout",
+            "provider_error",
+            "agent_error",
+            "streaming_unavailable",
+        }
     )
+    if needs_template_fallback:
+        candidate_guided_reply, updated_coach_turn, st.final_agent_meta, _ = (
+            apply_guided_lane_visible_fallback(
+                reply=st.full_content,
+                scenario=str(coach_turn.get("scenario") or scenario),
+                learner_message=request.message,
+                response_language=request.response_language,
+                coach_turn=coach_turn_mapping(coach_turn),
+                agent_meta=visible_agent_meta,
+            )
+        )
+        coach_turn = extract_coach_turn_payload(updated_coach_turn)
+    else:
+        candidate_guided_reply = st.full_content
+        st.final_agent_meta = dict(visible_agent_meta)
     st.full_content = preserve_streamed_reply_prefix(
         st.streamed_reply_content,
         candidate_guided_reply,
@@ -580,7 +656,6 @@ def _apply_stream_guided_repairs_and_card(
         tool_events=st.agent_tool_events,
         response_language=request.response_language,
     )
-    coach_turn = extract_coach_turn_payload(updated_coach_turn)
     repaired_summary = st.final_agent_meta.get("summary")
     st.agent_summary = repaired_summary if isinstance(repaired_summary, str) else None
     repaired_next_step = st.final_agent_meta.get("next_step")
@@ -726,7 +801,13 @@ async def _finalize_and_build_stream_response(
         )
         if pre_build_hook is not None:
             pre_build_hook(coach_turn_data)
-        combined_reasoning = "".join(st.reasoning_chunks).strip() or st.reasoning_text.strip()
+        streamed_reasoning = "".join(st.reasoning_chunks).strip()
+        fallback_reasoning = st.reasoning_text.strip()
+        combined_reasoning = (
+            fallback_reasoning
+            if len(fallback_reasoning) > len(streamed_reasoning)
+            else (streamed_reasoning or fallback_reasoning)
+        )
         resolved_reasoning_ms = st.reasoning_duration_ms
         if (
             resolved_reasoning_ms is None

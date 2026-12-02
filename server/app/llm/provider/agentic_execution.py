@@ -815,7 +815,11 @@ async def run_coaching_reply_agentic_stream(
             event_type = str(event.get("type") or "")
             if event_type == "step":
                 if buffered_text and not buffered_text.endswith("\n\n"):
-                    buffered_text = buffered_text.rstrip() + "\n\n"
+                    stripped = buffered_text.rstrip()
+                    if len(stripped) >= len(streamed_visible_text):
+                        buffered_text = stripped + "\n\n"
+                    else:
+                        buffered_text += "\n" if buffered_text.endswith("\n") else "\n\n"
                 yield event
                 continue
             if event_type in {"tool_call", "tool_result"}:
@@ -879,7 +883,15 @@ async def run_coaching_reply_agentic_stream(
                     )) is not None:
                         yield {"type": "final", **tf}
                         return
-                if not str(event.get("content") or "").strip():
+                final_content_str = str(event.get("content") or "")
+                if not final_content_str.strip():
+                    event = {**event, "content": buffered_text}
+                elif (
+                    streamed_visible_text
+                    and buffered_text.startswith(streamed_visible_text)
+                    and not final_content_str.startswith(streamed_visible_text)
+                    and final_content_str.strip() in buffered_text
+                ):
                     event = {**event, "content": buffered_text}
                 event = await service._recover_agentic_stream_final_event(
                     event, profile=resolved_profile, message=message, current_file=current_file,

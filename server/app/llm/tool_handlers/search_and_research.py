@@ -854,9 +854,9 @@ async def _handle_search_learning_materials(
         },
         "sources": accumulated_sources,
         "instruction": (
-            "Read the fetched excerpts and call web_fetch(action='assess_evidence', ...). You—not a keyword "
-            "counter—must judge every required facet, cite supporting source IDs, and explain "
-            "your reasoning. Do not search again until the assessment returns gaps_remain."
+            "Read the fetched excerpts; you may run additional targeted searches if needed, "
+            "then call web_fetch(action='assess_evidence', ...) to judge every required facet, "
+            "cite supporting source IDs, and explain your reasoning."
         ),
     }
 

@@ -98,7 +98,6 @@ from .guided_focus import (
     guided_lane_visible_reply_has_foreign_markers,
     guided_lane_visible_reply_is_generic,
     repair_guided_lane_memory_snapshot_for_response,
-    reply_explicitly_lists_prepared_sequence,
 )
 from .plan_status import attach_plan_runtime_status
 from .provider_recovery import (
@@ -144,9 +143,7 @@ from .training import (
     workspace_preferences,
 )
 from .training_activation import (
-    build_guided_training_visible_fallback,
     guarantee_guided_learn_first_training_card,
-    should_bypass_agent_loop_for_guided_training,
     sync_live_selected_training_card_snapshot,
 )
 from .turn_metadata import (
@@ -298,6 +295,30 @@ def _collect_turn_memory_update_models(
         TurnMemoryUpdate.model_validate(record)
         for record in list(merged.values())[:12]
     ]
+
+
+_VISIBLE_FALLBACK_STOP_REASONS = frozenset({
+    "empty_response",
+    "timeout",
+    "provider_error",
+    "agent_error",
+    "streaming_unavailable",
+})
+
+
+def _needs_guided_visible_fallback(
+    reply: str | None,
+    agent_meta: dict[str, Any] | None,
+) -> bool:
+    """Only allow template fallbacks for genuinely empty or failed provider outputs."""
+    if not str(reply or "").strip():
+        return True
+    if not isinstance(agent_meta, dict):
+        return False
+    if agent_meta.get("fell_back") is True:
+        return True
+    stop_reason = str(agent_meta.get("stop_reason") or "").strip().lower()
+    return stop_reason in _VISIBLE_FALLBACK_STOP_REASONS
 
 
 def build_session_response(domain: DomainState, 
@@ -457,16 +478,21 @@ def build_session_response(domain: DomainState,
     from ...llm.coaching_replies import preserve_streamed_reply_prefix
 
     raw_reply_before_repairs = reply_content
-    candidate_reply, refreshed_coach_turn_data, repaired_agent_meta, _guided_lane_repaired = (
-        apply_guided_lane_visible_fallback(
-            reply=reply_content,
-            scenario=response_scenario,
-            learner_message=getattr(request, "message", None),
-            response_language=request.response_language,
-            coach_turn=refreshed_coach_turn_data,
-            agent_meta=agent_meta,
+    allow_template_fallback = _needs_guided_visible_fallback(reply_content, agent_meta)
+    if allow_template_fallback:
+        candidate_reply, refreshed_coach_turn_data, repaired_agent_meta, _guided_lane_repaired = (
+            apply_guided_lane_visible_fallback(
+                reply=reply_content,
+                scenario=response_scenario,
+                learner_message=getattr(request, "message", None),
+                response_language=request.response_language,
+                coach_turn=refreshed_coach_turn_data,
+                agent_meta=agent_meta,
+            )
         )
-    )
+    else:
+        candidate_reply = reply_content
+        repaired_agent_meta = agent_meta
     sanitized_candidate = sanitize_visible_coach_reply_content(
         candidate_reply,
         request.response_language,
@@ -486,7 +512,8 @@ def build_session_response(domain: DomainState,
         response_language=request.response_language,
     )
     if (
-        not message_requests_explicit_explanation_or_example(getattr(request, "message", None))
+        allow_template_fallback
+        and not message_requests_explicit_explanation_or_example(getattr(request, "message", None))
         and str(response_scenario or "").strip().lower() in GUIDED_VISIBLE_REPAIR_SCENARIOS
         and (
             guided_lane_visible_reply_is_generic(reply_content)
@@ -871,10 +898,7 @@ def finalize_agentic_reply_fields(
         local_sequence_fallback is not None
         and (
             original_stop_reason == "empty_response"
-            or not reply_explicitly_lists_prepared_sequence(
-                assistant_content,
-                coach_context=dict(coach_turn["coach_context"]),
-            )
+            or not str(assistant_content or "").strip()
         )
     )
     if force_local_sequence and local_sequence_fallback is not None:
@@ -1045,8 +1069,11 @@ def apply_coach_reply_overrides_and_repairs(
             agent_meta.update(override_meta)
 
     if not provider_failure_detected:
+        allow_fallback = _needs_guided_visible_fallback(assistant_content, agent_meta)
         coach_ctx_dict = dict(coach_turn["coach_context"])
-        if grounded_resource_contract_needs_repair(assistant_content, coach_context=coach_ctx_dict):
+        if allow_fallback and grounded_resource_contract_needs_repair(
+            assistant_content, coach_context=coach_ctx_dict
+        ):
             resource_fallback = build_grounded_resource_contract_visible_fallback(
                 domain.runtime,
                 workspace_id=state.workspace_id,
@@ -1076,17 +1103,18 @@ def apply_coach_reply_overrides_and_repairs(
                     )
                 )
 
-        assistant_content, updated_coach_turn, agent_meta, _guided_lane_repaired = (
-            apply_guided_lane_visible_fallback(
-                reply=assistant_content,
-                scenario=str(coach_turn.get("scenario") or scenario),
-                learner_message=request.message,
-                response_language=request.response_language,
-                coach_turn=coach_turn_mapping(coach_turn),
-                agent_meta=agent_meta,
+        if allow_fallback:
+            assistant_content, updated_coach_turn, agent_meta, _guided_lane_repaired = (
+                apply_guided_lane_visible_fallback(
+                    reply=assistant_content,
+                    scenario=str(coach_turn.get("scenario") or scenario),
+                    learner_message=request.message,
+                    response_language=request.response_language,
+                    coach_turn=coach_turn_mapping(coach_turn),
+                    agent_meta=agent_meta,
+                )
             )
-        )
-        coach_turn = extract_coach_turn_payload(updated_coach_turn)
+            coach_turn = extract_coach_turn_payload(updated_coach_turn)
         if allow_training_card_after_reply:
             sync_live_selected_training_card_snapshot(domain.runtime, state)
 
@@ -1374,25 +1402,11 @@ def resolve_and_prepare_coach_turn(
         state.snapshot.memory = turn_memory_snapshot(
             domain.runtime, state.workspace_id, refresh=True
         )
-    guided_prefers_local = should_bypass_agent_loop_for_guided_training(
-        domain.runtime,
-        workspace_id=state.workspace_id,
-        scenario=scenario,
-        message=request.message,
-        active_view=request.active_view,
-        requested_answer_mode=raw_requested_answer_mode,
-        saved_answer_mode=saved_answer_mode,
-        profile=profile,
-    )
-    guided_local_reply = (
-        build_guided_training_visible_fallback(
-            domain.runtime,
-            workspace_id=state.workspace_id,
-            response_language=request.response_language,
-        )
-        if guided_prefers_local
-        else None
-    )
+    # Pi-style coach autonomy: never bypass a live LLM coaching turn with a
+    # hardcoded local template. Fallbacks remain reserved strictly for empty or
+    # failed provider outputs.
+    guided_prefers_local = False
+    guided_local_reply = None
     return coach_turn, scenario, guided_prefers_local, guided_local_reply
 
 
