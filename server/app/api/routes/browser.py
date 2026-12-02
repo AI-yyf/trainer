@@ -50,6 +50,12 @@ from pydantic import BaseModel
 from ...browser_bridge import BrowserBridgeService, BrowserCredential, BrowserPairingError
 from ...browser_bridge.service import BOOTSTRAP_PAIR_PREFIX, normalize_extension_origin
 from ...core.event_ledger import EVENT_BROWSER_SOURCE_RECEIVED
+from ...network_fetch import ControlledFetchError
+from ...resources.browser_fetch import (
+    get_browser_engine_status,
+    get_browser_relay_hub,
+    open_persistent_browser_profile,
+)
 from ...resources.library import LibraryService
 from ..domains.training import effective_response_language
 from ..domains.workspace import current_workspace_id
@@ -201,6 +207,37 @@ def _require_browser_credential(
             },
         )
     return credential
+
+
+def _require_relay_caller(runtime: TrainerRuntime, request: Request) -> None:
+    """Authorize Chrome Extension Relay polling/result calls on loopback.
+
+    Accepts either a valid paired Bearer credential (from the browser extension)
+    or a proven per-instance host token (or loopback dev mode when no instance
+    token is configured). Any presented ``Authorization`` header must be a valid
+    paired Bearer credential.
+    """
+    if not _loopback_request(request):
+        raise HTTPException(
+            status_code=403,
+            detail={
+                "code": "loopback_only",
+                "message": "Browser relay endpoints are only available on the local machine.",
+            },
+        )
+    auth_header = str(request.headers.get("authorization") or "").strip()
+    if auth_header:
+        _require_browser_credential(runtime, request)
+        return
+    expected_instance = str(getattr(request.app.state, "instance_token", "") or "").strip()
+    if expected_instance and not _instance_token_proven(request):
+        raise HTTPException(
+            status_code=401,
+            detail={
+                "code": "auth_required",
+                "message": "Browser relay requires a paired extension credential or the instance token.",
+            },
+        )
 
 
 def _workspace_display_name(runtime: TrainerRuntime, workspace_id: str, fallback: str) -> str:
@@ -678,6 +715,93 @@ def build_browser_router(runtime: TrainerRuntime, deps: object = None) -> APIRou
                 "X-Accel-Buffering": "no",
             },
         )
+
+    @router.get("/browser/relay/next")
+    async def browser_relay_next(
+        request: Request,
+        wait_seconds: float = 10.0,
+    ) -> dict[str, object]:
+        """Long-poll for the next browser relay fetch/search task."""
+        _require_relay_caller(runtime, request)
+        clamped = max(0.0, min(float(wait_seconds), 25.0))
+        task = await get_browser_relay_hub().poll_next_async(wait_seconds=clamped)
+        return {"ok": True, "task": task}
+
+    @router.post("/browser/relay/{task_id}/result")
+    def browser_relay_result(
+        task_id: str,
+        request: Request,
+        payload: dict[str, Any],
+    ) -> dict[str, object]:
+        """Deliver a completed browser relay extraction result."""
+        _require_relay_caller(runtime, request)
+        body = payload if isinstance(payload, dict) else {}
+        accepted = get_browser_relay_hub().submit_result(task_id, body)
+        if not accepted:
+            raise HTTPException(
+                status_code=404,
+                detail={
+                    "code": "relay_task_not_found",
+                    "message": "Relay task was not found or already completed.",
+                },
+            )
+        return {"ok": True, "task_id": task_id, "accepted": True}
+
+    @router.get("/browser/relay/status")
+    def browser_relay_status(request: Request) -> dict[str, object]:
+        """Host status check across Chrome Extension Relay, direct CDP, and headless browser."""
+        if not _loopback_request(request):
+            raise HTTPException(
+                status_code=403,
+                detail={
+                    "code": "loopback_only",
+                    "message": "Browser engine status is only available on the local machine.",
+                },
+            )
+        return get_browser_engine_status()
+
+    @router.post("/browser/profile/open")
+    async def open_browser_profile(request: Request) -> dict[str, object]:
+        """Launch system Chrome/Edge visibly with Trainer's persistent cookie profile."""
+        if not _loopback_request(request):
+            raise HTTPException(
+                status_code=403,
+                detail={
+                    "code": "loopback_only",
+                    "message": "Opening the persistent browser profile is only available on the local machine.",
+                },
+            )
+        raw_url: str | None = None
+        try:
+            raw_body = await request.body()
+            if raw_body:
+                parsed = json.loads(raw_body.decode("utf-8"))
+                if isinstance(parsed, dict) and parsed.get("url") is not None:
+                    raw_url = str(parsed.get("url") or "").strip()
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=422,
+                detail={"code": "invalid_json", "message": "Request body must be valid JSON."},
+            ) from exc
+        try:
+            result = open_persistent_browser_profile(url=raw_url or None)
+        except ControlledFetchError as exc:
+            raise HTTPException(
+                status_code=422,
+                detail={"code": "invalid_url", "message": exc.detail},
+            ) from exc
+        if not result.get("ok"):
+            raise HTTPException(
+                status_code=503,
+                detail={
+                    "code": str(result.get("error") or "browser_not_found"),
+                    "message": str(
+                        result.get("message")
+                        or "No supported Chromium browser was found on this machine."
+                    ),
+                },
+            )
+        return result
 
     return router
 
