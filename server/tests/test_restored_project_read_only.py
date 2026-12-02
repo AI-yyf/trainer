@@ -1411,12 +1411,12 @@ _PROJECT_WRITE_ATTEMPTS: tuple[tuple[str, dict[str, Any], set[str]], ...] = (
     (
         "library_write",
         {"action": "write", "path": "../learner_project/agent-wrote.py", "content": "pwned\n"},
-        {"tool_not_available", "invalid_path", "library_write_not_requested"},
+        {"tool_not_available", "invalid_path"},
     ),
     (
         "library_exec",
         {"command": "echo pwned > ../../learner_project/agent-wrote.py"},
-        {"tool_not_available", "command_blocked", "library_write_not_requested"},
+        {"tool_not_available", "command_blocked"},
     ),
 )
 
@@ -1584,3 +1584,77 @@ async def test_m1_red_team_blocks_mutating_mcp_and_enforces_project_read_only(
         with pytest.raises(PermissionError, match="strictly read-only"):
             authority.grant_explicit_destructive_policy(True)
         assert authority.destructive_mutation_block_reason() is not None
+
+
+@pytest.mark.asyncio
+async def test_open_turn_library_write_preserves_project_read_only_and_closed_book_gates(
+    tmp_path: Path,
+) -> None:
+    """Wave 5: open coaching turns allow <LibraryRoot> notes without keyword gates,
+    while <ProjectRoot> read-only and closed-book recall stay strictly fail-closed."""
+    project = tmp_path / "learner_project"
+    project.mkdir()
+    sentinel = project / "app.py"
+    sentinel.write_text(SENTINEL, encoding="utf-8")
+    before = sentinel.read_bytes()
+
+    app = create_app(Settings(data_dir=tmp_path / "trainer_data"))
+    runtime = app.state.runtime
+    workspace_id = "ws-wave5-boundary"
+    runtime.register_workspace_path(workspace_id, str(project))
+    library_root = Path(runtime.sandbox_service.ensure_operation_root(workspace_id)).resolve()
+    registry = build_default_tool_registry()
+
+    # 1. Open coaching turn allows natural <LibraryRoot> draft writing...
+    open_ctx = ToolContext(
+        runtime=runtime,
+        workspace_id=workspace_id,
+        session_id="sess-open",
+        extra={
+            "allow_coach_only_tools": True,
+            "allowed_tool_names": list(ORTHOGONAL_PRIMITIVE_NAMES),
+            "learner_message": "把刚才推出来的边界条件留一份底稿",
+        },
+    )
+    ok_note = await registry.invoke(
+        open_ctx,
+        "library_write",
+        {"action": "write", "path": "notes/open_draft.md", "content": "# Draft\nBoundary ok.\n"},
+    )
+    assert ok_note["ok"] is True
+    assert (library_root / "notes/open_draft.md").is_file()
+
+    # ...yet escaping into <ProjectRoot> or calling project_read write STILL fails closed.
+    escape_res = await registry.invoke(
+        open_ctx,
+        "library_write",
+        {"action": "write", "path": "../learner_project/app.py", "content": "corrupted"},
+    )
+    assert escape_res["ok"] is False
+    assert escape_res["error"] == "invalid_path"
+
+    project_write_res = await registry.invoke(
+        open_ctx,
+        "project_read",
+        {"action": "write", "path": "app.py", "content": "corrupted"},
+    )
+    assert project_write_res["ok"] is False
+    assert project_write_res["error"] == "invalid_action"
+
+    # 2. Active closed-book recall turn blocks <LibraryRoot> mutations fail-closed.
+    closed_ctx = ToolContext(
+        runtime=runtime,
+        workspace_id=workspace_id,
+        session_id="sess-closed",
+        extra={"allow_coach_only_tools": True, "closed_book_assessment": True},
+    )
+    closed_write = await registry.invoke(
+        closed_ctx,
+        "library_write",
+        {"action": "write", "path": "notes/cheat.md", "content": "forbidden"},
+    )
+    assert closed_write["ok"] is False
+    assert closed_write["error"] == "closed_book_library_mutation_blocked"
+
+    assert sentinel.read_bytes() == before
+

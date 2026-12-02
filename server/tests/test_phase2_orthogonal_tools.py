@@ -66,6 +66,8 @@ def test_eight_orthogonal_primitives_across_protocols() -> None:
 
 
 def test_dynamic_per_turn_mounting_mounts_minimal_orthogonal_subset() -> None:
+    expected_open = set(ORTHOGONAL_PRIMITIVE_NAMES)
+
     library_extra = _build_agent_tool_context_extra(
         coach_context={"active_view": "resources", "library_sandbox_work": True},
         attachment_delivery={},
@@ -73,13 +75,7 @@ def test_dynamic_per_turn_mounting_mounts_minimal_orthogonal_subset() -> None:
         current_file=None,
         learner_message="帮我整理资料库里的笔记",
     )
-    assert set(library_extra["allowed_tool_names"]) == {
-        "library_read",
-        "library_write",
-        "library_exec",
-        "web_fetch",
-        "learning_inspect",
-    }
+    assert set(library_extra["allowed_tool_names"]) == expected_open
 
     web_extra = _build_agent_tool_context_extra(
         coach_context={"active_view": "coach"},
@@ -88,12 +84,7 @@ def test_dynamic_per_turn_mounting_mounts_minimal_orthogonal_subset() -> None:
         current_file=None,
         learner_message="帮我联网搜索最新的 FlashAttention 论文",
     )
-    assert set(web_extra["allowed_tool_names"]) == {
-        "web_fetch",
-        "library_read",
-        "library_write",
-        "learning_inspect",
-    }
+    assert set(web_extra["allowed_tool_names"]) == expected_open
 
     project_extra = _build_agent_tool_context_extra(
         coach_context={"active_view": "coach"},
@@ -102,14 +93,23 @@ def test_dynamic_per_turn_mounting_mounts_minimal_orthogonal_subset() -> None:
         current_file={"path": "app.py", "content": "print(1)"},
         learner_message="解释一下 app.py 的逻辑",
     )
-    assert set(project_extra["allowed_tool_names"]) == {
-        "project_read",
-        "project_verify",
-        "library_read",
-        "learning_inspect",
-    }
+    assert set(project_extra["allowed_tool_names"]) == expected_open
 
     assert len(select_orthogonal_tools_for_turn({}, "请帮我梳理一下")) == 8
+
+    # Closed-book recall turns strictly keep the minimal read-only tool subset.
+    closed_book_extra = _build_agent_tool_context_extra(
+        coach_context={"active_view": "coach", "closed_book_assessment": True},
+        attachment_delivery={},
+        answer_mode="auto",
+        current_file={"path": "app.py", "content": "print(1)"},
+        learner_message="现在开始闭卷复述",
+    )
+    assert closed_book_extra["allowed_tool_names"] == [
+        "project_read",
+        "library_read",
+        "learning_inspect",
+    ]
 
 
 @pytest.mark.asyncio
@@ -319,16 +319,20 @@ async def test_formal_plan_research_synthesis_and_loop_repair_via_orthogonal_pri
     )
     assert search_res["ok"] is True
     assert search_res["action"] == "learning_materials"
-    assert ctx.extra["allowed_tool_names"] == ["web_fetch"]
 
-    # Calling another search before assess_evidence must fail-closed.
-    premature_search = await registry.invoke(
+    # Consecutive searches work naturally without an artificial assessment lock.
+    followup_search = await registry.invoke(
         ctx,
         "web_fetch",
-        {"action": "search", "query": "another search"},
+        {
+            "action": "learning_materials",
+            "query": "Raft term numbers log safety",
+            "required_facets": ["leader election", "term numbers"],
+            "preferred_domains": ["raft.github.io"],
+        },
     )
-    assert premature_search["ok"] is False
-    assert premature_search["error"] == "assessment_required_before_next_search"
+    assert followup_search["ok"] is True
+    assert followup_search["action"] == "learning_materials"
 
     quality_checks = [
         {
@@ -651,37 +655,56 @@ async def test_line_slicing_excerpt_forwarding_grounding_and_turn_write_gates(
             is True
         )
 
-    # 5. Unsolicited library mutations fail-closed on non-library agent-loop Q&A turns
+    # 5. Open coaching turns allow <LibraryRoot> drafting naturally (without brittle keyword gates),
+    # while closed-book recall turns strictly fail closed on library mutations.
     ctx.extra = _build_agent_tool_context_extra(
         coach_context={"active_view": "coach"},
         attachment_delivery={},
         answer_mode="guided",
         current_file=None,
-        learner_message="请解释什么是尾递归优化",
+        learner_message="把咱们刚才推出来的边界条件留一份底稿",
     )
-    blocked_write = await registry.invoke(
+    open_write = await registry.invoke(
         ctx,
         "library_write",
-        {"action": "write", "path": "notes/unrequested.md", "content": "should not write"},
+        {"action": "write", "path": "notes/boundary_draft.md", "content": "# Boundary Notes\n"},
     )
-    assert blocked_write["ok"] is False
-    assert blocked_write["error"] == "library_write_not_requested"
+    assert open_write["ok"] is True
 
-    blocked_exec = await registry.invoke(
+    open_exec = await registry.invoke(
         ctx,
         "library_exec",
-        {"command": "echo unrequested"},
+        {"command": "echo open_turn_ok"},
     )
-    assert blocked_exec["ok"] is False
-    assert blocked_exec["error"] == "library_write_not_requested"
+    assert open_exec["ok"] is True
+    assert "open_turn_ok" in open_exec["stdout"]
 
-    blocked_import = await registry.invoke(
+    # Network-disabled import_url reports network_disabled (not library_write_not_requested).
+    disabled_import = await registry.invoke(
         ctx,
         "web_fetch",
         {"action": "import_url", "url": "https://example.com"},
     )
-    assert blocked_import["ok"] is False
-    assert blocked_import["error"] == "library_write_not_requested"
+    assert disabled_import["ok"] is False
+    assert disabled_import["error"] == "network_disabled"
+
+    # Active closed-book recall turn blocks all library mutations fail-closed.
+    ctx.extra = {"allow_coach_only_tools": True, "closed_book_assessment": True}
+    blocked_write = await registry.invoke(
+        ctx,
+        "library_write",
+        {"action": "write", "path": "notes/closed_book.md", "content": "should not write"},
+    )
+    assert blocked_write["ok"] is False
+    assert blocked_write["error"] == "closed_book_library_mutation_blocked"
+
+    blocked_exec = await registry.invoke(
+        ctx,
+        "library_exec",
+        {"command": "echo closed_book"},
+    )
+    assert blocked_exec["ok"] is False
+    assert blocked_exec["error"] == "closed_book_library_mutation_blocked"
 
 
 @pytest.mark.asyncio

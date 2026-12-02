@@ -144,9 +144,22 @@ test("the context ring opens the flat provider/model list", async ({ page }) => 
   await expect(active).toContainText("deepseek-v4.1-flash");
   await expect(page.locator(".composer-model-menu__vision").first()).toBeVisible();
 
-  // Multi-level thinking intensity bar is visible with 6 presets and active highlight.
+  // Multi-level thinking intensity slider is visible with range input, active readout, and 6 stops.
   const thinkingBar = page.locator(".composer-model-menu__thinking");
   await expect(thinkingBar).toBeVisible();
+  const sliderRoot = thinkingBar.locator('[data-testid="thinking-intensity-slider-root"]');
+  await expect(sliderRoot).toBeVisible();
+  await expect(sliderRoot).toHaveAttribute("data-active-preset", "high");
+  const slider = thinkingBar.locator('[data-testid="thinking-intensity-slider"]');
+  await expect(slider).toBeVisible();
+  await expect(slider).toHaveAttribute("type", "range");
+  await expect(slider).toHaveAttribute("min", "0");
+  await expect(slider).toHaveAttribute("max", "5");
+  await expect(slider).toHaveAttribute("step", "1");
+  await expect(slider).toHaveValue("4");
+  const activeValue = thinkingBar.locator('[data-testid="thinking-intensity-active-value"]');
+  await expect(activeValue).toBeVisible();
+  await expect(activeValue).not.toHaveText("");
   const expectedPresets = ["auto", "disabled", "low", "medium", "high", "xhigh"];
   await expect(thinkingBar.locator("[data-thinking-preset]")).toHaveCount(expectedPresets.length);
   for (const preset of expectedPresets) {
@@ -170,33 +183,66 @@ test("the context ring opens the flat provider/model list", async ({ page }) => 
   ).toBeVisible();
 });
 
-test("the thinking intensity bar switches active level cleanly", async ({ page }) => {
+test("the thinking intensity slider switches active level via range change and stop clicks", async ({ page }) => {
   await openModelPicker(page);
   const thinkingBar = page.locator(".composer-model-menu__thinking");
   await expect(thinkingBar).toBeVisible();
 
+  const sliderRoot = thinkingBar.locator('[data-testid="thinking-intensity-slider-root"]');
+  const slider = thinkingBar.locator('[data-testid="thinking-intensity-slider"]');
+  const activeValue = thinkingBar.locator('[data-testid="thinking-intensity-active-value"]');
+
   const highPreset = thinkingBar.locator('[data-thinking-preset="high"]');
   const xhighPreset = thinkingBar.locator('[data-thinking-preset="xhigh"]');
+  const lowPreset = thinkingBar.locator('[data-thinking-preset="low"]');
   const offPreset = thinkingBar.locator('[data-thinking-preset="disabled"]');
   const autoPreset = thinkingBar.locator('[data-thinking-preset="auto"]');
 
+  await expect(slider).toHaveValue("4");
+  await expect(sliderRoot).toHaveAttribute("data-active-preset", "high");
   await expect(highPreset).toHaveAttribute("aria-pressed", "true");
   await expect(highPreset).toHaveClass(/is-active/);
+  const highLabel = (await activeValue.textContent())?.trim() || "";
+  expect(highLabel.length).toBeGreaterThan(0);
 
-  await xhighPreset.click();
+  // Switch by changing the range input directly (index 5 -> xhigh).
+  await slider.fill("5");
+  await expect(slider).toHaveValue("5");
+  await expect(sliderRoot).toHaveAttribute("data-active-preset", "xhigh");
   await expect(xhighPreset).toHaveAttribute("aria-pressed", "true");
   await expect(xhighPreset).toHaveClass(/is-active/);
   await expect(highPreset).toHaveAttribute("aria-pressed", "false");
+  const xhighLabel = (await activeValue.textContent())?.trim() || "";
+  expect(xhighLabel).not.toBe(highLabel);
 
+  // Switch by changing the range input back down (index 2 -> low).
+  await slider.fill("2");
+  await expect(slider).toHaveValue("2");
+  await expect(sliderRoot).toHaveAttribute("data-active-preset", "low");
+  await expect(lowPreset).toHaveAttribute("aria-pressed", "true");
+  await expect(lowPreset).toHaveClass(/is-active/);
+  await expect(xhighPreset).toHaveAttribute("aria-pressed", "false");
+  const lowLabel = (await activeValue.textContent())?.trim() || "";
+  expect(lowLabel).not.toBe(xhighLabel);
+
+  // Switch by clicking clickable stop markers directly (disabled -> index 1, auto -> index 0).
   await offPreset.click();
+  await expect(slider).toHaveValue("1");
+  await expect(sliderRoot).toHaveAttribute("data-active-preset", "disabled");
   await expect(offPreset).toHaveAttribute("aria-pressed", "true");
   await expect(offPreset).toHaveClass(/is-active/);
-  await expect(xhighPreset).toHaveAttribute("aria-pressed", "false");
+  await expect(lowPreset).toHaveAttribute("aria-pressed", "false");
+  const offLabel = (await activeValue.textContent())?.trim() || "";
+  expect(offLabel).not.toBe(lowLabel);
 
   await autoPreset.click();
+  await expect(slider).toHaveValue("0");
+  await expect(sliderRoot).toHaveAttribute("data-active-preset", "auto");
   await expect(autoPreset).toHaveAttribute("aria-pressed", "true");
   await expect(autoPreset).toHaveClass(/is-active/);
   await expect(offPreset).toHaveAttribute("aria-pressed", "false");
+  const autoLabel = (await activeValue.textContent())?.trim() || "";
+  expect(autoLabel).not.toBe(offLabel);
 });
 
 test("search filters every provider group from one field", async ({ page }) => {
@@ -226,11 +272,18 @@ test("the model picker fits a narrow sidebar without horizontal overflow", async
   expect(overflow).toBeLessThanOrEqual(1);
   const thinkingBar = page.locator(".composer-model-menu__thinking");
   await expect(thinkingBar).toBeVisible();
+  const sliderRoot = thinkingBar.locator('[data-testid="thinking-intensity-slider-root"]');
+  await expect(sliderRoot).toBeVisible();
+  await expect(thinkingBar.locator('[data-testid="thinking-intensity-slider"]')).toBeVisible();
   await expect(thinkingBar.locator("[data-thinking-preset]")).toHaveCount(6);
   const thinkingOverflow = await thinkingBar.evaluate(
     (element) => element.scrollWidth - element.clientWidth,
   );
   expect(thinkingOverflow).toBeLessThanOrEqual(1);
+  const sliderOverflow = await sliderRoot.evaluate(
+    (element) => element.scrollWidth - element.clientWidth,
+  );
+  expect(sliderOverflow).toBeLessThanOrEqual(1);
 });
 
 test("the model picker keeps its provider identity at 200% zoom width", async ({ page }) => {
@@ -244,11 +297,18 @@ test("the model picker keeps its provider identity at 200% zoom width", async ({
   await expect(page.locator(".composer-model-menu__provider-name")).not.toHaveText("");
   const thinkingBar = page.locator(".composer-model-menu__thinking");
   await expect(thinkingBar).toBeVisible();
+  const sliderRoot = thinkingBar.locator('[data-testid="thinking-intensity-slider-root"]');
+  await expect(sliderRoot).toBeVisible();
+  await expect(thinkingBar.locator('[data-testid="thinking-intensity-slider"]')).toBeVisible();
   await expect(thinkingBar.locator("[data-thinking-preset]")).toHaveCount(6);
   const thinkingOverflow = await thinkingBar.evaluate(
     (element) => element.scrollWidth - element.clientWidth,
   );
   expect(thinkingOverflow).toBeLessThanOrEqual(1);
+  const sliderOverflow = await sliderRoot.evaluate(
+    (element) => element.scrollWidth - element.clientWidth,
+  );
+  expect(sliderOverflow).toBeLessThanOrEqual(1);
 });
 
 test("selecting a model in another provider switches the provider too", async ({ page }) => {

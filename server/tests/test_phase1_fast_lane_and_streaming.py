@@ -353,9 +353,17 @@ async def test_wave2_zero_post_stream_mutation_control_role_and_kv_cache_tool_sc
         )
         assert len(proj_loop_schemas) == len(ORTHOGONAL_PRIMITIVE_NAMES) == 8
 
-    # Runtime ToolRegistry.invoke still strictly enforces per-turn allowed_tool_names fail-closed!
-    proj_ctx = ToolContext(runtime=None, workspace_id="w", extra=proj_extra)
-    blocked_exec = await registry.invoke(proj_ctx, "library_exec", {"command": "echo nope"})
+    # Runtime ToolRegistry.invoke still strictly enforces per-turn allowed_tool_names fail-closed
+    # (e.g. closed-book recall turns disallow library_exec even though wire schemas stay invariant).
+    closed_book_extra = _build_agent_tool_context_extra(
+        coach_context={"active_view": "coach", "closed_book_assessment": True},
+        attachment_delivery={},
+        answer_mode="auto",
+        current_file={"path": "app.py", "content": "x = 1"},
+        learner_message="闭卷检查一下",
+    )
+    closed_book_ctx = ToolContext(runtime=None, workspace_id="w", extra=closed_book_extra)
+    blocked_exec = await registry.invoke(closed_book_ctx, "library_exec", {"command": "echo nope"})
     assert blocked_exec["ok"] is False
     assert blocked_exec["error"] == "tool_not_available"
 
