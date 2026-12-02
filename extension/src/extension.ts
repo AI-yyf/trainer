@@ -38,6 +38,7 @@ import { createEmptyTrainerStreamingState } from '../../shared/src/protocol';
 import { LocalWorkspaceGateway } from './workspace/localWorkspaceGateway';
 import { RemoteWorkspaceGateway } from './workspace/remoteWorkspaceGateway';
 import type { WorkspaceGateway } from './workspace/workspaceGateway';
+import { PDF_STUDY_VIEW_TYPE, PdfStudyEditorProvider } from './pdf/pdfStudyEditorProvider';
 
 let sidecarManagerRef: SidecarProcessManager | undefined;
 let bootstrapCacheRef: BootstrapSnapshotCache | undefined;
@@ -491,6 +492,14 @@ export async function activate(
     vscode.window.registerWebviewViewProvider(TRAINER_SIDEBAR_VIEW_ID, workbench, {
       webviewOptions: { retainContextWhenHidden: true },
     }),
+    vscode.window.registerCustomEditorProvider(
+      PDF_STUDY_VIEW_TYPE,
+      new PdfStudyEditorProvider(commandContext),
+      {
+        webviewOptions: { retainContextWhenHidden: true },
+        supportsMultipleEditorsPerDocument: true,
+      },
+    ),
   );
 
   extensionContext.subscriptions.push(

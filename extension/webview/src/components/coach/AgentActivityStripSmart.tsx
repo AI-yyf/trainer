@@ -270,6 +270,7 @@ export function ToolTimelineStatusGlyph({
  */
 export const AgentActivityStrip = memo(function AgentActivityStrip({
   activities,
+  step,
   language = "en-US",
   stopReason,
   resources,
@@ -279,6 +280,7 @@ export const AgentActivityStrip = memo(function AgentActivityStrip({
   const visibleActivities = activities.filter((activity) => activity.name !== "coach_finalize");
   const hasRunning = visibleActivities.some((activity) => activity.status === "running");
   const hasFailure = visibleActivities.some(activityNeedsRetry);
+  const completedCount = visibleActivities.filter((activity) => activity.status !== "running").length;
 
   // Open while tools are running (or before body text begins); auto-fold cleanly
   // once tools finish and answer text starts streaming. User clicks override.
@@ -301,10 +303,18 @@ export const AgentActivityStrip = memo(function AgentActivityStrip({
   const summary = summarizeActivitySet(visibleActivities, language);
   const stage = currentTrainerStage(visibleActivities, language);
   const hint = stripHint(visibleActivities, language);
+  const stepBadgeText =
+    typeof step === "number" && Number.isFinite(step) && step >= 2
+      ? agentActivityStripCopy(language, "第 {n} 步").replace("{n}", String(Math.floor(step)))
+      : undefined;
+  const progressCount =
+    hasRunning && visibleActivities.length > 0
+      ? `${completedCount}/${visibleActivities.length}`
+      : String(visibleActivities.length);
 
   return (
     <div
-      className={`agent-activity-strip${hasFailure ? " agent-activity-strip--failed" : ""}${isExpanded ? " is-expanded" : ""}`}
+      className={`agent-activity-strip${hasRunning ? " agent-activity-strip--running" : ""}${hasFailure ? " agent-activity-strip--failed" : ""}${isExpanded ? " is-expanded" : ""}`}
       role="status"
       data-stage={stage.kind}
       data-retry={hasFailure ? "true" : undefined}
@@ -325,9 +335,14 @@ export const AgentActivityStrip = memo(function AgentActivityStrip({
           ) : (
             <ToolTimelineStatusGlyph status={hasFailure ? "failed" : "succeeded"} failed={hasFailure} />
           )}
-          <span className="agent-activity-strip__lead">{summary}</span>
+          <span className={`agent-activity-strip__lead${hasRunning ? " agent-activity-strip__lead--shimmer" : ""}`}>
+            {summary}
+          </span>
+          {stepBadgeText ? (
+            <span className="agent-activity-strip__step coach-meta-nums">{stepBadgeText}</span>
+          ) : null}
           <span className="agent-activity-strip__count coach-meta-nums">
-            {visibleActivities.length}
+            {progressCount}
           </span>
         </span>
         {stopReasonLine(stopReason, language)}

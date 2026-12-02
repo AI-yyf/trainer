@@ -19,44 +19,81 @@ function localOrEmpty(value: string | null | undefined): string {
   return trimmed && !URL_PATTERN.test(trimmed) ? trimmed : "";
 }
 
+export interface ResourceOpenOptions {
+  openMarkdown?: boolean;
+}
+
+function isPdfResourceRecord(resource: ResourceOpenRecord): boolean {
+  if (resource.kind === "pdf") {
+    return true;
+  }
+  if (isPdfPreviewPath(localOrEmpty(resource.canonicalOriginalPath))) {
+    return true;
+  }
+  return (
+    !localOrEmpty(resource.canonicalMarkdownPath) &&
+    (isPdfPreviewPath(localOrEmpty(resource.sandboxPath)) ||
+      isPdfPreviewPath(localOrEmpty(resource.extractedArtifactPath)))
+  );
+}
+
 /**
- * Local read targets in priority order: the canonical Markdown document first
- * (reading, search and citations all use it), then the managed sandbox
- * snapshot or extracted artifact, then the declared source and its canonical
- * alias.
+ * Local read targets in priority order: for PDF resources (unless Markdown is
+ * explicitly requested), prefer the preserved PDF original/sandbox/local copy
+ * so learners open the interactive VS Code PDF reader; for other resources,
+ * keep the canonical Markdown document first, then managed snapshots/sources.
  *
  * The values are not resolved against the filesystem here — this module is
  * shared with the webview. The extension host resolves relative paths against
  * the real workspace/admission roots and verifies that the file exists before
  * it opens an editor tab.
  */
-export function resolveResourceReadCandidates(resource: ResourceOpenRecord): string[] {
+export function resolveResourceReadCandidates(
+  resource: ResourceOpenRecord,
+  options?: ResourceOpenOptions,
+): string[] {
   const markdown = localOrEmpty(resource.canonicalMarkdownPath);
-  if (markdown) {
-    return [markdown];
-  }
   const snapshots = [resource.sandboxPath?.trim(), resource.extractedArtifactPath?.trim()].filter(
     (value): value is string => Boolean(value) && !URL_PATTERN.test(value!),
   );
+  const sources =
+    resource.kind === "url"
+      ? []
+      : [resource.source?.trim(), resource.canonicalSource?.trim()].filter(
+          (value): value is string => Boolean(value) && !URL_PATTERN.test(value!),
+        );
+
+  if (!options?.openMarkdown && isPdfResourceRecord(resource)) {
+    const canonicalOriginal = localOrEmpty(resource.canonicalOriginalPath);
+    if (isPdfPreviewPath(canonicalOriginal)) {
+      return [canonicalOriginal];
+    }
+    const pdfSnapshots = snapshots.filter((candidate) => isPdfPreviewPath(candidate));
+    if (pdfSnapshots.length > 0) {
+      return pdfSnapshots;
+    }
+    const pdfSources = sources.filter((candidate) => isPdfPreviewPath(candidate));
+    if (pdfSources.length > 0) {
+      return pdfSources;
+    }
+  }
+
+  if (markdown) {
+    return [markdown];
+  }
   if (snapshots.length > 0) {
     return snapshots;
   }
-  if (resource.kind === "url") {
-    // For URL records `source`/`canonicalSource` are web addresses, never
-    // filesystem paths; only the managed snapshot/extracted artifact above can
-    // name a local copy.
-    return [];
-  }
-  return [resource.source?.trim(), resource.canonicalSource?.trim()].filter(
-    (value): value is string => Boolean(value) && !URL_PATTERN.test(value!),
-  );
+  return sources;
 }
 
-export function resolveResourceOpenTarget(resource: ResourceOpenRecord): ResourceOpenTarget {
-  // The library's uniform artifact is the complete canonical Markdown: text,
-  // structure, tables, images and notes all live there. Opening a row means
-  // reading that document, not a summary record.
-  return editorTarget(resource, resolveResourceReadCandidates(resource)[0]);
+export function resolveResourceOpenTarget(
+  resource: ResourceOpenRecord,
+  options?: ResourceOpenOptions,
+): ResourceOpenTarget {
+  // Open preserved PDFs directly in VS Code when available, otherwise open
+  // the complete canonical Markdown artifact.
+  return editorTarget(resource, resolveResourceReadCandidates(resource, options)[0]);
 }
 
 function editorTarget(resource: ResourceOpenRecord, source: string | undefined): ResourceOpenTarget {

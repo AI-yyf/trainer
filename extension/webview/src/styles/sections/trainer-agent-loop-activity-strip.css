@@ -69,11 +69,19 @@
   padding: 2px 0 4px;
   margin: 0 0 4px;
   border: 0;
+  border-radius: 8px;
   background: transparent;
   font-size: var(--trainer-font-2xs);
   line-height: 1.38;
   color: var(--fg-muted);
   box-shadow: none;
+  transition: background-color 180ms var(--ease-out), border-color 180ms var(--ease-out);
+}
+
+.agent-activity-strip--running {
+  padding: 4px 8px 7px;
+  border: 1px solid color-mix(in srgb, var(--accent) 22%, var(--line));
+  background: color-mix(in srgb, var(--accent) 4%, var(--bg-1));
 }
 
 .coach-working--post-tools {
@@ -135,8 +143,44 @@
   font-weight: 450;
 }
 
+.agent-activity-strip__lead--shimmer {
+  background: linear-gradient(
+    105deg,
+    color-mix(in srgb, var(--fg-1) 82%, transparent) 0%,
+    color-mix(in srgb, var(--fg-1) 82%, transparent) 38%,
+    var(--fg-0) 50%,
+    color-mix(in srgb, var(--fg-1) 82%, transparent) 62%,
+    color-mix(in srgb, var(--fg-1) 82%, transparent) 100%
+  );
+  background-size: 240% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: trainer-strip-shimmer 2.1s linear infinite;
+}
+
+@keyframes trainer-strip-shimmer {
+  0% {
+    background-position: 120% 0;
+  }
+  100% {
+    background-position: -120% 0;
+  }
+}
+
 .agent-activity-strip--failed .agent-activity-strip__lead {
   color: var(--danger);
+}
+
+.agent-activity-strip__step {
+  flex: none;
+  padding: 0 5px;
+  border-radius: var(--radius-full);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  color: var(--accent);
+  font-size: 10px;
+  font-weight: 500;
+  line-height: 1.5;
 }
 
 .agent-activity-strip__count {
@@ -374,6 +418,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .agent-activity-strip,
   .agent-activity-strip__summary,
   .agent-activity-strip__chevron,
   .agent-timeline__collapse,
@@ -384,6 +429,14 @@
   .agent-timeline__target--link {
     animation: none;
     transition: none;
+  }
+
+  .agent-activity-strip__lead--shimmer {
+    background: none;
+    -webkit-background-clip: initial;
+    background-clip: initial;
+    color: var(--fg-1);
+    animation: none;
   }
 
   .agent-timeline__check-path {

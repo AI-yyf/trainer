@@ -2,16 +2,18 @@ import { memo, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent }
 import { SystemState, WorkbenchSurfaceButton } from "../common/WorkbenchStateBlocks";
 import { templateCopy } from "../../lib/i18n/appUiCopy";
 import { coachOrientationTone } from "../../../../../shared/src/coachOrientationGovernance";
+import { trainerCommands } from "../../../../../shared/src/commands";
 import { resolveResourceOpenTarget } from "../../../../../shared/src/resourceOpen";
 import { resolveResourceOrganizationConfirmCopy } from "../../lib/i18n/resourceComposerCopy";
 import { useTranslation } from "../../lib/i18n/context";
+import { postMessage } from "../../lib/vscode";
 import { addLibraryFolderPath, flattenLibraryFolders, libraryFolderName, libraryFolderParentPath, libraryFolderTreeFromResources, mergeLibraryFolderTrees, normalizeLibraryFolderPath, removeLibraryFolderPath, renameLibraryFolderPath, type LibraryFolderNode } from "../../lib/libraryFolders";
 import type { LibraryMigrationSummary, ResourceRecord } from "../../lib/types";
 import { CheckMarkIcon, EditRenameIcon, FolderIcon, LinkIcon, PageIcon, PlusIcon, RefreshIcon, TrashIcon, UploadIcon, XMarkIcon } from "../icons";
 import { ResourceCaptureDialog } from "./ResourceCaptureDialog";
-import { compactResourceSearchPlaceholder, resourceLibraryText as localize, resourceRowOpenPreviewLabel, resourceRowOpenSourceLabel } from "../../lib/i18n/segments/resourcesInlineText";
+import { compactResourceSearchPlaceholder, resourceImportPdfLabel, resourceLibraryText as localize, resourceRowOpenMarkdownNotesLabel, resourceRowOpenPdfReaderLabel, resourceRowOpenPreviewLabel, resourceRowOpenSourceLabel } from "../../lib/i18n/segments/resourcesInlineText";
 import { deletedResourceId, ResourcesTrashPanel } from "./ResourcesTrashPanel";
-import { type ResourcesWorkbenchViewProps, type ResourceOrganizeInput, type ResourceMutationOutcome, RESOURCE_SEARCH_SCOPE_LABELS, resourceReadOnlyNotice, localizeCount, localizeValue, localizeTemplate, thrownReasonText, readPersistedExpandedCollectionIds, normalizeSearchText, sourceChain, resourceCanStartTraining, type ResourceMutationKind, type ResourceMutationResult, type ResourceSearchRequestState, collectionLabel, buildResourceTree, findTreeNodeByFolderPath, filterResourceTree, findResourceAncestorCollectionIds, firstResourceAncestorCollectionIds, collectionIds, visibleTreeItemIds, formatLibraryResourceTitle, resourceCurrentFolderPath, orientationStateLabel } from "./resourceWorkbenchHelpers";
+import { type ResourcesWorkbenchViewProps, type ResourceOrganizeInput, type ResourceMutationOutcome, RESOURCE_SEARCH_SCOPE_LABELS, resourceReadOnlyNotice, localizeCount, localizeValue, localizeTemplate, thrownReasonText, readPersistedExpandedCollectionIds, normalizeSearchText, sourceChain, resourceCanStartTraining, type ResourceMutationKind, type ResourceMutationResult, type ResourceSearchRequestState, collectionLabel, buildResourceTree, findTreeNodeByFolderPath, filterResourceTree, findResourceAncestorCollectionIds, firstResourceAncestorCollectionIds, collectionIds, visibleTreeItemIds, formatLibraryResourceTitle, isPdfLibraryResource, resourceCurrentFolderPath, orientationStateLabel } from "./resourceWorkbenchHelpers";
 import { selectRenameInputText, ResourceTreeItem } from "./ResourceTreeItem";
 export type { ResourceCaptureInput, ResourceCaptureFocusOption, ResourceOrganizeInput, ResourceMutationOutcome, ResourceSearchRequest } from "./resourceWorkbenchHelpers";
 
@@ -1823,6 +1825,35 @@ export const ResourcesWorkbenchView = memo(function ResourcesWorkbenchView({
             className="menu-list__item"
             type="button"
             role="menuitem"
+            data-import-pdf-entry="true"
+            onClick={() => {
+              closeImportMenu();
+              if (!canWriteResources) {
+                return;
+              }
+              postMessage({
+                type: "command/execute",
+                payload: {
+                  commandId: trainerCommands.uploadResource,
+                  payload: {
+                    mode: "pdf",
+                    ...(activeFolderPath ? { targetFolder: activeFolderPath } : {}),
+                  },
+                },
+              });
+            }}
+          >
+            <span className="menu-list__icon" aria-hidden="true">
+              <PageIcon size={14} />
+            </span>
+            <span className="menu-list__body">
+              <strong>{resourceImportPdfLabel[language]}</strong>
+            </span>
+          </button>
+          <button
+            className="menu-list__item"
+            type="button"
+            role="menuitem"
             onClick={() => runImportAction(onImportFiles)}
           >
             <span className="menu-list__icon" aria-hidden="true">
@@ -2618,13 +2649,17 @@ export const ResourcesWorkbenchView = memo(function ResourcesWorkbenchView({
       {rowMenu ? (() => {
         const resource = rowMenu.resource;
         const target = resolveResourceOpenTarget(resource);
-        const isMarkdownResource = resource.kind !== "image";
+        const isPdfResource = isPdfLibraryResource(resource);
+        const isMarkdownResource = resource.kind !== "image" && !isPdfResource;
+        const hasMarkdownNotes = Boolean(resource.canonicalMarkdownPath?.trim());
         const openLabel =
           target.kind === "unavailable"
             ? localize(language, "openUnavailable")
-            : isMarkdownResource
-              ? resourceRowOpenPreviewLabel[language]
-              : localize(language, "openInVsCode");
+            : isPdfResource
+              ? resourceRowOpenPdfReaderLabel[language]
+              : isMarkdownResource
+                ? resourceRowOpenPreviewLabel[language]
+                : localize(language, "openInVsCode");
         return (
           <div
             className="menu-list is-compact resources-row-menu"
@@ -2644,6 +2679,28 @@ export const ResourcesWorkbenchView = memo(function ResourcesWorkbenchView({
             >
               <span className="menu-list__body"><strong>{openLabel}</strong></span>
             </button>
+            {isPdfResource && hasMarkdownNotes && target.kind !== "unavailable" ? (
+              <button
+                className="menu-list__item"
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  closeResourceRowMenu();
+                  postMessage({
+                    type: "command/execute",
+                    payload: {
+                      commandId: trainerCommands.openResource,
+                      payload: {
+                        resourceId: resource.id,
+                        openMarkdown: true,
+                      },
+                    },
+                  });
+                }}
+              >
+                <span className="menu-list__body"><strong>{resourceRowOpenMarkdownNotesLabel[language]}</strong></span>
+              </button>
+            ) : null}
             {isMarkdownResource && onOpenResource && target.kind !== "unavailable" ? (
               <button
                 className="menu-list__item"

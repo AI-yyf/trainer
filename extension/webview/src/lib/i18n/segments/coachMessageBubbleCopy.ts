@@ -136,6 +136,20 @@ export const USER_MESSAGE_ACTIONS_LABEL: Record<ComposerLanguage, string> = {
   "pt-BR": "Ações desta mensagem",
 };
 
+export const INLINE_EDIT_COPY: Record<
+  ComposerLanguage,
+  { inputLabel: string; save: string; cancel: string }
+> = {
+  "zh-CN": { inputLabel: "编辑已发送的消息", save: "保存并重发", cancel: "取消" },
+  "en-US": { inputLabel: "Edit sent message", save: "Save & send", cancel: "Cancel" },
+  "es-ES": { inputLabel: "Editar mensaje enviado", save: "Guardar y enviar", cancel: "Cancelar" },
+  "fr-FR": { inputLabel: "Modifier le message envoyé", save: "Enregistrer et envoyer", cancel: "Annuler" },
+  "de-DE": { inputLabel: "Gesendete Nachricht bearbeiten", save: "Speichern & senden", cancel: "Abbrechen" },
+  "ja-JP": { inputLabel: "送信済みメッセージを編集", save: "保存して再送信", cancel: "キャンセル" },
+  "ko-KR": { inputLabel: "보낸 메시지 수정", save: "저장 후 전송", cancel: "취소" },
+  "pt-BR": { inputLabel: "Editar mensagem enviada", save: "Salvar e enviar", cancel: "Cancelar" },
+};
+
 export const MORE_ACTIONS_TEXT: Record<ComposerLanguage, string> = {
   "zh-CN": "更多操作",
   "en-US": "More actions",

@@ -109,12 +109,112 @@
 
 .coach-conversation-view--quiet-surface .message-bubble--user {
   align-self: flex-end;
+  align-items: flex-end;
+  width: auto;
   max-width: min(86%, 500px);
   margin-inline-end: 2px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  gap: 3px;
+}
+
+.coach-conversation-view--quiet-surface .message-bubble--user > [data-template="CoachReply"] {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 3px;
+  max-width: 100%;
+  width: fit-content;
+}
+
+.coach-conversation-view--quiet-surface .message-bubble__user-surface {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+  width: fit-content;
+  max-width: 100%;
   padding: 8px 14px;
   border: 0;
   border-radius: 18px 18px 4px 18px;
   background: color-mix(in srgb, var(--bg-2) 86%, var(--bg-1));
+  color: var(--fg-0);
+}
+
+.coach-conversation-view--quiet-surface .message-bubble__user-surface.is-editing {
+  width: min(86vw, 440px);
+  max-width: 100%;
+  padding: 10px 12px;
+  border: 1px solid color-mix(in srgb, var(--accent) 42%, var(--line));
+  border-radius: 14px;
+}
+
+.coach-conversation-view .message-bubble__inline-edit {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+}
+
+.coach-conversation-view .message-bubble__edit-input {
+  width: 100%;
+  min-height: 54px;
+  max-height: 220px;
+  padding: 6px 8px;
+  border: 1px solid color-mix(in srgb, var(--line) 72%, transparent);
+  border-radius: 8px;
+  background: var(--bg-1);
+  color: var(--fg-0);
+  font: inherit;
+  font-size: var(--type-ui, 13.5px);
+  line-height: 1.5;
+  resize: vertical;
+}
+
+.coach-conversation-view .message-bubble__edit-input:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+
+.coach-conversation-view .message-bubble__edit-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.coach-conversation-view .message-bubble__edit-btn {
+  padding: 4px 10px;
+  border-radius: 7px;
+  border: 1px solid color-mix(in srgb, var(--line) 66%, transparent);
+  font: inherit;
+  font-size: var(--trainer-font-2xs);
+  line-height: 1.35;
+  cursor: pointer;
+}
+
+.coach-conversation-view .message-bubble__edit-btn--cancel {
+  background: transparent;
+  color: var(--fg-muted);
+}
+
+.coach-conversation-view .message-bubble__edit-btn--cancel:hover {
+  background: var(--bg-1);
+  color: var(--fg-0);
+}
+
+.coach-conversation-view .message-bubble__edit-btn--save {
+  border-color: transparent;
+  background: var(--accent);
+  color: var(--vscode-button-foreground, #ffffff);
+  font-weight: 500;
+}
+
+.coach-conversation-view .message-bubble__edit-btn--save:disabled {
+  opacity: 0.45;
+  cursor: default;
 }
 
 /* r2-g0-0: the quick-action ⋯ lives at the end of the message row as a real
@@ -194,10 +294,30 @@
   gap: 2px;
 }
 
-/* A sent message's two icons sit under its bubble, at the same edge the
-   bubble itself is aligned to. */
+/* A sent message's two icons sit cleanly outside below its pill bubble,
+   aligned to the trailing edge without adding height inside the pill. */
 .coach-conversation-view .message-bubble__tools--user {
+  align-self: flex-end;
   justify-content: flex-end;
+  margin-top: 2px;
+  min-height: 22px;
+}
+
+@media (hover: hover) {
+  .coach-conversation-view .message-bubble--user .message-bubble__quick-tools {
+    opacity: 0.46;
+    transition: opacity 140ms var(--motion-ease);
+  }
+
+  .coach-conversation-view .message-bubble--user:hover .message-bubble__quick-tools,
+  .coach-conversation-view .message-bubble--user:focus-within .message-bubble__quick-tools {
+    opacity: 1;
+  }
+}
+
+.coach-conversation-view .message-bubble--user .message-bubble__icon-action {
+  width: 22px;
+  height: 22px;
 }
 
 .coach-conversation-view .message-bubble__icon-action {

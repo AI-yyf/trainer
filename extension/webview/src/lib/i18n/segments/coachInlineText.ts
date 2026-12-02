@@ -170,6 +170,20 @@ export const COACH_WORKING_LABELS: Record<ComposerLanguage, string> = {
   "pt-BR": "Trabalhando",
 };
 
+export const COACH_PIPELINE_PHASES: Record<
+  ComposerLanguage,
+  { understand: string; gather: string; compose: string }
+> = {
+  "zh-CN": { understand: "理解与推演", gather: "查阅资料", compose: "组织回复" },
+  "en-US": { understand: "Understanding", gather: "Inspecting context", compose: "Drafting reply" },
+  "es-ES": { understand: "Comprendiendo", gather: "Revisando contexto", compose: "Redactando respuesta" },
+  "fr-FR": { understand: "Analyse", gather: "Vérification du contexte", compose: "Rédaction" },
+  "de-DE": { understand: "Verstehen", gather: "Kontext prüfen", compose: "Antwort formulieren" },
+  "ja-JP": { understand: "理解と推論", gather: "コンテキスト確認", compose: "回答を作成" },
+  "ko-KR": { understand: "이해 및 추론", gather: "컨텍스트 확인", compose: "답변 작성" },
+  "pt-BR": { understand: "Compreensão", gather: "Verificando contexto", compose: "Redigindo resposta" },
+};
+
 export const HISTORY_COPY: Record<
   ComposerLanguage,
   Record<

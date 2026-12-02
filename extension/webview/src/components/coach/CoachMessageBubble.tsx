@@ -94,6 +94,7 @@ import { resolveToolActivityLabel } from "../../lib/i18n/segments/agentActivityS
 import { artifactBlockCopy } from "../../lib/i18n/segments/coachArtifactBlockCopy";
 import {
   COACH_MESSAGE_ACTION_LABELS,
+  INLINE_EDIT_COPY,
   MEMORY_UPDATE_COPY,
   MESSAGE_TOOL_LABELS,
   USER_MESSAGE_ACTIONS_LABEL,
@@ -171,6 +172,8 @@ interface CoachMessageBubbleProps {
   onBranch?: (message: ConversationMessage) => void;
   /** Put a sent message back into the composer to be adjusted and asked again. */
   onEdit?: (message: ConversationMessage) => void;
+  /** Submit an inline edit directly from the user message bubble. */
+  onEditSubmit?: (message: ConversationMessage, nextBody: string) => void;
   /** The branch opened from this message, if any: the way into it. */
   branchChildSessionId?: string;
   onOpenBranch?: (sessionId: string) => void;
@@ -525,6 +528,21 @@ function toolTrailHint(
   return summarizeSafeCoachToolResult(activity.result, language) ?? copy.completed;
 }
 
+function isLiveReasoningActive(params: {
+  liveStageKind?: string;
+  hasStreamedBody: boolean;
+  agentActivity: { status: string }[];
+}): boolean {
+  const hasRunningTool = params.agentActivity.some((activity) => activity.status === "running");
+  if (hasRunningTool) {
+    return false;
+  }
+  return (
+    params.liveStageKind === "reason" ||
+    (!params.hasStreamedBody && params.agentActivity.length === 0)
+  );
+}
+
 const LiveStreamingHeadNote = memo(function LiveStreamingHeadNote({
   language,
   resources,
@@ -556,16 +574,18 @@ const LiveStreamingHeadNote = memo(function LiveStreamingHeadNote({
   if (!hasReasoning && !hasTools) {
     return null;
   }
-  const hasRunningTool = agentActivity.some((activity) => activity.status === "running");
-  const isActivelyReasoning =
-    !hasStreamedBody && !hasRunningTool && (!hasTools || liveStageKind === "reason");
+  const activelyReasoning = isLiveReasoningActive({
+    liveStageKind,
+    hasStreamedBody,
+    agentActivity,
+  });
   return (
     <div className="message-bubble__assistant-rail message-bubble__assistant-rail--stacked">
       {hasReasoning ? (
         <CoachThinkingBlock
           text={streamedReasoning}
           language={language}
-          liveThinking={isActivelyReasoning}
+          liveThinking={activelyReasoning}
           startedAt={reasoningStartedAt}
           durationMs={reasoningDurationMs}
         />
@@ -625,19 +645,26 @@ const LiveStreamingBody = memo(function LiveStreamingBody({
   if (hasRunningTool) {
     return null;
   }
+  const hasReasoning = streamedReasoning.trim().length > 0;
+  const activelyReasoning = isLiveReasoningActive({
+    liveStageKind,
+    hasStreamedBody: false,
+    agentActivity,
+  });
   if (agentActivity.length > 0) {
-    // Tools settled and visible body hasn't arrived yet: keep a subtle live
-    // stage indicator below the Tool Timeline so multi-step pauses never look frozen.
+    // Tools settled and visible body hasn't arrived yet: keep a sleek stage
+    // indicator + shimmer skeleton below the Tool Timeline until tokens arrive.
     return (
       <CoachWorkingIndicator
         language={language}
         className="coach-working--post-tools"
         messageId={streamMessageId ?? undefined}
         stage={currentTrainerStage([], language, liveStageKind ?? "finalize")}
+        showSkeleton={!activelyReasoning}
       />
     );
   }
-  if (explicitHeadNote || streamedReasoning.trim().length > 0) {
+  if (explicitHeadNote || (hasReasoning && activelyReasoning)) {
     return null;
   }
   return (
@@ -645,6 +672,7 @@ const LiveStreamingBody = memo(function LiveStreamingBody({
       language={language}
       messageId={streamMessageId ?? undefined}
       stage={currentTrainerStage([], language, liveStageKind)}
+      showSkeleton
     />
   );
 });
@@ -669,6 +697,7 @@ function CoachMessageBubbleImpl({
   resources,
   onBranch,
   onEdit,
+  onEditSubmit,
   branchChildSessionId,
   onOpenBranch,
   memoryUpdates,
@@ -729,6 +758,25 @@ function CoachMessageBubbleImpl({
   const [nextActionRevealed, setNextActionRevealed] = useState(false);
   const [trailOpen, setTrailOpen] = useState(false);
   const [memoryPillDismissed, setMemoryPillDismissed] = useState(false);
+  const [isEditingInline, setIsEditingInline] = useState(false);
+  const [editDraft, setEditDraft] = useState(message.body);
+  const editTextareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const inlineEditCopy = INLINE_EDIT_COPY[language] ?? INLINE_EDIT_COPY["en-US"];
+  useEffect(() => {
+    setIsEditingInline(false);
+    setEditDraft(message.body);
+  }, [message.id, message.body]);
+  useEffect(() => {
+    if (!isEditingInline) {
+      return;
+    }
+    const textarea = editTextareaRef.current;
+    if (textarea) {
+      textarea.focus();
+      const length = textarea.value.length;
+      textarea.setSelectionRange?.(length, length);
+    }
+  }, [isEditingInline]);
   const memoryUpdatesKey = (memoryUpdates ?? []).map((item) => item.id).join(",");
   useEffect(() => {
     setMemoryPillDismissed(false);
@@ -885,8 +933,127 @@ function CoachMessageBubbleImpl({
       ) : null}
 
       <div data-template="CoachReply">
-        {(
-      <div className="message-bubble__body">
+        {message.role === "user" ? (
+          <>
+            <div className={`message-bubble__user-surface${isEditingInline ? " is-editing" : ""}`}>
+              {hasImagePreviews ? (
+                <MessageImageGallery previews={message.imagePreviews} language={language} />
+              ) : null}
+              {isEditingInline ? (
+                <div className="message-bubble__inline-edit" data-testid="message-inline-editor">
+                  <textarea
+                    ref={editTextareaRef}
+                    className="message-bubble__edit-input"
+                    data-testid="message-edit-textarea"
+                    aria-label={inlineEditCopy.inputLabel}
+                    value={editDraft}
+                    rows={Math.max(2, Math.min(8, editDraft.split("\n").length))}
+                    onChange={(event) => setEditDraft(event.target.value)}
+                    onKeyDown={(event) => {
+                      if (event.key === "Escape") {
+                        event.preventDefault();
+                        setIsEditingInline(false);
+                        setEditDraft(message.body);
+                        return;
+                      }
+                      if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
+                        event.preventDefault();
+                        const nextText = editDraft.trim();
+                        if (nextText) {
+                          setIsEditingInline(false);
+                          onEditSubmit?.(message, nextText);
+                        }
+                      }
+                    }}
+                  />
+                  <div className="message-bubble__edit-actions">
+                    <button
+                      type="button"
+                      className="message-bubble__edit-btn message-bubble__edit-btn--cancel"
+                      data-testid="message-edit-cancel"
+                      onClick={() => {
+                        setIsEditingInline(false);
+                        setEditDraft(message.body);
+                      }}
+                    >
+                      {inlineEditCopy.cancel}
+                    </button>
+                    <button
+                      type="button"
+                      className="message-bubble__edit-btn message-bubble__edit-btn--save"
+                      data-testid="message-edit-save"
+                      disabled={!editDraft.trim()}
+                      onClick={() => {
+                        const nextText = editDraft.trim();
+                        if (!nextText) {
+                          return;
+                        }
+                        setIsEditingInline(false);
+                        onEditSubmit?.(message, nextText);
+                      }}
+                    >
+                      {inlineEditCopy.save}
+                    </button>
+                  </div>
+                </div>
+              ) : hasBody ? (
+                <div className="message-bubble__body">
+                  <MessageRichContent body={visibleBody} language={language} streaming={streaming} />
+                </div>
+              ) : null}
+              {hasSupplementMaterial ? (
+                shouldShowUserContextInline ? (
+                  <p className="message-bubble__context message-bubble__context--user">
+                    {supportDetails[0]}
+                  </p>
+                ) : (
+                  <div className="message-bubble__details">
+                    <div className="message-bubble__details-body">{detailBlocks}</div>
+                  </div>
+                )
+              ) : null}
+            </div>
+            {showUserActions && !isEditingInline ? (
+              <div className="message-bubble__tools message-bubble__tools--user">
+                <div className="message-bubble__quick-tools" role="group" aria-label={USER_MESSAGE_ACTIONS_LABEL[language] ?? USER_MESSAGE_ACTIONS_LABEL["en-US"]}>
+                  <button
+                    type="button"
+                    className="message-bubble__icon-action"
+                    data-message-quick-action="copy"
+                    data-action-label={messageActionLabels.copy}
+                    aria-label={messageActionLabels.copy}
+                    onClick={() => onMessageAction?.("copy", message)}
+                  >
+                    <ActionGlyph glyphs={GLYPH_COPY} />
+                  </button>
+                  {onEditSubmit || onEdit ? (
+                    <button
+                      type="button"
+                      className="message-bubble__icon-action"
+                      data-message-quick-action="edit"
+                      data-testid="message-edit-action"
+                      data-action-label={toolLabels.edit}
+                      aria-label={toolLabels.edit}
+                      onClick={() => {
+                        if (onEditSubmit) {
+                          setEditDraft(message.body);
+                          setIsEditingInline(true);
+                        } else {
+                          onEdit?.(message);
+                        }
+                      }}
+                    >
+                      <ActionGlyph glyphs={GLYPH_EDIT} />
+                    </button>
+                  ) : null}
+                </div>
+              </div>
+            ) : null}
+          </>
+        ) : (
+          <>
+            {(
+              <div className="message-bubble__body">
         {liveStreamFromStore && streaming && message.role === "assistant" ? (
           headNote ? (
             <div className="message-bubble__assistant-rail message-bubble__assistant-rail--with-activity">
@@ -1078,7 +1245,7 @@ function CoachMessageBubbleImpl({
         )}
         {hasSupplementMaterial ? (
         shouldShowUserContextInline ? (
-          <p className={`message-bubble__context ${message.role === "user" ? "message-bubble__context--user" : ""}`}>
+          <p className="message-bubble__context">
             {supportDetails[0]}
           </p>
         ) : (
@@ -1298,35 +1465,9 @@ function CoachMessageBubbleImpl({
             </div>
             {isLatestAssistant && nextActionRevealed && primaryNextAction ? primaryNextAction : null}
           </div>
-        ) : showUserActions ? (
-          <div className="message-bubble__tools message-bubble__tools--user">
-            <div className="message-bubble__quick-tools" role="group" aria-label={USER_MESSAGE_ACTIONS_LABEL[language] ?? USER_MESSAGE_ACTIONS_LABEL["en-US"]}>
-              <button
-                type="button"
-                className="message-bubble__icon-action"
-                data-message-quick-action="copy"
-                data-action-label={messageActionLabels.copy}
-                aria-label={messageActionLabels.copy}
-                onClick={() => onMessageAction?.("copy", message)}
-              >
-                <ActionGlyph glyphs={GLYPH_COPY} />
-              </button>
-              {onEdit ? (
-                <button
-                  type="button"
-                  className="message-bubble__icon-action"
-                  data-message-quick-action="edit"
-                  data-testid="message-edit-action"
-                  data-action-label={toolLabels.edit}
-                  aria-label={toolLabels.edit}
-                  onClick={() => onEdit(message)}
-                >
-                  <ActionGlyph glyphs={GLYPH_EDIT} />
-                </button>
-              ) : null}
-            </div>
-          </div>
         ) : null}
+          </>
+        )}
       </div>
       {!streaming && branchChildSessionId ? (
         <div className="message-bubble__branch" data-testid="message-branch">

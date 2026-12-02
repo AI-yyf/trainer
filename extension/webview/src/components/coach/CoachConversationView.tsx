@@ -62,6 +62,8 @@ interface CoachConversationViewProps {
   onBranch?: (message: ConversationMessage) => void;
   /** Put a sent message back into the composer to be adjusted and asked again. */
   onEdit?: (message: ConversationMessage) => void;
+  /** Submit an inline edit of a sent message directly from its bubble. */
+  onEditSubmit?: (message: ConversationMessage, nextBody: string) => void;
   /** Anchored message id → the branch opened from it. */
   branchAnchors?: Record<string, string>;
   onOpenBranch?: (sessionId: string) => void;
@@ -103,6 +105,7 @@ function CoachConversationViewImpl({
   resources,
   onBranch,
   onEdit,
+  onEditSubmit,
   branchAnchors,
   onOpenBranch,
   memoryUpdates,
@@ -287,6 +290,7 @@ function CoachConversationViewImpl({
                 resources={resources}
                 onBranch={onBranch}
                 onEdit={onEdit}
+                onEditSubmit={onEditSubmit}
                 branchChildSessionId={branchAnchors?.[item.message.id]}
                 onOpenBranch={onOpenBranch}
                 memoryUpdates={item.isLatestAssistant && !item.streaming ? effectiveMemoryUpdates : undefined}

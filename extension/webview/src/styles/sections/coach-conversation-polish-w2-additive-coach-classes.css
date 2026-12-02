@@ -51,13 +51,14 @@
 
 .coach-cursor {
   display: inline-block;
-  width: 2px;
-  height: 1em;
+  width: 2.5px;
+  height: 1.05em;
   margin-inline-start: 3px;
-  vertical-align: -0.15em;
-  border-radius: 1px;
+  vertical-align: -0.16em;
+  border-radius: 999px;
   background: var(--accent);
-  animation: coach-cursor-breathe 520ms var(--ease-out) alternate infinite;
+  box-shadow: 0 0 6px color-mix(in srgb, var(--accent) 45%, transparent);
+  animation: coach-cursor-breathe 560ms var(--ease-out) alternate infinite;
 }
 
 .coach-msg-streaming .message-bubble__body::after {
@@ -169,6 +170,13 @@
   width: 100%;
   min-width: 0;
   margin: 0 0 2px;
+  border-radius: 8px;
+  transition: background-color 180ms var(--ease-out);
+}
+
+.coach-thinking-block.is-thinking {
+  padding: 2px 6px 4px;
+  background: color-mix(in srgb, var(--bg-2) 44%, transparent);
 }
 
 .coach-thinking-block__toggle {
@@ -475,6 +483,7 @@
   .coach-cursor,
   .coach-artifact-card,
   .coach-artifact-card:hover,
+  .coach-thinking-block,
   .coach-thinking-block__toggle,
   .coach-thinking-block__pulse,
   .coach-thinking-block__pulse::after,
