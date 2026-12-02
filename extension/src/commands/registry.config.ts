@@ -117,6 +117,7 @@ import {
   installBrowserCaptureForBrowserCommand,
   browserCaptureStatusCommand,
   openBrowserExtensionsPageCommand,
+  openBrowserLoginProfileCommand,
   revokeBrowserCapturePairingCommand,
 } from './browserCaptureCommands';
 import {
@@ -554,6 +555,11 @@ export function buildCommandRegistrations(context: CommandContext): CommandRegis
       commandId: COMMAND_IDS.deleteSession,
       register: (ctx, payload) =>
         deleteSessionCommand(ctx, payload as Parameters<typeof deleteSessionCommand>[1]),
+    },
+    // Persistent browser login profile command (registered last to preserve historical order).
+    {
+      commandId: COMMAND_IDS.browserOpenLoginProfile,
+      register: (ctx, payload) => openBrowserLoginProfileCommand(ctx, payload),
     },
   ];
 }

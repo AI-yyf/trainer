@@ -7,6 +7,7 @@ import type { ComposerLanguage } from '../../../shared/src/types';
 import { BROWSER_CAPTURE, SIDECAR_DEFAULTS } from '../core/constants';
 import type { CommandContext } from '../core/commandContext';
 import type { CommandExecutionResult } from '../core/types';
+import { hostCommandCopy, resolveHostCommandLanguage } from './hostCommandCopy';
 import { getRuntimeWorkspaceContext } from './workspaceContext';
 import {
   BrowserPairingSession,
@@ -569,4 +570,66 @@ export async function revokeBrowserCapturePairingCommand(
     message: result.hadRegistration ? copy('pairingRevokedHadCode') : copy('pairingRevokedIdle'),
     data: { hadRegistration: result.hadRegistration },
   };
+}
+
+interface BrowserProfileOpenResponse {
+  ok?: boolean;
+  launched?: boolean;
+  browser_path?: string;
+  profile_dir?: string;
+  url?: string;
+  pid?: number;
+}
+
+/**
+ * `trainer.browser.openLoginProfile`: Launch the persistent Trainer browser
+ * profile via the local sidecar (`POST /browser/profile/open`) so learners can
+ * sign in to websites once and reuse cookies for subsequent web research.
+ */
+export async function openBrowserLoginProfileCommand(
+  context: CommandContext,
+  payload?: unknown,
+): Promise<CommandExecutionResult> {
+  const language = resolveHostCommandLanguage(context);
+  const status = await context.sidecarManager.ensureRunning();
+  if (status.lifecycle !== 'ready' || !status.port) {
+    const message = hostCommandCopy(language, 'browserLoginProfileSidecarUnavailable');
+    void vscode.window.showWarningMessage(message);
+    return { ok: false, message };
+  }
+
+  const rawUrl =
+    payload && typeof payload === 'object' && !Array.isArray(payload)
+      ? (payload as { url?: unknown }).url
+      : undefined;
+  const trimmedUrl = typeof rawUrl === 'string' && rawUrl.trim() ? rawUrl.trim() : undefined;
+
+  try {
+    const response = await context.sidecarClient.postJson<BrowserProfileOpenResponse>(
+      status.port,
+      BROWSER_CAPTURE.profileOpenPath,
+      trimmedUrl ? { url: trimmedUrl } : {},
+      { timeoutMs: 15_000 },
+    );
+    const message = hostCommandCopy(language, 'browserLoginProfileOpened');
+    context.outputChannel.appendLine(
+      `[browser-profile] opened persistent login browser (profile=${response?.profile_dir ?? 'default'}, pid=${response?.pid ?? 'n/a'})`,
+    );
+    void vscode.window.showInformationMessage(message);
+    return {
+      ok: true,
+      message,
+      data: response,
+    };
+  } catch (error) {
+    const rawDetail = error instanceof Error ? error.message : String(error);
+    context.outputChannel.appendLine(`[browser-profile] open failed: ${rawDetail}`);
+    const message = rawDetail.includes('browser_not_found')
+      ? hostCommandCopy(language, 'browserLoginProfileBrowserNotFound')
+      : rawDetail.includes('invalid_url')
+        ? hostCommandCopy(language, 'browserLoginProfileInvalidUrl')
+        : hostCommandCopy(language, 'browserLoginProfileFailed', { reason: rawDetail });
+    void vscode.window.showWarningMessage(message);
+    return { ok: false, message };
+  }
 }

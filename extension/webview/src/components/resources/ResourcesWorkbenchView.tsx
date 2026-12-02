@@ -8,19 +8,16 @@ import { useTranslation } from "../../lib/i18n/context";
 import { addLibraryFolderPath, flattenLibraryFolders, libraryFolderName, libraryFolderParentPath, libraryFolderTreeFromResources, mergeLibraryFolderTrees, normalizeLibraryFolderPath, removeLibraryFolderPath, renameLibraryFolderPath, type LibraryFolderNode } from "../../lib/libraryFolders";
 import type { LibraryMigrationSummary, ResourceRecord } from "../../lib/types";
 import { CheckMarkIcon, EditRenameIcon, FolderIcon, LinkIcon, PageIcon, PlusIcon, RefreshIcon, TrashIcon, UploadIcon, XMarkIcon } from "../icons";
-import { ResearchBriefLibrary } from "./ResearchBriefLibrary";
 import { ResourceCaptureDialog } from "./ResourceCaptureDialog";
 import { compactResourceSearchPlaceholder, resourceLibraryText as localize, resourceRowOpenPreviewLabel, resourceRowOpenSourceLabel } from "../../lib/i18n/segments/resourcesInlineText";
 import { deletedResourceId, ResourcesTrashPanel } from "./ResourcesTrashPanel";
-import { type ResourcesWorkbenchViewProps, type ResourceOrganizeInput, type ResourceMutationOutcome, RESOURCE_SEARCH_SCOPE_LABELS, resourceReadOnlyNotice, localizeCount, localizeValue, localizeTemplate, thrownReasonText, readPersistedExpandedCollectionIds, normalizeSearchText, type ResourceProvenanceFilter, classifyResourceProvenance, PROVENANCE_FILTER_LABELS, sourceChain, resourceCanStartTraining, type ResourceMutationKind, type ResourceMutationResult, type ResourceSearchRequestState, collectionLabel, buildResourceTree, findTreeNodeByFolderPath, filterResourceTree, findResourceAncestorCollectionIds, firstResourceAncestorCollectionIds, collectionIds, visibleTreeItemIds, formatLibraryResourceTitle, resourceCurrentFolderPath, orientationStateLabel } from "./resourceWorkbenchHelpers";
+import { type ResourcesWorkbenchViewProps, type ResourceOrganizeInput, type ResourceMutationOutcome, RESOURCE_SEARCH_SCOPE_LABELS, resourceReadOnlyNotice, localizeCount, localizeValue, localizeTemplate, thrownReasonText, readPersistedExpandedCollectionIds, normalizeSearchText, sourceChain, resourceCanStartTraining, type ResourceMutationKind, type ResourceMutationResult, type ResourceSearchRequestState, collectionLabel, buildResourceTree, findTreeNodeByFolderPath, filterResourceTree, findResourceAncestorCollectionIds, firstResourceAncestorCollectionIds, collectionIds, visibleTreeItemIds, formatLibraryResourceTitle, resourceCurrentFolderPath, orientationStateLabel } from "./resourceWorkbenchHelpers";
 import { selectRenameInputText, ResourceTreeItem } from "./ResourceTreeItem";
 export type { ResourceCaptureInput, ResourceCaptureFocusOption, ResourceOrganizeInput, ResourceMutationOutcome, ResourceSearchRequest } from "./resourceWorkbenchHelpers";
 
 export const ResourcesWorkbenchView = memo(function ResourcesWorkbenchView({
   language,
   resources,
-  researchBriefs,
-  researchBriefToOpen,
   resourceSearch,
   deletedResources,
   sandboxState,
@@ -154,7 +151,6 @@ export const ResourcesWorkbenchView = memo(function ResourcesWorkbenchView({
   >(undefined);
   const folderListInFlightRef = useRef(false);
   const isStreamFirst = Boolean(conversationSlot);
-  const [provenanceFilter, setProvenanceFilter] = useState<ResourceProvenanceFilter>("all");
   const [shelfExpanded, setShelfExpanded] = useState<boolean>(() => Boolean(submittedSearchQuery.trim()));
   const [selectedResourceId, setSelectedResourceId] = useState<string | null>(
     () =>
@@ -238,40 +234,26 @@ export const ResourcesWorkbenchView = memo(function ResourcesWorkbenchView({
     return resourceSearch;
   }, [activeSearchRequestId, normalizedQuery, resourceSearch, usesRemoteSearch]);
 
-  const provenanceFilteredResources = useMemo(
-    () =>
-      provenanceFilter === "all"
-        ? resources
-        : resources.filter((resource) => classifyResourceProvenance(resource) === provenanceFilter),
-    [provenanceFilter, resources],
-  );
-
   const visibleResources = useMemo(() => {
     if (!hasSearchQuery) {
-      return provenanceFilteredResources;
+      return resources;
     }
     if (usesRemoteSearch) {
-      const hits = currentServerSearch?.hits ?? [];
-      return provenanceFilter === "all"
-        ? hits
-        : hits.filter((resource) => classifyResourceProvenance(resource) === provenanceFilter);
+      return currentServerSearch?.hits ?? [];
     }
-    return provenanceFilteredResources.filter((resource) =>
+    return resources.filter((resource) =>
       [resource.title, resource.summary, ...sourceChain(resource), ...(resource.qualityFlags ?? [])]
         .map(normalizeSearchText)
         .some((value) => value.includes(normalizedQuery)),
     );
-  }, [currentServerSearch, hasSearchQuery, normalizedQuery, provenanceFilter, provenanceFilteredResources, usesRemoteSearch]);
+  }, [currentServerSearch, hasSearchQuery, normalizedQuery, resources, usesRemoteSearch]);
 
   const resourceTreeResources = useMemo(() => {
     if (!hasSearchQuery || !usesRemoteSearch) {
-      return provenanceFilteredResources;
+      return resources;
     }
-    const hits = currentServerSearch?.hits ?? [];
-    return provenanceFilter === "all"
-      ? hits
-      : hits.filter((resource) => classifyResourceProvenance(resource) === provenanceFilter);
-  }, [currentServerSearch, hasSearchQuery, provenanceFilter, provenanceFilteredResources, usesRemoteSearch]);
+    return currentServerSearch?.hits ?? [];
+  }, [currentServerSearch, hasSearchQuery, resources, usesRemoteSearch]);
 
   const derivedLibraryFolders = useMemo(
     () => libraryFolderTreeFromResources(resources),
@@ -1587,7 +1569,6 @@ export const ResourcesWorkbenchView = memo(function ResourcesWorkbenchView({
   }, [language, onDebugVisibleFacts, orientation, restoreContext, sandboxRoot, selectedResource]);
 
   const isZhLocale = language === "zh-CN";
-  const provenanceCopy = isZhLocale ? PROVENANCE_FILTER_LABELS.zh : PROVENANCE_FILTER_LABELS.en;
   const shelfOpen =
     !isStreamFirst ||
     shelfExpanded ||
@@ -1721,47 +1702,25 @@ export const ResourcesWorkbenchView = memo(function ResourcesWorkbenchView({
           ) : null}
         </div>
       </div>
-      {isStreamFirst && (resources.length > 0 || provenanceFilter !== "all" || anchoredResources.length > 0) ? (
+      {isStreamFirst && anchoredResources.length > 0 ? (
         <div className="resources-source-shelf__bar" data-resources-shelf-bar="true">
-          <div className="resources-provenance-pills" role="tablist" aria-label={isZhLocale ? "资料分类" : "Resource types"}>
-            {(["all", "original_source", "research_brief", "coach_note"] as const).map((filterKey) => (
-              <button
-                key={filterKey}
-                type="button"
-                role="tab"
-                aria-selected={provenanceFilter === filterKey}
-                className={`resources-provenance-pill${provenanceFilter === filterKey ? " is-active" : ""}`}
-                data-provenance-filter={filterKey}
-                onClick={() => {
-                  setProvenanceFilter(filterKey);
-                  if (filterKey !== "all" && !shelfOpen) {
-                    setShelfExpanded(true);
-                  }
-                }}
-              >
-                {provenanceCopy[filterKey]}
-              </button>
+          <div className="resources-anchored-chips" role="list" aria-label={isZhLocale ? "已锁定资料" : "Anchored sources"}>
+            {anchoredResources.map((item) => (
+              <span key={item.id} className="resources-anchored-chip" role="listitem">
+                <span className="resources-anchored-chip__label" title={item.title}>
+                  {formatLibraryResourceTitle(item)}
+                </span>
+                <button
+                  type="button"
+                  className="resources-anchored-chip__remove"
+                  aria-label={`${isZhLocale ? "移除" : "Remove"} ${item.title}`}
+                  onClick={() => updateAnchoredIds(effectiveAnchoredIds.filter((id) => id !== item.id))}
+                >
+                  <XMarkIcon size={12} aria-hidden="true" />
+                </button>
+              </span>
             ))}
           </div>
-          {anchoredResources.length > 0 ? (
-            <div className="resources-anchored-chips" role="list" aria-label={isZhLocale ? "已锁定资料" : "Anchored sources"}>
-              {anchoredResources.map((item) => (
-                <span key={item.id} className="resources-anchored-chip" role="listitem">
-                  <span className="resources-anchored-chip__label" title={item.title}>
-                    {formatLibraryResourceTitle(item)}
-                  </span>
-                  <button
-                    type="button"
-                    className="resources-anchored-chip__remove"
-                    aria-label={`${isZhLocale ? "移除" : "Remove"} ${item.title}`}
-                    onClick={() => updateAnchoredIds(effectiveAnchoredIds.filter((id) => id !== item.id))}
-                  >
-                    <XMarkIcon size={12} aria-hidden="true" />
-                  </button>
-                </span>
-              ))}
-            </div>
-          ) : null}
         </div>
       ) : null}
       </div>
@@ -1810,8 +1769,6 @@ export const ResourcesWorkbenchView = memo(function ResourcesWorkbenchView({
           ) : null}
         </section>
       ) : null}
-
-      {researchBriefs?.length ? <ResearchBriefLibrary briefs={researchBriefs} language={language} resources={resources} requestedBrief={researchBriefToOpen} /> : null}
 
       {leftoverStoredNote ? (
         <p

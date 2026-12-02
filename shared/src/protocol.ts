@@ -282,6 +282,7 @@ export type TrainerStreamingState = {
   isStreaming: boolean;
   streamedContent: string;
   streamedReasoning?: string;
+  reasoningStartedAt?: number;
   reasoningDurationMs?: number;
   streamMessageId?: string;
   streamError?: string;
@@ -668,6 +669,8 @@ export function normalizeTrainerStreamingState(value: unknown): TrainerStreaming
 
   const streamedReasoning =
     asString(record.streamedReasoning) ?? asString(record.streamed_reasoning);
+  const reasoningStartedAt =
+    asNumber(record.reasoningStartedAt) ?? asNumber(record.reasoning_started_at);
   const reasoningDurationMs =
     asNumber(record.reasoningDurationMs) ?? asNumber(record.reasoning_duration_ms);
 
@@ -679,6 +682,7 @@ export function normalizeTrainerStreamingState(value: unknown): TrainerStreaming
       asString(record.streamed_content) ??
       fallback.streamedContent,
     ...(streamedReasoning !== undefined ? { streamedReasoning } : {}),
+    ...(reasoningStartedAt !== undefined ? { reasoningStartedAt } : {}),
     ...(reasoningDurationMs !== undefined ? { reasoningDurationMs } : {}),
     streamMessageId:
       asString(record.streamMessageId) ?? asString(record.stream_message_id),

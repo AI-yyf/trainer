@@ -250,6 +250,12 @@ function CoachSettingsViewSheet(props: CoachSettingsViewSheetProps) {
       payload: { commandId: trainerCommands.openBrowserExtensionsPage },
     });
 
+  const handleOpenBrowserLoginProfile = () =>
+    postWebviewMessage({
+      type: "command/execute",
+      payload: { commandId: trainerCommands.openBrowserLoginProfile },
+    });
+
   return (
     <section className={classes} aria-labelledby="coach-settings-view-title">
       <h2 id="coach-settings-view-title" className="sr-only">
@@ -389,6 +395,7 @@ function CoachSettingsViewSheet(props: CoachSettingsViewSheetProps) {
                   onLaunchBrowserCapture={handleLaunchBrowserCapture}
                   onInstallBrowserCapture={handleInstallBrowserCapture}
                   onOpenBrowserExtensionsPage={handleOpenBrowserExtensionsPage}
+                  onOpenBrowserLoginProfile={handleOpenBrowserLoginProfile}
                 />
               </section>
             ) : null}

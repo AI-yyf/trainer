@@ -109,6 +109,7 @@ interface PreferencesSettingsSectionProps {
   onLaunchBrowserCapture: () => void;
   onInstallBrowserCapture: () => void;
   onOpenBrowserExtensionsPage: () => void;
+  onOpenBrowserLoginProfile?: () => void;
 }
 
 export function PreferencesSettingsSection({
@@ -116,6 +117,7 @@ export function PreferencesSettingsSection({
   onLaunchBrowserCapture,
   onInstallBrowserCapture,
   onOpenBrowserExtensionsPage,
+  onOpenBrowserLoginProfile,
 }: PreferencesSettingsSectionProps) {
   const {
     nextReviewDue,
@@ -234,6 +236,17 @@ export function PreferencesSettingsSection({
                 >
                   {browserCaptureCopy.open}
                 </button>
+                {onOpenBrowserLoginProfile ? (
+                  <button
+                    type="button"
+                    className="toolbar-button"
+                    data-browser-capture-action="open-login-profile"
+                    data-testid="settings-browser-open-login-profile"
+                    onClick={onOpenBrowserLoginProfile}
+                  >
+                    {settingsText(language, "打开内置浏览器登录站点", "Open Browser to Sign In")}
+                  </button>
+                ) : null}
               </div>
               <p className="settings-sheet__note settings-sheet__note--compact">{browserCaptureCopy.hint}</p>
             </div>

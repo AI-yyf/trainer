@@ -2044,6 +2044,15 @@ export const SETTINGS_TEXT: Record<string, Partial<Record<ComposerLanguage, stri
     "ko-KR": "예: {tokens}",
     "pt-BR": "ex. {tokens}",
   },
+  "打开内置浏览器登录站点\u0000Open Browser to Sign In": {
+    "en-US": "Open Browser to Sign In",
+    "es-ES": "Abrir navegador para iniciar sesión",
+    "fr-FR": "Ouvrir le navigateur pour se connecter",
+    "de-DE": "Browser zum Anmelden öffnen",
+    "ja-JP": "内蔵ブラウザーを開いてログイン",
+    "ko-KR": "내장 브라우저 열어 로그인",
+    "pt-BR": "Abrir navegador para fazer login",
+  },
 };
 
 /** Resolves the active-language text for a migrated zh/en pair. */

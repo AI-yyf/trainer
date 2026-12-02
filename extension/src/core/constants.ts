@@ -164,6 +164,7 @@ export const COMMAND_IDS = {
   browserCaptureStatus: 'trainer.browserCapture.status',
   browserCapturePairingCode: 'trainer.browserCapture.pairingCode',
   browserCaptureRevokePairing: 'trainer.browserCapture.revokePairing',
+  browserOpenLoginProfile: trainerCommands.openBrowserLoginProfile,
   userProfileSave: trainerCommands.userProfileSave,
   userSkillsSave: trainerCommands.userSkillsSave,
   userMemoryCreate: trainerCommands.userMemoryCreate,
@@ -225,6 +226,7 @@ export const BROWSER_CAPTURE = {
   pendingDraftsAckPath: '/browser/pending-drafts/ack',
   libraryRevisionPath: '/browser/library-revision',
   eventsStreamPath: '/browser/events/stream',
+  profileOpenPath: '/browser/profile/open',
   eventsReconnectBaseMs: 1_000,
   eventsReconnectMaxMs: 30_000,
 } as const;
