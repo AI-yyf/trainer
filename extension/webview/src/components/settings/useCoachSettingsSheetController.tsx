@@ -322,7 +322,8 @@ function useCoachSettingsCoreState({
       const ack = message.payload;
       if (
         ack.commandId !== "trainer.browser.cookieStatus" &&
-        ack.commandId !== trainerCommands.importBrowserCookies
+        ack.commandId !== trainerCommands.importBrowserCookies &&
+        ack.commandId !== trainerCommands.clearBrowserCookies
       ) {
         return;
       }

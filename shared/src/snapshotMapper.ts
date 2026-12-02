@@ -83,6 +83,8 @@ export interface BrowserTabLiveSummary {
   url: string;
   title: string;
   selection?: string;
+  content?: string;
+  anchor?: string;
 }
 
 export interface RedactedWorkspaceProviderSummary {

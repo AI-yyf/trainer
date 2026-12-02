@@ -83,19 +83,32 @@ def sanitize_citation_title(raw_title: object, *, fallback_source: str = "") -> 
 
 def format_clean_citation_location(
     *,
-    start_line: int | None,
-    end_line: int | None,
+    start_line: int | None = None,
+    end_line: int | None = None,
     heading: str = "",
+    page: int | None = None,
+    timestamp: str = "",
     response_language: str | None = None,
 ) -> str:
-    """Format a human-readable location without raw ¶ paragraph anchors."""
+    """Format a human-readable location without raw ¶ or opaque chunk/hash anchors."""
     is_zh = str(response_language or "").lower().startswith("zh")
+    if page is not None and page > 0:
+        return f"第 {page} 页" if is_zh else f"p.{page}"
     if start_line is not None and start_line > 0:
         if end_line is not None and end_line > start_line:
             return f"第 {start_line}-{end_line} 行" if is_zh else f"lines {start_line}-{end_line}"
         return f"第 {start_line} 行" if is_zh else f"line {start_line}"
-    clean_heading = _RAW_ANCHOR_RE.sub("", str(heading or "")).strip()
-    return clean_heading
+    clean_ts = _RAW_ANCHOR_RE.sub("", str(timestamp or "")).strip()
+    if clean_ts and not re.match(r"^(?:chunk|block|seg|doc|sha|hash)[-_]", clean_ts, re.IGNORECASE):
+        return clean_ts[:24]
+    clean_heading = _RAW_ANCHOR_RE.sub("", str(heading or "")).strip().lstrip("#").strip()
+    if not clean_heading or re.match(
+        r"^(?:chunk|block|seg|doc|sha|hash|rv|citation)[-_:]",
+        clean_heading,
+        re.IGNORECASE,
+    ):
+        return ""
+    return f"#{clean_heading}"
 
 
 def _as_dict(value: object) -> dict[str, Any]:
@@ -300,9 +313,12 @@ def _read_citation_parts(
         display_location = format_clean_citation_location(
             start_line=start_line,
             end_line=end_line,
-            heading=_as_text(location_payload.get("heading")),
+            heading=_as_text(location_payload.get("heading") or location_payload.get("section")),
+            page=_as_int(location_payload.get("page") or location_payload.get("page_number")),
+            timestamp=_as_text(location_payload.get("timestamp")),
             response_language=response_language,
         )
+        snippet_text = re.sub(r"\s+", " ", _as_text(excerpt.get("text"))).strip()[:240]
         part: dict[str, Any] = {
             "type": "citation",
             "resourceId": resource_id,
@@ -313,6 +329,8 @@ def _read_citation_parts(
         }
         if display_location:
             part["displayLocation"] = display_location
+        if snippet_text:
+            part["snippet"] = snippet_text
         if anchor:
             part["chunkId"] = anchor
         if version_id:

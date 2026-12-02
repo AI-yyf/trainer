@@ -319,6 +319,14 @@
         "title": "Trainer: Import Login Cookies"
       },
       {
+        "command": "trainer.browser.clearCookies",
+        "title": "Trainer: Clear Login Cookies"
+      },
+      {
+        "command": "trainer.chat.export",
+        "title": "Trainer: Export Conversation or Reply"
+      },
+      {
         "command": "trainer.library.folders.list",
         "title": "Trainer: List Library Folders"
       },
@@ -662,6 +670,14 @@
         },
         {
           "command": "trainer.browser.openLoginProfile",
+          "when": "false"
+        },
+        {
+          "command": "trainer.browser.clearCookies",
+          "when": "false"
+        },
+        {
+          "command": "trainer.chat.export",
           "when": "false"
         },
         {

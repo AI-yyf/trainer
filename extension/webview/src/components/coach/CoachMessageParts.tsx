@@ -192,6 +192,12 @@ function looksLikeInternalFilesystemPath(value: string): boolean {
   );
 }
 
+function isOpaqueInternalAnchor(value: string): boolean {
+  return /^(?:#?(?:chunk|block|seg|doc|sha|hash|node|frag|id)[-_][A-Za-z0-9_-]+|[0-9a-f]{12,64})$/i.test(
+    value.trim(),
+  );
+}
+
 function sanitizeCitationSegment(raw: string | undefined): string | undefined {
   if (typeof raw !== "string") {
     return undefined;
@@ -200,6 +206,7 @@ function sanitizeCitationSegment(raw: string | undefined): string | undefined {
     .replace(/¶[^\s·,;()[\]]*/g, "")
     .replace(/\bcitation:[^\s·,;()[\]]+/gi, "")
     .replace(/\brv-[A-Za-z0-9_-]+\b/gi, "")
+    .replace(/\b(?:chunk|block|seg|doc|sha|hash)[-_][A-Za-z0-9_-]+\b/gi, "")
     .replace(/\s+/g, " ")
     .trim();
   if (!cleaned) {
@@ -212,10 +219,35 @@ function sanitizeCitationSegment(raw: string | undefined): string | undefined {
     cleaned = cleaned.split(/[\\/]/).filter(Boolean).pop() ?? "";
   }
   cleaned = cleaned.replace(/^[·:\s-]+|[·:\s-]+$/g, "").trim();
-  if (!cleaned || /^(?:rv-|citation:)/i.test(cleaned)) {
+  if (!cleaned || /^(?:rv-|citation:)/i.test(cleaned) || isOpaqueInternalAnchor(cleaned)) {
     return undefined;
   }
   return cleaned;
+}
+
+function fallbackLocationDisplay(location: Record<string, unknown> | undefined): string | undefined {
+  if (!location) {
+    return undefined;
+  }
+  const page = location.page ?? location.page_number ?? location.pageNumber;
+  if (typeof page === "number" && Number.isFinite(page) && page >= 1) {
+    return `p.${Math.trunc(page)}`;
+  }
+  if (typeof page === "string" && /^\d+$/.test(page.trim())) {
+    return `p.${page.trim()}`;
+  }
+  const timestamp = location.timestamp ?? location.timecode;
+  if (typeof timestamp === "string" && timestamp.trim() && !isOpaqueInternalAnchor(timestamp)) {
+    return timestamp.trim().slice(0, 24);
+  }
+  const section = location.section ?? location.heading ?? location.anchor_id ?? location.anchorId;
+  if (typeof section === "string") {
+    const trimmed = section.trim().replace(/^#+/, "").trim();
+    if (trimmed && !isOpaqueInternalAnchor(trimmed)) {
+      return `#${trimmed.slice(0, 48)}`;
+    }
+  }
+  return undefined;
 }
 
 export function sanitizeCitationDisplay(part: CitationPart): {
@@ -226,15 +258,21 @@ export function sanitizeCitationDisplay(part: CitationPart): {
   const rawTitle = sanitizeCitationSegment(part.title);
   const rawSource = sanitizeCitationSegment(part.source);
   const rawLabel = sanitizeCitationSegment(part.label);
+  const rawDisplayLoc =
+    sanitizeCitationSegment(part.displayLocation) ??
+    sanitizeCitationSegment(fallbackLocationDisplay(part.location));
   const urlHost = compactSourceLabel(part.url);
   const label = rawTitle || rawSource || rawLabel || urlHost || "source";
   const line = citationStartLine(part) ?? citationLineFromChunk(part.chunkId);
-  const lineSuffix =
-    line !== undefined && !part.url && !label.endsWith(`:${line}`) ? `:${line}` : "";
+  const lineSuffix = rawDisplayLoc && !label.includes(rawDisplayLoc)
+    ? ` · ${rawDisplayLoc}`
+    : line !== undefined && !part.url && !label.endsWith(`:${line}`)
+      ? `:${line}`
+      : "";
   const tooltip = part.url
     ? urlHost && !label.toLowerCase().includes(urlHost.toLowerCase())
-      ? `${label} · ${urlHost}`
-      : label
+      ? `${label}${lineSuffix} · ${urlHost}`
+      : `${label}${lineSuffix}`
     : `${label}${lineSuffix}`;
   return { label, lineSuffix, tooltip };
 }
@@ -279,6 +317,7 @@ function CitationPartView({
     ? copy(language, "原文不可用")
     : resourceMissing ? copy(language, "资料已删除") : copy(language, "资料已更新");
   const safeTooltip = invalid ? `${tooltip} · ${invalidLabel}` : tooltip;
+  const previewSnippet = typeof part.snippet === "string" ? part.snippet.replace(/\s+/g, " ").trim().slice(0, 220) : "";
   const content = (
     <>
       <span className="resource-citation-chip__title">{title}</span>
@@ -292,12 +331,12 @@ function CitationPartView({
   );
   return (
     <span
-      className={`resource-citation-chip${invalid ? " is-stale" : ""}`}
+      className={`resource-citation-chip${invalid ? " is-stale" : ""}${previewSnippet ? " has-preview" : ""}`}
       data-citation-part="true"
       data-resource-id={part.resourceId}
       data-reference-origin={part.referenceOrigin}
       data-citation-invalid={invalid ? "true" : undefined}
-      title={safeTooltip}
+      title={previewSnippet ? undefined : safeTooltip}
     >
       {invalid ? (
         <span className="resource-citation-chip__action is-invalid" aria-disabled="true">
@@ -325,6 +364,16 @@ function CitationPartView({
       )}
       {invalid ? (
         <span className="resource-citation-chip__stale">{invalidLabel}</span>
+      ) : null}
+      {previewSnippet ? (
+        <span
+          className="resource-citation-chip__popover"
+          data-testid="citation-hover-preview"
+          role="tooltip"
+        >
+          <span className="resource-citation-chip__popover-head">{safeTooltip}</span>
+          <span className="resource-citation-chip__popover-snippet">{previewSnippet}</span>
+        </span>
       ) : null}
     </span>
   );

@@ -117,13 +117,53 @@ export class SidecarHttpClient {
     port: number,
     path: string,
     options?: SidecarRequestOptions,
-  ): Promise<{ bytes: Buffer; contentType?: string; filename?: string }> {
+  ): Promise<{
+    bytes: Buffer;
+    contentType?: string;
+    filename?: string;
+    headers?: http.IncomingHttpHeaders;
+  }> {
+    return this.requestBytes('GET', port, path, undefined, options);
+  }
+
+  async postBytes(
+    port: number,
+    path: string,
+    body: unknown,
+    options?: SidecarRequestOptions,
+  ): Promise<{
+    bytes: Buffer;
+    contentType?: string;
+    filename?: string;
+    headers?: http.IncomingHttpHeaders;
+  }> {
+    return this.requestBytes('POST', port, path, body, options);
+  }
+
+  private async requestBytes(
+    method: 'GET' | 'POST',
+    port: number,
+    path: string,
+    body?: unknown,
+    options?: SidecarRequestOptions,
+  ): Promise<{
+    bytes: Buffer;
+    contentType?: string;
+    filename?: string;
+    headers?: http.IncomingHttpHeaders;
+  }> {
+    const payload = body === undefined ? undefined : Buffer.from(JSON.stringify(body), 'utf8');
     const timeoutMs = this.resolveRequestTimeoutMs(options?.timeoutMs);
     const signal = options?.signal;
     if (signal?.aborted) {
       throw new SidecarRequestAbortedError();
     }
-    return new Promise<{ bytes: Buffer; contentType?: string; filename?: string }>((resolve, reject) => {
+    return new Promise<{
+      bytes: Buffer;
+      contentType?: string;
+      filename?: string;
+      headers?: http.IncomingHttpHeaders;
+    }>((resolve, reject) => {
       let settled = false;
       let deadlineTimer: ReturnType<typeof setTimeout> | undefined;
       let removeAbortListener: (() => void) | undefined;
@@ -141,12 +181,18 @@ export class SidecarHttpClient {
       const fail = (error: Error): void => settle(() => reject(error));
       const request = http.request(
         {
-          method: 'GET',
+          method,
           host: SIDECAR_DEFAULTS.host,
           port,
           path,
           timeout: timeoutMs,
           headers: {
+            ...(payload
+              ? {
+                  'content-type': 'application/json',
+                  'content-length': payload.byteLength,
+                }
+              : {}),
             ...this.trainerAdmissionHeaders(),
           },
         },
@@ -185,6 +231,7 @@ export class SidecarHttpClient {
                 bytes: Buffer.concat(chunks),
                 contentType: response.headers['content-type']?.split(',')[0]?.trim() || undefined,
                 filename: attachmentFilename(response.headers['content-disposition']),
+                headers: response.headers,
               }),
             );
           });
@@ -192,7 +239,7 @@ export class SidecarHttpClient {
         },
       );
       const abortForTimeout = (): void => {
-        const error = new Error(`Sidecar request timed out after ${timeoutMs}ms: GET ${path}`);
+        const error = new Error(`Sidecar request timed out after ${timeoutMs}ms: ${method} ${path}`);
         fail(error);
         request.destroy(error);
       };
@@ -208,6 +255,9 @@ export class SidecarHttpClient {
         removeAbortListener = () => signal.removeEventListener('abort', abortForSignal);
       }
       deadlineTimer = setTimeout(abortForTimeout, timeoutMs);
+      if (payload) {
+        request.write(payload);
+      }
       request.end();
     });
   }

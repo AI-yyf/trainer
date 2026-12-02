@@ -121,11 +121,9 @@ details[open] > :not(summary) {
   }
 }
 
-/* Crafted first surface: hide static speaker label/time chrome, never live stage activity strips. */
-.coach-conversation-view--quiet-surface .message-bubble__assistant-rail:not(.message-bubble__assistant-rail--with-activity),
-.coach-conversation-view--quiet-surface .message-bubble__assistant-label,
-.coach-conversation-view--quiet-surface .message-bubble__assistant-time {
-  display: none;
+/* Crafted first surface: keep speaker label/time aligned on one quiet baseline. */
+.coach-conversation-view--quiet-surface .message-bubble__assistant-rail {
+  margin-bottom: 2px;
 }
 
 .settings-section--summary {

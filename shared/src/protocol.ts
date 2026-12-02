@@ -212,6 +212,7 @@ export type CitationPart = {
   versionId?: string;
   contentHash?: string;
   location?: Record<string, unknown>;
+  displayLocation?: string;
   chunkId?: string;
   label: string;
   title?: string;
@@ -1132,6 +1133,8 @@ function normalizeTrainerMessagePart(value: unknown): TrainerMessagePart | undef
             location:
               asObjectRecord(record.location) ??
               (asString(record.path) ? { path: asString(record.path) } : undefined),
+            displayLocation:
+              asString(record.displayLocation) ?? asString(record.display_location),
             chunkId: asString(record.chunkId) ?? asString(record.chunk_id),
             label,
             title: asString(record.title),

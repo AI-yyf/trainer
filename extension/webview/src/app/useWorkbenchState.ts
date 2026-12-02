@@ -2171,6 +2171,20 @@ export const useWorkbenchState = create<WorkbenchStore>((set, get) => ({
         if (!isCurrentStreamEvent(state.streaming, messageId)) {
           return {};
         }
+        const adoptedMessageId =
+          state.streaming.streamMessageId ?? (messageId?.trim() ? messageId : undefined);
+        if (payload.reset === true) {
+          return {
+            streaming: {
+              ...state.streaming,
+              ...(adoptedMessageId ? { streamMessageId: adoptedMessageId } : {}),
+              streamedReasoning: "",
+              reasoningStartedAt: undefined,
+              reasoningDurationMs: undefined,
+              liveStageKind: "think",
+            },
+          };
+        }
         const rawDelta =
           typeof payload.delta === "string"
             ? payload.delta
@@ -2185,8 +2199,6 @@ export const useWorkbenchState = create<WorkbenchStore>((set, get) => ({
         const now = Date.now();
         const startedAt = state.streaming.reasoningStartedAt ?? now;
         const explicitDurationMs = asNonNegativeInt(payload.durationMs ?? payload.duration_ms);
-        const adoptedMessageId =
-          state.streaming.streamMessageId ?? (messageId?.trim() ? messageId : undefined);
         return {
           streaming: {
             ...state.streaming,
@@ -2719,6 +2731,9 @@ export const useWorkbenchState = create<WorkbenchStore>((set, get) => ({
           pageContext: {
             ...(state.pageContext ?? { includePage: false }),
             selection,
+            ...(typeof message.payload.includePage === "boolean"
+              ? { includePage: message.payload.includePage }
+              : {}),
             ...(message.payload.title ? { title: message.payload.title } : {}),
             ...(message.payload.url ? { url: message.payload.url } : {}),
           },

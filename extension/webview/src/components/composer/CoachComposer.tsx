@@ -1023,18 +1023,26 @@ export const CoachComposer = memo(function CoachComposer({
                   </button>
                 </>
               ) : null}
-              {hasPageContext && pageContextCapsule ? (
-                <button
-                  type="button"
-                  className={`composer__page-context-chip composer__page-context-toggle ${
-                    pageContextCapsule.includePage ? "composer__page-context-chip--on" : ""
-                  }`.trim()}
-                  aria-pressed={pageContextCapsule.includePage}
-                  onClick={pageContextCapsule.onTogglePage}
-                >
-                  {(PAGE_CONTEXT_COPY[language] ?? PAGE_CONTEXT_COPY["en-US"]).page}
-                </button>
-              ) : null}
+              {hasPageContext && pageContextCapsule ? (() => {
+                const rawTitle = pageContextCapsule.pageTitle?.trim() || "";
+                const shortPageTitle = rawTitle.length > 26 ? `${rawTitle.slice(0, 25)}…` : rawTitle;
+                return (
+                  <button
+                    type="button"
+                    className={`composer__page-context-chip composer__page-context-toggle ${
+                      pageContextCapsule.includePage ? "composer__page-context-chip--on" : ""
+                    }`.trim()}
+                    title={rawTitle || undefined}
+                    aria-pressed={pageContextCapsule.includePage}
+                    onClick={pageContextCapsule.onTogglePage}
+                  >
+                    <span>{(PAGE_CONTEXT_COPY[language] ?? PAGE_CONTEXT_COPY["en-US"]).page}</span>
+                    {shortPageTitle ? (
+                      <span className="composer__page-context-title"> · {shortPageTitle}</span>
+                    ) : null}
+                  </button>
+                );
+              })() : null}
               {contextChips?.map((chip) => (
                 <span
                   key={chip.id}

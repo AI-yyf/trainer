@@ -49,7 +49,9 @@ BROWSE_SAFE_POST_PATHS = frozenset(
         "/provider/test",
         "/provider/models",
         "/resource/search",
+        "/resource/export/render",
         "/browser/chat/resource/search",
+        "/browser/chat/export/render",
         # Owner-global user identity, profile, memory, SOUL, and global custom skills.
         "/user/profile",
         "/user/skills",

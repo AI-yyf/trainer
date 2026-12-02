@@ -286,6 +286,7 @@ def create_app(settings_override: Settings | AppSettings | None = None) -> FastA
         allow_credentials=False,
         allow_methods=["*"],
         allow_headers=["*"],
+        expose_headers=["X-PDF-Page-Width", "X-PDF-Page-Height", "Content-Disposition"],
     )
     app.include_router(build_router(runtime))
     app.include_router(build_training_handoff_router(runtime))

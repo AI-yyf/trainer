@@ -569,7 +569,15 @@ def build_session_response(domain: DomainState,
         agent_meta=agent_meta,
     )
     if requires_formal_plan_commit(request) and not plan_commit_verified:
-        reply_content = formal_plan_commit_missing_reply(request.response_language)
+        missing_notice = formal_plan_commit_missing_reply(request.response_language)
+        if streamed_prefix:
+            reply_content = (
+                f"{streamed_prefix.rstrip()}\n\n{missing_notice}"
+                if missing_notice not in streamed_prefix
+                else streamed_prefix
+            )
+        else:
+            reply_content = missing_notice
         next_step = formal_plan_commit_missing_next_step(request.response_language)
         blocker = localized_text(
             "The model did not complete the required learning_action(action='save_formal_plan') tool call, so no formal plan was committed.",

@@ -1145,6 +1145,19 @@ class ResourceService:
         elif fmt != "pdf":
             raise ValueError(f"Unsupported export format: {export_format!r}")
         resource = self._require_workspace_resource(workspace_id, resource_id)
+        if fmt == "pdf" and str(resource.kind or "").strip().lower() == "pdf":
+            orig_pdf = self._resolve_canonical_original_file(
+                workspace_id,
+                resource.canonical_original_path,
+            )
+            if orig_pdf is not None and orig_pdf.is_file() and orig_pdf.suffix.lower() == ".pdf":
+                stem = self._safe_export_name(resource.name) or orig_pdf.stem
+                filename = stem if stem.lower().endswith(".pdf") else f"{stem}.pdf"
+                return {
+                    "path": str(orig_pdf),
+                    "filename": filename,
+                    "media_type": "application/pdf",
+                }
         resolved = self._resolve_markdown_export_target(workspace_id, resource)
         if fmt == "markdown":
             return resolved

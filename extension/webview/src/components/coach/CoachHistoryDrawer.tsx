@@ -102,6 +102,7 @@ interface CoachHistoryDrawerProps {
   onClose: () => void;
   onRenameSession?: (sessionId: string, title: string) => void;
   onDeleteSession?: (sessionId: string) => void;
+  onExportSession?: (session: CoachSessionSummary, format: "markdown" | "pdf") => void;
 }
 
 /** ChatGPT-style history: new chat on top, search, recency groups, inline rename & delete. */
@@ -116,6 +117,7 @@ export function CoachHistoryDrawer({
   onNewChat,
   onRenameSession,
   onDeleteSession,
+  onExportSession,
 }: CoachHistoryDrawerProps) {
   const [query, setQuery] = useState("");
   const [renamingSessionId, setRenamingSessionId] = useState<string | null>(null);
@@ -196,7 +198,7 @@ export function CoachHistoryDrawer({
     }
   };
 
-  const canMutate = Boolean(onRenameSession || onDeleteSession);
+  const canMutate = Boolean(onRenameSession || onDeleteSession || onExportSession);
 
   return (
     <>
@@ -358,6 +360,30 @@ export function CoachHistoryDrawer({
                             </div>
                           ) : (
                             <>
+                              {onExportSession ? (
+                                <>
+                                  <button
+                                    type="button"
+                                    className="composer-session-list__action-btn"
+                                    data-testid="session-export-md-btn"
+                                    aria-label={copy.exportMarkdown}
+                                    title={copy.exportMarkdown}
+                                    onClick={() => onExportSession(session, "markdown")}
+                                  >
+                                    <span style={{ fontSize: "9.5px", fontWeight: 600, letterSpacing: "0.02em" }}>MD</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="composer-session-list__action-btn"
+                                    data-testid="session-export-pdf-btn"
+                                    aria-label={copy.exportPdf}
+                                    title={copy.exportPdf}
+                                    onClick={() => onExportSession(session, "pdf")}
+                                  >
+                                    <span style={{ fontSize: "9.5px", fontWeight: 600, letterSpacing: "0.02em" }}>PDF</span>
+                                  </button>
+                                </>
+                              ) : null}
                               {onRenameSession ? (
                                 <button
                                   type="button"

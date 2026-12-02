@@ -38,7 +38,9 @@
     relayNext: '/browser/relay/next',
     relayResultPrefix: '/browser/relay/',
     relayStatus: '/browser/relay/status',
-    cookiesImport: '/browser/cookies/import'
+    cookiesImport: '/browser/cookies/import',
+    cookiesStatus: '/browser/chat/cookies/status',
+    cookiesClear: '/browser/chat/cookies'
   };
 
   // Deep links open the Trainer host (VS Code) on the resource library.
@@ -2319,6 +2321,52 @@
     };
   }
 
+  async function fetchCookieStatus(baseUrl, credential) {
+    const base = normalizeBaseUrl(baseUrl);
+    const token = String(credential || '').trim();
+    if (!base || !token) {
+      return { ok: false, status: 0, unauthorized: false, body: null };
+    }
+    const result = await requestJson({
+      baseUrl: base,
+      path: API.cookiesStatus,
+      method: 'GET',
+      credential: token,
+      timeoutMs: STATUS_TIMEOUT_MS
+    });
+    return {
+      ok: result.ok,
+      status: result.status,
+      unauthorized: result.status === 401 || result.status === 403,
+      body: result.body || null
+    };
+  }
+
+  async function clearSiteCookies(baseUrl, credential, domain) {
+    const base = normalizeBaseUrl(baseUrl);
+    const token = String(credential || '').trim();
+    if (!base || !token) {
+      return { ok: false, status: 0, unauthorized: false, body: null };
+    }
+    const trimmedDomain = String(domain || '').trim();
+    const path = trimmedDomain
+      ? `${API.cookiesClear}?domain=${encodeURIComponent(trimmedDomain)}`
+      : API.cookiesClear;
+    const result = await requestJson({
+      baseUrl: base,
+      path,
+      method: 'DELETE',
+      credential: token,
+      timeoutMs: STATUS_TIMEOUT_MS
+    });
+    return {
+      ok: result.ok,
+      status: result.status,
+      unauthorized: result.status === 401 || result.status === 403,
+      body: result.body || null
+    };
+  }
+
   async function loadAuth() {
     const stored = await chrome.storage.local.get({
       [STORAGE_KEYS.baseUrl]: '',
@@ -2610,6 +2658,8 @@
     pollRelayNext,
     postRelayResult,
     importSiteCookies,
+    fetchCookieStatus,
+    clearSiteCookies,
     loadAuth,
     saveAuth,
     clearAuth,

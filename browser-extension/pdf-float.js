@@ -1,15 +1,16 @@
 'use strict';
 
 /**
- * Minimal PDF-only affordance (< 2.5 KB): mounted strictly on `*://*/*.pdf*`
- * documents so normal web pages never pay content-script injection overhead.
+ * Minimal PDF-only dual-action pill (< 3.2 KB): mounted strictly on `*://*/*.pdf*`
+ * documents so normal web pages never pay floating UI overhead. Offers both
+ * 1-click capture into the Trainer Library and opening the Coach Side Panel.
  */
 (function mountTrainerPdfAffordance() {
-  const BUTTON_ID = 'trainer-capture-pdf-float';
+  const BAR_ID = 'trainer-capture-pdf-float';
   if (typeof document === 'undefined' || !document || document.contentType !== 'application/pdf') {
     return;
   }
-  if (document.getElementById(BUTTON_ID)) {
+  if (document.getElementById(BAR_ID)) {
     return;
   }
   if (typeof chrome === 'undefined' || !chrome.runtime || typeof chrome.runtime.sendMessage !== 'function') {
@@ -20,8 +21,10 @@
   const isZh = locale.startsWith('zh');
   const labels = isZh
     ? {
-        idle: '加入 Trainer 资料库',
+        idle: '加入资料库',
         title: '将当前 PDF 收录到配对的 Trainer 资料库',
+        ask: '问教练',
+        askTitle: '打开 Trainer 侧边栏并结合当前 PDF 提问',
         working: '正在收录…',
         done: '已加入资料库',
         duplicate: '已在资料库中',
@@ -30,51 +33,83 @@
         failed: '收录失败，点击重试',
       }
     : {
-        idle: 'Save PDF to Trainer',
+        idle: 'Save PDF',
         title: 'Capture this PDF into the paired Trainer library',
+        ask: 'Ask Coach',
+        askTitle: 'Open Trainer Side Panel for this PDF',
         working: 'Saving…',
-        done: 'Saved to Trainer',
-        duplicate: 'Already in library',
+        done: 'Saved',
+        duplicate: 'In library',
         queued: 'Queued offline',
         needsPair: 'Pair Trainer first',
-        failed: 'Capture failed — retry',
+        failed: 'Retry save',
       };
 
-  function createButton() {
-    const button = document.createElement('button');
-    button.id = BUTTON_ID;
-    button.type = 'button';
-    button.textContent = labels.idle;
-    button.title = labels.title;
-    button.setAttribute('aria-label', labels.title);
-    button.style.cssText = [
+  function createBar() {
+    const bar = document.createElement('div');
+    bar.id = BAR_ID;
+    bar.setAttribute('role', 'group');
+    bar.style.cssText = [
       'position: fixed',
       'right: 18px',
       'bottom: 18px',
       'z-index: 2147483647',
-      'padding: 8px 14px',
-      'border: 1px solid rgba(15, 23, 42, 0.18)',
+      'display: inline-flex',
+      'align-items: center',
+      'gap: 2px',
+      'padding: 3px',
+      'border: 1px solid rgba(15, 23, 42, 0.22)',
+      'border-radius: 999px',
+      'background: rgba(15, 23, 42, 0.88)',
+      'backdrop-filter: blur(8px)',
+      'box-shadow: 0 8px 22px rgba(15, 23, 42, 0.32)',
+      'font: 600 12px/1.2 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", sans-serif',
+    ].join('; ');
+
+    const saveBtn = document.createElement('button');
+    saveBtn.type = 'button';
+    saveBtn.textContent = labels.idle;
+    saveBtn.title = labels.title;
+    saveBtn.setAttribute('aria-label', labels.title);
+    saveBtn.style.cssText = [
+      'padding: 6px 12px',
+      'border: none',
       'border-radius: 999px',
       'background: #2563eb',
       'color: #ffffff',
-      'font: 600 12px/1.2 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", sans-serif',
-      'box-shadow: 0 6px 18px rgba(15, 23, 42, 0.28)',
+      'font: inherit',
+      'cursor: pointer',
+    ].join('; ');
+
+    const askBtn = document.createElement('button');
+    askBtn.type = 'button';
+    askBtn.textContent = labels.ask;
+    askBtn.title = labels.askTitle;
+    askBtn.setAttribute('aria-label', labels.askTitle);
+    askBtn.style.cssText = [
+      'padding: 6px 11px',
+      'border: none',
+      'border-radius: 999px',
+      'background: transparent',
+      'color: #e2e8f0',
+      'font: inherit',
       'cursor: pointer',
     ].join('; ');
 
     let busy = false;
     const settle = (text, disable) => {
-      button.textContent = text;
+      saveBtn.textContent = text;
       if (disable) {
-        button.disabled = true;
-        button.style.cursor = 'default';
+        saveBtn.disabled = true;
+        saveBtn.style.cursor = 'default';
+        saveBtn.style.opacity = '0.88';
       }
     };
 
-    button.addEventListener('click', () => {
-      if (busy || button.disabled) return;
+    saveBtn.addEventListener('click', () => {
+      if (busy || saveBtn.disabled) return;
       busy = true;
-      button.textContent = labels.working;
+      saveBtn.textContent = labels.working;
       chrome.runtime.sendMessage(
         { type: 'trainer:pdf-capture', url: location.href, title: document.title || '' },
         (response) => {
@@ -92,13 +127,25 @@
         },
       );
     });
-    return button;
+
+    askBtn.addEventListener('click', () => {
+      chrome.runtime.sendMessage(
+        { type: 'trainer:open-ask-panel', url: location.href, title: document.title || '' },
+        () => {
+          void chrome.runtime.lastError;
+        },
+      );
+    });
+
+    bar.appendChild(saveBtn);
+    bar.appendChild(askBtn);
+    return bar;
   }
 
   const attach = () => {
     const root = document.body || document.documentElement;
-    if (root && !document.getElementById(BUTTON_ID)) {
-      root.appendChild(createButton());
+    if (root && !document.getElementById(BAR_ID)) {
+      root.appendChild(createBar());
     }
   };
 

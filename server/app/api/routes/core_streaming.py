@@ -355,6 +355,15 @@ async def _consume_agentic_coach_events(
             step_reasoning_status_emitted = False
             st.agent_tool_events.append(dict(event))
             yield stream_frame("tool_result", event, stream_id)
+        elif event_type == "stream_restart":
+            step_reasoning_status_emitted = False
+            last_reasoning_step_index = None
+            st.reasoning_chunks.clear()
+            st.reasoning_chars = 0
+            st.reasoning_started_at = None
+            st.reasoning_ended_at = None
+            st.reasoning_duration_ms = None
+            yield stream_frame("stream_restart", event, stream_id)
         elif event_type == "step":
             raw_index = event.get("index")
             current_step_index = (

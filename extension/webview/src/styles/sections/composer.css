@@ -356,6 +356,18 @@ button.composer__context-pill:hover,
   background: color-mix(in srgb, var(--accent) 9%, transparent);
 }
 
+.composer__page-context-title {
+  color: var(--fg-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 18ch;
+}
+
+.composer__page-context-chip--on .composer__page-context-title {
+  color: var(--fg-1);
+}
+
 button.composer__page-context-chip {
   cursor: pointer;
 }
@@ -1849,6 +1861,16 @@ button.composer__page-context-chip:focus-visible {
     background-color var(--motion-fast) var(--ease-out),
     color var(--motion-fast) var(--ease-out),
     transform 100ms var(--ease-trainer-spring, cubic-bezier(0.22, 1, 0.36, 1));
+}
+
+.composer-session-list__action-btn--text {
+  width: auto;
+  min-width: 24px;
+  padding: 0 5px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 500;
+  letter-spacing: 0.01em;
 }
 
 .composer-session-list__action-btn:hover,

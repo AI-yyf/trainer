@@ -1,59 +1,67 @@
 /* ==========================================================================
-   Code Block (with copy button)
+   Code Block (with persistent header, horizontal scroll & long-code collapse)
    ========================================================================== */
 
 .code-block-wrapper {
   position: relative;
-  border-radius: var(--radius-md);
+  max-width: 100%;
+  min-width: 0;
+  border-radius: 10px;
   overflow: hidden;
-  border: 1px solid color-mix(in srgb, var(--line) 52%, transparent);
-  background: var(--vscode-editor-background, color-mix(in srgb, var(--bg-0) 88%, var(--bg-1)));
-  margin: var(--space-2) 0 6px;
+  border: 1px solid color-mix(in srgb, var(--line) 58%, transparent);
+  background: var(--vscode-editor-background, color-mix(in srgb, var(--bg-0) 90%, var(--bg-1)));
+  margin: var(--space-2) 0 8px;
+  box-shadow: 0 1px 2px color-mix(in srgb, var(--fg-0) 4%, transparent);
 }
 
 .code-block-header {
-  position: absolute;
-  top: 4px;
-  right: 4px;
-  z-index: 1;
+  position: relative;
   display: flex;
   align-items: center;
-  justify-content: flex-end;
-  gap: 6px;
-  min-height: 22px;
-  padding: 0 2px;
-  background: transparent;
-  border-bottom: 0;
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity var(--motion-fast) var(--motion-ease);
-}
-
-.code-block-wrapper:hover .code-block-header,
-.code-block-wrapper:focus-within .code-block-header {
-  opacity: 1;
-  pointer-events: auto;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 28px;
+  padding: 3px 10px;
+  background: color-mix(in srgb, var(--bg-2) 50%, var(--bg-1));
+  border-bottom: 1px solid color-mix(in srgb, var(--line) 44%, transparent);
 }
 
 .code-block-lang {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-size: var(--trainer-font-3xs);
+  font-weight: 500;
   color: var(--fg-muted);
   font-family: var(--font-mono);
   text-transform: none;
-  letter-spacing: 0;
+  letter-spacing: 0.01em;
 }
 
-.code-block-copy-btn {
-  min-height: 22px;
+.code-block-header__actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+}
+
+.code-block-copy-btn,
+.code-block-expand-btn {
+  min-height: 21px;
   padding: 0 7px;
-  border-radius: var(--radius-sm);
+  border-radius: 5px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  gap: 4px;
+  font-family: var(--font-ui);
   font-size: var(--trainer-font-3xs);
-  background: color-mix(in srgb, var(--bg-1) 88%, transparent);
-  border: 1px solid color-mix(in srgb, var(--line) 48%, transparent);
+  line-height: 1.2;
+  background: color-mix(in srgb, var(--bg-1) 76%, transparent);
+  border: 1px solid color-mix(in srgb, var(--line) 46%, transparent);
   cursor: pointer;
+  white-space: nowrap;
   transition:
     background var(--motion-fast) var(--motion-ease),
     border-color var(--motion-fast) var(--motion-ease),
@@ -61,46 +69,66 @@
   color: var(--fg-muted);
 }
 
-.code-block-copy-btn:hover {
-  background: color-mix(in srgb, var(--bg-2) 72%, var(--bg-1));
-  border-color: color-mix(in srgb, var(--line) 72%, transparent);
+.code-block-copy-btn:hover,
+.code-block-expand-btn:hover {
+  background: color-mix(in srgb, var(--bg-2) 78%, var(--bg-1));
+  border-color: color-mix(in srgb, var(--line) 74%, transparent);
   color: var(--fg-0);
+}
+
+.code-block-copy-btn:focus-visible,
+.code-block-expand-btn:focus-visible {
+  outline: 1.5px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+
+.code-block-copy-btn.is-copied {
+  color: var(--success, var(--accent));
+  border-color: color-mix(in srgb, var(--success, var(--accent)) 42%, var(--line));
 }
 
 .code-block-wrapper .message-markdown__code-block {
   margin: 0;
+  border: 0;
   border-radius: 0;
-  max-height: 280px;
+  max-height: 320px;
   background: transparent;
+  overflow-x: auto;
+  overflow-y: auto;
+  white-space: pre;
+  word-break: normal;
+  overflow-wrap: normal;
 }
 
-@container trainer (max-width: 480px) {
-  .message-markdown__code-block {
-    overflow-x: hidden;
-    white-space: pre-wrap;
-    overflow-wrap: anywhere;
-    word-break: break-word;
-  }
-
-  .message-markdown__code-block code,
-  .message-markdown__code-block--shiki code {
-    min-width: 0;
-    white-space: inherit;
-  }
+.code-block-wrapper.is-expanded .message-markdown__code-block {
+  max-height: none;
 }
 
-@media (max-width: 420px) {
-  .message-markdown__code-block {
-    overflow-x: hidden;
-    white-space: pre-wrap;
-    overflow-wrap: anywhere;
-    word-break: break-word;
-  }
-
-  .message-markdown__code-block code,
-  .message-markdown__code-block--shiki code {
-    min-width: 0;
-    white-space: inherit;
-  }
+.code-block-footer {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 4px 10px;
+  border-top: 1px solid color-mix(in srgb, var(--line) 38%, transparent);
+  background: color-mix(in srgb, var(--bg-2) 38%, var(--bg-1));
 }
 
+.code-block-footer__btn {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: var(--fg-muted);
+  font-family: var(--font-ui);
+  font-size: var(--trainer-font-3xs);
+  line-height: 1.3;
+  padding: 1px 8px;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  transition: color var(--motion-fast) var(--motion-ease), background var(--motion-fast) var(--motion-ease);
+}
+
+.code-block-footer__btn:hover,
+.code-block-footer__btn:focus-visible {
+  color: var(--fg-0);
+  background: color-mix(in srgb, var(--fg-0) 6%, transparent);
+}

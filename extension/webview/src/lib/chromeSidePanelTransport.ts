@@ -14,6 +14,12 @@ import type { WebviewSyncEnvelope } from "../../../../shared/src/webviewSync";
 import { continueInVsCodeTarget } from "./continueInVsCode";
 import { registerWorkbenchHostTransport, type WorkbenchHostTransport } from "./hostTransport";
 import {
+  coachConversationMarkdown,
+  exportChatStatusText,
+  sanitizeExportFilename,
+  triggerBlobDownload,
+} from "./shareUtils";
+import {
   mapSidecarSnapshotToBootstrapData,
   type BrowserTabLiveSummary,
   type RedactedWorkspaceProviderSummary,
@@ -117,6 +123,10 @@ interface ChromeExtensionGlobals {
   runtime?: {
     sendMessage(message: Record<string, unknown>, callback?: (response: unknown) => void): Promise<unknown> | void;
     lastError?: { message?: string };
+    onMessage?: {
+      addListener(listener: (message: Record<string, unknown>) => void): void;
+      removeListener(listener: (message: Record<string, unknown>) => void): void;
+    };
   };
   tabs?: {
     query(queryInfo: Record<string, unknown>): Promise<ChromeTabLike[]>;
@@ -612,6 +622,8 @@ export function createChromeSidePanelTransport(
   let eventStreamKey = "";
   let eventStreamRefreshPending = false;
   let stagedSelection: { selection: string; url?: string; title?: string } | null = null;
+  let liveSelection: { selection: string; url?: string; title?: string; anchor?: string } | null = null;
+  const effectiveSelection = () => stagedSelection ?? liveSelection;
   let sidePanelProjects: SidePanelProject[] | undefined;
   let pinnedWorkspaceName = "";
   let followInFlight = false;
@@ -770,38 +782,47 @@ export function createChromeSidePanelTransport(
     const extracted = await sendToRuntime({ type: "trainer:extract-tab-context", tabId: tab.id, url: tab.url });
     const pageContext = asRecord(extracted.pageContext);
     const selection = nonEmptyString(pageContext?.selection);
+    const content = nonEmptyString(pageContext?.content);
+    const anchor = nonEmptyString(pageContext?.anchor);
     return {
       url: typeof pageContext?.url === "string" && isHttpUrl(pageContext.url) ? pageContext.url : tab.url,
       title: nonEmptyString(pageContext?.title) ?? tab.title,
       ...(selection ? { selection } : {}),
+      ...(content ? { content } : {}),
+      ...(anchor ? { anchor } : {}),
     };
   };
 
-  const emitPageContext = (): void => {
+  const emitPageContext = (extra?: { includePage?: boolean }): void => {
+    const activeSel = effectiveSelection();
     emitHostMessage({
       type: "ui/pageContext",
       payload: {
-        ...(stagedSelection ? { selection: stagedSelection.selection } : {}),
+        ...(activeSel ? { selection: activeSel.selection } : {}),
+        ...(typeof extra?.includePage === "boolean" ? { includePage: extra.includePage } : {}),
         ...(activeTabMeta ? { title: activeTabMeta.title, url: activeTabMeta.url } : {}),
       },
     });
   };
 
-  const takeStagedSelection = async (): Promise<void> => {
+  const takeStagedSelection = async (): Promise<{ autoIncludePage: boolean }> => {
     try {
       const taken = (await sendToRuntime({ type: "trainer:take-pending-question" })) as
-        | { question?: { selection?: unknown; url?: unknown; title?: unknown } }
+        | { question?: { selection?: unknown; url?: unknown; title?: unknown; autoIncludePage?: unknown } }
         | undefined;
-      const selection = nonEmptyString(taken?.question?.selection);
+      const questionObj = taken?.question && typeof taken.question === "object" ? taken.question : undefined;
+      const selection = nonEmptyString(questionObj?.selection);
       if (selection) {
         stagedSelection = {
           selection,
-          ...(typeof taken?.question?.url === "string" ? { url: taken.question.url } : {}),
-          ...(typeof taken?.question?.title === "string" ? { title: taken.question.title } : {}),
+          ...(typeof questionObj?.url === "string" ? { url: questionObj.url } : {}),
+          ...(typeof questionObj?.title === "string" ? { title: questionObj.title } : {}),
         };
       }
+      return { autoIncludePage: Boolean(questionObj && questionObj.autoIncludePage === true && !selection) };
     } catch {
       // Without a runtime the panel reads the page on demand.
+      return { autoIncludePage: false };
     }
   };
 
@@ -817,7 +838,10 @@ export function createChromeSidePanelTransport(
     sidePanelProjects?.find((project) => project.workspaceId === pinnedWorkspaceId)?.workspaceName ??
     pinnedWorkspaceName;
 
-  const loadPairedAuth = async (allowAutoPair = true): Promise<{
+  const loadPairedAuth = async (
+    allowAutoPair = true,
+    queryRuntimeState = true,
+  ): Promise<{
     auth: BrowserPairedAuth | null;
     needsPairing: boolean;
     pinnedWorkspaceId: string;
@@ -849,7 +873,7 @@ export function createChromeSidePanelTransport(
       needsPairing = auto.needsPairing === true;
       ({ auth, pinnedWorkspaceId } = await readStored());
     }
-    if (auth) {
+    if (auth && queryRuntimeState) {
       const workspaceName = nonEmptyString((await sendToRuntime({ type: "trainer:state" })).workspaceName);
       if (workspaceName) auth.workspaceName = workspaceName;
     }
@@ -1102,12 +1126,13 @@ export function createChromeSidePanelTransport(
       const resolvedSession = String(snapshot.session_id ?? snapshot.sessionId ?? targetSession ?? "").trim();
       if (resolvedSession) await saveStoredSessionId(resolvedSession);
       const workspaceProviderRecord = asRecord(snapshot.workspace_provider);
-      await takeStagedSelection();
+      const takenMeta = await takeStagedSelection();
+      const activeSel = effectiveSelection();
       const basePayload = mapSidecarSnapshotToBootstrapData(snapshot, {
         workspaceId: auth.workspaceId,
         workspaceName: auth.workspaceName,
         paired: true,
-        activeTab: stagedSelection && tab ? { ...tab, selection: stagedSelection.selection } : tab,
+        activeTab: activeSel && tab ? { ...tab, selection: activeSel.selection } : tab,
         workspaceProvider: workspaceProviderRecord as RedactedWorkspaceProviderSummary | undefined,
       });
       const userOverlay = await hydrateHumanCentricUserData(auth, basePayload).catch(
@@ -1132,7 +1157,7 @@ export function createChromeSidePanelTransport(
         workspaceName: auth.workspaceName,
         pinnedWorkspaceId,
       });
-      emitPageContext();
+      emitPageContext(takenMeta.autoIncludePage ? { includePage: true } : undefined);
       ensureWorkspaceEventStream(auth);
       return payload;
     } catch {
@@ -1259,17 +1284,28 @@ export function createChromeSidePanelTransport(
     activeStreamAbort = abortController;
     emitHostMessage({ type: "stream/start", payload: { messageId } });
 
+    const allowPage = request.includeCurrentFile !== false;
+    const allowSel = request.includeSelection !== false;
     const carriedSelection = nonEmptyString(request.pageContext?.selection);
     const carried = carriedSelection
       ? { selection: carriedSelection, url: request.pageContext?.url, title: request.pageContext?.title }
-      : stagedSelection;
-    const pageContext = carried
-      ? { url: carried.url ?? activeTabMeta?.url, title: carried.title ?? activeTabMeta?.title, selection: carried.selection }
-      : request.includeCurrentFile !== false
-        ? await extractTabContextOnDemand()
+      : allowSel
+        ? effectiveSelection()
+        : null;
+    const extracted = allowPage ? await extractTabContextOnDemand() : undefined;
+    const pageContext =
+      carried || extracted
+        ? omitUndefined({
+            url: carried?.url ?? extracted?.url ?? activeTabMeta?.url,
+            title: carried?.title ?? extracted?.title ?? activeTabMeta?.title,
+            selection: carried?.selection ?? (allowSel ? extracted?.selection : undefined),
+            content: allowPage ? extracted?.content : undefined,
+            anchor: extracted?.anchor,
+          })
         : undefined;
     if (carried) {
       stagedSelection = null;
+      liveSelection = null;
       emitPageContext();
     }
 
@@ -1310,7 +1346,12 @@ export function createChromeSidePanelTransport(
         }
 
         const frameType = typeof parsed.type === "string" ? parsed.type : eventName;
-        if (frameType === "reasoning_delta") {
+        if (frameType === "stream_restart") {
+          emitHostMessage({
+            type: "stream/reasoning",
+            payload: { messageId, delta: "", reset: true },
+          });
+        } else if (frameType === "reasoning_delta") {
           const delta = pickString(parsed, "delta", "chunk", "text") ?? "";
           const durationMs = finiteNumber(parsed.duration_ms ?? parsed.durationMs);
           if (delta) {
@@ -1854,6 +1895,27 @@ export function createChromeSidePanelTransport(
           payload: { prepared: true, paired: Boolean(currentAuth), capturedCount: latestBootstrap?.resources.length ?? null },
         });
         return;
+      case "trainer.browser.cookieStatus": {
+        const requestId = trainingPersistenceRequestId(payload) ?? opId ?? `cookie-status-${Date.now()}`;
+        const runtimeStatus = await sendToRuntime({ type: "trainer:cookie-status" });
+        let statusData: Record<string, unknown> | undefined = asRecord(runtimeStatus);
+        if (!statusData || statusData.ok !== true) {
+          const auth = await loadPairedAuth(false, false).then((r) => r.auth);
+          statusData = auth
+            ? asRecord(await fetchSidecarJson(auth, "/browser/chat/cookies/status", { cache: "no-store" }))
+            : { ok: true, total_count: 0, domains: [], updated_at: null };
+        }
+        emitHostMessage({
+          type: "training/persistenceAck",
+          payload: {
+            requestId,
+            commandId,
+            ok: true,
+            data: statusData ?? { ok: true, total_count: 0, domains: [], updated_at: null },
+          },
+        });
+        return;
+      }
       case trainerCommands.importBrowserCookies: {
         const res = await sendToRuntime({
           type: "trainer:import-site-cookies",
@@ -1867,6 +1929,11 @@ export function createChromeSidePanelTransport(
             : ok
               ? "OK"
               : activeBridgeCopy().notConnected;
+        const domainCountsRecord = asRecord(res.domainCounts);
+        const auth = ok ? await loadPairedAuth(false, false).then((r) => r.auth) : null;
+        const authoritativeStatus = auth
+          ? asRecord(await fetchSidecarJson(auth, "/browser/chat/cookies/status", { cache: "no-store" }))
+          : undefined;
         emitOperationStatus(ok ? "success" : "error", message);
         emitHostMessage({
           type: "training/persistenceAck",
@@ -1877,20 +1944,182 @@ export function createChromeSidePanelTransport(
             ...(message ? { message } : {}),
             ...(ok
               ? {
-                  data: {
+                  data: authoritativeStatus ?? {
                     total_count: Number(res.totalCount) || Number(res.importedCount) || 0,
                     domains: Array.isArray(res.domains)
-                      ? (res.domains as string[]).map((d) => ({
-                          domain: String(d),
-                          count: Number(res.importedCount) || 0,
-                          updated_at: new Date().toISOString(),
-                        }))
+                      ? (res.domains as unknown[]).map((entry) => {
+                          if (entry && typeof entry === "object" && "domain" in (entry as Record<string, unknown>)) {
+                            return entry;
+                          }
+                          const d = String(entry ?? "");
+                          const key = d.replace(/^\.+/, "").toLowerCase();
+                          const perDomain =
+                            domainCountsRecord && typeof domainCountsRecord[key] === "number"
+                              ? Number(domainCountsRecord[key])
+                              : Number(res.importedCount) || 0;
+                          return {
+                            domain: d,
+                            count: perDomain,
+                            updated_at: new Date().toISOString(),
+                          };
+                        })
                       : [],
                   },
                 }
               : {}),
           },
         });
+        return;
+      }
+      case trainerCommands.clearBrowserCookies: {
+        const requestId = trainingPersistenceRequestId(payload) ?? opId ?? `cookies-clear-${Date.now()}`;
+        const domain = nonEmptyString(payload.domain);
+        const auth = await requirePairedAuth();
+        if (!auth) {
+          emitHostMessage({
+            type: "training/persistenceAck",
+            payload: { requestId, commandId, ok: false, message: activeBridgeCopy().notConnected },
+          });
+          return;
+        }
+        const query = domain ? `?${new URLSearchParams({ domain }).toString()}` : "";
+        const response = await fetchSidecar(auth, `/browser/chat/cookies${query}`, { method: "DELETE" });
+        const body = asRecord(await readResponseJson(response, {})) ?? {};
+        const ok = Boolean(response?.ok);
+        if (!ok) {
+          emitOperationStatus("error", formatHttpFailure("Failed clearing cookies", response));
+        }
+        emitHostMessage({
+          type: "training/persistenceAck",
+          payload: {
+            requestId,
+            commandId,
+            ok,
+            data: {
+              ok,
+              total_count: Number(body.total_count ?? body.remaining_count) || 0,
+              domains: Array.isArray(body.domains) ? body.domains : [],
+              updated_at: typeof body.updated_at === "string" ? body.updated_at : null,
+            },
+          },
+        });
+        return;
+      }
+      case trainerCommands.openBrowserLoginProfile: {
+        const auth = await requirePairedAuth();
+        if (!auth) return;
+        const response = await fetchSidecar(auth, "/browser/chat/open-login-profile", {
+          method: "POST",
+          body: omitUndefined({ url: nonEmptyString(payload.url) ?? activeTabMeta?.url }),
+        });
+        if (response?.ok) {
+          emitOperationStatus("success", "OK");
+        } else {
+          emitOperationStatus("error", formatHttpFailure("Failed opening login browser", response));
+        }
+        return;
+      }
+      case trainerCommands.exportResource: {
+        const resourceId = String(payload.resource_id ?? payload.resourceId ?? "").trim();
+        const format = String(payload.format ?? "markdown").trim().toLowerCase() === "pdf" ? "pdf" : "markdown";
+        const auth = await requirePairedAuth(() =>
+          emitResourceOperationResult("export", opId, false, activeBridgeCopy().notConnected),
+        );
+        if (!auth) return;
+        if (!resourceId) {
+          emitResourceOperationResult("export", opId, false, exportChatStatusText(language, "failed"));
+          return;
+        }
+        const response = await fetchSidecar(
+          auth,
+          `/browser/chat/resource/export?${new URLSearchParams({ resource_id: resourceId, format }).toString()}`,
+          { cache: "no-store" },
+        );
+        if (!response?.ok) {
+          emitResourceOperationResult(
+            "export",
+            opId,
+            false,
+            formatHttpFailure(exportChatStatusText(language, "failed"), response),
+          );
+          return;
+        }
+        const blob = await response.blob();
+        const resourceTitle =
+          latestBootstrap?.resources.find((item) => item.id === resourceId)?.title ?? resourceId;
+        const fileName = sanitizeExportFilename(resourceTitle, format === "pdf" ? "pdf" : "md");
+        const downloaded = triggerBlobDownload(blob, fileName);
+        emitResourceOperationResult(
+          "export",
+          opId,
+          downloaded,
+          exportChatStatusText(language, downloaded ? "exported" : "failed", fileName),
+        );
+        return;
+      }
+      case trainerCommands.exportChat: {
+        const auth = await requirePairedAuth();
+        if (!auth) return;
+        const format = String(payload.format ?? "markdown").trim().toLowerCase() === "pdf" ? "pdf" : "markdown";
+        let title = String(payload.title ?? "").trim() || "Trainer Notes";
+        let markdown = typeof payload.markdown === "string" ? payload.markdown : "";
+        const sessionId = nonEmptyString(payload.sessionId ?? payload.session_id);
+        if (!markdown.trim() && sessionId) {
+          const snapPayload = asRecord(
+            await fetchSidecarJson(
+              auth,
+              `/browser/chat/snapshot?${new URLSearchParams({ session_id: sessionId }).toString()}`,
+              { cache: "no-store" },
+            ),
+          );
+          const innerSnap = asRecord(snapPayload?.snapshot) ?? snapPayload;
+          if (innerSnap) {
+            const mapped = mapSidecarSnapshotToBootstrapData(innerSnap, {
+              workspaceId: auth.workspaceId,
+              workspaceName: auth.workspaceName,
+              paired: true,
+              activeTab: null,
+            });
+            if (mapped.conversation.length > 0) {
+              const built = coachConversationMarkdown(mapped.conversation, title, language);
+              markdown = built.markdown;
+              title = built.title;
+            }
+          }
+        }
+        if (!markdown.trim()) {
+          emitOperationStatus("info", exportChatStatusText(language, "empty"));
+          return;
+        }
+        const fileName = sanitizeExportFilename(
+          nonEmptyString(payload.filename) ?? title,
+          format === "pdf" ? "pdf" : "md",
+        );
+        if (format === "markdown") {
+          const ok = triggerBlobDownload(
+            new Blob([markdown], { type: "text/markdown;charset=utf-8" }),
+            fileName,
+          );
+          emitOperationStatus(
+            ok ? "success" : "error",
+            exportChatStatusText(language, ok ? "exported" : "failed", fileName),
+          );
+          return;
+        }
+        const response = await fetchSidecar(auth, "/browser/chat/export/render", {
+          method: "POST",
+          body: { title, markdown, format: "pdf", filename: fileName },
+        });
+        if (!response?.ok) {
+          emitOperationStatus("error", exportChatStatusText(language, "failed"));
+          return;
+        }
+        const pdfBlob = await response.blob();
+        const ok = triggerBlobDownload(pdfBlob, fileName);
+        emitOperationStatus(
+          ok ? "success" : "error",
+          exportChatStatusText(language, ok ? "exported" : "failed", fileName),
+        );
         return;
       }
       case trainerCommands.refreshMemory:
@@ -2010,6 +2239,7 @@ export function createChromeSidePanelTransport(
       }
       case "ui/dismissPageSelection":
         stagedSelection = null;
+        liveSelection = null;
         emitPageContext();
         return;
       case "ui/requestSidePanelProjects":
@@ -2115,6 +2345,9 @@ export function createChromeSidePanelTransport(
           if (stagedSelection && tab && stagedSelection.url && stagedSelection.url !== tab.url) {
             stagedSelection = null;
           }
+          if (liveSelection && (!tab || (liveSelection.url && liveSelection.url !== tab.url))) {
+            liveSelection = null;
+          }
           emitPageContext();
           if (!latestBootstrap) return;
           emitStatePatch({
@@ -2149,10 +2382,27 @@ export function createChromeSidePanelTransport(
         }
       };
 
+      const handleRuntimeMessage = (msg: Record<string, unknown>) => {
+        if (!msg || msg.type !== "trainer:tab-selection-changed") return;
+        const msgUrl = typeof msg.url === "string" ? msg.url.trim() : "";
+        if (activeTabMeta?.url && msgUrl && activeTabMeta.url !== msgUrl) return;
+        const sel = typeof msg.selection === "string" ? msg.selection.trim() : "";
+        liveSelection = sel
+          ? {
+              selection: sel,
+              url: msgUrl || activeTabMeta?.url,
+              title: typeof msg.title === "string" && msg.title.trim() ? msg.title.trim() : activeTabMeta?.title,
+              ...(typeof msg.anchor === "string" && msg.anchor.trim() ? { anchor: msg.anchor.trim() } : {}),
+            }
+          : null;
+        emitPageContext();
+      };
+
       const chromeApi = getChromeApi();
       chromeApi?.tabs?.onActivated?.addListener(handleTabSwitch);
       chromeApi?.tabs?.onUpdated?.addListener(handleTabUpdated);
       chromeApi?.storage?.onChanged?.addListener(handleStorageChanged);
+      chromeApi?.runtime?.onMessage?.addListener(handleRuntimeMessage);
       if (currentAuth) ensureWorkspaceEventStream(currentAuth);
 
       return () => {
@@ -2161,6 +2411,7 @@ export function createChromeSidePanelTransport(
         chromeApi?.tabs?.onActivated?.removeListener(handleTabSwitch);
         chromeApi?.tabs?.onUpdated?.removeListener(handleTabUpdated);
         chromeApi?.storage?.onChanged?.removeListener(handleStorageChanged);
+        chromeApi?.runtime?.onMessage?.removeListener(handleRuntimeMessage);
       };
     },
   };

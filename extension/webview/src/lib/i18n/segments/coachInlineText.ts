@@ -206,6 +206,8 @@ export const HISTORY_COPY: Record<
     | "renamePlaceholder"
     | "saveRename"
     | "cancelRename"
+    | "exportMarkdown"
+    | "exportPdf"
     | "deleteSession"
     | "confirmDelete"
     | "cancelDelete",
@@ -232,6 +234,8 @@ export const HISTORY_COPY: Record<
     "renamePlaceholder": "输入会话标题",
     "saveRename": "保存名称",
     "cancelRename": "取消重命名",
+    "exportMarkdown": "导出为 Markdown",
+    "exportPdf": "导出为 PDF",
     "deleteSession": "删除会话",
     "confirmDelete": "确认删除",
     "cancelDelete": "取消",
@@ -256,6 +260,8 @@ export const HISTORY_COPY: Record<
     "renamePlaceholder": "Conversation title",
     "saveRename": "Save title",
     "cancelRename": "Cancel rename",
+    "exportMarkdown": "Export as Markdown",
+    "exportPdf": "Export as PDF",
     "deleteSession": "Delete conversation",
     "confirmDelete": "Delete",
     "cancelDelete": "Cancel",
@@ -280,6 +286,8 @@ export const HISTORY_COPY: Record<
     "renamePlaceholder": "Título de la conversación",
     "saveRename": "Guardar título",
     "cancelRename": "Cancelar cambio de nombre",
+    "exportMarkdown": "Exportar como Markdown",
+    "exportPdf": "Exportar como PDF",
     "deleteSession": "Eliminar conversación",
     "confirmDelete": "Eliminar",
     "cancelDelete": "Cancelar",
@@ -304,6 +312,8 @@ export const HISTORY_COPY: Record<
     "renamePlaceholder": "Titre de la conversation",
     "saveRename": "Enregistrer le titre",
     "cancelRename": "Annuler le renommage",
+    "exportMarkdown": "Exporter en Markdown",
+    "exportPdf": "Exporter en PDF",
     "deleteSession": "Supprimer la conversation",
     "confirmDelete": "Supprimer",
     "cancelDelete": "Annuler",
@@ -328,6 +338,8 @@ export const HISTORY_COPY: Record<
     "renamePlaceholder": "Titel der Unterhaltung",
     "saveRename": "Titel speichern",
     "cancelRename": "Umbenennen abbrechen",
+    "exportMarkdown": "Als Markdown exportieren",
+    "exportPdf": "Als PDF exportieren",
     "deleteSession": "Unterhaltung löschen",
     "confirmDelete": "Löschen",
     "cancelDelete": "Abbrechen",
@@ -352,6 +364,8 @@ export const HISTORY_COPY: Record<
     "renamePlaceholder": "会話タイトル",
     "saveRename": "タイトルを保存",
     "cancelRename": "名前変更をキャンセル",
+    "exportMarkdown": "Markdown で書き出す",
+    "exportPdf": "PDF で書き出す",
     "deleteSession": "会話を削除",
     "confirmDelete": "削除する",
     "cancelDelete": "キャンセル",
@@ -376,6 +390,8 @@ export const HISTORY_COPY: Record<
     "renamePlaceholder": "대화 제목",
     "saveRename": "제목 저장",
     "cancelRename": "이름 바꾸기 취소",
+    "exportMarkdown": "Markdown으로 내보내기",
+    "exportPdf": "PDF로 내보내기",
     "deleteSession": "대화 삭제",
     "confirmDelete": "삭제",
     "cancelDelete": "취소",
@@ -400,6 +416,8 @@ export const HISTORY_COPY: Record<
     "renamePlaceholder": "Título da conversa",
     "saveRename": "Salvar título",
     "cancelRename": "Cancelar renomeação",
+    "exportMarkdown": "Exportar como Markdown",
+    "exportPdf": "Exportar como PDF",
     "deleteSession": "Excluir conversa",
     "confirmDelete": "Excluir",
     "cancelDelete": "Cancelar",

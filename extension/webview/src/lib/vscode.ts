@@ -296,6 +296,7 @@ const hostMessageSchema = z.discriminatedUnion("type", [
       selection: z.string().optional(),
       title: z.string().optional(),
       url: z.string().optional(),
+      includePage: z.boolean().optional(),
     }),
   }),
   z.object({
@@ -357,6 +358,7 @@ const hostMessageSchema = z.discriminatedUnion("type", [
       messageId: z.string().nullish().transform((value) => value ?? undefined),
       delta: z.string(),
       durationMs: z.number().nullish().transform((value) => value ?? undefined),
+      reset: z.boolean().nullish().transform((value) => value ?? undefined),
     }),
   }),
   z.object({

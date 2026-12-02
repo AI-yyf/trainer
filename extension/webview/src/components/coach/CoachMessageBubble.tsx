@@ -76,6 +76,22 @@ const GLYPH_TARGET = (
     <circle cx="12" cy="12" r="3" />
   </>
 );
+const GLYPH_EXPORT_MD = (
+  <>
+    <path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z" />
+    <path d="M14 3v5h5" />
+    <path d="M12 11v6" />
+    <path d="m9.5 14.5 2.5 2.5 2.5-2.5" />
+  </>
+);
+const GLYPH_EXPORT_PDF = (
+  <>
+    <path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z" />
+    <path d="M14 3v5h5" />
+    <path d="M9 15h6" />
+    <path d="M9 12h3" />
+  </>
+);
 const GLYPH_MORE = (
   <>
     <circle cx="5" cy="12" r="1.5" />
@@ -133,6 +149,8 @@ import { MessageImageGallery,MessageRichContent } from "./MessageRichContent";
 export type CoachMessageAction =
   | "copy"
   | "share"
+  | "export-markdown"
+  | "export-pdf"
   | "save-resource"
   | "save-research-brief"
   | "open-research-brief"
@@ -832,8 +850,8 @@ function CoachMessageBubbleImpl({
   const hasSupplementMaterial = message.role !== "assistant" && supportDetails.length > 0;
   const showSystemMeta = message.role === "system";
   const showUserMeta = false;
-  // Editorial borderless flow: omit static speaker/timestamp rail unless live run activity is attached.
-  const showAssistantRail = message.role === "assistant" && Boolean(headNote);
+  const showAssistantMetaLine = message.role === "assistant" && !streaming && timestamp.length > 0;
+  const showAssistantRail = message.role === "assistant" && (Boolean(headNote) || showAssistantMetaLine);
   const pendingAssistantAction = pendingMessageAction?.startsWith(`${message.id}:`)
     ? (pendingMessageAction.slice(message.id.length + 1) as CoachMessageAction)
     : null;
@@ -1064,8 +1082,14 @@ function CoachMessageBubbleImpl({
           )
         ) : showAssistantRail ? (
           <div
-            className={`message-bubble__assistant-rail${headNote ? " message-bubble__assistant-rail--with-activity" : ""}`}
+            className={`message-bubble__assistant-rail${headNote ? " message-bubble__assistant-rail--stacked message-bubble__assistant-rail--with-activity" : ""}`}
           >
+            {showAssistantMetaLine ? (
+              <div className="message-bubble__meta-main">
+                <span className="message-bubble__assistant-label">{resolvedRoleLabel}</span>
+                <span className="message-bubble__assistant-time">{timestamp}</span>
+              </div>
+            ) : null}
             {headNote}
           </div>
         ) : null}
@@ -1445,6 +1469,28 @@ function CoachMessageBubbleImpl({
                     >
                       <ActionGlyph glyphs={GLYPH_SHARE} />
                       <span>{messageActionLabels.share}</span>
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="message-bubble__more-item"
+                      data-message-quick-action="export-markdown"
+                      disabled={Boolean(pendingAssistantAction)}
+                      onClick={() => { setMoreOpen(false); onMessageAction?.("export-markdown", message); }}
+                    >
+                      <ActionGlyph glyphs={GLYPH_EXPORT_MD} />
+                      <span>{messageActionLabels["export-markdown"]}</span>
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="message-bubble__more-item"
+                      data-message-quick-action="export-pdf"
+                      disabled={Boolean(pendingAssistantAction)}
+                      onClick={() => { setMoreOpen(false); onMessageAction?.("export-pdf", message); }}
+                    >
+                      <ActionGlyph glyphs={GLYPH_EXPORT_PDF} />
+                      <span>{messageActionLabels["export-pdf"]}</span>
                     </button>
                     {isLatestAssistant && primaryNextAction ? (
                       <button

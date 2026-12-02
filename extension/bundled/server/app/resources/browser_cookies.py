@@ -382,14 +382,22 @@ class StoredCookie:
         return False
 
     def to_cdp_param(self) -> dict[str, Any]:
+        is_host_prefixed = self.name.startswith("__Host-")
+        is_secure_prefixed = is_host_prefixed or self.name.startswith("__Secure-")
+        effective_path = "/" if is_host_prefixed else (self.path if self.path.startswith("/") else "/")
+        effective_secure = bool(self.secure or self.same_site == "None" or is_secure_prefixed)
         param: dict[str, Any] = {
             "name": self.name,
             "value": self.value,
-            "domain": self.domain if self.domain.startswith(".") or not self.host_only else self.normalized_domain,
-            "path": self.path,
+            "path": effective_path,
             "httpOnly": self.http_only,
-            "secure": self.secure or self.same_site == "None",
+            "secure": effective_secure,
         }
+        if self.host_only or is_host_prefixed:
+            scheme = "https" if effective_secure else "http"
+            param["url"] = f"{scheme}://{self.normalized_domain}{effective_path}"
+        else:
+            param["domain"] = self.domain if self.domain.startswith(".") else f".{self.normalized_domain}"
         if self.expires is not None and self.expires > 0:
             param["expires"] = self.expires
         if self.same_site is not None:

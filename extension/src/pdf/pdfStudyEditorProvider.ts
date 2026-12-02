@@ -169,7 +169,7 @@ export class PdfStudyEditorProvider implements vscode.CustomReadonlyEditorProvid
     let activeInfo: PdfInfoPayload | undefined;
     let activePort: number | undefined;
     let activeTarget: PdfResolvedQueryTarget = this.resolveTargetForUri(document.uri);
-    const pageDataCache = new Map<string, string>();
+    const pageDataCache = new Map<string, { dataUrl: string; pageWidthPts?: number }>();
     const pageTextCache = new Map<number, PdfPageTextPayload>();
 
     const post = (message: unknown): void => {
@@ -262,7 +262,11 @@ export class PdfStudyEditorProvider implements vscode.CustomReadonlyEditorProvid
       });
     };
 
-    const fetchPagePng = async (port: number, page: number, scale: number): Promise<string | undefined> => {
+    const fetchPagePng = async (
+      port: number,
+      page: number,
+      scale: number,
+    ): Promise<{ dataUrl: string; pageWidthPts?: number } | undefined> => {
       const clampedScale = clampScale(scale);
       const cacheKey = `${page}@${clampedScale.toFixed(2)}`;
       const cached = pageDataCache.get(cacheKey);
@@ -272,14 +276,19 @@ export class PdfStudyEditorProvider implements vscode.CustomReadonlyEditorProvid
       const query = buildQuery({ page, scale: clampedScale });
       const result = await this.context.sidecarClient.getBytes(port, `/resource/pdf/page?${query}`);
       const dataUrl = `data:image/png;base64,${result.bytes.toString('base64')}`;
+      const rawWidthHeader = result.headers?.['x-pdf-page-width'];
+      const rawWidth = Array.isArray(rawWidthHeader) ? rawWidthHeader[0] : rawWidthHeader;
+      const parsedWidth = rawWidth ? Number(rawWidth) : NaN;
+      const pageWidthPts = Number.isFinite(parsedWidth) && parsedWidth > 0 ? parsedWidth : undefined;
+      const entry = { dataUrl, ...(pageWidthPts !== undefined ? { pageWidthPts } : {}) };
       if (pageDataCache.size >= MAX_CACHED_PAGE_RENDERS) {
         const oldest = pageDataCache.keys().next().value;
         if (typeof oldest === 'string') {
           pageDataCache.delete(oldest);
         }
       }
-      pageDataCache.set(cacheKey, dataUrl);
-      return dataUrl;
+      pageDataCache.set(cacheKey, entry);
+      return entry;
     };
 
     const fetchPageText = async (port: number, page: number): Promise<PdfPageTextPayload> => {
@@ -333,13 +342,13 @@ export class PdfStudyEditorProvider implements vscode.CustomReadonlyEditorProvid
         return;
       }
       try {
-        const [dataUrl, textPayload] = await Promise.all([
+        const [pageRender, textPayload] = await Promise.all([
           fetchPagePng(port, page, scale),
           forceText || page === 1 || pageTextCache.has(page)
             ? fetchPageText(port, page).catch(() => undefined)
             : Promise.resolve(pageTextCache.get(page)),
         ]);
-        if (disposed || !dataUrl) {
+        if (disposed || !pageRender) {
           return;
         }
         post({
@@ -347,7 +356,10 @@ export class PdfStudyEditorProvider implements vscode.CustomReadonlyEditorProvid
           payload: {
             page,
             scale: clampScale(scale),
-            dataUrl,
+            dataUrl: pageRender.dataUrl,
+            ...(pageRender.pageWidthPts !== undefined
+              ? { pageWidthPts: pageRender.pageWidthPts }
+              : {}),
           },
         });
         if (textPayload) {
@@ -1424,7 +1436,13 @@ function renderPdfViewerHtml(webview: vscode.Webview, data: PdfViewerTemplateDat
           return;
         }
         if (msg.type === 'pdf/pageData') {
-          if (msg.payload.page === state.page) {
+          const scaleMatches =
+            typeof msg.payload.scale !== 'number' ||
+            Math.abs(msg.payload.scale - state.scale) < 0.005;
+          if (msg.payload.page === state.page && scaleMatches) {
+            if (typeof msg.payload.pageWidthPts === 'number' && msg.payload.pageWidthPts > 0) {
+              state.pageWidthPts = msg.payload.pageWidthPts;
+            }
             state.loading = false;
             el.loadingBanner.hidden = true;
             el.errorCard.hidden = true;

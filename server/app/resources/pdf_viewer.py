@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import logging
 import re
+import threading
+from collections import OrderedDict
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, cast
@@ -22,6 +24,13 @@ _SAFE_RESOURCE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
 _MIN_RENDER_SCALE = 0.5
 _MAX_RENDER_SCALE = 4.0
 _MAX_SEARCH_MATCHES = 50
+_MAX_PDF_TEXT_CACHE_DOCS = 8
+
+_PDF_TEXT_CACHE_LOCK = threading.Lock()
+_PDF_TEXT_CACHE: OrderedDict[
+    tuple[str, int, int],
+    tuple[tuple[float, float, str], ...],
+] = OrderedDict()
 
 
 class PdfViewerError(Exception):
@@ -79,6 +88,7 @@ def _is_within_root(root: Path, candidate: Path) -> bool:
 
 
 def _authorized_pdf_roots(runtime: Any, workspace_id: str) -> list[Path]:
+    """Collect strictly workspace-scoped roots for ``workspace_id`` (never cross-workspace)."""
     roots: list[Path] = []
     seen: set[str] = set()
 
@@ -97,17 +107,39 @@ def _authorized_pdf_roots(runtime: Any, workspace_id: str) -> list[Path]:
             seen.add(key)
             roots.append(resolved)
 
+    repository = getattr(runtime, "repository", None)
+    resolved_ctx_id = ""
+    if repository is not None and callable(getattr(repository, "resolve_context_id", None)):
+        try:
+            resolved_ctx_id = str(repository.resolve_context_id(workspace_id) or "").strip()
+        except Exception:
+            resolved_ctx_id = ""
+
+    scoped_ids = [wid for wid in dict.fromkeys((workspace_id, resolved_ctx_id)) if wid]
+
     resource_service = getattr(runtime, "resource_service", None)
     data_root = getattr(resource_service, "data_root", None)
     if isinstance(data_root, Path):
-        add(managed_workspace_root(data_root, workspace_id))
-        add(inline_resource_root(data_root, workspace_id))
-        add(data_root / "sandboxes")
-        add(data_root / "canonical-resources")
+        for wid in scoped_ids:
+            add(managed_workspace_root(data_root, wid))
+            add(inline_resource_root(data_root, wid))
+            safe_slug_fn = getattr(resource_service, "_safe_slug", None)
+            if callable(safe_slug_fn):
+                slug = str(safe_slug_fn(wid) or "").strip()
+                if slug:
+                    add(data_root / "sandboxes" / slug)
+                    add(data_root / "canonical-resources" / slug)
+        writable_root_fn = getattr(resource_service, "_canonical_writable_root", None)
+        if callable(writable_root_fn):
+            try:
+                add(cast(Path, writable_root_fn(workspace_id)))
+            except Exception as exc:
+                logger.debug("Skipping canonical writable root during PDF root collection: %s", exc)
 
     resolve_ws = getattr(runtime, "resolve_workspace_path", None)
     if callable(resolve_ws):
-        add(cast(str | None, resolve_ws(workspace_id)))
+        for wid in scoped_ids:
+            add(cast(str | None, resolve_ws(wid)))
 
     resolve_carrier = getattr(runtime, "resolve_library_carrier_root", None)
     if callable(resolve_carrier):
@@ -123,24 +155,14 @@ def _authorized_pdf_roots(runtime: Any, workspace_id: str) -> list[Path]:
         except Exception as exc:
             logger.debug("Skipping sandbox root during PDF root collection: %s", exc)
 
-    repository = getattr(runtime, "repository", None)
     if repository is not None:
         get_context = getattr(repository, "get_project_context", None)
         if callable(get_context):
-            ctx = get_context(workspace_id)
-            if ctx is not None:
-                add(getattr(ctx, "project_path", None))
-                add(getattr(ctx, "canonical_project_path", None))
-        list_roots = getattr(repository, "list_trainer_roots", None)
-        list_projects = getattr(repository, "list_trainer_projects", None)
-        if callable(list_roots):
-            for entry in cast(list[Any], list_roots() or []):
-                add(getattr(entry, "root_path", None))
-                entry_id = getattr(entry, "id", None)
-                if entry_id and callable(list_projects):
-                    for proj in cast(list[Any], list_projects(entry_id) or []):
-                        add(getattr(proj, "project_path", None))
-                        add(getattr(proj, "canonical_project_path", None))
+            for wid in scoped_ids:
+                ctx = get_context(wid)
+                if ctx is not None:
+                    add(getattr(ctx, "project_path", None))
+                    add(getattr(ctx, "canonical_project_path", None))
 
     return roots
 
@@ -187,7 +209,7 @@ def _resource_pdf_candidates(
     if source_raw and is_pdf_original_path(source_raw):
         source_path = local_source_path(str(source_raw))
         if source_path is not None:
-            candidates.append((source_path, False))
+            candidates.append((source_path, True))
 
     return candidates
 
@@ -220,7 +242,7 @@ def resolve_authorized_pdf(
                 resolved = candidate.expanduser().resolve(strict=False)
             except OSError:
                 continue
-            if must_check_roots and roots and not any(_is_within_root(root, resolved) for root in roots):
+            if must_check_roots and (not roots or not any(_is_within_root(root, resolved) for root in roots)):
                 continue
             if resolved.suffix.lower() == ".pdf" and resolved.is_file():
                 return ResolvedPdfTarget(
@@ -246,6 +268,14 @@ def resolve_authorized_pdf(
     except OSError as exc:
         raise PdfViewerError(422, "invalid_path", f"Invalid PDF path: {exc}") from exc
 
+    in_authorized_root = bool(roots) and any(_is_within_root(root, resolved_target) for root in roots)
+    if not in_authorized_root:
+        raise PdfViewerError(
+            403,
+            "outside_authorized_roots",
+            "PDF path is outside authorized workspace and library roots.",
+        )
+
     matched_resource: Any = None
     for candidate_resource in repository.list_resources(workspace_id):
         for cand_path, _must_check in _resource_pdf_candidates(runtime, workspace_id, candidate_resource):
@@ -257,14 +287,6 @@ def resolve_authorized_pdf(
                 continue
         if matched_resource is not None:
             break
-
-    in_authorized_root = any(_is_within_root(root, resolved_target) for root in roots)
-    if matched_resource is None and not in_authorized_root:
-        raise PdfViewerError(
-            403,
-            "outside_authorized_roots",
-            "PDF path is outside authorized workspace and library roots.",
-        )
 
     if resolved_target.suffix.lower() != ".pdf":
         raise PdfViewerError(400, "not_a_pdf", "Only .pdf files are supported.")
@@ -286,6 +308,43 @@ def resolve_authorized_pdf(
         pdf_path=resolved_target,
         display_path=str(resolved_target),
     )
+
+
+def _cached_pdf_pages(target: ResolvedPdfTarget) -> tuple[tuple[float, float, str], ...]:
+    """Return cached ``(width_pt, height_pt, normalized_text)`` per page for ``target``."""
+    pymupdf = _import_pymupdf()
+    try:
+        stat = target.pdf_path.stat()
+    except OSError as exc:
+        raise PdfViewerError(404, "pdf_not_found", f"PDF file could not be stat'd: {exc}") from exc
+
+    cache_key = (str(target.pdf_path), int(stat.st_mtime_ns), int(stat.st_size))
+    with _PDF_TEXT_CACHE_LOCK:
+        cached = _PDF_TEXT_CACHE.get(cache_key)
+        if cached is not None:
+            _PDF_TEXT_CACHE.move_to_end(cache_key)
+            return cached
+
+    try:
+        with pymupdf.open(target.pdf_path) as document:
+            pages: list[tuple[float, float, str]] = []
+            for idx in range(int(document.page_count)):
+                page_obj = document.load_page(idx)
+                rect = page_obj.rect
+                page_text = " ".join(str(page_obj.get_text("text") or "").split())
+                pages.append((round(float(rect.width), 2), round(float(rect.height), 2), page_text))
+            snapshot = tuple(pages)
+    except PdfViewerError:
+        raise
+    except Exception as exc:
+        raise PdfViewerError(422, "pdf_search_failed", f"Could not search PDF: {exc}") from exc
+
+    with _PDF_TEXT_CACHE_LOCK:
+        _PDF_TEXT_CACHE[cache_key] = snapshot
+        _PDF_TEXT_CACHE.move_to_end(cache_key)
+        while len(_PDF_TEXT_CACHE) > _MAX_PDF_TEXT_CACHE_DOCS:
+            _PDF_TEXT_CACHE.popitem(last=False)
+    return snapshot
 
 
 def read_pdf_info(target: ResolvedPdfTarget) -> dict[str, Any]:
@@ -327,8 +386,13 @@ def read_pdf_info(target: ResolvedPdfTarget) -> dict[str, Any]:
     }
 
 
-def render_pdf_page_png(target: ResolvedPdfTarget, *, page: int, scale: float = 1.5) -> bytes:
-    """Render one 1-indexed PDF page to crisp PNG bytes."""
+def render_pdf_page_png_with_dimensions(
+    target: ResolvedPdfTarget,
+    *,
+    page: int,
+    scale: float = 1.5,
+) -> tuple[bytes, float, float]:
+    """Render one 1-indexed PDF page to PNG bytes alongside unscaled ``(width_pt, height_pt)``."""
     pymupdf = _import_pymupdf()
     clamped_scale = max(_MIN_RENDER_SCALE, min(float(scale), _MAX_RENDER_SCALE))
     try:
@@ -341,13 +405,26 @@ def render_pdf_page_png(target: ResolvedPdfTarget, *, page: int, scale: float = 
                     f"Page must be between 1 and {page_count}.",
                 )
             page_obj = document.load_page(page - 1)
+            rect = page_obj.rect
+            width_pt = round(float(rect.width), 2)
+            height_pt = round(float(rect.height), 2)
             matrix = pymupdf.Matrix(clamped_scale, clamped_scale)
             pixmap = page_obj.get_pixmap(matrix=matrix, alpha=False)
-            return cast(bytes, pixmap.tobytes("png"))
+            return cast(bytes, pixmap.tobytes("png")), width_pt, height_pt
     except PdfViewerError:
         raise
     except Exception as exc:
         raise PdfViewerError(422, "pdf_render_failed", f"Could not render PDF page: {exc}") from exc
+
+
+def render_pdf_page_png(target: ResolvedPdfTarget, *, page: int, scale: float = 1.5) -> bytes:
+    """Render one 1-indexed PDF page to crisp PNG bytes."""
+    png_bytes, _width_pt, _height_pt = render_pdf_page_png_with_dimensions(
+        target,
+        page=page,
+        scale=scale,
+    )
+    return png_bytes
 
 
 def extract_pdf_page_text(target: ResolvedPdfTarget, *, page: int) -> dict[str, Any]:
@@ -411,32 +488,25 @@ def extract_pdf_page_text(target: ResolvedPdfTarget, *, page: int) -> dict[str, 
 
 def search_pdf_text(target: ResolvedPdfTarget, *, query: str) -> dict[str, Any]:
     """Search across all pages of an authorized PDF and return page snippets."""
-    pymupdf = _import_pymupdf()
     cleaned_query = " ".join(str(query or "").split()).strip()
     if not cleaned_query:
         return {"ok": True, "query": "", "matches": []}
     lowered = cleaned_query.casefold()
     matches: list[dict[str, Any]] = []
-    try:
-        with pymupdf.open(target.pdf_path) as document:
-            for idx in range(int(document.page_count)):
-                page_text = " ".join(str(document.load_page(idx).get_text("text") or "").split())
-                pos = page_text.casefold().find(lowered)
-                if pos < 0:
-                    continue
-                start = max(0, pos - 48)
-                end = min(len(page_text), pos + len(cleaned_query) + 88)
-                snippet = page_text[start:end].strip()
-                if start > 0:
-                    snippet = f"…{snippet}"
-                if end < len(page_text):
-                    snippet = f"{snippet}…"
-                matches.append({"page": idx + 1, "snippet": snippet})
-                if len(matches) >= _MAX_SEARCH_MATCHES:
-                    break
-    except PdfViewerError:
-        raise
-    except Exception as exc:
-        raise PdfViewerError(422, "pdf_search_failed", f"Could not search PDF: {exc}") from exc
+    pages = _cached_pdf_pages(target)
+    for idx, (_w, _h, page_text) in enumerate(pages):
+        pos = page_text.casefold().find(lowered)
+        if pos < 0:
+            continue
+        start = max(0, pos - 48)
+        end = min(len(page_text), pos + len(cleaned_query) + 88)
+        snippet = page_text[start:end].strip()
+        if start > 0:
+            snippet = f"…{snippet}"
+        if end < len(page_text):
+            snippet = f"{snippet}…"
+        matches.append({"page": idx + 1, "snippet": snippet})
+        if len(matches) >= _MAX_SEARCH_MATCHES:
+            break
 
     return {"ok": True, "query": cleaned_query, "matches": matches}

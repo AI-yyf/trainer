@@ -4435,6 +4435,14 @@ export async function streamBrowserPreviewMessage(
       return;
     }
 
+    if (eventName === "stream_restart") {
+      callbacks.onChunk({
+        type: "stream/reasoning",
+        payload: { messageId, delta: "", reset: true },
+      });
+      return;
+    }
+
     if (eventName === "reasoning_delta") {
       try {
         const parsed = JSON.parse(eventData) as {

@@ -556,3 +556,4 @@ export { resumeLatestCoachCheckpointCommand, replayLatestCoachCheckpointCommand,
 
 
 export { sendMessageCommand, sendStreamMessageCommand, steerStreamMessageCommand, cancelStreamMessageCommand } from "./session/streaming";
+export { exportChatCommand } from "./session/exportChatCommand";

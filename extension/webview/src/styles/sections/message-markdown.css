@@ -121,11 +121,74 @@
   text-decoration-color: var(--link);
 }
 
+.message-markdown hr {
+  border: 0;
+  height: 1px;
+  margin: var(--space-3) 0;
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--line) 76%, transparent),
+    color-mix(in srgb, var(--line) 22%, transparent)
+  );
+}
+
 .message-markdown blockquote {
-  border-inline-start: 3px solid var(--accent);
-  padding-inline-start: var(--space-3);
+  border-inline-start: 3px solid color-mix(in srgb, var(--accent) 72%, var(--line));
+  background: color-mix(in srgb, var(--bg-2) 44%, transparent);
+  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+  padding: 7px 11px;
   margin: var(--space-2) 0;
   color: var(--fg-1);
+}
+
+.message-markdown blockquote > p:last-child {
+  margin-bottom: 0;
+}
+
+.message-callout {
+  margin: var(--space-2) 0;
+  padding: 8px 12px;
+  border-radius: var(--radius-md);
+  border: 1px solid color-mix(in srgb, var(--callout-tone, var(--accent)) 28%, var(--line));
+  border-inline-start: 3px solid var(--callout-tone, var(--accent));
+  background: color-mix(in srgb, var(--callout-tone, var(--accent)) 7%, var(--bg-1));
+  color: var(--fg-1);
+}
+
+.message-callout--note {
+  --callout-tone: var(--accent);
+}
+
+.message-callout--tip {
+  --callout-tone: var(--success, var(--accent));
+}
+
+.message-callout--important {
+  --callout-tone: var(--accent);
+}
+
+.message-callout--warning,
+.message-callout--caution {
+  --callout-tone: var(--warning, var(--danger));
+}
+
+.message-callout--caution {
+  --callout-tone: var(--danger, var(--warning));
+}
+
+.message-callout__header {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-bottom: 4px;
+  font-size: var(--trainer-font-2xs);
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--callout-tone, var(--accent));
+}
+
+.message-callout__body > p:last-child {
+  margin-bottom: 0;
 }
 
 /* Inline code stays an inline box: an inline-flex chip takes the flex
@@ -194,6 +257,18 @@
   word-break: normal;
   overflow-wrap: normal;
   tab-size: 2;
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--line) 76%, transparent) transparent;
+}
+
+.message-markdown__code-block::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.message-markdown__code-block::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--line) 76%, transparent);
+  border-radius: 3px;
 }
 
 .message-markdown__code-block code {

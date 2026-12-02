@@ -1,6 +1,6 @@
 import type { Element } from "hast";
 import type { Break, Parent, Root, Text } from "mdast";
-import { cloneElement,createContext,Fragment,isValidElement,lazy,memo,Suspense,useContext,useEffect,useId,useMemo,useState,type ReactNode } from "react";
+import { cloneElement,createContext,Fragment,isValidElement,memo,Suspense,useContext,useEffect,useId,useMemo,useState,type ReactNode } from "react";
 
 import { normalizeLatexDelimiters } from "../../../../../shared/src/latexDelimiters";
 import {
@@ -50,39 +50,107 @@ function remarkChatBreaks() {
   };
 }
 
-const ReactMarkdown = lazy(async () => {
-  const module = await import("react-markdown");
-  return { default: module.default };
-});
-
+type ReactMarkdownComponent = typeof import("react-markdown").default;
 type RehypeKatexPlugin = typeof import("rehype-katex").default;
 type RemarkGfmPlugin = typeof import("remark-gfm").default;
 type RemarkMathPlugin = typeof import("remark-math").default;
 
-let markdownPluginsPromise:
-  | Promise<{
-      rehypeKatex: RehypeKatexPlugin;
-      remarkGfm: RemarkGfmPlugin;
-      remarkMath: RemarkMathPlugin;
-    }>
-  | undefined;
+type MarkdownPluginBundle = {
+  ReactMarkdown: ReactMarkdownComponent;
+  rehypeKatex: RehypeKatexPlugin;
+  remarkGfm: RemarkGfmPlugin;
+  remarkMath: RemarkMathPlugin;
+};
 
-async function loadMarkdownPlugins() {
+let resolvedMarkdownPlugins: MarkdownPluginBundle | undefined;
+let markdownPluginsPromise: Promise<MarkdownPluginBundle> | undefined;
+
+export async function loadMarkdownPlugins(): Promise<MarkdownPluginBundle> {
+  if (resolvedMarkdownPlugins) {
+    return resolvedMarkdownPlugins;
+  }
   markdownPluginsPromise ??= Promise.all([
+    import("react-markdown"),
     import("katex/contrib/mhchem"),
     import("rehype-katex"),
     import("remark-gfm"),
     import("remark-math"),
-  ]).then(([, rehypeKatex, remarkGfm, remarkMath]) => ({
-    rehypeKatex: rehypeKatex.default,
-    remarkGfm: remarkGfm.default,
-    remarkMath: remarkMath.default,
-  }));
+  ]).then(([reactMarkdownMod, , rehypeKatex, remarkGfm, remarkMath]) => {
+    const bundle: MarkdownPluginBundle = {
+      ReactMarkdown: reactMarkdownMod.default,
+      rehypeKatex: rehypeKatex.default,
+      remarkGfm: remarkGfm.default,
+      remarkMath: remarkMath.default,
+    };
+    resolvedMarkdownPlugins = bundle;
+    return bundle;
+  });
   return markdownPluginsPromise;
 }
 
 if (typeof window !== "undefined") {
   void loadMarkdownPlugins();
+}
+
+type CalloutKind = "note" | "tip" | "important" | "warning" | "caution";
+
+const CALLOUT_LABELS: Record<ComposerLanguage, Record<CalloutKind, string>> = {
+  "zh-CN": { note: "说明", tip: "提示", important: "重点", warning: "注意", caution: "警示" },
+  "en-US": { note: "Note", tip: "Tip", important: "Important", warning: "Warning", caution: "Caution" },
+  "es-ES": { note: "Nota", tip: "Consejo", important: "Importante", warning: "Advertencia", caution: "Precaución" },
+  "fr-FR": { note: "Note", tip: "Astuce", important: "Important", warning: "Attention", caution: "Prudence" },
+  "de-DE": { note: "Hinweis", tip: "Tipp", important: "Wichtig", warning: "Warnung", caution: "Vorsicht" },
+  "ja-JP": { note: "補足", tip: "ヒント", important: "重要", warning: "注意", caution: "警告" },
+  "ko-KR": { note: "참고", tip: "팁", important: "중요", warning: "주의", caution: "경고" },
+  "pt-BR": { note: "Nota", tip: "Dica", important: "Importante", warning: "Aviso", caution: "Cuidado" },
+};
+
+const CALLOUT_MARKER_RE = /^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]\s*/i;
+
+function stripLeadingCalloutMarker(children: ReactNode): {
+  kind: CalloutKind;
+  strippedChildren: ReactNode;
+} | null {
+  const nodes = Array.isArray(children) ? children : [children];
+  const firstElementIndex = nodes.findIndex(
+    (item) => isValidElement(item) || (typeof item === "string" && item.trim().length > 0),
+  );
+  if (firstElementIndex < 0) {
+    return null;
+  }
+  const firstNode = nodes[firstElementIndex];
+  if (typeof firstNode === "string") {
+    const match = CALLOUT_MARKER_RE.exec(firstNode.trimStart());
+    if (!match) return null;
+    const kind = match[1].toLowerCase() as CalloutKind;
+    const rest = firstNode.trimStart().slice(match[0].length);
+    const updated = [...nodes];
+    updated[firstElementIndex] = rest;
+    return { kind, strippedChildren: updated };
+  }
+  if (isValidElement<{ children?: ReactNode }>(firstNode)) {
+    const inner = Array.isArray(firstNode.props.children)
+      ? firstNode.props.children
+      : [firstNode.props.children];
+    const firstInnerIdx = inner.findIndex(
+      (item) => typeof item === "string" && item.trim().length > 0,
+    );
+    if (firstInnerIdx < 0) return null;
+    const firstStr = String(inner[firstInnerIdx]);
+    const match = CALLOUT_MARKER_RE.exec(firstStr.trimStart());
+    if (!match) return null;
+    const kind = match[1].toLowerCase() as CalloutKind;
+    const nextInner = [...inner];
+    const rest = firstStr.trimStart().slice(match[0].length);
+    nextInner[firstInnerIdx] = rest;
+    if (!rest && isValidElement(nextInner[firstInnerIdx + 1]) && nextInner[firstInnerIdx + 1]?.type === "br") {
+      nextInner.splice(firstInnerIdx, 2);
+    }
+    const updated = [...nodes];
+    updated[firstElementIndex] = cloneElement(firstNode, undefined, ...nextInner);
+    return { kind, strippedChildren: updated };
+  }
+  return null;
 }
 
 type RichTableColumn = {
@@ -529,15 +597,16 @@ function RichMarkdownRenderer({
   /** Live tail of a streaming reply: long growing code blocks stay unhighlighted. */
   streaming?: boolean;
 }) {
-  const [plugins, setPlugins] = useState<{
-    rehypeKatex: RehypeKatexPlugin;
-    remarkGfm: RemarkGfmPlugin;
-    remarkMath: RemarkMathPlugin;
-  }>();
+  const [plugins, setPlugins] = useState<MarkdownPluginBundle | undefined>(
+    () => resolvedMarkdownPlugins,
+  );
   const copy = labels(language);
   const openFile = useOpenFileReference();
 
   useEffect(() => {
+    if (plugins) {
+      return undefined;
+    }
     let cancelled = false;
     void loadMarkdownPlugins().then((nextPlugins) => {
       if (!cancelled) {
@@ -547,7 +616,7 @@ function RichMarkdownRenderer({
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [plugins]);
 
   if (!plugins) {
     // 懒加载插件就绪前绝不渲染原始正文：模型回复常含 \( \) / \[ \] 公式，
@@ -559,8 +628,9 @@ function RichMarkdownRenderer({
     );
   }
 
+  const MarkdownRoot = plugins.ReactMarkdown;
   return (
-    <ReactMarkdown
+    <MarkdownRoot
       urlTransform={markdownUrlTransform}
       rehypePlugins={[
         [
@@ -577,6 +647,23 @@ function RichMarkdownRenderer({
       components={{
         img({ src, alt }) {
           return <RichMarkdownImage src={src} alt={alt} language={language} />;
+        },
+        blockquote({ node, children, ...props }) {
+          const callout = stripLeadingCalloutMarker(children);
+          if (callout) {
+            const calloutTitle =
+              (CALLOUT_LABELS[language] ?? CALLOUT_LABELS["en-US"])[callout.kind];
+            return (
+              <aside
+                className={`message-callout message-callout--${callout.kind}`}
+                data-callout={callout.kind}
+              >
+                <div className="message-callout__header">{calloutTitle}</div>
+                <div className="message-callout__body">{callout.strippedChildren}</div>
+              </aside>
+            );
+          }
+          return <blockquote {...props}>{children}</blockquote>;
         },
         // 处理代码元素 - 区分行内代码和代码块
         code({ node, className, children, ...props }) {
@@ -703,7 +790,7 @@ function RichMarkdownRenderer({
       }}
     >
       {body}
-    </ReactMarkdown>
+    </MarkdownRoot>
   );
 }
 

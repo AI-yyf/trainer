@@ -58,9 +58,15 @@ import {
   operationStatusMessageText,
   recoverableFailureMessage,
 } from "../lib/operationMessageGovernance";
-import { coachReplyMarkdown } from "../lib/shareUtils";
+import {
+  coachConversationMarkdown,
+  coachReplyMarkdown,
+  runBrowserPreviewChatExport,
+  sanitizeExportFilename,
+} from "../lib/shareUtils";
 import type {
   ActiveWorkbenchView,
+  CoachSessionSummary,
   ComposerLanguage,
   ConversationMessage,
   UserFeedbackKind,
@@ -771,6 +777,40 @@ function useAppFoundation() {
                 message.role === "user" ? "已复制到剪贴板。" : "这条教练回复已复制到剪贴板。",
               )
             : appUiCopy(layout.composerLanguage, "复制失败,请重试。"),
+        });
+        return;
+      }
+      if (action === "export-markdown" || action === "export-pdf") {
+        const format = action === "export-pdf" ? "pdf" : "markdown";
+        const fileName = sanitizeExportFilename(replyDoc.title, format === "pdf" ? "pdf" : "md");
+        if (isBrowserPreview) {
+          setOperationMessage(
+            await runBrowserPreviewChatExport({
+              format,
+              title: replyDoc.title,
+              markdown: replyDoc.markdown,
+              fileName,
+              language: layout.composerLanguage,
+              fixtureMode: isBrowserPreviewFixtureMode(),
+              ensureSidecarBaseUrl: async () => (await requireBrowserPreviewAdapter()).ensureBrowserPreviewSidecar(),
+            }),
+          );
+          return;
+        }
+        postMessage({
+          type: "command/execute",
+          payload: {
+            commandId: trainerCommands.exportChat,
+            payload: {
+              format,
+              scope: "message",
+              messageId: message.id,
+              title: replyDoc.title,
+              filename: fileName,
+              markdown: replyDoc.markdown,
+              language: layout.composerLanguage,
+            },
+          },
         });
         return;
       }
@@ -2111,6 +2151,53 @@ export function App() {
     [applySessionListRef, isBrowserPreview, layout.composerLanguage, setOperationMessage],
   );
 
+  const handleExportCoachSession = useCallback(
+    (session: CoachSessionSummary, format: "markdown" | "pdf") => {
+      const trimmedId = session.session_id.trim();
+      if (!trimmedId) {
+        return;
+      }
+      const built =
+        session.is_active && data.conversation.length > 0
+          ? coachConversationMarkdown(data.conversation, session.summary, layout.composerLanguage)
+          : undefined;
+      const rawTitle =
+        built?.title ??
+        session.summary?.trim() ??
+        session.latest_user_message?.trim() ??
+        "trainer-session";
+      const fileName = sanitizeExportFilename(rawTitle, format === "pdf" ? "pdf" : "md");
+      if (isBrowserPreview) {
+        void runBrowserPreviewChatExport({
+          format,
+          title: built?.title ?? rawTitle,
+          markdown: built?.markdown ?? "",
+          fileName,
+          language: layout.composerLanguage,
+          fixtureMode: isBrowserPreviewFixtureMode(),
+          ensureSidecarBaseUrl: async () => (await requireBrowserPreviewAdapter()).ensureBrowserPreviewSidecar(),
+        }).then(setOperationMessage);
+        return;
+      }
+      postMessage({
+        type: "command/execute",
+        payload: {
+          commandId: trainerCommands.exportChat,
+          payload: {
+            format,
+            scope: "session",
+            sessionId: trimmedId,
+            title: rawTitle,
+            filename: fileName,
+            language: layout.composerLanguage,
+            ...(built?.markdown ? { markdown: built.markdown } : {}),
+          },
+        },
+      });
+    },
+    [data.conversation, isBrowserPreview, layout.composerLanguage, setOperationMessage],
+  );
+
   const historyDrawerProps = {
     zh: layout.composerLanguage === "zh-CN",
     language: layout.composerLanguage,
@@ -2130,6 +2217,7 @@ export function App() {
     onClose: () => setOpenMenu(undefined),
     onRenameSession: handleRenameCoachSession,
     onDeleteSession: handleDeleteCoachSession,
+    onExportSession: handleExportCoachSession,
   };
 
   // The learning drawer's content is assembled outside App: the shell file
@@ -2511,7 +2599,7 @@ export function App() {
                 isBrowserSidePanelSurface()
                   ? {
                       selection: pageContext?.selection,
-                      pageTitle: data.liveContext.activeFile,
+                      pageTitle: pageContext?.title || data.liveContext.activeFile,
                       includePage: pageContext?.includePage === true,
                       onTogglePage: () =>
                         useWorkbenchState.setState((state) => ({

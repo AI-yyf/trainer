@@ -1658,6 +1658,13 @@ async function importSiteCookies(options = {}) {
     };
   }
 
+  const domainCounts = {};
+  for (const c of cookies) {
+    const normalizedDom = String(c.domain || '').replace(/^\.+/, '').trim().toLowerCase();
+    if (normalizedDom) {
+      domainCounts[normalizedDom] = (domainCounts[normalizedDom] || 0) + 1;
+    }
+  }
   const body = result.body && typeof result.body === 'object' ? result.body : {};
   const importedCount = Number.isFinite(Number(body.imported_count))
     ? Number(body.imported_count)
@@ -1668,7 +1675,8 @@ async function importSiteCookies(options = {}) {
     domain: hostname,
     importedCount,
     totalCount: Number(body.total_count) || importedCount,
-    domains: Array.isArray(body.domains) ? body.domains : [hostname],
+    domains: Array.isArray(body.domains) ? body.domains : Object.keys(domainCounts),
+    domainCounts,
     cdpSynced: Boolean(body.cdp_synced),
     message: TrainerCapture.formatCopy(copy.importSiteCookiesDone, {
       count: String(importedCount),
@@ -1723,7 +1731,11 @@ async function takePendingQuestion() {
   const stored = await chrome.storage.local.get({ [key]: null });
   const question = stored[key];
   await chrome.storage.local.remove(key);
-  if (!question || typeof question !== 'object' || !String(question.selection || '').trim()) {
+  if (
+    !question ||
+    typeof question !== 'object' ||
+    (!String(question.selection || '').trim() && question.autoIncludePage !== true)
+  ) {
     return null;
   }
   if (!question.stagedAt || Date.now() - Number(question.stagedAt) > 60 * 60 * 1000) {
@@ -1832,9 +1844,42 @@ async function extractTabSelectionOnDemand(tabId, expectedUrl) {
         const element = common instanceof Element ? common : common ? common.parentElement : null;
         const anchorElement = element && typeof element.closest === 'function' ? element.closest('[id]') : null;
         const anchor = anchorElement && anchorElement.id ? String(anchorElement.id) : '';
+        let content = '';
+        try {
+          const rootCandidate =
+            document.querySelector('article') ||
+            document.querySelector('main') ||
+            document.querySelector('[role="main"]') ||
+            document.body;
+          if (rootCandidate) {
+            const clone = rootCandidate.cloneNode(true);
+            const noise = clone.querySelectorAll(
+              'script, style, noscript, svg, canvas, nav, footer, header, aside, [aria-hidden="true"]'
+            );
+            for (const node of noise) {
+              node.remove();
+            }
+            const rawText = String(clone.innerText || clone.textContent || '')
+              .replace(/\r\n/g, '\n')
+              .replace(/[ \t]+\n/g, '\n')
+              .replace(/\n{3,}/g, '\n\n')
+              .trim();
+            const fallbackBody = document.body
+              ? String(document.body.innerText || '')
+                  .replace(/\r\n/g, '\n')
+                  .replace(/[ \t]+\n/g, '\n')
+                  .replace(/\n{3,}/g, '\n\n')
+                  .trim()
+              : '';
+            content = (rawText.length >= 160 ? rawText : fallbackBody || rawText).slice(0, 24000);
+          }
+        } catch (_domErr) {
+          content = '';
+        }
         return {
           selection: text,
           anchor: anchor && anchor.length <= 200 ? anchor : undefined,
+          content,
         };
       },
       args: [expectedUrl],
@@ -1951,14 +1996,44 @@ const MESSAGE_HANDLERS = {
         url: source.href,
         title: String(current.title || source.href),
         selection: typeof context?.selection === 'string' ? context.selection : '',
+        content: typeof context?.content === 'string' ? context.content : '',
       },
     };
   },
-  'trainer:open-ask-panel': async (message) => {
+  'trainer:live-selection': async (message, sender) => {
+    const senderTab = sender && sender.tab ? sender.tab : null;
+    const url = message && typeof message.url === 'string' ? message.url.trim() : '';
+    if (!senderTab || !Number.isInteger(senderTab.id) || !TrainerCapture.httpUrlOnly(url)) {
+      return { ok: false };
+    }
+    const payload = {
+      type: 'trainer:tab-selection-changed',
+      tabId: senderTab.id,
+      windowId: senderTab.windowId,
+      url,
+      title: String((message && message.title) || senderTab.title || ''),
+      selection: typeof message.selection === 'string' ? message.selection.slice(0, 4000) : '',
+      anchor: typeof message.anchor === 'string' ? message.anchor.slice(0, 200) : '',
+    };
+    try {
+      const maybePromise = chrome.runtime.sendMessage(payload);
+      if (maybePromise && typeof maybePromise.catch === 'function') {
+        maybePromise.catch(() => {});
+      }
+    } catch (_err) {
+      // No open sidepanel listener yet.
+    }
+    return { ok: true };
+  },
+  'trainer:open-ask-panel': async (message, sender) => {
     if (!chrome.sidePanel || typeof chrome.sidePanel.open !== 'function') {
       return { ok: false, message: dict().captureNoUrl };
     }
-    const requestedTabId = message && Number.isInteger(message.tabId) ? message.tabId : null;
+    const senderTabId = sender && sender.tab && Number.isInteger(sender.tab.id) ? sender.tab.id : null;
+    const requestedTabId =
+      message && Number.isInteger(message.tabId)
+        ? message.tabId
+        : senderTabId;
     const alreadyOpened = Boolean(message && message.alreadyOpened);
     let openPromise = null;
     if (!alreadyOpened && requestedTabId !== null) {
@@ -1967,6 +2042,18 @@ const MESSAGE_HANDLERS = {
       } catch (_error) {
         openPromise = null;
       }
+    }
+    const explicitUrl = message && typeof message.url === 'string' ? message.url.trim() : '';
+    if (explicitUrl && TrainerCapture.httpUrlOnly(explicitUrl)) {
+      await chrome.storage.local.set({
+        [TrainerCapture.STORAGE_KEYS.pendingQuestion]: {
+          autoIncludePage: true,
+          url: explicitUrl,
+          title: String((message && message.title) || (sender && sender.tab && sender.tab.title) || ''),
+          sourceKind: TrainerCapture.detectKind(explicitUrl),
+          stagedAt: Date.now()
+        }
+      });
     }
     const tab = requestedTabId !== null ? { id: requestedTabId } : await activeTab();
     if (!tab || !Number.isInteger(tab.id)) {
@@ -1992,6 +2079,51 @@ const MESSAGE_HANDLERS = {
   'trainer:set-panel-behavior': async (message) =>
     setPanelBehaviorOnActionClick(Boolean(message && message.openPanelOnActionClick)),
   'trainer:import-site-cookies': async (message) => importSiteCookies(message || {}),
+  'trainer:cookie-status': async () => {
+    let auth = await usableAuth(await TrainerCapture.loadAuth());
+    if (!auth.baseUrl || !auth.credential) {
+      const auto = await ensureAutoPair();
+      if (auto.ok && auto.auth) {
+        auth = auto.auth;
+      }
+    }
+    if (!auth.baseUrl || !auth.credential) {
+      return { ok: true, total_count: 0, domains: [], updated_at: null };
+    }
+    const res = await TrainerCapture.fetchCookieStatus(auth.baseUrl, auth.credential);
+    if (res.ok && res.body && typeof res.body === 'object') {
+      return {
+        ok: true,
+        total_count: Number(res.body.total_count) || 0,
+        domains: Array.isArray(res.body.domains) ? res.body.domains : [],
+        updated_at: res.body.updated_at || null,
+      };
+    }
+    return { ok: false, total_count: 0, domains: [], updated_at: null };
+  },
+  'trainer:clear-site-cookies': async (message) => {
+    let auth = await usableAuth(await TrainerCapture.loadAuth());
+    if (!auth.baseUrl || !auth.credential) {
+      const auto = await ensureAutoPair({ force: true });
+      if (auto.ok && auto.auth) {
+        auth = auto.auth;
+      }
+    }
+    if (!auth.baseUrl || !auth.credential) {
+      return { ok: false, cleared_count: 0, remaining_count: 0 };
+    }
+    const domain = message && typeof message.domain === 'string' ? message.domain.trim() : '';
+    const res = await TrainerCapture.clearSiteCookies(auth.baseUrl, auth.credential, domain);
+    if (res.ok && res.body && typeof res.body === 'object') {
+      return {
+        ok: true,
+        cleared_count: Number(res.body.cleared_count) || 0,
+        remaining_count: Number(res.body.remaining_count) || 0,
+        updated_at: res.body.updated_at || null,
+      };
+    }
+    return { ok: false, cleared_count: 0, remaining_count: 0 };
+  },
   'trainer:capture-tab': async (message) =>
     captureActiveTab({
       download: message && message.download === true,

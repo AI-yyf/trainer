@@ -835,14 +835,7 @@ def build_browser_router(runtime: TrainerRuntime, deps: object = None) -> APIRou
     @router.post("/browser/profile/open")
     async def open_browser_profile(request: Request) -> dict[str, object]:
         """Launch system Chrome/Edge visibly with Trainer's persistent cookie profile."""
-        if not _loopback_request(request):
-            raise HTTPException(
-                status_code=403,
-                detail={
-                    "code": "loopback_only",
-                    "message": "Opening the persistent browser profile is only available on the local machine.",
-                },
-            )
+        _require_host_only_cookie_caller(request)
         raw_url: str | None = None
         try:
             raw_body = await request.body()

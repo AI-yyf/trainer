@@ -20,6 +20,7 @@ export const BROWSER_CAPTURE_REQUIRED_ENTRIES = [
   "manifest.json",
   "background.js",
   "shared.js",
+  "content-selection.js",
   "pdf-float.js",
   "popup/popup.html",
   "sidepanel/sidepanel.html",

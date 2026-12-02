@@ -611,12 +611,22 @@ def get_persistent_browser_profile_dir() -> Path:
     return Path.home() / ".trainer" / "browser-profile"
 
 
+def _safe_executable_file(path: Path) -> bool:
+    try:
+        return path.is_file() and os.access(path, os.X_OK)
+    except OSError:
+        return False
+
+
 def discover_browser_executable() -> str | None:
     """Locate an installed Chromium-family browser (Chrome, Edge, Brave, Arc, Chromium)."""
     override = str(os.getenv("TRAINER_BROWSER_EXECUTABLE", "") or "").strip()
     if override:
-        expanded = Path(override).expanduser()
-        if expanded.is_file() and os.access(expanded, os.X_OK):
+        try:
+            expanded = Path(override).expanduser()
+        except OSError:
+            expanded = None
+        if expanded is not None and _safe_executable_file(expanded):
             return str(expanded)
         found = shutil.which(override)
         if found:
@@ -625,7 +635,10 @@ def discover_browser_executable() -> str | None:
     system = platform.system().lower()
     candidates: list[str] = []
     if system == "darwin":
-        home_apps = Path.home() / "Applications"
+        try:
+            home_apps: Path | None = Path.home() / "Applications"
+        except OSError:
+            home_apps = None
         app_relatives = (
             "Google Chrome.app/Contents/MacOS/Google Chrome",
             "Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
@@ -635,7 +648,8 @@ def discover_browser_executable() -> str | None:
         )
         for rel in app_relatives:
             candidates.append(str(Path("/Applications") / rel))
-            candidates.append(str(home_apps / rel))
+            if home_apps is not None:
+                candidates.append(str(home_apps / rel))
     elif system == "windows":
         roots = [
             os.getenv("PROGRAMFILES", ""),
@@ -668,9 +682,8 @@ def discover_browser_executable() -> str | None:
                 return found
 
     for path_str in candidates:
-        path = Path(path_str)
-        if path.is_file() and os.access(path, os.X_OK):
-            return str(path)
+        if _safe_executable_file(Path(path_str)):
+            return str(path_str)
     return None
 
 
@@ -1243,11 +1256,27 @@ def _cdp_fetch_page(
                 matching_cookies = get_cookie_vault().cookies_for_url(normalized_url)
                 if matching_cookies:
                     send_cmd("Network.enable", cmd_session_id=session_id)
-                    send_cmd(
-                        "Network.setCookies",
-                        {"cookies": [cookie.to_cdp_param() for cookie in matching_cookies]},
-                        cmd_session_id=session_id,
-                    )
+                    cdp_cookies = [cookie.to_cdp_param() for cookie in matching_cookies]
+                    try:
+                        send_cmd(
+                            "Network.setCookies",
+                            {"cookies": cdp_cookies},
+                            cmd_session_id=session_id,
+                        )
+                    except Exception:
+                        for single_cookie in cdp_cookies:
+                            try:
+                                send_cmd(
+                                    "Network.setCookies",
+                                    {"cookies": [single_cookie]},
+                                    cmd_session_id=session_id,
+                                )
+                            except Exception as cookie_exc:
+                                logger.debug(
+                                    "Skipping rejected CDP cookie %s: %s",
+                                    single_cookie.get("name", ""),
+                                    redact_sensitive_text(str(cookie_exc)),
+                                )
                 seen_load_event = False
                 nav_res = send_cmd(
                     "Page.navigate",

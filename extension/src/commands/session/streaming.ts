@@ -625,6 +625,28 @@ export async function sendStreamMessageCommand(
         };
       }
 
+      if (event.event === 'stream_restart') {
+        pendingReasoningText = '';
+        reasoningStartedAt = undefined;
+        lastReasoningDurationMs = undefined;
+        if (pendingReasoningFlushTimer !== undefined) {
+          clearTimeout(pendingReasoningFlushTimer);
+          pendingReasoningFlushTimer = undefined;
+        }
+        await updateStreamingState(context, (state) => ({
+          ...state,
+          isStreaming: true,
+          streamedReasoning: '',
+          reasoningStartedAt: undefined,
+          reasoningDurationMs: undefined,
+        }));
+        await context.workbench.postMessage({
+          type: 'stream/reasoning',
+          payload: { messageId, delta: '', reset: true },
+        });
+        continue;
+      }
+
       if (event.event === 'reasoning_delta') {
         const parsed = parseSseJson(event);
         const delta =

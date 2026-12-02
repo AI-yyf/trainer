@@ -649,7 +649,7 @@ class CoachAgentLoop:
             return enriched
 
         def _has_output() -> bool:
-            return provider_final_received or bool(streamed_text)
+            return provider_final_received or bool(streamed_text) or step_saw_reasoning_delta
 
         self._prepare_next_turn(history)
         while True:
@@ -856,6 +856,10 @@ class CoachAgentLoop:
             except FirstOutputBudgetExceeded as exc:
                 restart_step = index
                 restart_hint_budget = exc.budget_seconds
+                turn_reasoning_chunks.clear()
+                turn_reasoning_chars = 0
+                turn_reasoning_started_at = None
+                turn_reasoning_ended_at = None
                 logger.info(
                     "agent_stream_first_output_restart",
                     extra={"step": index, "budget_seconds": exc.budget_seconds},

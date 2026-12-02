@@ -57,6 +57,10 @@ const SUPPORTED_COMMAND_IDS = new Set([
   'trainer.browserCapture.captureActiveTab',
   'trainer.browserCapture.status',
   'trainer.browser.importCookies',
+  'trainer.browser.clearCookies',
+  'trainer.browser.openLoginProfile',
+  'trainer.resource.export',
+  'trainer.chat.export',
   'trainer.config.openWorkspace',
   'trainer.user.profile.save',
   'trainer.user.skills.save',
@@ -339,8 +343,8 @@ test('every catalog command gets a reply, and an unsupported one is an explicit 
   }
 
   assert.ok(
-    unsupported * 2 > catalog.length,
-    `most of the catalog is unsupported in the side panel (${unsupported} of ${catalog.length}); ` +
+    unsupported >= 60,
+    `a substantial share of the catalog remains host-only (${unsupported} of ${catalog.length}); ` +
       'the check above only means something if it exercised them',
   );
 });

@@ -56,8 +56,12 @@ _INTERNAL_COACH_META_MARKERS = (
     "\u5148\u786e\u8ba4\u518d\u52a8\u624b",
     "this step has not been verified in the reply or code",
     "so i focused the explanation",
-    # Variants observed on the real provider (2026-11-07): the model narrates
-    # which files it read and announces a teaching order instead of teaching.
+)
+
+# Line-leading process narration prefixes: only treated as internal meta when
+# they open a line/sentence, never when ordinary words like "已读取 " appear
+# naturally mid-sentence.
+_INTERNAL_COACH_NARRATION_LINE_PREFIXES = (
     "\u6211\u5df2\u8bfb\u53d6",
     "\u5df2\u8bfb\u53d6 ",
     "\u5df2\u8bfb\u53d6\u5b8c\u6bd5",
@@ -351,6 +355,12 @@ def _looks_like_internal_coach_meta(text: str) -> bool:
     lowered = normalized.casefold()
     if any(marker in lowered for marker in _INTERNAL_COACH_META_MARKERS):
         return True
+    stripped_bullet = re.sub(r"^(?:[-*+]|\d+[.)])\s+", "", lowered).strip()
+    if any(
+        lowered.startswith(prefix) or stripped_bullet.startswith(prefix)
+        for prefix in _INTERNAL_COACH_NARRATION_LINE_PREFIXES
+    ):
+        return True
     label = lowered.strip(" -:*_#>~`[](){}")
     return label in _INTERNAL_COACH_META_LABELS
 
@@ -397,14 +407,18 @@ def _strip_internal_coach_prose(normalized_text: str) -> str:
 
     kept_paragraphs: list[str] = []
     for paragraph in _VISIBLE_COACH_PARAGRAPH_SPLIT_PATTERN.split(normalized_text):
-        paragraph = paragraph.strip()
-        if not paragraph:
+        paragraph_trimmed = paragraph.strip("\r\n")
+        if not paragraph_trimmed.strip():
             continue
         kept_lines: list[str] = []
-        for line in paragraph.splitlines():
+        for line in paragraph_trimmed.splitlines():
+            leading_indent = line[: len(line) - len(line.lstrip(" \t"))]
             stripped_line = line.strip()
             if not stripped_line:
                 continue
+            is_indented_list = bool(
+                leading_indent and re.match(r"^(?:[-*+]|\d+[.)])\s+", stripped_line)
+            )
             stripped_line_without_prefix = _strip_leading_coach_meta_prefix(stripped_line)
             if (
                 stripped_line_without_prefix
@@ -435,12 +449,14 @@ def _strip_internal_coach_prose(normalized_text: str) -> str:
             if joined:
                 sanitized_line = _strip_leaked_internal_prose_tokens(joined)
                 if sanitized_line:
-                    kept_lines.append(sanitized_line)
+                    kept_lines.append(
+                        f"{leading_indent}{sanitized_line}" if is_indented_list else sanitized_line
+                    )
         if kept_lines:
             kept_paragraphs.append("\n".join(kept_lines))
 
-    cleaned = "\n\n".join(kept_paragraphs).strip()
-    if not cleaned:
+    cleaned = "\n\n".join(kept_paragraphs).strip("\r\n")
+    if not cleaned.strip():
         return ""
 
     for prefix in _INTERNAL_COACH_META_PREFIXES:

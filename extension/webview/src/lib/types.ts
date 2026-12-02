@@ -100,7 +100,7 @@ export interface SessionMessageRequest {
   useAgentLoop?: boolean;
   requestId?: string;
   branchFrom?: { anchorMessageId?: string };
-  pageContext?: { selection: string; url?: string; title?: string };
+  pageContext?: { selection?: string; url?: string; title?: string; content?: string; anchor?: string };
   planRuntimeRecovery?: {
     action: "continue_step" | "clear_blocker";
     recovered: true;
@@ -195,6 +195,7 @@ export interface StreamReasoningEvent {
   messageId?: string;
   delta: string;
   durationMs?: number;
+  reset?: boolean;
 }
 
 export interface StreamCompleteEvent {
@@ -522,7 +523,7 @@ type HostMessageBody =
     }
   | { type: "ui/restoreView"; payload: RestoreViewPayload }
   | { type: "ui/openReviewQueue" }
-  | { type: "ui/pageContext"; payload: { selection?: string; title?: string; url?: string } }
+  | { type: "ui/pageContext"; payload: { selection?: string; title?: string; url?: string; includePage?: boolean } }
   | { type: "ui/sessionForked"; payload: { sessionId: string; parentSessionId: string; anchorMessageId?: string } }
   | { type: "ui/sidePanelProjects"; payload: SidePanelProjectsPayload }
   | { type: "stream/steerRejected"; payload: { text: string; reason?: string } }

@@ -98,6 +98,7 @@ import {
   specifyTaskCommand,
   stopSidecarCommand,
   updatePlanCommand,
+  exportChatCommand,
 } from './sessionCommands';
 import { generateStageMaterialCommand } from './stageMaterialCommands';
 import { openWorkspaceFileCommand } from './workspaceFileCommands';
@@ -570,6 +571,20 @@ export function buildCommandRegistrations(context: CommandContext): CommandRegis
     {
       commandId: COMMAND_IDS.browserCookieStatus,
       register: (ctx, payload) => browserCookieStatusCommand(ctx, payload),
+    },
+    {
+      commandId: COMMAND_IDS.browserClearCookies,
+      register: (ctx, payload) =>
+        importBrowserCookiesCommand(ctx, {
+          ...(payload && typeof payload === 'object' && !Array.isArray(payload)
+            ? (payload as Record<string, unknown>)
+            : {}),
+          mode: 'clear',
+        }),
+    },
+    {
+      commandId: COMMAND_IDS.exportChat,
+      register: (ctx, payload) => exportChatCommand(ctx, payload),
     },
   ];
 }

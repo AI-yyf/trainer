@@ -45,6 +45,8 @@ export const trainerCommands = {
   showBrowserPairingCode: "trainer.browserCapture.pairingCode",
   openBrowserLoginProfile: "trainer.browser.openLoginProfile",
   importBrowserCookies: "trainer.browser.importCookies",
+  clearBrowserCookies: "trainer.browser.clearCookies",
+  exportChat: "trainer.chat.export",
   coachDebugLoop: "trainer.coach.debugLoop",
   coachFunctionContract: "trainer.coach.functionContract",
   coachConceptMastery: "trainer.coach.conceptMastery",

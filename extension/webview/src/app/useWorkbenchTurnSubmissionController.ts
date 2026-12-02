@@ -53,6 +53,7 @@ import {
   type TrainingFeedbackPromptInput,
 } from "../lib/universalLearningPrompts";
 import {
+  isBrowserSidePanelSurface,
   postMessage,
   resourceVersionResultsSchema
 } from "../lib/vscode";
@@ -231,11 +232,15 @@ export function useWorkbenchTurnSenderAndHistory(ctx: WorkbenchCtxAfterK2) {
           appUiCopy(layout.composerLanguage, "资源上下文最多带入 12 份，已使用前 12 份。"),
       });
     }
+    const inSidePanel = isBrowserSidePanelSurface();
     const selectionRequested = Boolean(data.liveContext.selectionRange) && /选区|选中内容|这段代码|\bselection\b|highlighted/i.test(text);
     const resolvedIncludeCurrentFile =
       includeCurrentFile ??
-      (layout.includeCurrentFile && (shouldAttachCurrentFile(text, intent) || /@current-file\b/i.test(text) ||
-        (layout.includeSelection && selectionRequested)));
+      (!inSidePanel &&
+        layout.includeCurrentFile &&
+        (shouldAttachCurrentFile(text, intent) ||
+          /@current-file\b/i.test(text) ||
+          (layout.includeSelection && selectionRequested)));
     const effectiveStream = stream;
     // In the browser side panel, a staged selection is attached to this one
     // message, and the page rides along only while the learner has it on.
@@ -252,7 +257,7 @@ export function useWorkbenchTurnSenderAndHistory(ctx: WorkbenchCtxAfterK2) {
       goals,
       resourceIds,
       resourceComposerIntent: resolvedResourceComposerIntent,
-      includeCurrentFile: resolvedIncludeCurrentFile || attachPage,
+      includeCurrentFile: inSidePanel ? (includeCurrentFile ?? attachPage) : (resolvedIncludeCurrentFile || attachPage),
       includeSelection:
         (resolvedIncludeCurrentFile && layout.includeSelection && selectionRequested) ||
         Boolean(stagedSelection),
