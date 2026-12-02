@@ -51,7 +51,7 @@ from .coaching_replies import (
     _strip_internal_coach_meta,
     preserve_streamed_reply_prefix,
 )
-from .harness import estimate_tokens, extract_provider_usage
+from .harness import build_latest_token_usage, estimate_tokens, extract_provider_usage
 from .library_practice import (
     build_library_practice,
     library_practice_requested,
@@ -370,6 +370,7 @@ from .provider.text import (
 from .provider.thinking import (
     DEFAULT_POLICY,
     ThinkingPolicy,
+    apply_reasoning_effort_to_payload,
     apply_thinking_policy,
     chat_parameter_repairs,
     clamp_anthropic_thinking_budget,
@@ -377,6 +378,7 @@ from .provider.thinking import (
     declared_thinking,
     learned_param_repairs,
     learned_policy,
+    normalize_reasoning_effort,
     remember_param_repairs,
     remember_policy,
     repair_chat_parameters,
@@ -426,6 +428,14 @@ class ProviderService:
         )
         self._last_stream_finalization: ContextVar[tuple[str, str] | None] = ContextVar(
             f"provider_service_last_stream_finalization_{id(self)}",
+            default=None,
+        )
+        self._last_reply_usage: ContextVar[dict[str, Any] | None] = ContextVar(
+            f"provider_service_last_reply_usage_{id(self)}",
+            default=None,
+        )
+        self._last_reply_reasoning: ContextVar[dict[str, Any] | None] = ContextVar(
+            f"provider_service_last_reply_reasoning_{id(self)}",
             default=None,
         )
         self._agent_context_budget_states: dict[
@@ -542,12 +552,59 @@ class ProviderService:
         self.clear_last_reply_failure()
         self.clear_last_reply_override()
         self._last_stream_finalization.set(None)
+        self._last_reply_usage.set(None)
+        self._last_reply_reasoning.set(None)
 
     def clear_last_reply_failure(self) -> None:
         self._last_reply_failure.set(None)
 
     def clear_last_reply_override(self) -> None:
         self._last_reply_override.set(None)
+
+    def _record_last_reply_usage(
+        self,
+        raw_usage: Any,
+        *,
+        model: str | None = None,
+    ) -> dict[str, Any] | None:
+        resolved_model = str(model or "").strip() or (
+            str(getattr(self._config, "model", "") or "").strip() if self._config is not None else ""
+        )
+        normalized = build_latest_token_usage(raw_usage, model=resolved_model)
+        if normalized is not None:
+            self._last_reply_usage.set(normalized)
+        return normalized
+
+    def peek_last_reply_usage(self) -> dict[str, Any] | None:
+        usage = self._last_reply_usage.get()
+        return dict(usage) if isinstance(usage, dict) else None
+
+    def consume_last_reply_usage(self) -> dict[str, Any] | None:
+        usage = self.peek_last_reply_usage()
+        self._last_reply_usage.set(None)
+        return usage
+
+    def _record_last_reply_reasoning(
+        self,
+        reasoning_text: object,
+        duration_ms: int | None = None,
+    ) -> None:
+        cleaned = str(reasoning_text or "").strip()
+        if not cleaned:
+            return
+        payload: dict[str, Any] = {"text": cleaned[:16_000]}
+        if isinstance(duration_ms, int) and not isinstance(duration_ms, bool) and duration_ms >= 0:
+            payload["duration_ms"] = duration_ms
+        self._last_reply_reasoning.set(payload)
+
+    def peek_last_reply_reasoning(self) -> dict[str, Any] | None:
+        reasoning = self._last_reply_reasoning.get()
+        return dict(reasoning) if isinstance(reasoning, dict) else None
+
+    def consume_last_reply_reasoning(self) -> dict[str, Any] | None:
+        reasoning = self.peek_last_reply_reasoning()
+        self._last_reply_reasoning.set(None)
+        return reasoning
 
     def _record_stream_finalization(self, raw_content: str, final_content: str) -> None:
         self._last_stream_finalization.set((raw_content, final_content))
@@ -977,6 +1034,15 @@ class ProviderService:
             if normalized_key == "stop" and key == "stopSequences":
                 merged[normalized_key] = value
                 continue
+            if normalized_key == "reasoning_effort":
+                normalized_effort = normalize_reasoning_effort(value)
+                if normalized_effort == "off":
+                    merged.pop("reasoning_effort", None)
+                elif normalized_effort is not None:
+                    merged["reasoning_effort"] = normalized_effort
+                elif isinstance(value, str) and value.strip():
+                    merged["reasoning_effort"] = value.strip()
+                continue
             merged[normalized_key] = value
 
         # Apply the negotiated thinking policy here, on the central chokepoint
@@ -1122,11 +1188,21 @@ class ProviderService:
                         "temperature": temperature,
                         "max_tokens": effective_max_tokens,
                         "stream": stream,
+                        **({"stream_options": {"include_usage": True}} if stream else {}),
                     }
                 )
-                response = await self._create_chat_completion_negotiated_async(
-                    client, request_payload
-                )
+                try:
+                    response = await self._create_chat_completion_negotiated_async(
+                        client, request_payload
+                    )
+                except Exception as stream_exc:
+                    if stream and "stream_options" in request_payload and "stream_options" in str(stream_exc).lower():
+                        fallback_payload = {k: v for k, v in request_payload.items() if k != "stream_options"}
+                        response = await self._create_chat_completion_negotiated_async(
+                            client, fallback_payload
+                        )
+                    else:
+                        raise
                 return response, candidate
             except Exception as exc:
                 last_error = exc
@@ -1275,6 +1351,16 @@ class ProviderService:
             }:
                 return ""
             raise
+        if isinstance(result, dict):
+            if result.get("usage"):
+                self._record_last_reply_usage(result.get("usage"))
+            if result.get("reasoning_text"):
+                self._record_last_reply_reasoning(
+                    result.get("reasoning_text"),
+                    result.get("reasoning_duration_ms")
+                    if isinstance(result.get("reasoning_duration_ms"), int)
+                    else None,
+                )
         return _visible_model_text(result.get("content"))
 
     async def _completion_stream_via_agent_binding(
@@ -1315,6 +1401,15 @@ class ProviderService:
                     continue
                 if event_type != "final":
                     continue
+                if event.get("usage"):
+                    self._record_last_reply_usage(event.get("usage"))
+                if event.get("reasoning_text"):
+                    self._record_last_reply_reasoning(
+                        event.get("reasoning_text"),
+                        event.get("reasoning_duration_ms")
+                        if isinstance(event.get("reasoning_duration_ms"), int)
+                        else None,
+                    )
                 final_content = _visible_model_text(event.get("content"))
                 if not final_content:
                     continue
@@ -1623,11 +1718,19 @@ class ProviderService:
                 merged["service_tier"] = service_tier
             effort = defaults.get("reasoning_effort", defaults.get("reasoningEffort"))
             if isinstance(effort, str) and effort.strip() and effort.strip().lower() != "auto":
-                existing = merged.get("reasoning")
-                merged["reasoning"] = {
-                    **(dict(existing) if isinstance(existing, dict) else {}),
-                    "effort": effort.strip(),
-                }
+                normalized_effort = normalize_reasoning_effort(effort)
+                if normalized_effort is not None:
+                    merged = apply_reasoning_effort_to_payload(
+                        merged,
+                        normalized_effort,
+                        "openai_responses",
+                    )
+                else:
+                    existing = merged.get("reasoning")
+                    merged["reasoning"] = {
+                        **(dict(existing) if isinstance(existing, dict) else {}),
+                        "effort": effort.strip(),
+                    }
         if isinstance(merged.get("reasoning"), dict) and merged["reasoning"]:
             merged.pop("temperature", None)
         return merged

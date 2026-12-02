@@ -188,6 +188,22 @@ def combine_verdict(
             hook_results=hook_results,
             rubric_review=rubric_review,
         )
+    incomplete_hooks = [
+        result
+        for result in hook_results
+        if result.status in {CheckStatus.SKIPPED, CheckStatus.PENDING}
+    ]
+    if incomplete_hooks and not human_adopted:
+        incomplete_names = ", ".join(result.name for result in incomplete_hooks[:4])
+        return VerifierVerdict(
+            status=CheckStatus.PENDING,
+            summary=(
+                f"Deterministic check incomplete ({incomplete_names}): all deterministic "
+                "checks must pass before verification can succeed."
+            ),
+            hook_results=hook_results,
+            rubric_review=rubric_review,
+        )
     deterministic_pass = any(result.status == CheckStatus.PASSED for result in hook_results)
     if not deterministic_pass and not human_adopted:
         return VerifierVerdict(

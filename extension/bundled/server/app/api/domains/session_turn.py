@@ -18,10 +18,12 @@ from ...core.models import (
     CoachScenario,
     CoachTurnSummary,
     EvaluateCurrentFileRequest,
+    LatestTokenUsage,
     SessionMessageRequest,
     SessionMessageResponse,
     SuggestedAction,
     TaskSpecifyRequest,
+    TurnMemoryUpdate,
     TurnRequest,
     WorkbenchSnapshot,
 )
@@ -34,7 +36,9 @@ from ...core.workspace_snapshot_overlay import (
     live_task_converted_copy,
     live_task_picked_copy,
 )
+from ...llm.harness import build_latest_token_usage
 from ...llm.prompts import infer_coaching_scenario as infer_message_coaching_scenario
+from ...memory.personal_memory import collect_turn_memory_updates, current_turn_memory_updates
 from .._helpers import (
     localized_text,
     normalized_object_mapping,
@@ -225,6 +229,77 @@ def _refresh_coach_context_for_response(
     return ctx
 
 
+def _resolve_latest_token_usage_model(
+    raw_usage: LatestTokenUsage | dict[str, Any] | None,
+    agent_meta: dict[str, object] | None,
+) -> LatestTokenUsage | None:
+    if isinstance(raw_usage, LatestTokenUsage):
+        return raw_usage
+    candidate: Any = raw_usage
+    if candidate is None and isinstance(agent_meta, dict):
+        candidate = agent_meta.get("latest_token_usage")
+    if isinstance(candidate, LatestTokenUsage):
+        return candidate
+    if isinstance(candidate, dict):
+        normalized = build_latest_token_usage(candidate)
+        if normalized is not None:
+            return LatestTokenUsage.model_validate(normalized)
+    return None
+
+
+def _collect_turn_memory_update_models(
+    explicit_updates: list[dict[str, Any]] | None,
+    agent_meta: dict[str, object] | None,
+) -> list[TurnMemoryUpdate]:
+    merged: dict[str, dict[str, str]] = {}
+
+    def _add(raw: Any, default_action: Literal["added", "updated"] = "added") -> None:
+        if not isinstance(raw, dict):
+            return
+        item_id = str(raw.get("id") or "").strip()
+        content = " ".join(str(raw.get("content") or "").split()).strip()[:240]
+        if not item_id or not content:
+            return
+        kind = str(raw.get("kind") or "preference").strip() or "preference"
+        raw_action = str(raw.get("action") or default_action).strip().lower()
+        action: Literal["added", "updated"] = "updated" if raw_action == "updated" else "added"
+        existing = merged.get(item_id)
+        if existing is not None:
+            existing["kind"] = kind
+            existing["content"] = content
+            if existing["action"] != "added":
+                existing["action"] = action
+        else:
+            merged[item_id] = {"id": item_id, "kind": kind, "content": content, "action": action}
+
+    for entry in explicit_updates or []:
+        _add(entry)
+    for entry in current_turn_memory_updates():
+        _add(entry)
+    if isinstance(agent_meta, dict):
+        raw_tool_events = agent_meta.get("tool_events")
+        for event in raw_tool_events if isinstance(raw_tool_events, list) else ():
+            if not isinstance(event, dict) or str(event.get("type") or "") != "tool_result":
+                continue
+            result = event.get("result")
+            if not isinstance(result, dict) or result.get("ok") is not True or result.get("saved") is not True:
+                continue
+            tool_name = str(event.get("name") or "").strip()
+            tool_action = str(result.get("action") or "").strip().lower()
+            if tool_name in {"remember_personal_memory", "learning_action"} and (
+                tool_name == "remember_personal_memory"
+                or tool_action in {"", "remember_personal_memory"}
+            ):
+                item = result.get("item")
+                if isinstance(item, dict):
+                    _add(item, default_action="added")
+
+    return [
+        TurnMemoryUpdate.model_validate(record)
+        for record in list(merged.values())[:12]
+    ]
+
+
 def build_session_response(domain: DomainState, 
     *,
     state,
@@ -239,10 +314,29 @@ def build_session_response(domain: DomainState,
     agent_meta: dict[str, object] | None = None,
     attachment_delivery: dict[str, object] | None = None,
     streamed_prefix: str = "",
+    latest_token_usage: LatestTokenUsage | dict[str, Any] | None = None,
+    memory_updates: list[dict[str, Any]] | None = None,
+    reasoning_duration_ms: int | None = None,
 ) -> SessionMessageResponse:
     if isinstance(agent_meta, dict):
         agent_meta = {key: value for key, value in agent_meta.items() if value is not None}
+    resolved_token_usage = _resolve_latest_token_usage_model(latest_token_usage, agent_meta)
+    resolved_memory_updates = _collect_turn_memory_update_models(memory_updates, agent_meta)
+    resolved_reasoning_duration_ms: int | None = (
+        reasoning_duration_ms
+        if isinstance(reasoning_duration_ms, int)
+        and not isinstance(reasoning_duration_ms, bool)
+        and reasoning_duration_ms >= 0
+        else None
+    )
+    if resolved_reasoning_duration_ms is None and isinstance(agent_meta, dict):
+        raw_rd = agent_meta.get("reasoning_duration_ms")
+        if isinstance(raw_rd, int) and not isinstance(raw_rd, bool) and raw_rd >= 0:
+            resolved_reasoning_duration_ms = raw_rd
     snapshot_for_response = response_snapshot if response_snapshot is not None else state.snapshot
+    if resolved_token_usage is not None:
+        state.snapshot.latest_token_usage = resolved_token_usage
+        snapshot_for_response.latest_token_usage = resolved_token_usage
     snapshot_for_response.snapshot_revision = domain.runtime.next_snapshot_revision(state.workspace_id)
     repair_legacy_assistant_messages(snapshot_for_response, request.response_language)
     response_scenario = scenario
@@ -686,7 +780,16 @@ def build_session_response(domain: DomainState,
             coach_turn_data=coach_turn_data,
             history_text=turn_history_text(snapshot_for_response),
         )
-    response_agent_meta = AgentMeta.model_validate(agent_meta) if isinstance(agent_meta, dict) else None
+    cleaned_agent_meta = (
+        {
+            k: v
+            for k, v in agent_meta.items()
+            if k not in {"reasoning_text", "_reasoning_text", "latest_token_usage"}
+        }
+        if isinstance(agent_meta, dict)
+        else None
+    )
+    response_agent_meta = AgentMeta.model_validate(cleaned_agent_meta) if isinstance(cleaned_agent_meta, dict) else None
     return SessionMessageResponse(
         session_id=state.session_id,
         reply=assistant_reply,
@@ -696,6 +799,9 @@ def build_session_response(domain: DomainState,
         coach_turn=response_coach_turn,
         agent_meta=response_agent_meta,
         agent=response_agent_meta,
+        latest_token_usage=resolved_token_usage or response_payload_snapshot.latest_token_usage,
+        memory_updates=resolved_memory_updates,
+        reasoning_duration_ms=resolved_reasoning_duration_ms,
     )
 
 
@@ -732,6 +838,12 @@ def build_agent_meta_from_outcome(
         "recovered_stop_reason": agent_outcome.get("recovered_stop_reason"),
         "agentic": True,
     }
+    if isinstance(agent_outcome.get("reasoning_text"), str) and agent_outcome["reasoning_text"].strip():
+        agent_meta["reasoning_text"] = agent_outcome["reasoning_text"].strip()
+    if isinstance(agent_outcome.get("reasoning_duration_ms"), int) and agent_outcome["reasoning_duration_ms"] >= 0:
+        agent_meta["reasoning_duration_ms"] = agent_outcome["reasoning_duration_ms"]
+    if isinstance(agent_outcome.get("latest_token_usage"), dict):
+        agent_meta["latest_token_usage"] = dict(agent_outcome["latest_token_usage"])
     apply_attachment_delivery_metadata(agent_meta, agent_outcome)
     return agent_meta
 
@@ -1132,6 +1244,33 @@ async def persist_and_build_coach_turn(
         ):
             response_snapshot = state.snapshot
 
+        service_usage = (
+            coaching_service.consume_last_reply_usage()
+            if coaching_service is not None and hasattr(coaching_service, "consume_last_reply_usage")
+            else None
+        )
+        service_reasoning = (
+            coaching_service.consume_last_reply_reasoning()
+            if coaching_service is not None and hasattr(coaching_service, "consume_last_reply_reasoning")
+            else None
+        )
+        effective_agent_meta: dict[str, Any] | None = dict(agent_meta) if isinstance(agent_meta, dict) else None
+        if isinstance(service_reasoning, dict) and str(service_reasoning.get("text") or "").strip():
+            if effective_agent_meta is None:
+                effective_agent_meta = {"agentic": False}
+            if not str(effective_agent_meta.get("reasoning_text") or "").strip():
+                effective_agent_meta["reasoning_text"] = str(service_reasoning["text"]).strip()
+            if (
+                "reasoning_duration_ms" not in effective_agent_meta
+                and isinstance(service_reasoning.get("duration_ms"), int)
+            ):
+                effective_agent_meta["reasoning_duration_ms"] = service_reasoning["duration_ms"]
+        resolved_usage = (
+            effective_agent_meta.get("latest_token_usage")
+            if isinstance(effective_agent_meta, dict) and effective_agent_meta.get("latest_token_usage")
+            else service_usage
+        )
+
         return build_session_response(
             domain,
             state=state,
@@ -1143,9 +1282,11 @@ async def persist_and_build_coach_turn(
             learner_signal=learner_signal,
             coach_turn_data=coach_turn_payload,
             response_snapshot=response_snapshot,
-            agent_meta=agent_meta or None,
+            agent_meta=effective_agent_meta,
             attachment_delivery=attachment_delivery,
             streamed_prefix=streamed_prefix,
+            latest_token_usage=resolved_usage if isinstance(resolved_usage, (dict, LatestTokenUsage)) else None,
+            memory_updates=current_turn_memory_updates(),
         )
 
     return await asyncio.to_thread(_persist_and_build_sync)
@@ -1159,7 +1300,7 @@ async def execute_turn(
     stream: bool = False,
     stream_id: str | None = None,
 ) -> tuple[object, object, object]:
-    with scoped_turn_memory_cache():
+    with scoped_turn_memory_cache(), collect_turn_memory_updates():
         return await _execute_turn_scoped(
             domain,
             request,

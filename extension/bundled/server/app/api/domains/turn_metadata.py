@@ -522,6 +522,15 @@ def build_assistant_metadata(runtime: TrainerRuntime,
     duration_ms = agent_meta.get("duration_ms") if isinstance(agent_meta, dict) else None
     if isinstance(duration_ms, int) and not isinstance(duration_ms, bool) and duration_ms >= 0:
         metadata["duration_ms"] = duration_ms
+    reasoning_duration_ms = (
+        agent_meta.get("reasoning_duration_ms") if isinstance(agent_meta, dict) else None
+    )
+    if (
+        isinstance(reasoning_duration_ms, int)
+        and not isinstance(reasoning_duration_ms, bool)
+        and reasoning_duration_ms >= 0
+    ):
+        metadata["reasoning_duration_ms"] = reasoning_duration_ms
     if coach_turn:
         coach_context = coach_turn.get("coach_context")
         if isinstance(coach_context, dict):

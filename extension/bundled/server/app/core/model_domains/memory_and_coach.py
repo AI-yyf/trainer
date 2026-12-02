@@ -1059,6 +1059,56 @@ class GoalSession(BaseModel):
     completed_at: str | None = Field(default=None, alias="completedAt")
 
 
+class LatestTokenUsage(BaseModel):
+    model_config = ConfigDict(populate_by_name=True, extra="ignore")
+
+    prompt_tokens: int = Field(
+        default=0,
+        ge=0,
+        validation_alias=AliasChoices("prompt_tokens", "promptTokens"),
+    )
+    completion_tokens: int = Field(
+        default=0,
+        ge=0,
+        validation_alias=AliasChoices("completion_tokens", "completionTokens"),
+    )
+    cached_tokens: int = Field(
+        default=0,
+        ge=0,
+        validation_alias=AliasChoices("cached_tokens", "cachedTokens"),
+    )
+    total_tokens: int = Field(
+        default=0,
+        ge=0,
+        validation_alias=AliasChoices("total_tokens", "totalTokens"),
+    )
+    model: str = ""
+    updated_at: str = Field(
+        default_factory=utc_now_iso,
+        validation_alias=AliasChoices("updated_at", "updatedAt"),
+    )
+
+
+class TurnMemoryUpdate(BaseModel):
+    model_config = ConfigDict(populate_by_name=True, extra="ignore")
+
+    id: str
+    kind: str
+    content: str
+    action: Literal["added", "updated"]
+
+
+class SessionRenameRequest(BaseModel):
+    model_config = ConfigDict(populate_by_name=True, extra="ignore")
+
+    workspace_id: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices("workspace_id", "workspaceId"),
+    )
+    title: str | None = Field(default=None, max_length=240)
+    summary: str | None = Field(default=None, max_length=240)
+
+
 class WorkbenchSnapshot(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
 
@@ -1107,6 +1157,10 @@ class WorkbenchSnapshot(BaseModel):
     workspace_projection: dict[str, Any] | None = Field(
         default=None,
         validation_alias=AliasChoices("workspace_projection", "workspaceProjection"),
+    )
+    latest_token_usage: LatestTokenUsage | None = Field(
+        default=None,
+        validation_alias=AliasChoices("latest_token_usage", "latestTokenUsage"),
     )
     suggested_actions: list["SuggestedAction"] = Field(default_factory=list, alias="suggestedActions")
 
@@ -1559,6 +1613,7 @@ class AgentMeta(BaseModel):
     next_step_hint: dict[str, Any] | None = None
     checkpoint_id: str = ""
     recovery_available: bool = False
+    reasoning_duration_ms: int | None = None
 
 
 class SessionMessageResponse(BaseModel):
@@ -1570,3 +1625,6 @@ class SessionMessageResponse(BaseModel):
     coach_turn: CoachTurnSummary | None = None
     agent_meta: AgentMeta | None = None
     agent: AgentMeta | None = None
+    latest_token_usage: LatestTokenUsage | None = None
+    memory_updates: list[TurnMemoryUpdate] = Field(default_factory=list)
+    reasoning_duration_ms: int | None = None

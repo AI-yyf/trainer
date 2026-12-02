@@ -14,11 +14,12 @@ touch the network, and their PASSED/FAILED verdicts count toward the
 
 from __future__ import annotations
 
+import inspect
 import logging
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Any, Protocol
+from typing import Any, Protocol, cast
 
 from .models import CheckResult, CheckStatus
 
@@ -221,11 +222,179 @@ class QuoteBalanceHook:
         )
 
 
+_DISPLAY_MATH_BLOCK_RE = re.compile(
+    r"\$\$.+?\$\$|\\\[.+?\\\]|\\begin\{(?:equation|align|gather|multline)\*?\}.+?\\end\{(?:equation|align|gather|multline)\*?\}",
+    re.DOTALL,
+)
+_INLINE_MATH_RE = re.compile(
+    r"(?<!\\)(?<!\$)\$(?!\$)(?:\\\$|[^$\n])+?(?<!\\)\$(?!\$)|\\\(.+?\\\)",
+    re.DOTALL,
+)
+_UNESCAPED_DOUBLE_DOLLAR_RE = re.compile(r"(?<!\\)\$\$")
+_UNESCAPED_SINGLE_DOLLAR_RE = re.compile(r"(?<!\\)(?<!\$)\$(?!\$)")
+
+_CITATION_PATTERNS: tuple[re.Pattern[str], ...] = (
+    # Page references: p. 12, pp. 12-14, page 5, 第12页, 第 12-14 页
+    re.compile(
+        r"\b(?:pp?\.?\s*\d+(?:\s*[-–—]\s*\d+)?|pages?\s+\d+(?:\s*[-–—]\s*\d+)?)\b"
+        r"|第\s*\d+(?:\s*[-–—]\s*\d+)?\s*页",
+        re.IGNORECASE,
+    ),
+    # Section / chapter / figure / table / equation references
+    re.compile(
+        r"(?:\b(?:sec(?:tion)?|ch(?:apter)?|fig(?:ure)?|table|tbl|eq(?:uation)?)\.?\s*\(?\d+(?:\.\d+)*\)?"
+        r"|§\s*\d+(?:\.\d+)*"
+        r"|第\s*\d+(?:\.\d+)*\s*[节章部分]"
+        r"|[图表式]\s*\(?\d+(?:\.\d+)*\)?)",
+        re.IGNORECASE,
+    ),
+    # Numeric bracket citations: [1], [2, 5], [1-3]
+    re.compile(r"\[\s*\d+(?:\s*[-–,]\s*\d+)*\s*\]"),
+    # Author-year parenthetical citations: (Vaswani et al., 2017), (Smith & Doe, 2021)
+    re.compile(
+        r"\([A-Z][A-Za-z'\-]+(?:\s+(?:et\s+al\.?|(?:&|and)\s+[A-Z][A-Za-z'\-]+))?,?\s*(?:19|20)\d{2}[a-z]?\)"
+    ),
+)
+
+
+@dataclass(frozen=True)
+class FormulaStructureHook:
+    """Deterministic math/LaTeX derivation structure check (balanced delimiters + required symbols)."""
+
+    required_symbols: tuple[str, ...] = ()
+    require_delimiters: bool = True
+    min_formulas: int = 1
+    locale: str | None = None
+    name: str = "formula-structure"
+
+    def __post_init__(self) -> None:
+        cleaned = tuple(symbol.strip() for symbol in self.required_symbols if symbol.strip())
+        object.__setattr__(self, "required_symbols", cleaned)
+        if self.min_formulas < 0:
+            raise ValueError("formula-structure hook requires min_formulas >= 0")
+
+    def run(self, submission: str, *, locale: str | None = None) -> CheckResult:
+        del locale
+        if len(_UNESCAPED_DOUBLE_DOLLAR_RE.findall(submission)) % 2 != 0:
+            return CheckResult(
+                name=self.name,
+                status=CheckStatus.FAILED,
+                summary="unbalanced math delimiter '$$'",
+            )
+        without_display_dollars = _UNESCAPED_DOUBLE_DOLLAR_RE.sub("", submission)
+        if len(_UNESCAPED_SINGLE_DOLLAR_RE.findall(without_display_dollars)) % 2 != 0:
+            return CheckResult(
+                name=self.name,
+                status=CheckStatus.FAILED,
+                summary="unbalanced math delimiter '$'",
+            )
+        if submission.count(r"\(") != submission.count(r"\)"):
+            return CheckResult(
+                name=self.name,
+                status=CheckStatus.FAILED,
+                summary=r"unbalanced math delimiter '\(...\)'",
+            )
+        if submission.count(r"\[") != submission.count(r"\]"):
+            return CheckResult(
+                name=self.name,
+                status=CheckStatus.FAILED,
+                summary=r"unbalanced math delimiter '\[...\]'",
+            )
+
+        display_matches = _DISPLAY_MATH_BLOCK_RE.findall(submission)
+        stripped = _DISPLAY_MATH_BLOCK_RE.sub(" ", submission)
+        inline_matches = _INLINE_MATH_RE.findall(stripped)
+        formula_count = len(display_matches) + len(inline_matches)
+        if self.require_delimiters and formula_count < self.min_formulas:
+            return CheckResult(
+                name=self.name,
+                status=CheckStatus.FAILED,
+                summary=f"found {formula_count} math formula(s), required {self.min_formulas}",
+            )
+
+        missing_symbols = [symbol for symbol in self.required_symbols if symbol not in submission]
+        if missing_symbols:
+            return CheckResult(
+                name=self.name,
+                status=CheckStatus.FAILED,
+                summary=f"missing required formula symbols: {', '.join(missing_symbols[:5])}",
+            )
+
+        return CheckResult(
+            name=self.name,
+            status=CheckStatus.PASSED,
+            summary=(
+                f"{formula_count} math formula(s) balanced"
+                + (
+                    f" and {len(self.required_symbols)} required symbol(s) present"
+                    if self.required_symbols
+                    else ""
+                )
+            ),
+        )
+
+
+@dataclass(frozen=True)
+class CitationReferenceHook:
+    """Deterministic page/section/figure/author-year citation reference check."""
+
+    min_citations: int = 1
+    required_citations: tuple[str, ...] = ()
+    locale: str | None = None
+    name: str = "citation-reference"
+
+    def __post_init__(self) -> None:
+        cleaned = tuple(anchor.strip() for anchor in self.required_citations if anchor.strip())
+        object.__setattr__(self, "required_citations", cleaned)
+        if self.min_citations < 0:
+            raise ValueError("citation-reference hook requires min_citations >= 0")
+
+    def run(self, submission: str, *, locale: str | None = None) -> CheckResult:
+        del locale
+        spans: list[tuple[int, int]] = []
+        for pattern in _CITATION_PATTERNS:
+            for match in pattern.finditer(submission):
+                span = match.span()
+                if not any(start < span[1] and span[0] < end for start, end in spans):
+                    spans.append(span)
+        found_count = len(spans)
+        lowered = submission.lower()
+        missing_anchors = [
+            anchor for anchor in self.required_citations if anchor.lower() not in lowered
+        ]
+        if missing_anchors:
+            return CheckResult(
+                name=self.name,
+                status=CheckStatus.FAILED,
+                summary=f"missing required citation(s): {', '.join(missing_anchors[:5])}",
+            )
+        if found_count < self.min_citations:
+            return CheckResult(
+                name=self.name,
+                status=CheckStatus.FAILED,
+                summary=f"found {found_count} citation reference(s), required {self.min_citations}",
+            )
+        return CheckResult(
+            name=self.name,
+            status=CheckStatus.PASSED,
+            summary=f"found {found_count} citation reference(s) (required {self.min_citations})",
+        )
+
+
+def _string_tuple(raw: Any) -> tuple[str, ...]:
+    if isinstance(raw, str) and raw.strip():
+        return (raw.strip(),)
+    if isinstance(raw, (list, tuple)):
+        return tuple(str(item).strip() for item in raw if str(item).strip())
+    return ()
+
+
 def hooks_from_card_config(config: Mapping[str, Any], *, locale: str | None = None) -> tuple[Hook, ...]:
     """Build a card's hook set from its declaration.
 
     Accepted keys (all optional): ``word_count: {min, max}``,
     ``banned_phrases: [..]``, ``min_paragraphs: int``, ``quote_balance: bool``,
+    ``formula`` / ``math_formula``, ``citations`` / ``page_citations``,
     ``locale: str``. Rejects ``unbounded`` hooks fail-closed (§9 risk table).
     """
     if config.get("unbounded") is True or "unbounded" in (config.get("hooks") or ()):
@@ -261,6 +430,69 @@ def hooks_from_card_config(config: Mapping[str, Any], *, locale: str | None = No
         )
     if bool(config.get("quote_balance")):
         hooks.append(QuoteBalanceHook(locale=resolved_locale))
+
+    formula_cfg = config.get("formula") if "formula" in config else config.get("math_formula")
+    if formula_cfg is True:
+        hooks.append(FormulaStructureHook(locale=resolved_locale))
+    elif isinstance(formula_cfg, Mapping):
+        if formula_cfg.get("unbounded") is True:
+            raise ValueError("unbounded formula hook is forbidden")
+        req_symbols = _string_tuple(
+            formula_cfg.get("required_symbols")
+            if "required_symbols" in formula_cfg
+            else formula_cfg.get("required")
+            if "required" in formula_cfg
+            else formula_cfg.get("symbols")
+            if "symbols" in formula_cfg
+            else formula_cfg.get("anchors")
+        )
+        require_delimiters = bool(formula_cfg.get("require_delimiters", True))
+        raw_min_formulas = formula_cfg.get("min_formulas")
+        min_formulas = (
+            int(raw_min_formulas)
+            if raw_min_formulas is not None
+            else (1 if require_delimiters else 0)
+        )
+        hooks.append(
+            FormulaStructureHook(
+                required_symbols=req_symbols,
+                require_delimiters=require_delimiters,
+                min_formulas=min_formulas,
+                locale=resolved_locale,
+            )
+        )
+
+    citations_cfg = config.get("citations") if "citations" in config else config.get("page_citations")
+    if citations_cfg is True:
+        hooks.append(CitationReferenceHook(min_citations=1, locale=resolved_locale))
+    elif isinstance(citations_cfg, int) and not isinstance(citations_cfg, bool):
+        hooks.append(CitationReferenceHook(min_citations=citations_cfg, locale=resolved_locale))
+    elif isinstance(citations_cfg, Mapping):
+        if citations_cfg.get("unbounded") is True:
+            raise ValueError("unbounded citations hook is forbidden")
+        req_citations = _string_tuple(
+            citations_cfg.get("required_citations")
+            if "required_citations" in citations_cfg
+            else citations_cfg.get("required")
+            if "required" in citations_cfg
+            else citations_cfg.get("anchors")
+        )
+        raw_min_cit = (
+            citations_cfg.get("min_citations")
+            if "min_citations" in citations_cfg
+            else citations_cfg.get("min")
+            if "min" in citations_cfg
+            else citations_cfg.get("min_count")
+        )
+        min_citations = int(raw_min_cit) if raw_min_cit is not None else 1
+        hooks.append(
+            CitationReferenceHook(
+                min_citations=min_citations,
+                required_citations=req_citations,
+                locale=resolved_locale,
+            )
+        )
+
     return tuple(hooks)
 
 
@@ -274,10 +506,14 @@ def run_hooks(
     results: list[CheckResult] = []
     for hook in hooks:
         try:
-            try:
+            params = inspect.signature(hook.run).parameters
+            if "locale" in params or any(
+                p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values()
+            ):
                 results.append(hook.run(submission, locale=locale))
-            except TypeError:
-                results.append(hook.run(submission))  # type: ignore[call-arg]
+            else:
+                legacy_run = cast(Any, hook.run)
+                results.append(cast(CheckResult, legacy_run(submission)))
         except Exception as exc:  # noqa: BLE001 - a broken hook must not crash evaluation
             logger.warning("Verification hook %r raised an error: %s", hook.name, exc)
             results.append(

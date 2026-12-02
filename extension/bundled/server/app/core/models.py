@@ -322,6 +322,9 @@ from .model_domains.memory_and_coach import (
     ImplementationGuide as ImplementationGuide,
 )
 from .model_domains.memory_and_coach import (
+    LatestTokenUsage as LatestTokenUsage,
+)
+from .model_domains.memory_and_coach import (
     LearnerState as LearnerState,
 )
 from .model_domains.memory_and_coach import (
@@ -421,6 +424,9 @@ from .model_domains.memory_and_coach import (
     SessionMessageResponse as SessionMessageResponse,
 )
 from .model_domains.memory_and_coach import (
+    SessionRenameRequest as SessionRenameRequest,
+)
+from .model_domains.memory_and_coach import (
     SessionStartRequest as SessionStartRequest,
 )
 from .model_domains.memory_and_coach import (
@@ -476,6 +482,9 @@ from .model_domains.memory_and_coach import (
 )
 from .model_domains.memory_and_coach import (
     TransferPromotionScopeRequest as TransferPromotionScopeRequest,
+)
+from .model_domains.memory_and_coach import (
+    TurnMemoryUpdate as TurnMemoryUpdate,
 )
 from .model_domains.memory_and_coach import (
     TurnRequest as TurnRequest,

@@ -116,6 +116,10 @@ class AttemptStore:
             connection.execute("BEGIN IMMEDIATE")
             existing = self._active_payload(connection, workspace_id, card_id)
             if existing is not None:
+                existing["assistance_level"] = merge_assistance_level(
+                    existing.get("assistance_level"),
+                    canonical_assistance,
+                )
                 if file_path is not None:
                     existing["file_path"] = file_path
                 if file_hash is not None:
