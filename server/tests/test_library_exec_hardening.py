@@ -20,9 +20,11 @@ from __future__ import annotations
 import asyncio
 import os
 import signal
+import subprocess
 import sys
 import tempfile
 import time
+import uuid
 from pathlib import Path
 from typing import Any
 
@@ -39,6 +41,7 @@ from app.llm.tool_primitives import (
     _lexical_norm_path,
     _linux_bwrap_bin,
     _macos_sandbox_exec_usable,
+    _sbpl_escape_str,
     _terminate_process_group,
     _validate_library_exec_command,
 )
@@ -177,44 +180,135 @@ async def test_plain_timeout_returns_the_timeout_payload(tmp_path: Path) -> None
     assert elapsed < 8.0, f"timeout handling took {elapsed:.1f}s"
 
 
+def _live_host_pids_with_token(token: str) -> list[int]:
+    """Return host PIDs (excluding this test process) whose command line contains ``token``."""
+    self_pid = os.getpid()
+    matches: list[int] = []
+    if sys.platform.startswith("linux"):
+        proc_dir = Path("/proc")
+        if proc_dir.is_dir():
+            needle = token.encode("utf-8")
+            for entry in proc_dir.iterdir():
+                if not entry.name.isdigit():
+                    continue
+                pid = int(entry.name)
+                if pid == self_pid:
+                    continue
+                try:
+                    raw = (entry / "cmdline").read_bytes()
+                except OSError:
+                    continue
+                if needle in raw:
+                    matches.append(pid)
+            return matches
+    completed = subprocess.run(
+        ["ps", "-eo", "pid=,args="],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    for line in completed.stdout.splitlines():
+        pid_part, _, args_part = line.strip().partition(" ")
+        if pid_part.isdigit() and token in args_part:
+            pid = int(pid_part)
+            if pid != self_pid:
+                matches.append(pid)
+    return matches
+
+
 @pytest.mark.asyncio
 @requires_kernel_sandbox
 async def test_background_child_does_not_outlive_the_deadline(tmp_path: Path) -> None:
     _runtime, ctx, _project_root, library_root = _setup_ctx(tmp_path)
     registry = build_default_tool_registry()
     pid_file = library_root / "bg.pid"
-    child_pid: int | None = None
+    leader_exit_token = f"trainer_bg_exit_{uuid.uuid4().hex}"
+    timeout_token = f"trainer_bg_timeout_{uuid.uuid4().hex}"
+    host_child_pid: int | None = None
 
     try:
+        # Case 1: leader spawns a background child that inherits pipes, writes bg.pid, and exits.
+        # - On macOS Seatbelt, the child holds the pipes open until the 1s deadline fires and
+        #   _terminate_process_group signals the surviving PGID.
+        # - On Linux bwrap --unshare-pid --die-with-parent, /bin/sh is PID 1 inside the PID
+        #   namespace, so exiting immediately triggers kernel SIGKILL across the whole namespace
+        #   (and $! is container-local PID 2, not a host PID). Zero orphans may survive on host.
         started = time.monotonic()
-        result = await asyncio.wait_for(
+        exit_res = await asyncio.wait_for(
             registry.invoke(
                 ctx,
                 "library_exec",
                 {
-                    # The shell exits at once; the background sleeper keeps both pipes open.
-                    "command": "sleep 300 & echo $! > bg.pid; echo started",
+                    "command": (
+                        f"python3 -c 'import time; time.sleep(300)' {leader_exit_token} "
+                        "& echo $! > bg.pid; echo started"
+                    ),
                     "timeout_seconds": 1,
                 },
             ),
             timeout=15.0,
         )
-        elapsed = time.monotonic() - started
-
-        assert result["ok"] is False
-        assert result["error"] == "timeout"
-        assert elapsed < 8.0, f"the call lasted {elapsed:.1f}s for a 1s deadline"
-        child_pid = int(pid_file.read_text(encoding="utf-8").strip())
+        elapsed_exit = time.monotonic() - started
+        assert elapsed_exit < 8.0, f"the call lasted {elapsed_exit:.1f}s for a 1s deadline"
+        if _macos_sandbox_exec_usable():
+            assert exit_res["ok"] is False
+            assert exit_res["error"] == "timeout"
+            host_child_pid = int(pid_file.read_text(encoding="utf-8").strip())
+            deadline = time.monotonic() + 5.0
+            while time.monotonic() < deadline and not _process_is_gone(host_child_pid):
+                await asyncio.sleep(0.1)
+            assert _process_is_gone(host_child_pid), f"background child {host_child_pid} survived library_exec"
+        else:
+            assert (
+                exit_res["ok"] is True
+                or (exit_res["ok"] is False and exit_res.get("error") == "timeout")
+            ), exit_res
         deadline = time.monotonic() + 5.0
-        while time.monotonic() < deadline and not _process_is_gone(child_pid):
+        while time.monotonic() < deadline and _live_host_pids_with_token(leader_exit_token):
             await asyncio.sleep(0.1)
-        assert _process_is_gone(child_pid), f"background child {child_pid} survived library_exec"
+        assert _live_host_pids_with_token(leader_exit_token) == []
+
+        # Case 2: foreground blocker + background child exercises real deadline timeout + PGID/ns
+        # termination identically across both macOS Seatbelt and Linux bwrap.
+        started_timeout = time.monotonic()
+        timeout_res = await asyncio.wait_for(
+            registry.invoke(
+                ctx,
+                "library_exec",
+                {
+                    "command": (
+                        f"python3 -c 'import time; time.sleep(300)' {timeout_token} & sleep 300"
+                    ),
+                    "timeout_seconds": 1,
+                },
+            ),
+            timeout=15.0,
+        )
+        elapsed_timeout = time.monotonic() - started_timeout
+        assert timeout_res["ok"] is False
+        assert timeout_res["error"] == "timeout"
+        assert "timed out after 1.0s" in timeout_res["detail"]
+        assert elapsed_timeout < 8.0, f"timeout call lasted {elapsed_timeout:.1f}s for a 1s deadline"
+        deadline = time.monotonic() + 5.0
+        while time.monotonic() < deadline and _live_host_pids_with_token(timeout_token):
+            await asyncio.sleep(0.1)
+        assert _live_host_pids_with_token(timeout_token) == []
     finally:
-        if child_pid is not None and not _process_is_gone(child_pid):
+        if host_child_pid is not None and not _process_is_gone(host_child_pid):
             with pytest.raises(ProcessLookupError):
-                os.kill(child_pid, signal.SIGKILL)
+                os.kill(host_child_pid, signal.SIGKILL)
+        for token in (leader_exit_token, timeout_token):
+            for stray_pid in _live_host_pids_with_token(token):
+                try:
+                    os.kill(stray_pid, signal.SIGKILL)
+                except OSError:
+                    pass
 
 
+@pytest.mark.skipif(
+    not hasattr(os, "killpg") or not hasattr(signal, "SIGKILL"),
+    reason="os.killpg / signal.SIGKILL are POSIX-only",
+)
 def test_group_is_signalled_even_after_the_leader_exited(monkeypatch: pytest.MonkeyPatch) -> None:
     signals: list[tuple[int, int]] = []
 
@@ -225,11 +319,37 @@ def test_group_is_signalled_even_after_the_leader_exited(monkeypatch: pytest.Mon
         def kill(self) -> None:
             signals.append((0, 0))
 
-    monkeypatch.setattr(os, "killpg", lambda pid, sig: signals.append((pid, sig)))
+    monkeypatch.setattr(os, "killpg", lambda pid, sig: signals.append((pid, sig)), raising=False)
 
     _terminate_process_group(_ExitedLeader())  # type: ignore[arg-type]
 
     assert signals == [(4242, signal.SIGKILL)]
+
+
+def test_terminate_process_group_falls_back_to_proc_kill_without_killpg(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    kills: list[str] = []
+
+    class _RunningLeader:
+        returncode = None
+        pid = 4242
+
+        def kill(self) -> None:
+            kills.append("killed")
+
+    class _ExitedLeader:
+        returncode = 0
+        pid = 4242
+
+        def kill(self) -> None:
+            kills.append("exited-killed")
+
+    monkeypatch.delattr(os, "killpg", raising=False)
+    _terminate_process_group(_RunningLeader())  # type: ignore[arg-type]
+    _terminate_process_group(_ExitedLeader())  # type: ignore[arg-type]
+
+    assert kills == ["killed"]
 
 
 # ---------------------------------------------------------------- output cap
@@ -330,10 +450,10 @@ def test_seatbelt_profile_refuses_daemon_helpers_and_keeps_trash_read_only(tmp_p
         ), helper
     assert "(deny network*)" in profile
 
-    library_allow = f'(allow file-write* (subpath "{library_root.resolve()}")'
+    library_allow = f'(allow file-write* (subpath "{_sbpl_escape_str(library_root.resolve())}")'
     assert library_allow in profile
     for trash_name in (".trash", "trash", ".trainer-trash"):
-        trash_deny = f'(subpath "{library_root.resolve() / trash_name}")'
+        trash_deny = f'(subpath "{_sbpl_escape_str(library_root.resolve() / trash_name)}")'
         assert trash_deny in profile, trash_name
     # SBPL is last-rule-wins, so the trash deny must come after the library allow.
     assert profile.rindex("(deny file-write*") > profile.index(library_allow)

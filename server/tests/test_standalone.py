@@ -203,8 +203,14 @@ def test_the_unpacked_extension_can_be_seeded_to_pair_without_a_code(tmp_path: P
     # lies in the future. (In seconds every seed read as already expired.)
     assert seed["expiresAt"] > time.time() * 1000
     assert seed["expiresAt"] < (time.time() + PAIR_CODE_TTL_SECONDS + 5) * 1000
-    # The seed is a handshake secret: only its owner may read it.
-    assert ((extension_dir / "bootstrap-pair.json").stat().st_mode & 0o777) == 0o600
+    # The seed is a handshake secret: only its owner may read it on POSIX;
+    # Windows does not implement POSIX 0o600 mode bits (reports 0o666).
+    seed_file = extension_dir / "bootstrap-pair.json"
+    assert seed_file.is_file()
+    if os.name == "nt":
+        assert os.access(seed_file, os.R_OK | os.W_OK)
+    else:
+        assert (seed_file.stat().st_mode & 0o777) == 0o600
 
 
 def test_arguments_come_from_the_command_line_or_the_environment(monkeypatch) -> None:

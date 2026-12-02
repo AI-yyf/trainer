@@ -445,7 +445,12 @@ def test_pdf_with_image_syncs_only_markdown_and_images_into_sandbox(
     assert list(sandbox_root.rglob("*.png")), "expected extracted PNG companion image in sandbox"
 
     library_root = carrier_root / "Trainer Library"
-    assert list(library_root.rglob("*.pdf")) == []
+    assert indexed["kind"] == "pdf"
+    original_rel = str(indexed["canonical_original_path"])
+    assert original_rel.startswith(f"Trainer Library/.trainer-resources/originals/{indexed['id']}/")
+    assert original_rel.endswith(".pdf")
+    assert (carrier_root / original_rel).is_file()
+    assert list((library_root / ".trainer-resources" / "markdown").rglob("*.pdf")) == []
     assert list((library_root / ".trainer-resources" / "markdown" / "assets" / indexed["id"]).glob("*.png"))
 
     # The workspace folder is the learner's code project: no library was created in it.

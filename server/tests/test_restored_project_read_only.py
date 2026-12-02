@@ -55,7 +55,11 @@ from app.evaluator.models import (
 )
 from app.evaluator.service import EvaluationPipeline, EvaluatorService, _copy_project_to_sandbox
 from app.llm.provider_service import ProviderService
-from app.llm.tool_primitives import ORTHOGONAL_PRIMITIVE_NAMES
+from app.llm.tool_primitives import (
+    ORTHOGONAL_PRIMITIVE_NAMES,
+    _linux_bwrap_bin,
+    _macos_sandbox_exec_usable,
+)
 from app.llm.tools import (
     PROJECT_WRITE_TOOL_NAMES,
     ToolContext,
@@ -1227,8 +1231,14 @@ async def test_library_writes_imports_and_exec_outputs_stay_out_of_the_project(
             )
         },
     )
-    assert executed["ok"] is True, executed
-    assert "exec_output.md" in executed["auto_indexed_paths"]
+    has_kernel_sandbox = bool(_macos_sandbox_exec_usable()) or bool(_linux_bwrap_bin())
+    if has_kernel_sandbox:
+        assert executed["ok"] is True, executed
+        assert "exec_output.md" in executed["auto_indexed_paths"]
+    else:
+        assert executed["ok"] is False, executed
+        assert executed["error"] == "sandbox_unavailable"
+        assert not (library_root / "exec_output.md").exists()
 
     assert _tree_digest(project_root) == before
     assert not (project_root / "Trainer Library").exists()

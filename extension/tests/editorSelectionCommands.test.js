@@ -175,7 +175,7 @@ test('the palette keeps a handful of commands and the editor menu carries the th
   assert.deepEqual(
     [...visible].sort(),
     [
-      'trainer.browserCapture.pairingCode',
+      'trainer.browser.importCookies',
       'trainer.editor.diagnoseSelection',
       'trainer.editor.explainSelection',
       'trainer.editor.quizSelection',

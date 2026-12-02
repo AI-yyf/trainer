@@ -17,6 +17,7 @@ from app.llm.tool_primitives import (
     _build_macos_seatbelt_profile,
     _build_sandboxed_exec_argv,
     _ensure_python_audit_guard_dir,
+    _sbpl_escape_str,
     _terminate_process_group,
 )
 
@@ -57,12 +58,14 @@ def test_p0_1_seatbelt_bwrap_and_audit_guard_hardening(
     proj_root.mkdir()
 
     profile = _build_macos_seatbelt_profile(lib_root, proj_root)
+    lib_escaped = _sbpl_escape_str(lib_root.resolve())
+    proj_escaped = _sbpl_escape_str(proj_root.resolve())
     assert "(deny appleevent-send)" in profile
     assert "(deny network*)" in profile
-    assert f'(allow file-read* (subpath "{lib_root.resolve()}"))' in profile
-    assert f'(deny file-read* (subpath "{proj_root.resolve()}"))' in profile
-    assert profile.rindex(f'(deny file-read* (subpath "{proj_root.resolve()}"))') > profile.index(
-        f'(allow file-read* (subpath "{lib_root.resolve()}"))'
+    assert f'(allow file-read* (subpath "{lib_escaped}"))' in profile
+    assert f'(deny file-read* (subpath "{proj_escaped}"))' in profile
+    assert profile.rindex(f'(deny file-read* (subpath "{proj_escaped}"))') > profile.index(
+        f'(allow file-read* (subpath "{lib_escaped}"))'
     )
 
     assert "ctypes.dlopen" in _PYTHON_AUDIT_SITECUSTOMIZE

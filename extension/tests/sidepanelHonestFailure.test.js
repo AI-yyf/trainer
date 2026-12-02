@@ -56,6 +56,7 @@ const SUPPORTED_COMMAND_IDS = new Set([
   'trainer.resource.capture',
   'trainer.browserCapture.captureActiveTab',
   'trainer.browserCapture.status',
+  'trainer.browser.importCookies',
   'trainer.config.openWorkspace',
   'trainer.user.profile.save',
   'trainer.user.skills.save',
