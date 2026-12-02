@@ -41,6 +41,8 @@ interface BrowserCaptureRuntimeDeps {
   refreshLibrary?: () => Promise<void>;
   /** Opens a project file read-only, for deep links that name one. */
   openFile?: (target: { path: string; line?: number }) => Promise<void>;
+  /** Opens a library resource directly when a deep link specifies a page target. */
+  openResource?: (target: { resourceId: string; page?: number }) => Promise<void>;
 }
 
 export interface BrowserCaptureRuntime {
@@ -53,6 +55,7 @@ export interface BrowserCaptureRuntime {
   handleDeepLink(uri: { path?: string; query?: string; toString(): string }): Promise<{
     handled: boolean;
     resourceId?: string;
+    page?: number;
   }>;
   dispose(): void;
 }
@@ -189,6 +192,7 @@ export function createBrowserCaptureRuntime(
     outputChannel,
     language,
     openFile: deps.openFile,
+    openResource: deps.openResource,
   });
 
   return {
@@ -200,7 +204,13 @@ export function createBrowserCaptureRuntime(
     uriHandler,
     handleDeepLink: (uri) =>
       handleTrainerDeepLink(
-        { workbench: deepLinkWorkbench, outputChannel, language, openFile: deps.openFile },
+        {
+          workbench: deepLinkWorkbench,
+          outputChannel,
+          language,
+          openFile: deps.openFile,
+          openResource: deps.openResource,
+        },
         uri,
       ),
     dispose: () => {

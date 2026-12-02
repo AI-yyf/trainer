@@ -452,6 +452,16 @@ export async function activate(
         throw new Error(opened.message ?? 'the command could not open it');
       }
     },
+    openResource: async (target) => {
+      let opened = await registry.execute(COMMAND_IDS.openResource, target);
+      if (opened && opened.ok === false) {
+        await registry.execute(COMMAND_IDS.refreshMemory, { silent: true });
+        opened = await registry.execute(COMMAND_IDS.openResource, target);
+      }
+      if (opened && opened.ok === false) {
+        throw new Error(opened.message ?? 'the command could not open it');
+      }
+    },
   });
   commandContext.browserCapture = browserCapture;
   // A forwarded draft is acknowledged to the sidecar only after the workbench

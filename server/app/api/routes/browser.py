@@ -38,6 +38,7 @@ import asyncio
 import hashlib
 import json
 import logging
+import math
 import os
 import secrets
 from pathlib import Path
@@ -795,7 +796,10 @@ def build_browser_router(runtime: TrainerRuntime, deps: object = None) -> APIRou
     ) -> dict[str, object]:
         """Long-poll for the next browser relay fetch/search task."""
         _require_relay_caller(runtime, request)
-        clamped = max(0.0, min(float(wait_seconds), 25.0))
+        raw_wait = float(wait_seconds)
+        if not math.isfinite(raw_wait):
+            raw_wait = 10.0
+        clamped = max(0.0, min(raw_wait, 25.0))
         task = await get_browser_relay_hub().poll_next_async(wait_seconds=clamped)
         return {"ok": True, "task": task}
 
@@ -849,7 +853,7 @@ def build_browser_router(runtime: TrainerRuntime, deps: object = None) -> APIRou
                 detail={"code": "invalid_json", "message": "Request body must be valid JSON."},
             ) from exc
         try:
-            result = open_persistent_browser_profile(url=raw_url or None)
+            result = await asyncio.to_thread(open_persistent_browser_profile, url=raw_url or None)
         except ControlledFetchError as exc:
             raise HTTPException(
                 status_code=422,

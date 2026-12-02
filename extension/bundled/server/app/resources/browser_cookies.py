@@ -365,7 +365,7 @@ class StoredCookie:
         if not req_host:
             return False
         cookie_host = self.normalized_domain
-        if self.host_only and not self.domain.startswith("."):
+        if self.host_only or self.name.startswith("__Host-"):
             if req_host != cookie_host:
                 return False
         else:
@@ -439,7 +439,12 @@ class StoredCookie:
         same_site = _normalize_same_site(raw.get("same_site"))
         secure = bool(raw.get("secure", False)) or same_site == "None"
         host_only_raw = raw.get("host_only")
-        host_only = bool(host_only_raw) if isinstance(host_only_raw, bool) else (not domain.startswith("."))
+        host_only = (
+            clean_name.startswith("__Host-")
+            or (bool(host_only_raw) if isinstance(host_only_raw, bool) else (not domain.startswith(".")))
+        )
+        if host_only and domain.startswith("."):
+            domain = domain.lstrip(".")
         return cls(
             name=clean_name,
             value=value,
@@ -498,7 +503,12 @@ def _normalize_cookie_mapping(
     secure = bool(raw.get("secure", False)) or same_site == "None"
     http_only = bool(raw.get("httpOnly") if "httpOnly" in raw else raw.get("http_only", False))
     raw_host_only = raw.get("hostOnly") if "hostOnly" in raw else raw.get("host_only")
-    host_only = bool(raw_host_only) if isinstance(raw_host_only, bool) else (not domain.startswith("."))
+    host_only = (
+        clean_name.startswith("__Host-")
+        or (bool(raw_host_only) if isinstance(raw_host_only, bool) else (not domain.startswith(".")))
+    )
+    if host_only and domain.startswith("."):
+        domain = domain.lstrip(".")
 
     return (
         StoredCookie(

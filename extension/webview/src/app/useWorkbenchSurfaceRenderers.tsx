@@ -485,6 +485,11 @@ export function useWorkbenchSurfaceRenderers(ctx: WorkbenchCtxAfterK3) {
           anchorMessageId: before.id,
           excerpt: before.body.replace(/\s+/g, " ").trim().slice(0, 40),
         });
+      } else if (index >= 0 && data.conversation.length > 0) {
+        startBranchFrom({
+          anchorMessageId: "__root__",
+          excerpt: message.body.replace(/\s+/g, " ").trim().slice(0, 40),
+        });
       }
       setComposerDraft(message.body);
       requestCoachComposerFocus();
@@ -507,6 +512,11 @@ export function useWorkbenchSurfaceRenderers(ctx: WorkbenchCtxAfterK3) {
         startBranchFrom({
           anchorMessageId: before.id,
           excerpt: before.body.replace(/\s+/g, " ").trim().slice(0, 40),
+        });
+      } else if (index >= 0 && currentData.conversation.length > 0) {
+        startBranchFrom({
+          anchorMessageId: "__root__",
+          excerpt: message.body.replace(/\s+/g, " ").trim().slice(0, 40),
         });
       } else {
         cancelBranch();

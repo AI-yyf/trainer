@@ -274,6 +274,12 @@ def _format_inline_html(text: str) -> str:
         ),
         protected,
     )
+    protected = re.sub(
+        r"<br\s*/?>",
+        lambda _m: _stash("<br/>"),
+        protected,
+        flags=re.IGNORECASE,
+    )
 
     escaped = _format_emphasis_html(protected)
     for idx in range(len(tokens) - 1, -1, -1):
@@ -375,13 +381,41 @@ async def render_export_bytes_async(req: ExportRenderRequest) -> tuple[bytes, st
     return pdf_bytes, "application/pdf"
 
 
+_CELL_PROTECTED_SPAN_RE = re.compile(
+    r"`[^`\n]+`"
+    r"|\[[^\]]+\]\(https?://[^)\s]+\)"
+    r"|\$\$[^$\n]+\$\$"
+    r"|\\\(.+?\\\)"
+    r"|(?<![\\$\w])\$(?!\s)[^$\n]+?(?<!\s)\$(?!\d)"
+    r"|\*\*[^*\n]+\*\*"
+)
+
+
 def _split_table_row(line: str) -> list[str]:
     stripped = line.strip()
     if stripped.startswith("|"):
         stripped = stripped[1:]
-    if stripped.endswith("|"):
+    if stripped.endswith("|") and not stripped.endswith(r"\|"):
         stripped = stripped[:-1]
-    return [cell.strip() for cell in stripped.split("|")]
+    cells: list[str] = []
+    buf: list[str] = []
+    i = 0
+    n = len(stripped)
+    while i < n:
+        ch = stripped[i]
+        if ch == "\\" and i + 1 < n and stripped[i + 1] == "|":
+            buf.append("|")
+            i += 2
+            continue
+        if ch == "|":
+            cells.append("".join(buf).strip())
+            buf = []
+            i += 1
+            continue
+        buf.append(ch)
+        i += 1
+    cells.append("".join(buf).strip())
+    return cells
 
 
 def _split_oversized_cell_text(text: str, max_chars: int) -> list[str]:
@@ -391,7 +425,26 @@ def _split_oversized_cell_text(text: str, max_chars: int) -> list[str]:
         return [cleaned]
     chunks: list[str] = []
     remaining = cleaned
-    boundary_chars = ("。 ", "！ ", "？ ", "； ", "。", "！", "？", "；", ". ", "! ", "? ", "; ", "，", ", ", " ")
+    boundary_chars = (
+        "<br/>",
+        "<br />",
+        "<br>",
+        "。 ",
+        "！ ",
+        "？ ",
+        "； ",
+        "。",
+        "！",
+        "？",
+        "；",
+        ". ",
+        "! ",
+        "? ",
+        "; ",
+        "，",
+        ", ",
+        " ",
+    )
     while len(remaining) > max_chars:
         window = remaining[:max_chars]
         cut = -1
@@ -403,13 +456,23 @@ def _split_oversized_cell_text(text: str, max_chars: int) -> list[str]:
                 break
         if cut <= 0:
             cut = max_chars
-        prefix = remaining[:cut]
-        if prefix.count("`") % 2 == 1:
-            last_tick = prefix.rfind("`")
-            if last_tick >= floor // 2:
-                cut = last_tick
-        chunks.append(remaining[:cut].strip())
+
+        # Avoid tearing inline code, links, math, or bold spans across continuation rows.
+        lookahead = remaining[: min(len(remaining), max_chars + 240)]
+        for span in _CELL_PROTECTED_SPAN_RE.finditer(lookahead):
+            if span.start() < cut < span.end():
+                if span.start() >= floor // 2:
+                    cut = span.start()
+                elif span.end() <= max_chars + 120:
+                    cut = span.end()
+                break
+        cut = max(1, cut)
+        piece = remaining[:cut].strip()
+        piece = re.sub(r"(?:<br\s*/?>\s*)+$", "", piece, flags=re.IGNORECASE).strip()
+        if piece:
+            chunks.append(piece)
         remaining = remaining[cut:].lstrip()
+        remaining = re.sub(r"^(?:<br\s*/?>\s*)+", "", remaining, flags=re.IGNORECASE).lstrip()
     if remaining:
         chunks.append(remaining)
     return chunks or [cleaned]

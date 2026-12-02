@@ -190,9 +190,43 @@ export function createVerificationSessionManager(options: VerificationSessionMan
       };
       sessions.set(session.sessionId, session);
 
-      const environmentSnapshot = await environment();
+      let environmentSnapshot: RemoteEnvironment;
+      try {
+        environmentSnapshot = await environment();
+      } catch (error) {
+        settle(session, 'spawn_failed', {
+          error: error instanceof Error ? error.message : String(error),
+        });
+        return this.status(session.sessionId, 0, 0);
+      }
       session.environment = environmentSnapshot;
       const sessionId = session.sessionId;
+      // cancel() or disposeAll() may have settled this session while awaiting
+      // environment(): never spawn an orphaned child process or arm a timer.
+      if (session.state !== 'running') {
+        if (sessions.has(sessionId)) {
+          return this.status(
+            sessionId,
+            session.stdoutBase.value + session.stdout.length,
+            session.stderrBase.value + session.stderr.length,
+          );
+        }
+        return {
+          session_id: session.sessionId,
+          state: session.state,
+          started_at: session.startedAt,
+          finished_at: session.finishedAt,
+          stdout_chunk: '',
+          stderr_chunk: '',
+          stdout_total: session.stdoutBase.value + session.stdout.length,
+          stderr_total: session.stderrBase.value + session.stderr.length,
+          environment: session.environment as RemoteEnvironment,
+          spec: session.spec,
+          exit_code: session.exitCode ?? null,
+          ...(session.result ? { result: session.result } : {}),
+          ...(session.error ? { error: session.error } : {}),
+        };
+      }
       let spawned: SpawnedVerificationProcess;
       try {
         spawned = spawnVerification(spec, spec.cwd || undefined);
@@ -285,7 +319,11 @@ export function createVerificationSessionManager(options: VerificationSessionMan
         session.killTree?.();
         settle(session, 'cancelled', { code: null });
       }
-      return this.status(sessionId, session.stdout.length, session.stderr.length);
+      return this.status(
+        sessionId,
+        session.stdoutBase.value + session.stdout.length,
+        session.stderrBase.value + session.stderr.length,
+      );
     },
 
     /** Companion shutdown / bridge loss: running work becomes connection_lost. */

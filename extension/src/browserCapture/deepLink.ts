@@ -21,6 +21,7 @@ export const OPEN_RESOURCE_MESSAGE = 'ui/openResource';
 interface TrainerLibraryDeepLink {
   kind: 'library';
   resourceId: string;
+  page?: number;
 }
 
 interface TrainerWorkbenchDeepLink {
@@ -133,7 +134,12 @@ export function parseTrainerDeepLink(uri: { path?: string; query?: string }): Tr
   if (!RESOURCE_ID_PATTERN.test(resourceId)) {
     return undefined;
   }
-  return { kind: 'library', resourceId };
+  const page = parseDeepLinkLine(new URLSearchParams(query).get('page'));
+  return {
+    kind: 'library',
+    resourceId,
+    ...(page !== undefined ? { page } : {}),
+  };
 }
 
 interface TrainerUriHandlerDeps {
@@ -145,6 +151,8 @@ interface TrainerUriHandlerDeps {
   delayFn?: (milliseconds: number) => Promise<void>;
   /** Opens a project file read-only in the editor, when the link names one. */
   openFile?: (target: { path: string; line?: number }) => Promise<void>;
+  /** Opens a library resource directly (e.g. a PDF at a specific page). */
+  openResource?: (target: { resourceId: string; page?: number }) => Promise<void>;
 }
 
 /** Output-channel diagnostics in the caller's language (en-US when unset). */
@@ -205,7 +213,7 @@ export function createTrainerUriHandler(deps: TrainerUriHandlerDeps): vscode.Uri
 export async function handleTrainerDeepLink(
   deps: TrainerUriHandlerDeps,
   uri: { path?: string; query?: string; toString(): string },
-): Promise<{ handled: boolean; resourceId?: string; deliveryAttempts?: number }> {
+): Promise<{ handled: boolean; resourceId?: string; page?: number; deliveryAttempts?: number }> {
   const target = parseTrainerDeepLink(uri);
   if (!target) {
     deps.outputChannel.appendLine(
@@ -250,11 +258,25 @@ export async function handleTrainerDeepLink(
     return { handled: true, deliveryAttempts };
   }
   const deliveryAttempts = await deliverOpenResource(deps, target.resourceId);
+  if (target.page !== undefined && deps.openResource) {
+    try {
+      await deps.openResource({ resourceId: target.resourceId, page: target.page });
+    } catch (error) {
+      deps.outputChannel.appendLine(
+        `[browser-capture] could not open resource ${target.resourceId} at page ${target.page}: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+  }
   deps.outputChannel.appendLine(
     `[browser-capture] ${logCopy(deps)('deepLinkOpenedLog', {
       resourceId: target.resourceId,
       attempts: deliveryAttempts,
     })}`,
   );
-  return { handled: true, resourceId: target.resourceId, deliveryAttempts };
+  return {
+    handled: true,
+    resourceId: target.resourceId,
+    ...(target.page !== undefined ? { page: target.page } : {}),
+    deliveryAttempts,
+  };
 }

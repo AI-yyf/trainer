@@ -1237,25 +1237,36 @@ function renderPdfViewerHtml(webview: vscode.Webview, data: PdfViewerTemplateDat
         el.askCoachBtn.disabled = !state.info;
       }
 
+      let zoomRenderTimer = null;
+
       function goToPage(nextPage, options) {
         if (!state.info || state.info.page_count < 1) {
           return;
         }
+        if (zoomRenderTimer !== null) {
+          clearTimeout(zoomRenderTimer);
+          zoomRenderTimer = null;
+        }
         const total = state.info.page_count;
         const clamped = Math.max(1, Math.min(total, Math.floor(nextPage)));
         const forceReload = Boolean(options && options.force);
+        const preserveScroll = Boolean(options && options.preserveScroll);
         if (clamped === state.page && !forceReload && !el.pageFrame.hidden) {
           return;
         }
         state.page = clamped;
         state.loading = true;
         el.errorCard.hidden = true;
-        el.loadingBanner.textContent = formatTpl(strings.loadingPage, { page: clamped });
-        el.loadingBanner.hidden = false;
+        if (!preserveScroll || el.pageFrame.hidden) {
+          el.loadingBanner.textContent = formatTpl(strings.loadingPage, { page: clamped });
+          el.loadingBanner.hidden = false;
+        }
         updateToolbarState();
         renderOutline();
         renderPageText();
-        el.stage.scrollTop = 0;
+        if (!preserveScroll) {
+          el.stage.scrollTop = 0;
+        }
         vscode.postMessage({
           type: 'loadPage',
           page: clamped,
@@ -1265,14 +1276,34 @@ function renderPdfViewerHtml(webview: vscode.Webview, data: PdfViewerTemplateDat
         });
       }
 
-      function setScale(nextScale) {
+      function setScale(nextScale, options) {
         const clamped = Math.max(0.5, Math.min(3.0, Math.round(nextScale * 100) / 100));
         if (clamped === state.scale && !el.pageFrame.hidden) {
           return;
         }
+        const prevScale = state.scale || 1;
         state.scale = clamped;
         updateToolbarState();
-        goToPage(state.page, { force: true });
+        if (!el.pageFrame.hidden && state.pageWidthPts > 0) {
+          const ratio = clamped / prevScale;
+          const displayWidthPx = Math.max(120, Math.round(state.pageWidthPts * clamped));
+          el.pageImage.style.width = displayWidthPx + 'px';
+          el.stage.scrollTop = Math.max(0, Math.round(el.stage.scrollTop * ratio));
+          el.stage.scrollLeft = Math.max(0, Math.round(el.stage.scrollLeft * ratio));
+        }
+        if (zoomRenderTimer !== null) {
+          clearTimeout(zoomRenderTimer);
+          zoomRenderTimer = null;
+        }
+        const debounceMs = options && typeof options.debounceMs === 'number' ? options.debounceMs : 0;
+        if (debounceMs > 0) {
+          zoomRenderTimer = setTimeout(() => {
+            zoomRenderTimer = null;
+            goToPage(state.page, { force: true, preserveScroll: true });
+          }, debounceMs);
+        } else {
+          goToPage(state.page, { force: true, preserveScroll: true });
+        }
       }
 
       function renderOutline() {
@@ -1444,8 +1475,11 @@ function renderPdfViewerHtml(webview: vscode.Webview, data: PdfViewerTemplateDat
         (event) => {
           if (event.ctrlKey || event.metaKey) {
             event.preventDefault();
-            const step = event.deltaY < 0 ? 0.15 : -0.15;
-            setScale(state.scale + step);
+            if (!event.deltaY) {
+              return;
+            }
+            const step = Math.max(0.02, Math.min(0.15, Math.abs(event.deltaY) * 0.004));
+            setScale(state.scale + (event.deltaY < 0 ? step : -step), { debounceMs: 110 });
           }
         },
         { passive: false },

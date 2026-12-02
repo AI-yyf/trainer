@@ -21,6 +21,7 @@ import { resolveCodeBlockCopy } from "./codeBlockCopy";
 type OpenFileReference = (reference: FileReference) => void;
 
 export const FileReferenceOpenContext = createContext<OpenFileReference | undefined>(undefined);
+const InsidePreContext = createContext(false);
 
 export function useOpenFileReference(): OpenFileReference | undefined {
   return useContext(FileReferenceOpenContext);
@@ -671,17 +672,15 @@ function RichMarkdownRenderer({
           return <blockquote {...props}>{children}</blockquote>;
         },
         // 处理代码元素 - 区分行内代码和代码块
-        code({ node, className, children }) {
+        code({ className, children }) {
+          const insidePre = useContext(InsidePreContext);
           const rawText = String(children ?? "");
           const value = rawText.replace(/\n$/, "");
           const match = /language-([A-Za-z0-9_+#.-]+)/.exec(className || "");
           const languageId = match ? match[1] : "";
-          const spansMultipleSourceLines = Boolean(
-            node?.position && node.position.start.line !== node.position.end.line,
-          );
 
-          // 围栏代码块在 AST 中带有末尾换行且跨越多行源码，即使只有 1 行且无语言标签也必须渲染为代码块
-          const isInline = !languageId && !rawText.includes("\n") && !spansMultipleSourceLines;
+          // 围栏/缩进代码块总位于 <pre> 内部；跨多行换行的反引号行内代码不在 <pre> 内
+          const isInline = !insidePre && !languageId;
 
           if (isInline) {
             return (
@@ -692,7 +691,7 @@ function RichMarkdownRenderer({
           }
 
           // Mermaid 图表
-          if (languageId === "mermaid") {
+          if (languageId.toLowerCase() === "mermaid") {
             const summaryLabel = value.includes("mindmap") ? copy.mindmap : copy.diagram;
             return (
               <MermaidBlock
@@ -733,11 +732,9 @@ function RichMarkdownRenderer({
         li({ node, children, ...props }) {
           return openFile ? <li {...props}>{linkifyChildren(children, language, openFile)}</li> : <li {...props}>{children}</li>;
         },
-        // 处理 pre 元素 - 防止嵌套问题
+        // 处理 pre 元素 - 防止嵌套问题，并向子级 code 传递块级上下文
         pre({ children }) {
-          // pre 元素的内容应该由 code 组件处理
-          // 这里直接返回 children，避免额外的 pre 嵌套
-          return <>{children}</>;
+          return <InsidePreContext.Provider value={true}>{children}</InsidePreContext.Provider>;
         },
         table({ node, children, ...props }) {
           const tableId = useId();

@@ -389,7 +389,10 @@ def fork_session(
         return None
     snapshot = state.snapshot.model_copy(deep=True)
     branched_earlier = False
-    if anchor_message_id:
+    if anchor_message_id == "__root__":
+        branched_earlier = bool(snapshot.messages)
+        snapshot.messages = []
+    elif anchor_message_id:
         anchor_index = next(
             (
                 index

@@ -27,6 +27,7 @@ import asyncio
 import contextlib
 import inspect
 import logging
+import math
 import os
 import re
 import shlex
@@ -1702,13 +1703,11 @@ async def _handle_library_exec(context: ToolContext, args: dict[str, Any]) -> di
             "detail": rejection,
         }
     try:
-        timeout = max(
-            1.0,
-            min(
-                float(args.get("timeout_seconds", _DEFAULT_EXEC_TIMEOUT_SECONDS)),
-                _MAX_EXEC_TIMEOUT_SECONDS,
-            ),
-        )
+        raw_timeout = float(args.get("timeout_seconds", _DEFAULT_EXEC_TIMEOUT_SECONDS))
+        if not math.isfinite(raw_timeout):
+            timeout = _DEFAULT_EXEC_TIMEOUT_SECONDS
+        else:
+            timeout = max(1.0, min(raw_timeout, _MAX_EXEC_TIMEOUT_SECONDS))
     except Exception as exc:
         logger.debug("Suppressed exception in tool_primitives: %s", exc)
         timeout = _DEFAULT_EXEC_TIMEOUT_SECONDS
@@ -1823,6 +1822,8 @@ async def _handle_library_exec(context: ToolContext, args: dict[str, Any]) -> di
     auto_indexed_paths: list[str] = []
     if proc.returncode == 0 and args.get("auto_index") is not False:
         for dirpath, dirnames, filenames in os.walk(library_root):
+            if len(auto_indexed_paths) >= 12:
+                break
             dirnames[:] = [
                 d
                 for d in dirnames
@@ -1830,6 +1831,8 @@ async def _handle_library_exec(context: ToolContext, args: dict[str, Any]) -> di
                 and d.casefold() not in {"identity", "trash", ".trash", ".trainer-trash"}
             ]
             for filename in filenames:
+                if len(auto_indexed_paths) >= 12:
+                    break
                 file_path = Path(dirpath) / filename
                 if file_path.suffix.lower() not in _INDEXABLE_LIBRARY_EXTENSIONS:
                     continue
@@ -1841,8 +1844,6 @@ async def _handle_library_exec(context: ToolContext, args: dict[str, Any]) -> di
                             auto_indexed_paths.append(rel)
                 except (OSError, ValueError):
                     continue
-                if len(auto_indexed_paths) >= 12:
-                    break
 
     return {
         "ok": proc.returncode == 0,

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import math
 import re
 import threading
 from collections import OrderedDict
@@ -23,6 +24,7 @@ logger = logging.getLogger(__name__)
 _SAFE_RESOURCE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
 _MIN_RENDER_SCALE = 0.5
 _MAX_RENDER_SCALE = 4.0
+_MAX_RENDER_PIXELS_SIDE = 4096
 _MAX_SEARCH_MATCHES = 50
 _MAX_PDF_TEXT_CACHE_DOCS = 8
 
@@ -310,6 +312,15 @@ def resolve_authorized_pdf(
     )
 
 
+def _ensure_readable_pdf(document: Any) -> None:
+    if bool(getattr(document, "needs_pass", False)):
+        raise PdfViewerError(
+            422,
+            "pdf_encrypted",
+            "This PDF is password-protected and cannot be previewed.",
+        )
+
+
 def _cached_pdf_pages(target: ResolvedPdfTarget) -> tuple[tuple[float, float, str], ...]:
     """Return cached ``(width_pt, height_pt, normalized_text)`` per page for ``target``."""
     pymupdf = _import_pymupdf()
@@ -327,6 +338,7 @@ def _cached_pdf_pages(target: ResolvedPdfTarget) -> tuple[tuple[float, float, st
 
     try:
         with pymupdf.open(target.pdf_path) as document:
+            _ensure_readable_pdf(document)
             pages: list[tuple[float, float, str]] = []
             for idx in range(int(document.page_count)):
                 page_obj = document.load_page(idx)
@@ -352,6 +364,7 @@ def read_pdf_info(target: ResolvedPdfTarget) -> dict[str, Any]:
     pymupdf = _import_pymupdf()
     try:
         with pymupdf.open(target.pdf_path) as document:
+            _ensure_readable_pdf(document)
             page_count = int(document.page_count)
             metadata = document.metadata or {}
             doc_title = str(metadata.get("title") or "").strip()
@@ -394,9 +407,13 @@ def render_pdf_page_png_with_dimensions(
 ) -> tuple[bytes, float, float]:
     """Render one 1-indexed PDF page to PNG bytes alongside unscaled ``(width_pt, height_pt)``."""
     pymupdf = _import_pymupdf()
-    clamped_scale = max(_MIN_RENDER_SCALE, min(float(scale), _MAX_RENDER_SCALE))
+    numeric_scale = float(scale)
+    if not math.isfinite(numeric_scale):
+        numeric_scale = 1.5
+    clamped_scale = max(_MIN_RENDER_SCALE, min(numeric_scale, _MAX_RENDER_SCALE))
     try:
         with pymupdf.open(target.pdf_path) as document:
+            _ensure_readable_pdf(document)
             page_count = int(document.page_count)
             if page < 1 or page > page_count:
                 raise PdfViewerError(
@@ -408,7 +425,10 @@ def render_pdf_page_png_with_dimensions(
             rect = page_obj.rect
             width_pt = round(float(rect.width), 2)
             height_pt = round(float(rect.height), 2)
-            matrix = pymupdf.Matrix(clamped_scale, clamped_scale)
+            longest_side_pt = max(width_pt, height_pt, 1.0)
+            effective_scale = min(clamped_scale, _MAX_RENDER_PIXELS_SIDE / longest_side_pt)
+            effective_scale = max(0.1, effective_scale)
+            matrix = pymupdf.Matrix(effective_scale, effective_scale)
             pixmap = page_obj.get_pixmap(matrix=matrix, alpha=False)
             return cast(bytes, pixmap.tobytes("png")), width_pt, height_pt
     except PdfViewerError:
@@ -432,6 +452,7 @@ def extract_pdf_page_text(target: ResolvedPdfTarget, *, page: int) -> dict[str, 
     pymupdf = _import_pymupdf()
     try:
         with pymupdf.open(target.pdf_path) as document:
+            _ensure_readable_pdf(document)
             page_count = int(document.page_count)
             if page < 1 or page > page_count:
                 raise PdfViewerError(

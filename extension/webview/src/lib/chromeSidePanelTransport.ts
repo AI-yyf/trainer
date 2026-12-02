@@ -807,21 +807,32 @@ export function createChromeSidePanelTransport(
     });
   };
 
-  const takeStagedSelection = async (): Promise<{ autoIncludePage: boolean }> => {
+  const urlWithoutHash = (raw: string | undefined | null): string => {
+    const trimmed = typeof raw === "string" ? raw.trim() : "";
+    if (!trimmed) return "";
+    const hashIdx = trimmed.indexOf("#");
+    return hashIdx >= 0 ? trimmed.slice(0, hashIdx) : trimmed;
+  };
+
+  const takeStagedSelection = async (): Promise<{ autoIncludePage: boolean; url?: string }> => {
     try {
       const taken = (await sendToRuntime({ type: "trainer:take-pending-question" })) as
         | { question?: { selection?: unknown; url?: unknown; title?: unknown; autoIncludePage?: unknown } }
         | undefined;
       const questionObj = taken?.question && typeof taken.question === "object" ? taken.question : undefined;
       const selection = nonEmptyString(questionObj?.selection);
+      const questionUrl = nonEmptyString(questionObj?.url);
       if (selection) {
         stagedSelection = {
           selection,
-          ...(typeof questionObj?.url === "string" ? { url: questionObj.url } : {}),
+          ...(questionUrl ? { url: questionUrl } : {}),
           ...(typeof questionObj?.title === "string" ? { title: questionObj.title } : {}),
         };
       }
-      return { autoIncludePage: Boolean(questionObj && questionObj.autoIncludePage === true && !selection) };
+      return {
+        autoIncludePage: Boolean(questionObj && questionObj.autoIncludePage === true && !selection),
+        ...(questionUrl ? { url: questionUrl } : {}),
+      };
     } catch {
       // Without a runtime the panel reads the page on demand.
       return { autoIncludePage: false };
@@ -1160,9 +1171,12 @@ export function createChromeSidePanelTransport(
         pinnedWorkspaceId,
       });
       if (takenMeta.autoIncludePage) {
-        autoIncludePageUrl = tab?.url ?? null;
+        autoIncludePageUrl = takenMeta.url ?? tab?.url ?? null;
         emitPageContext({ includePage: true });
-      } else if (autoIncludePageUrl && (!tab || tab.url !== autoIncludePageUrl)) {
+      } else if (
+        autoIncludePageUrl &&
+        (!tab || urlWithoutHash(tab.url) !== urlWithoutHash(autoIncludePageUrl))
+      ) {
         autoIncludePageUrl = null;
         emitPageContext({ includePage: false });
       } else {
@@ -2368,7 +2382,10 @@ export function createChromeSidePanelTransport(
             liveSelection = null;
           }
           let resetAutoInclude = false;
-          if (autoIncludePageUrl && (!tab || tab.url !== autoIncludePageUrl)) {
+          if (
+            autoIncludePageUrl &&
+            (!tab || urlWithoutHash(tab.url) !== urlWithoutHash(autoIncludePageUrl))
+          ) {
             autoIncludePageUrl = null;
             resetAutoInclude = true;
           }

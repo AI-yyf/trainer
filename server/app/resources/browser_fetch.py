@@ -1124,14 +1124,20 @@ def clear_cdp_cookies(
             any_cleared = False
             for cookie in cleared_cookies:
                 try:
-                    send_cmd(
-                        "Network.deleteCookies",
-                        {
-                            "name": cookie.name,
-                            "domain": cookie.domain,
-                            "path": cookie.path,
-                        },
-                    )
+                    delete_params: dict[str, Any] = {
+                        "name": cookie.name,
+                        "path": cookie.path,
+                    }
+                    if cookie.host_only or cookie.name.startswith("__Host-"):
+                        scheme = (
+                            "https"
+                            if (cookie.secure or cookie.name.startswith(("__Host-", "__Secure-")))
+                            else "http"
+                        )
+                        delete_params["url"] = f"{scheme}://{cookie.normalized_domain}{cookie.path}"
+                    else:
+                        delete_params["domain"] = cookie.domain
+                    send_cmd("Network.deleteCookies", delete_params)
                     any_cleared = True
                 except Exception as cookie_exc:
                     logger.debug(

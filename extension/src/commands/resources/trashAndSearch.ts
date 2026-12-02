@@ -48,9 +48,18 @@ export async function openResourceCommand(
     return unavailablePin();
   }
 
-  // Citations or explicit Markdown requests open the canonical Markdown note;
-  // PDF resources default to opening their preserved PDF in the interactive VS Code reader.
-  const preferMarkdown = openMarkdown || Boolean(researchCitation) || requestedLine !== undefined;
+  // Citations with an explicit PDF page open the preserved PDF directly in the
+  // interactive reader even when the indexed chunk also carries a Markdown line;
+  // research-brief pins, explicit Markdown requests, and non-PDF line citations
+  // open the canonical Markdown note.
+  const preferPdfPage =
+    isPdfResourceTarget(resource) &&
+    requestedPage !== undefined &&
+    !openMarkdown &&
+    !researchCitation;
+  const preferMarkdown =
+    !preferPdfPage &&
+    (openMarkdown || Boolean(researchCitation) || requestedLine !== undefined);
   const target = resolveResourceOpenTarget(resource, { openMarkdown: preferMarkdown });
   if (target.kind === 'unavailable') {
     if (researchCitation) return unavailablePin();
@@ -97,7 +106,7 @@ export async function openResourceCommand(
   }
   const startLine = line ? line - 1 : 0;
   const isPdfDocument = isPdfPreviewPath(targetUri.fsPath) || isPdfPreviewPath(targetUri.path);
-  if (isPdfDocument && !openMarkdown && line === undefined) {
+  if (isPdfDocument && !openMarkdown && (preferPdfPage || line === undefined)) {
     try {
       if (requestedPage !== undefined) {
         PdfStudyEditorProvider.requestOpenAtPage(targetUri, requestedPage);
