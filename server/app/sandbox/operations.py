@@ -156,14 +156,14 @@ def write_text(path: Path, content: str, *, encoding: str = "utf-8") -> None:
                 raise PermissionError(f"Refusing to write through symlink path: {path}") from exc
             raise
         try:
-            handle = os.fdopen(fd, "w", encoding=encoding)
+            handle = os.fdopen(fd, "w", encoding=encoding, newline="")
         except BaseException:
             os.close(fd)
             raise
         with handle:
             handle.write(content)
         return
-    with open(target, "w", encoding=encoding) as handle:
+    with open(target, "w", encoding=encoding, newline="") as handle:
         handle.write(content)
 
 

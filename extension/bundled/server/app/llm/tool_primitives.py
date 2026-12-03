@@ -798,7 +798,11 @@ async def _handle_library_write(context: ToolContext, args: dict[str, Any]) -> d
             current_content = _read_file_nofollow(target)
         except OSError as exc:
             return {"ok": False, "error": "symlink_not_allowed", "detail": str(exc)}
-        occurrences = current_content.count(old_text)
+        # The composer sends LF text even when the learner's file uses CRLF.
+        # Match across either line ending and keep untouched bytes intact.
+        normalized_old = old_text.replace("\r\n", "\n")
+        pattern = re.compile(r"\r?\n".join(re.escape(line) for line in normalized_old.split("\n")))
+        occurrences = sum(1 for _ in pattern.finditer(current_content))
         if occurrences == 0:
             return {
                 "ok": False,
@@ -812,11 +816,15 @@ async def _handle_library_write(context: ToolContext, args: dict[str, Any]) -> d
                 "error": "ambiguous_edit",
                 "detail": f"old_text matched {occurrences} times in {relative}; provide more context or set replace_all=true.",
             }
-        updated_content = (
-            current_content.replace(old_text, new_text)
-            if replace_all
-            else current_content.replace(old_text, new_text, 1)
-        )
+        file_eol = re.search(r"\r?\n", current_content)
+        default_eol = file_eol.group() if file_eol else "\n"
+
+        def replacement(match: re.Match[str]) -> str:
+            matched_eol = re.search(r"\r?\n", match.group())
+            eol = matched_eol.group() if matched_eol else default_eol
+            return new_text.replace("\r\n", "\n").replace("\n", eol)
+
+        updated_content = pattern.sub(replacement, current_content, count=0 if replace_all else 1)
         try:
             sandbox_service.write(
                 context.workspace_id,
@@ -1770,6 +1778,12 @@ def _validate_library_exec_command(
 
 
 async def _handle_library_exec(context: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
+    extra = context.extra if isinstance(context.extra, dict) else {}
+    raw_cancel = extra.get("_stream_cancel_event") or extra.get("stream_cancel_event")
+    cancel_event = raw_cancel if isinstance(raw_cancel, asyncio.Event) else None
+    if cancel_event is not None and cancel_event.is_set():
+        raise asyncio.CancelledError
+
     if not _library_mutation_allowed_in_agent_turn(context, "exec"):
         return {
             "ok": False,
@@ -1837,12 +1851,6 @@ async def _handle_library_exec(context: ToolContext, args: dict[str, Any]) -> di
                 "without one only a bare echo runs."
             ),
         }
-    extra = context.extra if isinstance(context.extra, dict) else {}
-    raw_cancel = extra.get("_stream_cancel_event") or extra.get("stream_cancel_event")
-    cancel_event = raw_cancel if isinstance(raw_cancel, asyncio.Event) else None
-    if cancel_event is not None and cancel_event.is_set():
-        raise asyncio.CancelledError
-
     proc = await asyncio.create_subprocess_exec(
         *argv,
         cwd=str(library_root),

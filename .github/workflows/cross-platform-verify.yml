@@ -81,6 +81,11 @@ jobs:
           test -z "$(git status --porcelain -- extension/bundled/server)"
       - run: npm run build
       - run: npm run test:extension
+      - name: Install and verify the kernel sandbox for workbench scenarios
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bubblewrap
+          bwrap --ro-bind / / -- true
       - run: npm run test:experience-sidecar
       - run: npx playwright install --with-deps chromium
       - run: npm run test:experience-matrix

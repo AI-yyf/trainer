@@ -745,6 +745,13 @@ class _PdfWorkerClient:
         cmd, cwd = resolve_pdf_worker_command()
         env = dict(os.environ)
         if cwd is not None:
+            # CPython's Windows venv redirector spawns another process. Start
+            # the interpreter directly so terminate/timeout owns the worker,
+            # while the launcher hint keeps its venv packages importable.
+            base = getattr(sys, "_base_executable", None)
+            if os.name == "nt" and base and os.path.normcase(base) != os.path.normcase(sys.executable):
+                cmd[0] = base
+                env["__PYVENV_LAUNCHER__"] = sys.executable
             existing_pp = env.get("PYTHONPATH", "").strip()
             cwd_str = str(cwd)
             if not existing_pp:

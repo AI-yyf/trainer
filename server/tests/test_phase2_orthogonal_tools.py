@@ -793,6 +793,20 @@ async def test_sandbox_operation_log_never_replays_stale_after_edit_delete_or_ex
     assert second_refresh.get("replayed") is not True
 
 
+@pytest.mark.asyncio
+async def test_edit_matches_composer_lines_and_preserves_existing_crlf(tmp_path: Path) -> None:
+    _runtime, ctx, _project_root, library_root = _setup_ctx(tmp_path)
+    ctx.extra = {"library_sandbox_work": True}
+    target = library_root / "note.md"
+    target.write_bytes(b"top\r\nfirst\r\nsecond\r\ntail\r\n")
+    result = await build_default_tool_registry().invoke(
+        ctx, "library_write",
+        {"action": "edit", "path": "note.md", "old_text": "first\nsecond", "new_text": "one\ntwo"},
+    )
+    assert result["ok"], result
+    assert target.read_bytes() == b"top\r\none\r\ntwo\r\ntail\r\n"
+
+
 def test_library_exec_blocks_quoted_tilde_env_and_inline_delete_escapes(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

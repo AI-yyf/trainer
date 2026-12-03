@@ -13,7 +13,6 @@ import json
 import logging
 import os
 import re
-import sqlite3
 import urllib.parse
 import xml.etree.ElementTree as ET
 from collections.abc import Mapping
@@ -25,7 +24,7 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
-from ..db.sqlite import open_sqlite_connection
+from ..db.sqlite import managed_sqlite_connection
 from ..network_fetch import (
     ControlledFetchError,
     ControlledFetchResponse,
@@ -1349,17 +1348,12 @@ class WebResearchService:
         self._refs_by_workspace: dict[str, list[BackgroundReference]] = {}
         if self.database_path is not None:
             self.database_path.parent.mkdir(parents=True, exist_ok=True)
-            with self._connect() as conn:
+            with managed_sqlite_connection(self.database_path) as conn:
                 conn.executescript(_BACKGROUND_SCHEMA)
-                conn.commit()
 
     @property
     def network_enabled(self) -> bool:
         return self._web_search.network_enabled
-
-    def _connect(self) -> sqlite3.Connection:
-        assert self.database_path is not None
-        return open_sqlite_connection(self.database_path)
 
     def _workspace_refs(self, workspace_id: str) -> list[BackgroundReference]:
         key = workspace_id.strip() or "default"
@@ -1367,7 +1361,7 @@ class WebResearchService:
             return self._refs_by_workspace[key]
         refs: list[BackgroundReference] = []
         if self.database_path is not None:
-            with self._connect() as conn:
+            with managed_sqlite_connection(self.database_path) as conn:
                 rows = conn.execute(
                     """
                     SELECT id, workspace_id, focus_area, source, content,
@@ -1398,7 +1392,7 @@ class WebResearchService:
     def _persist_ref(self, ref: BackgroundReference, reference_key: str) -> None:
         if self.database_path is None:
             return
-        with self._connect() as conn:
+        with managed_sqlite_connection(self.database_path) as conn:
             conn.execute(
                 """
                 INSERT INTO background_references (
@@ -1424,7 +1418,6 @@ class WebResearchService:
                     ref.created_at.isoformat(),
                 ),
             )
-            conn.commit()
 
     def record_background_reference(
         self,

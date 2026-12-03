@@ -833,6 +833,19 @@ async def test_library_exec_blocks_all_obfuscated_p0_4_bypasses_and_honors_cance
     cancel_ev = asyncio.Event()
     ctx.extra["_stream_cancel_event"] = cancel_ev
 
+    # Pre-cancel always wins. A host without a kernel sandbox must refuse a
+    # new interpreter immediately, so there is no running process to interrupt.
+    command = {"command": "python3 -c \"import time; time.sleep(20)\"", "timeout_seconds": 20}
+    cancel_ev.set()
+    with pytest.raises(asyncio.CancelledError):
+        await reg.invoke(ctx, "library_exec", command)
+    cancel_ev.clear()
+    from app.llm.tool_primitives import _linux_bwrap_bin, _macos_sandbox_exec_usable
+    if not (_macos_sandbox_exec_usable() or _linux_bwrap_bin()):
+        refused = await reg.invoke(ctx, "library_exec", command)
+        assert refused["error"] == "sandbox_unavailable"
+        return
+
     async def _trigger_cancel() -> None:
         await asyncio.sleep(0.15)
         cancel_ev.set()
@@ -840,11 +853,7 @@ async def test_library_exec_blocks_all_obfuscated_p0_4_bypasses_and_honors_cance
     t0 = time.monotonic()
     cancel_task = asyncio.create_task(_trigger_cancel())
     with pytest.raises(asyncio.CancelledError):
-        await reg.invoke(
-            ctx,
-            "library_exec",
-            {"command": "python3 -c \"import time; time.sleep(20)\"", "timeout_seconds": 20},
-        )
+        await reg.invoke(ctx, "library_exec", command)
     await cancel_task
     assert (time.monotonic() - t0) < 3.0
 
