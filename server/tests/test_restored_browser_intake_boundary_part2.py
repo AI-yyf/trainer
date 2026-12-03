@@ -18,6 +18,7 @@ import base64
 import json
 from pathlib import Path
 
+import pytest
 from fastapi.testclient import TestClient
 
 from app.main import create_app
@@ -82,7 +83,8 @@ def test_pdf_capture_rejects_non_pdf_payloads(tmp_path, monkeypatch) -> None:
     assert response.json()["detail"]["code"] == "not_a_pdf"
 
 
-def test_github_repo_capture_records_repo_url_and_reads_readme(tmp_path, monkeypatch) -> None:
+@pytest.mark.parametrize("rate_limited", [False, True])
+def test_github_repo_capture_records_repo_url_and_reads_readme(tmp_path, monkeypatch, rate_limited) -> None:
     workspace_id = "workspace-capture-github"
     repo_url = "https://github.com/example-org/session-tools"
     readme = "# Session Tools\n\nRotate signing keys before the deploy window.\n"
@@ -99,6 +101,12 @@ def test_github_repo_capture_records_repo_url_and_reads_readme(tmp_path, monkeyp
     def fake_fetch(url: str, **kwargs):
         headers = kwargs.get("headers") or {}
         fetched.append((url, headers.get("Accept")))
+        if rate_limited:
+            if url.startswith("https://api.github.com/"):
+                raise ControlledFetchError("http_status", "URL request returned HTTP 403.")
+            if url == "https://raw.githubusercontent.com/example-org/session-tools/HEAD/README":
+                return _readonly_response(readme.encode(), url, "text/plain")
+            raise ControlledFetchError("http_status", "URL request returned HTTP 404.")
         return _readonly_response(readme_api_payload, url, "application/json")
 
     monkeypatch.setattr("app.resources.capture.fetch_url", fake_fetch)
@@ -117,9 +125,11 @@ def test_github_repo_capture_records_repo_url_and_reads_readme(tmp_path, monkeyp
 
         assert response.status_code == 200, response.text
         payload = response.json()
-        assert fetched == [
-            ("https://api.github.com/repos/example-org/session-tools/readme", "application/vnd.github+json")
-        ]
+        assert fetched[0] == ("https://api.github.com/repos/example-org/session-tools/readme", "application/vnd.github+json")
+        if rate_limited:
+            assert fetched[-1][0] == "https://raw.githubusercontent.com/example-org/session-tools/HEAD/README"
+        else:
+            assert len(fetched) == 1
         assert payload["name"] == "example-org/session-tools"
         assert payload["kind"] == "markdown"
         assert payload["index_status"] == "indexed"

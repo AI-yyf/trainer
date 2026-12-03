@@ -660,7 +660,7 @@ def _fetch_github_readme_raw(owner: str, name: str) -> tuple[str, str] | None:
     default branch, so one ref covers every normal repository. The filename
     probes keep the fallback honest for README variants.
     """
-    for filename in ("README.md", "README.mdx", "README.rst", "README.txt"):
+    for filename in ("README.md", "README", "README.mdx", "README.rst", "README.txt"):
         url = f"https://raw.githubusercontent.com/{owner}/{name}/HEAD/{filename}"
         try:
             response = _fetch(url, timeout_seconds=8)
