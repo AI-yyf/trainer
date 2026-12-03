@@ -9,10 +9,10 @@ export const driverSecretDiagnosticRedactions = Object.freeze([
 ]);
 
 export function resolveOwnedSidecarPackage({ profileDir, extensionsDir, extensionPath, target, expectedIdentity }) {
-  const profile = fs.realpathSync(profileDir);
-  const root = fs.realpathSync(path.dirname(profileDir));
-  const extensions = fs.realpathSync(extensionsDir);
-  const installed = fs.realpathSync(extensionPath);
+  const profile = fs.realpathSync.native(profileDir);
+  const root = fs.realpathSync.native(path.dirname(profileDir));
+  const extensions = fs.realpathSync.native(extensionsDir);
+  const installed = fs.realpathSync.native(extensionPath);
   const inside = (base, candidate) => {
     const relative = path.relative(base, candidate);
     return relative !== "" && !path.isAbsolute(relative) && relative !== ".." && !relative.startsWith(".." + path.sep);
@@ -21,12 +21,12 @@ export function resolveOwnedSidecarPackage({ profileDir, extensionsDir, extensio
       !inside(root, profile) || !inside(root, extensions) || !inside(extensions, installed)) {
     throw new Error("The sidecar client is outside the driver-owned installed profile.");
   }
-  const moduleFile = fs.realpathSync(path.join(installed, "dist/extension/src/core/httpClient.js"));
-  const executable = fs.realpathSync(path.join(installed, "bundled/bin", target, "trainer-sidecar.exe"));
+  const moduleFile = fs.realpathSync.native(path.join(installed, "dist/extension/src/core/httpClient.js"));
+  const executable = fs.realpathSync.native(path.join(installed, "bundled/bin", target, "trainer-sidecar.exe"));
   if (!inside(installed, moduleFile) || !inside(installed, executable)) {
     throw new Error("The installed sidecar module or executable escapes its owned package.");
   }
-  const manifestPath = fs.realpathSync(path.join(installed, "package.json"));
+  const manifestPath = fs.realpathSync.native(path.join(installed, "package.json"));
   if (!inside(installed, manifestPath)) throw new Error("The installed sidecar manifest escapes its owned package.");
   const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
   if (!expectedIdentity || manifest.publisher !== expectedIdentity.publisher ||
@@ -146,7 +146,7 @@ export function observeOwnedSidecarSpawn(childProcess, { executable, profileRoot
   function wrapper(...args) {
     const child = Reflect.apply(original, this, args);
     let canonical;
-    try { canonical = fs.realpathSync(args[0]); } catch { return child; }
+    try { canonical = fs.realpathSync.native(args[0]); } catch { return child; }
     if (canonical.toLowerCase() !== executable.toLowerCase()) return child;
     const argv = args[1];
     const options = args[2] ?? {};
@@ -156,9 +156,10 @@ export function observeOwnedSidecarSpawn(childProcess, { executable, profileRoot
     let dataDirInsideOwnedProfile = null;
     let dataDirInsideOwnedInvocation = null;
     try {
-      const dataDir = fs.realpathSync(env.TRAINER_DATA_DIR);
+      const dataDir = fs.realpathSync.native(env.TRAINER_DATA_DIR);
       const inside = (base) => {
-        const relative = path.relative(base, dataDir);
+        // Windows can report the same temporary root in DOS 8.3 or long form.
+        const relative = path.relative(fs.realpathSync.native(base), dataDir);
         return relative === "" || (!path.isAbsolute(relative) && relative !== ".." && !relative.startsWith(".." + path.sep));
       };
       dataDirInsideOwnedProfile = inside(profileRoot);

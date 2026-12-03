@@ -676,8 +676,8 @@ writeProgress();
         } });
         restoreSidecarSpawnObserver = observeOwnedSidecarSpawn(childProcess, {
           executable: windowsSidecarScope.executable,
-          profileRoot: fs.realpathSync(smokeUserDataDir),
-          invocationRoot: fs.realpathSync(path.dirname(smokeUserDataDir)),
+          profileRoot: smokeUserDataDir,
+          invocationRoot: path.dirname(smokeUserDataDir),
           onFact: (fact) => {
             if (fact.event === "spawn") windowsOwnedLaunches.set(fact.pid, fact);
             else if (fact.event === "exit") windowsOwnedLaunches.delete(fact.pid);
@@ -3201,7 +3201,7 @@ function sidecarAuthHeaders() {
 }
 
 function resolveOwnedCachedSidecarClient(cache, moduleFile) {
-  const canonical = (filename) => fs.realpathSync(filename).replaceAll("\\", "/").toLowerCase();
+  const canonical = (filename) => fs.realpathSync.native(filename).replaceAll("\\", "/").toLowerCase();
   const expected = canonical(moduleFile);
   const matches = Object.entries(cache).filter(([filename, entry]) => {
     if (path.basename(filename).toLowerCase() !== "httpclient.js") return false;
@@ -3247,8 +3247,8 @@ function requestThroughOwnedWindowsClient(method, port, requestPath, body, timeo
     return current;
   });
   stage("canonical-cwd", () => {
-    const cwd = fs.realpathSync(observed.cwd).replaceAll("\\", "/").toLowerCase();
-    const expected = fs.realpathSync(path.dirname(windowsSidecarScope.executable)).replaceAll("\\", "/").toLowerCase();
+    const cwd = fs.realpathSync.native(observed.cwd).replaceAll("\\", "/").toLowerCase();
+    const expected = fs.realpathSync.native(path.dirname(windowsSidecarScope.executable)).replaceAll("\\", "/").toLowerCase();
     if (cwd !== expected) throw new Error("Owned spawn directory differs from its installed binary directory.");
   });
   const rawMetadata = stage("cim-query", () => {
@@ -3264,10 +3264,10 @@ function requestThroughOwnedWindowsClient(method, port, requestPath, body, timeo
     });
   });
   const metadata = stage("cim-json", () => JSON.parse(rawMetadata.trim().replace(/^\uFEFF/, "")));
-  metadata.canonicalExecutable = stage("cim-executable", () => fs.realpathSync(metadata.executable));
+  metadata.canonicalExecutable = stage("cim-executable", () => fs.realpathSync.native(metadata.executable));
   metadata.canonicalCommandExecutable = stage("cim-command", () => {
     const command = /^\s*(?:"([^"]+)"|(\S+))/.exec(metadata.commandLine);
-    return fs.realpathSync(command && (command[1] || command[2]));
+    return fs.realpathSync.native(command && (command[1] || command[2]));
   });
   const launch = stage("identity-fields", () => validateOwnedWindowsSidecar(metadata, {
     pid: sidecar.pid, parentPid: process.pid, port, executable: windowsSidecarScope.executable,
