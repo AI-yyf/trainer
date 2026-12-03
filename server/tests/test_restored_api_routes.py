@@ -191,7 +191,7 @@ class TrainingEndpointIntegrationTests(unittest.TestCase):
         theory_drill = self._runtime().memory_service.snapshot(workspace_id).theory_drill
         self.assertIsNotNone(theory_drill)
         assert theory_drill is not None
-        question = theory_drill.questions[0]
+        question = next(q for q in theory_drill.questions if q.grading_mode == "reference")
 
         stale_drill = self.client.post(
             "/training/theory-drill/answer",
@@ -267,6 +267,23 @@ class TrainingEndpointIntegrationTests(unittest.TestCase):
                 })
                 self.assertEqual(response.status_code, 200, response.text)
                 self.assertEqual(response.json()["correct"], expected)
+
+    def test_open_explanation_and_legacy_rubric_do_not_create_a_grade(self) -> None:
+        workspace_id = f"{self.workspace_id}-theory-feedback"
+        structured = self._runtime().memory_service.structured_for_workspace(workspace_id)
+        for key in ("Give the smallest grounded explanation and one concrete proof.", "给出最小、贴着真实边界的解释，再补一个具体证据。"):
+            question = TheoryDrillQuestion(id="why", prompt="Explain when this dependency belongs.", answer=key)
+            self.assertEqual(question.grading_mode, "coach_review")
+            self.assertEqual(question.answer, "")
+            structured._theory_drill = TheoryDrillSnapshot(id="open", questions=[question])
+            for answer in (key, "The consumer asks for a dependency at the route boundary."):
+                response = self.client.post("/training/theory-drill/answer", json={
+                    "workspace_id": workspace_id, "theory_drill_id": "open", "question_id": "why",
+                    "learner_answer": answer,
+                })
+                self.assertEqual(response.status_code, 200, response.text)
+                self.assertIsNone(response.json()["correct"])
+                self.assertIsNone(response.json()["recall_evidence"])
 
     def test_theory_question_without_answer_key_requests_refresh(self) -> None:
         """E3b: A present-but-ungradeable theory question cannot report a result."""

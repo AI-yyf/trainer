@@ -139,6 +139,18 @@ class TheoryDrillQuestion(BaseModel):
     knowledge_type: str = ""
     question_style: str = ""
 
+    grading_mode: Literal["reference", "coach_review"] = "reference"
+
+    @model_validator(mode="after")
+    def recognize_legacy_answer_instruction(self) -> TheoryDrillQuestion:
+        if self.answer.strip() in {
+            "Give the smallest grounded explanation and one concrete proof.",
+            "给出最小、贴着真实边界的解释，再补一个具体证据。",
+        }:
+            self.grading_mode = "coach_review"
+            self.answer = ""
+        return self
+
 
 class TheoryDrillSnapshot(BaseModel):
     id: str

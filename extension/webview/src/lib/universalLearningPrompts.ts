@@ -137,8 +137,16 @@ export type TrainingFeedbackPromptInput = {
   question?: string;
   learnerAnswer?: string;
   phase: "answer" | "reflection" | "evidence";
+  assessment?: "matched" | "retry" | "open";
   evidenceItems?: string[];
 };
+
+export function trainingAnswerAssessment(result: unknown): TrainingFeedbackPromptInput["assessment"] {
+  if (!result || typeof result !== "object") return undefined;
+  if ("grading_mode" in result && result.grading_mode === "coach_review") return "open";
+  if (!("correct" in result) || typeof result.correct !== "boolean") return undefined;
+  return result.correct ? "matched" : "retry";
+}
 
 /**
  * Keep deterministic card bookkeeping separate from model feedback, while
@@ -171,6 +179,14 @@ export function buildTrainingFeedbackPrompt(
   }
   if (input.learnerAnswer?.trim()) {
     sections.push(copy("我的提交：{a}").replace("{a}", input.learnerAnswer.trim()));
+  }
+  if (input.assessment) {
+    const feedback = {
+      matched: "本次作答与参考答案相符。指出回答中用对的一点。",
+      retry: "本次作答与参考答案尚未匹配。检查我的推理，指出最值得再想一步的地方。",
+      open: "这是一道开放题。结合我的解释和题目给出具体反馈；如果缺少关键信息，问我一个问题。",
+    };
+    sections.push(copy(feedback[input.assessment]));
   }
   const evidenceItems = input.evidenceItems?.filter((item) => item.trim()).slice(0, 4) ?? [];
   if (evidenceItems.length > 0) {

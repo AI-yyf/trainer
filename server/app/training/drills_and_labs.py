@@ -618,15 +618,19 @@ class DrillsAndLabsCoordinator:
         dependency_keys = list(structured._dependency_skill_maps.keys())
         for dependency_key, skill_map in structured._dependency_skill_maps.items():
             for index, item in enumerate(skill_map.items[:6]):
+                # A saved project scenario can be recalled against an actual
+                # reference. Explanations of API behavior need coach feedback.
+                reference = item.scenario.strip() if item.layer == "scenario" else ""
+                prompt = item.verification_method or item.label
+                if reference:
+                    name = skill_map.dependency_name or dependency_key
+                    prompt = t(f"What example did we record for {name}?", f"我们为 {name} 记录过什么使用场景？")
                 questions.append(
                     TheoryDrillQuestion(
                         id=f"theory-{dependency_key}-{item.layer}-{index}",
-                        prompt=f"{item.label}: {item.verification_method or skill_map.priority_summary}",
-                        choices=[],
-                        answer=t(
-                            "Give the smallest grounded explanation and one concrete proof.",
-                            "给出最小、贴着真实边界的解释，再补一个具体证据。",
-                        ),
+                        prompt=prompt,
+                        grading_mode="reference" if reference else "coach_review",
+                        answer=reference,
                         explanation=skill_map.priority_summary,
                         dependency_key=dependency_key,
                         dependency_layer=item.layer,

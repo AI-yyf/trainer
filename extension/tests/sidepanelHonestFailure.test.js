@@ -25,6 +25,7 @@ const WAIT_MS = 2000;
 const TRAINING_LANES = new Map([
   ['trainer.training.attempt.start', '/training/attempt/start'],
   ['trainer.training.flashcardAnswer', '/training/flashcard/answer'],
+  ['trainer.training.theoryDrillAnswer', '/training/theory-drill/answer'],
   ['trainer.training.practiceReturn', '/training/practice-return'],
   ['trainer.training.return', '/training/practice-return'],
   ['trainer.training.generateCard', '/training/generate-card'],
@@ -575,4 +576,14 @@ test('side panel settings/saveCoach updates /browser/chat/user/profile and fails
   });
   const errReply = await errStatus;
   assert.match(errReply.payload.message, /profile|Failed/i);
+});
+
+test('coach feedback distinguishes graded and open answers from unconfirmed submissions', async () => {
+  const { trainingAnswerAssessment, buildTrainingFeedbackPrompt } = await loadOnce('src/lib/universalLearningPrompts.ts');
+  assert.equal(trainingAnswerAssessment({ correct: false }), 'retry');
+  assert.equal(trainingAnswerAssessment({ correct: true }), 'matched');
+  assert.equal(trainingAnswerAssessment({ ok: true }), undefined);
+  const assessment = trainingAnswerAssessment({ grading_mode: 'coach_review', correct: null });
+  assert.equal(assessment, 'open');
+  assert.match(buildTrainingFeedbackPrompt('zh-CN', { phase: 'answer', assessment }), /开放题/);
 });

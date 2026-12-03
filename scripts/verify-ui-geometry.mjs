@@ -28,10 +28,9 @@
  *   node scripts/verify-ui-geometry.mjs --keep-shots   # write failures to .tmp/
  */
 
-import { spawn, spawnSync } from "node:child_process";
-import { createServer } from "node:net";
+import { spawnSync } from "node:child_process";
+import { createRequire } from "node:module";
 import fs from "node:fs";
-import net from "node:net";
 import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
@@ -100,101 +99,14 @@ function buildPreviewBundle() {
   }
 }
 
-/** Children we spawned, so nothing survives us — including on a signal. */
-const spawned = new Set();
-
-function track(child) {
-  spawned.add(child);
-  child.once("exit", () => spawned.delete(child));
-  return child;
-}
-
-function killTree(child, signal) {
-  if (!child?.pid) return;
-  try {
-    // Negative pid targets the process group: `vite preview` spawns workers
-    // and `python run_sidecar.py` may too, so killing only the direct child
-    // leaked servers that kept burning CPU for the rest of the session.
-    process.kill(-child.pid, signal);
-  } catch {
-    try {
-      child.kill(signal);
-    } catch {
-      /* already gone */
-    }
-  }
-}
-
-function killAll(signal = "SIGKILL") {
-  for (const child of spawned) killTree(child, signal);
-  spawned.clear();
-}
-
-for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) {
-  process.on(signal, () => {
-    killAll("SIGKILL");
-    process.exit(1);
-  });
-}
-process.on("exit", () => killAll("SIGKILL"));
-
-async function startServer() {
-  // A crashed or interrupted run can leave the preview server holding the port,
-  // which made the next run die on --strictPort instead of reporting anything.
-  const freePort = () =>
-    new Promise((resolve, reject) => {
-      const probe = createServer();
-      probe.on("error", reject);
-      probe.listen(0, HOST, () => {
-        const { port } = probe.address();
-        probe.close(() => resolve(port));
-      });
-    });
-
-  let port = PORT;
-  for (let attempt = 0; attempt < 3; attempt += 1) {
-    const child = track(
-      spawn(
-        process.execPath,
-        [viteBin("vite"), "preview", "--port", String(port), "--host", HOST, "--strictPort"],
-        // Its own process group, so killTree(-pid) reaches vite's workers.
-        { cwd: webviewRoot, stdio: ["ignore", "pipe", "pipe"], detached: true },
-      ),
-    );
-    const started = await new Promise((resolve) => {
-      const timer = setTimeout(() => resolve(false), 30000);
-      child.stdout.on("data", (chunk) => {
-        if (String(chunk).includes(`:${port}`) || String(chunk).includes(` ${port} `)) {
-          clearTimeout(timer);
-          resolve(true);
-        }
-      });
-      child.on("exit", () => {
-        clearTimeout(timer);
-        resolve(false);
-      });
-    });
-    if (started) {
-      if (port !== PORT) {
-        console.log(`[verify-ui-geometry] port ${PORT} busy, using ${port}`);
-      }
-      return child;
-    }
-    killTree(child, "SIGKILL");
-    port = await freePort();
-  }
-  throw new Error(`preview server could not start on ${HOST}:${PORT}`);
-}
-
 async function main() {
   buildPreviewBundle();
+  const { preview } = createRequire(path.join(webviewRoot, "package.json"))("vite");
+  const server = await preview({ root: webviewRoot, preview: { host: HOST, port: PORT } });
+  const address = server.httpServer.address();
+  if (!address || typeof address === "string") throw new Error("Vite did not bind a TCP port.");
+  const base = `http://${HOST}:${address.port}/vscode-preview.html`;
   const browser = await chromium.launch();
-  const server = await startServer();
-  const stopServer = () => killAll("SIGKILL");
-  const serverPort = Number(
-    (server.spawnargs ?? []).find((arg) => /^\d+$/.test(arg) && Number(arg) !== 0) ?? PORT,
-  );
-  const base = `http://${HOST}:${serverPort}/vscode-preview.html`;
   const context = await browser.newContext({
     viewport: { width: 420, height: 900 },
     deviceScaleFactor: 1,
@@ -900,7 +812,7 @@ async function main() {
   }
 
   await browser.close();
-  stopServer();
+  await server.close();
 
   console.log("\n[verify-ui-geometry]");
   console.log(notes.join("\n"));

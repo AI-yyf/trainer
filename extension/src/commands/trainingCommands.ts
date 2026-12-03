@@ -1784,6 +1784,7 @@ export async function trainingFlashcardAnswerCommand(
   const p = payload as {
     cardId?: string;
     learnerAnswer?: string;
+    assistanceLevel?: string;
     answer?: string;
     selectedOptionIndex?: number;
     selectedOptionIndices?: number[];
@@ -1800,6 +1801,7 @@ export async function trainingFlashcardAnswerCommand(
     const requestBody: Record<string, unknown> = {
       workspace_id: workspaceId,
       card_id: p?.cardId ?? '',
+      ...(p?.assistanceLevel && { assistance_level: normalizeAssistanceLevel(p.assistanceLevel) }),
       learner_answer: learnerAnswer,
       selected_option_index: p?.selectedOptionIndex ?? null,
     };
@@ -1840,6 +1842,7 @@ export async function trainingTheoryDrillAnswerCommand(
     theoryDrillId?: string;
     questionId?: string;
     learnerAnswer?: string;
+    assistanceLevel?: string;
     answer?: string;
     selectedOptionIndex?: number;
   } | undefined;
@@ -1856,6 +1859,7 @@ export async function trainingTheoryDrillAnswerCommand(
       {
         workspace_id: workspaceId,
         theory_drill_id: p?.theoryDrillId ?? '',
+        ...(p?.assistanceLevel && { assistance_level: normalizeAssistanceLevel(p.assistanceLevel) }),
         question_id: p?.questionId ?? '',
         learner_answer: learnerAnswer,
         selected_option_index: p?.selectedOptionIndex ?? null,

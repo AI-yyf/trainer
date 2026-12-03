@@ -91,6 +91,8 @@ jobs:
       - run: npm run test:experience-matrix
       - run: npm run verify:ui-geometry
       - run: npm run verify:webview-recovery --prefix extension
+        env:
+          TRAINER_RECOVERY_BROWSER_CHANNEL: chromium
       - run: npm run test:standalone-browser-e2e
       - run: npm run test:browser-capture-e2e
         env:

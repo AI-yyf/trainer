@@ -64,6 +64,7 @@ from ..domains.stream_ops import (
     stream_status_event,
 )
 from ..domains.training import (
+    effective_response_language,
     routing_changed,
     select_active_training_card,
     trusted_training_card_request_from_api,
@@ -742,6 +743,14 @@ def _register_training_drill_and_artifact_routes(
                 status_code=409,
                 detail="This theory question is no longer current. Refresh Training to load the latest question.",
             )
+        language = effective_response_language(runtime, request.workspace_id)
+        if question.grading_mode == "coach_review":
+            if not request.learner_answer.strip():
+                raise HTTPException(status_code=422, detail="Enter an explanation before requesting feedback.")
+            return {
+                "ok": True, "grading_mode": "coach_review", "correct": None, "recall_evidence": None,
+                "detail": localized_text("This explanation is open for feedback.", "这是一道开放题，可以结合你的解释继续讨论。", language),
+            }
         if not question.answer.strip():
             raise HTTPException(
                 status_code=409,
@@ -749,9 +758,9 @@ def _register_training_drill_and_artifact_routes(
             )
         correct = theory_answer_matches(question, request.learner_answer)
         detail = (
-            "Theory drill answer is grounded enough to continue."
+            localized_text("Your answer matches the reference for this question.", "你的回答和这道题的参考答案相符。", language)
             if correct
-            else "Answer is still too thin; rebuild the explanation before widening scope."
+            else localized_text("Your answer did not match this question's reference.", "你的回答与这道题的参考答案暂未匹配。", language)
         )
         if correct:
             updated, _ = runtime.memory_service.apply_theory_drill_action(

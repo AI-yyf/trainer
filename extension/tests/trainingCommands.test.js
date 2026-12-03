@@ -1117,6 +1117,7 @@ test('trainingFlashcardAnswerCommand sends workspace_id to sidecar', async () =>
   const result = await trainingFlashcardAnswerCommand(context, {
     cardId: 'flash-123',
     learnerAnswer: 'ready',
+    assistanceLevel: 'light_hint',
     selectedOptionIndex: 2,
   });
 
@@ -1128,6 +1129,7 @@ test('trainingFlashcardAnswerCommand sends workspace_id to sidecar', async () =>
     workspace_id: 'F:\\trainer-training',
     card_id: 'flash-123',
     learner_answer: 'ready',
+    assistance_level: 'hint',
     selected_option_index: 2,
   });
 });
@@ -1220,6 +1222,7 @@ test('trainingTheoryDrillAnswerCommand sends the current learner answer to sidec
     questionId: 'question-123',
     learnerAnswer: 'The route owns the boundary.',
     selectedOptionIndex: 1,
+    assistanceLevel: 'demonstrated',
   });
 
   assert.equal(result.ok, true);
@@ -1229,6 +1232,7 @@ test('trainingTheoryDrillAnswerCommand sends the current learner answer to sidec
     question_id: 'question-123',
     learner_answer: 'The route owns the boundary.',
     selected_option_index: 1,
+    assistance_level: 'demonstrated',
   }]);
 });
 

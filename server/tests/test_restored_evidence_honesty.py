@@ -1906,7 +1906,7 @@ def test_theory_drill_answer_records_comprehension_not_delayed_recall(tmp_path) 
         )
         theory_drill = runtime.memory_service.snapshot(workspace).theory_drill
         assert theory_drill is not None
-        question = theory_drill.questions[0]
+        question = next(q for q in theory_drill.questions if q.grading_mode == "reference")
 
         response = client.post(
             "/training/theory-drill/answer",

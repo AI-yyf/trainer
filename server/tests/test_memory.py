@@ -195,7 +195,8 @@ class MemoryServiceTests(unittest.TestCase):
         self.assertTrue(any("\u4e00" <= ch <= "\u9fff" for ch in snapshot.flash_deck.title))
         self.assertTrue(any("\u4e00" <= ch <= "\u9fff" for ch in snapshot.theory_drill.title))
         self.assertTrue(any("\u4e00" <= ch <= "\u9fff" for ch in snapshot.dependency_skill_maps[0].priority_summary))
-        self.assertTrue(any("\u4e00" <= ch <= "\u9fff" for ch in snapshot.theory_drill.questions[0].answer))
+        saved_example = next(q for q in snapshot.theory_drill.questions if q.grading_mode == "reference")
+        self.assertEqual(saved_example.answer, snapshot.dependency_skill_maps[0].items[0].scenario)
         self.assertTrue(any("\u4e00" <= ch <= "\u9fff" for ch in snapshot.theory_drill.questions[0].prompt))
 
         localized_strings = [

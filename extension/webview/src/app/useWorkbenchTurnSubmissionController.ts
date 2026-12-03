@@ -50,6 +50,7 @@ import {
   buildGenericImageReviewPrompt,
   buildScratchPaperVerificationPrompt,
   buildTrainingFeedbackPrompt,
+  trainingAnswerAssessment,
   type TrainingFeedbackPromptInput,
 } from "../lib/universalLearningPrompts";
 import {
@@ -1563,8 +1564,9 @@ export function createWorkbenchSubmitHandler(ctx: WorkbenchCtxAfterE7) {
                   normalizeInlineComparisonText(choice) === normalizeInlineComparisonText(normalizedAnswer),
               )
             : -1;
+        let answerResult: unknown;
         try {
-          await requestTrainingPersistence(
+          answerResult = await requestTrainingPersistence(
             activeTheoryDrill?.id
               ? trainerCommands.trainingTheoryDrillAnswer
               : trainerCommands.trainingFlashcardAnswer,
@@ -1590,6 +1592,7 @@ export function createWorkbenchSubmitHandler(ctx: WorkbenchCtxAfterE7) {
         }
         sendTrainingFeedback({
           phase: "answer",
+          assessment: trainingAnswerAssessment(answerResult),
           cardTitle: visibleTrainingCardTitle ?? liveTrainingTitle,
           question: flashQuestion?.prompt ?? trainingFlashPrompt ?? trainingProblemStatement,
           learnerAnswer: normalizedAnswer,

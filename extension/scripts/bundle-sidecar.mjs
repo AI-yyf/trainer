@@ -26,11 +26,6 @@ function ensureExists(targetPath) {
   }
 }
 
-function resetDirectory(directoryPath) {
-  fs.rmSync(directoryPath, { recursive: true, force: true });
-  fs.mkdirSync(directoryPath, { recursive: true });
-}
-
 export function shouldSkipBundledSidecarPath(itemPath) {
   // Bundled sidecar paths may be authored with either separator depending on
   // the host that produced them; match the basename under both conventions.
@@ -151,18 +146,33 @@ export function createSidecarRuntimeSnapshot({ serverDir } = {}) {
   };
 }
 
-function copyEntry(sourcePath, targetPath) {
-  const stat = fs.statSync(sourcePath);
-  if (stat.isDirectory()) {
-    fs.cpSync(sourcePath, targetPath, {
-      recursive: true,
-      filter: (item) => !shouldSkipBundledSidecarPath(item),
-    });
-    return;
+// Keep live modules readable during builds. Replace changed files by rename,
+// then prune entries that no longer belong to the manifest.
+function mirrorChildren(directory, entries, stagingFile) {
+  const existing = fs.lstatSync(directory, { throwIfNoEntry: false });
+  if (existing && !existing.isDirectory()) fs.rmSync(directory, { force: true });
+  fs.mkdirSync(directory, { recursive: true });
+  const names = new Set();
+  for (const { source, target } of entries) {
+    names.add(path.basename(target));
+    const stat = fs.lstatSync(source);
+    if (stat.isDirectory()) {
+      const children = fs.readdirSync(source).filter(name => !shouldSkipBundledSidecarPath(name));
+      mirrorChildren(target, children.map(name => ({
+        source: path.join(source, name), target: path.join(target, name),
+      })), stagingFile);
+      continue;
+    }
+    if (!stat.isFile()) throw new Error(`Expected a regular sidecar source file: ${source}`);
+    const previous = fs.lstatSync(target, { throwIfNoEntry: false });
+    if (previous?.isFile() && fs.readFileSync(source).equals(fs.readFileSync(target))) continue;
+    fs.copyFileSync(source, stagingFile);
+    if (previous?.isDirectory()) fs.rmSync(target, { recursive: true, force: true });
+    fs.renameSync(stagingFile, target);
   }
-
-  fs.mkdirSync(path.dirname(targetPath), { recursive: true });
-  fs.copyFileSync(sourcePath, targetPath);
+  for (const name of fs.readdirSync(directory)) {
+    if (!names.has(name)) fs.rmSync(path.join(directory, name), { recursive: true, force: true });
+  }
 }
 
 export function bundleSidecar({
@@ -179,10 +189,11 @@ export function bundleSidecar({
     ensureExists(source);
   }
 
-  resetDirectory(targetServerDir);
-
-  for (const target of copyTargets) {
-    copyEntry(target.source, target.target);
+  const staging = fs.mkdtempSync(path.join(extensionDir, ".sidecar-sync-"));
+  try {
+    mirrorChildren(targetServerDir, copyTargets, path.join(staging, "replacement"));
+  } finally {
+    fs.rmSync(staging, { recursive: true, force: true });
   }
 
   return {

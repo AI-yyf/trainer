@@ -10,7 +10,13 @@ import pytest
 from fastapi.testclient import TestClient
 from provider_fixtures import seed_verified_capabilities
 
-from app.core.models import CapabilityFlags, ProviderConfig, TrainingCardCandidateSnapshot
+from app.core.models import (
+    CapabilityFlags,
+    ProviderConfig,
+    TheoryDrillQuestion,
+    TheoryDrillSnapshot,
+    TrainingCardCandidateSnapshot,
+)
 from app.llm.provider_service import ProviderService
 from app.main import create_app
 from tests.client_fixtures import make_app_settings
@@ -611,3 +617,19 @@ def test_a_paired_browser_cannot_relabel_the_workspace(tmp_path: Path) -> None:
         assert all(
             state.workspace_name == "Browser chat" for state in sessions
         ), [state.workspace_name for state in sessions]
+
+def test_paired_theory_answer_uses_the_paired_drill_and_returns_the_assessment(tmp_path: Path) -> None:
+    workspace = "theory-browser"
+    with build_client(tmp_path) as client:
+        token = _pair_browser(client, workspace)
+        memory = _runtime(client).memory_service.structured_for_workspace(workspace)
+        memory._theory_drill = TheoryDrillSnapshot(id="drill", questions=[
+            TheoryDrillQuestion(id="why", prompt="Explain the choice.", grading_mode="coach_review"),
+        ])
+        path = "/browser/chat/training/theory-drill/answer"
+        body = {"theory_drill_id": "drill", "question_id": "why", "learner_answer": "It avoids repeat work."}
+        assert client.post(path, json=body).status_code == 401
+        response = client.post(path, json={**body, "workspace_id": "different"}, headers={"Authorization": f"Bearer {token}"})
+        assert response.status_code == 200, response.text
+        assert response.json()["grading_mode"] == "coach_review"
+        assert response.json()["recall_evidence"] is None

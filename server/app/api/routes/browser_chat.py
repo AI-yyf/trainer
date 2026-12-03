@@ -127,6 +127,9 @@ _TRAINING_FIELDS: dict[str, tuple[str, ...]] = {
         "assistance_level",
         "assistanceLevel",
     ),
+    "/training/theory-drill/answer": (
+        "theory_drill_id", "question_id", "learner_answer", "selected_option_index", "assistance_level",
+    ),
     "/training/practice-return": (
         "card_id",
         "passed",
