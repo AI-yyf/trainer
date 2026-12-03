@@ -55,11 +55,15 @@ export class RemoteWorkspaceGateway implements WorkspaceGateway {
     }
     try {
       const parsed = vscode.Uri.parse(rawUri, true);
-      const matched = folders.find((folder) => {
+      const sorted = [...folders].sort((left, right) => right.uri.path.length - left.uri.path.length);
+      const matched = sorted.find((folder) => {
         if (parsed.scheme !== folder.uri.scheme || parsed.authority !== folder.uri.authority) {
           return false;
         }
-        const rel = path.posix.relative(folder.uri.path, parsed.path);
+        const rel = path.posix.relative(
+          normalizeUriPathForComparison(folder.uri.path),
+          normalizeUriPathForComparison(parsed.path),
+        );
         return !rel.startsWith('../') && rel !== '..' && !path.posix.isAbsolute(rel);
       });
       if (matched) {
@@ -254,13 +258,21 @@ export class RemoteWorkspaceGateway implements WorkspaceGateway {
       lastStatus = status;
       if (status.stdout_chunk) {
         hooks.onChunk?.({ stream: 'stdout', text: status.stdout_chunk });
-        stdoutOffset += status.stdout_chunk.length;
         stdout = (stdout + status.stdout_chunk).slice(-100_000);
+      }
+      if (typeof status.stdout_total === 'number' && Number.isFinite(status.stdout_total)) {
+        stdoutOffset = Math.max(stdoutOffset, Math.floor(status.stdout_total));
+      } else if (status.stdout_chunk) {
+        stdoutOffset += status.stdout_chunk.length;
       }
       if (status.stderr_chunk) {
         hooks.onChunk?.({ stream: 'stderr', text: status.stderr_chunk });
-        stderrOffset += status.stderr_chunk.length;
         stderr = (stderr + status.stderr_chunk).slice(-100_000);
+      }
+      if (typeof status.stderr_total === 'number' && Number.isFinite(status.stderr_total)) {
+        stderrOffset = Math.max(stderrOffset, Math.floor(status.stderr_total));
+      } else if (status.stderr_chunk) {
+        stderrOffset += status.stderr_chunk.length;
       }
       if (status.state !== 'running') {
         return {
@@ -322,36 +334,77 @@ export class RemoteWorkspaceGateway implements WorkspaceGateway {
       throw new Error('Remote companion workspace is unavailable.');
     }
     const companionPrimaryRoot = vscode.Uri.parse(capabilities.workspace_uri, true);
-    const primaryHostRoot = vscode.workspace.workspaceFolders?.[0]?.uri ?? hostRoot;
-    const companionRoot =
-      hostRoot.toString() === primaryHostRoot.toString()
-        ? companionPrimaryRoot
-        : companionPrimaryRoot.scheme === 'file'
-          ? vscode.Uri.file(hostRoot.path)
-          : hostRoot;
-    const translate = (value: string, from: vscode.Uri, to: vscode.Uri): string => {
+    const advertisedCompanionRoots = Array.isArray(capabilities.workspace_uris)
+      ? capabilities.workspace_uris
+          .filter((entry): entry is string => typeof entry === 'string' && entry.trim().length > 0)
+          .map((entry) => vscode.Uri.parse(entry, true))
+      : undefined;
+    const folders = vscode.workspace.workspaceFolders ?? [];
+    const primaryHostRoot = folders[0]?.uri ?? hostRoot;
+    const hostFolders = folders.length > 0 ? folders.map((folder) => folder.uri) : [hostRoot];
+    const folderPairs = hostFolders.map((folderUri, index) => {
+      if (advertisedCompanionRoots && advertisedCompanionRoots.length === hostFolders.length) {
+        return {
+          host: folderUri,
+          companion: advertisedCompanionRoots[index],
+        };
+      }
+      return {
+        host: folderUri,
+        companion:
+          folderUri.toString() === primaryHostRoot.toString()
+            ? companionPrimaryRoot
+            : deriveCompanionFolderUri(companionPrimaryRoot, folderUri),
+      };
+    });
+    const hostPairsBySpecificity = [...folderPairs].sort(
+      (left, right) => right.host.path.length - left.host.path.length,
+    );
+    const companionPairsBySpecificity = [...folderPairs].sort(
+      (left, right) => right.companion.path.length - left.companion.path.length,
+    );
+    const translateAcrossPairs = (
+      value: string,
+      pairs: Array<{ from: vscode.Uri; to: vscode.Uri }>,
+    ): string => {
       const uri = vscode.Uri.parse(value, true);
-      if (uri.scheme !== from.scheme || uri.authority !== from.authority) {
+      let hadCompatibleAuthority = false;
+      for (const { from, to } of pairs) {
+        if (uri.scheme !== from.scheme || uri.authority !== from.authority) {
+          continue;
+        }
+        hadCompatibleAuthority = true;
+        const relative = path.posix.relative(
+          normalizeUriPathForComparison(from.path),
+          normalizeUriPathForComparison(uri.path),
+        );
+        if (relative === '..' || relative.startsWith('../') || path.posix.isAbsolute(relative)) {
+          continue;
+        }
+        return vscode.Uri.joinPath(to, relative).toString(true);
+      }
+      if (!hadCompatibleAuthority) {
         throw new Error('Remote request URI belongs to a different workspace authority.');
       }
-      const relative = path.posix.relative(from.path, uri.path);
-      if (relative === '..' || relative.startsWith('../') || path.posix.isAbsolute(relative)) {
-        throw new Error('Remote request URI is outside the active workspace.');
-      }
-      return vscode.Uri.joinPath(to, relative).toString(true);
+      throw new Error('Remote request URI is outside the active workspace.');
     };
+    const toCompanion = (value: string): string =>
+      translateAcrossPairs(
+        value,
+        hostPairsBySpecificity.map((pair) => ({ from: pair.host, to: pair.companion })),
+      );
     const translateOptional = (value: string | undefined): string | undefined => {
       if (!value) return undefined;
       try {
-        return translate(value, hostRoot, companionRoot);
+        return toCompanion(value);
       } catch {
         return undefined;
       }
     };
     const outgoing = {
       ...request,
-      ...(request.uri ? { uri: translate(request.uri, hostRoot, companionRoot) } : {}),
-      ...(request.spec?.cwd ? { spec: { ...request.spec, cwd: translate(request.spec.cwd, hostRoot, companionRoot) } } : {}),
+      ...(request.uri ? { uri: toCompanion(request.uri) } : {}),
+      ...(request.spec?.cwd ? { spec: { ...request.spec, cwd: toCompanion(request.spec.cwd) } } : {}),
       ...(request.snapshot_options
         ? {
             snapshot_options: {
@@ -369,7 +422,11 @@ export class RemoteWorkspaceGateway implements WorkspaceGateway {
       { protocol_version: 2, ...outgoing },
     );
     const result = assertRemoteResponse(response);
-    const toHost = (uri: string) => translate(uri, companionRoot, hostRoot);
+    const toHost = (uri: string): string =>
+      translateAcrossPairs(
+        uri,
+        companionPairsBySpecificity.map((pair) => ({ from: pair.companion, to: pair.host })),
+      );
     return {
       ...result,
       ...(result.stat ? { stat: { ...result.stat, uri: toHost(result.stat.uri) } } : {}),
@@ -386,4 +443,34 @@ export class RemoteWorkspaceGateway implements WorkspaceGateway {
         : {}),
     };
   }
+}
+
+function deriveCompanionFolderUri(
+  companionPrimaryRoot: vscode.Uri,
+  hostFolderUri: vscode.Uri,
+): vscode.Uri {
+  if (companionPrimaryRoot.scheme !== 'file') {
+    return hostFolderUri;
+  }
+  const normalizedPath = hostFolderUri.path.startsWith('/')
+    ? hostFolderUri.path
+    : `/${hostFolderUri.path}`;
+  // Preserve remote URI path conventions independently of the local UI host OS
+  // (e.g. a Windows UI host connected to a Linux SSH workspace must produce
+  // `file:///srv/repo`, never a local-drive `file:///C:/srv/repo`).
+  if (typeof companionPrimaryRoot.with === 'function') {
+    return companionPrimaryRoot.with({ path: normalizedPath });
+  }
+  const encodedPath = normalizedPath
+    .split('/')
+    .map((segment, index) => (index === 1 && /^[A-Za-z]:$/.test(segment) ? segment : encodeURIComponent(segment)))
+    .join('/');
+  return vscode.Uri.parse(`file://${encodedPath}`, true);
+}
+
+function normalizeUriPathForComparison(uriPath: string): string {
+  if (/^\/[A-Za-z]:(?:\/|$)/.test(uriPath)) {
+    return `/${uriPath[1].toLowerCase()}${uriPath.slice(2)}`;
+  }
+  return uriPath;
 }

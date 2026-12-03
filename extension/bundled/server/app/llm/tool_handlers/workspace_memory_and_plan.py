@@ -291,6 +291,7 @@ async def _handle_fetch_web_page(context: ToolContext, args: dict[str, Any]) -> 
         max_chars = 6000
 
     from ...network_fetch import ControlledFetchError
+    from ...resources.browser_cookies import redact_sensitive_text, redact_url_secrets
     from ...resources.web_research import WebSearchClient
 
     client = WebSearchClient(network_enabled=True, timeout=15)
@@ -298,34 +299,22 @@ async def _handle_fetch_web_page(context: ToolContext, args: dict[str, Any]) -> 
     try:
         page = await asyncio.to_thread(fetch_fn, url, max_length=max_chars)
     except ControlledFetchError as exc:
-        try:
-            response = await asyncio.to_thread(
-                client._fetch_public_with_optional_proxy,
-                url,
-                headers={
-                    "User-Agent": client._user_agent,
-                    "Accept": "text/html,application/xhtml+xml,text/plain,application/json",
-                },
-            )
-            raw_text = response.body.decode("utf-8", errors="ignore")
-            content_type = response.headers.get("content-type", "text/html")
-            extracted = (
-                client._extract_text_from_html(raw_text, max_chars)
-                if "html" in content_type.lower() or "<html" in raw_text.lower()
-                else raw_text.strip()[:max_chars]
-            )
-            page = {
-                "final_url": response.final_url,
-                "fetched_at": response.fetched_at,
-                "content_type": content_type,
-                "content": extracted,
-            }
-        except Exception as inner_exc:
-            logger.debug("Suppressed exception in workspace_memory_and_plan: %s", inner_exc)
-            return {"ok": False, "error": exc.code, "detail": exc.detail, "url": url}
+        # Fail closed on every ControlledFetchError (especially SSRF / redirect /
+        # scheme / size / policy rejections) without retrying raw HTTP.
+        return {
+            "ok": False,
+            "error": exc.code,
+            "detail": redact_sensitive_text(exc.detail),
+            "url": redact_url_secrets(url),
+        }
     except Exception as exc:
         logger.debug("Suppressed exception in workspace_memory_and_plan: %s", exc)
-        return {"ok": False, "error": exc.__class__.__name__, "detail": str(exc), "url": url}
+        return {
+            "ok": False,
+            "error": exc.__class__.__name__,
+            "detail": redact_sensitive_text(str(exc)),
+            "url": redact_url_secrets(url),
+        }
 
     content = str(page.get("content") or "").strip()
     lines = len(content.splitlines()) if content else 0
@@ -2293,20 +2282,120 @@ def _serialize_personal_memory_item(item: Any) -> dict[str, Any] | None:
     return payload
 
 
+def _resolve_personal_memory_scope_policy(
+    context: ToolContext,
+) -> tuple[str, set[str]]:
+    """Resolve ``(memory_scope, allowed_project_scopes)`` matching ``coach_context.py``."""
+    runtime = context.runtime
+    ws_clean = str(context.workspace_id or "").strip()
+    allowed_project_scopes: set[str] = set()
+    if ws_clean:
+        allowed_project_scopes.add(f"project:{ws_clean}")
+        repo = getattr(runtime, "repository", None) if runtime is not None else None
+        resolve_ctx = getattr(repo, "resolve_context_id", None) if repo is not None else None
+        if callable(resolve_ctx):
+            try:
+                resolved_ctx = resolve_ctx(ws_clean)
+            except Exception:
+                resolved_ctx = None
+            if isinstance(resolved_ctx, str) and resolved_ctx.strip():
+                allowed_project_scopes.add(f"project:{resolved_ctx.strip()}")
+
+    raw_memory_scope = ""
+    extra = context.extra if isinstance(context.extra, dict) else {}
+    coach_defaults = extra.get("coach_defaults")
+    if isinstance(coach_defaults, dict):
+        raw_memory_scope = str(
+            coach_defaults.get("memory_scope") or coach_defaults.get("memoryScope") or ""
+        ).strip()
+    if not raw_memory_scope:
+        raw_memory_scope = str(
+            extra.get("memory_scope") or extra.get("memoryScope") or ""
+        ).strip()
+    if not raw_memory_scope and runtime is not None:
+        memory_svc = getattr(runtime, "memory_service", None)
+        resolve_fn = getattr(memory_svc, "resolve_memory_scope", None) if memory_svc is not None else None
+        if callable(resolve_fn):
+            try:
+                resolved = resolve_fn(ws_clean)
+                if isinstance(resolved, str) and resolved.strip():
+                    raw_memory_scope = resolved.strip()
+            except Exception:
+                raw_memory_scope = ""
+    return (raw_memory_scope.lower() or "personal"), allowed_project_scopes
+
+
 async def _handle_inspect_personal_memory(
     context: ToolContext,
     args: dict[str, Any],
 ) -> dict[str, Any]:
-    """Query FTS5-backed personal memory items and global cognition profile."""
+    """Query FTS5-backed personal memory items through the unified Memory Service with strict project isolation."""
     runtime = context.runtime
     query = str(args.get("query") or args.get("focus") or "").strip()
     raw_kind = str(args.get("kind") or "").strip()
     kind = _normalize_personal_memory_kind(raw_kind) if raw_kind else None
-    scope = str(args.get("scope") or "").strip() or None
+    requested_scope = str(args.get("scope") or "").strip() or None
     try:
         limit = max(1, min(int(args.get("limit") or 8), 25))
     except (TypeError, ValueError):
         limit = 8
+
+    memory_scope, allowed_project_scopes = _resolve_personal_memory_scope_policy(context)
+    sorted_allowed_projects = sorted(allowed_project_scopes)
+
+    # Enforce strict project-scope isolation: model-supplied `scope` can NEVER read another project's memory.
+    if memory_scope == "project":
+        if requested_scope is not None and requested_scope not in allowed_project_scopes:
+            return {
+                "ok": False,
+                "error": "scope_not_allowed",
+                "detail": (
+                    f"Scope {requested_scope!r} is outside the active project memory isolation boundary."
+                ),
+                "query": query,
+                "count": 0,
+                "items": [],
+            }
+        if not allowed_project_scopes:
+            return {"ok": True, "query": query, "count": 0, "items": []}
+    elif requested_scope is not None and requested_scope.startswith("project:"):
+        if requested_scope not in allowed_project_scopes:
+            return {
+                "ok": False,
+                "error": "scope_not_allowed",
+                "detail": (
+                    f"Cross-project memory scope {requested_scope!r} cannot be inspected from workspace "
+                    f"{context.workspace_id!r}."
+                ),
+                "query": query,
+                "count": 0,
+                "items": [],
+            }
+
+    def _item_allowed(serialized: dict[str, Any]) -> bool:
+        item_scope = str(serialized.get("scope") or "").strip()
+        if requested_scope is not None and item_scope != requested_scope:
+            return False
+        if memory_scope == "project":
+            return bool(allowed_project_scopes) and item_scope in allowed_project_scopes
+        if item_scope.startswith("project:"):
+            return item_scope in allowed_project_scopes
+        return True
+
+    effective_scope = requested_scope
+    sql_scope_kwargs: dict[str, Any]
+    if memory_scope == "project":
+        if requested_scope is not None:
+            sql_scope_kwargs = {"scope": requested_scope}
+        elif len(sorted_allowed_projects) == 1:
+            effective_scope = sorted_allowed_projects[0]
+            sql_scope_kwargs = {"scope": effective_scope, "allowed_scopes": sorted_allowed_projects}
+        else:
+            sql_scope_kwargs = {"scope": None, "allowed_scopes": sorted_allowed_projects}
+    elif requested_scope is not None:
+        sql_scope_kwargs = {"scope": requested_scope}
+    else:
+        sql_scope_kwargs = {"scope": None, "allowed_project_scopes": sorted_allowed_projects}
 
     items: list[dict[str, Any]] = []
     if runtime is not None:
@@ -2315,37 +2404,80 @@ async def _handle_inspect_personal_memory(
             memory_svc, "personal_memory_service", None
         )
         repo = getattr(runtime, "repository", None)
-        method_order = (
-            ("search_personal_memories", "search_personal_memory_items", "search", "list_personal_memories", "list_personal_memory_items", "list_items")
-            if query
-            else ("list_personal_memories", "list_personal_memory_items", "list_items", "search_personal_memories", "search")
+        # Prefer the unified Memory Service; only fall back when absent on minimal test stubs.
+        candidate_services = (
+            (memory_svc,)
+            if memory_svc is not None
+            else tuple(svc for svc in (personal_svc, repo) if svc is not None)
         )
-        for svc in (memory_svc, personal_svc, repo):
-            if svc is None:
-                continue
+        method_order = (
+            (
+                "search_personal_memories",
+                "search",
+                "search_personal_memory_items",
+                "list_personal_memories",
+                "list_items",
+                "list_personal_memory_items",
+            )
+            if query
+            else (
+                "list_personal_memories",
+                "list_items",
+                "list_personal_memory_items",
+                "search_personal_memories",
+                "search",
+            )
+        )
+        for svc in candidate_services:
             for method_name in method_order:
                 fn = getattr(svc, method_name, None)
                 if not callable(fn):
                     continue
                 is_list = "list" in method_name
                 attempts: tuple[tuple[tuple[Any, ...], dict[str, Any]], ...] = (
-                    ((), {"kind": kind, "scope": scope, "status": "active", "limit": limit})
+                    (
+                        ((), {"kind": kind, "status": "active", "limit": limit, **sql_scope_kwargs}),
+                        ((), {"kind": kind, "scope": effective_scope, "status": "active", "limit": limit}),
+                        ((), {"kind": kind, "scope": effective_scope, "limit": limit}),
+                    )
                     if is_list
-                    else ((query,), {"kind": kind, "scope": scope, "workspace_id": context.workspace_id, "limit": limit}),
-                    ((), {"kind": kind, "scope": scope, "limit": limit})
-                    if is_list
-                    else ((query,), {"limit": limit}),
+                    else (
+                        (
+                            (query,),
+                            {
+                                "kind": kind,
+                                "workspace_id": context.workspace_id,
+                                "limit": limit,
+                                **sql_scope_kwargs,
+                            },
+                        ),
+                        (
+                            (query,),
+                            {
+                                "kind": kind,
+                                "scope": effective_scope,
+                                "workspace_id": context.workspace_id,
+                                "limit": limit,
+                            },
+                        ),
+                        ((query,), {"limit": limit}),
+                    )
                 )
                 raw: Any = None
+                invoked = False
                 for pos, kw in attempts:
                     try:
                         raw = fn(*pos, **kw)
+                        invoked = True
                         break
                     except TypeError:
                         continue
                     except Exception:
                         raw = None
+                        invoked = True
                         break
+                if not invoked:
+                    continue
                 if inspect.isawaitable(raw):
                     try:
                         raw = await raw
@@ -2353,8 +2485,15 @@ async def _handle_inspect_personal_memory(
                         logger.debug("Async personal memory query failed: %s", exc)
                         continue
                 if isinstance(raw, list):
-                    items.extend(s for entry in raw if (s := _serialize_personal_memory_item(entry)) is not None)
-                if items:
+                    for entry in raw:
+                        serialized = _serialize_personal_memory_item(entry)
+                        if serialized is None:
+                            continue
+                        if kind and serialized["kind"] != kind:
+                            continue
+                        if not _item_allowed(serialized):
+                            continue
+                        items.append(serialized)
                     break
             if items:
                 break
@@ -2366,7 +2505,9 @@ async def _handle_inspect_personal_memory(
                 for entry in extra_items:
                     if (s := _serialize_personal_memory_item(entry)) is None:
                         continue
-                    if (kind and s["kind"] != kind) or (scope and s["scope"] != scope):
+                    if kind and s["kind"] != kind:
+                        continue
+                    if not _item_allowed(s):
                         continue
                     if query and query.casefold() not in f"{s['title']} {s['content']}".casefold():
                         continue
@@ -2385,8 +2526,41 @@ async def _handle_remember_personal_memory(
         return {"ok": False, "error": "missing_content", "detail": "remember_personal_memory requires non-empty content."}
     title = str(args.get("title") or "").strip() or content[:64]
     kind = _normalize_personal_memory_kind(args.get("kind"), default="preference")
-    scope = str(args.get("scope") or "global").strip() or "global"
+    raw_scope_arg = str(args.get("scope") or "").strip()
     evidence_summary = str(args.get("evidence_summary") or args.get("evidence") or "").strip()
+
+    memory_scope, allowed_project_scopes = _resolve_personal_memory_scope_policy(context)
+    if memory_scope == "project":
+        if not raw_scope_arg:
+            if not allowed_project_scopes:
+                return {
+                    "ok": False,
+                    "error": "scope_not_allowed",
+                    "detail": "Cannot write personal memory without an active project scope in project isolation mode.",
+                }
+            scope = sorted(allowed_project_scopes)[0]
+        else:
+            scope = raw_scope_arg
+            if scope not in allowed_project_scopes:
+                return {
+                    "ok": False,
+                    "error": "scope_not_allowed",
+                    "detail": (
+                        f"Cannot write personal memory into scope {scope!r} outside the active project "
+                        f"memory isolation boundary for workspace {context.workspace_id!r}."
+                    ),
+                }
+    else:
+        scope = raw_scope_arg or "global"
+        if scope.startswith("project:") and scope not in allowed_project_scopes:
+            return {
+                "ok": False,
+                "error": "scope_not_allowed",
+                "detail": (
+                    f"Cannot write personal memory into foreign project scope {scope!r} from workspace "
+                    f"{context.workspace_id!r}."
+                ),
+            }
 
     runtime = context.runtime
     if runtime is None:

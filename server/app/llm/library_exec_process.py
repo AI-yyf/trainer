@@ -8,10 +8,12 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import errno
 import os
 import signal
 from collections.abc import Callable, Iterable
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath, PureWindowsPath
+from typing import Literal
 
 EXEC_READ_CHUNK_BYTES = 64 * 1024
 # A stream is cut off (and its process group stopped) once it overruns the
@@ -21,6 +23,11 @@ EXEC_OVERFLOW_FACTOR = 8
 # group keeps them open, so this wait must be bounded.
 EXEC_DRAIN_SECONDS = 2.0
 
+PROTECTED_LIBRARY_TRASH_SUBPATHS: tuple[str, ...] = (
+    "trash",
+    ".trash",
+    ".trainer-trash",
+)
 PROTECTED_LIBRARY_SUBPATHS: tuple[str, ...] = (
     "Identity",
     ".trainer/runtime",
@@ -32,7 +39,11 @@ PROTECTED_LIBRARY_READ_DENY_SUBPATHS: tuple[str, ...] = (
 )
 
 
-def protected_library_relpath_reason(raw_path: str | None) -> str | None:
+def protected_library_relpath_reason(
+    raw_path: str | None,
+    *,
+    allow_trash: bool = False,
+) -> str | None:
     """Return a rejection reason if a library-relative path targets protected storage."""
     normalized = str(raw_path or "").strip().replace("\\", "/")
     if not normalized:
@@ -40,7 +51,7 @@ def protected_library_relpath_reason(raw_path: str | None) -> str | None:
     parts = [
         part.casefold()
         for part in PurePosixPath(normalized).parts
-        if part not in {"", "."}
+        if part not in {"", ".", "/"}
     ]
     if not parts:
         return None
@@ -50,6 +61,8 @@ def protected_library_relpath_reason(raw_path: str | None) -> str | None:
         parts[0] == ".trainer-runtime"
     ):
         return ".trainer/runtime is protected sidecar storage and cannot be accessed or modified."
+    if not allow_trash and parts[0] in {"trash", ".trash", ".trainer-trash"}:
+        return "Trash directories hold recoverable deletions and can only be managed via soft_delete/restore."
     return None
 
 
@@ -61,13 +74,193 @@ def protected_library_read_deny_reason(raw_path: str | None) -> str | None:
     parts = [
         part.casefold()
         for part in PurePosixPath(normalized).parts
-        if part not in {"", "."}
+        if part not in {"", ".", "/"}
     ]
     if (len(parts) >= 2 and parts[0] == ".trainer" and parts[1] == "runtime") or (
         parts and parts[0] == ".trainer-runtime"
     ):
         return ".trainer/runtime is protected sidecar storage and cannot be read or listed."
     return None
+
+
+def infer_trash_restore_relative_path(raw_trash_path: str | None) -> str | None:
+    """Infer the library-relative restore destination encoded by ``trash/<bucket>/<orig>``."""
+    normalized = str(raw_trash_path or "").strip().replace("\\", "/")
+    if not normalized:
+        return None
+    parts = [part for part in PurePosixPath(normalized).parts if part not in {"", ".", "/"}]
+    if len(parts) >= 3 and parts[0].casefold() in {"trash", ".trash", ".trainer-trash"}:
+        return "/".join(parts[2:])
+    return None
+
+
+def validate_library_target_path(
+    root: Path,
+    relative: str,
+    *,
+    mode: Literal["read", "write"] = "write",
+    allow_trash: bool = False,
+) -> tuple[Path | None, str | None, str | None]:
+    """Validate a library-relative path against lexical protection, symlinks, root escape, and resolved protection.
+
+    Returns ``(resolved_target, error_code, error_detail)``. When valid,
+    ``error_code`` and ``error_detail`` are ``None``.
+    """
+    normalized = str(relative or "").strip().replace("\\", "/")
+    if not normalized:
+        return None, "invalid_path", "Library path is required."
+    win_candidate = PureWindowsPath(normalized)
+    if (
+        PurePosixPath(normalized).is_absolute()
+        or win_candidate.is_absolute()
+        or bool(win_candidate.drive)
+        or bool(win_candidate.root)
+    ):
+        return None, "invalid_path", "Library path must be a relative path inside <LibraryRoot>."
+
+    if mode == "read":
+        lexical_reason = protected_library_read_deny_reason(normalized)
+        if lexical_reason is not None:
+            return None, "protected_library_path", lexical_reason
+    else:
+        lexical_reason = protected_library_relpath_reason(normalized, allow_trash=allow_trash)
+        if lexical_reason is not None:
+            return None, "protected_path", lexical_reason
+
+    parts = [part for part in PurePosixPath(normalized).parts if part not in {"", "."}]
+    if not parts or any(part == ".." for part in parts):
+        return None, "invalid_path", "Library path must be a relative path without '..'."
+
+    resolved_root = root.resolve()
+    current = resolved_root
+    for part in parts:
+        current = current / part
+        if os.path.islink(current):
+            return (
+                None,
+                "symlink_not_allowed",
+                f"Symlink paths are not permitted inside <LibraryRoot>: {relative}",
+            )
+
+    try:
+        resolved_target = current.resolve(strict=False)
+        resolved_rel = resolved_target.relative_to(resolved_root).as_posix()
+    except (OSError, ValueError):
+        return None, "invalid_path", "Path escapes <LibraryRoot>."
+
+    if mode == "read":
+        resolved_reason = protected_library_read_deny_reason(resolved_rel)
+        if resolved_reason is not None:
+            return None, "protected_library_path", resolved_reason
+    else:
+        resolved_reason = protected_library_relpath_reason(resolved_rel, allow_trash=allow_trash)
+        if resolved_reason is not None:
+            return None, "protected_path", resolved_reason
+
+    return resolved_target, None, None
+
+
+def validate_library_restore_paths(
+    raw_root: Path,
+    raw_path: str,
+    restore_path: str | None,
+) -> tuple[str | None, str | None, str | None]:
+    """Validate restore source (lexical relative or absolute without resolving symlinks) and destination."""
+    root = raw_root.resolve()
+    raw_candidate = Path(raw_path)
+    if raw_candidate.is_absolute():
+        norm_candidate = Path(os.path.normpath(os.fspath(raw_candidate)))
+        raw_rel = ""
+        for base in (root, Path(os.path.normpath(os.fspath(raw_root)))):
+            try:
+                raw_rel = norm_candidate.relative_to(base).as_posix()
+                break
+            except ValueError:
+                continue
+        if not raw_rel or raw_rel == ".":
+            return None, "invalid_path", "Restore source path must stay inside <LibraryRoot>."
+    else:
+        raw_rel = raw_path.strip().replace("\\", "/")
+
+    _validated_src, src_err_code, src_err_detail = validate_library_target_path(
+        root, raw_rel, mode="write", allow_trash=True
+    )
+    if src_err_code is not None:
+        return None, src_err_code, src_err_detail or "Protected or invalid restore source path."
+
+    effective_restore_dst = (
+        restore_path.strip().replace("\\", "/")
+        if restore_path is not None and restore_path.strip()
+        else infer_trash_restore_relative_path(raw_rel)
+    )
+    if effective_restore_dst is not None:
+        _validated_dst, dst_err_code, dst_err_detail = validate_library_target_path(
+            root, effective_restore_dst, mode="write", allow_trash=False
+        )
+        if dst_err_code is not None:
+            return None, dst_err_code, dst_err_detail or "Protected or invalid restore destination path."
+    return raw_rel, None, None
+
+
+def validate_lecture_note_target_fields(
+    root: Path | None,
+    mapped: dict[str, object],
+) -> tuple[str | None, str | None]:
+    """Validate lecture note folder/path/filename fields individually and combined."""
+    for candidate_field in ("folder", "path", "filename"):
+        raw_field = mapped.get(candidate_field)
+        raw_str = raw_field if isinstance(raw_field, str) else None
+        protected_reason = protected_library_relpath_reason(raw_str)
+        if protected_reason is not None:
+            return "protected_path", protected_reason
+        if root is not None and raw_str and raw_str.strip():
+            _validated, err_code, err_detail = validate_library_target_path(
+                root, raw_str.strip(), mode="write"
+            )
+            if err_code is not None:
+                return err_code, err_detail or "Protected or invalid library path."
+    if root is not None:
+        folder_val = str(mapped.get("folder") or "").strip().strip("/\\")
+        file_val = str(mapped.get("filename") or "").strip().lstrip("/\\")
+        if folder_val and file_val:
+            _validated, err_code, err_detail = validate_library_target_path(
+                root, f"{folder_val}/{file_val}", mode="write"
+            )
+            if err_code is not None:
+                return err_code, err_detail or "Protected or invalid library path."
+    return None, None
+
+
+def read_file_nofollow(
+    path: Path,
+    *,
+    max_bytes: int | None = None,
+    encoding: str = "utf-8",
+    errors: str = "replace",
+) -> str:
+    """Read a regular file without following leaf symlinks (POSIX ``O_NOFOLLOW`` + link guard)."""
+    target_str = os.fspath(path)
+    if os.path.islink(target_str):
+        raise PermissionError(f"Refusing to read symlink path: {path}")
+    nofollow = getattr(os, "O_NOFOLLOW", 0)
+    if nofollow:
+        try:
+            fd = os.open(target_str, os.O_RDONLY | nofollow)
+        except OSError as exc:
+            if exc.errno == errno.ELOOP:
+                raise PermissionError(f"Refusing to read symlink path: {path}") from exc
+            raise
+        try:
+            handle = os.fdopen(fd, "rb")
+        except BaseException:
+            os.close(fd)
+            raise
+        with handle:
+            raw = handle.read() if max_bytes is None else handle.read(max_bytes)
+        return raw.decode(encoding, errors=errors)
+    with open(target_str, "rb") as handle:
+        raw = handle.read() if max_bytes is None else handle.read(max_bytes)
+    return raw.decode(encoding, errors=errors)
 
 
 # Host helpers that do their work through system daemons. The Seatbelt network

@@ -57,6 +57,7 @@ import {
   parseResourceOperationStatus,
   readBrowserFiles,
   requireBrowserPreviewAdapter,
+  withPreviewSidecarTokenHeaders,
   triggerLocalDownload,
   waitForCapturedResource,
   waitForOrganizedResource,
@@ -844,7 +845,7 @@ export function useLibraryResourceController({
           const baseUrl = await browserPreview.ensureBrowserPreviewSidecar();
           const response = await fetch(`${baseUrl}/resources/capture`, {
             method: "POST",
-            headers: { "Content-Type": "application/json" },
+            headers: withPreviewSidecarTokenHeaders({ "Content-Type": "application/json" }),
             body: JSON.stringify({
               url,
               kind: input.kind ?? captureTargetKind(url),
@@ -1058,7 +1059,7 @@ export function useLibraryResourceController({
         const baseUrl = await browserPreview.ensureBrowserPreviewSidecar();
         const response = await fetch(`${baseUrl}${endpoint}`, {
           method,
-          headers: { "Content-Type": "application/json" },
+          headers: withPreviewSidecarTokenHeaders({ "Content-Type": "application/json" }),
           body: JSON.stringify({ ...body, session_id: previewSessionId }),
         });
         if (!response.ok) {
@@ -1093,6 +1094,7 @@ export function useLibraryResourceController({
         const baseUrl = await browserPreview.ensureBrowserPreviewSidecar();
         const response = await fetch(
           `${baseUrl}/library/groups?session_id=${encodeURIComponent(previewSessionId ?? "")}`,
+          { headers: withPreviewSidecarTokenHeaders() },
         );
         if (!response.ok) {
           const detail = await response
@@ -1234,7 +1236,7 @@ export function useLibraryResourceController({
           const baseUrl = await browserPreview.ensureBrowserPreviewSidecar();
           const response = await fetch(`${baseUrl}/resource/organize`, {
             method: "POST",
-            headers: { "Content-Type": "application/json" },
+            headers: withPreviewSidecarTokenHeaders({ "Content-Type": "application/json" }),
             body: JSON.stringify({
               session_id: previewSessionId,
               resource_id: resourceId,
@@ -1339,6 +1341,7 @@ export function useLibraryResourceController({
             `${baseUrl}/resource/export?session_id=${encodeURIComponent(
               previewSessionId ?? "",
             )}&resource_id=${encodeURIComponent(resourceId)}${formatParam}`,
+            { headers: withPreviewSidecarTokenHeaders() },
           );
           if (!response.ok) {
             const detail = await response

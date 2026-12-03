@@ -22,6 +22,7 @@ import {
   withWorkspaceQuery,
 } from "./workspaceContext";
 import { collectDocumentLines, diagnosticSeverityLabel } from "./session/contextPayload";
+import { hasActiveCoachStream } from "./session/guards";
 import { stripHostLastTestSecrets } from "../../../shared/src/hostLastTestGovernance";
 import { normalizeAssistanceLevel } from "../../../shared/src/assistanceLevel";
 import { hostCommandCopy, resolveHostCommandLanguage } from "./hostCommandCopy";
@@ -38,8 +39,13 @@ type AppliedTrainingGenerateCardBind = {
   selectedCardId: string;
 };
 
+const activeTrainingCardStreamContexts = new WeakSet<CommandContext>();
 const activeTrainingCardStreams = new WeakMap<CommandContext, ActiveTrainingCardStream>();
 const trainingStreamGenerations = new WeakMap<CommandContext, number>();
+
+export function hasActiveTrainingCardStream(context: CommandContext): boolean {
+  return activeTrainingCardStreamContexts.has(context) || activeTrainingCardStreams.has(context);
+}
 /** Fail-closed: same request_id binds once — waiter/replay complete must not remint or clobber leftover. */
 const appliedTrainingGenerateCardBinds = new WeakMap<
   CommandContext,
@@ -438,6 +444,7 @@ function requestTrainingStreamCancellation(
  */
 export function invalidateActiveTrainingCardStream(context: CommandContext): boolean {
   nextTrainingStreamGeneration(context);
+  activeTrainingCardStreamContexts.delete(context);
   const active = activeTrainingCardStreams.get(context);
   if (!active) {
     return false;
@@ -966,56 +973,71 @@ export async function trainingGenerateCardCommand(
   const responseLanguage = getTrainingResponseLanguage(context);
   const streamingState = readTrainerStreamingState(context);
   const activeOwnerStream = activeTrainingCardStreams.get(context);
+  const coachStreamActive = hasActiveCoachStream(context);
   const incomingRequestId = readNonEmptyString(payloadRequestId);
-  if (streamingState.isStreaming && !activeOwnerStream) {
-    // A provider timeout/crash can leave the persisted isStreaming flag set
-    // after the in-memory owner is gone. Without this repair every later
-    // "next card" is rejected as "another stream is already in progress" and
-    // no request reaches the sidecar. Clear the orphan and let this click retry.
-    await writeTrainerStreamingState(context, createEmptyTrainerStreamingState());
-    await context.workbench.postMessage({
-      type: "stream/error",
-      payload: {
-        messageId: streamingState.streamMessageId ?? "",
-        error: "Previous training stream ended before completion. Retrying.",
-        reliabilityPhase: "acked",
-        reliabilityOutcome: "failure",
-      },
-    });
-    context.outputChannel.appendLine(
-      "[training] cleared orphaned training streaming state before retry",
-    );
-  } else if (streamingState.isStreaming) {
+  if (
+    streamingState.isStreaming &&
+    activeOwnerStream &&
+    incomingRequestId &&
+    activeOwnerStream.requestId &&
+    activeOwnerStream.requestId === incomingRequestId
+  ) {
     // Same request_id waiter may finish while owner is still flagged streaming.
     // Distinct ids stay blocked; waiter must not bump generation / remint.
-    if (
-      incomingRequestId &&
-      activeOwnerStream?.requestId &&
-      activeOwnerStream.requestId === incomingRequestId
-    ) {
-      return settleTrainingGenerateCardWaiter(context, activeOwnerStream, {
-        planBinding,
-        expectedResourceVersion,
-        source,
-        cardType: finalCardType,
-        submode: submode ?? "",
-        resourceId,
-        focusArea,
-        targetSkill,
-        prompt,
-        responseLanguage,
-        currentFile,
-        workspaceId,
-      });
-    }
+    return settleTrainingGenerateCardWaiter(context, activeOwnerStream, {
+      planBinding,
+      expectedResourceVersion,
+      source,
+      cardType: finalCardType,
+      submode: submode ?? "",
+      resourceId,
+      focusArea,
+      targetSkill,
+      prompt,
+      responseLanguage,
+      currentFile,
+      workspaceId,
+    });
+  }
+  if (coachStreamActive || activeTrainingCardStreamContexts.has(context)) {
+    // A live Coach or training stream owns the shared streaming lane — never
+    // misclassify it as an orphaned training stream or post stream/error with
+    // another stream's id.
     return { ok: false, message: "Another Trainer stream is already in progress." };
   }
   const streamGeneration = nextTrainingStreamGeneration(context);
+  activeTrainingCardStreamContexts.add(context);
   let messageId: string | undefined;
   let requestId: string | undefined;
   let abortController: AbortController | undefined;
   let activeTrainingStream: ActiveTrainingCardStream | undefined;
   try {
+    if (streamingState.isStreaming && !activeOwnerStream) {
+      // A provider timeout/crash can leave the persisted isStreaming flag set
+      // after the in-memory owner is gone. Without this repair every later
+      // "next card" is rejected as "another stream is already in progress" and
+      // no request reaches the sidecar. Clear the orphan and let this click retry.
+      await writeTrainerStreamingState(context, createEmptyTrainerStreamingState());
+      if (typeof context.workbench.postMessage === "function") {
+        await context.workbench.postMessage({
+          type: "stream/error",
+          payload: {
+            messageId: streamingState.streamMessageId ?? "",
+            error: "Previous training stream ended before completion. Retrying.",
+            reliabilityPhase: "acked",
+            reliabilityOutcome: "failure",
+          },
+        });
+      }
+      context.outputChannel.appendLine(
+        "[training] cleared orphaned training streaming state before retry",
+      );
+    } else if (streamingState.isStreaming) {
+      return { ok: false, message: "Another Trainer stream is already in progress." };
+    }
+    if (!isCurrentTrainingGeneration(context, streamGeneration)) {
+      return { ok: true, message: "Training stream invalidated." };
+    }
   const requestBody: {
       source: string;
       card_type: string;
@@ -1065,6 +1087,9 @@ export async function trainingGenerateCardCommand(
     );
     if (providerRefusal) {
       return { ok: false, message: providerRefusal };
+    }
+    if (hasActiveCoachStream(context) || activeTrainingCardStreams.has(context)) {
+      return { ok: false, message: "Another Trainer stream is already in progress." };
     }
 
     type TrainingCardGenerationResponse = {
@@ -1365,6 +1390,9 @@ export async function trainingGenerateCardCommand(
   } finally {
     if (activeTrainingStream && activeTrainingCardStreams.get(context) === activeTrainingStream) {
       activeTrainingCardStreams.delete(context);
+    }
+    if (isCurrentTrainingGeneration(context, streamGeneration)) {
+      activeTrainingCardStreamContexts.delete(context);
     }
   }
 }

@@ -11,6 +11,9 @@ from app.core.models import CapabilityFlags, ProviderConfig, ProviderTestRespons
 from app.llm.provider_service import ProviderService
 from app.llm.vision_challenge import build_vision_challenge
 
+pytestmark = pytest.mark.usefixtures("isolate_provider_transport")
+
+
 with patch("app.llm.vision_challenge.secrets.randbelow", side_effect=[31, 16, 69]):
     VISUAL_CHALLENGE = build_vision_challenge()
 VISUAL_ANSWER = json.dumps(dict(zip(("left", "middle", "right"), VISUAL_CHALLENGE.expected, strict=True)))

@@ -68,6 +68,19 @@ _SOURCE_REPO_HOSTS = {
     "gitlab.com": "gitlab_repo",
     "www.gitlab.com": "gitlab_repo",
 }
+_GITLAB_RESERVED_PREFIXES = frozenset(
+    {
+        "admin",
+        "dashboard",
+        "explore",
+        "groups",
+        "help",
+        "profile",
+        "projects",
+        "search",
+        "users",
+    }
+)
 _HTTP_STATUS_IN_DETAIL = re.compile(r"HTTP (\d{3})")
 _MAX_TITLE_CHARS = 200
 _MAX_TAG_CHARS = 240
@@ -549,18 +562,27 @@ def _fetch_repo_readme(canonical_url: str, owner: str, name: str) -> tuple[str, 
     host = urlsplit(canonical_url).hostname or ""
     if host.endswith("github.com"):
         return _fetch_github_readme(owner, name)
+    raw_templates = (
+        (
+            "https://{host}/{owner}/{name}/-/raw/{branch}/README.md",
+            "https://{host}/{owner}/{name}/raw/{branch}/README.md",
+        )
+        if host.endswith("gitlab.com")
+        else ("https://{host}/{owner}/{name}/raw/{branch}/README.md",)
+    )
     for branch in ("HEAD", "master", "main"):
-        raw_url = f"https://{host}/{owner}/{name}/raw/{branch}/README.md"
-        try:
-            response = _fetch(raw_url)
-        except CaptureError:
-            continue
-        try:
-            body = response.body.decode("utf-8")
-        except UnicodeDecodeError:
-            continue
-        if body.strip():
-            return body, "README.md"
+        for template in raw_templates:
+            raw_url = template.format(host=host, owner=owner, name=name, branch=branch)
+            try:
+                response = _fetch(raw_url)
+            except CaptureError:
+                continue
+            try:
+                body = response.body.decode("utf-8")
+            except UnicodeDecodeError:
+                continue
+            if body.strip():
+                return body, "README.md"
     raise CaptureError(
         "readme_not_found",
         f"Trainer could not find a README for {owner}/{name}.",
@@ -798,10 +820,31 @@ def parse_source_repo(url: str) -> tuple[str, str, str, str] | None:
     segments = [segment for segment in parsed.path.split("/") if segment]
     if len(segments) < 2:
         return None
+    if kind == "gitlab_repo":
+        if "-" in segments:
+            segments = segments[: segments.index("-")]
+        if len(segments) < 2 or segments[0].lower() in _GITLAB_RESERVED_PREFIXES:
+            return None
+        repo = segments[-1]
+        if repo.endswith(".git"):
+            repo = repo[: -len(".git")]
+        owner_segments = segments[:-1]
+        if not repo or any(
+            seg in {".", ".."} or not _GITHUB_REPO_SEGMENT.match(seg)
+            for seg in (*owner_segments, repo)
+        ):
+            return None
+        owner = "/".join(owner_segments)
+        return kind, owner, repo, f"https://{host}/{owner}/{repo}"
     owner, repo = segments[0], segments[1]
     if repo.endswith(".git"):
         repo = repo[: -len(".git")]
-    if not _GITHUB_REPO_SEGMENT.match(owner) or not _GITHUB_REPO_SEGMENT.match(repo):
+    if (
+        owner in {".", ".."}
+        or repo in {".", ".."}
+        or not _GITHUB_REPO_SEGMENT.match(owner)
+        or not _GITHUB_REPO_SEGMENT.match(repo)
+    ):
         return None
     return kind, owner, repo, f"https://{host}/{owner}/{repo}"
 

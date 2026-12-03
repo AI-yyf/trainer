@@ -97,6 +97,7 @@ class DomainState:
     training_card_locks: dict[str, Lock] = field(default_factory=dict)
     training_card_locks_guard: Lock = field(default_factory=Lock)
     stream_cancellation_events: dict[str, asyncio.Event] = field(default_factory=dict)
+    _stream_cancellation_stacks: dict[str, list[asyncio.Event]] = field(default_factory=dict)
     stream_cancellation_guard: Lock = field(default_factory=Lock)
     completed_session_requests: dict[tuple[str, str, str], dict[str, object]] = field(
         default_factory=dict
@@ -130,23 +131,58 @@ class DomainState:
         with self.training_card_locks_guard:
             return self.training_card_locks.setdefault(workspace_id, Lock())
 
-    def register_stream_cancellation(self, stream_id: str) -> None:
+    def register_stream_cancellation(self, stream_id: str) -> asyncio.Event:
+        event = asyncio.Event()
         with self.stream_cancellation_guard:
-            self.stream_cancellation_events[stream_id] = asyncio.Event()
+            stack = self._stream_cancellation_stacks.setdefault(stream_id, [])
+            stack.append(event)
+            self.stream_cancellation_events[stream_id] = event
+        return event
 
-    def unregister_stream_cancellation(self, stream_id: str) -> None:
+    def unregister_stream_cancellation(
+        self,
+        stream_id: str,
+        event: asyncio.Event | None = None,
+    ) -> None:
         with self.stream_cancellation_guard:
-            self.stream_cancellation_events.pop(stream_id, None)
+            stack = self._stream_cancellation_stacks.get(stream_id)
+            if not stack:
+                if event is None or self.stream_cancellation_events.get(stream_id) is event:
+                    self.stream_cancellation_events.pop(stream_id, None)
+                return
+            if event is None:
+                self._stream_cancellation_stacks.pop(stream_id, None)
+                self.stream_cancellation_events.pop(stream_id, None)
+                return
+            remaining = [entry for entry in stack if entry is not event]
+            if remaining:
+                self._stream_cancellation_stacks[stream_id] = remaining
+                self.stream_cancellation_events[stream_id] = remaining[-1]
+            else:
+                self._stream_cancellation_stacks.pop(stream_id, None)
+                if self.stream_cancellation_events.get(stream_id) is event:
+                    self.stream_cancellation_events.pop(stream_id, None)
 
     def request_stream_cancellation(self, stream_id: str) -> bool:
         with self.stream_cancellation_guard:
+            stack = self._stream_cancellation_stacks.get(stream_id)
+            if stack:
+                for entry in stack:
+                    entry.set()
+                return True
             event = self.stream_cancellation_events.get(stream_id)
             if event is None:
                 return False
             event.set()
             return True
 
-    def stream_cancellation_requested(self, stream_id: str) -> bool:
+    def stream_cancellation_requested(
+        self,
+        stream_id: str,
+        event: asyncio.Event | None = None,
+    ) -> bool:
+        if event is not None:
+            return event.is_set()
         with self.stream_cancellation_guard:
-            event = self.stream_cancellation_events.get(stream_id)
-            return bool(event and event.is_set())
+            registered = self.stream_cancellation_events.get(stream_id)
+            return bool(registered and registered.is_set())

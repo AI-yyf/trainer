@@ -28,7 +28,9 @@ from ..core.models import (
     PlanStage,
     ResourceKnowledgeEvidence,
     ResourceRecord,
+    ResponseLanguage,
     TrainingCardCandidateSnapshot,
+    TrainingCardType,
 )
 from .card_generator import CardGenerationService
 from .course_pack import CourseManifest
@@ -183,8 +185,8 @@ def _first_card(
     *,
     runtime: Any,
     workspace_id: str,
-    response_language: str | None,
-    card_type: str,
+    response_language: ResponseLanguage | None,
+    card_type: TrainingCardType,
 ) -> tuple[TrainingCardCandidateSnapshot | None, str, str]:
     records = list(runtime.repository.list_resources(workspace_id) or [])
     by_id = {record.id: record for record in records}
@@ -199,7 +201,7 @@ def _first_card(
             context = CardGenerationContext(
                 workspace_id=workspace_id,
                 source="resource_knowledge",
-                card_type=card_type,  # type: ignore[arg-type]
+                card_type=card_type,
                 focus_area=evidence.focus_area,
                 target_skill=evidence.focus_area,
                 why_now=f"Forked course '{manifest.title}' starts from resource '{record.name}'.",
@@ -211,7 +213,7 @@ def _first_card(
                 resource_quality_flags=list(record.quality_flags),
                 # Alias form: the wire name the card route already uses.
                 resourceKnowledgeEvidence=evidence,
-                response_language=response_language,  # type: ignore[arg-type]
+                response_language=response_language,
             )
             card = CardGenerationService().generate_card(
                 "resource_knowledge", context, allow_llm=False
@@ -237,8 +239,8 @@ def fork_course_manifest(
     *,
     runtime: Any,
     workspace_id: str,
-    response_language: str | None = None,
-    card_type: str = "practice",
+    response_language: ResponseLanguage | None = None,
+    card_type: TrainingCardType = "practice",
 ) -> CourseForkResult:
     """Adopt a course manifest: write the forked plan, then try its first card."""
     plan, unresolved = plan_from_manifest(

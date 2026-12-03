@@ -338,7 +338,7 @@ def classify_learning_subject(*parts: object) -> LearningSubject:
             if any(marker in blob for marker in _LITERATURE_WRITING_MARKERS)
             else "reading"
         )
-        return LearningSubject("literature", subtype)  # type: ignore[arg-value]
+        return LearningSubject("literature", subtype)
     if any(marker in blob for marker in _WRITING_MARKERS):
         return LearningSubject("theory", "writing")
     if any(marker in blob for marker in _MEMORIZATION_MARKERS):

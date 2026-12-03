@@ -30,6 +30,20 @@ export const BROWSER_EXTENSION_STATIC_ROOTS = [
   "README.md",
 ];
 
+/**
+ * Generated subtrees under browser-extension/ produced by `npm run build`
+ * (specifically `scripts/sync-browser-sidepanel.mjs` after `extension/webview`
+ * builds) and gitignored in clean checkouts.
+ */
+export const BROWSER_EXTENSION_GENERATED_ROOTS = ["sidepanel"];
+
+export function isGeneratedBrowserExtensionEntry(relativePath) {
+  const normalized = normalizeRelativeEntry(relativePath);
+  return BROWSER_EXTENSION_GENERATED_ROOTS.some(
+    (root) => normalized === root || normalized.startsWith(`${root}/`),
+  );
+}
+
 export const BROWSER_EXTENSION_FALLBACK_REQUIRED_ENTRIES = [
   "manifest.json",
   "background.js",
@@ -144,22 +158,39 @@ export function collectBrowserExtensionSourceScripts(sourceDir, manifest) {
   return [...scripts].sort();
 }
 
+function collectHtmlRelativeAssetRefs(htmlPath) {
+  const html = fs.readFileSync(htmlPath, "utf8");
+  const refs = new Set();
+  for (const match of html.matchAll(/(?:src|href)=["'](\.\/assets\/[^"'?#]+)["']/g)) {
+    const normalized = normalizeRelativeEntry(match[1]);
+    if (normalized) {
+      refs.add(normalized);
+    }
+  }
+  return [...refs].sort();
+}
+
 /**
- * Validate browser-extension source integrity:
- * - manifest.json parses and references existing files covered by INCLUDE_ROOTS
+ * Validate browser-extension integrity:
+ * - manifest.json parses and references files covered by INCLUDE_ROOTS
+ * - all non-generated manifest-referenced source files exist
+ * - when `requireBuiltArtifacts` is true (default), all generated manifest assets
+ *   (e.g. `sidepanel/sidepanel.html` and its `./assets/*` references) must also exist
  * - all __MSG_*__ manifest placeholders exist in every _locales/<lang>/messages.json
  * - every source JS script parses cleanly with zero SyntaxError
  */
-export function verifyBrowserExtensionSource({ sourceDir }) {
+export function verifyBrowserExtensionSource({ sourceDir, requireBuiltArtifacts = true }) {
   const errors = [];
   const manifestPath = path.join(sourceDir, "manifest.json");
   if (!fs.existsSync(manifestPath)) {
     return {
       ok: false,
       sourceDir,
+      requireBuiltArtifacts,
       manifest: null,
       includeRoots: [],
       referencedFiles: [],
+      generatedFiles: [],
       checkedScripts: [],
       checkedLocales: [],
       errors: [`Missing browser extension manifest: ${manifestPath}`],
@@ -173,9 +204,11 @@ export function verifyBrowserExtensionSource({ sourceDir }) {
     return {
       ok: false,
       sourceDir,
+      requireBuiltArtifacts,
       manifest: null,
       includeRoots: [],
       referencedFiles: [],
+      generatedFiles: [],
       checkedScripts: [],
       checkedLocales: [],
       errors: [`Invalid JSON in manifest.json: ${error instanceof Error ? error.message : String(error)}`],
@@ -183,9 +216,18 @@ export function verifyBrowserExtensionSource({ sourceDir }) {
   }
 
   const referencedFiles = collectManifestReferencedFiles(manifest);
+  const generatedFiles = referencedFiles.filter((ref) => isGeneratedBrowserExtensionEntry(ref));
   const includeRoots = resolveBrowserExtensionIncludeRoots(manifest);
 
   for (const ref of referencedFiles) {
+    const covered = includeRoots.some((root) => ref === root || ref.startsWith(`${root}/`));
+    if (!covered) {
+      errors.push(`manifest.json references file excluded from include roots: ${ref}`);
+    }
+    const isGenerated = isGeneratedBrowserExtensionEntry(ref);
+    if (isGenerated && !requireBuiltArtifacts) {
+      continue;
+    }
     const absolute = path.join(sourceDir, ref);
     let isFile = false;
     try {
@@ -195,10 +237,22 @@ export function verifyBrowserExtensionSource({ sourceDir }) {
     }
     if (!isFile) {
       errors.push(`manifest.json references missing file: ${ref}`);
+      continue;
     }
-    const covered = includeRoots.some((root) => ref === root || ref.startsWith(`${root}/`));
-    if (!covered) {
-      errors.push(`manifest.json references file excluded from include roots: ${ref}`);
+    if (isGenerated && ref.endsWith(".html")) {
+      const htmlDir = path.dirname(absolute);
+      for (const assetRef of collectHtmlRelativeAssetRefs(absolute)) {
+        const assetAbsolute = path.join(htmlDir, assetRef);
+        let assetExists = false;
+        try {
+          assetExists = fs.statSync(assetAbsolute).isFile();
+        } catch {
+          assetExists = false;
+        }
+        if (!assetExists) {
+          errors.push(`${ref} references missing built asset: ${assetRef}`);
+        }
+      }
     }
   }
 
@@ -257,11 +311,17 @@ export function verifyBrowserExtensionSource({ sourceDir }) {
   return {
     ok: errors.length === 0,
     sourceDir,
+    requireBuiltArtifacts,
     manifest,
     includeRoots,
     referencedFiles,
+    generatedFiles,
     checkedScripts,
     checkedLocales,
     errors,
   };
+}
+
+export function verifyBrowserExtensionArtifacts({ sourceDir }) {
+  return verifyBrowserExtensionSource({ sourceDir, requireBuiltArtifacts: true });
 }

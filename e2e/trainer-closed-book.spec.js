@@ -42,7 +42,7 @@ test("the composer shows a running closed-book assessment", async ({ page }) => 
   await expect(frame).toHaveClass(/composer__frame--closed-book/);
   const bar = page.getByTestId("composer-closed-book");
   await expect(bar).toBeVisible();
-  await expect(bar).toContainText("闭卷考核中");
+  await expect(bar).toContainText("闭卷自测中");
   await expect(bar.getByRole("button", { name: "直接看答案" })).toBeVisible();
 });
 

@@ -30,6 +30,7 @@ import shutil
 import subprocess
 import tempfile
 import zipfile
+import zlib
 from dataclasses import dataclass, field
 from hashlib import sha256
 from pathlib import Path
@@ -328,7 +329,8 @@ def _extract_repository_archive(body: bytes, destination: Path) -> None:
         prefix=".trainer-archive-", dir=str(destination.parent)
     ) as staging_name:
         staging = Path(staging_name)
-        total_bytes = 0
+        declared_total_bytes = 0
+        actual_total_bytes = 0
         extracted = 0
         for entry in archive.infolist():
             if extracted >= MAX_ARCHIVE_ENTRIES:
@@ -355,8 +357,8 @@ def _extract_repository_archive(body: bytes, destination: Path) -> None:
             if mode and (mode & 0o170000) == 0o120000:
                 # Symlink entries are never materialized.
                 continue
-            total_bytes += int(entry.file_size)
-            if total_bytes > MAX_EXTRACTED_BYTES:
+            declared_total_bytes += max(0, int(entry.file_size))
+            if declared_total_bytes > MAX_EXTRACTED_BYTES:
                 raise DownloadError(
                     "download_failed",
                     status_code=502,
@@ -367,8 +369,29 @@ def _extract_repository_archive(body: bytes, destination: Path) -> None:
                 continue
             target = staging.joinpath(*parts)
             target.parent.mkdir(parents=True, exist_ok=True)
-            with archive.open(entry) as source, open(target, "wb") as sink:
-                shutil.copyfileobj(source, sink)
+            try:
+                with archive.open(entry) as source, open(target, "wb") as sink:
+                    while True:
+                        remaining = MAX_EXTRACTED_BYTES - actual_total_bytes
+                        chunk = source.read(min(65536, remaining + 1))
+                        if not chunk:
+                            break
+                        actual_total_bytes += len(chunk)
+                        if actual_total_bytes > MAX_EXTRACTED_BYTES:
+                            raise DownloadError(
+                                "download_failed",
+                                status_code=502,
+                                params={"target": destination.name},
+                            )
+                        sink.write(chunk)
+            except DownloadError:
+                raise
+            except (zipfile.BadZipFile, zlib.error, EOFError, RuntimeError) as exc:
+                raise DownloadError(
+                    "download_failed",
+                    status_code=502,
+                    params={"target": destination.name},
+                ) from exc
             extracted += 1
         roots = [item for item in staging.iterdir()] if staging.exists() else []
         if len(roots) != 1 or not roots[0].is_dir():

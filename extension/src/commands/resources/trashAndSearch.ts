@@ -72,6 +72,7 @@ export async function openResourceCommand(
   let targetUri = await resolveExistingResourceUri(
     context,
     resolveResourceReadCandidates(resource, { openMarkdown: preferMarkdown }),
+    resource,
   );
   if (!targetUri && !preferMarkdown && isPdfResourceTarget(resource)) {
     targetUri = await resolveSidecarPdfUri(context, resource.id);
@@ -79,6 +80,7 @@ export async function openResourceCommand(
       targetUri = await resolveExistingResourceUri(
         context,
         resolveResourceReadCandidates(resource, { openMarkdown: true }),
+        resource,
       );
     }
   }
@@ -179,16 +181,15 @@ async function resolveSidecarPdfUri(
     if (!resolvedPath || !isPdfPreviewPath(resolvedPath)) {
       return undefined;
     }
-    if (isRemoteWorkspaceSnapshot(context.getHostState().workspace)) {
-      const remoteFolder = (vscode.workspace?.workspaceFolders ?? []).find(
-        (folder) => folder.uri.scheme !== 'file',
-      );
-      if (remoteFolder) {
-        return remoteFolder.uri.with({ path: resolvedPath });
-      }
+    // The sidecar runs locally on the UI host and manages <LibraryRoot>, so
+    // resolve locally first (covering absolute, relative, ~/, and file:// paths)
+    // before probing a remote workspace URI.
+    const localUri = await resolveLocalResourceUri(context, [resolvedPath]);
+    if (localUri) {
+      return localUri;
     }
-    if (await localResourceFileExists(resolvedPath)) {
-      return vscode.Uri.file(resolvedPath);
+    if (isRemoteWorkspaceSnapshot(context.getHostState().workspace)) {
+      return resolveRemoteResourceUri(context, [resolvedPath]);
     }
   } catch {
     return undefined;
@@ -213,6 +214,7 @@ function expandResourceHomePath(value: string): string {
  */
 function resourceOpenRoots(context: CommandContext): string[] {
   const state = context.getHostState();
+  const isRemote = isRemoteWorkspaceSnapshot(state.workspace);
   const admission = state.bootstrap.memory?.workspace?.trainerWorkspace;
   const sandbox = state.bootstrap.memory?.sandboxState;
   const roots = new Set<string>();
@@ -224,14 +226,18 @@ function resourceOpenRoots(context: CommandContext): string[] {
   };
   add(context.trainerWorkspace?.getRoot());
   add(admission?.rootPath);
-  add(state.workspace.activeWorkspaceRoot);
-  add(state.workspace.workspaceFolder);
-  add(admission?.projectPath);
-  add(admission?.canonicalProjectPath);
+  if (!isRemote) {
+    add(state.workspace.activeWorkspaceRoot);
+    add(state.workspace.workspaceFolder);
+    add(admission?.projectPath);
+    add(admission?.canonicalProjectPath);
+  }
   add(sandbox?.rootPath);
   add(sandbox?.sandboxRootPath);
-  add(sandbox?.workspaceRootPath);
-  add(sandbox?.activeWorkspaceRoot);
+  if (!isRemote) {
+    add(sandbox?.workspaceRootPath);
+    add(sandbox?.activeWorkspaceRoot);
+  }
   if (sandbox?.sandboxRootPath && (looksLikeWindowsAbsolutePath(sandbox.sandboxRootPath) || path.isAbsolute(sandbox.sandboxRootPath))) {
     const slug = getRuntimeWorkspaceId(context).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'workspace';
     add(path.resolve(sandbox.sandboxRootPath, '..', '..', 'canonical-resources', slug));
@@ -313,16 +319,25 @@ async function resolveRemoteResourceUri(
     return undefined;
   }
   for (const candidate of candidates) {
-    const expanded = expandResourceHomePath(candidate);
-    if (/^file:\/\//i.test(expanded)) {
+    const trimmed = candidate.trim();
+    if (!trimmed || /^file:\/\//i.test(trimmed) || trimmed === '~' || trimmed.startsWith('~/') || trimmed.startsWith('~\\')) {
       continue;
     }
     for (const folder of folders) {
       let uri: vscode.Uri | undefined;
-      if (!looksLikeWindowsAbsolutePath(expanded) && path.isAbsolute(expanded)) {
-        uri = folder.uri.with({ path: expanded });
-      } else if (!looksLikeWindowsAbsolutePath(expanded)) {
-        uri = vscode.Uri.joinPath(folder.uri, expanded);
+      if (/^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed)) {
+        try {
+          const parsed = vscode.Uri.parse(trimmed, true);
+          if (parsed.scheme === folder.uri.scheme && parsed.authority === folder.uri.authority) {
+            uri = parsed;
+          }
+        } catch {
+          uri = undefined;
+        }
+      } else if (!looksLikeWindowsAbsolutePath(trimmed) && path.isAbsolute(trimmed)) {
+        uri = folder.uri.with({ path: trimmed });
+      } else if (!looksLikeWindowsAbsolutePath(trimmed)) {
+        uri = vscode.Uri.joinPath(folder.uri, trimmed.replace(/\\/g, '/'));
       }
       if (!uri) {
         continue;
@@ -341,16 +356,89 @@ async function resolveRemoteResourceUri(
   return undefined;
 }
 
+function isPathUnderLocalRoot(expandedPath: string, localRoots: string[]): boolean {
+  if (!looksLikeWindowsAbsolutePath(expandedPath) && !path.isAbsolute(expandedPath)) {
+    return false;
+  }
+  const normalizedCandidate = normalizeFsPath(expandedPath);
+  return localRoots.some((root) => {
+    const rel = path.relative(root, normalizedCandidate);
+    return rel === '' || (!rel.startsWith(`..${path.sep}`) && rel !== '..' && !path.isAbsolute(rel));
+  });
+}
+
 async function resolveExistingResourceUri(
   context: CommandContext,
   candidates: string[],
+  resource?: ResourceRecordView,
 ): Promise<vscode.Uri | undefined> {
   if (candidates.length === 0) {
     return undefined;
   }
-  return isRemoteWorkspaceSnapshot(context.getHostState().workspace)
-    ? resolveRemoteResourceUri(context, candidates)
-    : resolveLocalResourceUri(context, candidates);
+  if (!isRemoteWorkspaceSnapshot(context.getHostState().workspace)) {
+    return resolveLocalResourceUri(context, candidates);
+  }
+  // In Remote-SSH workspaces, <ProjectRoot> lives on the remote machine
+  // (`vscode-remote://`) while <LibraryRoot> (canonical Markdown, preserved
+  // PDFs, sandbox files) lives on the local UI host (`file://`). Prefer local
+  // resolution for library-managed fields and paths under local library roots
+  // so local resources never trigger failing remote stat RPCs or collide with
+  // identically named files in the remote project.
+  const libraryOwnedCandidates = new Set(
+    [
+      resource?.canonicalMarkdownPath,
+      resource?.canonicalOriginalPath,
+      resource?.sandboxPath,
+      resource?.extractedArtifactPath,
+    ]
+      .map((value) => (typeof value === 'string' ? value.trim() : ''))
+      .filter(Boolean),
+  );
+  const localRoots = resourceOpenRoots(context);
+  for (const candidate of candidates) {
+    const trimmed = candidate.trim();
+    const expanded = expandResourceHomePath(trimmed);
+    if (/^file:\/\//i.test(expanded) || looksLikeWindowsAbsolutePath(expanded)) {
+      const localUri = await resolveLocalResourceUri(context, [candidate]);
+      if (localUri) {
+        return localUri;
+      }
+      continue;
+    }
+    if (/^[a-z][a-z0-9+.-]*:\/\//i.test(expanded)) {
+      const remoteUri = await resolveRemoteResourceUri(context, [candidate]);
+      if (remoteUri) {
+        return remoteUri;
+      }
+      continue;
+    }
+    const preferLocal =
+      libraryOwnedCandidates.has(trimmed) ||
+      trimmed === '~' ||
+      trimmed.startsWith('~/') ||
+      trimmed.startsWith('~\\') ||
+      isPathUnderLocalRoot(expanded, localRoots);
+    if (preferLocal) {
+      const localUri = await resolveLocalResourceUri(context, [candidate]);
+      if (localUri) {
+        return localUri;
+      }
+      const remoteUri = await resolveRemoteResourceUri(context, [candidate]);
+      if (remoteUri) {
+        return remoteUri;
+      }
+      continue;
+    }
+    const remoteUri = await resolveRemoteResourceUri(context, [candidate]);
+    if (remoteUri) {
+      return remoteUri;
+    }
+    const localUri = await resolveLocalResourceUri(context, [candidate]);
+    if (localUri) {
+      return localUri;
+    }
+  }
+  return undefined;
 }
 
 export function deleteResourceCommand(

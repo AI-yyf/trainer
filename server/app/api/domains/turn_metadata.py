@@ -925,13 +925,36 @@ def finalize_stream_persistence(runtime: TrainerRuntime,
         ]
     if user_message is not None:
         user_message.metadata["stream_state"] = stream_state
-    runtime.memory_service.persist_streaming_checkpoint(
-        state.workspace_id,
-        request_id=stream_id,
-        phase=stream_state,
-        session_id=state.session_id,
-        stream_message_id=user_message.id if user_message is not None else "",
-        stop_reason="" if stream_state == "completed" else stream_state,
-        **streaming_checkpoint_provider_scope(state),
-    )
-    runtime.save_session_state(state.session_id)
+    checkpoint_error: Exception | None = None
+    try:
+        runtime.memory_service.persist_streaming_checkpoint(
+            state.workspace_id,
+            request_id=stream_id,
+            phase=stream_state,
+            session_id=state.session_id,
+            stream_message_id=user_message.id if user_message is not None else "",
+            stop_reason="" if stream_state == "completed" else stream_state,
+            **streaming_checkpoint_provider_scope(state),
+        )
+    except Exception as exc:  # noqa: BLE001
+        checkpoint_error = exc
+        logger.warning(
+            "Streaming checkpoint persistence failed for session %s (stream_id=%s): %s",
+            state.session_id,
+            stream_id,
+            exc,
+        )
+    try:
+        runtime.save_session_state(state.session_id)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning(
+            "Session state persistence failed during stream finalization for %s (stream_id=%s): %s",
+            state.session_id,
+            stream_id,
+            exc,
+        )
+        if checkpoint_error is not None:
+            raise checkpoint_error from exc
+        raise
+    if checkpoint_error is not None:
+        raise checkpoint_error

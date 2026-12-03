@@ -44,7 +44,9 @@ from ...core.models import (
     ResourceSearchRequest,
     ResourceTrashResponse,
     ResourceUploadRequest,
+    ResponseLanguage,
     SessionMessageResponse,
+    TrainingCardType,
     TurnRequest,
 )
 from ...core.models import ResourceRecord as _ApiResourceRecord  # type annotation only
@@ -128,8 +130,8 @@ class CourseAdoptRequest(BaseModel):
     manifest: dict[str, Any] = Field(default_factory=dict)
     session_id: str | None = None
     workspace_id: str | None = Field(default=None, alias="workspaceId")
-    response_language: str | None = Field(default=None, alias="responseLanguage")
-    card_type: str = "practice"
+    response_language: ResponseLanguage | None = Field(default=None, alias="responseLanguage")
+    card_type: TrainingCardType = "practice"
 
 
 class CourseExportRequest(BaseModel):
@@ -1992,12 +1994,12 @@ def build_resources_router(runtime: TrainerRuntime) -> tuple[APIRouter, PrepareR
         """Render arbitrary Markdown (e.g. a coach reply or full session) to Markdown or PDF bytes."""
         try:
             parsed = parse_export_render_payload(payload if isinstance(payload, dict) else {})
+            content_bytes, media_type = render_export_bytes(parsed)
         except ExportRenderError as exc:
             raise HTTPException(
                 status_code=exc.status_code,
                 detail={"code": exc.code, "message": exc.message},
             ) from exc
-        content_bytes, media_type = render_export_bytes(parsed)
         return Response(
             content=content_bytes,
             media_type=media_type,

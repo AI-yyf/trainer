@@ -1,23 +1,5 @@
 'use strict';
 
-/**
- * Trainer Capture — popup.
- *
- * The background discovers the local sidecar and connects itself, so the card
- * is capture-only — the capture row (page / PDF / GitHub repo), the optional
- * project-folder download, and the library binding. Captures taken while
- * Trainer is unreachable queue automatically (the badge carries the count); no
- * connection status and no import history are shown.
- *
- * The one exception is a browser Trainer has not authorised yet: the sidecar
- * pairs an extension only after the learner enters a pairing code once, so the
- * card shows a small pairing form for that case and nothing else changes.
- *
- * Copy follows the browser locale (zh-CN, en-US, es-ES, fr-FR, de-DE, ja-JP,
- * ko-KR, pt-BR — with English as the fallback). Motion is explanatory only and
- * yields to prefers-reduced-motion via the stylesheet.
- */
-
 const TrainerCapture = self.TrainerCapture;
 
 const elements = {
@@ -41,13 +23,47 @@ const elements = {
   panelActionToggle: document.getElementById('panel-action-toggle'),
   importCookies: document.getElementById('import-cookies'),
   cookiesResult: document.getElementById('cookies-result'),
+  queuePanel: document.getElementById('queue-panel'),
+  queueSummary: document.getElementById('queue-summary'),
+  queueDeliver: document.getElementById('queue-deliver'),
+  queueClear: document.getElementById('queue-clear'),
+  queueFeedback: document.getElementById('queue-feedback'),
   notice: document.getElementById('notice'),
+  moreToggle: document.getElementById('more-toggle'),
+  moreOptions: document.getElementById('more-options'),
   close: document.getElementById('popup-close')
 };
 
 const copy = TrainerCapture.copyFor(TrainerCapture.browserLocale());
 let currentTab = { id: undefined, url: '', title: '', kind: 'web' };
-let lastTabUrl = '';
+let pendingQueueClearConfirm = false;
+let pendingQueueClearTimer = null;
+let pendingRevokeConfirm = false;
+let pendingRevokeTimer = null;
+
+function disarmQueueClearConfirm() {
+  pendingQueueClearConfirm = false;
+  if (pendingQueueClearTimer !== null) {
+    window.clearTimeout(pendingQueueClearTimer);
+    pendingQueueClearTimer = null;
+  }
+  if (elements.queueClear) {
+    elements.queueClear.classList.remove('pill--danger');
+    elements.queueClear.setAttribute('aria-pressed', 'false');
+  }
+}
+
+function disarmRevokeConfirm() {
+  pendingRevokeConfirm = false;
+  if (pendingRevokeTimer !== null) {
+    window.clearTimeout(pendingRevokeTimer);
+    pendingRevokeTimer = null;
+  }
+  if (elements.revoke) {
+    elements.revoke.classList.remove('iconbtn--danger');
+    elements.revoke.setAttribute('aria-pressed', 'false');
+  }
+}
 
 function t(key, values) {
   return TrainerCapture.formatCopy(copy[key] || '', values);
@@ -87,60 +103,6 @@ function send(message) {
   });
 }
 
-// ------------------------------------------------------------------ motion --
-
-/** Replay the reveal animation for a panel that just became visible. */
-function revealPanel(element) {
-  if (!element) {
-    return;
-  }
-  element.classList.remove('panel--reveal');
-  // Reading offsetWidth restarts the CSS animation on the next paint.
-  void element.offsetWidth;
-  element.classList.add('panel--reveal');
-  // Move focus only when the previously focused control actually sat inside
-  // a panel that just became hidden. On popup open the panel is revealed from
-  // `hidden`, so focus is left on the primary action instead of cascading.
-  const previous = document.activeElement;
-  const previousPanel = previous instanceof HTMLElement ? previous.closest('.panel') : null;
-  if (previousPanel && previousPanel.hidden) {
-    element.setAttribute('tabindex', '-1');
-    element.focus({ preventScroll: true });
-  }
-}
-
-/** One restrained shake for an error that needs attention. */
-function shake(element) {
-  if (!element) {
-    return;
-  }
-  element.classList.remove('feedback--shake');
-  void element.offsetWidth;
-  element.classList.add('feedback--shake');
-}
-
-/** Draw the success check once, then fade back into the feedback row. */
-function drawSuccessCheck() {
-  const holder = elements.captureResult;
-  if (!holder) {
-    return;
-  }
-  let node = holder.querySelector('.capture-check');
-  if (!node) {
-    node = document.createElement('span');
-    node.className = 'capture-check';
-    node.innerHTML =
-      '<svg class="icon" aria-hidden="true"><use href="#icon-check"></use></svg>';
-    holder.prepend(node);
-  }
-  node.classList.remove('is-drawn');
-  void node.offsetWidth;
-  node.classList.add('is-drawn');
-  window.setTimeout(() => {
-    node.classList.remove('is-drawn');
-  }, 900);
-}
-
 function setFeedback(node, message, tone) {
   node.hidden = false;
   node.textContent = message || '';
@@ -152,20 +114,9 @@ function setFeedback(node, message, tone) {
   } else if (tone === 'success') {
     node.classList.add('feedback--success');
   }
-  if (tone === 'error') {
-    shake(node);
-  }
 }
 
 // ------------------------------------------------------------------ render --
-
-function revealCapturePanel() {
-  if (!elements.capturePanel.hidden) {
-    return;
-  }
-  elements.capturePanel.hidden = false;
-  revealPanel(elements.capturePanel);
-}
 
 function renderState(state) {
   const paired = Boolean(state && state.paired);
@@ -173,8 +124,11 @@ function renderState(state) {
   // The card is capture-only. A capture taken before Trainer is reachable is
   // queued by the worker and delivered automatically, so there is no pairing
   // state to render and no reason to block the primary action.
-  revealCapturePanel();
+  elements.capturePanel.hidden = false;
   elements.revoke.hidden = !paired;
+  if (!paired) {
+    disarmRevokeConfirm();
+  }
   if (elements.panelActionToggle) {
     elements.panelActionToggle.checked = Boolean(state && state.openPanelOnActionClick);
   }
@@ -183,20 +137,14 @@ function renderState(state) {
   // Entering the pairing code once is the only thing the learner has to do;
   // captures taken meanwhile still queue and deliver once paired.
   const needsPairing = Boolean(state && state.needsPairing);
-  if (needsPairing) {
-    elements.pairForm.hidden = false;
-    if (elements.pairPanel.hidden) {
-      elements.pairPanel.hidden = false;
-      revealPanel(elements.pairPanel);
-    }
-  } else {
-    elements.pairPanel.hidden = true;
-    elements.pairForm.hidden = true;
-  }
+  elements.pairPanel.hidden = !needsPairing;
+  elements.pairForm.hidden = !needsPairing;
 
   // The sidecar owns the destination: the library folder that belongs to this
   // project. The popup only shows it.
-  elements.downloadTarget.textContent = String((state && state.downloadTarget) || '');
+  const target = String((state && state.downloadTarget) || '');
+  elements.downloadTarget.textContent = target;
+  elements.captureDownload.title = target ? t('downloadAction') + ' · ' + target : t('downloadAction');
 
   // Which project a capture lands in. A locked browser says so, because it
   // will not follow the VS Code window the learner is in right now.
@@ -208,6 +156,31 @@ function renderState(state) {
   elements.destination.textContent = project
     ? t(pinned ? 'captureDestinationLocked' : 'captureDestination', { name: project })
     : '';
+
+  const queueCount = Number((state && state.queueCount) || 0);
+  const unscopedCount = Number((state && state.unscopedCount) || 0);
+  if (elements.queuePanel) {
+    // An already-running worker from an older unpacked install only supports
+    // the toolbar badge. Its state has no unscopedCount or queue actions.
+    elements.queuePanel.hidden = queueCount <= 0 || typeof state?.unscopedCount !== 'number';
+    if (!elements.queuePanel.hidden) {
+      if (elements.queueSummary) {
+        elements.queueSummary.textContent =
+          unscopedCount > 0
+            ? t('queueUnscopedSummary', { count: unscopedCount })
+            : t('queuePendingSummary', { count: queueCount });
+      }
+      if (elements.queueDeliver) {
+        const canDeliverUnscoped = paired && unscopedCount > 0;
+        elements.queueDeliver.hidden = !canDeliverUnscoped;
+        if (canDeliverUnscoped) {
+          elements.queueDeliver.textContent = project
+            ? t('queueDeliverToProject', { name: project })
+            : t('queueDeliverCurrent');
+        }
+      }
+    }
+  }
 
   if (state && state.notice) {
     elements.notice.hidden = false;
@@ -238,6 +211,8 @@ async function renderTabLine() {
     kind: http ? TrainerCapture.detectKind(url) : 'web'
   };
   elements.pageLine.textContent = http ? title : t('captureNoUrl');
+  elements.pageLine.hidden = Boolean(http);
+  elements.capturePage.title = elements.pageLine.textContent;
   elements.capturePage.disabled = !http;
   if (elements.importCookies) {
     elements.importCookies.disabled = !http;
@@ -247,10 +222,6 @@ async function renderTabLine() {
   const downloadable = http && TrainerCapture.supportsDownload(currentTab.kind);
   elements.downloadBlock.hidden = !downloadable;
   elements.captureDownload.disabled = !downloadable;
-  if (downloadable && lastTabUrl !== url) {
-    revealPanel(elements.downloadBlock);
-  }
-  lastTabUrl = url;
 }
 
 // ------------------------------------------------------------------- run --
@@ -261,7 +232,8 @@ async function refreshStateFromHost() {
 }
 
 async function capturePage() {
-  const { id, url, title } = currentTab;
+  disarmRevokeConfirm();
+  const { url, title } = currentTab;
   elements.capturePage.disabled = true;
   setFeedback(elements.captureResult, t('captureBusy'), '');
   // The primary row means exactly what it says: add this page to the library.
@@ -273,10 +245,7 @@ async function capturePage() {
     title: title || ''
   });
   const failed = result.status === 'failed' || result.status === 'unpaired';
-  setFeedback(elements.captureResult, result.message || '', failed ? 'error' : '');
-  if (!failed) {
-    drawSuccessCheck();
-  }
+  setFeedback(elements.captureResult, result.message || '', failed ? 'error' : 'success');
   // Re-fetch the sidecar state so the focus binding reflects the capture
   // that just landed instead of the pre-capture cache.
   await refreshStateFromHost();
@@ -295,10 +264,7 @@ async function downloadToProject() {
     targetDir: target
   });
   const failed = result.status === 'failed' || result.status === 'unpaired';
-  setFeedback(elements.downloadFeedback, result.message || '', failed ? 'error' : '');
-  if (!failed) {
-    drawSuccessCheck();
-  }
+  setFeedback(elements.downloadFeedback, result.message || '', failed ? 'error' : 'success');
   await refreshStateFromHost();
   await renderTabLine();
 }
@@ -324,14 +290,73 @@ async function importCurrentSiteCookies() {
   elements.importCookies.disabled = !TrainerCapture.httpUrlOnly(currentTab.url);
 }
 
-async function disconnectAndRepair() {
-  if (!window.confirm(t('pairRevokeHint'))) {
+async function deliverUnscopedQueue() {
+  if (!elements.queueDeliver || !elements.queueFeedback) {
     return;
   }
-  const result = await send({ type: 'trainer:revoke' });
-  renderState(await send({ type: 'trainer:state' }));
-  setFeedback(elements.captureResult, result.message || t('pairRevokeDone'), '');
-  await renderTabLine();
+  disarmQueueClearConfirm();
+  elements.queueDeliver.disabled = true;
+  setFeedback(elements.queueFeedback, t('captureBusy'), '');
+  const result = await send({ type: 'trainer:deliver-unscoped' });
+  elements.queueDeliver.disabled = false;
+  const tone = result && result.ok ? 'success' : 'error';
+  setFeedback(elements.queueFeedback, (result && result.message) || '', tone);
+  renderState((result && result.state) || (await send({ type: 'trainer:state' })));
+}
+
+async function clearPendingQueue() {
+  if (!elements.queueClear || !elements.queueFeedback) {
+    return;
+  }
+  // Inline two-click confirmation avoids window.confirm(), which steals focus
+  // and immediately closes Chrome MV3 extension popups.
+  if (!pendingQueueClearConfirm) {
+    pendingQueueClearConfirm = true;
+    elements.queueClear.classList.add('pill--danger');
+    elements.queueClear.setAttribute('aria-pressed', 'true');
+    setFeedback(elements.queueFeedback, t('queueClearConfirm'), 'warn');
+    pendingQueueClearTimer = window.setTimeout(() => {
+      disarmQueueClearConfirm();
+    }, 6000);
+    return;
+  }
+  disarmQueueClearConfirm();
+  elements.queueClear.disabled = true;
+  const result = await send({ type: 'trainer:clear-queue' });
+  elements.queueClear.disabled = false;
+  setFeedback(elements.queueFeedback, (result && result.message) || t('queueCleared'), 'success');
+  renderState((result && result.state) || (await send({ type: 'trainer:state' })));
+}
+
+async function disconnectAndRepair() {
+  if (!elements.revoke || !elements.captureResult) {
+    return;
+  }
+  // Inline two-click confirmation avoids window.confirm(), which steals focus
+  // and immediately closes Chrome MV3 extension popups.
+  if (!pendingRevokeConfirm) {
+    pendingRevokeConfirm = true;
+    elements.revoke.classList.add('iconbtn--danger');
+    elements.revoke.setAttribute('aria-pressed', 'true');
+    setFeedback(elements.captureResult, t('pairRevokeHint'), 'warn');
+    pendingRevokeTimer = window.setTimeout(() => {
+      disarmRevokeConfirm();
+      if (elements.captureResult && elements.captureResult.textContent === t('pairRevokeHint')) {
+        setFeedback(elements.captureResult, '', '');
+      }
+    }, 6000);
+    return;
+  }
+  disarmRevokeConfirm();
+  elements.revoke.disabled = true;
+  try {
+    const result = await send({ type: 'trainer:revoke' });
+    renderState((result && result.state) || (await send({ type: 'trainer:state' })));
+    setFeedback(elements.captureResult, (result && result.message) || t('pairRevokeDone'), '');
+    await renderTabLine();
+  } finally {
+    elements.revoke.disabled = false;
+  }
 }
 
 /**
@@ -365,10 +390,9 @@ async function init() {
   applyCopy();
   // Do not wait for the auto-pair probe: the card is usable (and queues)
   // immediately, even when Trainer is not running yet.
-  revealCapturePanel();
-  const state = await send({ type: 'trainer:state' });
+  elements.capturePanel.hidden = false;
+  const [state] = await Promise.all([send({ type: 'trainer:state' }), renderTabLine()]);
   renderState(state);
-  await renderTabLine();
 
   if (state && state.paired) {
     const refreshed = await send({ type: 'trainer:refresh' });
@@ -426,6 +450,29 @@ elements.pairCode.addEventListener('input', () => {
   }
 });
 
+function setMoreOpen(open) {
+  elements.moreOptions.hidden = !open;
+  elements.moreToggle.setAttribute('aria-expanded', String(open));
+  if (!open && pendingRevokeConfirm) {
+    disarmRevokeConfirm();
+    if (elements.captureResult.textContent === t('pairRevokeHint')) {
+      setFeedback(elements.captureResult, '', '');
+    }
+  }
+}
+
+elements.moreToggle.addEventListener('click', () => {
+  setMoreOpen(elements.moreOptions.hidden);
+});
+
+document.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape' && !elements.moreOptions.hidden) {
+    event.preventDefault();
+    setMoreOpen(false);
+    elements.moreToggle.focus();
+  }
+});
+
 if (elements.close) {
   elements.close.addEventListener('click', () => window.close());
 }
@@ -480,6 +527,18 @@ if (elements.panelActionToggle) {
 if (elements.importCookies) {
   elements.importCookies.addEventListener('click', () => {
     void importCurrentSiteCookies();
+  });
+}
+
+if (elements.queueDeliver) {
+  elements.queueDeliver.addEventListener('click', () => {
+    void deliverUnscopedQueue();
+  });
+}
+
+if (elements.queueClear) {
+  elements.queueClear.addEventListener('click', () => {
+    void clearPendingQueue();
   });
 }
 

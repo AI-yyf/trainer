@@ -212,7 +212,7 @@ export function cancelBrowserPreviewStream(messageId?: string): boolean {
     // provider turn as well so a cancelled stream does not keep consuming work.
     void fetch(`${active.sidecarBaseUrl}/stream/cancel`, {
       method: "POST",
-      headers: { "content-type": "application/json" },
+      headers: asJsonHeaders(),
       body: JSON.stringify({ stream_id: active.streamId }),
       keepalive: true,
     }).catch(() => undefined);
@@ -623,16 +623,19 @@ function storeLivePreviewSessionId(sessionId: string): void {
   }
 }
 
-function asJsonHeaders(): HeadersInit {
+export function browserPreviewSidecarHeaders(
+  baseHeaders?: Record<string, string>,
+): Record<string, string> {
+  const headers: Record<string, string> = { ...(baseHeaders ?? {}) };
   const token = previewSidecarToken();
-  return token
-    ? {
-        "content-type": "application/json",
-        "x-trainer-token": token,
-      }
-    : {
-        "content-type": "application/json",
-      };
+  if (token && !Object.keys(headers).some((key) => key.toLowerCase() === "x-trainer-token")) {
+    headers["x-trainer-token"] = token;
+  }
+  return headers;
+}
+
+function asJsonHeaders(): HeadersInit {
+  return browserPreviewSidecarHeaders({ "content-type": "application/json" });
 }
 
 export function browserUploadLimit(): number {

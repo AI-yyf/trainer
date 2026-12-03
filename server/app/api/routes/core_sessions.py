@@ -1141,80 +1141,98 @@ def _register_session_management_routes(
         return items
 
     @router.patch("/session/{session_id}", response_model=None)
-    def rename_session(
+    async def rename_session(
         session_id: str,
         body: SessionRenameRequest,
         workspace_id: str | None = None,
     ) -> dict[str, object]:
+        cleaned_session_id = str(session_id or "").strip()
         resolved_ws = str(body.workspace_id or workspace_id or "").strip() or None
-        try:
-            state = runtime.rename_session(
-                session_id,
-                workspace_id=resolved_ws,
-                title=body.title,
-                summary=body.summary,
+        async with runtime.acquire_session_lock(cleaned_session_id):
+            try:
+                state = await asyncio.to_thread(
+                    runtime.rename_session,
+                    cleaned_session_id,
+                    workspace_id=resolved_ws,
+                    title=body.title,
+                    summary=body.summary,
+                )
+            except ValueError as exc:
+                raise HTTPException(status_code=422, detail=str(exc)) from exc
+            if state is None:
+                raise HTTPException(
+                    status_code=404, detail="Session was not found for this workspace."
+                )
+            sessions = await asyncio.to_thread(
+                _workspace_session_list_items,
+                state.workspace_id,
+                active_session_id=state.session_id,
             )
-        except ValueError as exc:
-            raise HTTPException(status_code=422, detail=str(exc)) from exc
-        if state is None:
-            raise HTTPException(status_code=404, detail="Session was not found for this workspace.")
-        sessions = _workspace_session_list_items(
-            state.workspace_id,
-            active_session_id=state.session_id,
-        )
-        session_item = next(
-            (item for item in sessions if item.get("session_id") == state.session_id),
-            {
+            session_item = next(
+                (item for item in sessions if item.get("session_id") == state.session_id),
+                {
+                    "session_id": state.session_id,
+                    "workspace_id": state.workspace_id,
+                    "workspace_name": state.workspace_name,
+                    "title": state.title,
+                    "summary": state.summary,
+                    "message_count": len(state.snapshot.messages),
+                    "is_active": True,
+                },
+            )
+            return {
+                "ok": True,
                 "session_id": state.session_id,
                 "workspace_id": state.workspace_id,
-                "workspace_name": state.workspace_name,
                 "title": state.title,
                 "summary": state.summary,
-                "message_count": len(state.snapshot.messages),
-                "is_active": True,
-            },
-        )
-        return {
-            "ok": True,
-            "session_id": state.session_id,
-            "workspace_id": state.workspace_id,
-            "title": state.title,
-            "summary": state.summary,
-            "session": session_item,
-            "sessions": sessions,
-        }
+                "session": session_item,
+                "sessions": sessions,
+            }
 
     @router.delete("/session/{session_id}", response_model=None)
-    def delete_session(
+    async def delete_session(
         session_id: str,
         workspace_id: str | None = None,
         active_session_id: str | None = None,
     ) -> dict[str, object]:
-        try:
-            deleted, resolved_ws, next_active_session_id = runtime.delete_session(
-                session_id,
-                workspace_id=workspace_id,
-                active_session_id=active_session_id,
+        cleaned_session_id = str(session_id or "").strip()
+        if runtime.is_turn_in_flight(cleaned_session_id):
+            raise HTTPException(
+                status_code=409,
+                detail="Cannot delete a session while a turn is currently running.",
             )
-        except RuntimeError as exc:
-            if str(exc) == "session_in_flight":
+        async with runtime.acquire_session_lock(cleaned_session_id):
+            try:
+                deleted, resolved_ws, next_active_session_id = await asyncio.to_thread(
+                    runtime.delete_session,
+                    cleaned_session_id,
+                    workspace_id=workspace_id,
+                    active_session_id=active_session_id,
+                    lock_held=True,
+                )
+            except RuntimeError as exc:
+                if str(exc) == "session_in_flight":
+                    raise HTTPException(
+                        status_code=409,
+                        detail="Cannot delete a session while a turn is currently running.",
+                    ) from exc
+                raise
+            if not deleted or not resolved_ws:
                 raise HTTPException(
-                    status_code=409,
-                    detail="Cannot delete a session while a turn is currently running.",
-                ) from exc
-            raise
-        if not deleted or not resolved_ws:
-            raise HTTPException(status_code=404, detail="Session was not found for this workspace.")
-        sessions = _workspace_session_list_items(
-            resolved_ws,
-            active_session_id=next_active_session_id,
-        )
-        return {
-            "ok": True,
-            "deleted_session_id": session_id.strip(),
-            "active_session_id": next_active_session_id,
-            "sessions": sessions,
-        }
+                    status_code=404, detail="Session was not found for this workspace."
+                )
+            sessions = await asyncio.to_thread(
+                _workspace_session_list_items,
+                resolved_ws,
+                active_session_id=next_active_session_id,
+            )
+            return {
+                "ok": True,
+                "deleted_session_id": cleaned_session_id,
+                "active_session_id": next_active_session_id,
+                "sessions": sessions,
+            }
 
 
 def _register_checkpoint_turn_and_control_routes(

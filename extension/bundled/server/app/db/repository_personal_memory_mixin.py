@@ -4,6 +4,7 @@ import hashlib
 import json
 import logging
 import sqlite3
+from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any, Literal
 
 from pydantic import ValidationError
@@ -30,6 +31,7 @@ from .sqlite import (
     build_bilingual_fts5_queries,
     cjk_index_terms,
     extract_bilingual_query_terms,
+    normalize_fts5_bm25_score,
 )
 
 LEGACY_MEMORY_MIGRATION_ID = "human-centric-memory-v1"
@@ -417,27 +419,82 @@ class RepositoryPersonalMemoryMixin:
                 ).fetchone()
         return _row_to_personal_memory_item(row) if row is not None else None
 
+    @staticmethod
+    def _personal_memory_filter_clauses(
+        *,
+        alias: str = "",
+        owner_id: str,
+        kind: PersonalMemoryKind | None = None,
+        kinds: Sequence[PersonalMemoryKind] | None = None,
+        scope: str | None = None,
+        allowed_scopes: Sequence[str] | None = None,
+        allowed_project_scopes: Sequence[str] | None = None,
+        status: PersonalMemoryStatus | None = "active",
+        include_inactive: bool = False,
+    ) -> tuple[list[str], list[Any], bool]:
+        prefix = f"{alias}." if alias else ""
+        clauses = [f"{prefix}owner_id = ?"]
+        params: list[Any] = [owner_id]
+        if kind is not None:
+            clauses.append(f"{prefix}kind = ?")
+            params.append(kind)
+        if kinds is not None:
+            clean_kinds = [str(k) for k in kinds if k]
+            if not clean_kinds:
+                return clauses, params, True
+            placeholders = ",".join("?" for _ in clean_kinds)
+            clauses.append(f"{prefix}kind IN ({placeholders})")
+            params.extend(clean_kinds)
+        if scope is not None:
+            clauses.append(f"{prefix}scope = ?")
+            params.append(scope)
+        if allowed_scopes is not None:
+            clean_scopes = [str(s).strip() for s in allowed_scopes if str(s).strip()]
+            if not clean_scopes:
+                return clauses, params, True
+            placeholders = ",".join("?" for _ in clean_scopes)
+            clauses.append(f"{prefix}scope IN ({placeholders})")
+            params.extend(clean_scopes)
+        if allowed_project_scopes is not None:
+            clean_proj = [str(s).strip() for s in allowed_project_scopes if str(s).strip()]
+            if clean_proj:
+                placeholders = ",".join("?" for _ in clean_proj)
+                clauses.append(
+                    f"({prefix}scope NOT LIKE 'project:%' OR {prefix}scope IN ({placeholders}))"
+                )
+                params.extend(clean_proj)
+            else:
+                clauses.append(f"{prefix}scope NOT LIKE 'project:%'")
+        if not include_inactive and status is not None:
+            clauses.append(f"{prefix}status = ?")
+            params.append(status)
+        return clauses, params, False
+
     def list_personal_memory_items(
         self,
         owner_id: str = DEFAULT_LOCAL_OWNER_ID,
         *,
         kind: PersonalMemoryKind | None = None,
+        kinds: Sequence[PersonalMemoryKind] | None = None,
         scope: str | None = None,
+        allowed_scopes: Sequence[str] | None = None,
+        allowed_project_scopes: Sequence[str] | None = None,
         status: PersonalMemoryStatus | None = "active",
         include_inactive: bool = False,
         limit: int = 200,
     ) -> list[PersonalMemoryItem]:
-        clauses = ["owner_id = ?"]
-        params: list[Any] = [owner_id]
-        if kind is not None:
-            clauses.append("kind = ?")
-            params.append(kind)
-        if scope is not None:
-            clauses.append("scope = ?")
-            params.append(scope)
-        if not include_inactive and status is not None:
-            clauses.append("status = ?")
-            params.append(status)
+        clauses, params, impossible = self._personal_memory_filter_clauses(
+            owner_id=owner_id,
+            kind=kind,
+            kinds=kinds,
+            scope=scope,
+            allowed_scopes=allowed_scopes,
+            allowed_project_scopes=allowed_project_scopes,
+            status=status,
+            include_inactive=include_inactive,
+        )
+        if impossible:
+            return []
         params.append(max(1, min(int(limit), 1000)))
         sql = (
             "SELECT * FROM personal_memory_items "
@@ -454,7 +511,10 @@ class RepositoryPersonalMemoryMixin:
         *,
         owner_id: str = DEFAULT_LOCAL_OWNER_ID,
         kind: PersonalMemoryKind | None = None,
+        kinds: Sequence[PersonalMemoryKind] | None = None,
         scope: str | None = None,
+        allowed_scopes: Sequence[str] | None = None,
+        allowed_project_scopes: Sequence[str] | None = None,
         workspace_id: str = "",
         limit: int = 12,
     ) -> list[PersonalMemorySearchHit]:
@@ -464,7 +524,10 @@ class RepositoryPersonalMemoryMixin:
             items = self.list_personal_memory_items(
                 owner_id=owner_id,
                 kind=kind,
+                kinds=kinds,
                 scope=scope,
+                allowed_scopes=allowed_scopes,
+                allowed_project_scopes=allowed_project_scopes,
                 status="active",
                 limit=normalized_limit,
             )
@@ -473,27 +536,55 @@ class RepositoryPersonalMemoryMixin:
                 for item in items
             ]
 
+        filter_clauses, filter_params, impossible = self._personal_memory_filter_clauses(
+            alias="m",
+            owner_id=owner_id,
+            kind=kind,
+            kinds=kinds,
+            scope=scope,
+            allowed_scopes=allowed_scopes,
+            allowed_project_scopes=allowed_project_scopes,
+            status="active",
+        )
+        if impossible:
+            return []
+
         latin_match, cjk_match = build_bilingual_fts5_queries(cleaned_query, require_all=False)
         latin_terms, cjk_terms = extract_bilingual_query_terms(cleaned_query)
         fts_candidates: dict[str, dict[str, Any]] = {}
+        matched_rows_by_id: dict[str, sqlite3.Row] = {}
+        candidate_cap = max(normalized_limit * 5, 60)
 
         with self._connect() as connection:
             if latin_match:
                 try:
                     rows = connection.execute(
-                        """
-                        SELECT memory_id, bm25(personal_memory_fts) AS rank
+                        f"""
+                        SELECT m.*, bm25(personal_memory_fts) AS rank
                         FROM personal_memory_fts
-                        WHERE personal_memory_fts MATCH ? AND owner_id = ?
+                        JOIN personal_memory_items AS m
+                          ON m.id = personal_memory_fts.memory_id
+                         AND m.owner_id = personal_memory_fts.owner_id
+                        WHERE personal_memory_fts MATCH ?
+                          AND {' AND '.join(filter_clauses)}
                         ORDER BY rank ASC
-                        LIMIT 60
+                        LIMIT ?
                         """,
-                        (latin_match, owner_id),
+                        [latin_match, *filter_params, candidate_cap],
                     ).fetchall()
                     for row in rows:
-                        mid = str(row["memory_id"])
-                        entry = fts_candidates.setdefault(mid, {"rank": 0.0, "via": set()})
-                        entry["rank"] = max(entry["rank"], 1.0 / (1.0 + abs(float(row["rank"] or 0.0))))
+                        mid = str(row["id"])
+                        matched_rows_by_id[mid] = row
+                        raw_rank = float(row["rank"] or 0.0)
+                        strength = max(0.0, -raw_rank)
+                        norm_score = normalize_fts5_bm25_score(raw_rank)
+                        entry = fts_candidates.setdefault(
+                            mid, {"rank": 0.0, "strength": 0.0, "via": set()}
+                        )
+                        if norm_score > entry["rank"]:
+                            entry["rank"] = norm_score
+                        if strength > entry["strength"]:
+                            entry["strength"] = strength
                         entry["via"].add("fts_latin")
                 except sqlite3.OperationalError:
                     pass
@@ -501,59 +592,69 @@ class RepositoryPersonalMemoryMixin:
             if cjk_match:
                 try:
                     rows = connection.execute(
-                        """
-                        SELECT memory_id, bm25(personal_memory_fts_cjk) AS rank
+                        f"""
+                        SELECT m.*, bm25(personal_memory_fts_cjk) AS rank
                         FROM personal_memory_fts_cjk
-                        WHERE personal_memory_fts_cjk MATCH ? AND owner_id = ?
+                        JOIN personal_memory_items AS m
+                          ON m.id = personal_memory_fts_cjk.memory_id
+                         AND m.owner_id = personal_memory_fts_cjk.owner_id
+                        WHERE personal_memory_fts_cjk MATCH ?
+                          AND {' AND '.join(filter_clauses)}
                         ORDER BY rank ASC
-                        LIMIT 60
+                        LIMIT ?
                         """,
-                        (cjk_match, owner_id),
+                        [cjk_match, *filter_params, candidate_cap],
                     ).fetchall()
                     for row in rows:
-                        mid = str(row["memory_id"])
-                        entry = fts_candidates.setdefault(mid, {"rank": 0.0, "via": set()})
-                        entry["rank"] = max(entry["rank"], 1.0 / (1.0 + abs(float(row["rank"] or 0.0))))
+                        mid = str(row["id"])
+                        matched_rows_by_id[mid] = row
+                        raw_rank = float(row["rank"] or 0.0)
+                        strength = max(0.0, -raw_rank)
+                        norm_score = normalize_fts5_bm25_score(raw_rank)
+                        entry = fts_candidates.setdefault(
+                            mid, {"rank": 0.0, "strength": 0.0, "via": set()}
+                        )
+                        if norm_score > entry["rank"]:
+                            entry["rank"] = norm_score
+                        if strength > entry["strength"]:
+                            entry["strength"] = strength
                         entry["via"].add("fts_cjk")
                 except sqlite3.OperationalError:
                     pass
 
-            if fts_candidates:
-                placeholders = ",".join("?" for _ in fts_candidates)
-                clauses = [f"id IN ({placeholders})", "owner_id = ?", "status = 'active'"]
-                params: list[Any] = [*fts_candidates.keys(), owner_id]
-                if kind is not None:
-                    clauses.append("kind = ?")
-                    params.append(kind)
-                if scope is not None:
-                    clauses.append("scope = ?")
-                    params.append(scope)
-                rows = connection.execute(
-                    f"SELECT * FROM personal_memory_items WHERE {' AND '.join(clauses)}",
-                    params,
-                ).fetchall()
+            if matched_rows_by_id:
+                candidate_rows = list(matched_rows_by_id.values())
             else:
-                clauses = ["owner_id = ?", "status = 'active'"]
-                params = [owner_id]
-                if kind is not None:
-                    clauses.append("kind = ?")
-                    params.append(kind)
-                if scope is not None:
-                    clauses.append("scope = ?")
-                    params.append(scope)
-                rows = connection.execute(
-                    f"SELECT * FROM personal_memory_items WHERE {' AND '.join(clauses)} ORDER BY updated_at DESC LIMIT 200",
-                    params,
-                ).fetchall()
+                # Filter by owner/status/kind/scope in SQL and stream substring matches
+                # before truncating so unrelated rows never crowd out eligible matches.
+                lowered_query_scan = cleaned_query.lower()
+                cursor = connection.execute(
+                    f"""
+                    SELECT m.*
+                    FROM personal_memory_items AS m
+                    WHERE {' AND '.join(filter_clauses)}
+                    ORDER BY m.updated_at DESC, m.rowid DESC
+                    """,
+                    filter_params,
+                )
+                candidate_rows = []
+                for row in cursor:
+                    hay = f"{row['title']} {row['content']} {row['evidence_summary']}".lower()
+                    if lowered_query_scan not in hay:
+                        continue
+                    candidate_rows.append(row)
+                    if len(candidate_rows) >= candidate_cap:
+                        break
 
         all_query_terms = [*latin_terms, *cjk_terms]
         lowered_query = cleaned_query.lower()
-        hits: list[PersonalMemorySearchHit] = []
-        for row in rows:
+        scored_hits: list[tuple[float, float, str, PersonalMemorySearchHit]] = []
+        for row in candidate_rows:
             item = _row_to_personal_memory_item(row)
             haystack = f"{item.title} {item.content} {item.evidence_summary}".lower()
             cand_meta = fts_candidates.get(item.id)
             matched_via: Literal["fts_latin", "fts_cjk", "both", "filter"]
+            raw_strength = 0.0
             if cand_meta is None:
                 if lowered_query not in haystack:
                     continue
@@ -567,6 +668,7 @@ class RepositoryPersonalMemoryMixin:
                 else:
                     coverage = 0.5
                 bm25_score = float(cand_meta["rank"])
+                raw_strength = float(cand_meta["strength"])
                 via_set: set[str] = cand_meta["via"]
                 if "fts_latin" in via_set and "fts_cjk" in via_set:
                     matched_via = "both"
@@ -590,15 +692,14 @@ class RepositoryPersonalMemoryMixin:
                 + _PROVENANCE_WEIGHT.get(item.provenance, 0.05)
                 + (0.15 * item.confidence)
             )
-            hits.append(
-                PersonalMemorySearchHit(
-                    item=item,
-                    score=round(score, 4),
-                    matchedVia=matched_via,
-                )
+            hit = PersonalMemorySearchHit(
+                item=item,
+                score=round(score, 8),
+                matchedVia=matched_via,
             )
-        hits.sort(key=lambda hit: (hit.score, hit.item.updated_at), reverse=True)
-        return hits[:normalized_limit]
+            scored_hits.append((score, raw_strength, item.updated_at, hit))
+        scored_hits.sort(key=lambda entry: (entry[0], entry[1], entry[2]), reverse=True)
+        return [entry[3] for entry in scored_hits[:normalized_limit]]
 
     def count_personal_memory_stats(
         self,

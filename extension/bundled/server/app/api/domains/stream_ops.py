@@ -4,10 +4,17 @@ from __future__ import annotations
 
 import json
 import logging
+from collections.abc import Awaitable, Callable, Mapping
+from inspect import isawaitable
 from typing import TYPE_CHECKING, cast
 from uuid import uuid4
 
+import anyio
 from fastapi.encoders import jsonable_encoder
+from fastapi.responses import StreamingResponse
+from starlette.background import BackgroundTask
+from starlette.responses import ContentStream
+from starlette.types import Receive, Scope, Send
 
 from ...core.models import (
     ChatMessage,
@@ -34,6 +41,51 @@ if TYPE_CHECKING:
     from .state import DomainState
 
 logger = logging.getLogger(__name__)
+
+
+class ManagedStreamingResponse(StreamingResponse):
+    """StreamingResponse that always closes its async iterator and runs on_close."""
+
+    def __init__(
+        self,
+        content: ContentStream,
+        status_code: int = 200,
+        headers: Mapping[str, str] | None = None,
+        media_type: str | None = None,
+        background: BackgroundTask | None = None,
+        *,
+        on_close: Callable[[], Awaitable[None] | None] | None = None,
+    ) -> None:
+        super().__init__(
+            content=content,
+            status_code=status_code,
+            headers=headers,
+            media_type=media_type,
+            background=background,
+        )
+        self._on_close = on_close
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            with anyio.CancelScope(shield=True):
+                aclose = getattr(self.body_iterator, "aclose", None)
+                if callable(aclose):
+                    try:
+                        closed = aclose()
+                        if isawaitable(closed):
+                            await closed
+                    except BaseException as exc:
+                        logger.debug("Ignored error closing stream iterator: %s", exc)
+                if self._on_close is not None:
+                    try:
+                        result = self._on_close()
+                        if isawaitable(result):
+                            await result
+                    except BaseException as exc:
+                        logger.debug("Ignored error in stream on_close hook: %s", exc)
+
 
 def resolve_stream_id(payload: object) -> str:
     value = None

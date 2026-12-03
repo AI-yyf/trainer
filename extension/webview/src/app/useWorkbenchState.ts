@@ -1855,6 +1855,7 @@ export const useWorkbenchState = create<WorkbenchStore>((set, get) => ({
             layout: persistLayout({
               ...state.layout,
               activeView: targetView,
+              ...(!message.source ? { learningDrawerOpen: false } : {}),
               composerDraftScope: targetScope,
               composerDrafts: drafts,
               composerDraft: nextDraft,

@@ -22,6 +22,7 @@ import {
   attachBrowserPreviewStreamReader,
   attestBrowserPreviewWorkspaceTrust,
   browserPreviewProviderRequestOverride,
+  browserPreviewSidecarHeaders,
   browserUploadLimit,
   cancelBrowserPreviewStream,
   steerBrowserPreviewStream,
@@ -681,7 +682,7 @@ async function runBrowserPreviewLiveTrainingAction(
   const persistence = browserPreviewTrainingPersistenceRequest(action);
   const resourceTrainingHandoff = browserPreviewResourceTrainingHandoffRequest(action);
   const workspaceId = resolveBrowserPreviewWorkspaceId();
-  const requestHeaders = { "content-type": "application/json" };
+  const requestHeaders = browserPreviewSidecarHeaders({ "content-type": "application/json" });
   const sidecarBaseUrl = await ensureBrowserPreviewSidecar();
   let activeTrainingStream:
     | { messageId: string; controller: AbortController; cancellationNotified: boolean }
@@ -1206,7 +1207,7 @@ async function runBrowserPreviewLiveAction(
   try {
     const sidecarBaseUrl = await ensureBrowserPreviewSidecar();
     const workspaceId = resolveBrowserPreviewWorkspaceId();
-    const requestHeaders = { "content-type": "application/json" };
+    const requestHeaders = browserPreviewSidecarHeaders({ "content-type": "application/json" });
 
     if (isPlanGenerate) {
       const snapshot = await refreshLiveBrowserPreviewBootstrap();
@@ -5613,6 +5614,7 @@ function toPreviewPersistedState(state: BrowserPreviewState): PersistedWorkbench
 
 function createBrowserPreviewSidecarAdapter(): BrowserPreviewAdapter {
   return {
+    browserPreviewSidecarHeaders,
     browserUploadLimit,
     clearBrowserPreviewProvider,
     deleteBrowserPreviewSession,

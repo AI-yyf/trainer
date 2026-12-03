@@ -66,7 +66,10 @@ async function createHarness({ pendingQuestion, fetch, storage = { ...AUTH }, on
         fetchCalls.push({ url: String(url), init });
         if (String(url).includes('/browser/chat/bootstrap')) return json(SNAPSHOT);
         if (fetch) return fetch(String(url), init);
-        return new Response('', { status: 200, headers: { 'content-type': 'text/event-stream' } });
+        return new Response('data: {"type":"complete"}\n\n', {
+          status: 200,
+          headers: { 'content-type': 'text/event-stream' },
+        });
       },
     },
   });
@@ -345,7 +348,10 @@ test('a side question in the side panel branches the conversation before it goes
         forks.push(JSON.parse(init.body));
         return json({ session_id: 'session-branch' });
       }
-      return new Response('', { status: 200, headers: { 'content-type': 'text/event-stream' } });
+      return new Response('data: {"type":"complete"}\n\n', {
+        status: 200,
+        headers: { 'content-type': 'text/event-stream' },
+      });
     },
   });
   await harness.bootstrap();

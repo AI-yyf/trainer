@@ -4,6 +4,7 @@
  */
 
 import type { ComposerLanguage, ConversationMessage } from "./types";
+import { withPreviewSidecarTokenHeaders } from "./browserPreviewAdapter";
 import {
   formatChatConversationMarkdown,
   formatChatReplyMarkdown,
@@ -209,7 +210,7 @@ export async function runBrowserPreviewChatExport(options: {
       const baseUrl = await ensureSidecarBaseUrl();
       const response = await fetch(`${baseUrl}/resource/export/render`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: withPreviewSidecarTokenHeaders({ "Content-Type": "application/json" }),
         body: JSON.stringify({
           title: effectiveTitle,
           markdown: effectiveMarkdown,

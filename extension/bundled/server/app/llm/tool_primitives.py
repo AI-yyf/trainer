@@ -71,7 +71,10 @@ from .library_exec_process import (
     collect_process_output as _collect_process_output,
 )
 from .library_exec_process import (
-    protected_library_relpath_reason as _protected_library_relpath_reason,
+    protected_library_read_deny_reason as _protected_library_read_deny_reason,
+)
+from .library_exec_process import (
+    read_file_nofollow as _read_file_nofollow,
 )
 from .library_exec_process import (
     sbpl_deny_file_read_subpaths as _sbpl_deny_file_read_subpaths,
@@ -84,6 +87,15 @@ from .library_exec_process import (
 )
 from .library_exec_process import (
     terminate_process_group as _terminate_process_group,
+)
+from .library_exec_process import (
+    validate_lecture_note_target_fields as _validate_lecture_note_target_fields,
+)
+from .library_exec_process import (
+    validate_library_restore_paths as _validate_library_restore_paths,
+)
+from .library_exec_process import (
+    validate_library_target_path as _validate_library_target_path,
 )
 from .tool_handlers.organization_and_sandbox import (
     _INDEXABLE_LIBRARY_EXTENSIONS,
@@ -508,16 +520,22 @@ def _grep_library_root(
     limit: int = 40,
     include_trash: bool = False,
 ) -> dict[str, Any]:
-    base = root
+    resolved_root = root.resolve()
+    base = resolved_root
     if subdir:
         safe_sub = _safe_sandbox_relative_path(subdir, field_name="path")
-        base = (root / safe_sub).resolve()
-        if not _is_within_root(root, base):
+        validated_base, err_code, err_detail = _validate_library_target_path(
+            resolved_root,
+            safe_sub,
+            mode="read",
+        )
+        if err_code is not None or validated_base is None:
             return {
                 "ok": False,
-                "error": "invalid_path",
-                "detail": "Search path escapes <LibraryRoot>.",
+                "error": err_code or "invalid_path",
+                "detail": err_detail or "Search path escapes <LibraryRoot>.",
             }
+        base = validated_base
         if not base.exists():
             return {
                 "ok": False,
@@ -530,13 +548,14 @@ def _grep_library_root(
         regex = re.compile(re.escape(pattern), re.IGNORECASE)
     matches: list[dict[str, Any]] = []
     scanned_files = 0
-    for dirpath, dirnames, filenames in os.walk(base):
+    for dirpath, dirnames, filenames in os.walk(base, followlinks=False):
         if not include_trash:
             dirnames[:] = [
                 d
                 for d in dirnames
                 if d.casefold() not in {".trash", "trash", ".trainer-trash", ".trainer", ".trainer-runtime"}
                 and not d.startswith(".git")
+                and not os.path.islink(os.path.join(dirpath, d))
             ]
         else:
             dirnames[:] = [
@@ -544,19 +563,28 @@ def _grep_library_root(
                 for d in dirnames
                 if d.casefold() not in {".trainer", ".trainer-runtime"}
                 and not d.startswith(".git")
+                and not os.path.islink(os.path.join(dirpath, d))
             ]
         for filename in sorted(filenames):
             file_path = Path(dirpath) / filename
+            if file_path.is_symlink():
+                continue
             if file_path.suffix.lower() not in _INDEXABLE_LIBRARY_EXTENSIONS:
                 continue
             try:
-                if file_path.stat().st_size > 1_048_576:
+                resolved_file = file_path.resolve()
+                rel = resolved_file.relative_to(resolved_root).as_posix()
+            except (OSError, ValueError):
+                continue
+            if _protected_library_read_deny_reason(rel) is not None:
+                continue
+            try:
+                if file_path.stat(follow_symlinks=False).st_size > 1_048_576:
                     continue
-                text = file_path.read_text(encoding="utf-8", errors="ignore")
+                text = _read_file_nofollow(file_path, errors="ignore")
             except OSError:
                 continue
             scanned_files += 1
-            rel = file_path.resolve().relative_to(root.resolve()).as_posix()
             for line_no, line in enumerate(text.splitlines(), start=1):
                 if regex.search(line):
                     matches.append({"path": rel, "line": line_no, "text": line.strip()[:240]})
@@ -742,9 +770,10 @@ async def _handle_library_write(context: ToolContext, args: dict[str, Any]) -> d
             relative = _safe_sandbox_relative_path(args.get("path"), field_name="path")
         except ValueError as exc:
             return {"ok": False, "error": "invalid_path", "detail": str(exc)}
-        protected_reason = _protected_library_relpath_reason(relative)
-        if protected_reason is not None:
-            return {"ok": False, "error": "protected_path", "detail": protected_reason}
+        root = Path(sandbox_service.ensure_operation_root(context.workspace_id)).resolve()
+        target, err_code, err_detail = _validate_library_target_path(root, relative, mode="write")
+        if err_code is not None or target is None:
+            return {"ok": False, "error": err_code or "protected_path", "detail": err_detail or "Protected or invalid library path."}
         old_text = args.get("old_text")
         new_text = args.get("new_text")
         if not isinstance(old_text, str) or not old_text:
@@ -759,21 +788,16 @@ async def _handle_library_write(context: ToolContext, args: dict[str, Any]) -> d
                 "error": "missing_new_text",
                 "detail": "library_write(action='edit') requires string new_text.",
             }
-        root = Path(sandbox_service.ensure_operation_root(context.workspace_id)).resolve()
-        target = (root / relative).resolve()
-        if not _is_within_root(root, target):
-            return {
-                "ok": False,
-                "error": "invalid_path",
-                "detail": "Edit path escapes <LibraryRoot>.",
-            }
         if not target.exists() or not target.is_file():
             return {
                 "ok": False,
                 "error": "not_found",
                 "detail": f"File not found in library: {relative}",
             }
-        current_content = target.read_text(encoding="utf-8", errors="replace")
+        try:
+            current_content = _read_file_nofollow(target)
+        except OSError as exc:
+            return {"ok": False, "error": "symlink_not_allowed", "detail": str(exc)}
         occurrences = current_content.count(old_text)
         if occurrences == 0:
             return {
@@ -832,9 +856,10 @@ async def _handle_library_write(context: ToolContext, args: dict[str, Any]) -> d
             )
         except ValueError as exc:
             return {"ok": False, "error": "invalid_path", "detail": str(exc)}
-        protected_reason = _protected_library_relpath_reason(relative)
-        if protected_reason is not None:
-            return {"ok": False, "error": "protected_path", "detail": protected_reason}
+        root = Path(sandbox_service.ensure_operation_root(context.workspace_id)).resolve()
+        _validated, err_code, err_detail = _validate_library_target_path(root, relative, mode="write")
+        if err_code is not None:
+            return {"ok": False, "error": err_code, "detail": err_detail or "Protected or invalid library path."}
         try:
             sandbox_service.mkdir(
                 context.workspace_id,
@@ -865,10 +890,13 @@ async def _handle_library_write(context: ToolContext, args: dict[str, Any]) -> d
             )
         except ValueError as exc:
             return {"ok": False, "error": "invalid_path", "detail": str(exc)}
+        root = Path(sandbox_service.ensure_operation_root(context.workspace_id)).resolve()
         for candidate_rel in (src_rel, dst_rel):
-            protected_reason = _protected_library_relpath_reason(candidate_rel)
-            if protected_reason is not None:
-                return {"ok": False, "error": "protected_path", "detail": protected_reason}
+            _validated, err_code, err_detail = _validate_library_target_path(
+                root, candidate_rel, mode="write"
+            )
+            if err_code is not None:
+                return {"ok": False, "error": err_code, "detail": err_detail or "Protected or invalid library path."}
         try:
             sandbox_service.rename(
                 context.workspace_id,
@@ -904,9 +932,10 @@ async def _handle_library_write(context: ToolContext, args: dict[str, Any]) -> d
             relative = _safe_sandbox_relative_path(args.get("path"), field_name="path")
         except ValueError as exc:
             return {"ok": False, "error": "invalid_path", "detail": str(exc)}
-        protected_reason = _protected_library_relpath_reason(relative)
-        if protected_reason is not None:
-            return {"ok": False, "error": "protected_path", "detail": protected_reason}
+        root = Path(sandbox_service.ensure_operation_root(context.workspace_id)).resolve()
+        _validated, err_code, err_detail = _validate_library_target_path(root, relative, mode="write")
+        if err_code is not None:
+            return {"ok": False, "error": err_code, "detail": err_detail or "Protected or invalid library path."}
         try:
             sandbox_service.delete(
                 context.workspace_id,
@@ -919,7 +948,6 @@ async def _handle_library_write(context: ToolContext, args: dict[str, Any]) -> d
         except Exception as exc:
             logger.debug("Suppressed exception in tool_primitives: %s", exc)
             return {"ok": False, "error": exc.__class__.__name__, "detail": str(exc)}
-        root = Path(sandbox_service.ensure_operation_root(context.workspace_id)).resolve()
         trashed_rel = None
         for trash_name in (".trash", "trash", ".trainer-trash"):
             trash_dir = root / trash_name
@@ -958,16 +986,22 @@ async def _handle_library_write(context: ToolContext, args: dict[str, Any]) -> d
                 "detail": "library_write(action='restore') requires path or resource_id.",
             }
         restore_path = str(args.get("restore_path") or "").strip() or None
-        for candidate_rel in (raw_path, restore_path):
-            protected_reason = _protected_library_relpath_reason(candidate_rel)
-            if protected_reason is not None:
-                return {"ok": False, "error": "protected_path", "detail": protected_reason}
+        raw_root = Path(sandbox_service.ensure_operation_root(context.workspace_id))
+        raw_rel, restore_err_code, restore_err_detail = _validate_library_restore_paths(
+            raw_root, raw_path, restore_path
+        )
+        if restore_err_code is not None or raw_rel is None:
+            return {
+                "ok": False,
+                "error": restore_err_code or "invalid_path",
+                "detail": restore_err_detail or "Protected or invalid restore path.",
+            }
         try:
             restored_state = sandbox_service.restore(
                 context.workspace_id,
                 SandboxRestoreRequest(
                     workspace_id=context.workspace_id,
-                    path=raw_path,
+                    path=raw_rel,
                     restore_path=restore_path,
                     explicitDestructivePolicy=True,
                 ),
@@ -1031,13 +1065,23 @@ async def _handle_library_write(context: ToolContext, args: dict[str, Any]) -> d
             mapped["markdown_content"] = mapped["content"]
         if not mapped.get("folder") and mapped.get("folder_path"):
             mapped["folder"] = mapped["folder_path"]
-        for candidate_field in ("folder", "path", "filename"):
-            protected_reason = _protected_library_relpath_reason(mapped.get(candidate_field))
-            if protected_reason is not None:
-                return _stamp_library_result(
-                    {"ok": False, "error": "protected_path", "detail": protected_reason},
-                    action,
-                )
+        lecture_root = (
+            Path(sandbox_service.ensure_operation_root(context.workspace_id)).resolve()
+            if sandbox_service is not None
+            else None
+        )
+        lecture_err_code, lecture_err_detail = _validate_lecture_note_target_fields(
+            lecture_root, mapped
+        )
+        if lecture_err_code is not None:
+            return _stamp_library_result(
+                {
+                    "ok": False,
+                    "error": lecture_err_code,
+                    "detail": lecture_err_detail or "Protected or invalid library path.",
+                },
+                action,
+            )
         lecture_ctx = _with_open_library_context(
             context, explicit_lecture_note_save_request=True
         )
@@ -1468,30 +1512,116 @@ def _build_sandboxed_exec_argv(
         ]
         for env_key, env_value in bwrap_env.items():
             argv.extend(["--setenv", env_key, env_value])
+        argv.append("--die-with-parent")
+
+        # Minimal-privilege rootfs (NO `--ro-bind / /`): bwrap starts from an empty
+        # tmpfs root and ONLY mounts core read-only OS/toolchain directories, /dev,
+        # /proc, isolated /tmp, and <LibraryRoot>. Host $HOME, ~/.trainer/ (SQLite DB,
+        # Cookie Vault), /home, /root, and unrelated host paths are never mounted.
+        mounted_targets: set[str] = set()
+        resolved_proj = project_root.resolve() if project_root is not None else None
+        host_homes = _resolve_real_host_homes()
+
+        for sys_root in ("/usr", "/bin", "/sbin", "/lib", "/lib64", "/lib32"):
+            if sys_root in mounted_targets:
+                continue
+            if os.path.islink(sys_root):
+                with contextlib.suppress(OSError):
+                    argv.extend(["--symlink", os.readlink(sys_root), sys_root])
+                    mounted_targets.add(sys_root)
+            elif os.path.isdir(sys_root):
+                argv.extend(["--ro-bind", sys_root, sys_root])
+                mounted_targets.add(sys_root)
+
+        for etc_entry in (
+            "/etc/alternatives",
+            "/etc/ld.so.cache",
+            "/etc/ld.so.conf",
+            "/etc/ld.so.conf.d",
+            "/etc/localtime",
+            "/etc/timezone",
+            "/etc/ssl",
+            "/etc/ca-certificates",
+            "/etc/pki",
+            "/etc/locale.alias",
+            "/etc/default/locale",
+            "/etc/terminfo",
+            "/etc/protocols",
+            "/etc/services",
+            "/etc/nsswitch.conf",
+            "/etc/magic",
+            "/etc/mime.types",
+        ):
+            if etc_entry in mounted_targets:
+                continue
+            if os.path.exists(etc_entry):
+                argv.extend(["--ro-bind", etc_entry, etc_entry])
+                mounted_targets.add(etc_entry)
+
+        # Bind active Python runtime / safe system toolchain prefixes read-only when
+        # they live outside /usr (e.g., virtualenv, /opt/hostedtoolcache, /nix/store),
+        # never exposing <ProjectRoot>, host $HOME roots, or ~/.trainer/.
+        forbidden_runtime_roots = {
+            Path("/"),
+            Path("/home"),
+            Path("/root"),
+            Path("/Users"),
+            Path("/tmp"),
+            Path("/private/tmp"),
+            Path("/var"),
+            Path("/etc"),
+            *(_lexical_norm_path(h) for h in host_homes),
+            *(_lexical_norm_path(h / ".trainer") for h in host_homes),
+        }
+        runtime_prefix_candidates: list[Path] = []
+        for raw_prefix in (sys.prefix, sys.base_prefix, "/opt/hostedtoolcache", "/nix/store"):
+            if not raw_prefix:
+                continue
+            cand = _lexical_norm_path(raw_prefix)
+            if cand not in runtime_prefix_candidates:
+                runtime_prefix_candidates.append(cand)
+        for cand in runtime_prefix_candidates:
+            cand_str = str(cand)
+            if cand_str in mounted_targets or cand in forbidden_runtime_roots:
+                continue
+            if cand_str == "/usr" or cand_str.startswith("/usr/"):
+                continue
+            if any(_is_within_lexical(cand, h) for h in host_homes):
+                continue
+            if any(_is_within_lexical(h / ".trainer", cand) for h in host_homes):
+                continue
+            if _is_within_lexical(cand, resolved_lib) or _is_within_lexical(resolved_lib, cand):
+                continue
+            if resolved_proj is not None and (
+                _is_within_lexical(cand, resolved_proj) or _is_within_lexical(resolved_proj, cand)
+            ):
+                continue
+            if cand.is_dir():
+                argv.extend(["--ro-bind", cand_str, cand_str])
+                mounted_targets.add(cand_str)
+
         argv.extend(
             [
-                "--die-with-parent",
-                "--ro-bind",
-                "/",
-                "/",
-                "--bind",
-                str(resolved_lib),
-                str(resolved_lib),
                 "--dev",
                 "/dev",
                 "--proc",
                 "/proc",
+                "--tmpfs",
+                "/tmp",
+                "--bind",
+                str(resolved_lib),
+                str(resolved_lib),
             ]
         )
-        mounted_targets: set[str] = set()
+        mounted_targets.add(str(resolved_lib))
+
         guard_exists = False
         with contextlib.suppress(OSError):
             guard_exists = guard_dir.exists()
         if guard_exists and str(guard_dir) not in mounted_targets:
             mounted_targets.add(str(guard_dir))
             argv.extend(["--ro-bind", str(guard_dir), str(guard_dir)])
-        if project_root is not None and project_root.resolve() != resolved_lib:
-            resolved_proj = project_root.resolve()
+        if resolved_proj is not None and resolved_proj != resolved_lib:
             if (
                 not _is_within_root(resolved_lib, resolved_proj)
                 and not _is_within_root(resolved_proj, resolved_lib)
@@ -1524,37 +1654,6 @@ def _build_sandboxed_exec_argv(
             if is_existing and str(protected_path) not in mounted_targets:
                 mounted_targets.add(str(protected_path))
                 argv.extend(["--ro-bind", str(protected_path), str(protected_path)])
-        for host_home in _resolve_real_host_homes():
-            if _lexical_norm_path(host_home) == _lexical_norm_path(resolved_lib):
-                continue
-            # Never stat() real /Users/* paths on macOS; only probe on Linux or inside temp test dirs.
-            can_probe = sys.platform.startswith("linux") or str(host_home).startswith(
-                ("/tmp/", "/private/tmp/", "/var/folders/", "/private/var/folders/")
-            )
-            if not can_probe:
-                continue
-            for rel_sub in _SENSITIVE_HOST_HOME_SUBPATHS:
-                cand_sub = _lexical_norm_path(host_home / rel_sub)
-                if _is_within_lexical(cand_sub, resolved_lib) or _is_within_lexical(
-                    resolved_lib, cand_sub
-                ):
-                    continue
-                is_existing_dir = False
-                with contextlib.suppress(OSError):
-                    is_existing_dir = cand_sub.is_dir()
-                if is_existing_dir and str(cand_sub) not in mounted_targets:
-                    mounted_targets.add(str(cand_sub))
-                    argv.extend(["--tmpfs", str(cand_sub)])
-            for rel_lit in _SENSITIVE_HOST_HOME_LITERALS:
-                cand_lit = _lexical_norm_path(host_home / rel_lit)
-                if _is_within_lexical(resolved_lib, cand_lit):
-                    continue
-                is_existing_file = False
-                with contextlib.suppress(OSError):
-                    is_existing_file = cand_lit.is_file()
-                if is_existing_file and str(cand_lit) not in mounted_targets:
-                    mounted_targets.add(str(cand_lit))
-                    argv.extend(["--ro-bind", "/dev/null", str(cand_lit)])
         argv.extend(["--chdir", str(resolved_lib), "/bin/sh", "-c", command])
         return argv, "linux_bwrap"
     return _build_direct_audited_fallback_argv(command)

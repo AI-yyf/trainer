@@ -984,7 +984,8 @@ async def test_library_exec_seatbelt_denies_network_and_host_secrets_and_fails_c
     assert sb_backend == "macos_seatbelt"
     assert sb_argv is not None and "(deny network*)" in sb_argv[2]
 
-    # Verify Linux bwrap argv generation includes --unshare-net and --tmpfs secret masking.
+    # Verify Linux bwrap argv uses minimal-privilege mounts (no `--ro-bind / /`
+    # and zero exposure of host $HOME / ~/.ssh / ~/.trainer) alongside `--unshare-net`.
     monkeypatch.setattr("app.llm.tool_primitives._macos_sandbox_exec_usable", lambda: False)
     monkeypatch.setattr("app.llm.tool_primitives._linux_bwrap_bin", lambda: "/usr/bin/bwrap")
     bwrap_argv, bwrap_backend = _build_sandboxed_exec_argv(
@@ -995,7 +996,14 @@ async def test_library_exec_seatbelt_denies_network_and_host_secrets_and_fails_c
     assert bwrap_backend == "linux_bwrap"
     assert bwrap_argv is not None
     assert "--unshare-net" in bwrap_argv
-    assert str(ssh_dir.resolve()) in bwrap_argv
+    ro_binds = [
+        (bwrap_argv[i + 1], bwrap_argv[i + 2])
+        for i in range(len(bwrap_argv) - 2)
+        if bwrap_argv[i] == "--ro-bind"
+    ]
+    assert ("/", "/") not in ro_binds
+    assert str(fake_home.resolve()) not in bwrap_argv
+    assert str(ssh_dir.resolve()) not in bwrap_argv
 
     # Verify fail-closed rejection of shell / non-audited commands (zero /bin/sh fallback!)
     # when neither macOS Seatbelt nor Linux bwrap is available.

@@ -190,10 +190,14 @@ function runPyInstaller(paths) {
     "openai._base_client",
     "--hidden-import",
     "openai.types",
-    // The standalone study mode is imported lazily by the launcher; name it so
-    // the packaged binary can run without an editor too.
+    // The sidecar app, standalone study mode, and isolated PDF worker are
+    // imported lazily by the launcher; name all of them for PyInstaller.
+    "--hidden-import",
+    "app.main",
     "--hidden-import",
     "app.standalone",
+    "--hidden-import",
+    "app.resources.pdf_worker",
     launcherPath,
   ];
 

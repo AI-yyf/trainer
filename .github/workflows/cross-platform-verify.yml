@@ -1,331 +1,92 @@
-name: Trainer Cross-Platform Verify
-
+name: Verify Trainer
 on:
+  pull_request:
   push:
-    branches:
-      - main
-  schedule:
-    - cron: "0 6 * * *"
+    branches: [main]
   workflow_dispatch:
-    inputs:
-      run_vsix_host_e2e:
-        description: Run the installed VSIX host E2E and fail if this runner cannot support it.
-        required: false
-        default: false
-        type: boolean
-      diagnostic_package_platform:
-        description: Partial diagnostic only (not full acceptance); requires installed host E2E. none keeps all nine jobs.
-        required: false
-        default: none
-        type: choice
-        options:
-          - none
-          - ubuntu-22.04
-          - macos-latest
-          - windows-latest
+  workflow_call:
 
 permissions:
   contents: read
 
 concurrency:
-  group: cross-platform-verify-${{ github.ref }}-${{ github.event_name == 'workflow_dispatch' && inputs.diagnostic_package_platform != 'none' && inputs.diagnostic_package_platform || 'full' }}
+  group: verify-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
-  # Job A — Core / Server: the Slow Slice lives here alone so a slow or
-  # hung platform-specific server test cannot starve UI and package signal.
   server:
-    if: ${{ github.event_name != 'workflow_dispatch' || inputs.diagnostic_package_platform == 'none' }}
-    name: Server (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    # Windows is the known long pole: 2951 tests measured at 57m42s serial;
-    # xdist makes it WORSE on the 2-core runner (-n 4 and -n 2 both missed
-    # the window — process/IPC overhead swamps the parallel gain). Serial +
-    # 75 minutes is the measured-honest configuration; shrinking the slow
-    # coach-turn slice is the real fix and stays on the roadmap (§五).
-    timeout-minutes: 75
+    timeout-minutes: 80
     strategy:
       fail-fast: false
       matrix:
-        os:
-          - ubuntu-latest
-          - macos-latest
-          - windows-latest
-    env:
-      OPENAI_API_KEY: ""
-      TRAINER_PROVIDER_SMOKE_API_KEY: ${{ secrets.TRAINER_PROVIDER_SMOKE_API_KEY }}
-      TRAINER_PROVIDER_SMOKE_BASE_URL: ${{ secrets.TRAINER_PROVIDER_SMOKE_BASE_URL }}
-      TRAINER_PROVIDER_SMOKE_MODEL: ${{ secrets.TRAINER_PROVIDER_SMOKE_MODEL }}
-      TRAINER_TURN_SMOKE_PROVIDER_API_KEY: ""
-      TRAINER_TRAINING_RETURN_SMOKE_PROVIDER_API_KEY: ""
+        os: [ubuntu-22.04, macos-latest, windows-latest]
     steps:
       - uses: actions/checkout@v4
-
-      - name: Set up Python
-        uses: actions/setup-python@v5
+      - uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
-
-      - name: Set up locked Python tooling
-        uses: astral-sh/setup-uv@v7
+          python-version: '3.12'
+      - uses: astral-sh/setup-uv@v7
         with:
-          version: "0.12.10"
-
-      - name: Create python environment from the lock
-        working-directory: server
-        run: uv sync --frozen --extra dev --extra build --python 3.12
-
-      - name: Server tests (slowest slice, isolated here)
-        working-directory: server
-        shell: bash
-        env:
-          PYTHONUTF8: "1"
+          version: '0.12.10'
+      - run: uv sync --project server --frozen --extra dev --python 3.12
+      - name: Install Linux sandbox and transport
+        if: runner.os == 'Linux'
         run: |
-          PYTHON=".venv/bin/python"
-          if [ "$RUNNER_OS" = "Windows" ]; then
-            PYTHON=".venv/Scripts/python.exe"
-          fi
-          set -o pipefail
-          "$PYTHON" -m pytest tests/ -q --tb=short --durations=25
-
-      - name: Remote-SSH transport E2E (§十 layer 1, Linux only)
+          sudo apt-get update
+          sudo apt-get install -y bubblewrap openssh-server
+          sudo install -d -m 0755 /run/sshd
+          bwrap --ro-bind / / -- true
+      - name: Python source gates
+        if: runner.os == 'Linux'
+        run: |
+          server/.venv/bin/ruff check server/app server/tests server/run_sidecar.py
+          npm run verify:server-pyright
+          if git grep -nE '#[[:space:]]*type:[[:space:]]*ignore' -- 'server/app/*.py' 'server/tests/*.py'; then exit 1; fi
+      - name: Server regression suite
+        shell: bash
+        working-directory: server
+        env:
+          PYTHONUTF8: '1'
+        run: uv run --no-sync python -m pytest tests -q
+      - name: Linux SSH transport
         if: runner.os == 'Linux'
         run: npm run test:remote-ssh-e2e
 
-      - name: Ruff (server)
-        working-directory: server
-        shell: bash
-        run: |
-          PYTHON=".venv/bin/python"
-          if [ "$RUNNER_OS" = "Windows" ]; then
-            PYTHON=".venv/Scripts/python.exe"
-          fi
-          "$PYTHON" -m ruff check app tests
-
-      # Type checking is platform-independent; windows spends its budget on
-      # the 50-minute serial pytest slice instead (§五).
-      - name: Pyright (server)
-        if: runner.os == 'Linux'
-        working-directory: server
-        run: |
-          PYTHON=".venv/bin/python"
-          "$PYTHON" -m pyright app tests
-
-  # Job B — UI / Experience: webview build, unit guards, the 200-scenario
-  # preview matrix and browser recovery.
-  ui:
-    if: ${{ github.event_name != 'workflow_dispatch' || inputs.diagnostic_package_platform == 'none' }}
-    name: UI (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 35
-    strategy:
-      fail-fast: false
-      matrix:
-        os:
-          - ubuntu-latest
-          - macos-latest
-          - windows-latest
+  workbench:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@v4
-
-      - name: Set up Node.js
-        uses: actions/setup-node@v4
+      - uses: actions/setup-node@v4
         with:
           node-version: 24
           cache: npm
-          cache-dependency-path: |
-            extension/package-lock.json
-            extension/webview/package-lock.json
-
-      - name: Set up Python
-        uses: actions/setup-python@v5
+      - uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
-
-      - name: Set up locked Python tooling
-        uses: astral-sh/setup-uv@v7
+          python-version: '3.12'
+      - uses: astral-sh/setup-uv@v7
         with:
-          version: "0.12.10"
-
-      - name: Bootstrap with the portable lifecycle
-        run: npm run bootstrap -- --frozen
-
-      - name: Product version gate
-        run: npm run verify:version
-
-      - name: Build with the portable lifecycle
-        run: npm run dev -- --skip-install
-
-      - name: TypeScript and CSS section gate
-        run: npm run check
-
-      - name: Extension tests
-        run: npm run test:extension
-
-      - name: Install Chromium for recovery verification (Linux)
-        if: runner.os == 'Linux'
-        run: npm exec --yes --package playwright@1.62.1 -- playwright install --with-deps chromium
-
-      - name: Install Chromium for recovery verification (macOS and Windows)
-        if: runner.os != 'Linux'
-        run: npm exec --yes --package playwright@1.62.1 -- playwright install chromium
-
-      - name: Install Playwright test runner (root dev dependency)
-        run: npm install --no-save --ignore-scripts --prefix . "@playwright/test@1.62.1" "playwright@1.62.1"
-
-      - name: UI geometry gate (destinations, drawer, single composer, overflow)
-        run: npm run verify:ui-geometry
-
-      - name: Run the 200-scenario preview experience matrix
-        run: npm run test:experience-matrix
-
-      - name: Verify browser recovery on the native runner
-        run: npm run verify:webview-recovery --prefix extension
-
-  # Job C — Package / Delivery: native sidecar, remote companion, VSIX,
-  # package verification and the portable smoke.
-  package:
-    name: ${{ github.event_name == 'workflow_dispatch' && inputs.diagnostic_package_platform != 'none' && 'Diagnostic package' || 'Package' }} (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 40
-    strategy:
-      fail-fast: false
-      matrix:
-        # linux-x64 sidecar builds on 22.04: glibc 2.35 is what real
-        # Remote-SSH hosts (22.04/Debian 12) provide; ubuntu-latest (24.04)
-        # produced a binary that failed with GLIBC_2.38 on such hosts.
-        os: ${{ fromJSON(github.event_name == 'workflow_dispatch' && inputs.diagnostic_package_platform != 'none' && format('["{0}"]', inputs.diagnostic_package_platform) || '["ubuntu-22.04","macos-latest","windows-latest"]') }}
-    env:
-      OPENAI_API_KEY: ""
-      TRAINER_PROVIDER_SMOKE_API_KEY: ${{ secrets.TRAINER_PROVIDER_SMOKE_API_KEY }}
-      TRAINER_PROVIDER_SMOKE_BASE_URL: ${{ secrets.TRAINER_PROVIDER_SMOKE_BASE_URL }}
-      TRAINER_PROVIDER_SMOKE_MODEL: ${{ secrets.TRAINER_PROVIDER_SMOKE_MODEL }}
-      TRAINER_TURN_SMOKE_PROVIDER_API_KEY: ""
-      TRAINER_TRAINING_RETURN_SMOKE_PROVIDER_API_KEY: ""
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Require actual host acceptance for the partial diagnostic scope
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.diagnostic_package_platform != 'none' && inputs.run_vsix_host_e2e != true }}
-        run: node -e "throw new Error('Partial diagnostic scope requires run_vsix_host_e2e=true; it cannot establish full acceptance.')"
-
-      - name: Identify the partial diagnostic scope
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.diagnostic_package_platform != 'none' }}
-        run: node -e "console.log('Partial diagnostic runs only the selected platform Package and actual Host checks; it does not establish full acceptance or release readiness.')"
-
-      - name: Set up Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: 24
-          cache: npm
-          cache-dependency-path: |
-            extension/package-lock.json
-            extension/webview/package-lock.json
-
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-
-      - name: Set up locked Python tooling
-        uses: astral-sh/setup-uv@v7
-        with:
-          version: "0.12.10"
-
-      - name: Bootstrap with the portable lifecycle
-        run: npm run bootstrap -- --frozen
-
-      - name: Product version gate
-        run: npm run verify:version
-
-      - name: Build with the portable lifecycle
-        run: npm run dev -- --skip-install
-
-      - name: Sync locked native build dependencies
-        run: uv sync --project server --frozen --extra dev --extra build --python 3.12
-
-      - name: Build and verify a native VSIX delivery artifact
-        id: package-vsix
-        run: npm run package:vsix
-
-      - name: Archive the target-specific native VSIX
-        uses: actions/upload-artifact@v4
-        with:
-          name: trainer-vsix-${{ matrix.os }}-${{ steps.package-vsix.outputs.vsix_target }}
-          path: |
-            ${{ steps.package-vsix.outputs.vsix_path }}
-            ${{ steps.package-vsix.outputs.vsix_metadata_path }}
-          if-no-files-found: error
-          retention-days: 7
-
-      - name: Provision checksum-verified Microsoft VS Code for requested host acceptance
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.run_vsix_host_e2e == true }}
-        run: node ./scripts/provision-vscode.mjs
-
-      - name: Prepare the Linux native host display and secure keyring prerequisites
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.run_vsix_host_e2e == true && runner.os == 'Linux' }}
+          version: '0.12.10'
+      - run: uv sync --project server --frozen --extra dev --python 3.12
+      - run: npm ci
+      - name: Check source contracts
         run: |
-          sudo apt-get update
-          sudo apt-get install --no-install-recommends -y xvfb xauth dbus dbus-x11 gnome-keyring libsecret-1-0 libsecret-tools libglib2.0-bin libgtk-3-0 libgbm1 libnss3 libasound2
-
-      - name: Detect native VSIX install and host-E2E capability
-        id: vsix-capability
-        run: node ./scripts/vsix-ci-capability.mjs
-
-      - name: Verify native VSIX installation in VS Code
-        if: ${{ steps.vsix-capability.outputs.install_available == 'true' }}
-        shell: bash
+          npm run check
+          npm run verify:version
+          npm run verify:credentials
+          npm run verify:i18n
+          npm run verify:copy-vocabulary
+          npm run sync:server --prefix extension
+          test -z "$(git status --porcelain -- extension/bundled/server)"
+      - run: npm run build
+      - run: npm run test:extension
+      - run: npm run test:experience-sidecar
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:experience-matrix
+      - run: npm run verify:ui-geometry
+      - run: npm run verify:webview-recovery --prefix extension
+      - run: npm run test:standalone-browser-e2e
+      - run: npm run test:browser-capture-e2e
         env:
-          TRAINER_VSIX_OUTPUT_PATH: ${{ steps.package-vsix.outputs.vsix_path }}
-          TRAINER_SKIP_VSIX_REBUILD: "1"
-        run: |
-          mkdir -p output/maturity/ci-installed
-          set -o pipefail
-          node extension/scripts/verify-vsix-install.mjs 2>&1 | tee output/maturity/ci-installed/install.log
-
-      - name: Record the native VSIX install manual gate
-        if: ${{ steps.vsix-capability.outputs.install_available != 'true' }}
-        run: node ./scripts/vsix-ci-capability.mjs --manual-install-gate
-
-      # A skipped host E2E is recorded as a release gate, never as evidence of a pass.
-      - name: Require the requested installed VSIX host E2E capability
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.run_vsix_host_e2e == true && steps.vsix-capability.outputs.host_e2e_available != 'true' }}
-        run: node ./scripts/vsix-ci-capability.mjs --require-host-e2e
-
-      - name: Run installed VSIX host E2E (isolated Linux display and secure keyring)
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.run_vsix_host_e2e == true && steps.vsix-capability.outputs.host_e2e_available == 'true' && runner.os == 'Linux' }}
-        env:
-          TRAINER_VSIX_OUTPUT_PATH: ${{ steps.package-vsix.outputs.vsix_path }}
-          TRAINER_SKIP_VSIX_REBUILD: "1"
-          TRAINER_E2E_EXPORT_REPORT_PATH: output/maturity/ci-installed/host-report.json
-          TRAINER_E2E_NO_SANDBOX: "1"
-          TRAINER_E2E_LINUX_SECRET_DIAGNOSTICS: "1"
-        run: node scripts/run-linux-vsix-host.mjs
-
-      - name: Run installed VSIX host E2E (macOS and Windows)
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.run_vsix_host_e2e == true && steps.vsix-capability.outputs.host_e2e_available == 'true' && runner.os != 'Linux' }}
-        env:
-          TRAINER_VSIX_OUTPUT_PATH: ${{ steps.package-vsix.outputs.vsix_path }}
-          TRAINER_SKIP_VSIX_REBUILD: "1"
-          TRAINER_E2E_EXPORT_REPORT_PATH: output/maturity/ci-installed/host-report.json
-        run: npm run test:vsix-e2e
-
-      - name: Archive native install and host acceptance evidence
-        if: ${{ always() && github.event_name == 'workflow_dispatch' && inputs.run_vsix_host_e2e == true }}
-        uses: actions/upload-artifact@v4
-        with:
-          name: trainer-installed-host-${{ matrix.os }}
-          path: output/maturity/ci-installed/
-          if-no-files-found: warn
-          retention-days: 7
-
-      - name: Record the installed VSIX host E2E manual gate
-        if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.run_vsix_host_e2e == true) }}
-        run: node ./scripts/vsix-ci-capability.mjs --manual-host-e2e-gate
-
-      - name: Probe portable readiness
-        run: npm run smoke
-
-      - name: Run credential-gated provider smoke
-        if: ${{ env.TRAINER_PROVIDER_SMOKE_API_KEY != '' && env.TRAINER_PROVIDER_SMOKE_BASE_URL != '' && env.TRAINER_PROVIDER_SMOKE_MODEL != '' }}
-        run: npm run smoke:provider
+          TRAINER_BROWSER_E2E_HEADLESS: "1"

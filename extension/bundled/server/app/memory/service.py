@@ -4,7 +4,10 @@ from __future__ import annotations
 
 import logging
 import sqlite3
+import threading
+from collections.abc import Sequence
 from contextlib import contextmanager
+from copy import deepcopy
 from datetime import datetime
 from functools import cached_property
 from pathlib import Path
@@ -136,6 +139,8 @@ class MemoryService:
         self._deferred_write_depth: dict[str, int] = {}
         self._deferred_write_dirty: set[str] = set()
         self._deferred_tx_callbacks: dict[str, list[Callable[[sqlite3.Connection | None], None]]] = {}
+        self._structured_locks: dict[str, threading.RLock] = {}
+        self._structured_locks_guard = threading.Lock()
 
     @staticmethod
     def _now() -> datetime:
@@ -264,7 +269,10 @@ class MemoryService:
         self,
         *,
         kind: PersonalMemoryKind | None = None,
+        kinds: Sequence[PersonalMemoryKind] | None = None,
         scope: str | None = None,
+        allowed_scopes: Sequence[str] | None = None,
+        allowed_project_scopes: Sequence[str] | None = None,
         status: PersonalMemoryStatus | None = "active",
         include_inactive: bool = False,
         limit: int = 200,
@@ -272,7 +280,10 @@ class MemoryService:
     ) -> list[PersonalMemoryItem]:
         return self.personal_memory_service.list_items(
             kind=kind,
+            kinds=kinds,
             scope=scope,
+            allowed_scopes=allowed_scopes,
+            allowed_project_scopes=allowed_project_scopes,
             status=status,
             include_inactive=include_inactive,
             limit=limit,
@@ -284,7 +295,10 @@ class MemoryService:
         query: str,
         *,
         kind: PersonalMemoryKind | None = None,
+        kinds: Sequence[PersonalMemoryKind] | None = None,
         scope: str | None = None,
+        allowed_scopes: Sequence[str] | None = None,
+        allowed_project_scopes: Sequence[str] | None = None,
         workspace_id: str = "",
         limit: int = 12,
         owner_id: str | None = None,
@@ -292,11 +306,37 @@ class MemoryService:
         return self.personal_memory_service.search(
             query,
             kind=kind,
+            kinds=kinds,
             scope=scope,
+            allowed_scopes=allowed_scopes,
+            allowed_project_scopes=allowed_project_scopes,
             workspace_id=workspace_id,
             limit=limit,
             owner_id=owner_id,
         )
+
+    def resolve_memory_scope(self, workspace_id: str | None) -> str:
+        """Return the effective ``memory_scope`` (``'personal'`` or ``'project'``) for ``workspace_id``."""
+        ws_clean = str(workspace_id or "").strip()
+        if not ws_clean:
+            return "personal"
+        try:
+            structured = self._structured_for(ws_clean)
+            ws_meta = structured.snapshot().workspace
+            if isinstance(ws_meta, dict):
+                defaults = self._coach_defaults_from_workspace(ws_meta)
+                raw = str(
+                    defaults.get("memory_scope")
+                    or defaults.get("memoryScope")
+                    or ws_meta.get("memory_scope")
+                    or ws_meta.get("memoryScope")
+                    or ""
+                ).strip().lower()
+                if raw:
+                    return raw
+        except Exception as exc:
+            logger.debug("Falling back to personal memory_scope for %s: %s", ws_clean, exc)
+        return "personal"
 
     def remember_personal_memory(
         self,
@@ -552,51 +592,91 @@ class MemoryService:
     def _canonical_workspace_id(self, workspace_id: str) -> str:
         return self.repository.resolve_context_id(workspace_id) or workspace_id
 
+    def _structured_lock(self, workspace_id: str) -> threading.RLock:
+        key = self._canonical_workspace_id(workspace_id)
+        with self._structured_locks_guard:
+            lock = self._structured_locks.get(key)
+            if lock is None:
+                lock = threading.RLock()
+                self._structured_locks[key] = lock
+            return lock
+
+    @staticmethod
+    def _reload_structured_in_place(
+        structured: StructuredMemoryService,
+        state: dict[str, Any],
+    ) -> None:
+        reloaded = StructuredMemoryService.from_state(state)
+        structured.__dict__.clear()
+        structured.__dict__.update(reloaded.__dict__)
+
     def _structured_for(self, workspace_id: str) -> StructuredMemoryService:
         workspace_id = self._canonical_workspace_id(workspace_id)
-        existing = self._structured_by_workspace.get(workspace_id)
-        if existing is not None:
-            return existing
-        if self._default_structured is not None and not self._structured_by_workspace:
-            structured = self._default_structured
-            self._default_structured = None
-            self._structured_baselines[workspace_id] = structured.export_state()
-        else:
-            entry = self.repository.load_structured_memory_entry(workspace_id)
-            payload, revision = entry if entry is not None else (None, 0)
-            structured = StructuredMemoryService.from_state(payload)
-            self._structured_revisions[workspace_id] = revision
-            self._structured_baselines[workspace_id] = (
-                payload if payload is not None else structured.export_state()
-            )
-        self._structured_by_workspace[workspace_id] = structured
-        return structured
+        with self._structured_lock(workspace_id):
+            existing = self._structured_by_workspace.get(workspace_id)
+            if existing is not None:
+                return existing
+            if self._default_structured is not None and not self._structured_by_workspace:
+                structured = self._default_structured
+                self._default_structured = None
+                self._structured_baselines[workspace_id] = deepcopy(structured.export_state())
+            else:
+                entry = self.repository.load_structured_memory_entry(workspace_id)
+                payload, revision = entry if entry is not None else (None, 0)
+                structured = StructuredMemoryService.from_state(payload)
+                self._structured_revisions[workspace_id] = revision
+                self._structured_baselines[workspace_id] = deepcopy(
+                    payload if payload is not None else structured.export_state()
+                )
+            self._structured_by_workspace[workspace_id] = structured
+            return structured
 
     @contextmanager
     def structured_write_batch(self, workspace_id: str):
         key = self._canonical_workspace_id(workspace_id)
-        depth = self._deferred_write_depth.get(key, 0)
-        self._deferred_write_depth[key] = depth + 1
-        try:
-            yield
-        except BaseException:
-            if depth == 0:
-                self._deferred_write_depth.pop(key, None)
-                self._deferred_write_dirty.discard(key)
-                self._deferred_tx_callbacks.pop(key, None)
-            else:
-                self._deferred_write_depth[key] = depth
-            raise
-        else:
-            if depth == 0:
-                self._deferred_write_depth.pop(key, None)
-                if key in self._deferred_write_dirty:
-                    self._deferred_write_dirty.remove(key)
-                    self._persist_structured(key)
+        with self._structured_lock(key):
+            structured = self._structured_for(key)
+            pre_state = deepcopy(structured.export_state())
+            prev_dirty = key in self._deferred_write_dirty
+            prev_callbacks = list(self._deferred_tx_callbacks.get(key, []))
+            self._deferred_write_depth[key] = self._deferred_write_depth.get(key, 0) + 1
+            try:
+                yield
+            except BaseException:
+                next_depth = max(0, self._deferred_write_depth.get(key, 1) - 1)
+                if next_depth == 0:
+                    self._deferred_write_depth.pop(key, None)
+                else:
+                    self._deferred_write_depth[key] = next_depth
+                self._reload_structured_in_place(structured, pre_state)
+                if prev_dirty:
+                    self._deferred_write_dirty.add(key)
+                else:
+                    self._deferred_write_dirty.discard(key)
+                if prev_callbacks:
+                    self._deferred_tx_callbacks[key] = prev_callbacks
                 else:
                     self._deferred_tx_callbacks.pop(key, None)
+                self._invalidate_snapshot_cache()
+                raise
             else:
-                self._deferred_write_depth[key] = depth
+                next_depth = max(0, self._deferred_write_depth.get(key, 1) - 1)
+                if next_depth == 0:
+                    self._deferred_write_depth.pop(key, None)
+                    if key in self._deferred_write_dirty:
+                        self._deferred_write_dirty.remove(key)
+                        try:
+                            self._persist_structured(key)
+                        except BaseException:
+                            self._reload_structured_in_place(structured, pre_state)
+                            self._deferred_write_dirty.discard(key)
+                            self._deferred_tx_callbacks.pop(key, None)
+                            self._invalidate_snapshot_cache()
+                            raise
+                    else:
+                        self._deferred_tx_callbacks.pop(key, None)
+                else:
+                    self._deferred_write_depth[key] = next_depth
 
     def _persist_structured(
         self,
@@ -606,51 +686,55 @@ class MemoryService:
         skip_if_unchanged: bool = False,
     ) -> None:
         workspace_id = self._canonical_workspace_id(workspace_id)
-        if self._deferred_write_depth.get(workspace_id, 0) > 0:
-            self._persist_generation += 1
-            self._deferred_write_dirty.add(workspace_id)
+        with self._structured_lock(workspace_id):
+            if self._deferred_write_depth.get(workspace_id, 0) > 0:
+                self._persist_generation += 1
+                self._deferred_write_dirty.add(workspace_id)
+                if in_tx is not None:
+                    self._deferred_tx_callbacks.setdefault(workspace_id, []).append(in_tx)
+                return
+            callbacks = self._deferred_tx_callbacks.pop(workspace_id, [])
             if in_tx is not None:
-                self._deferred_tx_callbacks.setdefault(workspace_id, []).append(in_tx)
-            return
-        callbacks = self._deferred_tx_callbacks.pop(workspace_id, [])
-        if in_tx is not None:
-            callbacks = [*callbacks, in_tx]
-        structured = self._structured_for(workspace_id)
-        state = structured.export_state()
-        if (
-            skip_if_unchanged
-            and not callbacks
-            and self._structured_revisions.get(workspace_id, 0) > 0
-            and workspace_id in self._structured_baselines
-            and self._structured_baselines[workspace_id] == state
-        ):
-            return
-        self._persist_generation += 1
-        expected_revision = self._structured_revisions.get(workspace_id)
-        persistent_ledger = self._event_ledger is not None and self._event_ledger.has_persistent_store
+                callbacks = [*callbacks, in_tx]
+            structured = self._structured_for(workspace_id)
+            state = structured.export_state()
+            if (
+                skip_if_unchanged
+                and not callbacks
+                and self._structured_revisions.get(workspace_id, 0) > 0
+                and workspace_id in self._structured_baselines
+                and self._structured_baselines[workspace_id] == state
+            ):
+                return
+            self._persist_generation += 1
+            expected_revision = self._structured_revisions.get(workspace_id)
+            persistent_ledger = self._event_ledger is not None and self._event_ledger.has_persistent_store
 
-        def _run_callbacks(connection: sqlite3.Connection | None) -> None:
-            for callback in callbacks:
-                callback(connection)
+            def _run_callbacks(connection: sqlite3.Connection | None) -> None:
+                for callback in callbacks:
+                    callback(connection)
 
-        revision, _stored = self.repository.save_structured_memory(
-            workspace_id,
-            state,
-            expected_revision=expected_revision,
-            base_payload=self._structured_baselines.get(workspace_id),
-            on_commit_in_tx=_run_callbacks if callbacks and persistent_ledger else None,
-        )
-        if callbacks and not persistent_ledger:
-            _run_callbacks(None)
-        if expected_revision is not None and revision != expected_revision + 1:
-            logger.warning(
-                "Structured memory for %s advanced from revision %s to %s while another sidecar was writing; merged our changes into it.",
+            revision, stored = self.repository.save_structured_memory(
                 workspace_id,
-                expected_revision,
-                revision,
+                state,
+                expected_revision=expected_revision,
+                base_payload=self._structured_baselines.get(workspace_id),
+                on_commit_in_tx=_run_callbacks if callbacks and persistent_ledger else None,
             )
-        self._structured_revisions[workspace_id] = revision
-        self._structured_baselines[workspace_id] = state
+            if callbacks and not persistent_ledger:
+                _run_callbacks(None)
+            if expected_revision is not None and revision != expected_revision + 1:
+                logger.warning(
+                    "Structured memory for %s advanced from revision %s to %s while another sidecar was writing; merged our changes into it.",
+                    workspace_id,
+                    expected_revision,
+                    revision,
+                )
+            self._structured_revisions[workspace_id] = revision
+            self._structured_baselines[workspace_id] = deepcopy(stored)
+            if stored != state:
+                self._reload_structured_in_place(structured, stored)
+                self._invalidate_snapshot_cache()
 
     @staticmethod
     def _coach_defaults_from_workspace(workspace: dict[str, Any]) -> dict[str, Any]:

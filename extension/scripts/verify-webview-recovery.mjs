@@ -103,16 +103,8 @@ async function verifyCompletedBootstrapRecovery(page, previewUrl) {
   });
   await injectPreviewHostMessage(page, { type: "bootstrap", payload });
   const notice = await readNotice(page);
-  assertEqual(
-    notice.text,
-    "Checked the workspace context first. Next: Apply the smallest verified patch.",
-    "Completed bootstrap should recover the coach loop summary notice.",
-  );
-  assertEqual(
-    notice.kind,
-    "success",
-    "Completed bootstrap should recover as a success notice.",
-  );
+  assertEqual(notice.text, null, "Completed recovery should leave the global banner clear.");
+  assertEqual(notice.kind, null, "Completed recovery should have no global status.");
   return {
     id: "bootstrap-complete-recovery",
     notice,
@@ -140,16 +132,8 @@ async function verifyRecoveredPatchRefresh(page, previewUrl) {
   });
   await injectPreviewHostMessage(page, { type: "state/patch", payload: updatedPayload });
   const after = await readNotice(page);
-  assertEqual(
-    before.text,
-    "Checked the workspace context first. Next: Apply the smallest verified patch.",
-    "Initial recovered notice should match the first host snapshot.",
-  );
-  assertEqual(
-    after.text,
-    "Re-checked the workspace context. Next: Verify the updated recovery path.",
-    "Recovered notice should follow newer host truth when it is still a recovered notice.",
-  );
+  assertEqual(before.text, null, "Completed recovery starts without a banner.");
+  assertEqual(after.text, null, "A newer completed snapshot also stays quiet.");
   return {
     id: "state-patch-refreshes-recovered-notice",
     before,
@@ -458,16 +442,8 @@ async function verifyInteractiveCoachLoopProgression(page, previewUrl) {
     false,
     "Completing the coach loop should remove the streaming bubble.",
   );
-  assertEqual(
-    notice.text,
-    "Checked the workspace context first. Next: Apply the smallest verified patch.",
-    "Completing the coach loop should surface the coach summary notice.",
-  );
-  assertEqual(
-    notice.kind,
-    "success",
-    "Completing the coach loop should surface a success notice.",
-  );
+  assertEqual(notice.text, null, "Completion is already visible in the conversation.");
+  assertEqual(notice.kind, null, "Completion has no global status.");
   const leftoverStrip = await page.evaluate(() => {
     return {
       stripCount: document.querySelectorAll(".agent-activity-strip").length,
@@ -526,10 +502,9 @@ async function verifyStreamStartClearsRecoveredNotice(page, previewUrl) {
   await resetPreviewPage(page, previewUrl);
   const payload = await buildPreviewBootstrap(page, {
     isStreaming: false,
-    streamedContent: "Grounded answer.",
+    streamedContent: "",
     streamMessageId: "msg-recovered-before-start",
-    completionSummary: "Checked the workspace context first.",
-    completionNextStep: "Apply the smallest verified patch.",
+    streamError: "401 invalid_api_key",
   });
   await injectPreviewHostMessage(page, { type: "bootstrap", payload });
   const before = await readNotice(page);
@@ -538,11 +513,7 @@ async function verifyStreamStartClearsRecoveredNotice(page, previewUrl) {
     payload: { messageId: "msg-new-stream" },
   });
   const after = await readNotice(page);
-  assertEqual(
-    before.text,
-    "Checked the workspace context first. Next: Apply the smallest verified patch.",
-    "Recovered notice should exist before a new stream starts.",
-  );
+  assertEqual(before.kind, "recoverable-error", "Start the check with an actual recovered error.");
   assertEqual(after.text, null, "Starting a new stream should clear the recovered notice.");
   return {
     id: "stream-start-clears-recovered-notice",
@@ -817,7 +788,7 @@ async function readStreamingSurface(page) {
     return {
       hasStreamingBubble: Boolean(streamingBubble),
       messageText: normalize(streamingBubble?.textContent),
-      activityText: normalize(activityStrip?.textContent),
+      activityText: normalize(activityStrip?.querySelector(".agent-activity-strip__lead")?.textContent),
     };
   });
 }

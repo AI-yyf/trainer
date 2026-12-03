@@ -903,15 +903,27 @@ class CoachAgentLoop:
             except Exception as exc:
                 if is_prompt_too_long_error(exc) and overflow_retries < 2:
                     overflow_retries += 1
-                    compact_history(
+                    keep_budget = (
+                        OVERFLOW_KEEP_RECENT_TOKENS
+                        if overflow_retries == 1
+                        else max(1_024, OVERFLOW_KEEP_RECENT_TOKENS // 4)
+                    )
+                    compact_record = compact_history(
                         history,
                         extra=self._extra(),
-                        keep_recent_tokens=OVERFLOW_KEEP_RECENT_TOKENS,
+                        keep_recent_tokens=keep_budget,
                         reason="overflow",
                         force=True,
                         last_provider_input_tokens=self._last_provider_input_tokens,
                     )
-                    prune_older_tool_results(history, history_char_budget=40_000)
+                    prune_older_tool_results(
+                        history,
+                        recent_keep=1 if overflow_retries > 1 else 3,
+                        history_char_budget=40_000 if overflow_retries == 1 else 16_000,
+                    )
+                    self._last_provider_input_tokens = (
+                        compact_record.tokens_after if compact_record is not None else None
+                    )
                     continue
                 logger.exception(
                     "agent_stream_failed" if require_native_stream else "agent_step_failed",

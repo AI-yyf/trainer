@@ -70,6 +70,9 @@ const SUPPORTED_COMMAND_IDS = new Set([
   'trainer.user.memory.delete',
   'trainer.user.identity.refresh',
   'trainer.user.soul.save',
+  'trainer.remote.companionState',
+  'trainer.skills.generateDraft',
+  'trainer.insights.refreshLocalUsage',
 ]);
 const SUPPORTED_COMMAND_PREFIXES = [
   'trainer.training.',

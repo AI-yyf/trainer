@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 from typing import Any
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -109,9 +110,9 @@ async def test_fast_lane_streams_incrementally_in_default_guided_mode_with_code(
     async def fake_create(**_kwargs: object) -> tuple[Any, None]:
         return _iterate(), None
 
-    service._get_client = lambda: object()  # type: ignore[method-assign]
-    service._create_chat_completion = fake_create  # type: ignore[method-assign]
-    service._plain_completion_uses_agent_binding = lambda: False  # type: ignore[method-assign]
+    service._get_client = lambda: object()
+    service._create_chat_completion = AsyncMock(side_effect=fake_create)
+    service._plain_completion_uses_agent_binding = lambda: False
 
     yielded = [
         chunk
@@ -142,8 +143,8 @@ async def test_agent_binding_fast_lane_yields_live_chunks_in_default_auto_mode()
             yield part
 
     service = _tool_capable_service()
-    service._plain_completion_uses_agent_binding = lambda: True  # type: ignore[method-assign]
-    service._completion_stream_via_agent_binding = _binding_chunks  # type: ignore[method-assign]
+    service._plain_completion_uses_agent_binding = lambda: True
+    service._completion_stream_via_agent_binding = _binding_chunks
 
     chunks = [
         c

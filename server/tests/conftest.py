@@ -11,6 +11,7 @@ from pathlib import Path
 from types import ModuleType
 from typing import Any, Literal, TypeVar, overload
 
+import httpx
 import pytest
 
 try:  # hypothesis ships with the dev extra; property tests import it too.
@@ -201,3 +202,15 @@ def _isolate_external_check_cache():
 # Registered after conftest's own fixtures so it can see `real_tools`. This is
 # what keeps the suite off the real linters by default; see the module for why.
 pytest_plugins: list[str] = ["fake_external_tools"]
+
+
+@pytest.fixture
+def isolate_provider_transport(monkeypatch: pytest.MonkeyPatch) -> None:
+    # A single capability check also probes related features. Only the target
+    # probe has a configured reply; the others must stay offline and unverified.
+    def unavailable(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("No provider transport configured in this unit test", request=request)
+
+    transport = httpx.MockTransport(unavailable)
+    monkeypatch.setattr(httpx.HTTPTransport, "handle_request", staticmethod(transport.handle_request))
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", staticmethod(transport.handle_async_request))

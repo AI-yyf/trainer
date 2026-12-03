@@ -152,7 +152,7 @@ export const ResourcesWorkbenchView = memo(function ResourcesWorkbenchView({
     { phase: "ok" | "failed"; message: string } | undefined
   >(undefined);
   const folderListInFlightRef = useRef(false);
-  const isStreamFirst = Boolean(conversationSlot);
+  const isStreamFirst = conversationSlot !== undefined;
   const [shelfExpanded, setShelfExpanded] = useState<boolean>(() => Boolean(submittedSearchQuery.trim()));
   const [selectedResourceId, setSelectedResourceId] = useState<string | null>(
     () =>

@@ -16,6 +16,7 @@ import re
 import sqlite3
 import urllib.parse
 import xml.etree.ElementTree as ET
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from hashlib import sha1
@@ -365,15 +366,15 @@ class WebSearchClient:
             ranked.append({**paper, "rank": idx})
         return ranked
 
-    def _inject_vault_cookies(self, url: str, headers: dict[str, str]) -> dict[str, str]:
+    def _inject_vault_cookies(self, url: str, headers: Mapping[str, str]) -> dict[str, str]:
+        merged = dict(headers)
         try:
             matched = get_cookie_vault().cookies_for_url(url)
         except Exception as exc:
             logger.debug("Skipping cookie vault lookup for %s: %s", redact_url_secrets(url), redact_sensitive_text(str(exc)))
-            return headers
+            return merged
         if not matched:
-            return headers
-        merged = dict(headers)
+            return merged
         existing_key = next((key for key in merged if key.lower() == "cookie"), None)
         existing_val = merged.pop(existing_key, "") if existing_key else ""
         cookie_val = merge_cookie_headers(existing_val, matched)
@@ -394,13 +395,13 @@ class WebSearchClient:
             headers["Accept-Language"] = accept_language
         if extra_headers:
             headers.update(extra_headers)
-        headers = self._inject_vault_cookies(url, headers)
         response = fetch_url(
             url,
             network_enabled=self.network_enabled,
             timeout_seconds=self.timeout,
             max_response_bytes=self.max_response_bytes,
             headers=headers,
+            header_resolver=self._inject_vault_cookies,
         )
         return response.body.decode("utf-8", errors="replace")
 
@@ -688,13 +689,10 @@ class WebSearchClient:
                 "network_disabled",
                 "Network source acquisition is disabled by Trainer configuration.",
             )
-        request_headers = self._inject_vault_cookies(
-            url,
-            {
-                "User-Agent": self._user_agent,
-                "Accept": "text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.1",
-            },
-        )
+        request_headers = {
+            "User-Agent": self._user_agent,
+            "Accept": "text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.1",
+        }
         try:
             response = fetch_url(
                 url,
@@ -702,6 +700,7 @@ class WebSearchClient:
                 timeout_seconds=self.timeout,
                 max_response_bytes=self.max_response_bytes,
                 headers=request_headers,
+                header_resolver=self._inject_vault_cookies,
             )
         except ControlledFetchError as exc:
             if not _should_escalate_fetch_error(exc):
@@ -889,13 +888,13 @@ class WebSearchClient:
         headers: dict[str, str],
     ) -> ControlledFetchResponse:
         """Fetch a public URL via the shared proxy-aware ``fetch_url`` transport."""
-        merged_headers = self._inject_vault_cookies(url, dict(headers))
         return fetch_url(
             url,
             network_enabled=True,
             timeout_seconds=self.timeout,
             max_response_bytes=self.max_response_bytes,
-            headers=merged_headers,
+            headers=dict(headers),
+            header_resolver=self._inject_vault_cookies,
         )
 
     def _fetch_structured_endpoint(self, url: str, accept: str) -> str | None:

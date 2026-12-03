@@ -4,14 +4,16 @@ import asyncio
 import contextlib
 import logging
 import os
+import secrets
 import sqlite3
+from collections.abc import Callable
 from contextlib import asynccontextmanager
 from typing import Any
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
-from starlette.middleware.base import RequestResponseEndpoint
-from starlette.responses import JSONResponse, Response
+from starlette.responses import JSONResponse
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from .api.admission import browse_only_rejection
 from .api.routers import build_router
@@ -43,6 +45,81 @@ from .training.plan_revision import PlanRevisionStore
 from .training.specs import SpecService
 from .workspace.root_scope_recovery import recover_legacy_root_registrations
 from .workspace.runtime_path_recovery import recover_runtime_paths
+
+
+class _InstanceTokenMiddleware:
+    """Pure ASGI per-instance token gate that rejects unauthorized requests before reading bodies."""
+
+    def __init__(
+        self,
+        app: ASGIApp,
+        *,
+        instance_token: str,
+        browser_lane_request: Callable[[Request], bool],
+    ) -> None:
+        self.app = app
+        self._instance_token = instance_token
+        self._instance_token_bytes = instance_token.encode("utf-8")
+        self._browser_lane_request = browser_lane_request
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http" or not self._instance_token:
+            await self.app(scope, receive, send)
+            return
+        request = Request(scope)
+        if not self._browser_lane_request(request):
+            presented = str(request.headers.get("x-trainer-token") or "")
+            if not presented or not secrets.compare_digest(
+                presented.encode("utf-8"),
+                self._instance_token_bytes,
+            ):
+                response = JSONResponse(
+                    status_code=401,
+                    content={"detail": "Trainer sidecar requires the per-instance token."},
+                )
+                await response(scope, receive, send)
+                return
+        await self.app(scope, receive, send)
+
+
+class _BrowseOnlyAdmissionMiddleware:
+    """Pure ASGI browse-only admission gate with lazy request-body replay and live disconnect pass-through."""
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        buffered: list[Message] = []
+
+        async def _recording_receive() -> Message:
+            message = await receive()
+            if message.get("type") == "http.request":
+                buffered.append(message)
+            return message
+
+        request = Request(scope, _recording_receive)
+        rejection = await browse_only_rejection(request)
+        if rejection is not None:
+            await rejection(scope, receive, send)
+            return
+        if not buffered:
+            await self.app(scope, receive, send)
+            return
+
+        replay_index = 0
+
+        async def _replay_receive() -> Message:
+            nonlocal replay_index
+            if replay_index < len(buffered):
+                message = buffered[replay_index]
+                replay_index += 1
+                return message
+            return await receive()
+
+        await self.app(scope, _replay_receive, send)
 
 
 def create_app(settings_override: Settings | AppSettings | None = None) -> FastAPI:
@@ -254,35 +331,21 @@ def create_app(settings_override: Settings | AppSettings | None = None) -> FastA
             return authorization.startswith("bearer ")
         return False
 
-    @app.middleware("http")
-    async def instance_token_guard(
-        request: Request,
-        call_next: RequestResponseEndpoint,
-    ) -> Response:
-        if (
-            instance_token
-            and not browser_lane_request(request)
-            and request.headers.get("x-trainer-token") != instance_token
-        ):
-            return JSONResponse(
-                status_code=401,
-                content={"detail": "Trainer sidecar requires the per-instance token."},
-            )
-        return await call_next(request)
-
-    @app.middleware("http")
-    async def browse_only_admission_guard(
-        request: Request,
-        call_next: RequestResponseEndpoint,
-    ) -> Response:
-        rejection = await browse_only_rejection(request)
-        if rejection is not None:
-            return rejection
-        return await call_next(request)
-
+    # Starlette wraps add_middleware LIFO, so register inner -> outer:
+    # CORSMiddleware -> _InstanceTokenMiddleware -> _BrowseOnlyAdmissionMiddleware -> app.
+    app.add_middleware(_BrowseOnlyAdmissionMiddleware)
+    app.add_middleware(
+        _InstanceTokenMiddleware,
+        instance_token=instance_token,
+        browser_lane_request=browser_lane_request,
+    )
     app.add_middleware(
         CORSMiddleware,
-        allow_origin_regex=r"^(http://(127\.0\.0\.1|localhost):\d+|chrome-extension://[a-p]{32})$",
+        allow_origin_regex=(
+            r"^(http://(127\.0\.0\.1|localhost|\[::1\]):\d+"
+            r"|chrome-extension://[a-p]{32}"
+            r"|moz-extension://[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$"
+        ),
         allow_credentials=False,
         allow_methods=["*"],
         allow_headers=["*"],

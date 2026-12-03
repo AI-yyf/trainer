@@ -27,12 +27,11 @@ import re
 from typing import Any
 
 import httpx
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 
 from ...resources.browser_cookies import (
     get_cookie_vault,
-    redact_sensitive_text,
     redact_url_secrets,
     wrap_untrusted_web_page_context,
 )
@@ -45,6 +44,7 @@ from ...resources.pdf_export import (
 )
 from ..runtime import TrainerRuntime
 from .browser import _browser_bridge, _require_browser_credential
+from .provider import generate_skill_draft
 
 logger = logging.getLogger(__name__)
 
@@ -276,6 +276,8 @@ _GENERATE_CARD_FIELDS = (
     "context_hint",
     "focus_area",
     "resource_id",
+    "expected_resource_version",
+    "plan_binding",
     "response_language",
     "request_id",
 )
@@ -350,7 +352,7 @@ async def _read_json_object(request: Request) -> dict[str, Any]:
         )
     try:
         body = json.loads(raw)
-    except ValueError:
+    except (ValueError, UnicodeDecodeError):
         return {}
     return body if isinstance(body, dict) else {}
 
@@ -1401,20 +1403,13 @@ def build_browser_chat_router(runtime: TrainerRuntime, deps: object = None) -> A
         """Clear imported login cookies from the paired Side Panel."""
         _require_browser_credential(runtime, request)
         clean_domain = str(domain or "").strip() or None
-        summary, cleared = get_cookie_vault().clear(domain=clean_domain)
-        cdp_cleared = False
-        try:
-            cdp_cleared = await asyncio.to_thread(
-                clear_cdp_cookies,
-                cleared_cookies=cleared,
-                clear_all=(clean_domain is None),
-            )
-        except Exception as exc:  # noqa: BLE001
-            logger.warning(
-                "Best-effort CDP cookie cleanup failed via browser_chat: %s",
-                redact_sensitive_text(str(exc)),
-            )
-        latest_status = get_cookie_vault().status()
+        vault = get_cookie_vault()
+        summary, _cleared, cdp_cleared = await asyncio.to_thread(
+            vault.clear_and_sync_cdp,
+            domain=clean_domain,
+            clear_fn=clear_cdp_cookies,
+        )
+        latest_status = vault.status()
         return JSONResponse(
             {
                 **summary,
@@ -1477,12 +1472,12 @@ def build_browser_chat_router(runtime: TrainerRuntime, deps: object = None) -> A
             ) from exc
         try:
             parsed = parse_export_render_payload(body)
+            content_bytes, media_type = await render_export_bytes_async(parsed)
         except ExportRenderError as exc:
             raise HTTPException(
                 status_code=exc.status_code,
                 detail={"code": exc.code, "message": exc.message},
             ) from exc
-        content_bytes, media_type = await render_export_bytes_async(parsed)
         return Response(
             content=content_bytes,
             media_type=media_type,
@@ -1509,6 +1504,51 @@ def build_browser_chat_router(runtime: TrainerRuntime, deps: object = None) -> A
             workspace_id=credential.workspace_id,
             params=params,
         )
+
+    @router.get("/insights/local-usage")
+    async def browser_chat_local_usage(
+        request: Request,
+        window_days: int = Query(default=30, ge=1, le=365),
+    ) -> JSONResponse:
+        """Read-only local usage insights for the paired Side Panel."""
+        credential = _require_browser_credential(runtime, request)
+        return await proxy_json(
+            request,
+            method="GET",
+            path="/insights/local-usage",
+            workspace_id=credential.workspace_id,
+            params={"window_days": window_days},
+        )
+
+    @router.post("/skills/generate-draft")
+    async def browser_chat_generate_skill_draft(request: Request) -> JSONResponse:
+        """Generate a reusable skill draft using the paired workspace's configured provider."""
+        credential = _require_browser_credential(runtime, request)
+        body = await _read_json_object(request)
+        description = body.get("description")
+        if not isinstance(description, str) or not 2 <= len(description.strip()) <= 2000:
+            raise HTTPException(
+                status_code=422,
+                detail="Describe the skill in 2-2000 characters.",
+            )
+        service = (
+            runtime.workspace_provider_service(credential.workspace_id)
+            or getattr(runtime, "provider_service", None)
+        )
+        if service is None or not service.has_usable_credential():
+            raise HTTPException(status_code=409, detail="Save a provider connection first.")
+        raw_language = str(
+            body.get("response_language") or body.get("responseLanguage") or "en-US"
+        ).strip()
+        language = raw_language if _LANGUAGE_TAG_RE.match(raw_language) else "en-US"
+        try:
+            draft = await generate_skill_draft(service, description.strip(), language)
+        except Exception as exc:
+            raise HTTPException(
+                status_code=502,
+                detail="Skill generation failed. Try again.",
+            ) from exc
+        return JSONResponse(draft, status_code=200)
 
     @router.post("/open-login-profile")
     async def browser_chat_open_login_profile(request: Request) -> JSONResponse:

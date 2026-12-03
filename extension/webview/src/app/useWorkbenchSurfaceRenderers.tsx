@@ -37,7 +37,7 @@ import {
   ChevronRightIcon
 } from "../components/icons";
 import { TrainingCardLibrary,type TrainingCardLibraryAction } from "../components/training/TrainingCardLibrary";
-import { composerDockDraftScope } from "../lib/composerDock";
+import { composerDockDraftScope, primaryDestinationForRoute } from "../lib/composerDock";
 import {
   appUiCopy
 } from "../lib/i18n/appUiCopy";
@@ -586,6 +586,9 @@ export function useWorkbenchSurfaceRenderers(ctx: WorkbenchCtxAfterK3) {
     embedded = false,
     customEmptyState?: ReactNode,
   ) => {
+    // Retained surfaces keep reader and form state. Only the visible destination
+    // should subscribe to conversation streaming or mount its interactive controls.
+    if (primaryDestinationForRoute(activeView) !== (embedded ? "resources" : "coach")) return null;
     const conversationViewProps = {
       messages: coachRenderConversation,
       className,

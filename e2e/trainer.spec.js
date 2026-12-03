@@ -224,9 +224,8 @@ function resourceDetailName(language, title) {
 
 async function expectTrainingLoop(card, activeStep) {
   await expect(card).toHaveAttribute('data-training-phase', activeStep);
-  const phaseLabel = card.locator('.template-activity-header__phase');
-  await expect(phaseLabel).toBeVisible();
-  await expect(phaseLabel).not.toContainText('/5');
+  await expect(card.getByRole('heading', { level: 2 })).toBeVisible();
+  await expect(card.locator('.template-focused-practice__phase')).toBeVisible();
   await expect(card.locator('.training-loop-rail')).toHaveCount(0);
 }
 
@@ -509,7 +508,8 @@ test.describe("Trainer two-destination shell", () => {
     // The drawer overlays the shell: close it before using the nav.
     await closeLearningDrawer(page);
     await page.getByTestId(viewNavigationTestId("resources")).click();
-    await expect(page.locator('[data-surface="resources"] .message-bubble__body')).toHaveCount(0);
+    await expect(page.locator('[data-surface="resources"] .message-bubble__body').last()).toHaveText(replyText);
+    await expect(page.locator('[data-surface="coach"] .message-bubble__body')).toHaveCount(0);
     // The reply belongs to the one conversation: it comes back unchanged.
     await page.getByTestId(viewNavigationTestId("coach")).click();
     await expect(reply).toHaveText(replyText);
@@ -746,7 +746,7 @@ test.describe("Trainer two-destination shell", () => {
       const search = page.locator("#coach-composer");
       const librarySearchInput = library.locator("input[type=search]");
       const tree = library.getByRole("tree", { name: copy.library, exact: true });
-      const toolbarButtons = library.locator(".resources-knowledge__actions").getByRole("button");
+      const shelf = library.locator("[data-resources-shelf-toggle]");
       const addResource = library.getByRole("button", {
         name: language === "zh-CN" ? "添加资料" : "Add resource",
         exact: true,
@@ -756,8 +756,8 @@ test.describe("Trainer two-destination shell", () => {
       await expect(librarySearchInput).toHaveCount(1);
       await expect(librarySearchInput).toBeVisible();
       await expect(addResource).toBeVisible();
-      // The toolbar is one action now — the standalone refresh-index button is gone.
-      await expect(toolbarButtons).toHaveCount(1);
+      await expect(shelf).toHaveAttribute("aria-expanded", "false");
+      await shelf.click();
       await expect(
         library.getByRole("button", { name: language === "zh-CN" ? "刷新索引" : "Refresh index", exact: true }),
       ).toHaveCount(0);
@@ -767,10 +767,9 @@ test.describe("Trainer two-destination shell", () => {
         exact: true,
       });
       await expect(importMenu).toBeVisible();
-      // The menu is the library's only entry point: add files, add a folder,
-      // add to the library (link / PDF / scan / repo) and — where the host can
-      // run it — migrate an old library to Markdown.
-      await expect(importMenu.getByRole("menuitem")).toHaveCount(4);
+      // Preview exposes PDF, file, folder, webpage and library imports.
+      await expect(importMenu.getByRole("menuitem")).toHaveCount(5);
+      await expect(importMenu.locator("[data-import-pdf-entry]")).toBeVisible();
       await expect(importMenu.locator("[data-capture-entry='true']")).toHaveCount(1);
       await addResource.click();
       await expect(importMenu).toHaveCount(0);
@@ -839,6 +838,20 @@ test.describe("Trainer two-destination shell", () => {
     });
   }
 
+  test("version results take the resource pane and return to the same shelf", async ({ page }) => {
+    await page.goto("/vscode-preview.html?view=resources&scenario=ready&lang=en-US");
+    const shelf = page.locator("[data-resources-shelf-toggle]");
+    await shelf.click();
+    await page.locator("#coach-composer").fill("/versions");
+    await page.locator('.composer__send[type="submit"]').click();
+    const results = page.locator("[data-resource-version-check]");
+    await expect(results).toBeVisible();
+    await expect(shelf).toBeHidden();
+    await results.locator("header button").click();
+    await expect(shelf).toBeVisible();
+    await expect(shelf).toHaveAttribute("aria-expanded", "true");
+  });
+
   test("opens a resource source directly and keeps the library through a view round trip", async ({ page }) => {
     const errors = attachConsoleErrorCollector(page);
     const copy = RESOURCE_COPY["zh-CN"];
@@ -850,6 +863,7 @@ test.describe("Trainer two-destination shell", () => {
     });
 
     const library = page.getByRole("region", { name: copy.library, exact: true });
+    await library.locator("[data-resources-shelf-toggle]").click();
     await library.getByRole("treeitem", { name: copy.primaryResource, exact: true }).press("Enter");
     await expect(page.locator("[data-template=ResourceReader]")).toHaveCount(0);
     await expect(library).toBeVisible();
@@ -881,6 +895,7 @@ test.describe("Trainer two-destination shell", () => {
 
     await expect(page.locator("body")).toHaveClass(/vscode-dark/);
     const library = page.getByRole("region", { name: labels.library, exact: true });
+    await library.locator("[data-resources-shelf-toggle]").click();
     await library.getByRole("treeitem", { name: labels.resource, exact: true }).press("Enter");
     await expect(page.locator("[data-template=ResourceReader]")).toHaveCount(0);
 
@@ -970,7 +985,6 @@ test.describe("Trainer two-destination shell", () => {
       const card = page.getByRole("group", { name: copy.card, exact: true });
       await expect(card).toHaveCount(1);
       await expectTrainingLoop(card, "learn");
-      await expect(card.locator(".template-activity-header__phase")).toContainText(copy.activeLearnStep);
       await expectTrainingCardFacts(card);
       await expect(page.locator(".training-card-nav")).toHaveCount(0);
       // Next Card lives only on the Return/terminal state, never during learn.
@@ -1683,6 +1697,7 @@ test.describe("Trainer two-destination shell", () => {
       connection: "connected",
     });
 
+    await page.locator("[data-resources-shelf-toggle]").click();
     await page.getByRole("treeitem", { name: copy.primaryResource, exact: true }).press("Enter");
     await expect(page.locator("[data-template=ResourceReader]")).toHaveCount(0);
     await expect(page.locator("main")).not.toContainText("write authority has not been verified");

@@ -230,7 +230,10 @@ def _require_provider_runtime_response(
     assessment = normalize_provider_response(protocol, response, api_key=api_key)
     if assessment.outcome == "visible_text":
         return assessment.content
-    if allow_tool_calls and assessment.outcome == "tool_calls":
+    if allow_tool_calls and (
+        assessment.outcome == "tool_calls"
+        or (assessment.outcome == "truncated" and assessment.tool_call_count > 0)
+    ):
         return ""
     if allow_local_empty_fallback and assessment.outcome in {"empty_response", "reasoning_only"}:
         return ""

@@ -228,6 +228,65 @@ class ProviderAgentBinding:
             category=category, detail=detail, retryable=retryable, status_code=status_code
         )
 
+    def _sse_error_failure(
+        self,
+        event: dict[str, Any],
+        *,
+        protocol: str,
+    ) -> ProviderRuntimeResponseError:
+        raw_error = event.get("error")
+        err_dict = raw_error if isinstance(raw_error, dict) else {}
+        raw_code = err_dict.get("code")
+        status_code = (
+            int(raw_code)
+            if isinstance(raw_code, int) and not isinstance(raw_code, bool) and raw_code >= 400
+            else None
+        )
+        assessment = assess_provider_error(
+            protocol,
+            event,
+            status_code=status_code,
+            api_key=self._api_key_for_diagnostics(),
+        )
+        category, retryable = assessment.category, assessment.retryable
+        err_type = str(
+            err_dict.get("type") or err_dict.get("status") or event.get("type") or ""
+        ).strip().lower()
+        if category == "provider_error":
+            if err_type in {"rate_limit_error", "resource_exhausted"} or status_code == 429:
+                category, retryable = "rate_limit", True
+            elif err_type in {"overloaded_error", "unavailable", "internal", "api_error"} or (
+                status_code is not None and status_code >= 500
+            ):
+                category, retryable = "upstream_unavailable", True
+            elif err_type in {"authentication_error", "permission_error", "permission_denied", "unauthenticated"} or status_code in {401, 403}:
+                category, retryable = "invalid_key_or_permission", False
+        raw_message = (
+            str(err_dict.get("message") or "").strip()
+            if err_dict
+            else (str(raw_error).strip() if isinstance(raw_error, str) else "")
+        )
+        safe_message = (
+            safe_provider_diagnostic(raw_message, api_key=self._api_key_for_diagnostics())
+            if raw_message
+            else ""
+        )
+        detail = safe_message or assessment.diagnostic or f"Provider {protocol} stream reported an error."
+        return ProviderRuntimeResponseError(
+            category=category,
+            detail=detail,
+            retryable=retryable,
+            status_code=status_code,
+        )
+
+    @staticmethod
+    def _premature_eof_failure(*, protocol: str) -> ProviderRuntimeResponseError:
+        return ProviderRuntimeResponseError(
+            category="truncated_or_empty",
+            detail=f"Provider {protocol} stream ended unexpectedly before completion.",
+            retryable=True,
+        )
+
     # -- protocol dispatch ---------------------------------------------------
 
     async def _call(self, messages: list[dict[str, Any]], tools: list[dict[str, Any]] | None) -> dict[str, Any]:
@@ -303,7 +362,7 @@ class ProviderAgentBinding:
             "type": "final",
             "content": normalized["content"],
             "tool_calls": tool_calls,
-            "stop_reason": "tool_calls" if tool_calls else ("length" if is_truncated else "stop"),
+            "stop_reason": "length" if is_truncated else ("tool_calls" if tool_calls else "stop"),
         }
         if usage is not None:
             event["usage"] = usage
@@ -383,6 +442,7 @@ class ProviderAgentBinding:
         emitted_reasoning, emitted_tool_drafts = False, set()
         reasoning_items: list[dict[str, Any]] = []
         tool_call_state: dict[int, dict[str, Any]] = {}
+        saw_incomplete = False
         try:
             async for event in _iterate_provider_stream_with_cancellation(
                 response_stream, None, idle_timeout=STREAM_IDLE_TIMEOUT_SECONDS
@@ -449,6 +509,25 @@ class ProviderAgentBinding:
                         tool_call_state.setdefault(index, {"id": "", "name": "", "arguments": ""})["arguments"] += piece
                 elif event_type == "response.completed":
                     break
+                elif event_type == "response.incomplete":
+                    saw_incomplete = True
+                    break
+                elif event_type in {"response.failed", "error"}:
+                    resp_obj = getattr(event, "response", None)
+                    err_obj = getattr(event, "error", None) or (
+                        _get_field(resp_obj, "error", None) if resp_obj is not None else None
+                    )
+                    err_payload: dict[str, Any] = {"type": event_type}
+                    if isinstance(err_obj, dict):
+                        err_payload["error"] = err_obj
+                    elif err_obj is not None:
+                        err_payload["error"] = {
+                            "type": str(_get_field(err_obj, "type", "") or _get_field(err_obj, "code", "") or event_type),
+                            "message": str(_get_field(err_obj, "message", "") or str(err_obj)),
+                        }
+                    else:
+                        err_payload["error"] = {"type": event_type, "message": str(getattr(event, "message", "") or "Response failed.")}
+                    raise self._sse_error_failure(err_payload, protocol="openai_responses")
             final_response = await response_stream.get_final_response()
         finally:
             await response_stream_cm.__aexit__(None, None, None)
@@ -475,12 +554,25 @@ class ProviderAgentBinding:
                 seg for ri in reasoning_items if (seg := _extract_responses_reasoning_item_text(ri))
             )
         final_status = str(_get_field(final_response, "status", "") or "").strip().lower()
+        incomplete_details = _get_field(final_response, "incomplete_details", None)
+        incomplete_reason = (
+            _get_field(incomplete_details, "reason", None)
+            if incomplete_details is not None
+            else None
+        )
+        responses_truncated = (
+            saw_incomplete
+            or final_status == "incomplete"
+            or _finish_reason_is_truncated(
+                str(incomplete_reason) if isinstance(incomplete_reason, str) else None
+            )
+        )
         yield self._finalize_stream_event(
             raw_response=final_response,
             content=_visible_model_text(text_buffer),
             tool_calls=tool_calls,
             protocol="openai_responses",
-            truncated=final_status == "incomplete",
+            truncated=responses_truncated,
             usage=_usage_payload(final_response),
             provider_reasoning={"responses_reasoning_items": reasoning_items} if reasoning_items else None,
             reasoning_text=final_reasoning_text or None,
@@ -526,6 +618,7 @@ class ProviderAgentBinding:
         emitted_reasoning = False
         finish_reason: str | None = None
         done = [False]
+        saw_done_marker = [False]
         last_usage_event: dict[str, Any] | None = None
         tool_call_entries: list[dict[str, Any]] = []
         thought_signatures: list[str | None] = []
@@ -537,7 +630,13 @@ class ProviderAgentBinding:
                 if response.status_code >= 400:
                     body = await response.aread()
                     raise self._http_failure(status_code=response.status_code, body=body.decode("utf-8", errors="replace"))
-                async for event in _iter_sse_json_events(response, finish_seen=lambda d=done: d[0]):
+                async for event in _iter_sse_json_events(
+                    response,
+                    finish_seen=lambda d=done: d[0],
+                    on_done=lambda m=saw_done_marker: m.__setitem__(0, True),
+                ):
+                    if event.get("_sse_event") == "error" or event.get("error") is not None:
+                        raise self._sse_error_failure(event, protocol="gemini_generate_content")
                     if isinstance(event.get("usageMetadata") or event.get("usage_metadata"), dict):
                         last_usage_event = event
                     for candidate in event.get("candidates") or []:
@@ -610,6 +709,9 @@ class ProviderAgentBinding:
                     text_buffer += tail
                     yield {"type": "delta", "delta": tail}
 
+        if finish_reason is None and not saw_done_marker[0]:
+            raise self._premature_eof_failure(protocol="gemini_generate_content")
+
         tool_calls = [
             {"id": item["id"] or item["name"], "name": item["name"], "arguments": item["arguments"] if item["arguments"] is not None else {}}
             for item in tool_call_entries if item["name"]
@@ -676,12 +778,19 @@ class ProviderAgentBinding:
             )
         if text:
             events.append({"type": "delta", "delta": text})
+        resolved_stop = (
+            stop_reason_override
+            if stop_reason_override is not None
+            else str(result.get("stop_reason") or "stop")
+        )
         final_event: dict[str, Any] = {
             "type": "final",
             "content": text,
             "tool_calls": tools,
             "stop_reason": (
-                "tool_calls" if tools else (stop_reason_override if stop_reason_override is not None else str(result.get("stop_reason") or "stop"))
+                "length"
+                if _finish_reason_is_truncated(resolved_stop)
+                else ("tool_calls" if tools else resolved_stop)
             ),
         }
         for optional_key in ("usage", "provider_reasoning"):
@@ -998,6 +1107,8 @@ class ProviderAgentBinding:
         anthropic_usage_raw: dict[str, Any] = {}
         stop_reason: str | None = None
         done = [False]
+        saw_message_stop = False
+        saw_any_event = False
 
         async with self._async_http_client() as client:
             async with client.stream(
@@ -1014,7 +1125,14 @@ class ProviderAgentBinding:
                             return
                     raise self._http_failure(status_code=response.status_code, body=body_text)
                 async for event in _iter_sse_json_events(response, finish_seen=lambda d=done: d[0]):
+                    saw_any_event = True
                     event_type = str(event.get("type") or "")
+                    if (
+                        event_type == "error"
+                        or event.get("_sse_event") == "error"
+                        or event.get("error") is not None
+                    ):
+                        raise self._sse_error_failure(event, protocol="anthropic_messages")
                     if event_type == "message_start":
                         msg_obj = event.get("message")
                         if isinstance(msg_obj, dict) and isinstance(msg_obj.get("usage"), dict):
@@ -1082,6 +1200,8 @@ class ProviderAgentBinding:
                         if isinstance(du := event.get("usage"), dict):
                             anthropic_usage_raw.update(du)
                     elif event_type == "message_stop":
+                        saw_message_stop = True
+                        done[0] = True
                         break
                 flushed_piece = reasoning_filter.flush()
                 if think_tail := reasoning_filter.consume_reasoning():
@@ -1094,6 +1214,10 @@ class ProviderAgentBinding:
                 if tail := trimmer.push(flushed_piece):
                     text_buffer += tail
                     yield {"type": "delta", "delta": tail}
+
+        if not saw_message_stop and stop_reason is None:
+            if saw_any_event or text_buffer or tool_block_states or _url_is_anthropic(self._base_url):
+                raise self._premature_eof_failure(protocol="anthropic_messages")
 
         tool_calls = self._ordered_tool_calls(tool_block_states, sort_keys=False)
         if not text_buffer.strip() and not tool_calls:

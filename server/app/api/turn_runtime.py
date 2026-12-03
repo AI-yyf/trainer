@@ -307,10 +307,11 @@ class TurnRuntime:
         stream_id: str,
         request_id: str,
         publish_fn: StreamPublishFn,
+        cancel_event: asyncio.Event | None = None,
     ) -> AsyncIterator[str]:
         """Explicit /stream/cancel stays fail-closed; a client disconnect only interrupts."""
         st.aborted = True
-        if core.domain.stream_cancellation_requested(stream_id):
+        if core.domain.stream_cancellation_requested(stream_id, cancel_event):
             async for closed_frame in TurnRuntime.emit_abort_fail_closed(
                 core,
                 st,
@@ -413,6 +414,7 @@ class TurnRuntime:
         publish_fn: StreamPublishFn,
         post_save_hook: Callable[[dict[str, object]], Awaitable[None]] | None = None,
         user_message: str = "",
+        cancel_event: asyncio.Event | None = None,
     ) -> AsyncIterator[str]:
         st.stream_assistant_message_ids.update(
             message.id
@@ -448,7 +450,7 @@ class TurnRuntime:
             response_data["agent"] = st.final_agent_meta
 
         if await stream_cancelled():
-            if not self.core.domain.stream_cancellation_requested(stream_id):
+            if not self.core.domain.stream_cancellation_requested(stream_id, cancel_event):
                 yield stream_status_event("cancelled", stream_id)
                 return
             st.stream_failed = True

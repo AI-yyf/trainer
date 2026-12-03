@@ -177,3 +177,6 @@ def fail_session_request_singleflight(
         future = inflight.pop(request_key, None)
     if future is not None and not future.done():
         future.set_exception(error)
+        # Prevent "Future exception was never retrieved" log noise when no waiter joined;
+        # waiters awaiting ``future`` still receive the exact exception.
+        _ = future.exception()

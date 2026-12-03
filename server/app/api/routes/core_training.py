@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-import re
 from collections.abc import AsyncIterator, Callable
 from typing import TYPE_CHECKING, Literal, cast
 
@@ -41,6 +40,7 @@ from ...core.models import (
 )
 from ...llm.provider_service import ProviderService, redact_provider_error
 from ...training.card_generator import CardGenerationProviderFailure
+from ...training.drills_and_labs import theory_answer_matches
 from ...training.evidence import record_recall_evidence
 from ...training.reliability import busy_marker, should_replay
 from .._helpers import localized_text
@@ -57,6 +57,7 @@ from ..domains.provider_recovery import (
 )
 from ..domains.state import scoped_turn_memory_cache, turn_memory_snapshot
 from ..domains.stream_ops import (
+    ManagedStreamingResponse,
     attach_operation_reliability,
     resolve_stream_id,
     sse_complete_frame,
@@ -165,10 +166,14 @@ async def _run_training_card_owner_stream(
     request_key: tuple[str, str, str] | None,
     publish_fn: Callable[[dict[str, object]], dict[str, object]],
     fail_fn: Callable[[BaseException], None],
+    cancel_event: asyncio.Event | None = None,
 ) -> AsyncIterator[str]:
     token_count = 0
     generated_card: TrainingCardCandidateSnapshot | None = None
     stream_singleflight_published = False
+
+    def _is_cancelled() -> bool:
+        return core.domain.stream_cancellation_requested(stream_id, cancel_event)
 
     async def _abort_fail_closed(*, error_detail: object | None = None) -> AsyncIterator[str]:
         nonlocal stream_singleflight_published
@@ -199,7 +204,7 @@ async def _run_training_card_owner_stream(
         )
 
     try:
-        if core.domain.stream_cancellation_requested(stream_id):
+        if _is_cancelled():
             async for abort_frame in _abort_fail_closed():
                 yield abort_frame
             return
@@ -218,7 +223,7 @@ async def _run_training_card_owner_stream(
             else None
         )
         if existing_card is not None:
-            if core.domain.stream_cancellation_requested(stream_id):
+            if _is_cancelled():
                 async for abort_frame in _abort_fail_closed():
                     yield abort_frame
                 return
@@ -250,9 +255,13 @@ async def _run_training_card_owner_stream(
         async for event in generator.generate_card_stream(
             request_payload.source,
             request_payload,
-            cancel_event=core.domain.stream_cancellation_events.get(stream_id),
+            cancel_event=(
+                cancel_event
+                if cancel_event is not None
+                else core.domain.stream_cancellation_events.get(stream_id)
+            ),
         ):
-            if core.domain.stream_cancellation_requested(stream_id):
+            if _is_cancelled():
                 async for abort_frame in _abort_fail_closed():
                     yield abort_frame
                 return
@@ -262,7 +271,7 @@ async def _run_training_card_owner_stream(
             if event.card is not None:
                 generated_card = event.card
 
-        if core.domain.stream_cancellation_requested(stream_id):
+        if _is_cancelled():
             async for abort_frame in _abort_fail_closed():
                 yield abort_frame
             return
@@ -293,6 +302,9 @@ async def _run_training_card_owner_stream(
         )
     except asyncio.CancelledError:
         logger.info("trainer_training_card_stream_cancelled", extra={"stream_id": stream_id})
+        task = asyncio.current_task()
+        if (task is not None and task.cancelling() > 0) or not _is_cancelled():
+            raise
         async for abort_frame in _abort_fail_closed():
             yield abort_frame
         return
@@ -308,9 +320,11 @@ async def _run_training_card_owner_stream(
         ):
             yield abort_frame
     finally:
-        if request_key is not None and not stream_singleflight_published:
-            fail_fn(RuntimeError("training generate-card stream completed without publishing"))
-        core.domain.unregister_stream_cancellation(stream_id)
+        try:
+            if request_key is not None and not stream_singleflight_published:
+                fail_fn(RuntimeError("training generate-card stream completed without publishing"))
+        finally:
+            core.domain.unregister_stream_cancellation(stream_id, cancel_event)
 
 
 def _register_training_card_routes(
@@ -550,10 +564,13 @@ def _register_training_card_routes(
         workspace_id = str(getattr(request, "workspace_id", "") or "").strip()
         request_key = (workspace_id, "generate-card", request_id) if request_id else None
 
+        singleflight_settled = False
+
         def _publish_training_card_stream_response(payload: dict[str, object]) -> dict[str, object]:
+            nonlocal singleflight_settled
             if request_key is None:
                 return payload
-            return publish_session_request_singleflight(
+            result = publish_session_request_singleflight(
                 request_key,
                 payload,
                 completed=core.domain.completed_training_card_requests,
@@ -561,8 +578,14 @@ def _register_training_card_routes(
                 guard=core.domain.completed_training_card_requests_guard,
                 durable_store=runtime.repository,
             )
+            singleflight_settled = True
+            return result
 
         def _fail_training_card_stream_singleflight(error: BaseException) -> None:
+            nonlocal singleflight_settled
+            if singleflight_settled:
+                return
+            singleflight_settled = True
             if request_key is None:
                 return
             fail_session_request_singleflight(
@@ -581,7 +604,7 @@ def _register_training_card_routes(
                 durable_store=runtime.repository,
             )
             if kind in ("wait", "cached"):
-                return StreamingResponse(
+                return ManagedStreamingResponse(
                     _waiter_training_card_stream(
                         core,
                         kind=kind,
@@ -594,8 +617,25 @@ def _register_training_card_routes(
                     media_type="text/event-stream",
                 )
 
-        core.domain.register_stream_cancellation(stream_id)
-        return StreamingResponse(
+        cancel_event: asyncio.Event | None = None
+        try:
+            cancel_event = core.domain.register_stream_cancellation(stream_id)
+        except BaseException as exc:
+            _fail_training_card_stream_singleflight(exc)
+            raise
+
+        registered_cancel_event = cancel_event
+
+        def _cleanup_training_card_stream() -> None:
+            try:
+                if request_key is not None and not singleflight_settled:
+                    _fail_training_card_stream_singleflight(
+                        RuntimeError("training generate-card stream closed before completion")
+                    )
+            finally:
+                core.domain.unregister_stream_cancellation(stream_id, registered_cancel_event)
+
+        return ManagedStreamingResponse(
             _run_training_card_owner_stream(
                 core,
                 request=request,
@@ -606,8 +646,10 @@ def _register_training_card_routes(
                 request_key=request_key,
                 publish_fn=_publish_training_card_stream_response,
                 fail_fn=_fail_training_card_stream_singleflight,
+                cancel_event=registered_cancel_event,
             ),
             media_type="text/event-stream",
+            on_close=_cleanup_training_card_stream,
         )
 
     @router.get("/training/active-card", response_model=ActiveCardSelectionResult)
@@ -700,37 +742,12 @@ def _register_training_drill_and_artifact_routes(
                 status_code=409,
                 detail="This theory question is no longer current. Refresh Training to load the latest question.",
             )
-        answer = re.sub(r"\s+", " ", request.learner_answer.strip().lower())
-        reference = re.sub(r"\s+", " ", question.answer.strip().lower())
-        if not reference:
+        if not question.answer.strip():
             raise HTTPException(
                 status_code=409,
                 detail="This theory question has no answer key yet. Refresh Training to load a gradeable question.",
             )
-        reference_tokens = {
-            token for token in re.findall(r"[a-z0-9][a-z0-9_-]*", reference) if len(token) > 2
-        }
-        prompt_tokens = {
-            token
-            for token in re.findall(r"[a-z0-9][a-z0-9_-]*", question.prompt.lower())
-            if len(token) > 2
-        }
-        answer_tokens = {
-            token for token in re.findall(r"[a-z0-9][a-z0-9_-]*", answer) if len(token) > 2
-        }
-        grounded_terms = reference_tokens | prompt_tokens
-        dependency_hint = re.sub(r"[^a-z0-9]+", "", question.dependency_key.lower())
-        normalized_answer = re.sub(r"[^a-z0-9]+", "", answer)
-        has_dependency_context = bool(dependency_hint and dependency_hint in normalized_answer)
-        correct = bool(
-            answer
-            and (
-                answer == reference
-                or reference in answer
-                or (has_dependency_context and len(answer_tokens & grounded_terms) >= 2)
-                or (not dependency_hint and len(answer_tokens & grounded_terms) >= 2)
-            )
-        )
+        correct = theory_answer_matches(question, request.learner_answer)
         detail = (
             "Theory drill answer is grounded enough to continue."
             if correct

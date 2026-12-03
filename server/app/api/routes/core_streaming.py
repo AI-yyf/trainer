@@ -73,6 +73,7 @@ from ..domains.session_turn import (
 )
 from ..domains.state import CoachTurnPayload, scoped_turn_memory_cache, turn_memory_snapshot
 from ..domains.stream_ops import (
+    ManagedStreamingResponse,
     attach_operation_reliability,
     build_conversation_history,
     coach_turn_mapping,
@@ -167,14 +168,20 @@ def merge_stream_agent_metadata(
     return merged
 
 
+def _current_task_is_cancelling() -> bool:
+    task = asyncio.current_task()
+    return task is not None and task.cancelling() > 0
+
+
 def _make_stream_cancelled_checker(
     core: CoreRouteDeps,
     *,
     stream_id: str,
     http_request: Request,
+    cancel_event: asyncio.Event | None = None,
 ) -> StreamCancelChecker:
     async def _is_cancelled() -> bool:
-        if core.domain.stream_cancellation_requested(stream_id):
+        if core.domain.stream_cancellation_requested(stream_id, cancel_event):
             return True
         try:
             return await http_request.is_disconnected()
@@ -200,6 +207,7 @@ async def _consume_agentic_coach_events(
     request_id: str,
     stream_cancelled: StreamCancelChecker,
     publish_fn: StreamPublishFn,
+    cancel_event: asyncio.Event | None = None,
 ) -> AsyncIterator[str]:
     agent_context = with_runtime_coach_context(
         runtime,
@@ -207,7 +215,11 @@ async def _consume_agentic_coach_events(
         workspace_id=workspace_id,
         session_id=state.session_id,
     )
-    agent_context["stream_cancel_event"] = core.domain.stream_cancellation_events.get(stream_id)
+    agent_context["stream_cancel_event"] = (
+        cancel_event
+        if cancel_event is not None
+        else core.domain.stream_cancellation_events.get(stream_id)
+    )
 
     # Said once, before the first model call: this turn can be steered while it
     # runs, because the loop reads the session's steer queue at every boundary.
@@ -241,6 +253,7 @@ async def _consume_agentic_coach_events(
                 stream_id=stream_id,
                 request_id=request_id,
                 publish_fn=publish_fn,
+                cancel_event=cancel_event,
             ):
                 yield abort_frame
             return
@@ -479,6 +492,7 @@ async def _consume_plain_coach_chunks(
     stream_cancelled: StreamCancelChecker,
     publish_fn: StreamPublishFn,
     finalize_even_if_empty: bool,
+    cancel_event: asyncio.Event | None = None,
 ) -> AsyncIterator[str]:
     async for chunk in coaching_service.coaching_reply_stream(
         profile,
@@ -492,7 +506,11 @@ async def _consume_plain_coach_chunks(
             active_view=request.active_view,
             drop_latest_user=True,
         ),
-        cancel_event=core.domain.stream_cancellation_events.get(stream_id),
+        cancel_event=(
+            cancel_event
+            if cancel_event is not None
+            else core.domain.stream_cancellation_events.get(stream_id)
+        ),
     ):
         if await stream_cancelled():
             async for abort_frame in TurnRuntime.emit_abort_for_cancellation(
@@ -501,6 +519,7 @@ async def _consume_plain_coach_chunks(
                 stream_id=stream_id,
                 request_id=request_id,
                 publish_fn=publish_fn,
+                cancel_event=cancel_event,
             ):
                 yield abort_frame
             return
@@ -712,6 +731,7 @@ async def _finalize_and_build_stream_response(
     include_file_in_hydrate: bool = False,
     response_snapshot: WorkbenchSnapshot | None = None,
     pre_build_hook: Callable[[dict[str, object]], None] | None = None,
+    cancel_event: asyncio.Event | None = None,
 ) -> tuple[bool, SessionMessageResponse | None, dict[str, object] | None, list[str]]:
     """Run final repair, grounding, persistence, and response assembly for SSE lanes."""
     coach_turn_data = (
@@ -756,6 +776,7 @@ async def _finalize_and_build_stream_response(
             stream_id=stream_id,
             request_id=request_id,
             publish_fn=publish_fn,
+            cancel_event=cancel_event,
         ):
             abort_frames.append(abort_frame)
         return True, None, None, abort_frames
@@ -885,6 +906,7 @@ async def _run_non_coach_prepared_turn_stream(
     stream_cancelled: StreamCancelChecker,
     publish_fn: StreamPublishFn,
     set_resolved_state: Callable[[SessionState, ProviderService], None],
+    cancel_event: asyncio.Event | None = None,
 ) -> AsyncIterator[str]:
     preparation_or_response, _prepared_artifacts, prepared_service = (
         await execute_turn(
@@ -977,6 +999,7 @@ async def _run_non_coach_prepared_turn_stream(
             request_id=request_id,
             stream_cancelled=stream_cancelled,
             publish_fn=publish_fn,
+            cancel_event=cancel_event,
         ):
             yield frame
         if st.aborted:
@@ -1006,6 +1029,7 @@ async def _run_non_coach_prepared_turn_stream(
             stream_cancelled=stream_cancelled,
             publish_fn=publish_fn,
             finalize_even_if_empty=False,
+            cancel_event=cancel_event,
         ):
             yield frame
         if st.aborted:
@@ -1071,6 +1095,7 @@ async def _run_non_coach_prepared_turn_stream(
             stream_id=stream_id,
             request_id=request_id,
             publish_fn=publish_fn,
+            cancel_event=cancel_event,
         ):
             yield abort_frame
         return
@@ -1113,6 +1138,7 @@ async def _run_non_coach_prepared_turn_stream(
         include_file_in_hydrate=True,
         response_snapshot=state.snapshot,
         pre_build_hook=_post_hydrate_non_coach,
+        cancel_event=cancel_event,
     )
     if aborted:
         for abort_frame in abort_frames:
@@ -1133,6 +1159,7 @@ async def _run_non_coach_prepared_turn_stream(
         stream_cancelled=stream_cancelled,
         publish_fn=publish_fn,
         user_message=request.message,
+        cancel_event=cancel_event,
     ):
         yield frame
 
@@ -1163,6 +1190,7 @@ async def _run_coach_lane_stream(
     update_plan_on_turn: bool,
     original_intent: str | None = None,
     prepare_research_turn: PrepareResearchTurn | None = None,
+    cancel_event: asyncio.Event | None = None,
 ) -> AsyncIterator[str]:
     st.preexisting_assistant_ids = {
         message.id for message in state.snapshot.messages if message.role == "assistant"
@@ -1239,6 +1267,7 @@ async def _run_coach_lane_stream(
             request_id=request_id,
             stream_cancelled=stream_cancelled,
             publish_fn=publish_fn,
+            cancel_event=cancel_event,
         ):
             yield frame
         if st.aborted:
@@ -1314,6 +1343,7 @@ async def _run_coach_lane_stream(
                 stream_cancelled=stream_cancelled,
                 publish_fn=publish_fn,
                 finalize_even_if_empty=True,
+                cancel_event=cancel_event,
             ):
                 yield frame
             if st.aborted:
@@ -1356,6 +1386,7 @@ async def _run_coach_lane_stream(
             stream_id=stream_id,
             request_id=request_id,
             publish_fn=publish_fn,
+            cancel_event=cancel_event,
         ):
             yield abort_frame
         return
@@ -1394,6 +1425,7 @@ async def _run_coach_lane_stream(
             stream_id=stream_id,
             request_id=request_id,
             publish_fn=publish_fn,
+            cancel_event=cancel_event,
         ):
             yield abort_frame
         return
@@ -1462,6 +1494,7 @@ async def _run_coach_lane_stream(
             attachment_delivery=attachment_delivery,
             include_file_in_hydrate=False,
             pre_build_hook=_post_hydrate_coach,
+            cancel_event=cancel_event,
         )
     )
     if aborted:
@@ -1508,6 +1541,7 @@ async def _run_coach_lane_stream(
         publish_fn=publish_fn,
         post_save_hook=_maybe_finish_research if prepare_research_turn is not None else None,
         user_message=request.message,
+        cancel_event=cancel_event,
     ):
         yield frame
 
@@ -1565,12 +1599,26 @@ async def honest_unusable_provider_stream(
     http_request: Request,
     publish_complete: Callable[[dict[str, object]], dict[str, object]] | None = None,
     fail_inflight: Callable[[BaseException], None] | None = None,
+    session_id: str | None = None,
+    cancel_event: asyncio.Event | None = None,
 ) -> AsyncIterator[str]:
     """Local honest completion: no model call, no invented objects, visible timeline."""
-    stream_committed = False
     stream_failed = False
     stream_singleflight_published = False
     request_id = str(request.request_id or "").strip() or None
+    lock_session_id = str(session_id or request.session_id or "").strip()
+    runtime = getattr(domain, "runtime", None)
+    session_lock_cm = (
+        runtime.acquire_session_lock(lock_session_id)
+        if runtime is not None and lock_session_id
+        else None
+    )
+    session_lock_entered = False
+
+    def _is_explicitly_cancelled() -> bool:
+        if cancel_event is not None:
+            return cancel_event.is_set()
+        return bool(domain.stream_cancellation_requested(stream_id))
 
     async def _abort_fail_closed(
         *,
@@ -1610,17 +1658,18 @@ async def honest_unusable_provider_stream(
         )
 
     try:
+        if session_lock_cm is not None:
+            await session_lock_cm.__aenter__()
+            session_lock_entered = True
         yield stream_status_event("pending", stream_id)
         yield stream_status_event("executing", stream_id)
         try:
-            if domain.stream_cancellation_requested(stream_id):
+            if _is_explicitly_cancelled():
                 async for _abort_frame in _abort_fail_closed():
                     yield _abort_frame
                 return
             try:
                 if await http_request.is_disconnected():
-                    async for _abort_frame in _abort_fail_closed():
-                        yield _abort_frame
                     return
             except RuntimeError:
                 pass
@@ -1660,7 +1709,6 @@ async def honest_unusable_provider_stream(
             yield f"data: {json.dumps({'chunk': visible_content})}\n\n"
         yield stream_status_event("failed", stream_id)
         yield stream_status_event("acked", stream_id)
-        stream_committed = True
         if publish_complete is not None:
             response_data = publish_complete(response_data)
             stream_singleflight_published = True
@@ -1674,28 +1722,35 @@ async def honest_unusable_provider_stream(
             provider_live_usable=False,
         )
     except asyncio.CancelledError:
+        if _current_task_is_cancelling() or not _is_explicitly_cancelled():
+            raise
         async for _abort_frame in _abort_fail_closed():
             yield _abort_frame
         return
-    except GeneratorExit:
-        if not stream_committed and not stream_failed:
-            return
-        raise
     except Exception as exc:
         redacted = redact_provider_error(exc)
         logger.warning("Stream aborted fail-closed due to error: %s", redacted)
         async for _abort_frame in _abort_fail_closed(error_detail=redacted):
             yield _abort_frame
     finally:
-        if fail_inflight is not None and not stream_singleflight_published:
-            fail_inflight(
-                RuntimeError(
-                    "unusable provider stream failed"
-                    if stream_failed
-                    else "unusable provider stream completed without publishing a payload"
-                )
-            )
-        domain.unregister_stream_cancellation(stream_id)
+        try:
+            if fail_inflight is not None and not stream_singleflight_published:
+                try:
+                    fail_inflight(
+                        RuntimeError(
+                            "unusable provider stream failed"
+                            if stream_failed
+                            else "unusable provider stream completed without publishing a payload"
+                        )
+                    )
+                except Exception as exc:  # noqa: BLE001
+                    logger.warning("Failed to fail unusable stream singleflight: %s", exc)
+        finally:
+            try:
+                domain.unregister_stream_cancellation(stream_id, cancel_event)
+            finally:
+                if session_lock_entered and session_lock_cm is not None:
+                    await session_lock_cm.__aexit__(None, None, None)
 
 
 async def _serve_streaming_turn(
@@ -1750,10 +1805,19 @@ async def _serve_streaming_turn(
             message=request.message,
         )
 
+        singleflight_settled = False
+
         def _publish_response(payload_map: dict[str, object]) -> dict[str, object]:
-            return turn_rt.publish_singleflight(request_key, payload_map, **publish_kwargs)
+            nonlocal singleflight_settled
+            result = turn_rt.publish_singleflight(request_key, payload_map, **publish_kwargs)
+            singleflight_settled = True
+            return result
 
         def _fail_singleflight(error: BaseException) -> None:
+            nonlocal singleflight_settled
+            if singleflight_settled:
+                return
+            singleflight_settled = True
             if request_id:
                 turn_rt.fail_singleflight(
                     request_key, error, default_message=singleflight_fail_message
@@ -1762,7 +1826,7 @@ async def _serve_streaming_turn(
         if request_id:
             kind, cached_response, shared_future = turn_rt.claim_singleflight(request_key)
             if kind in ("wait", "cached"):
-                return StreamingResponse(
+                return ManagedStreamingResponse(
                     turn_rt.build_singleflight_waiter_stream(
                         kind=kind,
                         cached_response=cached_response,
@@ -1778,30 +1842,49 @@ async def _serve_streaming_turn(
                     media_type="text/event-stream",
                 )
 
-        if coaching_service is not None:
-            runtime.adopt_request_provider_evidence(request, coaching_service)
-        if not provider_is_live_usable(runtime, coaching_service, payload):
-            unusable_req = (
-                request
-                if isinstance(request, TurnRequest)
-                else turn_request_from_stream_payload(payload, intent="coach")
-            )
-            core.domain.register_stream_cancellation(stream_id)
-            return StreamingResponse(
-                honest_unusable_provider_stream(
-                    core.domain,
-                    unusable_req,
-                    payload,
-                    stream_id=stream_id,
-                    original_intent=original_intent,
-                    http_request=http_request,
-                    publish_complete=_publish_response if request_id else None,
-                    fail_inflight=_fail_singleflight if request_id else None,
-                ),
-                media_type="text/event-stream",
-            )
-
+        cancel_event: asyncio.Event | None = None
         try:
+            if coaching_service is not None:
+                runtime.adopt_request_provider_evidence(request, coaching_service)
+            if not provider_is_live_usable(runtime, coaching_service, payload):
+                unusable_req = (
+                    request
+                    if isinstance(request, TurnRequest)
+                    else turn_request_from_stream_payload(payload, intent="coach")
+                )
+                cancel_event = core.domain.register_stream_cancellation(stream_id)
+                registered_unusable_event = cancel_event
+
+                def _cleanup_unusable_stream() -> None:
+                    try:
+                        if not singleflight_settled:
+                            _fail_singleflight(
+                                RuntimeError(
+                                    "unusable provider stream closed before completion"
+                                )
+                            )
+                    finally:
+                        core.domain.unregister_stream_cancellation(
+                            stream_id, registered_unusable_event
+                        )
+
+                return ManagedStreamingResponse(
+                    honest_unusable_provider_stream(
+                        core.domain,
+                        unusable_req,
+                        payload,
+                        stream_id=stream_id,
+                        original_intent=original_intent,
+                        http_request=http_request,
+                        publish_complete=_publish_response if request_id else None,
+                        fail_inflight=_fail_singleflight if request_id else None,
+                        session_id=state.session_id,
+                        cancel_event=registered_unusable_event,
+                    ),
+                    media_type="text/event-stream",
+                    on_close=_cleanup_unusable_stream,
+                )
+
             ensure_streaming_ready(runtime, coaching_service, request.response_language)
             ensure_agent_tools_ready(runtime, request, coaching_service)
             active_service = cast(ProviderService, coaching_service)
@@ -1820,12 +1903,19 @@ async def _serve_streaming_turn(
             stream_recovery_requested = _stream_recovery_requested_for_turn(
                 runtime, workspace_id=state.workspace_id, message=request.message
             )
+            cancel_event = core.domain.register_stream_cancellation(stream_id)
         except BaseException as exc:
+            if cancel_event is not None:
+                core.domain.unregister_stream_cancellation(stream_id, cancel_event)
             _fail_singleflight(exc)
             raise
 
+    registered_cancel_event = cancel_event
     stream_cancelled = _make_stream_cancelled_checker(
-        core, stream_id=stream_id, http_request=http_request
+        core,
+        stream_id=stream_id,
+        http_request=http_request,
+        cancel_event=registered_cancel_event,
     )
 
     async def _recover_plain() -> dict[str, object]:
@@ -1849,7 +1939,12 @@ async def _serve_streaming_turn(
                 session_lock_entered = True
                 if await stream_cancelled():
                     async for abort_frame in TurnRuntime.emit_abort_for_cancellation(
-                        core, st, stream_id=stream_id, request_id=request_id, publish_fn=_publish_response
+                        core,
+                        st,
+                        stream_id=stream_id,
+                        request_id=request_id,
+                        publish_fn=_publish_response,
+                        cancel_event=registered_cancel_event,
                     ):
                         yield abort_frame
                     return
@@ -1870,6 +1965,7 @@ async def _serve_streaming_turn(
                         stream_cancelled=stream_cancelled,
                         publish_fn=_publish_response,
                         set_resolved_state=_update_resolved,
+                        cancel_event=registered_cancel_event,
                     ):
                         yield frame
                     return
@@ -1913,12 +2009,20 @@ async def _serve_streaming_turn(
                     update_plan_on_turn=turn_intent_route,
                     original_intent=original_intent if turn_intent_route else None,
                     prepare_research_turn=prepare_research_turn if turn_intent_route else None,
+                    cancel_event=registered_cancel_event,
                 ):
                     yield frame
             except asyncio.CancelledError:
                 logger.info("trainer_stream_cancelled", extra={"stream_id": stream_id})
+                if _current_task_is_cancelling() or not registered_cancel_event.is_set():
+                    raise
                 async for abort_frame in TurnRuntime.emit_abort_for_cancellation(
-                    core, st, stream_id=stream_id, request_id=request_id, publish_fn=_publish_response
+                    core,
+                    st,
+                    stream_id=stream_id,
+                    request_id=request_id,
+                    publish_fn=_publish_response,
+                    cancel_event=registered_cancel_event,
                 ):
                     yield abort_frame
                 return
@@ -1936,34 +2040,55 @@ async def _serve_streaming_turn(
                 ):
                     yield abort_frame
             finally:
-                if request_id and not st.stream_singleflight_published:
-                    turn_rt.fail_singleflight(
-                        request_key,
-                        RuntimeError(
-                            f"{stream_label} failed"
-                            if st.stream_failed
-                            else f"{stream_label} completed without publishing a payload"
-                        ),
-                    )
-                finalize_stream_persistence(
-                    runtime,
-                    state=resolved_state,
-                    user_message=st.stream_user_message,
-                    stream_id=stream_id,
-                    committed=st.stream_committed,
-                    assistant_message_ids=st.stream_assistant_message_ids,
-                    stream_state=(
-                        "completed"
-                        if st.stream_committed
-                        else ("failed" if st.stream_failed else "interrupted")
-                    ),
-                )
-                core.domain.unregister_stream_cancellation(stream_id)
-                if session_lock_entered:
-                    await session_lock_cm.__aexit__(None, None, None)
+                try:
+                    if request_id and not st.stream_singleflight_published:
+                        try:
+                            _fail_singleflight(
+                                RuntimeError(
+                                    f"{stream_label} failed"
+                                    if st.stream_failed
+                                    else f"{stream_label} completed without publishing a payload"
+                                )
+                            )
+                        except Exception as exc:  # noqa: BLE001
+                            logger.warning("Failed to fail stream singleflight: %s", exc)
+                    try:
+                        finalize_stream_persistence(
+                            runtime,
+                            state=resolved_state,
+                            user_message=st.stream_user_message,
+                            stream_id=stream_id,
+                            committed=st.stream_committed,
+                            assistant_message_ids=st.stream_assistant_message_ids,
+                            stream_state=(
+                                "completed"
+                                if st.stream_committed
+                                else ("failed" if st.stream_failed else "interrupted")
+                            ),
+                        )
+                    except Exception as exc:  # noqa: BLE001
+                        logger.warning("Failed to finalize stream persistence: %s", exc)
+                finally:
+                    try:
+                        core.domain.unregister_stream_cancellation(
+                            stream_id, registered_cancel_event
+                        )
+                    finally:
+                        if session_lock_entered:
+                            await session_lock_cm.__aexit__(None, None, None)
 
-    core.domain.register_stream_cancellation(stream_id)
-    return StreamingResponse(_generate_stream(), media_type="text/event-stream")
+    def _cleanup_turn_stream() -> None:
+        try:
+            if not singleflight_settled:
+                _fail_singleflight(RuntimeError(f"{stream_label} closed before completion"))
+        finally:
+            core.domain.unregister_stream_cancellation(stream_id, registered_cancel_event)
+
+    return ManagedStreamingResponse(
+        _generate_stream(),
+        media_type="text/event-stream",
+        on_close=_cleanup_turn_stream,
+    )
 
 
 def register_core_stream_routes(

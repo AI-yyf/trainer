@@ -36,6 +36,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import ipaddress
 import json
 import logging
 import math
@@ -136,7 +137,23 @@ class HostFocusRequest(BaseModel):
 def _loopback_request(request: Request) -> bool:
     client = getattr(request, "client", None)
     host = str(getattr(client, "host", "") or "").strip().lower()
-    return host in {"127.0.0.1", "::1", "localhost", "testclient"}
+    if not host:
+        return False
+    if host in {"localhost", "testclient"}:
+        return True
+    if host.startswith("[") and host.endswith("]"):
+        host = host[1:-1]
+    if "%" in host:
+        host = host.split("%", 1)[0]
+    try:
+        addr = ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    if addr.is_loopback:
+        return True
+    if isinstance(addr, ipaddress.IPv6Address) and addr.ipv4_mapped is not None:
+        return addr.ipv4_mapped.is_loopback
+    return False
 
 
 def _instance_token_proven(request: Request) -> bool:
@@ -150,7 +167,10 @@ def _instance_token_proven(request: Request) -> bool:
     if not expected:
         return False
     presented = str(request.headers.get("x-trainer-token") or "")
-    return bool(presented) and secrets.compare_digest(presented, expected)
+    return bool(presented) and secrets.compare_digest(
+        presented.encode("utf-8"),
+        expected.encode("utf-8"),
+    )
 
 
 def _auto_pair_refusal(request: Request, bridge: BrowserBridgeService) -> tuple[str, str] | None:
@@ -915,22 +935,18 @@ def build_browser_router(runtime: TrainerRuntime, deps: object = None) -> APIRou
                 raw_payload = decoded
 
         try:
-            summary, imported = get_cookie_vault().import_cookies(raw_payload, fmt=fmt)
+            summary, _imported, cdp_synced = await asyncio.to_thread(
+                get_cookie_vault().import_and_sync_cdp,
+                raw_payload,
+                fmt=fmt,
+                sync_fn=sync_cookies_to_cdp,
+            )
         except CookieImportError as exc:
             raise HTTPException(
                 status_code=422,
                 detail={"code": exc.code, "message": redact_sensitive_text(exc.message)},
             ) from exc
 
-        cdp_synced = False
-        if imported:
-            try:
-                cdp_synced = await asyncio.to_thread(sync_cookies_to_cdp, imported)
-            except Exception as exc:  # noqa: BLE001 - best-effort live browser sync
-                logger.warning(
-                    "Best-effort CDP cookie sync failed after vault import: %s",
-                    redact_sensitive_text(str(exc)),
-                )
         return {**summary, "cdp_synced": bool(cdp_synced)}
 
     @router.get("/browser/cookies/status")
@@ -944,19 +960,11 @@ def build_browser_router(runtime: TrainerRuntime, deps: object = None) -> APIRou
         """Clear all imported login cookies or those matching an optional ``domain`` query parameter."""
         _require_host_only_cookie_caller(request)
         domain = str(request.query_params.get("domain") or "").strip() or None
-        summary, cleared = get_cookie_vault().clear(domain=domain)
-        cdp_cleared = False
-        try:
-            cdp_cleared = await asyncio.to_thread(
-                clear_cdp_cookies,
-                cleared_cookies=cleared,
-                clear_all=(domain is None),
-            )
-        except Exception as exc:  # noqa: BLE001 - best-effort live browser cleanup
-            logger.warning(
-                "Best-effort CDP cookie cleanup failed after vault clear: %s",
-                redact_sensitive_text(str(exc)),
-            )
+        summary, _cleared, cdp_cleared = await asyncio.to_thread(
+            get_cookie_vault().clear_and_sync_cdp,
+            domain=domain,
+            clear_fn=clear_cdp_cookies,
+        )
         return {**summary, "cdp_cleared": bool(cdp_cleared)}
 
     return router

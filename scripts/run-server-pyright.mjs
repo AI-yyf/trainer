@@ -4,7 +4,7 @@
 // .venv/Scripts/python.exe). Exit code is passed through unchanged — zero
 // tolerance, no partial credit.
 //
-// Mirrors the "Pyright (server)" step in .github/workflows/ci.yml.
+// Mirrors the "Pyright (server)" step in .github/workflows/cross-platform-verify.yml.
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";

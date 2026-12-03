@@ -70,8 +70,8 @@ function runNpm(args, label) {
 
 export function verifyWorkspace() {
   runNpm(["run", "verify:credentials"], "Plaintext credential gate");
-  runNpm(["run", "build"], "Root build");
-  runNpm(["run", "check"], "Root typecheck");
+  runNpm(["run", "check"], "Root source & typecheck");
+  runNpm(["run", "build"], "Root build & artifact verification");
   runNpm(["run", "test:extension"], "Extension tests");
   runServerCommand({
     serverRoot,

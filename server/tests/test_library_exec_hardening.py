@@ -26,7 +26,7 @@ import tempfile
 import time
 import uuid
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
@@ -321,7 +321,7 @@ def test_group_is_signalled_even_after_the_leader_exited(monkeypatch: pytest.Mon
 
     monkeypatch.setattr(os, "killpg", lambda pid, sig: signals.append((pid, sig)), raising=False)
 
-    _terminate_process_group(_ExitedLeader())  # type: ignore[arg-type]
+    _terminate_process_group(cast(asyncio.subprocess.Process, _ExitedLeader()))
 
     assert signals == [(4242, signal.SIGKILL)]
 
@@ -346,8 +346,8 @@ def test_terminate_process_group_falls_back_to_proc_kill_without_killpg(
             kills.append("exited-killed")
 
     monkeypatch.delattr(os, "killpg", raising=False)
-    _terminate_process_group(_RunningLeader())  # type: ignore[arg-type]
-    _terminate_process_group(_ExitedLeader())  # type: ignore[arg-type]
+    _terminate_process_group(cast(asyncio.subprocess.Process, _RunningLeader()))
+    _terminate_process_group(cast(asyncio.subprocess.Process, _ExitedLeader()))
 
     assert kills == ["killed"]
 
@@ -379,7 +379,7 @@ async def test_collector_keeps_only_the_head_of_each_stream() -> None:
     proc = _FakeProc(_FakeStream([chunk] * 6), _FakeStream([b"e" * 10]))
 
     stdout, stderr, overflowed = await _collect_process_output(
-        proc,  # type: ignore[arg-type]
+        cast(asyncio.subprocess.Process, proc),
         cap_bytes=_MAX_RAW_CAPTURE_BYTES,
         on_overflow=lambda: stops.append("stopped"),
     )
@@ -399,7 +399,7 @@ async def test_collector_stops_a_runaway_stream_once_it_overruns_the_cap() -> No
     proc = _FakeProc(_FakeStream([chunk] * 64), _FakeStream([]))
 
     stdout, _stderr, overflowed = await _collect_process_output(
-        proc,  # type: ignore[arg-type]
+        cast(asyncio.subprocess.Process, proc),
         cap_bytes=_MAX_RAW_CAPTURE_BYTES,
         on_overflow=lambda: stops.append("stopped"),
     )

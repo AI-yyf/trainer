@@ -80,7 +80,7 @@ function spawnVerificationProcess(
     }
   });
   const killTree = () => {
-    if (child.pid === undefined || child.exitCode !== null) {
+    if (child.pid === undefined || child.exitCode !== null || child.signalCode !== null) {
       return;
     }
     if (process.platform === 'win32') {
@@ -110,11 +110,13 @@ function spawnVerificationProcess(
 }
 
 function describeCapabilities(): RemoteCompanionCapabilities {
-  const folder = vscode.workspace.workspaceFolders?.[0];
+  const folders = vscode.workspace.workspaceFolders ?? [];
+  const folder = folders[0];
   return {
     protocol_version: 2,
     available: Boolean(folder),
     workspace_uri: folder?.uri.toString(),
+    workspace_uris: folders.map((item) => item.uri.toString()),
     remote_name: vscode.env.remoteName || undefined,
     capabilities: {
       stat: Boolean(folder),
@@ -186,6 +188,19 @@ async function handleRequest(value: unknown): Promise<RemoteCompanionResponse> {
 
 class WorkspaceScopeError extends Error {}
 
+const SKIPPABLE_ENTRY_ERROR_CODES = new Set(['ENOENT', 'ELOOP', 'ENOTDIR', 'EACCES', 'EPERM']);
+
+function isSkippableEntryError(error: unknown): boolean {
+  if (error instanceof WorkspaceScopeError) {
+    return true;
+  }
+  const code =
+    typeof error === 'object' && error !== null && 'code' in error
+      ? String((error as { code?: unknown }).code)
+      : '';
+  return SKIPPABLE_ENTRY_ERROR_CODES.has(code);
+}
+
 function uriPathToLocalFsPath(uriPath: string): string {
   if (process.platform === 'win32' && /^\/[A-Za-z]:(?:\/|$)/.test(uriPath)) {
     return uriPath.slice(1);
@@ -236,7 +251,10 @@ async function resolveUri(value: unknown): Promise<vscode.Uri> {
   }
   let matchedCandidate: { folder: vscode.WorkspaceFolder; target: vscode.Uri } | undefined;
   let hadCompatibleAuthority = false;
-  for (const folder of folders) {
+  const foldersBySpecificity = [...folders].sort(
+    (left, right) => right.uri.path.length - left.uri.path.length,
+  );
+  for (const folder of foldersBySpecificity) {
     const candidate = normalizeIncomingUriForFolder(parsed, folder);
     if (!candidate) {
       continue;
@@ -308,7 +326,7 @@ async function findFiles(value: unknown): Promise<string[]> {
       await resolveUri(uri.toString());
       scoped.push(uri.toString());
     } catch (error) {
-      if (!(error instanceof WorkspaceScopeError)) throw error;
+      if (!isSkippableEntryError(error)) throw error;
     }
   }
   return scoped;
@@ -349,14 +367,24 @@ async function hashArtifact(value: unknown): Promise<string> {
 }
 
 async function diagnostics(value: unknown): Promise<RemoteDiagnostic[]> {
-  const uri = typeof value === 'string' && value.trim() ? await resolveUri(value) : undefined;
+  let uri: vscode.Uri | undefined;
+  if (typeof value === 'string' && value.trim()) {
+    try {
+      uri = await resolveUri(value);
+    } catch (error) {
+      if (error instanceof WorkspaceScopeError || !isSkippableEntryError(error)) {
+        throw error;
+      }
+      return [];
+    }
+  }
   const records: Array<[vscode.Uri, vscode.Diagnostic[]]> = uri
     ? [[uri, vscode.languages.getDiagnostics(uri)]]
     : vscode.languages.getDiagnostics();
   const scoped: RemoteDiagnostic[] = [];
   for (const [itemUri, items] of records) {
     try { await resolveUri(itemUri.toString()); }
-    catch (error) { if (error instanceof WorkspaceScopeError) continue; throw error; }
+    catch (error) { if (isSkippableEntryError(error)) continue; throw error; }
     scoped.push(...items.map((item) => ({
       uri: itemUri.toString(), severity: item.severity, message: item.message,
       line: item.range.start.line + 1, character: item.range.start.character + 1,
@@ -413,17 +441,258 @@ const ALLOWED_VERIFY_RUNNERS = new Set([
   'java', 'javac', 'rustc', 'gcc', 'g++', 'clang', 'clang++',
 ]);
 
+const TRUSTED_POSIX_VERIFY_DIRS = new Set([
+  '/usr/bin',
+  '/usr/local/bin',
+  '/opt/homebrew/bin',
+]);
+
+const ALLOWED_VERIFY_ENV_KEYS = new Set([
+  'CI',
+  'COLORTERM',
+  'COLUMNS',
+  'FORCE_COLOR',
+  'LANG',
+  'LC_ALL',
+  'LC_CTYPE',
+  'LINES',
+  'NO_COLOR',
+  'PYTHONIOENCODING',
+  'PYTHONUNBUFFERED',
+  'PYTHONUTF8',
+  'TERM',
+  'TZ',
+]);
+
 const MUTATING_INLINE_PATTERNS: readonly RegExp[] = [
-  /\b(?:writeFile|writeFileSync|appendFile|appendFileSync|unlink|unlinkSync|rmSync|rm|rmdir|rmdirSync|mkdir|mkdirSync|rename|renameSync|copyFile|copyFileSync|createWriteStream)\b/,
+  /\b(?:writeFile|writeFileSync|appendFile|appendFileSync|unlink|unlinkSync|rmSync|rm|rmdir|rmdirSync|mkdir|mkdirSync|rename|renameSync|copyFile|copyFileSync|cp|cpSync|createWriteStream|chmod|chmodSync|chown|chownSync|truncate|truncateSync|symlink|symlinkSync|link|linkSync|openSync|mkdtemp|mkdtempSync|utimes|utimesSync)\b/,
   /\bchild_process\b/,
-  /\b(?:os\.remove|os\.unlink|os\.rename|os\.replace|os\.rmdir|os\.makedirs|os\.mkdir|os\.system|subprocess|shutil)\b/,
-  /\.(?:write_text|write_bytes)\b/,
-  /\bopen\s*\([^)]*,\s*['"][wax+]/,
+  /\b(?:os\.remove|os\.unlink|os\.rename|os\.replace|os\.rmdir|os\.makedirs|os\.mkdir|os\.chmod|os\.chown|os\.symlink|os\.link|os\.truncate|os\.system|os\.popen|os\.exec[a-z]*|os\.spawn[a-z]*|os\.fork|subprocess|shutil)\b/,
+  /\.(?:write_text|write_bytes|unlink|rmdir|mkdir|rename|replace|chmod|touch|symlink_to|hardlink_to)\b/,
+  /\bopen\s*\([^)]*,\s*(?:mode\s*=\s*)?['"][a-z]*[wax+]/i,
 ];
 
 function normalizeVerifyBinaryName(executable: string): string {
   const base = path.posix.basename(executable.replace(/\\/g, '/')).trim().toLowerCase();
   return base.replace(/\.(?:exe|cmd|bat)$/, '');
+}
+
+function isTrustedVerifyExecutablePath(executable: string): boolean {
+  const normalizedInput = executable.trim();
+  if (!normalizedInput || normalizedInput.includes('\0')) {
+    return false;
+  }
+  const hasPathSeparator =
+    normalizedInput.includes('/') ||
+    normalizedInput.includes('\\') ||
+    /^[A-Za-z]:/.test(normalizedInput);
+  if (!hasPathSeparator) {
+    return (
+      /^[A-Za-z0-9._+-]+$/.test(normalizedInput) &&
+      normalizedInput !== '.' &&
+      normalizedInput !== '..'
+    );
+  }
+  if (normalizedInput.split(/[\\/]/).includes('..')) {
+    return false;
+  }
+  if (!path.isAbsolute(normalizedInput)) {
+    return false;
+  }
+  const resolved = path.resolve(normalizedInput);
+  const resolvedExecPath = path.resolve(process.execPath);
+  const sameAsExecPath =
+    process.platform === 'win32'
+      ? resolved.toLowerCase() === resolvedExecPath.toLowerCase()
+      : resolved === resolvedExecPath;
+  if (sameAsExecPath) {
+    return true;
+  }
+  if (process.platform !== 'win32') {
+    const dir = path.posix.dirname(resolved.replace(/\\/g, '/'));
+    if (TRUSTED_POSIX_VERIFY_DIRS.has(dir)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function assertNonMutatingInlineCode(inlineCode: string | undefined): void {
+  if (inlineCode && MUTATING_INLINE_PATTERNS.some((pattern) => pattern.test(inlineCode))) {
+    throw new Error('Verification inline script contains disallowed mutating or process primitives.');
+  }
+}
+
+const DENIED_NODE_LONG_OPTIONS = new Set([
+  '--require',
+  '--import',
+  '--loader',
+  '--experimental-loader',
+  '--test-reporter',
+  '--test-reporter-destination',
+  '--redirect-warnings',
+  '--env-file',
+  '--env-file-if-exists',
+  '--diagnostic-dir',
+  '--cpu-prof',
+  '--cpu-prof-dir',
+  '--cpu-prof-name',
+  '--heap-prof',
+  '--heap-prof-dir',
+  '--heap-prof-name',
+  '--report-on-fatalerror',
+  '--report-on-signal',
+  '--report-uncaught-exception',
+  '--report-directory',
+  '--report-filename',
+  '--run',
+]);
+
+const PYTHON_BOOL_SHORT_FLAGS = new Set('bBdEhIiOPqRsStuvVx?');
+
+function normalizeNodeLongOptionName(arg: string): string {
+  const eqIndex = arg.indexOf('=');
+  const rawName = eqIndex >= 0 ? arg.slice(0, eqIndex) : arg;
+  return `--${rawName.slice(2).replace(/_/g, '-')}`;
+}
+
+function validateNodeVerificationArgs(args: string[]): void {
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i] ?? '';
+    if (arg === '--') {
+      break;
+    }
+    if (arg.startsWith('--')) {
+      const normalizedOption = normalizeNodeLongOptionName(arg);
+      if (DENIED_NODE_LONG_OPTIONS.has(normalizedOption)) {
+        throw new Error(
+          `Verification node preload, env-file, or file-redirect option is not allowed: ${normalizedOption}.`,
+        );
+      }
+      if (normalizedOption === '--eval' || normalizedOption === '--print') {
+        const eqIndex = arg.indexOf('=');
+        if (eqIndex >= 0) {
+          assertNonMutatingInlineCode(arg.slice(eqIndex + 1));
+          continue;
+        }
+        const nextArg = args[i + 1];
+        assertNonMutatingInlineCode(nextArg);
+        // Node.js does NOT consume a `-`-prefixed token as the inline script for
+        // `--print` / `-p` (e.g. `node --print -e "..."` or `node -p -r evil.js`),
+        // so only advance past non-flag tokens.
+        if (nextArg !== undefined && !nextArg.startsWith('-')) {
+          i += 1;
+        }
+        continue;
+      }
+      continue;
+    }
+    if (arg.startsWith('-') && arg.length > 1) {
+      if (/^-[chivep]*r/.test(arg)) {
+        throw new Error(
+          'Verification node preload or file-redirect flags (-r/--require/--import/--loader) are not allowed.',
+        );
+      }
+      if (/^-[chivep]+$/.test(arg) && /[ep]/.test(arg)) {
+        const nextArg = args[i + 1];
+        assertNonMutatingInlineCode(nextArg);
+        if (nextArg !== undefined && !nextArg.startsWith('-')) {
+          i += 1;
+        }
+        continue;
+      }
+      const attachedEval = /^-[chiv]*[ep]+(.*)$/.exec(arg);
+      if (attachedEval) {
+        const attached = attachedEval[1] ?? '';
+        if (attached.length > 0) {
+          assertNonMutatingInlineCode(attached);
+        } else {
+          const nextArg = args[i + 1];
+          assertNonMutatingInlineCode(nextArg);
+          if (nextArg !== undefined && !nextArg.startsWith('-')) {
+            i += 1;
+          }
+        }
+      }
+    }
+  }
+}
+
+function validatePythonVerificationArgs(args: string[]): void {
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i] ?? '';
+    if (arg === '--' || arg === '-' || !arg.startsWith('-')) {
+      break;
+    }
+    if (arg === '--check-hash-based-pycs') {
+      i += 1;
+      continue;
+    }
+    if (arg.startsWith('--')) {
+      continue;
+    }
+    // Walk CPython's short-option cluster char-by-char so unattached `-BW`/`-BX`
+    // consume the following argument just like CPython (preventing `-BW -m -c`
+    // or `-BX -- -c` from skipping `-c` validation).
+    for (let j = 1; j < arg.length; j += 1) {
+      const ch = arg[j] ?? '';
+      if (ch === 'W' || ch === 'X') {
+        if (j + 1 === arg.length) {
+          i += 1;
+        }
+        break;
+      }
+      if (ch === 'c') {
+        const attached = arg.slice(j + 1);
+        const inlineCode = attached.length > 0 ? attached : args[i + 1];
+        assertNonMutatingInlineCode(inlineCode);
+        return;
+      }
+      if (ch === 'm') {
+        return;
+      }
+      if (!PYTHON_BOOL_SHORT_FLAGS.has(ch)) {
+        continue;
+      }
+    }
+  }
+}
+
+function pythonInvokesPytestModule(args: string[]): boolean {
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i] ?? '';
+    if (arg === '--' || arg === '-' || !arg.startsWith('-')) {
+      return false;
+    }
+    if (arg === '--check-hash-based-pycs') {
+      i += 1;
+      continue;
+    }
+    if (arg.startsWith('--')) {
+      continue;
+    }
+    for (let j = 1; j < arg.length; j += 1) {
+      const ch = arg[j] ?? '';
+      if (ch === 'W' || ch === 'X') {
+        if (j + 1 === arg.length) {
+          i += 1;
+        }
+        break;
+      }
+      if (ch === 'c') {
+        return false;
+      }
+      if (ch === 'm') {
+        const attached = arg.slice(j + 1);
+        const moduleName = attached.length > 0 ? attached : (args[i + 1] ?? '');
+        return moduleName === 'pytest';
+      }
+      if (!PYTHON_BOOL_SHORT_FLAGS.has(ch)) {
+        continue;
+      }
+    }
+  }
+  return false;
 }
 
 function validateVerificationSpec(executable: string, args: string[]): void {
@@ -435,24 +704,15 @@ function validateVerificationSpec(executable: string, args: string[]): void {
   if (!ALLOWED_VERIFY_RUNNERS.has(binary) && !allowedVersionedPython) {
     throw new Error(`Verification executable is outside the verification allowlist: ${binary}.`);
   }
-  const isRuntime =
-    binary === 'node' || binary === 'python' || binary === 'python3' || allowedVersionedPython;
-  if (!isRuntime) {
+  if (!isTrustedVerifyExecutablePath(executable)) {
+    throw new Error(`Verification executable path is not allowed: ${executable}.`);
+  }
+  if (binary === 'node') {
+    validateNodeVerificationArgs(args);
     return;
   }
-  for (let i = 0; i < args.length; i += 1) {
-    const arg = args[i] ?? '';
-    let inlineCode: string | undefined;
-    if (arg === '-e' || arg === '-c' || arg === '--eval') {
-      inlineCode = args[i + 1];
-    } else if (arg.startsWith('--eval=')) {
-      inlineCode = arg.slice('--eval='.length);
-    } else if (/^-[ec].+/.test(arg)) {
-      inlineCode = arg.slice(2);
-    }
-    if (inlineCode && MUTATING_INLINE_PATTERNS.some((pattern) => pattern.test(inlineCode))) {
-      throw new Error('Verification inline script contains disallowed mutating or process primitives.');
-    }
+  if (binary === 'python' || binary === 'python3' || allowedVersionedPython) {
+    validatePythonVerificationArgs(args);
   }
 }
 
@@ -467,14 +727,14 @@ function buildNonPollutingVerifyEnv(
       if (typeof key !== 'string' || typeof entry !== 'string') {
         continue;
       }
+      if (/[\0\r\n]/.test(key) || /[\0\r\n]/.test(entry)) {
+        continue;
+      }
       const upper = key.toUpperCase();
-      if (upper === 'LD_PRELOAD' || upper === 'DYLD_INSERT_LIBRARIES') {
+      if (!ALLOWED_VERIFY_ENV_KEYS.has(upper)) {
         continue;
       }
-      if (upper === 'NODE_OPTIONS' && /(?:--require|--import|-r\b)/.test(entry)) {
-        continue;
-      }
-      env[key] = entry;
+      env[upper] = entry;
     }
   }
   env.PYTHONDONTWRITEBYTECODE = '1';
@@ -482,7 +742,7 @@ function buildNonPollutingVerifyEnv(
   const runsPytest =
     binary === 'pytest' ||
     ((binary === 'python' || binary === 'python3' || /^python3(?:\.\d+)*$/.test(binary)) &&
-      args.some((item, idx) => item === 'pytest' && args[idx - 1] === '-m'));
+      pythonInvokesPytestModule(args));
   if (!runsPytest) {
     return { env, args };
   }

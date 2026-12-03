@@ -62,7 +62,14 @@ def _merge_unidentified_lists(base: list[Any], ours: list[Any], stored: list[Any
 def _merge_values(base: Any, ours: Any, stored: Any) -> Any:
     """Three-way merge of one JSON value: our changes win, theirs survive."""
     if isinstance(base, dict) and isinstance(ours, dict) and isinstance(stored, dict):
+        if stored == base:
+            return ours
+        if ours == base:
+            return stored
         merged = dict(stored)
+        for key in list(merged):
+            if key in base and key not in ours and stored.get(key) == base.get(key):
+                del merged[key]
         for key, value in ours.items():
             if key not in base or key not in stored:
                 # New for this process, or missing from what was stored: the

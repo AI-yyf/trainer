@@ -58,7 +58,7 @@ test('lifecycle.mjs buildWorkspace, prepublish-vsix.mjs, and cross-platform-veri
     .find((line) => line.includes('-m pytest'));
   assert.ok(pytestLine, 'cross-platform-verify.yml must run pytest');
   assert.equal(/\|\s*tail\b/.test(pytestLine), false, `pytest exit status must not be masked by tail: ${pytestLine}`);
-  assert.match(workflowSrc, /-m pyright app tests/);
+  assert.match(workflowSrc, /npm run verify:server-pyright/);
 
   // Clean-checkout simulation against prepublishVsix using injected runScript/runNode.
   const { prepublishVsix } = await import(pathToFileURL(prepublishPath).href);

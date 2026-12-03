@@ -229,10 +229,16 @@ def resolve_continuity_prompt_inputs(
             resolved_ctx = resolve_ctx(ws_clean)
             if isinstance(resolved_ctx, str) and resolved_ctx.strip():
                 allowed_project_scopes.add(f"project:{resolved_ctx.strip()}")
+    sorted_allowed_project_scopes = sorted(allowed_project_scopes)
     query_scope = (
-        f"project:{ws_clean}"
-        if memory_scope == "project" and ws_clean and len(allowed_project_scopes) == 1
+        sorted_allowed_project_scopes[0]
+        if memory_scope == "project" and len(sorted_allowed_project_scopes) == 1
         else None
+    )
+    sql_scope_kwargs: dict[str, Any] = (
+        {"allowed_scopes": sorted_allowed_project_scopes}
+        if memory_scope == "project"
+        else {"allowed_project_scopes": sorted_allowed_project_scopes}
     )
 
     def _item_allowed_for_scope(dumped: dict[str, Any]) -> bool:
@@ -243,21 +249,52 @@ def resolve_continuity_prompt_inputs(
             return item_scope in allowed_project_scopes
         return True
 
+    def _call_list_personal(
+        list_fn: Any,
+        *,
+        kinds: tuple[str, ...] | None,
+        limit: int,
+    ) -> list[Any]:
+        attempts: tuple[dict[str, Any], ...] = (
+            {
+                "kinds": kinds,
+                "scope": query_scope,
+                "status": "active",
+                "limit": limit,
+                **sql_scope_kwargs,
+            },
+            {"scope": query_scope, "status": "active", "limit": limit},
+            {"status": "active", "limit": limit},
+        )
+        for kwargs in attempts:
+            try:
+                listed = list_fn(**kwargs)
+                return listed if isinstance(listed, list) else []
+            except TypeError:
+                continue
+            except Exception:
+                return []
+        return []
+
     if memory_service is not None:
         list_fn = getattr(memory_service, "list_personal_memories", None)
-        active_items: list[Any] = []
+        habit_candidates: list[Any] = []
+        recent_candidates: list[Any] = []
         if callable(list_fn) and (memory_scope != "project" or bool(allowed_project_scopes)):
-            try:
-                try:
-                    listed = list_fn(scope=query_scope, status="active", limit=32)
-                except TypeError:
-                    listed = list_fn(status="active", limit=32)
-                if isinstance(listed, list):
-                    active_items = listed
-            except Exception:
-                active_items = []
+            # Filter by allowed scope AND target kinds in SQL before LIMIT so other
+            # projects or unrelated memory kinds cannot crowd out confirmed habits or recalls.
+            habit_candidates = _call_list_personal(
+                list_fn,
+                kinds=("cognitive_habit", "teaching_insight"),
+                limit=32,
+            )
+            recent_candidates = _call_list_personal(
+                list_fn,
+                kinds=("coach_correction", "shared_episode", "preference"),
+                limit=32,
+            )
 
-        for item in active_items:
+        for item in habit_candidates:
             dumped = _dump_model_or_dict(item)
             if not dumped or not _item_allowed_for_scope(dumped):
                 continue
@@ -279,15 +316,26 @@ def resolve_continuity_prompt_inputs(
             search_fn = getattr(memory_service, "search_personal_memories", None)
             if callable(search_fn):
                 try:
-                    try:
-                        hits = search_fn(
-                            query_text,
-                            scope=query_scope,
-                            workspace_id=workspace_id or "",
-                            limit=8,
-                        )
-                    except TypeError:
-                        hits = search_fn(query_text, workspace_id=workspace_id or "", limit=8)
+                    hits: Any = None
+                    for search_kwargs in (
+                        {
+                            "scope": query_scope,
+                            "workspace_id": workspace_id or "",
+                            "limit": 8,
+                            **sql_scope_kwargs,
+                        },
+                        {
+                            "scope": query_scope,
+                            "workspace_id": workspace_id or "",
+                            "limit": 8,
+                        },
+                        {"workspace_id": workspace_id or "", "limit": 8},
+                    ):
+                        try:
+                            hits = search_fn(query_text, **search_kwargs)
+                            break
+                        except TypeError:
+                            continue
                     if isinstance(hits, list):
                         for hit in hits:
                             raw_item = getattr(hit, "item", hit)
@@ -303,7 +351,7 @@ def resolve_continuity_prompt_inputs(
                 except Exception:
                     logger.debug("Personal memory search failed in continuity context", exc_info=True)
 
-        for item in active_items:
+        for item in recent_candidates:
             if len(recalled_items) >= 8:
                 break
             dumped = _dump_model_or_dict(item)

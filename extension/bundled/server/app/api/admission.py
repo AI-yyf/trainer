@@ -52,6 +52,7 @@ BROWSE_SAFE_POST_PATHS = frozenset(
         "/resource/export/render",
         "/browser/chat/resource/search",
         "/browser/chat/export/render",
+        "/browser/chat/skills/generate-draft",
         # Owner-global user identity, profile, memory, SOUL, and global custom skills.
         "/user/profile",
         "/user/skills",
@@ -156,13 +157,30 @@ async def request_admission_mode(request: Request) -> str | None:
             modes.append(query_mode)
 
     content_type = request.headers.get("content-type", "").lower()
-    if "application/json" in content_type:
-        try:
-            payload = json.loads((await request.body()).decode("utf-8"))
-        except (UnicodeDecodeError, json.JSONDecodeError):
-            payload = None
-        if isinstance(payload, Mapping):
-            modes.extend(_payload_admission_modes(payload))
+    method = request.method.upper()
+    is_json_ct = "application/json" in content_type or "+json" in content_type
+    should_inspect_non_json_body = (
+        not is_json_ct
+        and method in {"POST", "PUT", "PATCH", "DELETE"}
+        and "multipart/form-data" not in content_type
+    )
+    if should_inspect_non_json_body:
+        raw_content_length = request.headers.get("content-length")
+        if raw_content_length:
+            try:
+                if int(raw_content_length) > 2_097_152:
+                    should_inspect_non_json_body = False
+            except ValueError:
+                pass
+    if is_json_ct or should_inspect_non_json_body:
+        raw_body = await request.body()
+        if is_json_ct or raw_body.lstrip(b" \t\r\n\xef\xbb\xbf").startswith(b"{"):
+            try:
+                payload = json.loads(raw_body.decode("utf-8-sig"))
+            except (UnicodeDecodeError, json.JSONDecodeError):
+                payload = None
+            if isinstance(payload, Mapping):
+                modes.extend(_payload_admission_modes(payload))
 
     for read_only_mode in READ_ONLY_ADMISSION_MODE_PRIORITY:
         if read_only_mode in modes:

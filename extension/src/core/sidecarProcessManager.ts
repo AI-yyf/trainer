@@ -70,6 +70,11 @@ export class SidecarProcessManager implements vscode.Disposable {
   private managedDataScopeRestartPending = false;
 
   private process?: ChildProcessWithoutNullStreams;
+  private terminatingChild?: ChildProcessWithoutNullStreams;
+  private terminatingPromise?: Promise<boolean>;
+  private readonly spawnedChildren = new WeakSet<ChildProcessWithoutNullStreams>();
+  private readonly detachedChildren = new WeakSet<ChildProcessWithoutNullStreams>();
+  private hostExitHookRegistered = false;
   private ensurePromise?: Promise<SidecarStatus>;
   private startPromise?: Promise<SidecarStatus>;
   // A managed-data switch (learning-folder change, migration, backup restore) in flight. Requests
@@ -77,6 +82,8 @@ export class SidecarProcessManager implements vscode.Disposable {
   private managedDataSwitch?: Promise<void>;
   // Bumped by every intentional stop, so a launch can tell "stopped on request" from a crash.
   private requestedStops = 0;
+  // Bumped only by standalone stops outside a managed-data switch.
+  private standaloneStops = 0;
   private lastLaunchStoppedBySwitch = false;
   // Consecutive health probes the live child has missed. Any answered probe
   // or a new child resets the streak.
@@ -279,6 +286,10 @@ export class SidecarProcessManager implements vscode.Disposable {
     }
   }
 
+  private currentTerminatingPromise(): Promise<boolean> | undefined {
+    return this.terminatingPromise;
+  }
+
   private async waitForManagedDataSwitch(): Promise<void> {
     while (this.managedDataSwitch) {
       await this.managedDataSwitch;
@@ -310,88 +321,149 @@ export class SidecarProcessManager implements vscode.Disposable {
   }
 
   private async ensureRunningInternal(waitForSwitch = true): Promise<SidecarStatus> {
-    if (waitForSwitch) {
-      await this.waitForManagedDataSwitch();
-    }
-    if (this.managedDataScopeRestartPending) {
-      await this.stop();
-      this.managedDataScopeRestartPending = false;
-    }
+    while (true) {
+      if (waitForSwitch) {
+        await this.waitForManagedDataSwitch();
+      }
+      const pendingTermination = this.currentTerminatingPromise();
+      if (pendingTermination) {
+        await pendingTermination.catch(() => undefined);
+        continue;
+      }
+      if (this.managedDataScopeRestartPending) {
+        await this.stop();
+        this.managedDataScopeRestartPending = false;
+        if (waitForSwitch && this.managedDataSwitch) {
+          continue;
+        }
+      }
 
-    if (this.startPromise) {
-      return this.startPromise;
-    }
+      if (this.startPromise) {
+        return this.startPromise;
+      }
 
-    // Fresh health check: skip the probe entirely so back-to-back commands
-    // never pay a round-trip (or a busy-loop stall) per action.
-    const lastCheckAge = this.status.lastHealthcheckAt
-      ? Date.now() - new Date(this.status.lastHealthcheckAt).getTime()
-      : Number.POSITIVE_INFINITY;
-    if (
-      this.status.lifecycle === 'ready' &&
-      this.status.port &&
-      lastCheckAge < SIDECAR_DEFAULTS.healthCheckTtlMs
-    ) {
-      return this.getStatus();
-    }
-
-    if (this.status.port) {
-      const healthy = await this.client.probeHealth(this.status.port);
-      if (healthy) {
-        this.missedHealthProbes = 0;
-        this.updateStatus({
-          ...this.status,
-          lifecycle: 'ready',
-          lastHealthcheckAt: new Date().toISOString(),
-        });
+      // Fresh health check: skip the probe entirely so back-to-back commands
+      // never pay a round-trip (or a busy-loop stall) per action.
+      const lastCheckAge = this.status.lastHealthcheckAt
+        ? Date.now() - new Date(this.status.lastHealthcheckAt).getTime()
+        : Number.POSITIVE_INFINITY;
+      if (
+        this.status.lifecycle === 'ready' &&
+        this.status.port &&
+        this.process !== this.terminatingChild &&
+        (!this.process || isChildProcessAlive(this.process)) &&
+        lastCheckAge < SIDECAR_DEFAULTS.healthCheckTtlMs
+      ) {
         return this.getStatus();
       }
 
-      if (this.process?.exitCode === null) {
-        if (this.shouldTolerateMissedHealthProbe()) {
+      if (this.status.port) {
+        const probedPort = this.status.port;
+        const probedProcess = this.process;
+        const stopMarkBeforeProbe = this.requestedStops;
+        const standaloneStopMarkBeforeProbe = this.standaloneStops;
+        const healthy = await this.client.probeHealth(probedPort);
+        // Re-check lifecycle invariants after awaiting probeHealth: a switch,
+        // scope restart, stop(), or concurrent launch may have started while
+        // the health request was in flight.
+        if (waitForSwitch && this.managedDataSwitch) {
+          continue;
+        }
+        const activeTermination = this.currentTerminatingPromise();
+        if (activeTermination) {
+          await activeTermination.catch(() => undefined);
+          if (this.standaloneStops !== standaloneStopMarkBeforeProbe) {
+            throw new SidecarStartInterruptedError();
+          }
+          continue;
+        }
+        if (this.managedDataScopeRestartPending) {
+          continue;
+        }
+        if (this.startPromise) {
+          return this.startPromise;
+        }
+        if (this.standaloneStops !== standaloneStopMarkBeforeProbe) {
+          // A standalone stop() completed while probeHealth was in flight;
+          // do not secretly spawn a replacement after the caller asked to stop.
+          throw new SidecarStartInterruptedError();
+        }
+        if (this.requestedStops !== stopMarkBeforeProbe) {
+          // A managed-data switch stopped and replaced the sidecar during
+          // probeHealth; re-evaluate instead of failing the caller.
+          continue;
+        }
+        if (this.process !== probedProcess || this.status.port !== probedPort) {
+          continue;
+        }
+        if (healthy) {
+          this.missedHealthProbes = 0;
           this.updateStatus({
             ...this.status,
-            // A slow provider turn can occupy the sidecar long enough for a health
-            // probe to miss. Keep the live process routable so follow-up commands
-            // are not rejected before it has a chance to finish the active request.
             lifecycle: 'ready',
             lastHealthcheckAt: new Date().toISOString(),
-            detail:
-              'Sidecar is still running and may be processing a request. Its health check did not answer yet; it will be checked again before a restart.',
           });
           return this.getStatus();
         }
 
-        // The child is alive but wedged: it missed enough probes that routing
-        // to it only turns commands into timeouts. Exactly one process may
-        // write the data directory, so the replacement waits for this one to
-        // exit — stop() refuses (and this call fails) if it does not.
-        this.logSidecarLine(
-          `[sidecar] no health answer after ${this.missedHealthProbes} checks; restarting the unresponsive process`,
-        );
-        await this.stop();
-      }
-    }
+        if (isChildProcessAlive(this.process)) {
+          if (this.shouldTolerateMissedHealthProbe()) {
+            this.updateStatus({
+              ...this.status,
+              // A slow provider turn can occupy the sidecar long enough for a health
+              // probe to miss. Keep the live process routable so follow-up commands
+              // are not rejected before it has a chance to finish the active request.
+              lifecycle: 'ready',
+              lastHealthcheckAt: new Date().toISOString(),
+              detail:
+                'Sidecar is still running and may be processing a request. Its health check did not answer yet; it will be checked again before a restart.',
+            });
+            return this.getStatus();
+          }
 
-    if (this.process) {
-      this.process = undefined;
-    }
-
-    this.lastLaunchStoppedBySwitch = false;
-    this.startPromise = this.start();
-    try {
-      return await this.startPromise;
-    } catch (error) {
-      if (error instanceof SidecarStartInterruptedError && this.lastLaunchStoppedBySwitch) {
-        // The switch that stopped this launch restarts the sidecar itself; nobody else may observe
-        // the rejected launch meanwhile, so release it before waiting for the switch to finish.
-        this.startPromise = undefined;
-        await this.waitForManagedDataSwitch();
-        return this.ensureRunningInternal();
+          // The child is alive but wedged: it missed enough probes that routing
+          // to it only turns commands into timeouts. Exactly one process may
+          // write the data directory, so the replacement waits for this one to
+          // exit — stop() refuses (and this call fails) if it does not.
+          this.logSidecarLine(
+            `[sidecar] no health answer after ${this.missedHealthProbes} checks; restarting the unresponsive process`,
+          );
+          await this.stop();
+          if (waitForSwitch && this.managedDataSwitch) {
+            continue;
+          }
+          if (this.startPromise) {
+            return this.startPromise;
+          }
+        }
       }
-      throw error;
-    } finally {
-      this.startPromise = undefined;
+
+      if (this.process && !isChildProcessAlive(this.process)) {
+        this.process = undefined;
+        this.removeHostExitHook();
+      }
+
+      this.lastLaunchStoppedBySwitch = false;
+      const startPromise = this.start();
+      this.startPromise = startPromise;
+      try {
+        return await startPromise;
+      } catch (error) {
+        if (error instanceof SidecarStartInterruptedError && this.lastLaunchStoppedBySwitch) {
+          // The switch that stopped this launch restarts the sidecar itself; nobody else may observe
+          // the rejected launch meanwhile, so release it before waiting for the switch to finish.
+          if (this.startPromise === startPromise) {
+            this.startPromise = undefined;
+          }
+          await this.waitForManagedDataSwitch();
+          continue;
+        }
+        throw error;
+      } finally {
+        if (this.startPromise === startPromise) {
+          this.startPromise = undefined;
+        }
+      }
     }
   }
 
@@ -402,6 +474,12 @@ export class SidecarProcessManager implements vscode.Disposable {
   }
 
   async stop(): Promise<void> {
+    // Record the stop intent BEFORE awaiting startPromise so a launch still
+    // inside resolveLaunchPort() aborts instead of spawning an orphan child.
+    this.requestedStops += 1;
+    if (!this.managedDataSwitch) {
+      this.standaloneStops += 1;
+    }
     if (!this.process && this.startPromise) {
       await this.startPromise.catch(() => undefined);
       if (this.process) {
@@ -410,6 +488,7 @@ export class SidecarProcessManager implements vscode.Disposable {
       }
     }
     if (!this.process) {
+      this.removeHostExitHook();
       this.updateStatus({
         ...this.status,
         lifecycle: 'stopped',
@@ -418,9 +497,19 @@ export class SidecarProcessManager implements vscode.Disposable {
       return;
     }
 
-    const process = this.process;
-    this.requestedStops += 1;
-    const didExit = await this.terminateChild(process);
+    const child = this.process;
+    const termination = this.terminateChild(child);
+    this.terminatingChild = child;
+    this.terminatingPromise = termination;
+    let didExit: boolean;
+    try {
+      didExit = await termination;
+    } finally {
+      if (this.terminatingPromise === termination) {
+        this.terminatingPromise = undefined;
+        this.terminatingChild = undefined;
+      }
+    }
 
     if (!didExit) {
       this.updateStatus({
@@ -430,8 +519,9 @@ export class SidecarProcessManager implements vscode.Disposable {
       });
       throw new Error('Sidecar did not stop before the workspace data operation timed out.');
     }
-    if (this.process === process) {
+    if (this.process === child) {
       this.process = undefined;
+      this.removeHostExitHook();
     }
     if (this.startPromise) {
       await this.startPromise.catch(() => undefined);
@@ -451,9 +541,63 @@ export class SidecarProcessManager implements vscode.Disposable {
   }
 
   dispose(): void {
-    void this.stop();
+    // Keep the synchronous exit hook armed while a live child is still shutting
+    // down asynchronously; stop() removes it once the child exits (or immediately
+    // when no child is running).
+    if (!isChildProcessAlive(this.process)) {
+      this.removeHostExitHook();
+    }
+    void this.stop().catch(() => undefined);
     this.disposeSidecarOutput();
     this.statusEmitter.dispose();
+  }
+
+  private readonly handleHostProcessExit = (): void => {
+    const child = this.process;
+    if (!child || !isChildProcessAlive(child) || !this.spawnedChildren.has(child)) {
+      return;
+    }
+    if (process.platform !== 'win32' && this.detachedChildren.has(child) && child.pid) {
+      try {
+        process.kill(-child.pid, 'SIGKILL');
+        return;
+      } catch {
+        // Fall through to direct child.kill().
+      }
+    }
+    try {
+      child.kill('SIGKILL');
+    } catch {
+      // Best effort during synchronous Node process exit.
+    }
+  };
+
+  private ensureHostExitHook(): void {
+    if (!this.hostExitHookRegistered) {
+      this.hostExitHookRegistered = true;
+      process.on('exit', this.handleHostProcessExit);
+    }
+  }
+
+  private removeHostExitHook(): void {
+    if (this.hostExitHookRegistered) {
+      this.hostExitHookRegistered = false;
+      process.removeListener('exit', this.handleHostProcessExit);
+    }
+  }
+
+  private assertStartNotInterrupted(stopMark: number): void {
+    if (this.requestedStops === stopMark) {
+      return;
+    }
+    this.lastLaunchStoppedBySwitch = this.managedDataSwitch !== undefined;
+    this.updateStatus({
+      lifecycle: 'stopped',
+      host: SIDECAR_DEFAULTS.host,
+      canStart: this.status.canStart,
+      detail: 'Sidecar stopped.',
+    });
+    throw new SidecarStartInterruptedError();
   }
 
   /** Buffer one line of status output through the capped tail and surface it promptly. */
@@ -503,6 +647,7 @@ export class SidecarProcessManager implements vscode.Disposable {
     // Phase-A metric: engine process starts must stay at zero during pure UI
     // activity (visibility toggles, view switches, state syncs).
     recordSidecarStart();
+    const stopMark = this.requestedStops;
     if (this.managedDataRootPath) {
       this.migrateGlobalStorageToLibraryRootIfNeeded();
     }
@@ -520,12 +665,15 @@ export class SidecarProcessManager implements vscode.Disposable {
     let port: number | undefined;
     let lastError: Error | undefined;
     while (true) {
+      this.assertStartNotInterrupted(stopMark);
       try {
         port = await this.resolveLaunchPort(racedPorts);
       } catch (error) {
+        this.assertStartNotInterrupted(stopMark);
         lastError = error instanceof Error ? error : new Error(String(error));
         break;
       }
+      this.assertStartNotInterrupted(stopMark);
       const candidates = this.buildLaunchCandidates(port);
       if (candidates.length === 0) {
         const status: SidecarStatus = {
@@ -540,8 +688,9 @@ export class SidecarProcessManager implements vscode.Disposable {
 
       let portRace = false;
       for (const candidate of candidates) {
+        this.assertStartNotInterrupted(stopMark);
         try {
-          return await this.launchCandidate(candidate, port);
+          return await this.launchCandidate(candidate, port, stopMark);
         } catch (error) {
           if (error instanceof SidecarStartInterruptedError) {
             throw error;
@@ -550,13 +699,15 @@ export class SidecarProcessManager implements vscode.Disposable {
           this.logSidecarLine(
             `[sidecar] launch failed for ${candidate.command}: ${lastError.message}`,
           );
-          if (this.process?.exitCode === null) {
+          if (isChildProcessAlive(this.process)) {
             break;
           }
+          this.assertStartNotInterrupted(stopMark);
           // Another extension host may bind after our availability probe.
           // Only retry a new port once this attempt's child has stopped.
           portRace = /EADDRINUSE|address already in use|WinError 10048/i.test(lastError.message)
             || !(await isPortAvailable(port));
+          this.assertStartNotInterrupted(stopMark);
           if (portRace) {
             racedPorts.add(port);
             break;
@@ -579,7 +730,12 @@ export class SidecarProcessManager implements vscode.Disposable {
     return status;
   }
 
-  private async launchCandidate(candidate: LaunchCandidate, port: number): Promise<SidecarStatus> {
+  private async launchCandidate(
+    candidate: LaunchCandidate,
+    port: number,
+    stopMark = this.requestedStops,
+  ): Promise<SidecarStatus> {
+    this.assertStartNotInterrupted(stopMark);
     // §三十六: spawn → ready latency for the perceived startup track.
     const sidecarSpawnStartedAt = Date.now();
     // TR-077: every sidecar launch gets a fresh per-instance token; the child
@@ -591,6 +747,7 @@ export class SidecarProcessManager implements vscode.Disposable {
       `[sidecar] starting (${candidate.label}): ${candidate.command} ${candidate.args.join(' ')}`,
     );
 
+    const detached = process.platform !== 'win32';
     const child = spawn(candidate.command, candidate.args, {
       cwd: candidate.cwd,
       env: {
@@ -605,6 +762,8 @@ export class SidecarProcessManager implements vscode.Disposable {
         PYTHONUNBUFFERED: '1',
         TRAINER_PORT: String(port),
         TRAINER_SIDECAR_TOKEN: this.instanceToken ?? '',
+        TRAINER_PARENT_PID: String(process.pid),
+        TRAINER_PARENT_WATCH_STDIN: '1',
         TRAINER_DATA_DIR: this.resolveSidecarDataDirectory(),
         TRAINER_ENABLE_NETWORK_FETCH: vscode.workspace
           .getConfiguration('trainer')
@@ -614,8 +773,15 @@ export class SidecarProcessManager implements vscode.Disposable {
         ...candidate.env,
       },
       stdio: 'pipe',
+      detached,
       windowsHide: true,
     });
+    this.spawnedChildren.add(child);
+    if (detached) {
+      this.detachedChildren.add(child);
+    }
+    child.stdin?.on('error', () => undefined);
+    this.ensureHostExitHook();
 
     // Keep the last chunk of stderr so launch failures surface the actual
     // Python/import/port errors instead of a bare exit code.
@@ -631,7 +797,6 @@ export class SidecarProcessManager implements vscode.Disposable {
 
     const commandLine = `${candidate.command} ${candidate.args.join(' ')}`;
     this.process = child;
-    const stopMark = this.requestedStops;
     this.missedHealthProbes = 0;
     this.updateStatus({
       lifecycle: 'starting',
@@ -650,11 +815,19 @@ export class SidecarProcessManager implements vscode.Disposable {
       });
     });
 
+    const healthAbort = new AbortController();
     let healthError: unknown;
     try {
-      await Promise.race([this.waitForHealth(port), exitPromise]);
+      await Promise.race([this.waitForHealth(port, healthAbort.signal), exitPromise]);
+      if (!isChildProcessAlive(child)) {
+        healthError = new Error(
+          `Sidecar exited before readiness (code=${child.exitCode}, signal=${child.signalCode})`,
+        );
+      }
     } catch (error) {
       healthError = error;
+    } finally {
+      healthAbort.abort();
     }
 
     if (healthError) {
@@ -662,14 +835,29 @@ export class SidecarProcessManager implements vscode.Disposable {
       const tail = stderrTail.trim();
       const enrichedDetail = tail ? `${detail}\nSidecar output: ${tail}` : detail;
       const didExit = await this.terminateChild(child);
+      child.removeAllListeners('exit');
+      child.removeAllListeners('error');
+      child.on('error', () => undefined);
       if (this.requestedStops !== stopMark) {
+        if (!didExit) {
+          const message = `Sidecar failed to stop after interruption: ${enrichedDetail}`;
+          this.updateStatus({
+            lifecycle: 'error',
+            host: SIDECAR_DEFAULTS.host,
+            port,
+            pid: child.pid,
+            commandLine,
+            canStart: true,
+            detail: message,
+          });
+          throw new Error(message);
+        }
         // stop() arrived while this launch was still waiting for its health check: the process was
         // replaced on purpose. That is not a failed start and must not be reported as one.
-        child.removeAllListeners('exit');
-        child.removeAllListeners('error');
         this.lastLaunchStoppedBySwitch = this.managedDataSwitch !== undefined;
         if (this.process === child) {
           this.process = undefined;
+          this.removeHostExitHook();
         }
         this.updateStatus({
           lifecycle: 'stopped',
@@ -694,15 +882,18 @@ export class SidecarProcessManager implements vscode.Disposable {
       }
       if (this.process === child) {
         this.process = undefined;
+        this.removeHostExitHook();
       }
       throw new Error(enrichedDetail);
     }
 
     child.removeAllListeners('exit');
     child.removeAllListeners('error');
+    child.on('error', () => undefined);
     child.once('exit', (code, signal) => {
       if (this.process === child) {
         this.process = undefined;
+        this.removeHostExitHook();
         this.updateStatus({
           lifecycle: 'stopped',
           host: SIDECAR_DEFAULTS.host,
@@ -761,7 +952,39 @@ export class SidecarProcessManager implements vscode.Disposable {
     return configuredPort;
   }
 
-  private async terminateChild(process: ChildProcessWithoutNullStreams): Promise<boolean> {
+  private async terminateChild(child: ChildProcessWithoutNullStreams): Promise<boolean> {
+    const sendSignal = (signal?: NodeJS.Signals): void => {
+      if (process.platform !== 'win32' && this.detachedChildren.has(child) && child.pid) {
+        try {
+          process.kill(-child.pid, signal ?? 'SIGTERM');
+          return;
+        } catch (error) {
+          if (isEsrchError(error)) {
+            if (!isChildProcessAlive(child)) {
+              return;
+            }
+          }
+          // Fall through to direct child.kill() if process group cannot be signalled.
+        }
+      }
+      if (
+        process.platform === 'win32' &&
+        this.spawnedChildren.has(child) &&
+        child.pid &&
+        signal === 'SIGKILL'
+      ) {
+        try {
+          spawn('taskkill', ['/pid', String(child.pid), '/t', '/f'], {
+            stdio: 'ignore',
+            windowsHide: true,
+          });
+        } catch {
+          // Fall through to direct child.kill().
+        }
+      }
+      child.kill(signal);
+    };
+
     return new Promise<boolean>((resolve) => {
       let settled = false;
       let escalateTimer: NodeJS.Timeout | undefined;
@@ -774,45 +997,77 @@ export class SidecarProcessManager implements vscode.Disposable {
         if (escalateTimer) {
           clearTimeout(escalateTimer);
         }
-        process.removeListener('exit', onExit);
+        child.removeListener('exit', onExit);
         resolve(value);
       };
       const onExit = () => finish(true);
       const timeout = setTimeout(() => {
+        if (!isChildProcessAlive(child)) {
+          finish(true);
+          return;
+        }
         // Some sidecars ignore SIGTERM while shutting down; escalate to SIGKILL
         // so a stuck process cannot keep holding the launch port.
         try {
-          process.kill('SIGKILL');
-        } catch {
-          finish(false);
+          sendSignal('SIGKILL');
+        } catch (error) {
+          finish(!isChildProcessAlive(child) || isEsrchError(error));
           return;
         }
-        escalateTimer = setTimeout(() => finish(false), 3_000);
+        if (!isChildProcessAlive(child)) {
+          finish(true);
+          return;
+        }
+        escalateTimer = setTimeout(() => finish(!isChildProcessAlive(child)), 3_000);
       }, 5_000);
-      process.once('exit', onExit);
-      if (process.exitCode !== null) {
+      child.once('exit', onExit);
+      if (!isChildProcessAlive(child)) {
+        if (process.platform !== 'win32' && this.detachedChildren.has(child) && child.pid) {
+          try {
+            process.kill(-child.pid, 'SIGTERM');
+          } catch {
+            // Process group already gone.
+          }
+        }
         finish(true);
         return;
       }
       try {
-        process.kill();
-      } catch {
-        finish(false);
+        sendSignal();
+      } catch (error) {
+        finish(!isChildProcessAlive(child) || isEsrchError(error));
+        return;
+      }
+      if (!isChildProcessAlive(child)) {
+        finish(true);
       }
     });
   }
 
-  private async waitForHealth(port: number): Promise<void> {
+  private async waitForHealth(port: number, signal?: AbortSignal): Promise<void> {
     const startedAt = Date.now();
-    while (Date.now() - startedAt < SIDECAR_DEFAULTS.startupTimeoutMs) {
-      if (await this.client.probeHealth(port)) {
+    while (!signal?.aborted && Date.now() - startedAt < SIDECAR_DEFAULTS.startupTimeoutMs) {
+      if (
+        await this.client.probeHealth(
+          port,
+          SIDECAR_DEFAULTS.healthPath,
+          SIDECAR_DEFAULTS.healthProbeTimeoutMs,
+          signal,
+        )
+      ) {
+        return;
+      }
+      if (signal?.aborted) {
         return;
       }
       // Tight poll: a localhost health check is sub-millisecond. The cold
       // start now lands around the one-second budget, so a 300ms poll would
       // add a visible slice of it; 100ms keeps the detected-ready time inside
       // the target instead of rounding it upward.
-      await new Promise((resolve) => setTimeout(resolve, 100));
+      await delayWithAbort(100, signal);
+    }
+    if (signal?.aborted) {
+      return;
     }
 
     throw new Error(
@@ -821,7 +1076,7 @@ export class SidecarProcessManager implements vscode.Disposable {
   }
 
   private async stopForManagedDataTransfer(): Promise<void> {
-    if (this.process || this.status.lifecycle === 'starting') {
+    if (this.process || this.startPromise || this.status.lifecycle === 'starting') {
       await this.stop();
     }
   }
@@ -1148,6 +1403,36 @@ export class SidecarProcessManager implements vscode.Disposable {
     this.status = status;
     this.statusEmitter.fire(this.getStatus());
   }
+}
+
+function isChildProcessAlive(child: ChildProcessWithoutNullStreams | undefined): boolean {
+  return child !== undefined && child.exitCode === null && (child.signalCode ?? null) === null;
+}
+
+function isEsrchError(error: unknown): boolean {
+  return (
+    typeof error === 'object' &&
+    error !== null &&
+    'code' in error &&
+    (error as { code?: unknown }).code === 'ESRCH'
+  );
+}
+
+function delayWithAbort(ms: number, signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) {
+    return Promise.resolve();
+  }
+  return new Promise<void>((resolve) => {
+    const onAbort = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
 }
 
 function hasTrainerDatabaseFile(directory: string): boolean {

@@ -141,6 +141,31 @@ def _cjk_answer_similarity(expected: str, answer: str) -> float:
     return coefficient
 
 
+def theory_answer_matches(question: TheoryDrillQuestion, learner_answer: str) -> bool:
+    """Compare the learner's explanation with the key. The prompt supplies no credit."""
+    answer = " ".join(learner_answer.casefold().split())
+    reference = " ".join(question.answer.casefold().split())
+    prompt = " ".join(question.prompt.casefold().split())
+    if not answer or not reference:
+        return False
+    if answer == reference:
+        return True
+    if answer.rstrip(" ?？.!。") == prompt.rstrip(" ?？.!。"):
+        return False
+    if _contains_cjk_answer_text(reference) and _contains_cjk_answer_text(answer):
+        # Adjacent characters preserve word order and ignore spacing/punctuation.
+        compact_key = re.sub(r"[^\w]+", "", reference)
+        compact_answer = re.sub(r"[^\w]+", "", answer)
+        return _dice_coefficient(compact_key, compact_answer, size=2) >= _CJK_TEXT_CORRECT_THRESHOLD
+    stop_words = {"and", "are", "for", "from", "the", "that", "this", "with"}
+    def terms(text: str) -> set[str]:
+        return {word for word in re.findall(r"[^\W_]+", text) if len(word) > 2} - stop_words
+
+    key_terms = terms(reference)
+    common = terms(answer) & key_terms
+    return bool(common - terms(prompt)) and len(common) >= max(2, (len(key_terms) + 1) // 2)
+
+
 class DrillsAndLabsCoordinator:
     """Hosts flash decks, theory drills, scenario labs, review artifacts, and dependency skill maps."""
 

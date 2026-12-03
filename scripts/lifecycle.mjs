@@ -282,6 +282,13 @@ export function buildWorkspace(root = repoRoot) {
     cwd: root,
     label: "Browser capture bundle",
   });
+  const verifyBrowserExtScript = path.join(root, "scripts", "verify-browser-extension.mjs");
+  if (fs.existsSync(verifyBrowserExtScript)) {
+    run(process.execPath, [verifyBrowserExtScript, "--artifacts", "--staged"], {
+      cwd: root,
+      label: "Browser extension artifact verification",
+    });
+  }
   // The Remote Workspace Companion is compiled by the root `npm run build`
   // but was not by this lifecycle. The extension test suite loads the
   // compiled Companion, so a workflow that builds with `npm run dev` and

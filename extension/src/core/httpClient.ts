@@ -281,7 +281,9 @@ export class SidecarHttpClient {
     if (signal?.aborted) {
       throw new SidecarRequestAbortedError();
     }
+    let activeRequest: http.ClientRequest | undefined;
     let activeResponse: http.IncomingMessage | undefined;
+    let responseError: Error | undefined;
     let connectTimer: ReturnType<typeof setTimeout> | undefined;
     let timedOut = false;
     let aborted = false;
@@ -289,82 +291,105 @@ export class SidecarHttpClient {
     const timeoutError = (): Error =>
       new Error(`Sidecar event stream connect timed out after ${connectTimeoutMs}ms: GET ${path}`);
 
-    const response = await new Promise<http.IncomingMessage>((resolve, reject) => {
-      let settled = false;
-      const fail = (error: Error): void => {
-        if (settled) {
-          return;
-        }
-        settled = true;
-        if (connectTimer) {
-          clearTimeout(connectTimer);
-          connectTimer = undefined;
-        }
-        reject(error);
-      };
-      const succeed = (incoming: http.IncomingMessage): void => {
-        if (settled) {
-          return;
-        }
-        settled = true;
-        if (connectTimer) {
-          clearTimeout(connectTimer);
-          connectTimer = undefined;
-        }
-        resolve(incoming);
-      };
-      const request = http.request(
-        {
-          method: 'GET',
-          host: SIDECAR_DEFAULTS.host,
-          port,
-          path,
-          headers: {
-            accept: 'text/event-stream',
-            'cache-control': 'no-cache',
-            ...this.trainerAdmissionHeaders(),
-          },
-        },
-        (incoming) => {
-          activeResponse = incoming;
-          request.setTimeout(0);
-          succeed(incoming);
-        },
-      );
-
-      const abortForSignal = (): void => {
-        if (aborted) {
-          return;
-        }
-        aborted = true;
-        const error = new SidecarRequestAbortedError();
-        fail(error);
-        activeResponse?.destroy(error);
-        request.destroy(error);
-      };
-
-      const abortForConnectTimeout = (): void => {
-        if (timedOut || activeResponse) {
-          return;
-        }
-        timedOut = true;
-        const error = timeoutError();
-        fail(error);
-        request.destroy(error);
-      };
-
-      request.on('error', (error) => {
-        fail(timedOut ? timeoutError() : error);
-      });
-      if (signal) {
-        signal.addEventListener('abort', abortForSignal, { once: true });
-        removeAbortListener = () => signal.removeEventListener('abort', abortForSignal);
-      }
-      connectTimer = setTimeout(abortForConnectTimeout, connectTimeoutMs);
-      request.end();
-    });
-
     try {
+      const response = await new Promise<http.IncomingMessage>((resolve, reject) => {
+        let settled = false;
+        const fail = (error: Error): void => {
+          if (settled) {
+            return;
+          }
+          settled = true;
+          if (connectTimer) {
+            clearTimeout(connectTimer);
+            connectTimer = undefined;
+          }
+          reject(error);
+        };
+        const succeed = (incoming: http.IncomingMessage): void => {
+          if (settled) {
+            return;
+          }
+          settled = true;
+          if (connectTimer) {
+            clearTimeout(connectTimer);
+            connectTimer = undefined;
+          }
+          resolve(incoming);
+        };
+        const request = http.request(
+          {
+            method: 'GET',
+            host: SIDECAR_DEFAULTS.host,
+            port,
+            path,
+            headers: {
+              accept: 'text/event-stream',
+              'cache-control': 'no-cache',
+              ...this.trainerAdmissionHeaders(),
+            },
+          },
+          (incoming) => {
+            activeResponse = incoming;
+            // Attach an error listener immediately before yielding to microtasks
+            // so destroying `incoming` before `for await` starts can never crash
+            // the Extension Host with an uncaught stream `'error'` event.
+            incoming.on('error', (error) => {
+              responseError = responseError ?? error;
+            });
+            request.setTimeout(0);
+            if (aborted || timedOut) {
+              const error = aborted ? new SidecarRequestAbortedError() : timeoutError();
+              incoming.destroy(error);
+              fail(error);
+              return;
+            }
+            succeed(incoming);
+          },
+        );
+        activeRequest = request;
+
+        const abortForSignal = (): void => {
+          if (aborted) {
+            return;
+          }
+          aborted = true;
+          const error = new SidecarRequestAbortedError();
+          fail(error);
+          activeResponse?.destroy(error);
+          request.destroy(error);
+        };
+
+        const abortForConnectTimeout = (): void => {
+          if (timedOut || activeResponse) {
+            return;
+          }
+          timedOut = true;
+          const error = timeoutError();
+          fail(error);
+          request.destroy(error);
+        };
+
+        request.on('error', (error) => {
+          fail(aborted ? new SidecarRequestAbortedError() : timedOut ? timeoutError() : error);
+        });
+        if (signal) {
+          signal.addEventListener('abort', abortForSignal, { once: true });
+          removeAbortListener = () => signal.removeEventListener('abort', abortForSignal);
+        }
+        connectTimer = setTimeout(abortForConnectTimeout, connectTimeoutMs);
+        request.end();
+      });
+
+      if (aborted) {
+        throw new SidecarRequestAbortedError();
+      }
+      if (timedOut) {
+        throw timeoutError();
+      }
+      if (responseError) {
+        throw responseError;
+      }
+
       if ((response.statusCode ?? 500) >= 400) {
         const errorBody = await this.readResponseBody(response);
         const statusCode = response.statusCode ?? 500;
@@ -393,9 +418,21 @@ export class SidecarHttpClient {
         })) {
           const event = parseSseEventBlock(eventBlock);
           if (event) {
+            if (aborted) {
+              throw new SidecarRequestAbortedError();
+            }
+            if (timedOut) {
+              throw timeoutError();
+            }
             yield event;
           }
         }
+      }
+      if (aborted) {
+        throw new SidecarRequestAbortedError();
+      }
+      if (timedOut) {
+        throw timeoutError();
       }
     } catch (error) {
       throw aborted ? new SidecarRequestAbortedError() : timedOut ? timeoutError() : error;
@@ -404,8 +441,11 @@ export class SidecarHttpClient {
         clearTimeout(connectTimer);
       }
       removeAbortListener?.();
-      if (activeResponse && !activeResponse.complete) {
+      if (activeResponse && !activeResponse.destroyed && !activeResponse.complete) {
         activeResponse.destroy();
+      }
+      if (activeRequest && !activeRequest.destroyed && (!activeResponse || !activeResponse.complete)) {
+        activeRequest.destroy();
       }
     }
   }
@@ -414,12 +454,13 @@ export class SidecarHttpClient {
     port: number,
     path = SIDECAR_DEFAULTS.healthPath,
     timeoutMs = SIDECAR_DEFAULTS.healthProbeTimeoutMs,
+    signal?: AbortSignal,
   ): Promise<boolean> {
     try {
       // Health probes must never inherit the 15s request window: when the
       // sidecar event loop is busy with a long provider call, a slow probe
       // used to stall every UI action for up to 15s.
-      await this.requestJson('GET', port, path, undefined, { timeoutMs });
+      await this.requestJson('GET', port, path, undefined, { timeoutMs, signal });
       return true;
     } catch {
       return false;
@@ -442,7 +483,9 @@ export class SidecarHttpClient {
     if (signal?.aborted) {
       throw new SidecarRequestAbortedError();
     }
+    let activeRequest: http.ClientRequest | undefined;
     let activeResponse: http.IncomingMessage | undefined;
+    let responseError: Error | undefined;
     let deadlineTimer: ReturnType<typeof setTimeout> | undefined;
     let timedOut = false;
     let aborted = false;
@@ -450,80 +493,104 @@ export class SidecarHttpClient {
     const timeoutError = (): Error =>
       new Error(`Sidecar request timed out after ${timeoutMs}ms: POST ${path}`);
 
-    const response = await new Promise<http.IncomingMessage>((resolve, reject) => {
-      let settled = false;
-      const fail = (error: Error): void => {
-        if (settled) {
-          return;
-        }
-        settled = true;
-        if (deadlineTimer) {
-          clearTimeout(deadlineTimer);
-        }
-        reject(error);
-      };
-      const succeed = (incoming: http.IncomingMessage): void => {
-        if (settled) {
-          return;
-        }
-        settled = true;
-        resolve(incoming);
-      };
-      const request = http.request(
-        {
-          method: 'POST',
-          host: SIDECAR_DEFAULTS.host,
-          port,
-          path,
-          timeout: timeoutMs,
-          headers: {
-            'content-type': 'application/json',
-            'content-length': payload.byteLength,
-            accept: 'text/event-stream',
-            ...this.trainerAdmissionHeaders(),
-          },
-        },
-        (incoming) => {
-          activeResponse = incoming;
-          succeed(incoming);
-        },
-      );
-
-      const abortForSignal = (): void => {
-        if (aborted) {
-          return;
-        }
-        aborted = true;
-        const error = new SidecarRequestAbortedError();
-        fail(error);
-        activeResponse?.destroy(error);
-        request.destroy(error);
-      };
-
-      const abortForTimeout = (): void => {
-        if (timedOut) {
-          return;
-        }
-        timedOut = true;
-        const error = timeoutError();
-        fail(error);
-        activeResponse?.destroy(error);
-        request.destroy(error);
-      };
-      request.on('error', (error) => {
-        fail(timedOut ? timeoutError() : error);
-      });
-      request.on('timeout', abortForTimeout);
-      if (signal) {
-        signal.addEventListener('abort', abortForSignal, { once: true });
-        removeAbortListener = () => signal.removeEventListener('abort', abortForSignal);
-      }
-      deadlineTimer = setTimeout(abortForTimeout, timeoutMs);
-      request.write(payload);
-      request.end();
-    });
-
     try {
+      const response = await new Promise<http.IncomingMessage>((resolve, reject) => {
+        let settled = false;
+        const fail = (error: Error): void => {
+          if (settled) {
+            return;
+          }
+          settled = true;
+          if (deadlineTimer) {
+            clearTimeout(deadlineTimer);
+            deadlineTimer = undefined;
+          }
+          reject(error);
+        };
+        const succeed = (incoming: http.IncomingMessage): void => {
+          if (settled) {
+            return;
+          }
+          settled = true;
+          resolve(incoming);
+        };
+        const request = http.request(
+          {
+            method: 'POST',
+            host: SIDECAR_DEFAULTS.host,
+            port,
+            path,
+            timeout: timeoutMs,
+            headers: {
+              'content-type': 'application/json',
+              'content-length': payload.byteLength,
+              accept: 'text/event-stream',
+              ...this.trainerAdmissionHeaders(),
+            },
+          },
+          (incoming) => {
+            activeResponse = incoming;
+            // Attach an error listener immediately before yielding to microtasks
+            // so destroying `incoming` before `for await` starts can never crash
+            // the Extension Host with an uncaught stream `'error'` event.
+            incoming.on('error', (error) => {
+              responseError = responseError ?? error;
+            });
+            if (aborted || timedOut) {
+              const error = aborted ? new SidecarRequestAbortedError() : timeoutError();
+              incoming.destroy(error);
+              fail(error);
+              return;
+            }
+            succeed(incoming);
+          },
+        );
+        activeRequest = request;
+
+        const abortForSignal = (): void => {
+          if (aborted) {
+            return;
+          }
+          aborted = true;
+          const error = new SidecarRequestAbortedError();
+          fail(error);
+          activeResponse?.destroy(error);
+          request.destroy(error);
+        };
+
+        const abortForTimeout = (): void => {
+          if (timedOut) {
+            return;
+          }
+          timedOut = true;
+          const error = timeoutError();
+          fail(error);
+          activeResponse?.destroy(error);
+          request.destroy(error);
+        };
+        request.on('error', (error) => {
+          fail(aborted ? new SidecarRequestAbortedError() : timedOut ? timeoutError() : error);
+        });
+        request.on('timeout', abortForTimeout);
+        if (signal) {
+          signal.addEventListener('abort', abortForSignal, { once: true });
+          removeAbortListener = () => signal.removeEventListener('abort', abortForSignal);
+        }
+        deadlineTimer = setTimeout(abortForTimeout, timeoutMs);
+        request.write(payload);
+        request.end();
+      });
+
+      if (aborted) {
+        throw new SidecarRequestAbortedError();
+      }
+      if (timedOut) {
+        throw timeoutError();
+      }
+      if (responseError) {
+        throw responseError;
+      }
+
       if ((response.statusCode ?? 500) >= 400) {
         const errorBody = await this.readResponseBody(response);
         const statusCode = response.statusCode ?? 500;
@@ -554,11 +621,23 @@ export class SidecarHttpClient {
         })) {
           const event = parseSseEventBlock(eventBlock);
           if (event) {
+            if (aborted) {
+              throw new SidecarRequestAbortedError();
+            }
+            if (timedOut) {
+              throw timeoutError();
+            }
             yield event;
           }
         }
       }
 
+      if (aborted) {
+        throw new SidecarRequestAbortedError();
+      }
+      if (timedOut) {
+        throw timeoutError();
+      }
       buffer += decoder.decode();
       if (buffer.trim()) {
         const event = parseSseEventBlock(buffer);
@@ -573,8 +652,11 @@ export class SidecarHttpClient {
         clearTimeout(deadlineTimer);
       }
       removeAbortListener?.();
-      if (activeResponse && !activeResponse.complete) {
+      if (activeResponse && !activeResponse.destroyed && !activeResponse.complete) {
         activeResponse.destroy();
+      }
+      if (activeRequest && !activeRequest.destroyed && (!activeResponse || !activeResponse.complete)) {
+        activeRequest.destroy();
       }
     }
   }

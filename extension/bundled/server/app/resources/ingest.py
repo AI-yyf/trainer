@@ -15,12 +15,14 @@ from typing import Any, Iterable, Protocol
 
 from ..network_fetch import ControlledFetchError, ControlledFetchResponse, fetch_url
 from .canonical import (
+    MAX_ZIP_MEMBER_BYTES,
     CanonicalParseError,
     build_canonical_document,
     html_to_markdown,
     html_to_text,
     optional_import,
     read_epub_package,
+    read_zip_member_bounded,
 )
 from .models import (
     IndexStatus,
@@ -35,6 +37,7 @@ from .models import (
     utc_now,
 )
 from .ocr import ocr_image_bytes
+from .pdf_worker import PdfWorkerError, call_pdf_worker
 from .preview import get_structured_preview_markdown
 
 logger = logging.getLogger(__name__)
@@ -599,11 +602,16 @@ def _build_pdf_paragraph_anchors(pages: list[str]) -> list[dict[str, object]]:
 
 def _extract_pdf_text(request: IngestionRequest) -> tuple[str, list[str], dict[str, object]]:
     warnings: list[str] = []
-    fitz = optional_import("fitz")
-    if fitz is not None and Path(request.source_uri).exists():
-        with fitz.open(request.source_uri) as doc:
-            pages = [str(page.get_text()) for page in doc]
-        return "\n\n".join(pages).strip(), warnings, {"paragraph_anchors": _build_pdf_paragraph_anchors(pages)}
+    if request.source_uri and Path(request.source_uri).exists():
+        try:
+            result, _binary = call_pdf_worker("extract_plain_pages", {"path": str(request.source_uri)})
+            raw_pages = result.get("pages")
+            if isinstance(raw_pages, list):
+                pages = [str(page) for page in raw_pages]
+                return "\n\n".join(pages).strip(), warnings, {"paragraph_anchors": _build_pdf_paragraph_anchors(pages)}
+        except PdfWorkerError as exc:
+            if exc.code != "pymupdf_unavailable":
+                raise
     if isinstance(request.content, bytes):
         warnings.append("PyMuPDF unavailable; falling back to byte decode for PDF content.")
         decoded = request.content.decode("utf-8", errors="ignore")
@@ -648,7 +656,9 @@ def _extract_epub_text(request: IngestionRequest) -> tuple[str, list[str], dict[
             if package is None:
                 warnings.append("EPUB container.xml or OPF package document is missing or invalid.")
                 return "", warnings, {}
-            opf_raw = archive.read(package.opf_path)
+            opf_raw = read_zip_member_bounded(
+                archive, package.opf_path, max_bytes=MAX_ZIP_MEMBER_BYTES
+            )
             content_language: str | None = None
             for elem in ET.fromstring(opf_raw).iter():
                 if elem.tag.split("}")[-1] == "language":
@@ -659,10 +669,25 @@ def _extract_epub_text(request: IngestionRequest) -> tuple[str, list[str], dict[
 
             extracted_paragraphs: list[str] = []
             anchors = []
+            max_epub_total_bytes = MAX_ZIP_MEMBER_BYTES * 2
+            epub_bytes_read = len(opf_raw)
             for spine_idx, (idref, chapter_path, _media_type) in enumerate(package.chapter_entries()):
+                remaining_budget = max_epub_total_bytes - epub_bytes_read
+                if remaining_budget <= 0:
+                    warnings.append("EPUB extraction stopped at the total archive byte limit.")
+                    break
                 try:
-                    raw_html = archive.read(chapter_path).decode("utf-8", errors="ignore")
+                    raw_chapter_bytes = read_zip_member_bounded(
+                        archive,
+                        chapter_path,
+                        max_bytes=min(MAX_ZIP_MEMBER_BYTES, remaining_budget),
+                    )
+                    epub_bytes_read += len(raw_chapter_bytes)
+                    raw_html = raw_chapter_bytes.decode("utf-8", errors="ignore")
                 except KeyError:
+                    continue
+                except ValueError as exc:
+                    warnings.append(f"Skipped oversized EPUB chapter {chapter_path}: {exc}")
                     continue
                 p_index = 0
                 try:

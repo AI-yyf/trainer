@@ -5,12 +5,23 @@ on:
     tags:
       - "v*"
   workflow_dispatch:
+    inputs:
+      run_vsix_host_e2e:
+        description: Run the installed native VS Code host acceptance
+        type: boolean
+        default: false
 
 permissions:
   contents: write
 
 jobs:
+  verify:
+    uses: ./.github/workflows/cross-platform-verify.yml
+    permissions:
+      contents: read
+
   build:
+    needs: verify
     name: build (${{ matrix.os }} → ${{ matrix.target }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 75
@@ -59,87 +70,83 @@ jobs:
       - name: Product and tag version gate
         run: npm run verify:version
 
-      - name: Python lint and types
-        working-directory: server
-        run: |
-          PYTHON=".venv/bin/python"
-          if [ "$RUNNER_OS" = "Windows" ]; then PYTHON=".venv/Scripts/python.exe"; fi
-          "$PYTHON" -m ruff check app tests
-          "$PYTHON" -m pyright app tests
-
-      - name: Bundled server parity gate
-        run: |
-          node extension/scripts/sync-bundled-server.mjs
-          git diff --exit-code extension/bundled/server
-          test -z "$(git ls-files --others --exclude-standard -- extension/bundled/server)"
-
-      - name: TypeScript and CSS gate
+      - name: Check package sources
         run: npm run check
-
-      - name: Build webview + extension
-        run: npm run build
-
-      # Extension tests run BEFORE packaging: the deterministic vsix build
-      # strips the browserSidecar test entry, so tests must see the
-      # development webview build (which keeps it).
-      - name: Extension test suite
-        run: npm run test:extension
 
       - name: Package VSIX (${{ matrix.target }})
         id: package-vsix
         run: npm run package:vsix --prefix extension
 
-      # Per-OS adaptation proof: the frozen binary must run on the OS it was
-      # built for. This is the packaged artifact users actually execute.
-      - name: Smoke frozen sidecar binary
+      - name: Verify packaged and frozen runtime
         run: |
-          if [ "$RUNNER_OS" = "Windows" ]; then
-            BIN="extension/bundled/bin/win32-x64/trainer-sidecar.exe"
-          else
-            BIN="extension/bundled/bin/${{ matrix.target }}/trainer-sidecar"
-            chmod +x "$BIN"
-          fi
-          "$BIN" --help
+          npm run verify:browser-extension:artifacts
+          npm run verify:package --prefix extension
+          npm run verify:frozen-sidecar
 
-      - name: Collect npm debug logs
-        if: failure()
+      - name: Provision checksum-verified Microsoft VS Code for requested host acceptance
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.run_vsix_host_e2e == true }}
+        run: node ./scripts/provision-vscode.mjs
+
+      - name: Prepare the Linux native host display and secure keyring prerequisites
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.run_vsix_host_e2e == true && runner.os == 'Linux' }}
         run: |
-          mkdir -p npm-debug-logs
-          cp -r "C:/npm/cache/_logs/." npm-debug-logs/ 2>/dev/null || true
-          cp -r /home/runner/.npm/_logs/. npm-debug-logs/ 2>/dev/null || true
-          cp -r /Users/runner/.npm/_logs/. npm-debug-logs/ 2>/dev/null || true
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y xvfb xauth dbus dbus-x11 gnome-keyring libsecret-1-0 libsecret-tools libglib2.0-bin libgtk-3-0 libgbm1 libnss3 libasound2
 
-      - name: Upload npm debug logs
-        if: failure()
+      - name: Detect native VSIX install and host-E2E capability
+        id: vsix-capability
+        run: node ./scripts/vsix-ci-capability.mjs
+
+      - name: Verify native VSIX installation in VS Code
+        if: ${{ steps.vsix-capability.outputs.install_available == 'true' }}
+        shell: bash
+        env:
+          TRAINER_VSIX_OUTPUT_PATH: ${{ steps.package-vsix.outputs.vsix_path }}
+          TRAINER_SKIP_VSIX_REBUILD: "1"
+        run: |
+          mkdir -p output/maturity/ci-installed
+          set -o pipefail
+          node extension/scripts/verify-vsix-install.mjs 2>&1 | tee output/maturity/ci-installed/install.log
+
+      - name: Record the native VSIX install manual gate
+        if: ${{ steps.vsix-capability.outputs.install_available != 'true' }}
+        run: node ./scripts/vsix-ci-capability.mjs --manual-install-gate
+
+      # A skipped host E2E is recorded as a release gate, never as evidence of a pass.
+      - name: Require the requested installed VSIX host E2E capability
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.run_vsix_host_e2e == true && steps.vsix-capability.outputs.host_e2e_available != 'true' }}
+        run: node ./scripts/vsix-ci-capability.mjs --require-host-e2e
+
+      - name: Run installed VSIX host E2E (isolated Linux display and secure keyring)
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.run_vsix_host_e2e == true && steps.vsix-capability.outputs.host_e2e_available == 'true' && runner.os == 'Linux' }}
+        env:
+          TRAINER_VSIX_OUTPUT_PATH: ${{ steps.package-vsix.outputs.vsix_path }}
+          TRAINER_SKIP_VSIX_REBUILD: "1"
+          TRAINER_E2E_EXPORT_REPORT_PATH: output/maturity/ci-installed/host-report.json
+          TRAINER_E2E_NO_SANDBOX: "1"
+          TRAINER_E2E_LINUX_SECRET_DIAGNOSTICS: "1"
+        run: node scripts/run-linux-vsix-host.mjs
+
+      - name: Run installed VSIX host E2E (macOS and Windows)
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.run_vsix_host_e2e == true && steps.vsix-capability.outputs.host_e2e_available == 'true' && runner.os != 'Linux' }}
+        env:
+          TRAINER_VSIX_OUTPUT_PATH: ${{ steps.package-vsix.outputs.vsix_path }}
+          TRAINER_SKIP_VSIX_REBUILD: "1"
+          TRAINER_E2E_EXPORT_REPORT_PATH: output/maturity/ci-installed/host-report.json
+        run: npm run test:vsix-e2e
+
+      - name: Archive native install and host acceptance evidence
+        if: ${{ always() && github.event_name == 'workflow_dispatch' && inputs.run_vsix_host_e2e == true }}
         uses: actions/upload-artifact@v4
         with:
-          name: npm-logs-${{ matrix.target }}
-          path: npm-debug-logs/
-          if-no-files-found: ignore
+          name: trainer-installed-host-${{ matrix.os }}
+          path: output/maturity/ci-installed/
+          if-no-files-found: warn
+          retention-days: 7
 
-      - name: Server test suite (all release platforms, blocking)
-        working-directory: server
-        env:
-          PYTHONUTF8: "1"
-        run: |
-          PYTHON=".venv/bin/python"
-          if [ "$RUNNER_OS" = "Windows" ]; then PYTHON=".venv/Scripts/python.exe"; fi
-          set -o pipefail
-          "$PYTHON" -m pytest tests -q --tb=short 2>&1 | tee pytest-platform.log
-
-      - name: Install browser acceptance dependencies
-        run: npm install --no-save --ignore-scripts "@playwright/test@1.62.1"
-
-      - name: Install Chromium (Linux)
-        if: runner.os == 'Linux'
-        run: npx playwright install --with-deps chromium
-
-      - name: Install Chromium (macOS and Windows)
-        if: runner.os != 'Linux'
-        run: npx playwright install chromium
-
-      - name: Browser teaching journey gate
-        run: npm run test:experience-matrix
+      - name: Record the installed VSIX host E2E manual gate
+        if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.run_vsix_host_e2e == true) }}
+        run: node ./scripts/vsix-ci-capability.mjs --manual-host-e2e-gate
 
       - name: Upload VSIX
         uses: actions/upload-artifact@v4
@@ -150,13 +157,6 @@ jobs:
             ${{ steps.package-vsix.outputs.vsix_metadata_path }}
           if-no-files-found: error
 
-      - name: Upload platform pytest report
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: pytest-report-${{ matrix.target }}
-          path: server/pytest-platform.log
-          if-no-files-found: ignore
 
   release:
     name: publish release

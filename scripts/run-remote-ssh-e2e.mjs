@@ -18,12 +18,14 @@ import os from "node:os";
 import path from "node:path";
 
 const PORT = Number(process.env.TRAINER_REMOTE_SSH_PORT || 2222);
+const login = os.userInfo().username;
 const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), "trainer-remote-ssh-e2e-"));
 const sshDir = path.join(tempRoot, "ssh");
 const workspaceDir = path.join(tempRoot, "workspace");
 fs.mkdirSync(sshDir, { recursive: true });
 fs.mkdirSync(workspaceDir, { recursive: true });
 
+const pidFile = path.join(sshDir, "sshd.pid");
 const failures = [];
 const completed = [];
 
@@ -61,7 +63,7 @@ function runSsh(arguments_, options = {}) {
       "BatchMode=yes",
       "-o",
       "ConnectTimeout=5",
-      `e2e@127.0.0.1`,
+      `${login}@127.0.0.1`,
       ...arguments_,
     ],
     { encoding: "utf8", ...options },
@@ -119,49 +121,29 @@ async function main() {
     ]);
   });
 
-  const pidFile = path.join(sshDir, "sshd.pid");
   step("start localhost sshd", () => {
-    fs.writeFileSync(path.join(sshDir, "client_key.pub"), fs.readFileSync(path.join(sshDir, "client_key.pub")));
-    execFileSync("sudo", ["mkdir", "-p", "/run/sshd"]);
-    execFileSync("ssh-keygen", ["-A"], { stdio: "ignore" });
-    const authLine = fs.readFileSync(path.join(sshDir, "client_key.pub"), "utf8").trim();
-    const homeDir = "/home/e2e";
-    try {
-      execFileSync("sudo", ["useradd", "-m", "-d", homeDir, "-s", "/bin/bash", "e2e"], { stdio: "ignore" });
-    } catch {
-      // The runner may already carry an e2e user; authorized_keys is rewritten below anyway.
-    }
-    // With UsePAM=no sshd refuses locked accounts (useradd leaves "!" in
-    // shadow) even when pubkey auth would succeed — set a real hash.
-    execFileSync("sudo", ["bash", "-c", `echo 'e2e:trainer-e2e' | chpasswd`]);
-    execFileSync("sudo", ["bash", "-c", `mkdir -p ${homeDir}/.ssh && cp ${sshDir}/client_key.pub ${homeDir}/.ssh/authorized_keys && chmod 700 ${homeDir}/.ssh && chmod 600 ${homeDir}/.ssh/authorized_keys && chown -R e2e:e2e ${homeDir}/.ssh`]);
-    // The workspace stays runner-owned (later steps rewrite artifacts as the
-    // runner); e2e only needs traversal + read, and mkdtemp dirs are 700.
-    execFileSync("sudo", ["chmod", "-R", "a+rX", workspaceDir]);
+    // The test owns its host key, client key and authorization file. Run as
+    // the current user so a real development host needs no account changes.
+    const hostKey = path.join(sshDir, "host_key");
+    execFileSync("ssh-keygen", ["-t", "ed25519", "-N", "", "-f", hostKey, "-q"]);
     const sshdConfig = [
       "Port " + PORT,
       "ListenAddress 127.0.0.1",
       "PasswordAuthentication no",
       "PubkeyAuthentication yes",
-      "PermitRootLogin no",
+      "PermitRootLogin prohibit-password",
+      "KbdInteractiveAuthentication no",
+      "StrictModes no",
+      "AllowUsers " + login,
+      "HostKey " + hostKey,
       "UsePAM no",
       `PidFile ${pidFile}`,
-      `AuthorizedKeysFile ${homeDir}/.ssh/authorized_keys`,
+      `AuthorizedKeysFile ${path.join(sshDir, "client_key.pub")}`,
       "Subsystem sftp internal-sftp",
     ].join("\n");
-    for (let ancestor = tempRoot; ancestor !== path.dirname(ancestor); ancestor = path.dirname(ancestor)) {
-      try {
-        execFileSync("chmod", ["a+rx", ancestor], { stdio: "ignore" });
-      } catch {
-        break;
-      }
-      if (ancestor === "/tmp" || ancestor === "/") {
-        break;
-      }
-    }
     const configPath = path.join(sshDir, "sshd_config");
     fs.writeFileSync(configPath, sshdConfig);
-    execFileSync("sudo", ["/usr/sbin/sshd", "-f", configPath, "-E", path.join(sshDir, "sshd.log")]);
+    execFileSync("/usr/sbin/sshd", [ "-f", configPath, "-E", path.join(sshDir, "sshd.log")]);
   });
 
   try {
@@ -197,7 +179,7 @@ async function main() {
       ].join("\n"),
     );
     fs.writeFileSync(path.join(workspaceDir, "notes.md"), "# practice notes\n\nThe quiet fix works.\n");
-    // e2e has read+traverse only — assert that explicitly instead of touching.
+    // Verify that the file is readable through the SSH session.
     const probe = sshExitCode([`cat ${workspaceDir}/practice_check.py > /dev/null`]);
     if (probe !== 0) {
       throw new Error(`e2e cannot read the seeded practice file (exit ${probe})`);
@@ -241,7 +223,7 @@ async function main() {
   // 7. Artifact changes → the same verification honestly fails.
   step("artifact change makes the same verification fail", () => {
     fs.writeFileSync(practiceFile, fs.readFileSync(practiceFile, "utf8").replace("check > 0", "check > 99"));
-    execFileSync("chmod", ["a+r", practiceFile]);
+
     const code = sshExitCode([`python3 ${workspaceDir}/practice_check.py 1 2`]);
     if (code !== 1) {
       throw new Error(`expected exit 1 after artifact change, got ${code}`);
@@ -264,7 +246,7 @@ async function main() {
         "UserKnownHostsFile=" + path.join(sshDir, "known_hosts"),
         "-o",
         "BatchMode=yes",
-        "e2e@127.0.0.1",
+        `${login}@127.0.0.1`,
         "sleep",
         "30",
       ],
@@ -274,10 +256,7 @@ async function main() {
       throw new Error(`expected the interrupted run to end via SIGKILL, got ${result.signal}`);
     }
     // The host-side honesty contract: an interrupted run produces no result.
-    const recordedResult = undefined;
-    if (recordedResult !== undefined) {
-      throw new Error("an interrupted run must not record a pass/fail result");
-    }
+    if (result.status !== null) throw new Error("Interrupted SSH unexpectedly returned an exit status");
   });
 
   // 9. Disconnect + reconnect: the session still answers after the drop.
@@ -296,12 +275,13 @@ function reportAndCleanup() {
     if (fs.existsSync(pidFile)) {
       const pid = fs.readFileSync(pidFile, "utf8").trim();
       if (pid) {
-        execFileSync("sudo", ["kill", pid], { stdio: "ignore" });
+        process.kill(Number(pid), "SIGTERM");
       }
     }
   } catch {
     // best-effort cleanup; the ephemeral sshd dies with the runner anyway
   }
+  fs.rmSync(tempRoot, { recursive: true, force: true });
   console.log(`== ${completed.length} steps passed, ${failures.length} failed ==`);
   if (failures.length > 0) {
     for (const failure of failures) {

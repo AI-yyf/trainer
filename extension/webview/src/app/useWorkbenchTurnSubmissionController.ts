@@ -79,6 +79,7 @@ import {
   livePlanUpdatePendingMessage,
   normalizeInlineComparisonText,
   requireBrowserPreviewAdapter,
+  withPreviewSidecarTokenHeaders,
   resetBootstrapRequestSent,
   skillSectionTargetView,
   trainingGenerateCardPendingMessage,
@@ -1200,7 +1201,7 @@ export function createWorkbenchSubmitHandler(ctx: WorkbenchCtxAfterE7) {
           const baseUrl = await browserPreview.ensureBrowserPreviewSidecar();
           const response = await fetch(`${baseUrl}/resources/link-learning`, {
             method: "POST",
-            headers: { "Content-Type": "application/json" },
+            headers: withPreviewSidecarTokenHeaders({ "Content-Type": "application/json" }),
             body: JSON.stringify({ ...payload, session_id: previewSessionId }),
           });
           if (!response.ok) throw new Error(describeSidecarFailure(await response.json()));
@@ -1307,7 +1308,7 @@ export function createWorkbenchSubmitHandler(ctx: WorkbenchCtxAfterE7) {
             const baseUrl = await preview.ensureBrowserPreviewSidecar();
             const response = await fetch(`${baseUrl}/resources/check-versions`, {
               method: "POST",
-              headers: { "Content-Type": "application/json" },
+              headers: withPreviewSidecarTokenHeaders({ "Content-Type": "application/json" }),
               body: JSON.stringify({ workspace_id: workspaceId, session_id: previewSessionId, sources }),
               signal: AbortSignal.any([controller.signal, AbortSignal.timeout(RESOURCE_VERSION_CHECK_TIMEOUT_MS)]),
             });

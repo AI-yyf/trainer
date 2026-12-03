@@ -39,7 +39,7 @@ const extensionDir = process.env.TRAINER_BROWSER_E2E_EXTENSION_DIR
 const python = path.join(serverDir, ".venv", "bin", "python");
 const CAPTURE_URL = "https://example.com/";
 const PDF_URL = "https://pdfobject.com/pdf/sample.pdf";
-const RETRY_PDF_URL = "https://www.orimi.com/pdf-test.pdf";
+const RETRY_PDF_URL = "https://raw.githubusercontent.com/py-pdf/pypdf/5.0.0/resources/crazyones.pdf";
 const MISSING_PDF_URL = "https://pdfobject.com/pdf/does-not-exist.pdf";
 const REPO_URL = "https://github.com/octocat/Hello-World";
 const DOWNLOAD_DIR = "Trainer Library/Downloads";
@@ -80,7 +80,8 @@ function unpackedExtensionId(directory) {
     .join("");
 }
 
-function offlineEnv(extra = {}) {  const env = { ...process.env };
+function offlineEnv(extra = {}) {
+  const env = { ...process.env };
   for (const key of [
     "HTTP_PROXY",
     "HTTPS_PROXY",
@@ -147,10 +148,6 @@ async function startSession(baseUrl, projectDir) {
   return await response.json();
 }
 
-function workspaceFilePath(projectDir, relativePath) {
-  return path.join(projectDir, ...String(relativePath).split("/"));
-}
-
 function sha256File(filePath) {
   return crypto.createHash("sha256").update(fs.readFileSync(filePath)).digest("hex");
 }
@@ -166,9 +163,13 @@ async function main() {
   if (!fs.existsSync(python)) {
     throw new Error(`Server venv python is missing: ${python}. Run npm run bootstrap.`);
   }
-  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "trainer-browser-e2e-data-"));
-  const profileDir = fs.mkdtempSync(path.join(os.tmpdir(), "trainer-browser-e2e-profile-"));
-  const projectDir = fs.mkdtempSync(path.join(os.tmpdir(), "trainer-browser-e2e-project-"));
+  const fixture = fs.mkdtempSync(path.join(os.tmpdir(), "trainer-browser-e2e-"));
+  const profileDir = path.join(fixture, "profile");
+  const projectDir = path.join(fixture, "project");
+  const libraryDir = path.join(fixture, "library");
+  const dataDir = path.join(libraryDir, ".trainer", "runtime");
+  fs.mkdirSync(projectDir);
+  fs.mkdirSync(dataDir, { recursive: true });
   // The host holds this token; the browser extension never does.
   const instanceToken = crypto.randomBytes(24).toString("base64url");
   hostToken = instanceToken;
@@ -341,29 +342,35 @@ async function main() {
     await popup.locator("#capture-panel").waitFor({ state: "visible", timeout: 30000 });
     ok("paired-with-code");
 
-    // Compact-card contract: the popup stays a narrow, icon-led menu with one
-    // primary capture row, no horizontal overflow and no unlabeled controls.
-    const compact = await popup.evaluate(() => {
-      const root = document.documentElement;
-      const buttons = Array.from(document.querySelectorAll("button"));
-      const unlabeled = buttons.filter((button) => {
-        const hidden = button.querySelector(".visually-hidden");
-        return !(button.getAttribute("aria-label") || button.textContent.trim() || (hidden && hidden.textContent.trim()));
-      }).length;
-      const card = document.querySelector(".card");
-      const body = document.body;
+    // Check the visible controls in both disclosure states, using the popup
+    // that just paired with the real sidecar.
+    const measurePopup = () => popup.evaluate(() => {
+      const visible = (element) => Boolean(element.getClientRects().length);
+      const rows = [...document.querySelectorAll(".row--action")].filter(visible);
+      const buttons = [...document.querySelectorAll("button")].filter(visible);
       return {
-        width: card ? card.getBoundingClientRect().width : body.getBoundingClientRect().width,
-        bodyWidth: body.getBoundingClientRect().width,
-        overflowX: body.scrollWidth > body.clientWidth + 1,
-        primaryRows: document.querySelectorAll(".row--action").length,
-        unlabeled,
+        width: document.body.getBoundingClientRect().width,
+        overflow: document.body.scrollWidth > document.body.clientWidth,
+        openIconHeight: document.querySelector("#open-trainer .icon").getBoundingClientRect().height,
+        openTarget: document.querySelector("#open-trainer").getBoundingClientRect().height,
+        actions: rows.map((row) => row.id),
+        unlabeled: buttons.filter((button) => !(button.getAttribute("aria-label") || button.textContent.trim())).length,
       };
     });
-    assert(compact.width <= 320, `Popup card is wider than 320px: ${compact.width}`);
-    assert(!compact.overflowX, `Popup body overflows horizontally: ${compact.bodyWidth}`);
-    assert(compact.primaryRows === 1, `Popup must expose exactly one primary capture row, found ${compact.primaryRows}`);
-    assert(compact.unlabeled === 0, `Popup has ${compact.unlabeled} unlabeled buttons`);
+    const compact = await measurePopup();
+    assert(compact.width <= 200 && !compact.overflow, `Unexpected popup geometry: ${JSON.stringify(compact)}`);
+    assert(compact.actions.join(",") === "open-trainer,capture-page", `Unexpected default actions: ${compact.actions}`);
+    assert(compact.openIconHeight === 16 && compact.openTarget >= 30, "Narrowing the popup must preserve the Open Trainer icon and button heights");
+    assert(compact.unlabeled === 0, "The collapsed popup has an unlabeled button");
+    const more = popup.locator("#more-toggle");
+    await more.focus();
+    await more.press("Enter");
+    await popup.locator("#panel-action-toggle").waitFor({ state: "visible" });
+    const expanded = await measurePopup();
+    assert(expanded.actions.includes("import-cookies") && !expanded.overflow && expanded.unlabeled === 0, "Expanded options are inaccessible");
+    assert(await popup.locator("#revoke").isVisible(), "A paired browser must offer revocation in More options");
+    await more.press("Escape");
+    assert(await more.getAttribute("aria-expanded") === "false" && !await popup.locator("#more-options").isVisible(), "Escape must collapse More options");
     ok("popup-compact", JSON.stringify(compact));
 
     let auth = {};
@@ -409,7 +416,6 @@ async function main() {
             chrome.storage.local.get(
               [
                 "trainerCapture.queue",
-                "trainerCapture.credential",
                 "trainerCapture.baseUrl",
               ],
               resolve,
@@ -486,7 +492,7 @@ async function main() {
     );
     ok("multi-kind-library-status", `count=${multiStatus.body.library_count}`);
 
-    // --- Download-to-project lane -----------------------------------------
+    // Downloaded materials belong to the bound library.
     const pdfDownload = await sendCapture({
       url: PDF_URL,
       kind: "pdf",
@@ -504,7 +510,7 @@ async function main() {
         pdfDownload.savedPath.startsWith(`${DOWNLOAD_DIR}/`),
       `PDF saved outside the requested folder: ${JSON.stringify(pdfDownload.savedPath)}`,
     );
-    const pdfPath = workspaceFilePath(projectDir, pdfDownload.savedPath);
+    const pdfPath = path.join(libraryDir, pdfDownload.savedPath);
     assert(fs.existsSync(pdfPath) && fs.statSync(pdfPath).isFile(), `PDF is missing: ${pdfPath}`);
     assert(
       fs.readFileSync(pdfPath).subarray(0, 4).toString("latin1") === "%PDF",
@@ -553,7 +559,7 @@ async function main() {
       typeof repo.savedPath === "string" && repo.savedPath.startsWith(`${REPO_DIR}/`),
       `Repo saved outside the requested folder: ${JSON.stringify(repo.savedPath)}`,
     );
-    const repoPath = workspaceFilePath(projectDir, repo.savedPath);
+    const repoPath = path.join(libraryDir, repo.savedPath);
     assert(fs.existsSync(repoPath) && fs.statSync(repoPath).isDirectory(), "Repo folder is missing");
     const readme = fs.readdirSync(repoPath).find((name) => /^readme/i.test(name));
     assert(Boolean(readme), `Repo folder has no README: ${fs.readdirSync(repoPath).join(", ")}`);
@@ -579,6 +585,7 @@ async function main() {
     );
     assert(fs.existsSync(path.join(repoPath, readme)), "Repo re-download damaged the first folder");
     ok("github-repo-not-overwritten", repo.savedPath);
+    assert(!fs.existsSync(path.join(projectDir, "Trainer Library")), "Download wrote into the learner project");
 
     const missing = await sendCapture({
       url: MISSING_PDF_URL,
@@ -592,7 +599,7 @@ async function main() {
       `404 download was not a non-retryable failure: ${JSON.stringify(missing)}`,
     );
     assert(
-      !fs.existsSync(path.join(projectDir, DOWNLOAD_DIR, "Missing PDF.pdf")),
+      !fs.existsSync(path.join(libraryDir, DOWNLOAD_DIR, "Missing PDF.pdf")),
       "404 download left a file behind",
     );
     ok("download-404-not-retried");
@@ -613,7 +620,7 @@ async function main() {
     });
     assert(traversal.status === 422, `Traversal target_dir was not refused: HTTP ${traversal.status}`);
     assert(
-      !fs.existsSync(path.join(projectDir, "..", "outside")),
+      !fs.existsSync(path.join(fixture, "outside")),
       "Traversal wrote outside the workspace",
     );
     ok("download-path-traversal-refused");
@@ -661,7 +668,7 @@ async function main() {
       flush = await popup.evaluate(
         () =>
           new Promise((resolve) => {
-            chrome.runtime.sendMessage({ type: "trainer:flush" }, resolve);
+            chrome.runtime.sendMessage({ type: "trainer:flush-queue" }, resolve);
           }),
       );
       if (flush && Number(flush.remaining) === 0) break;
@@ -672,7 +679,7 @@ async function main() {
       `Offline flush did not drain the queue: ${JSON.stringify(flush)}`,
     );
     ok("offline-flushed", `remaining=${flush.remaining}`);
-    const retryPdfPath = path.join(projectDir, DOWNLOAD_DIR, "Retry PDF.pdf");
+    const retryPdfPath = path.join(libraryDir, DOWNLOAD_DIR, "Retry PDF.pdf");
     assert(
       fs.existsSync(retryPdfPath) && fs.statSync(retryPdfPath).isFile(),
       `Queued PDF download did not land: ${retryPdfPath}`,
@@ -709,7 +716,7 @@ async function main() {
       staleFlush = await popup.evaluate(
         () =>
           new Promise((resolve) => {
-            chrome.runtime.sendMessage({ type: "trainer:flush" }, resolve);
+            chrome.runtime.sendMessage({ type: "trainer:flush-queue" }, resolve);
           }),
       );
       if (staleFlush && Number(staleFlush.remaining) === 0) break;
@@ -739,7 +746,7 @@ async function main() {
     const beforeHeadBypass = await browserStatus(baseUrl, credential);
     const liveHeadUrl = `${CAPTURE_URL}?head-bypass=1`;
     const seeded = await popup.evaluate(
-      (liveUrl) =>
+      ({ liveUrl, workspaceId }) =>
         new Promise((resolve) => {
           const Trainer = self.TrainerCapture;
           const dead = Trainer.createQueueItem({
@@ -747,16 +754,18 @@ async function main() {
             kind: "web",
             title: "Dead head item",
             clientCaptureId: "head-dead",
+            workspaceId,
           });
           const live = Trainer.createQueueItem({
             url: liveUrl,
             kind: "web",
             title: "Head bypass capture",
             clientCaptureId: "head-live",
+            workspaceId,
           });
           chrome.storage.local.set({ "trainerCapture.queue": [dead, live] }, () => resolve(true));
         }),
-      liveHeadUrl,
+      { liveUrl: liveHeadUrl, workspaceId: session.contextId },
     );
     assert(seeded === true, "Could not seed the head-of-line queue.");
     let headFlush = null;
@@ -764,7 +773,7 @@ async function main() {
       headFlush = await popup.evaluate(
         () =>
           new Promise((resolve) => {
-            chrome.runtime.sendMessage({ type: "trainer:flush" }, resolve);
+            chrome.runtime.sendMessage({ type: "trainer:flush-queue" }, resolve);
           }),
       );
       if (headFlush && Number(headFlush.flushed) >= 1) break;
@@ -821,9 +830,7 @@ async function main() {
       await sleep(1000);
       if (sidecar.exitCode === null) sidecar.kill("SIGKILL");
     }
-    fs.rmSync(dataDir, { recursive: true, force: true });
-    fs.rmSync(profileDir, { recursive: true, force: true });
-    fs.rmSync(projectDir, { recursive: true, force: true });
+    fs.rmSync(fixture, { recursive: true, force: true });
   }
 
   const failed = checks.filter((check) => !check.ok);

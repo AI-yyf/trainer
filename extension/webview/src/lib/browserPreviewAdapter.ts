@@ -55,6 +55,7 @@ interface BrowserPreviewResourceSearchRequest {
  * standalone preview harness wires it at runtime.
  */
 export interface BrowserPreviewAdapter {
+  browserPreviewSidecarHeaders?(baseHeaders?: Record<string, string>): Record<string, string>;
   browserUploadLimit(): number;
   clearBrowserPreviewProvider(sessionId?: string): Promise<PreviewProviderActionResult>;
   ensureBrowserPreviewSidecar(): Promise<string>;
@@ -182,6 +183,52 @@ export function registerBrowserPreviewAdapter(
 
 export function getBrowserPreviewAdapter(): BrowserPreviewAdapter | undefined {
   return registeredAdapter;
+}
+
+const PREVIEW_SIDECAR_TOKEN_STORAGE_KEY = "trainer:webview:preview:sidecar-token";
+
+function readStandalonePreviewSidecarToken(): string | undefined {
+  if (typeof window === "undefined") {
+    return undefined;
+  }
+  const fromWindow = (window as Window & { __TRAINER_SIDECAR_TOKEN__?: unknown }).__TRAINER_SIDECAR_TOKEN__;
+  if (typeof fromWindow === "string" && fromWindow.trim()) {
+    return fromWindow.trim();
+  }
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const fromQuery = params.get("sidecarToken")?.trim() || params.get("token")?.trim();
+    if (fromQuery) {
+      window.sessionStorage?.setItem(PREVIEW_SIDECAR_TOKEN_STORAGE_KEY, fromQuery);
+      return fromQuery;
+    }
+    const stored = window.sessionStorage?.getItem(PREVIEW_SIDECAR_TOKEN_STORAGE_KEY)?.trim();
+    if (stored) {
+      return stored;
+    }
+  } catch {
+    // Session storage may be unavailable in restricted contexts.
+  }
+  return undefined;
+}
+
+/**
+ * Decorate standalone / browser-preview sidecar requests with the active
+ * `x-trainer-token` without pulling browser-preview modules into the VS Code
+ * webview bundle.
+ */
+export function withPreviewSidecarTokenHeaders(
+  baseHeaders?: Record<string, string>,
+): Record<string, string> {
+  if (registeredAdapter?.browserPreviewSidecarHeaders) {
+    return registeredAdapter.browserPreviewSidecarHeaders(baseHeaders);
+  }
+  const headers: Record<string, string> = { ...(baseHeaders ?? {}) };
+  const token = readStandalonePreviewSidecarToken();
+  if (token && !Object.keys(headers).some((key) => key.toLowerCase() === "x-trainer-token")) {
+    headers["x-trainer-token"] = token;
+  }
+  return headers;
 }
 
 export async function requireBrowserPreviewAdapter(): Promise<BrowserPreviewAdapter> {

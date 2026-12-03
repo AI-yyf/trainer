@@ -3866,9 +3866,12 @@ export function mapCanonicalSidecarSnapshotToBootstrapData(
       memory?.latest_token_usage ??
       memory?.latestTokenUsage,
   );
+  const hasGoalField = Boolean(record && hasOwn(record, "goal"));
+  const normalizedGoal = hasGoalField ? normalizeGoalSession(record?.goal) : baseline.goal;
 
   return {
     ...baseline,
+    ...(hasGoalField ? { goal: normalizedGoal } : {}),
     ...(latestTokenUsage ? { latestTokenUsage } : {}),
     sessionHistoryRestored: options.previewMode ? baseline.sessionHistoryRestored : rawMessages.length > 0,
     workspaceName,

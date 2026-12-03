@@ -6,7 +6,7 @@
 
 ## 设计边界
 
-- **纯数据通道与显式 Cookie 同步**：默认不主动读取页面正文或后台偷窥 Cookie；页面采集只发送用户明确触发的内容（`url` / `kind` / `title` / 选中的文本）。仅当用户**主动点击**「一键导入当前网站登录 Cookie」时，拓展通过 `cookies` 权限读取当前标签页所在网站的 Cookie，并仅通过已配对的本机 `POST /browser/cookies/import` 写入受 `0o600` 权限保护的 `~/.trainer/runtime/browser-cookies.json`（永不写入项目工作区，接口永不回显明文 Cookie 值）。
+- **纯数据通道与显式 Cookie 同步**：默认不主动读取页面正文或后台偷窥 Cookie；页面采集只发送用户明确触发的内容（`url` / `kind` / `title` / 选中的文本）。仅当用户**主动点击**「更多选项」中的「导入本站登录 Cookie」时，拓展通过 `cookies` 权限读取当前标签页所在网站的 Cookie，并仅通过已配对的本机 `POST /browser/cookies/import` 写入受 `0o600` 权限保护的 `~/.trainer/runtime/browser-cookies.json`（永不写入项目工作区，接口永不回显明文 Cookie 值）。
 - **服务端抓取**：正文、快照、权威去重全部由本地 Trainer sidecar 完成（网页 → 正文抽取；PDF → 下载后 PDF ingest；GitHub → repo URL + README/结构）。
 - **面向本机的权限**：`host_permissions` 覆盖本机回环（`http://127.0.0.1/*`、`http://localhost/*`）与网页中继任务；`cookies` 权限仅在用户显式点击同步当前站登录 Cookie 时读取；content script 只在 http(s) 页面按 `document.contentType` 判断是否为 PDF，非 PDF 页面完全静默。
 
@@ -101,23 +101,15 @@ vscode://local.trainer-extension/library/<resource_id>
 
 ## 弹窗结构
 
-280px 单卡片，黑白灰，图标驱动；没有状态页、队列页或历史页。
+弹窗宽 200px，随系统切换浅色和深色。常用操作各占一行。
 
-| 区块 | 内容 |
+| 入口 | 用法 |
 | --- | --- |
-| 右上角 | 关闭按钮 |
-| 顶部主入口 | 「打开 Trainer 学习侧边栏」主按钮 + 「点击工具栏图标直接打开侧边栏」开关（持久化 `sidePanel.setPanelBehavior`） |
-| 标题 | 「加入资料库」 |
-| 主操作 | 当前页面 / PDF / GitHub 仓库一行，点击即采集；以及「一键导入当前网站登录 Cookie」 |
-| 下载 | 仅 PDF / GitHub 页出现：目标文件夹只读显示 + 下载按钮 |
-| 底部 | 已连接时显示「撤销连接」 |
-
-### 设计语言与动效
-
-- 280px 单卡片；浅色为白底黑字，深色随 `prefers-color-scheme` 切换；中性灰分隔，无品牌色块、无渐变。
-- 动效轻且解释状态变化：面板淡入上移（150ms）、捕获成功勾线绘制 ✓、错误抖动一次。
-- 所有动画在 `prefers-reduced-motion: reduce` 下退化为瞬时。
-- 弹窗内小图标统一为内联 SVG sprite：`stroke-width 1.7`、圆头圆角（`round` cap/join）。
+| 打开 Trainer | 打开浏览器侧边栏 |
+| 加入资料库 | 收录当前页面。悬停可查看页面标题，已绑定的目标项目显示在下方 |
+| 下载图标 | 在 PDF 和支持的仓库页面出现，悬停或使用读屏可查看目标文件夹 |
+| 右上角「⋯」 | 展开 Cookie 导入、工具栏点击偏好、撤销配对和关闭按钮 |
+| 配对与待投递队列 | 需要配对或有待投递记录时，相关操作直接出现在弹窗中 |
 
 ### 图标
 
@@ -153,7 +145,7 @@ browser-extension/
 │                          # 第 2 节：薄 chrome 封装（storage / fetch / locale / 连通性快照）
 │                          # 第 3 节：PDF 浮出按钮（manifest 里声明的 content script，非 PDF 页面立即返回）
 ├── background.js          # 右键菜单（含 PDF/GitHub 下载子菜单）、自动配对、采集管线、双队列投递、告警、角标、通知
-├── popup/                 # 280px 单卡片：快速采集 + 下载；无配对码、无状态页、无历史列表
+├── popup/                 # 200px 工具栏弹窗：侧边栏、采集与按需展开的选项
 ├── sidepanel/             # 完整 Trainer 对话客户端：会话/流式/历史/学习条/练习卡/进度
 └── icons/                 # 手绘 SVG 源 + 由 PyMuPDF 渲染的 16/32/48/128 PNG
 ```

@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable, cast
 
 from ..core.models import ResourceRecord as ApiResourceRecord
-from ..db.sqlite import open_sqlite_connection
+from ..db.sqlite import normalize_fts5_bm25_score, open_sqlite_connection
 from .canonical import strip_front_matter
 from .governance import BLOCKING_QUALITY_FLAGS, source_extension
 from .models import ResourceChunk
@@ -562,6 +562,7 @@ class SearchIndex:
                 fts_query=fts_query,
                 cjk_query=self._normalize_cjk_query(query_text),
                 file_type=filters.file_type,
+                filters=filters,
                 limit=max(top_k * 3, top_k),
             )
             if not fts_results:
@@ -594,7 +595,7 @@ class SearchIndex:
             metadata_rows = conn.execute(metadata_sql, resource_ids).fetchall()
             metadata_by_id = {str(row["resource_id"]): row for row in metadata_rows}
 
-            filtered_results: list[SearchResult] = []
+            filtered_results: list[tuple[float, float, str, str, SearchResult]] = []
             for fts_row in fts_results:
                 resource_id = str(fts_row["resource_id"])
                 meta = metadata_by_id.get(resource_id)
@@ -664,7 +665,8 @@ class SearchIndex:
                     snippet=str(fts_row["snippet"] or ""),
                     symbols=str(meta["symbols"] or ""),
                 )
-                lexical_score = self._lexical_score(float(fts_row["fts_rank"] or 0.0), field_matches)
+                raw_fts_rank = float(fts_row["fts_rank"] or 0.0)
+                lexical_score = self._lexical_score(raw_fts_rank, field_matches)
                 rank_score = round(
                     (lexical_score * 0.75)
                     + (trust * max(0.0, min(trust_weight, 1.0)) * 0.15)
@@ -754,20 +756,70 @@ class SearchIndex:
                         else {"path": str(meta["path"])}
                     ),
                 )
-                filtered_results.append(result)
+                filtered_results.append(
+                    (
+                        rank_score,
+                        max(0.0, -raw_fts_rank),
+                        updated.isoformat(),
+                        result.title.lower(),
+                        result,
+                    )
+                )
 
             filtered_results.sort(
-                key=lambda item: (item.rank_score, item.updated_at.isoformat(), item.title.lower()),
+                key=lambda entry: (entry[0], entry[1], entry[2], entry[3]),
                 reverse=True,
             )
+            ranked = [entry[4] for entry in filtered_results]
             return SearchResponse(
-                results=filtered_results[:top_k],
+                results=ranked[:top_k],
                 query=query_text,
-                total=len(filtered_results),
+                total=len(ranked),
                 filters=filters,
             )
         finally:
             conn.close()
+
+    @staticmethod
+    def _metadata_filter_clauses(
+        filters: SearchFilters | None,
+        *,
+        alias: str = "sm",
+    ) -> tuple[list[str], list[Any]]:
+        if filters is None:
+            return [], []
+        prefix = f"{alias}." if alias else ""
+        clauses: list[str] = []
+        params: list[Any] = []
+        if filters.project_scope:
+            clauses.append(f"{prefix}project_scope = ?")
+            params.append(filters.project_scope)
+        if filters.workspace_id:
+            clauses.append(
+                f"({prefix}workspace_id = ? OR ({prefix}workspace_id = '' AND {prefix}project_scope = ?))"
+            )
+            params.extend([filters.workspace_id, filters.workspace_id])
+        if filters.project_id:
+            clauses.append(f"{prefix}project_id = ?")
+            params.append(filters.project_id)
+        if filters.trust_state:
+            clauses.append(f"{prefix}trust_state = ?")
+            params.append(filters.trust_state)
+        if filters.file_type:
+            clauses.append(f"{prefix}file_type = ?")
+            params.append(filters.file_type)
+        if filters.source_type:
+            clauses.append(f"{prefix}source_type = ?")
+            params.append(filters.source_type)
+        if filters.kind:
+            clauses.append(
+                f"(CASE WHEN {prefix}kind != '' THEN {prefix}kind ELSE {prefix}file_type END) = ?"
+            )
+            params.append(filters.kind)
+        if filters.index_state:
+            clauses.append(f"{prefix}index_state = ?")
+            params.append(filters.index_state)
+        return clauses, params
 
     def _search_fts_rows(
         self,
@@ -777,25 +829,32 @@ class SearchIndex:
         fts_query: str,
         cjk_query: str | None,
         file_type: str | None,
+        filters: SearchFilters | None = None,
         limit: int,
     ) -> list[dict[str, Any]]:
         rows_by_id: dict[str, dict[str, Any]] = {}
+        meta_clauses, meta_params = self._metadata_filter_clauses(filters, alias="sm")
         if fts_query != '""':
             fts_sql = """
                 SELECT DISTINCT
-                    resource_id,
-                    path,
-                    title,
+                    resource_search.resource_id,
+                    resource_search.path,
+                    resource_search.title,
                     snippet(resource_search, 3, '<mark>', '</mark>', '...', 32) as snippet,
                     bm25(resource_search) as fts_rank
                 FROM resource_search
+                JOIN search_metadata AS sm
+                  ON sm.resource_id = resource_search.resource_id
                 WHERE resource_search MATCH ?
             """
             params: list[Any] = [fts_query]
-            if file_type:
-                fts_sql += " AND file_type = ?"
+            if file_type and (filters is None or not filters.file_type):
+                fts_sql += " AND resource_search.file_type = ?"
                 params.append(file_type)
-            fts_sql += " ORDER BY fts_rank LIMIT ?"
+            if meta_clauses:
+                fts_sql += " AND " + " AND ".join(meta_clauses)
+                params.extend(meta_params)
+            fts_sql += " ORDER BY fts_rank ASC LIMIT ?"
             params.append(limit)
             for row in conn.execute(fts_sql, params).fetchall():
                 rows_by_id[str(row["resource_id"])] = dict(row)
@@ -804,19 +863,20 @@ class SearchIndex:
             return list(rows_by_id.values())
 
         cjk_sql = """
-            SELECT resource_id, bm25(resource_search_cjk) as fts_rank
+            SELECT resource_search_cjk.resource_id, bm25(resource_search_cjk) as fts_rank
             FROM resource_search_cjk
+            JOIN search_metadata AS sm
+              ON sm.resource_id = resource_search_cjk.resource_id
             WHERE resource_search_cjk MATCH ?
         """
         cjk_params: list[Any] = [cjk_query]
-        if file_type:
-            cjk_sql += """
-                AND resource_id IN (
-                    SELECT resource_id FROM resource_search WHERE file_type = ?
-                )
-            """
+        if file_type and (filters is None or not filters.file_type):
+            cjk_sql += " AND sm.file_type = ?"
             cjk_params.append(file_type)
-        cjk_sql += " ORDER BY fts_rank LIMIT ?"
+        if meta_clauses:
+            cjk_sql += " AND " + " AND ".join(meta_clauses)
+            cjk_params.extend(meta_params)
+        cjk_sql += " ORDER BY fts_rank ASC LIMIT ?"
         cjk_params.append(limit)
         cjk_rows = conn.execute(cjk_sql, cjk_params).fetchall()
         missing_ids = [
@@ -1165,7 +1225,7 @@ class SearchIndex:
         for reason, weight in field_weights.items():
             if field_matches.get(reason):
                 field_score += weight
-        bm25_bonus = 1.0 / (1.0 + abs(fts_rank))
+        bm25_bonus = normalize_fts5_bm25_score(fts_rank)
         return min(1.0, field_score + (bm25_bonus * 0.25))
 
     def _match_summary(

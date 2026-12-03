@@ -12,6 +12,7 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 from typing import Any
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -61,9 +62,9 @@ def _service_with_stream(parts: list[str]) -> ProviderService:
     async def fake_create(**_kwargs: object) -> tuple[Any, None]:
         return stream, None
 
-    service._get_client = lambda: object()  # type: ignore[method-assign]
-    service._create_chat_completion = fake_create  # type: ignore[method-assign]
-    service._plain_completion_uses_agent_binding = lambda: False  # type: ignore[method-assign]
+    service._get_client = lambda: object()
+    service._create_chat_completion = AsyncMock(side_effect=fake_create)
+    service._plain_completion_uses_agent_binding = lambda: False
     return service
 
 
@@ -124,8 +125,8 @@ async def test_empty_stream_escalates_the_budget_once_and_recovers() -> None:
     text. With nothing emitted, one non-stream retry at the same generous
     budget must recover the reply instead of surfacing an empty/failed turn."""
     service = ProviderService(config=_config(), api_key="sk-test")
-    service._get_client = lambda: object()  # type: ignore[method-assign]
-    service._plain_completion_uses_agent_binding = lambda: False  # type: ignore[method-assign]
+    service._get_client = lambda: object()
+    service._plain_completion_uses_agent_binding = lambda: False
 
     async def empty_stream(**_kwargs: object) -> tuple[Any, None]:
         async def _iterate():
@@ -152,7 +153,7 @@ async def test_empty_stream_escalates_the_budget_once_and_recovers() -> None:
         choice = SimpleNamespace(message=message, finish_reason="stop")
         return SimpleNamespace(choices=[choice]), None
 
-    service._create_chat_completion = fake_create  # type: ignore[method-assign]
+    service._create_chat_completion = AsyncMock(side_effect=fake_create)
 
     yielded = await _collect(service, "解释这个函数")
 

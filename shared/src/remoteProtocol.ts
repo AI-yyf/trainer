@@ -266,6 +266,7 @@ export type RemoteCompanionCapabilities = {
   protocol_version: 2;
   available: boolean;
   workspace_uri?: string;
+  workspace_uris?: string[];
   remote_name?: string;
   capabilities: RemoteCompanionCapabilityFlags;
 };

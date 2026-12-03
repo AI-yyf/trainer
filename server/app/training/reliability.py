@@ -430,12 +430,12 @@ def as_workspace_record(record: dict[str, Any]) -> dict[str, Any]:
 class TrainingReliabilityCoordinator:
     """Hosts the training-reliability lifecycle for ``MemoryService``."""
 
-    _reliability_locks: dict[str, threading.Lock] = {}
-    _reliability_locks_guard = threading.Lock()
     _RELIABILITY_LOCK_WAIT_SECONDS: float = 15.0
 
     def __init__(self, memory: MemoryService) -> None:
         self._memory = memory
+        self._reliability_locks: dict[str, threading.Lock] = {}
+        self._reliability_locks_guard = threading.Lock()
 
     def _load_training_reliability(self, structured: StructuredMemoryService) -> dict[str, Any] | None:
         payload = structured._workspace.get(WORKSPACE_RELIABILITY_KEY)
@@ -554,13 +554,13 @@ class TrainingReliabilityCoordinator:
             expired.append(workspace_id)
         return expired
 
-    @classmethod
-    def _reliability_lock_for(cls, workspace_id: str) -> threading.Lock:
-        with cls._reliability_locks_guard:
-            lock = cls._reliability_locks.get(workspace_id)
+    def _reliability_lock_for(self, workspace_id: str) -> threading.Lock:
+        canonical = self._memory._canonical_workspace_id(workspace_id)
+        with self._reliability_locks_guard:
+            lock = self._reliability_locks.get(canonical)
             if lock is None:
                 lock = threading.Lock()
-                cls._reliability_locks[workspace_id] = lock
+                self._reliability_locks[canonical] = lock
             return lock
 
     def run_training_reliability(
@@ -578,8 +578,11 @@ class TrainingReliabilityCoordinator:
         learning_phase: str = "",
         work: Callable[[], dict[str, Any]],
     ) -> dict[str, Any]:
-        resolved = self._memory._resolve_workspace_for_write(workspace_id)
-        if not self._reliability_lock_for(resolved).acquire(timeout=self._RELIABILITY_LOCK_WAIT_SECONDS):
+        resolved = self._memory._canonical_workspace_id(
+            self._memory._resolve_workspace_for_write(workspace_id)
+        )
+        lock = self._reliability_lock_for(resolved)
+        if not lock.acquire(timeout=self._RELIABILITY_LOCK_WAIT_SECONDS):
             structured = self._memory._structured_for(resolved)
             workspace = dict(structured._workspace)
             running = self._load_training_reliability(structured)
@@ -706,4 +709,4 @@ class TrainingReliabilityCoordinator:
                 return merged
             return workspace
         finally:
-            self._reliability_lock_for(resolved).release()
+            lock.release()

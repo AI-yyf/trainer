@@ -48,7 +48,11 @@ from pathlib import Path
 from typing import Any, Literal
 from uuid import uuid4
 
-from ..network_fetch import ControlledFetchError, validate_public_http_url
+from ..network_fetch import (
+    ControlledFetchError,
+    validate_public_http_target,
+    validate_public_http_url,
+)
 from .browser_cookies import (
     StoredCookie,
     get_cookie_vault,
@@ -285,6 +289,26 @@ def _validate_final_url(raw_final_url: str) -> tuple[bool, str]:
         return True, normalized
     except ControlledFetchError as exc:
         return False, f"blocked_redirect_target: {exc.code}"
+
+
+def _validate_cdp_request_url(raw_url: str, *, resource_type: str = "") -> tuple[bool, str]:
+    """Enforce public HTTP(S) + DNS network policy at request-execution time in CDP."""
+    candidate = str(raw_url or "").strip()
+    if not candidate:
+        return False, "empty_url"
+    if candidate == "about:blank":
+        return True, candidate
+    lowered = candidate.lower()
+    is_document = resource_type.strip().lower() in {"", "document"}
+    if lowered.startswith(("data:", "blob:")):
+        if is_document:
+            return False, "unsupported_scheme"
+        return True, candidate
+    try:
+        normalized = validate_public_http_target(candidate)
+        return True, normalized
+    except ControlledFetchError as exc:
+        return False, exc.code
 
 
 def _normalize_links(raw_links: object) -> list[dict[str, str]]:
@@ -931,10 +955,12 @@ atexit.register(shutdown_managed_browser)
 
 
 def _resolve_active_cdp_ws_url() -> str | None:
-    """Return a live loopback CDP WebSocket URL (direct attach or already-warm managed headless)."""
-    _cdp_url, direct_ws = discover_cdp_endpoint(timeout_seconds=0.2)
-    if direct_ws:
-        return direct_ws
+    """Return ONLY Trainer's exclusive managed browser CDP URL for credential mutations.
+
+    Never attaches to an arbitrary user Chrome session discovered on localhost:9222,
+    so Trainer cookie imports/clears can never contaminate or wipe the learner's own
+    browser login state.
+    """
     return _MANAGED_BROWSER.live_ws_url()
 
 
@@ -1107,8 +1133,13 @@ def clear_cdp_cookies(
     clear_all: bool = False,
     timeout_seconds: float = 5.0,
 ) -> bool:
-    """Clear matching cookies via CDP when an active Chromium session is running."""
-    if not clear_all and not cleared_cookies:
+    """Delete ONLY Trainer-managed cookies in Trainer's exclusive managed browser via CDP.
+
+    Never invokes ``Network.clearBrowserCookies`` so unrelated browser state is
+    guaranteed untouched even if ``clear_all=True`` is requested.
+    """
+    del clear_all
+    if not cleared_cookies:
         return False
     ws_url = _resolve_active_cdp_ws_url()
     if not ws_url:
@@ -1118,9 +1149,6 @@ def clear_cdp_cookies(
         with _cdp_network_session(ws_url, timeout_seconds=timeout_seconds, label="cookie-clear") as send_cmd:
             if send_cmd is None:
                 return False
-            if clear_all:
-                send_cmd("Network.clearBrowserCookies", None)
-                return True
             any_cleared = False
             for cookie in cleared_cookies:
                 try:
@@ -1172,6 +1200,7 @@ def _cdp_fetch_page(
 
     next_id = 1
     seen_load_event = False
+    blocked_nav_error: str | None = None
     target_id: str | None = None
     session_id: str | None = None
 
@@ -1184,13 +1213,75 @@ def _cdp_fetch_page(
             max_size=8 * 1024 * 1024,
         ) as ws:
 
+            def send_fire_and_forget(
+                method: str,
+                params: dict[str, Any] | None = None,
+                *,
+                cmd_session_id: str | None = None,
+            ) -> None:
+                nonlocal next_id
+                call_id = next_id
+                next_id += 1
+                frame: dict[str, Any] = {"id": call_id, "method": method}
+                if params is not None:
+                    frame["params"] = params
+                if cmd_session_id:
+                    frame["sessionId"] = cmd_session_id
+                ws.send(json.dumps(frame))
+
+            def handle_incoming_event(msg: dict[str, Any]) -> None:
+                nonlocal seen_load_event, blocked_nav_error
+                if session_id and msg.get("sessionId") not in {None, session_id}:
+                    return
+                method = msg.get("method")
+                if method in {"Page.loadEventFired", "Page.frameStoppedLoading"}:
+                    if not session_id or msg.get("sessionId") == session_id:
+                        seen_load_event = True
+                    return
+                if method != "Fetch.requestPaused" or not session_id:
+                    return
+                params = msg.get("params")
+                if not isinstance(params, dict):
+                    return
+                req_id = str(params.get("requestId") or "").strip()
+                if not req_id:
+                    return
+                req_obj = params.get("request")
+                req_url = str(req_obj.get("url") or "").strip() if isinstance(req_obj, dict) else ""
+                resource_type = str(params.get("resourceType") or "").strip()
+                allowed, detail = _validate_cdp_request_url(req_url, resource_type=resource_type)
+                if allowed:
+                    send_fire_and_forget(
+                        "Fetch.continueRequest",
+                        {"requestId": req_id},
+                        cmd_session_id=session_id,
+                    )
+                    return
+                send_fire_and_forget(
+                    "Fetch.failRequest",
+                    {"requestId": req_id, "errorReason": "BlockedByClient"},
+                    cmd_session_id=session_id,
+                )
+                logger.warning(
+                    "Blocked CDP request to %s (%s, resourceType=%s)",
+                    redact_url_secrets(req_url),
+                    detail,
+                    resource_type or "unknown",
+                )
+                if resource_type.lower() in {"", "document"} and blocked_nav_error is None:
+                    blocked_nav_error = f"blocked_redirect_target: {detail}"
+                    try:
+                        send_fire_and_forget("Page.stopLoading", cmd_session_id=session_id)
+                    except Exception as stop_exc:
+                        logger.debug("Ignoring CDP Page.stopLoading error: %s", stop_exc)
+
             def send_cmd(
                 method: str,
                 params: dict[str, Any] | None = None,
                 *,
                 cmd_session_id: str | None = None,
             ) -> dict[str, Any]:
-                nonlocal next_id, seen_load_event
+                nonlocal next_id
                 call_id = next_id
                 next_id += 1
                 frame: dict[str, Any] = {"id": call_id, "method": method}
@@ -1205,9 +1296,7 @@ def _cdp_fetch_page(
                     msg = json.loads(msg_text)
                     if not isinstance(msg, dict):
                         continue
-                    if msg.get("method") == "Page.loadEventFired":
-                        if not cmd_session_id or msg.get("sessionId") == cmd_session_id:
-                            seen_load_event = True
+                    handle_incoming_event(msg)
                     if msg.get("id") == call_id:
                         if "error" in msg:
                             err_obj = msg["error"]
@@ -1219,6 +1308,18 @@ def _cdp_fetch_page(
                             raise RuntimeError(f"CDP {method} failed: {err_msg}")
                         result = msg.get("result")
                         return result if isinstance(result, dict) else {}
+
+            def blocked_result(err: str) -> BrowserFetchResult:
+                return BrowserFetchResult(
+                    ok=False,
+                    via=via,
+                    url=normalized_url,
+                    final_url="",
+                    title="",
+                    text="",
+                    links=[],
+                    error=err,
+                )
 
             try:
                 created = send_cmd("Target.createTarget", {"url": "about:blank"})
@@ -1246,36 +1347,46 @@ def _cdp_fetch_page(
 
                 send_cmd("Page.enable", cmd_session_id=session_id)
                 send_cmd("Runtime.enable", cmd_session_id=session_id)
-                matching_cookies = get_cookie_vault().cookies_for_url(normalized_url)
-                if matching_cookies:
-                    send_cmd("Network.enable", cmd_session_id=session_id)
-                    cdp_cookies = [cookie.to_cdp_param() for cookie in matching_cookies]
-                    try:
-                        send_cmd(
-                            "Network.setCookies",
-                            {"cookies": cdp_cookies},
-                            cmd_session_id=session_id,
-                        )
-                    except Exception:
-                        for single_cookie in cdp_cookies:
-                            try:
-                                send_cmd(
-                                    "Network.setCookies",
-                                    {"cookies": [single_cookie]},
-                                    cmd_session_id=session_id,
-                                )
-                            except Exception as cookie_exc:
-                                logger.debug(
-                                    "Skipping rejected CDP cookie %s: %s",
-                                    single_cookie.get("name", ""),
-                                    redact_sensitive_text(str(cookie_exc)),
-                                )
+                # Request-stage enforcement: intercept EVERY navigation, redirect hop,
+                # and subresource BEFORE Chromium sends packets on the wire.
+                send_cmd(
+                    "Fetch.enable",
+                    {"patterns": [{"urlPattern": "*", "requestStage": "Request"}]},
+                    cmd_session_id=session_id,
+                )
+                if via == "headless_chrome":
+                    matching_cookies = get_cookie_vault().cookies_for_url(normalized_url)
+                    if matching_cookies:
+                        send_cmd("Network.enable", cmd_session_id=session_id)
+                        cdp_cookies = [cookie.to_cdp_param() for cookie in matching_cookies]
+                        try:
+                            send_cmd(
+                                "Network.setCookies",
+                                {"cookies": cdp_cookies},
+                                cmd_session_id=session_id,
+                            )
+                        except Exception:
+                            for single_cookie in cdp_cookies:
+                                try:
+                                    send_cmd(
+                                        "Network.setCookies",
+                                        {"cookies": [single_cookie]},
+                                        cmd_session_id=session_id,
+                                    )
+                                except Exception as cookie_exc:
+                                    logger.debug(
+                                        "Skipping rejected CDP cookie %s: %s",
+                                        single_cookie.get("name", ""),
+                                        redact_sensitive_text(str(cookie_exc)),
+                                    )
                 seen_load_event = False
                 nav_res = send_cmd(
                     "Page.navigate",
                     {"url": normalized_url},
                     cmd_session_id=session_id,
                 )
+                if blocked_nav_error is not None:
+                    return blocked_result(blocked_nav_error)
                 nav_error = redact_sensitive_text(str(nav_res.get("errorText") or "").strip())
                 if nav_error:
                     return BrowserFetchResult(
@@ -1285,9 +1396,9 @@ def _cdp_fetch_page(
                         error=nav_error,
                     )
 
-                # Wait for Page.loadEventFired with bounded deadline.
+                # Wait for Page.loadEventFired while pumping request-stage Fetch interceptions.
                 load_deadline = min(deadline - 1.5, time.monotonic() + max(1.5, timeout_seconds - 2.0))
-                while not seen_load_event and time.monotonic() < load_deadline:
+                while not seen_load_event and blocked_nav_error is None and time.monotonic() < load_deadline:
                     wait_slice = max(0.05, min(0.5, load_deadline - time.monotonic()))
                     try:
                         raw_msg = ws.recv(timeout=wait_slice)
@@ -1298,17 +1409,36 @@ def _cdp_fetch_page(
                         msg = json.loads(msg_text)
                     except ValueError:
                         continue
-                    if (
-                        isinstance(msg, dict)
-                        and msg.get("sessionId") == session_id
-                        and msg.get("method") in {"Page.loadEventFired", "Page.frameStoppedLoading"}
-                    ):
-                        seen_load_event = True
+                    if isinstance(msg, dict):
+                        handle_incoming_event(msg)
 
-                # Brief DOM settle for client-rendered content without bypassing any gate.
-                settle_sleep = min(0.35, max(0.0, deadline - time.monotonic() - 1.0))
-                if settle_sleep > 0:
-                    time.sleep(settle_sleep)
+                if blocked_nav_error is not None:
+                    return blocked_result(blocked_nav_error)
+
+                # Brief DOM settle while continuing to intercept/validate client-side requests.
+                settle_duration = min(0.35, max(0.0, deadline - time.monotonic() - 1.0))
+                if settle_duration > 0:
+                    settle_deadline = time.monotonic() + settle_duration
+                    while blocked_nav_error is None and time.monotonic() < settle_deadline:
+                        wait_slice = max(0.02, min(0.1, settle_deadline - time.monotonic()))
+                        try:
+                            raw_msg = ws.recv(timeout=wait_slice)
+                        except TimeoutError:
+                            continue
+                        msg_text = (
+                            raw_msg.decode("utf-8", errors="replace")
+                            if isinstance(raw_msg, bytes)
+                            else str(raw_msg)
+                        )
+                        try:
+                            msg = json.loads(msg_text)
+                        except ValueError:
+                            continue
+                        if isinstance(msg, dict):
+                            handle_incoming_event(msg)
+
+                if blocked_nav_error is not None:
+                    return blocked_result(blocked_nav_error)
 
                 evaluated = send_cmd(
                     "Runtime.evaluate",
@@ -1319,6 +1449,8 @@ def _cdp_fetch_page(
                     },
                     cmd_session_id=session_id,
                 )
+                if blocked_nav_error is not None:
+                    return blocked_result(blocked_nav_error)
                 result_obj = evaluated.get("result")
                 value = result_obj.get("value") if isinstance(result_obj, dict) else None
                 if not isinstance(value, dict):
@@ -1436,7 +1568,7 @@ def _fetch_via_channels(
         if (
             relay_result.ok
             or relay_result.auth_gate
-            or relay_result.error.startswith("blocked_redirect_target")
+            or relay_result.error.startswith(("blocked_redirect_target", "blocked_address"))
         ):
             return relay_result
 
@@ -1451,7 +1583,7 @@ def _fetch_via_channels(
         if (
             cdp_result.ok
             or cdp_result.auth_gate
-            or cdp_result.error.startswith("blocked_redirect_target")
+            or cdp_result.error.startswith(("blocked_redirect_target", "blocked_address"))
         ):
             return cdp_result
 

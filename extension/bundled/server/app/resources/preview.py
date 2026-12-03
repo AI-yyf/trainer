@@ -30,14 +30,41 @@ from pathlib import Path
 from typing import Any
 
 from .canonical import (
+    MAX_ZIP_MEMBER_BYTES,
     extract_pdf_literal_text,
     extract_pdf_stream_texts,
     format_markdown_table,
     optional_import,
     read_epub_package,
+    read_zip_member_bounded,
 )
+from .pdf_worker import PdfWorkerError, call_pdf_worker
 
 logger = logging.getLogger(__name__)
+
+MAX_PREVIEW_COLUMNS = 256
+MAX_PREVIEW_ODF_ROWS = 512
+MAX_PREVIEW_ARCHIVE_MEMBER_BYTES = MAX_ZIP_MEMBER_BYTES
+
+
+class _BoundedBinaryStream:
+    """Wrap a binary stream so XML iterparse cannot inflate a ZIP bomb into RAM."""
+
+    def __init__(self, stream: Any, *, max_bytes: int = MAX_PREVIEW_ARCHIVE_MEMBER_BYTES) -> None:
+        self._stream = stream
+        self._max_bytes = max(1, int(max_bytes))
+        self._total = 0
+
+    def read(self, size: int = -1) -> bytes:
+        remaining = self._max_bytes - self._total
+        if remaining < 0:
+            raise ValueError(f"Stream exceeded {self._max_bytes}-byte limit.")
+        req = remaining + 1 if size is None or size < 0 else min(size, remaining + 1)
+        data = self._stream.read(req)
+        self._total += len(data)
+        if self._total > self._max_bytes:
+            raise ValueError(f"Stream exceeded {self._max_bytes}-byte limit.")
+        return data
 
 
 class PreviewTier(StrEnum):
@@ -438,22 +465,21 @@ def _convert_with_markitdown(file_path: str) -> str | None:
 def _convert_pdf_to_markdown(file_path: str) -> str | None:
     if Path(file_path).suffix.lower() != ".pdf":
         return None
-    fitz = optional_import("fitz")
-    if fitz is not None:
-        try:
-            document = fitz.open(file_path)
-            try:
-                page_texts: list[str] = []
-                for page_index in range(document.page_count):
-                    raw_text = document.load_page(page_index).get_text("text")
-                    if isinstance(raw_text, str) and raw_text.strip():
-                        page_texts.append(f"# Page {page_index + 1}\n\n{raw_text.strip()}")
-                if page_texts:
-                    return "\n\n".join(page_texts)
-            finally:
-                document.close()
-        except Exception as exc:
-            logger.debug("PyMuPDF preview failed for %s: %s", file_path, exc)
+    try:
+        result, _binary = call_pdf_worker("extract_plain_pages", {"path": str(file_path)})
+        raw_pages = result.get("pages")
+        if isinstance(raw_pages, list):
+            page_texts = [
+                f"# Page {page_index + 1}\n\n{str(raw_text).strip()}"
+                for page_index, raw_text in enumerate(raw_pages)
+                if isinstance(raw_text, str) and raw_text.strip()
+            ]
+            if page_texts:
+                return "\n\n".join(page_texts)
+    except PdfWorkerError as exc:
+        logger.debug("PDF worker preview extraction failed for %s: %s", file_path, exc)
+    except Exception as exc:
+        logger.debug("PDF preview worker call failed for %s: %s", file_path, exc)
     return _convert_pdf_bytes_to_markdown(file_path)
 
 
@@ -506,7 +532,11 @@ def _convert_openxml_to_markdown(file_path: str) -> str | None:
         return markdown
     try:
         with zipfile.ZipFile(file_path) as archive:
-            paragraphs = _openxml_xml_paragraphs(archive.read("word/document.xml"))
+            paragraphs = _openxml_xml_paragraphs(
+                read_zip_member_bounded(
+                    archive, "word/document.xml", max_bytes=MAX_PREVIEW_ARCHIVE_MEMBER_BYTES
+                )
+            )
             return "\n\n".join(paragraphs) if paragraphs else None
     except Exception as exc:
         logger.debug("OpenXML fallback failed for %s: %s", file_path, exc)
@@ -649,7 +679,9 @@ def _epub_preview_data(file_path: str) -> dict[str, Any]:
             for index, (idref, chapter_path, media_type) in enumerate(package.chapter_entries()[:8], start=1):
                 href = package.manifest[idref][0]
                 try:
-                    chapter_content = archive.read(chapter_path).decode("utf-8", errors="ignore")
+                    chapter_content = read_zip_member_bounded(
+                        archive, chapter_path, max_bytes=MAX_PREVIEW_ARCHIVE_MEMBER_BYTES
+                    ).decode("utf-8", errors="ignore")
                 except Exception as exc:
                     logger.debug("EPUB chapter %s missing: %s", chapter_path, exc)
                     continue
@@ -701,7 +733,11 @@ def _epub_preview_data(file_path: str) -> dict[str, Any]:
 def _odf_content_root(file_path: str) -> ET.Element | None:
     try:
         with zipfile.ZipFile(file_path) as archive:
-            return ET.fromstring(archive.read("content.xml"))
+            return ET.fromstring(
+                read_zip_member_bounded(
+                    archive, "content.xml", max_bytes=MAX_PREVIEW_ARCHIVE_MEMBER_BYTES
+                )
+            )
     except Exception as exc:
         logger.debug("ODF read failed for %s: %s", file_path, exc)
         return None
@@ -743,15 +779,37 @@ def _odf_spreadsheet_preview(root: ET.Element, title: str) -> tuple[str | None, 
     for table in (el for el in root.iter() if _xml_local_name(el.tag) == "table"):
         sheet_name = _odf_attr_value(table, "name") or title
         rows: list[list[str]] = []
+        rows_truncated = False
+        columns_truncated = False
         for row in table:
             if _xml_local_name(row.tag) != "table-row":
                 continue
+            if len(rows) >= MAX_PREVIEW_ODF_ROWS:
+                rows_truncated = True
+                break
             cells: list[str] = []
             for cell in row:
                 if _xml_local_name(cell.tag) not in {"table-cell", "covered-table-cell"}:
                     continue
+                remaining_cols = MAX_PREVIEW_COLUMNS - len(cells)
+                if remaining_cols <= 0:
+                    if _normalize_preview_text("".join(cell.itertext())):
+                        columns_truncated = True
+                    break
                 repeat_count = max(1, _odf_int_attr(cell, "number-columns-repeated"))
-                cells.extend([_normalize_preview_text("".join(cell.itertext()))] * repeat_count)
+                cell_text = _normalize_preview_text("".join(cell.itertext()))
+                if repeat_count > remaining_cols:
+                    if cell_text:
+                        columns_truncated = True
+                        cells.extend([cell_text] * remaining_cols)
+                    break
+                if not cell_text and repeat_count > 64:
+                    # Defer giant trailing blank runs without OOM; keep bounded padding only if followed by data.
+                    cells.extend([""] * min(repeat_count, remaining_cols))
+                else:
+                    cells.extend([cell_text] * repeat_count)
+            while cells and not cells[-1]:
+                cells.pop()
             if cells:
                 rows.append(cells)
         if not rows:
@@ -766,9 +824,12 @@ def _odf_spreadsheet_preview(root: ET.Element, title: str) -> tuple[str | None, 
             "rows": data_rows,
             "headers": headers,
             "rowCount": max(0, len(rows) - 1),
-            "columnCount": max(len(headers), max((len(row) for row in rows), default=0)),
+            "columnCount": min(
+                MAX_PREVIEW_COLUMNS,
+                max(len(headers), max((len(row) for row in rows), default=0)),
+            ),
             "sampleRows": data_rows,
-            "truncated": len(rows) - 1 > len(data_rows),
+            "truncated": rows_truncated or columns_truncated or len(rows) - 1 > len(data_rows),
         }
     return None, {}
 
@@ -1359,7 +1420,11 @@ def _structured_openxml_document_preview(file_path: str) -> dict[str, Any]:
         return {}
     try:
         with zipfile.ZipFile(path) as archive:
-            paragraphs = _openxml_xml_paragraphs(archive.read("word/document.xml"))
+            paragraphs = _openxml_xml_paragraphs(
+                read_zip_member_bounded(
+                    archive, "word/document.xml", max_bytes=MAX_PREVIEW_ARCHIVE_MEMBER_BYTES
+                )
+            )
     except Exception as exc:
         logger.debug("OpenXML doc preview failed for %s: %s", file_path, exc)
         return {}
@@ -1388,16 +1453,13 @@ def _structured_pdf_preview(file_path: str, content: str | None, *, max_bytes: i
     if truncated:
         content = content[:max_bytes].rstrip()
     page_count: int | None = None
-    fitz = optional_import("fitz")
-    if fitz is not None:
-        try:
-            document = fitz.open(file_path)
-            try:
-                page_count = len(document)
-            finally:
-                document.close()
-        except Exception as exc:
-            logger.debug("PyMuPDF page count failed for %s: %s", file_path, exc)
+    try:
+        info_result, _binary = call_pdf_worker("viewer_info", {"path": str(file_path)})
+        raw_count = info_result.get("page_count")
+        if isinstance(raw_count, int) and raw_count >= 0:
+            page_count = raw_count
+    except Exception as exc:
+        logger.debug("PDF worker page count failed for %s: %s", file_path, exc)
     if page_count is None:
         try:
             matches = re.findall(rb"/Type\s*/Page\b", path.read_bytes())
@@ -1460,7 +1522,11 @@ def _openxml_presentation_preview(file_path: str) -> tuple[str | None, dict[str,
             outline_lines = [f"# {path.name}"]
             slide_summaries: list[dict[str, Any]] = []
             for index, slide_path in enumerate(slide_paths[:8], start=1):
-                paragraphs = _openxml_xml_paragraphs(archive.read(slide_path))
+                paragraphs = _openxml_xml_paragraphs(
+                    read_zip_member_bounded(
+                        archive, slide_path, max_bytes=MAX_PREVIEW_ARCHIVE_MEMBER_BYTES
+                    )
+                )
                 if not paragraphs:
                     continue
                 outline_lines.append(f"## Slide {index}")
@@ -1493,6 +1559,8 @@ def _openxml_presentation_preview(file_path: str) -> tuple[str | None, dict[str,
 
 def _xlsx_preview_summary(file_path: str) -> tuple[str | None, dict[str, Any]]:
     zip_markdown, zip_structured = _xlsx_zip_summary(file_path)
+    if zip_structured.get("truncated"):
+        return zip_markdown, zip_structured
     markitdown_result = _convert_with_markitdown(file_path)
     if markitdown_result:
         if zip_structured:
@@ -1513,9 +1581,14 @@ def _xlsx_zip_summary(file_path: str) -> tuple[str | None, dict[str, Any]]:
             sections: list[str] = []
             structured_sheets: list[dict[str, Any]] = []
             for sheet_name, sheet_path in sheet_entries:
+                cols_truncated_flag: list[bool] = []
                 row_count, max_column, sample_row_maps, needed = _xlsx_collect_sheet_preview(
-                    archive, sheet_path, max_preview_rows=STRUCTURED_XLSX_PREVIEW_ROWS
+                    archive,
+                    sheet_path,
+                    max_preview_rows=STRUCTURED_XLSX_PREVIEW_ROWS,
+                    truncated_out=cols_truncated_flag,
                 )
+                cols_truncated = bool(cols_truncated_flag)
                 if row_count == 0 or not sample_row_maps:
                     continue
                 shared = _xlsx_load_shared_strings(archive, needed)
@@ -1533,9 +1606,9 @@ def _xlsx_zip_summary(file_path: str) -> tuple[str | None, dict[str, Any]]:
                         "rows": data_rows,
                         "headers": headers,
                         "rowCount": max(0, row_count - 1),
-                        "columnCount": max(max_column, len(headers)),
+                        "columnCount": min(MAX_PREVIEW_COLUMNS, max(max_column, len(headers))),
                         "sampleRows": data_rows,
-                        "truncated": row_count - 1 > len(data_rows),
+                        "truncated": cols_truncated or row_count - 1 > len(data_rows),
                     }
                 )
     except Exception as exc:
@@ -1569,8 +1642,16 @@ def _odf_preview_summary(file_path: str) -> tuple[str | None, dict[str, Any]]:
 
 def _xlsx_all_sheets(archive: zipfile.ZipFile) -> list[tuple[str, str]]:
     try:
-        workbook_root = ET.fromstring(archive.read("xl/workbook.xml"))
-        rels_root = ET.fromstring(archive.read("xl/_rels/workbook.xml.rels"))
+        workbook_root = ET.fromstring(
+            read_zip_member_bounded(
+                archive, "xl/workbook.xml", max_bytes=MAX_PREVIEW_ARCHIVE_MEMBER_BYTES
+            )
+        )
+        rels_root = ET.fromstring(
+            read_zip_member_bounded(
+                archive, "xl/_rels/workbook.xml.rels", max_bytes=MAX_PREVIEW_ARCHIVE_MEMBER_BYTES
+            )
+        )
     except Exception:
         return []
     rel_ns = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}"
@@ -1600,6 +1681,7 @@ def _xlsx_collect_sheet_preview(
     sheet_path: str,
     *,
     max_preview_rows: int,
+    truncated_out: list[bool] | None = None,
 ) -> tuple[int, int, list[dict[int, tuple[str, str | int]]], set[int]]:
     sample_row_maps: list[dict[int, tuple[str, str | int]]] = []
     needed_shared: set[int] = set()
@@ -1608,8 +1690,11 @@ def _xlsx_collect_sheet_preview(
     sample_limit = max_preview_rows + 1
     scan_limit = sample_limit + 1
     try:
-        with archive.open(sheet_path) as handle:
-            for _event, elem in ET.iterparse(handle, events=("end",)):
+        with archive.open(sheet_path) as raw_handle:
+            bounded_handle = _BoundedBinaryStream(
+                raw_handle, max_bytes=MAX_PREVIEW_ARCHIVE_MEMBER_BYTES
+            )
+            for _event, elem in ET.iterparse(bounded_handle, events=("end",)):
                 if _xml_local_name(elem.tag) != "row":
                     continue
                 row_count += 1
@@ -1619,6 +1704,10 @@ def _xlsx_collect_sheet_preview(
                         continue
                     column_index = _xlsx_column_index(str(cell.attrib.get("r") or ""))
                     if column_index <= 0:
+                        continue
+                    if column_index > MAX_PREVIEW_COLUMNS:
+                        if truncated_out is not None and not truncated_out:
+                            truncated_out.append(True)
                         continue
                     max_column = max(max_column, column_index)
                     kind, value = _xlsx_cell_value(cell)
@@ -1642,10 +1731,13 @@ def _xlsx_load_shared_strings(archive: zipfile.ZipFile, needed_indices: set[int]
     if not needed_indices:
         return {}
     try:
-        with archive.open("xl/sharedStrings.xml") as handle:
+        with archive.open("xl/sharedStrings.xml") as raw_handle:
+            bounded_handle = _BoundedBinaryStream(
+                raw_handle, max_bytes=MAX_PREVIEW_ARCHIVE_MEMBER_BYTES
+            )
             result: dict[int, str] = {}
             current_index = -1
-            for _event, elem in ET.iterparse(handle, events=("end",)):
+            for _event, elem in ET.iterparse(bounded_handle, events=("end",)):
                 if _xml_local_name(elem.tag) != "si":
                     continue
                 current_index += 1
@@ -1665,7 +1757,7 @@ def _xlsx_resolve_preview_rows(
     *,
     column_count: int,
 ) -> list[list[str]]:
-    width = max(0, column_count)
+    width = min(max(0, column_count), MAX_PREVIEW_COLUMNS)
     resolved: list[list[str]] = []
     for row_map in sample_row_maps:
         row = [""] * width
@@ -1700,7 +1792,12 @@ def _xlsx_column_index(cell_ref: str) -> int:
     for character in cell_ref:
         if not character.isalpha():
             break
-        index = index * 26 + (ord(character.upper()) - ord("A") + 1)
+        code = ord(character.upper()) - ord("A") + 1
+        if code < 1 or code > 26:
+            return 0
+        index = index * 26 + code
+        if index > MAX_PREVIEW_COLUMNS:
+            return MAX_PREVIEW_COLUMNS + 1
     return index
 
 

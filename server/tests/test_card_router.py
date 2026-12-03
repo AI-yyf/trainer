@@ -39,7 +39,7 @@ def _card(**overrides: object) -> TrainingCardCandidateSnapshot:
     defaults.update(overrides)
     # Filter out None values so model defaults are preserved for optional str fields
     defaults = {k: v for k, v in defaults.items() if v is not None}
-    return TrainingCardCandidateSnapshot(**defaults)  # type: ignore[arg-type]
+    return TrainingCardCandidateSnapshot.model_validate(defaults)
 
 
 def _learner(**overrides: object) -> dict:

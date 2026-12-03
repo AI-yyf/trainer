@@ -18,6 +18,13 @@ from .canonical_store import (
     managed_workspace_root,
 )
 from .governance import local_source_path
+from .pdf_worker import (
+    PdfWorkerError,
+    call_pdf_worker,
+)
+from .pdf_worker import (
+    compute_safe_render_scale as compute_safe_render_scale,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -27,12 +34,14 @@ _MAX_RENDER_SCALE = 4.0
 _MAX_RENDER_PIXELS_SIDE = 4096
 _MAX_SEARCH_MATCHES = 50
 _MAX_PDF_TEXT_CACHE_DOCS = 8
+_MAX_PDF_TEXT_CACHE_BYTES = 16 * 1024 * 1024
 
 _PDF_TEXT_CACHE_LOCK = threading.Lock()
 _PDF_TEXT_CACHE: OrderedDict[
     tuple[str, int, int],
-    tuple[tuple[float, float, str], ...],
+    tuple[tuple[tuple[float, float, str], ...], int],
 ] = OrderedDict()
+_PDF_TEXT_CACHE_TOTAL_BYTES = 0
 
 
 class PdfViewerError(Exception):
@@ -57,16 +66,30 @@ class ResolvedPdfTarget:
     markdown_path: str | None = None
 
 
-def _import_pymupdf() -> Any:
+def _estimate_pdf_text_snapshot_bytes(
+    snapshot: tuple[tuple[float, float, str], ...],
+) -> int:
+    return sum(len(page_text.encode("utf-8")) + 64 for _w, _h, page_text in snapshot)
+
+
+def clear_pdf_text_cache() -> None:
+    """Clear the bounded PDF search text cache and reset its byte counter."""
+    global _PDF_TEXT_CACHE_TOTAL_BYTES
+    with _PDF_TEXT_CACHE_LOCK:
+        _PDF_TEXT_CACHE.clear()
+        _PDF_TEXT_CACHE_TOTAL_BYTES = 0
+
+
+def _call_viewer_worker(
+    op: str,
+    params: dict[str, Any],
+    *,
+    timeout_seconds: float = 30.0,
+) -> tuple[dict[str, Any], bytes]:
     try:
-        import pymupdf
-    except ImportError as exc:
-        raise PdfViewerError(
-            503,
-            "pymupdf_unavailable",
-            "PyMuPDF is not available in this Python environment.",
-        ) from exc
-    return pymupdf
+        return call_pdf_worker(op, params, timeout_seconds=timeout_seconds)
+    except PdfWorkerError as exc:
+        raise PdfViewerError(exc.status_code, exc.code, exc.detail) from exc
 
 
 def _has_traversal_segment(raw_path: str) -> bool:
@@ -312,18 +335,9 @@ def resolve_authorized_pdf(
     )
 
 
-def _ensure_readable_pdf(document: Any) -> None:
-    if bool(getattr(document, "needs_pass", False)):
-        raise PdfViewerError(
-            422,
-            "pdf_encrypted",
-            "This PDF is password-protected and cannot be previewed.",
-        )
-
-
 def _cached_pdf_pages(target: ResolvedPdfTarget) -> tuple[tuple[float, float, str], ...]:
     """Return cached ``(width_pt, height_pt, normalized_text)`` per page for ``target``."""
-    pymupdf = _import_pymupdf()
+    global _PDF_TEXT_CACHE_TOTAL_BYTES
     try:
         stat = target.pdf_path.stat()
     except OSError as exc:
@@ -334,59 +348,46 @@ def _cached_pdf_pages(target: ResolvedPdfTarget) -> tuple[tuple[float, float, st
         cached = _PDF_TEXT_CACHE.get(cache_key)
         if cached is not None:
             _PDF_TEXT_CACHE.move_to_end(cache_key)
-            return cached
+            return cached[0]
 
-    try:
-        with pymupdf.open(target.pdf_path) as document:
-            _ensure_readable_pdf(document)
-            pages: list[tuple[float, float, str]] = []
-            for idx in range(int(document.page_count)):
-                page_obj = document.load_page(idx)
-                rect = page_obj.rect
-                page_text = " ".join(str(page_obj.get_text("text") or "").split())
-                pages.append((round(float(rect.width), 2), round(float(rect.height), 2), page_text))
-            snapshot = tuple(pages)
-    except PdfViewerError:
-        raise
-    except Exception as exc:
-        raise PdfViewerError(422, "pdf_search_failed", f"Could not search PDF: {exc}") from exc
+    result, _binary = _call_viewer_worker(
+        "viewer_extract_all_pages_text",
+        {"path": str(target.pdf_path)},
+    )
+    raw_pages = result.get("pages")
+    pages: list[tuple[float, float, str]] = []
+    if isinstance(raw_pages, list):
+        for entry in raw_pages:
+            if isinstance(entry, (list, tuple)) and len(entry) >= 3:
+                pages.append((float(entry[0]), float(entry[1]), str(entry[2])))
+    snapshot = tuple(pages)
+    entry_bytes = _estimate_pdf_text_snapshot_bytes(snapshot)
 
-    with _PDF_TEXT_CACHE_LOCK:
-        _PDF_TEXT_CACHE[cache_key] = snapshot
-        _PDF_TEXT_CACHE.move_to_end(cache_key)
-        while len(_PDF_TEXT_CACHE) > _MAX_PDF_TEXT_CACHE_DOCS:
-            _PDF_TEXT_CACHE.popitem(last=False)
+    # Bound cache by BOTH total byte budget and entry count.
+    if entry_bytes <= _MAX_PDF_TEXT_CACHE_BYTES:
+        with _PDF_TEXT_CACHE_LOCK:
+            previous = _PDF_TEXT_CACHE.pop(cache_key, None)
+            if previous is not None:
+                _PDF_TEXT_CACHE_TOTAL_BYTES = max(0, _PDF_TEXT_CACHE_TOTAL_BYTES - previous[1])
+            _PDF_TEXT_CACHE[cache_key] = (snapshot, entry_bytes)
+            _PDF_TEXT_CACHE.move_to_end(cache_key)
+            _PDF_TEXT_CACHE_TOTAL_BYTES += entry_bytes
+            while (
+                len(_PDF_TEXT_CACHE) > _MAX_PDF_TEXT_CACHE_DOCS
+                or _PDF_TEXT_CACHE_TOTAL_BYTES > _MAX_PDF_TEXT_CACHE_BYTES
+            ):
+                _evicted_key, (_evicted_snap, evicted_bytes) = _PDF_TEXT_CACHE.popitem(last=False)
+                _PDF_TEXT_CACHE_TOTAL_BYTES = max(0, _PDF_TEXT_CACHE_TOTAL_BYTES - evicted_bytes)
     return snapshot
 
 
 def read_pdf_info(target: ResolvedPdfTarget) -> dict[str, Any]:
-    """Read page count, title, and normalized outline via PyMuPDF."""
-    pymupdf = _import_pymupdf()
-    try:
-        with pymupdf.open(target.pdf_path) as document:
-            _ensure_readable_pdf(document)
-            page_count = int(document.page_count)
-            metadata = document.metadata or {}
-            doc_title = str(metadata.get("title") or "").strip()
-            title = (target.title_override or "").strip() or doc_title or target.pdf_path.name
-            outline: list[dict[str, Any]] = []
-            for entry in document.get_toc(simple=True) or []:
-                if not isinstance(entry, (list, tuple)) or len(entry) < 3:
-                    continue
-                level_raw, raw_title, raw_page = entry[0], entry[1], entry[2]
-                entry_title = str(raw_title or "").strip()
-                try:
-                    page_num = int(raw_page)
-                    level = int(level_raw)
-                except (TypeError, ValueError):
-                    continue
-                if entry_title and 1 <= page_num <= page_count:
-                    outline.append({"title": entry_title, "page": page_num, "level": max(1, level)})
-    except PdfViewerError:
-        raise
-    except Exception as exc:
-        raise PdfViewerError(422, "pdf_open_failed", f"Could not read PDF: {exc}") from exc
-
+    """Read page count, title, and normalized outline via the isolated PyMuPDF worker."""
+    result, _binary = _call_viewer_worker("viewer_info", {"path": str(target.pdf_path)})
+    page_count = int(result.get("page_count") or 0)
+    doc_title = str(result.get("doc_title") or "").strip()
+    title = (target.title_override or "").strip() or doc_title or target.pdf_path.name
+    outline = result.get("outline") if isinstance(result.get("outline"), list) else []
     return {
         "ok": True,
         "title": title,
@@ -406,35 +407,20 @@ def render_pdf_page_png_with_dimensions(
     scale: float = 1.5,
 ) -> tuple[bytes, float, float]:
     """Render one 1-indexed PDF page to PNG bytes alongside unscaled ``(width_pt, height_pt)``."""
-    pymupdf = _import_pymupdf()
     numeric_scale = float(scale)
     if not math.isfinite(numeric_scale):
         numeric_scale = 1.5
     clamped_scale = max(_MIN_RENDER_SCALE, min(numeric_scale, _MAX_RENDER_SCALE))
-    try:
-        with pymupdf.open(target.pdf_path) as document:
-            _ensure_readable_pdf(document)
-            page_count = int(document.page_count)
-            if page < 1 or page > page_count:
-                raise PdfViewerError(
-                    400,
-                    "invalid_page",
-                    f"Page must be between 1 and {page_count}.",
-                )
-            page_obj = document.load_page(page - 1)
-            rect = page_obj.rect
-            width_pt = round(float(rect.width), 2)
-            height_pt = round(float(rect.height), 2)
-            longest_side_pt = max(width_pt, height_pt, 1.0)
-            effective_scale = min(clamped_scale, _MAX_RENDER_PIXELS_SIDE / longest_side_pt)
-            effective_scale = max(0.1, effective_scale)
-            matrix = pymupdf.Matrix(effective_scale, effective_scale)
-            pixmap = page_obj.get_pixmap(matrix=matrix, alpha=False)
-            return cast(bytes, pixmap.tobytes("png")), width_pt, height_pt
-    except PdfViewerError:
-        raise
-    except Exception as exc:
-        raise PdfViewerError(422, "pdf_render_failed", f"Could not render PDF page: {exc}") from exc
+    result, png_bytes = _call_viewer_worker(
+        "viewer_render_page",
+        {
+            "path": str(target.pdf_path),
+            "page": int(page),
+            "scale": clamped_scale,
+            "max_pixels_side": _MAX_RENDER_PIXELS_SIDE,
+        },
+    )
+    return png_bytes, float(result.get("width_pt") or 0.0), float(result.get("height_pt") or 0.0)
 
 
 def render_pdf_page_png(target: ResolvedPdfTarget, *, page: int, scale: float = 1.5) -> bytes:
@@ -449,62 +435,19 @@ def render_pdf_page_png(target: ResolvedPdfTarget, *, page: int, scale: float = 
 
 def extract_pdf_page_text(target: ResolvedPdfTarget, *, page: int) -> dict[str, Any]:
     """Extract ordered text blocks and bounding boxes for one 1-indexed PDF page."""
-    pymupdf = _import_pymupdf()
-    try:
-        with pymupdf.open(target.pdf_path) as document:
-            _ensure_readable_pdf(document)
-            page_count = int(document.page_count)
-            if page < 1 or page > page_count:
-                raise PdfViewerError(
-                    400,
-                    "invalid_page",
-                    f"Page must be between 1 and {page_count}.",
-                )
-            page_obj = document.load_page(page - 1)
-            rect = page_obj.rect
-            raw_blocks = page_obj.get_text("blocks") or []
-            parsed_blocks: list[tuple[float, float, dict[str, Any]]] = []
-            for block in raw_blocks:
-                if not isinstance(block, (list, tuple)) or len(block) < 7:
-                    continue
-                x0, y0, x1, y1, raw_text, _block_no, block_type = block[:7]
-                if int(block_type) != 0:
-                    continue
-                cleaned = str(raw_text or "").strip()
-                if not cleaned:
-                    continue
-                parsed_blocks.append(
-                    (
-                        float(y0),
-                        float(x0),
-                        {
-                            "text": cleaned,
-                            "bbox": [
-                                round(float(x0), 2),
-                                round(float(y0), 2),
-                                round(float(x1), 2),
-                                round(float(y1), 2),
-                            ],
-                        },
-                    )
-                )
-            parsed_blocks.sort(key=lambda item: (round(item[0], 1), round(item[1], 1)))
-            blocks = [item[2] for item in parsed_blocks]
-            full_text = "\n\n".join(str(item["text"]) for item in blocks).strip()
-            if not full_text:
-                full_text = str(page_obj.get_text("text") or "").strip()
-            return {
-                "ok": True,
-                "page": page,
-                "width": round(float(rect.width), 2),
-                "height": round(float(rect.height), 2),
-                "text": full_text,
-                "blocks": blocks,
-            }
-    except PdfViewerError:
-        raise
-    except Exception as exc:
-        raise PdfViewerError(422, "pdf_text_failed", f"Could not extract PDF text: {exc}") from exc
+    result, _binary = _call_viewer_worker(
+        "viewer_extract_page_text",
+        {"path": str(target.pdf_path), "page": int(page)},
+    )
+    blocks = result.get("blocks") if isinstance(result.get("blocks"), list) else []
+    return {
+        "ok": True,
+        "page": int(result.get("page") or page),
+        "width": float(result.get("width") or 0.0),
+        "height": float(result.get("height") or 0.0),
+        "text": str(result.get("text") or ""),
+        "blocks": blocks,
+    }
 
 
 def search_pdf_text(target: ResolvedPdfTarget, *, query: str) -> dict[str, Any]:

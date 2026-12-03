@@ -41,7 +41,14 @@ const RELAY_MAX_EMPTY_POLLS_PER_WAKE = 6;
 const RESULT_NOTIFICATION_ID = 'trainer-capture-result';
 const NOTIFICATION_LINKS_KEY = 'trainerCapture.notificationLinks';
 const BADGE_BACKGROUND = '#4338CA';
-const GITHUB_PAGE_PATTERNS = ['https://github.com/*', 'https://www.github.com/*'];
+const REPO_PAGE_PATTERNS = [
+  'https://github.com/*',
+  'https://www.github.com/*',
+  'https://gitee.com/*',
+  'https://www.gitee.com/*',
+  'https://gitlab.com/*',
+  'https://www.gitlab.com/*'
+];
 // Match patterns are intentionally loose: the submenu only offers the PDF
 // actions, the handler re-validates the real URL before capturing.
 const PDF_PATTERNS = ['*://*/*.pdf*'];
@@ -91,13 +98,13 @@ async function ensureMenus() {
     id: MENU_IDS.archive,
     title: copy.menuArchive,
     contexts: ['page'],
-    documentUrlPatterns: [...PDF_PATTERNS, ...GITHUB_PAGE_PATTERNS]
+    documentUrlPatterns: [...PDF_PATTERNS, ...REPO_PAGE_PATTERNS]
   });
   chrome.contextMenus.create({
     id: MENU_IDS.archiveLink,
     title: copy.menuArchive,
     contexts: ['link'],
-    targetUrlPatterns: [...PDF_PATTERNS, ...GITHUB_PAGE_PATTERNS]
+    targetUrlPatterns: [...PDF_PATTERNS, ...REPO_PAGE_PATTERNS]
   });
 }
 
@@ -202,8 +209,8 @@ function resolveCaptureTarget(menuId, info, tab) {
   const title = isLink
     ? String(info.linkText || '').trim() || null
     : tabTitle || null;
-  if (kind === 'github_repo') {
-    if (!TrainerCapture.githubRepoLabel(sourceUrl)) {
+  if (TrainerCapture.isRepoKind(kind)) {
+    if (!TrainerCapture.repoLabel(sourceUrl)) {
       return { invalid: 'github' };
     }
     return {
@@ -211,7 +218,7 @@ function resolveCaptureTarget(menuId, info, tab) {
       kind,
       title: null,
       download,
-      source: isLink ? 'menu-link' : 'menu-github'
+      source: isLink ? 'menu-link' : kind === 'github_repo' ? 'menu-github' : 'menu-repo'
     };
   }
   return {
@@ -607,7 +614,16 @@ async function flushQueueLocked(options) {
       queue = TrainerCapture.rotateQueueItem(queue, item.clientCaptureId);
       continue;
     }
-    const payload = TrainerCapture.buildCapturePayload(item);
+    const effectiveItem =
+      !item.workspaceId && settings.allowUnscopedBind === true && auth.workspaceId
+        ? Object.assign({}, item, { workspaceId: auth.workspaceId })
+        : item;
+    if (effectiveItem !== item) {
+      queue = queue.map((entry) =>
+        entry.clientCaptureId === item.clientCaptureId ? effectiveItem : entry
+      );
+    }
+    const payload = TrainerCapture.buildCapturePayload(effectiveItem);
     const response = await sendCaptureWithRecovery(payload, auth);
 
     if (response.ok) {
@@ -716,6 +732,13 @@ async function flushQueueLocked(options) {
       drafts = TrainerCapture.rotateDraft(drafts, draft.clientDraftId);
       continue;
     }
+    if (!draft.workspaceId && settings.allowUnscopedBind === true && auth.workspaceId) {
+      drafts = drafts.map((entry) =>
+        entry.clientDraftId === draft.clientDraftId
+          ? Object.assign({}, entry, { workspaceId: auth.workspaceId })
+          : entry
+      );
+    }
     const payload = TrainerCapture.buildCoachDraftPayload({
       selection: draft.selection,
       url: draft.url,
@@ -784,6 +807,12 @@ async function flushQueueLocked(options) {
 
   await TrainerCapture.saveQueue(queue);
   await TrainerCapture.saveDraftQueue(drafts);
+  const remainingFenced =
+    queue.some((entry) => !entry.workspaceId || (auth.workspaceId && entry.workspaceId !== auth.workspaceId)) ||
+    drafts.some((entry) => !entry.workspaceId || (auth.workspaceId && entry.workspaceId !== auth.workspaceId));
+  if (flushed > 0 && !remainingFenced) {
+    await TrainerCapture.clearNotice();
+  }
   await updateBadge();
 
   if (flushed > 0) {
@@ -813,6 +842,8 @@ async function flushQueueLocked(options) {
 // ------------------------------------------------------------- state/UI ----
 
 let autoPairPromise = null;
+let autoPairInFlightRePair = false;
+let autoPairInFlightStaleCredential = '';
 let lastAutoPairAt = 0;
 let lastAutoPairResult = null;
 // The sidecar that last answered "pair this extension first", if any.
@@ -971,12 +1002,26 @@ async function listProjects() {
  * popup does not rescan the whole managed port range twice.
  */
 async function ensureAutoPair(options) {
-  const force = Boolean(options && options.force);
+  const forceRePair = Boolean(options && options.forceRePair);
+  const force = Boolean(options && (options.force || forceRePair));
+  const staleCredential =
+    typeof (options && options.staleCredential) === 'string'
+      ? options.staleCredential.trim()
+      : '';
   if (autoPairPromise) {
-    return autoPairPromise;
+    if (
+      !forceRePair ||
+      (autoPairInFlightRePair && (!staleCredential || autoPairInFlightStaleCredential === staleCredential))
+    ) {
+      return autoPairPromise;
+    }
+    const prior = await autoPairPromise.catch(() => null);
+    if (staleCredential && prior && prior.ok && prior.auth && prior.auth.credential && prior.auth.credential !== staleCredential) {
+      return prior;
+    }
   }
   const now = Date.now();
-  if (!force && lastAutoPairResult && now - lastAutoPairAt < 5000) {
+  if (!force && !forceRePair && lastAutoPairResult && now - lastAutoPairAt < 5000) {
     // A cached success is only valid while its credential is still stored: a
     // revoke or a stale-token clear can land between two popup polls.
     const cachedAuth = lastAutoPairResult.ok ? lastAutoPairResult.auth : null;
@@ -989,7 +1034,22 @@ async function ensureAutoPair(options) {
     }
     resetAutoPairCache();
   }
+  autoPairInFlightRePair = forceRePair;
+  autoPairInFlightStaleCredential = staleCredential;
   autoPairPromise = (async () => {
+    if (forceRePair) {
+      // Drop the rejected credential before probing so re-pair always mints a
+      // fresh credential (or reports needsPairing) instead of handing back the
+      // stale token that just triggered 401. If another recovery already
+      // rotated away from staleCredential, preserve the fresh token.
+      const beforeClear = await TrainerCapture.loadAuth();
+      if (!staleCredential || !beforeClear.credential || beforeClear.credential === staleCredential) {
+        await TrainerCapture.clearStaleCredential();
+        resetAutoPairCache();
+      } else {
+        return { ok: true, auth: beforeClear };
+      }
+    }
     const existing = await TrainerCapture.loadAuth();
     const disabled = await chrome.storage.local.get({
       [TrainerCapture.STORAGE_KEYS.autoPairDisabled]: false
@@ -1058,8 +1118,15 @@ async function ensureAutoPair(options) {
         // re-bootstrapped every open panel and reopened its event stream.
         return { ok: true, auth: existing };
       }
+      const existingMatchesPinnedReachable = Boolean(
+        existing.baseUrl &&
+        discoveredUrls.includes(existing.baseUrl) &&
+        (!existing.workspaceId || existing.workspaceId === pinnedWorkspaceId)
+      );
       candidateUrls = [
-        ...(existing.baseUrl && pinnedCandidates.some((candidate) => candidate.baseUrl === existing.baseUrl)
+        ...(existing.baseUrl &&
+        (pinnedCandidates.some((candidate) => candidate.baseUrl === existing.baseUrl) ||
+          (pinnedCandidates.length === 0 && existingMatchesPinnedReachable))
           ? [existing.baseUrl]
           : []),
         ...pinnedCandidates.map((candidate) => candidate.baseUrl)
@@ -1169,6 +1236,8 @@ async function ensureAutoPair(options) {
     })
     .finally(() => {
       autoPairPromise = null;
+      autoPairInFlightRePair = false;
+      autoPairInFlightStaleCredential = '';
     });
   return autoPairPromise;
 }
@@ -1266,6 +1335,12 @@ async function buildState() {
   // Trainer is running but has not authorised this extension yet: the popup
   // offers the one-time pairing code instead of a bare "not running".
   const needsPairing = Boolean(auto && auto.needsPairing && !paired);
+  const unscopedCount =
+    queue.filter((entry) => !entry.workspaceId).length +
+    drafts.filter((entry) => !entry.workspaceId).length;
+  const fencedCount =
+    queue.filter((entry) => !entry.workspaceId || (auth.workspaceId && entry.workspaceId !== auth.workspaceId)).length +
+    drafts.filter((entry) => !entry.workspaceId || (auth.workspaceId && entry.workspaceId !== auth.workspaceId)).length;
   return {
     paired,
     needsPairing,
@@ -1288,6 +1363,8 @@ async function buildState() {
     downloadTarget: (cached && cached.downloadTarget) || '',
     targetDir: targetDir || TrainerCapture.DEFAULT_TARGET_DIR,
     queueCount: queue.length + drafts.length,
+    unscopedCount,
+    fencedCount,
     queue: queue.slice(),
     drafts: drafts.slice(),
     history: history.slice(0, TrainerCapture.LIMITS.historyDisplay),
@@ -1982,13 +2059,18 @@ async function extractTabSelectionOnDemand(tabId, expectedUrl) {
 
 const MESSAGE_HANDLERS = {
   'trainer:state': async () => buildState(),
-  'trainer:auto-pair': async () => {
+  'trainer:auto-pair': async (message) => {
+    const forceRePair = Boolean(message && message.forceRePair);
+    const staleCredential =
+      typeof (message && message.staleCredential) === 'string'
+        ? message.staleCredential.trim()
+        : '';
     await chrome.storage.local.set({
       [TrainerCapture.STORAGE_KEYS.autoPairDisabled]: false
     });
     lastAutoPairAt = 0;
     lastAutoPairResult = null;
-    const result = await ensureAutoPair({ force: true });
+    const result = await ensureAutoPair({ force: true, forceRePair, staleCredential });
     if (result.ok) {
       void startRelayLoop();
     }
@@ -2005,6 +2087,37 @@ const MESSAGE_HANDLERS = {
     };
   },
   'trainer:refresh': async () => ({ ok: true, state: await refreshState() }),
+  // Explicit user action: bind & deliver items queued while unpaired to the
+  // currently active paired project so they never stay permanently trapped.
+  'trainer:deliver-unscoped': async () => {
+    const result = await flushQueue({ notify: false, allowUnscopedBind: true });
+    return { ...result, state: await buildState() };
+  },
+  'trainer:flush-queue': async (message) => {
+    const result = await flushQueue({
+      notify: false,
+      allowUnscopedBind: Boolean(message && message.allowUnscopedBind)
+    });
+    return { ...result, state: await buildState() };
+  },
+  'trainer:clear-queue': async (message) => {
+    const scope = message && message.scope === 'unscoped' ? 'unscoped' : 'all';
+    const cleared = await withQueueLock(async () => {
+      const [queue, drafts] = await Promise.all([
+        TrainerCapture.loadQueue(),
+        TrainerCapture.loadDraftQueue()
+      ]);
+      const nextQueue = scope === 'unscoped' ? queue.filter((entry) => Boolean(entry.workspaceId)) : TrainerCapture.clearQueue();
+      const nextDrafts = scope === 'unscoped' ? drafts.filter((entry) => Boolean(entry.workspaceId)) : [];
+      const removed = (queue.length - nextQueue.length) + (drafts.length - nextDrafts.length);
+      await TrainerCapture.saveQueue(nextQueue);
+      await TrainerCapture.saveDraftQueue(nextDrafts);
+      return removed;
+    });
+    await TrainerCapture.clearNotice();
+    await updateBadge();
+    return { ok: true, cleared, message: dict().queueCleared, state: await buildState() };
+  },
   // The side panel's project list: every Trainer window open right now.
   'trainer:projects': async () => {
     const { existing, projects } = await listProjects();

@@ -93,11 +93,12 @@
 
   const BOOTSTRAP_PAIR_FILE = 'bootstrap-pair.json';
 
-  const CAPTURE_KINDS = ['web', 'pdf', 'github_repo'];
+  const CAPTURE_KINDS = ['web', 'pdf', 'github_repo', 'gitee_repo', 'gitlab_repo'];
 
   // Kinds the sidecar can save into the library (task 二). Web pages
   // stay library-only: a page has no single canonical file to download.
   const DOWNLOAD_KINDS = ['pdf', 'github_repo', 'gitee_repo', 'gitlab_repo'];
+  const DRAFT_SOURCE_KINDS = new Set(['pdf', 'github_repo', 'gitee_repo', 'gitlab_repo']);
   // GitHub, Gitee and GitLab share the owner/repo shape, so one lane covers
   // every forge the learner adds from a URL.
   const REPO_KINDS = {
@@ -166,7 +167,7 @@
       connectHeading: '连接 Trainer',
       pairCodePlaceholder: '6 位配对码',
       autoReconnectAction: '一键自动连接',
-      pairCodeHint: '在 VS Code 的 Trainer 设置中点击「准备扩展目录并复制路径」，在浏览器扩展页加载后即可通过预置单次握手自动连接，无需输入配对码。',
+      pairCodeHint: '在 VS Code 运行「Trainer: Show Browser Pairing Code」，或查看独立版终端。',
       pairAction: '配对',
       pairInvalidCode: '配对码应为 6 位数字。',
       pairCodeRejected: '配对码不正确或已过期。',
@@ -177,6 +178,7 @@
       pairRevokeDone: '已撤销配对',
       pairRevokeLocalOnly: '已在本地撤销；未能通知 Trainer（可能已离线）。',
       openTrainer: '打开 Trainer',
+      moreOptions: '更多选项',
       close: '关闭',
       captureHeading: '加入资料库',
       captureDestination: '收录到 {name}',
@@ -200,6 +202,8 @@
       kindWeb: '网页',
       kindPdf: 'PDF',
       kindGithub: 'GitHub 仓库',
+      kindGitee: 'Gitee 仓库',
+      kindGitlab: 'GitLab 仓库',
       kindUnknown: '来源',
       menuAsk: '问 Trainer',
       menuSave: '收录到学习资料库',
@@ -249,12 +253,17 @@
       workspaceLabel: '工作区',
       queueClear: '清空队列',
       queueClearConfirm: '清空待投递队列？尚未投递的采集将丢失。',
+      queueCleared: '已清空待投递队列。',
+      queuePendingSummary: '有 {count} 条待投递记录',
+      queueUnscopedSummary: '{count} 条离线/未配对采集等待确认投递',
+      queueDeliverToProject: '投递到 {name}',
+      queueDeliverCurrent: '投递到当前项目',
       queueDelete: '删除',
       queueDeleteTitle: '从队列删除：{title}',
       queueAttempts: '已尝试 {count} 次',
       openSidePanel: '打开 Trainer 学习侧边栏',
       openPanelOnClickLabel: '点击工具栏图标直接打开侧边栏',
-      importSiteCookies: '一键导入当前网站登录 Cookie',
+      importSiteCookies: '导入本站登录 Cookie',
       importSiteCookiesBusy: '正在同步当前网站登录 Cookie…',
       importSiteCookiesDone: '已导入 {domain} 的 {count} 条登录 Cookie',
       importSiteCookiesEmpty: '当前网站没有可导入的登录 Cookie（请先登录目标页面）',
@@ -269,7 +278,7 @@
       connectHeading: 'Connect to Trainer',
       pairCodePlaceholder: '6-digit code',
       autoReconnectAction: 'Connect automatically',
-      pairCodeHint: 'In VS Code Trainer Settings, click Prepare Extension Folder & Copy Path and load it on your browser extensions page to connect automatically via a pre-seeded handshake — no code needed.',
+      pairCodeHint: 'Use the code from “Trainer: Show Browser Pairing Code” in VS Code or the standalone terminal.',
       pairAction: 'Pair',
       pairInvalidCode: 'The pairing code must be 6 digits.',
       pairCodeRejected: 'That pairing code is wrong or has expired.',
@@ -280,6 +289,7 @@
       pairRevokeDone: 'Pairing revoked',
       pairRevokeLocalOnly: 'Revoked locally; Trainer could not be notified (probably offline).',
       openTrainer: 'Open Trainer',
+      moreOptions: 'More options',
       close: 'Close',
       captureHeading: 'Add to library',
       captureDestination: 'Goes to {name}',
@@ -303,6 +313,8 @@
       kindWeb: 'Web page',
       kindPdf: 'PDF',
       kindGithub: 'GitHub repo',
+      kindGitee: 'Gitee repo',
+      kindGitlab: 'GitLab repo',
       kindUnknown: 'Source',
       menuAsk: 'Ask Trainer',
       menuSave: 'Save to learning library',
@@ -352,12 +364,17 @@
       workspaceLabel: 'Workspace',
       queueClear: 'Clear queue',
       queueClearConfirm: 'Clear the pending queue? Captures that were not delivered yet will be lost.',
+      queueCleared: 'Pending queue cleared.',
+      queuePendingSummary: '{count} pending item(s) in queue',
+      queueUnscopedSummary: '{count} unpaired item(s) waiting for a project',
+      queueDeliverToProject: 'Deliver to {name}',
+      queueDeliverCurrent: 'Deliver to current project',
       queueDelete: 'Delete',
       queueDeleteTitle: 'Remove from the queue: {title}',
       queueAttempts: 'Attempts: {count}',
       openSidePanel: 'Open Trainer Side Panel',
       openPanelOnClickLabel: 'Open side panel when clicking toolbar icon',
-      importSiteCookies: 'Import Current Site Login Cookies',
+      importSiteCookies: 'Import site login cookies',
       importSiteCookiesBusy: 'Importing site login cookies…',
       importSiteCookiesDone: 'Imported {count} login cookies for {domain}',
       importSiteCookiesEmpty: 'No cookies found for this site (sign in on the page first)',
@@ -372,7 +389,7 @@
       connectHeading: 'Conectar con Trainer',
       pairCodePlaceholder: 'Código de 6 dígitos',
       autoReconnectAction: 'Conectar automáticamente',
-      pairCodeHint: 'En Ajustes de Trainer en VS Code, pulsa Preparar carpeta y copiar ruta y carga la extensión en tu navegador para conectar automáticamente sin código.',
+      pairCodeHint: 'Usa el código de emparejamiento que muestra Trainer en VS Code o en la terminal independiente.',
       pairAction: 'Emparejar',
       pairInvalidCode: 'El código de emparejamiento debe tener 6 dígitos.',
       pairCodeRejected: 'Ese código de emparejamiento es incorrecto o ha caducado.',
@@ -383,6 +400,7 @@
       pairRevokeDone: 'Emparejamiento anulado',
       pairRevokeLocalOnly: 'Anulado localmente; no se pudo avisar a Trainer (probablemente sin conexión).',
       openTrainer: 'Abrir Trainer',
+      moreOptions: 'Más opciones',
       close: 'Cerrar',
       captureHeading: 'Añadir a la biblioteca',
       captureDestination: 'Se guarda en {name}',
@@ -406,6 +424,8 @@
       kindWeb: 'Página web',
       kindPdf: 'PDF',
       kindGithub: 'Repositorio de GitHub',
+      kindGitee: 'Repositorio de Gitee',
+      kindGitlab: 'Repositorio de GitLab',
       kindUnknown: 'Origen',
       menuAsk: 'Preguntar a Trainer',
       menuSave: 'Guardar en la biblioteca de aprendizaje',
@@ -455,6 +475,11 @@
       workspaceLabel: 'Espacio de trabajo',
       queueClear: 'Vaciar la cola',
       queueClearConfirm: '¿Vaciar la cola de entrega? Las capturas aún no entregadas se perderán.',
+      queueCleared: 'Cola pendiente vaciada.',
+      queuePendingSummary: '{count} elemento(s) pendiente(s) en la cola',
+      queueUnscopedSummary: '{count} elemento(s) sin proyecto esperando entrega',
+      queueDeliverToProject: 'Entregar en {name}',
+      queueDeliverCurrent: 'Entregar al proyecto actual',
       queueDelete: 'Eliminar',
       queueDeleteTitle: 'Quitar de la cola: {title}',
       queueAttempts: 'Intentos: {count}',
@@ -475,7 +500,7 @@
       connectHeading: 'Connexion à Trainer',
       pairCodePlaceholder: 'Code à 6 chiffres',
       autoReconnectAction: 'Connecter automatiquement',
-      pairCodeHint: 'Dans les réglages Trainer de VS Code, cliquez sur Préparer le dossier et copier le chemin puis chargez l’extension dans votre navigateur pour une connexion automatique sans code.',
+      pairCodeHint: 'Utilisez le code d’association affiché par Trainer dans VS Code ou dans le terminal autonome.',
       pairAction: 'Associer',
       pairInvalidCode: 'Le code d’association doit comporter 6 chiffres.',
       pairCodeRejected: 'Ce code d’association est incorrect ou a expiré.',
@@ -486,6 +511,7 @@
       pairRevokeDone: 'Association supprimée',
       pairRevokeLocalOnly: 'Révoqué localement ; Trainer n’a pas pu être prévenu (probablement hors ligne).',
       openTrainer: 'Ouvrir Trainer',
+      moreOptions: 'Plus d’options',
       close: 'Fermer',
       captureHeading: 'Ajouter à la bibliothèque',
       captureDestination: 'Vers {name}',
@@ -509,6 +535,8 @@
       kindWeb: 'Page web',
       kindPdf: 'PDF',
       kindGithub: 'Dépôt GitHub',
+      kindGitee: 'Dépôt Gitee',
+      kindGitlab: 'Dépôt GitLab',
       kindUnknown: 'Source',
       menuAsk: 'Demander à Trainer',
       menuSave: 'Enregistrer dans la bibliothèque d’apprentissage',
@@ -558,6 +586,11 @@
       workspaceLabel: 'Espace de travail',
       queueClear: 'Vider la file',
       queueClearConfirm: 'Vider la file d’attente ? Les captures non envoyées seront perdues.',
+      queueCleared: 'File d’attente vidée.',
+      queuePendingSummary: '{count} élément(s) en attente dans la file',
+      queueUnscopedSummary: '{count} élément(s) sans projet en attente d’envoi',
+      queueDeliverToProject: 'Envoyer vers {name}',
+      queueDeliverCurrent: 'Envoyer vers le projet actuel',
       queueDelete: 'Supprimer',
       queueDeleteTitle: 'Retirer de la file : {title}',
       queueAttempts: 'Tentatives : {count}',
@@ -578,7 +611,7 @@
       connectHeading: 'Mit Trainer verbinden',
       pairCodePlaceholder: '6-stelliger Code',
       autoReconnectAction: 'Automatisch verbinden',
-      pairCodeHint: 'Klicke in den VS-Code-Einstellungen von Trainer auf Erweiterungsordner vorbereiten & Pfad kopieren und lade die Erweiterung im Browser – die Verbindung erfolgt automatisch ohne Code.',
+      pairCodeHint: 'Den Kopplungscode zeigt Trainer in VS Code oder im Terminal der Standalone-Version an.',
       pairAction: 'Koppeln',
       pairInvalidCode: 'Der Kopplungscode muss aus 6 Ziffern bestehen.',
       pairCodeRejected: 'Dieser Kopplungscode ist falsch oder abgelaufen.',
@@ -589,6 +622,7 @@
       pairRevokeDone: 'Kopplung aufgehoben',
       pairRevokeLocalOnly: 'Lokal aufgehoben; Trainer konnte nicht benachrichtigt werden (wahrscheinlich offline).',
       openTrainer: 'Trainer öffnen',
+      moreOptions: 'Weitere Optionen',
       close: 'Schließen',
       captureHeading: 'Zur Bibliothek hinzufügen',
       captureDestination: 'Nach {name}',
@@ -612,6 +646,8 @@
       kindWeb: 'Webseite',
       kindPdf: 'PDF',
       kindGithub: 'GitHub-Repository',
+      kindGitee: 'Gitee-Repository',
+      kindGitlab: 'GitLab-Repository',
       kindUnknown: 'Quelle',
       menuAsk: 'Trainer fragen',
       menuSave: 'In die Lernbibliothek aufnehmen',
@@ -661,6 +697,11 @@
       workspaceLabel: 'Arbeitsbereich',
       queueClear: 'Warteschlange leeren',
       queueClearConfirm: 'Warteschlange leeren? Noch nicht übertragene Erfassungen gehen verloren.',
+      queueCleared: 'Warteschlange geleert.',
+      queuePendingSummary: '{count} ausstehende(s) Element(e) in der Warteschlange',
+      queueUnscopedSummary: '{count} nicht zugeordnete(s) Element(e) warten auf ein Projekt',
+      queueDeliverToProject: 'An {name} senden',
+      queueDeliverCurrent: 'An aktuelles Projekt senden',
       queueDelete: 'Löschen',
       queueDeleteTitle: 'Aus der Warteschlange entfernen: {title}',
       queueAttempts: 'Versuche: {count}',
@@ -681,7 +722,7 @@
       connectHeading: 'Trainer に接続',
       pairCodePlaceholder: '6 桁のコード',
       autoReconnectAction: '自動で接続する',
-      pairCodeHint: 'VS Code の Trainer 設定で「拡張機能フォルダーを準備してパスをコピー」をクリックし、ブラウザーの拡張機能ページから読み込むと事前ハンドシェイクでコード不要で自動接続されます。',
+      pairCodeHint: 'ペアリングコードは VS Code の Trainer またはスタンドアロン版の端末で確認できます。',
       pairAction: 'ペアリング',
       pairInvalidCode: 'ペアリングコードは 6 桁の数字です。',
       pairCodeRejected: 'そのペアリングコードは正しくないか、有効期限が切れています。',
@@ -692,6 +733,7 @@
       pairRevokeDone: 'ペアリングを解除しました',
       pairRevokeLocalOnly: 'ローカルでは解除しましたが、Trainer に通知できませんでした（オフラインの可能性があります）。',
       openTrainer: 'Trainer を開く',
+      moreOptions: 'その他のオプション',
       close: '閉じる',
       captureHeading: 'ライブラリに追加',
       captureDestination: '{name} に収録',
@@ -715,6 +757,8 @@
       kindWeb: 'Web ページ',
       kindPdf: 'PDF',
       kindGithub: 'GitHub リポジトリ',
+      kindGitee: 'Gitee リポジトリ',
+      kindGitlab: 'GitLab リポジトリ',
       kindUnknown: 'ソース',
       menuAsk: 'Trainer に質問',
       menuSave: '学習ライブラリに収録',
@@ -764,12 +808,17 @@
       workspaceLabel: 'ワークスペース',
       queueClear: 'キューを空にする',
       queueClearConfirm: '配信待ちキューを空にしますか？未配信のキャプチャは失われます。',
+      queueCleared: '配信待ちキューを空にしました。',
+      queuePendingSummary: '配信待ちが {count} 件あります',
+      queueUnscopedSummary: '未紐付けの {count} 件がプロジェクト指定待ちです',
+      queueDeliverToProject: '{name} に配信',
+      queueDeliverCurrent: '現在のプロジェクトに配信',
       queueDelete: '削除',
       queueDeleteTitle: 'キューから削除：{title}',
       queueAttempts: '試行回数：{count}',
       openSidePanel: 'Trainer 学習サイドパネルを開く',
       openPanelOnClickLabel: 'アイコンをクリックして直接サイドパネルを開く',
-      importSiteCookies: '現在のサイトのログイン Cookie を一括取り込み',
+      importSiteCookies: 'このサイトのログイン Cookie を取り込む',
       importSiteCookiesBusy: 'ログイン Cookie を同期しています…',
       importSiteCookiesDone: '{domain} のログイン Cookie を {count} 件取り込みました',
       importSiteCookiesEmpty: 'このサイトに取り込める Cookie がありません（先にログインしてください）',
@@ -784,7 +833,7 @@
       connectHeading: 'Trainer 연결',
       pairCodePlaceholder: '6자리 코드',
       autoReconnectAction: '자동으로 연결',
-      pairCodeHint: 'VS Code의 Trainer 설정에서 확장 폴더 준비 및 경로 복사를 클릭하고 브라우저 확장 페이지에서 불러오면 사전 핸드셰이크로 코드 없이 자동 연결됩니다.',
+      pairCodeHint: 'VS Code의 Trainer 또는 독립 실행 버전의 터미널에서 페어링 코드를 확인하세요.',
       pairAction: '페어링',
       pairInvalidCode: '페어링 코드는 6자리 숫자여야 합니다.',
       pairCodeRejected: '페어링 코드가 잘못되었거나 만료되었습니다.',
@@ -795,6 +844,7 @@
       pairRevokeDone: '페어링을 해제했습니다',
       pairRevokeLocalOnly: '로컬에서 해제했지만 Trainer에 알리지 못했습니다(오프라인 상태일 수 있습니다).',
       openTrainer: 'Trainer 열기',
+      moreOptions: '추가 옵션',
       close: '닫기',
       captureHeading: '라이브러리에 추가',
       captureDestination: '{name}에 수록',
@@ -818,6 +868,8 @@
       kindWeb: '웹 페이지',
       kindPdf: 'PDF',
       kindGithub: 'GitHub 리포지토리',
+      kindGitee: 'Gitee 리포지토리',
+      kindGitlab: 'GitLab 리포지토리',
       kindUnknown: '출처',
       menuAsk: 'Trainer에게 질문',
       menuSave: '학습 라이브러리에 수록',
@@ -867,12 +919,17 @@
       workspaceLabel: '워크스페이스',
       queueClear: '대기열 비우기',
       queueClearConfirm: '전송 대기 큐를 비울까요? 아직 전송되지 않은 캡처는 사라집니다.',
+      queueCleared: '대기열을 비웠습니다.',
+      queuePendingSummary: '전송 대기 중인 항목 {count}개',
+      queueUnscopedSummary: '프로젝트 미지정 항목 {count}개가 전송을 기다립니다',
+      queueDeliverToProject: '{name}에 전달',
+      queueDeliverCurrent: '현재 프로젝트로 전달',
       queueDelete: '삭제',
       queueDeleteTitle: '대기열에서 삭제: {title}',
       queueAttempts: '시도 {count}회',
       openSidePanel: 'Trainer 학습 사이드 패널 열기',
       openPanelOnClickLabel: '툴바 아이콘 클릭 시 사이드 패널 바로 열기',
-      importSiteCookies: '현재 사이트 로그인 쿠키 한 번에 가져오기',
+      importSiteCookies: '이 사이트의 로그인 쿠키 가져오기',
       importSiteCookiesBusy: '현재 사이트 로그인 쿠키를 동기화하는 중…',
       importSiteCookiesDone: '{domain}의 로그인 쿠키 {count}개를 가져왔습니다',
       importSiteCookiesEmpty: '이 사이트에 가져올 쿠키가 없습니다 (먼저 페이지에 로그인하세요)',
@@ -887,7 +944,7 @@
       connectHeading: 'Conectar ao Trainer',
       pairCodePlaceholder: 'Código de 6 dígitos',
       autoReconnectAction: 'Conectar automaticamente',
-      pairCodeHint: 'Nas Configurações do Trainer no VS Code, clique em Preparar pasta e copiar caminho e carregue a extensão no navegador para conectar automaticamente sem código.',
+      pairCodeHint: 'Use o código de pareamento exibido pelo Trainer no VS Code ou no terminal da versão independente.',
       pairAction: 'Emparelhar',
       pairInvalidCode: 'O código de emparelhamento deve ter 6 dígitos.',
       pairCodeRejected: 'Esse código de emparelhamento está incorreto ou expirou.',
@@ -898,6 +955,7 @@
       pairRevokeDone: 'Emparelhamento revogado',
       pairRevokeLocalOnly: 'Revogado localmente; não foi possível avisar o Trainer (provavelmente offline).',
       openTrainer: 'Abrir Trainer',
+      moreOptions: 'Mais opções',
       close: 'Fechar',
       captureHeading: 'Adicionar à biblioteca',
       captureDestination: 'Vai para {name}',
@@ -921,6 +979,8 @@
       kindWeb: 'Página da web',
       kindPdf: 'PDF',
       kindGithub: 'Repositório do GitHub',
+      kindGitee: 'Repositório do Gitee',
+      kindGitlab: 'Repositório do GitLab',
       kindUnknown: 'Fonte',
       menuAsk: 'Perguntar ao Trainer',
       menuSave: 'Salvar na biblioteca de aprendizado',
@@ -970,6 +1030,11 @@
       workspaceLabel: 'Workspace',
       queueClear: 'Limpar a fila',
       queueClearConfirm: 'Limpar a fila de entrega? As capturas ainda não entregues serão perdidas.',
+      queueCleared: 'Fila pendente limpa.',
+      queuePendingSummary: '{count} item(ns) pendente(s) na fila',
+      queueUnscopedSummary: '{count} item(ns) sem projeto aguardando entrega',
+      queueDeliverToProject: 'Entregar em {name}',
+      queueDeliverCurrent: 'Entregar ao projeto atual',
       queueDelete: 'Excluir',
       queueDeleteTitle: 'Remover da fila: {title}',
       queueAttempts: 'Tentativas: {count}',
@@ -1320,6 +1385,40 @@
     }
   }
 
+  const GITEE_RESERVED_OWNERS = new Set([
+    'about',
+    'dashboard',
+    'education',
+    'enterprises',
+    'explore',
+    'features',
+    'help',
+    'login',
+    'notifications',
+    'organizations',
+    'profile',
+    'search',
+    'settings',
+    'signup'
+  ]);
+
+  const GITLAB_RESERVED_PREFIXES = new Set([
+    'admin',
+    'dashboard',
+    'explore',
+    'groups',
+    'help',
+    'profile',
+    'projects',
+    'search',
+    'users'
+  ]);
+
+  function isRepoKind(kind) {
+    const normalized = normalizeKind(kind);
+    return normalized === 'github_repo' || normalized === 'gitee_repo' || normalized === 'gitlab_repo';
+  }
+
   function githubRepoLabel(url) {
     const match = String(url || '').match(
       /^https?:\/\/(?:www\.)?github\.com\/([A-Za-z0-9._-]+)\/([A-Za-z0-9._-]+?)(?:\.git)?(?:\/|$|[?#])/i
@@ -1333,8 +1432,41 @@
     return `${match[1]}/${match[2]}`;
   }
 
+  function repoLabel(url) {
+    const raw = String(url || '').trim();
+    const github = githubRepoLabel(raw);
+    if (github) {
+      return github;
+    }
+    const giteeMatch = raw.match(
+      /^https?:\/\/(?:www\.)?gitee\.com\/([A-Za-z0-9._-]+)\/([A-Za-z0-9._-]+?)(?:\.git)?(?:\/|$|[?#])/i
+    );
+    if (giteeMatch) {
+      if (GITEE_RESERVED_OWNERS.has(giteeMatch[1].toLowerCase())) {
+        return null;
+      }
+      return `${giteeMatch[1]}/${giteeMatch[2]}`;
+    }
+    if (!/\/-\//.test(raw) && !isPdfUrl(raw)) {
+      const gitlabMatch = raw.match(
+        /^https?:\/\/(?:www\.)?gitlab\.com\/([A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)+?)(?:\.git)?(?:\/?(?:[?#]|$))/i
+      );
+      if (gitlabMatch) {
+        const first = gitlabMatch[1].split('/')[0].toLowerCase();
+        if (GITLAB_RESERVED_PREFIXES.has(first)) {
+          return null;
+        }
+        return gitlabMatch[1];
+      }
+    }
+    return null;
+  }
+
   function detectKind(url) {
     const raw = String(url || '').trim();
+    if (isPdfUrl(raw)) {
+      return 'pdf';
+    }
     const host = String((raw.match(/^https?:\/\/([^/?#]+)/i) || [])[1] || '').toLowerCase();
     if (host === 'github.com' || host === 'www.github.com') {
       // GitHub reserves top-level paths (settings, marketplace, ...), so the
@@ -1342,24 +1474,21 @@
       if (githubRepoLabel(url) && /^https?:\/\/(?:www\.)?github\.com\/[^/?#]+\/[^/?#]+\/?(?:[?#]|$)/i.test(raw)) {
         return 'github_repo';
       }
-      return isPdfUrl(url) ? 'pdf' : 'web';
+      return 'web';
     }
     if (host === 'gitee.com' || host === 'www.gitee.com') {
-      if (/^https?:\/\/(?:www\.)?gitee\.com\/[^/?#]+\/[^/?#]+\/?(?:[?#]|$)/i.test(raw)) {
+      if (repoLabel(url) && /^https?:\/\/(?:www\.)?gitee\.com\/[^/?#]+\/[^/?#]+\/?(?:[?#]|$)/i.test(raw)) {
         return 'gitee_repo';
       }
-      return isPdfUrl(url) ? 'pdf' : 'web';
+      return 'web';
     }
     if (host === 'gitlab.com' || host === 'www.gitlab.com') {
       // GitLab nests groups: the repository is the last segment before the
       // reserved `/-/` paths.
-      if (/^https?:\/\/(?:www\.)?gitlab\.com\/[^/?#]+(?:\/[^/?#]+)+\/?(?:[?#]|$)/i.test(raw) && !/\/-\//.test(raw)) {
+      if (repoLabel(url) && /^https?:\/\/(?:www\.)?gitlab\.com\/[^/?#]+(?:\/[^/?#]+)+\/?(?:[?#]|$)/i.test(raw) && !/\/-\//.test(raw)) {
         return 'gitlab_repo';
       }
-      return isPdfUrl(url) ? 'pdf' : 'web';
-    }
-    if (isPdfUrl(url)) {
-      return 'pdf';
+      return 'web';
     }
     return 'web';
   }
@@ -1644,7 +1773,7 @@
       url,
       title: String(source.title || '').trim(),
       question: String(source.question || '').trim().slice(0, LIMITS.askQuestion),
-      sourceKind: queuedKind === 'pdf' || queuedKind === 'github_repo' ? queuedKind : '',
+      sourceKind: DRAFT_SOURCE_KINDS.has(queuedKind) ? queuedKind : '',
       workspaceId: String(source.workspaceId || '').trim(),
       createdAt: String(source.createdAt || new Date().toISOString()),
       attempts: Number.isFinite(source.attempts) ? Math.trunc(source.attempts) : 0,
@@ -1768,7 +1897,7 @@
       title: String(source.title || '').trim(),
       client_id: String(source.clientId || createCoachDraftId()),
       ...(question ? { question } : {}),
-      ...(kind === 'pdf' || kind === 'github_repo' ? { source_kind: kind } : {})
+      ...(DRAFT_SOURCE_KINDS.has(kind) ? { source_kind: kind } : {})
     };
   }
 
@@ -1811,6 +1940,12 @@
     }
     if (kind === 'github_repo') {
       return 'kindGithub';
+    }
+    if (kind === 'gitee_repo') {
+      return 'kindGitee';
+    }
+    if (kind === 'gitlab_repo') {
+      return 'kindGitlab';
     }
     if (kind === 'web') {
       return 'kindWeb';
@@ -2580,6 +2715,7 @@
     SIDECAR,
     STORAGE_KEYS,
     DEFAULT_TARGET_DIR,
+    CAPTURE_KINDS,
     DOWNLOAD_KINDS,
     DEEP_LINK_PREFIX,
     HOST_DEEP_LINK,
@@ -2594,8 +2730,10 @@
     buildDedupKey,
     buildDedupVariant,
     normalizeKind,
+    isRepoKind,
     isPdfUrl,
     githubRepoLabel,
+    repoLabel,
     detectKind,
     buildDeepLink,
     normalizeBaseUrl,

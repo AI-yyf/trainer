@@ -700,7 +700,7 @@ class _RedirectScriptedCdpSocket:
             self._responses.append(
                 json.dumps({"id": call_id, "result": {"sessionId": "cdp-sess-redirect"}})
             )
-        elif method in {"Page.enable", "Runtime.enable", "Network.enable", "Network.setCookies"}:
+        elif method in {"Page.enable", "Runtime.enable", "Fetch.enable", "Network.enable", "Network.setCookies"}:
             self._responses.append(json.dumps({"id": call_id, "result": {}}))
         elif method == "Page.navigate":
             self._responses.append(json.dumps({"id": call_id, "result": {"frameId": "frame-1"}}))

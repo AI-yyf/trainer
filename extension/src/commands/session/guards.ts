@@ -27,6 +27,10 @@ export type ActiveCoachStream = {
 
 export const activeCoachStreams = new WeakMap<CommandContext, ActiveCoachStream>();
 
+export function hasActiveCoachStream(context: CommandContext): boolean {
+  return activeCoachStreamContexts.has(context) || activeCoachStreams.has(context);
+}
+
 export const streamGenerations = new WeakMap<CommandContext, number>();
 
 export function nextStreamGeneration(context: CommandContext): number {

@@ -82,25 +82,86 @@ async def _iter_sse_json_events(
     response: httpx.Response,
     *,
     finish_seen: Callable[[], bool],
+    on_done: Callable[[], None] | None = None,
 ) -> AsyncIterator[dict[str, Any]]:
-    """Yield decoded JSON objects from an SSE HTTP response stream."""
+    """Yield decoded JSON objects from an SSE HTTP response stream.
+
+    Buffers multi-line ``data:`` frames until the blank-line SSE delimiter while
+    remaining compatible with compact single-line ``data: {...}`` streams that
+    omit blank lines between complete JSON objects.
+    """
+    event_name: str | None = None
+    data_lines: list[str] = []
+
+    def _flush_buffered() -> dict[str, Any] | None:
+        nonlocal event_name
+        if not data_lines:
+            event_name = None
+            return None
+        payload_text = "\n".join(data_lines).strip()
+        current_event = event_name
+        data_lines.clear()
+        event_name = None
+        if not payload_text:
+            return None
+        if payload_text == "[DONE]":
+            if on_done is not None:
+                on_done()
+            return None
+        try:
+            parsed = json.loads(payload_text)
+        except json.JSONDecodeError:
+            if current_event == "error":
+                return {"type": "error", "error": {"message": payload_text}, "_sse_event": "error"}
+            return None
+        if isinstance(parsed, dict):
+            if current_event:
+                parsed = {**parsed, "_sse_event": current_event}
+                if "type" not in parsed:
+                    parsed["type"] = current_event
+            return parsed
+        return None
+
     async for raw_line in _iterate_provider_stream_with_cancellation(
         response.aiter_lines(),
         None,
         idle_timeout=STREAM_IDLE_TIMEOUT_SECONDS,
         finish_seen=finish_seen,
     ):
-        if not raw_line or not raw_line.startswith("data:"):
+        line = raw_line.rstrip("\r\n") if isinstance(raw_line, str) else ""
+        if not line:
+            if (event := _flush_buffered()) is not None:
+                yield event
             continue
-        data_text = raw_line[5:].strip()
-        if not data_text or data_text == "[DONE]":
+        if line.startswith(":"):
             continue
-        try:
-            event = json.loads(data_text)
-        except json.JSONDecodeError:
+        if line.startswith("event:"):
+            if data_lines and (event := _flush_buffered()) is not None:
+                yield event
+            event_name = line[6:].strip() or None
             continue
-        if isinstance(event, dict):
-            yield event
+        if line.startswith("data:"):
+            piece = line[5:]
+            if piece.startswith(" "):
+                piece = piece[1:]
+            if piece.strip() == "[DONE]":
+                if (event := _flush_buffered()) is not None:
+                    yield event
+                if on_done is not None:
+                    on_done()
+                break
+            if data_lines:
+                candidate = "\n".join(data_lines).strip()
+                try:
+                    existing = json.loads(candidate)
+                except json.JSONDecodeError:
+                    existing = None
+                if isinstance(existing, dict) and (event := _flush_buffered()) is not None:
+                    yield event
+            data_lines.append(piece)
+
+    if (event := _flush_buffered()) is not None:
+        yield event
 
 
 class _StreamWhitespaceTrimmer:
@@ -553,11 +614,16 @@ def _parse_openai_responses_response(
     if not reasoning_segments and extract_inline_think:
         if think_text := extract_think_blocks_text(raw_joined):
             reasoning_segments.append(think_text)
-    truncated = str(_get_field(response, "status", "") or "").strip().lower() == "incomplete" and not tool_calls
+    status = str(_get_field(response, "status", "") or "").strip().lower()
+    incomplete_details = _get_field(response, "incomplete_details", None)
+    incomplete_reason = _get_field(incomplete_details, "reason", None) if incomplete_details is not None else None
+    truncated = status == "incomplete" or _finish_reason_is_truncated(
+        str(incomplete_reason) if isinstance(incomplete_reason, str) else None
+    )
     return _finalize_parsed_response(
         _visible_model_text(raw_joined), tool_calls, usage_source=response,
         provider_reasoning={"responses_reasoning_items": reasoning_items} if reasoning_items else None,
-        stop_reason="length" if truncated else None,
+        stop_reason="length" if truncated else ("tool_calls" if tool_calls else None),
         reasoning_text="\n\n".join(reasoning_segments) if reasoning_segments else None,
     )
 
@@ -651,7 +717,7 @@ def _parse_gemini_response(
     return _finalize_parsed_response(
         _visible_model_text(raw_joined), tool_calls, usage_source=payload,
         provider_reasoning={"gemini_thought_signatures": thought_signatures} if any(thought_signatures) else None,
-        stop_reason="length" if _finish_reason_is_truncated(finish_reason) and not tool_calls else None,
+        stop_reason="length" if _finish_reason_is_truncated(finish_reason) else ("tool_calls" if tool_calls else None),
         reasoning_text=reasoning_text or None,
     )
 
@@ -780,7 +846,7 @@ def _parse_anthropic_response(
     return _finalize_parsed_response(
         raw_joined, tool_calls, usage_source=payload,
         provider_reasoning={"anthropic_blocks": thinking_blocks} if thinking_blocks else None,
-        stop_reason="length" if isinstance(sr, str) and _finish_reason_is_truncated(sr) and not tool_calls else None,
+        stop_reason="length" if isinstance(sr, str) and _finish_reason_is_truncated(sr) else ("tool_calls" if tool_calls else None),
         reasoning_text=thinking_text or None,
     )
 

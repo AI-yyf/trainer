@@ -150,3 +150,10 @@ def build_bilingual_fts5_queries(query: str, *, require_all: bool = False) -> tu
     latin_match = joiner.join(_quote_fts_term(term) for term in latin_terms[:24]) if latin_terms else None
     cjk_match = joiner.join(_quote_fts_term(term) for term in cjk_terms[:32]) if cjk_terms else None
     return latin_match, cjk_match
+
+
+def normalize_fts5_bm25_score(raw_rank: float | int | None) -> float:
+    """Convert SQLite FTS5 ``bm25()`` (more negative = stronger match) monotonically into ``[0.0, 1.0)``."""
+    val = float(raw_rank or 0.0)
+    strength = max(0.0, -val)
+    return strength / (1.0 + strength)

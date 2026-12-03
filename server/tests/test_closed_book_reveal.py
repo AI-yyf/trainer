@@ -12,8 +12,10 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock, patch
 
+import pytest
 from fastapi.testclient import TestClient
 
+from app.core.models import ActiveCardSelectionResult, TrainingCardCandidateSnapshot
 from app.llm.provider_service import ProviderService
 from app.pedagogy.turn_decision import TurnFacts, decide_turn
 from tests.client_fixtures import build_client
@@ -62,7 +64,8 @@ def _turn(client: TestClient, session_id: str, workspace_id: str, message: str) 
     return dict(response.json())
 
 
-def test_the_snapshot_carries_closed_book_state_and_a_reveal_records_demonstrated(tmp_path: Path) -> None:
+@pytest.mark.parametrize("scope", ["sole", "selected", "ambiguous"])
+def test_the_snapshot_carries_closed_book_state_and_a_reveal_records_demonstrated(tmp_path: Path, scope: str) -> None:
     workspace_id = "ws-closed-book-reveal"
     replies = iter([QUESTION_REPLY, REVEALED_REPLY])
 
@@ -109,6 +112,15 @@ def test_the_snapshot_carries_closed_book_state_and_a_reveal_records_demonstrate
         )
         assert attempt["assistance_level"] == "independent"
 
+        other = None
+        if scope != "sole":
+            other = runtime.attempt_store.start_attempt(workspace_id=workspace_id, card_id="other-card")
+        if scope == "selected":
+            card = TrainingCardCandidateSnapshot(card_id="card-1", title="KeyError", review_state="saved")
+            runtime.memory_service.persist_active_card_selection(
+                workspace_id, ActiveCardSelectionResult(selected_card=card, selected_card_id=card.card_id),
+            )
+
         revealed = _turn(client, session_id, workspace_id, "直接看答案")
 
         assert revealed["reply"]["content"] == REVEALED_REPLY
@@ -119,4 +131,7 @@ def test_the_snapshot_carries_closed_book_state_and_a_reveal_records_demonstrate
         recorded = runtime.attempt_store.get_attempt(str(attempt["attempt_id"]))
         assert recorded is not None
         # The answer was shown to the learner: the attempt can never pass as independent.
-        assert recorded["assistance_level"] == "demonstrated"
+        assert recorded["assistance_level"] == ("independent" if scope == "ambiguous" else "demonstrated")
+        if other:
+            unrelated = runtime.attempt_store.get_attempt(str(other["attempt_id"]))
+            assert unrelated and unrelated["assistance_level"] == other["assistance_level"]

@@ -31,9 +31,11 @@ import type {
   ComposerLanguage,
   HostMessage,
   LatestTokenUsage,
+  LocalUsageInsights,
   PersistedWorkbenchState,
   ResourceDetailRecord,
   ResourceSearchState,
+  ResourceTrainingHandoffResult,
   SessionMessageRequest,
   SidePanelProject,
   SidePanelProjectsPayload,
@@ -311,10 +313,47 @@ function trainingPersistenceRequestId(rawPayload: Record<string, unknown>): stri
   return typeof value === "string" && value.length > 0 ? value : undefined;
 }
 
+const RESOURCE_TRAINING_HANDOFF_REQUEST_ID_KEY = "__trainerResourceTrainingHandoffId";
+
+function resourceTrainingHandoffRequest(
+  commandId: string,
+  rawPayload: Record<string, unknown>,
+): { requestId: string; resourceId: string } | undefined {
+  if (commandId !== trainerCommands.trainingGenerateCard) return undefined;
+  const requestId = nonEmptyString(rawPayload[RESOURCE_TRAINING_HANDOFF_REQUEST_ID_KEY]);
+  const resourceId = nonEmptyString(rawPayload.resourceId ?? rawPayload.resource_id);
+  if (!requestId || !resourceId || !/^[a-z0-9-]{1,96}$/i.test(requestId)) return undefined;
+  return { requestId, resourceId };
+}
+
+function classifyResourceHandoffReason(
+  detail: string,
+  outcome: ResourceTrainingHandoffResult["outcome"],
+): ResourceTrainingHandoffResult["reason"] | undefined {
+  const normalized = detail.toLowerCase();
+  if (normalized.includes("resource") && /(not found|missing|deleted)/.test(normalized)) {
+    return "resource_missing";
+  }
+  if (/(provider|api key|connection|sidecar|service unavailable|\b503\b)/.test(normalized)) {
+    return "connection";
+  }
+  if (/(index|fresh|trust|source|generated_card_blocked|\b409\b|conflict)/.test(normalized)) {
+    return "resource_needs_refresh";
+  }
+  return outcome === "ready" || outcome === "not-current" ? undefined : "unavailable";
+}
+
+function resolveUsageWindowDays(value: unknown): number {
+  const parsed = typeof value === "number" ? Math.trunc(value) : Number.parseInt(String(value ?? ""), 10);
+  if (!Number.isFinite(parsed)) return 30;
+  return Math.min(365, Math.max(1, parsed));
+}
+
 const isTrainingPersistenceCommand = (commandId: string, rawPayload: Record<string, unknown>): boolean =>
   commandId.startsWith("trainer.training.") ||
   commandId.startsWith("trainer.evidence.") ||
-  trainingPersistenceRequestId(rawPayload) !== undefined;
+  trainingPersistenceRequestId(rawPayload) !== undefined ||
+  resourceTrainingHandoffRequest(commandId, rawPayload) !== undefined;
 
 function settleChromeAsync<T>(
   invoke: (finish: (value: unknown) => void) => Promise<unknown> | void,
@@ -575,17 +614,27 @@ function buildTrainingLaneRequest(
     };
   }
   if (commandId === trainerCommands.trainingGenerateCard) {
+    const requestedSubmode = typeof rawPayload.submode === "string" ? rawPayload.submode.trim() : undefined;
+    const rawCardType = pickString(rawPayload, "cardType", "card_type")?.trim();
+    const resolvedCardType =
+      requestedSubmode === "flash"
+        ? "flash"
+        : rawCardType === "flashcard"
+          ? "flash"
+          : rawCardType || "practice";
     return {
       lanePath: "/training/generate-card",
       body: omitUndefined({
         session_id: activeSessionId || undefined,
         source: String(rawPayload.source ?? "coach_reply"),
-        card_type: String(rawPayload.cardType ?? rawPayload.card_type ?? "flashcard"),
-        submode: typeof rawPayload.submode === "string" ? rawPayload.submode : undefined,
+        card_type: resolvedCardType,
+        submode: requestedSubmode || undefined,
         prompt: typeof rawPayload.prompt === "string" ? rawPayload.prompt : undefined,
         context_hint: pickString(rawPayload, "contextHint", "context_hint"),
         focus_area: pickString(rawPayload, "focusArea", "focus_area"),
         resource_id: pickString(rawPayload, "resourceId", "resource_id"),
+        expected_resource_version: rawPayload.expectedResourceVersion ?? rawPayload.expected_resource_version,
+        plan_binding: rawPayload.planBinding ?? rawPayload.plan_binding,
         response_language: typeof rawPayload.responseLanguage === "string" ? rawPayload.responseLanguage : language,
         request_id: requestId,
       }),
@@ -607,10 +656,11 @@ export function createChromeSidePanelTransport(
   const setInStorage = platform?.storageSet ?? storageSet;
   const sendToRuntime = platform?.sendRuntimeMessage ?? sendRuntimeMessage;
   const doFetch = platform?.fetchFn ?? fetch;
-  const listeners = new Set<(message: unknown) => void>();
+  const subscriptions = new Set<{ listener: (message: unknown) => void }>();
 
   let syncGeneration = 1;
   let syncRevision = 0;
+  let sessionSwitchEpoch = 0;
   let activeSessionId = "";
   let activeWorkspaceId = "browser-workspace";
   let currentAuth: BrowserPairedAuth | null = null;
@@ -628,6 +678,14 @@ export function createChromeSidePanelTransport(
   let sidePanelProjects: SidePanelProject[] | undefined;
   let pinnedWorkspaceName = "";
   let followInFlight = false;
+  let authRecoveryPromise: Promise<{
+    ok: boolean;
+    needsPairing: boolean;
+    auth: BrowserPairedAuth | null;
+    pinnedWorkspaceId: string;
+  }> | null = null;
+  const rejectedCredentials = new Set<string>();
+  let lastRecoveredCredential = "";
   const sidePanelStatus: SidePanelProjectsPayload = {
     connection: "offline",
     workspaceId: "",
@@ -651,7 +709,7 @@ export function createChromeSidePanelTransport(
   };
 
   const emitHostMessage = (message: HostMessage): void => {
-    for (const listener of listeners) listener(message);
+    for (const sub of Array.from(subscriptions)) sub.listener(message);
   };
 
   const activeBridgeCopy = (): SidePanelBridgeCopy =>
@@ -1070,20 +1128,72 @@ export function createChromeSidePanelTransport(
     emitOperationStatus("success", "OK");
   };
 
+  const rememberRejectedCredential = (credential: string): void => {
+    const trimmed = credential.trim();
+    if (!trimmed) return;
+    if (rejectedCredentials.size >= 32) {
+      const oldest = rejectedCredentials.values().next().value;
+      if (oldest) rejectedCredentials.delete(oldest);
+    }
+    rejectedCredentials.add(trimmed);
+  };
+
+  const recoverFromUnauthorized = (
+    staleCredential: string,
+  ): Promise<{
+    ok: boolean;
+    needsPairing: boolean;
+    auth: BrowserPairedAuth | null;
+    pinnedWorkspaceId: string;
+  }> => {
+    rememberRejectedCredential(staleCredential);
+    if (authRecoveryPromise) {
+      return authRecoveryPromise;
+    }
+    authRecoveryPromise = (async () => {
+      const retryAuth = await sendToRuntime({
+        type: "trainer:auto-pair",
+        forceRePair: true,
+        staleCredential,
+      });
+      const refreshed = await loadPairedAuth(false);
+      lastRecoveredCredential = refreshed.auth?.credential ?? "";
+      return {
+        ok: retryAuth.ok !== false,
+        needsPairing: retryAuth.needsPairing === true,
+        auth: refreshed.auth,
+        pinnedWorkspaceId: refreshed.pinnedWorkspaceId,
+      };
+    })().finally(() => {
+      authRecoveryPromise = null;
+    });
+    return authRecoveryPromise;
+  };
+
   const fetchBootstrapSnapshot = async (
     requestedSessionId?: string,
-    optionsOverride?: { createNewSession?: boolean; follow?: boolean },
+    optionsOverride?: { createNewSession?: boolean; follow?: boolean; allowAutoPair?: boolean },
   ): Promise<BootstrapData | undefined> => {
     const snapshot = await loadBootstrapSnapshot(requestedSessionId, optionsOverride);
-    if (optionsOverride?.follow !== false) void followFocusedProject();
+    if (snapshot !== undefined && optionsOverride?.follow !== false) void followFocusedProject();
     return snapshot;
   };
 
   const loadBootstrapSnapshot = async (
     requestedSessionId?: string,
-    optionsOverride?: { createNewSession?: boolean },
+    optionsOverride?: { createNewSession?: boolean; allowAuthRetry?: boolean; allowAutoPair?: boolean },
   ): Promise<BootstrapData | undefined> => {
-    const { auth, needsPairing, pinnedWorkspaceId } = await loadPairedAuth(true);
+    const switchedSessionExplicitly = Boolean(
+      optionsOverride?.createNewSession ||
+        (requestedSessionId && activeSessionId && requestedSessionId !== activeSessionId),
+    );
+    // Increment synchronously BEFORE awaiting auth/storage so any in-flight stream
+    // completion awaiting readPassiveActiveTab() is invalidated immediately.
+    if (switchedSessionExplicitly) {
+      sessionSwitchEpoch += 1;
+    }
+
+    const { auth, needsPairing, pinnedWorkspaceId } = await loadPairedAuth(optionsOverride?.allowAutoPair !== false);
     if (!auth) {
       await emitOfflineBootstrap(needsPairing, pinnedWorkspaceId);
       return undefined;
@@ -1092,6 +1202,9 @@ export function createChromeSidePanelTransport(
     const workspaceChanged = Boolean(auth.workspaceId && auth.workspaceId !== activeWorkspaceId);
     const switchedBetweenRealWorkspaces =
       workspaceChanged && activeWorkspaceId !== "" && activeWorkspaceId !== "browser-workspace";
+    if (switchedBetweenRealWorkspaces && !switchedSessionExplicitly) {
+      sessionSwitchEpoch += 1;
+    }
     if (workspaceChanged) {
       syncGeneration += 1;
       syncRevision = 0;
@@ -1121,13 +1234,34 @@ export function createChromeSidePanelTransport(
           );
 
       if (response.status === 401) {
-        const retryAuth = await sendToRuntime({ type: "trainer:auto-pair" });
-        const refreshed = await loadPairedAuth(false);
-        if (!refreshed.auth) {
-          await emitOfflineBootstrap(retryAuth.needsPairing === true, refreshed.pinnedWorkspaceId);
+        rememberRejectedCredential(auth.credential);
+        if (optionsOverride?.allowAuthRetry === false) {
+          currentAuth = null;
+          stopWorkspaceEventStream();
+          await emitOfflineBootstrap(true, pinnedWorkspaceId);
           return undefined;
         }
-        return loadBootstrapSnapshot(targetSession, optionsOverride);
+        const staleCredential = auth.credential;
+        const recovered = await recoverFromUnauthorized(staleCredential);
+        const unchangedOrRejectedCredential = Boolean(
+          recovered.auth &&
+            (recovered.auth.credential === staleCredential ||
+              rejectedCredentials.has(recovered.auth.credential)),
+        );
+        if (!recovered.auth || !recovered.ok || unchangedOrRejectedCredential) {
+          currentAuth = null;
+          stopWorkspaceEventStream();
+          await emitOfflineBootstrap(
+            recovered.needsPairing || !recovered.auth || unchangedOrRejectedCredential,
+            recovered.pinnedWorkspaceId,
+          );
+          return undefined;
+        }
+        return loadBootstrapSnapshot(targetSession, {
+          ...optionsOverride,
+          allowAuthRetry: false,
+          allowAutoPair: false,
+        });
       }
 
       if (!response.ok) {
@@ -1135,8 +1269,14 @@ export function createChromeSidePanelTransport(
         return undefined;
       }
 
+      rejectedCredentials.clear();
+      lastRecoveredCredential = "";
+
       const snapshot = (await response.json()) as Record<string, unknown>;
       const resolvedSession = String(snapshot.session_id ?? snapshot.sessionId ?? targetSession ?? "").trim();
+      if (resolvedSession && activeSessionId && resolvedSession !== activeSessionId) {
+        sessionSwitchEpoch += 1;
+      }
       if (resolvedSession) await saveStoredSessionId(resolvedSession);
       const workspaceProviderRecord = asRecord(snapshot.workspace_provider);
       const takenMeta = await takeStagedSelection();
@@ -1210,6 +1350,7 @@ export function createChromeSidePanelTransport(
 
   const pinSidePanelProject = async (workspaceId: string): Promise<void> => {
     const target = String(workspaceId || "").trim();
+    sessionSwitchEpoch += 1;
     await sendToRuntime({
       type: "trainer:pin-project",
       workspaceId: target,
@@ -1225,7 +1366,7 @@ export function createChromeSidePanelTransport(
   };
 
   const ensureWorkspaceEventStream = (auth: BrowserPairedAuth): void => {
-    if (!shouldConnectEventStream || listeners.size === 0 || !auth.baseUrl || !auth.credential) return;
+    if (!shouldConnectEventStream || subscriptions.size === 0 || !auth.baseUrl || !auth.credential) return;
     const streamKey = `${auth.baseUrl}|${auth.workspaceId}|${auth.credential}`;
     if (eventStreamAbort && eventStreamKey === streamKey) return;
     stopWorkspaceEventStream();
@@ -1270,6 +1411,7 @@ export function createChromeSidePanelTransport(
   ): Promise<boolean> => {
     const parentSessionId = activeSessionId;
     if (!parentSessionId) return false;
+    sessionSwitchEpoch += 1;
     const forked = await fetchSidecarJson<{ session_id?: unknown }>(auth, "/browser/chat/session/fork", {
       method: "POST",
       cache: "no-store",
@@ -1301,11 +1443,37 @@ export function createChromeSidePanelTransport(
       return;
     }
 
+    if (auth.workspaceId && (!activeWorkspaceId || activeWorkspaceId === "browser-workspace")) {
+      activeWorkspaceId = auth.workspaceId;
+    }
     const messageId = `browser-stream-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    const streamWorkspaceId = auth.workspaceId;
+    const streamSessionId = activeSessionId;
+    const streamGeneration = syncGeneration;
+    const streamSessionEpoch = sessionSwitchEpoch;
+    const sentPrompt = String(request.text ?? "").trim();
+    const baselineHadBootstrap = Boolean(latestBootstrap);
+    const baselineConversation = latestBootstrap?.conversation ?? [];
+    const baselineAssistants = baselineConversation.filter((msg) => msg.role === "assistant");
+    const baselineAssistantCount = baselineAssistants.length;
+    const baselineLastAssistantId = baselineAssistants.at(-1)?.id ?? "";
+    const baselineLastAssistantBody = baselineAssistants.at(-1)?.body ?? "";
+
     activeStreamId = messageId;
     activeStreamAbort?.abort();
     const abortController = new AbortController();
     activeStreamAbort = abortController;
+
+    const isStreamStillCurrent = (): boolean => {
+      if (abortController.signal.aborted) return false;
+      if (activeStreamAbort !== abortController) return false;
+      if (syncGeneration !== streamGeneration) return false;
+      if (sessionSwitchEpoch !== streamSessionEpoch) return false;
+      if (activeWorkspaceId && activeWorkspaceId !== streamWorkspaceId) return false;
+      if (streamSessionId && activeSessionId && activeSessionId !== streamSessionId) return false;
+      return true;
+    };
+
     emitHostMessage({ type: "stream/start", payload: { messageId } });
 
     const allowPage = request.includeCurrentFile !== false;
@@ -1317,6 +1485,7 @@ export function createChromeSidePanelTransport(
         ? effectiveSelection()
         : null;
     const extracted = allowPage ? await extractTabContextOnDemand() : undefined;
+    if (!isStreamStillCurrent()) return;
     const pageContext =
       carried || extracted
         ? omitUndefined({
@@ -1353,6 +1522,7 @@ export function createChromeSidePanelTransport(
       let sawTerminalFrame = false;
 
       await consumeSseFrames(response.body, async (frame) => {
+        if (!isStreamStillCurrent()) return;
         let eventName = "message";
         let dataText = "";
         for (const line of frame.split("\n")) {
@@ -1462,12 +1632,16 @@ export function createChromeSidePanelTransport(
               responseObj?.reasoningDurationMs,
           );
           if (inlineSnapshot) {
+            const activeTab = await readPassiveActiveTab();
+            // Guard across the async boundary so cancellation or a session/project switch
+            // cannot be overwritten by a stale completion snapshot.
+            if (!isStreamStillCurrent()) return;
             const cfg = latestBootstrap?.providerConfig;
             const baseMapped = mapSidecarSnapshotToBootstrapData(inlineSnapshot, {
               workspaceId: auth.workspaceId,
               workspaceName: auth.workspaceName,
               paired: true,
-              activeTab: await readPassiveActiveTab(),
+              activeTab,
               workspaceProvider: cfg
                 ? {
                     configured: cfg.configured,
@@ -1486,8 +1660,10 @@ export function createChromeSidePanelTransport(
             settledInlineSnapshot = true;
             emitStatePatch(latestBootstrap, auth.workspaceId);
           } else if (latestTokenUsage) {
+            if (!isStreamStillCurrent()) return;
             emitStatePatch({ latestTokenUsage } as unknown as Partial<BootstrapData>, auth.workspaceId);
           }
+          if (!isStreamStillCurrent()) return;
           emitHostMessage({
             type: "stream/complete",
             payload: {
@@ -1502,12 +1678,57 @@ export function createChromeSidePanelTransport(
         }
       });
 
-      if (!settledInlineSnapshot) await fetchBootstrapSnapshot(activeSessionId);
-      if (!sawTerminalFrame) {
-        emitHostMessage({ type: "stream/complete", payload: { messageId, tokens: 0, stopReason: "completed" } });
+      if (!isStreamStillCurrent()) return;
+      if (sawTerminalFrame) {
+        if (!settledInlineSnapshot) await fetchBootstrapSnapshot(streamSessionId || activeSessionId);
+      } else {
+        // SSE closed without a terminal `complete` or `error` frame: verify persisted server
+        // turn state rather than fabricating `stopReason: "completed"`.
+        const refreshed = settledInlineSnapshot
+          ? latestBootstrap
+          : await fetchBootstrapSnapshot(streamSessionId || activeSessionId);
+        if (!isStreamStillCurrent()) return;
+        const refreshedConversation = refreshed?.conversation ?? [];
+        const refreshedAssistants = refreshedConversation.filter((msg) => msg.role === "assistant");
+        const lastMessage = refreshedConversation.at(-1);
+        const prevMessage = refreshedConversation.length >= 2 ? refreshedConversation.at(-2) : undefined;
+        const endsWithAssistantReply =
+          lastMessage?.role === "assistant" && Boolean(lastMessage.body?.trim());
+        const promptAligned =
+          !sentPrompt ||
+          prevMessage?.role !== "user" ||
+          prevMessage.body.trim() === sentPrompt;
+        const hasNewAssistantTurn = baselineHadBootstrap
+          ? refreshedAssistants.length > baselineAssistantCount ||
+            (refreshedConversation.length > baselineConversation.length &&
+              ((Boolean(lastMessage?.id) && lastMessage?.id !== baselineLastAssistantId) ||
+                (Boolean(lastMessage?.body) && lastMessage?.body !== baselineLastAssistantBody)))
+          : refreshedConversation.length >= 2 &&
+            prevMessage?.role === "user" &&
+            (!sentPrompt || prevMessage.body.trim() === sentPrompt);
+        const persistedTurnCompleted =
+          Boolean(refreshed) &&
+          endsWithAssistantReply &&
+          promptAligned &&
+          hasNewAssistantTurn;
+        if (persistedTurnCompleted) {
+          emitHostMessage({
+            type: "stream/complete",
+            payload: { messageId, tokens: 0, stopReason: "completed" },
+          });
+        } else {
+          emitHostMessage({
+            type: "stream/error",
+            payload: {
+              messageId,
+              error: "Stream interrupted before completion.",
+              retryable: true,
+            },
+          });
+        }
       }
     } catch (error) {
-      if (abortController.signal.aborted) return;
+      if (abortController.signal.aborted || !isStreamStillCurrent()) return;
       emitHostMessage({
         type: "stream/error",
         payload: { messageId, error: error instanceof Error ? error.message : String(error), retryable: true },
@@ -1561,13 +1782,35 @@ export function createChromeSidePanelTransport(
     commandId: string,
     rawPayload: Record<string, unknown>,
   ): Promise<void> => {
-    const requestId = trainingPersistenceRequestId(rawPayload) ?? `training-${Date.now()}`;
+    const handoff = resourceTrainingHandoffRequest(commandId, rawPayload);
+    const persistenceId = trainingPersistenceRequestId(rawPayload);
+    const requestId = persistenceId ?? handoff?.requestId ?? `training-${Date.now()}`;
     const emitAck = (
       ok: boolean,
       extra?: { message?: string; continueInVsCode?: boolean; data?: unknown },
-    ): void => emitHostMessage({ type: "training/persistenceAck", payload: { requestId, commandId, ok, ...extra } });
+    ): void => {
+      if (persistenceId || !handoff) {
+        emitHostMessage({ type: "training/persistenceAck", payload: { requestId, commandId, ok, ...extra } });
+      }
+    };
+    const emitHandoff = (result: ResourceTrainingHandoffResult): void => {
+      emitHostMessage({ type: "training/resourceHandoff", payload: result });
+    };
+    const emitHandoffFailure = (detail: string): void => {
+      if (!handoff) return;
+      const reason = classifyResourceHandoffReason(detail, "failed");
+      const outcome: ResourceTrainingHandoffResult["outcome"] =
+        reason === "resource_missing" || reason === "resource_needs_refresh" ? "blocked" : "failed";
+      emitHandoff({
+        ...handoff,
+        outcome,
+        ...(reason ? { reason } : {}),
+      });
+    };
 
-    if (!currentAuth) {
+    const auth = currentAuth ?? (await loadPairedAuth(true)).auth;
+    if (!auth) {
+      emitHandoffFailure("Sidecar connection unavailable");
       emitAck(false, { message: activeBridgeCopy().notConnected });
       return;
     }
@@ -1580,6 +1823,7 @@ export function createChromeSidePanelTransport(
       resolveCurrentLanguage(persistedState),
     );
     if (!lane) {
+      emitHandoffFailure("Action unavailable in browser side panel");
       emitAck(false, { message: activeBridgeCopy().unsupportedTrainingInBrowser, continueInVsCode: true });
       emitOperationStatus("info", activeBridgeCopy().unsupportedTrainingInBrowser, {
         openInVsCode: continueInVsCodeTarget(rawPayload),
@@ -1588,14 +1832,57 @@ export function createChromeSidePanelTransport(
     }
 
     try {
-      const response = await fetchSidecarRaw(currentAuth, `/browser/chat${lane.lanePath}`, {
+      const response = await fetchSidecarRaw(auth, `/browser/chat${lane.lanePath}`, {
         method: "POST",
         body: lane.body,
       });
-      emitAck(response.ok, { data: await response.json().catch(() => ({})) });
-      if (response.ok) await fetchBootstrapSnapshot(activeSessionId);
+      const responseData = (await response.json().catch(() => ({}))) as Record<string, unknown>;
+      if (!response.ok) {
+        const detailRecord = asRecord(responseData.detail);
+        const detailText =
+          nonEmptyString(detailRecord?.message) ??
+          nonEmptyString(responseData.detail) ??
+          nonEmptyString(responseData.reason) ??
+          `HTTP ${response.status}`;
+        emitHandoffFailure(detailText);
+        emitAck(false, { data: responseData, message: detailText });
+        return;
+      }
+      emitAck(true, { data: responseData });
+      const refreshed = await fetchBootstrapSnapshot(activeSessionId, { follow: false });
+      if (handoff) {
+        const card = asRecord(responseData.card);
+        const activeRouting = asRecord(responseData.active_routing ?? responseData.activeRouting);
+        const generatedCardId = nonEmptyString(
+          card?.card_id ?? card?.cardId ?? responseData.generatedCardId ?? responseData.generated_card_id,
+        );
+        const selectedCardId = nonEmptyString(
+          activeRouting?.selected_card_id ??
+            activeRouting?.selectedCardId ??
+            refreshed?.workspaceTrainingState?.selectedCardId ??
+            refreshed?.workspaceTrainingState?.activeTrainingCardRouting?.selectedCardId,
+        );
+        const generationSucceeded =
+          typeof responseData.success === "boolean" ? responseData.success : Boolean(generatedCardId);
+        const outcome: ResourceTrainingHandoffResult["outcome"] =
+          generationSucceeded && generatedCardId && (!selectedCardId || selectedCardId === generatedCardId)
+            ? "ready"
+            : generationSucceeded && selectedCardId
+              ? "not-current"
+              : "blocked";
+        const reason = classifyResourceHandoffReason(nonEmptyString(responseData.reason) ?? "", outcome);
+        emitHandoff({
+          ...handoff,
+          outcome,
+          ...(reason ? { reason } : {}),
+          ...(generatedCardId ? { generatedCardId } : {}),
+          ...(selectedCardId ? { selectedCardId } : {}),
+        });
+      }
     } catch (error) {
-      emitAck(false, { message: error instanceof Error ? error.message : String(error) });
+      const errorText = error instanceof Error ? error.message : String(error);
+      emitHandoffFailure(errorText);
+      emitAck(false, { message: errorText });
     }
   };
 
@@ -1737,17 +2024,19 @@ export function createChromeSidePanelTransport(
         await publishSessionListOrReload(body?.sessions);
         const nextActiveId = typeof body?.active_session_id === "string" ? body.active_session_id.trim() : "";
         if (targetSessionId === activeSessionId || nextActiveId !== activeSessionId) {
+          sessionSwitchEpoch += 1;
           await saveStoredSessionId(nextActiveId);
           await fetchBootstrapSnapshot(nextActiveId || "", { createNewSession: !nextActiveId, follow: false });
         }
         return;
       }
       case trainerCommands.goalControl: {
-        const action = String(payload.action ?? "").trim();
-        if (!GOAL_CONTROL_ACTIONS.has(action)) {
+        const rawAction = String(payload.action ?? "").trim();
+        if (!GOAL_CONTROL_ACTIONS.has(rawAction)) {
           emitUnsupportedCommandStatus(commandId);
           return;
         }
+        const action = rawAction === "clear" ? "complete" : rawAction;
         const auth = await requirePairedAuth();
         if (!auth) return;
         const response = await fetchSidecar(auth, "/browser/chat/goal/action", {
@@ -1761,6 +2050,102 @@ export function createChromeSidePanelTransport(
         });
         if (response?.ok) await fetchBootstrapSnapshot(activeSessionId, { follow: false });
         else emitOperationStatus("error", activeBridgeCopy().unsupportedActionInBrowser);
+        return;
+      }
+      case trainerCommands.remoteCompanionState:
+      case "trainer.remoteCompanion.state":
+        // Quiet state query fired on Settings mount: browser side panel never hosts Remote-SSH.
+        emitHostMessage({
+          type: "remoteCompanion/state",
+          payload: { state: "not_installed" },
+        });
+        return;
+      case trainerCommands.generateSkillDraft: {
+        const requestId = nonEmptyString(payload.requestId) ?? opId ?? `skill-draft-${Date.now()}`;
+        const description = nonEmptyString(payload.description) ?? "";
+        const { auth } = await loadPairedAuth(true);
+        if (!auth) {
+          emitHostMessage({
+            type: "skills/draftResult",
+            payload: { requestId, ok: false, message: activeBridgeCopy().notConnected },
+          });
+          return;
+        }
+        if (description.length < 2 || description.length > 2000) {
+          emitHostMessage({
+            type: "skills/draftResult",
+            payload: { requestId, ok: false, message: "Describe the skill in 2-2000 characters." },
+          });
+          return;
+        }
+        const response = await fetchSidecar(auth, "/browser/chat/skills/generate-draft", {
+          method: "POST",
+          body: { description, response_language: language },
+        });
+        const body = asRecord(await response?.json().catch(() => undefined));
+        const trigger = nonEmptyString(body?.trigger);
+        const title = nonEmptyString(body?.title);
+        const detail = nonEmptyString(body?.detail);
+        const prompt = nonEmptyString(body?.prompt);
+        if (response?.ok && trigger && title && detail && prompt) {
+          emitHostMessage({
+            type: "skills/draftResult",
+            payload: {
+              requestId,
+              ok: true,
+              draft: {
+                trigger,
+                title,
+                detail,
+                prompt,
+                source: body?.source === "template" ? "template" : "model",
+              },
+            },
+          });
+          return;
+        }
+        const errDetail =
+          nonEmptyString(asRecord(body?.detail)?.message) ??
+          nonEmptyString(body?.detail) ??
+          formatHttpFailure("Skill generation failed.", response);
+        emitHostMessage({
+          type: "skills/draftResult",
+          payload: { requestId, ok: false, message: errDetail },
+        });
+        return;
+      }
+      case trainerCommands.refreshLocalUsage: {
+        const requestId = nonEmptyString(payload.requestId) ?? opId ?? `local-usage-${Date.now()}`;
+        const windowDays = resolveUsageWindowDays(payload.windowDays ?? payload.window_days);
+        const { auth } = await loadPairedAuth(true);
+        if (!auth) {
+          emitHostMessage({
+            type: "insights/localUsageResult",
+            payload: { requestId, ok: false, message: activeBridgeCopy().notConnected },
+          });
+          return;
+        }
+        const response = await fetchSidecar(
+          auth,
+          `/browser/chat/insights/local-usage?window_days=${windowDays}`,
+          { cache: "no-store" },
+        );
+        const insights = asRecord(await readResponseJson(response));
+        if (response?.ok && insights) {
+          emitHostMessage({
+            type: "insights/localUsageResult",
+            payload: { requestId, ok: true, insights: insights as unknown as LocalUsageInsights },
+          });
+          return;
+        }
+        emitHostMessage({
+          type: "insights/localUsageResult",
+          payload: {
+            requestId,
+            ok: false,
+            message: formatHttpFailure("Local usage data is unavailable right now.", response),
+          },
+        });
         return;
       }
       case trainerCommands.searchResources: {
@@ -2358,6 +2743,109 @@ export function createChromeSidePanelTransport(
     }
   };
 
+  const handleTabSwitch = (): void => {
+    void readPassiveActiveTab().then((tab) => {
+      if (stagedSelection && tab && stagedSelection.url && stagedSelection.url !== tab.url) {
+        stagedSelection = null;
+      }
+      if (liveSelection && (!tab || (liveSelection.url && liveSelection.url !== tab.url))) {
+        liveSelection = null;
+      }
+      let resetAutoInclude = false;
+      if (
+        autoIncludePageUrl &&
+        (!tab || urlWithoutHash(tab.url) !== urlWithoutHash(autoIncludePageUrl))
+      ) {
+        autoIncludePageUrl = null;
+        resetAutoInclude = true;
+      }
+      emitPageContext(resetAutoInclude ? { includePage: false } : undefined);
+      if (!latestBootstrap) return;
+      emitStatePatch({
+        liveContext: {
+          ...latestBootstrap.liveContext,
+          activeFile: tab ? formatActiveTabLabel(tab) : undefined,
+          recentFiles: tab?.url ? [tab.url] : [],
+        },
+      });
+    });
+  };
+
+  const handleTabUpdated = (_tabId: number, changeInfo: Record<string, unknown>, tab: ChromeTabLike): void => {
+    if (tab?.active && (changeInfo.status === "complete" || changeInfo.title || changeInfo.url)) {
+      handleTabSwitch();
+    }
+  };
+
+  const handleStorageChanged = (
+    changes: Record<string, { oldValue?: unknown; newValue?: unknown }>,
+    areaName: string,
+  ): void => {
+    if (areaName !== "local") return;
+    if (changes[PENDING_QUESTION_KEY]?.newValue) {
+      if (typeof document === "undefined" || document.visibilityState === "visible") {
+        void fetchBootstrapSnapshot(undefined, { follow: false });
+      }
+      return;
+    }
+    if (changes[AUTH_KEYS.credential] || changes[AUTH_KEYS.baseUrl] || changes[AUTH_KEYS.workspaceId]) {
+      if (authRecoveryPromise) return;
+      const nextCredential = nonEmptyString(changes[AUTH_KEYS.credential]?.newValue);
+      if (changes[AUTH_KEYS.credential] && nextCredential) {
+        if (rejectedCredentials.has(nextCredential)) return;
+        if (nextCredential === lastRecoveredCredential) {
+          lastRecoveredCredential = "";
+          return;
+        }
+      }
+      const credentialCleared =
+        Boolean(changes[AUTH_KEYS.credential]) && !nextCredential;
+      void fetchBootstrapSnapshot(undefined, {
+        follow: !credentialCleared,
+        allowAutoPair: !credentialCleared,
+      });
+    }
+  };
+
+  const handleRuntimeMessage = (msg: Record<string, unknown>): void => {
+    if (!msg || msg.type !== "trainer:tab-selection-changed") return;
+    const msgUrl = typeof msg.url === "string" ? msg.url.trim() : "";
+    if (activeTabMeta?.url && msgUrl && activeTabMeta.url !== msgUrl) return;
+    const sel = typeof msg.selection === "string" ? msg.selection.trim() : "";
+    liveSelection = sel
+      ? {
+          selection: sel,
+          url: msgUrl || activeTabMeta?.url,
+          title: typeof msg.title === "string" && msg.title.trim() ? msg.title.trim() : activeTabMeta?.title,
+          ...(typeof msg.anchor === "string" && msg.anchor.trim() ? { anchor: msg.anchor.trim() } : {}),
+        }
+      : null;
+    emitPageContext();
+  };
+
+  let attachedChromeApi: ChromeExtensionGlobals | undefined;
+
+  const attachChromeListeners = (): void => {
+    if (attachedChromeApi) return;
+    const chromeApi = getChromeApi();
+    if (!chromeApi) return;
+    attachedChromeApi = chromeApi;
+    chromeApi.tabs?.onActivated?.addListener(handleTabSwitch);
+    chromeApi.tabs?.onUpdated?.addListener(handleTabUpdated);
+    chromeApi.storage?.onChanged?.addListener(handleStorageChanged);
+    chromeApi.runtime?.onMessage?.addListener(handleRuntimeMessage);
+  };
+
+  const detachChromeListeners = (): void => {
+    if (!attachedChromeApi) return;
+    const chromeApi = attachedChromeApi;
+    attachedChromeApi = undefined;
+    chromeApi.tabs?.onActivated?.removeListener(handleTabSwitch);
+    chromeApi.tabs?.onUpdated?.removeListener(handleTabUpdated);
+    chromeApi.storage?.onChanged?.removeListener(handleStorageChanged);
+    chromeApi.runtime?.onMessage?.removeListener(handleRuntimeMessage);
+  };
+
   return {
     id: "chrome-sidepanel",
     surface: "browser-sidepanel",
@@ -2371,88 +2859,20 @@ export function createChromeSidePanelTransport(
       void dispatchAction(message);
     },
     subscribe: (listener) => {
-      listeners.add(listener);
-
-      const handleTabSwitch = () => {
-        void readPassiveActiveTab().then((tab) => {
-          if (stagedSelection && tab && stagedSelection.url && stagedSelection.url !== tab.url) {
-            stagedSelection = null;
-          }
-          if (liveSelection && (!tab || (liveSelection.url && liveSelection.url !== tab.url))) {
-            liveSelection = null;
-          }
-          let resetAutoInclude = false;
-          if (
-            autoIncludePageUrl &&
-            (!tab || urlWithoutHash(tab.url) !== urlWithoutHash(autoIncludePageUrl))
-          ) {
-            autoIncludePageUrl = null;
-            resetAutoInclude = true;
-          }
-          emitPageContext(resetAutoInclude ? { includePage: false } : undefined);
-          if (!latestBootstrap) return;
-          emitStatePatch({
-            liveContext: {
-              ...latestBootstrap.liveContext,
-              activeFile: tab ? formatActiveTabLabel(tab) : undefined,
-              recentFiles: tab?.url ? [tab.url] : [],
-            },
-          });
-        });
-      };
-
-      const handleTabUpdated = (_tabId: number, changeInfo: Record<string, unknown>, tab: ChromeTabLike) => {
-        if (tab?.active && (changeInfo.status === "complete" || changeInfo.title || changeInfo.url)) {
-          handleTabSwitch();
-        }
-      };
-
-      const handleStorageChanged = (
-        changes: Record<string, { oldValue?: unknown; newValue?: unknown }>,
-        areaName: string,
-      ) => {
-        if (areaName !== "local") return;
-        if (changes[PENDING_QUESTION_KEY]?.newValue) {
-          if (typeof document === "undefined" || document.visibilityState === "visible") {
-            void fetchBootstrapSnapshot(undefined, { follow: false });
-          }
-          return;
-        }
-        if (changes[AUTH_KEYS.credential] || changes[AUTH_KEYS.baseUrl] || changes[AUTH_KEYS.workspaceId]) {
-          void fetchBootstrapSnapshot();
-        }
-      };
-
-      const handleRuntimeMessage = (msg: Record<string, unknown>) => {
-        if (!msg || msg.type !== "trainer:tab-selection-changed") return;
-        const msgUrl = typeof msg.url === "string" ? msg.url.trim() : "";
-        if (activeTabMeta?.url && msgUrl && activeTabMeta.url !== msgUrl) return;
-        const sel = typeof msg.selection === "string" ? msg.selection.trim() : "";
-        liveSelection = sel
-          ? {
-              selection: sel,
-              url: msgUrl || activeTabMeta?.url,
-              title: typeof msg.title === "string" && msg.title.trim() ? msg.title.trim() : activeTabMeta?.title,
-              ...(typeof msg.anchor === "string" && msg.anchor.trim() ? { anchor: msg.anchor.trim() } : {}),
-            }
-          : null;
-        emitPageContext();
-      };
-
-      const chromeApi = getChromeApi();
-      chromeApi?.tabs?.onActivated?.addListener(handleTabSwitch);
-      chromeApi?.tabs?.onUpdated?.addListener(handleTabUpdated);
-      chromeApi?.storage?.onChanged?.addListener(handleStorageChanged);
-      chromeApi?.runtime?.onMessage?.addListener(handleRuntimeMessage);
+      const subscription = { listener };
+      subscriptions.add(subscription);
+      attachChromeListeners();
       if (currentAuth) ensureWorkspaceEventStream(currentAuth);
 
+      let unsubscribed = false;
       return () => {
-        listeners.delete(listener);
-        stopWorkspaceEventStream();
-        chromeApi?.tabs?.onActivated?.removeListener(handleTabSwitch);
-        chromeApi?.tabs?.onUpdated?.removeListener(handleTabUpdated);
-        chromeApi?.storage?.onChanged?.removeListener(handleStorageChanged);
-        chromeApi?.runtime?.onMessage?.removeListener(handleRuntimeMessage);
+        if (unsubscribed) return;
+        unsubscribed = true;
+        subscriptions.delete(subscription);
+        if (subscriptions.size === 0) {
+          stopWorkspaceEventStream();
+          detachChromeListeners();
+        }
       };
     },
   };

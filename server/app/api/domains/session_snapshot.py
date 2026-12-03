@@ -1500,34 +1500,29 @@ def persist_turn_reflection(runtime: TrainerRuntime,
         )
         substantial_code_demo = "```" in reply_text and reply_text.count("\n") >= 6
         if revealed_answer or direct_solution_in_reply or substantial_code_demo:
-            selected_card_id = ""
-            if isinstance(existing_memory_snapshot.workspace, dict):
-                selected_card_id = str(
-                    existing_memory_snapshot.workspace.get("selected_card_id") or ""
-                ).strip()
+            selected_card_id = runtime.memory_service.live_selected_training_card_id(workspace_id)
             active_attempts = [
                 item
                 for item in attempt_store.list_attempts(workspace_id=workspace_id)
                 if item.get("status") in {"active", "answered", "implemented", "verified"}
             ]
-            for open_attempt in active_attempts:
-                att_card_id = str(open_attempt.get("card_id") or "").strip()
-                att_file = str(open_attempt.get("file_path") or "").strip()
-                matches_target = bool(
-                    revealed_answer
-                    or (selected_card_id and att_card_id == selected_card_id)
-                    or (
-                        att_file
-                        and current_file_name
-                        and att_file.replace("\\", "/").endswith(current_file_name)
-                    )
+            # A selected card is stronger evidence than a shared filename.
+            # Without a card, attribute a demonstration only to a unique target.
+            if selected_card_id:
+                matches = [item for item in active_attempts if item.get("card_id") == selected_card_id]
+            elif current_file_name:
+                matches = [
+                    item for item in active_attempts
+                    if str(item.get("file_path") or "").replace("\\", "/").rsplit("/", 1)[-1] == current_file_name
+                ]
+            else:
+                matches = active_attempts if revealed_answer else []
+            if len(matches) == 1:
+                attempt_store.update_attempt_for_workspace(
+                    str(matches[0]["attempt_id"]),
+                    workspace_id=workspace_id,
+                    assistance_level="demonstrated",
                 )
-                if matches_target:
-                    attempt_store.update_attempt_for_workspace(
-                        str(open_attempt["attempt_id"]),
-                        workspace_id=workspace_id,
-                        assistance_level="demonstrated",
-                    )
 
     if not recovery_without_learning_evidence:
         reply_obj = coach_turn_data.get("reply")

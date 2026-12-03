@@ -2,13 +2,17 @@ from __future__ import annotations
 
 import asyncio
 import html
-import io
 import re
 import unicodedata
 from dataclasses import dataclass
 from urllib.parse import quote
 
-import pymupdf
+from .pdf_worker import (
+    DEFAULT_MAX_EXPORT_PAGES,
+    DEFAULT_MAX_EXPORT_SECONDS,
+    PdfWorkerError,
+    call_pdf_worker,
+)
 
 _FENCE_RE = re.compile(r"^\s*(?P<ticks>`{3,}|~{3,})(?P<lang>[A-Za-z0-9_+#.-]*)\s*$")
 _HEADING_RE = re.compile(r"^\s*(#{1,6})\s+(.+?)\s*$")
@@ -884,24 +888,27 @@ def markdown_to_export_html(title: str, markdown_text: str) -> str:
     )
 
 
-def render_markdown_pdf_bytes(title: str, markdown_text: str) -> bytes:
-    """Render a UTF-8 Markdown document into a compact paginated PDF binary."""
+def render_markdown_pdf_bytes(
+    title: str,
+    markdown_text: str,
+    *,
+    max_pages: int = DEFAULT_MAX_EXPORT_PAGES,
+    max_seconds: float = DEFAULT_MAX_EXPORT_SECONDS,
+) -> bytes:
+    """Render a UTF-8 Markdown document into a compact paginated PDF binary in the isolated worker."""
     html_doc = markdown_to_export_html(title, markdown_text)
-    story = pymupdf.Story(html=html_doc)
-    mediabox = pymupdf.paper_rect("a4")
-    where = mediabox + (42, 42, -42, -42)
-    buf = io.BytesIO()
-    writer = pymupdf.DocumentWriter(buf)
-    more = True
-    while more:
-        dev = writer.begin_page(mediabox)
-        more, _ = story.place(where)
-        story.draw(dev, None)
-        writer.end_page()
-    writer.close()
-    doc = pymupdf.open(stream=buf.getvalue(), filetype="pdf")
+    safe_max_pages = max(1, int(max_pages))
+    safe_max_seconds = max(0.05, float(max_seconds))
     try:
-        doc.subset_fonts()
-        return doc.tobytes(deflate=True, garbage=3)
-    finally:
-        doc.close()
+        _meta, pdf_bytes = call_pdf_worker(
+            "export_markdown_pdf",
+            {
+                "html": html_doc,
+                "max_pages": safe_max_pages,
+                "max_seconds": safe_max_seconds,
+            },
+            timeout_seconds=safe_max_seconds + 5.0,
+        )
+        return pdf_bytes
+    except PdfWorkerError as exc:
+        raise ExportRenderError(exc.status_code, exc.code, exc.detail) from exc

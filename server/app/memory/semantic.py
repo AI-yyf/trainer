@@ -11,6 +11,7 @@ from ..db.sqlite import (
     build_bilingual_fts5_queries,
     cjk_index_terms,
     extract_bilingual_query_terms,
+    normalize_fts5_bm25_score,
     open_sqlite_connection,
 )
 from .models import MemoryDocument, SearchHit, SemanticCollectionInfo
@@ -208,18 +209,17 @@ class SemanticMemory:
         conn, should_close = self._connect()
         try:
             if not cleaned:
-                rows = conn.execute(
+                cursor = conn.execute(
                     """
                     SELECT record_id, text, metadata_json
                     FROM semantic_documents
                     WHERE collection_name = ?
                     ORDER BY updated_at DESC
-                    LIMIT ?
                     """,
-                    (self.collection, limit * 4),
-                ).fetchall()
+                    (self.collection,),
+                )
                 hits: list[SearchHit] = []
-                for row in rows:
+                for row in cursor:
                     metadata = json.loads(str(row["metadata_json"] or "{}"))
                     if not _match_metadata(metadata, expected_meta):
                         continue
@@ -233,104 +233,142 @@ class SemanticMemory:
                             score=0.0,
                         )
                     )
-                return hits[:limit]
+                    if len(hits) >= limit:
+                        break
+                return hits
 
             latin_match, cjk_match = build_bilingual_fts5_queries(cleaned, require_all=False)
             latin_terms, cjk_terms = extract_bilingual_query_terms(cleaned)
             candidate_ranks: dict[str, float] = {}
+            candidate_strengths: dict[str, float] = {}
+            matched_docs: dict[str, tuple[str, dict[str, Any]]] = {}
+            candidate_cap = max(limit * 10, 60)
 
             if latin_match:
                 try:
-                    rows = conn.execute(
+                    cursor = conn.execute(
                         """
-                        SELECT record_id, bm25(semantic_fts) AS rank
+                        SELECT d.record_id, d.text, d.metadata_json, bm25(semantic_fts) AS rank
                         FROM semantic_fts
-                        WHERE semantic_fts MATCH ? AND collection_name = ?
+                        JOIN semantic_documents AS d
+                          ON d.collection_name = semantic_fts.collection_name
+                         AND d.record_id = semantic_fts.record_id
+                        WHERE semantic_fts MATCH ? AND semantic_fts.collection_name = ?
                         ORDER BY rank ASC
-                        LIMIT ?
                         """,
-                        (latin_match, self.collection, limit * 10),
-                    ).fetchall()
-                    for row in rows:
+                        (latin_match, self.collection),
+                    )
+                    collected = 0
+                    for row in cursor:
+                        metadata = json.loads(str(row["metadata_json"] or "{}"))
+                        if not _match_metadata(metadata, expected_meta):
+                            continue
                         rid = str(row["record_id"])
-                        score = 1.0 / (1.0 + abs(float(row["rank"] or 0.0)))
+                        raw_rank = float(row["rank"] or 0.0)
+                        strength = max(0.0, -raw_rank)
+                        score = normalize_fts5_bm25_score(raw_rank)
                         candidate_ranks[rid] = max(candidate_ranks.get(rid, 0.0), score)
+                        candidate_strengths[rid] = max(candidate_strengths.get(rid, 0.0), strength)
+                        matched_docs[rid] = (str(row["text"]), metadata)
+                        collected += 1
+                        if collected >= candidate_cap:
+                            break
                 except sqlite3.OperationalError:
                     pass
 
             if cjk_match:
                 try:
-                    rows = conn.execute(
+                    cursor = conn.execute(
                         """
-                        SELECT record_id, bm25(semantic_fts_cjk) AS rank
+                        SELECT d.record_id, d.text, d.metadata_json, bm25(semantic_fts_cjk) AS rank
                         FROM semantic_fts_cjk
-                        WHERE semantic_fts_cjk MATCH ? AND collection_name = ?
+                        JOIN semantic_documents AS d
+                          ON d.collection_name = semantic_fts_cjk.collection_name
+                         AND d.record_id = semantic_fts_cjk.record_id
+                        WHERE semantic_fts_cjk MATCH ? AND semantic_fts_cjk.collection_name = ?
                         ORDER BY rank ASC
-                        LIMIT ?
                         """,
-                        (cjk_match, self.collection, limit * 10),
-                    ).fetchall()
-                    for row in rows:
+                        (cjk_match, self.collection),
+                    )
+                    collected = 0
+                    for row in cursor:
+                        metadata = json.loads(str(row["metadata_json"] or "{}"))
+                        if not _match_metadata(metadata, expected_meta):
+                            continue
                         rid = str(row["record_id"])
-                        score = 1.0 / (1.0 + abs(float(row["rank"] or 0.0)))
+                        raw_rank = float(row["rank"] or 0.0)
+                        strength = max(0.0, -raw_rank)
+                        score = normalize_fts5_bm25_score(raw_rank)
                         candidate_ranks[rid] = max(candidate_ranks.get(rid, 0.0), score)
+                        candidate_strengths[rid] = max(candidate_strengths.get(rid, 0.0), strength)
+                        matched_docs[rid] = (str(row["text"]), metadata)
+                        collected += 1
+                        if collected >= candidate_cap:
+                            break
                 except sqlite3.OperationalError:
                     pass
 
-            if candidate_ranks:
-                placeholders = ",".join("?" for _ in candidate_ranks)
-                doc_rows = conn.execute(
-                    f"""
-                    SELECT record_id, text, metadata_json
-                    FROM semantic_documents
-                    WHERE collection_name = ? AND record_id IN ({placeholders})
-                    """,
-                    [self.collection, *candidate_ranks.keys()],
-                ).fetchall()
-            else:
-                doc_rows = conn.execute(
+            fallback_docs: list[tuple[str, str, dict[str, Any]]] = []
+            if not matched_docs:
+                lowered_query_scan = cleaned.lower()
+                cursor = conn.execute(
                     """
                     SELECT record_id, text, metadata_json
                     FROM semantic_documents
                     WHERE collection_name = ?
                     ORDER BY updated_at DESC
-                    LIMIT 250
                     """,
                     (self.collection,),
-                ).fetchall()
+                )
+                for row in cursor:
+                    metadata = json.loads(str(row["metadata_json"] or "{}"))
+                    if not _match_metadata(metadata, expected_meta):
+                        continue
+                    doc_text = str(row["text"])
+                    if lowered_query_scan not in doc_text.lower():
+                        continue
+                    fallback_docs.append((str(row["record_id"]), doc_text, metadata))
+                    if len(fallback_docs) >= candidate_cap:
+                        break
         finally:
             if should_close:
                 conn.close()
 
         all_terms = [*latin_terms, *cjk_terms]
-        lowered_query = cleaned.lower()
-        hits = []
-        for row in doc_rows:
-            metadata = json.loads(str(row["metadata_json"] or "{}"))
-            if not _match_metadata(metadata, expected_meta):
-                continue
-            rid = str(row["record_id"])
-            doc_text = str(row["text"])
-            haystack = doc_text.lower()
-            if rid in candidate_ranks:
+        scored_hits: list[tuple[float, float, SearchHit]] = []
+        if matched_docs:
+            for rid, (doc_text, metadata) in matched_docs.items():
+                haystack = doc_text.lower()
                 coverage = (
                     sum(1 for term in all_terms if term in haystack) / len(all_terms)
                     if all_terms
                     else 0.5
                 )
-                score = round(coverage * 0.65 + candidate_ranks[rid] * 0.35, 6)
-            else:
-                if lowered_query not in haystack:
-                    continue
-                score = 0.5
-            hits.append(
-                SearchHit(
-                    document=MemoryDocument(id=rid, text=doc_text, metadata=metadata),
-                    score=score,
+                raw_score = coverage * 0.65 + candidate_ranks[rid] * 0.35
+                scored_hits.append(
+                    (
+                        raw_score,
+                        candidate_strengths.get(rid, 0.0),
+                        SearchHit(
+                            document=MemoryDocument(id=rid, text=doc_text, metadata=metadata),
+                            score=round(raw_score, 8),
+                        ),
+                    )
                 )
-            )
-        hits.sort(key=lambda item: item.score, reverse=True)
-        return hits[:limit]
+        else:
+            for rid, doc_text, metadata in fallback_docs:
+                scored_hits.append(
+                    (
+                        0.5,
+                        0.0,
+                        SearchHit(
+                            document=MemoryDocument(id=rid, text=doc_text, metadata=metadata),
+                            score=0.5,
+                        ),
+                    )
+                )
+        scored_hits.sort(key=lambda item: (item[0], item[1]), reverse=True)
+        return [entry[2] for entry in scored_hits[:limit]]
 
     def info(self) -> SemanticCollectionInfo:
         conn, should_close = self._connect()

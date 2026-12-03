@@ -832,131 +832,33 @@ writeProgress();
       errorMessage: (data) => "Sandbox refresh failed: " + JSON.stringify(data),
     });
 
-    const capabilityTruth = await record("assert-sandbox-capability-truth", async () => {
-      const sandboxState = sandboxRefresh && sandboxRefresh.data ? sandboxRefresh.data : null;
-      const capabilitySummary = readSandboxCapabilitySummary(sandboxState);
-      const networkStatus = readSandboxField(capabilitySummary, "network_execution_status", "networkExecutionStatus");
-      const permissionState = readSandboxField(capabilitySummary, "permission_state", "permissionState");
-      const skillManifestStatus = readSandboxField(
-        capabilitySummary,
-        "skill_manifest_status",
-        "skillManifestStatus",
-      );
-      const skillRuntimeStatus = readSandboxField(
-        capabilitySummary,
-        "skill_runtime_status",
-        "skillRuntimeStatus",
-      );
-      const networkFacts = readSandboxField(networkStatus, "network_facts", "networkFacts");
-      const nonPython = readSandboxField(networkFacts, "non_python", "nonPython");
-      const osContainer = readSandboxField(networkFacts, "os_container", "osContainer");
-      const osContainerProbe = readSandboxField(networkFacts, "os_container_probe", "osContainerProbe");
-      const platformInfo = capabilitySummary && typeof capabilitySummary === "object" ? capabilitySummary.platform || null : null;
-
+    await record("assert-sandbox-capability-truth", async () => {
+      const summary = readSandboxCapabilitySummary(sandboxRefresh?.data);
+      const field = (snake, camel) => readSandboxField(summary, snake, camel);
       return {
-        hasCapabilitySummary: Boolean(capabilitySummary),
-        permissionState: permissionState || null,
-        skillManifestStatus:
-          skillManifestStatus && typeof skillManifestStatus === "object" ? skillManifestStatus.status || null : null,
-        skillManifestPolicy:
-          skillManifestStatus && typeof skillManifestStatus === "object" ? skillManifestStatus.policy || null : null,
-        skillRuntimeStatus:
-          skillRuntimeStatus && typeof skillRuntimeStatus === "object" ? skillRuntimeStatus.status || null : null,
-        skillRuntimePolicy:
-          skillRuntimeStatus && typeof skillRuntimeStatus === "object" ? skillRuntimeStatus.policy || null : null,
-        platformOs: platformInfo && typeof platformInfo === "object" ? platformInfo.os || null : null,
-        networkExecutionStatus: networkStatus && typeof networkStatus === "object" ? networkStatus.status || null : null,
-        networkReasonCode:
-          networkStatus && typeof networkStatus === "object"
-            ? networkStatus.reason_code || networkStatus.reasonCode || null
-            : null,
-        networkPolicy: networkStatus && typeof networkStatus === "object" ? networkStatus.policy || null : null,
-        nonPythonStatus: nonPython && typeof nonPython === "object" ? nonPython.status || null : null,
-        nonPythonCurrentEnforcement:
-          nonPython && typeof nonPython === "object"
-            ? nonPython.current_enforcement || nonPython.currentEnforcement || null
-            : null,
-        nonPythonReasonCode:
-          nonPython && typeof nonPython === "object"
-            ? nonPython.reason_code || nonPython.reasonCode || null
-            : null,
-        nonPythonRequiredExecutor:
-          nonPython && typeof nonPython === "object"
-            ? nonPython.required_executor || nonPython.requiredExecutor || null
-            : null,
-        osContainerStatus: osContainer && typeof osContainer === "object" ? osContainer.status || null : null,
-        osContainerCurrentEnforcement:
-          osContainer && typeof osContainer === "object"
-            ? osContainer.current_enforcement || osContainer.currentEnforcement || null
-            : null,
-        osContainerRequiredExecutor:
-          osContainer && typeof osContainer === "object"
-            ? osContainer.required_executor || osContainer.requiredExecutor || null
-            : null,
-        osContainerReasonCode:
-          osContainer && typeof osContainer === "object"
-            ? osContainer.reason_code || osContainer.reasonCode || null
-            : null,
-        osContainerProbeAvailability:
-          osContainerProbe && typeof osContainerProbe === "object"
-            ? osContainerProbe.availability || null
-            : null,
-        osContainerSelectedRuntime:
-          osContainerProbe && typeof osContainerProbe === "object"
-            ? osContainerProbe.selected_runtime || osContainerProbe.selectedRuntime || null
-            : null,
-        osContainerSelectedEntryRuntime:
-          osContainerProbe && typeof osContainerProbe === "object"
-            ? osContainerProbe.selected_entry_runtime || osContainerProbe.selectedEntryRuntime || null
-            : null,
-        osContainerProbeReasonCode:
-          osContainerProbe && typeof osContainerProbe === "object"
-            ? osContainerProbe.reason_code || osContainerProbe.reasonCode || null
-            : null,
-        osContainerSupportedEntryRuntimes:
-          osContainerProbe && typeof osContainerProbe === "object"
-            ? osContainerProbe.supported_entry_runtimes || osContainerProbe.supportedEntryRuntimes || []
-            : [],
+        permission: field("permission_state", "permissionState"),
+        platform: summary?.platform?.os,
+        pathGuard: field("path_guard_status", "pathGuardStatus"),
+        outputBoundary: field("output_boundary_status", "outputBoundaryStatus"),
+        manifest: field("skill_manifest_status", "skillManifestStatus"),
+        runtime: field("skill_runtime_status", "skillRuntimeStatus"),
+        network: field("network_execution_status", "networkExecutionStatus"),
       };
     }, {
-      ok: (data) =>
-        Boolean(
-          data &&
-            data.hasCapabilitySummary === true &&
-            data.permissionState === "coach_only" &&
-            data.skillManifestStatus === "available" &&
-            data.skillManifestPolicy === "trainer.resource_sandbox.skill_manifest.v1" &&
-            data.skillRuntimeStatus === "available" &&
-            data.skillRuntimePolicy === "trainer.resource_sandbox.skill_runtime.v1" &&
-            ["windows", "macos", "linux"].includes(String(data.platformOs || "")) &&
-            data.networkExecutionStatus === "degraded" &&
-            installedStateNetworkReasonCodes().includes(String(data.networkReasonCode || "")) &&
-            (
-              String(data.osContainerReasonCode || "") ===
-                String(data.osContainerProbeReasonCode || "") ||
-              (
-                data.osContainerProbeAvailability === "available" &&
-                String(data.osContainerProbeReasonCode || "") === ""
-              )
-            ) &&
-            data.nonPythonStatus === "guarded_allowlist_only" &&
-            data.nonPythonCurrentEnforcement === "node_socket_guard" &&
-            ["", null].includes(data.nonPythonReasonCode) &&
-            data.nonPythonRequiredExecutor === "node_socket_guard" &&
-            data.osContainerRequiredExecutor === "os_container_egress" &&
-            ["missing", "blocked", "enforced"].includes(String(data.osContainerStatus || "")) &&
-            (
-              data.osContainerProbeAvailability === "available"
-                ? data.osContainerStatus === "enforced" && data.osContainerCurrentEnforcement === "os_container_egress"
-                : (
-                    ["missing", "blocked"].includes(String(data.osContainerStatus || "")) &&
-                    data.osContainerCurrentEnforcement !== "os_container_egress"
-                  )
-            ),
-        ),
-      errorMessage: (data) =>
-        "Sandbox capability truth mismatch. Expected public skill-manifest/runtime audit capability, permission_state=coach_only, network_execution_status=degraded, and an installed-state network reason that matches the current host/runtime truth: " +
-        JSON.stringify(data),
+      ok: (data) => {
+        const available = (status, policy) =>
+          status?.status === "available" && status.policy === policy;
+        return data?.permission === "coach_only" &&
+          ["windows", "macos", "linux"].includes(data.platform) &&
+          available(data.pathGuard, "trainer.resource_sandbox.path_guard.v1") &&
+          available(data.outputBoundary, "trainer.resource_sandbox.path_guard.v1") &&
+          available(data.manifest, "trainer.resource_sandbox.library_exec.v1") &&
+          available(data.runtime, "trainer.resource_sandbox.library_exec.v1") &&
+          data.network?.status === "degraded" &&
+          data.network.policy === "trainer.resource_sandbox.library_exec.v1" &&
+          readSandboxField(data.network, "reason_code", "reasonCode") === "network_egress_disabled_in_sandbox";
+      },
+      errorMessage: (data) => "Installed sandbox capability contract mismatch: " + JSON.stringify(data),
     });
 
     const providerBaseUrl = (process.env.TRAINER_E2E_PROVIDER_BASE_URL || "").trim();
@@ -3175,18 +3077,6 @@ function pathsReferToSameFile(left, right) {
   return process.platform === "win32"
     ? normalizedLeft.toLowerCase() === normalizedRight.toLowerCase()
     : normalizedLeft === normalizedRight;
-}
-
-function installedStateNetworkReasonCodes() {
-  return [
-    "network_egress_enforcement_missing",
-    "network_egress_os_container_runtime_missing",
-    "network_egress_os_container_daemon_unreachable",
-    "network_egress_os_container_image_missing",
-    "network_egress_os_container_image_untrusted",
-    "network_egress_os_container_executor_not_implemented",
-    "network_egress_os_container_probe_failed",
-  ];
 }
 
 function normalizeThemeKind(kind) {

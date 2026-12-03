@@ -84,10 +84,13 @@ test("a sent message can be adjusted and asked again from where it was asked", a
   await expect(question.getByRole("button", { name: "从这里开一条支线" })).toHaveCount(0);
 
   await question.getByRole("button", { name: "调整后重新发送" }).click();
-  // The words go back into the composer, and the send will branch from the
-  // reply that came before them: the main line keeps what it had.
-  await expect(page.locator("#coach-composer")).toHaveValue("再举个例子");
-  await expect(page.getByTestId("composer-branch")).toBeVisible();
+  const editor = question.getByTestId("message-edit-textarea");
+  await expect(editor).toHaveValue("再举个例子");
+  await editor.fill("举一个闭包的例子");
+  await question.getByTestId("message-edit-save").click();
+  await expect.poll(async () => (await lastTurnRequest(page)).text).toBe("举一个闭包的例子");
+  expect((await lastTurnRequest(page)).branchFrom.anchorMessageId).toBeTruthy();
+
 });
 
 test("a message a branch was opened from points into that branch", async ({ page }) => {

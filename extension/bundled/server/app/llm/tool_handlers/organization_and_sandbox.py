@@ -664,14 +664,23 @@ async def _handle_organize_resources(context: ToolContext, args: dict[str, Any])
             # Host confirmation commits the reviewed proposal, not a newly invented op list.
             normalized_operations = [dict(item) for item in pending_ops if isinstance(item, dict)]
 
-    from ..library_exec_process import protected_library_relpath_reason
+    from ..library_exec_process import (
+        infer_trash_restore_relative_path,
+        protected_library_relpath_reason,
+        validate_library_target_path,
+    )
 
+    sandbox_root_for_org = Path(sandbox_service.ensure_operation_root(context.workspace_id)).resolve()
     for operation in normalized_operations:
+        op_name = str(operation.get("op") or "").strip().lower()
         for field_name in ("path", "source", "target"):
             candidate = str(operation.get(field_name) or "").strip()
             if not candidate:
                 continue
-            protected_reason = protected_library_relpath_reason(candidate)
+            allow_trash_src = op_name == "restore" and field_name == "path"
+            protected_reason = protected_library_relpath_reason(
+                candidate, allow_trash=allow_trash_src
+            )
             if protected_reason is not None:
                 return {
                     "ok": False,
@@ -679,6 +688,35 @@ async def _handle_organize_resources(context: ToolContext, args: dict[str, Any])
                     "detail": protected_reason,
                     "committed": False,
                 }
+            _resolved, err_code, err_detail = validate_library_target_path(
+                sandbox_root_for_org,
+                candidate,
+                mode="write",
+                allow_trash=allow_trash_src,
+            )
+            if err_code is not None:
+                return {
+                    "ok": False,
+                    "error": err_code,
+                    "detail": err_detail or "Protected or invalid library path.",
+                    "committed": False,
+                }
+            if allow_trash_src:
+                inferred_dst = infer_trash_restore_relative_path(candidate)
+                if inferred_dst is not None:
+                    _dst_resolved, dst_err_code, dst_err_detail = validate_library_target_path(
+                        sandbox_root_for_org,
+                        inferred_dst,
+                        mode="write",
+                        allow_trash=False,
+                    )
+                    if dst_err_code is not None:
+                        return {
+                            "ok": False,
+                            "error": dst_err_code,
+                            "detail": dst_err_detail or "Protected or invalid restore destination path.",
+                            "committed": False,
+                        }
 
     resource_updates = _collect_organization_resource_updates(context, normalized_operations)
 
@@ -1077,11 +1115,23 @@ async def _handle_read_sandbox_file(context: ToolContext, args: dict[str, Any]) 
         relative = _safe_sandbox_relative_path(args.get("path"), field_name="path")
     except ValueError as exc:
         return {"ok": False, "error": "invalid_path", "detail": str(exc)}
-    from ..library_exec_process import protected_library_read_deny_reason
+    from ..library_exec_process import (
+        read_file_nofollow,
+        validate_library_target_path,
+    )
 
-    read_deny_reason = protected_library_read_deny_reason(relative)
-    if read_deny_reason is not None:
-        return {"ok": False, "error": "protected_library_path", "detail": read_deny_reason}
+    root = Path(sandbox_service.ensure_operation_root(context.workspace_id)).resolve()
+    resolved_target, err_code, err_detail = validate_library_target_path(
+        root,
+        relative,
+        mode="read",
+    )
+    if err_code is not None or resolved_target is None:
+        return {
+            "ok": False,
+            "error": err_code or "protected_library_path",
+            "detail": err_detail or "Path cannot be read.",
+        }
     try:
         max_chars = max(64, min(int(args.get("max_chars", 8000)), 32000))
     except Exception as exc:
@@ -1098,10 +1148,10 @@ async def _handle_read_sandbox_file(context: ToolContext, args: dict[str, Any]) 
         logger.debug("Suppressed exception in organization_and_sandbox: %s", exc)
         return {"ok": False, "error": exc.__class__.__name__, "detail": str(exc)}
     if start_line_raw is not None or end_line_raw is not None:
-        root = Path(sandbox_service.ensure_operation_root(context.workspace_id)).resolve()
-        target = (root / relative).resolve()
         try:
-            full_text = target.read_text(encoding="utf-8", errors="replace")
+            full_text = read_file_nofollow(resolved_target)
+        except PermissionError as exc:
+            return {"ok": False, "error": "symlink_not_allowed", "detail": str(exc)}
         except OSError:
             full_text = str(getattr(preview, "content", "") or "")
         payload = _sandbox_preview_payload(preview, max_chars=max_chars)
@@ -1130,11 +1180,20 @@ async def _handle_write_sandbox_file(context: ToolContext, args: dict[str, Any])
         relative = _safe_sandbox_relative_path(args.get("path"), field_name="path")
     except ValueError as exc:
         return {"ok": False, "error": "invalid_path", "detail": str(exc)}
-    from ..library_exec_process import protected_library_relpath_reason
+    from ..library_exec_process import validate_library_target_path
 
-    protected_reason = protected_library_relpath_reason(relative)
-    if protected_reason is not None:
-        return {"ok": False, "error": "protected_path", "detail": protected_reason}
+    root = Path(sandbox_service.ensure_operation_root(context.workspace_id)).resolve()
+    _resolved, err_code, err_detail = validate_library_target_path(
+        root,
+        relative,
+        mode="write",
+    )
+    if err_code is not None:
+        return {
+            "ok": False,
+            "error": err_code,
+            "detail": err_detail or "Protected or invalid library path.",
+        }
     content = args.get("content")
     if content is None:
         return {"ok": False, "error": "missing_content", "detail": "write_sandbox_file requires content."}
@@ -1178,13 +1237,21 @@ async def _handle_index_sandbox_file(context: ToolContext, args: dict[str, Any])
         relative = _safe_sandbox_relative_path(args.get("path"), field_name="path")
     except ValueError as exc:
         return {"ok": False, "error": "invalid_path", "detail": str(exc)}
-    from ..library_exec_process import protected_library_read_deny_reason
+    from ..library_exec_process import validate_library_target_path
 
-    read_deny_reason = protected_library_read_deny_reason(relative)
-    if read_deny_reason is not None:
-        return {"ok": False, "error": "protected_library_path", "detail": read_deny_reason}
-    root = sandbox_service.ensure_operation_root(context.workspace_id)
-    absolute = str((Path(root) / relative).resolve())
+    root = Path(sandbox_service.ensure_operation_root(context.workspace_id)).resolve()
+    resolved_target, err_code, err_detail = validate_library_target_path(
+        root,
+        relative,
+        mode="read",
+    )
+    if err_code is not None or resolved_target is None:
+        return {
+            "ok": False,
+            "error": err_code or "protected_library_path",
+            "detail": err_detail or "Path cannot be indexed.",
+        }
+    absolute = str(resolved_target)
     existing = _match_resource_by_sandbox_path(context.runtime, context.workspace_id, relative)
     if existing is not None:
         reindexed = _reindex_matching_sandbox_resource(context, relative)

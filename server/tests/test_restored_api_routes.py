@@ -245,6 +245,29 @@ class TrainingEndpointIntegrationTests(unittest.TestCase):
         assert saved_drill is not None
         self.assertEqual(saved_drill.last_action, "reopened")
 
+    def test_theory_answer_uses_the_key_instead_of_prompt_overlap(self) -> None:
+        workspace_id = f"{self.workspace_id}-theory-grounding"
+        cases = [
+            ("How does FastAPI inject dependencies?", "Dependency results are cached per request.",
+             "How does FastAPI inject dependencies?", False),
+            ("FastAPI 如何处理依赖？", "同一次请求会复用依赖结果，下一次请求会重新计算。",
+             "同一次请求复用依赖结果，下一次请求重新计算。", True),
+            ("FastAPI 如何处理依赖？", "同一次请求会复用依赖结果，下一次请求会重新计算。",
+             "FastAPI 可以运行。", False),
+        ]
+        for prompt, key, answer, expected in cases:
+            with self.subTest(answer=answer):
+                structured = self._runtime().memory_service.structured_for_workspace(workspace_id)
+                structured._theory_drill = TheoryDrillSnapshot(id="drill", questions=[
+                    TheoryDrillQuestion(id="q", prompt=prompt, answer=key, dependency_key="fastapi"),
+                ])
+                response = self.client.post("/training/theory-drill/answer", json={
+                    "workspace_id": workspace_id, "theory_drill_id": "drill", "question_id": "q",
+                    "learner_answer": answer,
+                })
+                self.assertEqual(response.status_code, 200, response.text)
+                self.assertEqual(response.json()["correct"], expected)
+
     def test_theory_question_without_answer_key_requests_refresh(self) -> None:
         """E3b: A present-but-ungradeable theory question cannot report a result."""
         workspace_id = f"{self.workspace_id}-ungradeable-theory-{uuid4().hex}"

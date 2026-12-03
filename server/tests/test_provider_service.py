@@ -4,7 +4,7 @@ import asyncio
 import json
 from hashlib import sha256
 from types import SimpleNamespace
-from typing import TypedDict
+from typing import Any, TypedDict
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
@@ -41,6 +41,8 @@ from app.llm.provider_service import (
     redact_provider_error,
 )
 from app.llm.tools import ToolContext
+
+pytestmark = pytest.mark.usefixtures("isolate_provider_transport")
 
 
 def _make_profile(**overrides: object) -> UserProfile:
@@ -1597,11 +1599,12 @@ def test_thinking_policy_never_uses_a_top_level_kwarg() -> None:
         client = OpenAI(
             api_key="test-only", base_url="http://gateway.invalid/v1", http_client=http_client
         )
+        unsupported: dict[str, Any] = {"thinking": {"type": "enabled"}}
         with pytest.raises(TypeError):
             client.chat.completions.create(
                 model="m",
                 messages=[{"role": "user", "content": "x"}],
-                **{"thinking": {"type": "enabled"}},  # type: ignore[arg-type]
+                **unsupported,
             )
 
 

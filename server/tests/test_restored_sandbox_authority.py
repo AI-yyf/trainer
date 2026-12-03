@@ -25,7 +25,6 @@ objects; nothing here asserts on source text or code shape):
 
 from __future__ import annotations
 
-import json
 import os
 import subprocess
 import sys
@@ -1132,53 +1131,6 @@ def test_remote_identity_rejects_ambiguous_or_credential_uris(uri: str) -> None:
 # ---------------------------------------------------------------------------
 
 
-REMOTE_ROOT = "/mnt/vdb1/yunfei.yan/RAP"
-
-
-SNAPSHOT_CACHE = Path(r"G:\temp\rap_141s_snapshot.json")
-
-
-def _fixture_snapshot() -> dict[str, Any]:
-    contents = {
-        "README.md": {
-            "content": "RAP (Rasterization Augmented Planning) is a scalable data augmentation pipeline.",
-            "language_id": "markdown",
-        },
-        "navsim/agents/abstract_agent.py": {
-            "content": "class AbstractAgent:\n    def name(self) -> str:\n        raise NotImplementedError\n",
-            "language_id": "python",
-        },
-        "setup.py": {
-            "content": 'setuptools.setup(name="navsim", version="1.1.0")\n',
-            "language_id": "python",
-        },
-        "requirements.txt": {
-            "content": "pytorch-lightning==2.2.1\n",
-            "language_id": "text",
-        },
-    }
-    files = [
-        {"path": key, "size": len(value["content"])} for key, value in contents.items()
-    ]
-    files.append({"path": "navsim/agents/rap_dino/rap_agent.py"})
-    return {
-        "is_remote": True,
-        "root_uri": f"vscode-remote://ssh-remote+141s{REMOTE_ROOT}",
-        "files": files,
-        "contents": contents,
-        "source": "fixture",
-    }
-
-
-def _pull_rap_snapshot() -> dict[str, Any]:
-    if SNAPSHOT_CACHE.is_file():
-        payload = json.loads(SNAPSHOT_CACHE.read_text(encoding="utf-8"))
-        if isinstance(payload, dict) and payload.get("files"):
-            payload["source"] = "ssh-cache"
-            return payload
-    return _fixture_snapshot()
-
-
 def _first_look_from_session(payload: dict[str, Any]) -> dict[str, Any]:
     memory = payload.get("memory") or {}
     understanding = memory.get("workspaceUnderstanding") or memory.get("workspace_understanding") or {}
@@ -1201,17 +1153,14 @@ def _client(tmp_path: Path) -> TestClient:
 
 
 def test_remote_rap_session_start_without_snapshot_is_not_empty_new_project(tmp_path: Path) -> None:
-    if SNAPSHOT_CACHE.is_file():
-        assert _pull_rap_snapshot()["source"] == "ssh-cache"
-    else:
-        assert _pull_rap_snapshot()["source"] == "fixture"
+    remote_root = tmp_path / "absent-remote-project"
     with _client(tmp_path) as client:
         started = client.post(
             "/session/start",
             json={
                 "workspace_id": "workspace-141s-rap-no-snapshot",
                 "workspace_name": "RAP remote",
-                "workspace_path": REMOTE_ROOT,
+                "workspace_path": str(remote_root),
                 "remote_name": "ssh-remote",
                 "workspace_trusted": True,
                 "force_new": True,
@@ -1222,4 +1171,4 @@ def test_remote_rap_session_start_without_snapshot_is_not_empty_new_project(tmp_
     role = first_look.get("folderRole") or first_look.get("folder_role")
     assert role != "empty_new_project"
     assert role == "mixed_uncertain"
-    assert Path(REMOTE_ROOT).exists() is False
+    assert not remote_root.exists()

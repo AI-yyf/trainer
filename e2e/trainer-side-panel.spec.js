@@ -48,7 +48,9 @@ test("a staged selection is a reference the next message carries once", async ({
   await page.locator(".composer__send").click();
   await expect(page.locator('[data-surface="coach"]').getByText("这一段和 for 循环的差别在哪？", { exact: true }).first()).toBeVisible();
   // The staged selection rides along by itself; the page is not asked for.
-  expect((await lastTurnRequest(page)).includeCurrentFile).toBe(true);
+  const selectionTurn = await lastTurnRequest(page);
+  expect(selectionTurn.includeCurrentFile).toBe(false);
+  expect(selectionTurn.includeSelection).toBe(true);
 
   // One question, one attachment: the turn consumed the reference, and only
   // the page toggle is left. Turning it on attaches the page itself.

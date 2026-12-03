@@ -2870,11 +2870,11 @@ async def test_nonofficial_anthropic_stream_uses_openai_stream_fallback_for_visi
             yield chunk
 
     openai_client.chat.completions.create = AsyncMock(return_value=_chunk_iter())
-    service._get_client = MagicMock(return_value=openai_client)  # type: ignore[attr-defined]
-    service._apply_request_defaults = lambda payload: payload  # type: ignore[attr-defined]
-    service._resolve_model = lambda: "compatible-model"  # type: ignore[attr-defined]
-    service._model_candidates = lambda model: [model]  # type: ignore[attr-defined]
-    service._is_model_not_supported_error = lambda exc: False  # type: ignore[attr-defined]
+    service._get_client = MagicMock(return_value=openai_client)
+    service._apply_request_defaults = lambda payload: payload
+    service._resolve_model = lambda: "compatible-model"
+    service._model_candidates = lambda model: [model]
+    service._is_model_not_supported_error = lambda exc: False
     binding = ProviderAgentBinding(provider_service=service, protocol="anthropic_messages")
 
     class _AnthropicStreamResponse:
@@ -3457,7 +3457,7 @@ def _make_provider_service_with_mock_client() -> tuple[Any, MagicMock]:
     mock_client = MagicMock()
     mock_client.chat = MagicMock()
     mock_client.chat.completions = MagicMock()
-    service._get_client = lambda: mock_client  # type: ignore[method-assign]
+    service._get_client = lambda: mock_client
     return service, mock_client
 
 
@@ -3790,7 +3790,7 @@ async def test_coaching_reply_agentic_returns_envelope_when_model_uses_tool() ->
     mock_client.chat = MagicMock()
     mock_client.chat.completions = MagicMock()
     mock_client.chat.completions.create = AsyncMock(side_effect=_fake_create)
-    service._get_client = lambda: mock_client  # type: ignore[method-assign]
+    service._get_client = lambda: mock_client
 
     outcome = await service.coaching_reply_agentic(
         profile=profile,
@@ -3842,7 +3842,7 @@ async def test_coaching_reply_agentic_blocks_practice_pass_claim_without_current
     mock_client.chat = MagicMock()
     mock_client.chat.completions = MagicMock()
     mock_client.chat.completions.create = AsyncMock(return_value=response)
-    service._get_client = lambda: mock_client  # type: ignore[method-assign]
+    service._get_client = lambda: mock_client
 
     outcome = await service.coaching_reply_agentic(
         profile=profile,
@@ -3905,7 +3905,7 @@ async def test_coaching_reply_agentic_auto_verifies_practice_pass_when_model_ski
     mock_client.chat = MagicMock()
     mock_client.chat.completions = MagicMock()
     mock_client.chat.completions.create = AsyncMock(return_value=response)
-    service._get_client = lambda: mock_client  # type: ignore[method-assign]
+    service._get_client = lambda: mock_client
 
     outcome = await service.coaching_reply_agentic(
         profile=profile,
@@ -3977,7 +3977,7 @@ async def test_coaching_reply_agentic_stream_buffers_practice_pass_until_auto_ve
         call=_call,
         call_stream=_call_stream,
     )
-    service.build_agent_provider = lambda **_kwargs: (fake_provider, None)  # type: ignore[method-assign]
+    service.build_agent_provider = MagicMock(return_value=(fake_provider, None))
 
     events = [
         event
@@ -4065,7 +4065,7 @@ async def test_coaching_reply_agentic_allows_practice_pass_after_current_file_ve
     mock_client.chat = MagicMock()
     mock_client.chat.completions = MagicMock()
     mock_client.chat.completions.create = AsyncMock(side_effect=_fake_create)
-    service._get_client = lambda: mock_client  # type: ignore[method-assign]
+    service._get_client = lambda: mock_client
 
     outcome = await service.coaching_reply_agentic(
         profile=profile,
@@ -4115,7 +4115,7 @@ async def test_coaching_reply_agentic_falls_back_when_provider_raises() -> None:
     mock_client.chat = MagicMock()
     mock_client.chat.completions = MagicMock()
     mock_client.chat.completions.create = AsyncMock(side_effect=RuntimeError("boom"))
-    service._get_client = lambda: mock_client  # type: ignore[method-assign]
+    service._get_client = lambda: mock_client
 
     outcome = await service.coaching_reply_agentic(
         profile=profile,

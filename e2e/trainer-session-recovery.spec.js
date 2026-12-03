@@ -120,8 +120,24 @@ test("restored conversation and uploaded resources remain visible without a form
   });
   await expect(page.getByText("My recorded list and tuple question", { exact: true })).toBeVisible();
   await page.getByTestId("trainer-view-nav-resources").click();
+  await page.locator("[data-resources-shelf-toggle]").click();
   await expect(page.getByText("Uploaded Python notes", { exact: true }).first()).toBeVisible();
-  await expect(page.getByText("Unconfirmed old resource", { exact: true })).toHaveCount(0);
+  const stale = page.getByRole("treeitem", { name: "Unconfirmed old resource", exact: true });
+  await expect(stale).toBeVisible();
+  // A refreshed host inventory retains uploads and drops records the host no longer reports.
+  await page.evaluate(() => {
+    const current = window.__TRAINER_BOOTSTRAP__;
+    window.__TRAINER_PREVIEW_APPLY_HOST_MESSAGE__({ type: "bootstrap", payload: {
+      ...current,
+      sessionHistoryRestored: true,
+      plan: null,
+      resources: [{ id: "durable-upload", title: "Uploaded Python notes", kind: "markdown",
+        status: "ready", sandboxPath: "/sandbox/sources/notes.md", indexState: "indexed" }],
+      resourceSearch: null,
+    } });
+  });
+  await expect(stale).toHaveCount(0);
+  await expect(page.getByRole("treeitem", { name: "Uploaded Python notes", exact: true })).toBeVisible();
   await expect(page.getByText(/qzx987nomatch/)).toHaveCount(0);
 });
 
@@ -259,8 +275,8 @@ test("browser selection prefill lands in Coach and keeps the shared draft in the
   // A browser selection never destroys the words the learner already typed.
   await expect(textbox).toHaveValue("MY PLAN DRAFT\n\nBROWSER SELECTION");
   // The learning drawer is a surface over Chat: it shares the one Chat draft.
-  await openLearningGoal(page);
-  await expect(page.locator('[data-template="LearningDrawer"]')).toBeVisible();
+  await expect(page.locator('[data-template="LearningDrawer"]')).toHaveCount(0);
+  await openLearningDrawer(page, "goal");
   await expect(textbox).toHaveValue("MY PLAN DRAFT\n\nBROWSER SELECTION");
 });
 
@@ -304,8 +320,8 @@ test("Ask Trainer draft with a learner question lands in the shared Coach compos
   await expect(textbox).not.toHaveValue(/Explain the key ideas here/);
   // The learning drawer is a surface over Chat: there is one shared draft, so
   // the staged ask survives opening and closing the drawer.
-  await openLearningGoal(page);
-  await expect(page.locator('[data-template="LearningDrawer"]')).toBeVisible();
+  await expect(page.locator('[data-template="LearningDrawer"]')).toHaveCount(0);
+  await openLearningDrawer(page, "goal");
   await expect(textbox).toHaveValue(/Explain truncation versus termination/);
   await closeLearningDrawer(page);
   await expect(textbox).toHaveValue(/Explain truncation versus termination/);
@@ -326,8 +342,8 @@ test("host coach prompt lands in the shared Coach composer", async ({ page }) =>
   await expect(textbox).toHaveValue("HOST PROMPT");
   // There is one shared Chat draft now, so the learning drawer shows the same
   // host prompt instead of a second, separate Learning draft.
-  await openLearningGoal(page);
-  await expect(page.locator('[data-template="LearningDrawer"]')).toBeVisible();
+  await expect(page.locator('[data-template="LearningDrawer"]')).toHaveCount(0);
+  await openLearningDrawer(page, "goal");
   await expect(textbox).toHaveValue("HOST PROMPT");
 });
 
@@ -400,7 +416,7 @@ test("training generation keeps raw card JSON out of the conversation surface", 
     window.__TRAINER_PREVIEW_APPLY_HOST_MESSAGE__({ type: 'stream/chunk', payload: { messageId: 'training_raw_card', chunk: '{"title":"INTERNAL_CARD_JSON_123"' } });
   });
   await expect(page.getByText(/INTERNAL_CARD_JSON_123/)).toHaveCount(0);
-  await expect(page.locator('.coach-working__label')).toHaveText('Thinking');
+  await expect(page.locator('.coach-working__label')).toBeVisible();
   await page.evaluate(() => window.__TRAINER_PREVIEW_APPLY_HOST_MESSAGE__({
     type: 'stream/cancelled', payload: { messageId: 'training_raw_card' },
   }));

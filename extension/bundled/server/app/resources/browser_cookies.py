@@ -15,6 +15,7 @@ Security & privacy boundaries:
 from __future__ import annotations
 
 import json
+import logging
 import math
 import os
 import re
@@ -22,13 +23,14 @@ import tempfile
 import threading
 import time
 import urllib.parse
-from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
 
 logger_name = __name__
+logger = logging.getLogger(__name__)
 
 SameSiteValue = Literal["Strict", "Lax", "None"]
 
@@ -103,8 +105,35 @@ _SUPPORTED_IMPORT_FORMATS = frozenset(
     }
 )
 
-_ACTIVE_VAULT_LOCK = threading.Lock()
+@dataclass
+class _VaultCoordinator:
+    lock: threading.RLock = field(default_factory=threading.RLock)
+    cdp_sync_lock: threading.Lock = field(default_factory=threading.Lock)
+    revision: int = 0
+
+
+_ACTIVE_VAULT_LOCK = threading.RLock()
 _ACTIVE_VAULT_DATA_DIR: Path | None = None
+_VAULT_COORDINATORS: dict[Path, _VaultCoordinator] = {}
+_VAULT_INSTANCES: dict[Path, BrowserCookieVault] = {}
+
+
+def _canonical_vault_key(vault_path: Path) -> Path:
+    return Path(vault_path).expanduser().resolve(strict=False)
+
+
+def _get_or_create_coordinator_locked(key: Path) -> _VaultCoordinator:
+    coord = _VAULT_COORDINATORS.get(key)
+    if coord is None:
+        coord = _VaultCoordinator()
+        _VAULT_COORDINATORS[key] = coord
+    return coord
+
+
+def _get_or_create_coordinator(vault_path: Path) -> _VaultCoordinator:
+    key = _canonical_vault_key(vault_path)
+    with _ACTIVE_VAULT_LOCK:
+        return _get_or_create_coordinator_locked(key)
 
 
 class CookieImportError(ValueError):
@@ -758,9 +787,23 @@ def set_active_cookie_vault_dir(data_dir: Path | None) -> None:
 class BrowserCookieVault:
     """Thread-safe, owner-only (``0o600``) runtime store for imported login cookies."""
 
-    def __init__(self, vault_path: Path) -> None:
+    def __init__(
+        self,
+        vault_path: Path,
+        *,
+        _coordinator: _VaultCoordinator | None = None,
+    ) -> None:
         self.vault_path = Path(vault_path).expanduser()
-        self._lock = threading.RLock()
+        self._coordinator = (
+            _coordinator if _coordinator is not None else _get_or_create_coordinator(self.vault_path)
+        )
+        self._lock = self._coordinator.lock
+        self._cdp_sync_lock = self._coordinator.cdp_sync_lock
+
+    @property
+    def current_revision(self) -> int:
+        with self._lock:
+            return int(self._coordinator.revision)
 
     def _read_records_locked(self, *, now: float | None = None) -> tuple[list[StoredCookie], str | None]:
         if not self.vault_path.is_file():
@@ -772,6 +815,10 @@ class BrowserCookieVault:
             return [], None
         if not isinstance(payload, dict):
             return [], None
+
+        raw_rev = payload.get("revision")
+        if isinstance(raw_rev, int) and raw_rev > self._coordinator.revision:
+            self._coordinator.revision = raw_rev
 
         current_time = time.time() if now is None else now
         raw_cookies = payload.get("cookies")
@@ -786,7 +833,13 @@ class BrowserCookieVault:
         updated_at = payload.get("updated_at")
         return cookies, (str(updated_at) if isinstance(updated_at, str) and updated_at else None)
 
-    def _write_records_locked(self, cookies: Sequence[StoredCookie], updated_at: str) -> None:
+    def _write_records_locked(
+        self,
+        cookies: Sequence[StoredCookie],
+        updated_at: str,
+        *,
+        revision: int,
+    ) -> None:
         parent = self.vault_path.parent
         parent.mkdir(parents=True, exist_ok=True)
         if os.name != "nt":
@@ -800,6 +853,7 @@ class BrowserCookieVault:
             json.dumps(
                 {
                     "schema_version": 1,
+                    "revision": revision,
                     "updated_at": updated_at,
                     "cookies": [cookie.to_dict() for cookie in cookies],
                 },
@@ -855,7 +909,9 @@ class BrowserCookieVault:
                 merged.values(),
                 key=lambda item: (item.normalized_domain, item.path, item.name),
             )
-            self._write_records_locked(ordered, updated_at)
+            self._coordinator.revision += 1
+            revision = self._coordinator.revision
+            self._write_records_locked(ordered, updated_at, revision=revision)
 
         imported_list = list(imported_by_key.values())
         domains = sorted({cookie.normalized_domain for cookie in imported_list})
@@ -868,6 +924,7 @@ class BrowserCookieVault:
             "total_count": len(ordered),
             "domains": domains,
             "updated_at": updated_at,
+            "revision": revision,
         }
         return summary, imported_list
 
@@ -876,6 +933,7 @@ class BrowserCookieVault:
         current_time = time.time() if now is None else float(now)
         with self._lock:
             cookies, updated_at = self._read_records_locked(now=current_time)
+            revision = self._coordinator.revision
 
         by_domain: dict[str, dict[str, Any]] = {}
         for cookie in cookies:
@@ -898,6 +956,7 @@ class BrowserCookieVault:
             "total_count": len(cookies),
             "domains": domains,
             "updated_at": updated_at,
+            "revision": revision,
         }
 
     def clear(
@@ -913,6 +972,8 @@ class BrowserCookieVault:
 
         with self._lock:
             existing, _prev_updated = self._read_records_locked(now=current_time)
+            self._coordinator.revision += 1
+            revision = self._coordinator.revision
             if not target:
                 cleared = list(existing)
                 kept: list[StoredCookie] = []
@@ -928,7 +989,7 @@ class BrowserCookieVault:
                     else:
                         kept.append(cookie)
                 if kept:
-                    self._write_records_locked(kept, updated_at)
+                    self._write_records_locked(kept, updated_at, revision=revision)
                 elif self.vault_path.is_file():
                     self.vault_path.unlink(missing_ok=True)
 
@@ -939,9 +1000,71 @@ class BrowserCookieVault:
                 "remaining_count": len(kept),
                 "domain": target or None,
                 "updated_at": updated_at,
+                "revision": revision,
             },
             cleared,
         )
+
+    def import_and_sync_cdp(
+        self,
+        raw: Any,
+        *,
+        fmt: str = "auto",
+        now: float | None = None,
+        sync_fn: Callable[[Sequence[StoredCookie]], bool] | None = None,
+    ) -> tuple[dict[str, Any], list[StoredCookie], bool]:
+        """Atomically serialize vault import + best-effort CDP sync with revision checking."""
+        with self._cdp_sync_lock:
+            summary, imported = self.import_cookies(raw, fmt=fmt, now=now)
+            revision = int(summary["revision"])
+            cdp_synced = False
+            if imported and sync_fn is not None and revision == self.current_revision:
+                try:
+                    cdp_synced = bool(sync_fn(imported))
+                except Exception as exc:  # noqa: BLE001 - best-effort live browser sync
+                    logger.warning(
+                        "Best-effort CDP cookie sync failed after vault import: %s",
+                        redact_sensitive_text(str(exc)),
+                    )
+            return summary, imported, cdp_synced
+
+    def clear_and_sync_cdp(
+        self,
+        *,
+        domain: str | None = None,
+        now: float | None = None,
+        clear_fn: Callable[..., bool] | None = None,
+    ) -> tuple[dict[str, Any], list[StoredCookie], bool]:
+        """Atomically serialize vault clear + best-effort CDP cleanup with revision checking."""
+        with self._cdp_sync_lock:
+            summary, cleared = self.clear(domain=domain, now=now)
+            revision = int(summary["revision"])
+            cdp_cleared = False
+            if clear_fn is not None and revision == self.current_revision:
+                try:
+                    cdp_cleared = bool(
+                        clear_fn(
+                            cleared_cookies=cleared,
+                            clear_all=(domain is None),
+                        )
+                    )
+                except Exception as exc:  # noqa: BLE001 - best-effort live browser cleanup
+                    logger.warning(
+                        "Best-effort CDP cookie cleanup failed after vault clear: %s",
+                        redact_sensitive_text(str(exc)),
+                    )
+            return summary, cleared, cdp_cleared
+
+    def sync_cdp_for_revision(
+        self,
+        expected_revision: int,
+        action: Callable[[], bool],
+    ) -> bool:
+        """Run a CDP mutation only if ``expected_revision`` is still the latest vault revision."""
+        with self._cdp_sync_lock:
+            if expected_revision != self.current_revision:
+                return False
+            return bool(action())
 
     def all_cookies(self, *, now: float | None = None) -> list[StoredCookie]:
         with self._lock:
@@ -964,11 +1087,19 @@ class BrowserCookieVault:
 
 
 def get_cookie_vault(*, data_dir: Path | None = None, workspace_root: Path | None = None) -> BrowserCookieVault:
-    """Return a :class:`BrowserCookieVault` bound to env override, scoped data dir, or ``~/.trainer/runtime``."""
+    """Return the process-shared :class:`BrowserCookieVault` singleton for the resolved vault path."""
     with _ACTIVE_VAULT_LOCK:
         effective_data_dir = data_dir if data_dir is not None else _ACTIVE_VAULT_DATA_DIR
     vault_path = resolve_cookie_vault_path(effective_data_dir, workspace_root=workspace_root)
-    return BrowserCookieVault(vault_path)
+    key = _canonical_vault_key(vault_path)
+    with _ACTIVE_VAULT_LOCK:
+        existing = _VAULT_INSTANCES.get(key)
+        if existing is not None:
+            return existing
+        coordinator = _get_or_create_coordinator_locked(key)
+        vault = BrowserCookieVault(vault_path, _coordinator=coordinator)
+        _VAULT_INSTANCES[key] = vault
+        return vault
 
 
 def merge_cookie_headers(existing_cookie_header: str | None, vault_cookies: Iterable[StoredCookie]) -> str:

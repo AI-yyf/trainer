@@ -18,9 +18,9 @@ import socket
 import ssl
 import time
 import urllib.request
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import Mapping
 from urllib.parse import unquote, urljoin, urlsplit, urlunsplit
 
 DEFAULT_TIMEOUT_SECONDS = 12.0
@@ -28,6 +28,7 @@ DEFAULT_MAX_RESPONSE_BYTES = 2 * 1024 * 1024
 DEFAULT_MAX_REDIRECTS = 4
 DEFAULT_MAX_RESOLVED_ADDRESSES = 8
 _REDIRECT_STATUSES = {301, 302, 303, 307, 308}
+_CROSS_ORIGIN_STRIPPED_HEADERS = frozenset({"authorization", "proxy-authorization", "cookie"})
 _FAKE_IP_NETWORK = ipaddress.ip_network("198.18.0.0/15")
 _BLOCKED_HOST_SUFFIXES = (".localhost", ".local", ".internal")
 _TRUTHY_ENV_VALUES = frozenset({"1", "true", "yes", "on"})
@@ -223,6 +224,50 @@ def validate_public_http_url(url: str) -> str:
     """Validate and normalize a public HTTP(S) URL before DNS, proxy, or browser use."""
     normalized_url, _scheme, _host, _port, _request_target = _parse_public_http_url(url)
     return normalized_url
+
+
+def _target_origin(target: _ResolvedTarget) -> tuple[str, str, int]:
+    return (target.scheme.lower(), target.host.lower(), int(target.port))
+
+
+def _strip_cross_origin_headers(
+    headers: Mapping[str, str],
+    *,
+    scheme_downgrade: bool,
+) -> dict[str, str]:
+    stripped = (
+        _CROSS_ORIGIN_STRIPPED_HEADERS | {"referer"}
+        if scheme_downgrade
+        else _CROSS_ORIGIN_STRIPPED_HEADERS
+    )
+    return {
+        name: value
+        for name, value in headers.items()
+        if str(name).strip().lower() not in stripped
+    }
+
+
+def validate_public_http_target(
+    url: str,
+    *,
+    use_system_proxy: bool = True,
+    allow_fake_ip_dns: bool | None = None,
+) -> str:
+    """Validate public HTTP(S) URL syntax AND DNS resolution against non-public IPs."""
+    fetcher = ControlledHttpFetcher(
+        use_system_proxy=use_system_proxy,
+        allow_fake_ip_dns=allow_fake_ip_dns,
+    )
+    try:
+        target = fetcher._resolve_target(url)
+        return target.url
+    except ControlledFetchError as exc:
+        if exc.code != "dns_resolution_failed":
+            raise
+        normalized_url, scheme, host, _port, _request_target = _parse_public_http_url(url)
+        if fetcher._resolve_proxy(scheme, host) is None:
+            raise
+        return normalized_url
 
 
 def _host_matches_no_proxy(host: str) -> bool:
@@ -423,6 +468,7 @@ class ControlledHttpFetcher:
         *,
         network_enabled: bool,
         headers: Mapping[str, str] | None = None,
+        header_resolver: Callable[[str, Mapping[str, str]], Mapping[str, str]] | None = None,
     ) -> ControlledFetchResponse:
         if not network_enabled:
             raise ControlledFetchError(
@@ -431,6 +477,8 @@ class ControlledHttpFetcher:
             )
 
         current_url = str(url or "").strip()
+        base_headers: dict[str, str] = dict(headers or {})
+        previous_origin: tuple[str, str, int] | None = None
         deadline = time.monotonic() + self.timeout_seconds
         for redirect_count in range(self.max_redirects + 1):
             self._remaining_timeout(deadline)
@@ -451,9 +499,22 @@ class ControlledHttpFetcher:
                     request_target=request_target,
                     addresses=(),
                 )
+            current_origin = _target_origin(target)
+            if previous_origin is not None and current_origin != previous_origin:
+                scheme_downgrade = previous_origin[0] == "https" and current_origin[0] == "http"
+                base_headers = _strip_cross_origin_headers(
+                    base_headers,
+                    scheme_downgrade=scheme_downgrade,
+                )
+            previous_origin = current_origin
+            hop_headers: Mapping[str, str] = (
+                header_resolver(target.url, dict(base_headers))
+                if header_resolver is not None
+                else base_headers
+            )
             status, response_headers, body = self._request_once(
                 target,
-                headers=headers,
+                headers=hop_headers,
                 deadline=deadline,
             )
             if status not in _REDIRECT_STATUSES:
@@ -819,6 +880,7 @@ def fetch_url(
     max_response_bytes: int = DEFAULT_MAX_RESPONSE_BYTES,
     max_redirects: int = DEFAULT_MAX_REDIRECTS,
     headers: Mapping[str, str] | None = None,
+    header_resolver: Callable[[str, Mapping[str, str]], Mapping[str, str]] | None = None,
     use_system_proxy: bool = True,
 ) -> ControlledFetchResponse:
     """Fetch a source only when the caller explicitly has network authority."""
@@ -828,4 +890,9 @@ def fetch_url(
         max_response_bytes=max_response_bytes,
         max_redirects=max_redirects,
         use_system_proxy=use_system_proxy,
-    ).fetch(url, network_enabled=network_enabled, headers=headers)
+    ).fetch(
+        url,
+        network_enabled=network_enabled,
+        headers=headers,
+        header_resolver=header_resolver,
+    )

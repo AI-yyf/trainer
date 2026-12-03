@@ -28,7 +28,7 @@ class ResourceVersionCheckResult(BaseModel):
 
 _SNAPSHOT = re.compile(
     r"\A---\ntitle: [^\n]*\nsource: (?P<url>[^\n]+)\ncaptured_at: [^\n]+"
-    r"\ncapture_kind: (?P<kind>web|github_repo)\nselection: false\n---\n\n"
+    r"\ncapture_kind: (?P<kind>web|github_repo|gitee_repo|gitlab_repo)\nselection: false\n---\n\n"
     r"#[ \t]+[^\n]+\n\n(?P<body>.+)\Z",
     re.DOTALL,
 )
@@ -80,8 +80,8 @@ def compare_captured_source(
              if tag.startswith("capture-content:")),
             "",
         )
-    elif kind in {"web", "github_repo"}:
-        basis = "repository" if kind == "github_repo" else "page"
+    elif kind in {"web", "github_repo", "gitee_repo", "gitlab_repo"}:
+        basis = "repository" if kind in {"github_repo", "gitee_repo", "gitlab_repo"} else "page"
         snapshot = _SNAPSHOT.fullmatch(saved_snapshot.replace("\r\n", "\n"))
         if snapshot and snapshot["kind"] == kind:
             url = url or snapshot["url"]

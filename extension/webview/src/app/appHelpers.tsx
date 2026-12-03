@@ -381,7 +381,12 @@ export interface UtilityComposerModeOption<TMode extends string> {
 export type SettingsFeedbackState = Partial<Record<SettingsFeedbackSlot, SettingsActionFeedback>>;
 export const DEFAULT_ANSWER_MODE: CoachAnswerMode = "auto";
 export const DEFAULT_TEACHING_STYLE: TeachingStyle = "auto";
-export { getBrowserPreviewAdapter, requireBrowserPreviewAdapter, type BrowserPreviewAdapter } from "../lib/browserPreviewAdapter";
+export {
+  getBrowserPreviewAdapter,
+  requireBrowserPreviewAdapter,
+  withPreviewSidecarTokenHeaders,
+  type BrowserPreviewAdapter,
+} from "../lib/browserPreviewAdapter";
 export const CoachPlanView = lazy(async () => {
   const module = await import("../components/plan/CoachPlanView");
   return { default: module.CoachPlanView };

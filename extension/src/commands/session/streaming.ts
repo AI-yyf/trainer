@@ -16,7 +16,7 @@ import { mapStreamStatusToReliabilityPhase } from "../../../../shared/src/operat
 import type { ComposerLanguage } from "../../../../shared/src/types";
 import { sanitizeErrorSurfaceText, sanitizeHostToolResult } from "../../../../shared/src/errorSurfaceSanitizer";
 import { asNonEmptyString } from "../trainingRestoreGovernance";
-import { cancelTrainingCardStreamCommand } from "../trainingCommands";
+import { cancelTrainingCardStreamCommand, hasActiveTrainingCardStream } from "../trainingCommands";
 import { isLibraryMutatingActivity, noteResourceOrganizationToolResult, noteResourceOrganizationFromSessionResponse, consumeResourceOrganizationConfirmed, notifyResourceOrganizationPending } from "./organizationHooks";
 import { type StreamAgentCompletionMeta, extractSessionPayload, resourceComposerIntentWire, normalizeAttachments, extractBranchFrom, extractStreamPayload, getCurrentFilePayload, normalizeAnswerMode, usesSessionMessageRoute } from "./contextPayload";
 import { activeCoachStreamContexts, type ActiveCoachStream, activeCoachStreams, streamGenerations, nextStreamGeneration, isCurrentCoachStream, isWorkspaceInvalidatedCoachStream, trainerWorkspaceSessionGate, providerImageInputGuard, resolveProviderGuardLanguage, streamAlreadyInProgressMessage, ensureCoachProviderReady, currentStreamingState, updateStreamingState, normalizeErrorText, userFacingErrorText, classifyProviderFailure, patchProviderFailureState, providerUsesWorkspaceSecret, buildCoachProviderRequestBody, friendlyStreamFailureMessage, unusableReplyFailure, extractUnusableReplyFailureFromResponse, resolveStreamOperationReliability, markProviderReplyUnusable, isRetryableTimeoutFailure, extractStreamAgentCompletion } from "./guards";
@@ -318,6 +318,7 @@ export async function sendStreamMessageCommand(
   const responseLanguage = resolveProviderGuardLanguage(context, streamPayload.responseLanguage);
   if (
     activeCoachStreamContexts.has(context) ||
+    hasActiveTrainingCardStream(context) ||
     normalizeTrainerStreamingState(context.getStreamingState()).isStreaming
   ) {
     return {

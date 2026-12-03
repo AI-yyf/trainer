@@ -4,11 +4,13 @@ import asyncio
 import threading
 import types
 from pathlib import Path
+from typing import cast
+from unittest.mock import Mock
 
 import pytest
 
 from app.api.routes.browser_chat import _page_context_text
-from app.api.runtime import BoundedSessionDict
+from app.api.runtime import BoundedSessionDict, SessionState, TrainerRuntime
 from app.db.repository import TrainerRepository
 from app.llm.agent_binding import ProviderAgentBinding
 from app.llm.tool_primitives import (
@@ -92,7 +94,7 @@ def test_p0_1_seatbelt_bwrap_and_audit_guard_hardening(
             killed["called"] = True
 
     monkeypatch.delattr("os.killpg", raising=False)
-    _terminate_process_group(_FakeProc())  # type: ignore[arg-type]
+    _terminate_process_group(cast(asyncio.subprocess.Process, _FakeProc()))
     assert killed["called"] is True
 
 
@@ -119,7 +121,7 @@ def test_p0_3_bounded_session_dict_is_thread_safe_under_concurrent_touch_and_evi
         try:
             for idx in range(120):
                 key = f"s-{(worker_id * 7 + idx) % 24}"
-                sessions[key] = types.SimpleNamespace(session_id=key)  # type: ignore[assignment]
+                sessions[key] = Mock(spec=SessionState, session_id=key)
                 _ = sessions.get(key)
                 _ = len(sessions)
         except BaseException as exc:  # noqa: BLE001
@@ -217,7 +219,7 @@ def test_p0_5_openai_chat_stream_requests_include_usage_with_fallback() -> None:
             return _FakeStream()
 
     binding = ProviderAgentBinding(
-        provider_service=_FakeProviderService(),  # type: ignore[arg-type]
+        provider_service=_FakeProviderService(),
         protocol="openai_chat_completions",
     )
 
@@ -372,13 +374,13 @@ def test_wave1_bootstrap_pair_file_auto_deleted_after_trbp_redemption(
         workspace_id="ws-seed",
         workspace_name="Seed Workspace",
     )
-    runtime = types.SimpleNamespace(browser_bridge=bridge, sessions={}, event_ledger=None)
+    runtime = Mock(spec=TrainerRuntime, browser_bridge=bridge, sessions={}, event_ledger=None)
     deps = types.SimpleNamespace(
         current_workspace_id=lambda **_kwargs: "ws-seed",
         effective_response_language=lambda *_args, **_kwargs: "zh-CN",
     )
     app = FastAPI()
-    app.include_router(build_browser_router(runtime, deps))  # type: ignore[arg-type]
+    app.include_router(build_browser_router(runtime, deps))
 
     client = TestClient(app)
     resp = client.post(

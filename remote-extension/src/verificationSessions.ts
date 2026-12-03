@@ -164,6 +164,42 @@ export function createVerificationSessionManager(options: VerificationSessionMan
     }
   }
 
+  function buildStatus(
+    session: SessionRecord,
+    stdoutOffset = 0,
+    stderrOffset = 0,
+  ): RemoteVerificationStatus {
+    // Offsets are absolute (total written). Reads from before the cap are
+    // clamped to the surviving window; totals keep counting so the next
+    // poll resumes after the tail instead of rereading it (T-0018).
+    const stdoutBase = Math.max(0, stdoutOffset - session.stdoutBase.value);
+    const stderrBase = Math.max(0, stderrOffset - session.stderrBase.value);
+    const stdoutChunk = session.stdout.slice(Math.max(0, stdoutBase));
+    const stderrChunk = session.stderr.slice(Math.max(0, stderrBase));
+    const status: RemoteVerificationStatus = {
+      session_id: session.sessionId,
+      state: session.state,
+      started_at: session.startedAt,
+      finished_at: session.finishedAt,
+      stdout_chunk: stdoutChunk,
+      stderr_chunk: stderrChunk,
+      stdout_total: session.stdoutBase.value + session.stdout.length,
+      stderr_total: session.stderrBase.value + session.stderr.length,
+      environment: session.environment as RemoteEnvironment,
+      spec: session.spec,
+    };
+    if (isTerminalVerificationState(session.state)) {
+      status.exit_code = session.exitCode ?? null;
+      if (session.result) {
+        status.result = session.result;
+      }
+      if (session.error) {
+        status.error = session.error;
+      }
+    }
+    return status;
+  }
+
   return {
     /** Idempotent for an identical running spec: returns the same session. */
     async startSession(spec: RemoteProcessSpec): Promise<RemoteVerificationStatus> {
@@ -197,13 +233,22 @@ export function createVerificationSessionManager(options: VerificationSessionMan
         settle(session, 'spawn_failed', {
           error: error instanceof Error ? error.message : String(error),
         });
-        return this.status(session.sessionId, 0, 0);
+        evictOverflow();
+        if (sessions.has(session.sessionId)) {
+          return this.status(session.sessionId, 0, 0);
+        }
+        return buildStatus(
+          session,
+          session.stdoutBase.value + session.stdout.length,
+          session.stderrBase.value + session.stderr.length,
+        );
       }
       session.environment = environmentSnapshot;
       const sessionId = session.sessionId;
       // cancel() or disposeAll() may have settled this session while awaiting
       // environment(): never spawn an orphaned child process or arm a timer.
       if (session.state !== 'running') {
+        evictOverflow();
         if (sessions.has(sessionId)) {
           return this.status(
             sessionId,
@@ -211,21 +256,11 @@ export function createVerificationSessionManager(options: VerificationSessionMan
             session.stderrBase.value + session.stderr.length,
           );
         }
-        return {
-          session_id: session.sessionId,
-          state: session.state,
-          started_at: session.startedAt,
-          finished_at: session.finishedAt,
-          stdout_chunk: '',
-          stderr_chunk: '',
-          stdout_total: session.stdoutBase.value + session.stdout.length,
-          stderr_total: session.stderrBase.value + session.stderr.length,
-          environment: session.environment as RemoteEnvironment,
-          spec: session.spec,
-          exit_code: session.exitCode ?? null,
-          ...(session.result ? { result: session.result } : {}),
-          ...(session.error ? { error: session.error } : {}),
-        };
+        return buildStatus(
+          session,
+          session.stdoutBase.value + session.stdout.length,
+          session.stderrBase.value + session.stderr.length,
+        );
       }
       let spawned: SpawnedVerificationProcess;
       try {
@@ -234,7 +269,15 @@ export function createVerificationSessionManager(options: VerificationSessionMan
         settle(session, 'spawn_failed', {
           error: error instanceof Error ? error.message : String(error),
         });
-        return this.status(sessionId, 0, 0);
+        evictOverflow();
+        if (sessions.has(sessionId)) {
+          return this.status(sessionId, 0, 0);
+        }
+        return buildStatus(
+          session,
+          session.stdoutBase.value + session.stdout.length,
+          session.stderrBase.value + session.stderr.length,
+        );
       }
 
       session.killTree = spawned.killTree;
@@ -271,7 +314,7 @@ export function createVerificationSessionManager(options: VerificationSessionMan
       }, timeoutMs);
 
       evictOverflow();
-      return this.status(sessionId, 0, 0);
+      return sessions.has(sessionId) ? this.status(sessionId, 0, 0) : buildStatus(session, 0, 0);
     },
 
     status(sessionId: string, stdoutOffset = 0, stderrOffset = 0): RemoteVerificationStatus {
@@ -279,35 +322,7 @@ export function createVerificationSessionManager(options: VerificationSessionMan
       if (!session) {
         throw new Error(`Unknown verification session: ${sessionId}`);
       }
-      // Offsets are absolute (total written). Reads from before the cap are
-      // clamped to the surviving window; totals keep counting so the next
-      // poll resumes after the tail instead of rereading it (T-0018).
-      const stdoutBase = Math.max(0, stdoutOffset - session.stdoutBase.value);
-      const stderrBase = Math.max(0, stderrOffset - session.stderrBase.value);
-      const stdoutChunk = session.stdout.slice(Math.max(0, stdoutBase));
-      const stderrChunk = session.stderr.slice(Math.max(0, stderrBase));
-      const status: RemoteVerificationStatus = {
-        session_id: session.sessionId,
-        state: session.state,
-        started_at: session.startedAt,
-        finished_at: session.finishedAt,
-        stdout_chunk: stdoutChunk,
-        stderr_chunk: stderrChunk,
-        stdout_total: session.stdoutBase.value + session.stdout.length,
-        stderr_total: session.stderrBase.value + session.stderr.length,
-        environment: session.environment as RemoteEnvironment,
-        spec: session.spec,
-      };
-      if (isTerminalVerificationState(session.state)) {
-        status.exit_code = session.exitCode ?? null;
-        if (session.result) {
-          status.result = session.result;
-        }
-        if (session.error) {
-          status.error = session.error;
-        }
-      }
-      return status;
+      return buildStatus(session, stdoutOffset, stderrOffset);
     },
 
     cancel(sessionId: string): RemoteVerificationStatus {

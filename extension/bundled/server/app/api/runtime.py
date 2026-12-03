@@ -4,6 +4,7 @@ import asyncio
 import logging
 import re
 import threading
+from collections.abc import Iterator
 from contextlib import asynccontextmanager
 from copy import deepcopy
 from dataclasses import dataclass, field
@@ -233,6 +234,61 @@ class BoundedSessionDict(dict[str, SessionState]):
         with self._lock:
             super().clear()
 
+    def peek(self, key: str, default: Any = None) -> Any:
+        """Thread-safe lookup that does not mutate LRU ordering."""
+        with self._lock:
+            return super().get(key, default)
+
+    def latest(self) -> SessionState | None:
+        """Atomically return the most recently touched session."""
+        with self._lock:
+            keys = list(super().keys())
+            if not keys:
+                return None
+            return super().get(keys[-1])
+
+    def keys(self):
+        with self._lock:
+            return dict(super().items()).keys()
+
+    def values(self):
+        with self._lock:
+            return dict(super().items()).values()
+
+    def items(self):
+        with self._lock:
+            return dict(super().items()).items()
+
+    def __iter__(self) -> Iterator[str]:
+        with self._lock:
+            snapshot = list(super().keys())
+        return iter(snapshot)
+
+    def __reversed__(self) -> Iterator[str]:
+        with self._lock:
+            snapshot = list(super().keys())
+        return reversed(snapshot)
+
+    def copy(self) -> dict[str, SessionState]:
+        with self._lock:
+            return dict(super().items())
+
+    def popitem(self) -> tuple[str, SessionState]:
+        with self._lock:
+            return super().popitem()
+
+    def update(self, *args: Any, **kwargs: Any) -> None:
+        with self._lock:
+            staged: dict[str, SessionState] = {}
+            staged.update(*args, **kwargs)
+            last_key: str | None = None
+            for key, value in staged.items():
+                if super().__contains__(key):
+                    super().pop(key)
+                super().__setitem__(key, value)
+                last_key = key
+            self._evict_overflow(protected_key=last_key)
+
     def _evict_overflow(self, *, protected_key: str | None) -> None:
         with self._lock:
             if super().__len__() <= self.max_entries:
@@ -428,6 +484,11 @@ class TrainerRuntime:
         with self._steer_guard:
             self.steer_stream_ids[key] = stream
 
+    def _peek_session(self, session_id: str) -> SessionState | None:
+        if isinstance(self.sessions, BoundedSessionDict):
+            return self.sessions.peek(session_id)
+        return dict.get(self.sessions, session_id)
+
     def record_steered_messages(self, session_id: str, texts: list[str], *, consumed: bool) -> None:
         """Write interjections into the transcript, in order, from the loop's own thread.
 
@@ -436,7 +497,7 @@ class TrainerRuntime:
         the reply saw it.
         """
         key = str(session_id or "").strip()
-        state = dict.get(self.sessions, key)
+        state = self._peek_session(key)
         if state is None:
             return
         with self._steer_guard:
@@ -466,7 +527,7 @@ class TrainerRuntime:
         read as addressed. They stay in the transcript, in order, as written.
         """
         key = str(session_id or "").strip()
-        state = dict.get(self.sessions, key)
+        state = self._peek_session(key)
         if state is None:
             return
         pending = {str(text or "").strip() for text in texts if str(text or "").strip()}
@@ -699,6 +760,7 @@ class TrainerRuntime:
         *,
         workspace_id: str | None = None,
         active_session_id: str | None = None,
+        lock_held: bool = False,
     ) -> tuple[bool, str | None, str | None]:
         """Delete a session + its messages/checkpoints and pick the next active session."""
         cleaned_session_id = str(session_id or "").strip()
@@ -721,7 +783,7 @@ class TrainerRuntime:
             return False, None, None
         if resolved_workspace and stored_ws != resolved_workspace:
             return False, None, None
-        if self.is_turn_in_flight(cleaned_session_id):
+        if not lock_held and self.is_turn_in_flight(cleaned_session_id):
             raise RuntimeError("session_in_flight")
 
         deleted_from_db = self.repository.delete_session(
@@ -797,13 +859,15 @@ class TrainerRuntime:
         return self.sessions.get(session_id)
 
     def latest_session(self) -> SessionState | None:
+        if isinstance(self.sessions, BoundedSessionDict):
+            return self.sessions.latest()
         latest_session_id = next(reversed(self.sessions), None)
         if latest_session_id is None:
             return None
-        return self.sessions[latest_session_id]
+        return self.sessions.get(latest_session_id)
 
     def save_session_state(self, session_id: str) -> None:
-        state = dict.get(self.sessions, session_id)
+        state = self._peek_session(session_id)
         if state is None:
             return
         self._persist_session(state)

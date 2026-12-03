@@ -431,7 +431,7 @@ class _ScriptedCdpSocket:
             self._responses.append(json.dumps({"id": call_id, "result": {"targetId": "tgt-1"}}))
         elif method == "Target.attachToTarget":
             self._responses.append(json.dumps({"id": call_id, "result": {"sessionId": "cdp-sess-1"}}))
-        elif method in {"Page.enable", "Runtime.enable"}:
+        elif method in {"Page.enable", "Runtime.enable", "Fetch.enable"}:
             self._responses.append(json.dumps({"id": call_id, "result": {}}))
         elif method == "Page.navigate":
             self._responses.append(json.dumps({"id": call_id, "result": {"frameId": "frame-1"}}))

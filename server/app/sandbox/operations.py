@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import logging
 import os
 import re
@@ -97,17 +98,72 @@ def path_stat(path: Path, *, follow_symlinks: bool = True) -> os.stat_result:
 
 
 def read_text(path: Path, *, encoding: str = "utf-8", errors: str = "strict") -> str:
-    with open(fs_path(path), "r", encoding=encoding, errors=errors) as handle:
+    target = fs_path(path)
+    if os.path.islink(target):
+        raise PermissionError(f"Refusing to read symlink path: {path}")
+    nofollow = getattr(os, "O_NOFOLLOW", 0)
+    if nofollow:
+        try:
+            fd = os.open(target, os.O_RDONLY | nofollow)
+        except OSError as exc:
+            if exc.errno == errno.ELOOP:
+                raise PermissionError(f"Refusing to read symlink path: {path}") from exc
+            raise
+        try:
+            handle = os.fdopen(fd, "r", encoding=encoding, errors=errors)
+        except BaseException:
+            os.close(fd)
+            raise
+        with handle:
+            return handle.read()
+    with open(target, "r", encoding=encoding, errors=errors) as handle:
         return handle.read()
 
 
 def read_text_limited(path: Path, *, limit: int, encoding: str = "utf-8", errors: str = "replace") -> str:
-    with open(fs_path(path), "r", encoding=encoding, errors=errors) as handle:
+    target = fs_path(path)
+    if os.path.islink(target):
+        raise PermissionError(f"Refusing to read symlink path: {path}")
+    nofollow = getattr(os, "O_NOFOLLOW", 0)
+    if nofollow:
+        try:
+            fd = os.open(target, os.O_RDONLY | nofollow)
+        except OSError as exc:
+            if exc.errno == errno.ELOOP:
+                raise PermissionError(f"Refusing to read symlink path: {path}") from exc
+            raise
+        try:
+            handle = os.fdopen(fd, "r", encoding=encoding, errors=errors)
+        except BaseException:
+            os.close(fd)
+            raise
+        with handle:
+            return handle.read(limit)
+    with open(target, "r", encoding=encoding, errors=errors) as handle:
         return handle.read(limit)
 
 
 def write_text(path: Path, content: str, *, encoding: str = "utf-8") -> None:
-    with open(fs_path(path), "w", encoding=encoding) as handle:
+    target = fs_path(path)
+    if os.path.islink(target):
+        raise PermissionError(f"Refusing to write through symlink path: {path}")
+    nofollow = getattr(os, "O_NOFOLLOW", 0)
+    if nofollow:
+        try:
+            fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | nofollow, 0o644)
+        except OSError as exc:
+            if exc.errno == errno.ELOOP:
+                raise PermissionError(f"Refusing to write through symlink path: {path}") from exc
+            raise
+        try:
+            handle = os.fdopen(fd, "w", encoding=encoding)
+        except BaseException:
+            os.close(fd)
+            raise
+        with handle:
+            handle.write(content)
+        return
+    with open(target, "w", encoding=encoding) as handle:
         handle.write(content)
 
 
@@ -157,6 +213,41 @@ def iter_paths(root: Path) -> Iterable[Path]:
         stack.extend(children)
 
 
+def _assert_no_symlink_components_under_root(
+    root: Path,
+    root_resolved: Path,
+    candidate: Path,
+    *,
+    host_absolute: bool,
+) -> None:
+    """Reject any symlink component inside ``root`` (prevents directory-symlink bypasses)."""
+    if not host_absolute:
+        raw_parts = [part for part in candidate.relative_to(root).parts if part not in {"", "."}]
+    else:
+        norm_cand = Path(os.path.normpath(os.fspath(candidate)))
+        raw_parts = []
+        matched_base = False
+        for base in (root_resolved, Path(os.path.normpath(os.fspath(root)))):
+            try:
+                raw_parts = [part for part in norm_cand.relative_to(base).parts if part not in {"", "."}]
+                matched_base = True
+                break
+            except ValueError:
+                continue
+        if not matched_base:
+            if os.path.islink(fs_path(norm_cand)):
+                raise ValueError("Symlink paths are not permitted inside the sandbox root.")
+            return
+    current = root_resolved
+    for part in raw_parts:
+        if part == "..":
+            current = current.parent
+            continue
+        current = current / part
+        if os.path.islink(fs_path(current)):
+            raise ValueError("Symlink paths are not permitted inside the sandbox root.")
+
+
 def resolve_within_root(root: Path, value: str, *, allow_missing: bool = False) -> Path:
     raw_value = str(value or "").strip()
     candidate = Path(raw_value)
@@ -174,6 +265,12 @@ def resolve_within_root(root: Path, value: str, *, allow_missing: bool = False) 
         resolved.relative_to(root_resolved)
     except ValueError:
         raise ValueError("Sandbox path must stay inside the sandbox root.") from None
+    _assert_no_symlink_components_under_root(
+        root,
+        root_resolved,
+        candidate,
+        host_absolute=host_absolute,
+    )
     if resolved == root_resolved:
         return resolved
     if not allow_missing and not path_exists(resolved):

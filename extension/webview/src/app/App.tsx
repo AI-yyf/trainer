@@ -2258,6 +2258,7 @@ export function App() {
       },
       onClear: () => {
         clearGoal();
+        requestGoalControl("complete");
       },
     },
     reviewItems: planReviewItems,
@@ -2550,7 +2551,7 @@ export function App() {
                       : blockedComposerFallback
               }
               disabled={false}
-              submitDisabled={!normalizedDraft || composerSendBlocked || imageAttachmentSendBlocked}
+              submitDisabled={composerSendBlocked || imageAttachmentSendBlocked}
               submitBlockedReason={imageAttachmentBlockedReason}
               busy={
                 streaming.isStreaming ||

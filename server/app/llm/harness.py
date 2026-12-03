@@ -357,6 +357,8 @@ _TRUNCATED_STOP_MARKERS = frozenset(
         "truncated",
         "token_limit",
         "max_output_tokens",
+        "max_completion_tokens",
+        "incomplete",
     }
 )
 
@@ -597,6 +599,18 @@ def should_compact(
     return tokens > threshold
 
 
+def _leading_system_prefix_length(messages: list[dict[str, Any]]) -> int:
+    """Count immutable leading system/developer messages, excluding prior compaction summaries."""
+    leading = 0
+    while (
+        leading < len(messages)
+        and message_role(messages[leading]) in {"system", "developer"}
+        and messages[leading].get("name") != "compaction"
+    ):
+        leading += 1
+    return leading
+
+
 def find_cut_point(
     messages: list[dict[str, Any]],
     *,
@@ -606,30 +620,35 @@ def find_cut_point(
 
     if not messages:
         return 0
-    leading = 0
-    while leading < len(messages) and message_role(messages[leading]) in {"system", "developer"}:
-        leading += 1
+    leading = _leading_system_prefix_length(messages)
     accumulated = 0
-    cut = leading
+    raw_cut: int | None = None
     for index in range(len(messages) - 1, leading - 1, -1):
         tokens = estimate_tokens([messages[index]])
         if accumulated + tokens > keep_recent_tokens and message_role(messages[index]) != "tool":
-            cut = index
+            raw_cut = index
             break
         accumulated += tokens
-    else:
+    if raw_cut is None:
         return leading
 
-    while cut > leading and message_role(messages[cut]) != "user":
-        cut -= 1
-    if message_role(messages[cut]) != "user":
-        # Fall back to the earliest non-tool boundary only if no user message exists.
-        cut = leading
-        while cut < len(messages) and message_role(messages[cut]) == "tool":
-            cut += 1
-    if cut <= leading:
-        return leading
-    return cut
+    # Prefer a user boundary strictly after leading so multi-turn conversations
+    # stay aligned on natural user turns without collapsing single-turn tool loops.
+    user_cut = raw_cut
+    while user_cut > leading and message_role(messages[user_cut]) != "user":
+        user_cut -= 1
+    if user_cut > leading and message_role(messages[user_cut]) == "user":
+        return user_cut
+
+    # Single-turn tool loop (no later user message): cut at raw_cut (a non-tool
+    # assistant boundary) so earlier tool exchanges are compacted cleanly.
+    if raw_cut > leading and message_role(messages[raw_cut]) != "tool":
+        return raw_cut
+
+    fallback = leading + 1
+    while fallback < len(messages) and message_role(messages[fallback]) == "tool":
+        fallback += 1
+    return fallback if fallback < len(messages) else leading
 
 
 def _serialize_span(messages: list[dict[str, Any]]) -> str:
@@ -1083,18 +1102,23 @@ def compact_history(
     ):
         return None
     cut = find_cut_point(history, keep_recent_tokens=keep_recent_tokens)
-    leading = 0
-    while leading < len(history) and message_role(history[leading]) in {"system", "developer"}:
-        leading += 1
+    leading = _leading_system_prefix_length(history)
     if cut <= leading + 1:
-        if force and len(history) > leading + 3:
-            cut = max(leading + 1, len(history) - 2)
-            while cut > leading and message_role(history[cut]) != "user":
-                cut -= 1
-            if cut <= leading:
+        if force and len(history) > leading + 1:
+            if len(history) > leading + 3:
                 cut = max(leading + 1, len(history) - 2)
-                while cut > leading and message_role(history[cut]) == "tool":
-                    cut -= 1
+                user_cut = cut
+                while user_cut > leading and message_role(history[user_cut]) != "user":
+                    user_cut -= 1
+                if user_cut > leading and message_role(history[user_cut]) == "user":
+                    cut = user_cut
+                else:
+                    while cut > leading and message_role(history[cut]) == "tool":
+                        cut -= 1
+                    if cut <= leading:
+                        cut = len(history)
+            else:
+                cut = len(history)
         else:
             prune_older_tool_results(history, history_char_budget=80_000)
             return None
@@ -1104,6 +1128,27 @@ def compact_history(
     summary = structured_compaction_summary(to_summarize, extra=extra)
     prefix = [dict(item) for item in history[:leading] if isinstance(item, dict)]
     kept = [dict(item) for item in history[cut:] if isinstance(item, dict)]
+    # Anthropic Messages and Gemini GenerateContent reject conversations whose
+    # first non-system message is an assistant/model turn (or empty). When
+    # compaction cuts inside a single-turn tool loop, prepend a concise user
+    # anchor carrying the original request before the kept assistant/tool tail.
+    if not kept or message_role(kept[0]) != "user":
+        anchor_user_text = ""
+        for item in reversed(to_summarize):
+            if message_role(item) == "user":
+                anchor_user_text = str(item.get("content") or "").strip()
+                if anchor_user_text:
+                    break
+        if not anchor_user_text and isinstance(extra, dict):
+            anchor_user_text = str(extra.get("learner_message") or "").strip()
+        if len(anchor_user_text) > 600:
+            anchor_user_text = anchor_user_text[:600].rstrip() + "…"
+        bridge_content = (
+            f"[Continuing learner request after context compaction]\n{anchor_user_text}"
+            if anchor_user_text
+            else "Continue working on the learner's request using the compacted context above."
+        )
+        kept = [{"role": "user", "content": bridge_content}, *kept]
     compaction_message = {
         "role": "system",
         "name": "compaction",

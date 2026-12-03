@@ -30,8 +30,57 @@ from pathlib import Path
 from typing import Any, Iterable, Sequence
 
 from .ocr import ocr_image_bytes
+from .pdf_worker import PdfWorkerError, call_pdf_worker
 
 logger = logging.getLogger(__name__)
+
+MAX_ZIP_MEMBER_BYTES = 16 * 1024 * 1024
+MAX_PDF_STREAM_DECOMPRESSED_BYTES = 8 * 1024 * 1024
+MAX_PDF_TOTAL_DECOMPRESSED_BYTES = 32 * 1024 * 1024
+
+
+def read_zip_member_bounded(
+    archive: zipfile.ZipFile,
+    name: str,
+    *,
+    max_bytes: int = MAX_ZIP_MEMBER_BYTES,
+) -> bytes:
+    """Read one ZIP member while enforcing an actual streamed decompressed byte cap."""
+    limit = max(1, int(max_bytes))
+    chunks: list[bytes] = []
+    total = 0
+    with archive.open(name) as handle:
+        while True:
+            chunk = handle.read(min(65536, limit - total + 1))
+            if not chunk:
+                break
+            total += len(chunk)
+            if total > limit:
+                raise ValueError(
+                    f"Archive member {name!r} exceeds the {limit}-byte decompression limit."
+                )
+            chunks.append(chunk)
+    return b"".join(chunks)
+
+
+def _decompress_zlib_bounded(
+    stream: bytes,
+    *,
+    max_bytes: int = MAX_PDF_STREAM_DECOMPRESSED_BYTES,
+) -> bytes | None:
+    """Decompress one zlib payload strictly bounded to ``max_bytes`` inflated output."""
+    limit = max(1, int(max_bytes))
+    decompressor = zlib.decompressobj()
+    try:
+        chunk = decompressor.decompress(stream, limit + 1)
+        if len(chunk) > limit or decompressor.unconsumed_tail:
+            return None
+        tail = decompressor.flush()
+        if len(chunk) + len(tail) > limit:
+            return None
+        return chunk + tail
+    except zlib.error:
+        return None
 
 _OPTIONAL_UNSET = object()
 _OPTIONAL_MODULES: dict[str, Any] = {}
@@ -561,7 +610,7 @@ def build_canonical_document(
             captured_source = metadata.get("source")
             if (
                 metadata.get("captured_at")
-                and metadata.get("capture_kind") in ("web", "pdf", "github_repo")
+                and metadata.get("capture_kind") in ("web", "pdf", "github_repo", "gitee_repo", "gitlab_repo")
                 and isinstance(captured_source, str)
                 and captured_source.lower().startswith(("http://", "https://"))
             ):
@@ -1127,89 +1176,93 @@ def _parse_pdf(
     assets: list[CanonicalAsset] = []
     page_asset_refs: dict[int, list[str]] = {}
     ocr_used = False
-    pymupdf = optional_import("pymupdf")
-    if pymupdf is not None:
-        try:
-            with pymupdf.open(source) as document:
-                seen_xrefs: dict[int, str] = {}
-                for page_index in range(document.page_count):
-                    page = document.load_page(page_index)
-                    page_number = page_index + 1
-                    pages.append(str(page.get_text("text")))
-                    # Preserve embedded page images in the unified Markdown. Text
-                    # alone is not the whole document: diagrams, charts and
-                    # screenshots carry instructional meaning too.
-                    refs: list[str] = []
-                    for image_index, image in enumerate(page.get_images(full=True), start=1):
-                        xref = int(image[0])
-                        existing = seen_xrefs.get(xref)
-                        if existing:
-                            refs.append(existing)
-                            continue
-                        try:
-                            extracted = document.extract_image(xref)
-                        except Exception as exc:
-                            logger.debug("Suppressed exception in canonical: %s", exc)
-                            warnings.append(f"Page {page_number}: an embedded image could not be extracted.")
-                            continue
-                        data = extracted.get("image")
-                        extension = str(extracted.get("ext") or "png").lower().lstrip(".")
-                        if not isinstance(data, bytes) or not data:
-                            warnings.append(f"Page {page_number}: an embedded image was empty.")
-                            continue
-                        if extension not in {"png", "jpg", "jpeg", "gif", "webp", "bmp"}:
-                            extension = "png"
-                        filename = f"page-{page_number:03d}-image-{image_index:03d}.{extension}"
-                        assets.append(
-                            CanonicalAsset(
-                                filename=filename,
-                                data=data,
-                                source_part=f"page {page_number}",
-                                media_type=MIME_BY_SUFFIX.get(f".{extension}", "image/png"),
-                            )
-                        )
-                        ref = f"![{filename}](assets/{filename})"
-                        seen_xrefs[xref] = ref
-                        refs.append(ref)
-                    if refs:
-                        page_asset_refs[page_number] = refs
-                if not any(page.strip() for page in pages):
-                    # Scanned PDF: render a bounded number of pages and OCR them.
-                    # The page image is kept as an asset so figures survive OCR.
-                    ocr_pages: list[str] = []
-                    ocr_limit = min(document.page_count, 20)
-                    for page_index in range(ocr_limit):
-                        page = document.load_page(page_index)
-                        page_number = page_index + 1
-                        pixmap = page.get_pixmap(dpi=200)
-                        image_bytes = pixmap.tobytes("png")
-                        filename = f"page-{page_number:03d}.png"
-                        assets.append(
-                            CanonicalAsset(
-                                filename=filename,
-                                data=image_bytes,
-                                source_part=f"page {page_number}",
-                                media_type="image/png",
-                            )
-                        )
-                        page_asset_refs.setdefault(page_number, []).insert(
-                            0, f"![page {page_number}](assets/{filename})"
-                        )
-                        result = ocr_image_bytes(image_bytes)
-                        warnings.extend(result.warnings)
-                        ocr_pages.append(result.text)
-                        if result.text.strip():
-                            ocr_used = True
-                    if ocr_used:
-                        pages = ocr_pages
-                        if document.page_count > ocr_limit:
-                            warnings.append(
-                                f"OCR covered the first {ocr_limit} pages of {document.page_count}; "
-                                "later pages remain untranscribed."
-                            )
-        except Exception as exc:
-            logger.debug("Suppressed exception in canonical: %s", exc)
-            pages = []
+    try:
+        worker_result, worker_binary = call_pdf_worker(
+            "extract_canonical_pdf",
+            {"path": str(source), "max_ocr_pages": 20},
+            timeout_seconds=45.0,
+        )
+        raw_pages = worker_result.get("pages")
+        if isinstance(raw_pages, list):
+            pages = [str(item or "") for item in raw_pages]
+        raw_warnings = worker_result.get("warnings")
+        if isinstance(raw_warnings, list):
+            warnings.extend(str(item) for item in raw_warnings if str(item))
+        raw_refs = worker_result.get("page_asset_refs")
+        if isinstance(raw_refs, dict):
+            for raw_page_num, refs_list in raw_refs.items():
+                try:
+                    page_num = int(raw_page_num)
+                except (TypeError, ValueError):
+                    continue
+                if isinstance(refs_list, list):
+                    page_asset_refs[page_num] = [str(ref) for ref in refs_list if str(ref)]
+        raw_embedded = worker_result.get("embedded_assets")
+        if isinstance(raw_embedded, list):
+            for entry in raw_embedded:
+                if not isinstance(entry, dict):
+                    continue
+                offset = int(entry.get("offset") or 0)
+                length = int(entry.get("length") or 0)
+                if offset < 0 or length <= 0 or offset + length > len(worker_binary):
+                    continue
+                filename = str(entry.get("filename") or "").strip()
+                page_number = int(entry.get("page_number") or 1)
+                extension = str(entry.get("extension") or "png").lower().lstrip(".")
+                if not filename:
+                    continue
+                assets.append(
+                    CanonicalAsset(
+                        filename=filename,
+                        data=worker_binary[offset : offset + length],
+                        source_part=f"page {page_number}",
+                        media_type=MIME_BY_SUFFIX.get(f".{extension}", "image/png"),
+                    )
+                )
+        raw_scanned = worker_result.get("scanned_pages")
+        if isinstance(raw_scanned, list) and raw_scanned:
+            ocr_pages: list[str] = []
+            ocr_limit = int(worker_result.get("ocr_limit") or len(raw_scanned))
+            total_page_count = int(worker_result.get("page_count") or len(pages))
+            for entry in raw_scanned:
+                if not isinstance(entry, dict):
+                    continue
+                offset = int(entry.get("offset") or 0)
+                length = int(entry.get("length") or 0)
+                if offset < 0 or length <= 0 or offset + length > len(worker_binary):
+                    continue
+                page_number = int(entry.get("page_number") or 1)
+                filename = str(entry.get("filename") or f"page-{page_number:03d}.png")
+                image_bytes = worker_binary[offset : offset + length]
+                assets.append(
+                    CanonicalAsset(
+                        filename=filename,
+                        data=image_bytes,
+                        source_part=f"page {page_number}",
+                        media_type="image/png",
+                    )
+                )
+                page_asset_refs.setdefault(page_number, []).insert(
+                    0, f"![page {page_number}](assets/{filename})"
+                )
+                result = ocr_image_bytes(image_bytes)
+                warnings.extend(result.warnings)
+                ocr_pages.append(result.text)
+                if result.text.strip():
+                    ocr_used = True
+            if ocr_used:
+                pages = ocr_pages
+                if total_page_count > ocr_limit:
+                    warnings.append(
+                        f"OCR covered the first {ocr_limit} pages of {total_page_count}; "
+                        "later pages remain untranscribed."
+                    )
+    except PdfWorkerError as exc:
+        logger.debug("PDF worker canonical extraction failed (%s): %s", exc.code, exc.detail)
+        pages = []
+    except Exception as exc:
+        logger.debug("Suppressed exception in canonical PDF worker path: %s", exc)
+        pages = []
     if not pages:
         pages = _pdf_text_from_bytes(raw)
         if pages:
@@ -1531,13 +1584,21 @@ def extract_pdf_stream_texts(data: bytes) -> list[str]:
     """Extract literal text blocks from PDF ``stream ... endstream`` payloads."""
     stream_pattern = re.compile(rb"stream\r?\n(.*?)\r?\nendstream", re.DOTALL)
     texts: list[str] = []
+    total_decompressed = 0
     for match in stream_pattern.finditer(data):
         stream = match.group(1)
-        candidates = [stream]
-        try:
-            candidates.append(zlib.decompress(stream))
-        except zlib.error:
-            pass
+        candidates: list[bytes] = []
+        if len(stream) <= MAX_PDF_STREAM_DECOMPRESSED_BYTES:
+            candidates.append(stream)
+        if total_decompressed < MAX_PDF_TOTAL_DECOMPRESSED_BYTES:
+            remaining = MAX_PDF_TOTAL_DECOMPRESSED_BYTES - total_decompressed
+            decompressed = _decompress_zlib_bounded(
+                stream,
+                max_bytes=min(MAX_PDF_STREAM_DECOMPRESSED_BYTES, remaining),
+            )
+            if decompressed is not None:
+                total_decompressed += len(decompressed)
+                candidates.append(decompressed)
         for candidate in candidates:
             text = extract_pdf_literal_text(candidate)
             if text.strip():
@@ -1984,10 +2045,18 @@ def _looks_like_markdown_heading(text: str) -> bool:
     return bool(re.match(r"^#{1,6}\s+", text.lstrip()))
 
 
-def _read_zip_part(archive: zipfile.ZipFile, name: str) -> bytes | None:
+def _read_zip_part(
+    archive: zipfile.ZipFile,
+    name: str,
+    *,
+    max_bytes: int = MAX_ZIP_MEMBER_BYTES,
+) -> bytes | None:
     try:
-        return archive.read(name)
+        return read_zip_member_bounded(archive, name, max_bytes=max_bytes)
     except KeyError:
+        return None
+    except ValueError as exc:
+        logger.warning("Refused oversized archive member %s: %s", name, exc)
         return None
     except (OSError, zipfile.BadZipFile):
         return None

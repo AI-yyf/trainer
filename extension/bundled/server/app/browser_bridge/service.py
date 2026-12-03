@@ -74,7 +74,10 @@ _STATE_VERSION = 1
 # page or an extension script choose another one, so an extension origin is
 # the one claim about a browser caller the sidecar can trust. Chrome IDs are
 # 32 letters a-p; Firefox uses a UUID.
-_EXTENSION_ORIGIN_RE = re.compile(r"^(chrome-extension://[a-p]{32}|moz-extension://[0-9a-fA-F-]{36})$")
+_EXTENSION_ORIGIN_RE = re.compile(
+    r"^(chrome-extension://[a-p]{32}"
+    r"|moz-extension://[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$"
+)
 _MAX_TRUSTED_EXTENSION_ORIGINS = 8
 # Tombstones are bounded, but far above anything a learner could outlive: a
 # hash is only ever re-created by a brand-new random token.
@@ -90,7 +93,7 @@ _MAX_ACKED_DRAFT_IDS = 200
 _DRAFT_SELECTION_LIMIT = 1200
 _DRAFT_TITLE_LIMIT = 160
 _DRAFT_QUESTION_LIMIT = 500
-_SOURCE_KINDS = frozenset({"web", "pdf", "github_repo"})
+_SOURCE_KINDS = frozenset({"web", "pdf", "github_repo", "gitee_repo", "gitlab_repo"})
 # Workspace and client id are joined with NUL: repository paths never contain
 # it, so ("ws-a", "1") and ("ws-a\01", "") cannot collide.
 _MAX_SUBSCRIBER_QUEUE = 64
@@ -1121,6 +1124,8 @@ _DRAFT_TEMPLATES: dict[str, dict[str, str]] = {
         "fallback_source": "选中的内容",
         "pdf_source": "PDF 文档",
         "github_source": "GitHub 仓库",
+        "gitee_source": "Gitee 仓库",
+        "gitlab_source": "GitLab 仓库",
     },
     "en-US": {
         "intro": "Help me understand this excerpt (from \u201c{source}\u201d):",
@@ -1129,6 +1134,8 @@ _DRAFT_TEMPLATES: dict[str, dict[str, str]] = {
         "fallback_source": "the captured page",
         "pdf_source": "PDF document",
         "github_source": "GitHub repository",
+        "gitee_source": "Gitee repository",
+        "gitlab_source": "GitLab repository",
     },
     "es-ES": {
         "intro": "Ayudame a entender este fragmento (de \u00ab{source}\u00bb):",
@@ -1137,6 +1144,8 @@ _DRAFT_TEMPLATES: dict[str, dict[str, str]] = {
         "fallback_source": "la pagina capturada",
         "pdf_source": "documento PDF",
         "github_source": "repositorio de GitHub",
+        "gitee_source": "repositorio de Gitee",
+        "gitlab_source": "repositorio de GitLab",
     },
     "fr-FR": {
         "intro": "Aide-moi a comprendre cet extrait (de \u00ab {source} \u00bb) :",
@@ -1145,6 +1154,8 @@ _DRAFT_TEMPLATES: dict[str, dict[str, str]] = {
         "fallback_source": "la page capturee",
         "pdf_source": "document PDF",
         "github_source": "dépôt GitHub",
+        "gitee_source": "dépôt Gitee",
+        "gitlab_source": "dépôt GitLab",
     },
     "de-DE": {
         "intro": "Hilf mir, diesen Ausschnitt zu verstehen (aus \u201e{source}\u201c):",
@@ -1153,6 +1164,8 @@ _DRAFT_TEMPLATES: dict[str, dict[str, str]] = {
         "fallback_source": "die erfasste Seite",
         "pdf_source": "PDF-Dokument",
         "github_source": "GitHub-Repository",
+        "gitee_source": "Gitee-Repository",
+        "gitlab_source": "GitLab-Repository",
     },
     "ja-JP": {
         "intro": "この抜粋を理解したいです（出典：{source}）：",
@@ -1161,6 +1174,8 @@ _DRAFT_TEMPLATES: dict[str, dict[str, str]] = {
         "fallback_source": "取り込んだページ",
         "pdf_source": "PDF ドキュメント",
         "github_source": "GitHub リポジトリ",
+        "gitee_source": "Gitee リポジトリ",
+        "gitlab_source": "GitLab リポジトリ",
     },
     "ko-KR": {
         "intro": "이 발췌를 이해하고 싶어요(출처: {source}):",
@@ -1169,6 +1184,8 @@ _DRAFT_TEMPLATES: dict[str, dict[str, str]] = {
         "fallback_source": "캡처한 페이지",
         "pdf_source": "PDF 문서",
         "github_source": "GitHub 리포지토리",
+        "gitee_source": "Gitee 리포지토리",
+        "gitlab_source": "GitLab 리포지토리",
     },
     "pt-BR": {
         "intro": "Ajude-me a entender este trecho (de \u201c{source}\u201d):",
@@ -1177,6 +1194,8 @@ _DRAFT_TEMPLATES: dict[str, dict[str, str]] = {
         "fallback_source": "a pagina capturada",
         "pdf_source": "documento PDF",
         "github_source": "repositório do GitHub",
+        "gitee_source": "repositório do Gitee",
+        "gitlab_source": "repositório do GitLab",
     },
 }
 
@@ -1218,9 +1237,12 @@ def build_coach_draft_text(
     if not source_label:
         # P4: a PDF document or GitHub repo page without a title names its
         # kind (not a bare URL), so the coach knows what it is looking at.
-        kind_key = {"pdf": "pdf_source", "github_repo": "github_source"}.get(
-            str(source_kind or "").strip().lower()
-        )
+        kind_key = {
+            "pdf": "pdf_source",
+            "github_repo": "github_source",
+            "gitee_repo": "gitee_source",
+            "gitlab_repo": "gitlab_source",
+        }.get(str(source_kind or "").strip().lower())
         source_label = (template.get(kind_key) if kind_key else None) or url or template["fallback_source"]
     ask_line = str(question or "").strip() or template["ask"]
     quote = "\n".join(f"> {line}" if line else ">" for line in selection.splitlines())

@@ -130,41 +130,6 @@ function killAll(signal = "SIGKILL") {
   spawned.clear();
 }
 
-/**
- * Reclaim our port from a previous, SIGKILL-ed run.
- *
- * No signal handler can run when the harness SIGKILLs this process, so a
- * detached `vite preview` can survive. Left alone these accumulate across
- * runs: a dozen idle preview servers is enough to starve the machine and make
- * later gates time out for no reason of their own. Killing whatever already
- * holds our port makes the gate self-healing.
- */
-function reclaimPort(port) {
-  const pids = new Set();
-  const collect = (command) => {
-    try {
-      const out = spawnSync(command[0], command.slice(1), { encoding: "utf8" });
-      for (const line of (out.stdout ?? "").split("\n")) {
-        const pid = Number.parseInt(line.trim(), 10);
-        if (Number.isInteger(pid) && pid > 1 && pid !== process.pid) pids.add(pid);
-      }
-    } catch {
-      /* tool unavailable; the strictPort retry below still covers it */
-    }
-  };
-  collect(["lsof", "-ti", `:${port}`]);
-  if (pids.size === 0) collect(["fuser", "-n", "tcp", String(port)]);
-  for (const pid of pids) {
-    try {
-      process.kill(pid, "SIGKILL");
-      console.log(`[verify-ui-geometry] reclaimed port ${port} from pid ${pid}`);
-    } catch {
-      /* it exited on its own */
-    }
-  }
-  if (pids.size) spawnSync(process.execPath, ["-e", "setTimeout(()=>{},300)"]);
-}
-
 for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) {
   process.on(signal, () => {
     killAll("SIGKILL");
@@ -188,7 +153,6 @@ async function startServer() {
 
   let port = PORT;
   for (let attempt = 0; attempt < 3; attempt += 1) {
-    reclaimPort(port);
     const child = track(
       spawn(
         process.execPath,
@@ -618,27 +582,24 @@ async function main() {
         dueDetail = `scroll=${due.scrollWidth}/${due.clientWidth},right=${Math.round(dueRect.right)}/${Math.round(stripRect.right)}`;
       }
       const quickToolGroups = [...document.querySelectorAll('.message-bubble__quick-tools')];
-      const counts = quickToolGroups.map((group) => {
-        const directIcons = [...group.querySelectorAll(':scope > .message-bubble__icon-action, :scope > .message-bubble__more-wrap > .message-bubble__icon-action')].filter((el) => {
-          const r = el.getBoundingClientRect();
-          return r.width > 0 && r.height > 0;
-        });
-        return directIcons.length;
+      const actionsFit = quickToolGroups.every((group) => {
+        const bounds = group.getBoundingClientRect();
+        const buttons = [...group.querySelectorAll(':scope > button, :scope > .message-bubble__more-wrap > button')]
+          .map((button) => button.getBoundingClientRect()).filter((rect) => rect.width && rect.height)
+          .sort((a, b) => a.left - b.left);
+        return buttons.length > 0 && buttons.every((rect, i) =>
+          rect.left >= Math.max(0, bounds.left) - 1 && rect.right <= Math.min(innerWidth, bounds.right) + 1 &&
+          (i === 0 || rect.left >= buttons[i - 1].right - 1));
       });
-      return {
-        dueUnclipped,
-        dueDetail,
-        quickToolGroupCount: quickToolGroups.length,
-        maxPersistentIcons: counts.length ? Math.max(...counts) : 0,
-      };
+      return { dueUnclipped, dueDetail, quickToolGroupCount: quickToolGroups.length, actionsFit };
     });
     check(
       coachCalm.dueUnclipped,
       `coach/${width}: learning strip due count is unclipped (${coachCalm.dueDetail})`,
     );
     check(
-      coachCalm.quickToolGroupCount > 0 && coachCalm.maxPersistentIcons <= 3,
-      `coach/${width}: every reply shows at most 3 persistent quick actions (${coachCalm.maxPersistentIcons} max across ${coachCalm.quickToolGroupCount} replies)`,
+      coachCalm.quickToolGroupCount > 0 && coachCalm.actionsFit,
+      `coach/${width}: quick actions fit within the viewport and do not overlap across ${coachCalm.quickToolGroupCount} replies`,
     );
   }
   await page.setViewportSize({ width: 420, height: 900 });
@@ -652,6 +613,7 @@ async function main() {
     await page.setViewportSize({ width, height: 900 });
     await page.goto(`${base}?view=resources&scenario=ready&theme=dark&lang=${lang}`, { waitUntil: "networkidle" });
     await page.locator('#root[data-trainer-app-ready="true"]').waitFor();
+    await page.locator("[data-resources-shelf-toggle]").click();
     const rows = await page.evaluate(() => {
       const measured = [];
       for (const item of document.querySelectorAll(".resources-library-tree__item")) {
@@ -775,6 +737,7 @@ async function main() {
   await page.waitForTimeout(200);
   const importMenuOffsets = await readMenuLabelOffsets();
   await page.keyboard.press("Escape");
+  await page.locator("[data-resources-shelf-toggle]").click();
   await page.locator(".resources-library-tree__item").first().click({ button: "right" });
   await page.waitForTimeout(200);
   const rowMenuOffsets = await readMenuLabelOffsets();
@@ -792,6 +755,7 @@ async function main() {
   await page.goto(`${base}?view=resources&scenario=ready&theme=dark&lang=zh-CN&dir=rtl`, { waitUntil: "networkidle" });
   await page.locator('#root[data-trainer-app-ready="true"]').waitFor();
   await page.waitForTimeout(200);
+  await page.locator("[data-resources-shelf-toggle]").click();
   const rtl = await page.evaluate(() => {
     const item = document.querySelector('.resources-library-tree__item');
     const icon = item?.querySelector('.resources-library-tree__kind');
