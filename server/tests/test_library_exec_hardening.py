@@ -568,6 +568,28 @@ async def test_trash_is_readable_but_never_writable_inside_the_sandbox(tmp_path:
 # ---------------------------------------------------------------- audit guard placement
 
 
+def test_guard_directory_is_removed_after_host_exit(tmp_path: Path) -> None:
+    run = subprocess.run(
+        [
+            sys.executable, "-c",
+            "from pathlib import Path; import sys; "
+            "from app.llm.tool_primitives import _ensure_python_audit_guard_dir; "
+            "guard = _ensure_python_audit_guard_dir(Path(sys.argv[1])); "
+            "assert (guard / 'sitecustomize.py').is_file(); print(guard)",
+            str(tmp_path / "library"),
+        ],
+        cwd=Path(__file__).resolve().parents[1],
+        env={**os.environ, "TMPDIR": str(tmp_path), "TEMP": str(tmp_path), "TMP": str(tmp_path)},
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=30,
+    )
+    guard = Path(run.stdout.strip())
+    assert guard.parent.resolve() == tmp_path.resolve()
+    assert not guard.exists()
+
+
 @pytest.mark.skipif(sys.platform.startswith("win"), reason="POSIX permission bits")
 def test_audit_guard_dir_is_private_and_not_predictable(tmp_path: Path) -> None:
     library_root = tmp_path / "lib"

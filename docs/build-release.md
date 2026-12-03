@@ -90,12 +90,12 @@ and Local Brain + Remote Hands acceptance must be recorded separately; a skipped
 check is never a pass. See `docs/remote-ssh-acceptance.md` and the current maturity
 acceptance record for those results.
 
-The cross-platform workflow runs build, test, and native packaging on pushes and
-pull requests. To require installed VS Code acceptance on all three hosted
-platforms, dispatch it on the intended source ref with `run_vsix_host_e2e=true`:
+The verification workflow runs on pushes to main and pull requests. Every release
+tag also requires installed VS Code acceptance on all three native targets before
+publication. To rehearse the same checks on a branch, dispatch the release workflow:
 
 ```sh
-gh workflow run cross-platform-verify.yml --ref main -f run_vsix_host_e2e=true
+gh workflow run release.yml --ref main -f run_vsix_host_e2e=true
 ```
 
 This mode provisions Microsoft VS Code 1.127.0 into an isolated runner temporary
@@ -111,9 +111,8 @@ The host harness exercises activation and basic
 flows through the installed extension and native Sidecar with a deterministic
 local provider; it does not establish live-model teaching quality.
 
-Ordinary push/PR jobs still record an explicit manual host gate. A dispatch that
-requests host acceptance fails when provisioning or host capability is absent;
-it does not convert missing support into a successful skipped check. Python
+Branch packaging runs without requested host acceptance record a manual host gate.
+Required host acceptance fails if provisioning or host capability is absent. Python
 dependencies are cached by uv only, since frozen installation never populates
 pip's cache.
 

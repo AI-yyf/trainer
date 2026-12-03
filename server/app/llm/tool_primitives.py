@@ -24,6 +24,7 @@ strictly across two authority domains plus learning state:
 from __future__ import annotations
 
 import asyncio
+import atexit
 import contextlib
 import inspect
 import logging
@@ -1209,15 +1210,15 @@ _EXEC_GUARD_DIR: Path | None = None
 def _ensure_python_audit_guard_dir(library_root: Path) -> Path:
     """Materialise the audit guard as the child's private ``sitecustomize.py``.
 
-    ``mkdtemp`` keeps the directory unpredictable and owner-only. A fixed name in a
-    shared temp dir let another local user pre-create it, so every library_exec child
-    of this user would import that user's module ahead of the guard.
+    The host reuses one randomly named directory and removes it on normal exit.
     """
     global _EXEC_GUARD_DIR
     (library_root / ".trainer-tmp").mkdir(parents=True, exist_ok=True)
     guard_dir: Path | None = _EXEC_GUARD_DIR
     if guard_dir is None or not (guard_dir / "sitecustomize.py").is_file():
-        guard_dir = Path(tempfile.mkdtemp(prefix="trainer-exec-guard-"))
+        temporary = tempfile.TemporaryDirectory(prefix="trainer-exec-guard-")
+        atexit.register(temporary.cleanup)
+        guard_dir = Path(temporary.name)
         site_file = guard_dir / "sitecustomize.py"
         site_file.write_text(_PYTHON_AUDIT_SITECUSTOMIZE, encoding="utf-8")
         with contextlib.suppress(OSError):
