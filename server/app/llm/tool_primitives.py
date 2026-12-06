@@ -844,7 +844,14 @@ def _sbpl_escape(path: Path) -> str:
 
 
 def _resolve_real_host_homes() -> list[Path]:
-    """Return deduplicated lexical host home directories without stat()ing restricted paths."""
+    """Return deduplicated host home directories, lexically and symlink-resolved.
+
+    The lexical form is kept because it never touches the filesystem. The resolved form
+    is required because SBPL matches the path the kernel resolves: a home reached through
+    a symlink (``/tmp`` -> ``/private/tmp``, a symlinked home directory) would otherwise
+    never match the deny rules, leaving ``~/.trainer/browser/provider.json`` and the rest
+    of that home readable from inside ``library_exec``.
+    """
     raw_candidates: list[str] = []
     if hasattr(os, "getuid"):
         with contextlib.suppress(Exception):
@@ -864,19 +871,33 @@ def _resolve_real_host_homes() -> list[Path]:
         if not raw or not os.path.isabs(raw):
             continue
         normed = _lexical_norm_path(raw)
-        for variant in (
-            normed,
-            *(
-                [_lexical_norm_path(f"/private{normed}")]
-                if str(normed).startswith("/var/")
-                else []
-            ),
-        ):
+        variants = [normed]
+        if str(normed).startswith("/var/"):
+            variants.append(_lexical_norm_path(f"/private{normed}"))
+        with contextlib.suppress(OSError, ValueError):
+            variants.append(_lexical_norm_path(os.path.realpath(normed)))
+        for variant in variants:
             key = str(variant)
             if key not in seen:
                 seen.add(key)
                 homes.append(variant)
     return homes
+
+
+def _library_root_ancestors(resolved_root: Path) -> list[Path]:
+    """Return every parent directory of ``resolved_root``, root first."""
+    ancestors: list[Path] = []
+    seen: set[str] = set()
+    node = resolved_root.parent
+    while True:
+        key = str(node)
+        if key not in seen:
+            seen.add(key)
+            ancestors.append(node)
+        if node.parent == node:
+            break
+        node = node.parent
+    return ancestors
 
 
 def _is_within_lexical(root: Path, candidate: Path) -> bool:
@@ -986,6 +1007,16 @@ def _build_macos_seatbelt_profile(library_root: Path, project_root: Path | None)
     # Deny a data dir inside <LibraryRoot> last; lines.append bypasses de-dup (last-rule-wins).
     for secret_root in [r for r in secret_data_roots if _is_within_root(resolved_lib, r)]:
         lines.append(f'(deny file-read* (subpath "{_sbpl_escape(secret_root)}"))')
+
+    # /bin/sh is bash in POSIX mode on macOS, and its `cd` builtin walks the whole
+    # ancestor chain of the working directory before it succeeds. Whenever <ProjectRoot>
+    # (or a host home) sits above <LibraryRoot>, those ancestors are read-denied, so every
+    # `cd <dir>` failed with a misleading "Not a directory" while stat, ls, test -d and
+    # Python's os.chdir all kept working. Allow metadata on the ancestor directories
+    # themselves only: their listings, the metadata of files below them and every file
+    # content stay denied by the rules above.
+    for ancestor in _library_root_ancestors(resolved_lib):
+        lines.append(f'(allow file-read-metadata (literal "{_sbpl_escape_str(ancestor)}"))')
     return "\n".join(lines)
 
 
@@ -1500,6 +1531,7 @@ async def _handle_library_exec(context: ToolContext, args: dict[str, Any]) -> di
             "stderr": truncate_tool_payload(decoded_stderr, limit=_MAX_EXEC_OUTPUT_BYTES),
             "truncated": True,
             "auto_indexed_paths": [],
+            "auto_indexed_renames": [],
         }
     stdout_text = truncate_tool_payload(decoded_stdout, limit=_MAX_EXEC_OUTPUT_BYTES)
     stderr_text = truncate_tool_payload(decoded_stderr, limit=_MAX_EXEC_OUTPUT_BYTES)
@@ -1513,6 +1545,7 @@ async def _handle_library_exec(context: ToolContext, args: dict[str, Any]) -> di
     if proc.returncode == 0:
         invalidate_sandbox_operations(context.runtime, context.workspace_id)
     auto_indexed_paths: list[str] = []
+    auto_indexed_renames: list[dict[str, str]] = []
     if proc.returncode == 0 and args.get("auto_index") is not False:
         for dirpath, dirnames, filenames in os.walk(library_root):
             if len(auto_indexed_paths) >= 12:
@@ -1534,7 +1567,15 @@ async def _handle_library_exec(context: ToolContext, args: dict[str, Any]) -> di
                         rel = file_path.resolve().relative_to(library_root).as_posix()
                         info = await _auto_index_library_path(context, rel)
                         if info.get("auto_indexed"):
-                            auto_indexed_paths.append(rel)
+                            # Indexing canonicalises a non-Markdown file in place and
+                            # removes the requested one, so the path that survives is
+                            # the only one a follow-up read, edit or run can name.
+                            indexed_path = str(info.get("path") or rel)
+                            auto_indexed_paths.append(indexed_path)
+                            if indexed_path != rel:
+                                auto_indexed_renames.append(
+                                    {"requested_path": rel, "path": indexed_path}
+                                )
                 except (OSError, ValueError):
                     continue
 
@@ -1548,6 +1589,7 @@ async def _handle_library_exec(context: ToolContext, args: dict[str, Any]) -> di
         "stderr": stderr_text,
         "truncated": was_truncated,
         "auto_indexed_paths": auto_indexed_paths,
+        "auto_indexed_renames": auto_indexed_renames,
     }
 
 

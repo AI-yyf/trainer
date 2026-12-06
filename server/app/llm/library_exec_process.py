@@ -503,6 +503,12 @@ def sbpl_deny_file_read_subpaths(escaped_subpaths: Iterable[str]) -> str:
 
 
 PYTHON_AUDIT_SITECUSTOMIZE = '''"""Trainer C-level PEP 578 sys.addaudithook sandbox guard for library_exec."""
+# Annotations such as ``Path | None`` are evaluated at def time on Python 3.9, which
+# raised TypeError while importing this module and left the child with NO guard at all
+# (site prints the traceback and continues). Postponed annotations keep the guard
+# loadable on every interpreter the exec PATH can reach.
+from __future__ import annotations
+
 import os
 import sys
 from pathlib import Path
@@ -616,13 +622,23 @@ def _audit(event: str, args: tuple) -> None:
             _check_write(target, event)
         else:
             _check_read(target, event)
-    elif event in ("os.chdir", "os.listdir", "os.scandir", "glob.glob", "glob.glob/2"):
+    elif event == "os.chdir":
         target = _resolve_arg(args[0] if args else None)
         if target is not None:
             if not _under(_LIB_ROOT, target):
                 raise PermissionError(f"Sandbox blocked {event} outside <LibraryRoot>: {target}")
             if _under_casefold_parts(_LIB_ROOT, target, _PROTECTED_READ_SUBPATH_PARTS) is not None:
                 raise PermissionError(f"Sandbox blocked {event} on protected runtime storage: {target}")
+    elif event in ("os.listdir", "os.scandir", "glob.glob", "glob.glob/2"):
+        # Directory enumeration follows the same read policy as ``open``. Denying it
+        # outright broke the interpreter itself: importlib's FileFinder fills its
+        # directory cache with os.listdir, swallows the PermissionError, and then treats
+        # the directory as empty, so every package submodule (asyncio.base_events,
+        # json.decoder, xml.etree, ...) became unimportable. Listing stays denied for
+        # <ProjectRoot>, protected runtime storage and every non-system path.
+        target = _resolve_arg(args[0] if args else None)
+        if target is not None:
+            _check_read(target, event)
     elif event in (
         "os.remove",
         "os.unlink",
