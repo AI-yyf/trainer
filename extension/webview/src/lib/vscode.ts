@@ -570,6 +570,11 @@ export function adoptHostSyncScope(scope: WebviewSyncCursor): void { hostSyncSco
  * Actions only the Browser Side Panel handles. The VS Code host has no handler
  * for them and logs every one it receives as an unknown message, so they are
  * dropped on the VS Code Webview transport instead of being posted.
+ *
+ * The surface decides, not the transport id alone: the browser preview reaches
+ * the VS Code transport through its own `acquireVsCodeApi` stand-in while
+ * reporting the Browser Side Panel surface (`?sidepanel=1`), and on that surface
+ * these actions are the side panel's own — the preview host answers them.
  */
 const SIDE_PANEL_ONLY_ACTIONS: ReadonlySet<WebviewAction["type"]> = new Set([
   "ui/dismissPageSelection",
@@ -579,7 +584,11 @@ const SIDE_PANEL_ONLY_ACTIONS: ReadonlySet<WebviewAction["type"]> = new Set([
 
 export function postMessage(action: WebviewAction): WebviewOperationIdentity | undefined {
   const transport = resolveWorkbenchHostTransport();
-  if (isVsCodeWebviewTransport() && SIDE_PANEL_ONLY_ACTIONS.has(action.type)) {
+  if (
+    isVsCodeWebviewTransport() &&
+    !isBrowserSidePanelSurface() &&
+    SIDE_PANEL_ONLY_ACTIONS.has(action.type)
+  ) {
     return undefined;
   }
   if (transport.isNativeHost) {

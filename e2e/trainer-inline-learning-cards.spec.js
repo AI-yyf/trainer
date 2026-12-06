@@ -105,10 +105,12 @@ test('inline practice keeps single-composer sovereignty and collapses cleanly', 
   // No card-library CRUD chrome inside the inline chat slot.
   await expect(page.locator('[data-inline-practice="true"] .training-card-library')).toHaveCount(0);
 
-  // Clicking the calm cue focuses the sole bottom composer.
+  // Clicking the calm cue focuses the sole bottom composer. The cue names the
+  // action it performs, so the click belongs on that button, not on the card.
   const cue = page.locator('[data-single-composer-cue="true"]');
   await expect(cue).toBeVisible();
-  await cue.click();
+  await expect(cue.getByRole('button')).toBeVisible();
+  await cue.getByRole('button').click();
   await expect(page.locator('#coach-composer')).toBeFocused();
 
   // The inline practice card collapses and expands cleanly without disturbing the composer.

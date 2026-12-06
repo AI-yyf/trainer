@@ -549,7 +549,7 @@ test('restored trusted verification advances to reflection and carries its full 
   const carryResult = page.getByRole('button', { name: '带结果回到教练', exact: true });
   await expect(carryResult).toHaveCount(1);
   await carryResult.click();
-  const draft = page.getByRole('textbox', { name: '消息输入框', exact: true });
+  const draft = page.getByRole('combobox', { name: '消息输入框', exact: true });
   await expect(draft).toHaveValue(/Executable checks passed/);
   await expect(draft).toHaveValue(new RegExp('我的复盘是：'));
   expect(await draft.inputValue()).toContain(reflection);
@@ -588,7 +588,7 @@ test('same-context backups isolate growth evidence and unsent drafts by database
       } } : {}) },
     } });
   }, { root, generation, verified });
-  const input = page.getByRole('textbox', { name: '消息输入框', exact: true });
+  const input = page.getByRole('combobox', { name: '消息输入框', exact: true });
   await switchDatabase('/original/data', 'original-one', true);
   await input.fill('原目录草稿，尚未发送。');
   await openLearningGoal(page);
@@ -767,7 +767,7 @@ test('a recorded review resumes as recall without a coding verification or empty
 
 test('an explicit saved-plan correction from Coach uses the formal mutation route', async ({ page }) => {
   await loadHostFixture(page, 'coach', 'explicit-plan-save');
-  await page.getByRole('textbox', { name: '消息输入框', exact: true }).fill(
+  await page.getByRole('combobox', { name: '消息输入框', exact: true }).fill(
     '请明确修正并保存当前正式学习计划。4/4是四种检查，不能虚构 pytest 用例数量。',
   );
   await page.getByRole('button', { name: '发送消息', exact: true }).click();
