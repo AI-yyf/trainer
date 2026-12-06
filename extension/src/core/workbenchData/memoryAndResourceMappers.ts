@@ -6,11 +6,13 @@ import { describeWorkspaceAuthoritySummary } from "../../../../shared/src/worksp
 import { normalizeTrainerCustomSkills } from "../../../../shared/src/skillCatalog";
 import { extractHumanCentricSnapshotState, mapDueReviews, mapSandboxPreview as mapCanonicalSandboxPreview, mapTrainerProjectsList, mapTrainerWorkspaceAdmission, scopedLatestTransferState, scopedTrainingSubmodeValue } from "../../../../shared/src/snapshotMapper";
 import { normalizePlanRuntimeRecovery, normalizeProviderCapabilityRecovery, recoverStreamingCheckpointAfterRestart, selectPlanRuntimeForScope, selectResourcesForScope, isCurrentForWorkspace, trainingRecordMatchesWorkspace } from "../../../../shared/src/workspaceRecoveryGovernance";
+import type { ComposerLanguage } from "../../../../shared/src/types";
 import type { BootstrapData, ConversationArtifactView, ConversationMessageView, ResourceDetailRecordView, ResourceRecordView, SuggestedActionView, EvidenceItemView } from "../types";
 import { asRecord, asString, asText, asNumber, asBoolean, asStringArray, asRecordArray, canonicalResourceFields, formatTimestamp, inferSuggestedAction, toAnswerPolicy, toComposerLanguage, toArtifactKind, toFirstLookFolderRole, toProjectTypeGuess, toSuggestedAction, toContextDetail, toMemoryScope, toWorkingSetMode, toReviewCadence, toReviewReminderMode, asResourceKind, asResourceStatus, asPreviewTier, type UnknownRecord, type SandboxAuthorityView, type FirstLookSummaryView } from "./coercion";
 import { workspaceIdsChanged, emptyLiveEvidenceQueue } from "./defaults";
 import { leftoverFallbackTitleIsNotLiveForBoundPlan } from "./recovery";
 import { mapCoachingAdaptation, mapSubplans, mapCurrentFocus } from "./planAndCoachingMappers";
+import { workbenchFallbackCopy } from "./fallbackCopy";
 
 export function mapResourceTrash(
   payload: unknown,
@@ -51,6 +53,7 @@ export function mapMemory(
   incomingWorkspaceId?: string,
   previousWorkspaceId?: string,
   snapshotRecord?: UnknownRecord,
+  language: ComposerLanguage = 'zh-CN',
 ): BootstrapData['memory'] {
   const record = asRecord(value);
   const humanCentricFallback = {
@@ -147,7 +150,7 @@ export function mapMemory(
       incomingWorkspaceId,
       workspaceChanged,
     ),
-    subplans: mapSubplans(record.subplans, fallback.subplans),
+    subplans: mapSubplans(record.subplans, fallback.subplans, language),
     providerDiagnostics:
       asRecordArray(record.provider_diagnostics) ?? asRecordArray(record.providerDiagnostics) ?? fallback.providerDiagnostics,
     selectedResourceDetail: mapResourceDetail(
@@ -155,6 +158,7 @@ export function mapMemory(
       workspaceIdsChanged(incomingWorkspaceId, previousWorkspaceId)
         ? undefined
         : fallback.selectedResourceDetail,
+      language,
     ),
     sandboxPreview: mapSandboxPreview(
       scopedTrainingSubmodeValue(
@@ -194,13 +198,14 @@ export function mapMemory(
 function mapResourceDetail(
   value: unknown,
   fallback: BootstrapData['memory']['selectedResourceDetail'],
+  language: ComposerLanguage = 'zh-CN',
 ): BootstrapData['memory']['selectedResourceDetail'] {
   const record = asRecord(value);
   if (!record) {
     return fallback;
   }
 
-  const base = mapResource(record);
+  const base = mapResource(record, language);
   const id =
     asText(record.id) ??
     asText(record.resource_id) ??
@@ -933,6 +938,7 @@ export function mapResources(
   fallback: ResourceRecordView[],
   incomingWorkspaceId?: string,
   previousWorkspaceId?: string,
+  language: ComposerLanguage = 'zh-CN',
 ): ResourceRecordView[] {
   const workspaceChanged = workspaceIdsChanged(incomingWorkspaceId, previousWorkspaceId);
   if (!Array.isArray(value)) {
@@ -942,11 +948,14 @@ export function mapResources(
     ? selectResourcesForScope(value, { workspaceId: incomingWorkspaceId })
     : value;
   return incoming
-    .map((item) => mapResource(item))
+    .map((item) => mapResource(item, language))
     .filter((item): item is ResourceRecordView => item !== undefined);
 }
 
-export function mapResource(value: unknown): ResourceRecordView | undefined {
+export function mapResource(
+  value: unknown,
+  language: ComposerLanguage = 'zh-CN',
+): ResourceRecordView | undefined {
   const record = asRecord(value);
   if (!record) {
     return undefined;
@@ -975,7 +984,7 @@ export function mapResource(value: unknown): ResourceRecordView | undefined {
       asText(record.title) ??
       asText(record.resource_title) ??
       asText(record.resourceTitle) ??
-      '资源',
+      workbenchFallbackCopy(language, 'resourceTitle'),
     kind:
       asResourceKind(asText(record.kind)) ??
       asResourceKind(asText(record.file_kind)) ??

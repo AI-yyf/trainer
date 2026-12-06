@@ -2858,7 +2858,7 @@ test('testProviderCommand probes an unsaved draft without mutating the saved pro
   assert.equal(requestBody.provider.baseUrl, 'https://draft.example/v1');
   assert.equal(requestBody.response_language, 'zh-CN');
   assert.equal(Object.hasOwn(requestBody.provider, 'apiKey'), false);
-  assert.match(result.message ?? '', /saved connection was not changed/i);
+  assert.match(result.message ?? '', /你已保存的连接没有被改动/);
 });
 
 test('testProviderCommand refuses to reuse a saved key for a different draft endpoint', async () => {

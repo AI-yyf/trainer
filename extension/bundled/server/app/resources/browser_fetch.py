@@ -377,13 +377,6 @@ class BrowserRelayHub:
         with self._lock:
             return self._last_heartbeat_at
 
-    def record_heartbeat(self) -> None:
-        now_mono = time.monotonic()
-        now_iso = datetime.now(UTC).isoformat()
-        with self._lock:
-            self._last_heartbeat_mono = now_mono
-            self._last_heartbeat_at = now_iso
-
     def is_connected(self, *, stale_after_seconds: float | None = None) -> bool:
         threshold = self._stale_after_seconds if stale_after_seconds is None else max(0.1, stale_after_seconds)
         with self._lock:

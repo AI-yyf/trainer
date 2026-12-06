@@ -1,10 +1,12 @@
 import {
   useCallback,
   useEffect,
+  useId,
   useMemo,
   useRef
 } from "react";
 import { readTrainingCardList,readTrainingCardText } from "../lib/boundTrainingCardFacts";
+import { CommandDeck } from "../components/composer/CommandDeck";
 import { CommandPalette } from "../components/composer/CommandPalette";
 
 import { trainerCommands } from "../../../../shared/src/commands";
@@ -22,6 +24,10 @@ import {
   SkillCubeIcon
 } from "../components/icons";
 import { appUiCopy } from "../lib/i18n/appUiCopy";
+import { activeDeckIndex, activeDeckOptionId } from "../lib/composerDeckPopup";
+import { isCommandDeckVisible, isSkillDeckVisible } from "../lib/composerDeckVisibility";
+import { isComposerPanel, type ComposerPanelProps } from "../lib/composerPanel";
+import { firstEnabledInput, useModalFocus } from "../lib/modalFocus";
 import { resolvePlanComposerCopy } from "../lib/i18n/planComposerCopy";
 import { PLAN_COPY } from "../lib/i18n/segments/planInlineText";
 import { unifiedComposerCommands } from "../lib/unifiedComposerIntent";
@@ -670,15 +676,45 @@ export function useTrainingAttemptAndComposerModes(ctx: WorkbenchCtxAfterE5a) {
     }
   }, [streaming.completionStopReason, streaming.isStreaming]);
 
+  // A composer panel is a dialog: opening it moves focus inside, Tab stays
+  // inside, and closing hands focus back to whatever opened it. Escape is
+  // already closed by the capture listener above, so this owns focus only.
+  // "history" is an overlay of its own and never a composer panel.
+  const composerPanelRef = useRef<HTMLElement>(null);
+  const composerPanelId = useId();
+  const composerPanelOpen = isComposerPanel(openMenu);
+  useModalFocus({
+    containerRef: composerPanelRef,
+    active: composerPanelOpen,
+    // The model panel is a search field first; every other panel starts at its
+    // first control.
+    resolveInitialFocus: openMenu === "model" ? firstEnabledInput : undefined,
+    // One panel replacing another is a new surface, not the same one: focus
+    // belongs in the panel that is now open.
+    reopenKey: openMenu,
+  });
+
   const renderComposerAccessory = () => {
-    if (!openMenu) {
+    if (!composerPanelOpen) {
       return null;
     }
+
+    const panel: ComposerPanelProps = {
+      panelId: composerPanelId,
+      panelRef: composerPanelRef,
+      panelLabel:
+        openMenu === "resources"
+          ? t.resourcesMenu
+          : openMenu === "model"
+            ? composerProviderCopy.menu.chooseModel
+            : t.currentContext,
+    };
 
     if (openMenu === "resources") {
       return (
         <ComposerResourcesMenu
           copy={t}
+          panel={panel}
           composerLanguage={layout.composerLanguage}
           localize={appUiCopy}
           resources={data.resources}
@@ -693,6 +729,7 @@ export function useTrainingAttemptAndComposerModes(ctx: WorkbenchCtxAfterE5a) {
     if (openMenu === "model") {
       const modelMenuProps = {
         copy: t,
+        panel,
         providerCopy: composerProviderCopy,
         composerLanguage: layout.composerLanguage,
         localize: appUiCopy,
@@ -715,6 +752,7 @@ export function useTrainingAttemptAndComposerModes(ctx: WorkbenchCtxAfterE5a) {
     return (
       <ComposerContextMenu
         copy={t}
+        panel={panel}
         contextSummary={sendContextShortSummary(data, layout, t) ?? ""}
         relatedFilesCount={data.liveContext.relatedFiles.length}
         includeRelatedFiles={layout.includeRelatedFiles}
@@ -735,71 +773,91 @@ export function useTrainingAttemptAndComposerModes(ctx: WorkbenchCtxAfterE5a) {
     setDismissedComposerDeck("command");
     requestCoachComposerFocus();
   };
-  const renderCommandDeck = () => {
-    if (
-      dismissedComposerDeck === "command" ||
-      !((composerUsesTrainingFlow ? activityDraft : draft).trim().startsWith("/")) ||
-      (unifiedCommandSuggestions.length === 0 && (composerUsesTrainingFlow || matchingLocalCommands.length === 0))
-    ) {
-      return null;
+
+  // One predicate decides both what renders and what the keyboard acts on, so
+  // the deck a learner sees can never be the deck the arrow keys ignore.
+  const skillDeckId = useId();
+  const commandDeckId = useId();
+  const skillDeckVisible = isSkillDeckVisible({
+    dismissedDeck: dismissedComposerDeck,
+    draft: activeSkillDraft,
+  });
+  const commandDeckVisible = isCommandDeckVisible({
+    dismissedDeck: dismissedComposerDeck,
+    draft: composerUsesTrainingFlow ? activityDraft : draft,
+    usesTrainingFlow: composerUsesTrainingFlow,
+    suggestionCount: unifiedCommandSuggestions.length,
+    localCommandCount: matchingLocalCommands.length,
+  });
+  // The command deck is one row space: completions first, then local commands.
+  const commandDeckCommands = composerUsesTrainingFlow ? [] : matchingLocalCommands;
+  const commandDeckRowCount = unifiedCommandSuggestions.length + commandDeckCommands.length;
+  // The row the keyboard acts on, clamped the way the mention menu clamps its
+  // own highlight: the lists shrink on the render that follows a keystroke.
+  const skillDeckActiveIndex = skillDeckVisible
+    ? activeDeckIndex(selectedCommandIndex, matchingLocalSkills.length)
+    : -1;
+  const commandDeckActiveIndex = commandDeckVisible
+    ? activeDeckIndex(selectedCommandIndex, commandDeckRowCount)
+    : -1;
+  const skillDeckActiveOptionId = skillDeckVisible
+    ? activeDeckOptionId(skillDeckId, selectedCommandIndex, matchingLocalSkills.length)
+    : undefined;
+  const commandDeckActiveOptionId = commandDeckVisible
+    ? activeDeckOptionId(commandDeckId, selectedCommandIndex, commandDeckRowCount)
+    : undefined;
+
+  // The highlight belongs to the deck the visible draft opened, so it is
+  // clamped against that deck's rows — the training composer types into the
+  // activity draft, not the coach one.
+  useEffect(() => {
+    const rowCount = skillDeckVisible
+      ? matchingLocalSkills.length
+      : commandDeckVisible
+        ? commandDeckRowCount
+        : 0;
+    if (rowCount === 0) {
+      setSelectedCommandIndex(0);
+      return;
     }
+    setSelectedCommandIndex((current) => (current >= rowCount ? rowCount - 1 : current));
+  }, [
+    commandDeckRowCount,
+    commandDeckVisible,
+    matchingLocalSkills.length,
+    setSelectedCommandIndex,
+    skillDeckVisible,
+  ]);
+
+  const renderCommandDeck = () => {
+    if (!commandDeckVisible) return null;
 
     return (
-      <div ref={composerDeckRef} className="command-deck" role="list" aria-label={t.slashCommands}>
-        <div className="command-deck__header">
-          <strong>{t.slashCommands}</strong>
-          <span className="command-deck__hint">
-            {appUiCopy(layout.composerLanguage, "Enter 执行，Tab 补全。")}
-          </span>
-        </div>
-        <div className="command-deck__list">
-          {unifiedCommandSuggestions.map((command) => (
-            <button key={command} type="button" className="command-deck__item"
-              onClick={() => selectUnifiedCommand(command)}>
-              <span className="command-deck__command">{command}</span>
-            </button>
-          ))}
-          {(composerUsesTrainingFlow ? [] : matchingLocalCommands).map((command) => (
-            <button
-              key={command.command}
-              className={`command-deck__item ${
-                matchingLocalCommands[selectedCommandIndex]?.command === command.command ? "is-active" : ""
-              }`}
-              type="button"
-              aria-label={`${command.command}: ${command.title}`}
-              title={[command.command, command.title, command.description].filter(Boolean).join(" · ")}
-              onMouseEnter={() => {
-                const index = matchingLocalCommands.findIndex((item) => item.command === command.command);
-                if (index >= 0) {
-                  setSelectedCommandIndex(index);
-                }
-              }}
-              onClick={() => {
-                runComposerCommand(command);
-              }}
-            >
-              <span className="command-deck__command">{command.command}</span>
-              <span className="command-deck__body">
-                <strong>{command.title}</strong>
-                <span>{command.description}</span>
-              </span>
-            </button>
-          ))}
-        </div>
-      </div>
+      <CommandDeck
+        containerRef={composerDeckRef}
+        id={commandDeckId}
+        label={t.slashCommands}
+        hint={appUiCopy(layout.composerLanguage, "Enter 执行，Tab 补全。")}
+        suggestions={unifiedCommandSuggestions}
+        commands={commandDeckCommands}
+        activeIndex={commandDeckActiveIndex}
+        onHighlight={setSelectedCommandIndex}
+        onPickSuggestion={selectUnifiedCommand}
+        onRunCommand={runComposerCommand}
+      />
     );
   };
 
   const renderSkillDeck = () => {
-    if (dismissedComposerDeck === "skill" || !activeSkillDraft.startsWith("$")) return null;
+    if (!skillDeckVisible) return null;
     const draftTriggerToken = trainerSkillTriggerToken(activeSkillDraft) ?? "$";
     const creatableTrigger = draftTriggerToken.length > 1 && !availableSkillCatalog.some((skill) => skill.trigger.toLowerCase() === draftTriggerToken.toLowerCase()) ? draftTriggerToken : undefined;
     const customSkillIds = new Set(customSkills.map((skill) => skill.id));
-    return <CommandPalette containerRef={composerDeckRef} label={appUiCopy(layout.composerLanguage, "技能")}
+    return <CommandPalette containerRef={composerDeckRef} id={skillDeckId} label={appUiCopy(layout.composerLanguage, "技能")}
       groupLabel={appUiCopy(layout.composerLanguage, "技能")}
       empty={appUiCopy(layout.composerLanguage, "没有匹配到 skill。继续输入，或者直接当作普通消息发送。")}
       moreLabel={appUiCopy(layout.composerLanguage, "↓ 还有 {n} 条")}
-      selectedIndex={selectedCommandIndex} onHighlight={setSelectedCommandIndex}
+      selectedIndex={skillDeckActiveIndex} onHighlight={setSelectedCommandIndex}
       entries={matchingLocalSkills.map((skill) => ({ id: skill.id, trigger: skill.trigger,
         title: resolveTrainerSkillText(skill.title, layout.composerLanguage),
         detail: resolveTrainerSkillText(skill.detail, layout.composerLanguage),
@@ -809,6 +867,14 @@ export function useTrainingAttemptAndComposerModes(ctx: WorkbenchCtxAfterE5a) {
       footer={<><button type="button" className="template-back" onClick={() => openSkillSettings(creatableTrigger)}>{creatableTrigger ? appUiCopy(layout.composerLanguage, "创建技能 {v}").replace("{v}", creatableTrigger) : appUiCopy(layout.composerLanguage, "管理技能")}</button></>} />;
   };
 
+  // What the composer input points at while a deck is open. A deck that names
+  // no active row still expands: the popup is there, the keyboard just has
+  // nothing to move.
+  const composerAccessoryPopup = skillDeckVisible
+    ? { id: skillDeckId, activeOptionId: skillDeckActiveOptionId }
+    : commandDeckVisible
+      ? { id: commandDeckId, activeOptionId: commandDeckActiveOptionId }
+      : undefined;
 
   return {
     attemptLifecycle,
@@ -821,9 +887,14 @@ export function useTrainingAttemptAndComposerModes(ctx: WorkbenchCtxAfterE5a) {
     dockAnchorControl,
     activePlanComposerMode,
     handleCancelStream,
+    composerPanelId,
     renderComposerAccessory,
     unifiedCommandSuggestions,
     selectUnifiedCommand,
+    skillDeckVisible,
+    commandDeckVisible,
+    commandDeckCommands,
+    composerAccessoryPopup,
     renderCommandDeck,
     renderSkillDeck,
   };

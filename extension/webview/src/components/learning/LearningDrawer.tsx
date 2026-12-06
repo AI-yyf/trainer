@@ -344,7 +344,7 @@ export function LearningDrawer({
                       row.evidenceCount > 0 ? ` (${format(copy.evidence, row.evidenceCount)})` : ""
                     }`,
                 )
-                .join("；")}
+                .join(" · ")}
             >
               {progress.rows.map((row) => {
                 const clampedLevel = Math.min(Math.max(row.level, 0), MAX_CAPABILITY_LEVEL);
@@ -354,7 +354,7 @@ export function LearningDrawer({
                     className={`learning-drawer__mastery-segment${clampedLevel > 0 ? " is-filled" : ""}`}
                     data-capability-state={row.stateKey}
                     data-capability-level={clampedLevel}
-                    title={`${row.label}：${row.state}`}
+                    title={`${row.label}: ${row.state}`}
                   />
                 );
               })}

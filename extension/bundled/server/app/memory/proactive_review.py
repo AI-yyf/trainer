@@ -924,6 +924,19 @@ def build_pending_verification_concept_entry(
     }
 
 
+def _has_fsrs_history(structured: Any, concept: str) -> bool:
+    """True when a mastery record already carries FSRS review evidence."""
+    record = structured._mastery.get(str(concept or "").strip())
+    if record is None:
+        return False
+    return bool(
+        record.fsrs_reps > 0
+        or record.fsrs_stability > 0.0
+        or record.fsrs_last_review_at is not None
+        or str(record.fsrs_state or "new").strip().lower() != "new"
+    )
+
+
 def record_chat_demonstrated_concepts(
     memory: Any,
     workspace_id: str,
@@ -983,12 +996,20 @@ def record_chat_demonstrated_concepts(
             due_at=due_dt,
         )
         pending_map[concept_key] = entry
-        structured.schedule_mastery_review(
-            entry["concept"],
-            next_review_at=due_dt,
-            fsrs_state="new",
-            reps=0,
-        )
+        # Re-demonstrating a concept the learner already reviewed must not reset
+        # its FSRS card. Forcing state="new"/reps=0 onto an existing record keeps
+        # stability, difficulty, step and last_review_at while collapsing the
+        # schedule back to a minute-scale learning step, so the next recall is
+        # scheduled in ~10 minutes instead of days. Only the re-queue date moves.
+        if _has_fsrs_history(structured, entry["concept"]):
+            structured.schedule_mastery_review(entry["concept"], next_review_at=due_dt)
+        else:
+            structured.schedule_mastery_review(
+                entry["concept"],
+                next_review_at=due_dt,
+                fsrs_state="new",
+                reps=0,
+            )
         recorded.append(entry)
 
     if not recorded:

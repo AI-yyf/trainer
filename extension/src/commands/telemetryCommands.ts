@@ -1,5 +1,8 @@
 import type { CommandContext } from '../core/commandContext';
 import type { CommandExecutionResult } from '../core/types';
+import { hostCommandCopy, resolveHostCommandLanguage } from './hostCommandCopy';
+import { sidecarStatusMessage } from '../core/sidecarStatusCopy';
+import { trainingHostCopy } from './trainingHostCopy';
 
 /**
  * Opt-in anonymous telemetry consent (P2 #18).
@@ -23,32 +26,37 @@ export async function refreshTelemetryStatusCommand(
   context: CommandContext,
   _payload?: unknown,
 ): Promise<CommandExecutionResult> {
+  const lang = resolveHostCommandLanguage(context);
   const status = context.sidecarManager.getStatus();
   if (status.lifecycle !== 'ready' || !status.port) {
     // Deliberately do NOT start the sidecar to read consent: the default is
     // off, so showing "off/unknown" on a dark sidecar is fail-closed.
-    return { ok: false, message: 'Sidecar is not running; telemetry stays off until asked.' };
+    return { ok: false, message: trainingHostCopy(lang, 'telemetryOffWithoutSidecar') };
   }
   let consent: unknown;
   try {
     consent = await context.sidecarClient.getJson<unknown>(status.port, '/telemetry/status');
   } catch (error) {
-    return { ok: false, message: 'Telemetry status could not be read.' };
+    return { ok: false, message: trainingHostCopy(lang, 'telemetryStatusUnreadable') };
   }
   const optIn = asRecord(consent)?.opt_in === true;
   await context.patchWorkbenchData({ telemetryOptIn: optIn });
   await context.workbench.syncState();
-  return { ok: true, message: optIn ? 'Telemetry opt-in is on.' : 'Telemetry opt-in is off.' };
+  return {
+    ok: true,
+    message: trainingHostCopy(lang, optIn ? 'telemetryOptInOn' : 'telemetryOptInOff'),
+  };
 }
 
 export async function setTelemetryOptInCommand(
   context: CommandContext,
   payload?: unknown,
 ): Promise<CommandExecutionResult> {
+  const lang = resolveHostCommandLanguage(context);
   const enabled = asRecord(payload)?.enabled === true;
   const status = await context.sidecarManager.ensureRunning();
   if (status.lifecycle !== 'ready' || !status.port) {
-    return { ok: false, message: status.detail ?? 'Sidecar is unavailable.' };
+    return { ok: false, message: sidecarStatusMessage(status, lang) ?? hostCommandCopy(lang, 'sidecarUnavailable') };
   }
   let consent: unknown;
   try {
@@ -57,20 +65,21 @@ export async function setTelemetryOptInCommand(
       source: 'settings',
     });
   } catch (error) {
-    return { ok: false, message: 'Telemetry consent could not be recorded.' };
+    return { ok: false, message: trainingHostCopy(lang, 'telemetryConsentNotRecorded') };
   }
   const optIn = asRecord(consent)?.opt_in === true;
   if (optIn !== enabled) {
     // The sidecar is the single source of truth; the UI must never show a
     // consent state the server did not answer.
-    return { ok: false, message: 'Telemetry consent did not apply.' };
+    return { ok: false, message: trainingHostCopy(lang, 'telemetryConsentNotApplied') };
   }
   await context.patchWorkbenchData({ telemetryOptIn: optIn });
   await context.workbench.syncState();
   return {
     ok: true,
-    message: optIn
-      ? 'Opt-in anonymous telemetry enabled (coarse local counts only).'
-      : 'Opt-in anonymous telemetry stays off.',
+    message: trainingHostCopy(
+      lang,
+      optIn ? 'telemetryEnabledNotice' : 'telemetryStaysOffNotice',
+    ),
   };
 }

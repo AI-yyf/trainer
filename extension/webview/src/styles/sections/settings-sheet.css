@@ -104,7 +104,7 @@
   white-space: nowrap;
   color: var(--fg-0);
   font-size: var(--trainer-font-sm);
-  font-weight: var(--trainer-font-weight-semibold, 600);
+  font-weight: var(--trainer-font-weight-strong);
   line-height: 1.35;
 }
 
@@ -314,7 +314,7 @@
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: var(--fg-faint, color-mix(in srgb, var(--fg-muted) 45%, transparent));
+  background: color-mix(in srgb, var(--fg-muted) 45%, transparent);
 }
 
 .settings-provider-profile__dot[data-state="active"] {
@@ -752,6 +752,17 @@
   max-width: 100%;
   align-items: center;
   gap: 6px;
+}
+
+/* A profile chip is wrapped in a listitem div, because a button may not claim
+   the listitem role. The wrapper carries the flex-item box the chip used to
+   own, so a chip keeps its own full-width row inside the wrapped list and the
+   semantics fix stays visual-neutral for narrow chips too. */
+.settings-provider-bar__item {
+  flex: 0 1 auto;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
 }
 
 .settings-provider-bar .settings-provider-profile--bar {
@@ -2049,7 +2060,7 @@
   white-space: nowrap;
   color: var(--fg-0);
   font-size: var(--trainer-font-xs);
-  font-weight: var(--trainer-font-weight-semibold, 600);
+  font-weight: var(--trainer-font-weight-strong);
   line-height: 1.35;
 }
 

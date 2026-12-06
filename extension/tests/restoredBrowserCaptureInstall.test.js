@@ -302,8 +302,10 @@ test('the capture commands are declared in the manifest and registered by the co
   const { COMMAND_IDS } = require(constantsModulePath);
   const manifest = JSON.parse(fs.readFileSync(extensionPackageJsonPath, 'utf8'));
   const declared = manifest.contributes.commands.map((entry) => entry.command);
-  // A browser extension pairs by itself, but only after the learner entered a
-  // pairing code once — so the code has to be reachable from the palette.
+  // The install flow pre-seeds `bootstrap-pair.json`, so even the first pairing
+  // needs no code. Both pairing commands stay declared as the manual fallback
+  // and are hidden from the palette (`when: "false"`), so this pins the manifest
+  // declarations rather than a palette entry point.
   const declaredCommands = [
     COMMAND_IDS.browserCaptureInstall,
     COMMAND_IDS.browserCapturePairingCode,
@@ -326,7 +328,7 @@ test('the capture commands are declared in the manifest and registered by the co
   assert.equal(
     declared.includes(COMMAND_IDS.browserCapturePairingCode),
     true,
-    'the pairing-code command is how a learner authorises a new browser extension',
+    'the pairing-code command is the manual way to authorise a new browser extension',
   );
 
   const registeredCommandIds = [];

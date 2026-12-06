@@ -337,9 +337,27 @@ def _workspace_display_name(runtime: TrainerRuntime, workspace_id: str, fallback
     normalized = str(fallback or "").strip()
     if normalized and normalized != workspace_id:
         return normalized
+    # A session can still carry a legacy workspace path while the caller holds
+    # the canonical context id, so names are matched through resolved ids.
+    resolved_ids: dict[str, str] = {}
     for state in runtime.sessions.values():
-        if state.workspace_id == workspace_id and str(state.workspace_name or "").strip():
-            return str(state.workspace_name).strip()
+        state_workspace_id = str(state.workspace_id or "").strip()
+        state_name = str(state.workspace_name or "").strip()
+        if not state_workspace_id or not state_name:
+            continue
+        if state_workspace_id not in resolved_ids:
+            resolved_ids[state_workspace_id] = (
+                runtime.repository.resolve_context_id(state_workspace_id) or state_workspace_id
+            )
+        if resolved_ids[state_workspace_id] == workspace_id:
+            return state_name
+    # A restarted sidecar has no resident session to name the workspace, so the
+    # stored session's name keeps the browser lane from showing a raw id.
+    stored = runtime.repository.load_latest_session_for_workspace(workspace_id)
+    if isinstance(stored, dict):
+        stored_name = str(stored.get("workspace_name") or "").strip()
+        if stored_name:
+            return stored_name
     return normalized or workspace_id
 
 
@@ -454,21 +472,75 @@ def build_browser_router(runtime: TrainerRuntime, deps: object = None) -> APIRou
             return {"revoked": True, "had_registration": True, "credentials_revoked": 1}
         return bridge.revoke_registered_pairing()
 
-    def _resolve_auto_pair_workspace(
+    def _resolve_workspace_identity(workspace_id: str | None) -> tuple[str, bool]:
+        """Return ``(canonical id, this sidecar knows that context)``.
+
+        The host reports focus with whatever identity it currently holds, which
+        can be a legacy workspace path while the project already runs under its
+        context id. Every pairing decision compares canonical ids so an alias
+        never becomes a credential's workspace.
+        """
+        normalized = str(workspace_id or "").strip()
+        if not normalized:
+            return "", False
+        resolved = runtime.repository.resolve_context_id(normalized)
+        return (resolved or normalized), resolved is not None
+
+    def _resident_workspace_ids() -> set[str]:
+        return {
+            canonical
+            for canonical, _ in (
+                _resolve_workspace_identity(state.workspace_id) for state in runtime.sessions.values()
+            )
+            if canonical
+        }
+
+    def _resolve_auto_pair_target(
         bridge: BrowserBridgeService,
         requested_workspace_id: str | None = None,
-    ) -> str:
-        known_workspaces = {state.workspace_id for state in runtime.sessions.values() if state.workspace_id}
-        requested = str(requested_workspace_id or "").strip()
-        if requested and requested in known_workspaces:
-            return requested
+    ) -> tuple[str, bool]:
+        """Pick the workspace a zero-code pairing binds to, and whether it is live.
+
+        A credential bound to a legacy alias makes the browser lane read and
+        write a different scope than the VS Code window it is paired with, so
+        the requested id, the reported focus and the latest session are all
+        canonicalized before they are compared or returned.
+        """
+        known_workspaces = _resident_workspace_ids()
+        requested, requested_known = _resolve_workspace_identity(requested_workspace_id)
+        if requested and (requested in known_workspaces or requested_known):
+            return requested, requested in known_workspaces
         focused_ws, _ = bridge.focused_workspace_id()
-        if focused_ws and (not known_workspaces or focused_ws in known_workspaces):
-            return focused_ws
+        focused, focused_known = _resolve_workspace_identity(focused_ws)
+        if focused and (not known_workspaces or focused in known_workspaces or focused_known):
+            return focused, focused in known_workspaces
         latest = runtime.latest_session()
         if latest is not None:
-            return latest.workspace_id
-        return ""
+            canonical_latest, _ = _resolve_workspace_identity(latest.workspace_id)
+            return canonical_latest, canonical_latest in known_workspaces
+        # A restarted sidecar holds no resident session until the host
+        # reconnects, and the window may not have re-reported focus yet. Pairing
+        # to the workspace this sidecar served last beats telling the learner to
+        # open Trainer in a window that is already open.
+        persisted = runtime.repository.load_latest_session()
+        if isinstance(persisted, dict):
+            canonical_persisted, _ = _resolve_workspace_identity(persisted.get("workspace_id"))
+            if canonical_persisted:
+                return canonical_persisted, False
+        return "", False
+
+    def _host_focus_at(bridge: BrowserBridgeService, workspace_id: str) -> str:
+        """Focus timestamp for a workspace, compared through canonical ids.
+
+        Focus can be recorded before adoption registers the alias, so the raw
+        id stored in the bridge may be a path that now resolves to this
+        workspace's context id.
+        """
+        focused_ws, focused_at = bridge.focused_workspace_id()
+        if not workspace_id or not focused_ws:
+            return ""
+        focused, _ = _resolve_workspace_identity(focused_ws)
+        return focused_at if focused == workspace_id else ""
 
     @router.post("/browser/auto-pair")
     async def auto_pair(request: Request) -> dict[str, object]:
@@ -492,7 +564,7 @@ def build_browser_router(runtime: TrainerRuntime, deps: object = None) -> APIRou
                     ).strip()
         except Exception:
             requested_workspace_id = ""
-        workspace_id = _resolve_auto_pair_workspace(bridge, requested_workspace_id)
+        workspace_id, _ = _resolve_auto_pair_target(bridge, requested_workspace_id)
         if not workspace_id:
             raise HTTPException(
                 status_code=409,
@@ -528,7 +600,7 @@ def build_browser_router(runtime: TrainerRuntime, deps: object = None) -> APIRou
         """
         bridge = _browser_bridge(runtime)
         try:
-            focused_at = bridge.mark_host_focus(body.workspace_id)
+            focused_at = bridge.mark_host_focus(_resolve_workspace_identity(body.workspace_id)[0])
         except BrowserPairingError as exc:
             raise HTTPException(
                 status_code=exc.status_code,
@@ -536,7 +608,10 @@ def build_browser_router(runtime: TrainerRuntime, deps: object = None) -> APIRou
             ) from exc
         return {"ok": True, "focused_at": focused_at}
 
-    @router.api_route("/browser/auto-pair/candidates", methods=["GET", "POST"])
+    # One registration per method: a single multi-method route emits the same
+    # operation id once per method, which collides in the OpenAPI schema.
+    @router.get("/browser/auto-pair/candidates", operation_id="auto_pair_candidates_get")
+    @router.post("/browser/auto-pair/candidates", operation_id="auto_pair_candidates_post")
     def auto_pair_candidates(
         request: Request,
         workspace_id: str | None = None,
@@ -548,7 +623,7 @@ def build_browser_router(runtime: TrainerRuntime, deps: object = None) -> APIRou
         """
         bridge = _browser_bridge(runtime)
         _require_auto_pair_caller(request, bridge)
-        target_ws = _resolve_auto_pair_workspace(bridge, workspace_id)
+        target_ws, has_session = _resolve_auto_pair_target(bridge, workspace_id)
         if not target_ws:
             return {
                 "workspace_id": "",
@@ -559,8 +634,8 @@ def build_browser_router(runtime: TrainerRuntime, deps: object = None) -> APIRou
         return {
             "workspace_id": target_ws,
             "workspace_name": _workspace_display_name(runtime, target_ws, ""),
-            "has_session": True,
-            "last_host_focus_at": bridge.host_focus_for(target_ws),
+            "has_session": has_session,
+            "last_host_focus_at": _host_focus_at(bridge, target_ws),
         }
 
     def download_target(workspace_id: str) -> str:

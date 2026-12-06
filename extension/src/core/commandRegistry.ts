@@ -139,7 +139,7 @@ export class CommandRegistry implements vscode.Disposable {
       if (result && result.ok === false && result.surfaced !== true && !result.cancelled) {
         const message =
           (result.message ?? '').trim() ||
-          'Trainer could not complete that command.';
+          hostCommandCopy(resolveHostCommandLanguage(), 'commandCouldNotComplete');
         void vscode.window?.showWarningMessage?.(`Trainer: ${message}`);
       }
       return result;
@@ -150,12 +150,20 @@ export class CommandRegistry implements vscode.Disposable {
 
   async execute(commandId: string, payload?: unknown): Promise<CommandExecutionResult> {
     if (!this.context) {
-      return { ok: false, message: 'Trainer command context is not ready yet.' };
+      return {
+        ok: false,
+        message: hostCommandCopy(resolveHostCommandLanguage(), 'commandContextNotReady'),
+      };
     }
 
     const handler = this.handlers.get(commandId);
     if (!handler) {
-      return { ok: false, message: `Unknown Trainer command: ${commandId}` };
+      return {
+        ok: false,
+        message: hostCommandCopy(resolveHostCommandLanguage(this.context), 'unknownCommand', {
+          commandId,
+        }),
+      };
     }
 
     const workspaceGate = workspaceAdmissionGate(commandId, this.context);

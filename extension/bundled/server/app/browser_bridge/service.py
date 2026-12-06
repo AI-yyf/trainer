@@ -713,13 +713,6 @@ class BrowserBridgeService:
             self._host_focus_at = focused_at
         return focused_at
 
-    def host_focus_for(self, workspace_id: str) -> str:
-        normalized = str(workspace_id or "").strip()
-        with self._lock:
-            if not normalized or self._host_focus_workspace_id != normalized:
-                return ""
-            return self._host_focus_at
-
     def focused_workspace_id(self) -> tuple[str, str]:
         """Return (workspace_id, focused_at) last reported by a live VS Code window."""
         with self._lock:

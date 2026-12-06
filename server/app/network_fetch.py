@@ -144,9 +144,15 @@ def _is_fake_ip_address(address: ipaddress.IPv4Address | ipaddress.IPv6Address) 
 
 
 def _is_non_public_address(address: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
-    mapped = address.ipv4_mapped if isinstance(address, ipaddress.IPv6Address) else None
-    if mapped is not None:
-        return _is_non_public_address(mapped)
+    if isinstance(address, ipaddress.IPv6Address):
+        # A literal that carries an IPv4 address reaches the same private space
+        # through the IPv6 stack, so it is judged as that address. `ipv4_mapped`
+        # covers ::ffff:0:0/96; `sixtofour` covers 2002::/16, which nothing else
+        # here flags — 2002:a9fe:a9fe:: is 169.254.169.254 over 6to4 and is
+        # otherwise reported as a global address.
+        for embedded in (address.ipv4_mapped, address.sixtofour):
+            if embedded is not None:
+                return _is_non_public_address(embedded)
     return bool(
         address.is_loopback
         or address.is_private

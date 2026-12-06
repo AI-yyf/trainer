@@ -5,7 +5,8 @@ import type {
   AgentToolActivity,
   WorkbenchTurnMemoryUpdate,
 } from "../../app/useWorkbenchState";
-import { useWorkbenchState } from "../../app/useWorkbenchState";
+import { lastTranscriptAssistant, useWorkbenchState } from "../../app/useWorkbenchState";
+import { appUiCopy } from "../../lib/i18n/appUiCopy";
 import { SCROLL_TO_BOTTOM_COPY } from "../../lib/i18n/segments/coachMessageBubbleCopy";
 import { currentTrainerStage } from "../../lib/trainerStage";
 import type { ComposerLanguage, ConversationMessage, ResourceRecord } from "../../lib/types";
@@ -112,17 +113,24 @@ function CoachConversationViewImpl({
   onOpenMemorySettings,
   onUndoMemoryUpdate,
 }: CoachConversationViewProps) {
-  // Subscribe only to stream lifecycle flags (start/stop), NEVER per-chunk streamedContent:
-  // the streaming bubble subscribes to chunk content inside LiveStreamingRichBody (O(1) per chunk).
+  // Live chunks update only the active bubble. The list reconciles the final
+  // body with the transcript once the stream stops.
   const {
-    storeIsStreaming,
+    settledBody,
+    previousAssistantId,
     storeCompletionStopReason,
     storeStreamMessageId,
     storeMemoryUpdates,
     coachScrolledUp,
   } = useWorkbenchState(
     useShallow((state) => ({
-      storeIsStreaming: state.streaming.isStreaming,
+      // Subscribe to the final body only at rest. Live chunks stay inside the bubble.
+      settledBody: !state.streaming.isStreaming && liveContentFromStore &&
+        !state.streaming.streamMessageId?.startsWith("training_") &&
+        (state.streaming.completionStopReason === "cancelled" ||
+          (!state.streaming.streamError && state.streaming.reliabilityOutcome === "success"))
+        ? state.streaming.streamedContent : "",
+      previousAssistantId: state.streaming.previousAssistantId,
       storeCompletionStopReason: state.streaming.completionStopReason,
       storeStreamMessageId: state.streaming.streamMessageId,
       storeMemoryUpdates: state.streaming.latestMemoryUpdates,
@@ -132,23 +140,18 @@ function CoachConversationViewImpl({
   const effectiveMemoryUpdates = memoryUpdates ?? storeMemoryUpdates;
   const scrollToBottomLabel = SCROLL_TO_BOTTOM_COPY[language] ?? SCROLL_TO_BOTTOM_COPY["en-US"];
 
-  const cancelledPartialBody =
-    !streamingMessage &&
-    liveContentFromStore &&
-    !storeIsStreaming &&
-    storeCompletionStopReason === "cancelled" &&
-    !storeStreamMessageId?.startsWith("training_")
-      ? (useWorkbenchState.getState().streaming.streamedContent || undefined)
-      : undefined;
-
-  const lastConversationMessage = messages[messages.length - 1];
-  const showCancelledPartial = Boolean(
-    cancelledPartialBody?.trim() &&
-    !(
-      lastConversationMessage?.role === "assistant" &&
-      lastConversationMessage.body.trim() === cancelledPartialBody.trim()
-    ),
-  );
+  const lastAssistant = lastTranscriptAssistant(messages);
+  const cancelled = storeCompletionStopReason === "cancelled";
+  const confirmedReply = previousAssistantId !== undefined && lastAssistant?.id !== previousAssistantId
+    ? lastAssistant : undefined;
+  const showSettledBody = Boolean(!streamingMessage && settledBody.trim() &&
+    (cancelled
+      ? (previousAssistantId === undefined ? messages[messages.length - 1] : confirmedReply)?.body.trim() !== settledBody.trim()
+      : previousAssistantId !== undefined && !confirmedReply));
+  // Some snapshots initially contain only the row id and its metadata.
+  const fillEmptyReply = !streamingMessage && !cancelled && settledBody && confirmedReply &&
+    !confirmedReply.body.trim() &&
+    !confirmedReply.parts?.some((part) => ["markdown", "code", "diff", "math", "mermaid", "table", "file_preview", "checklist", "alert"].includes(part.type));
 
   const classes = [
     surfaceTone === "thread" ? "section-block" : "coach-conversation-view--open",
@@ -162,7 +165,7 @@ function CoachConversationViewImpl({
     .filter(Boolean)
     .join(" ");
   const showHeader = Boolean(eyebrow || title || subtitle);
-  const hasMessages = messages.length > 0 || Boolean(streamingMessage) || showCancelledPartial;
+  const hasMessages = messages.length > 0 || Boolean(streamingMessage) || showSettledBody;
   const hasListContent = hasMessages || Boolean(footer);
 
   // One flat, append-only list. Keys are positional so the streaming slot and
@@ -172,7 +175,7 @@ function CoachConversationViewImpl({
   const items = useMemo<CoachConversationItem[]>(() => {
     const next: CoachConversationItem[] = messages.map((message, index) => ({
       key: index,
-      message,
+      message: fillEmptyReply && message === confirmedReply ? { ...message, body: settledBody } : message,
       streaming: false,
       isLatestAssistant: false,
     }));
@@ -203,7 +206,7 @@ function CoachConversationViewImpl({
           contextNote: streamingMessage.note,
         },
       });
-    } else if (showCancelledPartial && cancelledPartialBody) {
+    } else if (showSettledBody) {
       for (const item of next) {
         item.isLatestAssistant = false;
       }
@@ -212,11 +215,11 @@ function CoachConversationViewImpl({
         streaming: false,
         isLatestAssistant: true,
         message: {
-          id: storeStreamMessageId ? `cancelled-${storeStreamMessageId}` : "cancelled-partial",
+          id: cancelled ? `cancelled-${storeStreamMessageId ?? "partial"}` : `pending-${storeStreamMessageId}`,
           role: "assistant",
           author: assistantLabel ?? "Trainer",
-          body: cancelledPartialBody,
-          timestamp: language === "zh-CN" ? "已停止" : "Stopped",
+          body: settledBody,
+          timestamp: cancelled ? appUiCopy(language, "已停止") : "",
         },
       });
     }
@@ -225,8 +228,11 @@ function CoachConversationViewImpl({
     messages,
     streamingMessage,
     liveContentFromStore,
-    showCancelledPartial,
-    cancelledPartialBody,
+    showSettledBody,
+    fillEmptyReply,
+    confirmedReply,
+    settledBody,
+    cancelled,
     storeStreamMessageId,
     assistantLabel,
     language,
@@ -257,7 +263,7 @@ function CoachConversationViewImpl({
         }`}
       >
         {listHead}
-        {messages.length === 0 && !streamingMessage && !footer && emptyState ? emptyState : null}
+        {!hasMessages && !footer ? emptyState : null}
 
         {items.map((item) => (
           <div
@@ -280,7 +286,7 @@ function CoachConversationViewImpl({
                 liveStreamFromStore={item.streaming && liveContentFromStore}
                 isLatestAssistant={item.isLatestAssistant}
                 onArtifactOpen={onArtifactOpen}
-                onMessageAction={onMessageAction}
+                onMessageAction={showSettledBody && item.isLatestAssistant && !cancelled ? undefined : onMessageAction}
                 pendingMessageAction={pendingMessageAction}
                 nextStepRequiresConfirmation={
                   item.isLatestAssistant || item.streaming

@@ -9,7 +9,7 @@ import { randomUUID } from 'node:crypto';
 import { SIDECAR_DEFAULTS, STORAGE_KEYS } from './constants';
 import { recordSidecarReadyMs, recordSidecarStart } from './runtimeMetrics';
 import { SidecarHttpClient } from './httpClient';
-import type { ManagedDataFolderView, SidecarStatus } from './types';
+import type { ManagedDataFolderView, SidecarDetailCode, SidecarStatus } from './types';
 
 interface LaunchCandidate {
   label: string;
@@ -102,7 +102,7 @@ export class SidecarProcessManager implements vscode.Disposable {
     lifecycle: 'idle',
     host: SIDECAR_DEFAULTS.host,
     canStart: false,
-    detail: 'Sidecar not started yet.',
+    detailCode: 'notStarted',
   };
 
   readonly onDidChangeStatus = this.statusEmitter.event;
@@ -402,6 +402,8 @@ export class SidecarProcessManager implements vscode.Disposable {
             ...this.status,
             lifecycle: 'ready',
             lastHealthcheckAt: new Date().toISOString(),
+            detailCode: 'ready',
+            detail: undefined,
           });
           return this.getStatus();
         }
@@ -415,8 +417,8 @@ export class SidecarProcessManager implements vscode.Disposable {
               // are not rejected before it has a chance to finish the active request.
               lifecycle: 'ready',
               lastHealthcheckAt: new Date().toISOString(),
-              detail:
-                'Sidecar is still running and may be processing a request. Its health check did not answer yet; it will be checked again before a restart.',
+              detailCode: 'healthProbeMissed',
+              detail: undefined,
             });
             return this.getStatus();
           }
@@ -492,7 +494,8 @@ export class SidecarProcessManager implements vscode.Disposable {
       this.updateStatus({
         ...this.status,
         lifecycle: 'stopped',
-        detail: 'Sidecar is not running.',
+        detailCode: 'notRunning',
+        detail: undefined,
       });
       return;
     }
@@ -515,7 +518,8 @@ export class SidecarProcessManager implements vscode.Disposable {
       this.updateStatus({
         ...this.status,
         lifecycle: 'error',
-        detail: 'Sidecar did not stop before the workspace data operation timed out.',
+        detailCode: 'stopTimedOut',
+        detail: undefined,
       });
       throw new Error('Sidecar did not stop before the workspace data operation timed out.');
     }
@@ -531,7 +535,7 @@ export class SidecarProcessManager implements vscode.Disposable {
       lifecycle: 'stopped',
       host: SIDECAR_DEFAULTS.host,
       canStart: this.status.canStart,
-      detail: 'Sidecar stopped.',
+      detailCode: 'stopped',
     });
   }
 
@@ -595,7 +599,7 @@ export class SidecarProcessManager implements vscode.Disposable {
       lifecycle: 'stopped',
       host: SIDECAR_DEFAULTS.host,
       canStart: this.status.canStart,
-      detail: 'Sidecar stopped.',
+      detailCode: 'stopped',
     });
     throw new SidecarStartInterruptedError();
   }
@@ -656,7 +660,7 @@ export class SidecarProcessManager implements vscode.Disposable {
         lifecycle: 'unavailable',
         host: SIDECAR_DEFAULTS.host,
         canStart: false,
-        detail: this.getUnavailableLaunchDetail(),
+        ...this.getUnavailableLaunchStatus(),
       };
       this.updateStatus(status);
       return status;
@@ -680,7 +684,7 @@ export class SidecarProcessManager implements vscode.Disposable {
           lifecycle: 'unavailable',
           host: SIDECAR_DEFAULTS.host,
           canStart: false,
-          detail: this.getUnavailableLaunchDetail(),
+          ...this.getUnavailableLaunchStatus(),
         };
         this.updateStatus(status);
         return status;
@@ -724,7 +728,8 @@ export class SidecarProcessManager implements vscode.Disposable {
       host: SIDECAR_DEFAULTS.host,
       port,
       canStart: true,
-      detail: lastError?.message ?? 'Unable to start sidecar.',
+      detailCode: 'startFailed',
+      detail: lastError?.message,
     };
     this.updateStatus(status);
     return status;
@@ -805,7 +810,7 @@ export class SidecarProcessManager implements vscode.Disposable {
       pid: child.pid,
       commandLine,
       canStart: true,
-      detail: 'Waiting for sidecar health check.',
+      detailCode: 'waitingForHealth',
     });
 
     const exitPromise = new Promise<never>((_, reject) => {
@@ -848,7 +853,8 @@ export class SidecarProcessManager implements vscode.Disposable {
             pid: child.pid,
             commandLine,
             canStart: true,
-            detail: message,
+            detailCode: 'stopFailedAfterInterrupt',
+            detail: enrichedDetail,
           });
           throw new Error(message);
         }
@@ -863,7 +869,7 @@ export class SidecarProcessManager implements vscode.Disposable {
           lifecycle: 'stopped',
           host: SIDECAR_DEFAULTS.host,
           canStart: this.status.canStart,
-          detail: 'Sidecar stopped.',
+          detailCode: 'stopped',
         });
         throw new SidecarStartInterruptedError();
       }
@@ -876,7 +882,8 @@ export class SidecarProcessManager implements vscode.Disposable {
           pid: child.pid,
           commandLine,
           canStart: true,
-          detail: message,
+          detailCode: 'startFailedDirtyStop',
+          detail: enrichedDetail,
         });
         throw new Error(message);
       }
@@ -898,7 +905,8 @@ export class SidecarProcessManager implements vscode.Disposable {
           lifecycle: 'stopped',
           host: SIDECAR_DEFAULTS.host,
           canStart: true,
-          detail: `Sidecar exited (code=${code}, signal=${signal}).`,
+          detailCode: 'exited',
+          detail: `code=${code}, signal=${signal}`,
         });
       }
     });
@@ -911,7 +919,7 @@ export class SidecarProcessManager implements vscode.Disposable {
       pid: child.pid,
       commandLine,
       canStart: true,
-      detail: 'Sidecar ready.',
+      detailCode: 'ready',
       lastHealthcheckAt: new Date().toISOString(),
     };
     this.updateStatus(status);
@@ -1389,14 +1397,18 @@ export class SidecarProcessManager implements vscode.Disposable {
       .effectivePath;
   }
 
-  private getUnavailableLaunchDetail(): string {
+  /**
+   * Why no launch candidate exists. The learner-facing sentence comes from the
+   * copy table; only the missing runtime target travels as technical text.
+   */
+  private getUnavailableLaunchStatus(): { detailCode: SidecarDetailCode; detail?: string } {
     const serverDir = this.resolveServerDirectory();
     if (serverDir && this.isBundledServerDirectory(serverDir) && !this.resolveBundledBinary()) {
       const targetPlatform = `${process.platform}-${process.arch}`;
       const targetLabel = describeNativeRuntimeTarget(targetPlatform);
-      return `This Trainer package does not include a verified runtime for ${targetLabel}. Install the Trainer VSIX built for ${targetLabel}, then reopen Trainer.`;
+      return { detailCode: 'launchRuntimeMissing', detail: targetLabel };
     }
-    return 'No Trainer sidecar binary or server source could be found.';
+    return { detailCode: 'launchUnavailable' };
   }
 
   private updateStatus(status: SidecarStatus): void {

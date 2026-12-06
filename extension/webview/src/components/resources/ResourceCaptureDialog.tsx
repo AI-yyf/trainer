@@ -1,4 +1,4 @@
-import { useEffect,useMemo,useRef,useState } from "react";
+import { useId,useMemo,useRef,useState } from "react";
 
 import {
   captureKindIsArtifact,
@@ -6,6 +6,7 @@ import {
   type CaptureSourceKind,
 } from "../../lib/captureSourceKind";
 import type { LibraryFolderNode } from "../../lib/libraryFolders";
+import { useModalFocus } from "../../lib/modalFocus";
 import type { ComposerLanguage } from "../../lib/types";
 
 /**
@@ -280,6 +281,8 @@ export function ResourceCaptureDialog({
   const [targetDir, setTargetDir] = useState("");
   const [problem, setProblem] = useState<string | undefined>(undefined);
   const dialogRef = useRef<HTMLDivElement | null>(null);
+  // The visible heading names the dialog, so the two can never drift apart.
+  const titleId = useId();
 
   const bases = useMemo(() => {
     const flat: Array<{ path: string; name: string }> = [];
@@ -293,9 +296,20 @@ export function ResourceCaptureDialog({
     return flat;
   }, [knowledgeBases]);
 
-  useEffect(() => {
-    dialogRef.current?.focus();
-  }, []);
+  useModalFocus({
+    containerRef: dialogRef,
+    active: true,
+    // Escape must not dismiss a submission that is already in flight; the
+    // cancel button is disabled for the same reason.
+    onEscape: () => {
+      if (!busy) {
+        onClose();
+      }
+    },
+    // The dialog itself takes focus so its title is announced before the
+    // learner starts typing a URL.
+    resolveInitialFocus: (container) => container,
+  });
 
   // The file decides what it is: a PDF is captured as a PDF, an image is read
   // for the QR link it carries. There is no mode to pick first.
@@ -350,9 +364,9 @@ export function ResourceCaptureDialog({
   };
 
   return (
-    <div className="resource-capture" role="dialog" aria-modal="true" aria-label={copy.title} tabIndex={-1} ref={dialogRef}>
+    <div className="resource-capture" role="dialog" aria-modal="true" aria-labelledby={titleId} tabIndex={-1} ref={dialogRef}>
       <header className="resource-capture__header">
-        <h2>{copy.title}</h2>
+        <h2 id={titleId}>{copy.title}</h2>
         <button type="button" className="app-shell-overlay__close" aria-label={copy.cancel} title={copy.cancel} onClick={onClose}>
           ×
         </button>
@@ -419,9 +433,16 @@ export function ResourceCaptureDialog({
         </ul>
       </section>
 
-      {problem || message ? (
+      {/* A validation failure is an error the learner has to act on, and the
+          rest of the settings surface announces errors assertively; a polite
+          status region is for the receipt that comes back afterwards. */}
+      {problem ? (
+        <p className="resource-capture__message" role="alert">
+          {problem}
+        </p>
+      ) : message ? (
         <p className="resource-capture__message" role="status">
-          {problem ?? message}
+          {message}
         </p>
       ) : null}
 

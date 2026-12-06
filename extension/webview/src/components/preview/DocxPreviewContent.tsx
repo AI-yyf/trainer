@@ -5,6 +5,8 @@ import mammoth from "mammoth";
 
 import { sanitizePreviewHtml } from "../../lib/htmlSanitizer";
 import { withPreviewSidecarTokenHeaders } from "../../lib/browserPreviewAdapter";
+import { docxPreviewCopy, docxPreviewFailedCopy } from "../../lib/i18n/segments/docxPreviewCopy";
+import type { ComposerLanguage } from "../../lib/types";
 
 function isLoopbackUrl(url: string): boolean {
   try {
@@ -164,31 +166,39 @@ export async function renderDocxToSanitizedHtml(
 export interface DocxPreviewContentProps {
   src: string;
   title: string;
+  /** The status line and the failure hint are learner-visible, so they follow the learner's language. */
+  language: ComposerLanguage;
   className?: string;
   compact?: boolean;
 }
 
 type DocxPreviewStatus = "idle" | "loading" | "ready" | "fallback" | "error";
 
-function formatStatus(status: DocxPreviewStatus, error: string | null): string {
+function formatStatus(
+  status: DocxPreviewStatus,
+  error: string | null,
+  language: ComposerLanguage,
+): string {
+  const copy = docxPreviewCopy(language);
   if (status === "loading") {
-    return "Rendering DOCX preview...";
+    return copy.rendering;
   }
   if (status === "ready") {
-    return "DOCX preview ready";
+    return copy.ready;
   }
   if (status === "fallback") {
-    return "DOCX preview converted to HTML";
+    return copy.converted;
   }
   if (status === "error") {
-    return error ? `DOCX preview failed: ${error}` : "DOCX preview failed";
+    return docxPreviewFailedCopy(language, error);
   }
-  return "Preparing DOCX preview...";
+  return copy.preparing;
 }
 
 export default function DocxPreviewContent({
   src,
   title,
+  language,
   className,
   compact = false,
 }: DocxPreviewContentProps) {
@@ -197,7 +207,7 @@ export default function DocxPreviewContent({
   const [error, setError] = useState<string | null>(null);
   const [fallbackHtml, setFallbackHtml] = useState<string | null>(null);
 
-  const statusText = useMemo(() => formatStatus(status, error), [status, error]);
+  const statusText = useMemo(() => formatStatus(status, error, language), [status, error, language]);
 
   useEffect(() => {
     let cancelled = false;
@@ -303,7 +313,7 @@ export default function DocxPreviewContent({
       </div>
       {status === "error" ? (
         <div className="docx-preview__status docx-preview__status--error">
-          Open the source file for the native Word editor.
+          {docxPreviewCopy(language).openSourceHint}
         </div>
       ) : null}
     </div>

@@ -95,44 +95,12 @@
         "title": "Trainer: View Latest Coach Checkpoint"
       },
       {
-        "command": "trainer.coach.remoteBoundary",
-        "title": "Trainer: Coach Remote Workspace Boundary"
-      },
-      {
         "command": "trainer.remote.installCompanion",
         "title": "Trainer: Install Remote Workspace Support"
       },
       {
         "command": "trainer.remote.verify",
         "title": "Trainer: Verify in Remote Workspace"
-      },
-      {
-        "command": "trainer.coach.debugLoop",
-        "title": "Trainer: Coach Minimal Debug Loop"
-      },
-      {
-        "command": "trainer.coach.functionContract",
-        "title": "Trainer: Coach Function Contract"
-      },
-      {
-        "command": "trainer.coach.conceptMastery",
-        "title": "Trainer: Coach Concept Mastery"
-      },
-      {
-        "command": "trainer.coach.vocabularyRecall",
-        "title": "Trainer: Coach Vocabulary and Recall"
-      },
-      {
-        "command": "trainer.coach.mathDerivation",
-        "title": "Trainer: Coach Mathematics Derivation"
-      },
-      {
-        "command": "trainer.coach.writingRevision",
-        "title": "Trainer: Coach Writing Revision"
-      },
-      {
-        "command": "trainer.coach.readingTransfer",
-        "title": "Trainer: Coach Reading and Transfer"
       },
       {
         "command": "trainer.plan.update",
@@ -291,10 +259,6 @@
         "title": "Trainer: Install Browser Capture Extension"
       },
       {
-        "command": "trainer.browserCapture.installForBrowser",
-        "title": "Trainer: Install Browser Capture into a detected browser"
-      },
-      {
         "command": "trainer.browserCapture.openExtensionsPage",
         "title": "Trainer: Open Browser Extensions Page"
       },
@@ -359,7 +323,7 @@
         "title": "Trainer: Quiz Me on Selected Code (Closed Book)"
       },
       {
-        "command": "trainer.reviewQueue.open",
+        "command": "trainer.review.openQueue",
         "title": "Trainer: Open Due Reviews"
       },
       {
@@ -469,39 +433,7 @@
           "when": "false"
         },
         {
-          "command": "trainer.coach.remoteBoundary",
-          "when": "false"
-        },
-        {
           "command": "trainer.remote.verify",
-          "when": "false"
-        },
-        {
-          "command": "trainer.coach.debugLoop",
-          "when": "false"
-        },
-        {
-          "command": "trainer.coach.functionContract",
-          "when": "false"
-        },
-        {
-          "command": "trainer.coach.conceptMastery",
-          "when": "false"
-        },
-        {
-          "command": "trainer.coach.vocabularyRecall",
-          "when": "false"
-        },
-        {
-          "command": "trainer.coach.mathDerivation",
-          "when": "false"
-        },
-        {
-          "command": "trainer.coach.writingRevision",
-          "when": "false"
-        },
-        {
-          "command": "trainer.coach.readingTransfer",
           "when": "false"
         },
         {
@@ -646,10 +578,6 @@
         },
         {
           "command": "trainer.browserCapture.install",
-          "when": "false"
-        },
-        {
-          "command": "trainer.browserCapture.installForBrowser",
           "when": "false"
         },
         {

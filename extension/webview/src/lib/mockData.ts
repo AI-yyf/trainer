@@ -1,4 +1,3 @@
-import { trainerCommandCatalog } from "../../../../shared/src/commands";
 import { createEmptyTrainerStreamingState } from "../../../../shared/src/protocol";
 import type { BootstrapData } from "./types";
 
@@ -947,5 +946,4 @@ export const mockBootstrapData: BootstrapData = {
       rationale: "先核对这一处，再开下一件事。",
     },
   ],
-  commands: trainerCommandCatalog.map((command) => ({ ...command })),
 };

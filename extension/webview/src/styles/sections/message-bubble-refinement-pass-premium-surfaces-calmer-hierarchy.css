@@ -9,7 +9,7 @@
 /* Quick setup step completion: checkmark pops in */
 .settings-quick-setup__done {
   display: inline-block;
-  color: var(--pass, var(--trainer-fallback-success));
+  color: var(--success);
   animation: trainer-step-pop var(--motion-base, 180ms) var(--motion-ease);
 }
 
@@ -31,10 +31,6 @@
 .settings-endpoint-speed__row:focus-visible {
   outline: 2px solid var(--focus-ring);
   outline-offset: 1px;
-}
-
-.settings-quick-setup__connected-dot {
-  animation: trainer-step-pop var(--motion-base, 180ms) var(--motion-ease);
 }
 
 /* Settings sections: calm staggered entrance on view mount (capped). */
@@ -512,7 +508,7 @@
   width: 100%;
   max-inline-size: 460px;
   padding: var(--space-4, 14px);
-  border: 1px solid var(--vscode-panel-border, var(--trainer-fallback-border, var(--border, transparent)));
+  border: 1px solid var(--vscode-panel-border, var(--trainer-fallback-border));
   border-radius: var(--radius-lg);
   background: var(--bg-1);
   box-shadow: var(--shadow-soft);
@@ -534,7 +530,7 @@
   gap: 6px;
   padding: 3px 10px;
   border-radius: var(--radius-full);
-  border: 1px solid var(--vscode-panel-border, var(--trainer-fallback-border, var(--border, transparent)));
+  border: 1px solid var(--vscode-panel-border, var(--trainer-fallback-border));
   color: var(--fg-muted);
 }
 
@@ -555,11 +551,13 @@
 
 /* ---- Practice acceptance progress feedback ---- */
 .acceptance-progress {
+  /* Fill ratio for .acceptance-progress__fill; a renderer overrides it with an inline style. */
+  --bar-fill: 1;
   display: flex;
   flex-direction: column;
   gap: 6px;
   padding: var(--space-2) 10px;
-  border: 1px solid var(--vscode-panel-border, var(--trainer-fallback-border, var(--border, transparent)));
+  border: 1px solid var(--vscode-panel-border, var(--trainer-fallback-border));
   border-radius: var(--radius-md);
   background: var(--bg-1);
 }
@@ -606,13 +604,13 @@
   font-size: var(--trainer-font-3xs);
   padding: 1px var(--space-2);
   border-radius: var(--radius-full);
-  border: 1px solid var(--vscode-panel-border, var(--trainer-fallback-border, var(--border, transparent)));
+  border: 1px solid var(--vscode-panel-border, var(--trainer-fallback-border));
   color: var(--fg-1);
 }
 
 .acceptance-progress__item.is-matched {
-  color: var(--pass, var(--fg-1));
-  border-color: var(--pass, var(--fg-1));
+  color: var(--success);
+  border-color: var(--success);
 }
 
 .acceptance-progress__item.is-missing {
@@ -634,7 +632,7 @@
   width: 100%;
   padding: var(--space-2) 10px;
   border-radius: var(--radius-md);
-  border: 1px solid var(--vscode-panel-border, var(--trainer-fallback-border, var(--border, transparent)));
+  border: 1px solid var(--vscode-panel-border, var(--trainer-fallback-border));
   background: var(--bg-1);
   color: var(--fg-1);
   text-align: left;
@@ -642,7 +640,7 @@
 }
 
 .settings-memory-sharing__trust.is-on {
-  border-color: var(--pass, var(--accent));
+  border-color: var(--success);
 }
 
 .settings-memory-sharing__trust span {
@@ -688,7 +686,7 @@
 .training-review-group__count {
   padding: 0 6px;
   border-radius: var(--radius-full);
-  border: 1px solid var(--vscode-panel-border, var(--trainer-fallback-border, var(--border, transparent)));
+  border: 1px solid var(--vscode-panel-border, var(--trainer-fallback-border));
 }
 
 .training-review-row__more {

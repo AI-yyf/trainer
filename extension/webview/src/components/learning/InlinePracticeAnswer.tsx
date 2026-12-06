@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useId, type ReactNode } from "react";
 
 import type { ComposerLanguage } from "../../lib/types";
 
@@ -64,6 +64,8 @@ export function InlinePracticeAnswer({
   onFocusComposer,
 }: InlinePracticeAnswerProps) {
   const copy = COPY[language] ?? COPY["en-US"];
+  const cueText = reflectMode ? copy.reflectCue : copy.cue;
+  const cueId = useId();
   return (
     <div
       className="inline-practice-answer"
@@ -71,24 +73,30 @@ export function InlinePracticeAnswer({
       data-single-composer-cue="true"
     >
       {prompt}
-      <p
-        className="inline-practice-answer__cue"
-        onClick={onFocusComposer}
-        role={onFocusComposer ? "button" : undefined}
-        tabIndex={onFocusComposer ? 0 : undefined}
-        onKeyDown={
-          onFocusComposer
-            ? (event) => {
-                if (event.key === "Enter" || event.key === " ") {
-                  event.preventDefault();
-                  onFocusComposer();
-                }
-              }
-            : undefined
-        }
-      >
-        {reflectMode ? copy.reflectCue : copy.cue}
-      </p>
+      {onFocusComposer ? (
+        <>
+          {/* The button names the action it performs ("Focus input"), not the
+              instruction about the exercise: a name that is a whole sentence
+              about the content tells a screen-reader user nothing about what
+              pressing it does (WCAG 2.4.6). The visible instruction stays on
+              screen as the button's description, so nothing is lost. */}
+          <button
+            type="button"
+            className="inline-practice-answer__cue"
+            aria-describedby={cueId}
+            onClick={onFocusComposer}
+          >
+            {copy.focusAction}
+          </button>
+          <p className="inline-practice-answer__cue" id={cueId}>
+            {cueText}
+          </p>
+        </>
+      ) : (
+        <p className="inline-practice-answer__cue">
+          {cueText}
+        </p>
+      )}
     </div>
   );
 }

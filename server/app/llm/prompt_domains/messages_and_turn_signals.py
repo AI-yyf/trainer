@@ -179,13 +179,24 @@ def build_static_coaching_prefix(
     soul_markdown: str | None = None,
     library_root: str | Path | None = None,
 ) -> str:
-    """Tier 1 (Byte 0 Static Prefix): strictly invariant across turns and sessions.
+    """Tier 1 (Byte 0 Static Prefix): invariant across turns of one coaching session.
 
     Assembles `<LibraryRoot>/Identity/SOUL.md` (with `DEFAULT_COACHING_SOUL`
     fallback), minimal hard boundaries, request-priority precedence, optional
     8-primitive tool instructions, and reply language rules. User profile data
     belongs in Tier 2 (`build_stable_cognition_layer`), and dynamic turn state
     belongs in Tier 3 (`build_turn_dynamic_tail`), never here.
+
+    "Static" means *no per-turn state*, not "constant forever": the prefix is a pure
+    function of `(SOUL.md contents, response_language, agent_loop_enabled)`. Those three
+    are session-level, so a prompt KV cache stays warm for every turn of a session, but
+    editing SOUL.md, switching the reply language, or toggling the agent loop changes the
+    prefix and invalidates the cache. `profile` / `answer_mode` / `minimal_context` /
+    `use_minimal_template` are accepted and deliberately ignored so they can never leak
+    per-turn variation in here.
+
+    The resource-composer `analyze` lane does not use this prefix at all — it builds its
+    own system prompt from the retrieved excerpts, so that lane has no prefix cache.
     """
     _ = (profile, answer_mode, minimal_context, use_minimal_template)
     soul_text = load_soul_markdown(library_root=library_root, soul_markdown=soul_markdown)
@@ -236,6 +247,27 @@ def _extract_maturity_tier(raw_maturity: Any) -> str:
         tier_attr = getattr(raw_maturity, "tier", None)
         tier = tier_attr.strip().lower() if isinstance(tier_attr, str) else ""
     return tier if tier in {"new", "familiar", "long_term"} else ""
+
+
+#: How the relationship stage should change the coach's behaviour, not just its label.
+#: Additive only: Request Priority, answer mode and teaching style still win, so this can
+#: never talk the coach out of an explicit learner request.
+_MATURITY_BEHAVIOR_GUIDANCE: dict[str, tuple[str, ...]] = {
+    "new": (
+        "Do not assume shared vocabulary or prior knowledge; establish what the learner "
+        "already knows before building on it.",
+        "Ask about goals or current level when they matter, and never refer to earlier "
+        "sessions as though they happened.",
+    ),
+    "familiar": (
+        "You share some history: reuse established context instead of re-deriving it, and "
+        "confirm rather than assume when a detail may have changed.",
+    ),
+    "long_term": (
+        "You share substantial history: skip re-explaining vocabulary you have already "
+        "established together, and challenge assumptions you have already walked through.",
+    ),
+}
 
 
 def build_stable_cognition_layer(
@@ -396,7 +428,9 @@ def build_stable_cognition_layer(
         or _read_attr_or_key(global_profile, "relationship_maturity", "user_relationship_maturity")
     )
     if maturity:
-        sections.append(f"## Relationship Maturity\n- Stage: {maturity}")
+        maturity_lines = ["## Relationship Maturity", f"- Stage: {maturity}"]
+        maturity_lines.extend(f"- {line}" for line in _MATURITY_BEHAVIOR_GUIDANCE.get(maturity, ()))
+        sections.append("\n".join(maturity_lines))
 
     return "\n\n".join(part for part in sections if part.strip())
 

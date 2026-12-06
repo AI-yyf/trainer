@@ -17,35 +17,144 @@
     return;
   }
 
-  const locale = String((typeof navigator !== 'undefined' && navigator.language) || 'en').toLowerCase();
-  const isZh = locale.startsWith('zh');
-  const labels = isZh
-    ? {
-        idle: '加入资料库',
-        title: '将当前 PDF 收录到配对的 Trainer 资料库',
-        ask: '问教练',
-        askTitle: '打开 Trainer 侧边栏并结合当前 PDF 提问',
-        askFallback: '请点扩展图标打开',
-        working: '正在收录…',
-        done: '已加入资料库',
-        duplicate: '已在资料库中',
-        queued: '已离线暂存',
-        needsPair: '请先在扩展弹窗配对',
-        failed: '收录失败，点击重试',
+  // ---------------------------------------------------------------------------
+  // Localized labels (eight languages)
+  //
+  // This file is injected into every PDF page, so it must not pull the whole
+  // multi-thousand-line shared.js module into the page context just to
+  // translate eleven strings. It therefore carries its own compact table,
+  // mirroring the eight locales of shared.js (zh, en, es, fr, de, ja, ko, pt)
+  // with the same prefix-match + en-fallback resolution.
+  // ---------------------------------------------------------------------------
+
+  const PDF_FLOAT_COPY = {
+    zh: {
+      idle: '加入资料库',
+      title: '将当前 PDF 收录到配对的 Trainer 资料库',
+      ask: '问教练',
+      askTitle: '打开 Trainer 侧边栏并结合当前 PDF 提问',
+      askFallback: '请点扩展图标打开',
+      working: '正在收录…',
+      done: '已加入资料库',
+      duplicate: '已在资料库中',
+      queued: '已离线暂存',
+      needsPair: '请先在扩展弹窗配对',
+      failed: '收录失败，点击重试',
+    },
+    en: {
+      idle: 'Save PDF',
+      title: 'Capture this PDF into the paired Trainer library',
+      ask: 'Ask Coach',
+      askTitle: 'Open Trainer Side Panel for this PDF',
+      askFallback: 'Click toolbar icon',
+      working: 'Saving…',
+      done: 'Saved',
+      duplicate: 'In library',
+      queued: 'Queued offline',
+      needsPair: 'Pair Trainer first',
+      failed: 'Retry save',
+    },
+    es: {
+      idle: 'Guardar PDF',
+      title: 'Captura este PDF en la biblioteca de aprendizaje emparejada de Trainer',
+      ask: 'Preguntar al Coach',
+      askTitle: 'Abrir el panel lateral de Trainer para este PDF',
+      askFallback: 'Haz clic en el icono de la barra de herramientas',
+      working: 'Guardando…',
+      done: 'Guardado',
+      duplicate: 'En la biblioteca',
+      queued: 'En cola sin conexión',
+      needsPair: 'Empareja Trainer primero',
+      failed: 'Reintentar el guardado',
+    },
+    fr: {
+      idle: 'Enregistrer le PDF',
+      title: 'Capturer ce PDF dans la bibliothèque d’apprentissage appairée de Trainer',
+      ask: 'Demander au Coach',
+      askTitle: 'Ouvrir le panneau latéral Trainer pour ce PDF',
+      askFallback: 'Cliquez sur l’icône de la barre d’outils',
+      working: 'Enregistrement…',
+      done: 'Enregistré',
+      duplicate: 'Dans la bibliothèque',
+      queued: 'Mis en attente hors ligne',
+      needsPair: 'Appairez d’abord Trainer',
+      failed: 'Réessayer l’enregistrement',
+    },
+    de: {
+      idle: 'PDF speichern',
+      title: 'Dieses PDF in die gekoppelte Trainer-Lernbibliothek aufnehmen',
+      ask: 'Coach fragen',
+      askTitle: 'Trainer-Seitenleiste für dieses PDF öffnen',
+      askFallback: 'Symbol in der Symbolleiste anklicken',
+      working: 'Wird gespeichert…',
+      done: 'Gespeichert',
+      duplicate: 'In der Bibliothek',
+      queued: 'Offline in der Warteschlange',
+      needsPair: 'Trainer zuerst koppeln',
+      failed: 'Speichern wiederholen',
+    },
+    ja: {
+      idle: 'PDFを収録',
+      title: 'このPDFをペアリング済みのTrainerライブラリに収録します',
+      ask: 'Coachに質問',
+      askTitle: 'このPDFでTrainerの学習サイドパネルを開きます',
+      askFallback: 'ツールバーのアイコンをクリックしてください',
+      working: '収録中…',
+      done: '収録しました',
+      duplicate: 'ライブラリにあります',
+      queued: 'オフラインで待機中',
+      needsPair: '先にTrainerをペアリングしてください',
+      failed: '収録に失敗しました。再試行してください',
+    },
+    ko: {
+      idle: 'PDF 수록',
+      title: '이 PDF를 페어링된 Trainer 학습 라이브러리에 수록합니다',
+      ask: 'Coach에게 질문',
+      askTitle: '이 PDF로 Trainer 학습 사이드 패널을 엽니다',
+      askFallback: '툴바 아이콘을 클릭하세요',
+      working: '수록 중…',
+      done: '수록했습니다',
+      duplicate: '라이브러리에 있습니다',
+      queued: '오프라인 대기열에 넣음',
+      needsPair: '먼저 Trainer를 페어링하세요',
+      failed: '수록에 실패했습니다. 다시 시도하세요',
+    },
+    pt: {
+      idle: 'Salvar PDF',
+      title: 'Capture este PDF na biblioteca de aprendizado pareada do Trainer',
+      ask: 'Perguntar ao Coach',
+      askTitle: 'Abrir o painel lateral do Trainer para este PDF',
+      askFallback: 'Clique no ícone da barra de ferramentas',
+      working: 'Salvando…',
+      done: 'Salvo',
+      duplicate: 'Na biblioteca',
+      queued: 'Na fila offline',
+      needsPair: 'Emparelhe o Trainer primeiro',
+      failed: 'Tentar salvar novamente',
+    },
+  };
+
+  const PDF_FLOAT_LOCALE_PREFIXES = ['zh', 'en', 'es', 'fr', 'de', 'ja', 'ko', 'pt'];
+
+  /**
+   * BCP 47 prefix match on the browser locale: zh-TW → zh, en-GB → en,
+   * es-419 → es, pt-PT → pt, ja → ja. Anything unrecognized falls back to en.
+   */
+  function resolvePdfFloatLocale(language) {
+    const value = String(language || '').trim().toLowerCase();
+    if (!value) {
+      return 'en';
+    }
+    for (const prefix of PDF_FLOAT_LOCALE_PREFIXES) {
+      if (value === prefix || value.indexOf(`${prefix}-`) === 0 || value.indexOf(`${prefix}_`) === 0) {
+        return prefix;
       }
-    : {
-        idle: 'Save PDF',
-        title: 'Capture this PDF into the paired Trainer library',
-        ask: 'Ask Coach',
-        askTitle: 'Open Trainer Side Panel for this PDF',
-        askFallback: 'Click toolbar icon',
-        working: 'Saving…',
-        done: 'Saved',
-        duplicate: 'In library',
-        queued: 'Queued offline',
-        needsPair: 'Pair Trainer first',
-        failed: 'Retry save',
-      };
+    }
+    return 'en';
+  }
+
+  const locale = resolvePdfFloatLocale(typeof navigator !== 'undefined' ? navigator.language : '');
+  const labels = Object.assign({}, PDF_FLOAT_COPY.en, PDF_FLOAT_COPY[locale]);
 
   function createBar() {
     const bar = document.createElement('div');

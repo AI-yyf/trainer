@@ -2,6 +2,7 @@ import {
   isValidElement,
   memo,
   useEffect,
+  useId,
   useMemo,
   useRef,
   useState,
@@ -19,10 +20,6 @@ import { LearningHome } from "./LearningHome";
 import { NextAction, type NextActionProps, SystemState, type SystemStateKind } from "../common/WorkbenchStateBlocks";
 import { templateCopy } from "../../lib/i18n/appUiCopy";
 
-import {
-  sanitizeErrorSurfaceText,
-} from "../../../../../shared/src/errorSurfaceSanitizer";
-
 import { useWorkbenchState } from "../../app/useWorkbenchState";
 import { resolveLearningTodayCopy, resolvePlanViewCopy } from "../../lib/i18n/planViewCopy";
 import {
@@ -36,7 +33,6 @@ import type {
   GlobalPlan,
   GlobalPlanProjectLink,
   LearningPlan,
-  PlanChangeCandidateView,
   PlanStage,
   TrainingSkillProjection
 } from "../../lib/types";
@@ -215,9 +211,6 @@ interface CoachPlanViewProps {
   governanceItems?: PlanGovernanceItem[];
   evidenceQueue?: EvidenceQueueView;
   evidenceActions?: EvidenceQueueActionHandlers;
-  planChangeCandidates?: readonly PlanChangeCandidateView[];
-  onAcknowledgePlanChange?: (candidateId: string) => void;
-  onRejectPlanChange?: (candidateId: string) => void;
   projectSubplans?: readonly ProjectSubplanView[];
   projectSubplansLabel?: string;
   projectSubplanStatusLabels?: Partial<Record<ProjectSubplanStatus, string>>;
@@ -506,9 +499,6 @@ export const CoachPlanView = memo(function CoachPlanView(props: CoachPlanViewPro
     stageStatusLabels,
     evidenceQueue,
     evidenceActions,
-    planChangeCandidates = [],
-    onAcknowledgePlanChange,
-    onRejectPlanChange,
   } = props;
   const { t, language } = useTranslation();
   const evidenceDecisionLabels: EvidenceDecisionLabels = {
@@ -522,6 +512,7 @@ export const CoachPlanView = memo(function CoachPlanView(props: CoachPlanViewPro
   };
   const planViewText = resolvePlanViewCopy(language);
   const composerDraftReplacementCancelRef = useRef<HTMLButtonElement | null>(null);
+  const composerDraftReplacementDetailId = useId();
 
   useEffect(() => {
     if (!composerDraftReplacement) {
@@ -646,15 +637,19 @@ export const CoachPlanView = memo(function CoachPlanView(props: CoachPlanViewPro
     return (
       <div
         className="coach-plan-view__decision-strip is-warning"
-        role="alertdialog"
-        aria-modal="false"
+        // This is an inline prompt, not a dialog: it does not trap focus and
+        // does not hide the page behind it, so `alertdialog` (and the
+        // `aria-modal="false"` that contradicts it) described nothing. It is a
+        // named group whose first control takes focus when it appears.
+        role="group"
         aria-label={composerDraftReplacement.title}
+        aria-describedby={composerDraftReplacementDetailId}
         onKeyDown={(event) => { if (event.key === "Escape" && composerDraftReplacement) { event.stopPropagation(); composerDraftReplacement.onCancel(); } }}
       >
         <span className="coach-plan-view__decision-rail" aria-hidden="true" />
         <div className="coach-plan-view__decision-copy">
           <strong>{composerDraftReplacement.title}</strong>
-          <em title={composerDraftReplacement.detail}>{composerDraftReplacement.detail}</em>
+          <em id={composerDraftReplacementDetailId} title={composerDraftReplacement.detail}>{composerDraftReplacement.detail}</em>
           <div className="coach-plan-view__actions-stack">
             <button
               ref={composerDraftReplacementCancelRef}
@@ -1007,7 +1002,6 @@ export const CoachPlanView = memo(function CoachPlanView(props: CoachPlanViewPro
   ) : null;
 
   const visibleStages = props.showRoadmap ? plan.stages : visibleRouteStages;
-  const pendingPlanChanges = planChangeCandidates.filter((candidate) => candidate.status === "pending");
   const isDrawer = props.variant === "drawer";
   return (
     <LearningHome
@@ -1079,21 +1073,7 @@ export const CoachPlanView = memo(function CoachPlanView(props: CoachPlanViewPro
     >
       {leftoverNote ? <p className="template-metadata" data-plan-leftover-note="true" role="status" aria-live="polite">{leftoverNote}</p> : null}
       {renderComposerDraftReplacement("project-subplan")}
-      {isDrawer ? (
-        pendingPlanChanges.length > 0 ? (
-          <div className="coach-plan-view__pending-changes" data-plan-pending-changes="true">
-            {pendingPlanChanges.map((candidate) => (
-              <div key={candidate.id} className="board-card">
-                <p>{sanitizeErrorSurfaceText(candidate.reason, language)}</p>
-                <div className="coach-plan-view__evidence-actions">
-                  <ActionButton tone="ghost" label={planCopy(language, "adoptAdjustment")} onClick={() => onAcknowledgePlanChange?.(candidate.id)} />
-                  <ActionButton tone="ghost" label={planCopy(language, "dismissAdjustment")} onClick={() => onRejectPlanChange?.(candidate.id)} />
-                </div>
-              </div>
-            ))}
-          </div>
-        ) : null
-      ) : (
+      {isDrawer ? null : (
         <>
           {hasSettledEvidence ? evidenceDisclosure : null}
           {!props.showRoadmap && completedStages.length > 0 ? (
@@ -1108,29 +1088,24 @@ export const CoachPlanView = memo(function CoachPlanView(props: CoachPlanViewPro
               <StarterTemplateArticle key={def.id} def={def} language={language} />
             ))}
           </details>
-          <details className="template-disclosure" data-plan-more-plans="true">
-            <summary>{templateCopy[language].morePlans}</summary>
-            <div>
-              <details className="template-disclosure"><summary>{t("globalPlanLabel")}</summary><div>{globalPlanContext}</div></details>
-              {projectSubplans.length > 0 ? <details className="template-disclosure coach-plan-view__project-subplans"><summary>{`${resolvedProjectSubplansLabel} (${projectSubplans.length})`}</summary><div>{projectSubplans.map((subplan) => {
-                const detail = projectSubplanDetail(subplan, language);
-                return <button key={subplan.id} type="button" className="template-back" disabled={!props.onProjectSubplanSelect} onClick={() => props.onProjectSubplanSelect?.(subplan)}><span>{subplan.title}</span>{detail ? <span className="template-metadata"> · {detail}</span> : null}</button>;
-              })}</div></details> : null}
-            </div>
-          </details>
           <details className="template-disclosure" data-plan-governance-disclosure="true">
             <summary>{resolvedDetailsSummaryLabel}</summary>
             <div>
               {backgroundRows.map((row) => <div key={row.id}>{renderNodeWithParagraph(row.body)}</div>)}
               {noteRows.map((row) => <p key={row.id}>{row.label}: {row.value}</p>)}
               {(actions ?? []).map((action) => <ActionButton key={action.id} tone="ghost" label={action.label} detail={action.detail} disabled={action.disabled} onClick={action.onClick} />)}
-              {planChangeCandidates.map((candidate) => <div key={candidate.id}>
-                <p>{sanitizeErrorSurfaceText(candidate.reason, language)}</p>
-                {candidate.status === "pending" ? <>
-                  <ActionButton tone="ghost" label={planCopy(language, "adoptAdjustment")} onClick={() => onAcknowledgePlanChange?.(candidate.id)} />
-                  <ActionButton tone="ghost" label={planCopy(language, "dismissAdjustment")} onClick={() => onRejectPlanChange?.(candidate.id)} />
-                </> : null}
-              </div>)}
+              {/* One entry, not two: the sibling plans live inside the plan's own
+                  disclosure instead of opening a second one beside it. */}
+              <details className="template-disclosure" data-plan-more-plans="true">
+                <summary>{templateCopy[language].morePlans}</summary>
+                <div>
+                  <details className="template-disclosure"><summary>{t("globalPlanLabel")}</summary><div>{globalPlanContext}</div></details>
+                  {projectSubplans.length > 0 ? <details className="template-disclosure coach-plan-view__project-subplans"><summary>{`${resolvedProjectSubplansLabel} (${projectSubplans.length})`}</summary><div>{projectSubplans.map((subplan) => {
+                    const detail = projectSubplanDetail(subplan, language);
+                    return <button key={subplan.id} type="button" className="template-back" disabled={!props.onProjectSubplanSelect} onClick={() => props.onProjectSubplanSelect?.(subplan)}><span>{subplan.title}</span>{detail ? <span className="template-metadata"> · {detail}</span> : null}</button>;
+                  })}</div></details> : null}
+                </div>
+              </details>
             </div>
           </details>
         </>
@@ -1288,6 +1263,7 @@ function StageMaterialsSection({ stageId }: { stageId: string }) {
     Boolean(state.stageMaterialGenerating[stageId]),
   );
   const [expandedId, setExpandedId] = useState<string | null>(null);
+  const materialsBaseId = useId();
   const items = materials ?? [];
 
   return (
@@ -1304,6 +1280,7 @@ function StageMaterialsSection({ stageId }: { stageId: string }) {
           {items.map((item, index) => {
             const expanded = expandedId === item.id;
             const summary = item.summary.replace(/\s+/g, " ").trim();
+            const contentId = `${materialsBaseId}-material-${item.id.replace(/[^A-Za-z0-9_-]+/g, "-")}`;
             return (
               <li
                 key={item.id}
@@ -1314,6 +1291,7 @@ function StageMaterialsSection({ stageId }: { stageId: string }) {
                   type="button"
                   className="coach-plan-view__stage-material-toggle"
                   aria-expanded={expanded}
+                  aria-controls={expanded ? contentId : undefined}
                   onClick={() => setExpandedId(expanded ? null : item.id)}
                 >
                   <span className="coach-plan-view__stage-material-title">
@@ -1327,7 +1305,7 @@ function StageMaterialsSection({ stageId }: { stageId: string }) {
                   </span>
                 </button>
                 {expanded ? (
-                  <div className="coach-plan-view__stage-material-content">
+                  <div className="coach-plan-view__stage-material-content" id={contentId}>
                     <MessageRichContent body={item.content} language={language} />
                   </div>
                 ) : null}

@@ -15,6 +15,7 @@ import {
 import type { CommandContext } from '../core/commandContext';
 import { getRuntimeWorkspaceContext } from './workspaceContext';
 import { rehydrateWorkbenchRuntime, rememberServerIssuedSession } from '../core/runtimeRehydration';
+import { sidecarStatusMessage } from '../core/sidecarStatusCopy';
 import { resolveTrainerWorkspaceAdmission, resolveTrainerProjectsList } from '../core/trainerWorkspaceAdmission';
 import { resolveCurrentTrainerProjectPath } from '../core/trainerWorkspaceAdmission';
 import { failClosedWorkbenchAfterWorkspaceTransfer, resetWorkbenchAfterRuntimeDataChange } from '../core/workbenchData';
@@ -1091,7 +1092,7 @@ async function transferManagedData<T>(
       try {
         const status = await restartSidecarAfterManagedDataSwitch(context);
         if (!operationFailure && status.lifecycle !== 'ready') {
-          throw new Error(status.detail ?? hostCommandCopy(lang, 'backendRestartFailedAfterTransfer'));
+          throw new Error(sidecarStatusMessage(status, lang) ?? hostCommandCopy(lang, 'backendRestartFailedAfterTransfer'));
         }
       } catch (error) {
         if (!operationFailure) {
@@ -1730,7 +1731,7 @@ async function patchProjectFoundFirstLookSummary(
   if (status.lifecycle !== 'ready' || !status.port) {
     context.outputChannel.appendLine(
       `Trainer First Look skipped because the backend is unavailable: ${
-        status.detail ?? 'sidecar did not report a ready port'
+        sidecarStatusMessage(status, resolveHostCommandLanguage(context)) ?? 'sidecar did not report a ready port'
       }`,
     );
     return;
@@ -2046,7 +2047,7 @@ async function provisionManagedProject(
 
   let status = await context.sidecarManager.ensureRunning();
   if (status.lifecycle !== 'ready' || !status.port) {
-    throw new Error(status.detail ?? hostCommandCopy(lang, 'backendUnavailable'));
+    throw new Error(sidecarStatusMessage(status, lang) ?? hostCommandCopy(lang, 'backendUnavailable'));
   }
 
   const workspaceName =
@@ -2082,7 +2083,7 @@ async function provisionManagedProject(
     await patchTrainerWorkspaceAdmission(context);
     status = await context.sidecarManager.ensureRunning();
     if (status.lifecycle !== 'ready' || !status.port) {
-      throw new Error(status.detail ?? hostCommandCopy(lang, 'backendUnavailable'));
+      throw new Error(sidecarStatusMessage(status, lang) ?? hostCommandCopy(lang, 'backendUnavailable'));
     }
     classification = await classifyProjectForAdmission(context, status.port, {
       workspace_id: projectPath, folder_path: projectPath,

@@ -1,5 +1,4 @@
 import { normalizeAssistanceLevel } from "./assistanceLevel";
-import { trainerCommandCatalog } from "./commands";
 import { normalizeCoachOrientationRecord } from "./coachOrientationGovernance";
 import { sanitizeErrorSurfaceText } from "./errorSurfaceSanitizer";
 import {
@@ -4021,6 +4020,5 @@ export function mapCanonicalSidecarSnapshotToBootstrapData(
       mapConversationMessage(item, idx, { previewMode: options.previewMode, normalizeText }),
     ),
     suggestedActions: [],
-    commands: options.previewMode ? [] : trainerCommandCatalog.map((command) => ({ ...command })),
   };
 }

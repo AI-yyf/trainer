@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState } from "react";
+import { useModalFocus } from "../../lib/modalFocus";
 import type { ComposerLanguage,SidePanelProjectsPayload } from "../../lib/types";
 
 /**
@@ -138,6 +139,12 @@ const PROJECT_CHIP_COPY: Record<
   },
 };
 
+const PERSONAL_LABEL: Record<ComposerLanguage, string> = {
+  "zh-CN": "个人学习", "en-US": "Personal study", "fr-FR": "Étude personnelle",
+  "es-ES": "Estudio personal", "de-DE": "Persönliches Lernen", "ja-JP": "個人学習",
+  "ko-KR": "개인 학습", "pt-BR": "Estudo pessoal",
+};
+
 interface SidePanelProjectChipProps {
   language: ComposerLanguage;
   status: SidePanelProjectsPayload;
@@ -158,6 +165,7 @@ export function SidePanelProjectChip({ language, status, onRequestProjects, onPi
   const copy = PROJECT_CHIP_COPY[language];
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
+  const popoverRef = useRef<HTMLDivElement>(null);
   const popoverId = useId();
   const locked = Boolean(status.pinnedWorkspaceId);
   const label = status.workspaceName || (locked ? copy.lockedProject : copy.noProject);
@@ -177,16 +185,28 @@ export function SidePanelProjectChip({ language, status, onRequestProjects, onPi
     const onPointerDown = (event: PointerEvent) => {
       if (rootRef.current && !rootRef.current.contains(event.target as Node)) setOpen(false);
     };
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setOpen(false);
-    };
     document.addEventListener("pointerdown", onPointerDown);
-    document.addEventListener("keydown", onKeyDown);
     return () => {
       document.removeEventListener("pointerdown", onPointerDown);
-      document.removeEventListener("keydown", onKeyDown);
     };
   }, [open]);
+
+  // The popover is a dialog: opening it moves focus inside, Tab stays inside,
+  // Escape closes it, and closing hands focus back to the chip that opened it.
+  useModalFocus({
+    containerRef: popoverRef,
+    active: open,
+    onEscape: () => setOpen(false),
+  });
+
+  if (status.workspaceId === "trainer-browser-personal") {
+    return (
+      <span className="side-panel-project__chip" role="status" data-connection={status.connection} data-testid="trainer-side-panel-personal">
+        <span className="side-panel-project__dot" aria-hidden="true" />
+        <span className="side-panel-project__name">{PERSONAL_LABEL[language]}</span>
+      </span>
+    );
+  }
 
   const statusLine = status.connection === "offline"
     ? copy.offline
@@ -213,7 +233,14 @@ export function SidePanelProjectChip({ language, status, onRequestProjects, onPi
         <span className="side-panel-project__caret" aria-hidden="true" />
       </button>
       {open ? (
-        <div className="side-panel-project__popover" id={popoverId} role="dialog" aria-label={copy.listHeading}>
+        <div
+          className="side-panel-project__popover"
+          id={popoverId}
+          ref={popoverRef}
+          tabIndex={-1}
+          role="dialog"
+          aria-label={copy.listHeading}
+        >
           {statusLine ? (
             <p className="side-panel-project__status" role="status" data-testid="trainer-side-panel-project-status">
               {statusLine}

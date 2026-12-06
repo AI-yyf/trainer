@@ -132,3 +132,13 @@
   color: var(--fg-0);
   background: color-mix(in srgb, var(--fg-0) 6%, transparent);
 }
+
+/* Reduced motion: this sheet has no fallback of its own. */
+@media (prefers-reduced-motion: reduce) {
+  .code-block-copy-btn,
+  .code-block-expand-btn,
+  .code-block-footer__btn {
+    transition: none;
+    animation: none;
+  }
+}

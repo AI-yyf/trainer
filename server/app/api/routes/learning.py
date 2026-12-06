@@ -10,7 +10,6 @@ from ...core.models import TeachingKnowledgeAsset
 from ...pedagogy.stage_material_composer import (
     StageMaterialComposer,
     collect_research_hints,
-    compose_principle_explainer_asset,
     stage_material_payload,
     stage_material_state,
 )
@@ -147,40 +146,6 @@ def build_learning_router(runtime: TrainerRuntime, domain: DomainState) -> APIRo
                 domain, session_id=payload.get("session_id"), workspace_id=resolved_workspace_id
             ),
         }
-
-    @router.post("/pedagogy/explain")
-    def explain_principle(payload: dict) -> dict[str, object]:
-        principle = str(payload.get("principle") or "").strip()
-        if not principle:
-            raise HTTPException(status_code=422, detail="principle is required.")
-        resolved_workspace_id = trusted_write_workspace_id(
-            runtime, session_id=payload.get("session_id"), workspace_id=payload.get("workspace_id")
-        )
-        asset = compose_principle_explainer_asset(
-            workspace_id=resolved_workspace_id,
-            principle=principle,
-            context=str(payload.get("context") or ""),
-            focus_area=str(payload.get("focus_area") or payload.get("focusArea") or ""),
-            response_language=str(payload.get("response_language") or payload.get("responseLanguage") or "zh-CN"),
-        )
-        saved = runtime.memory_service.record_teaching_asset(resolved_workspace_id, asset)
-        return {"ok": True, "asset": _stage_material_payload(saved)}
-
-    @router.post("/training/handoff/rebind")
-    def rebind_training_handoff(payload: dict) -> dict[str, object]:
-        card_id = str(payload.get("card_id") or payload.get("cardId") or "").strip()
-        if not card_id:
-            raise HTTPException(status_code=422, detail="card_id is required.")
-        resolved_workspace_id = trusted_write_workspace_id(
-            runtime, session_id=payload.get("session_id"), workspace_id=payload.get("workspace_id")
-        )
-        try:
-            result = runtime.memory_service.rebind_training_handoff(resolved_workspace_id, card_id)
-        except LookupError as exc:
-            raise HTTPException(status_code=404, detail=str(exc)) from exc
-        except ValueError as exc:
-            raise HTTPException(status_code=409, detail=str(exc)) from exc
-        return {"ok": True, **result}
 
     _HOST_TRUSTED_VERIFICATION_SOURCES = frozenset(
         {

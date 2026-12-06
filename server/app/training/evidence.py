@@ -24,7 +24,11 @@ from ..core.workspace_scope_runtime import (
     scope_evidence_items_to_workspace,
     scope_evidence_queue_to_runtime_step,
 )
-from .assistance import fsrs_rating_for_outcome, normalize_assistance_level
+from .assistance import (
+    fsrs_rating_for_outcome,
+    merge_assistance_level,
+    normalize_assistance_level,
+)
 from .attempt_store import content_hash
 from .handoff import EvidenceRecord
 from .skill_projection import DELAYED_RECALL_MIN_DAYS
@@ -396,6 +400,58 @@ def build_evidence_queue_snapshot(
 def recall_rating_for(correct: bool, assistance_level: str) -> str:
     """Map the observed recall to an FSRS grade, never to independent by default."""
     return fsrs_rating_for_outcome(correct, assistance_level)
+
+
+def resolve_recall_assistance_level(
+    runtime: "TrainerRuntime",
+    workspace_id: str,
+    card_id: str,
+    requested: object | None = None,
+) -> str:
+    """Resolve the assistance a recall answer may claim (Contract v3).
+
+    ``requested`` is client-declared and optional: the webview answer lane does
+    not send it. The card's active attempt is the server-side record of the help
+    the learner already received on this card (hint ladder, chat demonstration),
+    so the two merge monotonically — the attempt can only raise the claimed
+    level, never lower it. Without an active attempt the declared level stands,
+    so an unassisted review recall keeps its ``independent`` grade.
+    """
+    declared = str(requested).strip() if requested is not None else ""
+    fallback = declared or "independent"
+    store = getattr(runtime, "attempt_store", None)
+    if store is None:
+        return normalize_assistance_level(fallback)
+    attempt = store.find_active_attempt(
+        str(workspace_id or "").strip(), str(card_id or "").strip()
+    )
+    if attempt is None:
+        return normalize_assistance_level(fallback)
+    return merge_assistance_level(attempt.get("assistance_level"), fallback)
+
+
+def schedule_recall_reinforcement(
+    runtime: "TrainerRuntime", *, workspace_id: str, card_id: str
+) -> None:
+    """Bring the card back soon without recording any recall evidence.
+
+    A dependency card whose free-text answer only named the dependency passed the
+    keyword fallback: it is not evidence the learner recalled the concept, so no
+    recall attempt, evidence row, capability projection, or FSRS advance is
+    written. The card is scheduled ``again`` instead, so the next review asks for
+    a concrete answer.
+    """
+    memory = getattr(runtime, "memory_service", None)
+    workspace = str(workspace_id or "").strip()
+    card = str(card_id or "").strip()
+    if memory is None or not workspace or not card:
+        return
+    try:
+        memory.schedule_training_card_recall(
+            workspace, training_card_id=card, passed=False, rating="again"
+        )
+    except (RuntimeError, TypeError, ValueError):
+        logger.warning("recall reinforcement scheduling failed", exc_info=True)
 
 
 def record_recall_evidence(

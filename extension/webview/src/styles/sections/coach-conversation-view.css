@@ -410,7 +410,7 @@
 .coach-conversation-view .message-bubble:focus-within .message-bubble__icon-action,
 .coach-conversation-view .message-bubble__icon-action:hover,
 .coach-conversation-view .message-bubble__icon-action:focus-visible {
-  color: var(--fg);
+  color: var(--fg-0);
 }
 
 .coach-conversation-view .message-bubble__icon-action:hover,
@@ -654,7 +654,8 @@
 .coach-conversation-view--quiet-surface .coach-conversation-view__list {
   flex: 1 1 auto;
   min-height: 0;
-  overflow: auto;
+  overflow-x: hidden;
+  overflow-y: auto;
   width: 100%;
   max-width: var(--coach-content-max, 660px);
   margin-inline: auto;

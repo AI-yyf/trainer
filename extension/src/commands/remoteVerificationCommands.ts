@@ -8,7 +8,7 @@ import { deriveCompanionInstallState } from '../../../shared/src/companionInstal
 import type { ComposerLanguage } from '../../../shared/src/types';
 import { hostCommandCopy, resolveHostCommandLanguage } from './hostCommandCopy';
 import type { CommandContext } from '../core/commandContext';
-import type { CommandExecutionResult } from '../core/types';
+import type { CommandExecutionResult, HostMessage } from '../core/types';
 import {
   attestationIdempotencyKey,
   buildTestRunAttestationBody,
@@ -191,7 +191,12 @@ export async function remoteVerifyCommand(
   else if (cardId && artifact) {
     const body = buildTestRunAttestationBody({
       card: { cardId }, passed,
-      summary: `Remote verify ${passed ? 'passed' : 'failed'}: ${described} (exit ${exitCode})`,
+      summary: remoteVerificationSummary(
+        passed ? 'attestation_summary_passed' : 'attestation_summary_failed',
+        lang,
+        exitCode,
+        { spec: described },
+      ),
       testsOutput: truncateTestsOutput(`${stdout}\n${stderr}`.trim()),
       sessionId: scope.sessionId, workspaceId: scope.workspaceId,
       idempotencyKey: attestationIdempotencyKey({ cardId, runId: companionRunId }),
@@ -231,8 +236,22 @@ const PYTESTABLE_EXTENSIONS = new Set(['.py']);
  * Localized one-line outcome summaries for the streaming remote verification.
  * The host posts them before the webview can localize, so they ship in the
  * workspace response language (same resolution rule as provider host copy).
+ *
+ * The `*_summary_*` kinds are the evidence summaries recorded with the
+ * attestation; they carry the run description, so they need two placeholders
+ * beyond the exit code.
  */
-type RemoteVerificationSummaryKind = 'passed' | 'failed' | 'timed_out' | 'cancelled' | 'interrupted' | 'artifact_unavailable';
+type RemoteVerificationSummaryKind =
+  | 'passed'
+  | 'failed'
+  | 'timed_out'
+  | 'cancelled'
+  | 'interrupted'
+  | 'artifact_unavailable'
+  | 'attestation_summary_passed'
+  | 'attestation_summary_failed'
+  | 'remote_attestation_summary_passed'
+  | 'remote_attestation_summary_failed';
 
 const REMOTE_VERIFICATION_SUMMARY_COPY: Record<
   ComposerLanguage,
@@ -245,6 +264,10 @@ const REMOTE_VERIFICATION_SUMMARY_COPY: Record<
     timed_out: '远程验证超时,执行结果未知。',
     cancelled: '远程验证已停止,执行结果未知。',
     interrupted: '远程验证已中断,执行结果未知。',
+    attestation_summary_passed: '远程验证通过：{spec} (exit {exit})',
+    attestation_summary_failed: '远程验证未通过：{spec} (exit {exit})',
+    remote_attestation_summary_passed: '远程验证在 {remote} 上通过：{file} (exit {exit})',
+    remote_attestation_summary_failed: '远程验证在 {remote} 上未通过：{file} (exit {exit})',
   },
   'en-US': {
     artifact_unavailable: 'The run completed, but the artifact or hash could not be confirmed; no verification evidence was recorded.',
@@ -253,6 +276,10 @@ const REMOTE_VERIFICATION_SUMMARY_COPY: Record<
     timed_out: 'The remote verification timed out; its outcome is unknown.',
     cancelled: 'The remote verification was stopped; its outcome is unknown.',
     interrupted: 'The remote verification was interrupted; its outcome is unknown.',
+    attestation_summary_passed: 'Remote verify passed: {spec} (exit {exit})',
+    attestation_summary_failed: 'Remote verify failed: {spec} (exit {exit})',
+    remote_attestation_summary_passed: 'Remote verify passed on {remote}: {file} (exit {exit})',
+    remote_attestation_summary_failed: 'Remote verify failed on {remote}: {file} (exit {exit})',
   },
   'es-ES': {
     artifact_unavailable: 'La ejecución terminó, pero no se pudo confirmar el archivo o su hash; no se registró evidencia de verificación.',
@@ -261,6 +288,10 @@ const REMOTE_VERIFICATION_SUMMARY_COPY: Record<
     timed_out: 'La verificación remota agotó el tiempo; su resultado es desconocido.',
     cancelled: 'La verificación remota se detuvo; su resultado es desconocido.',
     interrupted: 'La verificación remota se interrumpió; su resultado es desconocido.',
+    attestation_summary_passed: 'Verificación remota aprobada: {spec} (exit {exit})',
+    attestation_summary_failed: 'Verificación remota reprobada: {spec} (exit {exit})',
+    remote_attestation_summary_passed: 'Verificación remota aprobada en {remote}: {file} (exit {exit})',
+    remote_attestation_summary_failed: 'Verificación remota reprovada en {remote}: {file} (exit {exit})',
   },
   'fr-FR': {
     artifact_unavailable: 'L’exécution est terminée, mais le fichier ou son empreinte n’a pas pu être confirmé ; aucune preuve de vérification n’a été enregistrée.',
@@ -269,6 +300,10 @@ const REMOTE_VERIFICATION_SUMMARY_COPY: Record<
     timed_out: 'La vérification distante a expiré ; son résultat est inconnu.',
     cancelled: 'La vérification distante a été arrêtée ; son résultat est inconnu.',
     interrupted: 'La vérification distante a été interrompue ; son résultat est inconnu.',
+    attestation_summary_passed: 'Vérification distante réussie : {spec} (exit {exit})',
+    attestation_summary_failed: 'Vérification distante échouée : {spec} (exit {exit})',
+    remote_attestation_summary_passed: 'Vérification distante réussie sur {remote} : {file} (exit {exit})',
+    remote_attestation_summary_failed: 'Vérification distante échouée sur {remote} : {file} (exit {exit})',
   },
   'de-DE': {
     artifact_unavailable: 'Der Lauf ist beendet, aber Datei oder Hash konnten nicht bestätigt werden; es wurde kein Verifizierungsnachweis gespeichert.',
@@ -277,6 +312,10 @@ const REMOTE_VERIFICATION_SUMMARY_COPY: Record<
     timed_out: 'Die Remote-Verifizierung hat Zeitüberschreitung; das Ergebnis ist unbekannt.',
     cancelled: 'Die Remote-Verifizierung wurde gestoppt; das Ergebnis ist unbekannt.',
     interrupted: 'Die Remote-Verifizierung wurde unterbrochen; das Ergebnis ist unbekannt.',
+    attestation_summary_passed: 'Remote-Verifizierung bestanden: {spec} (exit {exit})',
+    attestation_summary_failed: 'Remote-Verifizierung fehlgeschlagen: {spec} (exit {exit})',
+    remote_attestation_summary_passed: 'Remote-Verifizierung bestanden auf {remote}: {file} (exit {exit})',
+    remote_attestation_summary_failed: 'Remote-Verifizierung fehlgeschlagen auf {remote}: {file} (exit {exit})',
   },
   'ja-JP': {
     artifact_unavailable: '実行は完了しましたが、ファイルまたはハッシュを確認できず、検証証拠は記録されませんでした。',
@@ -285,6 +324,10 @@ const REMOTE_VERIFICATION_SUMMARY_COPY: Record<
     timed_out: 'リモート検証がタイムアウトし、結果は不明です。',
     cancelled: 'リモート検証は停止され、結果は不明です。',
     interrupted: 'リモート検証は中断され、結果は不明です。',
+    attestation_summary_passed: 'リモート検証が合格しました: {spec} (exit {exit})',
+    attestation_summary_failed: 'リモート検証が不合格でした: {spec} (exit {exit})',
+    remote_attestation_summary_passed: 'リモート検証が {remote} で合格しました: {file} (exit {exit})',
+    remote_attestation_summary_failed: 'リモート検証が {remote} で不合格でした: {file} (exit {exit})',
   },
   'ko-KR': {
     artifact_unavailable: '실행은 완료되었지만 파일 또는 해시를 확인하지 못해 검증 증거가 기록되지 않았습니다.',
@@ -293,6 +336,10 @@ const REMOTE_VERIFICATION_SUMMARY_COPY: Record<
     timed_out: '원격 검증이 시간 초과되어 결과를 알 수 없습니다.',
     cancelled: '원격 검증이 중지되어 결과를 알 수 없습니다.',
     interrupted: '원격 검증이 중단되어 결과를 알 수 없습니다.',
+    attestation_summary_passed: '원격 검증이 통과했습니다: {spec} (exit {exit})',
+    attestation_summary_failed: '원격 검증이 실패했습니다: {spec} (exit {exit})',
+    remote_attestation_summary_passed: '원격 검증이 {remote}에서 통과했습니다: {file} (exit {exit})',
+    remote_attestation_summary_failed: '원격 검증이 {remote}에서 실패했습니다: {file} (exit {exit})',
   },
   'pt-BR': {
     artifact_unavailable: 'A execução terminou, mas o arquivo ou hash não pôde ser confirmado; nenhuma evidência de verificação foi registrada.',
@@ -301,6 +348,10 @@ const REMOTE_VERIFICATION_SUMMARY_COPY: Record<
     timed_out: 'A verificação remota excedeu o tempo; o resultado é desconhecido.',
     cancelled: 'A verificação remota foi cancelada; o resultado é desconhecido.',
     interrupted: 'A verificação remota foi interrompida; o resultado é desconhecido.',
+    attestation_summary_passed: 'Verificação remota aprovada: {spec} (exit {exit})',
+    attestation_summary_failed: 'Verificação remota reprovada: {spec} (exit {exit})',
+    remote_attestation_summary_passed: 'Verificação remota aprovada em {remote}: {file} (exit {exit})',
+    remote_attestation_summary_failed: 'Verificação remota reprovada em {remote}: {file} (exit {exit})',
   },
 };
 
@@ -308,9 +359,15 @@ function remoteVerificationSummary(
   kind: RemoteVerificationSummaryKind,
   language: ComposerLanguage | undefined,
   exitCode?: number | null,
+  params?: Record<string, string | number>,
 ): string {
   const table = REMOTE_VERIFICATION_SUMMARY_COPY[language ?? 'en-US'] ?? REMOTE_VERIFICATION_SUMMARY_COPY['en-US'];
-  return table[kind].split('{exit}').join(String(exitCode ?? '?'));
+  const values: Record<string, string | number> = { exit: exitCode ?? '?', ...(params ?? {}) };
+  let text = table[kind];
+  for (const [name, value] of Object.entries(values)) {
+    text = text.split(`{${name}}`).join(String(value));
+  }
+  return text;
 }
 
 /** Workspace response language for host-posted summaries. */
@@ -387,7 +444,7 @@ export async function remoteVerifyActiveFileCommand(context: CommandContext, pay
     if (activeRemoteVerification === run) activeRemoteVerification = undefined;
     return { ok: false, message: hostCommandCopy(language, 'remoteVerifyCancelledBeforeStart') };
   }
-  const post = (message: unknown) => {
+  const post = (message: HostMessage) => {
     if (verificationScopeIsCurrent(context, scope)) void context.workbench.postMessage(message);
   };
   void context.workspaceGateway.runVerification(spec, {
@@ -413,7 +470,12 @@ export async function remoteVerifyActiveFileCommand(context: CommandContext, pay
       catch { context.outputChannel.appendLine('[remote] remote artifact hash unavailable after verification; no evidence was recorded.'); }
       if (artifact && verificationScopeIsCurrent(context, scope)) {
       const body = buildTestRunAttestationBody({ card: { cardId: scope.cardId }, passed,
-        summary: `Remote verify ${passed ? 'passed' : 'failed'} on ${workspace.remoteName ?? 'remote'}: ${verificationFileName} (exit ${exitCode})`,
+        summary: remoteVerificationSummary(
+          passed ? 'remote_attestation_summary_passed' : 'remote_attestation_summary_failed',
+          language,
+          exitCode,
+          { remote: workspace.remoteName ?? 'remote', file: verificationFileName },
+        ),
         testsOutput: truncateTestsOutput(`${verification.stdout}\n${verification.stderr}`.trim()),
         sessionId: scope.sessionId, workspaceId: scope.workspaceId,
         idempotencyKey: attestationIdempotencyKey({ cardId: scope.cardId, runId: run.sessionId ?? '' }),
@@ -422,12 +484,16 @@ export async function remoteVerifyActiveFileCommand(context: CommandContext, pay
       delivery = await dispatchTestRunAttestation(attestationRuntimeWithUndeliveredNotice(context, scope), body);
       }
     }
-    const state = verification.state === 'completed' && !completed ? 'connection_lost' : verification.state;
+    // The webview accepts only terminal states. A run that resolved without one
+    // has no outcome evidence, so report the connection as lost instead of
+    // posting a frame the workbench schema would drop and leave the card running.
+    const state = verification.state === 'running' || (verification.state === 'completed' && !completed)
+      ? 'connection_lost' : verification.state;
     const summary = completed ? remoteVerificationSummary(scope.cardId && delivery === 'not_requested' ? 'artifact_unavailable' : passed ? 'passed' : 'failed', language, exitCode)
       : remoteVerificationSummary(state === 'timed_out' ? 'timed_out' : state === 'cancelled' ? 'cancelled' : 'interrupted', language);
     post({ type: 'remoteVerification/finished', payload: { sessionId: run.sessionId ?? '', state,
       ...(scope.cardId ? { cardId: scope.cardId } : {}),
-      exitCode, ...(completed ? { passed } : {}), summary, attestation: delivery } });
+      exitCode, ...(completed ? { passed } : {}), summary } });
   }).catch(error => {
     context.outputChannel.appendLine(`[remote] verification interrupted: ${error instanceof Error ? error.name : 'Request failed'}`);
     post({ type: 'remoteVerification/finished', payload: { sessionId: run.sessionId ?? '',

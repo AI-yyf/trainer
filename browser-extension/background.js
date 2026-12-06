@@ -312,6 +312,15 @@ async function runCapture(target, options) {
     kind,
     title: target.title || '',
     selection: target.selection || '',
+    // The mode is part of the request: "link only" and "this selection" are
+    // different captures, and a queued capture has to keep the one the learner
+    // chose.
+    captureMode: target.captureMode === 'link' || target.captureMode === 'selection'
+      ? target.captureMode
+      : undefined,
+    bindFocusId: String(target.bindFocusId || target.bind_focus_id || '').trim(),
+    bindPlanId: String(target.bindPlanId || target.bind_plan_id || '').trim(),
+    bindPlanRevision: typeof target.bindPlanRevision === 'number' ? target.bindPlanRevision : undefined,
     download,
     targetDir: download ? String(target.targetDir || '') : ''
   };
@@ -376,6 +385,10 @@ async function runCapture(target, options) {
       kind,
       title: normalizedTarget.title,
       selection: normalizedTarget.selection,
+      captureMode: normalizedTarget.captureMode,
+      bindFocusId: normalizedTarget.bindFocusId,
+      bindPlanId: normalizedTarget.bindPlanId,
+      bindPlanRevision: normalizedTarget.bindPlanRevision,
       download: normalizedTarget.download,
       targetDir: normalizedTarget.targetDir,
       clientCaptureId,
@@ -421,6 +434,10 @@ async function runCapture(target, options) {
     kind,
     title: normalizedTarget.title,
     selection: normalizedTarget.selection,
+    captureMode: normalizedTarget.captureMode,
+    bindFocusId: normalizedTarget.bindFocusId,
+    bindPlanId: normalizedTarget.bindPlanId,
+    bindPlanRevision: normalizedTarget.bindPlanRevision,
     download: normalizedTarget.download,
     targetDir: normalizedTarget.targetDir,
     clientCaptureId,
@@ -933,6 +950,7 @@ async function redeemBootstrapSeed(candidateUrls) {
  * was focused last. Empty means "follow the focused window" (the default).
  */
 async function loadPinnedWorkspaceId() {
+  if (await TrainerCapture.readBrowserHome()) return '';
   const stored = await chrome.storage.local.get({
     [TrainerCapture.STORAGE_KEYS.pinnedWorkspaceId]: ''
   });
@@ -971,6 +989,7 @@ async function usableAuth(auth) {
 /** The Trainer windows open right now, most recently focused first. */
 async function listProjects() {
   const existing = await TrainerCapture.loadAuth();
+  if (await TrainerCapture.readBrowserHome()) return { existing, projects: [] };
   const discovered = await TrainerCapture.discoverSidecar({ storedBaseUrl: existing.baseUrl });
   const urls = Array.isArray(discovered.baseUrls) ? discovered.baseUrls : [];
   const candidates = urls.length
@@ -1054,7 +1073,9 @@ async function ensureAutoPair(options) {
     const disabled = await chrome.storage.local.get({
       [TrainerCapture.STORAGE_KEYS.autoPairDisabled]: false
     });
+    const home = await TrainerCapture.readBrowserHome();
     if (!force && disabled[TrainerCapture.STORAGE_KEYS.autoPairDisabled]) {
+      if (home) return { ok: false, disabled: true, needsPairing: true, pairingBaseUrl: home.baseUrl };
       // Zero-code pairing is off (an explicit revoke set this), but the learner
       // may still pair with a code. Probe without minting so the popup can
       // offer the code form instead of a dead "offline" card.
@@ -1068,6 +1089,24 @@ async function ensureAutoPair(options) {
         needsPairing,
         pairingBaseUrl: existing.baseUrl || discovered.baseUrl || ''
       };
+    }
+    if (home) {
+      if (existing.credential && existing.workspaceId === home.workspaceId && existing.baseUrl === home.baseUrl) {
+        return { ok: true, auth: existing };
+      }
+      let paired = await TrainerCapture.autoPairSidecar(home.baseUrl);
+      if (!paired.ok && paired.needsPairing && home.seed) {
+        paired = await TrainerCapture.pairSidecar(home.baseUrl, home.seed.code);
+      }
+      if (!paired.ok || paired.workspaceId !== home.workspaceId) {
+        await recordConnection('offline');
+        return { ok: false, needsPairing: paired.needsPairing || paired.reason === 'rejected', message: paired.message };
+      }
+      const saved = await TrainerCapture.saveAuth(home.baseUrl, paired.credential, home.workspaceId);
+      await TrainerCapture.saveWorkspaceName(home.workspaceName);
+      await TrainerCapture.saveStatusCache(null);
+      await recordConnection('ok');
+      return { ok: true, auth: { ...saved, workspaceName: home.workspaceName } };
     }
     // The fast path keeps popup polls and periodic flushes cheap. A forced
     // call (user capture / selection) re-checks the focused window so a
@@ -1257,6 +1296,17 @@ async function pairWithCode(rawCode) {
   // asked for the code is read back from storage. Without it the code went to
   // whichever loopback listener answered the probe first — on a shared machine
   // that can be an impostor that redeems the real code at the real sidecar.
+  const home = await TrainerCapture.readBrowserHome();
+  if (home) {
+    const paired = await TrainerCapture.pairSidecar(home.baseUrl, secret);
+    if (!paired.ok || paired.workspaceId !== home.workspaceId) return { ok: false, reason: 'rejected', message: dict().pairCodeRejected };
+    const saved = await TrainerCapture.saveAuth(home.baseUrl, paired.credential, home.workspaceId);
+    await TrainerCapture.saveWorkspaceName(home.workspaceName);
+    await chrome.storage.local.set({ [TrainerCapture.STORAGE_KEYS.autoPairDisabled]: false });
+    await recordConnection('ok');
+    resetAutoPairCache();
+    return { ok: true, auth: saved };
+  }
   const askedForTheCode = await loadPairingNeededUrl();
   const discovered = await TrainerCapture.discoverSidecar({
     storedBaseUrl: askedForTheCode || auth.baseUrl
@@ -1554,11 +1604,12 @@ async function askCoach(info, tab) {
     await notifyResult(copy.notifyDraftTitle, copy.coachEmptySelection, '');
     return { status: 'failed', message: copy.coachEmptySelection };
   }
+  const tabId = tab && Number.isInteger(tab.id) ? tab.id : undefined;
   const opened = await stageQuestionAndOpenPanel({
     selection,
     url: pageUrl,
     title: tab && tab.title ? String(tab.title) : '',
-    tabId: tab && Number.isInteger(tab.id) ? tab.id : undefined
+    tabId
   });
   if (opened) {
     return { status: 'staged' };
@@ -1566,7 +1617,7 @@ async function askCoach(info, tab) {
   // The panel could not open, so the question goes out as a draft instead. The
   // staged copy must not wait an hour to resurface as a reference to a
   // question that was already asked.
-  await chrome.storage.local.remove(TrainerCapture.STORAGE_KEYS.pendingQuestion);
+  await chrome.storage.local.remove(TrainerCapture.pendingQuestionKey(tabId));
   return coachDraft(info, tab);
 }
 
@@ -1764,8 +1815,10 @@ async function importSiteCookies(options = {}) {
 }
 
 async function stageQuestionAndOpenPanel(question) {
+  // Every tab keeps its own staged question: two windows asking at the same
+  // time must not hand one window the other's selection.
   const stagedEntry = {
-    [TrainerCapture.STORAGE_KEYS.pendingQuestion]: {
+    [TrainerCapture.pendingQuestionKey(question.tabId)]: {
       ...question,
       sourceKind: TrainerCapture.detectKind(question.url),
       stagedAt: Date.now()
@@ -1803,9 +1856,12 @@ async function stageQuestionAndOpenPanel(question) {
   }
 }
 
-/** The panel takes the staged question once; a question older than an hour is dropped. */
-async function takePendingQuestion() {
-  const key = TrainerCapture.STORAGE_KEYS.pendingQuestion;
+/**
+ * The panel takes its own tab's staged question once; a question older than an
+ * hour is dropped. Another window's question stays in its own slot.
+ */
+async function takePendingQuestion(tabId) {
+  const key = TrainerCapture.pendingQuestionKey(tabId);
   const stored = await chrome.storage.local.get({ [key]: null });
   const question = stored[key];
   await chrome.storage.local.remove(key);
@@ -2059,6 +2115,10 @@ async function extractTabSelectionOnDemand(tabId, expectedUrl) {
 
 const MESSAGE_HANDLERS = {
   'trainer:state': async () => buildState(),
+  'trainer:browser-home': async () => {
+    const home = await TrainerCapture.readBrowserHome();
+    return home ? { workspaceId: home.workspaceId, workspaceName: home.workspaceName, baseUrl: home.baseUrl } : {};
+  },
   'trainer:auto-pair': async (message) => {
     const forceRePair = Boolean(message && message.forceRePair);
     const staleCredential =
@@ -2137,6 +2197,7 @@ const MESSAGE_HANDLERS = {
   // window). Locking to another project drops that pairing at once, so
   // nothing is sent to the project the learner just left.
   'trainer:pin-project': async (message) => {
+    if (await TrainerCapture.readBrowserHome()) return { ok: false };
     const workspaceId = String((message && message.workspaceId) || '').trim();
     const existing = await TrainerCapture.loadAuth();
     if (workspaceId && existing.workspaceId !== workspaceId) {
@@ -2161,6 +2222,7 @@ const MESSAGE_HANDLERS = {
   // Follow the VS Code window that was focused last (the default while no
   // project is locked). The panel asks for this when it opens.
   'trainer:follow-focus': async () => {
+    if (await TrainerCapture.readBrowserHome()) return { ok: true, changed: false };
     if (await loadPinnedWorkspaceId()) {
       return { ok: true, changed: false, pinned: true };
     }
@@ -2237,46 +2299,29 @@ const MESSAGE_HANDLERS = {
         ? message.tabId
         : senderTabId;
     const alreadyOpened = Boolean(message && message.alreadyOpened);
-    let openPromise = null;
-    if (!alreadyOpened && requestedTabId !== null) {
-      try {
-        openPromise = chrome.sidePanel.open({ tabId: requestedTabId });
-      } catch (_error) {
-        openPromise = null;
-      }
-    }
     const explicitUrl = message && typeof message.url === 'string' ? message.url.trim() : '';
-    if (explicitUrl && TrainerCapture.httpUrlOnly(explicitUrl)) {
-      await chrome.storage.local.set({
-        [TrainerCapture.STORAGE_KEYS.pendingQuestion]: {
+    try {
+      // Dispatch open on the incoming click, before tab lookup or storage I/O.
+      // Stage a PDF question concurrently so the panel can read it on mount.
+      const open = alreadyOpened ? undefined : chrome.sidePanel.open(
+        requestedTabId !== null ? { tabId: requestedTabId } : { windowId: chrome.windows.WINDOW_ID_CURRENT }
+      );
+      const stage = TrainerCapture.httpUrlOnly(explicitUrl) ? chrome.storage.local.set({
+        [TrainerCapture.pendingQuestionKey(requestedTabId)]: {
           autoIncludePage: true,
           url: explicitUrl,
-          title: String((message && message.title) || (sender && sender.tab && sender.tab.title) || ''),
+          title: String(message.title || sender?.tab?.title || ''),
           sourceKind: TrainerCapture.detectKind(explicitUrl),
           stagedAt: Date.now()
         }
-      });
+      }) : undefined;
+      await Promise.all([open, stage]);
+    } catch (error) {
+      return { ok: false, message: String(error?.message || error) };
     }
     const tab = requestedTabId !== null ? { id: requestedTabId } : await activeTab();
-    if (!tab || !Number.isInteger(tab.id)) {
-      return { ok: false, message: dict().captureNoUrl };
-    }
-    try {
-      if (!alreadyOpened) {
-        if (openPromise) {
-          await openPromise;
-        } else {
-          await chrome.sidePanel.open({ tabId: tab.id });
-        }
-      }
-      if (typeof chrome.sidePanel.setOptions === 'function') {
-        await chrome.sidePanel.setOptions({ tabId: tab.id, path: 'sidepanel/sidepanel.html', enabled: true });
-      }
-      await rememberSidePanelTab(tab.id);
-      return { ok: true };
-    } catch (error) {
-      return { ok: false, message: String((error && error.message) || error) };
-    }
+    if (Number.isInteger(tab?.id)) await rememberSidePanelTab(tab.id);
+    return { ok: true };
   },
   'trainer:set-panel-behavior': async (message) =>
     setPanelBehaviorOnActionClick(Boolean(message && message.openPanelOnActionClick)),
@@ -2339,14 +2384,18 @@ const MESSAGE_HANDLERS = {
       kind,
       title: message.title || '',
       captureMode: typeof message.captureMode === 'string' ? message.captureMode : undefined,
+      selection: typeof message.selection === 'string' ? message.selection : undefined,
+      bindFocusId: typeof message.bindFocusId === 'string' ? message.bindFocusId : undefined,
+      bindPlanId: typeof message.bindPlanId === 'string' ? message.bindPlanId : undefined,
+      bindPlanRevision: typeof message.bindPlanRevision === 'number' ? message.bindPlanRevision : undefined,
       download,
       targetDir: download ? String(message.targetDir || '') : ''
     });
   },
   'trainer:revoke': async () => revokePairing(),
   // The side panel takes the selection a context menu or shortcut staged.
-  'trainer:take-pending-question': async () => {
-    const question = await takePendingQuestion();
+  'trainer:take-pending-question': async (message) => {
+    const question = await takePendingQuestion(message && message.tabId);
     return { ok: true, question };
   },
   'trainer:open': async (message) => ({ ok: await openDeepLink(message.url) }),
@@ -2806,7 +2855,7 @@ async function toggleSidePanel(commandTab) {
     : '';
   if (selection) {
     await chrome.storage.local.set({
-      [TrainerCapture.STORAGE_KEYS.pendingQuestion]: {
+      [TrainerCapture.pendingQuestionKey(tab.id)]: {
         selection,
         url,
         title: String(tab.title || ''),

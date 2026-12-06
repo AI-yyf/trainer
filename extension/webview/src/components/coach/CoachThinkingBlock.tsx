@@ -1,4 +1,4 @@
-import { memo, useEffect, useRef, useState } from "react";
+import { memo, useEffect, useId, useRef, useState } from "react";
 
 import { formatTrailDuration } from "../../../../../shared/src/fileReference";
 import { THINKING_BLOCK_COPY } from "../../lib/i18n/segments/coachMessageBubbleCopy";
@@ -48,6 +48,7 @@ export const CoachThinkingBlock = memo(function CoachThinkingBlock({
   const previousTextLenRef = useRef(text.trim().length);
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const viewportPinnedRef = useRef(true);
+  const thinkingRegionId = useId();
 
   // Reset manual override whenever live thinking starts a new step (false -> true)
   // or settles (true -> false), so multi-step turns never trap Step 2+ reasoning
@@ -124,9 +125,13 @@ export const CoachThinkingBlock = memo(function CoachThinkingBlock({
         className="coach-thinking-block__toggle"
         data-testid="coach-thinking-toggle"
         aria-expanded={isOpen}
-        aria-label={isOpen ? copy.collapse : copy.expand}
+        aria-controls={thinkingRegionId}
         onClick={() => setManualOpen((current) => !(current !== null ? current : isOpen))}
       >
+        {/* The action leads the name, and the visible summary stays in it: an
+            aria-label that replaced the summary would hide how long the
+            reasoning took and whether it is still running. */}
+        <span className="sr-only">{isOpen ? copy.collapse : copy.expand}: </span>
         <span className="coach-thinking-block__indicator" aria-hidden="true">
           {liveThinking ? (
             <span className="coach-thinking-block__pulse" />
@@ -161,7 +166,7 @@ export const CoachThinkingBlock = memo(function CoachThinkingBlock({
         </svg>
       </button>
 
-      <div className="coach-thinking-block__collapse" aria-hidden={!isOpen}>
+      <div className="coach-thinking-block__collapse" id={thinkingRegionId} aria-hidden={!isOpen}>
         <div className="coach-thinking-block__collapse-inner">
           <div
             ref={viewportRef}

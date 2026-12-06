@@ -1,6 +1,8 @@
 import type { CommandContext } from '../core/commandContext';
 import type { CommandExecutionResult } from '../core/types';
 import { getRuntimeWorkspaceId } from './workspaceContext';
+import { hostCommandCopy, resolveHostCommandLanguage } from './hostCommandCopy';
+import { sidecarStatusMessage } from '../core/sidecarStatusCopy';
 
 /**
  * Internal bridge command for the Resources project-details graph panel.
@@ -48,14 +50,14 @@ export async function projectStructureCommand(
   const requestId = readStringField(payload, 'requestId');
   const resourceId = readStringField(payload, 'resourceId');
   if (!resourceId) {
-    const message = 'A resource id is required.';
+    const message = hostCommandCopy(resolveHostCommandLanguage(context), 'resourceIdRequired');
     await answerProjectStructure(context, requestId, false, message);
     return { ok: false, message };
   }
   try {
     const status = await context.sidecarManager.ensureRunning();
     if (status.lifecycle !== 'ready' || !status.port) {
-      throw new Error(status.detail ?? 'Sidecar is unavailable.');
+      throw new Error(sidecarStatusMessage(status, resolveHostCommandLanguage(context)) ?? 'Sidecar is unavailable.');
     }
     const workspaceId = getRuntimeWorkspaceId(context);
     const query = new URLSearchParams({ workspace_id: workspaceId, resource_id: resourceId });

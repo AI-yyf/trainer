@@ -10,6 +10,7 @@ import { ActionButton } from "../../common/ActionButton";
 import { ReloadIcon } from "../../icons/inline";
 import { SettingsSkillsIcon } from "../../icons/navigation/settingsNav";
 import { IdentityAndMemoryPanel } from "../IdentityAndMemoryPanel";
+import { AnswerStyleRadioGroup } from "./AnswerStyleRadioGroup";
 import {
   formatBrowserCookieStatusSummary,
   settingsPhrase
@@ -41,44 +42,25 @@ export function TeachingSettingsSection({ controller }: { controller: CoachSetti
             {coachSettingsAutosaveNode}
           </header>
           <div className="settings-sheet__minor-body settings-sheet__defaults-body">
-              <div
-                className="settings-answer-style"
-                role="radiogroup"
-                aria-label={settingsGlobalCopy.settingsAnswerStyle}
-                data-settings-answer-style={answerStyle}
-              >
-                <span className="eyebrow">{settingsGlobalCopy.settingsAnswerStyle}</span>
-                <div className="settings-answer-style__options">
-                  {([
-                    { value: "simple", label: settingsGlobalCopy.answerStyleSimple },
-                    { value: "balanced", label: settingsGlobalCopy.answerStyleBalanced },
-                    { value: "deep", label: settingsGlobalCopy.answerStyleDeep },
-                    { value: "custom", label: settingsGlobalCopy.answerStyleCustom },
-                  ] as const).map((option) => (
-                    <button
-                      key={option.value}
-                      type="button"
-                      role="radio"
-                      aria-checked={answerStyle === option.value}
-                      className={`toolbar-button settings-sheet__choice-pill settings-answer-style__option${
-                        answerStyle === option.value ? " is-active" : ""
-                      }`}
-                      onClick={() => selectAnswerStyle(option.value)}
-                    >
-                      <span>{option.label}</span>
-                    </button>
-                  ))}
-                </div>
-                <p className="settings-sheet__note settings-sheet__note--compact">
-                  {settingsGlobalCopy.settingsAnswerStyleHint}
-                </p>
-              </div>
+              <AnswerStyleRadioGroup
+                label={settingsGlobalCopy.settingsAnswerStyle}
+                hint={settingsGlobalCopy.settingsAnswerStyleHint}
+                value={answerStyle}
+                options={[
+                  { value: "simple", label: settingsGlobalCopy.answerStyleSimple },
+                  { value: "balanced", label: settingsGlobalCopy.answerStyleBalanced },
+                  { value: "deep", label: settingsGlobalCopy.answerStyleDeep },
+                  { value: "custom", label: settingsGlobalCopy.answerStyleCustom },
+                ]}
+                onSelect={selectAnswerStyle}
+              />
 
               <div className="settings-grid settings-grid--compact settings-grid--tight">
                 <div className="settings-row">
                   <span className="eyebrow">{copy.answerMode}</span>
                   <ChoiceList
                     active={answerMode}
+                    label={copy.answerMode}
                     items={[
                       { label: copy.auto, value: "auto" },
                       { label: copy.coachFirst, value: "coach-first" },
@@ -92,6 +74,7 @@ export function TeachingSettingsSection({ controller }: { controller: CoachSetti
                   <span className="eyebrow">{copy.teachingStyle}</span>
                   <ChoiceList
                     active={teachingStyle}
+                    label={copy.teachingStyle}
                     items={teachingStyleItems}
                     onChange={onTeachingStyleChange}
                   />
@@ -171,6 +154,7 @@ export function PreferencesSettingsSection({
                   <span className="eyebrow">{copy.language}</span>
                   <ChoiceList
                     active={language}
+                    label={copy.language}
                     items={SUPPORTED_LANGUAGES.map((value) => ({
                       label: LANGUAGE_LABELS[value],
                       value,
@@ -186,6 +170,7 @@ export function PreferencesSettingsSection({
                   <span className="eyebrow">{copy.theme}</span>
                   <ChoiceList
                     active={themePreference}
+                    label={copy.theme}
                     items={[
                       { label: copy.system, value: "system" },
                       { label: copy.light, value: "light" },
@@ -198,6 +183,7 @@ export function PreferencesSettingsSection({
                   <span className="eyebrow">{surfaceAlignmentCopy.label}</span>
                   <ChoiceList
                     active={learningSurfaceAlignment}
+                    label={surfaceAlignmentCopy.label}
                     items={[
                       { label: surfaceAlignmentCopy.left, value: "left" },
                       { label: surfaceAlignmentCopy.right, value: "right" },
@@ -273,6 +259,7 @@ export function PreferencesSettingsSection({
                   <span className="eyebrow">{copy.memoryScope}</span>
                   <ChoiceList
                     active={memoryScope}
+                    label={copy.memoryScope}
                     items={[
                       { label: copy.memoryScopeProject, value: "project" },
                       { label: copy.memoryScopePersonal, value: "personal" },
@@ -285,6 +272,7 @@ export function PreferencesSettingsSection({
                   <span className="eyebrow">{copy.workingSet}</span>
                   <ChoiceList
                     active={workingSetMode}
+                    label={copy.workingSet}
                     items={[
                       { label: copy.workingSetFocused, value: "focused" },
                       { label: copy.workingSetBalanced, value: "balanced" },
@@ -304,7 +292,7 @@ export function PreferencesSettingsSection({
                   <span className="settings-sheet__remembered-preview">{remembersSummary}</span>
                 ) : null}
               </div>
-              <div className="settings-sheet__simple-list" aria-label={settingsPhrase(language, "trainerRemembers")}>
+              <div className="settings-sheet__simple-list" role="list" aria-label={settingsPhrase(language, "trainerRemembers")}>
                 {rememberedRows.map((row) => (
                   <SimpleInfoRow key={row.label} label={row.label} value={row.value} />
                 ))}
@@ -368,6 +356,7 @@ export function PreferencesSettingsSection({
                       <span>{copy.reviewRhythmPace}</span>
                       <ChoiceList
                         active={reviewCadence}
+                        label={copy.reviewRhythmPace}
                         items={reviewCadenceItems}
                         onChange={(value) => onCoachDefaultsChange?.({ reviewCadence: value })}
                       />
@@ -376,6 +365,7 @@ export function PreferencesSettingsSection({
                       <span>{copy.reviewRhythmReminder}</span>
                       <ChoiceList
                         active={reviewReminderMode}
+                        label={copy.reviewRhythmReminder}
                         items={reviewReminderItems}
                         onChange={(value) => onCoachDefaultsChange?.({ reviewReminderMode: value })}
                       />

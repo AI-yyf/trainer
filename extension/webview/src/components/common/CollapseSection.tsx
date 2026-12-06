@@ -26,6 +26,20 @@ interface CollapseSectionProps {
   persistenceKey?: string;
   /** Right-aligned header slot (e.g. a primary action). Stays outside the toggle. */
   actions?: React.ReactNode;
+  /**
+   * Tab order of the header toggle. Left unset, the toggle is an ordinary tab
+   * stop. A tree passes 0 for its active node and -1 for the rest, so the whole
+   * tree stays one tab stop and the arrow keys do the walking.
+   */
+  headerTabIndex?: number;
+  /**
+   * Render the header as static content instead of a toggle. A title that
+   * carries its own controls — an inline rename form — cannot live inside a
+   * `<button>`: interactive content in a button is invalid HTML, the browser
+   * re-parents it, and assistive technology reads the field as button content.
+   * While this is true the header is a plain div with no toggle semantics.
+   */
+  headerStatic?: boolean;
   children: React.ReactNode;
 }
 
@@ -65,6 +79,8 @@ export function CollapseSection(props: CollapseSectionProps): JSX.Element {
     onToggle,
     persistenceKey = '',
     actions,
+    headerTabIndex,
+    headerStatic = false,
     children,
   } = props;
   const isControlled = typeof open === 'boolean';
@@ -93,18 +109,28 @@ export function CollapseSection(props: CollapseSectionProps): JSX.Element {
   return (
     <section className={`collapse-section ${levelClass} ${isOpen ? 'is-open' : ''}`}>
       <div className="collapse-section__header-row">
-        <button
-          type="button"
-          className="collapse-section__header"
-          aria-expanded={isOpen}
-          aria-controls={bodyId}
-          onClick={() => setOpen(!isOpen)}
-        >
-          <ChevronRightIcon className="collapse-section__chevron" size={12} aria-hidden="true" />
-          <span className="collapse-section__title">{title}</span>
-          {badge ? <span className="collapse-section__badge">{badge}</span> : null}
-          {subtitle ? <span className="collapse-section__subtitle">{subtitle}</span> : null}
-        </button>
+        {headerStatic ? (
+          <div className="collapse-section__header collapse-section__header--static">
+            <ChevronRightIcon className="collapse-section__chevron" size={12} aria-hidden="true" />
+            <span className="collapse-section__title">{title}</span>
+            {badge ? <span className="collapse-section__badge">{badge}</span> : null}
+            {subtitle ? <span className="collapse-section__subtitle">{subtitle}</span> : null}
+          </div>
+        ) : (
+          <button
+            type="button"
+            className="collapse-section__header"
+            aria-expanded={isOpen}
+            aria-controls={bodyId}
+            tabIndex={headerTabIndex}
+            onClick={() => setOpen(!isOpen)}
+          >
+            <ChevronRightIcon className="collapse-section__chevron" size={12} aria-hidden="true" />
+            <span className="collapse-section__title">{title}</span>
+            {badge ? <span className="collapse-section__badge">{badge}</span> : null}
+            {subtitle ? <span className="collapse-section__subtitle">{subtitle}</span> : null}
+          </button>
+        )}
         {actions ? (
           <span
             className="collapse-section__actions"

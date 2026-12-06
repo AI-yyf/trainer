@@ -1082,8 +1082,11 @@ export function createWorkbenchSubmitHandler(ctx: WorkbenchCtxAfterE7) {
           planBinding: { planId, stageId, step, revision: currentPlan.revision },
           filePractice: shouldAttachCurrentFile(instruction),
         }) : undefined;
-      if (result?.outcome !== "ready" && inOriginalScope("plan")) {
-        setOperationMessage({ tone: "info", message: unifiedComposerCopy[layout.composerLanguage].linkedPracticeFailed }, "plan");
+      if (result?.outcome !== "ready" && inOriginalScope(activeView)) {
+        // The learner stays in the conversation while the card is minted, and a
+        // plan-surface notice renders only inside the drawer — which is closed.
+        // Say it where the learner actually is.
+        setOperationMessage({ tone: "info", message: unifiedComposerCopy[layout.composerLanguage].linkedPracticeFailed }, "global");
       }
     };
     const saveCapturedSource = browserComposerSource && !hasImageAttachments &&
@@ -1141,7 +1144,12 @@ export function createWorkbenchSubmitHandler(ctx: WorkbenchCtxAfterE7) {
         useWorkbenchState.getState().writeComposerResourceRefs(scope, [resourceId]);
         useWorkbenchState.getState().clearComposerBrowserSource(composerDraftScope, browserComposerSource.id);
         clearSubmission();
-        setActiveView(target);
+        // A practice is coming: the minted card is a candidate the learner has
+        // to see and act on in the conversation. Switching to the legacy plan
+        // route would open the modal learning drawer over that very card, and
+        // this step completes asynchronously — long after the learner started
+        // reading the reply.
+        setActiveView(practiceAfterLink && stage ? "coach" : target);
         if (practiceAfterLink && stage) {
           await startLinkedPractice({ ...outcome, resourceId }, stage.id, data.plan.id);
         } else if (wantsPractice) {
@@ -1213,7 +1221,9 @@ export function createWorkbenchSubmitHandler(ctx: WorkbenchCtxAfterE7) {
         if (!inOriginalScope(activeView)) return;
         clearSubmission();
         useWorkbenchState.getState().writeComposerResourceRefs(composerDockDraftScope("plan", composerSessionKey), targets.map((resource) => resource.id));
-        setActiveView("plan");
+        // Same rule as the browser-capture lane: a card is about to be minted
+        // into this conversation, so the modal drawer must not open over it.
+        setActiveView(practiceAfterLink ? "coach" : "plan");
         if (practiceAfterLink) {
           const source = sources[0];
           await startLinkedPractice({ resourceId: source.resource_id, versionId: source.version_id,

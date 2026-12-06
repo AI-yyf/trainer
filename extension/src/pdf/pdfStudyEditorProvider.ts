@@ -7,6 +7,7 @@ import { COMMAND_IDS } from '../core/constants';
 import { SidecarHttpError } from '../core/httpClient';
 import { normalizeFsPath } from '../core/workspaceRoots';
 import { hostCommandCopy, resolveHostCommandLanguage } from '../commands/hostCommandCopy';
+import { sidecarStatusMessage } from '../core/sidecarStatusCopy';
 import { getRuntimeWorkspaceId } from '../commands/workspaceContext';
 
 export const PDF_STUDY_VIEW_TYPE = 'trainer.pdfViewer';
@@ -225,7 +226,7 @@ export class PdfStudyEditorProvider implements vscode.CustomReadonlyEditorProvid
           type: 'pdf/error',
           payload: {
             code: 'sidecar_unavailable',
-            message: status.detail || hostCommandCopy(lang, 'pdfViewerErrorSidecar'),
+            message: sidecarStatusMessage(status, lang) || hostCommandCopy(lang, 'pdfViewerErrorSidecar'),
             canImport: false,
           },
         });

@@ -477,41 +477,24 @@ if (elements.close) {
   elements.close.addEventListener('click', () => window.close());
 }
 
-elements.openTrainer.addEventListener('click', () => {
-  // Opens the full conversation side panel synchronously on the user click tick
-  // so MV3 never drops transient user activation.
-  let openPromise = null;
-  if (
-    Number.isInteger(currentTab.id) &&
-    typeof chrome !== 'undefined' &&
-    chrome.sidePanel &&
-    typeof chrome.sidePanel.open === 'function'
-  ) {
-    try {
-      openPromise = chrome.sidePanel.open({ tabId: currentTab.id });
-    } catch (_error) {
-      openPromise = null;
+elements.openTrainer.addEventListener('click', async () => {
+  // tabs.query may still be pending on the first click. The manifest declares
+  // a global panel, so the popup can open its own window immediately.
+  const tabId = currentTab.id;
+  try {
+    if (typeof chrome.sidePanel?.open === 'function') {
+      const target = Number.isInteger(tabId) ? { tabId } : { windowId: chrome.windows.WINDOW_ID_CURRENT };
+      await chrome.sidePanel.open(target);
+      void send({ type: 'trainer:open-ask-panel', tabId, alreadyOpened: true });
+    } else {
+      const result = await send({ type: 'trainer:open-ask-panel', tabId });
+      if (!result?.ok) throw new Error(result?.message || 'Side panel unavailable');
     }
+    window.close();
+  } catch (error) {
+    console.warn('Trainer side panel could not open:', error);
+    setFeedback(elements.captureResult, t('openPanelFailed'), 'error');
   }
-  void (async () => {
-    let alreadyOpened = false;
-    if (openPromise) {
-      try {
-        await openPromise;
-        alreadyOpened = true;
-      } catch (_error) {
-        alreadyOpened = false;
-      }
-    }
-    const result = await send({
-      type: 'trainer:open-ask-panel',
-      tabId: currentTab.id,
-      alreadyOpened
-    });
-    if (result && result.ok === false) {
-      setFeedback(elements.captureResult, result.message || '', 'error');
-    }
-  })();
 });
 
 if (elements.panelActionToggle) {

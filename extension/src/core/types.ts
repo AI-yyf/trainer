@@ -1,4 +1,4 @@
-import type { AffectState, BootstrapData, CapabilityFlags, CoachAnswerMode, CoachDefaults, CoachingAdaptationProfile, CoachingState, CoachMemoryScope, CoachTurnSummary, ComposerLanguage, ConversationArtifact, ConversationMessage, EvaluationCheck, EvaluationReport, EvidenceItem, FirstLookSummary, GlobalPlan, GlobalPlanProjectLink, GlobalUserProfile, GoalActivity, GoalSession, ImplementationGuide, LatestTokenUsage, LearnerState, LearningPlan, LiveContext, ManagedDataFolder, MemorySnapshot, NextStepHint, PersonalMemoryItem, PersonalMemoryKind, PersonalMemoryProvenance, PersonalMemorySearchHit, PersonalMemoryStatus, PlanChangeCandidate, PlanRuntimeStatus, PlanStage, PrincipleNote, ProjectAdaptationGuide, ProjectIdea, ProjectProfileOverride, ProjectSourceSuggestion, ProviderCapabilityEvidence, ProviderCapabilityVerificationState, ProviderConfig, ProviderConfigView, ProviderCredentialMode, ProviderLastTestResult, ProviderModelTokenLimit, ProviderProtocol, ProviderRequestDefaults, ProviderSummary, ProviderTaskBinding, RelationshipMaturityTier, RemoteWorkspaceType, ResearchCitationPin, ResourceCaptureReceipt, ResourceDetailRecord, ResourceRecord, ResourceSearchMode, ResourceTrainingHandoffResult, ResourceVersionCheckResult, ReviewCadence, ReviewQueueItem, ReviewReminderMode, SandboxPreview, SandboxState, StageMaterialItem, SubPlan, SuggestedAction, TaskSpec, TeachingDecision, TeachingStyle, TheoryDrillQuestion, ToneDecision, TopicThreadState, TrainerCustomSkill, TrainerProjectListEntry, TrainerProjectsList, TrainerStreamingState, TrainerWorkspaceAdmission, TrainerWorkspaceReconciliation, TrainingCardType, TrainingLearningFamily, TurnMemoryUpdate, UserIdentityFileInfo, UserIdentityFilesSnapshot, UserProfile, UserRelationshipMaturity, WorkingSetMode, WorkspaceAuthority, WorkspaceMemoryToggles, WorkspaceUnderstandingSnapshot } from '../../../shared/src/models';
+import type { AffectState, BootstrapData, CapabilityFlags, CoachAnswerMode, CoachDefaults, CoachingAdaptationProfile, CoachingState, CoachMemoryScope, CoachTurnSummary, ComposerLanguage, ConversationArtifact, ConversationMessage, EvaluationCheck, EvaluationReport, EvidenceItem, FirstLookSummary, GlobalPlan, GlobalPlanProjectLink, GlobalUserProfile, GoalActivity, GoalSession, ImplementationGuide, LatestTokenUsage, LearnerState, LearningPlan, LiveContext, ManagedDataFolder, MemorySnapshot, NextStepHint, PersonalMemoryItem, PersonalMemoryKind, PersonalMemoryProvenance, PersonalMemorySearchHit, PersonalMemoryStatus, PlanRuntimeStatus, PlanStage, PrincipleNote, ProjectAdaptationGuide, ProjectIdea, ProjectProfileOverride, ProjectSourceSuggestion, ProviderCapabilityEvidence, ProviderCapabilityVerificationState, ProviderConfig, ProviderConfigView, ProviderCredentialMode, ProviderLastTestResult, ProviderModelTokenLimit, ProviderProtocol, ProviderRequestDefaults, ProviderSummary, ProviderTaskBinding, RelationshipMaturityTier, RemoteWorkspaceType, ResearchCitationPin, ResourceCaptureReceipt, ResourceDetailRecord, ResourceRecord, ResourceSearchMode, ResourceTrainingHandoffResult, ResourceVersionCheckResult, ReviewCadence, ReviewQueueItem, ReviewReminderMode, SandboxPreview, SandboxState, StageMaterialItem, SubPlan, SuggestedAction, TaskSpec, TeachingDecision, TeachingStyle, TheoryDrillQuestion, ToneDecision, TopicThreadState, TrainerCustomSkill, TrainerProjectListEntry, TrainerProjectsList, TrainerStreamingState, TrainerWorkspaceAdmission, TrainerWorkspaceReconciliation, TrainingCardType, TrainingLearningFamily, TurnMemoryUpdate, UserIdentityFileInfo, UserIdentityFilesSnapshot, UserProfile, UserRelationshipMaturity, WorkingSetMode, WorkspaceAuthority, WorkspaceMemoryToggles, WorkspaceUnderstandingSnapshot } from '../../../shared/src/models';
 import type {
   TrainerOperationCode,
   TrainerResourceOperationKind,
@@ -11,8 +11,9 @@ import type {
   WebviewSyncEnvelope,
   WebviewSyncStatus,
 } from '../../../shared/src/webviewSync';
+import type { CompanionInstallState } from '../../../shared/src/companionInstallState';
 
-export type { AffectState, BootstrapData, CapabilityFlags, CoachDefaults, CoachingAdaptationProfile, CoachingState, CoachMemoryScope, CoachTurnSummary, ComposerLanguage, EvaluationCheck, EvaluationReport, EvidenceItem, FirstLookSummary, GlobalPlan, GlobalPlanProjectLink, GlobalUserProfile, GoalActivity, GoalSession, ImplementationGuide, LatestTokenUsage, LearnerState, LearningPlan, MemorySnapshot, PersonalMemoryItem, PersonalMemoryKind, PersonalMemoryProvenance, PersonalMemorySearchHit, PersonalMemoryStatus, PlanChangeCandidate, PlanStage, PrincipleNote, ProjectAdaptationGuide, ProjectIdea, ProjectProfileOverride, ProjectSourceSuggestion, ProviderCapabilityEvidence, ProviderCapabilityVerificationState, ProviderConfig, ProviderConfigView, ProviderCredentialMode, ProviderLastTestResult, ProviderModelTokenLimit, ProviderProtocol, ProviderRequestDefaults, ProviderSummary, ProviderTaskBinding, RelationshipMaturityTier, ResourceRecord, ResourceTrainingHandoffResult, ResourceVersionCheckResult, ReviewCadence, ReviewQueueItem, ReviewReminderMode, SandboxPreview, SandboxState, StageMaterialItem, SubPlan, SuggestedAction, TaskSpec, TeachingDecision, TheoryDrillQuestion, ToneDecision, TopicThreadState, TrainingCardType, TrainingLearningFamily, TurnMemoryUpdate, UserIdentityFileInfo, UserIdentityFilesSnapshot, UserProfile, UserRelationshipMaturity, WorkingSetMode, WorkspaceAuthority, WorkspaceMemoryToggles, WorkspaceUnderstandingSnapshot };
+export type { AffectState, BootstrapData, CapabilityFlags, CoachDefaults, CoachingAdaptationProfile, CoachingState, CoachMemoryScope, CoachTurnSummary, ComposerLanguage, EvaluationCheck, EvaluationReport, EvidenceItem, FirstLookSummary, GlobalPlan, GlobalPlanProjectLink, GlobalUserProfile, GoalActivity, GoalSession, ImplementationGuide, LatestTokenUsage, LearnerState, LearningPlan, MemorySnapshot, PersonalMemoryItem, PersonalMemoryKind, PersonalMemoryProvenance, PersonalMemorySearchHit, PersonalMemoryStatus, PlanStage, PrincipleNote, ProjectAdaptationGuide, ProjectIdea, ProjectProfileOverride, ProjectSourceSuggestion, ProviderCapabilityEvidence, ProviderCapabilityVerificationState, ProviderConfig, ProviderConfigView, ProviderCredentialMode, ProviderLastTestResult, ProviderModelTokenLimit, ProviderProtocol, ProviderRequestDefaults, ProviderSummary, ProviderTaskBinding, RelationshipMaturityTier, ResourceRecord, ResourceTrainingHandoffResult, ResourceVersionCheckResult, ReviewCadence, ReviewQueueItem, ReviewReminderMode, SandboxPreview, SandboxState, StageMaterialItem, SubPlan, SuggestedAction, TaskSpec, TeachingDecision, TheoryDrillQuestion, ToneDecision, TopicThreadState, TrainingCardType, TrainingLearningFamily, TurnMemoryUpdate, UserIdentityFileInfo, UserIdentityFilesSnapshot, UserProfile, UserRelationshipMaturity, WorkingSetMode, WorkspaceAuthority, WorkspaceMemoryToggles, WorkspaceUnderstandingSnapshot };
 
 // Legacy host `*View` aliases preserved for internal extension callers & existing tests.
 export type LiveContextView = LiveContext;
@@ -87,12 +88,38 @@ type SidecarLifecycle =
   | 'unavailable'
   | 'error';
 
+/**
+ * Machine-readable reason behind a {@link SidecarStatus}. Learners never see the
+ * code itself; it selects the localized sentence in `sidecarStatusCopy.ts`.
+ */
+export type SidecarDetailCode =
+  | 'notStarted'
+  | 'healthProbeMissed'
+  | 'notRunning'
+  | 'stopTimedOut'
+  | 'stopped'
+  | 'launchUnavailable'
+  | 'launchRuntimeMissing'
+  | 'startFailed'
+  | 'waitingForHealth'
+  | 'stopFailedAfterInterrupt'
+  | 'startFailedDirtyStop'
+  | 'exited'
+  | 'ready';
+
 export interface SidecarStatus {
   lifecycle: SidecarLifecycle;
   host: string;
   port?: number;
   pid?: number;
+  /**
+   * Raw technical text only (process errors, stderr tails, exit code/signal).
+   * Never display prose: the learner-facing sentence comes from `detailCode`
+   * via `sidecarStatusMessage`.
+   */
   detail?: string;
+  /** Selects the localized learner-facing sentence; absent means legacy statuses. */
+  detailCode?: SidecarDetailCode;
   commandLine?: string;
   canStart: boolean;
   lastHealthcheckAt?: string;
@@ -151,7 +178,6 @@ export interface CommandExecutionResult<T = unknown> {
   curated?: boolean;
   currentRevision?: string;
   gateKind?: 'no_live' | 'leftover';
-  learningFeedbackRequestId?: string;
   surfaced?: boolean;
   data?: T;
   providerTest?: ProviderTestOutcomeSummary;
@@ -283,9 +309,7 @@ type TrainerWebviewMessageBody =
   | { type: 'ui/openInVsCode'; payload?: { target?: string } }
   | { type: 'plan/generate' }
   | { type: 'plan/freeze'; payload: { frozen: boolean } }
-  | { type: 'task/specify'; payload: { text?: string } }
   | { type: 'task/next' }
-  | { type: 'task/evaluateCurrentFile'; payload: { taskId?: string } }
   | {
       type: 'resource/upload';
       payload?: {
@@ -314,6 +338,7 @@ interface StreamReasoningPayload {
   messageId?: string;
   delta: string;
   durationMs?: number;
+  reset?: boolean;
 }
 
 interface StreamCompletePayload {
@@ -470,6 +495,38 @@ interface DebugVisibleWorkbenchFacts {
   resources?: DebugVisibleResourcesFacts;
 }
 
+/** Session row in the coach history list; snake_case as the sidecar sends it. */
+export interface CoachSessionSummary {
+  session_id: string;
+  title?: string;
+  summary: string;
+  message_count: number;
+  updated_at?: string | null;
+  is_active?: boolean;
+  latest_user_message?: string;
+  latest_assistant_message?: string;
+  /** A branch names the conversation and the message its side question was asked from. */
+  parent_session_id?: string;
+  branch_anchor_message_id?: string | null;
+}
+
+/** One Markdown-only library migration step: preview first, then one confirmation. */
+export interface MarkdownOnlyMigrationSummary {
+  status: 'preview' | 'confirmation_required' | 'complete' | 'partial';
+  workspace_id?: string;
+  dry_run?: boolean;
+  resources?: number;
+  originals_to_delete?: number;
+  records_to_mark?: number;
+  convertible?: number;
+  /** Originals kept because no canonical Markdown stands behind them. */
+  originals_kept?: number;
+  kept_originals?: string[];
+  manifest?: Array<Record<string, unknown>>;
+  manifest_path?: string;
+  failures?: Array<Record<string, unknown>>;
+}
+
 export type HostMessage = HostMessageBody & { scope?: WebviewSyncCursor; operation?: WebviewOperationIdentity; operationPhase?: WebviewOperationPhase };
 type HostMessageBody =
   | { type: 'operation/lifecycle'; payload: { identity: WebviewOperationIdentity; phase: WebviewOperationPhase } }
@@ -488,7 +545,6 @@ type HostMessageBody =
         currentRevision?: string;
         gateKind?: 'no_live' | 'leftover';
         resourceOperation?: { kind: TrainerResourceOperationKind; requestId: string };
-        learningFeedbackRequestId?: string;
         phase?: string;
         surface?: 'global' | 'stream';
         providerTest?: ProviderTestOutcomeSummary;
@@ -499,8 +555,6 @@ type HostMessageBody =
   | { type: 'training/resourceHandoff'; payload: ResourceTrainingHandoffResult }
   | { type: 'training/persistenceAck'; payload: TrainingPersistenceAck }
   | { type: 'ui/restoreView'; payload: RestoreViewPayload }
-  | { type: 'ui/openInVsCode'; payload?: { target?: string } }
-  | { type: 'ui/pageContext'; payload: { selection?: string; title?: string; url?: string } }
   | { type: 'ui/openReviewQueue' }
   | { type: 'ui/sessionForked'; payload: { sessionId: string; parentSessionId: string; anchorMessageId?: string } }
   | { type: 'stream/steerRejected'; payload: { text: string; reason?: string } }
@@ -513,7 +567,7 @@ type HostMessageBody =
   | { type: 'stream/reasoning'; payload: StreamReasoningPayload }
   | { type: 'stream/complete'; payload: StreamCompletePayload }
   | { type: 'stream/error'; payload: StreamErrorPayload }
-  | { type: 'stream/cancelled'; payload: { messageId?: string } }
+  | { type: 'stream/cancelled'; payload: { messageId?: string; partialContent?: string } }
   | { type: 'stream/tool_call'; payload: StreamAgentToolCallPayload }
   | { type: 'stream/tool_result'; payload: StreamAgentToolResultPayload }
   | { type: 'stream/step'; payload: StreamAgentStepPayload }
@@ -523,9 +577,33 @@ type HostMessageBody =
         messageId: string;
         kind?: 'think' | 'reason' | 'retrieve' | 'download' | 'organize' | 'cards' | 'finalize';
         toolName?: string;
+        agentic?: boolean;
       };
     }
   | {
       type: 'resourceOrganization/pending';
       payload: { pending: boolean; operationCount?: number };
-    };
+    }
+  | { type: 'insights/localUsageResult'; payload: { requestId: string; ok: boolean; insights?: unknown; message?: string } }
+  | { type: 'browserCapture/statusResult'; payload: { prepared: boolean; paired: boolean; capturedCount: number | null; version?: string } }
+  | { type: 'provider/speedTest'; payload: { results: unknown[] } }
+  | { type: 'session/list'; payload: { ok: boolean; sessions: CoachSessionSummary[]; message?: string } }
+  | { type: 'ui/openResource'; resourceId: string }
+  | { type: 'ui/coachDraftPrefill'; text: string; draftId?: string; workspaceId?: string; source?: { url: string; title: string; selection: string } }
+  | { type: 'library/folders'; payload: { operationId?: string; ok: boolean; folders?: unknown; message?: string } }
+  | { type: 'library/migration'; payload: { operationId?: string; ok: boolean; message?: string; summary?: MarkdownOnlyMigrationSummary } }
+  | { type: 'resource/projectStructure'; payload: { requestId: string; ok: boolean; message?: string; structure?: unknown } }
+  | { type: 'remoteVerification/started'; payload: { sessionId: string; cardId?: string; spec: { executable: string; args: string[] } } }
+  | { type: 'remoteVerification/stream'; payload: { sessionId: string; cardId?: string; stream: 'stdout' | 'stderr'; text: string } }
+  | {
+      type: 'remoteVerification/finished';
+      payload: {
+        sessionId: string;
+        cardId?: string;
+        state: 'completed' | 'cancelled' | 'timed_out' | 'spawn_failed' | 'connection_lost';
+        exitCode: number | null;
+        passed?: boolean;
+        summary: string;
+      };
+    }
+  | { type: 'remoteCompanion/state'; payload: { state: CompanionInstallState; remoteName?: string } };

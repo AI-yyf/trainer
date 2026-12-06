@@ -1,8 +1,7 @@
 import {
   useCallback,
   useEffect,
-  useMemo,
-  useRef
+  useMemo
 } from "react";
 
 import { trainerCommands } from "../../../../shared/src/commands";
@@ -55,6 +54,7 @@ import { resolveTurnNextStepRequiresConfirmation } from "../lib/nextStepConfirma
 import {
   postMessage
 } from "../lib/vscode";
+import { lastTranscriptAssistant, useWorkbenchState } from "./useWorkbenchState";
 import { type PlanComposerMode } from "./composerHooks";
 
 // ContextMenu type imported from useMenuState
@@ -151,32 +151,15 @@ export function useWorkbenchRuntimeDerivedState(ctx: WorkbenchCtxAfterE2) {
     () => liveConversation.map((message) => localizeConversationMessage(message, t, layout.composerLanguage)),
     [layout.composerLanguage, liveConversation, t],
   );
-  // Conversation length when the current stream started. The completion patch
-  // merges the finished turn into the conversation while the streaming UI is
-  // still up; entries past this base are represented by the optimistic echo
-  // and the live streaming slot so nothing remounts at completion.
-  const streamBaseLengthRef = useRef<number | null>(null);
-  if (streaming.isStreaming) {
-    if (streamBaseLengthRef.current === null) {
-      streamBaseLengthRef.current = data.conversation.length;
-    }
-  } else {
-    streamBaseLengthRef.current = null;
-  }
+  const previousAssistantId = useWorkbenchState((state) => state.streaming.previousAssistantId);
   const coachRenderConversation = useMemo(() => {
     let list = localizedConversation;
-    if (
-      streaming.isStreaming &&
-      streamBaseLengthRef.current !== null &&
-      list.length > streamBaseLengthRef.current
-    ) {
-      // Hide only the duplicate assistant reply that the live streaming slot
-      // already renders. The user's just-sent turn must stay visible even when
-      // it lands in the snapshot after the stream began.
-      list = list.filter(
-        (message, index) =>
-          index < (streamBaseLengthRef.current ?? 0) || message.role === "user",
-      );
+    // The host can commit its assistant row while the live slot still owns
+    // this turn. The anchor is captured at stream start, even if React batches
+    // that event and the transcript update into one render.
+    if (streaming.isStreaming && previousAssistantId !== undefined) {
+      const last = lastTranscriptAssistant(list);
+      if (last && last.id !== previousAssistantId) list = list.filter((message) => message !== last);
     }
     // Learning replies are no longer a separate lane: every turn belongs to
     // the one conversation. sourceView remains provenance, not a filter.
@@ -206,7 +189,7 @@ export function useWorkbenchRuntimeDerivedState(ctx: WorkbenchCtxAfterE2) {
         timestamp: "",
       }));
     return pendingMessages.length > 0 ? [...list, ...pendingMessages] : list;
-  }, [liveConversation, localizedConversation, optimisticTurns, streaming.isStreaming, t]);
+  }, [liveConversation, localizedConversation, optimisticTurns, previousAssistantId, streaming.isStreaming, t]);
   const liveCoachTaskChrome = preferRecoveredCoachTaskChrome({
     recovered: recoveredRuntime,
     runtimeCurrentStep: planRuntimeStatus?.currentStep ?? runtimeCurrentThread?.currentStep,
@@ -907,7 +890,17 @@ export function useWorkbenchRuntimeDerivedState(ctx: WorkbenchCtxAfterE2) {
         return;
       }
       if (action === "retry_index") {
-        void requestResourceIndex();
+        // `requestResourceIndex` rejects on a host error status, on the 45 s
+        // timeout and on unmount. This button exists exactly when indexing is
+        // already broken, so the rejection is the expected outcome of a retry
+        // that did not work — it must reach the learner, not the global
+        // `unhandledrejection` handler that asks for a full bootstrap recovery.
+        void requestResourceIndex().catch(() => {
+          setOperationMessage({
+            tone: "error",
+            message: appUiCopy(layout.composerLanguage, "资料索引没有完成，请稍后重试。"),
+          }, "resources");
+        });
         return;
       }
       if (action === "open_resource") {
@@ -933,10 +926,12 @@ export function useWorkbenchRuntimeDerivedState(ctx: WorkbenchCtxAfterE2) {
     [
       data.resources,
       isBrowserPreview,
+      layout.composerLanguage,
       postMessage,
       requestResourceIndex,
       resourceConversationContextIds,
       setActiveView,
+      setOperationMessage,
     ],
   );
   const planOrientation = useMemo(

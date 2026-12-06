@@ -24,11 +24,14 @@ const WAIT_MS = 2000;
 // (`/browser/chat/training/...` on the sidecar).
 const TRAINING_LANES = new Map([
   ['trainer.training.attempt.start', '/training/attempt/start'],
+  ['trainer.training.attempt.update', '/training/attempt/update'],
+  ['trainer.training.attempt.evidence', '/training/attempt/evidence'],
   ['trainer.training.flashcardAnswer', '/training/flashcard/answer'],
   ['trainer.training.theoryDrillAnswer', '/training/theory-drill/answer'],
   ['trainer.training.practiceReturn', '/training/practice-return'],
   ['trainer.training.return', '/training/practice-return'],
   ['trainer.training.generateCard', '/training/generate-card'],
+  ['trainer.trainingCard.libraryAction', '/training/card/library'],
 ]);
 
 // Commands `handleCommandExecute` implements itself; everything else in the
@@ -77,6 +80,7 @@ const SUPPORTED_COMMAND_IDS = new Set([
 ]);
 const SUPPORTED_COMMAND_PREFIXES = [
   'trainer.training.',
+  'trainer.trainingCard.',
   'trainer.evidence.',
   'trainer.provider.',
   'trainer.workspace.',
@@ -175,7 +179,7 @@ const trainingLaneFetchesBefore = (harness, message) => {
 
 const trainingFamilyCommandIds = (trainerCommands) =>
   Object.values(trainerCommands).filter(
-    (id) => id.startsWith('trainer.training.') || id.startsWith('trainer.evidence.'),
+    (id) => id.startsWith('trainer.training.') || id.startsWith('trainer.trainingCard.') || id.startsWith('trainer.evidence.'),
   );
 
 test('a training/evidence command with no browser lane is acknowledged ok:false and never reaches the server', async () => {
@@ -233,13 +237,22 @@ test('a durable training command is answered on the persistence channel whatever
   const { trainerCommands } = await loadOnce('../../shared/src/commands.ts');
   // Sent by the webview through requestTrainingPersistence, so the caller is
   // holding a promise that only a training/persistenceAck settles.
-  const durableCommands = [
+  //
+  // The card library has a browser lane: accepting and starting a card is a
+  // server-owned write, and the panel has to be able to make it. The other two
+  // have no lane, so they must be acknowledged as failed rather than as saved.
+  const laneBackedCommands = [trainerCommands.trainingCardLibrary];
+  const hostOnlyCommands = [
     trainerCommands.trainingCardStatusTransition,
-    trainerCommands.trainingCardLibrary,
     trainerCommands.evaluateCurrentFile,
   ];
-  for (const commandId of durableCommands) {
-    assert.ok(!TRAINING_LANES.has(commandId));
+  for (const commandId of [...laneBackedCommands, ...hostOnlyCommands]) {
+    const hasLane = TRAINING_LANES.has(commandId);
+    assert.equal(
+      hasLane,
+      laneBackedCommands.includes(commandId),
+      `${commandId} changed its lane contract`,
+    );
     const harness = await createHarness();
     await connect(harness);
 
@@ -251,9 +264,9 @@ test('a durable training command is answered on the persistence channel whatever
     await settle();
 
     assert.equal(ack.type, 'training/persistenceAck', `${commandId} must not be left waiting`);
-    assert.equal(ack.payload.ok, false);
+    assert.equal(ack.payload.ok, hasLane, `${commandId} must state whether the server carried it`);
     assert.equal(ack.payload.requestId, 'persist-1');
-    assert.equal(trainingLaneFetchesBefore(harness, ack).length, 0);
+    assert.equal(trainingLaneFetchesBefore(harness, ack).length, hasLane ? 1 : 0);
   }
 });
 

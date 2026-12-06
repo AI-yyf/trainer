@@ -1,5 +1,7 @@
 import type { CommandContext } from '../core/commandContext';
 import type { CommandExecutionResult } from '../core/types';
+import { sidecarStatusMessage } from '../core/sidecarStatusCopy';
+import { hostCommandCopy } from './hostCommandCopy';
 
 const REQUEST_ID_PATTERN = /^[a-z0-9-]{1,96}$/i;
 const DEFAULT_WINDOW_DAYS = 30;
@@ -27,14 +29,13 @@ export async function refreshLocalUsageCommand(
   const requestId = typeof input.requestId === 'string' ? input.requestId.trim() : '';
   const windowDays = resolveWindowDays(input.windowDays);
   const language = context.getHostState().bootstrap.memory.workspace?.responseLanguage ?? 'en-US';
-  const zh = language.startsWith('zh');
-  const failure = zh ? '暂时无法读取本地使用数据。' : 'Local usage data is unavailable right now.';
+  const failure = hostCommandCopy(language, 'usageInsightsUnavailable');
   if (!REQUEST_ID_PATTERN.test(requestId)) {
-    return { ok: false, message: zh ? '请在设置的偏好页查看使用洞察。' : 'Open Usage insights under Settings → Preferences.' };
+    return { ok: false, message: hostCommandCopy(language, 'usageInsightsInPreferences') };
   }
   try {
     const status = await context.sidecarManager.ensureRunning();
-    if (status.lifecycle !== 'ready' || !status.port) throw new Error(status.detail ?? 'Sidecar unavailable');
+    if (status.lifecycle !== 'ready' || !status.port) throw new Error(sidecarStatusMessage(status, language) ?? 'Sidecar unavailable');
     const insights = await context.sidecarClient.getJson<unknown>(
       status.port,
       `/insights/local-usage?window_days=${windowDays}`,

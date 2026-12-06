@@ -1019,6 +1019,19 @@ def trusted_resource_knowledge_evidence(runtime: TrainerRuntime,
     return None
 
 
+def resolve_resource_workspace_id(runtime: TrainerRuntime, workspace_id: str) -> str:
+    """Return the context id that resources and their versions are stored under.
+
+    A caller may name the workspace by its legacy alias instead of the canonical
+    project context id. The ``resources`` and resource-version rows are keyed by
+    the context id, so an alias lookup finds nothing and the learner is told the
+    source is missing or unindexed while it is sitting in the library. Every
+    resource lookup goes through this so the resolution cannot drift between
+    call sites again.
+    """
+    return runtime.repository.resolve_context_id(workspace_id) or workspace_id
+
+
 def eligible_resource_training_record(runtime: TrainerRuntime, 
     request: CardGenerationRequest,
 ) -> ResourceRecord | None:
@@ -1048,7 +1061,8 @@ def eligible_resource_training_record(runtime: TrainerRuntime,
         )
 
     resource_id = request.resource_id.strip()
-    resource = runtime.repository.get_resource(request.workspace_id, resource_id) if resource_id else None
+    resolved_workspace_id = resolve_resource_workspace_id(runtime, request.workspace_id)
+    resource = runtime.repository.get_resource(resolved_workspace_id, resource_id) if resource_id else None
     if resource is None:
         raise HTTPException(
             status_code=409,
@@ -1099,7 +1113,7 @@ def eligible_resource_training_record(runtime: TrainerRuntime,
                 response_language,
             ),
         )
-    if trusted_resource_knowledge_evidence(runtime, request.workspace_id, resource) is None:
+    if trusted_resource_knowledge_evidence(runtime, resolved_workspace_id, resource) is None:
         raise HTTPException(
             status_code=409,
             detail=localized_text(
@@ -1116,9 +1130,10 @@ def require_expected_training_resource_version(runtime: TrainerRuntime, request:
     if expected is None:
         return
     resource_id = request.resource_id.strip()
-    resource = runtime.repository.get_resource(request.workspace_id, resource_id)
+    resolved_workspace_id = resolve_resource_workspace_id(runtime, request.workspace_id)
+    resource = runtime.repository.get_resource(resolved_workspace_id, resource_id)
     version_store = runtime.resource_version_store
-    version = (version_store.current_version(request.workspace_id, resource_id) or {}
+    version = (version_store.current_version(resolved_workspace_id, resource_id) or {}
                if version_store is not None else {})
     if (
         resource is None

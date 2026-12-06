@@ -1,6 +1,7 @@
 import type { Element } from "hast";
-import type { Break, Parent, Root, Text } from "mdast";
-import { cloneElement,createContext,Fragment,isValidElement,memo,Suspense,useContext,useEffect,useId,useMemo,useState,type ReactNode } from "react";
+import type { Parent, Root } from "mdast";
+import type { Components } from "react-markdown";
+import { cloneElement,createContext,Fragment,isValidElement,memo,Suspense,useContext,useDeferredValue,useEffect,useId,useMemo,useRef,useState,type ReactNode } from "react";
 
 import { normalizeLatexDelimiters } from "../../../../../shared/src/latexDelimiters";
 import {
@@ -10,7 +11,8 @@ import {
   splitFileReferences,
   type FileReference,
 } from "../../../../../shared/src/fileReference";
-import { messageRichContentCopy } from "../../lib/i18n/segments/messageRichContentCopy";
+import { calloutLabel, messageRichContentCopy, type CalloutKind } from "../../lib/i18n/segments/messageRichContentCopy";
+import { useModalFocus } from "../../lib/modalFocus";
 import { rehypeChatScripts } from "../../lib/rehypeChatScripts";
 import { classifyImageUrl,describeRemoteImageHost,remoteImageLabels } from "../../lib/remoteImages";
 import type { ComposerLanguage } from "../../lib/types";
@@ -21,34 +23,26 @@ import { resolveCodeBlockCopy } from "./codeBlockCopy";
 type OpenFileReference = (reference: FileReference) => void;
 
 export const FileReferenceOpenContext = createContext<OpenFileReference | undefined>(undefined);
-const InsidePreContext = createContext(false);
+const CodeContext = createContext<"inline" | "block" | "streaming">("inline");
+const StreamingEndContext = createContext<number | null>(null);
 
 export function useOpenFileReference(): OpenFileReference | undefined {
   return useContext(FileReferenceOpenContext);
 }
 
-function remarkChatBreaks() {
-  return (tree: Root): void => {
-    const visit = (node: Root | Parent): void => {
-      const children = node.children;
-      if (!Array.isArray(children)) return;
-      const next: Parent["children"] = [];
-      for (const child of children) {
-        if (child.type === "text" && child.value.includes("\n")) {
-          const parts = child.value.split("\n");
-          for (const [index, part] of parts.entries()) {
-            if (index > 0) next.push({ type: "break" } as Break);
-            if (part) next.push({ ...(child as Text), value: part });
-          }
-          continue;
-        }
-        visit(child as Parent);
-        next.push(child);
+// A bare HTML line break is common in GFM table cells. All other raw HTML
+// continues through the Markdown renderer's default text handling.
+function remarkExplicitBreaks() {
+  function visit(parent: Parent): void {
+    parent.children.forEach((child, index) => {
+      if (child.type === "html" && /^<br\s*\/?>$/i.test(child.value)) {
+        parent.children[index] = { type: "break", position: child.position };
+      } else if ("children" in child) {
+        visit(child);
       }
-      node.children = next;
-    };
-    visit(tree);
-  };
+    });
+  }
+  return (tree: Root) => visit(tree);
 }
 
 type ReactMarkdownComponent = typeof import("react-markdown").default;
@@ -63,48 +57,87 @@ type MarkdownPluginBundle = {
   remarkMath: RemarkMathPlugin;
 };
 
-let resolvedMarkdownPlugins: MarkdownPluginBundle | undefined;
-let markdownPluginsPromise: Promise<MarkdownPluginBundle> | undefined;
+/**
+ * The markdown plugins arrive as separate chunks. The loader is a seam so a
+ * chunk that never arrives can be reproduced (and recovered from) instead of
+ * only reasoned about.
+ */
+export type MarkdownPluginLoader = () => Promise<MarkdownPluginBundle>;
 
-export async function loadMarkdownPlugins(): Promise<MarkdownPluginBundle> {
-  if (resolvedMarkdownPlugins) {
-    return resolvedMarkdownPlugins;
-  }
-  markdownPluginsPromise ??= Promise.all([
+const importMarkdownPlugins: MarkdownPluginLoader = async () => {
+  const [reactMarkdownMod, , rehypeKatex, remarkGfm, remarkMath] = await Promise.all([
     import("react-markdown"),
     import("katex/contrib/mhchem"),
     import("rehype-katex"),
     import("remark-gfm"),
     import("remark-math"),
-  ]).then(([reactMarkdownMod, , rehypeKatex, remarkGfm, remarkMath]) => {
-    const bundle: MarkdownPluginBundle = {
-      ReactMarkdown: reactMarkdownMod.default,
-      rehypeKatex: rehypeKatex.default,
-      remarkGfm: remarkGfm.default,
-      remarkMath: remarkMath.default,
-    };
-    resolvedMarkdownPlugins = bundle;
-    return bundle;
-  });
+  ]);
+  return {
+    ReactMarkdown: reactMarkdownMod.default,
+    rehypeKatex: rehypeKatex.default,
+    remarkGfm: remarkGfm.default,
+    remarkMath: remarkMath.default,
+  };
+};
+
+let markdownPluginLoader: MarkdownPluginLoader = importMarkdownPlugins;
+let resolvedMarkdownPlugins: MarkdownPluginBundle | undefined;
+let markdownPluginsPromise: Promise<MarkdownPluginBundle> | undefined;
+
+/**
+ * Load the markdown plugins once and keep them.
+ *
+ * A failed load must never be cached as a dead promise: the rejected promise
+ * used to stay in `markdownPluginsPromise` forever, so one chunk that failed
+ * to arrive (404, offline, blocked by the content security policy) left every
+ * coach reply stuck on "Rendering…" with no way out. The cache is dropped on
+ * failure, the rejection is passed on to the caller, and the next attempt
+ * starts over.
+ */
+export async function loadMarkdownPlugins(): Promise<MarkdownPluginBundle> {
+  if (resolvedMarkdownPlugins) {
+    return resolvedMarkdownPlugins;
+  }
+  if (!markdownPluginsPromise) {
+    const pending = Promise.resolve()
+      .then(() => markdownPluginLoader())
+      .then((bundle) => {
+        resolvedMarkdownPlugins = bundle;
+        return bundle;
+      });
+    markdownPluginsPromise = pending;
+    // The rejection is reported to the caller; this handler only keeps the
+    // cache from holding on to a promise that can never succeed.
+    pending.catch(() => {
+      if (markdownPluginsPromise === pending) {
+        markdownPluginsPromise = undefined;
+      }
+    });
+  }
   return markdownPluginsPromise;
 }
 
-if (typeof window !== "undefined") {
-  void loadMarkdownPlugins();
+/** Forget a failed load so the next attempt starts from scratch. */
+export function resetMarkdownPlugins(): void {
+  markdownPluginsPromise = undefined;
 }
 
-type CalloutKind = "note" | "tip" | "important" | "warning" | "caution";
+/**
+ * Swap the plugin loader. Production never calls this: it exists so a test
+ * can reproduce a chunk that never arrives and prove the failure is
+ * recoverable rather than permanent.
+ */
+export function setMarkdownPluginLoaderForTests(loader: MarkdownPluginLoader | undefined): void {
+  markdownPluginLoader = loader ?? importMarkdownPlugins;
+  markdownPluginsPromise = undefined;
+  resolvedMarkdownPlugins = undefined;
+}
 
-const CALLOUT_LABELS: Record<ComposerLanguage, Record<CalloutKind, string>> = {
-  "zh-CN": { note: "说明", tip: "提示", important: "重点", warning: "注意", caution: "警示" },
-  "en-US": { note: "Note", tip: "Tip", important: "Important", warning: "Warning", caution: "Caution" },
-  "es-ES": { note: "Nota", tip: "Consejo", important: "Importante", warning: "Advertencia", caution: "Precaución" },
-  "fr-FR": { note: "Note", tip: "Astuce", important: "Important", warning: "Attention", caution: "Prudence" },
-  "de-DE": { note: "Hinweis", tip: "Tipp", important: "Wichtig", warning: "Warnung", caution: "Vorsicht" },
-  "ja-JP": { note: "補足", tip: "ヒント", important: "重要", warning: "注意", caution: "警告" },
-  "ko-KR": { note: "참고", tip: "팁", important: "중요", warning: "주의", caution: "경고" },
-  "pt-BR": { note: "Nota", tip: "Dica", important: "Importante", warning: "Aviso", caution: "Cuidado" },
-};
+if (typeof window !== "undefined") {
+  // Warm the cache in the background. A failure here is not fatal: the cache
+  // is dropped and the renderer reports it where the learner can see it.
+  void loadMarkdownPlugins().catch(() => undefined);
+}
 
 const CALLOUT_MARKER_RE = /^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]\s*/i;
 
@@ -250,6 +283,22 @@ function MarkdownLoading({ language }: { language: ComposerLanguage }) {
   return (
     <div className="message-markdown message-markdown--loading" data-markdown-loading="true">
       <p className="template-metadata">{messageRichContentCopy(language, "正在整理显示…")}</p>
+    </div>
+  );
+}
+
+/**
+ * The plugins never arrived. Say so and offer another attempt: a reply that
+ * stays on "Rendering…" forever tells the learner nothing and leaves them
+ * stuck.
+ */
+function MarkdownPluginError({ language, onRetry }: { language: ComposerLanguage; onRetry: () => void }) {
+  return (
+    <div className="message-markdown" data-markdown-error="true">
+      <p className="template-metadata">{messageRichContentCopy(language, "消息渲染组件加载失败。")}</p>
+      <button type="button" className="button button--ghost" data-markdown-retry="true" onClick={onRetry}>
+        {messageRichContentCopy(language, "重试")}
+      </button>
     </div>
   );
 }
@@ -414,22 +463,21 @@ function ImageLightbox({
   onClose: () => void;
 }) {
   const closeLabel = messageRichContentCopy(language, "关闭预览");
-  useEffect(() => {
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        onClose();
-      }
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [onClose]);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useModalFocus({
+    containerRef: dialogRef,
+    active: true,
+    onEscape: onClose,
+  });
 
   return (
     <div
+      ref={dialogRef}
       className="message-image-lightbox"
       role="dialog"
       aria-modal="true"
       aria-label={alt || messageRichContentCopy(language, "配图")}
+      tabIndex={-1}
       onClick={(event) => {
         if (event.target === event.currentTarget) {
           onClose();
@@ -463,7 +511,8 @@ function RichMarkdownImage({
   const [failed, setFailed] = useState(false);
   const [zoomed, setZoomed] = useState(false);
   // A remote image loads only after the learner asks for it (see
-  // lib/remoteImages.ts); this resets with the address, never persists.
+  // lib/remoteImages.ts). The address keys this element, so a new address is
+  // a new image: neither a failure nor that consent carries over.
   const [loadRemote, setLoadRemote] = useState(false);
   const cleanSrc = markdownUrlTransform(src ?? "", "src");
   const cleanAlt = String(alt ?? "").trim();
@@ -593,7 +642,164 @@ export function MessageImageGallery({
   );
 }
 
-function RichMarkdownRenderer({
+function markdownComponents(language: ComposerLanguage, openFile: OpenFileReference | undefined): Components {
+  const copy = labels(language);
+  return {
+    img({ src, alt }) {
+      const cleanSrc = markdownUrlTransform(src ?? "", "src");
+      // The image state belongs to one address. React reuses an element that
+      // stays in the same place, so a streamed reply that swaps the address
+      // would keep the old failure ("this image is broken") and, worse, would
+      // load a new remote address the learner never asked for. The key makes
+      // a new address a new image.
+      return (
+        <RichMarkdownImage key={cleanSrc || src || ""} src={src} alt={alt} language={language} />
+      );
+    },
+    blockquote({ node, children, ...props }) {
+      const callout = stripLeadingCalloutMarker(children);
+      if (callout) {
+        const calloutTitle = calloutLabel(language, callout.kind);
+        return (
+          <aside
+            className={`message-callout message-callout--${callout.kind}`}
+            data-callout={callout.kind}
+          >
+            <div className="message-callout__header">{calloutTitle}</div>
+            <div className="message-callout__body">{callout.strippedChildren}</div>
+          </aside>
+        );
+      }
+      return <blockquote {...props}>{children}</blockquote>;
+    },
+    // 处理代码元素 - 区分行内代码和代码块
+    code({ className, children }) {
+      const kind = useContext(CodeContext);
+      const rawText = String(children ?? "");
+      const value = rawText.replace(/\n$/, "");
+      const match = /language-([A-Za-z0-9_+#.-]+)/.exec(className || "");
+      const languageId = match ? match[1] : "";
+
+      // 围栏/缩进代码块总位于 <pre> 内部；跨多行换行的反引号行内代码不在 <pre> 内
+      const isInline = kind === "inline" && !languageId;
+
+      if (isInline) {
+        return (
+          <InlineCode language={language} onOpen={openFile}>
+            {value}
+          </InlineCode>
+        );
+      }
+
+      // Mermaid 图表
+      if (languageId.toLowerCase() === "mermaid") {
+        const summaryLabel = value.includes("mindmap") ? copy.mindmap : copy.diagram;
+        return (
+          <MermaidBlock
+            chart={value}
+            errorLabel={copy.renderError}
+            summaryLabel={summaryLabel}
+            loadingLabel={copy.loading}
+          />
+        );
+      }
+
+      // 代码块
+      return (
+        <RichCodeBlock
+          code={value}
+          languageId={languageId}
+          language={language}
+          streaming={kind === "streaming"}
+        />
+      );
+    },
+    a({ node, children, href, ...props }) {
+      // External links leave the webview instead of replacing Trainer.
+      return (
+        <a
+          {...props}
+          href={href}
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          {children}
+        </a>
+      );
+    },
+    p({ node, children, ...props }) {
+      return openFile ? <p {...props}>{linkifyChildren(children, language, openFile)}</p> : <p {...props}>{children}</p>;
+    },
+    li({ node, children, ...props }) {
+      return openFile ? <li {...props}>{linkifyChildren(children, language, openFile)}</li> : <li {...props}>{children}</li>;
+    },
+    // 处理 pre 元素 - 防止嵌套问题，并向子级 code 传递块级上下文
+    pre({ node, children }) {
+      const liveEnd = useContext(StreamingEndContext);
+      const isTail = liveEnd !== null && (node?.position?.end.offset ?? 0) >= liveEnd;
+      return <CodeContext.Provider value={isTail ? "streaming" : "block"}>{children}</CodeContext.Provider>;
+    },
+    table({ node, children, ...props }) {
+      const tableId = useId();
+      const context = node
+        ? richTableContext(
+            node,
+            tableId,
+            copy.table,
+            messageRichContentCopy(language, "列"),
+          )
+        : undefined;
+      return (
+        <div className="message-render-block message-render-block--table">
+          <div className="message-table-wrap">
+            <RichTableContext.Provider value={context}>
+              <table
+                {...props}
+                aria-label={copy.table}
+                data-rich-table="true"
+                data-column-count={context?.headerByOffset.size ?? 0}
+              >
+                <caption className="sr-only">{copy.table}</caption>
+                {children}
+              </table>
+            </RichTableContext.Provider>
+          </div>
+        </div>
+      );
+    },
+    th({ node, children, ...props }) {
+      const context = useContext(RichTableContext);
+      const column = context?.headerByOffset.get(elementOffset(node) ?? -1);
+      return (
+        <th
+          {...props}
+          id={column?.id}
+          scope="col"
+          data-column-index={column ? column.index + 1 : undefined}
+          data-column-label={column?.label}
+        >
+          {openFile ? linkifyChildren(children, language, openFile) : children}
+        </th>
+      );
+    },
+    td({ node, children, ...props }) {
+      const context = useContext(RichTableContext);
+      const column = context?.cellByOffset.get(elementOffset(node) ?? -1);
+      return (
+        <td
+          {...props}
+          headers={column?.id}
+          data-column-index={column ? column.index + 1 : undefined}
+          data-column-label={column?.label}
+        >
+          {openFile ? linkifyChildren(children, language, openFile) : children}
+        </td>
+      );
+    },
+  };
+}
+
+const RichMarkdownRenderer = memo(function RichMarkdownRenderer({
   body,
   language,
   streaming = false,
@@ -606,23 +812,47 @@ function RichMarkdownRenderer({
   const [plugins, setPlugins] = useState<MarkdownPluginBundle | undefined>(
     () => resolvedMarkdownPlugins,
   );
+  const [pluginError, setPluginError] = useState(false);
+  /** Bumped by the retry button: the load effect runs again from scratch. */
+  const [loadAttempt, setLoadAttempt] = useState(0);
   const copy = labels(language);
   const openFile = useOpenFileReference();
+  const components = useMemo(() => markdownComponents(language, openFile), [language, openFile]);
 
   useEffect(() => {
     if (plugins) {
       return undefined;
     }
     let cancelled = false;
-    void loadMarkdownPlugins().then((nextPlugins) => {
-      if (!cancelled) {
-        setPlugins(nextPlugins);
-      }
-    });
+    void loadMarkdownPlugins().then(
+      (nextPlugins) => {
+        if (!cancelled) {
+          setPlugins(nextPlugins);
+        }
+      },
+      () => {
+        if (!cancelled) {
+          setPluginError(true);
+        }
+      },
+    );
     return () => {
       cancelled = true;
     };
-  }, [plugins]);
+  }, [plugins, loadAttempt]);
+
+  if (pluginError) {
+    return (
+      <MarkdownPluginError
+        language={language}
+        onRetry={() => {
+          resetMarkdownPlugins();
+          setPluginError(false);
+          setLoadAttempt((attempt) => attempt + 1);
+        }}
+      />
+    );
+  }
 
   if (!plugins) {
     // 懒加载插件就绪前绝不渲染原始正文：模型回复常含 \( \) / \[ \] 公式，
@@ -636,169 +866,28 @@ function RichMarkdownRenderer({
 
   const MarkdownRoot = plugins.ReactMarkdown;
   return (
-    <MarkdownRoot
-      urlTransform={markdownUrlTransform}
-      rehypePlugins={[
-        [
-          plugins.rehypeKatex,
-          {
-            throwOnError: false,
-            strict: "ignore",
-            errorColor: "var(--fg-1)",
-          },
-        ],
-        rehypeChatScripts,
-      ]}
-      remarkPlugins={[[plugins.remarkGfm, { singleTilde: false }], remarkChatBreaks, plugins.remarkMath]}
-      components={{
-        img({ src, alt }) {
-          return <RichMarkdownImage src={src} alt={alt} language={language} />;
-        },
-        blockquote({ node, children, ...props }) {
-          const callout = stripLeadingCalloutMarker(children);
-          if (callout) {
-            const calloutTitle =
-              (CALLOUT_LABELS[language] ?? CALLOUT_LABELS["en-US"])[callout.kind];
-            return (
-              <aside
-                className={`message-callout message-callout--${callout.kind}`}
-                data-callout={callout.kind}
-              >
-                <div className="message-callout__header">{calloutTitle}</div>
-                <div className="message-callout__body">{callout.strippedChildren}</div>
-              </aside>
-            );
-          }
-          return <blockquote {...props}>{children}</blockquote>;
-        },
-        // 处理代码元素 - 区分行内代码和代码块
-        code({ className, children }) {
-          const insidePre = useContext(InsidePreContext);
-          const rawText = String(children ?? "");
-          const value = rawText.replace(/\n$/, "");
-          const match = /language-([A-Za-z0-9_+#.-]+)/.exec(className || "");
-          const languageId = match ? match[1] : "";
-
-          // 围栏/缩进代码块总位于 <pre> 内部；跨多行换行的反引号行内代码不在 <pre> 内
-          const isInline = !insidePre && !languageId;
-
-          if (isInline) {
-            return (
-              <InlineCode language={language} onOpen={openFile}>
-                {value}
-              </InlineCode>
-            );
-          }
-
-          // Mermaid 图表
-          if (languageId.toLowerCase() === "mermaid") {
-            const summaryLabel = value.includes("mindmap") ? copy.mindmap : copy.diagram;
-            return (
-              <MermaidBlock
-                chart={value}
-                errorLabel={copy.renderError}
-                summaryLabel={summaryLabel}
-                loadingLabel={copy.loading}
-              />
-            );
-          }
-
-          // 代码块
-          return (
-            <RichCodeBlock
-              code={value}
-              languageId={languageId}
-              language={language}
-              streaming={streaming}
-            />
-          );
-        },
-        a({ node, children, href, ...props }) {
-          // External links leave the webview instead of replacing Trainer.
-          return (
-            <a
-              {...props}
-              href={href}
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              {children}
-            </a>
-          );
-        },
-        p({ node, children, ...props }) {
-          return openFile ? <p {...props}>{linkifyChildren(children, language, openFile)}</p> : <p {...props}>{children}</p>;
-        },
-        li({ node, children, ...props }) {
-          return openFile ? <li {...props}>{linkifyChildren(children, language, openFile)}</li> : <li {...props}>{children}</li>;
-        },
-        // 处理 pre 元素 - 防止嵌套问题，并向子级 code 传递块级上下文
-        pre({ children }) {
-          return <InsidePreContext.Provider value={true}>{children}</InsidePreContext.Provider>;
-        },
-        table({ node, children, ...props }) {
-          const tableId = useId();
-          const context = node
-            ? richTableContext(
-                node,
-                tableId,
-                copy.table,
-                messageRichContentCopy(language, "列"),
-              )
-            : undefined;
-          return (
-            <div className="message-render-block message-render-block--table">
-              <div className="message-table-wrap">
-                <RichTableContext.Provider value={context}>
-                  <table
-                    {...props}
-                    aria-label={copy.table}
-                    data-rich-table="true"
-                    data-column-count={context?.headerByOffset.size ?? 0}
-                  >
-                    <caption className="sr-only">{copy.table}</caption>
-                    {children}
-                  </table>
-                </RichTableContext.Provider>
-              </div>
-            </div>
-          );
-        },
-        th({ node, children, ...props }) {
-          const context = useContext(RichTableContext);
-          const column = context?.headerByOffset.get(elementOffset(node) ?? -1);
-          return (
-            <th
-              {...props}
-              id={column?.id}
-              scope="col"
-              data-column-index={column ? column.index + 1 : undefined}
-              data-column-label={column?.label}
-            >
-              {openFile ? linkifyChildren(children, language, openFile) : children}
-            </th>
-          );
-        },
-        td({ node, children, ...props }) {
-          const context = useContext(RichTableContext);
-          const column = context?.cellByOffset.get(elementOffset(node) ?? -1);
-          return (
-            <td
-              {...props}
-              headers={column?.id}
-              data-column-index={column ? column.index + 1 : undefined}
-              data-column-label={column?.label}
-            >
-              {openFile ? linkifyChildren(children, language, openFile) : children}
-            </td>
-          );
-        },
-      }}
-    >
-      {body}
-    </MarkdownRoot>
+    <StreamingEndContext.Provider value={streaming ? body.trimEnd().length : null}>
+      <MarkdownRoot
+        urlTransform={markdownUrlTransform}
+        rehypePlugins={[
+          [
+            plugins.rehypeKatex,
+            {
+              throwOnError: false,
+              strict: "ignore",
+              errorColor: "var(--fg-1)",
+            },
+          ],
+          rehypeChatScripts,
+        ]}
+        remarkPlugins={[[plugins.remarkGfm, { singleTilde: false }], remarkExplicitBreaks, plugins.remarkMath]}
+        components={components}
+      >
+        {body}
+      </MarkdownRoot>
+    </StreamingEndContext.Provider>
   );
-}
+});
 
 interface MessageRichContentProps {
   body: string;
@@ -806,132 +895,23 @@ interface MessageRichContentProps {
   streaming?: boolean;
 }
 
-/**
- * While streaming, only the tail after the last completed markdown block
- * (paragraph boundary, closed code fence, or closed math block) changes from
- * frame to frame. Splitting there lets completed blocks render through
- * memoized components — one parse per block for the whole stream instead of a
- * full-document re-parse per frame (O(n²) over long replies).
- */
-function splitStreamingBody(body: string): { stableBlocks: string[]; tail: string } {
-  const lines = body.split("\n");
-  let inFence = false;
-  let fence = "";
-  let inMath = false;
-  let blockStart = 0;
-  let lastStableLine = -1;
-  const stableBlocks: string[] = [];
-
-  const pushBlock = (from: number, toInclusive: number) => {
-    const chunk = lines.slice(from, toInclusive + 1).join("\n").trim();
-    if (chunk) {
-      stableBlocks.push(chunk);
-    }
-  };
-
-  for (let i = 0; i < lines.length; i++) {
-    const trimmed = lines[i].trim();
-    if (inFence) {
-      if (trimmed.startsWith(fence)) {
-        inFence = false;
-        pushBlock(blockStart, i);
-        lastStableLine = i;
-        blockStart = i + 1;
-      }
-      continue;
-    }
-    if (trimmed.startsWith("```") || trimmed.startsWith("~~~")) {
-      // Flush any prose preceding the code fence before starting the fence block.
-      if (i > blockStart) {
-        pushBlock(blockStart, i - 1);
-        lastStableLine = i - 1;
-      }
-      blockStart = i;
-      inFence = true;
-      fence = trimmed.slice(0, 3);
-      continue;
-    }
-    if (trimmed === "$$") {
-      if (inMath) {
-        inMath = false;
-        pushBlock(blockStart, i);
-        lastStableLine = i;
-        blockStart = i + 1;
-      } else {
-        if (i > blockStart) {
-          pushBlock(blockStart, i - 1);
-          lastStableLine = i - 1;
-        }
-        blockStart = i;
-        inMath = true;
-      }
-      continue;
-    }
-    if (inMath) {
-      continue;
-    }
-    if (trimmed === "") {
-      if (i > blockStart) {
-        pushBlock(blockStart, i - 1);
-        lastStableLine = i - 1;
-      }
-      blockStart = i + 1;
-    }
-  }
-  if (lastStableLine < 0) {
-    return { stableBlocks: [], tail: body };
-  }
-  const tail = lines.slice(lastStableLine + 1).join("\n");
-  return { stableBlocks, tail };
-}
-
-const StreamedStableBlock = memo(function StreamedStableBlock({
-  body,
-  language,
-}: {
-  body: string;
-  language: ComposerLanguage;
-}) {
-  return <RichMarkdownRenderer body={body} language={language} />;
-});
-
 function MessageRichContentImpl({
   body: rawBody,
   language,
   streaming = false,
 }: MessageRichContentProps) {
-  // Coach replies may carry LaTeX in \[ \] / \( \) delimiters that
-  // remark-math cannot parse; normalize outside code fences/spans.
-  const body = useMemo(() => normalizeLatexDelimiters(rawBody), [rawBody]);
-  // Split per frame: cheap line scan keeps completed blocks byte-stable so
-  // their memoized renderers never re-parse.
-  const split = useMemo(
-    () => (streaming ? splitStreamingBody(body) : null),
-    [body, streaming],
-  );
-  const content = (
-    <div
-      className={`message-markdown ${language === "zh-CN" ? "is-zh" : "is-en"} ${
-        streaming ? "is-streaming" : ""
-      }`}
-    >
-      {split ? (
-        <>
-          {split.stableBlocks.map((block, index) => (
-            <StreamedStableBlock key={index} body={block} language={language} />
-          ))}
-          <Suspense fallback={<MarkdownLoading language={language} />}>
-            <RichMarkdownRenderer body={split.tail} language={language} streaming />
-          </Suspense>
-        </>
-      ) : (
-        <Suspense fallback={<MarkdownLoading language={language} />}>
-          <RichMarkdownRenderer body={body} language={language} />
-        </Suspense>
-      )}
+  // Lists, fenced code and reference definitions can span blank lines. Keep
+  // one document, and let React coalesce pending updates during a fast stream.
+  const deferredBody = useDeferredValue(rawBody);
+  const source = streaming ? deferredBody : rawBody;
+  const body = useMemo(() => normalizeLatexDelimiters(source), [source]);
+  return (
+    <div className={`message-markdown ${language === "zh-CN" ? "is-zh" : "is-en"} ${streaming ? "is-streaming" : ""}`}>
+      <Suspense fallback={<MarkdownLoading language={language} />}>
+        <RichMarkdownRenderer body={body} language={language} streaming={streaming} />
+      </Suspense>
     </div>
   );
-  return content;
 }
 
 export const MessageRichContent = memo(MessageRichContentImpl);

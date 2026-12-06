@@ -1447,3 +1447,34 @@ def test_paired_in_one_window_is_visible_in_the_other(tmp_path: Path) -> None:
     _credential, token = second.exchange_pair_code("135791")
 
     assert first.credential_for_token(token, touch=False) is not None
+
+
+def test_public_url_guard_blocks_every_ipv6_spelling_of_a_private_address() -> None:
+    """A literal that carries an IPv4 address reaches the same private space.
+
+    `ipv4_mapped` covers ::ffff:0:0/96, but 6to4 (2002::/16) is reported as a
+    global address by every other check here, so 2002:a9fe:a9fe:: — which is
+    169.254.169.254 over 6to4 — used to be allowed through.
+    """
+    from app.network_fetch import validate_public_http_url
+
+    for blocked_url in (
+        "http://[2002:a9fe:a9fe::]/latest/meta-data/",
+        "http://[2002:7f00:1::]/x",
+        "http://[2002:c0a8:101::]/x",
+        "http://[::ffff:169.254.169.254]/latest/meta-data/",
+        "http://[::ffff:7f00:1]/x",
+        "http://[::a9fe:a9fe]/x",
+        "http://[64:ff9b::a9fe:a9fe]/",
+    ):
+        with pytest.raises(ControlledFetchError) as raised:
+            validate_public_http_url(blocked_url)
+        assert raised.value.code == "blocked_address", blocked_url
+
+    # A public address over the same prefixes stays reachable.
+    for allowed_url in (
+        "http://[2002:0808:0808::]/x",
+        "http://[::ffff:8.8.8.8]/x",
+        "http://[2606:4700::1111]/x",
+    ):
+        assert validate_public_http_url(allowed_url) == allowed_url

@@ -720,6 +720,12 @@
     visibility 0s linear var(--motion-fast);
 }
 
+/* User actions sit at the trailing edge. Keep their labels inside the thread. */
+.message-bubble--user .message-bubble__icon-action[data-action-label]::after {
+  inset-inline-start: auto;
+  inset-inline-end: 0;
+}
+
 .message-bubble__icon-action[aria-expanded="true"]::after {
   opacity: 0 !important;
   visibility: hidden !important;

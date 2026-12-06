@@ -45,6 +45,7 @@ import {
 } from "../components/icons";
 import { isBrowserPreviewFixtureMode } from "../lib/browserPreviewMode";
 import { composerDockDraftScope } from "../lib/composerDock";
+import { resolveCommandDeckKey, resolveSkillDeckKey } from "../lib/composerDeckKeys";
 import type { FileReference } from "../../../../shared/src/fileReference";
 import { FileReferenceOpenContext } from "../components/coach/MessageRichContent";
 import {
@@ -69,11 +70,9 @@ import type {
   CoachSessionSummary,
   ComposerLanguage,
   ConversationMessage,
-  UserFeedbackKind,
   HostMessage,
   MessageAttachment,
   ResourceComposerIntent,
-  ThinkingConfigInput,
 } from "../lib/types";
 import {
   normalizeSidebarView,
@@ -474,7 +473,7 @@ function useAppFoundation() {
     handleProviderSpeedTestMessage,
     requestProviderApiKeyFocus,
   } = providerConnection;
-  const composerSessionKey = composerSessionKeyFor(data);
+  const composerSessionKey = composerSessionKeyFor(data, syncIdentity?.sessionId);
   const [pendingGoalScope, setPendingGoalScope] = useState<string>();
   const goalDraftPending = !goalMode && pendingGoalScope === composerSessionKey;
   useEffect(() => {
@@ -502,7 +501,7 @@ function useAppFoundation() {
   const revealClosedBookAnswer = useCallback(() => {
     const language = useWorkbenchState.getState().layout.composerLanguage;
     sendTurnRef.current({
-      text: language === "zh-CN" ? "直接看答案" : "Show me the answer",
+      text: appUiCopy(language, "直接看答案"),
       intent: "coach",
       activeView: "coach",
       stream: true,
@@ -595,17 +594,6 @@ function useAppFoundation() {
     pendingPlanComposerDraftReplacement,
     setPendingPlanComposerDraftReplacement,
   } = useLearningPlanController();
-  const [, setUserFeedbackState] = useState<{
-    busy: boolean;
-    submittedKind?: UserFeedbackKind;
-    error?: string;
-  }>({ busy: false });
-  const userFeedbackPendingKindRef = useRef<UserFeedbackKind>();
-  const userFeedbackTimeoutRef = useRef<number | undefined>(undefined);
-  // Protocol marker scope: the ack for a feedback submission carries the
-  // request id the UI generated, so completion no longer depends on the
-  // host's English status text.
-  const userFeedbackRequestIdRef = useRef<string | undefined>(undefined);
   const injectedPreviewBootstrapHydratedRef = useRef(false);
   const browserPreviewLocationOverridesAppliedRef = useRef(false);
   const pendingTrainingHandoffSubmissionRef = useRef<
@@ -1118,10 +1106,6 @@ function useAppFoundation() {
     applyHostMessageRef,
     coachAutoScrollPinnedRef,
     requestGoalControl,
-    setUserFeedbackState,
-    userFeedbackPendingKindRef,
-    userFeedbackTimeoutRef,
-    userFeedbackRequestIdRef,
     injectedPreviewBootstrapHydratedRef,
     browserPreviewLocationOverridesAppliedRef,
     pendingTrainingHandoffSubmissionRef,
@@ -1229,57 +1213,11 @@ function useAppProviderComposerSetup(ctx: WorkbenchCtxAfterE1) {
     switchComposerProviderModel,
     switchComposerProviderModelForProfile,
   } = composerProvider;
-  const setComposerProviderThinking = useCallback(
-    (config: ThinkingConfigInput) => {
-      const controllerSetter = (
-        composerProvider as {
-          setComposerProviderThinking?: (next: ThinkingConfigInput) => void;
-        }
-      ).setComposerProviderThinking;
-      if (controllerSetter) {
-        controllerSetter(config);
-        return;
-      }
-      if (isBrowserPreview) {
-        void requireBrowserPreviewAdapter()
-          .then((browserPreview) =>
-            browserPreview.setBrowserPreviewProviderThinking(config, previewSessionId),
-          )
-          .then(({ sessionId, messages }) => {
-            setPreviewSessionId(sessionId);
-            applyPreviewHostMessages(messages, true);
-          })
-          .catch(() => {
-            setOperationMessage({
-              tone: "error",
-              message: recoverableFailureMessage("provider", layout.composerLanguage),
-            });
-          });
-        return;
-      }
-      postMessage({
-        type: "command/execute",
-        payload: {
-          commandId: trainerCommands.setProviderThinking,
-          payload: {
-            thinking: config,
-            mode: config.mode,
-            ...(config.reasoningEffort ? { reasoningEffort: config.reasoningEffort } : {}),
-            ...(config.budgetTokens !== undefined ? { budgetTokens: config.budgetTokens } : {}),
-          },
-        },
-      });
-    },
-    [
-      applyPreviewHostMessages,
-      composerProvider,
-      isBrowserPreview,
-      layout.composerLanguage,
-      previewSessionId,
-      setOperationMessage,
-      setPreviewSessionId,
-    ],
-  );
+  // The controller owns this path end to end, browser preview included. A
+  // wrapper here used to re-implement it behind a type assertion that claimed
+  // the method might be missing — it never is — which left two unreachable
+  // fallbacks and a second, differently shaped payload for the same command.
+  const { setComposerProviderThinking } = composerProvider;
 
   return {
     providerSendState,
@@ -1512,23 +1450,11 @@ function useAppSettingsAndArbitration(ctx: WorkbenchCtxAfterE4) {
     [localCommandMap, normalizedDraft],
   );
   useEffect(() => {
-    const activeDeckItems = normalizedDraft.startsWith("$") ? matchingLocalSkills : matchingLocalCommands;
-    if (activeDeckItems.length === 0) {
-      setSelectedCommandIndex(0);
-      return;
-    }
-
-    setSelectedCommandIndex((current) =>
-      current >= activeDeckItems.length ? activeDeckItems.length - 1 : current,
-    );
-  }, [matchingLocalCommands, matchingLocalSkills, normalizedDraft]);
-
-  useEffect(() => {
     const activeItem = composerDeckRef.current?.querySelector<HTMLElement>(
       ".command-deck__item.is-active, .template-command-palette__entry[aria-selected=true]",
     );
     activeItem?.scrollIntoView({ block: "nearest" });
-  }, [dismissedComposerDeck, normalizedDraft, selectedCommandIndex]);
+  }, [activeSkillDraft, dismissedComposerDeck, selectedCommandIndex]);
 
   const sendBlocked = !providerCanCoachNow || Boolean(providerBlockReason);
   const capabilitySendBlocked = !capabilityVerdict.chat;
@@ -1635,9 +1561,6 @@ function useAppSettingsAndArbitration(ctx: WorkbenchCtxAfterE4) {
     setOperationMessage,
     workspaceSessionBlocked,
   ]);
-  // A missing provider or un-admitted workspace must not freeze the composer.
-  // Personal coaching stays open; project-only actions prompt on submission.
-  const composerSendBlocked = false;
   const imageAttachmentSendBlocked =
     (composerUsesTrainingFlow ? activityAttachments : composerAttachments).length > 0 && !providerImageInputState.supported;
   const imageAttachmentBlockedReason = imageAttachmentSendBlocked
@@ -1700,7 +1623,6 @@ function useAppSettingsAndArbitration(ctx: WorkbenchCtxAfterE4) {
     handleGenerateTrainingCard,
     handleNextTrainingCard,
     handleGeneratePlanStepCard,
-    composerSendBlocked,
     imageAttachmentSendBlocked,
     imageAttachmentBlockedReason,
     showComposerProviderNote,
@@ -1860,7 +1782,6 @@ export function App() {
     setOpenMenu,
     selectedCommandIndex,
     setSelectedCommandIndex,
-    dismissedComposerDeck,
     setDismissedComposerDeck,
     isBrowserPreview,
     activeView,
@@ -1935,8 +1856,6 @@ export function App() {
     composerUsesTrainingFlow,
     revealClosedBookAnswer,
     matchingLocalSkills,
-    matchingLocalCommands,
-    composerSendBlocked,
     imageAttachmentSendBlocked,
     imageAttachmentBlockedReason,
     showComposerProviderNote,
@@ -1955,9 +1874,14 @@ export function App() {
     runComposerCommand,
     handleVerifyTrainingFromIde,
     handleCancelStream,
+    composerPanelId,
     renderComposerAccessory,
     unifiedCommandSuggestions,
     selectUnifiedCommand,
+    skillDeckVisible,
+    commandDeckVisible,
+    commandDeckCommands,
+    composerAccessoryPopup,
     renderCommandDeck,
     renderSkillDeck,
     renderSkillSharing,
@@ -2065,6 +1989,8 @@ export function App() {
             label={composerModelButtonDisplayLabel}
             baseTitle={composerModelButtonTitle}
             language={layout.composerLanguage}
+            expanded={openMenu === "model"}
+            controlsId={composerPanelId}
             onClick={toggleComposerModelMenu}
           />
         ),
@@ -2074,7 +2000,9 @@ export function App() {
       composerModelActionDensity,
       composerModelButtonDisplayLabel,
       composerModelButtonTitle,
+      composerPanelId,
       layout.composerLanguage,
+      openMenu,
       toggleComposerModelMenu,
     ],
   );
@@ -2484,7 +2412,7 @@ export function App() {
                   const queueCopy = QUEUED_BANNER_COPY[layout.composerLanguage] ?? QUEUED_BANNER_COPY["en-US"];
                   return (
                   <div className="composer__queue-banner" role="region" aria-label={queueCopy.regionLabel}>
-                    <div className="composer__queue-banner__header">
+                    <div className="composer__queue-banner__header" role="status">
                       <span>{queueCopy.summary(queuedFollowUps.length)}</span>
                     </div>
                     {queuedFollowUps.map((item, idx) => (
@@ -2550,8 +2478,12 @@ export function App() {
                       ? goalModeCopy.placeholder
                       : blockedComposerFallback
               }
+              // A missing provider or an un-admitted workspace must not freeze the
+              // composer: personal coaching stays open and project-only actions
+              // prompt on submission, so an unsupported image input is the only
+              // thing that can block the send button.
               disabled={false}
-              submitDisabled={composerSendBlocked || imageAttachmentSendBlocked}
+              submitDisabled={imageAttachmentSendBlocked}
               submitBlockedReason={imageAttachmentBlockedReason}
               busy={
                 streaming.isStreaming ||
@@ -2657,9 +2589,14 @@ export function App() {
               hintText={activeView === "coach" && providerCanCoachNow && !providerBlockReason ? composerSurfaceHint() : undefined}
               shortcutHint={activeView === "coach" ? composerShortcutHint({
                 language: layout.composerLanguage,
-                hasCommandDeck: normalizedDraft.startsWith("/") && matchingLocalCommands.length > 0,
+                // The same predicates the decks themselves render on: a hint
+                // that re-derives them claims a deck that is not there and
+                // stays silent about one that is.
+                hasCommandDeck: commandDeckVisible,
+                hasSkillDeck: skillDeckVisible,
                 hasContextMenu: openMenu === "context",
               }) : undefined}
+              accessoryPopup={composerAccessoryPopup}
               accessory={
                 <>
                   {openMenu ? (
@@ -2688,15 +2625,6 @@ export function App() {
                   return;
                 }
 
-                const hasCommandDeck =
-                  unifiedCommandSuggestions.length === 0 && !composerUsesTrainingFlow && dismissedComposerDeck !== "command" &&
-                  normalizedDraft.startsWith("/") &&
-                  matchingLocalCommands.length > 0;
-                const hasSkillDeck =
-                  !composerUsesTrainingFlow && dismissedComposerDeck !== "skill" &&
-                  normalizedDraft.startsWith("$") &&
-                  matchingLocalSkills.length > 0;
-
                 if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
                   event.preventDefault();
                   focusComposerInput();
@@ -2709,108 +2637,78 @@ export function App() {
                   return;
                 }
 
-                if (hasSkillDeck && event.key === "ArrowDown") {
-                  event.preventDefault();
-                  setSelectedCommandIndex((current) =>
-                    current + 1 >= matchingLocalSkills.length ? 0 : current + 1,
-                  );
-                  return;
-                }
-
-                if (hasSkillDeck && event.key === "ArrowUp") {
-                  event.preventDefault();
-                  setSelectedCommandIndex((current) =>
-                    current - 1 < 0 ? matchingLocalSkills.length - 1 : current - 1,
-                  );
-                  return;
-                }
-
-                if (hasSkillDeck && event.key === "Tab" && !event.shiftKey) {
-                  event.preventDefault();
-                  const selectedSkill = matchingLocalSkills[selectedCommandIndex];
-                  if (selectedSkill) {
-                    selectSkillSuggestion(selectedSkill);
-                  }
-                  return;
-                }
-
-                if (
-                  hasSkillDeck &&
-                  event.key === "Enter" &&
-                  !event.shiftKey &&
-                  !event.metaKey &&
-                  !event.ctrlKey
-                ) {
-                  const selectedSkill = matchingLocalSkills[selectedCommandIndex];
-                  const typedTrigger = trainerSkillTriggerToken(normalizedDraft);
-                  const alreadyResolvedWithArgs =
-                    typedTrigger !== undefined &&
-                    normalizedDraft.length > typedTrigger.length &&
-                    selectedSkill?.trigger.toLowerCase() === typedTrigger.toLowerCase();
-                  if (!alreadyResolvedWithArgs) {
+                // The deck that renders and the deck the keys drive are the
+                // same predicate, and what a key does with the highlighted row
+                // is decided by the tested deck contracts rather than
+                // re-derived here. "submit" and "ignore" fall through to the
+                // composer's own handlers.
+                if (skillDeckVisible && matchingLocalSkills.length > 0) {
+                  const action = resolveSkillDeckKey({
+                    key: event.key,
+                    shiftKey: event.shiftKey,
+                    metaKey: event.metaKey,
+                    ctrlKey: event.ctrlKey,
+                    altKey: event.altKey,
+                    skills: matchingLocalSkills,
+                    activeIndex: selectedCommandIndex,
+                    draft: (composerUsesTrainingFlow ? activityDraft : draft).trim(),
+                  });
+                  if (action.kind === "highlight") {
                     event.preventDefault();
-                    if (selectedSkill) {
-                      selectSkillSuggestion(selectedSkill);
+                    setSelectedCommandIndex(action.index);
+                    return;
+                  }
+                  if (action.kind === "select") {
+                    event.preventDefault();
+                    selectSkillSuggestion(action.skill);
+                    return;
+                  }
+                  if (action.kind === "dismiss") {
+                    event.preventDefault();
+                    setDismissedComposerDeck("skill");
+                    setSelectedCommandIndex(0);
+                    return;
+                  }
+                }
+
+                if (commandDeckVisible) {
+                  const action = resolveCommandDeckKey({
+                    key: event.key,
+                    shiftKey: event.shiftKey,
+                    metaKey: event.metaKey,
+                    ctrlKey: event.ctrlKey,
+                    altKey: event.altKey,
+                    suggestions: unifiedCommandSuggestions,
+                    commands: commandDeckCommands,
+                    activeIndex: selectedCommandIndex,
+                    draft: (composerUsesTrainingFlow ? activityDraft : draft).trim(),
+                  });
+                  if (action.kind === "highlight") {
+                    event.preventDefault();
+                    setSelectedCommandIndex(action.index);
+                    return;
+                  }
+                  if (action.kind === "complete") {
+                    event.preventDefault();
+                    if (action.row.kind === "suggestion") {
+                      selectUnifiedCommand(action.row.command);
+                    } else {
+                      setComposerDraft(`${action.row.command.command} `);
+                      setDismissedComposerDeck("command");
                     }
                     return;
                   }
-                  // "$skill args" already resolves to the highlighted skill —
-                  // fall through so Enter submits the turn instead of
-                  // pointlessly refilling the composer with the same text.
-                }
-
-                if (hasCommandDeck && event.key === "ArrowDown") {
-                  event.preventDefault();
-                  setSelectedCommandIndex((current) =>
-                    current + 1 >= matchingLocalCommands.length ? 0 : current + 1,
-                  );
-                  return;
-                }
-
-                if (hasCommandDeck && event.key === "ArrowUp") {
-                  event.preventDefault();
-                  setSelectedCommandIndex((current) =>
-                    current - 1 < 0 ? matchingLocalCommands.length - 1 : current - 1,
-                  );
-                  return;
-                }
-
-                if (hasCommandDeck && event.key === "Tab" && !event.shiftKey) {
-                  event.preventDefault();
-                  const selectedCommand = matchingLocalCommands[selectedCommandIndex];
-                  if (selectedCommand) {
-                    setComposerDraft(`${selectedCommand.command} `);
+                  if (action.kind === "run") {
+                    event.preventDefault();
+                    runComposerCommand(action.command);
+                    return;
+                  }
+                  if (action.kind === "dismiss") {
+                    event.preventDefault();
                     setDismissedComposerDeck("command");
+                    setSelectedCommandIndex(0);
+                    return;
                   }
-                  return;
-                }
-
-                if (
-                  hasCommandDeck &&
-                  event.key === "Enter" &&
-                  !event.shiftKey &&
-                  !event.metaKey &&
-                  !event.ctrlKey
-                ) {
-                  event.preventDefault();
-                  const selectedCommand = matchingLocalCommands[selectedCommandIndex];
-                  if (selectedCommand) {
-                    runComposerCommand(selectedCommand);
-                  }
-                  return;
-                }
-
-                if (event.key === "Tab" && !event.shiftKey && !hasCommandDeck && dismissedComposerDeck !== "command" && unifiedCommandSuggestions.length > 0) {
-                  event.preventDefault();
-                  selectUnifiedCommand(unifiedCommandSuggestions[0]);
-                  return;
-                }
-
-                if (event.key === "Escape" && (hasCommandDeck || hasSkillDeck || unifiedCommandSuggestions.length > 0)) {
-                  event.preventDefault();
-                  setDismissedComposerDeck(hasSkillDeck ? "skill" : "command");
-                  setSelectedCommandIndex(0);
-                  return;
                 }
 
                 if (event.key === "Escape" && openMenu) {
@@ -2841,6 +2739,9 @@ export function App() {
                         label: t.resourcesMenu,
                         icon: <ResourcesIcon size={16} />,
                         active: openMenu === "resources",
+                        // The panel takes focus and gives it back here when it
+                        // closes, so this row must not pull focus anywhere.
+                        opensSurface: true,
                         onClick: () => {
                           setOpenMenu(openMenu === "resources" ? undefined : "resources");
                         },

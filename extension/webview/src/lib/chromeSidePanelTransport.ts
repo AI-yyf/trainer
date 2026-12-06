@@ -174,6 +174,10 @@ interface SidePanelBridgeCopy {
   unsupportedActionInBrowser: string;
   /** A side question could not be asked on a branch. */
   branchUnavailable: string;
+  /** The sidecar reported an error frame with no usable message. */
+  streamFailed: string;
+  /** The stream ended without a terminal frame. */
+  streamInterrupted: string;
 }
 
 const SIDEPANEL_BRIDGE_COPY: Record<ComposerLanguage, SidePanelBridgeCopy> = {
@@ -187,6 +191,8 @@ const SIDEPANEL_BRIDGE_COPY: Record<ComposerLanguage, SidePanelBridgeCopy> = {
       "此操作需要在 VS Code 中完成，请切回 VS Code 继续。",
     branchUnavailable:
       "这条支线没有开成：请等当前回复结束，或稍后再试。",
+    streamFailed: "回复流中断。",
+    streamInterrupted: "回复在完成前中断。",
   },
   "en-US": {
     connectInVsCode: "Open Trainer in VS Code first to connect this workspace.",
@@ -198,6 +204,8 @@ const SIDEPANEL_BRIDGE_COPY: Record<ComposerLanguage, SidePanelBridgeCopy> = {
       "This action is only available in VS Code. Open Trainer in VS Code to continue.",
     branchUnavailable:
       "The side thread could not be opened: wait for the reply to finish, then try again.",
+    streamFailed: "Stream failed.",
+    streamInterrupted: "Stream interrupted before completion.",
   },
   "es-ES": {
     connectInVsCode: "Abre primero Trainer en VS Code para conectar este espacio de trabajo.",
@@ -209,6 +217,8 @@ const SIDEPANEL_BRIDGE_COPY: Record<ComposerLanguage, SidePanelBridgeCopy> = {
       "Esta acción solo está disponible en VS Code. Abre Trainer en VS Code para continuar.",
     branchUnavailable:
       "No se pudo abrir el hilo aparte: espera a que termine la respuesta y vuelve a intentarlo.",
+    streamFailed: "El flujo falló.",
+    streamInterrupted: "El flujo se interrumpió antes de completarse.",
   },
   "fr-FR": {
     connectInVsCode: "Ouvrez d'abord Trainer dans VS Code pour connecter cet espace de travail.",
@@ -220,6 +230,8 @@ const SIDEPANEL_BRIDGE_COPY: Record<ComposerLanguage, SidePanelBridgeCopy> = {
       "Cette action est uniquement disponible dans VS Code. Ouvrez Trainer dans VS Code pour continuer.",
     branchUnavailable:
       "Le fil à part n’a pas pu être ouvert : attendez la fin de la réponse, puis réessayez.",
+    streamFailed: "Le flux a échoué.",
+    streamInterrupted: "Le flux a été interrompu avant la fin.",
   },
   "de-DE": {
     connectInVsCode: "Öffne zuerst Trainer in VS Code, um diesen Arbeitsbereich zu verbinden.",
@@ -231,6 +243,8 @@ const SIDEPANEL_BRIDGE_COPY: Record<ComposerLanguage, SidePanelBridgeCopy> = {
       "Diese Aktion ist nur in VS Code verfügbar. Öffne Trainer in VS Code, um fortzufahren.",
     branchUnavailable:
       "Der Seitenfaden konnte nicht geöffnet werden: warte, bis die Antwort fertig ist, und versuche es dann erneut.",
+    streamFailed: "Der Stream ist fehlgeschlagen.",
+    streamInterrupted: "Der Stream wurde vor Abschluss unterbrochen.",
   },
   "ja-JP": {
     connectInVsCode: "先に VS Code で Trainer を開いて接続してください。",
@@ -242,6 +256,8 @@ const SIDEPANEL_BRIDGE_COPY: Record<ComposerLanguage, SidePanelBridgeCopy> = {
       "この操作は VS Code でのみ利用できます。VS Code で Trainer を開いて続けてください。",
     branchUnavailable:
       "この脇線を開けませんでした。回答が終わってからもう一度お試しください。",
+    streamFailed: "ストリームが失敗しました。",
+    streamInterrupted: "ストリームが完了前に中断されました。",
   },
   "ko-KR": {
     connectInVsCode: "먼저 VS Code에서 Trainer를 열어 연결을 완료하세요.",
@@ -253,6 +269,8 @@ const SIDEPANEL_BRIDGE_COPY: Record<ComposerLanguage, SidePanelBridgeCopy> = {
       "이 작업은 VS Code에서만 사용할 수 있습니다. VS Code에서 Trainer를 열어 계속하세요.",
     branchUnavailable:
       "이 가지 대화를 열지 못했습니다. 답변이 끝난 뒤 다시 시도하세요.",
+    streamFailed: "스트림이 실패했습니다.",
+    streamInterrupted: "스트림이 완료되기 전에 중단되었습니다.",
   },
   "pt-BR": {
     connectInVsCode: "Abra primeiro o Trainer no VS Code para conectar este espaço de trabalho.",
@@ -264,6 +282,8 @@ const SIDEPANEL_BRIDGE_COPY: Record<ComposerLanguage, SidePanelBridgeCopy> = {
       "Esta ação está disponível apenas no VS Code. Abra o Trainer no VS Code para continuar.",
     branchUnavailable:
       "Não foi possível abrir o ramo: aguarde o fim da resposta e tente de novo.",
+    streamFailed: "O stream falhou.",
+    streamInterrupted: "O stream foi interrompido antes de concluir.",
   },
 };
 
@@ -351,6 +371,9 @@ function resolveUsageWindowDays(value: unknown): number {
 
 const isTrainingPersistenceCommand = (commandId: string, rawPayload: Record<string, unknown>): boolean =>
   commandId.startsWith("trainer.training.") ||
+  // The card library family: accepting and starting a card is a server-owned
+  // write, and the panel has to be able to make it.
+  commandId.startsWith("trainer.trainingCard.") ||
   commandId.startsWith("trainer.evidence.") ||
   trainingPersistenceRequestId(rawPayload) !== undefined ||
   resourceTrainingHandoffRequest(commandId, rawPayload) !== undefined;
@@ -571,7 +594,7 @@ function buildStreamRequestBody(
   });
 }
 
-function buildTrainingLaneRequest(
+export function buildTrainingLaneRequest(
   commandId: string,
   rawPayload: Record<string, unknown>,
   activeSessionId: string,
@@ -583,6 +606,42 @@ function buildTrainingLaneRequest(
     return {
       lanePath: "/training/attempt/start",
       body: omitUndefined({ card_id: cardId, session_id: activeSessionId || undefined }),
+    };
+  }
+  if (commandId === trainerCommands.trainingAttemptUpdate) {
+    // The draft and the hint level belong to the attempt: without this the
+    // browser panel records a practice return but never the work in between.
+    return {
+      lanePath: "/training/attempt/update",
+      body: omitUndefined({
+        attempt_id: rawPayload.attemptId ?? rawPayload.attempt_id,
+        card_id: cardId,
+        answer_draft: rawPayload.answerDraft ?? rawPayload.answer_draft,
+        assistance_level:
+          typeof rawPayload.assistanceLevel === "string"
+            ? rawPayload.assistanceLevel
+            : typeof rawPayload.assistance_level === "string"
+              ? rawPayload.assistance_level
+              : undefined,
+      }),
+    };
+  }
+  if (commandId === trainerCommands.trainingAttemptEvidence) {
+    // The evidence binds to the attempt. The panel has no runner and no
+    // verifier, so the server records it as a self report.
+    return {
+      lanePath: "/training/attempt/evidence",
+      body: omitUndefined({
+        attempt_id: rawPayload.attemptId ?? rawPayload.attempt_id,
+        artifact_hash: rawPayload.artifactHash ?? rawPayload.artifact_hash,
+        result: String(rawPayload.result ?? ""),
+        runner_version: rawPayload.runnerVersion ?? rawPayload.runner_version,
+        execution_location:
+          rawPayload.executionLocation ?? rawPayload.execution_location,
+        limitations: Array.isArray(rawPayload.limitations)
+          ? rawPayload.limitations
+          : undefined,
+      }),
     };
   }
   if (commandId === trainerCommands.trainingFlashcardAnswer) {
@@ -622,6 +681,23 @@ function buildTrainingLaneRequest(
         focus_area: String(rawPayload.focusArea ?? ""),
         evidence_source: "learner_return",
         assistance_level: typeof rawPayload.assistanceLevel === "string" ? rawPayload.assistanceLevel : undefined,
+      }),
+    };
+  }
+  if (commandId === trainerCommands.trainingCardLibrary) {
+    // Starting a card makes it the active practice. The panel needs the same
+    // lane VS Code has, or a card it just generated could never be shown.
+    return {
+      lanePath: "/training/card/library",
+      body: omitUndefined({
+        card_id: cardId,
+        action: String(rawPayload.action ?? ""),
+        prompt: typeof rawPayload.prompt === "string" ? rawPayload.prompt : undefined,
+        acceptance_criteria: Array.isArray(rawPayload.acceptanceCriteria)
+          ? rawPayload.acceptanceCriteria
+          : Array.isArray(rawPayload.acceptance_criteria)
+            ? rawPayload.acceptance_criteria
+            : undefined,
       }),
     };
   }
@@ -689,6 +765,7 @@ export function createChromeSidePanelTransport(
   const effectiveSelection = () => stagedSelection ?? liveSelection;
   let sidePanelProjects: SidePanelProject[] | undefined;
   let pinnedWorkspaceName = "";
+  let personalHome: { workspaceId: string; baseUrl: string } | undefined;
   let followInFlight = false;
   let authRecoveryPromise: Promise<{
     ok: boolean;
@@ -886,7 +963,9 @@ export function createChromeSidePanelTransport(
 
   const takeStagedSelection = async (): Promise<{ autoIncludePage: boolean; url?: string }> => {
     try {
-      const taken = (await sendToRuntime({ type: "trainer:take-pending-question" })) as
+      // The staged question belongs to this panel's tab: another window's
+      // question must not land here.
+      const taken = (await sendToRuntime({ type: "trainer:take-pending-question", tabId: activeTabMeta?.id })) as
         | { question?: { selection?: unknown; url?: unknown; title?: unknown; autoIncludePage?: unknown } }
         | undefined;
       const questionObj = taken?.question && typeof taken.question === "object" ? taken.question : undefined;
@@ -929,6 +1008,11 @@ export function createChromeSidePanelTransport(
     needsPairing: boolean;
     pinnedWorkspaceId: string;
   }> => {
+    // Check the installation's service before reading a previously paired
+    // editor credential. A first open must never paint the old project's chat.
+    const home = await sendToRuntime({ type: "trainer:browser-home" });
+    personalHome = home?.workspaceId === "trainer-browser-personal" && typeof home.baseUrl === "string"
+      ? { workspaceId: home.workspaceId, baseUrl: home.baseUrl } : undefined;
     const readStored = async (): Promise<{ auth: BrowserPairedAuth | null; pinnedWorkspaceId: string }> => {
       const stored = await getFromStorage({
         [AUTH_KEYS.baseUrl]: "",
@@ -938,12 +1022,13 @@ export function createChromeSidePanelTransport(
         [AUTH_KEYS.pinnedWorkspaceId]: "",
         [AUTH_KEYS.pinnedWorkspaceName]: "",
       });
-      const pinnedWorkspaceId = String(stored[AUTH_KEYS.pinnedWorkspaceId] ?? "").trim();
+      const pinnedWorkspaceId = personalHome ? "" : String(stored[AUTH_KEYS.pinnedWorkspaceId] ?? "").trim();
       pinnedWorkspaceName = String(stored[AUTH_KEYS.pinnedWorkspaceName] ?? "").trim();
       const baseUrl = String(stored[AUTH_KEYS.baseUrl] ?? "").trim().replace(/\/+$/, "");
       const credential = String(stored[AUTH_KEYS.credential] ?? "").trim();
       if (!baseUrl || !credential) return { auth: null, pinnedWorkspaceId };
       const workspaceId = String(stored[AUTH_KEYS.workspaceId] ?? "").trim() || "browser-workspace";
+      if (personalHome && (workspaceId !== personalHome.workspaceId || baseUrl !== personalHome.baseUrl)) return { auth: null, pinnedWorkspaceId };
       if (pinnedWorkspaceId && workspaceId !== pinnedWorkspaceId) return { auth: null, pinnedWorkspaceId };
       const workspaceName = String(stored[AUTH_KEYS.workspaceName] ?? "").trim() || workspaceId;
       return { auth: { baseUrl, credential, workspaceId, workspaceName }, pinnedWorkspaceId };
@@ -991,12 +1076,29 @@ export function createChromeSidePanelTransport(
     eventStreamRefreshPending = false;
   };
 
+  let reconnectTimer: ReturnType<typeof setTimeout> | undefined;
+  let reconnectDelay = 1500;
+  const schedulePersonalReconnect = (): void => {
+    if (!personalHome || !shouldConnectEventStream || !subscriptions.size || reconnectTimer !== undefined) return;
+    reconnectTimer = setTimeout(() => {
+      reconnectTimer = undefined;
+      if (subscriptions.size) void fetchBootstrapSnapshot(undefined, { follow: false }).catch(schedulePersonalReconnect);
+    }, reconnectDelay);
+    reconnectDelay = Math.min(30000, reconnectDelay * 2);
+  };
+  const clearReconnect = (): void => {
+    clearTimeout(reconnectTimer);
+    reconnectTimer = undefined;
+    reconnectDelay = 1500;
+  };
+
   const emitOfflineBootstrap = async (needsPairing: boolean, pinnedWorkspaceId = ""): Promise<void> => {
+    if (!needsPairing) schedulePersonalReconnect();
     const tab = await readPassiveActiveTab();
     const payload = mapSidecarSnapshotToBootstrapData(
       {},
       {
-        workspaceId: pinnedWorkspaceId || activeWorkspaceId,
+        workspaceId: personalHome?.workspaceId || pinnedWorkspaceId || activeWorkspaceId,
         workspaceName:
           (pinnedWorkspaceId && pinnedProjectName(pinnedWorkspaceId)) ||
           currentAuth?.workspaceName ||
@@ -1006,6 +1108,11 @@ export function createChromeSidePanelTransport(
         activeTab: tab,
       },
     );
+    // A brief service restart should leave the last confirmed conversation readable.
+    if (personalHome && latestBootstrap && activeWorkspaceId === personalHome.workspaceId) {
+      payload.conversation = latestBootstrap.conversation;
+      payload.sessionLabel = latestBootstrap.sessionLabel;
+    }
     latestBootstrap = payload;
     emitHostMessage({
       type: "bootstrap",
@@ -1014,14 +1121,14 @@ export function createChromeSidePanelTransport(
     });
     emitSidePanelProjects({
       connection: needsPairing ? "needs-pairing" : "offline",
-      workspaceId: pinnedWorkspaceId || activeWorkspaceId,
+      workspaceId: personalHome?.workspaceId || pinnedWorkspaceId || activeWorkspaceId,
       workspaceName: pinnedWorkspaceId ? pinnedProjectName(pinnedWorkspaceId) : "",
       pinnedWorkspaceId,
     });
   };
 
   const followFocusedProject = async (): Promise<void> => {
-    if (followInFlight || activeStreamAbort) return;
+    if (personalHome || followInFlight || activeStreamAbort) return;
     followInFlight = true;
     try {
       const followed = await sendToRuntime({ type: "trainer:follow-focus" });
@@ -1236,6 +1343,10 @@ export function createChromeSidePanelTransport(
         ? await loadStoredSessionId(auth.workspaceId)
         : (requestedSessionId ?? activeSessionId) || (await loadStoredSessionId(auth.workspaceId));
 
+    // The epoch this switch owns. A later switch bumps it, and this response
+    // is then stale: the newer switch owns the panel.
+    const switchEpoch = sessionSwitchEpoch;
+
     try {
       const response = optionsOverride?.createNewSession
         ? await fetchSidecarRaw(auth, "/browser/chat/session/new", { method: "POST", body: {}, cache: "no-store" })
@@ -1285,9 +1396,23 @@ export function createChromeSidePanelTransport(
       lastRecoveredCredential = "";
 
       const snapshot = (await response.json()) as Record<string, unknown>;
+      // A newer session switch started while this one was in flight. Its
+      // answer owns the panel: applying this one would show the older
+      // conversation and send the next message to the wrong session.
+      if (sessionSwitchEpoch !== switchEpoch) {
+        return undefined;
+      }
       const resolvedSession = String(snapshot.session_id ?? snapshot.sessionId ?? targetSession ?? "").trim();
       if (resolvedSession && activeSessionId && resolvedSession !== activeSessionId) {
         sessionSwitchEpoch += 1;
+        // The conversation scope changed, so the snapshot belongs to a new
+        // generation. Without this the webview rejects it: a delta may only
+        // extend the exact base it was cut from, and a bootstrap that arrives
+        // under the previous generation but a different session id is not
+        // applied. The panel would then keep showing the old conversation —
+        // and the old conversation's unsent draft.
+        syncGeneration += 1;
+        syncRevision = 0;
       }
       if (resolvedSession) await saveStoredSessionId(resolvedSession);
       const workspaceProviderRecord = asRecord(snapshot.workspace_provider);
@@ -1310,6 +1435,12 @@ export function createChromeSidePanelTransport(
           snapshot.latest_token_usage ?? snapshot.latestTokenUsage,
         ),
       });
+      // The conversation identity travels with the bootstrap: the workbench
+      // scopes an unsent draft by it, so a draft written in one conversation
+      // must not follow the learner into the next one.
+      if (resolvedSession) {
+        payload.sessionLabel = resolvedSession;
+      }
       latestBootstrap = payload;
       emitHostMessage({
         type: "bootstrap",
@@ -1334,6 +1465,7 @@ export function createChromeSidePanelTransport(
       } else {
         emitPageContext();
       }
+      clearReconnect();
       ensureWorkspaceEventStream(auth);
       return payload;
     } catch {
@@ -1412,6 +1544,7 @@ export function createChromeSidePanelTransport(
         if (eventStreamAbort === controller) {
           eventStreamAbort = null;
           eventStreamKey = "";
+          if (!controller.signal.aborted) schedulePersonalReconnect();
         }
       }
     })();
@@ -1618,7 +1751,7 @@ export function createChromeSidePanelTransport(
             type: "stream/error",
             payload: {
               messageId,
-              error: String(parsed.message ?? parsed.detail ?? "Stream failed."),
+              error: String(parsed.message ?? parsed.detail ?? activeBridgeCopy().streamFailed),
               retryable: typeof parsed.retryable === "boolean" ? parsed.retryable : true,
             },
           });
@@ -1733,7 +1866,7 @@ export function createChromeSidePanelTransport(
             type: "stream/error",
             payload: {
               messageId,
-              error: "Stream interrupted before completion.",
+              error: activeBridgeCopy().streamInterrupted,
               retryable: true,
             },
           });
@@ -2200,7 +2333,16 @@ export function createChromeSidePanelTransport(
           await runResourcePost("upload", opId, "/browser/chat/resource/upload", { uploads: inlineUploads }, { ok: "Saved", fail: "Save failed" });
           return;
         }
-        await runRuntimeCapture("upload", opId, { type: "trainer:capture-tab" });
+        // Importing a local file needs the VS Code app: the browser panel has
+        // no native file picker. Capturing the current tab would be a
+        // different action under the learner's click, so say so instead.
+        emitResourceOperationResult(
+          "upload",
+          opId,
+          false,
+          activeBridgeCopy().unsupportedActionInBrowser,
+        );
+        emitOperationStatus("error", activeBridgeCopy().unsupportedActionInBrowser);
         return;
       }
       case trainerCommands.saveResearchBrief:
@@ -2304,7 +2446,27 @@ export function createChromeSidePanelTransport(
           "capture",
           opId,
           url
-            ? { type: "trainer:capture", url, title: typeof payload.title === "string" ? payload.title : "" }
+            ? {
+                type: "trainer:capture",
+                url,
+                title: typeof payload.title === "string" ? payload.title : "",
+                // The whole request travels: "link only" and "this selection"
+                // are different captures, and the learning binding decides
+                // where the result lands.
+                kind: nonEmptyString(payload.kind),
+                captureMode: nonEmptyString(payload.capture_mode ?? payload.captureMode),
+                selection: typeof payload.selection === "string" ? payload.selection : undefined,
+                bindFocusId: nonEmptyString(payload.bind_focus_id ?? payload.bindFocusId),
+                bindPlanId: nonEmptyString(payload.bind_plan_id ?? payload.bindPlanId),
+                bindPlanRevision:
+                  typeof payload.bind_plan_revision === "number"
+                    ? payload.bind_plan_revision
+                    : typeof payload.bindPlanRevision === "number"
+                      ? payload.bindPlanRevision
+                      : undefined,
+                download: payload.download === true,
+                targetDir: typeof payload.target_dir === "string" ? payload.target_dir : undefined,
+              }
             : { type: "trainer:capture-tab" },
           true,
         );
@@ -2725,10 +2887,12 @@ export function createChromeSidePanelTransport(
         }
         return;
       }
-      case "resource/upload":
-        await sendToRuntime({ type: "trainer:capture-tab" });
-        await fetchBootstrapSnapshot(activeSessionId);
+      case "resource/upload": {
+        // The same honest answer as the command path: a local file import is
+        // a VS Code action, not a page capture.
+        emitOperationStatus("error", activeBridgeCopy().unsupportedActionInBrowser);
         return;
+      }
       case "resource/open": {
         const openPayload = (action as { payload: { resourceId: string; page?: number } }).payload;
         const requestedPage =
@@ -2882,6 +3046,7 @@ export function createChromeSidePanelTransport(
         unsubscribed = true;
         subscriptions.delete(subscription);
         if (subscriptions.size === 0) {
+          clearReconnect();
           stopWorkspaceEventStream();
           detachChromeListeners();
         }
@@ -2900,7 +3065,9 @@ export async function installChromeSidePanelTransport(): Promise<WorkbenchHostTr
     window.__TRAINER_SURFACE__ = "browser-sidepanel";
   }
   const stored = await storageGet({ [AUTH_KEYS.workspaceId]: "", [WEBVIEW_STATE_STORAGE_KEY]: null });
-  const wsKey = webviewStateStorageKey(String(stored[AUTH_KEYS.workspaceId] ?? "").trim());
+  const home = await sendRuntimeMessage({ type: "trainer:browser-home" });
+  const workspaceId = home.workspaceId === "trainer-browser-personal" ? home.workspaceId : stored[AUTH_KEYS.workspaceId];
+  const wsKey = webviewStateStorageKey(String(workspaceId ?? "").trim());
   const rawState =
     wsKey !== WEBVIEW_STATE_STORAGE_KEY ? (await storageGet({ [wsKey]: null }))[wsKey] : stored[WEBVIEW_STATE_STORAGE_KEY];
   const initialPersistedState =

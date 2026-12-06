@@ -26,6 +26,8 @@ import { hasActiveCoachStream } from "./session/guards";
 import { stripHostLastTestSecrets } from "../../../shared/src/hostLastTestGovernance";
 import { normalizeAssistanceLevel } from "../../../shared/src/assistanceLevel";
 import { hostCommandCopy, resolveHostCommandLanguage } from "./hostCommandCopy";
+import { trainingHostCopy, type TrainingHostCopyKey } from "./trainingHostCopy";
+import { sidecarStatusMessage } from "../core/sidecarStatusCopy";
 
 type ActiveTrainingCardStream = {
   messageId: string;
@@ -201,9 +203,10 @@ async function settleTrainingGenerateCardWaiter(
   owner: ActiveTrainingCardStream,
   input: TrainingGenerateCardWaiterInput,
 ): Promise<CommandExecutionResult> {
+  const lang = resolveHostCommandLanguage(context);
   const status = context.sidecarManager.getStatus();
   if (status.lifecycle !== "ready" || !status.port) {
-    return { ok: false, message: "Sidecar is not running." };
+    return { ok: false, message: trainingHostCopy(lang, "sidecarNotRunning") };
   }
   const messageId = owner.messageId;
   const requestId = owner.requestId;
@@ -284,20 +287,20 @@ async function settleTrainingGenerateCardWaiter(
         { timeoutMs: SIDECAR_DEFAULTS.providerRequestTimeoutMs },
       )) {
         if (activeTrainingCardStreams.get(context) !== owner) {
-          return { ok: true, message: "Training stream invalidated." };
+          return { ok: true, message: trainingHostCopy(lang, "trainingStreamInvalidated") };
         }
         const parsed = parseTrainingSseJson(event);
         if (event.event === "complete") {
           const candidate = parsed?.response;
           if (!candidate || typeof candidate !== "object" || Array.isArray(candidate)) {
-            throw new Error("Training card stream ended without a valid completion response.");
+            throw new Error(trainingHostCopy(lang, "trainingCardStreamIncomplete"));
           }
           response = candidate as TrainingCardGenerationResponse;
           break;
         }
         if (event.event === "error") {
           throw new Error(
-            typeof parsed?.error === "string" ? parsed.error : "Training card stream failed.",
+            typeof parsed?.error === "string" ? parsed.error : trainingHostCopy(lang, "trainingCardStreamFailed"),
           );
         }
         // Owner owns chunk UI; waiter only settles the complete honesty path.
@@ -313,10 +316,10 @@ async function settleTrainingGenerateCardWaiter(
       );
     }
     if (!response) {
-      throw new Error("Training card stream ended before completion.");
+      throw new Error(trainingHostCopy(lang, "trainingCardStreamEndedEarly"));
     }
     if (activeTrainingCardStreams.get(context) !== owner) {
-      return { ok: true, message: "Training stream invalidated." };
+      return { ok: true, message: trainingHostCopy(lang, "trainingStreamInvalidated") };
     }
     const success = trainingCardGenerationSucceeded(response);
     const generatedCardId = readNonEmptyString(response.card?.card_id);
@@ -345,21 +348,24 @@ async function settleTrainingGenerateCardWaiter(
     }
     if (shouldApplyHostState) {
       await rehydrateTrainingSummary(context, status.port);
-      if (activeTrainingCardStreams.get(context) !== owner) {
-        return { ok: true, message: "Training stream invalidated." };
-      }
+      // The refreshed training state only reaches the workbench through a
+      // sync. A stream that was invalidated in the meantime does not make the
+      // card less real: the learner made it, so the workbench has to show it.
       await context.workbench.syncState();
+      if (activeTrainingCardStreams.get(context) !== owner) {
+        return { ok: true, message: trainingHostCopy(lang, "trainingStreamInvalidated") };
+      }
     }
     return {
       ok: success,
       message: success
         ? undefined
-        : readNonEmptyString(response.reason) ?? "Training card was not ready.",
+        : readNonEmptyString(response.reason) ?? trainingHostCopy(lang, "trainingCardNotReady"),
       data: { ...response, success, generatedCardId, selectedCardId },
     };
   } catch (error) {
     if (activeTrainingCardStreams.get(context) !== owner) {
-      return { ok: true, message: "Training stream invalidated." };
+      return { ok: true, message: trainingHostCopy(lang, "trainingStreamInvalidated") };
     }
     if (generateCardOwnsStreamMessageId(context, messageId)) {
       await writeTrainerStreamingState(context, {
@@ -547,10 +553,9 @@ function getTrainingResponseLanguage(context: CommandContext): string | undefine
 
 function resourceTrainingMessage(
   context: CommandContext,
-  chinese: string,
-  english: string,
+  key: TrainingHostCopyKey,
 ): string {
-  return getTrainingResponseLanguage(context) === "zh-CN" ? chinese : english;
+  return trainingHostCopy(resolveHostCommandLanguage(context), key);
 }
 
 function resourceTrainingGate(
@@ -568,8 +573,7 @@ function resourceTrainingGate(
       ok: false,
       message: resourceTrainingMessage(
         context,
-        "请先把这个项目加入 Trainer，再用资料生成复习卡。",
-        "Add this project to Trainer before creating review cards from resources.",
+        "resourceTrainingProjectNotManaged",
       ),
     };
   }
@@ -582,8 +586,7 @@ function resourceTrainingGate(
       ok: false,
       message: resourceTrainingMessage(
         context,
-        "找不到这份资料。刷新资料页后再试一次。",
-        "This resource is no longer available. Refresh Resources and try again.",
+        "resourceTrainingResourceMissing",
       ),
     };
   }
@@ -593,8 +596,7 @@ function resourceTrainingGate(
       ok: false,
       message: resourceTrainingMessage(
         context,
-        "这份资料还在整理中。完成整理和索引后就能生成复习卡。",
-        "This resource is still being prepared. Finish organizing and indexing it first.",
+        "resourceTrainingResourcePreparing",
       ),
     };
   }
@@ -604,8 +606,7 @@ function resourceTrainingGate(
       ok: false,
       message: resourceTrainingMessage(
         context,
-        "这份资料需要先更新，再生成复习卡。",
-        "Update this resource before creating a review card.",
+        "resourceTrainingResourceStale",
       ),
     };
   }
@@ -624,8 +625,7 @@ function resourceTrainingGate(
       ok: false,
       message: resourceTrainingMessage(
         context,
-        "这份资料还需要确认内容后，才能生成复习卡。",
-        "Review this resource before creating a review card from it.",
+        "resourceTrainingResourceUntrusted",
       ),
     };
   }
@@ -765,7 +765,10 @@ function reliabilityFields(payload: unknown): {
   };
 }
 
-function leftoverCardStatusHttpFailure(error: unknown): CommandExecutionResult | undefined {
+function leftoverCardStatusHttpFailure(
+  context: CommandContext,
+  error: unknown,
+): CommandExecutionResult | undefined {
   if (typeof error !== "object" || error === null) {
     return undefined;
   }
@@ -785,8 +788,10 @@ function leftoverCardStatusHttpFailure(error: unknown): CommandExecutionResult |
   }
   return {
     ok: false,
-    message:
-      "Recovered training card is leftover-not-live. Trainer will not skip, grade, reflect, return, or resurrect leftover as live.",
+    message: trainingHostCopy(
+      resolveHostCommandLanguage(context),
+      "trainingCardLeftoverNotLive",
+    ),
   };
 }
 
@@ -798,11 +803,12 @@ export async function trainingCardStatusTransitionCommand(
   context: CommandContext,
   payload?: unknown,
 ): Promise<CommandExecutionResult> {
+  const lang = resolveHostCommandLanguage(context);
   const { cardId, newStatus, reason } = extractCardStatusPayload(payload);
   const workspaceId = getRuntimeWorkspaceId(context);
   const status = await context.sidecarManager.ensureRunning();
   if (status.lifecycle !== "ready" || !status.port) {
-    return { ok: false, message: status.detail ?? "Sidecar is unavailable." };
+    return { ok: false, message: sidecarStatusMessage(status, lang) ?? hostCommandCopy(lang, "sidecarUnavailable") };
   }
   try {
     const response = await context.sidecarClient.postJson<{
@@ -829,7 +835,7 @@ export async function trainingCardStatusTransitionCommand(
     context.outputChannel.appendLine(
       `[training] Card status transition error: ${error}`,
     );
-    return leftoverCardStatusHttpFailure(error) ?? { ok: false, message: String(error) };
+    return leftoverCardStatusHttpFailure(context, error) ?? { ok: false, message: String(error) };
   }
 }
 
@@ -845,10 +851,11 @@ async function postCardManagement(
   body: Record<string, unknown>,
   logLabel: string,
 ): Promise<CommandExecutionResult> {
+  const lang = resolveHostCommandLanguage(context);
   const workspaceId = getRuntimeWorkspaceId(context);
   const status = await context.sidecarManager.ensureRunning();
   if (status.lifecycle !== "ready" || !status.port) {
-    return { ok: false, message: status.detail ?? "Sidecar is unavailable." };
+    return { ok: false, message: sidecarStatusMessage(status, lang) ?? hostCommandCopy(lang, "sidecarUnavailable") };
   }
   try {
     const response = await context.sidecarClient.postJson<{
@@ -873,10 +880,11 @@ export async function trainingCardMarkImportantCommand(
   context: CommandContext,
   payload?: unknown,
 ): Promise<CommandExecutionResult> {
+  const lang = resolveHostCommandLanguage(context);
   const record = readPayloadRecord(payload);
   const cardId = typeof record.cardId === "string" ? record.cardId : "";
   if (!cardId) {
-    return { ok: false, message: "A candidate card id is required to mark importance." };
+    return { ok: false, message: trainingHostCopy(lang, "cardImportanceRequiresId") };
   }
   return postCardManagement(
     context,
@@ -890,11 +898,12 @@ export async function trainingCardLibraryCommand(
   context: CommandContext,
   payload?: unknown,
 ): Promise<CommandExecutionResult> {
+  const lang = resolveHostCommandLanguage(context);
   const record = readPayloadRecord(payload);
   const cardId = readNonEmptyString(record.cardId);
   const action = readNonEmptyString(record.action);
   if (!cardId || !action) {
-    return { ok: false, message: "Choose a training card and an action." };
+    return { ok: false, message: trainingHostCopy(lang, "cardLibraryRequiresCardAndAction") };
   }
   return postCardManagement(
     context,
@@ -913,11 +922,12 @@ export async function trainingCardSetPriorityCommand(
   context: CommandContext,
   payload?: unknown,
 ): Promise<CommandExecutionResult> {
+  const lang = resolveHostCommandLanguage(context);
   const record = readPayloadRecord(payload);
   const cardId = typeof record.cardId === "string" ? record.cardId : "";
   const priority = Number(record.priority);
   if (!cardId || !Number.isFinite(priority)) {
-    return { ok: false, message: "A candidate card id and numeric priority are required." };
+    return { ok: false, message: trainingHostCopy(lang, "cardPriorityRequiresIdAndNumber") };
   }
   return postCardManagement(
     context,
@@ -931,13 +941,14 @@ export async function trainingCardMergeCommand(
   context: CommandContext,
   payload?: unknown,
 ): Promise<CommandExecutionResult> {
+  const lang = resolveHostCommandLanguage(context);
   const record = readPayloadRecord(payload);
   const keepCardId = typeof record.keepCardId === "string" ? record.keepCardId : "";
   const duplicateCardIds = Array.isArray(record.duplicateCardIds)
     ? record.duplicateCardIds.filter((item): item is string => typeof item === "string")
     : [];
   if (!keepCardId || duplicateCardIds.length === 0) {
-    return { ok: false, message: "Merging needs a keeper card and at least one duplicate." };
+    return { ok: false, message: trainingHostCopy(lang, "cardMergeRequiresKeeperAndDuplicate") };
   }
   return postCardManagement(
     context,
@@ -955,6 +966,7 @@ export async function trainingGenerateCardCommand(
   context: CommandContext,
   payload?: unknown,
 ): Promise<CommandExecutionResult> {
+  const lang = resolveHostCommandLanguage(context);
   const { source, cardType, submode, focusArea, targetSkill, resourceId, prompt, planBinding,
     expectedResourceVersion, requestId: payloadRequestId } =
     extractGenerateCardPayload(payload);
@@ -965,7 +977,7 @@ export async function trainingGenerateCardCommand(
   const workspaceId = getRuntimeWorkspaceId(context);
   const status = await context.sidecarManager.ensureRunning();
   if (status.lifecycle !== "ready" || !status.port) {
-    return { ok: false, message: status.detail ?? "Sidecar is unavailable." };
+    return { ok: false, message: sidecarStatusMessage(status, lang) ?? hostCommandCopy(lang, "sidecarUnavailable") };
   }
   // If submode is "flash", override cardType to "flash"
   const finalCardType = submode === "flash" ? "flash" : cardType;
@@ -1003,7 +1015,7 @@ export async function trainingGenerateCardCommand(
     // A live Coach or training stream owns the shared streaming lane — never
     // misclassify it as an orphaned training stream or post stream/error with
     // another stream's id.
-    return { ok: false, message: "Another Trainer stream is already in progress." };
+    return { ok: false, message: trainingHostCopy(lang, "anotherTrainerStreamInProgress") };
   }
   const streamGeneration = nextTrainingStreamGeneration(context);
   activeTrainingCardStreamContexts.add(context);
@@ -1023,7 +1035,7 @@ export async function trainingGenerateCardCommand(
           type: "stream/error",
           payload: {
             messageId: streamingState.streamMessageId ?? "",
-            error: "Previous training stream ended before completion. Retrying.",
+            error: trainingHostCopy(lang, "trainingStreamOrphanRecovered"),
             reliabilityPhase: "acked",
             reliabilityOutcome: "failure",
           },
@@ -1033,10 +1045,10 @@ export async function trainingGenerateCardCommand(
         "[training] cleared orphaned training streaming state before retry",
       );
     } else if (streamingState.isStreaming) {
-      return { ok: false, message: "Another Trainer stream is already in progress." };
+      return { ok: false, message: trainingHostCopy(lang, "anotherTrainerStreamInProgress") };
     }
     if (!isCurrentTrainingGeneration(context, streamGeneration)) {
-      return { ok: true, message: "Training stream invalidated." };
+      return { ok: true, message: trainingHostCopy(lang, "trainingStreamInvalidated") };
     }
   const requestBody: {
       source: string;
@@ -1089,7 +1101,7 @@ export async function trainingGenerateCardCommand(
       return { ok: false, message: providerRefusal };
     }
     if (hasActiveCoachStream(context) || activeTrainingCardStreams.has(context)) {
-      return { ok: false, message: "Another Trainer stream is already in progress." };
+      return { ok: false, message: trainingHostCopy(lang, "anotherTrainerStreamInProgress") };
     }
 
     type TrainingCardGenerationResponse = {
@@ -1126,14 +1138,14 @@ export async function trainingGenerateCardCommand(
           requestBody,
         );
         if (!isCurrentTrainingGeneration(context, streamGeneration)) {
-          return { ok: true, message: "Training stream invalidated." };
+          return { ok: true, message: trainingHostCopy(lang, "trainingStreamInvalidated") };
         }
         const success = trainingCardGenerationSucceeded(response);
         const generatedCardId = readNonEmptyString(response.card?.card_id);
         const selectedCardId = readNonEmptyString(response.active_routing?.selected_card_id);
         if (!success) {
           throw new Error(
-            readNonEmptyString(response.reason) ?? "Training card was not ready.",
+            readNonEmptyString(response.reason) ?? trainingHostCopy(lang, "trainingCardNotReady"),
           );
         }
         // Claim-once bind even if Coach owns stream; ack only when we still own it.
@@ -1155,10 +1167,13 @@ export async function trainingGenerateCardCommand(
         }
         if (shouldBind) {
           await rehydrateTrainingSummary(context, status.port);
-          if (!isCurrentTrainingGeneration(context, streamGeneration)) {
-            return { ok: true, message: "Training stream invalidated." };
-          }
+          // The refreshed training state only reaches the workbench through a
+          // sync. A generation that moved on does not make the card less
+          // real: the learner made it, so the workbench has to show it.
           await context.workbench.syncState();
+          if (!isCurrentTrainingGeneration(context, streamGeneration)) {
+            return { ok: true, message: trainingHostCopy(lang, "trainingStreamInvalidated") };
+          }
         }
         return {
           ok: true,
@@ -1167,7 +1182,7 @@ export async function trainingGenerateCardCommand(
         };
       } catch (error) {
         if (isInvalidatedTrainingCardStream(context, undefined, streamGeneration)) {
-          return { ok: true, message: "Training stream invalidated." };
+          return { ok: true, message: trainingHostCopy(lang, "trainingStreamInvalidated") };
         }
         if (generateCardOwnsStreamMessageId(context, messageId)) {
           await writeTrainerStreamingState(context, {
@@ -1205,7 +1220,7 @@ export async function trainingGenerateCardCommand(
       generation: streamGeneration,
     };
     if (!isCurrentTrainingGeneration(context, streamGeneration)) {
-      return { ok: true, message: "Training stream invalidated." };
+      return { ok: true, message: trainingHostCopy(lang, "trainingStreamInvalidated") };
     }
     activeTrainingCardStreams.set(context, activeTrainingStream);
     await writeTrainerStreamingState(context, {
@@ -1214,7 +1229,7 @@ export async function trainingGenerateCardCommand(
       streamMessageId: messageId,
     });
     if (!isCurrentTrainingCardStream(context, activeTrainingStream)) {
-      return { ok: true, message: "Training stream invalidated." };
+      return { ok: true, message: trainingHostCopy(lang, "trainingStreamInvalidated") };
     }
     await context.workbench.postMessage({
       type: "stream/start",
@@ -1240,20 +1255,20 @@ export async function trainingGenerateCardCommand(
       },
     )) {
       if (!isCurrentTrainingCardStream(context, activeTrainingStream)) {
-        return { ok: true, message: "Training stream invalidated." };
+        return { ok: true, message: trainingHostCopy(lang, "trainingStreamInvalidated") };
       }
       const parsed = parseTrainingSseJson(event);
       if (event.event === "complete") {
         const candidate = parsed?.response;
         if (!candidate || typeof candidate !== "object" || Array.isArray(candidate)) {
-          throw new Error("Training card stream ended without a valid completion response.");
+          throw new Error(trainingHostCopy(lang, "trainingCardStreamIncomplete"));
         }
         response = candidate as typeof response;
         break;
       }
       if (event.event === "error") {
         throw new Error(
-          typeof parsed?.error === "string" ? parsed.error : "Training card stream failed.",
+          typeof parsed?.error === "string" ? parsed.error : trainingHostCopy(lang, "trainingCardStreamFailed"),
         );
       }
       const chunk = typeof parsed?.chunk === "string" ? parsed.chunk : event.data;
@@ -1276,7 +1291,7 @@ export async function trainingGenerateCardCommand(
           streamedContent: readTrainerStreamingState(context).streamedContent + frame,
         });
         if (!isCurrentTrainingCardStream(context, activeTrainingStream)) {
-          return { ok: true, message: "Training stream invalidated." };
+          return { ok: true, message: trainingHostCopy(lang, "trainingStreamInvalidated") };
         }
         await context.workbench.postMessage({
           type: "stream/chunk",
@@ -1291,7 +1306,7 @@ export async function trainingGenerateCardCommand(
         streamedContent: readTrainerStreamingState(context).streamedContent + pendingChunkText,
       });
       if (!isCurrentTrainingCardStream(context, activeTrainingStream)) {
-        return { ok: true, message: "Training stream invalidated." };
+        return { ok: true, message: trainingHostCopy(lang, "trainingStreamInvalidated") };
       }
       await context.workbench.postMessage({
         type: "stream/chunk",
@@ -1299,10 +1314,10 @@ export async function trainingGenerateCardCommand(
       });
     }
     if (!response) {
-      throw new Error("Training card stream ended before completion.");
+      throw new Error(trainingHostCopy(lang, "trainingCardStreamEndedEarly"));
     }
     if (!isCurrentTrainingCardStream(context, activeTrainingStream)) {
-      return { ok: true, message: "Training stream invalidated." };
+      return { ok: true, message: trainingHostCopy(lang, "trainingStreamInvalidated") };
     }
     const success = trainingCardGenerationSucceeded(response);
     const generatedCardId = readNonEmptyString(response.card?.card_id);
@@ -1325,7 +1340,7 @@ export async function trainingGenerateCardCommand(
         streamError: undefined,
       });
       if (!isCurrentTrainingCardStream(context, activeTrainingStream)) {
-        return { ok: true, message: "Training stream invalidated." };
+        return { ok: true, message: trainingHostCopy(lang, "trainingStreamInvalidated") };
       }
       await context.workbench.postMessage({
         type: "stream/complete",
@@ -1334,19 +1349,22 @@ export async function trainingGenerateCardCommand(
     }
     if (shouldApplyHostState) {
       await rehydrateTrainingSummary(context, status.port);
-      if (!isCurrentTrainingCardStream(context, activeTrainingStream)) {
-        return { ok: true, message: "Training stream invalidated." };
-      }
+      // The refreshed training state only reaches the workbench through a
+      // sync. A stream that was invalidated in the meantime does not make the
+      // card less real: the learner made it, so the workbench has to show it.
       await context.workbench.syncState();
+      if (!isCurrentTrainingCardStream(context, activeTrainingStream)) {
+        return { ok: true, message: trainingHostCopy(lang, "trainingStreamInvalidated") };
+      }
     }
     return {
       ok: success,
-      message: success ? undefined : readNonEmptyString(response.reason) ?? "Training card was not ready.",
+      message: success ? undefined : readNonEmptyString(response.reason) ?? trainingHostCopy(lang, "trainingCardNotReady"),
       data: { ...response, success, generatedCardId, selectedCardId },
     };
   } catch (error) {
     if (isInvalidatedTrainingCardStream(context, activeTrainingStream, streamGeneration)) {
-      return { ok: true, message: "Training stream invalidated." };
+      return { ok: true, message: trainingHostCopy(lang, "trainingStreamInvalidated") };
     }
     if (messageId && (error instanceof SidecarRequestAbortedError || abortController?.signal.aborted)) {
       if (generateCardOwnsStreamMessageId(context, messageId)) {
@@ -1361,7 +1379,7 @@ export async function trainingGenerateCardCommand(
           payload: { messageId },
         });
       }
-      return { ok: true, message: "Training stream cancelled." };
+      return { ok: true, message: trainingHostCopy(lang, "trainingStreamCancelled") };
     }
     if (messageId && generateCardOwnsStreamMessageId(context, messageId)) {
       await writeTrainerStreamingState(context, {
@@ -1401,6 +1419,7 @@ export async function cancelTrainingCardStreamCommand(
   context: CommandContext,
   payload?: unknown,
 ): Promise<CommandExecutionResult | undefined> {
+  const lang = resolveHostCommandLanguage(context);
   const active = activeTrainingCardStreams.get(context);
   if (!active) {
     return undefined;
@@ -1414,11 +1433,11 @@ export async function cancelTrainingCardStreamCommand(
     requestedMessageId.trim() &&
     requestedMessageId !== active.messageId
   ) {
-    return { ok: false, message: "The requested Trainer stream is no longer current." };
+    return { ok: false, message: trainingHostCopy(lang, "trainingStreamNotCurrent") };
   }
   active.abortController.abort();
   requestTrainingStreamCancellation(context, active);
-  return { ok: true, message: "Training stream cancellation requested." };
+  return { ok: true, message: trainingHostCopy(lang, "trainingStreamCancellationRequested") };
 }
 
 function parseTrainingSseJson(event: SSEMessage): Record<string, unknown> | undefined {
@@ -1456,6 +1475,7 @@ export async function evidenceEnqueueCommand(
   context: CommandContext,
   payload?: unknown,
 ): Promise<CommandExecutionResult> {
+  const lang = resolveHostCommandLanguage(context);
   const p = payload as Record<string, unknown> | undefined;
   const workspaceId = getRuntimeWorkspaceId(context);
   const waitingComposer = p?.waitingComposer === true;
@@ -1464,7 +1484,7 @@ export async function evidenceEnqueueCommand(
   if (status.lifecycle !== "ready" || !status.port) {
     return {
       ok: false,
-      message: evidenceEnqueueFailureMessage("Sidecar is not running.", waitingComposer, language),
+      message: evidenceEnqueueFailureMessage(trainingHostCopy(lang, "sidecarNotRunning"), waitingComposer, language),
     };
   }
   const summary = typeof p?.summary === "string" ? p.summary.trim() : "";
@@ -1508,15 +1528,16 @@ export async function evidenceDeferCommand(
   context: CommandContext,
   payload?: unknown,
 ): Promise<CommandExecutionResult> {
+  const lang = resolveHostCommandLanguage(context);
   const p = payload as { evidenceId?: string; reason?: string } | undefined;
   const evidenceId = p?.evidenceId ?? "";
   const workspaceId = getRuntimeWorkspaceId(context);
   if (!evidenceId) {
-    return { ok: false, message: "Missing evidenceId." };
+    return { ok: false, message: trainingHostCopy(lang, "evidenceMissingId") };
   }
   const status = context.sidecarManager.getStatus();
   if (status.lifecycle !== "ready" || !status.port) {
-    return { ok: false, message: "Sidecar is not running." };
+    return { ok: false, message: trainingHostCopy(lang, "sidecarNotRunning") };
   }
   try {
     await context.sidecarClient.postJson<unknown>(status.port, "/evidence/defer", {
@@ -1542,15 +1563,16 @@ export async function evidenceAdoptCommand(
   context: CommandContext,
   payload?: unknown,
 ): Promise<CommandExecutionResult> {
+  const lang = resolveHostCommandLanguage(context);
   const p = payload as { evidenceId?: string } | undefined;
   const evidenceId = p?.evidenceId ?? "";
   const workspaceId = getRuntimeWorkspaceId(context);
   if (!evidenceId) {
-    return { ok: false, message: "Missing evidenceId." };
+    return { ok: false, message: trainingHostCopy(lang, "evidenceMissingId") };
   }
   const status = context.sidecarManager.getStatus();
   if (status.lifecycle !== "ready" || !status.port) {
-    return { ok: false, message: "Sidecar is not running." };
+    return { ok: false, message: trainingHostCopy(lang, "sidecarNotRunning") };
   }
   try {
     const response = await context.sidecarClient.postJson<{
@@ -1580,15 +1602,16 @@ export async function evidenceRejectCommand(
   context: CommandContext,
   payload?: unknown,
 ): Promise<CommandExecutionResult> {
+  const lang = resolveHostCommandLanguage(context);
   const p = payload as { evidenceId?: string; reason?: string } | undefined;
   const evidenceId = p?.evidenceId ?? "";
   const workspaceId = getRuntimeWorkspaceId(context);
   if (!evidenceId) {
-    return { ok: false, message: "Missing evidenceId." };
+    return { ok: false, message: trainingHostCopy(lang, "evidenceMissingId") };
   }
   const status = context.sidecarManager.getStatus();
   if (status.lifecycle !== "ready" || !status.port) {
-    return { ok: false, message: "Sidecar is not running." };
+    return { ok: false, message: trainingHostCopy(lang, "sidecarNotRunning") };
   }
   try {
     await context.sidecarClient.postJson<unknown>(status.port, "/evidence/reject", {
@@ -1614,11 +1637,12 @@ export async function evidenceRefreshQueueCommand(
   context: CommandContext,
   payload?: unknown,
 ): Promise<CommandExecutionResult> {
+  const lang = resolveHostCommandLanguage(context);
   const p = payload as { action?: string; concept?: string; scope?: string } | undefined;
   const workspaceId = getRuntimeWorkspaceId(context);
   const status = context.sidecarManager.getStatus();
   if (status.lifecycle !== "ready" || !status.port) {
-    return { ok: false, message: "Sidecar is not running." };
+    return { ok: false, message: trainingHostCopy(lang, "sidecarNotRunning") };
   }
   try {
     if (p?.action && p.concept) {
@@ -1654,6 +1678,7 @@ export async function flashcardCreateCommand(
   context: CommandContext,
   payload?: unknown,
 ): Promise<CommandExecutionResult> {
+  const lang = resolveHostCommandLanguage(context);
   const p = payload as {
     question?: string;
     answerMode?: string;
@@ -1669,7 +1694,7 @@ export async function flashcardCreateCommand(
   const workspaceId = getRuntimeWorkspaceId(context);
   const status = context.sidecarManager.getStatus();
   if (status.lifecycle !== "ready" || !status.port) {
-    return { ok: false, message: "Sidecar is not running." };
+    return { ok: false, message: trainingHostCopy(lang, "sidecarNotRunning") };
   }
   try {
     const responseLanguage = getTrainingResponseLanguage(context);
@@ -1781,6 +1806,7 @@ export async function trainingFlashcardAnswerCommand(
   context: CommandContext,
   payload?: unknown,
 ): Promise<CommandExecutionResult> {
+  const lang = resolveHostCommandLanguage(context);
   const p = payload as {
     cardId?: string;
     learnerAnswer?: string;
@@ -1795,7 +1821,7 @@ export async function trainingFlashcardAnswerCommand(
   const workspaceId = getRuntimeWorkspaceId(context);
   const status = await context.sidecarManager.ensureRunning();
   if (status.lifecycle !== 'ready' || !status.port) {
-    return { ok: false, message: status.detail ?? 'Sidecar is unavailable.' };
+    return { ok: false, message: sidecarStatusMessage(status, lang) ?? hostCommandCopy(lang, 'sidecarUnavailable') };
   }
   try {
     const requestBody: Record<string, unknown> = {
@@ -1838,6 +1864,7 @@ export async function trainingTheoryDrillAnswerCommand(
   context: CommandContext,
   payload?: unknown,
 ): Promise<CommandExecutionResult> {
+  const lang = resolveHostCommandLanguage(context);
   const p = payload as {
     theoryDrillId?: string;
     questionId?: string;
@@ -1850,7 +1877,7 @@ export async function trainingTheoryDrillAnswerCommand(
   const workspaceId = getRuntimeWorkspaceId(context);
   const status = context.sidecarManager.getStatus();
   if (status.lifecycle !== 'ready' || !status.port) {
-    return { ok: false, message: 'Sidecar is not running.' };
+    return { ok: false, message: trainingHostCopy(lang, 'sidecarNotRunning') };
   }
   try {
     const response = await context.sidecarClient.postJson<{ ok: boolean; detail: string }>(
@@ -1879,6 +1906,7 @@ export async function trainingPracticeReturnCommand(
   context: CommandContext,
   payload?: unknown,
 ): Promise<CommandExecutionResult> {
+  const lang = resolveHostCommandLanguage(context);
   const p = payload as {
     cardId?: string;
     passed?: boolean;
@@ -1892,7 +1920,7 @@ export async function trainingPracticeReturnCommand(
   const workspaceId = getRuntimeWorkspaceId(context);
   const status = await context.sidecarManager.ensureRunning();
   if (status.lifecycle !== 'ready' || !status.port) {
-    return { ok: false, message: status.detail ?? 'Sidecar is unavailable.' };
+    return { ok: false, message: sidecarStatusMessage(status, lang) ?? hostCommandCopy(lang, 'sidecarUnavailable') };
   }
   try {
     const response = await context.sidecarClient.postJson<{ ok: boolean; workspace?: unknown }>(
@@ -1946,10 +1974,11 @@ async function postTrainingAttempt(
   path: string,
   body: Record<string, unknown>,
 ): Promise<CommandExecutionResult> {
+  const lang = resolveHostCommandLanguage(context);
   const workspaceId = getRuntimeWorkspaceId(context);
   const status = context.sidecarManager.getStatus();
   if (status.lifecycle !== 'ready' || !status.port) {
-    return { ok: false, message: 'Sidecar is not running.' };
+    return { ok: false, message: trainingHostCopy(lang, 'sidecarNotRunning') };
   }
   try {
     const response = await context.sidecarClient.postJson<Record<string, unknown>>(
@@ -1969,9 +1998,10 @@ export async function trainingAttemptStartCommand(
   context: CommandContext,
   payload?: unknown,
 ): Promise<CommandExecutionResult> {
+  const lang = resolveHostCommandLanguage(context);
   const p = payload as TrainingAttemptCommandPayload | undefined;
   if (!p?.cardId) {
-    return { ok: false, message: 'Attempt start requires a card id.' };
+    return { ok: false, message: trainingHostCopy(lang, 'attemptStartRequiresCardId') };
   }
   const body: Record<string, unknown> = { card_id: p.cardId };
   if (p.filePath) {
@@ -1994,9 +2024,10 @@ export async function trainingAttemptUpdateCommand(
   context: CommandContext,
   payload?: unknown,
 ): Promise<CommandExecutionResult> {
+  const lang = resolveHostCommandLanguage(context);
   const p = payload as TrainingAttemptCommandPayload | undefined;
   if (!p?.attemptId && !p?.cardId) {
-    return { ok: false, message: 'Attempt update requires an attempt or card id.' };
+    return { ok: false, message: trainingHostCopy(lang, 'attemptUpdateRequiresId') };
   }
   // Hint clicks identify the card; the sidecar resolves its active attempt
   // within this workspace rather than trusting a client-selected attempt.
@@ -2026,9 +2057,10 @@ export async function trainingAttemptEvidenceCommand(
   context: CommandContext,
   payload?: unknown,
 ): Promise<CommandExecutionResult> {
+  const lang = resolveHostCommandLanguage(context);
   const p = payload as TrainingAttemptCommandPayload | undefined;
   if (!p?.attemptId || !p.artifactHash) {
-    return { ok: false, message: 'Attempt evidence requires an attempt id and artifact hash.' };
+    return { ok: false, message: trainingHostCopy(lang, 'attemptEvidenceRequiresIdAndHash') };
   }
   const body: Record<string, unknown> = {
     attempt_id: p.attemptId,
@@ -2058,9 +2090,10 @@ export async function trainingAttemptRecoverCommand(
   context: CommandContext,
   payload?: unknown,
 ): Promise<CommandExecutionResult> {
+  const lang = resolveHostCommandLanguage(context);
   const p = payload as TrainingAttemptCommandPayload | undefined;
   if (!p?.cardId) {
-    return { ok: false, message: 'Attempt recover requires a card id.' };
+    return { ok: false, message: trainingHostCopy(lang, 'attemptRecoverRequiresCardId') };
   }
   return postTrainingAttempt(context, '/training/attempt/recover', { card_id: p.cardId });
 }
@@ -2070,51 +2103,26 @@ export async function trainingAttemptCloseCommand(
   context: CommandContext,
   payload?: unknown,
 ): Promise<CommandExecutionResult> {
+  const lang = resolveHostCommandLanguage(context);
   const p = payload as TrainingAttemptCommandPayload | undefined;
   if (!p?.attemptId) {
-    return { ok: false, message: 'Attempt close requires an attempt id.' };
+    return { ok: false, message: trainingHostCopy(lang, 'attemptCloseRequiresAttemptId') };
   }
   return postTrainingAttempt(context, '/training/attempt/close', {
     attempt_id: p.attemptId,
   });
 }
 
-/** Phase-D capability model: read-only evidence → skill-state projection. */
-export async function trainingAttemptProjectionCommand(
-  context: CommandContext,
-  payload?: unknown,
-): Promise<CommandExecutionResult> {
-  const p = payload as TrainingAttemptCommandPayload | undefined;
-  if (!p?.attemptId) {
-    return { ok: false, message: 'Attempt projection requires an attempt id.' };
-  }
-  const status = context.sidecarManager.getStatus();
-  if (status.lifecycle !== 'ready' || !status.port) {
-    return { ok: false, message: 'Sidecar is not running.' };
-  }
-  try {
-    const response = await context.sidecarClient.getJson<Record<string, unknown>>(
-      status.port,
-      withWorkspaceQuery(
-        `/training/attempt/${encodeURIComponent(p.attemptId)}/projection`,
-        context,
-      ),
-    );
-    return { ok: true, data: response };
-  } catch (error) {
-    return { ok: false, message: String(error) };
-  }
-}
-
 export async function trainingReflectCommand(
   context: CommandContext,
   payload?: unknown,
 ): Promise<CommandExecutionResult> {
+  const lang = resolveHostCommandLanguage(context);
   const p = payload as { cardId?: string; handoffId?: string; reflection?: string } | undefined;
   const workspaceId = getRuntimeWorkspaceId(context);
   const status = await context.sidecarManager.ensureRunning();
   if (status.lifecycle !== 'ready' || !status.port) {
-    return { ok: false, message: status.detail ?? 'Sidecar is unavailable.' };
+    return { ok: false, message: sidecarStatusMessage(status, lang) ?? hostCommandCopy(lang, 'sidecarUnavailable') };
   }
   try {
     const response = await context.sidecarClient.postJson<{ ok: boolean; workspace?: unknown }>(
@@ -2129,7 +2137,7 @@ export async function trainingReflectCommand(
       },
     );
     if (!response.ok) {
-      return { ok: false, message: 'Training reflection was not recorded.', data: response };
+      return { ok: false, message: trainingHostCopy(lang, 'trainingReflectionNotRecorded'), data: response };
     }
     context.outputChannel.appendLine('[training] Reflection recorded');
     await rehydrateTrainingSummary(context, status.port);
@@ -2137,7 +2145,7 @@ export async function trainingReflectCommand(
     return { ok: true, data: response };
   } catch (error) {
     context.outputChannel.appendLine(`[training] Reflection error: ${error}`);
-    return leftoverCardStatusHttpFailure(error) ?? { ok: false, message: String(error) };
+    return leftoverCardStatusHttpFailure(context, error) ?? { ok: false, message: String(error) };
   }
 }
 
@@ -2145,11 +2153,12 @@ export async function trainingReturnCommand(
   context: CommandContext,
   payload?: unknown,
 ): Promise<CommandExecutionResult> {
+  const lang = resolveHostCommandLanguage(context);
   const p = payload as { cardId?: string; handoffId?: string } | undefined;
   const workspaceId = getRuntimeWorkspaceId(context);
   const status = await context.sidecarManager.ensureRunning();
   if (status.lifecycle !== 'ready' || !status.port) {
-    return { ok: false, message: status.detail ?? 'Sidecar is unavailable.' };
+    return { ok: false, message: sidecarStatusMessage(status, lang) ?? hostCommandCopy(lang, 'sidecarUnavailable') };
   }
   try {
     const response = await context.sidecarClient.postJson<{ ok: boolean; workspace?: unknown }>(
@@ -2163,7 +2172,7 @@ export async function trainingReturnCommand(
       },
     );
     if (!response.ok) {
-      return { ok: false, message: 'Training return was not completed.', data: response };
+      return { ok: false, message: trainingHostCopy(lang, 'trainingReturnNotCompleted'), data: response };
     }
     context.outputChannel.appendLine('[training] Return completed');
     await rehydrateTrainingSummary(context, status.port);
@@ -2171,7 +2180,7 @@ export async function trainingReturnCommand(
     return { ok: true, data: response };
   } catch (error) {
     context.outputChannel.appendLine(`[training] Return error: ${error}`);
-    return leftoverCardStatusHttpFailure(error) ?? { ok: false, message: String(error) };
+    return leftoverCardStatusHttpFailure(context, error) ?? { ok: false, message: String(error) };
   }
 }
 
@@ -2179,18 +2188,19 @@ export async function trainingReliabilityControlCommand(
   context: CommandContext,
   payload?: unknown,
 ): Promise<CommandExecutionResult> {
+  const lang = resolveHostCommandLanguage(context);
   const record = readPayloadRecord(payload);
   const action =
     record.action === "recover" || record.action === "expire" || record.action === "cancel"
       ? record.action
       : "";
   if (!action) {
-    return { ok: false, message: "A cancel, expire, or recover action is required." };
+    return { ok: false, message: trainingHostCopy(lang, "reliabilityActionRequired") };
   }
   const workspaceId = getRuntimeWorkspaceId(context);
   const status = context.sidecarManager.getStatus();
   if (status.lifecycle !== "ready" || !status.port) {
-    return { ok: false, message: "Sidecar is not running." };
+    return { ok: false, message: trainingHostCopy(lang, "sidecarNotRunning") };
   }
   try {
     const response = await context.sidecarClient.postJson<{ ok: boolean; workspace?: unknown }>(
@@ -2205,7 +2215,7 @@ export async function trainingReliabilityControlCommand(
       },
     );
     if (!response.ok) {
-      return { ok: false, message: "Training reliability control was not acknowledged.", data: response };
+      return { ok: false, message: trainingHostCopy(lang, "trainingReliabilityNotAcknowledged"), data: response };
     }
     await rehydrateTrainingSummary(context, status.port);
     await context.workbench.syncState();
@@ -2220,21 +2230,19 @@ export async function trainingDependencySkillMapActionCommand(
   context: CommandContext,
   payload?: unknown,
 ): Promise<CommandExecutionResult> {
+  const lang = resolveHostCommandLanguage(context);
   const p = payload as { dependencyKey?: string; action?: string; note?: string; focusItemKey?: string; relatedApi?: string; scenario?: string } | undefined;
   const action = p?.action?.trim() ?? '';
   if (["mark_practiced", "mark_applied", "mark_transferable"].includes(action)) {
-    const isChinese = getTrainingResponseLanguage(context) === 'zh-CN';
     return {
       ok: false,
-      message: isChinese
-        ? '先验证当前文件；填写说明不会直接改变掌握记录。'
-        : 'Verify the current file first. A note alone does not update your mastery.',
+      message: trainingHostCopy(lang, 'verifyBeforeMasteryNote'),
     };
   }
   const workspaceId = getRuntimeWorkspaceId(context);
   const status = context.sidecarManager.getStatus();
   if (status.lifecycle !== 'ready' || !status.port) {
-    return { ok: false, message: 'Sidecar is not running.' };
+    return { ok: false, message: trainingHostCopy(lang, 'sidecarNotRunning') };
   }
   try {
     const response = await context.sidecarClient.postJson<{
@@ -2269,6 +2277,7 @@ export async function trainingReviewQueueActionCommand(
   context: CommandContext,
   payload?: unknown,
 ): Promise<CommandExecutionResult> {
+  const lang = resolveHostCommandLanguage(context);
   const p = payload as {
     concept?: string;
     action?: string;
@@ -2281,7 +2290,7 @@ export async function trainingReviewQueueActionCommand(
   const workspaceId = getRuntimeWorkspaceId(context);
   const status = context.sidecarManager.getStatus();
   if (status.lifecycle !== 'ready' || !status.port) {
-    return { ok: false, message: 'Sidecar is not running.' };
+    return { ok: false, message: trainingHostCopy(lang, 'sidecarNotRunning') };
   }
   try {
     const response = await context.sidecarClient.postJson<{ ok: boolean; detail: string }>(
@@ -2312,6 +2321,7 @@ export async function trainingReviewArtifactActionCommand(
   context: CommandContext,
   payload?: unknown,
 ): Promise<CommandExecutionResult> {
+  const lang = resolveHostCommandLanguage(context);
   const p = payload as {
     reviewArtifactId?: string;
     action?: string;
@@ -2321,7 +2331,7 @@ export async function trainingReviewArtifactActionCommand(
   const workspaceId = getRuntimeWorkspaceId(context);
   const status = context.sidecarManager.getStatus();
   if (status.lifecycle !== 'ready' || !status.port) {
-    return { ok: false, message: 'Sidecar is not running.' };
+    return { ok: false, message: trainingHostCopy(lang, 'sidecarNotRunning') };
   }
   try {
     const response = await context.sidecarClient.postJson<{ ok: boolean; detail?: string }>(
@@ -2349,11 +2359,12 @@ export async function trainingScenarioLabActionCommand(
   context: CommandContext,
   payload?: unknown,
 ): Promise<CommandExecutionResult> {
+  const lang = resolveHostCommandLanguage(context);
   const p = payload as { scenarioLabId?: string; action?: string; note?: string } | undefined;
   const workspaceId = getRuntimeWorkspaceId(context);
   const status = context.sidecarManager.getStatus();
   if (status.lifecycle !== 'ready' || !status.port) {
-    return { ok: false, message: 'Sidecar is not running.' };
+    return { ok: false, message: trainingHostCopy(lang, 'sidecarNotRunning') };
   }
   try {
     const response = await context.sidecarClient.postJson<{ ok: boolean; detail: string }>(

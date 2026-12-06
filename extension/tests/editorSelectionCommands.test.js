@@ -183,7 +183,7 @@ test('the palette keeps a handful of commands and the editor menu carries the th
       'trainer.openWorkbench',
       'trainer.provider.configure',
       'trainer.remote.installCompanion',
-      'trainer.reviewQueue.open',
+      'trainer.review.openQueue',
       'trainer.sidecar.restart',
       'trainer.workspace.chooseProject',
       'trainer.workspace.createStudyProject',
@@ -220,7 +220,7 @@ test('the palette keeps a handful of commands and the editor menu carries the th
   );
   // A command the status bar runs is a declared command, findable by name.
   assert.deepEqual(
-    manifest.contributes.commands.find((entry) => entry.command === 'trainer.reviewQueue.open'),
-    { command: 'trainer.reviewQueue.open', title: 'Trainer: Open Due Reviews' },
+    manifest.contributes.commands.find((entry) => entry.command === 'trainer.review.openQueue'),
+    { command: 'trainer.review.openQueue', title: 'Trainer: Open Due Reviews' },
   );
 });

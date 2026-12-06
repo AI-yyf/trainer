@@ -51,6 +51,8 @@ import {
   resolveProviderHostLanguage,
   type ProviderHostCopyKey,
 } from './providerHostCopy';
+import { providerMemoryHostCopy } from './providerMemoryHostCopy';
+import { sidecarStatusMessage } from '../core/sidecarStatusCopy';
 import {
   asNumber,
   asRecord,
@@ -200,23 +202,41 @@ const defaultCapabilities: CapabilityFlags = defaultCapabilitiesForProtocol(
   'openai_chat_completions_compatible',
 );
 
-function providerModelPolicyMessage(evaluation: ProviderModelPolicyEvaluation): string {
+/**
+ * The learner-facing base sentence of a model-policy rejection.
+ *
+ * The wording is the shipped English text, localized per locale; `{model}` is
+ * the model the policy rejected. The language argument is last so existing
+ * callers stay valid.
+ */
+function providerModelPolicyMessage(
+  evaluation: ProviderModelPolicyEvaluation,
+  language?: ComposerLanguage,
+): string {
   if (evaluation.reason === 'denied') {
-    return `Model '${evaluation.model}' is blocked for this connection. Choose another model, or remove it from the blocked-model list.`;
+    return providerMemoryHostCopy(language, 'providerModelPolicyBlocked', { model: evaluation.model });
   }
   if (evaluation.reason === 'not_allowed') {
-    return `Model '${evaluation.model}' is not enabled for this connection. Choose a model from the allowed list, or add it there.`;
+    return providerMemoryHostCopy(language, 'providerModelPolicyNotEnabled', { model: evaluation.model });
   }
-  return 'Choose a model before continuing.';
+  return providerMemoryHostCopy(language, 'providerModelPolicyChooseModel');
 }
 
+/**
+ * Build the failure result for a model-policy rejection.
+ *
+ * `unchangedSuffix` is the localized sentence that explains what stayed
+ * unchanged; it is appended to the localized base sentence. The language
+ * argument is last and defaults to `en-US` so existing callers stay valid.
+ */
 export function providerModelPolicyFailure<T>(
   evaluation: ProviderModelPolicyEvaluation,
   unchangedSuffix?: string,
+  language: ComposerLanguage = 'en-US',
 ): CommandExecutionResult<T> {
   return {
     ok: false,
-    message: `${providerModelPolicyMessage(evaluation)}${unchangedSuffix ? ` ${unchangedSuffix}` : ''}`,
+    message: `${providerModelPolicyMessage(evaluation, language)}${unchangedSuffix ? ` ${unchangedSuffix}` : ''}`,
   };
 }
 
@@ -231,11 +251,12 @@ function allowedResolvedModel(config: ProviderConfig, resolvedModel: string | un
 function applyProviderModelPolicyToLookup(
   config: ProviderConfig,
   lookup: ProviderModelLookupResult,
+  language?: ComposerLanguage,
 ): ProviderModelLookupResult {
   const resolvedModel = allowedResolvedModel(config, lookup.resolvedModel);
   const resolvedModelWasRejected = Boolean(lookup.resolvedModel?.trim()) && !resolvedModel;
   const resolutionMessage = resolvedModelWasRejected
-    ? `${providerModelPolicyMessage(evaluateProviderModelPolicy(lookup.resolvedModel, config))} Trainer kept the current model.`
+    ? `${providerModelPolicyMessage(evaluateProviderModelPolicy(lookup.resolvedModel, config), language)} ${providerMemoryHostCopy(language, 'providerModelPolicyKeptCurrentModelShort')}`
     : undefined;
   const detail = resolutionMessage
     ? [lookup.detail?.trim(), resolutionMessage].filter(Boolean).join(' ')
@@ -452,7 +473,10 @@ function staleModelLookupResult(
 ): CommandExecutionResult<ProviderConfig> {
   return {
     ok: true,
-    message: 'The connection changed while models were refreshing, so Trainer kept your newer choice.',
+    message: providerMemoryHostCopy(
+      resolveProviderResponseLanguage(context),
+      'connectionChangedWhileRefreshing',
+    ),
     data: context.providerStore.getConfig() ?? fallback,
   };
 }
@@ -502,7 +526,7 @@ export function resolveProviderResponseLanguage(
 ): ComposerLanguage | undefined {
   return resolveProviderHostLanguage(
     requestedLanguage,
-    context.getHostState().bootstrap.memory.workspace?.responseLanguage,
+    context.getHostState()?.bootstrap?.memory?.workspace?.responseLanguage,
   );
 }
 
@@ -603,14 +627,14 @@ async function saveProviderFromWebviewExclusive(
 ): Promise<CommandExecutionResult<ProviderConfig>> {
   const input = (payload ?? {}) as SaveProviderPayload;
   const existing = context.providerStore.getConfig();
+  const language = resolveProviderResponseLanguage(context, input.responseLanguage);
 
   const name = input.name?.trim() || existing?.name?.trim() || 'custom-openai-compatible';
   const protocol = normalizeProviderProtocol(input.protocol ?? existing?.protocol);
   if (input.protocol && !protocol) {
     return {
       ok: false,
-      message:
-        'Select a chat protocol before saving. A gateway connection type is not a protocol, and unknown gateways are not assumed OpenAI-compatible.',
+      message: providerMemoryHostCopy(language, 'protocolRequiredBeforeSave'),
     };
   }
   const resolvedProtocol = protocol ?? OPENAI_COMPATIBLE_PROTOCOL;
@@ -685,7 +709,7 @@ async function saveProviderFromWebviewExclusive(
       ok: false,
       message: !model
         ? providerHostCopy(responseLanguage, 'saveMissingModel')
-        : 'Add the service root and model before saving this connection.',
+        : providerMemoryHostCopy(responseLanguage, 'saveNeedsRootAndModel'),
     };
   }
 
@@ -800,7 +824,8 @@ async function saveProviderFromWebviewExclusive(
   if (!modelPolicy.allowed) {
     return providerModelPolicyFailure(
       modelPolicy,
-      'This connection was not saved, and your existing connection was not changed.',
+      providerMemoryHostCopy(language, 'providerModelPolicyConnectionNotSaved'),
+      language ?? 'en-US',
     );
   }
 
@@ -844,8 +869,12 @@ async function saveProviderFromWebviewExclusive(
       modelListStatus: knownModels.length > 0 ? 'ready' : 'idle',
       modelListDetail:
         knownModels.length > 0
-          ? `Trainer restored ${knownModels.length} known model${knownModels.length === 1 ? '' : 's'} for this connection. Refresh models any time.`
-          : 'Connection saved. Use “Refresh models” to discover live models.',
+          ? providerMemoryHostCopy(
+            language,
+            knownModels.length === 1 ? 'knownModelRestoredOne' : 'knownModelsRestoredMany',
+            { count: knownModels.length },
+          )
+          : providerMemoryHostCopy(language, 'connectionSavedUseRefresh'),
       cacheFetchedAt: cachedModels?.fetchedAt,
       cacheExpiresAt: cachedModels?.expiresAt,
       cacheSource: knownModels.length > 0 ? 'cache' : undefined,
@@ -942,7 +971,10 @@ export async function openWorkspaceConfigCommand(
   if (!workspaceRootUri) {
     return {
       ok: false,
-      message: 'Open a workspace folder before editing Trainer config.',
+      message: providerMemoryHostCopy(
+        resolveProviderResponseLanguage(context),
+        'openWorkspaceBeforeConfig',
+      ),
     };
   }
 
@@ -1039,7 +1071,10 @@ export async function openWorkspaceConfigCommand(
 
   return {
     ok: true,
-    message: 'Opened workspace Trainer config. You can adjust model and coach defaults here.',
+    message: providerMemoryHostCopy(
+      resolveProviderResponseLanguage(context),
+      'workspaceConfigOpened',
+    ),
     data: { path: configUri.fsPath },
   };
 }
@@ -1148,7 +1183,10 @@ export async function refreshProviderProfilesCommand(
 
   return {
     ok: true,
-    message: 'Provider profiles refreshed from local secure storage.',
+    message: providerMemoryHostCopy(
+      resolveProviderResponseLanguage(context),
+      'providerProfilesRefreshed',
+    ),
     data: dashboard,
   };
 }
@@ -1300,17 +1338,17 @@ async function resolveDraftProviderModelLookup(
   payload: unknown,
 ): Promise<DraftProviderModelLookup> {
   const input = asRecord(payload);
+  const language = resolveProviderResponseLanguage(context);
   const protocolRaw = asString(input?.protocol);
   const protocol = normalizeProviderProtocol(protocolRaw);
   if (protocolRaw && !protocol) {
     return {
-      message:
-        'Select a chat protocol before finding models. A gateway connection type is not a protocol, and unknown gateways are not assumed OpenAI-compatible.',
+      message: providerMemoryHostCopy(language, 'protocolRequiredBeforeFindModels'),
     };
   }
   const baseUrl = normalizeBaseUrl(asString(input?.baseUrl) ?? '', protocol);
   if (!baseUrl) {
-    return { message: 'Add the service root before finding models.' };
+    return { message: providerMemoryHostCopy(language, 'addServiceRootBeforeFindModels') };
   }
 
   const name = asString(input?.name) ?? 'custom-openai-compatible';
@@ -1372,7 +1410,7 @@ async function resolveDraftProviderModelLookup(
     return { config, apiKey: '' };
   }
 
-  return { config, message: 'Add an API key before finding models.' };
+  return { config, message: providerMemoryHostCopy(language, 'addApiKeyBeforeFindModels') };
 }
 
 function draftModelListing(
@@ -1414,12 +1452,13 @@ export async function fetchProviderModels(
   | ProviderModelLookupResult
   | undefined
 > {
+  const language = resolveProviderResponseLanguage(context, options?.responseLanguage);
   if (config.model.trim()) {
     const modelPolicy = evaluateProviderModelPolicy(config.model, config);
     if (!modelPolicy.allowed) {
       return {
         ok: false,
-        detail: `${providerModelPolicyMessage(modelPolicy)} Trainer did not contact the provider.`,
+        detail: `${providerModelPolicyMessage(modelPolicy, language)} ${providerMemoryHostCopy(language, 'providerModelPolicyProviderNotContacted')}`,
         availableModels: filterProviderModelOptions(config.availableModels ?? [], config, {
           retainModels: [config.model],
         }),
@@ -1447,7 +1486,9 @@ export async function fetchProviderModels(
           ok: cachedEntry.availableModels.length > 0,
           detail: sanitizeErrorSurfaceText(
             cachedEntry.lastError ||
-              `Using cached model list from ${cachedEntry.fetchedAt} (expired). Refresh models to update.`,
+              providerMemoryHostCopy(language, 'cachedModelListExpired', {
+                time: cachedEntry.fetchedAt,
+              }),
           ),
           availableModels: cachedEntry.availableModels,
           resolvedModel: cachedEntry.resolvedModel,
@@ -1459,12 +1500,13 @@ export async function fetchProviderModels(
           retryable: cachedEntry.retryable,
           statusCode: cachedEntry.lastStatusCode,
         };
-        return applyProviderModelPolicyToLookup(config, staleResult);
+        return applyProviderModelPolicyToLookup(config, staleResult, language);
       }
       const cachedResult: ProviderModelLookupResult = {
         ok: cachedEntry.availableModels.length > 0,
         detail: sanitizeErrorSurfaceText(
-          cachedEntry.lastError || `Using cached model list from ${cachedEntry.fetchedAt}.`,
+          cachedEntry.lastError ||
+            providerMemoryHostCopy(language, 'cachedModelList', { time: cachedEntry.fetchedAt }),
         ),
         availableModels: cachedEntry.availableModels,
         resolvedModel: cachedEntry.resolvedModel,
@@ -1485,14 +1527,14 @@ export async function fetchProviderModels(
           options.generation ?? activeProviderModelLookupGeneration(context),
         );
       }
-      return applyProviderModelPolicyToLookup(config, cachedResult);
+      return applyProviderModelPolicyToLookup(config, cachedResult, language);
     }
   }
 
   if (!(await context.trustGuard.ensureTrusted('fetch provider models'))) {
     return {
       ok: false,
-      detail: 'Workspace trust is required before Trainer can fetch provider models.',
+      detail: providerMemoryHostCopy(language, 'trustRequiredFetchModels'),
       availableModels: [],
       source: options?.transient ? 'live' : 'cache',
       errorCategory: 'workspace_trust',
@@ -1504,7 +1546,7 @@ export async function fetchProviderModels(
   if (status.lifecycle !== 'ready' || !status.port) {
     return {
       ok: false,
-      detail: status.detail ?? 'Sidecar is unavailable, so Trainer could not fetch models.',
+      detail: sidecarStatusMessage(status, language ?? 'en-US') ?? providerMemoryHostCopy(language, 'sidecarUnavailableFetchModels'),
       availableModels: [],
       source: options?.transient ? 'live' : 'cache',
       errorCategory: 'sidecar_unavailable',
@@ -1561,7 +1603,7 @@ export async function fetchProviderModels(
         errorCategory: response.error_category,
         retryable: response.retryable,
         statusCode: response.status_code,
-      });
+      }, language);
       if (options?.transient) {
         return lookup;
       }
@@ -1602,7 +1644,7 @@ export async function fetchProviderModels(
       if (options?.transient) {
         return {
           ok: false,
-          detail: 'Trainer could not get the model list right now. Check the service root and key, then try again.',
+          detail: providerMemoryHostCopy(language, 'modelListUnavailable'),
           availableModels: [],
           source: 'live',
           fetchedAt,
@@ -1612,6 +1654,8 @@ export async function fetchProviderModels(
       }
       const savedCache = await context.providerStore.saveModelCache(config, {
         availableModels: [],
+        // Persisted cache state stays in the source language so a later reader
+        // in another UI language still gets a readable sentence.
         lastError: 'Trainer could not get the model list right now. The saved model can still be tested.',
         lastErrorCategory: 'sidecar_request_failed',
         retryable: true,
@@ -1621,7 +1665,7 @@ export async function fetchProviderModels(
       });
       return {
         ok: false,
-        detail: 'Trainer could not get the model list right now. The saved model can still be tested.',
+        detail: providerMemoryHostCopy(language, 'modelListUnavailableSavedModel'),
         // Transport failure keeps the last known catalog selectable instead of
         // wiping the picker; savedCache carries the preserved models.
         availableModels: savedCache.availableModels,
@@ -1721,12 +1765,13 @@ async function refreshDraftProviderModelsCommand(
   context: CommandContext,
   draftPayload: unknown,
 ): Promise<CommandExecutionResult<ProviderConfig>> {
+  const language = resolveProviderResponseLanguage(context);
   const draft = await resolveDraftProviderModelLookup(context, draftPayload);
   const draftIsKeylessLocal = Boolean(draft.config && providerBaseUrlIsLocalService(draft.config.baseUrl));
   if (!draft.config || (draft.apiKey === undefined) || (!draft.apiKey && !draftIsKeylessLocal)) {
     return {
       ok: false,
-      message: draft.message ?? 'Add the service root and API key before finding models.',
+      message: draft.message ?? providerMemoryHostCopy(language, 'addServiceRootAndApiKeyBeforeFindModels'),
     };
   }
 
@@ -1739,7 +1784,7 @@ async function refreshDraftProviderModelsCommand(
     providerConfig: {
       ...currentView,
       modelListStatus: 'loading',
-      modelListDetail: 'Trainer is checking the draft connection for available models.',
+      modelListDetail: providerMemoryHostCopy(language, 'draftModelListChecking'),
       modelListing: {
         source: 'draft',
         name: config.name,
@@ -1760,7 +1805,7 @@ async function refreshDraftProviderModelsCommand(
   if (!result) {
     return {
       ok: false,
-      message: 'Trainer could not find models for this draft connection.',
+      message: providerMemoryHostCopy(language, 'draftModelsNotFound'),
     };
   }
 
@@ -1793,8 +1838,8 @@ async function refreshDraftProviderModelsCommand(
     message:
       result.detail ??
       (result.ok
-        ? 'Draft model list refreshed. Your saved connection was not changed.'
-        : 'Trainer could not find models for this draft connection.'),
+        ? providerMemoryHostCopy(language, 'draftModelListRefreshed')
+        : providerMemoryHostCopy(language, 'draftModelsNotFound')),
     data: config,
   };
 }
@@ -1807,12 +1852,13 @@ export async function refreshProviderModelsCommand(
     return refreshDraftProviderModelsCommand(context, payload?.draft);
   }
 
+  const language = resolveProviderResponseLanguage(context);
   const modelLookupGeneration = nextActiveProviderModelLookupGeneration(context);
   const config = context.providerStore.getConfig();
   if (!config) {
     return {
       ok: false,
-      message: 'Save a provider before refreshing the model list.',
+      message: providerMemoryHostCopy(language, 'saveProviderBeforeRefreshModels'),
     };
   }
 
@@ -1820,7 +1866,7 @@ export async function refreshProviderModelsCommand(
   if (!apiKey && !providerBaseUrlIsLocalService(config.baseUrl)) {
     return {
       ok: false,
-      message: 'Add an API key before refreshing live models.',
+      message: providerMemoryHostCopy(language, 'addApiKeyBeforeRefreshLiveModels'),
     };
   }
 
@@ -1828,7 +1874,7 @@ export async function refreshProviderModelsCommand(
     providerConfig: {
       ...context.getHostState().bootstrap.providerConfig,
       modelListStatus: 'loading',
-      modelListDetail: 'Trainer is refreshing the live model list now.',
+      modelListDetail: providerMemoryHostCopy(language, 'modelListRefreshing'),
       lastTestResult: storedLastTestResult(context, config),
     },
   });
@@ -1844,7 +1890,7 @@ export async function refreshProviderModelsCommand(
   if (!result) {
     return {
       ok: false,
-      message: 'Trainer could not refresh the model list.',
+      message: providerMemoryHostCopy(language, 'modelListRefreshFailed'),
     };
   }
 
@@ -1910,8 +1956,8 @@ export async function refreshProviderModelsCommand(
     message:
       result.detail ??
       (result.ok
-        ? 'Live model list refreshed.'
-        : 'Trainer could not refresh the provider model list.'),
+        ? providerMemoryHostCopy(language, 'liveModelListRefreshed')
+        : providerMemoryHostCopy(language, 'providerModelListRefreshFailed')),
     data: effectiveConfig,
   };
 }
@@ -1920,11 +1966,12 @@ export async function switchProviderModelCommand(
   context: CommandContext,
   payload?: SwitchProviderModelPayload,
 ): Promise<CommandExecutionResult<ProviderConfig>> {
+  const language = resolveProviderResponseLanguage(context);
   const model = payload?.model?.trim();
   if (!model) {
     return {
       ok: false,
-      message: 'model is required.',
+      message: providerMemoryHostCopy(language, 'modelIdRequired'),
     };
   }
 
@@ -1938,7 +1985,7 @@ export async function switchProviderModelCommand(
     if (!config) {
       return {
         ok: false,
-        message: 'Save a provider before switching models.',
+        message: providerMemoryHostCopy(language, 'saveProviderBeforeSwitchModels'),
       };
     }
 
@@ -1965,7 +2012,8 @@ export async function switchProviderModelCommand(
     if (!modelPolicy.allowed) {
       return providerModelPolicyFailure(
         modelPolicy,
-        'Trainer kept your current model and did not change the connection.',
+        providerMemoryHostCopy(language, 'providerModelPolicyKeptCurrentModel'),
+        language ?? 'en-US',
       );
     }
 
@@ -2419,12 +2467,13 @@ async function setProviderThinkingExclusive(
   payload?: SetProviderThinkingPayload,
 ): Promise<CommandExecutionResult<ProviderConfig>> {
   const thinking = normalizeThinkingPayload(payload);
+  const language = resolveProviderResponseLanguage(context);
   if (!thinking) {
-    return { ok: false, message: 'A thinking mode is required.' };
+    return { ok: false, message: providerMemoryHostCopy(language, 'thinkingModeRequired') };
   }
   const config = context.providerStore.getConfig();
   if (!config) {
-    return { ok: false, message: 'Save a provider before adjusting thinking.' };
+    return { ok: false, message: providerMemoryHostCopy(language, 'saveProviderBeforeThinking') };
   }
 
   const thinkingEvidence = thinkingCapabilityEvidence(context, config);

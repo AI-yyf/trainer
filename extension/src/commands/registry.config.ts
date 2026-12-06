@@ -21,7 +21,6 @@ import { evaluateCurrentFileCommand, evaluateSelectionCommand } from './evaluati
 import { goalControlCommand } from './goalCommands';
 import {
   debugRestoreViewCommand,
-  recordUserFeedbackCommand,
   refreshMemoryCommand,
   refreshWorkspaceAuthorityCommand,
   trainingRestoreOrchestrationCommand,
@@ -141,7 +140,6 @@ import {
   trainingPracticeReturnCommand,
   trainingAttemptCloseCommand,
   trainingAttemptEvidenceCommand,
-  trainingAttemptProjectionCommand,
   trainingAttemptRecoverCommand,
   trainingAttemptStartCommand,
   trainingAttemptUpdateCommand,
@@ -409,7 +407,6 @@ export function buildCommandRegistrations(context: CommandContext): CommandRegis
     },
     { commandId: COMMAND_IDS.goalControl, register: (ctx, payload) => goalControlCommand(ctx, payload) },
     { commandId: COMMAND_IDS.generateSkillDraft, register: (ctx, payload) => generateSkillDraftCommand(ctx, payload) },
-    { commandId: COMMAND_IDS.recordUserFeedback, register: (ctx, payload) => recordUserFeedbackCommand(ctx, payload) },
     { commandId: COMMAND_IDS.refreshWorkspaceAuthority, register: (ctx) => refreshWorkspaceAuthorityCommand(ctx) },
     { commandId: COMMAND_IDS.saveCoachSettings, register: (ctx, payload) => saveCoachSettingsCommand(ctx, payload) },
     { commandId: COMMAND_IDS.evidenceEnqueue, register: (ctx, payload) => evidenceEnqueueCommand(ctx, payload) },
@@ -471,7 +468,6 @@ export function buildCommandRegistrations(context: CommandContext): CommandRegis
     { commandId: COMMAND_IDS.trainingAttemptEvidence, register: (ctx, payload) => trainingAttemptEvidenceCommand(ctx, payload) },
     { commandId: COMMAND_IDS.trainingAttemptRecover, register: (ctx, payload) => trainingAttemptRecoverCommand(ctx, payload) },
     { commandId: COMMAND_IDS.trainingAttemptClose, register: (ctx, payload) => trainingAttemptCloseCommand(ctx, payload) },
-    { commandId: COMMAND_IDS.trainingAttemptProjection, register: (ctx, payload) => trainingAttemptProjectionCommand(ctx, payload) },
     { commandId: COMMAND_IDS.trainingReturn, register: (ctx, payload) => trainingReturnCommand(ctx, payload) },
     {
       commandId: COMMAND_IDS.trainingReliabilityControl,

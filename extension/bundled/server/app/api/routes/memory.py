@@ -110,56 +110,6 @@ def build_memory_router(runtime: TrainerRuntime, domain: DomainState) -> APIRout
         )
         return runtime.memory_service.effective_profile(resolved_workspace_id)
 
-    @router.get("/memory/weaknesses", response_model=list[str])
-    def memory_weaknesses(session_id: str | None = None, workspace_id: str | None = None) -> list[str]:
-        resolved_workspace_id = current_workspace_id(
-            runtime, session_id=session_id, workspace_id=workspace_id
-        )
-        return runtime.memory_service.weaknesses(resolved_workspace_id)
-
-    @router.get("/memory/reviews", response_model=list[str])
-    def memory_reviews(session_id: str | None = None, workspace_id: str | None = None) -> list[str]:
-        resolved_workspace_id = current_workspace_id(
-            runtime, session_id=session_id, workspace_id=workspace_id
-        )
-        # Review reads the same LearnerState projection as Coach/Plan/Training.
-        service = getattr(runtime, "learner_state_service", None)
-        if service is not None:
-            projection = service.snapshot(resolved_workspace_id)
-            due = projection.memory_snapshot.due_reviews
-            if due:
-                return [
-                    f"{item.concept}: {item.reason}"
-                    + (f" (due {item.due_at})" if item.due_at else "")
-                    for item in due[:4]
-                ]
-        return runtime.memory_service.reviews(resolved_workspace_id)
-
-    @router.get("/memory/teaching-assets")
-    def memory_teaching_assets(
-        session_id: str | None = None,
-        workspace_id: str | None = None,
-        scope: str | None = None,
-        scenario: str | None = None,
-        focus_area: str | None = None,
-        query: str | None = None,
-        kind: str | None = None,
-        limit: int = 12,
-    ) -> dict[str, object]:
-        resolved_workspace_id = current_workspace_id(
-            runtime, session_id=session_id, workspace_id=workspace_id
-        )
-        safe_limit = max(1, min(limit, 40))
-        return runtime.memory_service.teaching_asset_library(
-            resolved_workspace_id,
-            scope=scope,
-            scenario=scenario,
-            focus_area=focus_area,
-            query=query,
-            kind=kind,
-            limit=safe_limit,
-        )
-
     @router.get("/evidence/queue", response_model=EvidenceQueueSnapshot)
     def evidence_queue(session_id: str | None = None, workspace_id: str | None = None) -> EvidenceQueueSnapshot:
         resolved_workspace_id = current_workspace_id(

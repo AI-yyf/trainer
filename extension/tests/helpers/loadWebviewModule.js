@@ -88,6 +88,39 @@ function loadWebviewModule(targetPath, options = {}) {
   return exportsObj;
 }
 
+/**
+ * Several webview modules bundled together, so they share one copy of every
+ * module they both import.
+ *
+ * `loadWebviewModule` gives each entry its own bundle, which means each one
+ * gets its own copy of a store. A component that reads a zustand store cannot
+ * then be seeded from a second entry: the two would be talking to different
+ * stores. This builds one virtual entry that re-exports them all, so the store
+ * the component reads is the store the test writes to.
+ *
+ * Returns `{ modules: [exports, ...] }`, in the order the targets were given.
+ */
+function loadWebviewModules(targets, options = {}) {
+  const { vscodeMock = {}, extraExternals = [] } = options;
+  const contents = targets
+    .map((target, index) => {
+      const relative = path
+        .relative(webviewSrcRoot, resolveEntryPath(target))
+        .split(path.sep)
+        .join('/');
+      return `export * as module${index} from "./${relative}";`;
+    })
+    .join('\n');
+  const filename = path.join(webviewSrcRoot, '__webview-test-entry__.ts');
+  const { entryPoints: _entryPoints, ...shared } = buildOptionsFor(filename, extraExternals);
+  const { outputFiles } = buildSync({
+    ...shared,
+    stdin: { contents, resolveDir: webviewSrcRoot, sourcefile: filename, loader: 'ts' },
+  });
+  const exportsObj = compileBundleExports(filename, outputFiles[0].text, vscodeMock);
+  return { modules: targets.map((_, index) => exportsObj[`module${index}`]) };
+}
+
 async function loadWebviewModuleAsync(targetPath, options = {}) {
   const filename = resolveEntryPath(targetPath);
   const {
@@ -182,6 +215,13 @@ function createMockWindow(postedMessages = [], extraWindow = {}) {
       addEventListener: () => undefined,
       removeEventListener: () => undefined,
     }),
+    // A component that hands focus back after a render does it on the next
+    // frame; a stub without this throws the moment such a path is exercised.
+    requestAnimationFrame: (callback) => {
+      queueMicrotask(() => callback(Date.now()));
+      return 1;
+    },
+    cancelAnimationFrame: () => {},
     addEventListener: () => undefined,
     removeEventListener: () => undefined,
     dispatchEvent: () => true,
@@ -224,6 +264,7 @@ module.exports = {
   React,
   renderToStaticMarkup,
   loadWebviewModule,
+  loadWebviewModules,
   loadWebviewModuleAsync,
   renderWebviewComponent,
   transpileTsModule,

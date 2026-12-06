@@ -1,7 +1,8 @@
-import { useMemo,useState } from "react";
+import { useId,useState } from "react";
 import { parseProviderConnectionPaste } from "../../../../../shared/src/providerGateway";
 import { providerBaseUrlIsLocalService } from "../../../../../shared/src/providerStatus";
 import type { ComposerLanguage } from "../../../../../shared/src/types";
+import { resolveCopy } from "../../lib/i18n/copy";
 import { QUICK_SETUP_COPY,type QuickSetupLanguage } from "../../lib/i18n/segments/settingsInlineText";
 import { CheckMarkIcon } from "../icons";
 import { DoneIcon } from "../icons/inline";
@@ -16,9 +17,6 @@ interface ProviderQuickSetupDraft {
 interface ProviderQuickSetupProps {
   language: ComposerLanguage;
   draft: ProviderQuickSetupDraft;
-  savedBaseUrl: string;
-  savedModel: string;
-  connected: boolean;
   hasStoredApiKey: boolean;
   trusted: boolean;
   onTrustWindow?: () => void;
@@ -35,9 +33,6 @@ function copy(language: ComposerLanguage, key: string): string {
 export function ProviderQuickSetup({
   language,
   draft,
-  savedBaseUrl,
-  savedModel,
-  connected,
   hasStoredApiKey,
   trusted = false,
   busy,
@@ -45,8 +40,13 @@ export function ProviderQuickSetup({
   onDraftChange,
   onSave,
 }: ProviderQuickSetupProps) {
-  const [open, setOpen] = useState(false);
   const [pasteHint, setPasteHint] = useState<string | null>(null);
+  // The tick beside a step is a picture; the words behind it are what a
+  // screen reader needs, so each finished step names itself in text.
+  const doneLabel = resolveCopy(language).stageDone;
+  const step1DoneId = useId();
+  const step2DoneId = useId();
+  const step3DoneId = useId();
 
   const baseUrlReady = draft.baseUrl.trim().length > 0;
   const keyReady =
@@ -59,16 +59,6 @@ export function ProviderQuickSetup({
   const step3Done = modelReady;
   const canSave = baseUrlReady && keyReady && modelReady;
 
-  const connectedSummary = useMemo(
-    () => Boolean(connected && savedBaseUrl),
-    [connected, savedBaseUrl],
-  );
-  const collapsed =
-    connectedSummary &&
-    !open &&
-    (!draft.baseUrl.trim() || draft.baseUrl.trim() === savedBaseUrl.trim()) &&
-    !draft.apiKey.trim();
-
   const handlePasteOrType = (value: string) => {
     const parsed = parseProviderConnectionPaste(value);
     if (parsed) {
@@ -80,30 +70,6 @@ export function ProviderQuickSetup({
     onDraftChange({ baseUrl: value });
   };
 
-  if (collapsed) {
-    return (
-      <div className="settings-quick-setup settings-quick-setup--connected">
-        <span
-          className="settings-quick-setup__connected-dot"
-          aria-hidden="true"
-          style={{ color: "var(--pass, var(--trainer-fallback-success))" }}
-        >
-          <DoneIcon size={14} />
-        </span>
-        <span className="settings-quick-setup__connected-line">
-          {copy(language, "connectedLine")}
-        </span>
-        <button
-          type="button"
-          className="toolbar-button"
-          onClick={() => setOpen(true)}
-        >
-          {copy(language, "change")}
-        </button>
-      </div>
-    );
-  }
-
   return (
     <form className="settings-quick-setup" onSubmit={(event) => {
       event.preventDefault();
@@ -111,15 +77,6 @@ export function ProviderQuickSetup({
     }}>
       <div className="settings-quick-setup__head">
         <strong>{copy(language, "title")}</strong>
-        {connectedSummary ? (
-          <button
-            type="button"
-            className="toolbar-button"
-            onClick={() => setOpen(false)}
-          >
-            {copy(language, "collapse")}
-          </button>
-        ) : null}
       </div>
 
       <label className="settings-field">
@@ -129,13 +86,12 @@ export function ProviderQuickSetup({
             <span className="settings-quick-setup__done" aria-hidden="true">
               <DoneIcon size={12} />
             </span>
-          ) : (
-            ""
-          )}
+          ) : null}
         </span>
         <input
           type="text"
           value={draft.baseUrl}
+          aria-describedby={step1Done ? step1DoneId : undefined}
           placeholder={copy(language, "pastePlaceholder")}
           onChange={(event) => handlePasteOrType(event.target.value)}
         />
@@ -143,6 +99,11 @@ export function ProviderQuickSetup({
           <p className="settings-sheet__note settings-sheet__note--compact">{pasteHint}</p>
         ) : null}
       </label>
+      {step1Done ? (
+        <span className="sr-only" id={step1DoneId}>
+          {doneLabel}
+        </span>
+      ) : null}
 
       <label className="settings-field">
         <span>
@@ -151,17 +112,21 @@ export function ProviderQuickSetup({
             <span className="settings-quick-setup__done" aria-hidden="true">
               <DoneIcon size={12} />
             </span>
-          ) : (
-            ""
-          )}
+          ) : null}
         </span>
         <input
           type="password"
           value={draft.apiKey}
+          aria-describedby={step2Done ? step2DoneId : undefined}
           placeholder={hasStoredApiKey && !draft.apiKey ? copy(language, "keyStored") : copy(language, "keyPlaceholder")}
           onChange={(event) => onDraftChange({ apiKey: event.target.value })}
         />
       </label>
+      {step2Done ? (
+        <span className="sr-only" id={step2DoneId}>
+          {doneLabel}
+        </span>
+      ) : null}
 
       <label className="settings-field">
         <span>
@@ -170,13 +135,12 @@ export function ProviderQuickSetup({
             <span className="settings-quick-setup__done" aria-hidden="true">
               <DoneIcon size={12} />
             </span>
-          ) : (
-            ""
-          )}
+          ) : null}
         </span>
         <input
           type="text"
           value={draft.model}
+          aria-describedby={step3Done ? step3DoneId : undefined}
           placeholder={copy(language, "modelPlaceholder")}
           onChange={(event) => onDraftChange({ model: event.target.value })}
         />
@@ -184,6 +148,11 @@ export function ProviderQuickSetup({
           {copy(language, "modelHint")}
         </p>
       </label>
+      {step3Done ? (
+        <span className="sr-only" id={step3DoneId}>
+          {doneLabel}
+        </span>
+      ) : null}
 
       {/* r1-g2-3: the trust step is a real control, not gray prose — an
           unconfirmed marker + button before trusting, a confirmed state after. */}

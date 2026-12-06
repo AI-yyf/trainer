@@ -4,7 +4,7 @@ import type { ProviderConfigStore } from '../provider/providerConfigStore';
 import type { TrainerTestController } from '../testing/testController';
 import type { SidecarHttpClient } from './httpClient';
 import type { SidecarProcessManager } from './sidecarProcessManager';
-import type { BootstrapData, TrainerHostState } from './types';
+import type { BootstrapData, HostMessage, TrainerHostState } from './types';
 import type { WorkspaceTrustGuard } from './workspaceTrust';
 import type { TrainerWorkspaceService } from './trainerWorkspaceService';
 import type { TrainerStreamingState } from '../../../shared/src/protocol';
@@ -23,7 +23,7 @@ export interface TrainerRuntimeWorkspaceContext {
 export interface WorkbenchHost {
   show(): Promise<void>;
   syncState(): Promise<void>;
-  postMessage(message: unknown): Promise<void>;
+  postMessage(message: HostMessage): Promise<void>;
   setRefreshHandler(handler: (() => Promise<void>) | undefined): void;
   resolveWebviewUriForPath?(filePath: string): string | undefined;
   /** Open a workbench view full width in an editor tab (trainer.view.openInEditor). */

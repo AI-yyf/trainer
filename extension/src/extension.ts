@@ -1,6 +1,8 @@
 import * as vscode from 'vscode';
 
 import { registerCommands } from './commands';
+import { hostCommandCopy, resolveHostCommandLanguage } from './commands/hostCommandCopy';
+import { sidecarStatusMessage } from './core/sidecarStatusCopy';
 import { maybePromptCaptureOnboarding } from './commands/browserCaptureCommands';
 import { createBrowserCaptureRuntime } from './browserCapture/runtime';
 import { evaluatePublishedFileCommand } from './commands/evaluationCommands';
@@ -112,6 +114,7 @@ export async function activate(
         initialWorkspace,
         providerStore.getConfig(),
         sidecarManager.getStatus(),
+        resolveHostCommandLanguage(null),
       ),
     },
     initialTrainerWorkspaceAdmission,
@@ -438,7 +441,10 @@ export async function activate(
     ensureSidecarPort: async () => {
       const status = await sidecarManager.ensureRunning();
       if (status.lifecycle !== 'ready' || !status.port) {
-        throw new Error(status.detail ?? 'Sidecar is unavailable.');
+        const language = resolveHostCommandLanguage(commandContext);
+        throw new Error(
+          sidecarStatusMessage(status, language) ?? hostCommandCopy(language, 'sidecarUnavailable'),
+        );
       }
       return status.port;
     },
@@ -615,6 +621,7 @@ export async function activate(
           nextWorkspace,
           providerStore.getConfig(),
           sidecarManager.getStatus(),
+          resolveHostCommandLanguage(commandContext),
         ),
       };
       syncProviderLastTestScope();
@@ -766,10 +773,11 @@ export async function activate(
           type: 'operation/status',
           payload: {
             tone: 'error',
-            message:
-              error instanceof Error
-                ? `Trainer backend failed to start: ${error.message}`
-                : `Trainer backend failed to start: ${String(error)}`,
+            message: hostCommandCopy(
+              resolveHostCommandLanguage(commandContext),
+              'backendFailedToStart',
+              { error: error instanceof Error ? error.message : String(error) },
+            ),
           },
         });
       },

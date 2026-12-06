@@ -54,6 +54,7 @@ type SurfaceCopy = {
   connection: { message: string; why: string; next: string };
   timeout: { message: string; why: string; next: string };
   fallback: { message: string; why: string; next: string };
+  waitingEnqueue: { message: string; why: string; next: string };
 };
 
 const SURFACE_COPY: Record<string, SurfaceCopy> = {
@@ -108,6 +109,11 @@ const SURFACE_COPY: Record<string, SurfaceCopy> = {
       why: "目前只有可理解的失败说明，没有底层细节。",
       next: "再试一次；若继续失败，打开设置检查连接。",
     },
+    waitingEnqueue: {
+      message: "这条验证说明没有进入待确认队列。",
+      why: "计划仍在等待证据，没有新增待采纳项。",
+      next: "回到证据输入框再试一次。",
+    },
   },
   "en-US": {
     secret: {
@@ -159,6 +165,11 @@ const SURFACE_COPY: Record<string, SurfaceCopy> = {
       message: "This step did not finish.",
       why: "Only a learner-facing failure remains after unsafe details were removed.",
       next: "Try again. If it keeps failing, check the connection in Settings.",
+    },
+    waitingEnqueue: {
+      message: "The verify note was not queued.",
+      why: "Plan is still waiting for evidence. No pending item was added.",
+      next: "Retry in the evidence composer.",
     },
   },
   "es-ES": {
@@ -212,6 +223,11 @@ const SURFACE_COPY: Record<string, SurfaceCopy> = {
       why: "Solo queda una explicación comprensible, sin detalles internos.",
       next: "Inténtalo de nuevo. Si sigue fallando, revisa la conexión en Ajustes.",
     },
+    waitingEnqueue: {
+      message: "La nota de verificación no se puso en cola.",
+      why: "El plan sigue esperando evidencia. No se añadió ningún elemento pendiente.",
+      next: "Vuelve a intentarlo en el compositor.",
+    },
   },
   "fr-FR": {
     secret: {
@@ -263,6 +279,11 @@ const SURFACE_COPY: Record<string, SurfaceCopy> = {
       message: "Cette étape n'est pas terminée.",
       why: "Il ne reste qu'une explication claire, sans détail interne.",
       next: "Réessayez. Si cela continue, vérifiez la connexion dans Réglages.",
+    },
+    waitingEnqueue: {
+      message: "La note de vérification n'a pas été mise en file d'attente.",
+      why: "Le plan attend toujours des preuves. Aucun élément en attente n'a été ajouté.",
+      next: "Réessayez dans la zone de saisie des preuves.",
     },
   },
   "de-DE": {
@@ -316,6 +337,11 @@ const SURFACE_COPY: Record<string, SurfaceCopy> = {
       why: "Es bleibt nur eine verständliche Erklärung, ohne interne Details.",
       next: "Versuche es erneut. Wenn es weiter scheitert, prüfe die Verbindung in Einstellungen.",
     },
+    waitingEnqueue: {
+      message: "Der Prüfhinweis wurde nicht eingereiht.",
+      why: "Der Plan wartet weiterhin auf Belege. Es wurde kein offener Eintrag hinzugefügt.",
+      next: "Versuche es erneut im Eingabefeld.",
+    },
   },
   "ja-JP": {
     secret: {
@@ -367,6 +393,11 @@ const SURFACE_COPY: Record<string, SurfaceCopy> = {
       message: "この手順は完了していません。",
       why: "分かる失敗説明だけが残っています。内部詳細はありません。",
       next: "もう一度試してください。続く場合は設定で接続を確認してください。",
+    },
+    waitingEnqueue: {
+      message: "検証メモはキューに入りませんでした。",
+      why: "計画は証拠を待ったままです。保留中の項目は追加されていません。",
+      next: "入力欄でもう一度試してください。",
     },
   },
   "ko-KR": {
@@ -420,6 +451,11 @@ const SURFACE_COPY: Record<string, SurfaceCopy> = {
       why: "이해할 수 있는 실패 설명만 남았고, 내부 세부 정보는 없습니다.",
       next: "다시 시도하세요. 계속 실패하면 설정에서 연결을 확인하세요.",
     },
+    waitingEnqueue: {
+      message: "검증 메모가 대기열에 추가되지 않았습니다.",
+      why: "계획은 아직 증거를 기다리고 있습니다. 대기 항목은 추가되지 않았습니다.",
+      next: "입력창에서 다시 시도하세요.",
+    },
   },
   "pt-BR": {
     secret: {
@@ -471,6 +507,11 @@ const SURFACE_COPY: Record<string, SurfaceCopy> = {
       message: "Esta etapa não terminou.",
       why: "Sobrou só uma falha compreensível, sem detalhes internos.",
       next: "Tente de novo. Se continuar falhando, verifique a conexão em Configurações.",
+    },
+    waitingEnqueue: {
+      message: "A nota de verificação não foi enfileirada.",
+      why: "O plano ainda espera evidências. Nenhum item pendente foi adicionado.",
+      next: "Tente de novo no campo de entrada.",
     },
   },
 };
@@ -703,18 +744,7 @@ export function sanitizeErrorSurfaceText(value: unknown, language?: string): str
 }
 
 function waitingComposerEnqueueGuidance(language?: string): { message: string; why: string; next: string } {
-  if (language === "zh-CN") {
-    return {
-      message: "这条验证说明没有进入待确认队列。",
-      why: "计划仍在等待证据，没有新增待采纳项。",
-      next: "回到证据输入框再试一次。",
-    };
-  }
-  return {
-    message: "The verify note was not queued.",
-    why: "Plan is still waiting for evidence. No pending item was added.",
-    next: "Retry in the evidence composer.",
-  };
+  return copyFor(language).waitingEnqueue;
 }
 
 export function waitingComposerEnqueueFailureSurface(

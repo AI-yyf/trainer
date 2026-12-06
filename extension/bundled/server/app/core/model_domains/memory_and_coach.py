@@ -55,7 +55,6 @@ from .resources_and_training import (
     EvidenceQueueSnapshot,
     FlashcardAttempt,
     FlashDeckSnapshot,
-    PlanChangeCandidate,
     ReviewQueueAction,
     ReviewQueueItem,
     TaskSpec,
@@ -989,7 +988,6 @@ class MemorySnapshot(BaseModel):
     active_training_card_routing: ActiveCardSelectionResult | None = None
     training_event_ledger: list[dict[str, Any]] = Field(default_factory=list)
     evidence_queue: EvidenceQueueSnapshot | None = None
-    plan_change_candidates: list[PlanChangeCandidate] = Field(default_factory=list, alias="planChangeCandidates")
 
 
 class ChatMessage(BaseModel):
@@ -1183,6 +1181,9 @@ class SessionStartRequest(BaseModel):
     profile: UserProfile | None = None
     workspace_id: str
     workspace_name: str
+    # A caller that names a session gets that session back (the browser
+    # history does); without one the workspace's latest session is restored.
+    session_id: str | None = Field(default=None, alias="sessionId")
     workspace_path: str | None = None
     root_id: str | None = Field(default=None, alias="rootId")
     root_path: str | None = Field(default=None, alias="rootPath")

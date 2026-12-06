@@ -6,7 +6,7 @@
  * existing settings disclosure classes — no new CSS.
  */
 
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { telemetrySettingsCopy } from "./telemetrySettingsCopy";
 
 interface TelemetryOptInPanelProps {
@@ -27,8 +27,18 @@ export function TelemetryOptInPanel({
   const copy = telemetrySettingsCopy(language);
   // Lazy status read: only when the sidecar is already connected and the
   // consent fact has not been answered yet (never wakes a dark sidecar).
+  // The refresh callback is a fresh function on every render, so the request
+  // is remembered here instead of in the dependency list: without it, every
+  // unrelated re-render asks for the status again while the answer is still
+  // on its way.
+  const requestedRef = useRef(false);
   useEffect(() => {
-    if (connectionState === "connected" && telemetryOptIn === undefined) {
+    if (
+      connectionState === "connected" &&
+      telemetryOptIn === undefined &&
+      !requestedRef.current
+    ) {
+      requestedRef.current = true;
       onTelemetryStatusRefresh?.();
     }
   }, [connectionState, telemetryOptIn, onTelemetryStatusRefresh]);

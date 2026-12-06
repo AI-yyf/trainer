@@ -3,7 +3,7 @@ import * as vscode from 'vscode';
 import { BROWSER_CAPTURE } from '../core/constants';
 import type { WorkbenchHost } from '../core/commandContext';
 import type { SidecarHttpClient } from '../core/httpClient';
-import type { SidecarStatus } from '../core/types';
+import type { HostMessage, SidecarStatus } from '../core/types';
 import { BrowserPairingSession, type BrowserPairingTransport } from './pairingCode';
 import {
   BrowserDraftPoller,
@@ -184,7 +184,7 @@ export function createBrowserCaptureRuntime(
 
   const deepLinkWorkbench = {
     show: () => workbench.show(),
-    postMessage: (message: unknown) => workbench.postMessage(message),
+    postMessage: (message: HostMessage) => workbench.postMessage(message),
     isVisible: workbench.isVisible,
   };
   const uriHandler = createTrainerUriHandler({

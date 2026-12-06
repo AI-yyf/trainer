@@ -3,17 +3,16 @@
 /**
  * Trainer Capture — shared module.
  *
- * Loaded three ways: importScripts() in the MV3 service worker, a <script> in
- * the popup, and as the declarative content script on http(s) pages.
+ * Loaded two ways: importScripts() in the MV3 service worker and a <script> in
+ * the popup. It is not a content script — the page affordances live in
+ * content-selection.js and pdf-float.js.
  *
  * Layout:
  *   1. Pure helpers — no chrome/browser API access at module scope or inside
- *      these functions, so extension/tests/browserCaptureShared.test.js can
- *      require() the file in plain Node.
+ *      these functions, so extension/tests/restoredBrowserCaptureShared.test.js
+ *      can require() the file in plain Node.
  *   2. Thin chrome wrappers — storage, fetch, locale. Every wrapper assumes
  *      the extension environment and stays free of business rules.
- *   3. Content-script page affordance — the PDF auto-float button, inert
- *      unless the document itself is a PDF.
  *
  * Data-channel discipline: no page scripts are injected, no cookies or page
  * bodies are read; the extension forwards only the URL / title / selection the
@@ -90,6 +89,17 @@
     consumedBootstrapCode: 'trainerCapture.consumedBootstrapCode',
     openPanelOnActionClick: 'trainerCapture.openPanelOnActionClick'
   };
+
+  /**
+   * The storage key of one tab's staged question.
+   *
+   * Two windows can ask a question at the same time; a single slot would
+   * hand one window the other's selection, so every tab keeps its own.
+   */
+  function pendingQuestionKey(tabId) {
+    const id = Number.isInteger(Number(tabId)) ? Number(tabId) : -1;
+    return `${STORAGE_KEYS.pendingQuestion}:${id}`;
+  }
 
   const BOOTSTRAP_PAIR_FILE = 'bootstrap-pair.json';
 
@@ -220,7 +230,7 @@
       coachFailed: '送入失败：{message}',
       coachEmptySelection: '没有可送入的选中文本。',
       errUnauthorized: '凭证无效或已撤销，请重新配对。',
-      errNetworkDisabled: 'Trainer 已关闭网络抓取，无法下载该来源。',
+      errNetworkDisabled: 'Trainer 已关闭网络抓取，无法下载该来源。请打开设置 trainer.research.networkEnabled，或用 TRAINER_ENABLE_NETWORK_FETCH=1 重启独立侧车。',
       errBrowseOnly: '当前工作区为只读模式，无法写入资料库。',
       errReadmeNotFound: '该仓库没有可用的 README。',
       errTimeout: '请求超时：Trainer 还在处理这个来源，稍后会自动重试。',
@@ -233,10 +243,7 @@
       notifyFailedTitle: 'Trainer 采集失败',
       notifyDraftTitle: 'Trainer 教练',
       notifyQueueDoneTitle: 'Trainer 待投递完成',
-      pdfButton: '加入 Trainer',
       // Download-to-project-folder entries (task 二).
-      downloadHeading: '下载到资料库',
-      downloadLabel: '目标文件夹',
       downloadAction: '下载到资料库',
       downloadBusy: '正在下载…',
       downloadUnsupported: '下载功能适用于 PDF 与 GitHub 仓库。',
@@ -245,12 +252,7 @@
       captureDownloadQueued: 'Trainer 未能完成下载，已排队（{count} 条待投递）',
       captureQueueFull: '待投递队列已满（100 条）。请先连接 Trainer 完成投递，再采集新内容。',
       notifyDownloadTitle: 'Trainer 下载',
-      savedPathLabel: '已保存：{path}',
       openInVsCode: '在 VS Code 打开',
-      // Trainer-not-running state (task 三).
-      statusOffline: 'Trainer 未运行',
-      statusOfflineDetail: '已配对。捕获会自动暂存在本机，Trainer 启动后自动送达。',
-      workspaceLabel: '工作区',
       queueClear: '清空队列',
       queueClearConfirm: '清空待投递队列？尚未投递的采集将丢失。',
       queueCleared: '已清空待投递队列。',
@@ -258,10 +260,8 @@
       queueUnscopedSummary: '{count} 条离线/未配对采集等待确认投递',
       queueDeliverToProject: '投递到 {name}',
       queueDeliverCurrent: '投递到当前项目',
-      queueDelete: '删除',
-      queueDeleteTitle: '从队列删除：{title}',
-      queueAttempts: '已尝试 {count} 次',
       openSidePanel: '打开 Trainer 学习侧边栏',
+      openPanelFailed: '未能打开侧边栏，请再次点击「打开 Trainer」。',
       openPanelOnClickLabel: '点击工具栏图标直接打开侧边栏',
       importSiteCookies: '导入本站登录 Cookie',
       importSiteCookiesBusy: '正在同步当前网站登录 Cookie…',
@@ -331,7 +331,7 @@
       coachFailed: 'Could not send to Trainer: {message}',
       coachEmptySelection: 'There is no selected text to send.',
       errUnauthorized: 'The credential is invalid or revoked — pair again.',
-      errNetworkDisabled: 'Trainer has network fetching disabled; this source cannot be downloaded.',
+      errNetworkDisabled: 'Trainer has network fetching disabled; this source cannot be downloaded. Enable the setting trainer.research.networkEnabled, or restart the standalone sidecar with TRAINER_ENABLE_NETWORK_FETCH=1.',
       errBrowseOnly: 'This workspace is read-only, so the library cannot be written.',
       errReadmeNotFound: 'No usable README was found for that repository.',
       errTimeout: 'Request timed out: Trainer is still working on this source; it will retry.',
@@ -344,10 +344,7 @@
       notifyFailedTitle: 'Trainer capture failed',
       notifyDraftTitle: 'Trainer coach',
       notifyQueueDoneTitle: 'Trainer queue delivered',
-      pdfButton: 'Add to Trainer',
       // Download-to-project-folder entries (task 二).
-      downloadHeading: 'Download to library',
-      downloadLabel: 'Target folder',
       downloadAction: 'Download to library',
       downloadBusy: 'Downloading…',
       downloadUnsupported: 'Downloading is available for PDFs and GitHub repositories.',
@@ -356,12 +353,7 @@
       captureDownloadQueued: 'Trainer could not finish the download; queued ({count} pending)',
       captureQueueFull: 'The pending queue is full (100). Deliver it to Trainer before capturing more.',
       notifyDownloadTitle: 'Trainer download',
-      savedPathLabel: 'Saved to {path}',
       openInVsCode: 'Open in VS Code',
-      // Trainer-not-running state (task 三).
-      statusOffline: 'Trainer is not running',
-      statusOfflineDetail: 'Paired and ready. Captures are stored locally and delivered automatically once Trainer starts.',
-      workspaceLabel: 'Workspace',
       queueClear: 'Clear queue',
       queueClearConfirm: 'Clear the pending queue? Captures that were not delivered yet will be lost.',
       queueCleared: 'Pending queue cleared.',
@@ -369,10 +361,8 @@
       queueUnscopedSummary: '{count} unpaired item(s) waiting for a project',
       queueDeliverToProject: 'Deliver to {name}',
       queueDeliverCurrent: 'Deliver to current project',
-      queueDelete: 'Delete',
-      queueDeleteTitle: 'Remove from the queue: {title}',
-      queueAttempts: 'Attempts: {count}',
       openSidePanel: 'Open Trainer Side Panel',
+      openPanelFailed: 'Couldn’t open the side panel. Click “Open Trainer” to try again.',
       openPanelOnClickLabel: 'Open side panel when clicking toolbar icon',
       importSiteCookies: 'Import site login cookies',
       importSiteCookiesBusy: 'Importing site login cookies…',
@@ -442,7 +432,7 @@
       coachFailed: 'No se pudo enviar a Trainer: {message}',
       coachEmptySelection: 'No hay texto seleccionado para enviar.',
       errUnauthorized: 'La credencial no es válida o fue revocada; vuelve a emparejar.',
-      errNetworkDisabled: 'Trainer tiene desactivada la descarga de red; esta fuente no se puede descargar.',
+      errNetworkDisabled: 'Trainer tiene desactivada la descarga de red; esta fuente no se puede descargar. Activa el ajuste trainer.research.networkEnabled o reinicia el sidecar independiente con TRAINER_ENABLE_NETWORK_FETCH=1.',
       errBrowseOnly: 'Este espacio de trabajo es de solo lectura; no se puede escribir en la biblioteca.',
       errReadmeNotFound: 'No se encontró un README utilizable en ese repositorio.',
       errTimeout: 'Tiempo de espera agotado: Trainer sigue procesando esta fuente; se reintentará.',
@@ -455,10 +445,7 @@
       notifyFailedTitle: 'Error de captura de Trainer',
       notifyDraftTitle: 'Entrenador de Trainer',
       notifyQueueDoneTitle: 'Cola de entrega completada',
-      pdfButton: 'Añadir a Trainer',
       // Download-to-project-folder entries (task 二).
-      downloadHeading: 'Descargar a la biblioteca',
-      downloadLabel: 'Carpeta de destino',
       downloadAction: 'Descargar a la biblioteca',
       downloadBusy: 'Descargando…',
       downloadUnsupported: 'La descarga está disponible para PDF y repositorios de GitHub.',
@@ -467,12 +454,7 @@
       captureDownloadQueued: 'Trainer no pudo completar la descarga; en cola ({count} pendientes)',
       captureQueueFull: 'La cola pendiente está llena (100). Entrégala a Trainer antes de capturar más.',
       notifyDownloadTitle: 'Descarga de Trainer',
-      savedPathLabel: 'Guardado en {path}',
       openInVsCode: 'Abrir en VS Code',
-      // Trainer-not-running state (task 三).
-      statusOffline: 'Trainer no está en ejecución',
-      statusOfflineDetail: 'Emparejado y listo. Las capturas se guardan localmente y se entregan solas cuando Trainer arranque.',
-      workspaceLabel: 'Espacio de trabajo',
       queueClear: 'Vaciar la cola',
       queueClearConfirm: '¿Vaciar la cola de entrega? Las capturas aún no entregadas se perderán.',
       queueCleared: 'Cola pendiente vaciada.',
@@ -480,10 +462,8 @@
       queueUnscopedSummary: '{count} elemento(s) sin proyecto esperando entrega',
       queueDeliverToProject: 'Entregar en {name}',
       queueDeliverCurrent: 'Entregar al proyecto actual',
-      queueDelete: 'Eliminar',
-      queueDeleteTitle: 'Quitar de la cola: {title}',
-      queueAttempts: 'Intentos: {count}',
       openSidePanel: 'Abrir panel lateral de Trainer',
+      openPanelFailed: 'No se pudo abrir el panel lateral. Vuelve a pulsar «Abrir Trainer».',
       openPanelOnClickLabel: 'Abrir panel lateral al pulsar el icono',
       importSiteCookies: 'Importar cookies de sesión del sitio',
       importSiteCookiesBusy: 'Importando cookies de sesión del sitio…',
@@ -553,7 +533,7 @@
       coachFailed: 'Impossible d’envoyer à Trainer : {message}',
       coachEmptySelection: 'Aucun texte sélectionné à envoyer.',
       errUnauthorized: 'L’identifiant est invalide ou révoqué — associez à nouveau.',
-      errNetworkDisabled: 'Le téléchargement réseau est désactivé dans Trainer ; cette source ne peut pas être téléchargée.',
+      errNetworkDisabled: 'Le téléchargement réseau est désactivé dans Trainer ; cette source ne peut pas être téléchargée. Activez le réglage trainer.research.networkEnabled ou redémarrez le sidecar autonome avec TRAINER_ENABLE_NETWORK_FETCH=1.',
       errBrowseOnly: 'Cet espace de travail est en lecture seule ; impossible d’écrire dans la bibliothèque.',
       errReadmeNotFound: 'Aucun README utilisable n’a été trouvé dans ce dépôt.',
       errTimeout: 'Délai dépassé : Trainer traite encore cette source ; une nouvelle tentative suivra.',
@@ -566,10 +546,7 @@
       notifyFailedTitle: 'Échec de la capture Trainer',
       notifyDraftTitle: 'Coach Trainer',
       notifyQueueDoneTitle: 'File d’attente envoyée',
-      pdfButton: 'Ajouter à Trainer',
       // Download-to-project-folder entries (task 二).
-      downloadHeading: 'Télécharger dans la bibliothèque',
-      downloadLabel: 'Dossier de destination',
       downloadAction: 'Télécharger dans la bibliothèque',
       downloadBusy: 'Téléchargement…',
       downloadUnsupported: 'Le téléchargement concerne les PDF et les dépôts GitHub.',
@@ -578,12 +555,7 @@
       captureDownloadQueued: 'Trainer n’a pas pu terminer le téléchargement ; en attente ({count} en attente)',
       captureQueueFull: 'La file d’attente est pleine (100). Livrez-la à Trainer avant de capturer davantage.',
       notifyDownloadTitle: 'Téléchargement Trainer',
-      savedPathLabel: 'Enregistré dans {path}',
       openInVsCode: 'Ouvrir dans VS Code',
-      // Trainer-not-running state (task 三).
-      statusOffline: 'Trainer n’est pas démarré',
-      statusOfflineDetail: 'Associé et prêt. Les captures sont stockées localement et envoyées automatiquement au démarrage de Trainer.',
-      workspaceLabel: 'Espace de travail',
       queueClear: 'Vider la file',
       queueClearConfirm: 'Vider la file d’attente ? Les captures non envoyées seront perdues.',
       queueCleared: 'File d’attente vidée.',
@@ -591,10 +563,8 @@
       queueUnscopedSummary: '{count} élément(s) sans projet en attente d’envoi',
       queueDeliverToProject: 'Envoyer vers {name}',
       queueDeliverCurrent: 'Envoyer vers le projet actuel',
-      queueDelete: 'Supprimer',
-      queueDeleteTitle: 'Retirer de la file : {title}',
-      queueAttempts: 'Tentatives : {count}',
       openSidePanel: 'Ouvrir le panneau latéral Trainer',
+      openPanelFailed: 'Impossible d’ouvrir le panneau latéral. Cliquez à nouveau sur « Ouvrir Trainer ».',
       openPanelOnClickLabel: 'Ouvrir le panneau latéral au clic sur l’icône',
       importSiteCookies: 'Importer les cookies de connexion du site',
       importSiteCookiesBusy: 'Import des cookies de connexion du site…',
@@ -664,7 +634,7 @@
       coachFailed: 'Senden an Trainer fehlgeschlagen: {message}',
       coachEmptySelection: 'Es ist kein ausgewählter Text zum Senden vorhanden.',
       errUnauthorized: 'Die Anmeldeinformation ist ungültig oder wurde aufgehoben — bitte erneut koppeln.',
-      errNetworkDisabled: 'Trainer hat das Abrufen aus dem Netzwerk deaktiviert; diese Quelle kann nicht geladen werden.',
+      errNetworkDisabled: 'Trainer hat das Abrufen aus dem Netzwerk deaktiviert; diese Quelle kann nicht geladen werden. Aktiviere die Einstellung trainer.research.networkEnabled oder starte den eigenständigen Sidecar mit TRAINER_ENABLE_NETWORK_FETCH=1 neu.',
       errBrowseOnly: 'Dieser Arbeitsbereich ist schreibgeschützt; die Bibliothek kann nicht geschrieben werden.',
       errReadmeNotFound: 'Für dieses Repository wurde keine nutzbare README gefunden.',
       errTimeout: 'Zeitüberschreitung: Trainer verarbeitet diese Quelle noch; sie wird erneut versucht.',
@@ -677,10 +647,7 @@
       notifyFailedTitle: 'Trainer-Erfassung fehlgeschlagen',
       notifyDraftTitle: 'Trainer-Coach',
       notifyQueueDoneTitle: 'Warteschlange übertragen',
-      pdfButton: 'Zu Trainer hinzufügen',
       // Download-to-project-folder entries (task 二).
-      downloadHeading: 'In die Bibliothek laden',
-      downloadLabel: 'Zielordner',
       downloadAction: 'In die Bibliothek laden',
       downloadBusy: 'Wird geladen…',
       downloadUnsupported: 'Das Herunterladen gilt für PDFs und GitHub-Repositories.',
@@ -689,12 +656,7 @@
       captureDownloadQueued: 'Trainer konnte den Download nicht abschließen; in Warteschlange ({count} ausstehend)',
       captureQueueFull: 'Die Warteschlange ist voll (100). Übertrage sie an Trainer, bevor du weiter erfasst.',
       notifyDownloadTitle: 'Trainer-Download',
-      savedPathLabel: 'Gespeichert unter {path}',
       openInVsCode: 'In VS Code öffnen',
-      // Trainer-not-running state (task 三).
-      statusOffline: 'Trainer läuft nicht',
-      statusOfflineDetail: 'Gekoppelt und bereit. Erfassungen werden lokal gespeichert und automatisch übertragen, sobald Trainer startet.',
-      workspaceLabel: 'Arbeitsbereich',
       queueClear: 'Warteschlange leeren',
       queueClearConfirm: 'Warteschlange leeren? Noch nicht übertragene Erfassungen gehen verloren.',
       queueCleared: 'Warteschlange geleert.',
@@ -702,10 +664,8 @@
       queueUnscopedSummary: '{count} nicht zugeordnete(s) Element(e) warten auf ein Projekt',
       queueDeliverToProject: 'An {name} senden',
       queueDeliverCurrent: 'An aktuelles Projekt senden',
-      queueDelete: 'Löschen',
-      queueDeleteTitle: 'Aus der Warteschlange entfernen: {title}',
-      queueAttempts: 'Versuche: {count}',
       openSidePanel: 'Trainer-Seitenleiste öffnen',
+      openPanelFailed: 'Die Seitenleiste konnte nicht geöffnet werden. Klicke erneut auf „Trainer öffnen“.',
       openPanelOnClickLabel: 'Seitenleiste beim Klick auf das Symbol öffnen',
       importSiteCookies: 'Login-Cookies dieser Website importieren',
       importSiteCookiesBusy: 'Login-Cookies werden importiert…',
@@ -775,7 +735,7 @@
       coachFailed: 'Trainer への送信に失敗しました：{message}',
       coachEmptySelection: '送信できる選択テキストがありません。',
       errUnauthorized: '資格情報が無効か失効しています。もう一度ペアリングしてください。',
-      errNetworkDisabled: 'Trainer のネットワーク取得が無効なため、このソースはダウンロードできません。',
+      errNetworkDisabled: 'Trainer のネットワーク取得が無効なため、このソースはダウンロードできません。設定 trainer.research.networkEnabled を有効にするか、TRAINER_ENABLE_NETWORK_FETCH=1 でスタンドアロン サイドカーを再起動してください。',
       errBrowseOnly: 'このワークスペースは読み取り専用のため、ライブラリに書き込めません。',
       errReadmeNotFound: 'そのリポジトリには使用できる README が見つかりませんでした。',
       errTimeout: 'タイムアウトしました：Trainer はまだこのソースを処理中です。自動的に再試行します。',
@@ -788,10 +748,7 @@
       notifyFailedTitle: 'Trainer のキャプチャに失敗',
       notifyDraftTitle: 'Trainer コーチ',
       notifyQueueDoneTitle: '配信待ちを配信しました',
-      pdfButton: 'Trainer に追加',
       // Download-to-project-folder entries (task 二).
-      downloadHeading: 'ライブラリにダウンロード',
-      downloadLabel: '保存先フォルダー',
       downloadAction: 'ライブラリにダウンロード',
       downloadBusy: 'ダウンロード中…',
       downloadUnsupported: 'ダウンロードは PDF と GitHub リポジトリで利用できます。',
@@ -800,12 +757,7 @@
       captureDownloadQueued: 'Trainer がダウンロードを完了できなかったため、キューに追加しました（{count} 件待ち）',
       captureQueueFull: '待機キューがいっぱいです（100 件）。Trainer に送信してから新しい取得を行ってください。',
       notifyDownloadTitle: 'Trainer のダウンロード',
-      savedPathLabel: '保存先：{path}',
       openInVsCode: 'VS Code で開く',
-      // Trainer-not-running state (task 三).
-      statusOffline: 'Trainer が起動していません',
-      statusOfflineDetail: 'ペアリング済み。キャプチャは端末に一時保存され、Trainer の起動後に自動で届きます。',
-      workspaceLabel: 'ワークスペース',
       queueClear: 'キューを空にする',
       queueClearConfirm: '配信待ちキューを空にしますか？未配信のキャプチャは失われます。',
       queueCleared: '配信待ちキューを空にしました。',
@@ -813,10 +765,8 @@
       queueUnscopedSummary: '未紐付けの {count} 件がプロジェクト指定待ちです',
       queueDeliverToProject: '{name} に配信',
       queueDeliverCurrent: '現在のプロジェクトに配信',
-      queueDelete: '削除',
-      queueDeleteTitle: 'キューから削除：{title}',
-      queueAttempts: '試行回数：{count}',
       openSidePanel: 'Trainer 学習サイドパネルを開く',
+      openPanelFailed: 'サイドパネルを開けませんでした。「Trainer を開く」をもう一度クリックしてください。',
       openPanelOnClickLabel: 'アイコンをクリックして直接サイドパネルを開く',
       importSiteCookies: 'このサイトのログイン Cookie を取り込む',
       importSiteCookiesBusy: 'ログイン Cookie を同期しています…',
@@ -886,7 +836,7 @@
       coachFailed: 'Trainer로 보내지 못했습니다: {message}',
       coachEmptySelection: '보낼 선택 텍스트가 없습니다.',
       errUnauthorized: '자격 증명이 유효하지 않거나 해제되었습니다. 다시 페어링하세요.',
-      errNetworkDisabled: 'Trainer의 네트워크 가져오기가 꺼져 있어 이 소스를 내려받을 수 없습니다.',
+      errNetworkDisabled: 'Trainer의 네트워크 가져오기가 꺼져 있어 이 소스를 내려받을 수 없습니다. 설정 trainer.research.networkEnabled를 켜거나 TRAINER_ENABLE_NETWORK_FETCH=1로 독립 사이드카를 다시 시작하세요.',
       errBrowseOnly: '이 워크스페이스는 읽기 전용이라 라이브러리에 쓸 수 없습니다.',
       errReadmeNotFound: '해당 리포지토리에서 사용할 수 있는 README를 찾지 못했습니다.',
       errTimeout: '시간 초과: Trainer가 아직 이 소스를 처리 중입니다. 자동으로 다시 시도합니다.',
@@ -899,10 +849,7 @@
       notifyFailedTitle: 'Trainer 캡처 실패',
       notifyDraftTitle: 'Trainer 코치',
       notifyQueueDoneTitle: '전송 대기 전송 완료',
-      pdfButton: 'Trainer에 추가',
       // Download-to-project-folder entries (task 二).
-      downloadHeading: '라이브러리로 다운로드',
-      downloadLabel: '대상 폴더',
       downloadAction: '라이브러리로 다운로드',
       downloadBusy: '다운로드 중…',
       downloadUnsupported: '다운로드는 PDF와 GitHub 리포지토리에서 사용할 수 있습니다.',
@@ -911,12 +858,7 @@
       captureDownloadQueued: 'Trainer가 다운로드를 완료하지 못해 대기열에 넣었습니다({count}개 대기)',
       captureQueueFull: '대기 열이 가득 찼습니다(100개). Trainer로 전송한 후에 새로 캡처하세요.',
       notifyDownloadTitle: 'Trainer 다운로드',
-      savedPathLabel: '저장 위치: {path}',
       openInVsCode: 'VS Code에서 열기',
-      // Trainer-not-running state (task 三).
-      statusOffline: 'Trainer가 실행 중이 아닙니다',
-      statusOfflineDetail: '페어링됨. 캡처는 로컬에 임시 저장되고 Trainer가 시작되면 자동으로 전달됩니다.',
-      workspaceLabel: '워크스페이스',
       queueClear: '대기열 비우기',
       queueClearConfirm: '전송 대기 큐를 비울까요? 아직 전송되지 않은 캡처는 사라집니다.',
       queueCleared: '대기열을 비웠습니다.',
@@ -924,10 +866,8 @@
       queueUnscopedSummary: '프로젝트 미지정 항목 {count}개가 전송을 기다립니다',
       queueDeliverToProject: '{name}에 전달',
       queueDeliverCurrent: '현재 프로젝트로 전달',
-      queueDelete: '삭제',
-      queueDeleteTitle: '대기열에서 삭제: {title}',
-      queueAttempts: '시도 {count}회',
       openSidePanel: 'Trainer 학습 사이드 패널 열기',
+      openPanelFailed: '사이드 패널을 열 수 없습니다. ‘Trainer 열기’를 다시 눌러 주세요.',
       openPanelOnClickLabel: '툴바 아이콘 클릭 시 사이드 패널 바로 열기',
       importSiteCookies: '이 사이트의 로그인 쿠키 가져오기',
       importSiteCookiesBusy: '현재 사이트 로그인 쿠키를 동기화하는 중…',
@@ -997,7 +937,7 @@
       coachFailed: 'Não foi possível enviar ao Trainer: {message}',
       coachEmptySelection: 'Não há texto selecionado para enviar.',
       errUnauthorized: 'A credencial é inválida ou foi revogada; emparelhe novamente.',
-      errNetworkDisabled: 'O Trainer está com a busca na rede desativada; esta fonte não pode ser baixada.',
+      errNetworkDisabled: 'O Trainer está com a busca na rede desativada; esta fonte não pode ser baixada. Ative a configuração trainer.research.networkEnabled ou reinicie o sidecar independente com TRAINER_ENABLE_NETWORK_FETCH=1.',
       errBrowseOnly: 'Este workspace é somente leitura; não é possível gravar na biblioteca.',
       errReadmeNotFound: 'Nenhum README utilizável foi encontrado nesse repositório.',
       errTimeout: 'Tempo esgotado: o Trainer ainda está processando esta fonte; haverá nova tentativa.',
@@ -1010,10 +950,7 @@
       notifyFailedTitle: 'Falha na captura do Trainer',
       notifyDraftTitle: 'Treinador do Trainer',
       notifyQueueDoneTitle: 'Fila entregue',
-      pdfButton: 'Adicionar ao Trainer',
       // Download-to-project-folder entries (task 二).
-      downloadHeading: 'Baixar para a biblioteca',
-      downloadLabel: 'Pasta de destino',
       downloadAction: 'Baixar para a biblioteca',
       downloadBusy: 'Baixando…',
       downloadUnsupported: 'O download está disponível para PDFs e repositórios do GitHub.',
@@ -1022,12 +959,7 @@
       captureDownloadQueued: 'O Trainer não conseguiu concluir o download; na fila ({count} pendentes)',
       captureQueueFull: 'A fila pendente está cheia (100). Entregue ao Trainer antes de capturar mais.',
       notifyDownloadTitle: 'Download do Trainer',
-      savedPathLabel: 'Salvo em {path}',
       openInVsCode: 'Abrir no VS Code',
-      // Trainer-not-running state (task 三).
-      statusOffline: 'O Trainer não está em execução',
-      statusOfflineDetail: 'Emparelhado e pronto. As capturas ficam salvas localmente e são entregues automaticamente quando o Trainer iniciar.',
-      workspaceLabel: 'Workspace',
       queueClear: 'Limpar a fila',
       queueClearConfirm: 'Limpar a fila de entrega? As capturas ainda não entregues serão perdidas.',
       queueCleared: 'Fila pendente limpa.',
@@ -1035,10 +967,8 @@
       queueUnscopedSummary: '{count} item(ns) sem projeto aguardando entrega',
       queueDeliverToProject: 'Entregar em {name}',
       queueDeliverCurrent: 'Entregar ao projeto atual',
-      queueDelete: 'Excluir',
-      queueDeleteTitle: 'Remover da fila: {title}',
-      queueAttempts: 'Tentativas: {count}',
       openSidePanel: 'Abrir painel lateral do Trainer',
+      openPanelFailed: 'Não foi possível abrir o painel lateral. Clique novamente em “Abrir Trainer”.',
       openPanelOnClickLabel: 'Abrir painel lateral ao clicar no ícone',
       importSiteCookies: 'Importar cookies de login deste site',
       importSiteCookiesBusy: 'Importando cookies de login do site…',
@@ -1153,6 +1083,75 @@
     return false;
   }
 
+  /**
+   * The eight 16-bit groups of an IPv6 literal, or null when the text is not
+   * one. `new URL()` has already normalised the host by the time it reaches
+   * here, so `::ffff:127.0.0.1` arrives as `::ffff:7f00:1`: a guard that looks
+   * for the dotted tail with a regex never matches it, and the mapped address
+   * walks straight through. Reading the groups is what makes the four
+   * translation prefixes below reachable at all.
+   */
+  function parseIpv6Hextets(host) {
+    let body = String(host || '').toLowerCase();
+    if (!body.includes(':')) return null;
+    // A dotted tail is legal input even though WHATWG normalisation removes it.
+    const dotted = body.match(/^(.*:)((?:\d{1,3}\.){3}\d{1,3})$/);
+    if (dotted) {
+      const octets = dotted[2].split('.').map((part) => Number(part));
+      if (octets.some((num) => !Number.isInteger(num) || num < 0 || num > 255)) return null;
+      const high = (octets[0] << 8) | octets[1];
+      const low = (octets[2] << 8) | octets[3];
+      body = `${dotted[1]}${high.toString(16)}:${low.toString(16)}`;
+    }
+    const halves = body.split('::');
+    if (halves.length > 2) return null;
+    const readGroup = (group) => (/^[0-9a-f]{1,4}$/.test(group) ? parseInt(group, 16) : null);
+    const left = [];
+    for (const group of halves[0] ? halves[0].split(':') : []) {
+      const value = readGroup(group);
+      if (value === null) return null;
+      left.push(value);
+    }
+    const right = [];
+    for (const group of halves.length === 2 && halves[1] ? halves[1].split(':') : []) {
+      const value = readGroup(group);
+      if (value === null) return null;
+      right.push(value);
+    }
+    if (halves.length === 2) {
+      const fill = 8 - left.length - right.length;
+      if (fill < 0) return null;
+      return [...left, ...new Array(fill).fill(0), ...right];
+    }
+    return left.length === 8 ? left : null;
+  }
+
+  /**
+   * The IPv4 address an IPv6 literal carries, or null when it carries none.
+   * Four prefixes translate to IPv4 and all four reach the same private space:
+   * IPv4-mapped `::ffff:0:0/96`, the deprecated IPv4-compatible `::/96`, the
+   * NAT64 well-known prefix `64:ff9b::/96`, and 6to4 `2002::/16`.
+   */
+  function embeddedIpv4(hextets) {
+    if (!hextets || hextets.length !== 8) return null;
+    const [h0, h1, h2, h3, h4, h5, h6, h7] = hextets;
+    const low32 = [(h6 >> 8) & 255, h6 & 255, (h7 >> 8) & 255, h7 & 255];
+    const leadingZero = h0 === 0 && h1 === 0 && h2 === 0 && h3 === 0 && h4 === 0;
+    if (leadingZero && (h5 === 0xffff || h5 === 0)) return low32;
+    if (h0 === 0x0064 && h1 === 0xff9b && h2 === 0 && h3 === 0 && h4 === 0 && h5 === 0) return low32;
+    if (h0 === 0x2002) return [(h1 >> 8) & 255, h1 & 255, (h2 >> 8) & 255, h2 & 255];
+    return null;
+  }
+
+  /** Non-public IPv6 ranges that embed no IPv4 address of their own. */
+  function isNonPublicIpv6Hextets(hextets) {
+    const h0 = hextets[0];
+    if ((h0 & 0xfe00) === 0xfc00) return true; // unique local fc00::/7
+    if ((h0 & 0xffc0) === 0xfe80) return true; // link-local fe80::/10
+    if ((h0 & 0xff00) === 0xff00) return true; // multicast ff00::/8
+    return false;
+  }
+
   function isPublicHttpUrl(rawUrl) {
     const input = String(rawUrl || '').trim();
     if (!httpUrlOnly(input)) {
@@ -1203,19 +1202,16 @@
       return false;
     }
     if (host.includes(':')) {
-      const compact = host.replace(/^::ffff:/, '');
-      if (compact !== host && /^\d+\.\d+\.\d+\.\d+$/.test(compact)) {
-        const parts = compact.split('.').map((part) => Number(part));
-        return !isNonPublicIpv4Octets(parts[0], parts[1]);
+      const hextets = parseIpv6Hextets(host);
+      // A literal this guard cannot read is never assumed to be public.
+      if (!hextets) {
+        return false;
       }
-      if (
-        host === '::' ||
-        host === '::1' ||
-        /^0*:0*:0*:0*:0*:0*:0*:[01]$/.test(host) ||
-        /^f[cd][0-9a-f]{2}:/.test(host) ||
-        /^fe[89ab][0-9a-f]:/.test(host) ||
-        /^ff[0-9a-f]{2}:/.test(host)
-      ) {
+      const embedded = embeddedIpv4(hextets);
+      if (embedded) {
+        return !isNonPublicIpv4Octets(embedded[0], embedded[1]);
+      }
+      if (isNonPublicIpv6Hextets(hextets)) {
         return false;
       }
     }
@@ -1644,6 +1640,9 @@
       captureMode: ['link', 'selection'].includes(source.captureMode) ? source.captureMode : 'snapshot',
       title: source.title ? String(source.title).trim() : '',
       selection: source.selection ? String(source.selection) : '',
+      bindFocusId: String(source.bindFocusId || source.bind_focus_id || '').trim(),
+      bindPlanId: String(source.bindPlanId || source.bind_plan_id || '').trim(),
+      bindPlanRevision: typeof source.bindPlanRevision === 'number' ? source.bindPlanRevision : undefined,
       download,
       targetDir: download ? normalizeTargetDir(source.targetDir) : '',
       createdAt: String(source.createdAt || new Date().toISOString()),
@@ -1869,6 +1868,20 @@
     const selection = String(source.selection || '');
     if (selection) {
       payload.selection = selection;
+    }
+    // The learning binding travels with the capture: a capture that belongs to
+    // a focus or a plan step has to land in the same place when it is queued
+    // and delivered later.
+    const focusId = String(source.bindFocusId || source.bind_focus_id || '').trim();
+    if (focusId) {
+      payload.bind_focus_id = focusId;
+    }
+    const planId = String(source.bindPlanId || source.bind_plan_id || '').trim();
+    if (planId) {
+      payload.bind_plan_id = planId;
+    }
+    if (typeof source.bindPlanRevision === 'number' && Number.isInteger(source.bindPlanRevision)) {
+      payload.bind_plan_revision = source.bindPlanRevision;
     }
     // Download-to-project-folder variant (task 二): the sidecar both indexes
     // the source and saves it under the workspace-relative target folder.
@@ -2502,6 +2515,31 @@
     };
   }
 
+  // The independent service publishes this descriptor in the user's unpacked
+  // installation. Its address survives expiry of the single-use pairing code.
+  let homeLookup;
+  let homeLookupAt = 0;
+  function readBrowserHome() {
+    if (homeLookup && Date.now() - homeLookupAt < 3000) return homeLookup;
+    homeLookupAt = Date.now();
+    homeLookup = (async () => {
+      try {
+        if (typeof chrome === 'undefined' || !chrome.runtime?.getURL) return null;
+        const response = await fetch(chrome.runtime.getURL('browser-home.json'), { cache: 'no-store' });
+        if (!response.ok) return null;
+        const raw = await response.json();
+        const url = new URL(raw.baseUrl);
+        if (!['127.0.0.1', '[::1]', 'localhost'].includes(url.hostname) || url.protocol !== 'http:' ||
+            raw.workspaceId !== 'trainer-browser-personal' || url.origin !== raw.baseUrl) return null;
+        return { baseUrl: url.origin, workspaceId: raw.workspaceId, workspaceName: raw.workspaceName || 'Trainer',
+          seed: parseBootstrapPairSeed(raw, Date.now()) };
+      } catch {
+        return null;
+      }
+    })();
+    return homeLookup;
+  }
+
   async function loadAuth() {
     const stored = await chrome.storage.local.get({
       [STORAGE_KEYS.baseUrl]: '',
@@ -2509,6 +2547,11 @@
       [STORAGE_KEYS.workspaceId]: '',
       [STORAGE_KEYS.workspaceFocusAt]: 0
     });
+    const home = await readBrowserHome();
+    if (home && (stored[STORAGE_KEYS.workspaceId] !== home.workspaceId ||
+        normalizeBaseUrl(stored[STORAGE_KEYS.baseUrl]) !== home.baseUrl)) {
+      return { baseUrl: home.baseUrl, credential: '', workspaceId: home.workspaceId, workspaceFocusAt: 0 };
+    }
     return {
       baseUrl: normalizeBaseUrl(stored[STORAGE_KEYS.baseUrl]),
       credential: String(stored[STORAGE_KEYS.credential] || '').trim(),
@@ -2714,10 +2757,9 @@
     LIMITS,
     SIDECAR,
     STORAGE_KEYS,
+    pendingQuestionKey,
     DEFAULT_TARGET_DIR,
     CAPTURE_KINDS,
-    DOWNLOAD_KINDS,
-    DEEP_LINK_PREFIX,
     HOST_DEEP_LINK,
     resolveLocale,
     resolveLanguageTag,
@@ -2728,20 +2770,16 @@
     isPublicHttpUrl,
     normalizeCaptureUrl,
     buildDedupKey,
-    buildDedupVariant,
     normalizeKind,
     isRepoKind,
-    isPdfUrl,
     githubRepoLabel,
     repoLabel,
     detectKind,
     buildDeepLink,
     normalizeBaseUrl,
     buildProbeCandidates,
-    createClientId,
     createClientCaptureId,
     createCoachDraftId,
-    BOOTSTRAP_PAIR_FILE,
     normalizePairCode,
     isValidPairCode,
     isValidBootstrapToken,
@@ -2782,8 +2820,6 @@
     // chrome wrappers
     browserLocale,
     activeCopy,
-    requestJson,
-    probeBaseUrl,
     discoverSidecar,
     pairSidecar,
     autoPairSidecar,
@@ -2819,6 +2855,7 @@
     saveNotice,
     clearNotice,
     readBootstrapPairSeed,
+    readBrowserHome,
     markBootstrapSeedConsumed
   };
 })(typeof self !== 'undefined' ? self : globalThis);

@@ -24,7 +24,6 @@ from ...core.models import (
 from ...core.workspace_live_identity import live_training_why_this_card
 from ...core.workspace_scope_runtime import (
     apply_live_training_mint_to_card,
-    live_training_open_copy,
 )
 from ...learner_state import learner_memory_snapshot
 from ...llm.provider_service import (
@@ -41,7 +40,6 @@ from ...training.project_checks import project_python_checks
 from .._helpers import (
     SUPPORTED_RESPONSE_LANGUAGES,
     localized_text,
-    prefers_chinese,
 )
 from ..router_support import (
     _apply_pedagogy_controls_to_card_request,
@@ -51,7 +49,6 @@ from ..router_support import (
 from ..runtime import SessionState
 from .common import (
     GUIDED_SCENARIO_TRAINING_PACKS,
-    build_resume_thread_text,
     message_requests_explicit_explanation_or_example,
     normalize_current_file_payload,
     redact_training_fact_text,
@@ -71,6 +68,7 @@ from .training import (
     message_requests_direct_answer,
     message_requests_implicit_learn_first_training,
     require_expected_training_resource_version,
+    resolve_resource_workspace_id,
     trusted_resource_knowledge_evidence,
 )
 from .workspace import (
@@ -133,16 +131,20 @@ def prepare_training_card_request(runtime: TrainerRuntime, request: CardGenerati
     request_payload = request_payload.model_copy(update=mint_overlay["anchors"])
     eligible_resource = eligible_resource_training_record(runtime, request_payload)
     if request_payload.resource_id:
+        # Resources and their versions are keyed by the project context id, not
+        # by whatever alias the caller named the workspace with.
+        resource_workspace_id = resolve_resource_workspace_id(runtime, request_payload.workspace_id)
         resource = eligible_resource or runtime.repository.get_resource(
-            request_payload.workspace_id,
+            resource_workspace_id,
             request_payload.resource_id,
         )
         if resource is not None:
             version = runtime.resource_version_store.current_version(
-                request_payload.workspace_id, resource.id
+                resource_workspace_id, resource.id
             ) if runtime.resource_version_store is not None else None
-            resource_evidence = trusted_resource_knowledge_evidence(runtime, 
-                request_payload.workspace_id,
+            resource_evidence = trusted_resource_knowledge_evidence(
+                runtime,
+                resource_workspace_id,
                 resource,
             )
             if request_payload.expected_resource_version is not None and resource_evidence is None:
@@ -242,6 +244,36 @@ def card_generation_service_for(runtime: TrainerRuntime,
     )
 
 
+def record_refused_card_generation(
+    runtime: TrainerRuntime,
+    request_payload: CardGenerationRequest,
+) -> None:
+    """Leave a trace for a minted card that was discarded before it was stored."""
+    ledger = getattr(runtime, "event_ledger", None)
+    if ledger is None:
+        return
+    try:
+        ledger.record_event(
+            "card_generation_failed",
+            actor="system",
+            scope="card",
+            project_id=request_payload.workspace_id,
+            source_chain=["card_generation_router", request_payload.source],
+            payload_ref={
+                "source": request_payload.source,
+                "card_type": request_payload.card_type,
+                "reason": "the_linked_source_changed",
+            },
+            reversibility="irreversible",
+            audit_note=(
+                "Card generation was refused: the linked source no longer matches "
+                "the version the learner pinned."
+            ),
+        )
+    except Exception:
+        logger.exception("Could not record the refused card generation in the event ledger")
+
+
 def training_generate_candidate(domain: DomainState, 
     request: CardGenerationRequest,
     generated_card: TrainingCardCandidateSnapshot | None = None,
@@ -275,7 +307,14 @@ def training_generate_candidate(domain: DomainState,
         )
         # Recheck after the provider completes: a plan may change during generation.
         binding = current_training_plan_binding(domain.runtime, request_payload)
-        require_expected_training_resource_version(domain.runtime, request_payload)
+        try:
+            require_expected_training_resource_version(domain.runtime, request_payload)
+        except HTTPException:
+            # The generator already recorded "card candidate created". The card
+            # is about to be discarded, so the ledger has to say so as well: a
+            # claim the learner never sees fulfilled is worse than no claim.
+            record_refused_card_generation(domain.runtime, request_payload)
+            raise
         card = card.model_copy(update={
             "plan_binding": binding,
             "plan_links": [binding.stage_id] if binding else (
@@ -697,165 +736,6 @@ def guarantee_guided_learn_first_training_card(runtime: TrainerRuntime,
         response_language=response_language,
         active_thread=active_thread,
     )
-
-
-def should_bypass_agent_loop_for_guided_training(runtime: TrainerRuntime, 
-    *,
-    workspace_id: str,
-    scenario: str,
-    message: str | None,
-    active_view: str | None = None,
-    requested_answer_mode: str | None,
-    saved_answer_mode: str | None,
-    profile: UserProfile | None,
-    force_training_card: bool = False,
-) -> bool:
-    # Training's Coach route is an explicit request for model-backed help.
-    # The deterministic card handoff still creates/selects the card, but it
-    # must not replace the learner's conversation with a local scaffold.
-    if str(active_view or "").strip().lower() == "training":
-        return False
-    normalized_scenario = str(scenario or "").strip()
-    if normalized_scenario not in GUIDED_SCENARIO_TRAINING_PACKS:
-        return False
-    if message_requests_direct_answer(message) or message_requests_explicit_explanation_or_example(
-        message
-    ):
-        return False
-    visible_handoff_requested = force_training_card or auto_preference_requests_training_card(
-        message,
-        requested_scenario=normalized_scenario,
-        requested_answer_mode=requested_answer_mode,
-        saved_answer_mode=saved_answer_mode,
-        profile=profile,
-    )
-    if not visible_handoff_requested:
-        return False
-    selection = turn_memory_snapshot(runtime, workspace_id).active_training_card_routing
-    return active_training_card_satisfies_request(
-        selection,
-        requested_scenario=normalized_scenario,
-        message=message,
-        force_training_card=True,
-    )
-
-
-def build_guided_training_visible_fallback(runtime: TrainerRuntime, 
-    *,
-    workspace_id: str,
-    response_language: str | None,
-) -> dict[str, str] | None:
-    selection = turn_memory_snapshot(runtime, workspace_id).active_training_card_routing
-    if selection is None or selection.selected_card is None:
-        return None
-    card = selection.selected_card
-    if str(card.scenario_pack or "").strip() not in GUIDED_SCENARIO_TRAINING_PACKS:
-        return None
-
-    leftover_plan, leftover_runtime = leftover_runtime_for_workspace(runtime, workspace_id)
-    reason = live_training_why_this_card(
-        plan=leftover_plan,
-        runtime=leftover_runtime,
-        existing=leftover_runtime,
-        card_title=card.title,
-        why_now=str(selection.why_this_card or card.why_now or "").strip(),
-        kind="current",
-    )
-    deliver = str(card.problem_statement or "").strip()
-    if not deliver and card.learner_deliverables:
-        deliver = "; ".join(
-            str(item).strip() for item in card.learner_deliverables[:2] if str(item).strip()
-        )
-    verify = "; ".join(
-        str(item).strip() for item in card.verification_steps[:2] if str(item).strip()
-    )
-    if not verify:
-        verify = str(card.success_signal or card.validation_method or "").strip()
-    return_with = str(card.return_with or selection.next_after_completion or "").strip()
-    next_step = str(
-        card.suggested_workspace_action
-        or (card.verification_steps[0] if card.verification_steps else "")
-        or selection.fallback_action
-        or card.stuck_recovery
-        or ""
-    ).strip()
-    primer_required = str(card.status or "").strip() == "needs_primer"
-    open_copy = live_training_open_copy(
-        plan=leftover_plan,
-        runtime=leftover_runtime,
-        existing=leftover_runtime,
-        card_title=str(card.title or "").strip(),
-        next_step=next_step,
-        primer_required=primer_required,
-    )
-
-    if prefers_chinese(response_language):
-        lines = [
-            "我先把这一轮收束成一张先学后练的训练卡，不先测试你。",
-            "",
-            open_copy["zh_current"],
-        ]
-        if reason:
-            lines.append(f"- 为什么现在做：{reason}")
-        if deliver:
-            lines.append(f"- 你要完成：{deliver}")
-        if verify:
-            lines.append(f"- 这样验证：{verify}")
-        if return_with:
-            lines.append(f"- 完成后带回：{return_with}")
-        lines.append("")
-        if next_step:
-            lines.append(f"先在 Training 做这一步：{next_step}")
-        else:
-            lines.append("先打开 Training，沿着这张卡继续。")
-        lines.append(
-            "先完成 primer，再进入验证。"
-            if primer_required
-            else "完成后把验证结果带回 Coach。"
-        )
-        summary = open_copy["zh_summary"]
-        normalized_next_step = open_copy["zh_complete"]
-        teaching_note = "训练默认闭环保持为 Learn -> Try -> Verify -> Reflect -> Return。"
-    else:
-        lines = [
-            "I set up one learn-first training card before any quiz.",
-            "",
-            open_copy["en_current"],
-        ]
-        if reason:
-            lines.append(f"- Why now: {reason}")
-        if deliver:
-            lines.append(f"- Deliver: {deliver}")
-        if verify:
-            lines.append(f"- Verify: {verify}")
-        if return_with:
-            lines.append(f"- Return with: {return_with}")
-        lines.append("")
-        if next_step:
-            lines.append(f"Open Training and start with: {next_step}")
-        else:
-            lines.append("Open Training and continue with this card.")
-        lines.append(
-            "Finish the primer first, then move into verification."
-            if primer_required
-            else "Bring the verification result back to Coach when you finish."
-        )
-        summary = open_copy["en_summary"]
-        normalized_next_step = open_copy["en_complete"]
-        teaching_note = "Keep the training loop as Learn -> Try -> Verify -> Reflect -> Return."
-
-    resume_thread = build_resume_thread_text(
-        summary,
-        normalized_next_step,
-        response_language=response_language,
-    )
-    return {
-        "reply": "\n".join(lines).strip(),
-        "summary": summary,
-        "next_step": normalized_next_step,
-        "teaching_note": teaching_note,
-        "resume_thread": resume_thread,
-    }
 
 
 def sync_live_selected_training_card_snapshot(

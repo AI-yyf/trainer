@@ -46,6 +46,12 @@ from .organization_and_sandbox import (
     _handle_write_sandbox_file,
     _sandbox_service,
 )
+from .personal_memory import (
+    _handle_inspect_personal_memory as _handle_inspect_personal_memory,
+)
+from .personal_memory import (
+    _handle_remember_personal_memory as _handle_remember_personal_memory,
+)
 from .registry_core import (
     ToolContext,
     _explicit_learning_note_request_allowed,
@@ -96,6 +102,32 @@ _WORKSPACE_IGNORED_DIRS: frozenset[str] = frozenset(
 def _is_ignored_workspace_relpath(rel_path: str) -> bool:
     parts = [part for part in rel_path.replace("\\", "/").split("/") if part and part != "."]
     return any(part in _WORKSPACE_IGNORED_DIRS for part in parts)
+
+
+def _sidecar_state_walk_predicate(root: Path) -> Callable[[Path], bool]:
+    """Build a predicate that rejects sidecar runtime state anywhere under ``root``.
+
+    A project can legitimately host the sidecar's own data dir (a Trainer root nested in the
+    workspace), so the walk has to prune it instead of listing the cookie vault and the SQLite
+    database as ordinary project files.
+    """
+    from ..library_exec_process import (
+        sidecar_runtime_relpath_reason,
+        sidecar_secret_read_deny_predicate,
+    )
+
+    active_reason = sidecar_secret_read_deny_predicate(root)
+
+    def _is_sidecar_state(absolute: Path) -> bool:
+        try:
+            rel_posix = str(absolute.relative_to(root)).replace("\\", "/")
+        except ValueError:
+            rel_posix = ""
+        if sidecar_runtime_relpath_reason(rel_posix) is not None:
+            return True
+        return active_reason(absolute) is not None
+
+    return _is_sidecar_state
 
 
 def _workspace_matches_pattern(rel_posix: str, pattern_raw: str) -> bool:
@@ -357,13 +389,16 @@ def _walk_workspace_files(
     collected: list[dict[str, Any]] = []
     total_seen = 0
     root_parts_count = len(search_root.resolve().parts)
+    is_sidecar_state = _sidecar_state_walk_predicate(root)
     for current_dir, dirnames, filenames in os.walk(search_root, followlinks=False):
         current_path = Path(current_dir)
         rel_dir_parts = current_path.resolve().parts[root_parts_count:]
         current_depth = len(rel_dir_parts)
         # Prune ignored heavy/system directories before descending
         dirnames[:] = sorted(
-            d for d in dirnames if d not in _WORKSPACE_IGNORED_DIRS
+            d
+            for d in dirnames
+            if d not in _WORKSPACE_IGNORED_DIRS and not is_sidecar_state(current_path / d)
         )
         if max_depth is not None and current_depth >= max_depth:
             dirnames[:] = []
@@ -378,6 +413,8 @@ def _walk_workspace_files(
             full_file = current_path / filename
             rel_posix = str(full_file.relative_to(root)).replace("\\", "/")
             if _is_ignored_workspace_relpath(rel_posix):
+                continue
+            if is_sidecar_state(full_file):
                 continue
             if not _workspace_matches_pattern(rel_posix, pattern):
                 continue
@@ -424,6 +461,13 @@ async def _handle_list_workspace_files(context: ToolContext, args: dict[str, Any
             "detail": "Pattern and directory must be relative to the workspace root.",
         }
     if root is not None:
+        from ..library_exec_process import sidecar_secret_read_deny_reason
+
+        # A workspace root that *is* the sidecar data dir cannot be listed without exposing the
+        # SQLite database and the managed sandboxes, so refuse loudly instead of walking it.
+        root_reason = sidecar_secret_read_deny_reason(root, access_root=root)
+        if root_reason is not None:
+            return {"ok": False, "error": "protected_sidecar_path", "detail": root_reason}
         search_root = _safe_path_under(root, directory_raw) if directory_raw else root
         if search_root is None or not search_root.is_dir():
             return {
@@ -461,10 +505,14 @@ async def _handle_list_workspace_files(context: ToolContext, args: dict[str, Any
             "error": "no_workspace",
             "detail": "No workspace path is currently available; the learner has not opened a folder.",
         }
+    from ..library_exec_process import sidecar_runtime_relpath_reason
+
     filtered = []
     for item in snapshot_items:
         rel_path = str(item.get("path") or "").replace("\\", "/")
         if _is_ignored_workspace_relpath(rel_path):
+            continue
+        if sidecar_runtime_relpath_reason(rel_path) is not None:
             continue
         if directory_raw and not (rel_path == directory_raw or rel_path.startswith(directory_raw + "/")):
             continue
@@ -489,10 +537,29 @@ async def _import_single_workspace_item(
     extra_tags: list[str] | None = None,
 ) -> dict[str, Any]:
     relative = _normalize_workspace_relpath(path_raw)
+    from ..library_exec_process import (
+        sidecar_runtime_relpath_reason,
+        sidecar_secret_read_deny_reason,
+    )
+
+    # Importing copies project content into <LibraryRoot> and indexes it, so sidecar runtime
+    # state must never be importable — it would turn the vault into a searchable library resource.
+    lexical_reason = sidecar_runtime_relpath_reason(path_raw)
+    if lexical_reason is not None:
+        return {"ok": False, "error": "protected_sidecar_path", "detail": lexical_reason, "path": relative}
     text: str | None = None
     source = "workspace_snapshot"
     root = _resolve_workspace_root(context)
     target = _safe_path_under(root, path_raw) if root is not None else None
+    if target is not None:
+        active_reason = sidecar_secret_read_deny_reason(target, access_root=root)
+        if active_reason is not None:
+            return {
+                "ok": False,
+                "error": "protected_sidecar_path",
+                "detail": active_reason,
+                "path": relative,
+            }
     if target is not None and target.is_file():
         try:
             text = target.read_text(encoding="utf-8", errors="replace")
@@ -1561,6 +1628,14 @@ async def _handle_run_diagnostics(context: ToolContext, args: dict[str, Any]) ->
     path_raw = str(args.get("path") or "").strip()
     if not path_raw:
         return {"ok": False, "error": "missing_path"}
+    from ..library_exec_process import (
+        sidecar_runtime_relpath_reason,
+        sidecar_secret_read_deny_reason,
+    )
+
+    lexical_reason = sidecar_runtime_relpath_reason(path_raw)
+    if lexical_reason is not None:
+        return {"ok": False, "error": "protected_sidecar_path", "detail": lexical_reason}
     root = _resolve_workspace_root(context)
     text: str | None = None
     resolved_relpath = path_raw
@@ -1568,6 +1643,10 @@ async def _handle_run_diagnostics(context: ToolContext, args: dict[str, Any]) ->
     source = "workspace_disk"
     if root is not None:
         target = _safe_path_under(root, path_raw)
+        if target is not None:
+            active_reason = sidecar_secret_read_deny_reason(target, access_root=root)
+            if active_reason is not None:
+                return {"ok": False, "error": "protected_sidecar_path", "detail": active_reason}
         if target is not None and target.is_file():
             try:
                 text = target.read_text(encoding="utf-8", errors="replace")
@@ -2180,419 +2259,3 @@ async def _handle_generate_image(context: ToolContext, args: dict[str, Any]) -> 
         save_to_library=args.get("save_to_library", True) is not False,
     )
 
-
-_PERSONAL_MEMORY_KIND_ALIASES = {
-    "correction": "coach_correction",
-}
-_VALID_PERSONAL_MEMORY_KINDS = frozenset(
-    {
-        "preference",
-        "cognitive_habit",
-        "shared_episode",
-        "coach_correction",
-        "teaching_insight",
-    }
-)
-
-
-def _normalize_personal_memory_kind(raw: object | None, *, default: str = "preference") -> str:
-    cleaned = str(raw or "").strip().lower()
-    if not cleaned:
-        return default
-    mapped = _PERSONAL_MEMORY_KIND_ALIASES.get(cleaned, cleaned)
-    return mapped if mapped in _VALID_PERSONAL_MEMORY_KINDS else default
-
-
-def _serialize_personal_memory_item(item: Any) -> dict[str, Any] | None:
-    if item is None:
-        return None
-    # Unwrap PersonalMemorySearchHit(item=..., score=..., matched_via=...) cleanly.
-    score: float | None = None
-    matched_via: str | None = None
-    if isinstance(item, dict) and "item" in item and "content" not in item:
-        raw_score = item.get("score")
-        if raw_score is not None:
-            try:
-                score = float(raw_score)
-            except (TypeError, ValueError):
-                score = None
-        matched_via = str(item.get("matched_via") or item.get("matchedVia") or "").strip() or None
-        item = item.get("item")
-    elif not isinstance(item, dict) and hasattr(item, "item") and not hasattr(item, "content"):
-        raw_score = getattr(item, "score", None)
-        if raw_score is not None:
-            try:
-                score = float(raw_score)
-            except (TypeError, ValueError):
-                score = None
-        matched_via = str(getattr(item, "matched_via", "") or "").strip() or None
-        item = getattr(item, "item", None)
-    if item is None:
-        return None
-    if isinstance(item, dict):
-        content = str(item.get("content") or item.get("summary") or "").strip()
-        title = str(item.get("title") or "").strip()
-        if not (content or title):
-            return None
-        payload: dict[str, Any] = {
-            "id": str(item.get("id") or ""),
-            "kind": str(item.get("kind") or "preference"),
-            "scope": str(item.get("scope") or "global"),
-            "title": title,
-            "content": content,
-            "evidence_summary": str(
-                item.get("evidence_summary") or item.get("evidenceSummary") or ""
-            ),
-            "provenance": str(item.get("provenance") or "explicit_user"),
-            "confidence": float(item.get("confidence", 1.0) or 1.0),
-            "status": str(item.get("status") or "active"),
-        }
-        if score is not None:
-            payload["score"] = score
-        if matched_via:
-            payload["matched_via"] = matched_via
-        return payload
-    if hasattr(item, "model_dump"):
-        serialized = _serialize_personal_memory_item(item.model_dump(mode="json"))
-        if serialized is not None:
-            if score is not None and "score" not in serialized:
-                serialized["score"] = score
-            if matched_via and "matched_via" not in serialized:
-                serialized["matched_via"] = matched_via
-        return serialized
-    content = str(getattr(item, "content", "") or getattr(item, "summary", "") or "").strip()
-    title = str(getattr(item, "title", "") or "").strip()
-    if not (content or title):
-        return None
-    payload = {
-        "id": str(getattr(item, "id", "") or ""),
-        "kind": str(getattr(item, "kind", "preference") or "preference"),
-        "scope": str(getattr(item, "scope", "global") or "global"),
-        "title": title,
-        "content": content,
-        "evidence_summary": str(getattr(item, "evidence_summary", "") or ""),
-        "provenance": str(getattr(item, "provenance", "explicit_user") or "explicit_user"),
-        "confidence": float(getattr(item, "confidence", 1.0) or 1.0),
-        "status": str(getattr(item, "status", "active") or "active"),
-    }
-    if score is not None:
-        payload["score"] = score
-    if matched_via:
-        payload["matched_via"] = matched_via
-    return payload
-
-
-def _resolve_personal_memory_scope_policy(
-    context: ToolContext,
-) -> tuple[str, set[str]]:
-    """Resolve ``(memory_scope, allowed_project_scopes)`` matching ``coach_context.py``."""
-    runtime = context.runtime
-    ws_clean = str(context.workspace_id or "").strip()
-    allowed_project_scopes: set[str] = set()
-    if ws_clean:
-        allowed_project_scopes.add(f"project:{ws_clean}")
-        repo = getattr(runtime, "repository", None) if runtime is not None else None
-        resolve_ctx = getattr(repo, "resolve_context_id", None) if repo is not None else None
-        if callable(resolve_ctx):
-            try:
-                resolved_ctx = resolve_ctx(ws_clean)
-            except Exception:
-                resolved_ctx = None
-            if isinstance(resolved_ctx, str) and resolved_ctx.strip():
-                allowed_project_scopes.add(f"project:{resolved_ctx.strip()}")
-
-    raw_memory_scope = ""
-    extra = context.extra if isinstance(context.extra, dict) else {}
-    coach_defaults = extra.get("coach_defaults")
-    if isinstance(coach_defaults, dict):
-        raw_memory_scope = str(
-            coach_defaults.get("memory_scope") or coach_defaults.get("memoryScope") or ""
-        ).strip()
-    if not raw_memory_scope:
-        raw_memory_scope = str(
-            extra.get("memory_scope") or extra.get("memoryScope") or ""
-        ).strip()
-    if not raw_memory_scope and runtime is not None:
-        memory_svc = getattr(runtime, "memory_service", None)
-        resolve_fn = getattr(memory_svc, "resolve_memory_scope", None) if memory_svc is not None else None
-        if callable(resolve_fn):
-            try:
-                resolved = resolve_fn(ws_clean)
-                if isinstance(resolved, str) and resolved.strip():
-                    raw_memory_scope = resolved.strip()
-            except Exception:
-                raw_memory_scope = ""
-    return (raw_memory_scope.lower() or "personal"), allowed_project_scopes
-
-
-async def _handle_inspect_personal_memory(
-    context: ToolContext,
-    args: dict[str, Any],
-) -> dict[str, Any]:
-    """Query FTS5-backed personal memory items through the unified Memory Service with strict project isolation."""
-    runtime = context.runtime
-    query = str(args.get("query") or args.get("focus") or "").strip()
-    raw_kind = str(args.get("kind") or "").strip()
-    kind = _normalize_personal_memory_kind(raw_kind) if raw_kind else None
-    requested_scope = str(args.get("scope") or "").strip() or None
-    try:
-        limit = max(1, min(int(args.get("limit") or 8), 25))
-    except (TypeError, ValueError):
-        limit = 8
-
-    memory_scope, allowed_project_scopes = _resolve_personal_memory_scope_policy(context)
-    sorted_allowed_projects = sorted(allowed_project_scopes)
-
-    # Enforce strict project-scope isolation: model-supplied `scope` can NEVER read another project's memory.
-    if memory_scope == "project":
-        if requested_scope is not None and requested_scope not in allowed_project_scopes:
-            return {
-                "ok": False,
-                "error": "scope_not_allowed",
-                "detail": (
-                    f"Scope {requested_scope!r} is outside the active project memory isolation boundary."
-                ),
-                "query": query,
-                "count": 0,
-                "items": [],
-            }
-        if not allowed_project_scopes:
-            return {"ok": True, "query": query, "count": 0, "items": []}
-    elif requested_scope is not None and requested_scope.startswith("project:"):
-        if requested_scope not in allowed_project_scopes:
-            return {
-                "ok": False,
-                "error": "scope_not_allowed",
-                "detail": (
-                    f"Cross-project memory scope {requested_scope!r} cannot be inspected from workspace "
-                    f"{context.workspace_id!r}."
-                ),
-                "query": query,
-                "count": 0,
-                "items": [],
-            }
-
-    def _item_allowed(serialized: dict[str, Any]) -> bool:
-        item_scope = str(serialized.get("scope") or "").strip()
-        if requested_scope is not None and item_scope != requested_scope:
-            return False
-        if memory_scope == "project":
-            return bool(allowed_project_scopes) and item_scope in allowed_project_scopes
-        if item_scope.startswith("project:"):
-            return item_scope in allowed_project_scopes
-        return True
-
-    effective_scope = requested_scope
-    sql_scope_kwargs: dict[str, Any]
-    if memory_scope == "project":
-        if requested_scope is not None:
-            sql_scope_kwargs = {"scope": requested_scope}
-        elif len(sorted_allowed_projects) == 1:
-            effective_scope = sorted_allowed_projects[0]
-            sql_scope_kwargs = {"scope": effective_scope, "allowed_scopes": sorted_allowed_projects}
-        else:
-            sql_scope_kwargs = {"scope": None, "allowed_scopes": sorted_allowed_projects}
-    elif requested_scope is not None:
-        sql_scope_kwargs = {"scope": requested_scope}
-    else:
-        sql_scope_kwargs = {"scope": None, "allowed_project_scopes": sorted_allowed_projects}
-
-    items: list[dict[str, Any]] = []
-    if runtime is not None:
-        memory_svc = getattr(runtime, "memory_service", None)
-        personal_svc = getattr(runtime, "personal_memory_service", None) or getattr(
-            memory_svc, "personal_memory_service", None
-        )
-        repo = getattr(runtime, "repository", None)
-        # Prefer the unified Memory Service; only fall back when absent on minimal test stubs.
-        candidate_services = (
-            (memory_svc,)
-            if memory_svc is not None
-            else tuple(svc for svc in (personal_svc, repo) if svc is not None)
-        )
-        method_order = (
-            (
-                "search_personal_memories",
-                "search",
-                "search_personal_memory_items",
-                "list_personal_memories",
-                "list_items",
-                "list_personal_memory_items",
-            )
-            if query
-            else (
-                "list_personal_memories",
-                "list_items",
-                "list_personal_memory_items",
-                "search_personal_memories",
-                "search",
-            )
-        )
-        for svc in candidate_services:
-            for method_name in method_order:
-                fn = getattr(svc, method_name, None)
-                if not callable(fn):
-                    continue
-                is_list = "list" in method_name
-                attempts: tuple[tuple[tuple[Any, ...], dict[str, Any]], ...] = (
-                    (
-                        ((), {"kind": kind, "status": "active", "limit": limit, **sql_scope_kwargs}),
-                        ((), {"kind": kind, "scope": effective_scope, "status": "active", "limit": limit}),
-                        ((), {"kind": kind, "scope": effective_scope, "limit": limit}),
-                    )
-                    if is_list
-                    else (
-                        (
-                            (query,),
-                            {
-                                "kind": kind,
-                                "workspace_id": context.workspace_id,
-                                "limit": limit,
-                                **sql_scope_kwargs,
-                            },
-                        ),
-                        (
-                            (query,),
-                            {
-                                "kind": kind,
-                                "scope": effective_scope,
-                                "workspace_id": context.workspace_id,
-                                "limit": limit,
-                            },
-                        ),
-                        ((query,), {"limit": limit}),
-                    )
-                )
-                raw: Any = None
-                invoked = False
-                for pos, kw in attempts:
-                    try:
-                        raw = fn(*pos, **kw)
-                        invoked = True
-                        break
-                    except TypeError:
-                        continue
-                    except Exception:
-                        raw = None
-                        invoked = True
-                        break
-                if not invoked:
-                    continue
-                if inspect.isawaitable(raw):
-                    try:
-                        raw = await raw
-                    except Exception as exc:
-                        logger.debug("Async personal memory query failed: %s", exc)
-                        continue
-                if isinstance(raw, list):
-                    for entry in raw:
-                        serialized = _serialize_personal_memory_item(entry)
-                        if serialized is None:
-                            continue
-                        if kind and serialized["kind"] != kind:
-                            continue
-                        if not _item_allowed(serialized):
-                            continue
-                        items.append(serialized)
-                    break
-            if items:
-                break
-
-    if not items and isinstance(context.extra, dict):
-        for raw_key in ("personal_memory_items", "recalled_personal_memories"):
-            extra_items = context.extra.get(raw_key)
-            if isinstance(extra_items, list):
-                for entry in extra_items:
-                    if (s := _serialize_personal_memory_item(entry)) is None:
-                        continue
-                    if kind and s["kind"] != kind:
-                        continue
-                    if not _item_allowed(s):
-                        continue
-                    if query and query.casefold() not in f"{s['title']} {s['content']}".casefold():
-                        continue
-                    items.append(s)
-
-    return {"ok": True, "query": query, "count": len(items[:limit]), "items": items[:limit]}
-
-
-async def _handle_remember_personal_memory(
-    context: ToolContext,
-    args: dict[str, Any],
-) -> dict[str, Any]:
-    """Persist an explicit learner preference, correction, habit, or episode."""
-    content = str(args.get("content") or args.get("note") or "").strip()
-    if not content:
-        return {"ok": False, "error": "missing_content", "detail": "remember_personal_memory requires non-empty content."}
-    title = str(args.get("title") or "").strip() or content[:64]
-    kind = _normalize_personal_memory_kind(args.get("kind"), default="preference")
-    raw_scope_arg = str(args.get("scope") or "").strip()
-    evidence_summary = str(args.get("evidence_summary") or args.get("evidence") or "").strip()
-
-    memory_scope, allowed_project_scopes = _resolve_personal_memory_scope_policy(context)
-    if memory_scope == "project":
-        if not raw_scope_arg:
-            if not allowed_project_scopes:
-                return {
-                    "ok": False,
-                    "error": "scope_not_allowed",
-                    "detail": "Cannot write personal memory without an active project scope in project isolation mode.",
-                }
-            scope = sorted(allowed_project_scopes)[0]
-        else:
-            scope = raw_scope_arg
-            if scope not in allowed_project_scopes:
-                return {
-                    "ok": False,
-                    "error": "scope_not_allowed",
-                    "detail": (
-                        f"Cannot write personal memory into scope {scope!r} outside the active project "
-                        f"memory isolation boundary for workspace {context.workspace_id!r}."
-                    ),
-                }
-    else:
-        scope = raw_scope_arg or "global"
-        if scope.startswith("project:") and scope not in allowed_project_scopes:
-            return {
-                "ok": False,
-                "error": "scope_not_allowed",
-                "detail": (
-                    f"Cannot write personal memory into foreign project scope {scope!r} from workspace "
-                    f"{context.workspace_id!r}."
-                ),
-            }
-
-    runtime = context.runtime
-    if runtime is None:
-        return {"ok": False, "error": "service_unavailable", "detail": "Runtime is unavailable."}
-
-    memory_svc = getattr(runtime, "memory_service", None)
-    personal_svc = getattr(runtime, "personal_memory_service", None) or getattr(
-        memory_svc, "personal_memory_service", None
-    )
-    base_kwargs = {
-        "kind": kind, "scope": scope, "title": title, "content": content,
-        "evidence_summary": evidence_summary, "provenance": "explicit_user", "confidence": 1.0,
-    }
-    for svc in (memory_svc, personal_svc, getattr(runtime, "repository", None)):
-        if svc is None:
-            continue
-        for method_name in ("remember_personal_memory", "save_personal_memory_item", "remember"):
-            fn = getattr(svc, method_name, None)
-            if not callable(fn):
-                continue
-            for extra_kw in (
-                {"source_workspace_id": context.workspace_id, "source_session_id": context.session_id or ""},
-                {"workspace_id": context.workspace_id},
-            ):
-                try:
-                    saved = fn(**base_kwargs, **extra_kw)
-                    if inspect.isawaitable(saved):
-                        saved = await saved
-                    return {"ok": True, "saved": True, "provenance": "explicit_user", "item": _serialize_personal_memory_item(saved) or {**base_kwargs, "status": "active"}}
-                except TypeError:
-                    continue
-                except Exception as exc:
-                    return {"ok": False, "error": exc.__class__.__name__, "detail": str(exc)}
-
-    return {"ok": False, "error": "service_unavailable", "detail": "Personal memory storage service is not yet configured on runtime."}

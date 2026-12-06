@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 
 import type { ComposerLanguage } from "../../lib/types";
 import { resolveCodeBlockCopy } from "./codeBlockCopy";
@@ -40,6 +40,11 @@ export function RichCodeBlock({
   const [copied, setCopied] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const copyTimerRef = useRef<number | undefined>(undefined);
+  // The collapsible region is the code itself: the collapsed/expanded class on
+  // the wrapper is what clamps its height. The id lives on the code region and
+  // not on the wrapper, because a toggle that points `aria-controls` at an
+  // ancestor which contains the toggle itself describes nothing.
+  const codeRegionId = useId();
 
   useEffect(() => {
     return () => {
@@ -111,32 +116,49 @@ export function RichCodeBlock({
               className="code-block-expand-btn"
               data-code-expand-toggle="true"
               aria-expanded={expanded}
+              aria-controls={codeRegionId}
               onClick={() => setExpanded((current) => !current)}
             >
               {expandToggleLabel}
             </button>
           ) : null}
           {showCopyButton ? (
-            <button
-              type="button"
-              className={`code-block-copy-btn${copied ? " is-copied" : ""}`}
-              onClick={() => {
-                void handleCopy();
-              }}
-              aria-label={copyLabel(language, copied)}
-              title={copyLabel(language, copied)}
-            >
-              {copyLabel(language, copied)}
-            </button>
+            <>
+              <button
+                type="button"
+                className={`code-block-copy-btn${copied ? " is-copied" : ""}`}
+                onClick={() => {
+                  void handleCopy();
+                }}
+                // The name stays "Copy": a name that flips to "Copied" under a
+                // screen reader is a silent change nobody announces. The result
+                // is carried by the live region below instead.
+                aria-label={copyLabel(language, false)}
+                title={copyLabel(language, copied)}
+              >
+                {copyLabel(language, copied)}
+              </button>
+              <span className="sr-only" role="status">
+                {copied ? copyLabel(language, true) : ""}
+              </span>
+            </>
           ) : null}
         </div>
       </div>
-      <ShikiCodeBlock code={code} languageId={languageId} streaming={streaming} />
+      <div id={codeRegionId}>
+        <ShikiCodeBlock code={code} languageId={languageId} streaming={streaming} />
+      </div>
       {collapsible && !expanded ? (
         <div className="code-block-footer">
+          {/* The header already carries this control. The footer copy is a
+              pointer affordance for the mouse: it repeats the same action and
+              the same words, so it stays out of the accessibility tree and out
+              of the tab order rather than reading as a second control. */}
           <button
             type="button"
             className="code-block-footer__btn"
+            aria-hidden="true"
+            tabIndex={-1}
             onClick={() => setExpanded(true)}
           >
             {expandToggleLabel}

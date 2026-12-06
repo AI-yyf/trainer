@@ -13,6 +13,7 @@ import { getRuntimeWorkspaceId, isRemoteWorkspaceSnapshot, withWorkspaceQuery } 
 import { looksLikeWindowsAbsolutePath, normalizeFsPath } from "../../core/workspaceRoots";
 import type { ComposerLanguage } from "../../../../shared/src/types";
 import { hostCommandCopy } from "../hostCommandCopy";
+import { sidecarStatusMessage } from "../../core/sidecarStatusCopy";
 import { type ResourceDeletionRequest, type ResourceDeletionFailure, type ResourceDeletionBatchResult, type ResourceRestorationFailure, type ResourceRestorationBatchResult, resourceDeletionQueues, resourceSearchRequestOwners, RESOURCE_SEARCH_REQUEST_ID_PATTERN, resourceMutationAdmissionBlock, resourceResponseLanguage, preservedTrashListMessage, libraryFailure, formatResourceCount, normalizeResourceDetailRecord, normalizeSandboxState, normalizeDeletedResources, normalizeStringRecord, asRecord, asString, asNumber, asBoolean } from "./shared";
 
 export async function openResourceCommand(
@@ -481,7 +482,7 @@ async function executeDeleteResourceCommand(
 
   const status = await context.sidecarManager.ensureRunning();
   if (status.lifecycle !== 'ready' || !status.port) {
-    return { ok: false, message: status.detail ?? hostCommandCopy(lang, 'sidecarUnavailable') };
+    return { ok: false, message: sidecarStatusMessage(status, lang) ?? hostCommandCopy(lang, 'sidecarUnavailable') };
   }
 
   const deletionSnapshot = context.getHostState().bootstrap;
@@ -659,7 +660,7 @@ async function executeRefreshResourceTrashCommand(
 
   const status = await context.sidecarManager.ensureRunning();
   if (status.lifecycle !== 'ready' || !status.port) {
-    return { ok: false, message: status.detail ?? hostCommandCopy(lang, 'sidecarUnavailable') };
+    return { ok: false, message: sidecarStatusMessage(status, lang) ?? hostCommandCopy(lang, 'sidecarUnavailable') };
   }
 
   try {
@@ -702,7 +703,7 @@ async function executeRestoreResourceCommand(
 
   const status = await context.sidecarManager.ensureRunning();
   if (status.lifecycle !== 'ready' || !status.port) {
-    return { ok: false, message: status.detail ?? hostCommandCopy(lang, 'sidecarUnavailable') };
+    return { ok: false, message: sidecarStatusMessage(status, lang) ?? hostCommandCopy(lang, 'sidecarUnavailable') };
   }
 
   const restoredResourceIds: string[] = [];
@@ -837,7 +838,7 @@ export async function searchResourcesCommand(
 
   const status = await context.sidecarManager.ensureRunning();
   if (status.lifecycle !== 'ready' || !status.port) {
-    return { ok: false, message: status.detail ?? hostCommandCopy(lang, 'sidecarUnavailable') };
+    return { ok: false, message: sidecarStatusMessage(status, lang) ?? hostCommandCopy(lang, 'sidecarUnavailable') };
   }
 
   const projectOnly = request.projectOnly === true || request.workspaceOnly === true;

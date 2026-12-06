@@ -141,6 +141,114 @@ def _cjk_answer_similarity(expected: str, answer: str) -> float:
     return coefficient
 
 
+#: Free-text grading used to be polarity-blind: a negated or antonym answer that
+#: reuses the key's vocabulary scored as a match, so "the cache must not be
+#: invalidated" was credited as recall of "the cache must be invalidated".
+#: These guards reject an answer whose polarity differs from the key's, without
+#: penalising a paraphrase.
+_NEGATION_TOKENS = frozenset(
+    {"not", "never", "no", "none", "neither", "nor", "nothing", "nobody", "without", "cannot"}
+)
+#: Function words allowed between a negation marker and the term it governs, so
+#: "must not be invalidated" negates "invalidated" while "don't forget to
+#: invalidate" does not.
+_NEGATION_GAP_TOKENS = frozenset(
+    {
+        "be", "is", "are", "was", "were", "to", "the", "a", "an", "do", "does", "did",
+        "have", "has", "had", "will", "would", "should", "must", "can", "could", "may",
+        "might", "ever", "really", "just", "always", "usually", "immediately", "also",
+        "you", "we", "it", "they", "that", "this", "these", "those", "your", "our",
+    }
+)
+_ANTONYM_PREFIXES = ("in", "un", "dis", "non", "de", "mis", "im", "il", "ir", "anti", "counter")
+_MIN_ANTONYM_STEM_CHARS = 5
+_CJK_NEGATION_MARKERS = frozenset("不没未非无勿别免")
+
+
+def _answer_tokens(text: str) -> list[str]:
+    return re.findall(r"[^\W_]+", re.sub(r"n't\b", " not", text.casefold()))
+
+
+def _negated_terms(tokens: list[str], terms: set[str]) -> set[str]:
+    """Terms a negation marker directly governs (within 3 tokens, function words only between)."""
+    negated: set[str] = set()
+    for index, token in enumerate(tokens):
+        if token not in terms:
+            continue
+        for back in range(1, 4):
+            start = index - back
+            if start < 0:
+                break
+            previous = tokens[start]
+            if previous in _NEGATION_TOKENS:
+                negated.add(token)
+                break
+            if previous not in _NEGATION_GAP_TOKENS:
+                break
+    return negated
+
+
+def _polarity_conflict(reference: str, answer: str, terms: set[str]) -> bool:
+    reference_negated = _negated_terms(_answer_tokens(reference), terms)
+    answer_negated = _negated_terms(_answer_tokens(answer), terms)
+    return reference_negated != answer_negated
+
+
+def _antonym_conflict(reference_terms: set[str], answer_terms: set[str]) -> bool:
+    """Whether a key term the answer dropped was replaced by its negation-prefixed form."""
+    for key in reference_terms - answer_terms:
+        for candidate in answer_terms:
+            for prefix in _ANTONYM_PREFIXES:
+                if key.startswith(prefix) and key[len(prefix) :] == candidate:
+                    if len(candidate) >= _MIN_ANTONYM_STEM_CHARS:
+                        return True
+                if candidate.startswith(prefix) and candidate[len(prefix) :] == key:
+                    if len(key) >= _MIN_ANTONYM_STEM_CHARS:
+                        return True
+    return False
+
+
+def _count_cjk_negation_markers(text: str) -> int:
+    return sum(1 for char in text if char in _CJK_NEGATION_MARKERS)
+
+
+def _cjk_negation_conflict(reference: str, answer: str) -> bool:
+    """Whether the answer substitutes part of the key with a negated form.
+
+    A pure insertion or deletion is not a polarity flip — learners routinely add
+    a clause ("…，不要直接读库") — so only the differing middle is compared, and
+    only when the key itself has text there.
+    """
+    limit = min(len(reference), len(answer))
+    prefix = 0
+    while prefix < limit and reference[prefix] == answer[prefix]:
+        prefix += 1
+    suffix = 0
+    while (
+        suffix < limit - prefix
+        and reference[len(reference) - 1 - suffix] == answer[len(answer) - 1 - suffix]
+    ):
+        suffix += 1
+    reference_middle = reference[prefix : len(reference) - suffix]
+    answer_middle = answer[prefix : len(answer) - suffix]
+    if not reference_middle:
+        return False
+    return _count_cjk_negation_markers(reference_middle) != _count_cjk_negation_markers(
+        answer_middle
+    )
+
+
+def _text_answer_conflicts(
+    reference: str, answer: str, reference_terms: set[str], answer_terms: set[str]
+) -> bool:
+    """Whether the answer flips the key's polarity or swaps a key term for its antonym."""
+    if _contains_cjk_answer_text(reference) and _contains_cjk_answer_text(answer):
+        return _cjk_negation_conflict(reference, answer)
+    return _polarity_conflict(reference, answer, reference_terms) or _antonym_conflict(
+        reference_terms, answer_terms
+    )
+
+
 def theory_answer_matches(question: TheoryDrillQuestion, learner_answer: str) -> bool:
     """Compare the learner's explanation with the key. The prompt supplies no credit."""
     answer = " ".join(learner_answer.casefold().split())
@@ -156,13 +264,18 @@ def theory_answer_matches(question: TheoryDrillQuestion, learner_answer: str) ->
         # Adjacent characters preserve word order and ignore spacing/punctuation.
         compact_key = re.sub(r"[^\w]+", "", reference)
         compact_answer = re.sub(r"[^\w]+", "", answer)
+        if _cjk_negation_conflict(reference, answer):
+            return False
         return _dice_coefficient(compact_key, compact_answer, size=2) >= _CJK_TEXT_CORRECT_THRESHOLD
     stop_words = {"and", "are", "for", "from", "the", "that", "this", "with"}
     def terms(text: str) -> set[str]:
         return {word for word in re.findall(r"[^\W_]+", text) if len(word) > 2} - stop_words
 
     key_terms = terms(reference)
-    common = terms(answer) & key_terms
+    answer_terms = terms(answer)
+    if _polarity_conflict(reference, answer, key_terms) or _antonym_conflict(key_terms, answer_terms):
+        return False
+    common = answer_terms & key_terms
     return bool(common - terms(prompt)) and len(common) >= max(2, (len(key_terms) + 1) // 2)
 
 
@@ -714,6 +827,7 @@ class DrillsAndLabsCoordinator:
         score = 0.0
         mismatches: list[str] = []
         correct = False
+        keyword_fallback = False
         if answer_mode in {"single_choice", "true_false"}:
             correct = bool(expected_indices and selected_indices == expected_indices)
             score = 1.0 if correct else 0.0
@@ -770,13 +884,26 @@ class DrillsAndLabsCoordinator:
             }
             overlap = len(expected_tokens & answer_tokens)
             overlap_threshold = max(3, (len(expected_tokens) + 1) // 2)
-            correct = bool(exact or containment or (expected_tokens and overlap >= overlap_threshold))
+            conflicts = _text_answer_conflicts(
+                expected, answer, expected_tokens, answer_tokens
+            )
+            correct = bool(
+                exact
+                or (
+                    not conflicts
+                    and (containment or (expected_tokens and overlap >= overlap_threshold))
+                )
+            )
             if not correct and card.dependency_key:
-                correct = card.dependency_key.replace("-", "") in answer.replace(" ", "")
+                # Dependency cards ask an open question whose key is a rubric, so the
+                # dependency name is the only thing a free-text answer can match. The
+                # route keeps such a pass out of recall evidence.
+                keyword_fallback = card.dependency_key.replace("-", "") in answer.replace(" ", "")
+                correct = keyword_fallback
             score = 1.0 if correct else 0.0
             if not correct and (_contains_cjk_answer_text(expected) or _contains_cjk_answer_text(answer)):
                 coefficient = _cjk_answer_similarity(expected, answer)
-                if coefficient >= _CJK_TEXT_CORRECT_THRESHOLD:
+                if coefficient >= _CJK_TEXT_CORRECT_THRESHOLD and not conflicts:
                     correct = True
                     score = coefficient
             if not correct:
@@ -810,6 +937,7 @@ class DrillsAndLabsCoordinator:
             "score": round(score, 3),
             "detail": detail,
             "retry_required": not correct,
+            "recall_credited": not keyword_fallback,
             "mismatches": mismatches,
             "expected_option_indices": expected_indices,
             "selected_option_indices": selected_indices,
@@ -899,6 +1027,7 @@ class DrillsAndLabsCoordinator:
             sortOrder=submitted_sort_order,
             answer_mode=answer_mode,
             feedback=feedback,
+            keyword_fallback=keyword_fallback,
             dependency_key=card.dependency_key,
             dependency_layer=card.dependency_layer,
             question_style=card.question_style,

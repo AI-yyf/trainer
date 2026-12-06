@@ -262,7 +262,7 @@ export function shouldAutoStartSidecar(status: SidecarStatus): boolean {
   if (!status.canStart || status.lifecycle === 'unavailable') {
     return false;
   }
-  if (status.lifecycle === 'stopped' && status.detail === 'Sidecar stopped.') {
+  if (status.lifecycle === 'stopped' && status.detailCode === 'stopped') {
     return false;
   }
   return true;

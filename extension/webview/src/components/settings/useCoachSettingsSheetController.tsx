@@ -375,7 +375,7 @@ function useCoachSettingsCoreState({
     const requestSeq = ++usageInsightsRequestSeqRef.current;
     setUsageInsightsLoading(true);
     setUsageInsightsError(null);
-    requestLocalUsageInsights(windowDays)
+    requestLocalUsageInsights(windowDays, language)
       .then((insights) => {
         if (usageInsightsRequestSeqRef.current !== requestSeq) return;
         setUsageInsights(insights);

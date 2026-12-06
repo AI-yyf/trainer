@@ -57,6 +57,8 @@ const companionVscode = {
   Uri, env: { remoteName: 'ssh-remote' }, languages: { getDiagnostics: () => [] },
   commands: { registerCommand: (name, handler) => { handlers.set(name, handler); return { dispose() {} }; } },
   workspace: { workspaceFolders: [{ uri: uri(workspaceRoot) }],
+    // The companion refuses to start a process in an untrusted workspace.
+    isTrusted: true,
     fs: { readFile: value => fs.promises.readFile(value.fsPath) },
     findFiles: async () => ['notes.md', 'escape/sentinel.md'].map(relative => uri(pathToFileURL(path.join(fixture, relative)).href)) },
 };

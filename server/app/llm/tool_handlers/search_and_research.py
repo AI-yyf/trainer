@@ -173,6 +173,35 @@ def _load_project_symbol_payload(resource_service: Any, resource_id: str) -> dic
     return payload if isinstance(payload, dict) else None
 
 
+def _without_sidecar_state(payload: dict[str, Any], resource: Any) -> dict[str, Any]:
+    """Drop sidecar runtime state from a persisted symbol index.
+
+    The artifact is a plain JSON file on disk, so an index built before the walk-level skip — or
+    by an older sidecar — can still carry data-dir paths. Names and counts are not secrets, but
+    they are not project content either.
+    """
+    from .workspace_memory_and_plan import _sidecar_state_walk_predicate
+
+    source_root = Path(str(getattr(resource, "source", "") or ""))
+    if not str(source_root):
+        return payload
+    is_sidecar_state = _sidecar_state_walk_predicate(source_root)
+    files = [str(f) for f in payload.get("files", []) or []]
+    kept_files = [f for f in files if not is_sidecar_state(source_root / f)]
+    symbols = [s for s in payload.get("symbols", []) or [] if isinstance(s, dict)]
+    kept_symbols = [s for s in symbols if not is_sidecar_state(source_root / str(s.get("path", "")))]
+    removed_symbols = len(symbols) - len(kept_symbols)
+    if len(kept_files) == len(files) and removed_symbols == 0:
+        return payload
+    filtered = dict(payload)
+    filtered["files"] = kept_files
+    filtered["symbols"] = kept_symbols
+    filtered["file_count"] = len(kept_files)
+    raw_symbol_total = int(payload.get("symbol_count") or len(symbols))
+    filtered["symbol_count"] = max(0, raw_symbol_total - removed_symbols)
+    return filtered
+
+
 def _resolve_project_resource(
     context: ToolContext,
     args: dict[str, Any],
@@ -229,7 +258,7 @@ def _resolve_project_resource(
             payload = repo_index.to_payload()
         except (OSError, ValueError, RuntimeError):
             return {"ok": False, "error": "artifact_missing", "detail": "Symbol index is unavailable and the repo source cannot be re-analyzed."}
-    return {"ok": True, "resource": resource, "payload": payload}
+    return {"ok": True, "resource": resource, "payload": _without_sidecar_state(payload, resource)}
 
 
 async def _handle_list_project_modules(context: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
@@ -249,7 +278,7 @@ async def _handle_list_project_modules(context: ToolContext, args: dict[str, Any
             return await _workspace_module_map(context)
         return resolved
     resource = resolved["resource"]
-    payload = resolved["payload"]
+    payload = _without_sidecar_state(resolved["payload"], resource)
     files: list[str] = [str(f) for f in payload.get("files", [])]
     symbols: list[dict[str, Any]] = payload.get("symbols", []) or []
 
@@ -450,7 +479,14 @@ async def _handle_read_project_symbol(context: ToolContext, args: dict[str, Any]
                     return snap_hit
     if payload is None or source_root is None:
         return resolved
-    symbols = [s for s in (payload.get("symbols", []) or []) if isinstance(s, dict)]
+    from .workspace_memory_and_plan import _sidecar_state_walk_predicate
+
+    is_sidecar_state = _sidecar_state_walk_predicate(source_root)
+    symbols = [
+        s
+        for s in (payload.get("symbols", []) or [])
+        if isinstance(s, dict) and not is_sidecar_state(source_root / str(s.get("path", "")))
+    ]
 
     matches = [s for s in symbols if str(s.get("name", "")) == name]
     if not matches:
@@ -609,29 +645,16 @@ def _transition_formal_research_to_synthesis(context: ToolContext) -> None:
         if isinstance(denied_raw, (list, tuple, set))
         else []
     )
+    # Only registered primitive names belong in these lists. The registry exposes
+    # exactly the 8 orthogonal primitives, so a name it does not expose can be
+    # neither denied nor allowed: writing it here can never take effect.
     context.extra["denied_tool_names"] = list(
-        dict.fromkeys(
-            [
-                *denied,
-                "web_fetch",
-                "library_read",
-                "search_learning_materials",
-                "assess_research_evidence",
-                "search_resources",
-            ]
-        )
+        dict.fromkeys([*denied, "web_fetch", "library_read"])
     )
-    existing_allowed_raw = context.extra.get("allowed_tool_names")
-    synthesis_candidates = ["learning_action", "save_formal_plan"]
-    if isinstance(existing_allowed_raw, (list, tuple, set)):
-        existing_allowed = {
-            str(name).strip() for name in existing_allowed_raw if str(name).strip()
-        }
-        filtered = [name for name in synthesis_candidates if name in existing_allowed]
-        synthesis_tools = filtered or ["learning_action"]
-    else:
-        synthesis_tools = ["learning_action"]
-    context.extra["allowed_tool_names"] = synthesis_tools
+    # Synthesis keeps exactly one commit lane: learning_action, whose
+    # action='save_formal_plan' writes the plan. It is a primitive name, not an
+    # action name, so no filtering against the previous allowlist can change it.
+    context.extra["allowed_tool_names"] = ["learning_action"]
 
 
 async def _handle_search_learning_materials(
@@ -828,14 +851,13 @@ async def _handle_search_learning_materials(
             ]
             state["had_allowed_tool_names"] = True
             state["allowed_tool_names_before_assessment"] = saved_allowed
-            if "assess_research_evidence" in saved_allowed and "web_fetch" not in saved_allowed:
-                context.extra["allowed_tool_names"] = ["assess_research_evidence"]
-            else:
-                context.extra["allowed_tool_names"] = ["web_fetch"]
         else:
             state["had_allowed_tool_names"] = False
             state["allowed_tool_names_before_assessment"] = []
-            context.extra["allowed_tool_names"] = ["web_fetch", "assess_research_evidence"]
+        # The next call must be web_fetch(action='assess_evidence'), so the lane is
+        # exactly web_fetch. Narrowing to a name the registry does not expose would
+        # leave the formal plan turn with no callable tool at all.
+        context.extra["allowed_tool_names"] = ["web_fetch"]
     context.extra[state_key] = state
     return {
         "ok": True,
@@ -1202,14 +1224,36 @@ async def _handle_assess_research_evidence(
     state["covered_facets"] = covered_facets
     state["evidence_standard"] = normalized_standard
     context.extra["_learning_material_research_state"] = state
-    if state.get("had_allowed_tool_names") is True:
-        context.extra["allowed_tool_names"] = list(
-            state.get("allowed_tool_names_before_assessment") or []
+    # Only a formal plan turn narrowed the tool surface during search (see
+    # _handle_search_learning_materials), so only that lane may restore it and
+    # hand the turn over to plan synthesis. An ordinary research turn keeps its
+    # own allowlist: dropping it would widen the turn's tools, and the synthesis
+    # transition would deny every research tool while asking for a
+    # save_formal_plan call the registry refuses outside a formal plan turn.
+    formal_plan_research = context.extra.get("formal_plan_mutation") is True
+    if formal_plan_research:
+        if state.get("had_allowed_tool_names") is True:
+            context.extra["allowed_tool_names"] = list(
+                state.get("allowed_tool_names_before_assessment") or []
+            )
+        else:
+            context.extra.pop("allowed_tool_names", None)
+        if verdict in {"sufficient", "exhausted_with_gaps"}:
+            _transition_formal_research_to_synthesis(context)
+    if verdict == "gaps_remain":
+        instruction = "Search only for the model-identified missing facets, then assess again."
+    elif formal_plan_research:
+        instruction = (
+            "The model judged the evidence sufficient. Stop searching and call learning_action(action='save_formal_plan', ...)."
+            if verdict == "sufficient"
+            else "The model judged further search unproductive. Save a plan via learning_action(action='save_formal_plan', ...) that explicitly marks the gaps."
         )
     else:
-        context.extra.pop("allowed_tool_names", None)
-    if verdict in {"sufficient", "exhausted_with_gaps"}:
-        _transition_formal_research_to_synthesis(context)
+        instruction = (
+            "The model judged the evidence sufficient. Stop searching and answer the learner with the cited sources."
+            if verdict == "sufficient"
+            else "The model judged further search unproductive. Answer the learner with the evidence gathered and state the remaining gaps explicitly."
+        )
     return {
         "ok": True,
         "research_status": verdict,
@@ -1227,13 +1271,7 @@ async def _handle_assess_research_evidence(
             "search_count": search_count,
             "safety_searches_remaining": max(0, MAX_RESEARCH_SEARCH_ROUNDS - search_count),
         },
-        "instruction": (
-            "The model judged the evidence sufficient. Stop searching and call learning_action(action='save_formal_plan', ...)."
-            if verdict == "sufficient"
-            else "Search only for the model-identified missing facets, then assess again."
-            if verdict == "gaps_remain"
-            else "The model judged further search unproductive. Save a plan via learning_action(action='save_formal_plan', ...) that explicitly marks the gaps."
-        ),
+        "instruction": instruction,
     }
 
 

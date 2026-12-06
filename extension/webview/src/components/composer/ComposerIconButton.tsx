@@ -8,6 +8,10 @@ interface ComposerIconButtonProps {
   className?: string;
   title?: string;
   ariaLabel?: string;
+  /** Set when the control opens a panel rather than toggling a state. */
+  ariaHasPopup?: "dialog" | "menu" | "listbox";
+  ariaExpanded?: boolean;
+  ariaControls?: string;
   onClick?: () => void;
 }
 
@@ -19,6 +23,9 @@ export function ComposerIconButton({
   className,
   title,
   ariaLabel,
+  ariaHasPopup,
+  ariaExpanded,
+  ariaControls,
   onClick,
 }: ComposerIconButtonProps) {
   const classes = ["icon-button", active ? "is-active" : "", className].filter(Boolean).join(" ");
@@ -26,7 +33,13 @@ export function ComposerIconButton({
   return (
     <button
       aria-label={ariaLabel ?? label}
-      aria-pressed={active}
+      aria-haspopup={ariaHasPopup}
+      aria-expanded={ariaExpanded}
+      aria-controls={ariaControls}
+      // A disclosure says "open or closed"; a toggle button says "pressed or
+      // not". A control that opens a panel is the first kind, so it must not
+      // also claim to be pressed.
+      aria-pressed={ariaExpanded === undefined ? active : undefined}
       className={classes}
       disabled={disabled}
       // Custom CSS tooltip (data-tip) instead of the native title: it lets

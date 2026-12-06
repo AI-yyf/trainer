@@ -596,6 +596,53 @@ class EvaluatorTests(unittest.TestCase):
         self.assertIn("Implement the requirement gaps", report.next_step)
 
 
+def test_a_failed_hypothesis_check_fails_the_overall_status() -> None:
+    """A failing property check must not be silently reported as a pass.
+
+    ``_overall_status`` used to exempt the ``hypothesis`` name from the FAILED roll-up.
+    The default hook always returns SKIPPED, so that exemption never changed a shipped
+    report — but the first real property-test hook would have produced ``passed: true``
+    sitting next to a ``failed`` dynamic check, which is exactly the "a failure became a
+    pass" shape the evaluation lane exists to prevent.
+    """
+
+    class _FailingHypothesis:
+        def run(self, request: EvaluationRequest) -> CheckResult:
+            del request
+            return CheckResult(
+                name="hypothesis",
+                status=CheckStatus.FAILED,
+                summary="a property does not hold",
+            )
+
+    pipeline = EvaluationPipeline(hypothesis_hook=_FailingHypothesis())
+    semantic_review = SemanticReview(
+        status=CheckStatus.PASSED,
+        summary="ok",
+        missing_requirements=[],
+        recommendations=[],
+    )
+    checks = [
+        CheckResult(name="ruff", status=CheckStatus.PASSED, summary="ok"),
+        CheckResult(name="pytest", status=CheckStatus.PASSED, summary="ok"),
+        CheckResult(
+            name="hypothesis",
+            status=CheckStatus.FAILED,
+            summary="a property does not hold",
+        ),
+    ]
+
+    assert pipeline._overall_status(checks, semantic_review) == CheckStatus.FAILED
+    # And a skipped hook, which is what ships today, still rolls up to a pass.
+    assert (
+        pipeline._overall_status(
+            [*checks[:2], CheckResult(name="hypothesis", status=CheckStatus.SKIPPED, summary="")],
+            semantic_review,
+        )
+        == CheckStatus.PASSED
+    )
+
+
 def test_leftover_formal_card_title_does_not_live_in_evaluator_notes() -> None:
     from app.core.models import LearningPlan, PlanStage
 

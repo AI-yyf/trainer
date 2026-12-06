@@ -858,14 +858,14 @@ test('copyFor returns the selected language and falls back to English per key', 
   assert.equal(TrainerCapture.copyFor('sv-SE').pairAction, 'Pair');
   // A few marker keys per language, to catch copy blocks pasted from English.
   const markers = {
-    zh: { pdfButton: '加入 Trainer', menuSave: '收录到学习资料库', statusOk: '成功' },
-    en: { pdfButton: 'Add to Trainer', menuSave: 'Save to learning library', statusOk: 'Added' },
-    es: { pdfButton: 'Añadir a Trainer', menuSave: 'Guardar en la biblioteca de aprendizaje', statusOk: 'Añadido' },
-    fr: { pdfButton: 'Ajouter à Trainer', menuSave: 'Enregistrer dans la bibliothèque d’apprentissage', statusOk: 'Ajouté' },
-    de: { pdfButton: 'Zu Trainer hinzufügen', menuSave: 'In die Lernbibliothek aufnehmen', statusOk: 'Hinzugefügt' },
-    ja: { pdfButton: 'Trainer に追加', menuSave: '学習ライブラリに収録', statusOk: '追加済み' },
-    ko: { pdfButton: 'Trainer에 추가', menuSave: '학습 라이브러리에 수록', statusOk: '추가됨' },
-    pt: { pdfButton: 'Adicionar ao Trainer', menuSave: 'Salvar na biblioteca de aprendizado', statusOk: 'Adicionado' }
+    zh: { menuSave: '收录到学习资料库', statusOk: '成功' },
+    en: { menuSave: 'Save to learning library', statusOk: 'Added' },
+    es: { menuSave: 'Guardar en la biblioteca de aprendizaje', statusOk: 'Añadido' },
+    fr: { menuSave: 'Enregistrer dans la bibliothèque d’apprentissage', statusOk: 'Ajouté' },
+    de: { menuSave: 'In die Lernbibliothek aufnehmen', statusOk: 'Hinzugefügt' },
+    ja: { menuSave: '学習ライブラリに収録', statusOk: '追加済み' },
+    ko: { menuSave: '학습 라이브러리에 수록', statusOk: '추가됨' },
+    pt: { menuSave: 'Salvar na biblioteca de aprendizado', statusOk: 'Adicionado' }
   };
   for (const [locale, expected] of Object.entries(markers)) {
     const dict = TrainerCapture.copyFor(locale);
@@ -1219,8 +1219,6 @@ test('every download/offline/queue copy key exists in all eight languages', () =
     'menuAsk',
     'menuSave',
     'menuArchive',
-    'downloadHeading',
-    'downloadLabel',
     'downloadAction',
     'downloadBusy',
     'downloadUnsupported',
@@ -1228,41 +1226,34 @@ test('every download/offline/queue copy key exists in all eight languages', () =
     'captureDownloadedDeduped',
     'captureDownloadQueued',
     'notifyDownloadTitle',
-    'savedPathLabel',
     'openInVsCode',
-    'statusOffline',
-    'statusOfflineDetail',
-    'workspaceLabel',
     'queueClear',
     'queueClearConfirm',
-    'queueDelete',
-    'queueDeleteTitle',
-    'queueAttempts'
+    'queueCleared',
+    'queuePendingSummary',
+    'queueUnscopedSummary',
+    'queueDeliverToProject',
+    'queueDeliverCurrent',
+    'openSidePanel',
+    'openPanelFailed',
+    'openPanelOnClickLabel'
   ];
   const markers = {
-    zh: { menuArchive: '归档 PDF / 仓库文档', statusOffline: 'Trainer 未运行', queueClear: '清空队列' },
-    en: { menuArchive: 'Archive PDF / repository files', statusOffline: 'Trainer is not running', queueClear: 'Clear queue' },
-    es: { menuArchive: 'Archivar PDF / archivos del repositorio', statusOffline: 'Trainer no está en ejecución', queueClear: 'Vaciar la cola' },
-    fr: { menuArchive: 'Archiver le PDF / les fichiers du dépôt', statusOffline: 'Trainer n’est pas démarré', queueClear: 'Vider la file' },
-    de: { menuArchive: 'PDF / Repository-Dateien archivieren', statusOffline: 'Trainer läuft nicht', queueClear: 'Warteschlange leeren' },
-    ja: { menuArchive: 'PDF / リポジトリ文書をアーカイブ', statusOffline: 'Trainer が起動していません', queueClear: 'キューを空にする' },
-    ko: { menuArchive: 'PDF / 리포지토리 문서 보관', statusOffline: 'Trainer가 실행 중이 아닙니다', queueClear: '대기열 비우기' },
-    pt: { menuArchive: 'Arquivar PDF / arquivos do repositório', statusOffline: 'O Trainer não está em execução', queueClear: 'Limpar a fila' }
+    zh: { menuArchive: '归档 PDF / 仓库文档', queueClear: '清空队列' },
+    en: { menuArchive: 'Archive PDF / repository files', queueClear: 'Clear queue' },
+    es: { menuArchive: 'Archivar PDF / archivos del repositorio', queueClear: 'Vaciar la cola' },
+    fr: { menuArchive: 'Archiver le PDF / les fichiers du dépôt', queueClear: 'Vider la file' },
+    de: { menuArchive: 'PDF / Repository-Dateien archivieren', queueClear: 'Warteschlange leeren' },
+    ja: { menuArchive: 'PDF / リポジトリ文書をアーカイブ', queueClear: 'キューを空にする' },
+    ko: { menuArchive: 'PDF / 리포지토리 문서 보관', queueClear: '대기열 비우기' },
+    pt: { menuArchive: 'Arquivar PDF / arquivos do repositório', queueClear: 'Limpar a fila' }
   };
-  // Keys that may legitimately equal English in a given locale: the folder
-  // placeholder is a literal path, and pt-BR keeps the webview glossary's
-  // "Workspace" (lib/i18n/copy.ts) instead of translating it.
-  const englishIdentical = new Set(['pt.workspaceLabel']);
   for (const locale of SUPPORTED_LOCALES) {
     const dict = TrainerCapture.COPY[locale];
     for (const key of keys) {
       assert.equal(typeof dict[key], 'string', `${locale}.${key} must exist`);
       assert.ok(dict[key].trim().length > 0, `${locale}.${key} must not be empty`);
-      if (
-        locale !== 'en' &&
-        !englishIdentical.has(key) &&
-        !englishIdentical.has(`${locale}.${key}`)
-      ) {
+      if (locale !== 'en') {
         assert.notEqual(dict[key], TrainerCapture.COPY.en[key], `${locale}.${key} must be translated`);
       }
     }

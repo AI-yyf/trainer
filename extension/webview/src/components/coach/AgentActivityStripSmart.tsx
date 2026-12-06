@@ -1,4 +1,4 @@
-import { memo, useEffect, useRef, useState } from "react";
+import { memo, useEffect, useId, useRef, useState } from "react";
 
 import {
   describeFileReference,
@@ -287,6 +287,7 @@ export const AgentActivityStrip = memo(function AgentActivityStrip({
   const shouldAutoOpen = hasRunning || !replyStarted;
   const [manualOpen, setManualOpen] = useState<boolean | null>(null);
   const prevAutoOpenRef = useRef(shouldAutoOpen);
+  const timelineRegionId = useId();
 
   useEffect(() => {
     if (prevAutoOpenRef.current !== shouldAutoOpen) {
@@ -325,6 +326,7 @@ export const AgentActivityStrip = memo(function AgentActivityStrip({
         type="button"
         className="agent-activity-strip__summary"
         aria-expanded={isExpanded}
+        aria-controls={timelineRegionId}
         onClick={() => setManualOpen((current) => !(current !== null ? current : isExpanded))}
       >
         <span className="agent-activity-strip__lead-wrap">
@@ -362,7 +364,7 @@ export const AgentActivityStrip = memo(function AgentActivityStrip({
         </svg>
       </button>
 
-      <div className="agent-timeline__collapse" aria-hidden={!isExpanded}>
+      <div className="agent-timeline__collapse" id={timelineRegionId} aria-hidden={!isExpanded}>
         <div className="agent-timeline__collapse-inner">
           <ol className="agent-timeline__list">
             {visibleActivities.map((activity, index) => {

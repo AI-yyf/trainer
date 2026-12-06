@@ -1,4 +1,4 @@
-import { useEffect,useMemo,useRef,useState } from "react";
+import { useEffect,useId,useMemo,useRef,useState } from "react";
 import type { OnboardingStep } from "../../../../../shared/src/onboarding";
 import { parseProviderConnectionPaste } from "../../../../../shared/src/providerGateway";
 import { providerBaseUrlIsLocalService } from "../../../../../shared/src/providerStatus";
@@ -68,6 +68,8 @@ export function OnboardingWizard({
     "idle",
   );
   const fetchedModelsKeyRef = useRef("");
+  const modelPanelId = useId();
+  const workspacePanelId = useId();
 
   const stepById = useMemo(
     () => new Map(steps.map((step) => [step.id, step] as const)),
@@ -160,13 +162,14 @@ export function OnboardingWizard({
             type="button"
             className="button button--ghost onboarding-setup__action"
             aria-expanded={expandedPanel === "model"}
+            aria-controls={expandedPanel === "model" ? modelPanelId : undefined}
             onClick={() => togglePanel("model")}
           >
             {modelDone ? t("onboardingSetupModelDone") : t("onboardingSetupModelAction")}
           </button>
         </div>
         {expandedPanel === "model" ? (
-          <div className="onboarding-setup__panel">
+          <div className="onboarding-setup__panel" id={modelPanelId}>
             <p className="onboarding-setup__detail">{t("onboardingModelDetail")}</p>
             <label className="onboarding-setup__field">
               <span>{t("onboardingModelPasteLabel")}</span>
@@ -254,13 +257,14 @@ export function OnboardingWizard({
             type="button"
             className="button button--ghost onboarding-setup__action"
             aria-expanded={expandedPanel === "workspace"}
+            aria-controls={expandedPanel === "workspace" ? workspacePanelId : undefined}
             onClick={() => togglePanel("workspace")}
           >
             {rootDone ? t("onboardingSetupRootDone") : t("onboardingSetupRootAction")}
           </button>
         </div>
         {expandedPanel === "workspace" ? (
-          <div className="onboarding-setup__panel">
+          <div className="onboarding-setup__panel" id={workspacePanelId}>
             <p className="onboarding-setup__detail">{t("onboardingRootDetail")}</p>
             <button
               type="button"

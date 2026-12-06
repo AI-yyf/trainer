@@ -1,25 +1,9 @@
-"""Run the Trainer sidecar on its own, with no editor attached.
+"""Run Trainer without an editor.
 
-The learner who wants to work through a paper, a proof, or a language needs no
-code editor — only the coach, the library and the review queue, all of which
-live in the sidecar. This module starts that sidecar bound to one study
-folder::
-
-    TRAINER_PROVIDER_API_KEY=… python -m app.standalone --root ~/Trainer/线性代数
-
-It listens on the default port (the one the browser extension probes first) and
-prints a pairing code for the browser, once.
-
-The folder is used exactly as an editor would use it: the data lives under
-``<folder>/.trainer/runtime`` and the workspace is the folder itself. Opening
-the same folder in VS Code later therefore opens the same conversations, library
-and learner state — nothing is imported or merged afterwards, because nothing
-was ever kept apart.
-
-The model connection comes from the environment and the command line, never
-from a file Trainer writes: ``TRAINER_PROVIDER_API_KEY`` together with
-``--provider-base-url`` and ``--provider-model`` (or their ``TRAINER_PROVIDER_*``
-counterparts).
+With no arguments the browser gets its own conversations and library under
+``~/.trainer/browser/study``. Its optional private model connection lives in
+``~/.trainer/browser/provider.json``. An explicit ``--root`` opens a study
+folder with the same runtime data and workspace identity as VS Code.
 """
 
 from __future__ import annotations
@@ -28,11 +12,14 @@ import argparse
 import asyncio
 import ipaddress
 import json
+import logging
 import os
 import secrets
 import socket
 import sys
+import tempfile
 import time
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
@@ -47,6 +34,7 @@ from .main import create_app
 # How long the printed pairing code can be redeemed. The credential it buys is
 # long-lived and remembers the browser, so this only matters the first time.
 PAIR_CODE_TTL_SECONDS = 3600
+PERSONAL_WORKSPACE_ID = "trainer-browser-personal"
 DEFAULT_PORT = 8765
 # The ports the browser extension probes after the default one
 # (``SIDECAR.managedPortStart`` in browser-extension/shared.js). When an
@@ -73,6 +61,8 @@ class StandaloneOptions:
     provider_extra_headers: dict[str, str] = field(default_factory=dict)
     # The unpacked browser extension directory, for pairing without a code.
     extension_dir: Path | None = None
+    personal: bool = False
+    ignore_system_proxy: bool = False
 
 
 def port_is_free(host: str, port: int) -> bool:
@@ -163,9 +153,9 @@ def standalone_data_dir(root: Path) -> Path:
 def parse_args(argv: list[str] | None = None) -> StandaloneOptions:
     parser = argparse.ArgumentParser(
         prog="python -m app.standalone",
-        description="Run the Trainer sidecar for one study folder, with no editor attached.",
+        description="Run Trainer for the personal browser library or an explicit study folder.",
     )
-    parser.add_argument("--root", required=True, help="the study folder (created if missing)")
+    parser.add_argument("--root", help="use a particular study folder instead of the personal browser library")
     parser.add_argument("--name", default="", help="the subject as the coach should call it")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument(
@@ -205,25 +195,73 @@ def parse_args(argv: list[str] | None = None) -> StandaloneOptions:
     if not 1 <= args.port <= 65535:
         # 0 would bind an ephemeral port while the banner still says ":0".
         parser.error("--port must be between 1 and 65535")
-    root = Path(args.root).expanduser().resolve()
+    personal = args.root is None
+    home = Path.home() / ".trainer" / "browser"
+    root = Path(args.root).expanduser().resolve() if args.root else home / "study"
+    private_config: dict[str, Any] = {}
+    config_path = home / "provider.json"
+    if personal and config_path.is_file():
+        if os.name != "nt" and config_path.stat().st_mode & 0o077:
+            parser.error(f"Use chmod 600 on {config_path} before starting the browser service")
+        try:
+            config = json.loads(config_path.read_text(encoding="utf-8"))
+        except (ValueError, OSError):
+            parser.error(f"Could not read the JSON model connection in {config_path}")
+        if (
+            not isinstance(config, dict)
+            or not all(isinstance(config.get(k, ""), str) for k in ("baseUrl", "model", "protocol", "apiKey"))
+            or not isinstance(config.get("ignoreSystemProxy", False), bool)
+        ):
+            parser.error(f"Invalid model connection in {config_path}")
+        private_config = config
+    extension_dir = Path.home() / ".trainer" / "browser-capture" if personal else None
+    if args.extension_dir:
+        extension_dir = Path(args.extension_dir).expanduser().resolve()
     return StandaloneOptions(
         root=root,
-        name=(args.name or "").strip() or root.name,
+        name=(args.name or "").strip() or ("Trainer" if personal else root.name),
+        personal=personal,
+        ignore_system_proxy=private_config.get("ignoreSystemProxy", False),
         port=args.port,
         host=validate_host(args.host, allow_non_loopback=args.allow_non_loopback),
         allow_non_loopback=args.allow_non_loopback,
-        provider_base_url=args.provider_base_url.strip(),
-        provider_model=args.provider_model.strip(),
-        provider_protocol=args.provider_protocol.strip(),
-        api_key=os.getenv("TRAINER_PROVIDER_API_KEY", "").strip(),
+        provider_base_url=args.provider_base_url.strip() or private_config.get("baseUrl", "").strip(),
+        provider_model=args.provider_model.strip() or private_config.get("model", "").strip(),
+        provider_protocol=args.provider_protocol.strip() or private_config.get("protocol", "").strip(),
+        api_key=os.getenv("TRAINER_PROVIDER_API_KEY", "").strip() or private_config.get("apiKey", "").strip(),
         provider_extra_headers=_extra_headers(args.provider_extra_headers),
-        extension_dir=Path(args.extension_dir).expanduser().resolve() if args.extension_dir else None,
+        extension_dir=extension_dir,
     )
+
+
+def standalone_network_fetch_enabled() -> bool:
+    """Whether this lane may download the sources the browser captures.
+
+    The browser extension forwards only the URL, title and selection the
+    learner captured — the sidecar performs every fetch — so a standalone
+    sidecar with fetching off can never add anything to the library, and the
+    learner is told only that "Trainer has network fetching disabled". The
+    editor host enables fetching by default (``trainer.research.networkEnabled``);
+    this lane does the same, and an explicit ``TRAINER_ENABLE_NETWORK_FETCH=0``
+    still turns it off. Controlled fetch keeps blocking private and local
+    network targets either way.
+    """
+    raw = os.getenv("TRAINER_ENABLE_NETWORK_FETCH", "").strip().lower()
+    if raw in {"1", "true", "yes", "on"}:
+        return True
+    if raw in {"0", "false", "no", "off"}:
+        return False
+    return True
 
 
 def build_standalone_app(options: StandaloneOptions, instance_token: str) -> Any:
     """The ordinary sidecar, on this folder's data."""
-    return create_app(Settings(data_dir=standalone_data_dir(options.root)))
+    return create_app(
+        Settings(
+            data_dir=standalone_data_dir(options.root),
+            enable_network_fetch=standalone_network_fetch_enabled(),
+        )
+    )
 
 
 def _provider_config(options: StandaloneOptions) -> ProviderConfig | None:
@@ -233,8 +271,9 @@ def _provider_config(options: StandaloneOptions) -> ProviderConfig | None:
     payload: dict[str, Any] = {
         "name": "standalone-provider",
         "baseUrl": options.provider_base_url,
-        # A reference, not the key: the key itself stays in the environment.
+        # Only this reference belongs in the public provider configuration.
         "apiKeyRef": "trainer.standalone",
+        "ignoreSystemProxy": options.ignore_system_proxy,
         "model": options.provider_model,
         **(
             {"requestDefaults": {"extra_headers": dict(options.provider_extra_headers)}}
@@ -250,6 +289,17 @@ def _provider_config(options: StandaloneOptions) -> ProviderConfig | None:
         raise SystemExit(f"Unknown --provider-protocol: {options.provider_protocol}") from exc
 
 
+async def check_standalone_provider(
+    client: httpx.AsyncClient, provider: ProviderConfig, api_key: str, workspace_id: str
+) -> dict[str, Any]:
+    tested = await client.post(
+        "/provider/test",
+        json={"provider": provider.model_dump(by_alias=True), "api_key": api_key, "workspace_id": workspace_id},
+    )
+    outcome = tested.json() if tested.status_code == 200 and tested.content else {}
+    return outcome if isinstance(outcome, dict) else {}
+
+
 async def bind_standalone_workspace(app: Any, options: StandaloneOptions, instance_token: str) -> dict[str, Any]:
     """Open the study folder in this sidecar, bind the model, and mint a pairing code.
 
@@ -257,7 +307,7 @@ async def bind_standalone_workspace(app: Any, options: StandaloneOptions, instan
     editor host would have asked for them — so a folder opened here is the same
     folder an editor opens later.
     """
-    workspace_id = str(options.root)
+    workspace_id = PERSONAL_WORKSPACE_ID if options.personal else str(options.root)
     headers = {"x-trainer-token": instance_token}
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app),
@@ -270,10 +320,10 @@ async def bind_standalone_workspace(app: Any, options: StandaloneOptions, instan
             json={
                 "workspace_id": workspace_id,
                 "workspace_name": options.name,
-                "workspace_path": workspace_id,
+                "workspace_path": None if options.personal else workspace_id,
                 # The learner chose this folder and launched Trainer on it
                 # themselves; there is no editor trust prompt to wait for.
-                "workspace_trusted": True,
+                "workspace_trusted": not options.personal,
             },
         )
         started.raise_for_status()
@@ -282,39 +332,48 @@ async def bind_standalone_workspace(app: Any, options: StandaloneOptions, instan
         provider = _provider_config(options)
         provider_state = "unconfigured"
         provider_detail = ""
+        outcome: dict[str, Any] = {}
         if provider is not None:
-            # The launcher stands where the editor host stands: it is the one
-            # party that chooses the model for this workspace. And it does what
-            # the editor's Settings do before a first send — tests the
-            # connection once — so the first question is answered, not refused.
-            tested = await client.post(
-                "/provider/test",
-                json={
-                    "provider": provider.model_dump(by_alias=True),
-                    "api_key": options.api_key,
-                    "workspace_id": workspace_id,
-                },
-            )
-            outcome = tested.json() if tested.status_code == 200 and tested.content else {}
-            if not isinstance(outcome, dict):
-                outcome = {}
+            outcome = await check_standalone_provider(client, provider, options.api_key, workspace_id)
+            if options.personal and not outcome.get("ok"):
+                # Keep the configured model when login precedes network availability.
+                app.state.runtime.remember_workspace_provider(workspace_id, provider, options.api_key)
             provider_state = "ok" if outcome.get("ok") is True else "failed"
             provider_detail = str(outcome.get("detail") or "").strip()
 
-        # The editor host shows a code of its own choosing; here it is printed.
-        code = f"{secrets.randbelow(1000000):06d}"
-        paired = await client.post(
-            "/browser/pair-code",
-            json={
-                "code": code,
-                "session_id": session_id,
-                "workspace_id": workspace_id,
-                "workspace_name": options.name,
-                "expires_in": PAIR_CODE_TTL_SECONDS,
-            },
-        )
-        paired.raise_for_status()
-        registration = paired.json()
+        code, expires_at = await register_browser_pairing(client, options, workspace_id, session_id)
+    return {
+        "workspace_id": workspace_id,
+        "workspace_name": options.name,
+        "personal": options.personal,
+        "session_id": session_id,
+        "data_dir": str(standalone_data_dir(options.root)),
+        "host_exposed": options.allow_non_loopback,
+        "provider_state": provider_state,
+        "provider_detail": provider_detail,
+        "provider_error": outcome.get("error_category"),
+        "provider_model": options.provider_model,
+        "pair_code": code,
+        "pair_expires_at": expires_at,
+    }
+
+
+async def register_browser_pairing(
+    client: httpx.AsyncClient, options: StandaloneOptions, workspace_id: str, session_id: str
+) -> tuple[str, int]:
+    code = f"trbp-{secrets.token_hex(24)}" if options.personal else f"{secrets.randbelow(1000000):06d}"
+    paired = await client.post(
+        "/browser/pair-code",
+        json={
+            "code": code,
+            "session_id": session_id,
+            "workspace_id": workspace_id,
+            "workspace_name": options.name,
+            "expires_in": PAIR_CODE_TTL_SECONDS,
+        },
+    )
+    paired.raise_for_status()
+    registration = paired.json()
 
     expires_at = int(registration.get("expires_at") or registration.get("expiresAt") or 0)
     if options.extension_dir is not None and code:
@@ -330,27 +389,61 @@ async def bind_standalone_workspace(app: Any, options: StandaloneOptions, instan
                 # as already expired, and pairing asks for the code anyway.
                 "expiresAt": expires_at * 1000,
             },
+            personal=options.personal,
         )
-    return {
-        "workspace_id": workspace_id,
-        "workspace_name": options.name,
-        "session_id": session_id,
-        "data_dir": str(standalone_data_dir(options.root)),
-        "host_exposed": options.allow_non_loopback,
-        "provider_state": provider_state,
-        "provider_detail": provider_detail,
-        "provider_model": options.provider_model,
-        "pair_code": code,
-        "pair_expires_at": expires_at,
-    }
+    return code, expires_at
 
 
-def write_bootstrap_seed(extension_dir: Path, seed: dict[str, Any]) -> Path:
-    """Seed the unpacked extension so its first run pairs without a code."""
+async def reconnect_personal_provider(app: Any, options: StandaloneOptions, token: str) -> None:
+    provider = _provider_config(options)
+    if provider is None:
+        return
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://standalone-sidecar", headers={"x-trainer-token": token}
+    ) as client:
+        delay = 15
+        summary = app.state.standalone
+        while summary["provider_state"] == "failed" and summary["provider_error"] in {
+            "network", "timeout", "upstream_unavailable", "unknown",
+        }:
+            await asyncio.sleep(delay)
+            outcome = await check_standalone_provider(client, provider, options.api_key, PERSONAL_WORKSPACE_ID)
+            summary.update(
+                provider_state="ok" if outcome.get("ok") else "failed",
+                provider_error=outcome.get("error_category"),
+                provider_detail=str(outcome.get("detail") or ""),
+            )
+            delay = min(600, delay * 2)
+
+
+async def renew_personal_pairing(app: Any, options: StandaloneOptions, token: str, session_id: str) -> None:
+    """A browser opened hours after login can still pair with the private installation."""
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app),
+        base_url="http://standalone-sidecar",
+        headers={"x-trainer-token": token},
+    ) as client:
+        delay = PAIR_CODE_TTL_SECONDS // 2
+        while True:
+            await asyncio.sleep(delay)
+            try:
+                await register_browser_pairing(client, options, PERSONAL_WORKSPACE_ID, session_id)
+                delay = PAIR_CODE_TTL_SECONDS // 2
+            except (OSError, httpx.HTTPError):
+                logging.getLogger(__name__).warning("Could not refresh the personal browser pairing file")
+                delay = 30
+
+
+def write_bootstrap_seed(extension_dir: Path, seed: dict[str, Any], *, personal: bool = False) -> Path:
+    """Publish the pairing descriptor atomically; editor seeds have a separate lifetime."""
     extension_dir.mkdir(parents=True, exist_ok=True)
-    seed_path = extension_dir / "bootstrap-pair.json"
-    seed_path.write_text(f"{json.dumps(seed, indent=2)}\n", encoding="utf-8")
-    seed_path.chmod(0o600)
+    seed_path = extension_dir / ("browser-home.json" if personal else "bootstrap-pair.json")
+    with tempfile.NamedTemporaryFile(mode="w", dir=extension_dir, delete=False, encoding="utf-8") as staging:
+        json.dump(seed, staging, ensure_ascii=False)
+    try:
+        os.replace(staging.name, seed_path)
+    finally:
+        Path(staging.name).unlink(missing_ok=True)
     return seed_path
 
 
@@ -366,6 +459,22 @@ def prepare_standalone(options: StandaloneOptions, instance_token: str | None = 
     os.environ["TRAINER_SIDECAR_TOKEN"] = token
     app = build_standalone_app(options, token)
     summary = asyncio.run(bind_standalone_workspace(app, options, token))
+    if options.personal:
+        original_lifespan = app.router.lifespan_context
+
+        @asynccontextmanager
+        async def personal_lifespan(application: Any):
+            async with original_lifespan(application) as state:
+                renew = asyncio.create_task(renew_personal_pairing(application, options, token, summary["session_id"]))
+                reconnect = asyncio.create_task(reconnect_personal_provider(application, options, token))
+                try:
+                    yield state
+                finally:
+                    renew.cancel()
+                    reconnect.cancel()
+                    await asyncio.gather(renew, reconnect, return_exceptions=True)
+
+        app.router.lifespan_context = personal_lifespan
     app.state.standalone = {"token": token, **summary}
     return app
 
@@ -397,14 +506,15 @@ def format_banner(summary: dict[str, Any], host: str, port: int, displaced_from:
             "  model     not configured — restart with TRAINER_PROVIDER_API_KEY, "
             "--provider-base-url and --provider-model"
         )
-    if summary.get("pair_code"):
+    if summary.get("pair_code") and not summary.get("personal"):
         lines.append(
             f"  browser   pairing code {summary['pair_code']}"
             + (f" (until {expires})" if expires else "")
             + " — enter it once in the Trainer popup; later pairings need no code"
         )
     lines += [
-        "  editor    opening this folder in VS Code shows the same conversations and library",
+        ("  browser   personal library" if summary.get("personal") else
+         "  editor    opening this folder in VS Code shows the same conversations and library"),
         *(["  WARNING   reachable from other machines on this network"] if summary.get("host_exposed") else []),
         "",
     ]

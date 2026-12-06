@@ -52,6 +52,8 @@ import "./styles/sections/coach-conversation-polish-w2-additive-coach-classes.cs
 import "./styles/sections/coach-empty-state.css";
 import "./styles/sections/panel-surface.css";
 import "./styles/sections/templates.css";
+// Last, so its overrides win over every ring and tint defined above.
+import "./styles/sections/forced-colors.css";
 
 interface StartupErrorBoundaryProps {
   children: ReactNode;

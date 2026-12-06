@@ -262,6 +262,106 @@ async function main() {
     }
     ok("extension-worker", extensionId);
 
+    // The side panel shares the workbench with VS Code: a draft belongs to
+    // the conversation it was typed in, and a new conversation must not
+    // inherit it.
+    //
+    // The probe runs against a PAIRED panel. Only a paired panel owns a
+    // conversation identity; an offline panel has no session to scope a draft
+    // by, so probing before the pairing proved nothing about the defect.
+    const panel = await context.newPage();
+    await panel.goto(`chrome-extension://${extensionId}/sidepanel/sidepanel.html`, { timeout: 20000 });
+    await panel.locator("#coach-composer").waitFor({ state: "visible", timeout: 30000 });
+
+    /**
+     * The panel persists its layout under the workspace-scoped key
+     * (`trainer:sidepanel:webviewState:<workspaceId>`); the flat key only
+     * holds what was written before a workspace was known.
+     */
+    const dumpState = (page) => page.evaluate(async () => {
+      const stored = chrome && chrome.storage && chrome.storage.local
+        ? await chrome.storage.local.get(null)
+        : {};
+      const workspaceId = String(stored["trainerCapture.workspaceId"] || "").trim();
+      const scopedKey = workspaceId
+        ? `trainer:sidepanel:webviewState:${workspaceId}`
+        : "trainer:sidepanel:webviewState";
+      const raw = stored[scopedKey] ?? stored["trainer:sidepanel:webviewState"];
+      let layout = {};
+      try {
+        layout = JSON.parse(typeof raw === "string" ? raw : JSON.stringify(raw || {}));
+      } catch (error) {
+        layout = {};
+      }
+      return {
+        storageKey: scopedKey,
+        composerDraft: layout.composerDraft,
+        composerDraftScope: layout.composerDraftScope,
+        draftScopeKeys: Object.keys(layout.composerDrafts || {}),
+        layoutKeys: Object.keys(layout).sort(),
+      };
+    });
+
+    /**
+     * Every keystroke is persisted now, but the storage write is still async, so
+     * the probe waits for the stored copy instead of reading the layout one tick
+     * after the keystroke.
+     */
+    const waitForPersistedDraft = async (page, expected, deadlineMs = 5000) => {
+      const deadline = Date.now() + deadlineMs;
+      let state = await dumpState(page);
+      while (Date.now() < deadline) {
+        if (String(state.composerDraft || "").includes(expected)) return state;
+        await sleep(150);
+        state = await dumpState(page);
+      }
+      return state;
+    };
+
+    const panelConsole = [];
+    panel.on("console", (message) => {
+      panelConsole.push(`${message.type()}: ${message.text()}`);
+    });
+    const panelBootstrapIdentity = (page) =>
+      page.evaluate(() => ({
+        sessionLabel: window.__TRAINER_BOOTSTRAP__?.sessionLabel ?? null,
+        contextId: window.__TRAINER_BOOTSTRAP__?.contextId ?? null,
+      }));
+
+    const runDraftScopeProbe = async (page) => {
+      await page.locator("#coach-composer").waitFor({ state: "visible", timeout: 30000 });
+      await page.locator("#coach-composer").fill("这一轮还没写完的想法");
+      const beforeState = await waitForPersistedDraft(page, "这一轮还没写完的想法");
+      if (!String(beforeState.composerDraft || "").includes("这一轮还没写完的想法")) {
+        throw new Error(
+          `the draft was never persisted, so the probe would pass vacuously: ${JSON.stringify(beforeState)}`,
+        );
+      }
+      const beforeIdentity = await panelBootstrapIdentity(page);
+      const historyButton = page.getByRole("button", { name: "会话历史", exact: true });
+      console.log("[draft-probe] history buttons:", await historyButton.count());
+      await historyButton.first().click();
+      await page.waitForTimeout(500);
+      const newChatButton = page.locator(".composer-history-new");
+      const newChatCount = await newChatButton.count();
+      console.log("[draft-probe] new-chat buttons:", newChatCount);
+      console.log("[draft-probe] bootstrap before:", JSON.stringify(beforeIdentity));
+      if (newChatCount === 0) throw new Error("The history drawer offered no new-chat button");
+      await newChatButton.first().click();
+      await page.waitForTimeout(3000);
+      const afterState = await dumpState(page);
+      const after = await page.locator("#coach-composer").inputValue();
+      const afterIdentity = await panelBootstrapIdentity(page);
+      console.log("[draft-probe] bootstrap after :", JSON.stringify(afterIdentity));
+      console.log(
+        "[draft-probe] panel console:",
+        JSON.stringify(panelConsole.slice(-12)),
+      );
+      console.log("[draft-probe] before:", JSON.stringify(beforeState).slice(0, 1500));
+      console.log("[draft-probe] after :", JSON.stringify(afterState).slice(0, 1500));
+      return { beforeState, afterState, after, beforeIdentity, afterIdentity };
+    };
+
     // First pairing needs the one-time host code. The popup's zero-code probe
     // is refused for an origin this sidecar has not trusted yet, so it shows
     // the code form; register a code on the host boundary and type it in.
@@ -341,6 +441,62 @@ async function main() {
     );
     await popup.locator("#capture-panel").waitFor({ state: "visible", timeout: 30000 });
     ok("paired-with-code");
+
+    // Now that the extension owns a credential, the side panel can own a
+    // conversation. Reload it so it bootstraps against the real sidecar, then
+    // probe the draft scope across a new conversation.
+    const sessionNewRequests = [];
+    panel.on("request", (request) => {
+      if (request.url().includes("/browser/chat/session/new")) sessionNewRequests.push(request.url());
+    });
+    const panelBootstrap = panel
+      .waitForResponse(
+        (response) => response.url().includes("/browser/chat/bootstrap") && response.status() === 200,
+        { timeout: 30000 },
+      )
+      .catch(() => null);
+    await panel.reload({ timeout: 20000 });
+    await panelBootstrap;
+    await panel.locator("#coach-composer").waitFor({ state: "visible", timeout: 30000 });
+    try {
+      const probe = await runDraftScopeProbe(panel);
+      console.log("[draft-probe] session/new requests:", sessionNewRequests.length);
+      const beforeScope = String(probe.beforeState.composerDraftScope || "");
+      const afterScope = String(probe.afterState.composerDraftScope || "");
+      // The scope must carry the conversation identity: a scope without one
+      // cannot tell two conversations apart, so a draft would follow.
+      const scopeHasSession = beforeScope.split("\u0000").pop().trim().length > 0;
+      const scopeChanged = Boolean(beforeScope) && beforeScope !== afterScope;
+      if (!scopeHasSession) {
+        fail(
+          "new-chat-does-not-inherit-draft",
+          `the draft scope carries no conversation identity: ${JSON.stringify(beforeScope)}`,
+        );
+      } else if (!scopeChanged) {
+        fail(
+          "new-chat-does-not-inherit-draft",
+          `a new conversation kept the same draft scope: ${JSON.stringify(afterScope)} ` +
+            `(sessionRequests=${sessionNewRequests.length})`,
+        );
+      } else if (probe.after.trim() !== "") {
+        fail(
+          "new-chat-does-not-inherit-draft",
+          `a new conversation kept the previous draft ${JSON.stringify(probe.after)} ` +
+            `(scope=${JSON.stringify(afterScope)})`,
+        );
+      } else {
+        ok(
+          "new-chat-does-not-inherit-draft",
+          `scope ${JSON.stringify(beforeScope)} → ${JSON.stringify(afterScope)}`,
+        );
+      }
+    } catch (error) {
+      fail("new-chat-does-not-inherit-draft", String(error && error.message ? error.message : error));
+    }
+    // The panel's job here is done. It also self-heals a stale credential, and
+    // that recovery races the popup's own queue check further down: close it
+    // so the remaining steps measure the popup alone.
+    await panel.close();
 
     // Check the visible controls in both disclosure states, using the popup
     // that just paired with the real sidecar.

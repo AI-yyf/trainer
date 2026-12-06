@@ -1,5 +1,6 @@
-import { useEffect,useRef,useState,type ReactNode } from "react";
+import { useEffect,useId,useRef,useState,type ReactNode } from "react";
 import { ChevronDownIcon } from "../icons";
+import { nextRovingIndex } from "../../lib/rovingFocus";
 
 /**
  * Settings 表单基础控件 (P2 模块化，自 CoachSettingsView 迁出)。
@@ -10,20 +11,31 @@ import { ChevronDownIcon } from "../icons";
 export function ChoiceList<T extends string>({
   items,
   active,
+  label,
   onChange,
 }: {
   items: Array<{ label: string; value: T }>;
   active?: T;
+  /** Field name shown beside the control; it names the trigger and the listbox. */
+  label?: string;
   onChange?: (value: T) => void;
 }) {
   // One themed pull-down per row: trigger shows the current choice, the
   // listbox opens below, closes on outside click or on pick.
   const [open, setOpen] = useState(false);
+  // The listbox is one tab stop: the option that holds it follows DOM focus,
+  // and falls back to the chosen option (or the first one) before anything in
+  // the list has been focused.
+  const [focusedValue, setFocusedValue] = useState<T | undefined>(undefined);
   const rootRef = useRef<HTMLDivElement | null>(null);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
+  const listboxId = useId();
   const focusChoiceOnOpenRef = useRef(false);
+  const effective = active ?? items[0]?.value;
+  const current = items.find((item) => item.value === effective) ?? items[0];
   useEffect(() => {
     if (!open) {
+      setFocusedValue(undefined);
       return;
     }
     if (focusChoiceOnOpenRef.current) {
@@ -38,10 +50,22 @@ export function ChoiceList<T extends string>({
     document.addEventListener("mousedown", onDocMouseDown);
     return () => document.removeEventListener("mousedown", onDocMouseDown);
   }, [open]);
-  const effective = active ?? items[0]?.value;
-  const current = items.find((item) => item.value === effective) ?? items[0];
+  const focusedIndex = focusedValue === undefined ? -1 : items.findIndex((item) => item.value === focusedValue);
+  const selectedIndex = items.findIndex((item) => item.value === effective);
+  const tabStopIndex = focusedIndex >= 0 ? focusedIndex : selectedIndex >= 0 ? selectedIndex : 0;
   return (
-    <div className="settings-sheet__group settings-choice" ref={rootRef} onKeyDown={(event) => {
+    <div className="settings-sheet__group settings-choice" ref={rootRef} onBlur={() => {
+      if (!open) return;
+      // Tab can walk out of an open list, and a list that stays open behind
+      // the focus that left it keeps claiming a popup it no longer serves.
+      // Decide after the browser has moved focus, so a move between rows
+      // does not close it.
+      window.requestAnimationFrame(() => {
+        if (!rootRef.current?.contains(document.activeElement)) {
+          setOpen(false);
+        }
+      });
+    }} onKeyDown={(event) => {
       if (event.key === "Escape" && open) {
         event.preventDefault();
         setOpen(false);
@@ -57,11 +81,11 @@ export function ChoiceList<T extends string>({
       }
       const options = Array.from(rootRef.current?.querySelectorAll<HTMLButtonElement>('[role="option"]') ?? []);
       if (!options.length) return;
-      const focusedIndex = options.findIndex((option) => option === document.activeElement);
-      const index = focusedIndex >= 0 ? focusedIndex
+      const activeIndex = options.findIndex((option) => option === document.activeElement);
+      const index = activeIndex >= 0 ? activeIndex
         : options.findIndex((option) => option.getAttribute("aria-selected") === "true");
-      const next = event.key === "Home" ? 0 : event.key === "End" ? options.length - 1
-        : (index + (event.key === "ArrowDown" ? 1 : -1) + options.length) % options.length;
+      const next = nextRovingIndex(event.key, index, options.length, "vertical");
+      if (next === null) return;
       options[next]?.focus();
     }}>
       <button
@@ -70,19 +94,23 @@ export function ChoiceList<T extends string>({
         className="settings-choice__trigger"
         aria-haspopup="listbox"
         aria-expanded={open}
+        aria-controls={open ? listboxId : undefined}
+        aria-label={label ? `${label}: ${current?.label ?? ""}` : undefined}
         onClick={() => setOpen((value) => !value)}
       >
         <span className="settings-choice__trigger-label">{current?.label}</span>
         <ChevronDownIcon size={12} aria-hidden="true" />
       </button>
       {open ? (
-        <div className="settings-choice__list" role="listbox">
-          {items.map((item) => (
+        <div className="settings-choice__list" id={listboxId} role="listbox" aria-label={label ?? current?.label}>
+          {items.map((item, index) => (
             <button
               key={item.value}
               type="button"
               role="option"
               aria-selected={item.value === effective}
+              tabIndex={index === tabStopIndex ? 0 : -1}
+              onFocus={() => setFocusedValue(item.value)}
               className={`settings-choice__option ${item.value === effective ? "is-active" : ""}`}
               onClick={() => {
                 onChange?.(item.value);
@@ -125,7 +153,9 @@ export function SimpleInfoRow({
   value: ReactNode;
 }) {
   return (
-    <div className="settings-sheet__simple-row">
+    // Every caller renders these inside a `role="list"`, so the row has to be
+    // an item of it: a list whose children are plain divs reports no items.
+    <div className="settings-sheet__simple-row" role="listitem">
       <span>{label}</span>
       <strong>{value}</strong>
     </div>

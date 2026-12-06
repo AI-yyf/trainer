@@ -115,8 +115,100 @@ const MESSAGE_RICH_CONTENT_TEXT: Record<string, Record<string, string>> = {
     "ko-KR": "원격 이미지는 클릭하기 전에는 불러오지 않아, 사이트가 이 글을 읽고 있다는 사실을 알지 못합니다.",
     "pt-BR": "Imagens remotas só são carregadas quando você clica, para o site não descobrir que você está lendo isto.",
   },
+  "消息渲染组件加载失败。": {
+    "en-US": "The message renderer could not be loaded.",
+    "es-ES": "No se pudo cargar el renderizador de mensajes.",
+    "fr-FR": "Impossible de charger le moteur de rendu des messages.",
+    "de-DE": "Der Nachrichten-Renderer konnte nicht geladen werden.",
+    "ja-JP": "メッセージのレンダラーを読み込めませんでした。",
+    "ko-KR": "메시지 렌더러를 불러오지 못했습니다.",
+    "pt-BR": "Não foi possível carregar o renderizador de mensagens.",
+  },
+  "重试": {
+    "en-US": "Retry",
+    "es-ES": "Reintentar",
+    "fr-FR": "Réessayer",
+    "de-DE": "Erneut versuchen",
+    "ja-JP": "再試行",
+    "ko-KR": "다시 시도",
+    "pt-BR": "Tentar novamente",
+  },
 };
 
 export function messageRichContentCopy(language: ComposerLanguage, key: string): string {
   return MESSAGE_RICH_CONTENT_TEXT[key]?.[language] ?? key;
+}
+
+/** The five callout kinds a coach reply can open with. */
+export type CalloutKind = "note" | "tip" | "important" | "warning" | "caution";
+
+/**
+ * The label every callout kind carries, in all eight languages.
+ *
+ * The table lives here so the i18n completeness gate can see it: a new
+ * language that forgot these labels would fail the gate instead of silently
+ * rendering an empty header.
+ */
+export const CALLOUT_LABELS: Record<ComposerLanguage, Record<CalloutKind, string>> = {
+  "zh-CN": {
+    note: "说明",
+    tip: "提示",
+    important: "重点",
+    warning: "注意",
+    caution: "警示",
+  },
+  "en-US": {
+    note: "Note",
+    tip: "Tip",
+    important: "Important",
+    warning: "Warning",
+    caution: "Caution",
+  },
+  "es-ES": {
+    note: "Nota",
+    tip: "Consejo",
+    important: "Importante",
+    warning: "Advertencia",
+    caution: "Precaución",
+  },
+  "fr-FR": {
+    note: "Note",
+    tip: "Astuce",
+    important: "Important",
+    warning: "Attention",
+    caution: "Prudence",
+  },
+  "de-DE": {
+    note: "Hinweis",
+    tip: "Tipp",
+    important: "Wichtig",
+    warning: "Warnung",
+    caution: "Vorsicht",
+  },
+  "ja-JP": {
+    note: "補足",
+    tip: "ヒント",
+    important: "重要",
+    warning: "注意",
+    caution: "警告",
+  },
+  "ko-KR": {
+    note: "참고",
+    tip: "팁",
+    important: "중요",
+    warning: "주의",
+    caution: "경고",
+  },
+  "pt-BR": {
+    note: "Nota",
+    tip: "Dica",
+    important: "Importante",
+    warning: "Aviso",
+    caution: "Cuidado",
+  },
+};
+
+/** The label a callout kind carries in the learner's language. */
+export function calloutLabel(language: ComposerLanguage, kind: CalloutKind): string {
+  return CALLOUT_LABELS[language][kind];
 }

@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import type { ReactNode, RefObject } from "react";
 import { ChevronLeftIcon, ChevronRightIcon } from "../icons";
 
 export type SettingsSectionId = "connection" | "teaching" | "workspace" | "preferences";
@@ -10,6 +10,8 @@ interface SettingsIndexItem {
   summaryTitle?: string;
   icon?: ReactNode;
   dirty?: boolean;
+  /** The words a dirty section says about itself, for the screen reader. */
+  dirtyLabel?: string;
   action?: { label: string; onClick: () => void; icon?: ReactNode };
 }
 
@@ -55,7 +57,18 @@ export function SettingsIndex({
                 >
                   {item.icon ? <span className="template-settings-index__icon" aria-hidden="true">{item.icon}</span> : null}
                   <span>
-                    <strong>{item.label}{item.dirty ? " ·" : ""}</strong>
+                    {/* The dot alone is announced as "middle dot"; the words
+                        behind it are what the learner needs, and they belong
+                        to the button's accessible name. */}
+                    <strong>
+                      {item.label}
+                      {item.dirty ? (
+                        <>
+                          {" ·"}
+                          {item.dirtyLabel ? <span className="sr-only">{item.dirtyLabel}</span> : null}
+                        </>
+                      ) : null}
+                    </strong>
                     {!rail && item.summary ? <small title={item.summaryTitle ?? item.summary}>{item.summary}</small> : null}
                   </span>
                   {rail ? null : (
@@ -85,6 +98,7 @@ export function SettingsDetail({
   section,
   onBack,
   nav,
+  headingRef,
   children,
 }: {
   parent: string;
@@ -92,6 +106,8 @@ export function SettingsDetail({
   section?: string;
   onBack: () => void;
   nav?: ReactNode;
+  /** The heading takes focus when the index swaps for this detail. */
+  headingRef?: RefObject<HTMLHeadingElement>;
   children: ReactNode;
 }) {
   return (
@@ -111,7 +127,12 @@ export function SettingsDetail({
             <ChevronLeftIcon size={14} />
             <span>{parent}</span>
           </button>
-          <h2>{title}</h2>
+          {/* The heading is the hand-off point when this detail replaces the
+              index, so it has to be able to hold focus without becoming a tab
+              stop of its own. */}
+          <h2 ref={headingRef} tabIndex={-1}>
+            {title}
+          </h2>
         </header>
         {children}
       </div>

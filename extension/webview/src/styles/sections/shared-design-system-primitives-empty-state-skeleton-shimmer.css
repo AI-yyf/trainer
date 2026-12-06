@@ -93,7 +93,7 @@
 }
 
 .trainer-spinner-status__label {
-  font-size: var(--trainer-font-size-sm, 12px);
+  font-size: var(--trainer-font-2xs);
 }
 
 @media (prefers-reduced-motion: reduce) {

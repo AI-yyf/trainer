@@ -9,6 +9,18 @@ const path = require('node:path');
 
 const { loadWithVscodeMock } = require('./helpers/loadWithVscodeMock');
 
+const sidecarStatusCopyModulePath = path.resolve(
+  __dirname,
+  '..',
+  'dist',
+  'extension',
+  'src',
+  'core',
+  'sidecarStatusCopy.js',
+);
+
+const { sidecarStatusMessage } = require(sidecarStatusCopyModulePath);
+
 const sidecarProcessManagerModulePath = path.resolve(
   __dirname,
   '..',
@@ -452,9 +464,14 @@ test('SidecarProcessManager gives installed VSIX users a package recovery action
 
     assert.equal(status.lifecycle, 'unavailable');
     assert.equal(status.canStart, false);
-    assert.match(status.detail, /does not include a verified runtime/i);
-    assert.match(status.detail, /Install the Trainer VSIX built for/i);
-    assert.doesNotMatch(status.detail, /uv|python3|pip/i);
+    assert.equal(status.detailCode, 'launchRuntimeMissing');
+    const message = sidecarStatusMessage(status, 'en-US');
+    assert.match(message, /does not include a verified runtime/i);
+    assert.match(message, /Install the Trainer VSIX built for/i);
+    assert.doesNotMatch(message, /uv|python3|pip/i);
+    // `detail` carries only the technical platform label; the sentence lives in
+    // the localized copy so a learner never reads it in the wrong language.
+    assert.doesNotMatch(status.detail ?? '', /does not include a verified runtime/i);
   } finally {
     fs.rmSync(tempRoot, { recursive: true, force: true });
   }

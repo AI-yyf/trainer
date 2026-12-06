@@ -203,6 +203,59 @@ async function main() {
   }
   if (keepShots) await page.screenshot({ path: path.join(shotDir, "settings.png") });
 
+  // ---- 2b. the daily-activity strip stays one timeline ------------------
+  // The grid has no preview data to render, so the gate lays a full month out
+  // itself with the real stylesheet inside the real usage-insights pane. Thirty
+  // days at a full `--space-1` gap is 356px in a pane that is 323px wide at this
+  // viewport: the strip wraps and the last few days read as a separate group.
+  {
+    const back = page.locator('[data-template="SettingsDetail"] .template-activity-header > .template-back');
+    if ((await back.count()) > 0) await back.first().click();
+    const row = page.locator('[data-settings-category="preferences"]');
+    if ((await row.count()) > 0) await row.first().click();
+    await page.waitForTimeout(400);
+    const usageSection = page
+      .locator(".collapse-section")
+      .filter({ hasText: /usage insights|使用洞察/i })
+      .first();
+    if ((await usageSection.count()) > 0) {
+      const header = usageSection.locator(".collapse-section__header").first();
+      if ((await header.count()) > 0) await header.click().catch(() => {});
+      await page.waitForTimeout(300);
+    }
+    const usageStrip = await page.evaluate(() => {
+      const section = [...document.querySelectorAll(".collapse-section")].find((node) =>
+        /usage insights|使用洞察/i.test(node.textContent || ""),
+      );
+      if (!section) return { missing: true };
+      const body = section.querySelector(".collapse-section__body") || section;
+      const probe = document.createElement("div");
+      probe.setAttribute("data-usage-insights-daily", "true");
+      body.appendChild(probe);
+      for (let index = 0; index < 30; index += 1) {
+        const cell = document.createElement("span");
+        cell.className = "settings-usage-activity__day";
+        cell.setAttribute("data-usage-activity", index % 3 === 0 ? "idle" : "active");
+        probe.appendChild(cell);
+      }
+      const cells = [...probe.children];
+      const rows = new Set(cells.map((cell) => Math.round(cell.getBoundingClientRect().top))).size;
+      const first = cells[0].getBoundingClientRect();
+      const last = cells[cells.length - 1].getBoundingClientRect();
+      const measured = {
+        rows,
+        strip: Math.round(last.right - first.left),
+        pane: Math.round(probe.getBoundingClientRect().width),
+      };
+      probe.remove();
+      return measured;
+    });
+    check(
+      !usageStrip.missing && usageStrip.rows === 1 && usageStrip.strip <= usageStrip.pane,
+      `settings/usage: thirty days stay one timeline (${usageStrip.rows ?? "?"} row(s), ${usageStrip.strip ?? "?"}px in a ${usageStrip.pane ?? "?"}px pane)`,
+    );
+  }
+
   // ---- 3. $ palette does not cover the thread -------------------------
   await page.goto(`${base}?view=coach&scenario=ready`, { waitUntil: "networkidle" });
   await page.waitForTimeout(600);

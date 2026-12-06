@@ -8,6 +8,7 @@ import { BROWSER_CAPTURE, COMMAND_IDS, SIDECAR_DEFAULTS } from '../core/constant
 import type { CommandContext } from '../core/commandContext';
 import type { CommandExecutionResult } from '../core/types';
 import { hostCommandCopy, resolveHostCommandLanguage } from './hostCommandCopy';
+import { sidecarStatusMessage } from '../core/sidecarStatusCopy';
 import { getRuntimeWorkspaceContext } from './workspaceContext';
 import {
   BrowserPairingSession,
@@ -59,7 +60,8 @@ function resolveBrowserCapturePairingSession(context: CommandContext): BrowserPa
   }
   let session = fallbackSessions.get(context);
   if (!session) {
-    const copy = hostCopy(resolveHostLanguage());
+    const language = resolveHostLanguage();
+    const copy = hostCopy(language);
     session = new BrowserPairingSession({
       transport: createSidecarPairingTransport({
         sidecarClient: context.sidecarClient,
@@ -67,7 +69,7 @@ function resolveBrowserCapturePairingSession(context: CommandContext): BrowserPa
         ensureSidecarPort: async () => {
           const status = await context.sidecarManager.ensureRunning();
           if (status.lifecycle !== 'ready' || !status.port) {
-            throw new Error(status.detail ?? copy('sidecarUnavailable'));
+            throw new Error(sidecarStatusMessage(status, language) ?? copy('sidecarUnavailable'));
           }
           return status.port;
         },
@@ -503,10 +505,11 @@ export async function openBrowserExtensionsPageCommand(
 export async function browserCapturePairingCodeCommand(
   context: CommandContext,
 ): Promise<CommandExecutionResult> {
-  const copy = hostCopy(resolveHostLanguage());
+  const language = resolveHostLanguage();
+  const copy = hostCopy(language);
   const status = await context.sidecarManager.ensureRunning();
   if (status.lifecycle !== 'ready' || !status.port) {
-    return { ok: false, message: status.detail ?? copy('sidecarUnavailable') };
+    return { ok: false, message: sidecarStatusMessage(status, language) ?? copy('sidecarUnavailable') };
   }
 
   let issue: BrowserPairingIssue;
@@ -546,10 +549,11 @@ export async function browserCapturePairingCodeCommand(
 export async function revokeBrowserCapturePairingCommand(
   context: CommandContext,
 ): Promise<CommandExecutionResult> {
-  const copy = hostCopy(resolveHostLanguage());
+  const language = resolveHostLanguage();
+  const copy = hostCopy(language);
   const status = await context.sidecarManager.ensureRunning();
   if (status.lifecycle !== 'ready' || !status.port) {
-    return { ok: false, message: status.detail ?? copy('sidecarUnavailable') };
+    return { ok: false, message: sidecarStatusMessage(status, language) ?? copy('sidecarUnavailable') };
   }
 
   const result = await resolveBrowserCapturePairingSession(context).revokePairing();
@@ -860,7 +864,7 @@ export async function importBrowserCookiesCommand(
     }
     const stat = await fs.promises.stat(selectedUri.fsPath);
     if (stat.size > 5 * 1024 * 1024) {
-      const message = copy('cookieImportFailed', { reason: 'File exceeds 5 MiB limit' });
+      const message = copy('cookieImportFailed', { reason: copy('cookieImportFileTooLarge') });
       void vscode.window.showWarningMessage(message);
       return { ok: false, message };
     }

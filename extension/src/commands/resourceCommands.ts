@@ -6,6 +6,7 @@ import { mergeMemorySummarySnapshot, mergeResourceRecords } from "../core/workbe
 import { getRuntimeWorkspaceId, withWorkspaceQuery } from "./workspaceContext";
 import { isComposerLanguage } from "../../../shared/src/types";
 import { hostCommandCopy } from "./hostCommandCopy";
+import { sidecarStatusMessage } from "../core/sidecarStatusCopy";
 import { resourceMutationAdmissionBlock, resourceResponseLanguage, RESOURCE_CAPTURE_TIMEOUT_MS, RESOURCE_INDEX_TIMEOUT_MS, libraryFailure, errorSidecarDetail, refreshResourceLearningState, buildResourceIndexMessage, asRecord, asString, asStringArray } from "./resources/shared";
 import { isResourceCapturePayloadRecord } from "./resources/importAndExport";
 
@@ -22,7 +23,7 @@ export async function checkResourceVersionsCommand(
   }
   const status = await context.sidecarManager.ensureRunning();
   if (status.lifecycle !== 'ready' || !status.port) {
-    return { ok: false, message: status.detail ?? hostCommandCopy(lang, 'sidecarUnavailable') };
+    return { ok: false, message: sidecarStatusMessage(status, lang) ?? hostCommandCopy(lang, 'sidecarUnavailable') };
   }
   if (workspaceId !== getRuntimeWorkspaceId(context) || sessionId !== context.getSessionId()) {
     return { ok: false, message: hostCommandCopy(lang, 'projectChangedCheckSourcesAgain') };
@@ -48,7 +49,7 @@ export async function linkResourceToLearningCommand(
   const request = isResourceCapturePayloadRecord(payload);
   const status = await context.sidecarManager.ensureRunning();
   if (status.lifecycle !== 'ready' || !status.port) {
-    return { ok: false, message: status.detail ?? hostCommandCopy(lang, 'sidecarUnavailable') };
+    return { ok: false, message: sidecarStatusMessage(status, lang) ?? hostCommandCopy(lang, 'sidecarUnavailable') };
   }
   if (request.workspace_id && request.workspace_id !== getRuntimeWorkspaceId(context)) {
     return { ok: false, message: hostCommandCopy(lang, 'projectChangedConfirmLink') };
@@ -97,7 +98,7 @@ export async function saveResearchBriefCommand(
     context.getSessionId() === sessionId && context.getHostState().bootstrap.runtimeDataGeneration === generation;
   const status = await context.sidecarManager.ensureRunning();
   if (status.lifecycle !== 'ready' || !status.port) {
-    return { ok: false, message: status.detail ?? hostCommandCopy(lang, 'sidecarUnavailable') };
+    return { ok: false, message: sidecarStatusMessage(status, lang) ?? hostCommandCopy(lang, 'sidecarUnavailable') };
   }
   const resourceIds = Array.isArray(request.resourceIds)
     ? request.resourceIds
@@ -211,7 +212,7 @@ export async function indexResourcesCommand(  context: CommandContext,
 
   const status = await context.sidecarManager.ensureRunning();
   if (status.lifecycle !== 'ready' || !status.port) {
-    return { ok: false, message: status.detail ?? hostCommandCopy(lang, 'sidecarUnavailable') };
+    return { ok: false, message: sidecarStatusMessage(status, lang) ?? hostCommandCopy(lang, 'sidecarUnavailable') };
   }
 
   const resources = context.getHostState().bootstrap.resources;

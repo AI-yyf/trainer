@@ -14,6 +14,39 @@ const labels: Record<ComposerLanguage, readonly string[]> = {
 
 export type TrainingCardLibraryAction = "save" | "defer" | "reject" | "start" | "archive";
 
+/**
+ * The one line that names the card list in the learner's language.
+ *
+ * The collapsed practice slot shows it, so the learner sees how many cards
+ * await a decision before opening the list.
+ */
+export function trainingCardLibraryHeadline(
+  cards: TrainingCardCandidate[],
+  language: ComposerLanguage,
+): string {
+  const [title, awaiting, saved] = labels[language] ?? labels["en-US"];
+  const proposed = cards.filter((card) => !card.mergedInto &&
+    (card.reviewState === "pending" || card.reviewState === "deferred"));
+  const library = cards.filter((card) => (!card.reviewState || card.reviewState === "saved") &&
+    card.status !== "archived");
+  const parts: string[] = [];
+  if (proposed.length > 0) parts.push(`${awaiting} ${proposed.length}`);
+  if (library.length > 0) parts.push(`${saved} ${library.length}`);
+  return parts.length > 0 ? parts.join(" · ") : title;
+}
+
+/**
+ * Whether a card is waiting for the learner's own decision.
+ *
+ * A card the learner never acted on is the answer to a request they just made,
+ * so it has to be visible and open. A list of cards they already handled is
+ * history and may stay folded away while a practice is in the foreground.
+ */
+export function trainingCardLibraryAwaitsDecision(cards: TrainingCardCandidate[]): boolean {
+  return cards.some((card) => !card.mergedInto && card.reviewState === "pending" &&
+    card.status !== "archived");
+}
+
 export function TrainingCardLibrary({
   language, cards, selectedCardId, busy, onAction, onImportance, onPriority, onMerge,
 }: {
@@ -33,6 +66,7 @@ export function TrainingCardLibrary({
   const library = cards.filter((card) => (!card.reviewState || card.reviewState === "saved") &&
     card.status !== "archived");
   if (!proposed.length && !library.length) return null;
+  const awaitsDecision = trainingCardLibraryAwaitsDecision(cards);
 
   function saveCandidate(event: FormEvent<HTMLFormElement>, card: TrainingCardCandidate, prompt: string, criteria: string) {
     event.preventDefault();
@@ -64,7 +98,8 @@ export function TrainingCardLibrary({
   );
 
   return (
-    <details className="template-disclosure training-library" data-training-library open={!selectedCardId}>
+    <details className="template-disclosure training-library" data-training-library
+      open={!selectedCardId || awaitsDecision}>
       <summary>
         <span>{title}</span>
         <span className="training-library__counts">

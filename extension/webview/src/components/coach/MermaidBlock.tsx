@@ -9,7 +9,19 @@ import {
 import { TrainerSpinner } from "../common/WorkbenchStateBlocks";
 import { ShikiCodeBlock } from "./parts/ShikiCodeBlock";
 
-function MermaidDiagramView({ svg, className }: { svg: string; className?: string }) {
+export function MermaidDiagramView({
+  svg,
+  className,
+  labelledBy,
+  describedBy,
+}: {
+  svg: string;
+  className?: string;
+  /** The visible label that names the diagram. */
+  labelledBy?: string;
+  /** The chart source: the only text that says what the picture shows. */
+  describedBy?: string;
+}) {
   const hostRef = useRef<HTMLDivElement>(null);
   const rootRef = useRef<ShadowRoot | null>(null);
 
@@ -26,7 +38,19 @@ function MermaidDiagramView({ svg, className }: { svg: string; className?: strin
     host.dataset.rendered = "true";
   }, [svg]);
 
-  return <div ref={hostRef} className={className ?? "mermaid-diagram"} data-mermaid-host="true" />;
+  // A diagram is a picture: without this the shadow tree is a wall of SVG
+  // nodes to a screen reader, and the one thing that says what the picture
+  // shows — its source — is nowhere in the accessibility tree.
+  return (
+    <div
+      ref={hostRef}
+      className={className ?? "mermaid-diagram"}
+      data-mermaid-host="true"
+      role="img"
+      aria-labelledby={labelledBy}
+      aria-describedby={describedBy}
+    />
+  );
 }
 
 interface MermaidBlockProps {
@@ -46,6 +70,8 @@ export function MermaidBlock({ chart, summaryLabel, errorLabel, loadingLabel }: 
   const [error, setError] = useState<string>("");
   const [theme, setTheme] = useState<MermaidThemeName>(() => resolveMermaidTheme());
   const elementId = useId().replace(/:/g, "-");
+  const labelId = useId();
+  const sourceId = useId();
 
   useEffect(() => {
     const observer = new MutationObserver(() => {
@@ -92,9 +118,19 @@ export function MermaidBlock({ chart, summaryLabel, errorLabel, loadingLabel }: 
 
   return (
     <div className="message-mermaid">
-      <span className="message-mermaid__label eyebrow">{summaryLabel}</span>
+      <span className="message-mermaid__label eyebrow" id={labelId}>
+        {summaryLabel}
+      </span>
+      <span className="sr-only" id={sourceId}>
+        {chart}
+      </span>
       {svg ? (
-        <MermaidDiagramView svg={svg} className="message-mermaid__canvas" />
+        <MermaidDiagramView
+          svg={svg}
+          className="message-mermaid__canvas"
+          labelledBy={labelId}
+          describedBy={sourceId}
+        />
       ) : (
         <div className="message-mermaid__canvas">
           <TrainerSpinner size="sm" label={loadingLabel} />

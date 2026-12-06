@@ -197,8 +197,6 @@ test('createDefaultBootstrapData seeds workbench defaults from workspace and pro
   assert.equal(bootstrap.workspaceName, 'trainer');
   assert.equal(bootstrap.connection.state, 'connected');
   assert.equal(bootstrap.connection.provider.name, 'Local Compatible');
-  assert.ok(Array.isArray(bootstrap.commands));
-  assert.ok(bootstrap.commands.length > 5);
   assert.deepEqual(bootstrap.conversation, []);
   assert.equal(bootstrap.liveContext.recentFiles[0], 'F:\\trainer\\server\\app\\main.py');
   assert.equal(
@@ -711,7 +709,7 @@ test('mergeSessionMessage maps snapshot payload into workbench views', () => {
   ]);
   assert.equal(result.patch.task.id, 'task-7');
   assert.equal(result.patch.task.acceptanceCriteria[0], 'A structured evaluation report');
-  assert.equal(result.patch.evaluation.headline, '1 of 3 checks passed');
+  assert.equal(result.patch.evaluation.headline, '1/3 项检查已通过');
   assert.equal(result.patch.evaluation.checks[1].status, 'fail');
   assert.equal(result.patch.evaluation.checks[2].status, 'warn');
   assert.equal(result.patch.memory.currentFocus, 'Recent focus is spec discipline.');
@@ -1724,7 +1722,7 @@ test('mergeEvaluationResultSnapshot falls back to pending for unknown check stat
     'ws-eval-pending',
   );
 
-  assert.equal(patch.evaluation.headline, '1 of 2 checks passed');
+  assert.equal(patch.evaluation.headline, '1/2 项检查已通过');
   assert.equal(patch.evaluation.checks[0].status, 'pending');
   assert.equal(patch.evaluation.checks[1].status, 'pass');
   assert.equal(patch.evaluation.nextStep, 'Review the odd status mapping.');
@@ -7007,6 +7005,18 @@ test('mergeSessionMessage uses streamed text when the slim reply snapshot is emp
 });
 
 
+test('a slim completion without a transcript keeps the exact streamed Markdown and reply id', () => {
+  const streamed = '    indented code\n\nFinal **paragraph**.';
+  for (const content of [undefined, '', '  ']) {
+    const result = mergeSessionMessage(createBootstrap(), {
+      reply: { id: 'persisted-reply', content }, snapshot_revision: 12,
+    }, 'question', streamed);
+    const row = result.patch.conversation.at(-1);
+    assert.equal(row.id, 'persisted-reply');
+    assert.equal(row.body, streamed);
+  }
+});
+
 test('mergeSessionMessage never repairs an old turn from a stale snapshot', () => {
   const bootstrap = createBootstrap();
   const result = mergeSessionMessage(
@@ -7421,3 +7431,51 @@ test('Event-Log Step 5: resolveProjectionAuthority drives Webview plan/card live
 });
 
 
+
+test('a pending practice candidate reaches the workbench training state', () => {
+  // The learner asked for a practice and the server minted one. The card list
+  // the conversation renders is built from the training state, so a candidate
+  // that stops at the summary is a card the learner can never act on.
+  const workspaceId = 'workspace-candidate-reach';
+  const bootstrap = createBootstrap();
+  const patch = mergeMemorySummarySnapshot(
+    {
+      ...bootstrap,
+      workspaceTrainingState: {
+        ...(bootstrap.workspaceTrainingState || {}),
+        workspaceId,
+      },
+      memory: {
+        ...bootstrap.memory,
+        workspace: {
+          ...(bootstrap.memory.workspace || {}),
+          workspaceId,
+        },
+      },
+    },
+    {
+      context_id: workspaceId,
+      memory: {
+        workspace: {
+          workspace_id: workspaceId,
+        },
+        training_card_candidates: [
+          {
+            card_id: 'card-candidate-1',
+            card_type: 'practice',
+            title: 'Check the workspace boundary',
+            status: 'candidate',
+            review_state: 'pending',
+          },
+        ],
+      },
+    },
+  );
+
+  const candidates = patch.workspaceTrainingState?.trainingCardCandidates;
+  assert.ok(Array.isArray(candidates), 'the candidate list must be an array');
+  const card = candidates.find((entry) => entry.cardId === 'card-candidate-1');
+  assert.ok(card, `the minted card is missing from ${JSON.stringify(candidates)}`);
+  assert.equal(card.reviewState, 'pending');
+  assert.equal(card.status, 'candidate');
+});

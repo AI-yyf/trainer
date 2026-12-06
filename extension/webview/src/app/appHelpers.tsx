@@ -1,6 +1,9 @@
 import {
   forwardRef,
-  lazy
+  lazy,
+  useId,
+  useRef,
+  type KeyboardEvent
 } from "react";
 import { SystemState } from "../components/common/WorkbenchStateBlocks";
 
@@ -23,6 +26,9 @@ import {
   type TrainerSkillSection
 } from "../../../../shared/src/skillCatalog";
 import {
+  localizeTrainingNextHopLabel,
+} from "../../../../shared/src/trainingCoachBridge";
+import {
   normalizeTrainingStatus as normalizeSharedTrainingStatus,
 } from "../../../../shared/src/trainingExecutionGovernance";
 import { isComposerLanguage } from "../../../../shared/src/types";
@@ -44,6 +50,17 @@ import {
   appUiCopy
 } from "../lib/i18n/appUiCopy";
 import { type Copy } from "../lib/i18n/copy";
+import {
+  partialResourceDeletionFailureMessage,
+  resourceOperationFailureCopy,
+  type PartialResourceDeletionFailure,
+} from "../lib/i18n/segments/resourceOperationCopy";
+import {
+  LIVE_PLAN_TASK_MINT_PENDING_COPY,
+  LIVE_PLAN_UPDATE_PENDING_COPY,
+  TRAINING_GENERATE_CARD_PENDING_COPY,
+} from "../lib/i18n/segments/pendingWorkCopy";
+import { nextRovingIndex } from "../lib/rovingFocus";
 import { type TextDirection } from "../lib/i18n/context";
 import {
   providerRecoveryMessage,
@@ -73,6 +90,7 @@ import {
   inVsCodeWebview,
   postMessage
 } from "../lib/vscode";
+import { isBrowserSidePanelSurface } from "../lib/hostTransport";
 import {
   providerRecoverySummary
 } from "./providerRecoveryCopy";
@@ -106,6 +124,8 @@ export type PendingResourceTrainingHandoff = {
   resourceId: string;
   resolve: (result: ResourceTrainingHandoffResult) => void;
   timeoutId: number;
+  /** Releases the state watcher that can settle this handoff without a host ack. */
+  cleanup?: () => void;
 };
 type ResourceOperationStatus = {
   kind: ResourceOperationKind;
@@ -156,67 +176,31 @@ export function parseResourceOperationStatus(
   };
 }
 
-export function parseLearningFeedbackStatus(
-  message: HostMessage,
-): { requestId: string } | undefined {
-  if (message.type !== "operation/status") {
-    return undefined;
-  }
-  const requestId = message.payload.learningFeedbackRequestId?.trim();
-  return requestId ? { requestId } : undefined;
-}
-
 export function livePlanTaskMintPendingMessage(language: ComposerLanguage): string {
-  const copy: Record<ComposerLanguage, string> = {
-    "zh-CN": "正在按当前正式计划准备任务…",
-    "en-US": "Preparing a task from the live plan…",
-    "es-ES": "Preparando una tarea desde el plan en vivo…",
-    "fr-FR": "Préparation d'une tâche à partir du plan actif…",
-    "de-DE": "Aufgabe wird aus dem live-Plan vorbereitet…",
-    "ja-JP": "正式な計画からタスクを準備しています…",
-    "ko-KR": "현재 계획으로 과제를 준비하는 중…",
-    "pt-BR": "Preparando uma tarefa a partir do plano ao vivo…",
-  };
-  return copy[language] ?? copy["en-US"];
+  return LIVE_PLAN_TASK_MINT_PENDING_COPY[language];
 }
 
 export function livePlanUpdatePendingMessage(language: ComposerLanguage): string {
-  const copy: Record<ComposerLanguage, string> = {
-    "zh-CN": "正在按当前正式计划更新…",
-    "en-US": "Updating the live plan…",
-    "es-ES": "Actualizando el plan en vivo…",
-    "fr-FR": "Mise à jour du plan actif…",
-    "de-DE": "Live-Plan wird aktualisiert…",
-    "ja-JP": "正式な計画を更新しています…",
-    "ko-KR": "현재 계획을 업데이트하는 중…",
-    "pt-BR": "Atualizando o plano ao vivo…",
-  };
-  return copy[language] ?? copy["en-US"];
+  return LIVE_PLAN_UPDATE_PENDING_COPY[language];
 }
 
 export function trainingGenerateCardPendingMessage(language: ComposerLanguage): string {
-  const copy: Record<ComposerLanguage, string> = {
-    "zh-CN": "正在生成训练卡…",
-    "en-US": "Preparing a training card…",
-    "es-ES": "Preparando una tarjeta de entrenamiento…",
-    "fr-FR": "Préparation d'une carte d'entraînement…",
-    "de-DE": "Trainingskarte wird vorbereitet…",
-    "ja-JP": "トレーニングカードを準備しています…",
-    "ko-KR": "훈련 카드를 준비하는 중…",
-    "pt-BR": "Preparando um cartão de treino…",
-  };
-  return copy[language] ?? copy["en-US"];
+  return TRAINING_GENERATE_CARD_PENDING_COPY[language];
 }
 
 export function trainingPersistenceFailureMessage(language: ComposerLanguage): string {
   return appUiCopy(language, "训练记录没有保存，因此没有开始教练流式回复。输入已保留，可以重试。");
 }
 
-type PartialResourceDeletionFailure = {
-  deletedCount: number;
-  failedCount: number;
-  summaryRefreshFailed: boolean;
-};
+/**
+ * A durable training command (status transition, reflect, return, attempt
+ * lifecycle) whose persistence ack never landed. Unlike
+ * `trainingPersistenceFailureMessage` this says nothing about a coach stream,
+ * because no reply was going to start.
+ */
+export function trainingDurableCommandFailureMessage(language: ComposerLanguage): string {
+  return appUiCopy(language, "训练操作没有保存，请重试。");
+}
 
 function parsePartialResourceDeletionFailure(
   message: string,
@@ -248,21 +232,6 @@ function parsePartialResourceDeletionFailure(
   return { deletedCount, failedCount, summaryRefreshFailed };
 }
 
-function partialResourceDeletionFailureMessage(
-  { deletedCount, failedCount, summaryRefreshFailed }: PartialResourceDeletionFailure,
-  language: ComposerLanguage,
-): string {
-  if (language === "zh-CN") {
-    return `已删除 ${deletedCount} 项资料；${failedCount} 项未能删除。${
-      summaryRefreshFailed ? "资料库摘要尚未刷新，请重新打开资料库确认当前状态。" : ""
-    }`;
-  }
-
-  return `Deleted ${deletedCount} resource${deletedCount === 1 ? "" : "s"}. ${failedCount} could not be deleted.${
-    summaryRefreshFailed ? " The resource summary did not refresh. Reopen Resources to verify the current state." : ""
-  }`;
-}
-
 function resourceOperationFailureMessage(
   kind: ResourceOperationKind | undefined,
   language: ComposerLanguage,
@@ -270,42 +239,7 @@ function resourceOperationFailureMessage(
   if (kind !== "upload" && kind !== "index") {
     return undefined;
   }
-
-  const copy: Record<ComposerLanguage, Record<"upload" | "index", string>> = {
-    "zh-CN": {
-      upload: "\u8d44\u6599\u6ca1\u6709\u5b8c\u5168\u5bfc\u5165\u3002\u5df2\u5bfc\u5165\u7684\u8d44\u6599\u4ecd\u53ef\u4f7f\u7528\uff1b\u5230\u201c\u8d44\u6599\u201d\u9875\u5237\u65b0\u540e\u91cd\u8bd5\u672a\u5b8c\u6210\u7684\u9879\u76ee\u3002",
-      index: "\u6709\u4e9b\u8d44\u6599\u8fd8\u6ca1\u6709\u5b8c\u6210\u6574\u7406\u3002\u5df2\u5b8c\u6210\u7684\u8d44\u6599\u53ef\u4ee5\u7ee7\u7eed\u4f7f\u7528\uff1b\u5237\u65b0\u7d22\u5f15\u4f1a\u91cd\u8bd5\u5176\u4f59\u9879\u76ee\u3002",
-    },
-    "en-US": {
-      upload: "The import did not finish for every resource. The imported items are still available; refresh Resources to retry the rest.",
-      index: "Some resources did not finish processing. The completed items are still available; refresh the index to retry the rest.",
-    },
-    "es-ES": {
-      upload: "No se importaron todos los recursos. Los elementos importados siguen disponibles; actualiza Recursos para reintentar los demas.",
-      index: "Algunos recursos no terminaron de procesarse. Los elementos listos siguen disponibles; actualiza el indice para reintentar los demas.",
-    },
-    "fr-FR": {
-      upload: "Tous les elements n'ont pas ete importes. Les elements importes restent disponibles ; actualisez Ressources pour reessayer les autres.",
-      index: "Certaines ressources n'ont pas termine leur traitement. Les elements prets restent disponibles ; actualisez l'index pour reessayer les autres.",
-    },
-    "de-DE": {
-      upload: "Nicht alle Materialien wurden importiert. Die importierten Elemente bleiben verfugbar; aktualisiere Ressourcen, um die anderen erneut zu versuchen.",
-      index: "Einige Materialien wurden nicht fertig verarbeitet. Die fertigen Elemente bleiben verfugbar; aktualisiere den Index, um die anderen erneut zu versuchen.",
-    },
-    "ja-JP": {
-      upload: "\u4e00\u90e8\u306e\u8cc7\u6599\u306e\u53d6\u308a\u8fbc\u307f\u304c\u5b8c\u4e86\u3057\u307e\u305b\u3093\u3067\u3057\u305f\u3002\u53d6\u308a\u8fbc\u307f\u6e08\u307f\u306e\u8cc7\u6599\u306f\u305d\u306e\u307e\u307e\u4f7f\u3048\u307e\u3059\u3002\u30ea\u30bd\u30fc\u30b9\u3092\u66f4\u65b0\u3057\u3066\u6b8b\u308a\u3092\u3082\u3046\u4e00\u5ea6\u8a66\u3057\u3066\u304f\u3060\u3055\u3044\u3002",
-      index: "\u4e00\u90e8\u306e\u8cc7\u6599\u306e\u51e6\u7406\u304c\u5b8c\u4e86\u3057\u307e\u305b\u3093\u3067\u3057\u305f\u3002\u51e6\u7406\u6e08\u307f\u306e\u8cc7\u6599\u306f\u305d\u306e\u307e\u307e\u4f7f\u3048\u307e\u3059\u3002\u30a4\u30f3\u30c7\u30c3\u30af\u30b9\u3092\u66f4\u65b0\u3057\u3066\u6b8b\u308a\u3092\u3082\u3046\u4e00\u5ea6\u8a66\u3057\u3066\u304f\u3060\u3055\u3044\u3002",
-    },
-    "ko-KR": {
-      upload: "\ubaa8\ub4e0 \uc790\ub8cc\ub97c \uac00\uc838\uc624\uc9c0 \ubabb\ud588\uc2b5\ub2c8\ub2e4. \uac00\uc838\uc628 \uc790\ub8cc\ub294 \uacc4\uc18d \uc0ac\uc6a9\ud560 \uc218 \uc788\uc73c\uba70, \ub098\uba38\uc9c0\ub294 \uc790\ub8cc\ub97c \uc0c8\ub85c \uace0\uce68\ud574 \ub2e4\uc2dc \uc2dc\ub3c4\ud558\uc138\uc694.",
-      index: "\uc77c\ubd80 \uc790\ub8cc\uc758 \ucc98\ub9ac\uac00 \uc644\ub8cc\ub418\uc9c0 \uc54a\uc558\uc2b5\ub2c8\ub2e4. \uc644\ub8cc\ub41c \uc790\ub8cc\ub294 \uacc4\uc18d \uc0ac\uc6a9\ud560 \uc218 \uc788\uc73c\uba70, \uc0c8\ub85c \uace0\uce68\ud558\uba74 \ub098\uba38\uc9c0\ub97c \ub2e4\uc2dc \uc2dc\ub3c4\ud569\ub2c8\ub2e4.",
-    },
-    "pt-BR": {
-      upload: "Nem todos os recursos foram importados. Os itens importados continuam disponiveis; atualize Recursos para tentar os demais novamente.",
-      index: "Alguns recursos nao terminaram de ser processados. Os itens prontos continuam disponiveis; atualize o indice para tentar os demais novamente.",
-    },
-  };
-  return copy[language]?.[kind] ?? copy["en-US"][kind];
+  return resourceOperationFailureCopy(language)[kind];
 }
 
 // Provider failures carry a structured category from the host. Rendering a
@@ -411,9 +345,14 @@ export function resetBootstrapRequestSent(): void {
 }
 
 export function inBrowserPreviewEnvironment(): boolean {
+  // The browser side panel is a real host: it talks to a live sidecar over the
+  // paired credential. Treating it as the preview makes the workbench take
+  // fixture paths — no new conversation, no session switch, and a file import
+  // that silently captures the current tab instead.
   return (
     typeof window !== "undefined" &&
-    (window.__TRAINER_BROWSER_PREVIEW__ === true || !inVsCodeWebview())
+    (window.__TRAINER_BROWSER_PREVIEW__ === true ||
+      (!inVsCodeWebview() && !isBrowserSidePanelSurface()))
   );
 }
 
@@ -1280,6 +1219,21 @@ export function formatContextBundleValue(
   ].join(" · ");
 }
 
+/**
+ * Endonym display for the reply language: a language's own name stays native
+ * in every UI language. The zh-CN entry keeps the shipped "中文" wording.
+ */
+export const LANGUAGE_ENDONYMS: Record<ComposerLanguage, string> = {
+  "zh-CN": "中文",
+  "en-US": "English",
+  "es-ES": "Español",
+  "fr-FR": "Français",
+  "de-DE": "Deutsch",
+  "ja-JP": "日本語",
+  "ko-KR": "한국어",
+  "pt-BR": "Português",
+};
+
 export function formatCoachDefaultsValue(
   config: {
     language: ComposerLanguage;
@@ -1293,7 +1247,7 @@ export function formatCoachDefaultsValue(
   t: Copy,
 ): string {
   // Endonym display: a language's own name stays native in every UI language.
-  const languageLabel = config.language === "zh-CN" ? "中文" : "English";
+  const languageLabel = LANGUAGE_ENDONYMS[config.language] ?? LANGUAGE_ENDONYMS["en-US"];
   const summaryLanguage = config.language;
   const memoryScopeMap = {
     project: appUiCopy(summaryLanguage, "当前项目"),
@@ -1531,6 +1485,7 @@ export function resolveTrainingPracticeVerificationMode(input: {
 export function restoredTrainingCard(
   trainingState: WorkspaceTrainingState | undefined,
   restoreContext: TrainingRestoreContext | undefined,
+  language: ComposerLanguage,
 ): TrainingCardCandidate | undefined {
   const target = restoreContext?.target;
   const scenarioLab = trainingState?.scenarioLab;
@@ -1544,7 +1499,7 @@ export function restoredTrainingCard(
       ? {
           cardId: scenarioLab.id,
           type: "practice" as const,
-          title: scenarioLab.title ?? "Scenario practice",
+          title: scenarioLab.title ?? appUiCopy(language, "场景练习"),
           focusArea: scenarioLab.focusArea,
           learningPhase: scenarioLab.learningPhase,
           learningFamily: scenarioLab.learningFamily,
@@ -1568,7 +1523,7 @@ export function restoredTrainingCard(
       ? {
           cardId: theoryDrill.id,
           type: "flash" as const,
-          title: theoryDrill.title ?? "Theory drill",
+          title: theoryDrill.title ?? appUiCopy(language, "理论练习"),
           focusArea: theoryDrill.focusArea,
           targetSkill: theoryDrill.focusArea,
           question: theoryQuestion?.prompt,
@@ -1588,10 +1543,10 @@ export function restoredTrainingCard(
           learningFamily: "theory" as const,
           learningPhase: "reflect" as const,
           title: reviewArtifact.focusArea
-            ? (reviewArtifact.title ?? "Review recovery").replace(
+            ? (reviewArtifact.title ?? appUiCopy(language, "补救复习")).replace(
                 reviewArtifact.focusArea, reviewConceptLabel(reviewArtifact.focusArea),
               )
-            : reviewArtifact.title ?? "Review recovery",
+            : reviewArtifact.title ?? appUiCopy(language, "补救复习"),
           focusArea: reviewArtifact.focusArea,
           targetSkill: reviewArtifact.focusArea,
           deliverable: reviewArtifact.summary,
@@ -1615,7 +1570,11 @@ export function restoredTrainingCard(
       ? {
           cardId: nextHop.targetId ?? nextHop.candidateId ?? "next-hop",
           type: nextHop.cardType ?? "practice",
-          title: nextHop.cardTitle ?? nextHop.title ?? "Next training step",
+          title:
+            nextHop.cardTitle ??
+            nextHop.title ??
+            localizeTrainingNextHopLabel(language, "target_kind", "next_hop") ??
+            localizeTrainingNextHopLabel(language, "fallback_title"),
           focusArea: trainingState?.latestLearningFocusArea,
           targetSkill: trainingState?.latestLearningFocusArea,
           scenario: nextHop.summary,
@@ -2325,12 +2284,12 @@ function localizeContextNote(value: string | undefined, language: ComposerLangua
     return value;
   }
 
-  if (language === "zh-CN" && value === "Attached active code context") {
-    return "参考了当前代码上下文";
+  if (value === "Attached active code context") {
+    return appUiCopy(language, "参考了当前代码上下文");
   }
 
-  if (language === "zh-CN" && value === "Attached Python file context") {
-    return "参考了 Python 文件上下文";
+  if (value === "Attached Python file context") {
+    return appUiCopy(language, "参考了 Python 文件上下文");
   }
 
   return value;
@@ -2495,10 +2454,6 @@ export function sendStatuslineText(
           .replace("{s}", data.resources.length === 1 ? "" : "s")
       : "";
 
-  if (layout.composerLanguage === "zh-CN") {
-    return [intentLabel, contextSummary, answerMode, resourceSummary].filter(Boolean).join(" · ");
-  }
-
   return [intentLabel, contextSummary, answerMode, resourceSummary].filter(Boolean).join(" · ");
 }
 
@@ -2529,13 +2484,17 @@ export function composerHintText(
 export function composerShortcutHint({
   language,
   hasCommandDeck,
+  hasSkillDeck,
   hasContextMenu,
 }: {
   language: ComposerLanguage;
   hasCommandDeck: boolean;
+  hasSkillDeck: boolean;
   hasContextMenu: boolean;
 }): string {
-  if (hasCommandDeck) {
+  // Both decks answer the same four keys: the arrows walk the rows, Enter
+  // takes the highlighted one, Tab completes it and Escape closes the deck.
+  if (hasCommandDeck || hasSkillDeck) {
     return appUiCopy(language, "↑↓ 选择 · Enter 执行 · Tab 补全 · Esc 关闭");
   }
 
@@ -2812,17 +2771,48 @@ export function buildLocalCommandSuggestions({
 
 export function MenuList({
   items,
+  label,
 }: {
   items: Array<{ label: string; active: boolean; onClick: () => void }>;
+  /** What the rows choose between; the group is named by it. */
+  label: string;
 }) {
+  const rowRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    const focusedIndex = rowRefs.current.findIndex((node) => node === document.activeElement);
+    const next = nextRovingIndex(event.key, focusedIndex, items.length, "vertical");
+    if (next === null) {
+      return;
+    }
+    const item = items[next];
+    if (!item) {
+      return;
+    }
+    event.preventDefault();
+    item.onClick();
+    rowRefs.current[next]?.focus();
+  };
+
   return (
-    <div className="menu-list is-compact">
-      {items.map((item) => (
+    // One row of this set is chosen, so the rows are radios rather than three
+    // independent switches. Every row stays a tab stop: the panel's focus trap
+    // hands a Tab in the middle of a surface to the browser, so a row that
+    // left the tab order would let Tab walk out of the panel. The arrow keys
+    // still move between the rows, selecting as they go.
+    <div className="menu-list is-compact" role="radiogroup" aria-label={label} onKeyDown={handleKeyDown}>
+      {items.map((item, index) => (
         <button
           key={item.label}
+          ref={(node) => {
+            rowRefs.current[index] = node;
+          }}
           className={`menu-list__item ${item.active ? "is-active" : ""}`}
           type="button"
+          role="radio"
           aria-label={item.label}
+          // The chosen row used to be a tint plus an aria-hidden check mark;
+          // the state has to live in the accessibility tree itself.
+          aria-checked={item.active}
           title={item.label}
           onClick={item.onClick}
         >
@@ -2849,18 +2839,24 @@ export function MenuToggleRow({
   active: boolean;
   onClick: () => void;
 }) {
+  const valueId = useId();
   return (
     <button
       className={`menu-row ${active ? "is-active" : ""}`}
       type="button"
-      aria-label={`${label}: ${value}`}
+      // A name that changes with the state is not a name: the row is named by
+      // its label, the state is `aria-pressed`, and the value it shows is
+      // described rather than folded into the name.
+      aria-label={label}
+      aria-pressed={active}
+      aria-describedby={valueId}
       title={`${label}: ${value}`}
       onClick={onClick}
     >
       <span className="menu-row__body">
         <span>{label}</span>
       </span>
-      <span className="menu-row__state">
+      <span className="menu-row__state" id={valueId}>
         <strong>{value}</strong>
         {active ? <CheckMarkIcon size={12} aria-hidden="true" /> : null}
       </span>

@@ -1124,7 +1124,6 @@ def build_memory_snapshot(
         active_training_card_routing=structured_service._active_training_card_routing,
         training_event_ledger=list(structured_service._training_event_ledger),
         evidence_queue=evidence_queue,
-        planChangeCandidates=service.repository.list_plan_change_candidates(workspace_id),
     )
     snapshot.teaching_knowledge_catalog = service.teaching_knowledge_catalog(workspace_id, snapshot=snapshot)
     snapshot.memory_evidence = live_memory_snapshot_overlay(

@@ -25,6 +25,12 @@ import {
   resolveExplicitTrainingRestoreStepFromSummary,
   resolveLatestTrainingNextHopFromSummary,
 } from './trainingRestoreGovernance';
+import { resolveHostCommandLanguage } from './hostCommandCopy';
+import { sidecarStatusMessage } from '../core/sidecarStatusCopy';
+import {
+  providerMemoryHostCopy,
+  type ProviderMemoryHostCopyKey,
+} from './providerMemoryHostCopy';
 
 type DebugRestorePayload = {
   sessionId?: string;
@@ -63,16 +69,20 @@ export async function refreshMemoryCommand(
   context: CommandContext,
   payload?: unknown,
 ): Promise<CommandExecutionResult> {
+  const language = resolveHostCommandLanguage(context);
   const silent = Boolean(
     payload && typeof payload === 'object' && (payload as { silent?: unknown }).silent === true,
   );
   if (!(await context.trustGuard.ensureTrusted('refresh Trainer memory'))) {
-    return { ok: false, message: 'Workspace trust is required to refresh memory.' };
+    return {
+      ok: false,
+      message: providerMemoryHostCopy(language, 'trustRequiredRefreshMemory'),
+    };
   }
 
   const status = await context.sidecarManager.ensureRunning();
   if (status.lifecycle !== 'ready' || !status.port) {
-    return { ok: false, message: status.detail ?? 'Sidecar is unavailable.' };
+    return { ok: false, message: sidecarStatusMessage(status, language) ?? providerMemoryHostCopy(language, 'sidecarUnavailable') };
   }
 
   const generation = context.getHostState().bootstrap.runtimeDataGeneration;
@@ -84,101 +94,39 @@ export async function refreshMemoryCommand(
   );
   if (context.getHostState().bootstrap.runtimeDataGeneration !== generation
     || getRuntimeWorkspaceId(context) !== workspaceId || context.getSessionId() !== sessionId) {
-    return { ok: false, message: 'Trainer data changed while refreshing memory.' };
+    return {
+      ok: false,
+      message: providerMemoryHostCopy(language, 'memoryChangedWhileRefreshing'),
+    };
   }
   await patchFromSummary(context, summary);
   await refreshHumanCentricUserState(context, status.port);
   return {
     ok: true,
-    message: silent ? '' : 'Trainer memory refreshed.',
+    message: silent ? '' : providerMemoryHostCopy(language, 'memoryRefreshed'),
     data: summary,
   };
-}
-
-type UserFeedbackPayload = {
-  kind?: string;
-  message?: string;
-  focusArea?: string;
-  scenario?: string;
-  trainingCardId?: string;
-  planId?: string;
-  /**
-   * Webview-generated request id. When present it is echoed back on
-   * `CommandExecutionResult.learningFeedbackRequestId` -> `operation/status`
-   * so the composer recognizes completion by structured identity.
-   */
-  requestId?: string;
-};
-
-const USER_FEEDBACK_KINDS = new Set([
-  'too_hard',
-  'too_simple',
-  'misunderstood',
-  'resource_incorrect',
-  'plan_mismatch',
-  'card_unrealistic',
-]);
-
-export async function recordUserFeedbackCommand(
-  context: CommandContext,
-  payload?: unknown,
-): Promise<CommandExecutionResult> {
-  if (!(await context.trustGuard.ensureTrusted('record Trainer learning feedback'))) {
-    return { ok: false, message: 'Workspace trust is required to record learning feedback.' };
-  }
-  const input = (payload && typeof payload === 'object' ? payload : {}) as UserFeedbackPayload;
-  const kind = input.kind?.trim().toLowerCase() ?? '';
-  const message = input.message?.trim() ?? '';
-  if (!USER_FEEDBACK_KINDS.has(kind) || !message) {
-    return { ok: false, message: 'A supported feedback kind and message are required.' };
-  }
-  const status = await context.sidecarManager.ensureRunning();
-  if (status.lifecycle !== 'ready' || !status.port) {
-    return { ok: false, message: status.detail ?? 'Sidecar is unavailable.' };
-  }
-  try {
-    const snapshot = await context.sidecarClient.postJson<unknown>(status.port, '/memory/feedback', {
-      session_id: context.getSessionId(),
-      workspace_id: getRuntimeWorkspaceId(context),
-      kind,
-      message,
-      focus_area: input.focusArea?.trim() || undefined,
-      scenario: input.scenario?.trim() || 'coach',
-      training_card_id: input.trainingCardId?.trim() || undefined,
-      plan_id: input.planId?.trim() || undefined,
-    });
-    await patchFromSummary(context, snapshot);
-    await context.workbench.syncState();
-    const requestId = input.requestId?.trim() ?? '';
-    return {
-      ok: true,
-      message: 'Learning feedback recorded.',
-      ...(/^[a-z0-9-]{1,96}$/i.test(requestId)
-        ? { learningFeedbackRequestId: requestId }
-        : {}),
-      data: snapshot,
-    };
-  } catch (error) {
-    context.outputChannel.appendLine(`[memory] user feedback error: ${error}`);
-    return { ok: false, message: String(error) };
-  }
 }
 
 export async function refreshWorkspaceAuthorityCommand(
   context: CommandContext,
 ): Promise<CommandExecutionResult> {
+  const language = resolveHostCommandLanguage(context);
   const trustGuard = context.trustGuard as
     | {
         ensureTrusted?: (reason: string) => Promise<boolean>;
       }
     | undefined;
   if (trustGuard?.ensureTrusted && !(await trustGuard.ensureTrusted('refresh workspace authority'))) {
-    return { ok: false, message: 'Workspace trust is required to refresh workspace authority.' };
+    return {
+      ok: false,
+      message: providerMemoryHostCopy(language, 'trustRequiredRefreshAuthority'),
+    };
   }
 
   const status = await context.sidecarManager.ensureRunning();
   if (status.lifecycle !== 'ready' || !status.port) {
-    return { ok: false, message: status.detail ?? 'Sidecar is unavailable.' };
+    return { ok: false, message: sidecarStatusMessage(status, language) ?? providerMemoryHostCopy(language, 'sidecarUnavailable') };
   }
 
   const workspaceId = getRuntimeWorkspaceId(context);
@@ -189,7 +137,10 @@ export async function refreshWorkspaceAuthorityCommand(
   );
   if (getRuntimeWorkspaceId(context) !== workspaceId
     || context.getHostState().bootstrap.runtimeDataGeneration !== generation) {
-    return { ok: false, message: 'Workspace changed while refreshing authority.' };
+    return {
+      ok: false,
+      message: providerMemoryHostCopy(language, 'workspaceChangedWhileRefreshingAuthority'),
+    };
   }
   const sandboxState = mergeSandboxStateFromAuthority(context, authority);
 
@@ -203,7 +154,7 @@ export async function refreshWorkspaceAuthorityCommand(
 
   return {
     ok: true,
-    message: 'Workspace authority refreshed.',
+    message: providerMemoryHostCopy(language, 'workspaceAuthorityRefreshed'),
     data: authority,
   };
 }
@@ -212,8 +163,12 @@ export async function trainingRestoreOrchestrationCommand(
   context: CommandContext,
   payload?: unknown,
 ): Promise<CommandExecutionResult> {
+  const language = resolveHostCommandLanguage(context);
   if (!(await context.trustGuard.ensureTrusted('restore governed Trainer state'))) {
-    return { ok: false, message: 'Workspace trust is required to restore governed Trainer state.' };
+    return {
+      ok: false,
+      message: providerMemoryHostCopy(language, 'trustRequiredRestoreGovernedState'),
+    };
   }
 
   const request = normalizeTrainingRestoreOrchestrationPayload(payload);
@@ -226,13 +181,19 @@ export async function trainingRestoreOrchestrationCommand(
 
   let summary = await fetchMemorySummary(context, workspaceId, sessionId);
   if (runtimeIdentityChanged(context, runtimeIdentity)) {
-    return { ok: false, message: 'Trainer data changed while restoring. Reopen the restore action.' };
+    return {
+      ok: false,
+      message: providerMemoryHostCopy(language, 'dataChangedWhileRestoring'),
+    };
   }
   await patchFromSummary(context, summary);
 
   const status = await context.sidecarManager.ensureRunning();
   if (status.lifecycle !== 'ready' || !status.port) {
-    return { ok: false, message: status.detail ?? 'Sidecar is unavailable.' };
+    return {
+      ok: false,
+      message: sidecarStatusMessage(status, language) ?? providerMemoryHostCopy(language, 'sidecarUnavailable'),
+    };
   }
 
   for (const step of resolveTrainingRestoreOrchestrationSteps(summary, workspaceId, note)) {
@@ -241,7 +202,10 @@ export async function trainingRestoreOrchestrationCommand(
 
   summary = await fetchMemorySummary(context, workspaceId, sessionId);
   if (runtimeIdentityChanged(context, runtimeIdentity)) {
-    return { ok: false, message: 'Trainer data changed while restoring. Reopen the restore action.' };
+    return {
+      ok: false,
+      message: providerMemoryHostCopy(language, 'dataChangedWhileRestoring'),
+    };
   }
   await patchFromSummary(context, summary);
   await context.workbench.syncState();
@@ -260,7 +224,7 @@ export async function trainingRestoreOrchestrationCommand(
 
   return {
     ok: true,
-    message: 'Training state restored from the authoritative memory summary.',
+    message: providerMemoryHostCopy(language, 'trainingStateRestored'),
     data: summary,
   };
 }
@@ -269,8 +233,12 @@ export async function debugRestoreViewCommand(
   context: CommandContext,
   payload?: unknown,
 ): Promise<CommandExecutionResult> {
+  const language = resolveHostCommandLanguage(context);
   if (!(await context.trustGuard.ensureTrusted('restore the Trainer workbench view'))) {
-    return { ok: false, message: 'Workspace trust is required to restore the Trainer workbench view.' };
+    return {
+      ok: false,
+      message: providerMemoryHostCopy(language, 'trustRequiredRestoreWorkbenchView'),
+    };
   }
 
   const request = normalizeDebugRestorePayload(payload);
@@ -289,19 +257,25 @@ export async function debugRestoreViewCommand(
   ) {
     return {
       ok: false,
-      message: 'No governed restore history is available for the requested training asset.',
+      message: providerMemoryHostCopy(language, 'noGovernedRestoreHistory'),
     };
   }
 
   if (runtimeIdentityChanged(context, runtimeIdentity)) {
-    return { ok: false, message: 'Trainer data changed while restoring. Reopen the restore action.' };
+    return {
+      ok: false,
+      message: providerMemoryHostCopy(language, 'dataChangedWhileRestoring'),
+    };
   }
   await patchFromSummary(context, summary);
 
   if (restoreStep) {
     const status = await context.sidecarManager.ensureRunning();
     if (status.lifecycle !== 'ready' || !status.port) {
-      return { ok: false, message: status.detail ?? 'Sidecar is unavailable.' };
+      return {
+      ok: false,
+      message: sidecarStatusMessage(status, language) ?? providerMemoryHostCopy(language, 'sidecarUnavailable'),
+    };
     }
     await context.sidecarClient.postJson(status.port, restoreStep.requestPath, restoreStep.body);
     summary = await fetchMemorySummary(context, workspaceId, requestedSessionId);
@@ -311,7 +285,10 @@ export async function debugRestoreViewCommand(
   // before re-stamping, or a mid-flight workspace switch gets workspace A's
   // summary (and session id) committed into workspace B.
   if (runtimeIdentityChanged(context, runtimeIdentity)) {
-    return { ok: false, message: 'Trainer data changed while restoring. Reopen the restore action.' };
+    return {
+      ok: false,
+      message: providerMemoryHostCopy(language, 'dataChangedWhileRestoring'),
+    };
   }
   await patchFromSummary(context, summary);
 
@@ -365,7 +342,7 @@ export async function debugRestoreViewCommand(
 
   return {
     ok: true,
-    message: 'Trainer restored the requested workbench view from authoritative state.',
+    message: providerMemoryHostCopy(language, 'workbenchViewRestored'),
     data: summary,
   };
 }
@@ -381,7 +358,7 @@ async function fetchMemorySummary(
 ): Promise<unknown> {
   const status = await context.sidecarManager.ensureRunning();
   if (status.lifecycle !== 'ready' || !status.port) {
-    throw new Error(status.detail ?? 'Sidecar is unavailable.');
+    throw new Error(sidecarStatusMessage(status, resolveHostCommandLanguage(context)) ?? providerMemoryHostCopy(resolveHostCommandLanguage(context), 'sidecarUnavailable'));
   }
 
   return context.sidecarClient.getJson<unknown>(
@@ -761,6 +738,7 @@ export async function refreshHumanCentricUserState(
 async function ensureTrustedRunningSidecar(
   context: CommandContext,
   reason: string,
+  copyKey: ProviderMemoryHostCopyKey,
 ): Promise<{ ok: true; port: number } | { ok: false; result: CommandExecutionResult }> {
   const trustGuard = context.trustGuard as
     | { ensureTrusted?: (reason: string) => Promise<boolean> }
@@ -768,14 +746,23 @@ async function ensureTrustedRunningSidecar(
   if (trustGuard?.ensureTrusted && !(await trustGuard.ensureTrusted(reason))) {
     return {
       ok: false,
-      result: { ok: false, message: `Workspace trust is required to ${reason}.` },
+      result: {
+        ok: false,
+        message: providerMemoryHostCopy(resolveHostCommandLanguage(context), copyKey),
+      },
     };
   }
   const status = await context.sidecarManager.ensureRunning();
   if (status.lifecycle !== 'ready' || !status.port) {
     return {
       ok: false,
-      result: { ok: false, message: status.detail ?? 'Sidecar is unavailable.' },
+      result: {
+        ok: false,
+        message: sidecarStatusMessage(status, resolveHostCommandLanguage(context)) ?? providerMemoryHostCopy(
+          resolveHostCommandLanguage(context),
+          'sidecarUnavailable',
+        ),
+      },
     };
   }
   return { ok: true, port: status.port };
@@ -785,7 +772,11 @@ export async function userProfileSaveCommand(
   context: CommandContext,
   payload?: unknown,
 ): Promise<CommandExecutionResult> {
-  const guard = await ensureTrustedRunningSidecar(context, 'update your coaching profile');
+  const guard = await ensureTrustedRunningSidecar(
+    context,
+    'update your coaching profile',
+    'trustRequiredUpdateCoachingProfile',
+  );
   if (!guard.ok) {
     return guard.result;
   }
@@ -835,7 +826,11 @@ export async function userSkillsSaveCommand(
   context: CommandContext,
   payload?: unknown,
 ): Promise<CommandExecutionResult> {
-  const guard = await ensureTrustedRunningSidecar(context, 'save personal skills');
+  const guard = await ensureTrustedRunningSidecar(
+    context,
+    'save personal skills',
+    'trustRequiredSavePersonalSkills',
+  );
   if (!guard.ok) {
     return guard.result;
   }
@@ -873,7 +868,11 @@ export async function userMemoryCreateCommand(
   context: CommandContext,
   payload?: unknown,
 ): Promise<CommandExecutionResult> {
-  const guard = await ensureTrustedRunningSidecar(context, 'save personal memory');
+  const guard = await ensureTrustedRunningSidecar(
+    context,
+    'save personal memory',
+    'trustRequiredSavePersonalMemory',
+  );
   if (!guard.ok) {
     return guard.result;
   }
@@ -891,14 +890,21 @@ export async function userMemoryUpdateCommand(
   context: CommandContext,
   payload?: unknown,
 ): Promise<CommandExecutionResult> {
-  const guard = await ensureTrustedRunningSidecar(context, 'update personal memory');
+  const guard = await ensureTrustedRunningSidecar(
+    context,
+    'update personal memory',
+    'trustRequiredUpdatePersonalMemory',
+  );
   if (!guard.ok) {
     return guard.result;
   }
   const body = asRecord(payload) ?? {};
   const id = asNonEmptyString(body.id ?? body.memoryId);
   if (!id) {
-    return { ok: false, message: 'Memory item id is required.' };
+    return {
+      ok: false,
+      message: providerMemoryHostCopy(resolveHostCommandLanguage(context), 'memoryItemIdRequired'),
+    };
   }
   const { id: _id, memoryId: _memoryId, ...updates } = body;
   const response = await context.sidecarClient.patchJson<unknown>(
@@ -915,14 +921,21 @@ export async function userMemoryConfirmCommand(
   context: CommandContext,
   payload?: unknown,
 ): Promise<CommandExecutionResult> {
-  const guard = await ensureTrustedRunningSidecar(context, 'confirm personal memory');
+  const guard = await ensureTrustedRunningSidecar(
+    context,
+    'confirm personal memory',
+    'trustRequiredConfirmPersonalMemory',
+  );
   if (!guard.ok) {
     return guard.result;
   }
   const body = asRecord(payload) ?? {};
   const id = asNonEmptyString(body.id ?? body.memoryId);
   if (!id) {
-    return { ok: false, message: 'Memory item id is required.' };
+    return {
+      ok: false,
+      message: providerMemoryHostCopy(resolveHostCommandLanguage(context), 'memoryItemIdRequired'),
+    };
   }
   const response = await context.sidecarClient.postJson<unknown>(
     guard.port,
@@ -938,14 +951,21 @@ export async function userMemoryDeleteCommand(
   context: CommandContext,
   payload?: unknown,
 ): Promise<CommandExecutionResult> {
-  const guard = await ensureTrustedRunningSidecar(context, 'delete personal memory');
+  const guard = await ensureTrustedRunningSidecar(
+    context,
+    'delete personal memory',
+    'trustRequiredDeletePersonalMemory',
+  );
   if (!guard.ok) {
     return guard.result;
   }
   const body = asRecord(payload) ?? {};
   const id = asNonEmptyString(body.id ?? body.memoryId);
   if (!id) {
-    return { ok: false, message: 'Memory item id is required.' };
+    return {
+      ok: false,
+      message: providerMemoryHostCopy(resolveHostCommandLanguage(context), 'memoryItemIdRequired'),
+    };
   }
   const response = await context.sidecarClient.deleteJson<unknown>(
     guard.port,
@@ -959,7 +979,11 @@ export async function userMemoryDeleteCommand(
 export async function userIdentityRefreshCommand(
   context: CommandContext,
 ): Promise<CommandExecutionResult> {
-  const guard = await ensureTrustedRunningSidecar(context, 'refresh identity files');
+  const guard = await ensureTrustedRunningSidecar(
+    context,
+    'refresh identity files',
+    'trustRequiredRefreshIdentityFiles',
+  );
   if (!guard.ok) {
     return guard.result;
   }
@@ -972,7 +996,11 @@ export async function userSoulSaveCommand(
   context: CommandContext,
   payload?: unknown,
 ): Promise<CommandExecutionResult> {
-  const guard = await ensureTrustedRunningSidecar(context, 'save SOUL.md');
+  const guard = await ensureTrustedRunningSidecar(
+    context,
+    'save SOUL.md',
+    'trustRequiredSaveSoulFile',
+  );
   if (!guard.ok) {
     return guard.result;
   }

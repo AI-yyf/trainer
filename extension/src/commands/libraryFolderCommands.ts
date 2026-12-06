@@ -2,6 +2,8 @@ import type { CommandContext } from '../core/commandContext';
 import type { CommandExecutionResult } from '../core/types';
 import { mergeMemorySummarySnapshot } from '../core/workbenchData';
 import { getRuntimeWorkspaceId, withWorkspaceQuery } from './workspaceContext';
+import { hostCommandCopy, resolveHostCommandLanguage } from './hostCommandCopy';
+import { sidecarStatusMessage } from '../core/sidecarStatusCopy';
 
 /**
  * Internal bridge commands for the Library's real-folder space.
@@ -54,7 +56,7 @@ export async function libraryFoldersListCommand(
   try {
     const status = await context.sidecarManager.ensureRunning();
     if (status.lifecycle !== 'ready' || !status.port) {
-      throw new Error(status.detail ?? 'Sidecar is unavailable.');
+      throw new Error(sidecarStatusMessage(status, resolveHostCommandLanguage(context)) ?? 'Sidecar is unavailable.');
     }
     const workspaceId = getRuntimeWorkspaceId(context);
     const query = workspaceId ? `?workspace_id=${encodeURIComponent(workspaceId)}` : '';
@@ -77,24 +79,24 @@ async function mutateLibraryFolder(
   const folderPath = readStringField(payload, 'path');
   const nextPath = readStringField(payload, 'new_path') || readStringField(payload, 'newPath');
   if (!folderPath) {
-    const message = 'A folder path is required.';
+    const message = hostCommandCopy(resolveHostCommandLanguage(context), 'libraryFolderPathRequired');
     await answerLibraryFolders(context, operationId, false, message);
     return { ok: false, message };
   }
   if (operation === 'rename' && !nextPath) {
-    const message = 'A new folder path is required.';
+    const message = hostCommandCopy(resolveHostCommandLanguage(context), 'libraryFolderNewPathRequired');
     await answerLibraryFolders(context, operationId, false, message);
     return { ok: false, message };
   }
   if (!(await context.trustGuard.ensureTrusted('organize the resource library'))) {
-    const message = 'Workspace trust is required to organize the resource library.';
+    const message = hostCommandCopy(resolveHostCommandLanguage(context), 'libraryFolderTrustRequired');
     await answerLibraryFolders(context, operationId, false, message);
     return { ok: false, message };
   }
   try {
     const status = await context.sidecarManager.ensureRunning();
     if (status.lifecycle !== 'ready' || !status.port) {
-      throw new Error(status.detail ?? 'Sidecar is unavailable.');
+      throw new Error(sidecarStatusMessage(status, resolveHostCommandLanguage(context)) ?? 'Sidecar is unavailable.');
     }
     const workspaceId = getRuntimeWorkspaceId(context);
     const body = {

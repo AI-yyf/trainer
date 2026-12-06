@@ -10,7 +10,21 @@
 - **服务端抓取**：正文、快照、权威去重全部由本地 Trainer sidecar 完成（网页 → 正文抽取；PDF → 下载后 PDF ingest；GitHub → repo URL + README/结构）。
 - **面向本机的权限**：`host_permissions` 覆盖本机回环（`http://127.0.0.1/*`、`http://localhost/*`）与网页中继任务；`cookies` 权限仅在用户显式点击同步当前站登录 Cookie 时读取；content script 只在 http(s) 页面按 `document.contentType` 判断是否为 PDF，非 PDF 页面完全静默。
 
-## 加载（开发者模式）
+## 个人侧栏
+
+个人侧栏使用独立的本机服务。聊天记录和资料保存在 `~/.trainer/browser/study/`，可以在关闭 VS Code 或切换项目后继续同一段对话。
+
+从源码运行时，先执行 `npm run build`。macOS 上再执行 `npm run bundle:sidecar:binary --prefix extension` 和 `npm run browser:install-personal`，然后在 Chrome 或 Edge 中加载 `~/.trainer/browser-capture/`。服务会随当前用户登录启动。
+
+其他平台可以将构建好的 `extension/browser-capture/` 复制到个人目录，运行 `npm run standalone -- --extension-dir <该目录>`，在浏览器里加载该目录。进程运行期间即可使用侧栏。
+
+模型配置保存在 `~/.trainer/browser/provider.json`，字段为 `baseUrl`、`model`、`apiKey` 及可选的 `protocol`。需要直连网关时设置 `"ignoreSystemProxy": true`。在 macOS 或 Linux 上将此文件权限设为 `600`。服务重启后读取新配置。
+
+在 macOS 上改动 `~/Library/LaunchAgents/local.trainer.browser.plist`（例如增删 `EnvironmentVariables`）之后，必须重新注册才会生效：`launchctl bootout gui/$(id -u)/local.trainer.browser`，再 `launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/local.trainer.browser.plist`。`launchctl kickstart -k` 只会重启 launchd 已经加载的那份定义，不会重新读取 plist。`npm run browser:install-personal` 已按此方式重新注册——但它会用代码里的定义整体重写这个 plist，手工改动会被覆盖，重装后需要重新加上。
+
+安装失败时不会留下半成品：运行前的 plist 会被原样写回，旧定义在仍然可用时会重新注册回去。错误信息会说明服务当前是已注册、未注册，还是 launchd 仍在运行旧定义。这里的「半成品」只指 job 定义：`~/.trainer` 下的 sidecar 与侧栏文件在写 plist 之前就已被本次构建替换，失败时不会回滚，错误信息会如实说明这一点。安装器只在 launchd 接受新定义后才打印成功；它不会等待或检查 sidecar 进程是否真的启动。
+
+## VS Code 项目模式（开发者加载）
 
 1. 打开 `chrome://extensions`（Edge 为 `edge://extensions`），开启右上角「开发者模式」。
 2. 点击「加载已解压的扩展程序」，选择本目录（`browser-extension/`）。
@@ -19,7 +33,7 @@
 也可以在仓库根目录执行 `npm run package:browser-extension` 生成
 `dist/trainer-capture-extension.zip`，解压后再按上面步骤加载。
 
-## 连接（零配对码，自动完成）
+## 项目模式的连接
 
 1. 打开拓展弹窗，或直接在网页上触发采集。拓展会在后台探测本机 sidecar：先试 `http://127.0.0.1:8765`，再扫描 VS Code 托管端口段 `34891-34911`（短超时）。
 2. 探测成功后调用 `POST /browser/auto-pair`。服务端只接受回环请求与扩展 Origin，并把凭证绑定到**当前打开的 Trainer 工作区**（最近一次 host session）。
@@ -32,15 +46,15 @@ Trainer 尚未启动时，采集入口**不会要求先配对**：内容直接�
 
 | 入口 | 行为 |
 | --- | --- |
-| 页面右键「加入 Trainer 资料库」 | 采集当前页面（自动识别 `.pdf` / GitHub 仓库地址） |
-| 链接右键「加入资料库（链接）」 | 采集链接地址，`.pdf` 按 PDF 处理 |
-| PDF 页右键「PDF 选项」子菜单 | 「加入资料库（PDF）」/「下载 PDF 到资料库」 |
-| PDF 链接右键「PDF 选项」子菜单 | 同上，针对被右键的链接地址 |
-| GitHub 仓库页右键「加入资料库（GitHub 仓库）」 | 子项「README+结构」/「含 docs/」/「下载项目到文件夹」分别提交 `include_docs:false/true` 与 `download:true` |
+| 页面 / 链接右键「加入 Trainer 资料库」 | 采集页面或链接地址（自动识别 `.pdf` / GitHub 仓库地址） |
+| PDF 页 / GitHub 仓库页右键「下载到资料库」 | 仅在 `documentUrlPatterns` 命中 PDF 或仓库页时出现 |
+| PDF 链接 / 仓库链接右键「下载到资料库」 | 仅在 `targetUrlPatterns` 命中时出现，针对被右键的链接地址 |
 | 选中文本右键「问 Trainer 教练」 | `POST /browser/coach-draft`，通知「已送入 Trainer 输入框」——**不自动发送**，预填由宿主侧完成 |
-| PDF 页面角落浮出按钮「加入 Trainer」 | 仅当 `document.contentType === 'application/pdf'` 时出现 |
+| PDF 页面角落浮出按钮「加入资料库」 | 仅当 `document.contentType === 'application/pdf'` 时出现 |
 | 弹窗「将当前页面加入资料库」 | 采集当前标签页，并可先在下拉里**可选**绑定学习目标 |
 | 弹窗「下载到资料库」 | 仅对 PDF / GitHub 仓库出现；目标由服务端给出（`/browser/status` → `download_target`，恒为资料库根 `Trainer Library/`），弹窗只读显示 |
+
+右键菜单是**一层、四个平级条目**（`ensureMenus`）：`trainer-ask`（选中文本）、`trainer-save`（页面与链接）、`trainer-archive`（页面，限 PDF / 仓库页）、`trainer-archive-link`（链接，限 PDF / 仓库链接）。没有子菜单，也没有 `include_docs` 变体——一个仓库只有一个身份。
 
 **绑定学习目标**：下拉选项来自 `GET /browser/status` 的 `focus_options`，可留空不绑；弹窗里的选择同时作为右键菜单采集的默认绑定（存 `chrome.storage.local`）。
 
@@ -59,7 +73,7 @@ Trainer 尚未启动时，采集入口**不会要求先配对**：内容直接�
 ## 去重（客户端提示层 + 服务端权威层）
 
 - 客户端先做 URL 规范化：去 `utm_*` / `fbclid` / `gclid` 等跟踪参数、去 `#hash`、去尾斜杠、排序查询参数（仅用于去重键），再比对本地历史与待投递队列。
-- GitHub「README+结构」与「含 docs/」变体使用不同的去重键，不会被误判为重复。
+- 同一个仓库只有一个身份：去重键不区分任何变体，重复采集会被折叠成一条。
 - 服务端仍是权威去重方（快照内容、跨设备）；本地这层只避免重复提交与重复排队。
 - 命中本地历史（状态为成功 / 已在资料库）时直接给出「已在资料库（本地记录）」与深链，不再发起请求；命中待投递队列时提示「已在待投递队列」。删掉资料库里的资源后如需重新采集，先执行「撤销连接」（会同时清空本地采集记录）再采集即可。
 
@@ -143,8 +157,9 @@ browser-extension/
 ├── _locales/<lang>/messages.json  # 8 语言的拓展名称与描述（en/zh/es/fr/de/ja/ko/pt）
 ├── shared.js              # 第 1 节：无 chrome 依赖的纯逻辑（URL 规范化、去重键、下载目标路径、捕获/草稿队列、自动配对 API、i18n 文案）
 │                          # 第 2 节：薄 chrome 封装（storage / fetch / locale / 连通性快照）
-│                          # 第 3 节：PDF 浮出按钮（manifest 里声明的 content script，非 PDF 页面立即返回）
-├── background.js          # 右键菜单（含 PDF/GitHub 下载子菜单）、自动配对、采集管线、双队列投递、告警、角标、通知
+├── content-selection.js    # 划词监听（不注入任何元素或样式），把选中文本送进草稿队列
+├── pdf-float.js            # PDF 页面角落浮出按钮（manifest 里声明的 content script，非 PDF 页面立即返回）
+├── background.js          # 四个平级右键菜单、自动配对、采集管线、双队列投递、告警、角标、通知
 ├── popup/                 # 200px 工具栏弹窗：侧边栏、采集与按需展开的选项
 ├── sidepanel/             # 完整 Trainer 对话客户端：会话/流式/历史/学习条/练习卡/进度
 └── icons/                 # 手绘 SVG 源 + 由 PyMuPDF 渲染的 16/32/48/128 PNG
@@ -154,4 +169,4 @@ browser-extension/
 
 **侧栏完成练习**：练习卡里的作答不是一句闲聊，而是走完整训练链路——`/browser/chat/training/attempt/start` 起一次 attempt，`attempt/update` 记下学习者写的内容，`attempt/evidence` 把证据绑定到这段作答（浏览器端没有 runner 与 verifier，证据的信任级别由服务端判定为 `self_reported`，不会推进可执行能力），最后 `training/practice-return` 关闭这次练习。任一步失败时面板如实提示「这次练习没有被记录」，不出现进度收据、也不会把它说成已完成。记录成功后，对话流里出现一张进度收据，列出已有证据的能力维度，成长明细仍在学习浮层里。
 
-纯逻辑可用 `node --test extension/tests/browserCaptureShared.test.js` 直接测试（`shared.js` 不依赖 chrome，可在 Node 里 `require`）。同一套测试还静态守卫：8 语言 copy 键齐全性与前缀匹配、下载字段与目标路径校验、弹窗无配对 UI、`data-copy` 键完整性、图标 PNG 与 manifest 引用一致、打包白名单覆盖 manifest 引用的每个文件。
+纯逻辑可用 `node --test extension/tests/restoredBrowserCaptureShared.test.js` 直接测试（`shared.js` 不依赖 chrome，可在 Node 里 `require`）。同一套测试还静态守卫：8 语言 copy 键齐全性与前缀匹配、下载字段与目标路径校验、弹窗无配对 UI、`data-copy` 键完整性、图标 PNG 与 manifest 引用一致、打包白名单覆盖 manifest 引用的每个文件。

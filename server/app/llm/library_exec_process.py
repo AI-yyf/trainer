@@ -66,8 +66,11 @@ def protected_library_relpath_reason(
     return None
 
 
-def protected_library_read_deny_reason(raw_path: str | None) -> str | None:
-    """Return a rejection reason if a library-relative path targets private runtime storage."""
+def sidecar_runtime_relpath_reason(raw_path: str | None) -> str | None:
+    """Return why a relative path targets reserved sidecar runtime storage, lexically.
+
+    Usable by hosts that cannot resolve a path (snapshot-only project reads).
+    """
     normalized = str(raw_path or "").strip().replace("\\", "/")
     if not normalized:
         return None
@@ -83,6 +86,22 @@ def protected_library_read_deny_reason(raw_path: str | None) -> str | None:
     return None
 
 
+def protected_library_read_deny_reason(raw_path: str | None, *, root: Path | None = None) -> str | None:
+    """Return a rejection reason if a library-relative path targets private runtime storage.
+
+    ``root`` adds the active sidecar state check: a cookie vault or data dir that reached
+    ``<LibraryRoot>`` through an env override or a custom data folder stays denied even when it
+    does not carry the reserved ``.trainer/runtime`` name.
+    """
+    normalized = str(raw_path or "").strip().replace("\\", "/")
+    lexical_reason = sidecar_runtime_relpath_reason(normalized)
+    if lexical_reason is not None:
+        return lexical_reason
+    if root is not None:
+        return sidecar_secret_read_deny_reason(root / normalized, access_root=root)
+    return None
+
+
 def infer_trash_restore_relative_path(raw_trash_path: str | None) -> str | None:
     """Infer the library-relative restore destination encoded by ``trash/<bucket>/<orig>``."""
     normalized = str(raw_trash_path or "").strip().replace("\\", "/")
@@ -92,6 +111,114 @@ def infer_trash_restore_relative_path(raw_trash_path: str | None) -> str | None:
     if len(parts) >= 3 and parts[0].casefold() in {"trash", ".trash", ".trainer-trash"}:
         return "/".join(parts[2:])
     return None
+
+
+def _resolved_or_raw(raw: Path) -> Path:
+    """Resolve a path without failing when it does not exist yet."""
+    try:
+        return raw.expanduser().resolve(strict=False)
+    except (OSError, RuntimeError, ValueError):
+        return raw
+
+
+def sidecar_secret_deny_paths() -> tuple[list[Path], list[Path]]:
+    """Return ``(data_dir_roots, vault_files)`` that ``library_exec`` must never expose.
+
+    Sidecar runtime state — the SQLite database, personal memory and the browser cookie
+    vault — is never library content, so the exec sandbox keeps it unreadable wherever the
+    data dir was configured, including inside ``<LibraryRoot>``. The kernel profile is the
+    boundary here; the static command validator is only defense-in-depth.
+    """
+    from ..resources.browser_cookies import (
+        active_cookie_vault_data_dir,
+        active_cookie_vault_path,
+    )
+
+    data_dir = active_cookie_vault_data_dir()
+    roots = [_resolved_or_raw(Path(data_dir))] if data_dir is not None else []
+    return roots, [_resolved_or_raw(Path(active_cookie_vault_path()))]
+
+
+def _is_within(candidate: Path, root: Path) -> bool:
+    try:
+        candidate.relative_to(root)
+        return True
+    except ValueError:
+        return False
+
+
+def bwrap_secret_deny_args(library_root: Path) -> list[str]:
+    """bwrap mounts that keep sidecar runtime state out of the exec namespace.
+
+    A data dir inside ``<LibraryRoot>`` is shadowed by an empty tmpfs, which also hides the
+    vault under it; a vault that reaches the library some other way (an env override) is
+    shadowed by ``/dev/null`` so it reads as empty. A data dir that *is* ``<LibraryRoot>`` is
+    shadowed whole too: nothing under it can be read, which fails closed instead of exposing
+    the SQLite database to the sandbox.
+    """
+    roots, files = sidecar_secret_deny_paths()
+    args: list[str] = []
+    hidden: list[Path] = []
+    for root in roots:
+        if _is_within(root, library_root) and root.exists():
+            hidden.append(root)
+            args.extend(["--tmpfs", str(root)])
+    for vault in files:
+        if not _is_within(vault, library_root) or not vault.exists():
+            continue
+        if any(_is_within(vault, hidden_root) for hidden_root in hidden):
+            continue
+        args.extend(["--ro-bind", "/dev/null", str(vault)])
+    return args
+
+
+_SIDECAR_VAULT_DENY_REASON = "The browser cookie vault is protected sidecar state and cannot be read or listed."
+_SIDECAR_DATA_DIR_DENY_REASON = "Sidecar runtime state (data directory) is protected and cannot be read or listed."
+
+
+def _sidecar_deny_reason(
+    candidate: Path,
+    access_root: Path | None,
+    state: tuple[list[Path], list[Path]],
+) -> str | None:
+    roots, files = state
+    # The raw form catches a candidate that only *looks* inside the data dir; the resolved form
+    # catches one that reaches it through a symlinked ancestor (``/var`` -> ``/private/var``).
+    forms = [candidate, _resolved_or_raw(candidate)]
+    for vault in files:
+        if any(form == vault for form in forms):
+            return _SIDECAR_VAULT_DENY_REASON
+    for root in roots:
+        if access_root is not None and access_root != root and _is_within(access_root, root):
+            continue
+        if any(_is_within(form, root) for form in forms):
+            return _SIDECAR_DATA_DIR_DENY_REASON
+    return None
+
+
+def sidecar_secret_read_deny_reason(candidate: Path, *, access_root: Path | None = None) -> str | None:
+    """Return why an absolute path is sidecar runtime state that host read tools must not expose.
+
+    ``access_root`` is the root the caller is scoped to (``<ProjectRoot>`` or ``<LibraryRoot>``).
+    A data dir that *strictly contains* ``access_root`` is the sidecar's own home — the default
+    library lives at ``<data_dir>/sandboxes/<workspace>`` — so containment is skipped there. A
+    data dir that *is* ``access_root`` is not skipped: "read the root but not the data dir" is
+    unsatisfiable then, and denying it whole is the honest answer. The cookie vault is denied
+    unconditionally.
+    """
+    resolved_access_root = _resolved_or_raw(access_root) if access_root is not None else None
+    return _sidecar_deny_reason(candidate, resolved_access_root, sidecar_secret_deny_paths())
+
+
+def sidecar_secret_read_deny_predicate(access_root: Path | None) -> Callable[[Path], str | None]:
+    """Same rule as :func:`sidecar_secret_read_deny_reason`, with the deny state resolved once."""
+    state = sidecar_secret_deny_paths()
+    resolved_access_root = _resolved_or_raw(access_root) if access_root is not None else None
+
+    def _reason(candidate: Path) -> str | None:
+        return _sidecar_deny_reason(candidate, resolved_access_root, state)
+
+    return _reason
 
 
 def validate_library_target_path(
@@ -156,6 +283,10 @@ def validate_library_target_path(
         resolved_reason = protected_library_relpath_reason(resolved_rel, allow_trash=allow_trash)
         if resolved_reason is not None:
             return None, "protected_path", resolved_reason
+
+    active_reason = sidecar_secret_read_deny_reason(resolved_target, access_root=resolved_root)
+    if active_reason is not None:
+        return None, "protected_library_path" if mode == "read" else "protected_path", active_reason
 
     return resolved_target, None, None
 

@@ -153,16 +153,6 @@ LearningSignalOutcome = Literal[
 ]
 
 
-UserFeedbackKind = Literal[
-    "too_hard",
-    "too_simple",
-    "misunderstood",
-    "resource_incorrect",
-    "plan_mismatch",
-    "card_unrealistic",
-]
-
-
 TeachingAssetKind = Literal[
     "concept_card",
     "implementation_pattern",
@@ -1183,12 +1173,3 @@ class LibraryAssetUpsertRequest(BaseModel):
     approved: bool = False
 
 
-class LibraryAssetLinkRequest(BaseModel):
-    model_config = ConfigDict(populate_by_name=True, extra="ignore")
-
-    context_id: str = Field(alias="contextId")
-    project_id: str | None = Field(default=None, alias="projectId")
-    relation: AssetLinkRelation = "available_to"
-    source_ref: str = Field(default="", alias="sourceRef")
-    payload: dict[str, Any] = Field(default_factory=dict)
-    approved: bool = False

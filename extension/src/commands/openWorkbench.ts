@@ -4,6 +4,8 @@ import type { CommandContext } from '../core/commandContext';
 import { COMMAND_IDS } from '../core/constants';
 import { normalizeWorkbenchPanelView } from '../core/workbenchPanel';
 import type { CommandExecutionResult } from '../core/types';
+import { resolveHostCommandLanguage } from './hostCommandCopy';
+import { trainingHostCopy } from './trainingHostCopy';
 
 export async function openWorkbenchCommand(context: CommandContext): Promise<CommandExecutionResult> {
   await context.workbench.show();
@@ -16,16 +18,19 @@ export async function openWorkbenchCommand(context: CommandContext): Promise<Com
       // dead state with no explanation. Say it once, with a way to recover.
       const detail = error instanceof Error ? error.message : String(error);
       context.outputChannel.appendLine(`[sidecar] startup failed: ${detail}`);
+      const lang = resolveHostCommandLanguage(context);
+      const retryLabel = trainingHostCopy(lang, 'sidecarStartRetry');
+      const showLogLabel = trainingHostCopy(lang, 'sidecarStartShowLog');
       void vscode.window
         ?.showWarningMessage?.(
-          'Trainer could not start its local engine, so coaching replies will not arrive yet.',
-          'Retry',
-          'Show Log',
+          trainingHostCopy(lang, 'sidecarStartFailed'),
+          retryLabel,
+          showLogLabel,
         )
         .then((choice) => {
-          if (choice === 'Retry') {
+          if (choice === retryLabel) {
             void vscode.commands.executeCommand(COMMAND_IDS.restartSidecar);
-          } else if (choice === 'Show Log') {
+          } else if (choice === showLogLabel) {
             context.outputChannel.show(true);
           }
         });
@@ -35,7 +40,7 @@ export async function openWorkbenchCommand(context: CommandContext): Promise<Com
   await context.workbench.syncState();
   return {
     ok: true,
-    message: 'Trainer coach sidebar opened.',
+    message: trainingHostCopy(resolveHostCommandLanguage(context), 'coachSidebarOpened'),
   };
 }
 
@@ -45,15 +50,16 @@ export async function openViewInEditorCommand(
 ): Promise<CommandExecutionResult> {
   const rawView = payload && typeof payload === 'object' ? (payload as { view?: unknown }).view : undefined;
   const view = normalizeWorkbenchPanelView(rawView) ?? 'coach';
+  const lang = resolveHostCommandLanguage(context);
   if (!context.workbench.openInEditor) {
     return {
       ok: false,
-      message: 'Trainer cannot open an editor panel in this host.',
+      message: trainingHostCopy(lang, 'cannotOpenEditorPanel'),
     };
   }
   await context.workbench.openInEditor(view);
   return {
     ok: true,
-    message: 'Trainer opened the view full width in an editor tab.',
+    message: trainingHostCopy(lang, 'viewOpenedFullWidth'),
   };
 }

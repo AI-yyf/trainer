@@ -61,13 +61,6 @@ class TrainingPhase(Enum):
     RETURN = "return"
 
 
-class HandoffTarget(Enum):
-    PROJECT_PLAN = "project_plan"
-    PROJECT_EVIDENCE = "project_evidence"
-    LEARNER_NOTES = "learner_notes"
-    PLAN_UPDATE = "plan_update"
-
-
 @dataclass
 class TrainingHandoffContent:
     """Structured, evidence-first content generated from a training card attempt."""

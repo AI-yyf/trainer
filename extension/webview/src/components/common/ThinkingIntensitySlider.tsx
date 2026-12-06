@@ -157,6 +157,11 @@ export function ThinkingIntensitySlider({
               data-thinking-preset={preset}
               data-budget-hint={stopBudget}
               aria-pressed={isActive}
+              // The range input above is this setting's control: it takes the
+              // arrow keys, carries the value text and is one tab stop. These
+              // stops are the same six choices laid out for the pointer, and
+              // leaving them in the tab order turned one setting into seven.
+              tabIndex={-1}
               disabled={disabled}
               title={stopBudget ? `${stopLabel} (${stopBudget})` : stopLabel}
               onClick={() => {

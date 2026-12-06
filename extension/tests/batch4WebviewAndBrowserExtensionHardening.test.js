@@ -1512,3 +1512,45 @@ test('Popup disconnectAndRepair uses inline two-click confirmation and zero wind
   assert.equal(captureResult.textContent, TrainerCapture.COPY.en.pairRevokeDone);
   scheduledIntervals.clear();
 });
+
+test('a popup click opens its own window immediately while the tab query is pending', async () => {
+  const dir = path.join(repoRoot, 'browser-extension/popup');
+  const { document } = parseHTML(fs.readFileSync(path.join(dir, 'popup.html'), 'utf8'));
+  const button = document.getElementById('open-trainer');
+  const opened = [];
+  const messages = [];
+  let closed = 0;
+  let rejectOpen = false;
+  let resolveTab;
+  const tabQuery = new Promise(resolve => { resolveTab = resolve; });
+  const sandbox = {
+    document, self: { TrainerCapture },
+    window: { close: () => { closed++; }, setInterval() {} },
+    console: { warn() {} },
+    chrome: {
+      windows: { WINDOW_ID_CURRENT: -2 },
+      tabs: { query: () => tabQuery },
+      sidePanel: { open(options) {
+        opened.push({ ...options });
+        return rejectOpen ? Promise.reject(new Error('cannot open')) : Promise.resolve();
+      } },
+      runtime: { sendMessage(message, done) { messages.push(message); done({ ok: true }); } },
+    },
+  };
+  vm.runInNewContext(fs.readFileSync(path.join(dir, 'popup.js'), 'utf8'), sandbox);
+  document.dispatchEvent(new document.defaultView.Event('DOMContentLoaded'));
+  button.click();
+  assert.deepEqual(opened, [{ windowId: -2 }]);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(closed, 1);
+  assert.ok(messages.some(message => message.alreadyOpened === true));
+  resolveTab([{ id: 81, url: 'chrome://settings/', title: 'Settings' }]);
+  await new Promise(resolve => setImmediate(resolve));
+  rejectOpen = true;
+  button.click();
+  assert.deepEqual(opened.at(-1), { tabId: 81 });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(closed, 1);
+  assert.ok(document.getElementById('capture-result').textContent);
+  assert.equal(messages.filter(message => message.type === 'trainer:open-ask-panel').length, 1);
+});

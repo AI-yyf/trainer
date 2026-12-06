@@ -522,9 +522,12 @@ class EvaluationPipeline:
             return CheckStatus.FAILED
         if any(check.status == CheckStatus.ERROR for check in checks):
             return CheckStatus.ERROR
-        if any(
-            check.status == CheckStatus.FAILED for check in checks if check.name != "hypothesis"
-        ):
+        # Every failing check counts, `hypothesis` included. This used to exempt that one
+        # name, which would have turned the first real property-test hook into a report
+        # with `passed: true` sitting next to a `failed` dynamic check. The default hook
+        # always returns SKIPPED, so nothing changes for the shipped configuration; what
+        # changes is that a future hook cannot silently downgrade a real failure.
+        if any(check.status == CheckStatus.FAILED for check in checks):
             return CheckStatus.FAILED
         return CheckStatus.PASSED
 

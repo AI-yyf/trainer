@@ -643,7 +643,7 @@ export function normalizeSandboxState(value: unknown): Record<string, unknown> {
   const preview = extractSandboxStatePreview(value);
   return {
     ...record,
-    rootPath: asString(record.rootPath) ?? asString(record.root_path) ?? asString(record.rootPath),
+    rootPath: asString(record.rootPath) ?? asString(record.root_path),
     sandboxRootPath:
       asString(record.sandboxRootPath) ?? asString(record.sandbox_root_path) ?? undefined,
     workspaceRootPath:

@@ -1,5 +1,6 @@
-import { memo,useEffect,useRef,useState,type ReactNode } from "react";
+import { memo,useCallback,useEffect,useId,useRef,useState,type ReactNode } from "react";
 import { resolveCopy } from "../../lib/i18n/copy";
+import { resolveMenuKey } from "../../lib/menuKeys";
 import { viewLabels } from "../../lib/viewLabels";
 
 import { TrainerIconBase } from "../icons/TrainerIconBase";
@@ -12,6 +13,14 @@ function ActionGlyph({ glyphs }: { glyphs: ReactNode }) {
       {glyphs}
     </TrainerIconBase>
   );
+}
+
+/** The rows a menu can move focus to: its menuitems that are not disabled. */
+function menuItemButtons(root: HTMLElement | null): HTMLButtonElement[] {
+  if (!root) {
+    return [];
+  }
+  return Array.from(root.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not(:disabled)'));
 }
 
 const GLYPH_COPY = (
@@ -281,8 +290,13 @@ function supportDetailLines(
   return lines;
 }
 
-function compactTimestamp(value: string): string {
-  return value.trim();
+function compactTimestamp(value: string, language: ComposerLanguage): string {
+  const text = value.trim();
+  if (!/^\d{4}-\d{2}-\d{2}T/.test(text)) return text;
+  const date = new Date(text);
+  return Number.isFinite(date.getTime())
+    ? date.toLocaleTimeString(language, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" })
+    : text;
 }
 
 const HIDDEN_ASSISTANT_PART_TYPES = new Set([
@@ -621,41 +635,36 @@ const LiveStreamingHeadNote = memo(function LiveStreamingHeadNote({
   );
 });
 
-const LiveStreamingBody = memo(function LiveStreamingBody({
+const ReplyBody = memo(function ReplyBody({
+  live,
+  streaming,
   language,
   explicitBody,
   explicitChildren,
   explicitHeadNote,
 }: {
+  live: boolean;
+  streaming: boolean;
   language: ComposerLanguage;
   explicitBody: string;
   explicitChildren?: ReactNode;
   explicitHeadNote?: ReactNode;
 }) {
-  const { streamedContent, streamedReasoning, streamMessageId, agentActivity, liveStageKind } =
-    useWorkbenchState(
-      useShallow((state) => ({
-        streamedContent: state.streaming.streamedContent,
-        streamedReasoning: state.streaming.streamedReasoning,
-        streamMessageId: state.streaming.streamMessageId,
-        agentActivity: state.streaming.agentActivity,
-        liveStageKind: state.streaming.liveStageKind,
-      })),
-    );
-  const body = explicitBody.trim()
-    ? explicitBody
-    : streamMessageId?.startsWith("training_")
-      ? ""
-      : streamedContent || "";
-  if (body.trim().length > 0) {
+  const liveState = useWorkbenchState((state) => live ? state.streaming : undefined);
+  const body = liveState && !explicitBody.trim()
+    ? liveState.streamMessageId?.startsWith("training_") ? "" : liveState.streamedContent
+    : explicitBody;
+  if (body.trim()) {
     return (
       <>
-        <MessageRichContent body={body} language={language} streaming />
-        {explicitChildren}
-        <span className="coach-cursor" aria-hidden="true" />
+        <MessageRichContent body={body} language={language} streaming={streaming} />
+        {live && explicitChildren}
+        {live && <span className="coach-cursor" aria-hidden="true" />}
       </>
     );
   }
+  if (!liveState) return null;
+  const { streamedReasoning, streamMessageId, agentActivity, liveStageKind } = liveState;
   if (explicitChildren) {
     return <>{explicitChildren}</>;
   }
@@ -742,7 +751,7 @@ function CoachMessageBubbleImpl({
   const attachmentCount = message.attachments?.length ?? 0;
   const artifactCount = message.artifacts?.length ?? 0;
   const showAuthor = message.role !== "assistant" && message.author.trim() !== resolvedRoleLabel.trim();
-  const timestamp = compactTimestamp(message.timestamp);
+  const timestamp = compactTimestamp(message.timestamp, language);
   const showTimestampInline = !streaming && message.role !== "assistant" && timestamp.length > 0;
   const supportDetails = supportDetailLines(message, language, resources);
   const hasSupportDetails =
@@ -775,10 +784,22 @@ function CoachMessageBubbleImpl({
   const artifactOwnsConfirmation = confirmationOwner === "artifact";
   const [nextActionRevealed, setNextActionRevealed] = useState(false);
   const [trailOpen, setTrailOpen] = useState(false);
+  const trailRegionId = useId();
+  const moreMenuId = useId();
   const [memoryPillDismissed, setMemoryPillDismissed] = useState(false);
   const [isEditingInline, setIsEditingInline] = useState(false);
   const [editDraft, setEditDraft] = useState(message.body);
   const editTextareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const editButtonRef = useRef<HTMLButtonElement | null>(null);
+  // Leaving the editor unmounts the textarea and the toolbar it lives in, so
+  // focus has to be handed back to the control that opened it — otherwise it
+  // falls to the document body and a screen reader starts over at the top.
+  const closeInlineEdit = useCallback((restoreFocus: boolean) => {
+    setIsEditingInline(false);
+    if (restoreFocus) {
+      window.requestAnimationFrame(() => editButtonRef.current?.focus());
+    }
+  }, []);
   const inlineEditCopy = INLINE_EDIT_COPY[language] ?? INLINE_EDIT_COPY["en-US"];
   useEffect(() => {
     setIsEditingInline(false);
@@ -802,18 +823,29 @@ function CoachMessageBubbleImpl({
   const [moreOpen, setMoreOpen] = useState(false);
   const [morePlacement, setMorePlacement] = useState<"below" | "above">("below");
   const moreMenuRef = useRef<HTMLDivElement | null>(null);
+  const moreTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const closeMoreMenu = useCallback((restoreFocus: boolean) => {
+    setMoreOpen(false);
+    if (restoreFocus) {
+      moreTriggerRef.current?.focus();
+    }
+  }, []);
   useEffect(() => {
     if (!moreOpen) {
       return undefined;
     }
+    // Opening a menu moves focus onto its first row: the menu is one tab stop,
+    // and the arrow keys walk it from there.
+    menuItemButtons(moreMenuRef.current)[0]?.focus();
     const handlePointerDown = (event: PointerEvent) => {
       if (moreMenuRef.current && !moreMenuRef.current.contains(event.target as Node)) {
+        // A click outside is heading somewhere of its own; it keeps the focus.
         setMoreOpen(false);
       }
     };
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
-        setMoreOpen(false);
+        closeMoreMenu(true);
       }
     };
     document.addEventListener("pointerdown", handlePointerDown);
@@ -822,7 +854,7 @@ function CoachMessageBubbleImpl({
       document.removeEventListener("pointerdown", handlePointerDown);
       document.removeEventListener("keydown", handleKeyDown);
     };
-  }, [moreOpen]);
+  }, [closeMoreMenu, moreOpen]);
   const moreLabel = MORE_ACTIONS_TEXT[language] ?? MORE_ACTIONS_TEXT["en-US"];
   const primaryNextAction = primaryArtifact && onArtifactOpen && !streaming && isLatestAssistant ? (
     <CoachArtifactBlock
@@ -970,15 +1002,15 @@ function CoachMessageBubbleImpl({
                     onKeyDown={(event) => {
                       if (event.key === "Escape") {
                         event.preventDefault();
-                        setIsEditingInline(false);
                         setEditDraft(message.body);
+                        closeInlineEdit(true);
                         return;
                       }
                       if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
                         event.preventDefault();
                         const nextText = editDraft.trim();
                         if (nextText) {
-                          setIsEditingInline(false);
+                          closeInlineEdit(true);
                           onEditSubmit?.(message, nextText);
                         }
                       }
@@ -990,8 +1022,8 @@ function CoachMessageBubbleImpl({
                       className="message-bubble__edit-btn message-bubble__edit-btn--cancel"
                       data-testid="message-edit-cancel"
                       onClick={() => {
-                        setIsEditingInline(false);
                         setEditDraft(message.body);
+                        closeInlineEdit(true);
                       }}
                     >
                       {inlineEditCopy.cancel}
@@ -1006,7 +1038,7 @@ function CoachMessageBubbleImpl({
                         if (!nextText) {
                           return;
                         }
-                        setIsEditingInline(false);
+                        closeInlineEdit(true);
                         onEditSubmit?.(message, nextText);
                       }}
                     >
@@ -1050,6 +1082,7 @@ function CoachMessageBubbleImpl({
                       className="message-bubble__icon-action"
                       data-message-quick-action="edit"
                       data-testid="message-edit-action"
+                      ref={editButtonRef}
                       data-action-label={toolLabels.edit}
                       aria-label={toolLabels.edit}
                       onClick={() => {
@@ -1110,6 +1143,7 @@ function CoachMessageBubbleImpl({
               className="coach-work-trail__summary"
               data-testid="coach-work-trail-summary"
               aria-expanded={trailOpen}
+              aria-controls={trailRegionId}
               onClick={() => setTrailOpen((open) => !open)}
             >
               <span>{toolTrailSummary(toolTrailActivities, language, message.durationMs)}</span>
@@ -1128,7 +1162,7 @@ function CoachMessageBubbleImpl({
                 <path d="M4.5 2.75 7.75 6 4.5 9.25" />
               </svg>
             </button>
-            <div className="coach-work-trail__collapse" aria-hidden={!trailOpen}>
+            <div className="coach-work-trail__collapse" id={trailRegionId} aria-hidden={!trailOpen}>
               <div className="coach-work-trail__collapse-inner">
                 <ul className="coach-work-trail__rows">
                   {toolTrailActivities.map((activity, index) => {
@@ -1206,22 +1240,16 @@ function CoachMessageBubbleImpl({
         {hasImagePreviews ? (
           <MessageImageGallery previews={message.imagePreviews} language={language} />
         ) : null}
-        {liveStreamFromStore && streaming && message.role === "assistant" ? (
-          <LiveStreamingBody
-            language={language}
-            explicitBody={visibleBody}
-            explicitChildren={children}
-            explicitHeadNote={headNote}
-          />
-        ) : (
+        <ReplyBody
+          live={liveStreamFromStore && streaming && message.role === "assistant"}
+          streaming={streaming}
+          language={language}
+          explicitBody={visibleBody}
+          explicitChildren={children}
+          explicitHeadNote={headNote}
+        />
+        {!(liveStreamFromStore && streaming && message.role === "assistant") && (
           <>
-            {hasBody ? (
-              <MessageRichContent
-                body={visibleBody}
-                language={language}
-                streaming={streaming}
-              />
-            ) : null}
             {hasParts ? (
               <CoachMessageParts
                 parts={visibleParts ?? []}
@@ -1382,7 +1410,9 @@ function CoachMessageBubbleImpl({
                   aria-label={moreLabel}
                   aria-haspopup="menu"
                   aria-expanded={moreOpen}
+                  aria-controls={moreOpen ? moreMenuId : undefined}
                   disabled={Boolean(pendingAssistantAction)}
+                  ref={moreTriggerRef}
                   onClick={(event) => {
                     const rect = event.currentTarget.getBoundingClientRect();
                     const viewportHeight =
@@ -1396,17 +1426,34 @@ function CoachMessageBubbleImpl({
                 {moreOpen ? (
                   <div
                     className="message-bubble__more-menu"
+                    id={moreMenuId}
                     data-menu-placement={morePlacement}
                     role="menu"
                     aria-label={moreLabel}
+                    onKeyDown={(event) => {
+                      const items = menuItemButtons(event.currentTarget);
+                      const currentIndex = items.findIndex((item) => item === document.activeElement);
+                      const action = resolveMenuKey(event.key, currentIndex, items.length);
+                      if (action.kind === "ignore") {
+                        return;
+                      }
+                      event.preventDefault();
+                      if (action.kind === "dismiss") {
+                        closeMoreMenu(true);
+                        return;
+                      }
+                      items[action.index]?.focus();
+                    }}
                   >
                     <button
                       type="button"
                       role="menuitem"
+                      // The menu is one tab stop: the arrow keys walk its rows.
+                      tabIndex={-1}
                       className="message-bubble__more-item"
                       data-message-quick-action="training-card"
                       disabled={Boolean(pendingAssistantAction)}
-                      onClick={() => { setMoreOpen(false); onMessageAction?.("training-card", message); }}
+                      onClick={() => { closeMoreMenu(true); onMessageAction?.("training-card", message); }}
                     >
                       <ActionGlyph glyphs={GLYPH_CARD} />
                       <span>{messageActionLabels["training-card"]}</span>
@@ -1414,10 +1461,12 @@ function CoachMessageBubbleImpl({
                     <button
                       type="button"
                       role="menuitem"
+                      // The menu is one tab stop: the arrow keys walk its rows.
+                      tabIndex={-1}
                       className="message-bubble__more-item"
                       data-message-quick-action="flash-card"
                       disabled={Boolean(pendingAssistantAction)}
-                      onClick={() => { setMoreOpen(false); onMessageAction?.("flash-card", message); }}
+                      onClick={() => { closeMoreMenu(true); onMessageAction?.("flash-card", message); }}
                     >
                       <ActionGlyph glyphs={GLYPH_FLASH} />
                       <span>{messageActionLabels["flash-card"]}</span>
@@ -1426,10 +1475,12 @@ function CoachMessageBubbleImpl({
                       <button
                         type="button"
                         role="menuitem"
+                        // The menu is one tab stop: the arrow keys walk its rows.
+                        tabIndex={-1}
                         className="message-bubble__more-item"
                         data-message-quick-action="set-goal"
                         disabled={Boolean(pendingAssistantAction)}
-                        onClick={() => { setMoreOpen(false); onMessageAction?.("set-goal", message); }}
+                        onClick={() => { closeMoreMenu(true); onMessageAction?.("set-goal", message); }}
                       >
                         <ActionGlyph glyphs={GLYPH_TARGET} />
                         <span>{messageActionLabels["set-goal"]}</span>
@@ -1438,10 +1489,12 @@ function CoachMessageBubbleImpl({
                     <button
                       type="button"
                       role="menuitem"
+                      // The menu is one tab stop: the arrow keys walk its rows.
+                      tabIndex={-1}
                       className="message-bubble__more-item"
                       data-message-quick-action="save-resource"
                       disabled={Boolean(pendingAssistantAction)}
-                      onClick={() => { setMoreOpen(false); onMessageAction?.("save-resource", message); }}
+                      onClick={() => { closeMoreMenu(true); onMessageAction?.("save-resource", message); }}
                     >
                       <ActionGlyph glyphs={GLYPH_LIBRARY} />
                       <span>{messageActionLabels["save-resource"]}</span>
@@ -1450,10 +1503,12 @@ function CoachMessageBubbleImpl({
                       <button
                         type="button"
                         role="menuitem"
+                        // The menu is one tab stop: the arrow keys walk its rows.
+                        tabIndex={-1}
                         className="message-bubble__more-item"
                         data-message-quick-action="save-research-brief"
                         disabled={Boolean(pendingAssistantAction)}
-                        onClick={() => { setMoreOpen(false); onMessageAction?.("save-research-brief", message); }}
+                        onClick={() => { closeMoreMenu(true); onMessageAction?.("save-research-brief", message); }}
                       >
                         <ActionGlyph glyphs={GLYPH_BRIEF} />
                         <span>{messageActionLabels["save-research-brief"]}</span>
@@ -1462,10 +1517,12 @@ function CoachMessageBubbleImpl({
                     <button
                       type="button"
                       role="menuitem"
+                      // The menu is one tab stop: the arrow keys walk its rows.
+                      tabIndex={-1}
                       className="message-bubble__more-item"
                       data-message-quick-action="share"
                       disabled={Boolean(pendingAssistantAction)}
-                      onClick={() => { setMoreOpen(false); onMessageAction?.("share", message); }}
+                      onClick={() => { closeMoreMenu(true); onMessageAction?.("share", message); }}
                     >
                       <ActionGlyph glyphs={GLYPH_SHARE} />
                       <span>{messageActionLabels.share}</span>
@@ -1473,10 +1530,12 @@ function CoachMessageBubbleImpl({
                     <button
                       type="button"
                       role="menuitem"
+                      // The menu is one tab stop: the arrow keys walk its rows.
+                      tabIndex={-1}
                       className="message-bubble__more-item"
                       data-message-quick-action="export-markdown"
                       disabled={Boolean(pendingAssistantAction)}
-                      onClick={() => { setMoreOpen(false); onMessageAction?.("export-markdown", message); }}
+                      onClick={() => { closeMoreMenu(true); onMessageAction?.("export-markdown", message); }}
                     >
                       <ActionGlyph glyphs={GLYPH_EXPORT_MD} />
                       <span>{messageActionLabels["export-markdown"]}</span>
@@ -1484,10 +1543,12 @@ function CoachMessageBubbleImpl({
                     <button
                       type="button"
                       role="menuitem"
+                      // The menu is one tab stop: the arrow keys walk its rows.
+                      tabIndex={-1}
                       className="message-bubble__more-item"
                       data-message-quick-action="export-pdf"
                       disabled={Boolean(pendingAssistantAction)}
-                      onClick={() => { setMoreOpen(false); onMessageAction?.("export-pdf", message); }}
+                      onClick={() => { closeMoreMenu(true); onMessageAction?.("export-pdf", message); }}
                     >
                       <ActionGlyph glyphs={GLYPH_EXPORT_PDF} />
                       <span>{messageActionLabels["export-pdf"]}</span>
@@ -1496,10 +1557,12 @@ function CoachMessageBubbleImpl({
                       <button
                         type="button"
                         role="menuitem"
+                        // The menu is one tab stop: the arrow keys walk its rows.
+                        tabIndex={-1}
                         className="message-bubble__more-item"
                         data-message-quick-action="next-action"
                         aria-pressed={nextActionRevealed}
-                        onClick={() => { setMoreOpen(false); setNextActionRevealed((value) => !value); }}
+                        onClick={() => { closeMoreMenu(true); setNextActionRevealed((value) => !value); }}
                       >
                         <ActionGlyph glyphs={GLYPH_NEXT} />
                         <span>{artifactBlockCopy(language, "下一步")}</span>

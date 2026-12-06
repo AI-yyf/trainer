@@ -3,9 +3,10 @@ import * as vscode from 'vscode';
 import { sanitizeErrorSurfaceText } from '../../../shared/src/errorSurfaceSanitizer';
 import type { CommandRegistry } from './commandRegistry';
 import { COMMAND_IDS, WORKBENCH_VIEW_TYPE } from './constants';
-import type { TrainerHostState, TrainerWebviewMessage } from './types';
+import type { CoachSessionSummary, HostMessage, TrainerHostState, TrainerWebviewMessage } from './types';
 import { buildWorkbenchHtml } from './webviewContent';
 import { resolveWebviewCommand } from './webviewCommandRouting';
+import type { CompanionInstallState } from '../../../shared/src/companionInstallState';
 import { WebviewStateTransport } from './webviewStateTransport';
 import { toBootstrapPayload } from './workbenchData';
 import {
@@ -14,6 +15,7 @@ import {
   trainingPersistenceRequest,
 } from './webviewBridge';
 import { getRuntimeWorkspaceContext } from '../commands/workspaceContext';
+import { hostCommandCopy, resolveHostCommandLanguage } from '../commands/hostCommandCopy';
 
 /** The six internal routes can all surface in the editor panel. */
 const WORKBENCH_PANEL_VIEWS = [
@@ -64,7 +66,7 @@ export class WorkbenchEditorPanel implements vscode.Disposable {
     private readonly revealSidebar: () => Promise<void>,
   ) {
     this.stateTransport = new WebviewStateTransport({
-      send: async (message) => this.deliverStateMessage(message),
+      send: async (message) => this.deliverStateMessage(message as HostMessage),
       received: () => undefined,
       attempt: () => undefined,
       acknowledged: () => undefined,
@@ -208,7 +210,7 @@ export class WorkbenchEditorPanel implements vscode.Disposable {
    * panel is closed or its webview has not reported ready yet — the ready
    * handshake then replaces state with a full snapshot.
    */
-  async postHostMessage(message: unknown): Promise<boolean> {
+  async postHostMessage(message: HostMessage): Promise<boolean> {
     return this.postMessage(message);
   }
 
@@ -274,7 +276,7 @@ export class WorkbenchEditorPanel implements vscode.Disposable {
       const result = await this.commandRegistry.execute(command.commandId, command.payload);
       await this.syncState();
       if (command.commandId === COMMAND_IDS.remoteCompanionState) {
-        const data = (result.data ?? {}) as { state?: string; remoteName?: string };
+        const data = (result.data ?? {}) as { state?: CompanionInstallState; remoteName?: string };
         await this.postMessage({
           type: 'remoteCompanion/state',
           payload: {
@@ -307,8 +309,8 @@ export class WorkbenchEditorPanel implements vscode.Disposable {
           type: 'session/list',
           payload: {
             ok: result.ok,
-            sessions: result.ok && result.data ? (result.data as { sessions?: unknown[] }).sessions ?? [] : [],
-            ...(!result.ok ? { message: result.message ?? 'Trainer could not load sessions.' } : {}),
+            sessions: result.ok && result.data ? (result.data as { sessions?: CoachSessionSummary[] }).sessions ?? [] : [],
+            ...(!result.ok ? { message: result.message ?? hostCommandCopy(resolveHostCommandLanguage(), 'sessionsLoadFailed') } : {}),
           },
         });
       }
@@ -335,7 +337,7 @@ export class WorkbenchEditorPanel implements vscode.Disposable {
     }
   }
 
-  private async deliverStateMessage(message: unknown): Promise<boolean> {
+  private async deliverStateMessage(message: HostMessage): Promise<boolean> {
     const delivered = await this.postMessage(message);
     if (!delivered) {
       this.outputChannel.appendLine('[workbench-panel] state delivery returned false');
@@ -343,7 +345,7 @@ export class WorkbenchEditorPanel implements vscode.Disposable {
     return delivered;
   }
 
-  private async postMessage(message: unknown): Promise<boolean> {
+  private async postMessage(message: HostMessage): Promise<boolean> {
     const panel = this.panel;
     if (!panel || !this.ready) {
       return false;

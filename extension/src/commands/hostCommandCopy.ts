@@ -1,8 +1,23 @@
-import * as vscode from 'vscode';
-
 import { isComposerLanguage, type ComposerLanguage } from '../../../shared/src/types';
 import type { CommandContext } from '../core/commandContext';
 import { hostUiLanguage } from './providerHostCopy';
+
+/**
+ * The editor API, loaded lazily.
+ *
+ * This module is a pure copy table. Requiring `vscode` at load time made every
+ * command module that imports it unusable outside the editor, including the
+ * restored behavioural tests that load those modules directly.
+ */
+type VscodeApi = typeof import('vscode');
+
+function vscodeApi(): VscodeApi | undefined {
+  try {
+    return require('vscode') as VscodeApi;
+  } catch {
+    return undefined;
+  }
+}
 
 export const HOST_COMMAND_COPY = {
   // ---- Workspace admission & trust -----------------------------------------
@@ -3274,13 +3289,263 @@ export const HOST_COMMAND_COPY = {
     "ko-KR": "내보내기 완료: {name}",
     "pt-BR": "Exportado: {name}",
   },
+  // ---- Command registry, webview bridge and the API-key prompt -------------
+  // These surfaces used to carry English literals that the host-literal guard
+  // never saw, because the guard only scanned an eight-file allowlist.
+  "commandContextNotReady": {
+    "zh-CN": "Trainer 命令上下文尚未就绪。",
+    "en-US": "Trainer command context is not ready yet.",
+    "es-ES": "El contexto de comandos de Trainer aún no está listo.",
+    "fr-FR": "Le contexte de commande Trainer n’est pas encore prêt.",
+    "de-DE": "Der Trainer-Befehlskontext ist noch nicht bereit.",
+    "ja-JP": "Trainer のコマンドコンテキストはまだ準備できていません。",
+    "ko-KR": "Trainer 명령 컨텍스트가 아직 준비되지 않았습니다.",
+    "pt-BR": "O contexto de comandos do Trainer ainda não está pronto.",
+  },
+  "unknownCommand": {
+    "zh-CN": "未知的 Trainer 命令：{commandId}",
+    "en-US": "Unknown Trainer command: {commandId}",
+    "es-ES": "Comando de Trainer desconocido: {commandId}",
+    "fr-FR": "Commande Trainer inconnue : {commandId}",
+    "de-DE": "Unbekannter Trainer-Befehl: {commandId}",
+    "ja-JP": "不明な Trainer コマンド: {commandId}",
+    "ko-KR": "알 수 없는 Trainer 명령: {commandId}",
+    "pt-BR": "Comando do Trainer desconhecido: {commandId}",
+  },
+  "actionFailed": {
+    "zh-CN": "Trainer 无法完成这个操作。请重试。",
+    "en-US": "Trainer could not complete this action. Try again.",
+    "es-ES": "Trainer no pudo completar esta acción. Vuelve a intentarlo.",
+    "fr-FR": "Trainer n’a pas pu terminer cette action. Réessayez.",
+    "de-DE": "Trainer konnte diese Aktion nicht abschließen. Bitte versuche es erneut.",
+    "ja-JP": "Trainer はこの操作を完了できませんでした。もう一度お試しください。",
+    "ko-KR": "Trainer가 이 작업을 완료하지 못했습니다. 다시 시도하세요.",
+    "pt-BR": "O Trainer não conseguiu concluir esta ação. Tente novamente.",
+  },
+  "apiKeyTitle": {
+    "zh-CN": "Trainer API 密钥",
+    "en-US": "Trainer API key",
+    "es-ES": "Clave de API de Trainer",
+    "fr-FR": "Clé API Trainer",
+    "de-DE": "Trainer-API-Schlüssel",
+    "ja-JP": "Trainer API キー",
+    "ko-KR": "Trainer API 키",
+    "pt-BR": "Chave de API do Trainer",
+  },
+  "apiKeyPrompt": {
+    "zh-CN": "粘贴 provider API 密钥，将存入 VS Code SecretStorage。",
+    "en-US": "Paste the provider API key to store in VS Code SecretStorage.",
+    "es-ES": "Pega la clave de API del proveedor para guardarla en SecretStorage de VS Code.",
+    "fr-FR": "Collez la clé API du fournisseur pour l’enregistrer dans SecretStorage de VS Code.",
+    "de-DE": "Füge den Provider-API-Schlüssel ein, um ihn im VS Code SecretStorage zu speichern.",
+    "ja-JP": "プロバイダーの API キーを貼り付けると、VS Code SecretStorage に保存されます。",
+    "ko-KR": "공급자 API 키를 붙여넣으면 VS Code SecretStorage에 저장됩니다.",
+    "pt-BR": "Cole a chave de API do provedor para armazená-la no SecretStorage do VS Code.",
+  },
+  // ---- Skill drafts ---------------------------------------------------------
+  "skillDraftDescribeInSettings": {
+    "zh-CN": "在教学偏好中描述技能，即可生成草稿。",
+    "en-US": "Describe a skill in Coaching settings to draft it.",
+    "es-ES": "Describe una habilidad en los ajustes de coaching para redactarla.",
+    "fr-FR": "Décrivez une compétence dans les paramètres de coaching pour la rédiger.",
+    "de-DE": "Beschreiben Sie eine Fähigkeit in den Coaching-Einstellungen, um einen Entwurf zu erstellen.",
+    "ja-JP": "指導の設定でスキルを説明すると、下書きが作成されます。",
+    "ko-KR": "코칭 설정에서 스킬을 설명하면 초안이 만들어집니다.",
+    "pt-BR": "Descreva uma habilidade nas configurações de coaching para rascunhá-la.",
+  },
+  "skillDraftGenerateInSettings": {
+    "zh-CN": "请在设置的教学偏好中生成技能草稿。",
+    "en-US": "Generate a skill draft in Settings → Coaching.",
+    "es-ES": "Genera un borrador de habilidad en Configuración → Coaching.",
+    "fr-FR": "Générez un brouillon de compétence dans Paramètres → Coaching.",
+    "de-DE": "Erstellen Sie einen Skill-Entwurf unter Einstellungen → Coaching.",
+    "ja-JP": "設定 → 指導 でスキルの下書きを作成してください。",
+    "ko-KR": "설정 → 코칭에서 스킬 초안을 만드세요.",
+    "pt-BR": "Gere um rascunho de habilidade em Configurações → Coaching.",
+  },
+  "skillDraftReady": {
+    "zh-CN": "已生成技能草稿，修改后再添加。",
+    "en-US": "Skill drafted. Review it before adding.",
+    "es-ES": "Habilidad redactada. Revísala antes de añadirla.",
+    "fr-FR": "Compétence rédigée. Vérifiez-la avant de l’ajouter.",
+    "de-DE": "Skill entworfen. Prüfen Sie ihn, bevor Sie ihn hinzufügen.",
+    "ja-JP": "スキルの下書きを作成しました。追加する前に確認してください。",
+    "ko-KR": "스킬 초안을 만들었습니다. 추가하기 전에 확인하세요.",
+    "pt-BR": "Habilidade rascunhada. Revise-a antes de adicioná-la.",
+  },
+  "skillDraftFailed": {
+    "zh-CN": "技能生成失败，请重试，也可以直接填写下方的技能内容。",
+    "en-US": "Skill generation failed. Retry, or enter the skill below.",
+    "es-ES": "No se pudo generar la habilidad. Reinténtalo o escribe la habilidad abajo.",
+    "fr-FR": "La génération de la compétence a échoué. Réessayez ou saisissez la compétence ci-dessous.",
+    "de-DE": "Die Skill-Erstellung ist fehlgeschlagen. Wiederholen Sie den Vorgang oder geben Sie den Skill unten ein.",
+    "ja-JP": "スキルの生成に失敗しました。再試行するか、下にスキルを入力してください。",
+    "ko-KR": "스킬 생성에 실패했습니다. 다시 시도하거나 아래에 스킬을 입력하세요.",
+    "pt-BR": "Falha ao gerar a habilidade. Tente novamente ou digite a habilidade abaixo.",
+  },
+  // ---- Stage learning materials ---------------------------------------------
+  "stageMaterialPlanChanged": {
+    "zh-CN": "计划已切换。",
+    "en-US": "The plan has changed.",
+    "es-ES": "El plan ha cambiado.",
+    "fr-FR": "Le plan a changé.",
+    "de-DE": "Der Plan hat sich geändert.",
+    "ja-JP": "計画が変更されました。",
+    "ko-KR": "계획이 변경되었습니다.",
+    "pt-BR": "O plano mudou.",
+  },
+  "stageMaterialTemplatesOnly": {
+    "zh-CN": "模型未完成生成，已提供阶段模板；可以重试生成完整资料。",
+    "en-US": "The model did not complete generation. Stage templates are available; retry for full materials.",
+    "es-ES": "El modelo no terminó la generación. Hay plantillas de etapa disponibles; reintenta para obtener los materiales completos.",
+    "fr-FR": "Le modèle n’a pas terminé la génération. Les modèles d’étape sont disponibles ; réessayez pour obtenir les supports complets.",
+    "de-DE": "Das Modell hat die Erstellung nicht abgeschlossen. Stufen-Vorlagen sind verfügbar; wiederholen Sie den Vorgang für vollständige Materialien.",
+    "ja-JP": "モデルが生成を完了しませんでした。ステージのテンプレートを利用できます。再試行すると完全な資料が得られます。",
+    "ko-KR": "모델이 생성을 완료하지 못했습니다. 단계 템플릿을 사용할 수 있습니다. 다시 시도하면 전체 자료를 얻을 수 있습니다.",
+    "pt-BR": "O modelo não concluiu a geração. Há modelos de etapa disponíveis; tente novamente para obter os materiais completos.",
+  },
+  "stageMaterialGenerated": {
+    "zh-CN": "已生成 {count} 份学习资料。",
+    "en-US": "Generated {count} learning materials.",
+    "es-ES": "Se generaron {count} materiales de aprendizaje.",
+    "fr-FR": "{count} supports d’apprentissage ont été générés.",
+    "de-DE": "{count} Lernmaterialien wurden erstellt.",
+    "ja-JP": "学習資料を {count} 件生成しました。",
+    "ko-KR": "학습 자료 {count}개를 생성했습니다.",
+    "pt-BR": "{count} materiais de aprendizagem foram gerados.",
+  },
+  "stageMaterialFailed": {
+    "zh-CN": "资料生成失败，请重试并检查模型连接。",
+    "en-US": "Material generation failed. Retry and check the model connection.",
+    "es-ES": "No se pudieron generar los materiales. Reinténtalo y comprueba la conexión del modelo.",
+    "fr-FR": "La génération des supports a échoué. Réessayez et vérifiez la connexion du modèle.",
+    "de-DE": "Die Erstellung der Materialien ist fehlgeschlagen. Wiederholen Sie den Vorgang und prüfen Sie die Modellverbindung.",
+    "ja-JP": "資料の生成に失敗しました。再試行し、モデル接続を確認してください。",
+    "ko-KR": "자료 생성에 실패했습니다. 다시 시도하고 모델 연결을 확인하세요.",
+    "pt-BR": "Falha ao gerar os materiais. Tente novamente e verifique a conexão do modelo.",
+  },
+  // ---- Session list ---------------------------------------------------------
+  "sessionsLoadFailed": {
+    "zh-CN": "Trainer 没能加载会话。",
+    "en-US": "Trainer could not load sessions.",
+    "es-ES": "Trainer no pudo cargar las sesiones.",
+    "fr-FR": "Trainer n’a pas pu charger les sessions.",
+    "de-DE": "Trainer konnte die Sitzungen nicht laden.",
+    "ja-JP": "Trainer はセッションを読み込めませんでした。",
+    "ko-KR": "Trainer가 세션을 불러오지 못했습니다.",
+    "pt-BR": "O Trainer não conseguiu carregar as sessões.",
+  },
+  // ---- Workspace gateway ----------------------------------------------------
+  "workspaceGatewayCapabilityAvailable": {
+    "zh-CN": "{capability} 在 {kind} 工作区网关上可用。",
+    "en-US": "{capability} is available on the {kind} workspace gateway.",
+    "es-ES": "{capability} está disponible en la pasarela del espacio de trabajo {kind}.",
+    "fr-FR": "{capability} est disponible sur la passerelle de l’espace de travail {kind}.",
+    "de-DE": "{capability} ist auf dem {kind}-Arbeitsbereichs-Gateway verfügbar.",
+    "ja-JP": "{capability} は {kind} ワークスペースゲートウェイで利用できます。",
+    "ko-KR": "{capability}은(는) {kind} 작업 영역 게이트웨이에서 사용할 수 있습니다.",
+    "pt-BR": "{capability} está disponível no gateway do espaço de trabalho {kind}.",
+  },
+  "workspaceGatewayCapabilityUnavailable": {
+    "zh-CN": "{capability} 在 {kind} 工作区网关上不可用。",
+    "en-US": "{capability} is not available on the {kind} workspace gateway.",
+    "es-ES": "{capability} no está disponible en la pasarela del espacio de trabajo {kind}.",
+    "fr-FR": "{capability} n’est pas disponible sur la passerelle de l’espace de travail {kind}.",
+    "de-DE": "{capability} ist auf dem {kind}-Arbeitsbereichs-Gateway nicht verfügbar.",
+    "ja-JP": "{capability} は {kind} ワークスペースゲートウェイでは利用できません。",
+    "ko-KR": "{capability}은(는) {kind} 작업 영역 게이트웨이에서 사용할 수 없습니다.",
+    "pt-BR": "{capability} não está disponível no gateway do espaço de trabalho {kind}.",
+  },
+  // ---- Usage insights -------------------------------------------------------
+  "usageInsightsInPreferences": {
+    "zh-CN": "请在设置的偏好页查看使用洞察。",
+    "en-US": "Open Usage insights under Settings → Preferences.",
+    "es-ES": "Abre los datos de uso en Configuración → Preferencias.",
+    "fr-FR": "Ouvrez les données d’usage dans Paramètres → Préférences.",
+    "de-DE": "Öffnen Sie die Nutzungsstatistiken unter Einstellungen → Einstellungen.",
+    "ja-JP": "設定 → 環境設定の使用インサイトのを開いてください。",
+    "ko-KR": "설정 → 환경설정의 사용 인사이트를 열어 주세요.",
+    "pt-BR": "Abra os insights de uso em Configurações → Preferências.",
+  },
+  "usageInsightsUnavailable": {
+    "zh-CN": "暂时无法读取本地使用数据。",
+    "en-US": "Local usage data is unavailable right now.",
+    "es-ES": "Los datos de uso locales no están disponibles ahora mismo.",
+    "fr-FR": "Les données d’usage locales sont indisponibles pour le moment.",
+    "de-DE": "Die lokalen Nutzungsdaten sind derzeit nicht verfügbar.",
+    "ja-JP": "ローカル使用データを現在読み取れません。",
+    "ko-KR": "지금 로컬 사용 데이터를 읽을 수 없습니다.",
+    "pt-BR": "Os dados de uso locais não estão disponíveis no momento.",
+  },
+  // ---- Backend startup ------------------------------------------------------
+  "backendFailedToStart": {
+    "zh-CN": "Trainer 后端启动失败：{error}",
+    "en-US": "Trainer backend failed to start: {error}",
+    "es-ES": "El backend de Trainer no pudo iniciarse: {error}",
+    "fr-FR": "Le backend Trainer n’a pas pu démarrer : {error}",
+    "de-DE": "Trainer-Backend konnte nicht gestartet werden: {error}",
+    "ja-JP": "Trainer のバックエンドを起動できませんでした: {error}",
+    "ko-KR": "Trainer 백엔드를 시작하지 못했습니다: {error}",
+    "pt-BR": "O backend do Trainer não conseguiu iniciar: {error}",
+  },
+  // ---- Command fallbacks ----------------------------------------------------
+  "commandCouldNotComplete": {
+    "zh-CN": "Trainer 没能完成这条命令。",
+    "en-US": "Trainer could not complete that command.",
+    "es-ES": "Trainer no pudo completar ese comando.",
+    "fr-FR": "Trainer n’a pas pu exécuter cette commande.",
+    "de-DE": "Trainer konnte diesen Befehl nicht ausführen.",
+    "ja-JP": "Trainer はこのコマンドを完了できませんでした。",
+    "ko-KR": "Trainer가 해당 명령을 완료하지 못했습니다.",
+    "pt-BR": "O Trainer não conseguiu concluir esse comando.",
+  },
+  "libraryFolderPathRequired": {
+    "zh-CN": "需要提供文件夹路径。",
+    "en-US": "A folder path is required.",
+    "es-ES": "Se requiere la ruta de la carpeta.",
+    "fr-FR": "Le chemin du dossier est requis.",
+    "de-DE": "Der Ordnerpfad ist erforderlich.",
+    "ja-JP": "フォルダのパスが必要です。",
+    "ko-KR": "폴더 경로가 필요합니다.",
+    "pt-BR": "É necessário o caminho da pasta.",
+  },
+  "libraryFolderNewPathRequired": {
+    "zh-CN": "需要提供新的文件夹路径。",
+    "en-US": "A new folder path is required.",
+    "es-ES": "Se requiere una nueva ruta de carpeta.",
+    "fr-FR": "Un nouveau chemin de dossier est requis.",
+    "de-DE": "Ein neuer Ordnerpfad ist erforderlich.",
+    "ja-JP": "新しいフォルダのパスが必要です。",
+    "ko-KR": "새 폴더 경로가 필요합니다.",
+    "pt-BR": "É necessário um novo caminho de pasta.",
+  },
+  "libraryFolderTrustRequired": {
+    "zh-CN": "需要信任当前工作区，才能整理资料库。",
+    "en-US": "Workspace trust is required to organize the resource library.",
+    "es-ES": "Se requiere confiar en el espacio de trabajo para organizar la biblioteca de recursos.",
+    "fr-FR": "La confiance de l’espace de travail est requise pour organiser la bibliothèque de ressources.",
+    "de-DE": "Zum Organisieren der Ressourcenbibliothek muss dem Arbeitsbereich vertraut werden.",
+    "ja-JP": "資料ライブラリを整理するにはワークスペースを信頼する必要があります。",
+    "ko-KR": "자료실을 정리하려면 작업 영역을 신뢰해야 합니다.",
+    "pt-BR": "É necessário confiar no espaço de trabalho para organizar a biblioteca de recursos.",
+  },
+  "resourceIdRequired": {
+    "zh-CN": "需要提供资源 id。",
+    "en-US": "A resource id is required.",
+    "es-ES": "Se requiere el id del recurso.",
+    "fr-FR": "L’identifiant de la ressource est requis.",
+    "de-DE": "Die Ressourcen-ID ist erforderlich.",
+    "ja-JP": "リソース id が必要です。",
+    "ko-KR": "리소스 id가 필요합니다.",
+    "pt-BR": "É necessário o id do recurso.",
+  },
 } as const satisfies Record<string, Record<ComposerLanguage, string>>;
 
 type HostCommandCopyKey = keyof typeof HOST_COMMAND_COPY;
 
 function readSettingResponseLanguage(): string | undefined {
   try {
-    return vscode?.workspace?.getConfiguration?.('trainer')?.get<string>('coach.responseLanguage');
+    return vscodeApi()?.workspace?.getConfiguration?.('trainer')?.get<string>('coach.responseLanguage');
   } catch {
     return undefined;
   }

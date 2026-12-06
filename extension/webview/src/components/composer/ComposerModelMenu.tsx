@@ -18,6 +18,7 @@ import type {
   ComposerThinkingPreset,
 } from "../../app/useComposerProviderController";
 import { useWorkbenchState } from "../../app/useWorkbenchState";
+import { composerPanelAttributes,type ComposerPanelProps } from "../../lib/composerPanel";
 import type { ComposerProviderMenuItem } from "../../lib/composerModelHelpers";
 import { composerModelPolicyHint } from "../../lib/composerModelHelpers";
 import type { Copy } from "../../lib/i18n/copyTypes";
@@ -36,6 +37,8 @@ import { ComposerIconButton } from "./ComposerIconButton";
 
 interface ComposerModelMenuProps {
   copy: Copy;
+  /** Dialog contract: id, ref and label the opener drives the panel with. */
+  panel: ComposerPanelProps;
   /** providerSettingsLocale(layout.composerLanguage) — modelPicker 文案。 */
   providerCopy: {
     modelPicker: {
@@ -80,6 +83,7 @@ const VISION_LABEL: Record<ComposerLanguage, string> = {
  */
 export function ComposerModelMenu({
   copy,
+  panel,
   providerCopy,
   composerLanguage,
   localize,
@@ -345,7 +349,7 @@ export function ComposerModelMenu({
   };
 
   return (
-    <section className="composer-menu-panel composer-menu-panel--provider composer-model-menu">
+    <section className="composer-menu-panel composer-menu-panel--provider composer-model-menu" {...composerPanelAttributes(panel)}>
       <header className="composer-model-menu__provider">
         <span className="composer-model-menu__provider-icon" aria-hidden="true">
           <TerminalIcon size={14} />
@@ -389,7 +393,7 @@ export function ComposerModelMenu({
               {displayedModels.length > 0 ? (
                 <div
                   className="composer-provider-list"
-                  role="list"
+                  role="group"
                   aria-label={modelSectionLabel}
                 >
                   {displayedModels.map((profile) => {
@@ -465,7 +469,7 @@ export function ComposerModelMenu({
                   </div>
                   <div
                     className="composer-provider-list"
-                    role="list"
+                    role="group"
                     aria-label={group.label}
                   >
                     {group.models.map((model) => (

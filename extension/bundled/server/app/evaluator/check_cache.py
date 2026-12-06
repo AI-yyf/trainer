@@ -27,7 +27,6 @@ import hashlib
 import threading
 from collections import OrderedDict
 from pathlib import Path
-from typing import Iterable
 
 from .models import CheckCommand, CheckResult
 
@@ -182,6 +181,3 @@ class CheckResultCache:
 CHECK_RESULT_CACHE = CheckResultCache()
 
 
-def cacheable_commands(commands: Iterable[CheckCommand]) -> bool:
-    """All-or-nothing guard: never serve a partially cached report."""
-    return all(CHECK_RESULT_CACHE.key(command, command.cwd or "") is not None for command in commands)

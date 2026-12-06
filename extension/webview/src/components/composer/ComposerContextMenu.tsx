@@ -1,10 +1,13 @@
 import { MenuList,MenuToggleRow } from "../../app/appHelpers";
+import { composerPanelAttributes,type ComposerPanelProps } from "../../lib/composerPanel";
 import type { Copy } from "../../lib/i18n/copyTypes";
 
 type ComposerContextDetail = "focused" | "balanced" | "full";
 
 interface ComposerContextMenuProps {
   copy: Copy;
+  /** Dialog contract: id, ref and label the opener drives the panel with. */
+  panel: ComposerPanelProps;
   /** sendContextShortSummary(data, layout, t) 的结果；空串表示无摘要。 */
   contextSummary: string;
   relatedFilesCount: number;
@@ -23,6 +26,7 @@ interface ComposerContextMenuProps {
  */
 export function ComposerContextMenu({
   copy,
+  panel,
   contextSummary,
   relatedFilesCount,
   includeRelatedFiles,
@@ -33,7 +37,7 @@ export function ComposerContextMenu({
   onContextDetailChange,
 }: ComposerContextMenuProps) {
   return (
-    <section className="composer-menu-panel">
+    <section className="composer-menu-panel" {...composerPanelAttributes(panel)}>
       <div className="composer-menu-panel__header">
         <span className="eyebrow">{copy.currentContext}</span>
         {contextSummary ? <strong>{contextSummary}</strong> : null}
@@ -61,6 +65,7 @@ export function ComposerContextMenu({
       <div className="composer-menu-panel__section">
         <span className="eyebrow">{copy.contextDetail}</span>
         <MenuList
+          label={copy.contextDetail}
           items={[
             {
               label: copy.detailFocused,

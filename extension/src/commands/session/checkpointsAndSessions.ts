@@ -3,8 +3,9 @@ import * as vscode from "vscode";
 import type { CommandContext } from "../../core/commandContext";
 import { SidecarHttpError } from "../../core/httpClient";
 import { bumpSessionActivationGeneration, isCurrentSessionActivation } from "../../core/runtimeRehydration";
-import type { CommandExecutionResult } from "../../core/types";
+import type { CoachSessionSummary, CommandExecutionResult } from "../../core/types";
 import { hostCommandCopy, resolveHostCommandLanguage } from "../hostCommandCopy";
+import { sidecarStatusMessage } from "../../core/sidecarStatusCopy";
 import { mergeMemorySummary, mergeMemorySummarySnapshot, mergeSessionStartSnapshot } from "../../core/workbenchData";
 import { getRuntimeWorkspaceContext, getWorkspaceId } from "../workspaceContext";
 import { buildWorkspaceFileSnapshot } from "../../core/workspaceFileSnapshot";
@@ -12,6 +13,7 @@ import { createEmptyTrainerStreamingState } from "../../../../shared/src/protoco
 import { asNonEmptyString, asRecord as asTrainingRecord, buildMemorySummaryQueryPath, resolveExplicitTrainingRestoreStepFromSummary, resolveLatestTrainingNextHopFromSummary } from "../trainingRestoreGovernance";
 import { type CoachCheckpointScope, type LatestCoachCheckpoint, normalizeResumeProjectLanePayload } from "./contextPayload";
 import { invalidateActiveTrainerStreams, trainerWorkspaceSessionGate, userFacingErrorText } from "./guards";
+import { sessionHostCopy } from "./sessionHostCopy";
 
 function normalizeWorkspacePath(value: string | undefined): string | undefined {
   return value ? path.normalize(value).replace(/[\\\/]+$/, '').toLowerCase() : undefined;
@@ -101,7 +103,10 @@ export async function fetchMemorySummaryForWorkspace(
 ): Promise<unknown> {
   const status = await context.sidecarManager.ensureRunning();
   if (status.lifecycle !== 'ready' || !status.port) {
-    throw new Error(status.detail ?? 'Sidecar is unavailable.');
+    const language = resolveHostCommandLanguage(context);
+    throw new Error(
+      sidecarStatusMessage(status, language) ?? hostCommandCopy(language, 'sidecarUnavailable'),
+    );
   }
 
   return context.sidecarClient.getJson<unknown>(
@@ -254,6 +259,7 @@ function formatSavedCoachTrace(
 }
 
 async function openSavedCoachTrace(context: CommandContext, content: string): Promise<void> {
+  const lang = resolveHostCommandLanguage(context);
   const document = await vscode.workspace.openTextDocument({
     content,
     language: 'markdown',
@@ -263,13 +269,14 @@ async function openSavedCoachTrace(context: CommandContext, content: string): Pr
     preserveFocus: false,
   });
   await vscode.window.showInformationMessage(
-    'Opened the saved Coach trace. Your current conversation is unchanged.',
+    sessionHostCopy(lang, 'traceOpened'),
   );
 }
 
 export async function resumeLatestCoachCheckpointCommand(
   context: CommandContext,
 ): Promise<CommandExecutionResult> {
+  const lang = resolveHostCommandLanguage(context);
   const scope = currentCoachCheckpointScope(context);
   if (!scope) {
     return { ok: false, message: checkpointUserMessage('noSession') };
@@ -277,7 +284,7 @@ export async function resumeLatestCoachCheckpointCommand(
 
   const status = await context.sidecarManager.ensureRunning();
   if (status.lifecycle !== 'ready' || !status.port) {
-    return { ok: false, message: status.detail ?? checkpointUserMessage('unavailable') };
+    return { ok: false, message: sidecarStatusMessage(status, lang) ?? checkpointUserMessage('unavailable') };
   }
 
   const latest = await findLatestCoachCheckpoint(context, status.port, scope);
@@ -299,7 +306,7 @@ export async function resumeLatestCoachCheckpointCommand(
     logCheckpointFailure(context, 'resume', error);
     return {
       ok: false,
-      message: 'Trainer could not restore that saved Coach progress. Your current conversation is unchanged.',
+      message: sessionHostCopy(lang, 'traceRestoreFailed'),
     };
   }
 
@@ -315,7 +322,7 @@ export async function resumeLatestCoachCheckpointCommand(
     logCheckpointFailure(context, 'refresh', error);
     return {
       ok: false,
-      message: 'Trainer restored the saved progress, but could not refresh the Coach view. Try again.',
+      message: sessionHostCopy(lang, 'traceRefreshFailed'),
     };
   }
 
@@ -337,7 +344,7 @@ export async function resumeLatestCoachCheckpointCommand(
 
   return {
     ok: true,
-    message: 'Restored the latest saved Coach checkpoint. You can continue when ready.',
+    message: sessionHostCopy(lang, 'checkpointRestored'),
     data: resumeResponse,
   };
 }
@@ -345,6 +352,7 @@ export async function resumeLatestCoachCheckpointCommand(
 export async function replayLatestCoachCheckpointCommand(
   context: CommandContext,
 ): Promise<CommandExecutionResult> {
+  const lang = resolveHostCommandLanguage(context);
   const scope = currentCoachCheckpointScope(context);
   if (!scope) {
     return { ok: false, message: checkpointUserMessage('noSession') };
@@ -352,7 +360,7 @@ export async function replayLatestCoachCheckpointCommand(
 
   const status = await context.sidecarManager.ensureRunning();
   if (status.lifecycle !== 'ready' || !status.port) {
-    return { ok: false, message: status.detail ?? checkpointUserMessage('unavailable') };
+    return { ok: false, message: sidecarStatusMessage(status, lang) ?? checkpointUserMessage('unavailable') };
   }
 
   const latest = await findLatestCoachCheckpoint(context, status.port, scope);
@@ -374,7 +382,7 @@ export async function replayLatestCoachCheckpointCommand(
     logCheckpointFailure(context, 'replay', error);
     return {
       ok: false,
-      message: 'Trainer could not open that saved Coach trace. Your current conversation is unchanged.',
+      message: sessionHostCopy(lang, 'traceOpenFailed'),
     };
   }
 
@@ -389,13 +397,13 @@ export async function replayLatestCoachCheckpointCommand(
     logCheckpointFailure(context, 'display', error);
     return {
       ok: false,
-      message: 'Trainer could not show that saved Coach trace. Your current conversation is unchanged.',
+      message: sessionHostCopy(lang, 'traceShowFailed'),
     };
   }
 
   return {
     ok: true,
-    message: 'Opened the saved Coach trace. Your current conversation is unchanged.',
+    message: sessionHostCopy(lang, 'traceOpened'),
     data: replayResponse,
   };
 }
@@ -404,9 +412,10 @@ export async function resumeProjectLaneCommand(
   context: CommandContext,
   payload?: unknown,
 ): Promise<CommandExecutionResult> {
+  const lang = resolveHostCommandLanguage(context);
   const resumePayload = normalizeResumeProjectLanePayload(payload);
   if (!resumePayload) {
-    return { ok: false, message: 'No workspace lane was provided to resume.' };
+    return { ok: false, message: sessionHostCopy(lang, 'noWorkspaceLaneToResume') };
   }
 
   const requestedSessionId = resumePayload.resumeSessionId ?? resumePayload.sessionId;
@@ -452,7 +461,7 @@ export async function resumeProjectLaneCommand(
     );
     return {
       ok: true,
-      message: 'Opening the target workspace so Trainer can resume the saved lane.',
+      message: sessionHostCopy(lang, 'openingWorkspaceToResume'),
       data: pendingResume,
     };
   }
@@ -479,7 +488,7 @@ export async function resumeProjectLaneCommand(
   if (derivedPayload.trainingRestoreTarget && !restoreStep) {
     return {
       ok: false,
-      message: 'No governed restore history is available for that training asset.',
+      message: sessionHostCopy(lang, 'noRestoreHistoryForAsset'),
     };
   }
 
@@ -493,7 +502,7 @@ export async function resumeProjectLaneCommand(
     );
     const status = await context.sidecarManager.ensureRunning();
     if (status.lifecycle !== 'ready' || !status.port) {
-      return { ok: false, message: status.detail ?? 'Sidecar is unavailable.' };
+      return { ok: false, message: sidecarStatusMessage(status, lang) ?? sessionHostCopy(lang, 'sidecarUnavailable') };
     }
     await context.sidecarClient.postJson(status.port, restoreStep.requestPath, restoreStep.body);
     summary = await fetchMemorySummaryForWorkspace(
@@ -569,7 +578,7 @@ export async function resumeProjectLaneCommand(
 
   return {
     ok: true,
-    message: 'Trainer resumed the requested project lane.',
+    message: sessionHostCopy(lang, 'projectLaneResumed'),
     data: restorePayload,
   };
 }
@@ -577,6 +586,7 @@ export async function resumeProjectLaneCommand(
 export async function restartSessionCommand(
   context: CommandContext,
 ): Promise<CommandExecutionResult> {
+  const lang = resolveHostCommandLanguage(context);
   // A force-new chat owns the visible session. Invalidate any stored-session
   // restore or activation that started before this command.
   const activationGeneration = bumpSessionActivationGeneration(context);
@@ -586,7 +596,7 @@ export async function restartSessionCommand(
 
   const status = await context.sidecarManager.ensureRunning();
   if (status.lifecycle !== 'ready' || !status.port) {
-    return { ok: false, message: status.detail ?? 'Sidecar is unavailable.' };
+    return { ok: false, message: sidecarStatusMessage(status, lang) ?? sessionHostCopy(lang, 'sidecarUnavailable') };
   }
 
   const runtimeWorkspace = getRuntimeWorkspaceContext(context);
@@ -671,7 +681,7 @@ export async function restartSessionCommand(
 
   return {
     ok: true,
-    message: 'Trainer restarted the current coaching session.',
+    message: sessionHostCopy(lang, 'coachingSessionRestarted'),
     data: summary,
   };
 }
@@ -680,18 +690,19 @@ export async function branchAndAdoptSession(
   context: CommandContext,
   branchFrom: { anchorMessageId?: string },
 ): Promise<CommandExecutionResult> {
+  const lang = resolveHostCommandLanguage(context);
   // The conversation on screen is the one being branched: the same one this
   // message would otherwise go to.
   const parentSessionId = context.getSessionId();
   if (!parentSessionId) {
-    return { ok: false, message: 'Start a conversation before branching it.' };
+    return { ok: false, message: sessionHostCopy(lang, 'branchNeedsConversation') };
   }
   const activationGeneration = bumpSessionActivationGeneration(context);
   const requestedWorkspaceId = getRuntimeWorkspaceContext(context).workspaceId;
   await invalidateActiveTrainerStreams(context);
   const status = await context.sidecarManager.ensureRunning();
   if (status.lifecycle !== 'ready' || !status.port) {
-    return { ok: false, message: status.detail ?? 'Trainer could not reach the Coach service.' };
+    return { ok: false, message: sidecarStatusMessage(status, lang) ?? sessionHostCopy(lang, 'coachServiceUnreachable') };
   }
   let forkResponse: unknown;
   try {
@@ -702,11 +713,11 @@ export async function branchAndAdoptSession(
     });
   } catch (error) {
     logCheckpointFailure(context, 'fork', error);
-    return { ok: false, message: 'Trainer could not branch the conversation for that question.' };
+    return { ok: false, message: sessionHostCopy(lang, 'branchFailed') };
   }
   const branchSessionId = asNonEmptyString(asTrainingRecord(forkResponse)?.session_id);
   if (!branchSessionId) {
-    return { ok: false, message: 'Trainer could not branch the conversation for that question.' };
+    return { ok: false, message: sessionHostCopy(lang, 'branchFailed') };
   }
   const adopted = await adoptRestoredSession(context, {
     requestedSessionId: branchSessionId,
@@ -728,20 +739,6 @@ export async function branchAndAdoptSession(
     },
   });
   return adopted;
-}
-
-interface CoachSessionSummary {
-  session_id: string;
-  title?: string;
-  summary: string;
-  message_count: number;
-  updated_at?: string | null;
-  is_active?: boolean;
-  latest_user_message?: string;
-  latest_assistant_message?: string;
-  /** A branch names the conversation and the message its side question was asked from. */
-  parent_session_id?: string;
-  branch_anchor_message_id?: string | null;
 }
 
 function normalizeCoachSessionList(value: unknown): CoachSessionSummary[] {
@@ -795,9 +792,10 @@ async function fetchCoachSessionList(
 export async function listCoachSessionsCommand(
   context: CommandContext,
 ): Promise<CommandExecutionResult> {
+  const lang = resolveHostCommandLanguage(context);
   const status = await context.sidecarManager.ensureRunning();
   if (status.lifecycle !== 'ready' || !status.port) {
-    return { ok: false, message: status.detail ?? 'Trainer could not reach the Coach service.' };
+    return { ok: false, message: sidecarStatusMessage(status, lang) ?? sessionHostCopy(lang, 'coachServiceUnreachable') };
   }
   const workspaceId = getRuntimeWorkspaceContext(context).workspaceId;
   try {
@@ -805,7 +803,7 @@ export async function listCoachSessionsCommand(
     return { ok: true, data: { sessions } };
   } catch (error) {
     logCheckpointFailure(context, 'list', error);
-    return { ok: false, message: 'Trainer could not load the conversation list.' };
+    return { ok: false, message: sessionHostCopy(lang, 'sessionListFailed') };
   }
 }
 
@@ -835,7 +833,7 @@ export async function renameSessionCommand(
     return {
       ok: false,
       curated: true,
-      message: status.detail ?? hostCommandCopy(lang, 'sessionServiceUnavailable'),
+      message: sidecarStatusMessage(status, lang) ?? hostCommandCopy(lang, 'sessionServiceUnavailable'),
     };
   }
   const workspaceId = getRuntimeWorkspaceContext(context).workspaceId;
@@ -916,7 +914,7 @@ export async function deleteSessionCommand(
     return {
       ok: false,
       curated: true,
-      message: status.detail ?? hostCommandCopy(lang, 'sessionServiceUnavailable'),
+      message: sidecarStatusMessage(status, lang) ?? hostCommandCopy(lang, 'sessionServiceUnavailable'),
     };
   }
 
@@ -1039,16 +1037,17 @@ export async function activateCoachSessionCommand(
   context: CommandContext,
   payload?: { sessionId?: string; session_id?: string },
 ): Promise<CommandExecutionResult> {
+  const lang = resolveHostCommandLanguage(context);
   const requestedSessionId = asNonEmptyString(payload?.sessionId ?? payload?.session_id);
   if (!requestedSessionId) {
-    return { ok: false, message: 'session_id is required.' };
+    return { ok: false, message: sessionHostCopy(lang, 'sessionIdRequired') };
   }
   const activationGeneration = bumpSessionActivationGeneration(context);
   const requestedWorkspaceId = getRuntimeWorkspaceContext(context).workspaceId;
   await invalidateActiveTrainerStreams(context);
   const status = await context.sidecarManager.ensureRunning();
   if (status.lifecycle !== 'ready' || !status.port) {
-    return { ok: false, message: status.detail ?? 'Trainer could not reach the Coach service.' };
+    return { ok: false, message: sidecarStatusMessage(status, lang) ?? sessionHostCopy(lang, 'coachServiceUnreachable') };
   }
   const workspaceId = getRuntimeWorkspaceContext(context).workspaceId;
   let activateResponse: unknown;
@@ -1060,7 +1059,7 @@ export async function activateCoachSessionCommand(
     );
   } catch (error) {
     logCheckpointFailure(context, 'activate', error);
-    return { ok: false, message: 'Trainer could not open that conversation.' };
+    return { ok: false, message: sessionHostCopy(lang, 'conversationOpenFailed') };
   }
   return adoptRestoredSession(context, {
     requestedSessionId,

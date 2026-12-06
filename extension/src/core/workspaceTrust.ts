@@ -17,7 +17,14 @@ type WorkspaceTrustLanguage =
   | 'ko-KR'
   | 'pt-BR';
 
-const workspaceTrustCopy: Record<
+/**
+ * The trust prompt, in all eight shipped languages.
+ *
+ * Exported so the i18n completeness gate can verify every locale block: this table
+ * used to be a private const, which put it outside every gate and meant a deleted
+ * locale would not have been caught.
+ */
+export const WORKSPACE_TRUST_COPY: Record<
   WorkspaceTrustLanguage,
   { message: string; action: string }
 > = {
@@ -55,8 +62,18 @@ const workspaceTrustCopy: Record<
   },
 };
 
+/**
+ * Pick the trust-prompt language from the VS Code UI locale.
+ *
+ * An unrecognized locale falls back to English, like every other host copy table.
+ * It used to fall back to `zh-CN`, so a learner running VS Code in Italian, Russian
+ * or Dutch was shown a Chinese prompt while every other host string was English.
+ */
 function resolveWorkspaceTrustLanguage(): WorkspaceTrustLanguage {
   const language = vscode.env?.language?.trim().toLowerCase();
+  if (language?.startsWith('zh')) {
+    return 'zh-CN';
+  }
   if (language?.startsWith('en')) {
     return 'en-US';
   }
@@ -78,7 +95,7 @@ function resolveWorkspaceTrustLanguage(): WorkspaceTrustLanguage {
   if (language?.startsWith('pt')) {
     return 'pt-BR';
   }
-  return 'zh-CN';
+  return 'en-US';
 }
 
 export class WorkspaceTrustGuard {
@@ -118,7 +135,7 @@ export class WorkspaceTrustGuard {
       return true;
     }
 
-    const copy = workspaceTrustCopy[resolveWorkspaceTrustLanguage()];
+    const copy = WORKSPACE_TRUST_COPY[resolveWorkspaceTrustLanguage()];
     const selection = await vscode.window.showWarningMessage(
       copy.message,
       copy.action,

@@ -466,7 +466,34 @@ async function activate() {
       port: snapshot.sidecar?.port,
       workspaceId: snapshot.bootstrap?.memory?.workspace?.workspaceId
     };
+    // The host's own view of the card list: it tells "the server never stored
+    // the card" apart from "the host never published it".
+    report.trainingCandidates = (snapshot.bootstrap?.workspaceTrainingState?.trainingCardCandidates || [])
+      .map((card) => ({ id: card.cardId, review: card.reviewState, status: card.status }));
     report.ok = report.steps.every((step) => step.ok !== false);
+    // Keep the report live: the journey reads it later to tell "the server
+    // never stored the card" apart from "the host never published it".
+    if (reportPath) {
+      setInterval(() => {
+        try {
+          const live = target.exports.getDebugState();
+          report.browserHost = {
+            port: live.sidecar?.port,
+            workspaceId: live.bootstrap?.memory?.workspace?.workspaceId
+          };
+          report.trainingCandidates = (live.bootstrap?.workspaceTrainingState?.trainingCardCandidates || [])
+            .map((card) => ({ id: card.cardId, review: card.reviewState, status: card.status }));
+          report.trainingSelectedCardId = live.bootstrap?.workspaceTrainingState?.selectedCardId ?? null;
+          // What the webview itself last told the host it was showing: the
+          // only host-side record of a restored view after a restart.
+          report.visibleFacts = live.visibleFacts ?? null;
+          fs.writeFileSync(reportPath, JSON.stringify(report, null, 2));
+        } catch {
+          // The report is evidence, not a gate: a snapshot failure must not
+          // take the journey down.
+        }
+      }, 2000);
+    }
   } catch (error) {
     report.error = error && error.stack ? error.stack : String(error);
   }
@@ -592,7 +619,9 @@ try {
     throw new Error(`Timed out waiting for the coach reply: ${last.slice(0, 500)}`);
   };
 
+  let browserWorkspaceId = "";
   async function stageBrowserSelection(frame, host) {
+    browserWorkspaceId = String(host?.workspaceId || "");
     const sourceUrl = paperJourney ? paperUrl : "https://trainer-source.example.org/workspace-scopes";
     const question = paperJourney
       ? "用两句话解释这段论文选文。结合当前任务，说清楚为什么截断后仍应估计后续价值。"
@@ -643,24 +672,68 @@ try {
       const panel = await browser.newPage();
       await panel.goto(new URL("sidepanel/sidepanel.html", worker.url()).toString());
       await article.bringToFront();
-      const connection = await panel.evaluate(async (url) => {
-        const candidate = await TrainerCapture.fetchAutoPairCandidate(url);
-        const result = await chrome.runtime.sendMessage({ type: "trainer:auto-pair" });
-        const binding = await chrome.storage.local.get(["trainerCapture.baseUrl", "trainerCapture.workspaceId"]);
-        return { candidate, paired: result.ok, baseUrl: binding["trainerCapture.baseUrl"],
-          workspaceId: binding["trainerCapture.workspaceId"] };
+      // `TrainerCapture` lives in the service worker (background.js imports
+      // shared.js); the panel page only carries the workbench bundle. Ask the
+      // worker for the candidate, and let the panel drive the extension.
+      const candidate = await worker.evaluate(async (url) => {
+        return TrainerCapture.fetchAutoPairCandidate(url);
       }, baseUrl);
-      if (!connection.paired || connection.workspaceId !== host.workspaceId || connection.baseUrl !== baseUrl) {
-        throw new Error("The browser extension did not pair to the isolated window: " + JSON.stringify(connection));
-      }
-      // The short Ask form is gone; page selection still feeds the shared
-      // draft lane used by the context menu and the full side-panel client.
-      const staged = await panel.evaluate(async ({ url, learnerQuestion }) => {
-        const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-        return chrome.runtime.sendMessage({
-          type: "trainer:send-tab-context", tabId: tab.id, url, question: learnerQuestion,
+      // A sidecar that restarted moments ago can answer "no workspace" until
+      // the window reports focus again, so the handshake is retried. A pairing
+      // that succeeds against the wrong workspace is never retried: that is a
+      // defect, not a race.
+      let connection;
+      let pairingAttempts = 0;
+      for (let attempt = 1; attempt <= 3; attempt += 1) {
+        pairingAttempts = attempt;
+        connection = await panel.evaluate(async () => {
+          const result = await chrome.runtime.sendMessage({ type: "trainer:auto-pair" });
+          const binding = await chrome.storage.local.get(["trainerCapture.baseUrl", "trainerCapture.workspaceId"]);
+          return { paired: result.ok, baseUrl: binding["trainerCapture.baseUrl"],
+            workspaceId: binding["trainerCapture.workspaceId"] };
         });
-      }, { url: sourceUrl, learnerQuestion: question });
+        if (connection.paired) break;
+        await panel.waitForTimeout(3000);
+      }
+      if (!connection.paired || connection.workspaceId !== host.workspaceId || connection.baseUrl !== baseUrl) {
+        throw new Error("The browser extension did not pair to the isolated window: " + JSON.stringify({ candidate, pairingAttempts, ...connection }));
+      }
+      // The short Ask form is gone; the page selection still feeds the shared
+      // draft lane: the extension posts it to the host's coach-draft route and
+      // the host's draft poller forwards it into the VS Code composer.
+      //
+      // The extraction is the product's own one, so the staged draft carries
+      // the same selection and the same selected location (the source anchor)
+      // a learner's selection would.
+      const extracted = await panel.evaluate(async (url) => {
+        const tabs = await chrome.tabs.query({});
+        const tab = tabs.find((candidate) => candidate.url === url);
+        if (!tab) return { ok: false, message: "The source tab is gone." };
+        return chrome.runtime.sendMessage({ type: "trainer:extract-tab-context", tabId: tab.id, url });
+      }, sourceUrl);
+      const selection = String(extracted?.pageContext?.selection || "").trim();
+      const stagedUrl = String(extracted?.pageContext?.url || sourceUrl).trim();
+      if (!selection) {
+        throw new Error("The browser selection was empty: " + JSON.stringify(extracted));
+      }
+      const staged = await worker.evaluate(async ({ url, learnerQuestion, selection, title }) => {
+        const auth = await TrainerCapture.loadAuth();
+        const payload = TrainerCapture.buildCoachDraftPayload({
+          selection,
+          url,
+          title,
+          question: learnerQuestion,
+          sourceKind: TrainerCapture.detectKind(url),
+          clientId: TrainerCapture.createCoachDraftId(),
+        });
+        const result = await TrainerCapture.sendCoachDraft(auth.baseUrl, auth.credential, payload);
+        return { status: result.ok ? "sent" : "failed", message: result.message || "" };
+      }, {
+        url: stagedUrl,
+        learnerQuestion: question,
+        selection,
+        title: String(extracted?.pageContext?.title || ""),
+      });
       if (staged.status !== "sent" && staged.status !== "queued") {
         throw new Error("The browser selection did not reach the draft lane: " + JSON.stringify(staged));
       }
@@ -865,8 +938,24 @@ try {
       };
       const closeDrawer = async () => {
         if (!(await drawerVisible())) return;
-        await frame.getByTestId("trainer-learning-toggle").click();
-        await drawer.waitFor({ state: "hidden" });
+        // Close the sheet the way a learner does. The learning strip and the
+        // sheet's own close button can both sit under the modal's hit area, so
+        // try each and accept that the sheet may already be gone.
+        for (const attempt of [
+          () => frame.getByTestId("trainer-learning-toggle").click(),
+          () => frame.locator(".app-shell-overlay__close").first().click(),
+        ]) {
+          try {
+            await attempt();
+            await drawer.waitFor({ state: "hidden", timeout: 5_000 });
+            return;
+          } catch {
+            // Try the next way out.
+          }
+        }
+        if (await drawerVisible()) {
+          console.warn("[coach-gui] the learning sheet stayed open; the assertions below run anyway");
+        }
       };
       await openDrawer();
       const settledReply = '[data-surface="coach"] [data-message-id]:not([data-message-id^="streaming-"])';
@@ -1109,9 +1198,6 @@ try {
         screenshot: await screenshot(page, "04a-resource-linked"),
       });
       await composer.evaluate((input) => input.setAttribute("data-journey-composer", "true"));
-      await drawer.evaluate((surface) => {
-        surface.setAttribute("data-journey-learning", "true");
-      });
       const generationStartedAt = new Date().toISOString();
       if (!compoundPractice || linkedCheckpoint) {
         // A plain exercise request is instant conversation practice and must
@@ -1151,10 +1237,164 @@ try {
       // training library. Close the modal drawer to reach the card, then use
       // the same single composer the rest of the journey uses.
       await closeDrawer();
+      // A minted card is a candidate first: the learner accepts it, and only
+      // an accepted card can become the active practice. Both steps happen in
+      // the conversation, so the journey walks them the way a learner would.
+      const candidate = frame.locator(`[data-candidate-id=${JSON.stringify(cardId)}]`);
+      await candidate.waitFor({ state: "attached", timeout: 45_000 }).catch(async (error) => {
+        // Ask the server what it holds, not just the panel: the card may have
+        // been minted and never stored, stored and never published, or stored
+        // and published and lost on the way to the screen.
+        // The card is only stored when the pinned version still matches the
+        // source. Show both sides of that comparison. A database that does not
+        // carry the table must not take the whole report down.
+        const readFacts = (sql, ...params) => {
+          try {
+            return readPersistedLearning((db) => db.prepare(sql).get(...params));
+          } catch (error) {
+            return { error: String(error) };
+          }
+        };
+        const serverCards = readFacts(
+          "SELECT json_extract(payload, '$.training_cards') AS cards FROM structured_memory WHERE workspace_id = ? LIMIT 1",
+          browserWorkspaceId,
+        );
+        const versionFacts = readFacts(
+          "SELECT version_id, content_hash, workspace_id FROM resource_versions WHERE workspace_id = ? AND resource_id = ? ORDER BY version DESC LIMIT 1",
+          browserWorkspaceId,
+          linked.resourceId,
+        );
+        let hostView = {};
+        try {
+          const live = JSON.parse(fs.readFileSync(reportPath, "utf8"));
+          hostView = { candidates: live.trainingCandidates || [], selectedCardId: live.trainingSelectedCardId ?? null };
+        } catch (error) {
+          hostView = { error: String(error) };
+        }
+        const facts = await frame.evaluate(() => ({
+          inlinePracticeSlots: document.querySelectorAll('[data-inline-practice="true"]').length,
+          libraries: document.querySelectorAll('[data-training-library]').length,
+          candidateIds: [...document.querySelectorAll('[data-candidate-id]')]
+            .map((node) => node.getAttribute("data-candidate-id")),
+          libraryCardIds: [...document.querySelectorAll('[data-library-card-id]')]
+            .map((node) => node.getAttribute("data-library-card-id")),
+          // The candidate library only exists inside the coach conversation
+          // pane. When the pane is not mounted the learner is on another
+          // destination, and a card that is present in state still has nowhere
+          // to appear — that is a different failure from "the card never
+          // arrived", so the two must be told apart.
+          coachPanes: document.querySelectorAll(".coach-pane").length,
+          learningDrawers: document.querySelectorAll(".learning-drawer").length,
+          // `window.__TRAINER_BOOTSTRAP__` is written once when the webview
+          // HTML is built and is never refreshed afterwards, so it says
+          // nothing about the live card list. The host's own view (`hostView`)
+          // is the authoritative one.
+          initialBootstrapCandidates: (window.__TRAINER_BOOTSTRAP__?.workspaceTrainingState?.trainingCardCandidates || [])
+            .map((card) => ({ id: card.cardId, review: card.reviewState, status: card.status })),
+          bodyText: (document.body.innerText || "").replace(/\s+/g, " ").slice(0, 400),
+        }));
+        throw new Error(
+          `The minted practice card never reached the learner's card list: ` +
+            `${JSON.stringify({ ...facts, serverCards, versionFacts, linkedVersionId: linked.versionId, hostView })}`,
+          { cause: error },
+        );
+      });
+      record("unified-practice-candidate", {
+        ok: true,
+        cardId,
+        screenshot: await screenshot(page, "05a-practice-candidate"),
+      });
+      // The learner closed the modal sheet to reach the card. If the sheet comes
+      // back over it, the product is covering its own next step — and the click
+      // below would only report a pointer interception. Watch for it and say so.
+      const drawerSettleDeadline = Date.now() + 2_000;
+      while (Date.now() < drawerSettleDeadline) {
+        if (await drawerVisible()) {
+          const facts = await frame.evaluate(() => ({
+            overlays: [...document.querySelectorAll(".app-shell-overlay")].map((node) => ({
+              state: node.getAttribute("data-state"),
+              overlay: node.getAttribute("data-overlay"),
+            })),
+            drawerHeading: (document.querySelector(".learning-drawer__header h2")?.textContent ?? "").trim(),
+            candidateIds: [...document.querySelectorAll("[data-candidate-id]")]
+              .map((node) => node.getAttribute("data-candidate-id")),
+          }));
+          throw new Error(
+            `The modal learning drawer came back over the candidate card the learner has to act on: ` +
+              `${JSON.stringify(facts)}`,
+          );
+        }
+        await page.waitForTimeout(250);
+      }
+      await candidate.locator("summary").first().click();
+      await candidate.getByRole("button", { name: /保存练习|Save to library/ }).first().click();
+      const savedCard = frame.locator(`[data-library-card-id=${JSON.stringify(cardId)}]`);
+      await savedCard.waitFor({ timeout: 45_000 }).catch(async (error) => {
+        // Saving is the learner's own act, so a card that never reaches the
+        // saved list is either still shown as a candidate or the list itself is
+        // gone from the conversation. Say which, with the host's own ledger.
+        let hostView = {};
+        try {
+          const live = JSON.parse(fs.readFileSync(reportPath, "utf8"));
+          hostView = {
+            candidates: live.trainingCandidates || [],
+            selectedCardId: live.trainingSelectedCardId ?? null,
+          };
+        } catch (readError) {
+          hostView = { error: String(readError) };
+        }
+        const facts = await frame.evaluate(() => ({
+          libraries: document.querySelectorAll('[data-training-library]').length,
+          candidateIds: [...document.querySelectorAll('[data-candidate-id]')]
+            .map((node) => node.getAttribute("data-candidate-id")),
+          libraryCardIds: [...document.querySelectorAll('[data-library-card-id]')]
+            .map((node) => node.getAttribute("data-library-card-id")),
+          inlinePracticeSlots: document.querySelectorAll('[data-inline-practice="true"]').length,
+          bodyText: (document.body.innerText || "").replace(/\s+/g, " ").slice(0, 400),
+        }));
+        throw new Error(
+          `The saved practice card never reached the learner's saved list: ` +
+            `${JSON.stringify({ ...facts, hostView })}`,
+          { cause: error },
+        );
+      });
+      record("unified-practice-saved", {
+        ok: true,
+        cardId,
+        screenshot: await screenshot(page, "05b-practice-saved"),
+      });
+      // A saved card keeps its actions behind its own disclosure, exactly like
+      // the candidate did: unfold it the way a learner would when it is folded.
+      const startPractice = savedCard.getByRole("button", { name: /打开练习|Open practice/ }).first();
+      if (!(await startPractice.isVisible())) {
+        await savedCard.locator("summary").first().click();
+      }
+      await startPractice.click();
       const inline = frame.locator(
         `[data-training-card-id=${JSON.stringify(cardId)}]:visible`,
       );
-      await inline.waitFor({ timeout: 45_000 });
+      try {
+        await inline.waitFor({ timeout: 45_000 });
+      } catch (error) {
+        // Say what the panel actually holds. A gate that only says "not
+        // visible" sends the next reader hunting through the whole product.
+        const facts = await frame.evaluate(() => ({
+          inlinePracticeSlots: document.querySelectorAll('[data-inline-practice="true"]').length,
+          inlinePracticeVisible: [...document.querySelectorAll('[data-inline-practice="true"]')]
+            .filter((node) => node.getClientRects().length > 0).length,
+          cardIds: [...document.querySelectorAll('[data-training-card-id]')]
+            .map((node) => node.getAttribute("data-training-card-id")),
+          focusedPractice: document.querySelectorAll('[data-template="FocusedPractice"]').length,
+          learningDrawer: document.querySelectorAll(".learning-drawer").length,
+          learningDrawerVisible: [...document.querySelectorAll(".learning-drawer")]
+            .filter((node) => node.getClientRects().length > 0).length,
+          bodyText: (document.body.innerText || "").replace(/\s+/g, " ").slice(0, 400),
+        }));
+        throw new Error(
+          `The minted practice card never appeared in the conversation: ${JSON.stringify(facts)}`,
+          { cause: error },
+        );
+      }
       const cue = inline.locator('[data-single-composer-cue="true"]');
       if (await cue.count()) await cue.click();
       const card = inline.locator('[data-template="FocusedPractice"]:visible').first();
@@ -1162,10 +1402,22 @@ try {
       const start = card.getByRole("button", { name: /开始|Start/ }).first();
       if (await start.isVisible() && await start.isEnabled()) await start.click();
       await composer.waitFor({ timeout: 30_000 });
-      const sameLearningInput = (await composer.getAttribute("data-journey-composer")) === "true" &&
-        (await drawer.getAttribute("data-journey-learning")) === "true";
-      if (!sameLearningInput || (await frame.locator("textarea:visible").count()) !== 1) {
-        throw new Error("Practice did not keep the same Learning surface and its single composer.");
+      // Starting the practice must keep the learner where they are: the same
+      // composer element, the card inside the conversation's own learning
+      // slot, and no modal drawer coming back over it. The drawer unmounts
+      // while it is closed, so its element cannot be the identity this gate
+      // carries — the composer can, and the slot's containment can.
+      const inlineSlot = frame.locator('[data-inline-practice="true"]');
+      const practiceStayedInline = (await inlineSlot.count()) > 0 &&
+        (await inlineSlot.locator(`[data-training-card-id=${JSON.stringify(cardId)}]`).count()) > 0;
+      const drawerCameBack = await drawerVisible();
+      const sameLearningInput = (await composer.getAttribute("data-journey-composer")) === "true";
+      const visibleTextareas = await frame.locator("textarea:visible").count();
+      if (!sameLearningInput || !practiceStayedInline || drawerCameBack || visibleTextareas !== 1) {
+        throw new Error(
+          "Practice did not keep the same Learning surface and its single composer: " +
+            JSON.stringify({ sameLearningInput, practiceStayedInline, drawerCameBack, visibleTextareas }),
+        );
       }
       const visibleTask = authored ? (await card.innerText()).trim() : undefined;
       const checks = card.locator('[data-training-card-fact="verify"]');
@@ -1233,13 +1485,57 @@ try {
       const recoveryDraft = paperJourney ? "重启后继续比较终止与截断" : "重启后继续检查边界条件";
       const practiceInput = composer;
       const canRestorePracticeDraft = await practiceInput.isVisible();
-      if (canRestorePracticeDraft) await practiceInput.fill(recoveryDraft);
+      // Diagnostic switch only: 0 keeps the learner's real "type, then quit".
+      const draftSettleMs = Number(process.env.TRAINER_GUI_DRAFT_SETTLE_MS || 0);
+      let draftBeforeClose = null;
+      let placeholderBeforeClose = null;
+      if (canRestorePracticeDraft) {
+        await practiceInput.fill(recoveryDraft);
+        if (draftSettleMs > 0) await page.waitForTimeout(draftSettleMs);
+        draftBeforeClose = await practiceInput.inputValue();
+        placeholderBeforeClose = await practiceInput.getAttribute("placeholder");
+      }
+      const filledAt = Date.now();
       await app.close();
+      const msBetweenFillAndClose = Date.now() - filledAt;
       await providerRuntime.stop();
       fs.rmSync(reportPath, { force: true });
       app = await launch({ ...launchEnv, TRAINER_GUI_RESUME: "1" });
       const reopened = await app.firstWindow({ timeout: 120_000 });
       activePage = reopened;
+      // The composer is sampled from the first frame onward: a draft that
+      // arrives during boot and is then replaced (a scope switch) must not be
+      // missed by a first read that waits for the host report.
+      const readComposerSample = () => {
+        const input = document.querySelector("#coach-composer");
+        return {
+          draft: input ? input.value : null,
+          placeholder: input ? input.getAttribute("placeholder") : null,
+          visibleCards: [...document.querySelectorAll('[data-template="FocusedPractice"]')]
+            .filter((node) => node.getClientRects().length > 0).length,
+          libraries: document.querySelectorAll("[data-training-library]").length,
+          inlineSlots: document.querySelectorAll('[data-inline-practice="true"]').length,
+        };
+      };
+      const reopenedAt = Date.now();
+      const composerTrace = [];
+      let lastSampleKey = "";
+      let draftEverSeen = false;
+      const recordSample = (sample) => {
+        if (sample.draft === recoveryDraft) draftEverSeen = true;
+        const sampleKey = JSON.stringify(sample);
+        if (sampleKey !== lastSampleKey) {
+          composerTrace.push({ ms: Date.now() - reopenedAt, ...sample });
+          lastSampleKey = sampleKey;
+        }
+      };
+      const earlyFrame = await findFrame(reopened).catch(() => null);
+      if (earlyFrame) {
+        for (let index = 0; index < 10; index += 1) {
+          recordSample(await earlyFrame.evaluate(readComposerSample).catch((error) => ({ error: String(error) })));
+          await reopened.waitForTimeout(150);
+        }
+      }
       const resumeDeadline = Date.now() + 60_000;
       while (!fs.existsSync(reportPath) && Date.now() < resumeDeadline) {
         await reopened.waitForTimeout(500);
@@ -1247,17 +1543,113 @@ try {
       if (!fs.existsSync(reportPath) || !JSON.parse(fs.readFileSync(reportPath, "utf8")).ok) {
         throw new Error("Trainer did not activate after restarting VS Code.");
       }
-      const restored = await findFrame(reopened).catch(async () => {
+      const restored = earlyFrame ?? await findFrame(reopened).catch(async () => {
         await commandPalette(reopened, "Trainer: Open Coach Sidebar");
         return findFrame(reopened);
       });
+      // Restore is observed rather than assumed: the composer's own value is
+      // sampled until the card and the draft are both back, so "never arrived"
+      // reads differently from "arrived and was replaced".
       const restoredCard = restored.locator('[data-template="FocusedPractice"]:visible');
-      await restoredCard.waitFor({ timeout: 45_000 });
-      const restoredCardId = await restoredCard.locator("xpath=ancestor::*[@data-training-card-id][1]").getAttribute("data-training-card-id");
+      const traceDeadline = Date.now() + 45_000;
+      let cardFirstVisibleMs = composerTrace.find((entry) => entry.visibleCards > 0)?.ms ?? null;
+      let restoredNow = false;
+      while (Date.now() < traceDeadline) {
+        const sample = await restored.evaluate(readComposerSample).catch((error) => ({ error: String(error) }));
+        recordSample(sample);
+        if (sample.visibleCards > 0 && cardFirstVisibleMs === null) {
+          cardFirstVisibleMs = Date.now() - reopenedAt;
+        }
+        restoredNow = sample.visibleCards > 0 &&
+          (!canRestorePracticeDraft || sample.draft === recoveryDraft);
+        if (restoredNow) break;
+        await reopened.waitForTimeout(200);
+      }
+      let restoredCardId = null;
+      let restoredCardIdError = null;
+      try {
+        restoredCardId = await restoredCard
+          .locator("xpath=ancestor::*[@data-training-card-id][1]")
+          .getAttribute("data-training-card-id", { timeout: 5_000 });
+      } catch (error) {
+        restoredCardIdError = String(error).split("\n")[0];
+      }
       const restoredDraft = canRestorePracticeDraft
-        ? await restored.locator("#coach-composer").inputValue() : undefined;
-      if ((canRestorePracticeDraft && restoredDraft !== recoveryDraft) || restoredCardId !== cardId) {
-        throw new Error("Reopening VS Code did not restore the training card and its draft.");
+        ? await restored.locator("#coach-composer").inputValue().catch(() => null) : undefined;
+      const cardRestored = restoredCardId === cardId;
+      const draftRestored = !canRestorePracticeDraft || restoredDraft === recoveryDraft;
+      if (!cardRestored || !draftRestored) {
+        // The resumed host rewrites its report every 2s; give it one interval
+        // so the facts below describe the restored window, not the empty file.
+        await reopened.waitForTimeout(3_000);
+        let hostView = {};
+        try {
+          const live = JSON.parse(fs.readFileSync(reportPath, "utf8"));
+          hostView = {
+            candidates: live.trainingCandidates || [],
+            selectedCardId: live.trainingSelectedCardId ?? null,
+            browserHost: live.browserHost || null,
+            visibleFacts: live.visibleFacts ?? null,
+          };
+        } catch (error) {
+          hostView = { error: String(error) };
+        }
+        const dom = await restored.evaluate(() => ({
+          inlinePracticeSlots: document.querySelectorAll('[data-inline-practice="true"]').length,
+          libraries: document.querySelectorAll("[data-training-library]").length,
+          candidateIds: [...document.querySelectorAll("[data-candidate-id]")]
+            .map((node) => node.getAttribute("data-candidate-id")),
+          libraryCardIds: [...document.querySelectorAll("[data-library-card-id]")]
+            .map((node) => node.getAttribute("data-library-card-id")),
+          trainingCardIds: [...document.querySelectorAll("[data-training-card-id]")]
+            .map((node) => node.getAttribute("data-training-card-id")),
+          composerValue: document.querySelector("#coach-composer")?.value ?? null,
+          composerPlaceholder: document.querySelector("#coach-composer")?.getAttribute("placeholder") ?? null,
+          visibleTextareas: [...document.querySelectorAll("textarea")]
+            .filter((node) => node.getClientRects().length > 0).length,
+          inlineProgress: document.querySelectorAll('[data-inline-progress="true"]').length,
+          bodyHead: (document.body.innerText || "").replace(/\s+/g, " ").slice(0, 400),
+        })).catch((error) => ({ error: String(error) }));
+        let serverView = null;
+        try {
+          serverView = readPersistedLearning((db) => ({
+            evidence: db.prepare(
+              "SELECT COUNT(*) AS total FROM training_evidence WHERE json_extract(payload, '$.card_id') = ?",
+            ).get(cardId),
+            review: db.prepare(`
+              SELECT json_extract(payload_ref_json, '$.next_due') AS nextDue
+              FROM event_ledger
+              WHERE event_type = 'review_scheduled'
+                AND json_extract(payload_ref_json, '$.card_id') = ?
+              ORDER BY occurred_at DESC LIMIT 1
+            `).get(cardId) ?? null,
+          }));
+        } catch (error) {
+          serverView = { error: String(error) };
+        }
+        const facts = {
+          cardId,
+          restoredCardId,
+          restoredCardIdError,
+          canRestorePracticeDraft,
+          recoveryDraft,
+          restoredDraft,
+          draftBeforeClose,
+          placeholderBeforeClose,
+          draftSettleMs,
+          msBetweenFillAndClose,
+          draftEverSeen,
+          earlyFrameFound: Boolean(earlyFrame),
+          cardFirstVisibleMs,
+          composerTrace,
+          hostView,
+          dom,
+          serverView,
+        };
+        await screenshot(reopened, "07a-restart-mismatch");
+        throw new Error(
+          "Reopening VS Code did not restore the training card and its draft: " + JSON.stringify(facts),
+        );
       }
       const restoredProgress = restored.locator('[data-inline-progress="true"]').first();
       if (await restoredProgress.count()) {
@@ -1269,50 +1661,31 @@ try {
       });
     } else if (!goalJourney) {
 
-    // New chat + immediate first send: the first message must survive.
-    const historyToggle = frame.locator('[data-testid="trainer-history-toggle"]').first();
-    if (await historyToggle.count()) {
-      await historyToggle.click();
-      await page.waitForTimeout(800);
-      const newChat = frame.locator("button").filter({ hasText: /新对话|New chat/ }).first();
-      if (await newChat.count()) {
-        await newChat.click();
-        await page.waitForTimeout(700);
-      }
-    }
-    // A host snapshot can restore the last destination after the new-session
-    // command. Re-select Chat before the immediate first send so the gate
-    // asserts the coach thread, not whatever destination was left open.
-    const freshCoachTab = frame.locator('[data-testid="trainer-view-nav-coach"]').first();
-    if (await freshCoachTab.count()) {
-      await freshCoachTab.click();
-      await page.waitForTimeout(300);
-    }
-    const freshComposer = frame.locator("#coach-composer").first();
-    await freshComposer.fill("这是新会话的第一条消息：请给我一个最小练习。");
-    await freshComposer.press("Enter");
-    await page.waitForTimeout(600);
-    const firstMessageFacts = await frame.evaluate(() => {
-      const bodyText = (document.body.innerText || "").replace(/\s+/g, " ");
-      const statusNodes = document.querySelectorAll(".coach-working, .agent-activity-strip");
-      return {
-        firstMessageVisible: bodyText.includes("这是新会话的第一条消息"),
-        statusNodeCount: statusNodes.length,
-        skeletonCount: document.querySelectorAll(".skeleton").length,
-      };
-    });
-    record("new-session-first-send", {
-      ok: firstMessageFacts.firstMessageVisible === true,
-      facts: firstMessageFacts,
-      screenshot: await screenshot(page, "03-new-session-first-send"),
-    });
-    await page.waitForTimeout(9000);
-    const afterReply = (await frame.locator("body").innerText()).replace(/\s+/g, " ").trim();
-    record("new-session-reply", {
-      ok: afterReply.length > 80 && afterReply.includes("这是新会话的第一条消息"),
-      screenshot: await screenshot(page, "04-new-session-reply"),
-      text: afterReply.slice(0, 500),
-    });
+      // An explicit practice request routes to the training drawer. Exercise a
+      // normal chat turn here and require the saved assistant row after it.
+      await frame.getByTestId("trainer-history-toggle").click();
+      await frame.locator(".composer-history-new").click();
+      const question = "这是新会话的第一条消息。请用两句话解释列表和字典的区别。";
+      const freshComposer = frame.locator("#coach-composer");
+      await freshComposer.fill(question);
+      await freshComposer.press("Enter");
+      const list = frame.locator('[data-surface="coach"] .coach-conversation-view__list');
+      const userRow = list.locator('.coach-conversation-view__item--user').filter({ hasText: question });
+      await userRow.waitFor({ state: "visible" });
+      record("new-session-first-send", {
+        ok: (await userRow.count()) === 1,
+        screenshot: await screenshot(page, "03-new-session-first-send"),
+      });
+      const replyRow = userRow.locator("xpath=following-sibling::*[1]").locator(
+        '[data-role="assistant"]:not([data-message-id="streaming"]):not([data-message-id^="pending-"]) .message-markdown p',
+      ).first();
+      await replyRow.waitFor({ state: "visible", timeout: 120_000 });
+      const replyText = (await replyRow.innerText()).trim();
+      record("new-session-reply", {
+        ok: replyText.length > 0 && (await userRow.count()) === 1,
+        screenshot: await screenshot(page, "04-new-session-reply"),
+        text: replyText.slice(0, 500),
+      });
     }
   } catch (error) {
     if (activePage) await screenshot(activePage, "failure").catch(() => undefined);

@@ -167,6 +167,23 @@ def _maybe_seed_learning_project_prompt(
     )
 
 
+def _restore_requested_session(
+    runtime: TrainerRuntime,
+    workspace_id: str,
+    requested_session_id: str,
+) -> SessionState | None:
+    """Restore the session the caller named; an unnamed start resumes the latest.
+
+    The browser history depends on this: it asks for one session and must not
+    be handed another one.
+    """
+    if requested_session_id:
+        restored = runtime.restore_session_for_workspace(workspace_id, requested_session_id)
+        if restored is not None:
+            return restored
+    return runtime.restore_latest_session_for_workspace(workspace_id)
+
+
 def _handle_intake_profile_session_start(
     runtime: TrainerRuntime,
     *,
@@ -777,7 +794,9 @@ def _register_snapshot_and_session_lifecycle_routes(
             and not force_new_session_requested(payload)
         )
         if can_resume:
-            restored = runtime.restore_latest_session_for_workspace(workspace_id)
+            restored = _restore_requested_session(
+                runtime, workspace_id, str(request.session_id or "").strip()
+            )
             if restored is not None:
                 restored.workspace_name = request.workspace_name
                 restored.snapshot.context_id = workspace_id

@@ -45,18 +45,8 @@ export function resolveWebviewCommand(
         commandId: COMMAND_IDS.updatePlan,
         payload: { frozen: message.payload.frozen },
       };
-    case 'task/specify':
-      return {
-        commandId: COMMAND_IDS.taskSpecify,
-        payload: message.payload,
-      };
     case 'task/next':
       return { commandId: COMMAND_IDS.nextTask };
-    case 'task/evaluateCurrentFile':
-      return {
-        commandId: COMMAND_IDS.evaluateCurrentFile,
-        payload: message.payload,
-      };
     case 'resource/upload':
       return { commandId: COMMAND_IDS.uploadResource, payload: message.payload };
     case 'resource/open':

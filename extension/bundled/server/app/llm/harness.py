@@ -17,9 +17,6 @@ and tool-safety layer that Pi keeps around that loop.
 
 from __future__ import annotations
 
-import asyncio
-import hashlib
-import inspect
 import json
 import logging
 import re
@@ -27,7 +24,24 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
-_BACKGROUND_EXTRACTION_TASKS: set[asyncio.Task[Any]] = set()
+from .harness_memory_extraction import (
+    run_memory_extraction_hook as run_memory_extraction_hook,
+)
+from .harness_memory_extraction import (
+    schedule_memory_extraction_hook as schedule_memory_extraction_hook,
+)
+from .harness_sandbox_operations import (
+    invalidate_sandbox_operations as invalidate_sandbox_operations,
+)
+from .harness_sandbox_operations import (
+    lookup_sandbox_operation as lookup_sandbox_operation,
+)
+from .harness_sandbox_operations import (
+    sandbox_operation_key as sandbox_operation_key,
+)
+from .harness_sandbox_operations import (
+    store_sandbox_operation as store_sandbox_operation,
+)
 
 logger = logging.getLogger("trainer.llm.harness")
 
@@ -256,6 +270,11 @@ def build_latest_token_usage(
         "updated_at": resolved_updated,
     }
 COMPACTION_TOOL_SERIALIZE_CHARS = 2_000
+COMPACTION_CARRIED_CONTEXT_CHARS = 6_000
+COMPACTION_SUMMARY_PREAMBLE = (
+    "Earlier turns were compacted to free the context window. "
+    "Use this summary as prior context; do not ask the learner to repeat it."
+)
 COMPACTION_RESEARCH_SOURCE_LIMIT = 48
 COMPACTION_RESEARCH_ASSESSMENT_LIMIT = 8
 COMPACTION_RECORD_LIMIT = 12
@@ -327,13 +346,6 @@ READ_ONLY_TOOL_NAMES: frozenset[str] = frozenset(
         "verify_practice_current_file",
     }
 )
-IDEMPOTENT_SANDBOX_TOOLS: frozenset[str] = frozenset(
-    {
-        "library_write",
-        "write_sandbox_file",
-    }
-)
-SANDBOX_OPERATION_LOG_LIMIT = 128
 
 _PROMPT_TOO_LONG_MARKERS = (
     "contextlength",
@@ -937,6 +949,40 @@ def _collect_cognitive_state_notes(
     return notes[:8]
 
 
+def _carried_compaction_context(messages: list[dict[str, Any]]) -> str:
+    """Carry the previous compaction summary forward instead of erasing it.
+
+    A chained compaction summarizes ``history[leading:cut]``, which still holds
+    the previous ``name="compaction"`` message, but no extractor reads a system
+    message: ``_serialize_span`` has no system branch, the tool scan skips
+    everything but ``role == "tool"``, and only the last six messages are
+    serialized. The earlier summary was therefore dropped and the new one
+    degraded to an empty shell by the third compaction.
+
+    Blocks are joined newest-first and the tail is cut, so the oldest generation
+    is what falls off the bounded block.
+    """
+
+    blocks: list[str] = []
+    for message in messages:
+        if message_role(message) != "system" or str(message.get("name") or "") != "compaction":
+            continue
+        content = str(message.get("content") or "").strip()
+        if content.startswith(COMPACTION_SUMMARY_PREAMBLE):
+            content = content[len(COMPACTION_SUMMARY_PREAMBLE) :].strip()
+        if content:
+            blocks.append(content)
+    if not blocks:
+        return ""
+    carried = "\n\n".join(reversed(blocks))
+    if len(carried) > COMPACTION_CARRIED_CONTEXT_CHARS:
+        carried = (
+            carried[:COMPACTION_CARRIED_CONTEXT_CHARS].rstrip()
+            + "\n…[older compacted context dropped]"
+        )
+    return carried
+
+
 def structured_compaction_summary(
     messages: list[dict[str, Any]],
     *,
@@ -1027,6 +1073,9 @@ def structured_compaction_summary(
     serialized = _serialize_span(messages[-6:])
     if serialized:
         lines.append(serialized[:1800])
+    carried = _carried_compaction_context(messages)
+    if carried:
+        lines.extend(["", "## Earlier Compacted Context", carried])
     return "\n".join(lines).strip()
 
 
@@ -1152,11 +1201,7 @@ def compact_history(
     compaction_message = {
         "role": "system",
         "name": "compaction",
-        "content": (
-            "Earlier turns were compacted to free the context window. "
-            "Use this summary as prior context; do not ask the learner to repeat it.\n\n"
-            f"{summary}"
-        ),
+        "content": f"{COMPACTION_SUMMARY_PREAMBLE}\n\n{summary}",
     }
     history[:] = prefix + [compaction_message] + kept
     record = CompactionRecord(
@@ -1197,301 +1242,6 @@ def compact_history(
         reason=f"compaction:{reason}",
     )
     return record
-
-
-_DEFAULT_MEMORY_EXTRACTION_PROMPT = (
-    "Extract at most 2 durable personal coaching observations from this excerpt that help "
-    "future sessions with this learner: either a `cognitive_habit` (how they reason, "
-    "debug, learn, or get stuck) or a `shared_episode` (a concrete breakthrough, milestone, "
-    "or recurring blocker). Return a strict JSON array only (or [] if nothing is durable). "
-    "Each element must be an object with keys: kind ('cognitive_habit' or 'shared_episode'), "
-    "title (<= 60 chars), content (<= 220 chars), evidence_summary (<= 140 chars), "
-    "scope ('global' or 'project'), confidence (number between 0.5 and 0.85). "
-    "Do NOT store secrets, passwords, API keys, or transient file paths."
-)
-
-_RECENT_EXTRACTED_TURN_DIGESTS: set[str] = set()
-
-
-def _parse_extracted_memory_candidates(raw_text: str) -> list[dict[str, Any]]:
-    text = raw_text.strip()
-    if not text:
-        return []
-    match = re.search(r"\[.*\]", text, re.DOTALL)
-    candidate_json = match.group(0) if match else text
-    try:
-        parsed = json.loads(candidate_json)
-    except Exception as exc:
-        logger.debug("Failed parsing extracted memory candidates JSON: %s", exc)
-        return []
-    if not isinstance(parsed, list):
-        return []
-    cleaned: list[dict[str, Any]] = []
-    for item in parsed[:2]:
-        if not isinstance(item, dict):
-            continue
-        kind = str(item.get("kind") or "").strip().lower()
-        if kind not in {"cognitive_habit", "shared_episode"}:
-            continue
-        content = re.sub(r"\s+", " ", str(item.get("content") or "").strip())
-        if len(content) < 12:
-            continue
-        title = re.sub(r"\s+", " ", str(item.get("title") or "").strip())[:64] or content[:64]
-        evidence = re.sub(
-            r"\s+", " ", str(item.get("evidence_summary") or item.get("evidence") or "").strip()
-        )[:160]
-        raw_scope = str(item.get("scope") or "global").strip()
-        scope = "project" if raw_scope.startswith("project") else "global"
-        try:
-            confidence = float(item.get("confidence", 0.68))
-        except (TypeError, ValueError):
-            confidence = 0.68
-        confidence = max(0.45, min(0.85, confidence))
-        cleaned.append(
-            {
-                "kind": kind,
-                "title": title,
-                "content": content[:240],
-                "evidence_summary": evidence,
-                "scope": scope,
-                "confidence": confidence,
-            }
-        )
-    return cleaned
-
-
-async def _default_llm_memory_extraction(
-    *,
-    transcript_turns: list[dict[str, str]],
-    extra_map: dict[str, Any],
-    resolved_runtime: Any,
-    workspace_id: str,
-    session_id: str,
-    reason: str,
-) -> list[Any] | None:
-    if resolved_runtime is None:
-        return None
-    allow_llm = reason.startswith("compaction:") or extra_map.get("enable_async_memory_extraction") is True or getattr(
-        resolved_runtime, "enable_async_memory_extraction", False
-    ) is True
-    if not allow_llm or len(transcript_turns) < 2:
-        return None
-    excerpt_lines = [
-        f"{turn['role']}: {turn['content'][:500]}"
-        for turn in transcript_turns[-6:]
-    ]
-    excerpt = "\n".join(excerpt_lines)
-    if len(excerpt) < 120:
-        return None
-
-    digest = hashlib.sha256(f"{workspace_id}:{excerpt}".encode("utf-8", errors="ignore")).hexdigest()
-    seen_hashes = extra_map.get("_extracted_memory_turn_digests")
-    if isinstance(seen_hashes, set) and digest in seen_hashes:
-        return None
-    if digest in _RECENT_EXTRACTED_TURN_DIGESTS:
-        return None
-
-    provider_svc = getattr(resolved_runtime, "provider_service", None)
-    memory_svc = getattr(resolved_runtime, "memory_service", None) or getattr(
-        resolved_runtime, "personal_memory_service", None
-    )
-    if provider_svc is None or memory_svc is None:
-        return None
-    remember_fn = getattr(memory_svc, "remember_personal_memory", None) or getattr(
-        memory_svc, "remember", None
-    )
-    chat_fn = getattr(provider_svc, "chat_completion", None)
-    cred_fn = getattr(provider_svc, "has_usable_credential", None)
-    if not callable(remember_fn) or not callable(chat_fn) or not callable(cred_fn):
-        return None
-    try:
-        if cred_fn() is not True:
-            return None
-    except Exception as exc:
-        logger.debug("Provider credential probe failed in memory extraction hook: %s", exc)
-        return None
-
-    if len(_RECENT_EXTRACTED_TURN_DIGESTS) > 256:
-        _RECENT_EXTRACTED_TURN_DIGESTS.clear()
-    _RECENT_EXTRACTED_TURN_DIGESTS.add(digest)
-    if isinstance(seen_hashes, set):
-        seen_hashes.add(digest)
-
-    try:
-        raw_reply = chat_fn(
-            [
-                {"role": "system", "content": _DEFAULT_MEMORY_EXTRACTION_PROMPT},
-                {"role": "user", "content": excerpt},
-            ],
-            temperature=0.1,
-            max_tokens=280,
-        )
-        if inspect.isawaitable(raw_reply):
-            raw_reply = await raw_reply
-    except Exception as exc:
-        logger.debug("Default async memory extraction skipped (%s): %s", reason, exc)
-        return None
-    if not isinstance(raw_reply, str):
-        return None
-    candidates = _parse_extracted_memory_candidates(raw_reply)
-    if not candidates:
-        return []
-
-    saved_items: list[Any] = []
-    for item in candidates:
-        resolved_scope = (
-            f"project:{workspace_id}"
-            if item["scope"] == "project" and workspace_id
-            else "global"
-        )
-        try:
-            saved = remember_fn(
-                kind=item["kind"],
-                content=item["content"],
-                title=item["title"],
-                scope=resolved_scope,
-                evidence_summary=item["evidence_summary"],
-                provenance="model_inferred",
-                confidence=item["confidence"],
-                source_workspace_id=workspace_id,
-                source_session_id=session_id,
-                actor="compaction_hook" if reason.startswith("compaction:") else "milestone_hook",
-            )
-            if inspect.isawaitable(saved):
-                saved = await saved
-            if saved is not None:
-                saved_items.append(saved)
-        except Exception as exc:
-            logger.debug("Persisting inferred memory item skipped (%s): %s", reason, exc)
-    return saved_items
-
-
-async def run_memory_extraction_hook(
-    *,
-    messages: list[dict[str, Any]],
-    extra: dict[str, Any] | None = None,
-    runtime: Any = None,
-    workspace_id: str = "",
-    session_id: str = "",
-    reason: str = "milestone",
-) -> Any:
-    """Invoke a configured memory-extraction hook on compacted or milestone turns.
-
-    Safe to call from background tasks: logs and returns ``None`` on error.
-    """
-    extra_map = extra if isinstance(extra, dict) else {}
-    resolved_runtime = runtime if runtime is not None else extra_map.get("_runtime")
-    resolved_workspace_id = workspace_id or str(extra_map.get("workspace_id") or "")
-    resolved_session_id = session_id or str(extra_map.get("session_id") or "")
-    transcript_turns = [
-        {
-            "role": str(item.get("role") or ""),
-            "content": str(item.get("content") or ""),
-        }
-        for item in messages
-        if isinstance(item, dict)
-        and str(item.get("role") or "").strip().lower() in {"user", "assistant"}
-        and str(item.get("content") or "").strip()
-    ]
-    if not transcript_turns:
-        return None
-
-    callback = extra_map.get("memory_extraction_hook")
-    candidates: list[Any] = []
-    if callable(callback):
-        candidates.append(callback)
-    if resolved_runtime is not None:
-        for attr in (
-            "extract_personal_memories_from_turns",
-            "extract_inferred_memories",
-        ):
-            fn = getattr(resolved_runtime, attr, None)
-            if callable(fn):
-                candidates.append(fn)
-        for svc_name in ("personal_memory_service", "memory_service"):
-            svc = getattr(resolved_runtime, svc_name, None)
-            if svc is None:
-                continue
-            for method_name in (
-                "extract_from_turns",
-                "extract_inferred_memories",
-                "extract_from_compaction",
-                "record_inferred_memories_from_turns",
-            ):
-                fn = getattr(svc, method_name, None)
-                if callable(fn):
-                    candidates.append(fn)
-
-    if not candidates:
-        return await _default_llm_memory_extraction(
-            transcript_turns=transcript_turns,
-            extra_map=extra_map,
-            resolved_runtime=resolved_runtime,
-            workspace_id=resolved_workspace_id,
-            session_id=resolved_session_id,
-            reason=reason,
-        )
-
-    fn = candidates[0]
-    try:
-        outcome = fn(
-            messages=transcript_turns,
-            workspace_id=resolved_workspace_id,
-            reason=reason,
-            provenance="model_inferred",
-        )
-        if inspect.isawaitable(outcome):
-            return await outcome
-        return outcome
-    except TypeError:
-        try:
-            outcome = fn(transcript_turns, workspace_id=resolved_workspace_id)
-            if inspect.isawaitable(outcome):
-                return await outcome
-            return outcome
-        except Exception as exc:
-            logger.debug("Memory extraction hook skipped (%s): %s", reason, exc)
-            return None
-    except Exception as exc:
-        logger.debug("Memory extraction hook failed (%s): %s", reason, exc)
-        return None
-
-
-def schedule_memory_extraction_hook(
-    *,
-    messages: list[dict[str, Any]],
-    extra: dict[str, Any] | None = None,
-    runtime: Any = None,
-    workspace_id: str = "",
-    session_id: str = "",
-    reason: str = "milestone",
-) -> bool:
-    """Schedule ``run_memory_extraction_hook`` asynchronously without blocking TTFT."""
-    if not messages:
-        return False
-    extra_map = extra if isinstance(extra, dict) else {}
-    resolved_runtime = runtime if runtime is not None else extra_map.get("_runtime")
-    if extra_map.get("memory_extraction_hook") is None and resolved_runtime is None:
-        return False
-    try:
-        loop = asyncio.get_running_loop()
-    except RuntimeError:
-        return False
-
-    async def _runner() -> None:
-        await run_memory_extraction_hook(
-            messages=list(messages),
-            extra=extra_map,
-            runtime=resolved_runtime,
-            workspace_id=workspace_id,
-            session_id=session_id,
-            reason=reason,
-        )
-
-    task = loop.create_task(_runner())
-    _BACKGROUND_EXTRACTION_TASKS.add(task)
-    task.add_done_callback(_BACKGROUND_EXTRACTION_TASKS.discard)
-    return True
 
 
 def prepare_next_turn(
@@ -1582,157 +1332,3 @@ def append_steering_messages(history: list[dict[str, Any]], texts: list[str]) ->
     return count
 
 
-def _normalize_sandbox_op_relpath(raw_path: Any) -> str:
-    return str(raw_path or "").strip().replace("\\", "/").lstrip("./").rstrip("/")
-
-
-def sandbox_operation_key(
-    workspace_id: str,
-    name: str,
-    arguments: dict[str, Any] | None,
-) -> str | None:
-    if name not in IDEMPOTENT_SANDBOX_TOOLS:
-        return None
-    payload = arguments if isinstance(arguments, dict) else {}
-    if name == "library_write":
-        action = str(payload.get("action") or "write").strip().lower()
-        # Only exact file-content writes are candidates for idempotent replay;
-        # refresh_index exists specifically to re-read mutated disk files.
-        if action != "write":
-            return None
-    try:
-        encoded = json.dumps(payload, ensure_ascii=False, sort_keys=True, default=str)
-    except (TypeError, ValueError):
-        encoded = str(payload)
-    digest = hashlib.sha256(encoded.encode("utf-8", errors="replace")).hexdigest()
-    return f"{workspace_id}:{name}:{digest}"
-
-
-def invalidate_sandbox_operations(
-    runtime: Any,
-    workspace_id: str,
-    *,
-    paths: list[str] | tuple[str, ...] | None = None,
-) -> int:
-    """Evict cached sandbox write entries for a workspace (all paths or specific paths)."""
-    if runtime is None or not workspace_id:
-        return 0
-    log = getattr(runtime, "sandbox_operation_log", None)
-    if not isinstance(log, dict) or not log:
-        return 0
-    prefix = f"{workspace_id}:"
-    normalized_targets = {
-        _normalize_sandbox_op_relpath(item).casefold()
-        for item in (paths or ())
-        if _normalize_sandbox_op_relpath(item)
-    }
-    to_remove: list[str] = []
-    for existing_key, entry in list(log.items()):
-        if not str(existing_key).startswith(prefix):
-            continue
-        if not normalized_targets:
-            to_remove.append(existing_key)
-            continue
-        entry_path = (
-            _normalize_sandbox_op_relpath(entry.get("path")).casefold()
-            if isinstance(entry, dict)
-            else ""
-        )
-        if not entry_path or entry_path in normalized_targets:
-            to_remove.append(existing_key)
-    for existing_key in to_remove:
-        log.pop(existing_key, None)
-    return len(to_remove)
-
-
-def lookup_sandbox_operation(
-    runtime: Any,
-    key: str | None,
-    *,
-    workspace_id: str | None = None,
-    expected_path: str | None = None,
-    expected_content: str | None = None,
-    limit: int = SANDBOX_OPERATION_LOG_LIMIT,
-) -> dict[str, Any] | None:
-    if not key or runtime is None:
-        return None
-    log = getattr(runtime, "sandbox_operation_log", None)
-    if not isinstance(log, dict):
-        return None
-    cached = log.get(key)
-    if not isinstance(cached, dict):
-        return None
-    # Verify live disk state whenever sandbox_service is attached so prior edits,
-    # renames, soft_deletes, or external changes never trigger a stale replay.
-    sandbox_service = getattr(runtime, "sandbox_service", None)
-    effective_ws = str(workspace_id or key.split(":", 1)[0] or "").strip()
-    rel_path = _normalize_sandbox_op_relpath(expected_path or cached.get("path"))
-    if sandbox_service is not None and effective_ws and rel_path:
-        try:
-            from pathlib import Path
-
-            root = Path(sandbox_service.ensure_operation_root(effective_ws)).resolve()
-            target = (root / rel_path).resolve()
-            target.relative_to(root)
-            if not target.is_file():
-                log.pop(key, None)
-                return None
-            if expected_content is not None:
-                disk_text = target.read_text(encoding="utf-8", errors="replace")
-                if disk_text != str(expected_content):
-                    log.pop(key, None)
-                    return None
-        except Exception as exc:
-            logger.debug("Suppressed exception in harness: %s", exc)
-            log.pop(key, None)
-            return None
-    # Touch on hit for true LRU ordering and enforce bound.
-    log.pop(key, None)
-    log[key] = cached
-    while len(log) > max(1, limit):
-        log.pop(next(iter(log)), None)
-    return dict(cached)
-
-
-def store_sandbox_operation(
-    runtime: Any,
-    key: str | None,
-    result: dict[str, Any],
-    *,
-    limit: int = SANDBOX_OPERATION_LOG_LIMIT,
-) -> None:
-    if not key or runtime is None or not isinstance(result, dict):
-        return
-    if result.get("ok") is not True:
-        return
-    # Never cache dry proposals. A later confirmed commit uses the same
-    # operations payload and must actually run.
-    if result.get("requires_confirmation") is True or result.get("committed") is False:
-        return
-    log = getattr(runtime, "sandbox_operation_log", None)
-    if not isinstance(log, dict):
-        return
-    workspace_id = key.split(":", 1)[0]
-    rel_path = _normalize_sandbox_op_relpath(result.get("path"))
-    if workspace_id and rel_path:
-        invalidate_sandbox_operations(runtime, workspace_id, paths=[rel_path])
-    stored = dict(result)
-    stored["idempotent_key"] = key
-    log.pop(key, None)
-    log[key] = stored
-    while len(log) > max(1, limit):
-        log.pop(next(iter(log)), None)
-    ledger = getattr(runtime, "event_ledger", None)
-    record = getattr(ledger, "record_event", None) if ledger is not None else None
-    if not callable(record):
-        return
-    try:
-        record(
-            "sandbox_command_executed",
-            actor="coach_agent",
-            scope=str(result.get("path") or key),
-            payload_ref={"key": key, "path": result.get("path"), "replayable": True},
-            reversibility="append_only",
-        )
-    except Exception:
-        logger.exception("sandbox_operation_ledger_failed")

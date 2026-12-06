@@ -1308,3 +1308,123 @@ def test_digest_skips_without_provider_or_unindexed_resource(tmp_path: Path) -> 
     runtime.provider_service = StubProviderService()
     # An unknown/unindexed id is skipped as well.
     assert asyncio.run(runtime.digest_resource_for_teaching(WORKSPACE_ID, "resource-nope")) is None
+
+
+class CapturingDigestProvider(StubProviderService):
+    """``StubProviderService`` plus a credential check and prompt capture.
+
+    ``digest_resource_for_teaching`` asks ``has_usable_credential()`` before it calls the model,
+    so the plain stub can never reach the prompt.
+    """
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.messages: list[dict[str, str]] | None = None
+
+    def has_usable_credential(self) -> bool:
+        return True
+
+    async def chat_completion(
+        self,
+        messages: list[dict[str, str]],
+        temperature: float = 0.7,
+        max_tokens: int | None = None,
+    ) -> str:
+        self.messages = messages
+        return await super().chat_completion(
+            messages, temperature=temperature, max_tokens=max_tokens
+        )
+
+
+def test_digest_prompt_carries_the_learners_current_weaknesses(tmp_path: Path) -> None:
+    """State-driven preparation: the digest prompt has to see the learner's weaknesses."""
+    app = create_app(
+        make_app_settings(
+            tmp_path / "data",
+            app_name="Trainer teaching digest",
+            database_name="trainer-teaching-digest.db",
+        )
+    )
+    runtime = app.state.runtime
+    record = _indexed_resource(TestClient(app))
+
+    structured = runtime.memory_service._structured_for(WORKSPACE_ID)
+    structured.record_weakness(
+        "rotation guard ordering", "Confused the guard with the retry drain", severity=3
+    )
+    structured.record_weakness(
+        "idempotency keys", "Skipped replay conflict handling", severity=2
+    )
+
+    provider = CapturingDigestProvider()
+    runtime.provider_service = provider
+    result = asyncio.run(runtime.digest_resource_for_teaching(WORKSPACE_ID, record["id"]))
+
+    assert result is not None
+    assert result["cached"] is False
+    assert provider.messages is not None
+    user_prompt = provider.messages[-1]["content"]
+    assert "Rotation guard" in user_prompt
+    assert "学习者当前薄弱点" in user_prompt
+    assert "Confused the guard with the retry drain" in user_prompt
+    assert "Skipped replay conflict handling" in user_prompt
+
+
+def test_digest_prompt_omits_the_weakness_section_without_weaknesses(tmp_path: Path) -> None:
+    app = create_app(
+        make_app_settings(
+            tmp_path / "data",
+            app_name="Trainer teaching digest",
+            database_name="trainer-teaching-digest.db",
+        )
+    )
+    runtime = app.state.runtime
+    record = _indexed_resource(TestClient(app))
+
+    provider = CapturingDigestProvider()
+    runtime.provider_service = provider
+    result = asyncio.run(runtime.digest_resource_for_teaching(WORKSPACE_ID, record["id"]))
+
+    assert result is not None
+    assert provider.messages is not None
+    user_prompt = provider.messages[-1]["content"]
+    assert "Rotation guard" in user_prompt
+    assert "学习者当前薄弱点" not in user_prompt
+
+
+def test_digest_cache_stays_resource_only_when_weaknesses_change(tmp_path: Path) -> None:
+    """The cache key must not become learner-state aware.
+
+    Asset ids derive from the cache key and ``record_teaching_asset`` upserts on ``asset_id``,
+    so a state-aware key would mint a second row per resource and every ``list_teaching_assets``
+    consumer (stage materials, snapshot, catalog) would then show the same resource twice.
+    """
+    app = create_app(
+        make_app_settings(
+            tmp_path / "data",
+            app_name="Trainer teaching digest",
+            database_name="trainer-teaching-digest.db",
+        )
+    )
+    runtime = app.state.runtime
+    record = _indexed_resource(TestClient(app))
+    structured = runtime.memory_service._structured_for(WORKSPACE_ID)
+    structured.record_weakness(
+        "rotation guard ordering", "Confused the guard with the retry drain", severity=3
+    )
+
+    provider = CapturingDigestProvider()
+    runtime.provider_service = provider
+    first = asyncio.run(runtime.digest_resource_for_teaching(WORKSPACE_ID, record["id"]))
+    assert first is not None
+    assert first["cached"] is False
+    assert provider.calls == 1
+
+    structured.record_weakness(
+        "retry queue draining", "Assumed the queue drains before the guard", severity=3
+    )
+    second = asyncio.run(runtime.digest_resource_for_teaching(WORKSPACE_ID, record["id"]))
+
+    assert second is not None
+    assert second["cached"] is True
+    assert provider.calls == 1

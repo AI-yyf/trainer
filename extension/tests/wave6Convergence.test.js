@@ -157,13 +157,9 @@ test('trainer.browser.importCookies is declared, registered, and exposes 8-local
     path.join(repoRoot, 'extension', 'dist', 'extension', 'src', 'core', 'constants.js'),
     {},
   );
-  const { trainerCommands, trainerCommandCatalog } = loadWebviewModule('../../../shared/src/commands.ts');
+  const { trainerCommands } = loadWebviewModule('../../../shared/src/commands.ts');
   assert.equal(trainerCommands.importBrowserCookies, 'trainer.browser.importCookies');
   assert.equal(COMMAND_IDS.browserImportCookies, 'trainer.browser.importCookies');
-  assert.ok(
-    trainerCommandCatalog.some((entry) => entry.id === 'trainer.browser.importCookies'),
-    'trainerCommandCatalog must list trainer.browser.importCookies',
-  );
 
   const manifest = JSON.parse(fs.readFileSync(path.join(repoRoot, 'extension', 'package.json'), 'utf8'));
   const declared = manifest.contributes.commands.map((c) => c.command);
@@ -476,7 +472,7 @@ test('chromeSidePanelTransport dispatches trainer.browser.importCookies and pars
     payload: { commandId: 'trainer.browser.importCookies', payload: { requestId: 'req-ck-1' } },
   });
   await new Promise((r) => setTimeout(r, 20));
-  assert.equal(sentRuntime.at(-1)?.type, 'trainer:import-site-cookies');
+  assert.equal(sentRuntime.filter((message) => message.type === 'trainer:import-site-cookies').length, 1);
   const ack = emitted.find((m) => m.type === 'training/persistenceAck');
   assert.ok(ack && ack.payload.ok === true && ack.payload.commandId === 'trainer.browser.importCookies');
   unsub();

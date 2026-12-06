@@ -12,6 +12,7 @@ import vm from "node:vm";
  */
 
 export const BROWSER_EXTENSION_EXCLUDED_PATTERNS = [
+  /^(browser-home|bootstrap-pair)\.json$/,
   /^\.DS_Store$/,
   /^\._/,
   /\.map$/,

@@ -2,6 +2,7 @@ import {
   Suspense,
   useCallback,
   useEffect,
+  useId,
   useMemo,
   useRef,
   type ReactNode
@@ -36,7 +37,7 @@ import {
   ArrowRightIcon,
   ChevronRightIcon
 } from "../components/icons";
-import { TrainingCardLibrary,type TrainingCardLibraryAction } from "../components/training/TrainingCardLibrary";
+import { TrainingCardLibrary,trainingCardLibraryAwaitsDecision,trainingCardLibraryHeadline,type TrainingCardLibraryAction } from "../components/training/TrainingCardLibrary";
 import { composerDockDraftScope, primaryDestinationForRoute } from "../lib/composerDock";
 import {
   appUiCopy
@@ -306,7 +307,6 @@ export function useWorkbenchSurfaceRenderers(ctx: WorkbenchCtxAfterK3) {
     handleGenerateTrainingCard,
     handleNextTrainingCard,
     handleGeneratePlanStepCard,
-    composerSendBlocked,
     coachBlockingSurface,
     handleSuggestedAction,
     resourceVersionCheck,
@@ -322,6 +322,8 @@ export function useWorkbenchSurfaceRenderers(ctx: WorkbenchCtxAfterK3) {
     workspaceAdmissionContent,
     providerSetupAction,
   } = ctx;
+  // Both inline-practice toggles open the same inline training view.
+  const inlinePracticeContentId = useId();
   const trainingCardSettled = Boolean(
     hasTrainingCard &&
     (trainingState?.latestLearningVerifiedResult ||
@@ -581,6 +583,21 @@ export function useWorkbenchSurfaceRenderers(ctx: WorkbenchCtxAfterK3) {
     });
   }, []);
 
+  // The candidate cards the learner can act on.
+  //
+  // A generated practice is a candidate first. If no surface lists the
+  // candidates, the card the coach just made has nowhere to appear and the
+  // learner asked for a practice that does not exist.
+  const libraryCards = trainingState?.trainingCardCandidates ?? [];
+  const hasLibrary = (!isBrowserPreview || !browserPreviewFixture) && libraryCards.some(
+    (card) => !card.mergedInto && card.status !== "archived" && card.reviewState !== "rejected",
+  );
+  // A card the learner never acted on is the answer to a request they just
+  // made. It has to stay visible even while another practice holds the
+  // foreground, or the learner asked for a practice that exists only in the
+  // ledger.
+  const libraryAwaitsDecision = trainingCardLibraryAwaitsDecision(libraryCards);
+
   const renderCoachConversationPane = (
     className: string,
     embedded = false,
@@ -633,7 +650,8 @@ export function useWorkbenchSurfaceRenderers(ctx: WorkbenchCtxAfterK3) {
       turnNextStepRequiresConfirmation: coachTurnNextStepRequiresConfirmation,
       resources: data.resources,
       footer:
-        !embedded && (hasTrainingCard || (trainingReviewQueueRequested && trainingReviewItems.length > 0)) ? (
+        !embedded && (hasTrainingCard || hasLibrary ||
+          (trainingReviewQueueRequested && trainingReviewItems.length > 0)) ? (
           <div
             className="inline-practice-slot"
             data-inline-practice="true"
@@ -642,7 +660,9 @@ export function useWorkbenchSurfaceRenderers(ctx: WorkbenchCtxAfterK3) {
             {inlinePracticeCollapsed ? (
               <div className="inline-practice-slot__header">
                 <span className="inline-practice-slot__summary">
-                  {appUiCopy(layout.composerLanguage, "当前练习")}
+                  {hasTrainingCard
+                    ? appUiCopy(layout.composerLanguage, "当前练习")
+                    : trainingCardLibraryHeadline(libraryCards, layout.composerLanguage)}
                   {visibleTrainingCardTitle || liveTrainingTitle
                     ? ` · ${visibleTrainingCardTitle || liveTrainingTitle}`
                     : ""}
@@ -665,6 +685,7 @@ export function useWorkbenchSurfaceRenderers(ctx: WorkbenchCtxAfterK3) {
                     className="inline-practice-slot__toggle"
                     data-inline-practice-toggle="true"
                     aria-expanded="true"
+                    aria-controls={inlinePracticeContentId}
                     onClick={() => setInlinePracticeCollapsed(true)}
                   >
                     {appUiCopy(layout.composerLanguage, "收起练习")}
@@ -781,7 +802,10 @@ export function useWorkbenchSurfaceRenderers(ctx: WorkbenchCtxAfterK3) {
                 ? settingsViewLabel(layout.composerLanguage)
                 : trainingViewLabel(layout.composerLanguage)
         } ${t.viewContextCoach}`}
-        aria-live={streaming.isStreaming ? "polite" : undefined}
+        // A live region has to exist before the content it announces changes:
+        // one that is mounted and unmounted with the stream drops the very
+        // updates it was added for.
+        aria-live="polite"
       >
         <div className="view-context-rail__facts">
           <div className={`view-context-rail__fact view-context-rail__fact--${activityTone}`} title={activityValue}>
@@ -970,7 +994,7 @@ export function useWorkbenchSurfaceRenderers(ctx: WorkbenchCtxAfterK3) {
   const resolvedCompactUtilityComposerPlaceholder =
     trainingComposerTalkMode
       ? trainingComposerModeTextCopy.talkPlaceholder
-      : composerUsesTrainingFlow && !composerSendBlocked
+      : composerUsesTrainingFlow
       ? resolvedTrainingComposerPlaceholder
       : activeView === "resources"
         ? appUiCopy(layout.composerLanguage, "围绕资料提问或生成讲稿")
@@ -1585,10 +1609,6 @@ export function useWorkbenchSurfaceRenderers(ctx: WorkbenchCtxAfterK3) {
   };
 
   const renderTrainingView = (inline = false) => {
-    const libraryCards = trainingState?.trainingCardCandidates ?? [];
-    const hasLibrary = (!isBrowserPreview || !browserPreviewFixture) && libraryCards.some(
-      (card) => !card.mergedInto && card.status !== "archived" && card.reviewState !== "rejected",
-    );
     const title = hasRenderableTrainingCard
       ? readTrainingCardText(boundTrainingCardFacts, "title", () => pickFirstText(
           visibleTrainingCardTitle,
@@ -1657,21 +1677,27 @@ export function useWorkbenchSurfaceRenderers(ctx: WorkbenchCtxAfterK3) {
         ))
       : undefined;
 
-    const cardLibrary = !inline && hasLibrary ? (
-          <TrainingCardLibrary
-            language={layout.composerLanguage}
-            cards={libraryCards}
-            selectedCardId={activeTrainingCardId}
-            busy={trainingPersistencePending}
-            onAction={handleTrainingLibraryAction}
-            onImportance={handleMarkCandidateImportant}
-            onPriority={handleSetCandidatePriority}
-            onMerge={handleMergeCandidateDuplicates}
-          />
+    // The library is the candidate list. It shows in the conversation too:
+    // a card the learner can see and act on is what makes a generated
+    // practice reachable.
+    const cardLibrary = hasLibrary ? (
+      <TrainingCardLibrary
+        language={layout.composerLanguage}
+        cards={libraryCards}
+        selectedCardId={activeTrainingCardId}
+        busy={trainingPersistencePending}
+        onAction={handleTrainingLibraryAction}
+        onImportance={handleMarkCandidateImportant}
+        onPriority={handleSetCandidatePriority}
+        onMerge={handleMergeCandidateDuplicates}
+      />
     ) : null;
     return (
-      <section className={`training-view${inline ? " training-view--inline" : ""}`}>
-        {!inline && !hasRenderableTrainingCard ? cardLibrary : null}
+      <section
+        id={inline ? inlinePracticeContentId : undefined}
+        className={`training-view${inline ? " training-view--inline" : ""}`}
+      >
+        {!hasRenderableTrainingCard ? cardLibrary : null}
         <Suspense fallback={<ViewFallback label={t.training} language={layout.composerLanguage} />}>
           <TrainingWorkbenchView
           language={layout.composerLanguage}
@@ -1871,6 +1897,16 @@ export function useWorkbenchSurfaceRenderers(ctx: WorkbenchCtxAfterK3) {
           />
         </Suspense>
         {!inline && hasRenderableTrainingCard ? cardLibrary : null}
+        {/*
+          In the conversation the library folds away while a practice the
+          learner selected holds the foreground — but only while one is
+          actually selected. A next-hop card shell can be renderable without a
+          selected card, and then the library is the only place the next step
+          ("open practice") exists: hiding it strands the card the learner just
+          saved. An unhandled candidate always stays visible.
+        */}
+        {inline && hasRenderableTrainingCard && (libraryAwaitsDecision || !activeTrainingCardId)
+          ? cardLibrary : null}
       </section>
     );
   };
@@ -2277,7 +2313,6 @@ export function useWorkbenchSurfaceRenderers(ctx: WorkbenchCtxAfterK3) {
           requestPlanComposerGuidance(subplan.title, "project-subplan");
         }}
         evidenceQueue={liveEvidenceQueue}
-        planChangeCandidates={data.memory.planChangeCandidates}
         evidenceActions={{
           onRefreshQueue: () =>
             postMessage({

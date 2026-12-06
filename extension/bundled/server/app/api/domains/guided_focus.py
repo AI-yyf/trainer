@@ -992,25 +992,6 @@ def build_local_sequence_visible_fallback(
     }
 
 
-def reply_explicitly_lists_prepared_sequence(
-    reply: str,
-    *,
-    coach_context: dict[str, object] | None,
-) -> bool:
-    if not isinstance(coach_context, dict):
-        return True
-    raw_sequences = coach_context.get("resource_sequence_guidance")
-    if not isinstance(raw_sequences, list) or not raw_sequences:
-        return True
-    if re.search(
-        r"(^|\n)\s*(?:[-*]\s*)?(?:Step\s*\d+|第\s*[0-9一二三四五六七八九十]+\s*步|\d+\.)",
-        str(reply or ""),
-        re.IGNORECASE | re.MULTILINE,
-    ):
-        return True
-    return False
-
-
 def guided_lane_visible_summary(
     scenario: str,
     *,

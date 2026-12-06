@@ -332,14 +332,6 @@
   outline-offset: 1px;
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .resources-knowledge__url-import-field input:focus-visible,
-  .resources-knowledge__url-import-field select:focus-visible,
-  .resources-knowledge__organize-field input:focus-visible {
-    outline: none;
-  }
-}
-
 /* ---------------------------------------------------------------------------
    Real library folders + the capture form's download controls.
    Same token vocabulary as the library chrome: counts ride the existing muted
@@ -623,13 +615,6 @@
 
 .resources-knowledge__url-import-status .button {
   flex: 0 0 auto;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .resources-knowledge__folder-toggle:focus-visible,
-  .resources-knowledge__folder-prompt-field input:focus-visible {
-    outline: none;
-  }
 }
 
 /* Crafted library empty state: icon tile + one explanation + the direct-open

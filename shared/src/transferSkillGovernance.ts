@@ -1,6 +1,8 @@
 /** Fail-closed transferable-skill promotion after multi-scene evidence.
  * A scene is a distinct project/workspace. One project success is never global mastery.
  */
+import { isComposerLanguage, type ComposerLanguage } from "./types";
+
 type TransferSkillState = "project_only" | "awaiting_second_scene" | "transferable";
 
 export type TransferSkillStateRecord = {
@@ -18,6 +20,188 @@ type TransferSkillCopy = {
   next: string;
   label: string;
 };
+
+/** One state's copy in one language. `{concept}` is the concept name. */
+type TransferSkillConceptCopy = {
+  label: string;
+  whyWithConcept: string;
+  why: string;
+  next: string;
+};
+
+type TransferSkillProjectCopy = {
+  label: string;
+  why: string;
+  next: string;
+};
+
+type TransferSkillCopyTable = {
+  transferable: TransferSkillConceptCopy;
+  awaitingSecondScene: TransferSkillConceptCopy;
+  projectOnly: TransferSkillProjectCopy;
+};
+
+const TRANSFER_SKILL_COPY: Record<ComposerLanguage, TransferSkillCopyTable> = {
+  "zh-CN": {
+    transferable: {
+      label: "可迁移",
+      whyWithConcept: "「{concept}」已在多个场景得到验证。",
+      why: "这项能力已在多个场景得到验证。",
+      next: "安排复习，或在新挑战里再应用一次。",
+    },
+    awaitingSecondScene: {
+      label: "仍属当前项目",
+      whyWithConcept: "「{concept}」目前只在这个项目里验证过。",
+      why: "这次成功只停在当前项目。",
+      next: "再到另一个工作区验证，才能记为可迁移能力。",
+    },
+    projectOnly: {
+      label: "项目内证据",
+      why: "这条证据留在当前项目。",
+      next: "继续在这里做；全局迁移需要第二个场景。",
+    },
+  },
+  "en-US": {
+    transferable: {
+      label: "Transferable",
+      whyWithConcept: "\"{concept}\" has evidence in more than one scene.",
+      why: "This skill has evidence in more than one scene.",
+      next: "Schedule a review, or apply it in a new challenge.",
+    },
+    awaitingSecondScene: {
+      label: "Project-scoped",
+      whyWithConcept: "\"{concept}\" is verified in this project only.",
+      why: "This success stays in the current project.",
+      next: "Confirm it in another workspace before treating it as transferable.",
+    },
+    projectOnly: {
+      label: "Project evidence",
+      why: "This evidence stays in the current project.",
+      next: "Keep working here; global transfer needs a second scene.",
+    },
+  },
+  "es-ES": {
+    transferable: {
+      label: "Transferible",
+      whyWithConcept: "\"{concept}\" tiene evidencia en más de un escenario.",
+      why: "Esta habilidad tiene evidencia en más de un escenario.",
+      next: "Programa un repaso o aplícala en un reto nuevo.",
+    },
+    awaitingSecondScene: {
+      label: "Limitado al proyecto",
+      whyWithConcept: "\"{concept}\" está verificado solo en este proyecto.",
+      why: "Este éxito se queda en el proyecto actual.",
+      next: "Confírmalo en otro espacio de trabajo antes de tratarlo como transferible.",
+    },
+    projectOnly: {
+      label: "Evidencia del proyecto",
+      why: "Esta evidencia se queda en el proyecto actual.",
+      next: "Sigue trabajando aquí; la transferencia global necesita un segundo escenario.",
+    },
+  },
+  "fr-FR": {
+    transferable: {
+      label: "Transférable",
+      whyWithConcept: "« {concept} » a été validé dans plus d'une scène.",
+      why: "Cette compétence a été validée dans plus d'une scène.",
+      next: "Planifiez une révision ou appliquez-la dans un nouveau défi.",
+    },
+    awaitingSecondScene: {
+      label: "Limité au projet",
+      whyWithConcept: "« {concept} » n'est validé que dans ce projet.",
+      why: "Cette réussite reste dans le projet actuel.",
+      next: "Confirmez-la dans un autre espace de travail avant de la considérer transférable.",
+    },
+    projectOnly: {
+      label: "Preuve du projet",
+      why: "Cette preuve reste dans le projet actuel.",
+      next: "Continuez ici ; le transfert global demande une deuxième scène.",
+    },
+  },
+  "de-DE": {
+    transferable: {
+      label: "Übertragbar",
+      whyWithConcept: "„{concept}“ ist in mehr als einem Szenario belegt.",
+      why: "Diese Fähigkeit ist in mehr als einem Szenario belegt.",
+      next: "Plane eine Wiederholung oder wende sie in einer neuen Aufgabe an.",
+    },
+    awaitingSecondScene: {
+      label: "Nur im Projekt",
+      whyWithConcept: "„{concept}“ ist nur in diesem Projekt bestätigt.",
+      why: "Dieser Erfolg bleibt im aktuellen Projekt.",
+      next: "Bestätige ihn in einem anderen Arbeitsbereich, bevor du ihn als übertragbar behandelst.",
+    },
+    projectOnly: {
+      label: "Projektbeleg",
+      why: "Dieser Beleg bleibt im aktuellen Projekt.",
+      next: "Arbeite hier weiter; globaler Transfer braucht ein zweites Szenario.",
+    },
+  },
+  "ja-JP": {
+    transferable: {
+      label: "移行可能",
+      whyWithConcept: "「{concept}」は複数のシーンで検証されています。",
+      why: "この能力は複数のシーンで検証されています。",
+      next: "復習を予定するか、新しい課題で一度試してください。",
+    },
+    awaitingSecondScene: {
+      label: "プロジェクト内のみ",
+      whyWithConcept: "「{concept}」は現時点でこのプロジェクトでのみ検証されています。",
+      why: "この成功は現在のプロジェクトに留まります。",
+      next: "別のワークスペースでも検証してから、移行可能な能力として扱ってください。",
+    },
+    projectOnly: {
+      label: "プロジェクト内の証拠",
+      why: "この証拠は現在のプロジェクトに留まります。",
+      next: "ここで続けてください。全体への移行には第二个のシーンが必要です。",
+    },
+  },
+  "ko-KR": {
+    transferable: {
+      label: "전환 가능",
+      whyWithConcept: "「{concept}」은 여러 장면에서 검증되었습니다.",
+      why: "이 능력은 여러 장면에서 검증되었습니다.",
+      next: "복습을 예약하거나 새로운 과제에 한 번 적용하세요.",
+    },
+    awaitingSecondScene: {
+      label: "프로젝트 한정",
+      whyWithConcept: "「{concept}」은 현재 프로젝트에서만 검증되었습니다.",
+      why: "이번 성공은 현재 프로젝트에 머무릅니다.",
+      next: "다른 작업 공간에서도 확인한 뒤 전환 가능한 능력으로 다루세요.",
+    },
+    projectOnly: {
+      label: "프로젝트 증거",
+      why: "이 증거는 현재 프로젝트에 머무릅니다.",
+      next: "여기서 계속하세요. 전체 전환에는 두 번째 장면이 필요합니다.",
+    },
+  },
+  "pt-BR": {
+    transferable: {
+      label: "Transferível",
+      whyWithConcept: "\"{concept}\" tem evidências em mais de um cenário.",
+      why: "Esta habilidade tem evidências em mais de um cenário.",
+      next: "Agende uma revisão ou aplique-a em um novo desafio.",
+    },
+    awaitingSecondScene: {
+      label: "Limitado ao projeto",
+      whyWithConcept: "\"{concept}\" foi verificado somente neste projeto.",
+      why: "Este sucesso fica no projeto atual.",
+      next: "Confirme em outro espaço de trabalho antes de tratar como transferível.",
+    },
+    projectOnly: {
+      label: "Evidência do projeto",
+      why: "Esta evidência fica no projeto atual.",
+      next: "Continue aqui; a transferência global precisa de um segundo cenário.",
+    },
+  },
+};
+
+function transferSkillCopyFor(language?: string): TransferSkillCopyTable {
+  if (isComposerLanguage(language)) {
+    return TRANSFER_SKILL_COPY[language];
+  }
+  return TRANSFER_SKILL_COPY["en-US"];
+}
 
 export const DEFAULT_TRANSFER_SCENE_KEY = "default";
 
@@ -120,44 +304,30 @@ export function describeTransferSkillState(
   concept?: string,
   language?: string,
 ): TransferSkillCopy {
-  const zh = language === "zh-CN";
+  const copy = transferSkillCopyFor(language);
   const named = text(concept);
   if (state === "transferable") {
     return {
-      label: zh ? "可迁移" : "Transferable",
+      label: copy.transferable.label,
       why: named
-        ? zh
-          ? `「${named}」已在多个场景得到验证。`
-          : `"${named}" has evidence in more than one scene.`
-        : zh
-          ? "这项能力已在多个场景得到验证。"
-          : "This skill has evidence in more than one scene.",
-      next: zh
-        ? "安排复习，或在新挑战里再应用一次。"
-        : "Schedule a review, or apply it in a new challenge.",
+        ? copy.transferable.whyWithConcept.split("{concept}").join(named)
+        : copy.transferable.why,
+      next: copy.transferable.next,
     };
   }
   if (state === "awaiting_second_scene") {
     return {
-      label: zh ? "仍属当前项目" : "Project-scoped",
+      label: copy.awaitingSecondScene.label,
       why: named
-        ? zh
-          ? `「${named}」目前只在这个项目里验证过。`
-          : `"${named}" is verified in this project only.`
-        : zh
-          ? "这次成功只停在当前项目。"
-          : "This success stays in the current project.",
-      next: zh
-        ? "再到另一个工作区验证，才能记为可迁移能力。"
-        : "Confirm it in another workspace before treating it as transferable.",
+        ? copy.awaitingSecondScene.whyWithConcept.split("{concept}").join(named)
+        : copy.awaitingSecondScene.why,
+      next: copy.awaitingSecondScene.next,
     };
   }
   return {
-    label: zh ? "项目内证据" : "Project evidence",
-    why: zh ? "这条证据留在当前项目。" : "This evidence stays in the current project.",
-    next: zh
-      ? "继续在这里做；全局迁移需要第二个场景。"
-      : "Keep working here; global transfer needs a second scene.",
+    label: copy.projectOnly.label,
+    why: copy.projectOnly.why,
+    next: copy.projectOnly.next,
   };
 }
 

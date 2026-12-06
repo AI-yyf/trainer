@@ -1,4 +1,4 @@
-import { memo } from "react";
+import { memo, useRef } from "react";
 import { trainerCommands } from "../../../../../shared/src/commands";
 import {
   resolveProviderModelTokenState
@@ -6,6 +6,7 @@ import {
 import { normalizeProviderProtocol } from "../../../../../shared/src/providerProtocols";
 import { useProviderConnection } from "../../app/useProviderConnectionController";
 import { postMessage as postWebviewMessage } from "../../lib/vscode";
+import { useSettingsSectionSwap } from "../../lib/settingsSectionSwap";
 import { SettingsDetail, SettingsIndex } from "./SettingsLayout";
 import { SystemState } from "../common/WorkbenchStateBlocks";
 import {
@@ -232,6 +233,17 @@ function CoachSettingsViewSheet(props: CoachSettingsViewSheetProps) {
     workspaceTrustSentence,
   } = controller;
 
+  // Choosing a section unmounts the index and going back hides the detail, so
+  // both directions need a hand-off or focus lands on the document body.
+  const settingsRootRef = useRef<HTMLElement>(null);
+  const settingsDetailHeadingRef = useRef<HTMLHeadingElement>(null);
+  useSettingsSectionSwap({
+    indexOpen: settingsIndexOpen,
+    activeId: activeSettingsCategory,
+    detailHeadingRef: settingsDetailHeadingRef,
+    rootRef: settingsRootRef,
+  });
+
   const handleInstallBrowserCapture = () =>
     postWebviewMessage({
       type: "command/execute",
@@ -251,7 +263,7 @@ function CoachSettingsViewSheet(props: CoachSettingsViewSheetProps) {
     });
 
   return (
-    <section className={classes} aria-labelledby="coach-settings-view-title">
+    <section className={classes} aria-labelledby="coach-settings-view-title" ref={settingsRootRef}>
       <h2 id="coach-settings-view-title" className="sr-only">
         {copy.title}
       </h2>
@@ -270,6 +282,7 @@ function CoachSettingsViewSheet(props: CoachSettingsViewSheetProps) {
         section={activeSettingsCategory}
         title={settingsNavItems.find((item) => item.id === activeSettingsCategory)?.label ?? copy.title}
         onBack={() => setSettingsIndexOpen(true)}
+        headingRef={settingsDetailHeadingRef}
         nav={
           <SettingsIndex
             title={copy.title}

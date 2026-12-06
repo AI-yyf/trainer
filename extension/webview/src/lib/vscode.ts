@@ -6,6 +6,7 @@ import { normalizeTrainerCustomSkills } from "../../../../shared/src/skillCatalo
 import { SUPPORTED_LANGUAGES } from "../../../../shared/src/types";
 import type { WebviewOperationIdentity,WebviewSyncCursor } from "../../../../shared/src/webviewSync";
 
+import { appUiCopy } from "./i18n/appUiCopy";
 import {
   isBrowserSidePanelSurface,
   registerWorkbenchHostTransport,
@@ -13,6 +14,7 @@ import {
 } from "./hostTransport";
 import type {
   CoachDefaults,
+  ComposerLanguage,
   DebugVisibleWorkbenchFacts,
   HostMessage,
   LocalUsageInsights,
@@ -203,7 +205,6 @@ const hostMessageSchema = z.discriminatedUnion("type", [
         ]),
         requestId: z.string(),
       }).optional(),
-      learningFeedbackRequestId: z.string().optional(),
       openInVsCode: z.string().optional(),
       phase: z.string().optional(),
       surface: z.enum(["global", "stream"]).optional(),
@@ -565,8 +566,22 @@ let hostSyncScope: WebviewSyncCursor | undefined;
 let operationRequestSequence = 0;
 export function adoptHostSyncScope(scope: WebviewSyncCursor): void { hostSyncScope = scope; }
 
+/**
+ * Actions only the Browser Side Panel handles. The VS Code host has no handler
+ * for them and logs every one it receives as an unknown message, so they are
+ * dropped on the VS Code Webview transport instead of being posted.
+ */
+const SIDE_PANEL_ONLY_ACTIONS: ReadonlySet<WebviewAction["type"]> = new Set([
+  "ui/dismissPageSelection",
+  "ui/requestSidePanelProjects",
+  "ui/pinSidePanelProject",
+]);
+
 export function postMessage(action: WebviewAction): WebviewOperationIdentity | undefined {
   const transport = resolveWorkbenchHostTransport();
+  if (isVsCodeWebviewTransport() && SIDE_PANEL_ONLY_ACTIONS.has(action.type)) {
+    return undefined;
+  }
   if (transport.isNativeHost) {
     const scope = hostSyncScope;
     const tracked =
@@ -697,11 +712,24 @@ export function inVsCodeWebview(): boolean {
 }
 
 /**
+ * True only for the VS Code Webview transport.
+ *
+ * `inVsCodeWebview()` cannot answer this: it reports `isNativeHost`, which the
+ * Browser Side Panel transport also sets (that surface is backed by a real
+ * host bridge too), so it is true inside Chromium as well. Actions that only
+ * the Browser Side Panel handles must be gated on this instead, or they reach
+ * the VS Code host and are logged there as unknown messages.
+ */
+export function isVsCodeWebviewTransport(): boolean {
+  return resolveWorkbenchHostTransport().id === "vscode-webview";
+}
+
+/**
  * Request the local usage insights snapshot (P1 #12, §6.1). A read-only
  * ledger aggregation served by the sidecar; coarse counts only, nothing
  * leaves the machine. Rejects with a displayable message on failure.
  */
-export function requestLocalUsageInsights(windowDays: number): Promise<LocalUsageInsights> {
+export function requestLocalUsageInsights(windowDays: number, language: ComposerLanguage): Promise<LocalUsageInsights> {
   const requestId = `insights-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
   return new Promise((resolve, reject) => {
     const unsubscribe = subscribeToHostMessages((message) => {
@@ -709,11 +737,11 @@ export function requestLocalUsageInsights(windowDays: number): Promise<LocalUsag
       window.clearTimeout(timeoutId);
       unsubscribe();
       if (message.payload.ok && message.payload.insights) resolve(message.payload.insights);
-      else reject(new Error(message.payload.message ?? "Local usage data is unavailable right now."));
+      else reject(new Error(message.payload.message ?? appUiCopy(language, "本地用量数据暂时不可用。")));
     });
     const timeoutId = window.setTimeout(() => {
       unsubscribe();
-      reject(new Error("Local usage insights timed out. Please retry."));
+      reject(new Error(appUiCopy(language, "本地用量统计超时，请重试。")));
     }, 15_000);
     try {
       postMessage({ type: "command/execute", payload: {

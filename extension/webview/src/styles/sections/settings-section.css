@@ -63,3 +63,31 @@
   margin: 0;
 }
 
+/* Daily activity: one small cell per day.
+ *
+ * The cell is painted here and not inline, so its size and its corner come
+ * from tokens like the rest of the sheet, and the edge that forced colours
+ * keep lives next to the fill it belongs to. An active day carries an edge
+ * as well as a fill: the system replaces the fill with its own palette, and
+ * the edge is what still tells an active day from an idle one.
+ *
+ * The gap is a *half* step on purpose. Thirty days at a full `--space-1` gap
+ * is 356px, and the usage-insights pane is only 323px wide in the 420px
+ * viewport this sheet is checked at, so a full step wraps the strip onto a
+ * second row and the last few days read as a separate group. At 2px the whole
+ * month is 298px and stays one timeline. */
+.settings-usage-activity__day {
+  display: inline-block;
+  width: var(--space-2);
+  height: var(--space-2);
+  margin-right: calc(var(--space-1) / 2);
+  border-radius: var(--radius-sm);
+  border: 1px solid transparent;
+  background: var(--line, transparent);
+}
+
+.settings-usage-activity__day[data-usage-activity="active"] {
+  background: var(--accent);
+  border-color: var(--fg-1);
+}
+

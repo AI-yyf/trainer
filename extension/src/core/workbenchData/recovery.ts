@@ -569,7 +569,12 @@ export function applyLeftoverNotLiveTaskGuideFocus<
     transfer: TTransfer,
   ) =>
     runtimeNotLive
-      ? preferRecoveredTransferSkill({ recovered: true, runtimeCurrentStep, transfer })
+      ? preferRecoveredTransferSkill({
+          recovered: true,
+          runtimeCurrentStep,
+          transfer,
+          language: patch.memory?.workspace?.responseLanguage,
+        })
       : transfer;
   const clearRhythmProfile = !preserveSessionHistory;
   const mintingActionsBlocked = leftoverMintingSuggestedActionsAreNotLive({

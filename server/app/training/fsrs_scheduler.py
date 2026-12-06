@@ -51,7 +51,6 @@ class TrainingCardState:
     step: int = 0
     due: datetime | None = None
     interval: int = 0  # days
-    ease_factor: float = 2.5  # Initial ease factor
     reps: int = 0
     lapses: int = 0
     
@@ -104,9 +103,10 @@ class FSRSTrainerCardScheduler:
     """
     
     # FSRS parameters (can be tuned)
+    # Initial difficulty sentinel for a card that carries no FSRS difficulty yet.
+    # py-fsrs re-initializes difficulty from its weights whenever stability is
+    # None, so this value only reaches the model on a partially restored card.
     DEFAULT_EASE_FACTOR = 2.5
-    MIN_EASE_FACTOR = 1.3
-    MAX_EASE_FACTOR = 4.0
     
     # Review ratings mapping
     RATING_MAP = {
@@ -210,7 +210,6 @@ class FSRSTrainerCardScheduler:
             if next_card.due
             else 0
         )
-        card_state.ease_factor = max(1.3, min(4.0, 5.0 - (card_state.difficulty or 0.0)))
         card_state.reps += 1
         if rating == TrainingRating.AGAIN:
             card_state.lapses += 1
@@ -284,7 +283,6 @@ def card_state_to_payload(state: TrainingCardState) -> dict[str, Any]:
         "step": max(0, int(state.step or 0)),
         "due": state.due.isoformat() if state.due else None,
         "interval": state.interval,
-        "ease_factor": state.ease_factor,
         "reps": state.reps,
         "lapses": state.lapses,
         "card_type": state.card_type,
@@ -327,7 +325,6 @@ def card_state_from_payload(payload: dict[str, Any]) -> TrainingCardState | None
         step=max(0, int(payload.get("step") or 0)),
         due=_parse_fsrs_datetime(payload.get("due")),
         interval=int(payload.get("interval") or 0),
-        ease_factor=float(payload.get("ease_factor") or payload.get("easeFactor") or 2.5),
         reps=int(payload.get("reps") or 0),
         lapses=int(payload.get("lapses") or 0),
         card_type=str(payload.get("card_type") or payload.get("cardType") or "practice").strip() or "practice",

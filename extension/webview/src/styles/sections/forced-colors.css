@@ -1,0 +1,77 @@
+/* High-contrast (forced-colors) support.
+ *
+ * In forced-colors mode the system replaces every colour, background, border
+ * and outline with a palette of its own, and drops shadows. Three things in
+ * this stylesheet stop working there and are restored here:
+ *
+ *   1. Focus indicators that are not an outline — a shadow is dropped, and a
+ *      tint or a border change becomes the same system colour as everything
+ *      around it. Each rule below turns its own outline off, so without this
+ *      there is nothing left to show keyboard focus.
+ *   2. Icons painted as a masked background — the background is forced to the
+ *      page colour, so the glyph dissolves into it.
+ *   3. Selected, pressed and current states that were only a background tint —
+ *      every row looks alike once tints are gone.
+ *   4. A state that is only told apart by a fill, next to a fill the system
+ *      replaces — the edge that separates the two states is named here, so a
+ *      palette that forced "transparent" to its border colour cannot give
+ *      both states the same outline.
+ *
+ * System colour keywords are the palette this mode is defined in. The theme's
+ * own tokens are deliberately not used here: the system has already replaced
+ * them, and `CanvasText` is what "visible against the canvas" means.
+ *
+ * Every selector below repeats one that already exists with the same
+ * specificity, and this file loads last, so the cascade decides without
+ * `!important`.
+ */
+
+@media (forced-colors: active) {
+  /* 1. Focus rings drawn as a shadow, a tint or a border. */
+  .coach-conversation-view .message-bubble__icon-action:focus-visible,
+  .coach-conversation-view .message-bubble__more-item:focus-visible,
+  .composer-history-search input:focus-visible,
+  .composer-mode-menu__option:focus-visible,
+  .composer-context-chip:focus-visible,
+  .composer-presencebar__provider:focus-visible,
+  .composer-provider-list__item:focus-visible,
+  .composer-thinking__mode:focus-visible,
+  .resources-knowledge__icon-button:focus-visible,
+  .resources-knowledge__trash > summary:focus-visible,
+  .resources-knowledge__sandbox > summary:focus-visible,
+  .resources-search input:focus-visible,
+  .resource-library-row.is-actionable:focus-visible {
+    outline: 2px solid CanvasText;
+    outline-offset: 1px;
+  }
+
+  /* 2. Folder and file glyphs are an alpha mask over a background colour.
+        Opting out of the forced palette keeps the shape; without it the
+        background becomes the page colour and the glyph disappears. */
+  .resources-library-tree__folder-icon,
+  .resources-library-tree__file-icon {
+    forced-color-adjust: none;
+    background-color: CanvasText;
+  }
+
+  /* 3. A state that was only a tint needs an edge the system keeps. */
+  [aria-selected="true"],
+  [aria-pressed="true"],
+  [aria-checked="true"],
+  [aria-current="true"] {
+    outline: 1px solid CanvasText;
+    outline-offset: -1px;
+  }
+
+  /* 4. The daily activity grid: the fill becomes the page colour, so the edge
+        is what still tells an active day from an idle one. The idle edge is
+        named explicitly — a palette that forced "transparent" to its border
+        colour would draw the same outline on both states. */
+  .settings-usage-activity__day {
+    border-color: transparent;
+  }
+
+  .settings-usage-activity__day[data-usage-activity="active"] {
+    border-color: CanvasText;
+  }
+}

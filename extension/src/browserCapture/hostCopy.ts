@@ -60,6 +60,7 @@ export type BrowserCaptureHostCopyKey =
   | 'cookieImportConfirmButton'
   | 'cookieImportDone'
   | 'cookieImportDoneZero'
+  | 'cookieImportFileTooLarge'
   | 'cookieImportFailed'
   | 'cookieClearDone'
   | 'cookieClearFailed';
@@ -117,6 +118,7 @@ export const browserCaptureHostCopyTable: Record<ComposerLanguage, BrowserCaptur
     cookieImportConfirmButton: '立即导入',
     cookieImportDone: '已导入 {count} 条登录 Cookie（涉及 {domains} 个域名）。',
     cookieImportDoneZero: '未发现新的有效登录 Cookie（可能已过期或格式不支持）。',
+    cookieImportFileTooLarge: '文件超过 5 MiB 上限',
     cookieImportFailed: '导入登录 Cookie 失败：{reason}',
     cookieClearDone: '已清空 {count} 条已导入的登录 Cookie。',
     cookieClearFailed: '清空登录 Cookie 失败：{reason}',
@@ -176,6 +178,7 @@ export const browserCaptureHostCopyTable: Record<ComposerLanguage, BrowserCaptur
     cookieImportConfirmButton: 'Import Now',
     cookieImportDone: 'Imported {count} login cookies ({domains} domain(s)).',
     cookieImportDoneZero: 'No valid non-expired login cookies were imported.',
+    cookieImportFileTooLarge: 'File exceeds 5 MiB limit',
     cookieImportFailed: 'Failed to import login cookies: {reason}',
     cookieClearDone: 'Cleared {count} imported login cookie(s).',
     cookieClearFailed: 'Failed to clear login cookies: {reason}',
@@ -238,6 +241,7 @@ export const browserCaptureHostCopyTable: Record<ComposerLanguage, BrowserCaptur
     cookieImportConfirmButton: 'Importar ahora',
     cookieImportDone: 'Se importaron {count} cookies de sesión ({domains} dominio(s)).',
     cookieImportDoneZero: 'No se importaron cookies válidas sin caducar.',
+    cookieImportFileTooLarge: 'El archivo supera el límite de 5 MiB',
     cookieImportFailed: 'Error al importar cookies de sesión: {reason}',
     cookieClearDone: 'Se eliminaron {count} cookie(s) de sesión importadas.',
     cookieClearFailed: 'Error al borrar las cookies de sesión: {reason}',
@@ -300,6 +304,7 @@ export const browserCaptureHostCopyTable: Record<ComposerLanguage, BrowserCaptur
     cookieImportConfirmButton: 'Importer',
     cookieImportDone: '{count} cookie(s) de connexion importé(s) ({domains} domaine(s)).',
     cookieImportDoneZero: 'Aucun cookie valide non expiré n’a été importé.',
+    cookieImportFileTooLarge: 'Le fichier dépasse la limite de 5 MiB',
     cookieImportFailed: 'Échec de l’import des cookies de connexion : {reason}',
     cookieClearDone: '{count} cookie(s) de connexion supprimé(s).',
     cookieClearFailed: 'Échec de la suppression des cookies : {reason}',
@@ -362,6 +367,7 @@ export const browserCaptureHostCopyTable: Record<ComposerLanguage, BrowserCaptur
     cookieImportConfirmButton: 'Jetzt importieren',
     cookieImportDone: '{count} Login-Cookie(s) importiert ({domains} Domain(s)).',
     cookieImportDoneZero: 'Keine gültigen, nicht abgelaufenen Login-Cookies importiert.',
+    cookieImportFileTooLarge: 'Die Datei überschreitet das Limit von 5 MiB',
     cookieImportFailed: 'Cookie-Import fehlgeschlagen: {reason}',
     cookieClearDone: '{count} importierte(s) Login-Cookie(s) gelöscht.',
     cookieClearFailed: 'Cookies konnten nicht gelöscht werden: {reason}',
@@ -425,6 +431,7 @@ export const browserCaptureHostCopyTable: Record<ComposerLanguage, BrowserCaptur
     cookieImportConfirmButton: '今すぐ取り込む',
     cookieImportDone: '{domains} 件のドメインから {count} 件のログイン Cookie を取り込みました。',
     cookieImportDoneZero: '有効期限内のログイン Cookie は見つかりませんでした。',
+    cookieImportFileTooLarge: 'ファイルが 5 MiB の上限を超えています',
     cookieImportFailed: 'ログイン Cookie の取り込みに失敗しました：{reason}',
     cookieClearDone: '{count} 件の取り込み済みログイン Cookie を消去しました。',
     cookieClearFailed: 'ログイン Cookie の消去に失敗しました：{reason}',
@@ -484,6 +491,7 @@ export const browserCaptureHostCopyTable: Record<ComposerLanguage, BrowserCaptur
     cookieImportConfirmButton: '지금 가져오기',
     cookieImportDone: '{domains}개 도메인에서 로그인 쿠키 {count}개를 가져왔습니다.',
     cookieImportDoneZero: '유효한 미만료 로그인 쿠키를 가져오지 못했습니다.',
+    cookieImportFileTooLarge: '파일이 5 MiB 제한을 초과했습니다',
     cookieImportFailed: '로그인 쿠키 가져오기 실패: {reason}',
     cookieClearDone: '가져온 로그인 쿠키 {count}개를 비웠습니다.',
     cookieClearFailed: '로그인 쿠키 비우기 실패: {reason}',
@@ -548,6 +556,7 @@ export const browserCaptureHostCopyTable: Record<ComposerLanguage, BrowserCaptur
     cookieImportConfirmButton: 'Importar agora',
     cookieImportDone: '{count} cookie(s) de login importados ({domains} domínio(s)).',
     cookieImportDoneZero: 'Nenhum cookie de login válido e não expirado foi importado.',
+    cookieImportFileTooLarge: 'O arquivo excede o limite de 5 MiB',
     cookieImportFailed: 'Falha ao importar cookies de login: {reason}',
     cookieClearDone: '{count} cookie(s) de login importados foram removidos.',
     cookieClearFailed: 'Falha ao limpar cookies de login: {reason}',

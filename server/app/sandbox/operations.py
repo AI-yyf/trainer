@@ -539,10 +539,17 @@ def walk_nodes(root: Path, resource_index: dict[str, ResourceRecord]) -> list[Sa
             continue
         relative = relative_path(root, path)
         resource = resource_index.get(str(path))
-        stat_result = path_stat(path)
-        is_directory = path_is_dir(path)
-        child_count = len(iterdir_paths(path)) if is_directory else 0
-        is_file = path_is_file(path)
+        try:
+            stat_result = path_stat(path)
+            is_directory = path_is_dir(path)
+            child_count = len(iterdir_paths(path)) if is_directory else 0
+            is_file = path_is_file(path)
+        except FileNotFoundError:
+            # The entry was enumerated and then removed before it could be
+            # read: by an overlapping sandbox mutation, or by the learner's own
+            # editor. A listing that raced a delete must omit the entry rather
+            # than fail the whole request with a 500.
+            continue
         kind = file_kind_for_path(path)
         nodes.append(
             SandboxNode(
@@ -862,6 +869,19 @@ def build_capability_summary(
         default_encoding="utf-8",
         workspace_trust_state=resolve_capability_workspace_trust_state(service, workspace_id),
     )
+    # Imported lazily: the sandbox package must not depend on the LLM package at import
+    # time, but the exec lane owns the only truthful answer about its own kernel sandbox.
+    from ..llm.library_exec_capability import library_exec_capability
+
+    exec_capability = library_exec_capability()
+    degradation = [
+        f"Sandbox root and platform path semantics are normalized for {plat}; the current root is {root}.",
+    ]
+    if not exec_capability.kernel_sandbox:
+        degradation.append(
+            "No OS kernel sandbox on this host: library_exec fails closed (only a bare echo "
+            "runs), unlike macOS (Seatbelt) and Linux (bwrap)."
+        )
     return SandboxCapabilitySummary(
         platform=platform_info,
         permission_state="coach_only",
@@ -875,15 +895,41 @@ def build_capability_summary(
             summary="Archive dry-run audit blocks path escapes and unsafe payload patterns.",
             policy="trainer.resource_sandbox.archive_dry_run.v1",
         ),
-        skill_manifest_status=SandboxCapabilityStatus(
-            status="available",
-            summary="Library execution is gated by OS kernel sandbox (Seatbelt / bwrap).",
-            policy="trainer.resource_sandbox.library_exec.v1",
+        skill_manifest_status=(
+            SandboxCapabilityStatus(
+                status="available",
+                summary="Library execution is gated by OS kernel sandbox (Seatbelt / bwrap).",
+                policy="trainer.resource_sandbox.library_exec.v1",
+            )
+            if exec_capability.kernel_sandbox
+            else SandboxCapabilityStatus(
+                status="unavailable",
+                summary=(
+                    "Library execution is unavailable on this host: no OS kernel sandbox "
+                    "(Seatbelt / bwrap), so library_exec fails closed."
+                ),
+                reason_code=exec_capability.reason_code,
+                reasons=[exec_capability.summary],
+                policy="trainer.resource_sandbox.library_exec.v1",
+            )
         ),
-        skill_runtime_status=SandboxCapabilityStatus(
-            status="available",
-            summary="Library runtime commands execute strictly inside the managed library root.",
-            policy="trainer.resource_sandbox.library_exec.v1",
+        skill_runtime_status=(
+            SandboxCapabilityStatus(
+                status="available",
+                summary="Library runtime commands execute strictly inside the managed library root.",
+                policy="trainer.resource_sandbox.library_exec.v1",
+            )
+            if exec_capability.kernel_sandbox
+            else SandboxCapabilityStatus(
+                status="unavailable",
+                summary=(
+                    "Library runtime commands cannot run on this host: library_exec needs an "
+                    "OS kernel sandbox and fails closed without one."
+                ),
+                reason_code=exec_capability.reason_code,
+                reasons=[exec_capability.summary],
+                policy="trainer.resource_sandbox.library_exec.v1",
+            )
         ),
         network_execution_status=SandboxCapabilityStatus(
             status="degraded",
@@ -898,9 +944,7 @@ def build_capability_summary(
             summary="Sandbox output writes are confined to managed roots.",
             policy="trainer.resource_sandbox.path_guard.v1",
         ),
-        cross_system_degradation=[
-            f"Sandbox root and platform path semantics are normalized for {plat}; the current root is {root}.",
-        ],
+        cross_system_degradation=degradation,
     )
 
 
@@ -921,191 +965,190 @@ def apply_sandbox_patch(
     if not items:
         raise ValueError("At least one patch item is required.")
 
-    authority, previous_level = service._operation_authority(
+    with service._operation_authority(
         workspace_id,
         service._patch_required_permission_level(items),
         explicit_destructive_policy=bool(getattr(request, "explicit_destructive_policy", False)),
-    )
-    checkpoint = None
-    backup_root = root / ".trainer" / "patch-backups" / f"{datetime.now(UTC).strftime('%Y%m%dT%H%M%S')}-{uuid4().hex[:8]}"
-    planned_changes: list[dict[str, str]] = []
-    applied_changes: list[dict[str, str]] = []
-    patch_lines: list[str] = []
-    before_paths: list[str] = []
-    after_paths: list[str] = []
-    touched_paths: set[str] = set()
+    ) as authority:
+        checkpoint = None
+        backup_root = root / ".trainer" / "patch-backups" / f"{datetime.now(UTC).strftime('%Y%m%dT%H%M%S')}-{uuid4().hex[:8]}"
+        planned_changes: list[dict[str, str]] = []
+        applied_changes: list[dict[str, str]] = []
+        patch_lines: list[str] = []
+        before_paths: list[str] = []
+        after_paths: list[str] = []
+        touched_paths: set[str] = set()
 
-    def remember_path(path_text: str) -> None:
-        normalized = str(path_text or "").strip()
-        if not normalized:
-            raise ValueError("Patch item must reference a workspace path.")
-        if normalized in touched_paths:
-            raise ValueError(f"Patch item targets the same path more than once: {normalized}")
-        touched_paths.add(normalized)
+        def remember_path(path_text: str) -> None:
+            normalized = str(path_text or "").strip()
+            if not normalized:
+                raise ValueError("Patch item must reference a workspace path.")
+            if normalized in touched_paths:
+                raise ValueError(f"Patch item targets the same path more than once: {normalized}")
+            touched_paths.add(normalized)
 
-    def relpath(path: Path) -> str:
-        return path.relative_to(root).as_posix()
+        def relpath(path: Path) -> str:
+            return path.relative_to(root).as_posix()
 
-    try:
-        for item in items:
-            op = str(item.op or "").strip().lower()
-            if op == "write":
-                target = resolve_within_root(root, item.path, allow_missing=bool(item.create))
-                if path_exists(target) and path_is_dir(target):
-                    raise IsADirectoryError(f"Cannot write directory content: {target}")
-                if not authority.check_permission("write", target):
-                    raise PermissionError(f"Write permission denied for sandbox path: {item.path}")
-                rel = relpath(target)
-                remember_path(rel)
-                backup_path = ""
-                if path_exists(target):
-                    backup_path = str(backup_root / rel)
-                    ensure_directory(Path(backup_path).parent)
-                    copy_file(target, Path(backup_path))
-                patch_lines.append(f"write {rel} {'[update]' if backup_path else '[create]'}")
-                planned_changes.append(
-                    {
-                        "op": "write",
-                        "path": rel,
-                        "backup_path": backup_path,
-                        "mode": "update" if backup_path else "create",
-                        "content_length": str(len(item.content)),
-                        "encoding": item.encoding or "utf-8",
-                    }
-                )
-                before_paths.append(rel)
-                after_paths.append(rel)
-                continue
-
-            if op == "delete":
-                target = resolve_within_root(root, item.path)
-                if not authority.check_permission("delete", target):
-                    raise PermissionError(f"Delete permission denied for sandbox path: {item.path}")
-                rel = relpath(target)
-                remember_path(rel)
-                planned_changes.append({"op": "delete", "path": rel, "trashed_path": ""})
-                patch_lines.append(f"trash {rel}")
-                before_paths.append(rel)
-                after_paths.append(rel)
-                continue
-
-            if op == "rename":
-                source = resolve_within_root(root, item.path)
-                target = resolve_within_root(root, item.new_path, allow_missing=True)
-                if source == target:
-                    raise ValueError("Patch rename requires distinct source and target paths.")
-                if path_exists(target):
-                    raise FileExistsError(f"Patch rename target already exists: {item.new_path}")
-                if not authority.check_permission("rename", source):
-                    raise PermissionError(f"Rename permission denied for sandbox path: {item.path}")
-                source_rel = relpath(source)
-                target_rel = relpath(target)
-                remember_path(source_rel)
-                remember_path(target_rel)
-                patch_lines.append(f"rename {source_rel} -> {target_rel}")
-                planned_changes.append({"op": "rename", "source": source_rel, "target": target_rel})
-                before_paths.append(source_rel)
-                after_paths.append(target_rel)
-                continue
-
-            raise ValueError(f"Unsupported patch operation: {item.op}")
-
-        checkpoint = authority.create_checkpoint(
-            f"Before applying sandbox patch for {workspace_id}",
-            metadata={
-                "workspace_id": workspace_id,
-                "sandbox_root": str(root),
-                "label": request.label,
-                "note": request.note,
-                "patch": list(patch_lines),
-            },
-        )
-
-        for change in planned_changes:
-            op = change["op"]
-            if op == "write":
-                target = root / change["path"]
-                content_item = next(
-                    item
-                    for item in items
-                    if relpath(resolve_within_root(root, item.path, allow_missing=bool(item.create))) == change["path"]
-                    and str(item.op).strip().lower() == "write"
-                )
-                ensure_directory(target.parent)
-                service._write_text(target, content_item.content, encoding=content_item.encoding or "utf-8")
-                applied_changes.append(change)
-            elif op == "delete":
-                target = resolve_within_root(root, change["path"])
-                trashed_path = authority.trash_path(target)
-                change["trashed_path"] = trashed_path
-                applied_changes.append(change)
-                idx = before_paths.index(change["path"])
-                trashed_rel = Path(trashed_path).relative_to(root).as_posix()
-                after_paths[idx] = trashed_rel
-                patch_lines[idx] = f"trash {change['path']} -> {trashed_rel}"
-            elif op == "rename":
-                source = resolve_within_root(root, change["source"])
-                target = resolve_within_root(root, change["target"], allow_missing=True)
-                ensure_directory(target.parent)
-                source.rename(target)
-                applied_changes.append(change)
-            else:
-                raise ValueError(f"Unsupported patch operation: {op}")
-    except Exception as exc:
-        for change in reversed(applied_changes):
-            try:
-                if change["op"] == "write":
-                    target = root / change["path"]
-                    backup_path = change.get("backup_path", "")
+        try:
+            for item in items:
+                op = str(item.op or "").strip().lower()
+                if op == "write":
+                    target = resolve_within_root(root, item.path, allow_missing=bool(item.create))
+                    if path_exists(target) and path_is_dir(target):
+                        raise IsADirectoryError(f"Cannot write directory content: {target}")
+                    if not authority.check_permission("write", target):
+                        raise PermissionError(f"Write permission denied for sandbox path: {item.path}")
+                    rel = relpath(target)
+                    remember_path(rel)
+                    backup_path = ""
                     if path_exists(target):
-                        if path_is_dir(target):
-                            remove_tree(target, ignore_errors=True)
-                        else:
-                            unlink_path(target)
-                    if backup_path:
-                        ensure_directory(target.parent)
-                        copy_file(Path(backup_path), target)
-                elif change["op"] == "delete":
-                    trashed_path = change.get("trashed_path", "")
-                    original = resolve_within_root(root, change["path"], allow_missing=True)
-                    if trashed_path and path_exists(Path(trashed_path)):
-                        ensure_directory(original.parent)
-                        move_path(Path(trashed_path), original)
-                elif change["op"] == "rename":
-                    source = resolve_within_root(root, change["source"], allow_missing=True)
-                    target = resolve_within_root(root, change["target"], allow_missing=True)
-                    if path_exists(target):
-                        ensure_directory(source.parent)
-                        target.rename(source)
-            except Exception as rollback_exc:
-                logger.warning("Rollback failed in sandbox patch: %s", rollback_exc)
+                        backup_path = str(backup_root / rel)
+                        ensure_directory(Path(backup_path).parent)
+                        copy_file(target, Path(backup_path))
+                    patch_lines.append(f"write {rel} {'[update]' if backup_path else '[create]'}")
+                    planned_changes.append(
+                        {
+                            "op": "write",
+                            "path": rel,
+                            "backup_path": backup_path,
+                            "mode": "update" if backup_path else "create",
+                            "content_length": str(len(item.content)),
+                            "encoding": item.encoding or "utf-8",
+                        }
+                    )
+                    before_paths.append(rel)
+                    after_paths.append(rel)
+                    continue
 
-        if service._event_ledger is not None:
-            service._event_ledger.record_event(
-                "sandbox_patch_failed",
-                actor="trainer",
-                scope="sandbox",
-                project_id=workspace_id,
-                payload_ref={
+                if op == "delete":
+                    target = resolve_within_root(root, item.path)
+                    if not authority.check_permission("delete", target):
+                        raise PermissionError(f"Delete permission denied for sandbox path: {item.path}")
+                    rel = relpath(target)
+                    remember_path(rel)
+                    planned_changes.append({"op": "delete", "path": rel, "trashed_path": ""})
+                    patch_lines.append(f"trash {rel}")
+                    before_paths.append(rel)
+                    after_paths.append(rel)
+                    continue
+
+                if op == "rename":
+                    source = resolve_within_root(root, item.path)
+                    target = resolve_within_root(root, item.new_path, allow_missing=True)
+                    if source == target:
+                        raise ValueError("Patch rename requires distinct source and target paths.")
+                    if path_exists(target):
+                        raise FileExistsError(f"Patch rename target already exists: {item.new_path}")
+                    if not authority.check_permission("rename", source):
+                        raise PermissionError(f"Rename permission denied for sandbox path: {item.path}")
+                    source_rel = relpath(source)
+                    target_rel = relpath(target)
+                    remember_path(source_rel)
+                    remember_path(target_rel)
+                    patch_lines.append(f"rename {source_rel} -> {target_rel}")
+                    planned_changes.append({"op": "rename", "source": source_rel, "target": target_rel})
+                    before_paths.append(source_rel)
+                    after_paths.append(target_rel)
+                    continue
+
+                raise ValueError(f"Unsupported patch operation: {item.op}")
+
+            checkpoint = authority.create_checkpoint(
+                f"Before applying sandbox patch for {workspace_id}",
+                metadata={
                     "workspace_id": workspace_id,
+                    "sandbox_root": str(root),
                     "label": request.label,
                     "note": request.note,
-                    "checkpoint_id": checkpoint.checkpoint_id if checkpoint else "",
                     "patch": list(patch_lines),
-                    "planned_change_count": len(planned_changes),
-                    "applied_change_count": len(applied_changes),
-                    "error": str(exc),
                 },
-                before_state_ref={"workspace_id": workspace_id, "paths": list(before_paths)},
-                after_state_ref={"workspace_id": workspace_id, "paths": list(after_paths), "rolled_back": True},
-                reversibility="compensatable",
-                audit_note=f"Sandbox patch failed: {request.label or workspace_id}",
             )
-        raise
-    finally:
-        if path_exists(backup_root):
-            remove_tree(backup_root, ignore_errors=True)
-        service._restore_authority_permission(authority, previous_level)
+
+            for change in planned_changes:
+                op = change["op"]
+                if op == "write":
+                    target = root / change["path"]
+                    content_item = next(
+                        item
+                        for item in items
+                        if relpath(resolve_within_root(root, item.path, allow_missing=bool(item.create))) == change["path"]
+                        and str(item.op).strip().lower() == "write"
+                    )
+                    ensure_directory(target.parent)
+                    service._write_text(target, content_item.content, encoding=content_item.encoding or "utf-8")
+                    applied_changes.append(change)
+                elif op == "delete":
+                    target = resolve_within_root(root, change["path"])
+                    trashed_path = authority.trash_path(target)
+                    change["trashed_path"] = trashed_path
+                    applied_changes.append(change)
+                    idx = before_paths.index(change["path"])
+                    trashed_rel = Path(trashed_path).relative_to(root).as_posix()
+                    after_paths[idx] = trashed_rel
+                    patch_lines[idx] = f"trash {change['path']} -> {trashed_rel}"
+                elif op == "rename":
+                    source = resolve_within_root(root, change["source"])
+                    target = resolve_within_root(root, change["target"], allow_missing=True)
+                    ensure_directory(target.parent)
+                    source.rename(target)
+                    applied_changes.append(change)
+                else:
+                    raise ValueError(f"Unsupported patch operation: {op}")
+        except Exception as exc:
+            for change in reversed(applied_changes):
+                try:
+                    if change["op"] == "write":
+                        target = root / change["path"]
+                        backup_path = change.get("backup_path", "")
+                        if path_exists(target):
+                            if path_is_dir(target):
+                                remove_tree(target, ignore_errors=True)
+                            else:
+                                unlink_path(target)
+                        if backup_path:
+                            ensure_directory(target.parent)
+                            copy_file(Path(backup_path), target)
+                    elif change["op"] == "delete":
+                        trashed_path = change.get("trashed_path", "")
+                        original = resolve_within_root(root, change["path"], allow_missing=True)
+                        if trashed_path and path_exists(Path(trashed_path)):
+                            ensure_directory(original.parent)
+                            move_path(Path(trashed_path), original)
+                    elif change["op"] == "rename":
+                        source = resolve_within_root(root, change["source"], allow_missing=True)
+                        target = resolve_within_root(root, change["target"], allow_missing=True)
+                        if path_exists(target):
+                            ensure_directory(source.parent)
+                            target.rename(source)
+                except Exception as rollback_exc:
+                    logger.warning("Rollback failed in sandbox patch: %s", rollback_exc)
+
+            if service._event_ledger is not None:
+                service._event_ledger.record_event(
+                    "sandbox_patch_failed",
+                    actor="trainer",
+                    scope="sandbox",
+                    project_id=workspace_id,
+                    payload_ref={
+                        "workspace_id": workspace_id,
+                        "label": request.label,
+                        "note": request.note,
+                        "checkpoint_id": checkpoint.checkpoint_id if checkpoint else "",
+                        "patch": list(patch_lines),
+                        "planned_change_count": len(planned_changes),
+                        "applied_change_count": len(applied_changes),
+                        "error": str(exc),
+                    },
+                    before_state_ref={"workspace_id": workspace_id, "paths": list(before_paths)},
+                    after_state_ref={"workspace_id": workspace_id, "paths": list(after_paths), "rolled_back": True},
+                    reversibility="compensatable",
+                    audit_note=f"Sandbox patch failed: {request.label or workspace_id}",
+                )
+            raise
+        finally:
+            if path_exists(backup_root):
+                remove_tree(backup_root, ignore_errors=True)
 
     if checkpoint is None:
         raise RuntimeError("Sandbox patch checkpoint was not created.")
@@ -1153,28 +1196,27 @@ def clear_sandbox_workspace(service: SandboxService, workspace_id: str) -> None:
     from ..workspace.authority import PermissionLevel
 
     root = service.ensure_workspace_root(workspace_id)
-    authority, previous_level = service._operation_authority(workspace_id, PermissionLevel.DESTRUCTIVE)
-    before_children = [
-        str(child.relative_to(root))
-        for child in sorted(iterdir_paths(root), key=lambda item: str(item).lower())
-        if child.name != "trash"
-    ]
-    trashed_paths: list[str] = []
-    patch_lines: list[str] = []
+    with service._operation_authority(workspace_id, PermissionLevel.DESTRUCTIVE) as authority:
+        before_children = [
+            str(child.relative_to(root))
+            for child in sorted(iterdir_paths(root), key=lambda item: str(item).lower())
+            if child.name != "trash"
+        ]
+        trashed_paths: list[str] = []
+        patch_lines: list[str] = []
 
-    def trash_non_scaffold(candidate: Path) -> None:
-        rel = relative_path(root, candidate)
-        if rel == ".trainer" and path_is_dir(candidate):
-            return
-        if is_scaffold_relative_path(rel) and path_is_dir(candidate):
-            for nested in sorted(iterdir_paths(candidate), key=lambda item: str(item).lower()):
-                trash_non_scaffold(nested)
-            return
-        trashed_path = authority.trash_path(candidate)
-        trashed_paths.append(trashed_path)
-        patch_lines.append(f"trash {Path(candidate).relative_to(root)} -> {Path(trashed_path).name}")
+        def trash_non_scaffold(candidate: Path) -> None:
+            rel = relative_path(root, candidate)
+            if rel == ".trainer" and path_is_dir(candidate):
+                return
+            if is_scaffold_relative_path(rel) and path_is_dir(candidate):
+                for nested in sorted(iterdir_paths(candidate), key=lambda item: str(item).lower()):
+                    trash_non_scaffold(nested)
+                return
+            trashed_path = authority.trash_path(candidate)
+            trashed_paths.append(trashed_path)
+            patch_lines.append(f"trash {Path(candidate).relative_to(root)} -> {Path(trashed_path).name}")
 
-    try:
         checkpoint = authority.create_trash_checkpoint(
             root,
             description=f"Before clearing sandbox workspace {workspace_id}",
@@ -1184,8 +1226,6 @@ def clear_sandbox_workspace(service: SandboxService, workspace_id: str) -> None:
             if child.name == "trash":
                 continue
             trash_non_scaffold(child)
-    finally:
-        service._restore_authority_permission(authority, previous_level)
 
     ensure_directory(root)
     ensure_workspace_scaffold(root)

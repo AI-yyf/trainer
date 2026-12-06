@@ -369,6 +369,79 @@ def _snapshot_entry_is_current_file(entry_path: str, current_path: str, root_uri
     return f"{root}/{entry}" == normalized_current
 
 
+def _learner_count(value: object) -> str:
+    if isinstance(value, bool) or not isinstance(value, int):
+        return "unknown"
+    return str(value)
+
+
+def _build_learner_state_block(context: dict[str, Any]) -> str:
+    """Render the cognitive state and this turn's teaching reasoning into Tier 3.
+
+    Both are computed every turn and carried in the coach context, but nothing read
+    them, so the model never saw them. Additive only: Request Priority, the explicit
+    answer mode and the teaching style still win, and the hard closed-book /
+    direct-answer gates are rendered separately and later in this same block list.
+    """
+    state = context.get("learner_state")
+    decision = context.get("teaching_decision")
+    state = state if isinstance(state, dict) else None
+    decision = decision if isinstance(decision, dict) else None
+    if state is None and decision is None:
+        return ""
+
+    parts: list[str] = []
+    if state:
+        # Render ONLY the fields ``infer_learner_state`` actually derives. It hardcodes
+        # current_confidence=0.6, frustration_level=0.0, needs_rescue=False,
+        # preferred_hint_depth="medium" and learner_signal="steady", so showing them would
+        # hand the model fake measurements instead of learner state. Re-add them here only
+        # once a producer derives them.
+        lines = [
+            f"- Recent attempts {_learner_count(state.get('attempt_count_recent'))}",
+            f"- Needs review: {'yes' if state.get('needs_review') else 'no'}",
+        ]
+        focus = _compact_text(state.get("active_focus"), 160)
+        if focus:
+            lines.append(f"- Active focus: {focus}")
+        state_evidence = _compact_list(state.get("evidence"), 4)
+        if state_evidence:
+            lines.append("- Evidence: " + "; ".join(state_evidence))
+        parts.append(
+            "## Learner State — adapt to this, never announce it\n"
+            "- Let it change how much you explain, how directly you push, and when you back off.\n"
+            + "\n".join(lines)
+        )
+
+    if decision:
+        lines = []
+        mode = _compact_text(decision.get("turn_mode") or decision.get("mode"), 48)
+        source = _compact_text(decision.get("turn_source"), 48)
+        confidence = _compact_text(decision.get("turn_confidence"), 48)
+        if mode:
+            suffix = ""
+            if source:
+                suffix += f" (source: {source}"
+                suffix += f", confidence: {confidence})" if confidence else ")"
+            elif confidence:
+                suffix += f" (confidence: {confidence})"
+            lines.append(f"- Turn mode: {mode}{suffix}")
+        reason = _compact_text(decision.get("reason"), 240)
+        if reason:
+            lines.append(f"- Why this turn is shaped this way: {reason}")
+        decision_evidence = _compact_list(decision.get("evidence"), 5)
+        if decision_evidence:
+            lines.append("- Evidence: " + "; ".join(decision_evidence))
+        if lines:
+            parts.append(
+                "## Teaching Decision — reasoning, not authority\n"
+                "- This explains the turn; it never grants or removes a capability.\n"
+                + "\n".join(lines)
+            )
+
+    return "\n\n".join(parts)
+
+
 def _build_project_files_block(
     coach_context: dict[str, Any] | None,
     current_file: dict[str, object] | None = None,
@@ -756,6 +829,77 @@ def _format_topic_thread_state_block(
     return f"Active thread to resume:\n{active_thread}" if active_thread else ""
 
 
+_TEACHING_INSIGHTS_MAX_CHARS = 2_000
+
+
+def _clip_teaching_insights(text: str) -> str:
+    """Keep the head of the projection, cut at a line boundary, and say so."""
+    if len(text) <= _TEACHING_INSIGHTS_MAX_CHARS:
+        return text
+    clipped = text[:_TEACHING_INSIGHTS_MAX_CHARS]
+    last_newline = clipped.rfind("\n")
+    if last_newline > 0:
+        clipped = clipped[:last_newline]
+    return (
+        f"{clipped.rstrip()}\n"
+        f"… (truncated at {_TEACHING_INSIGHTS_MAX_CHARS} characters)"
+    )
+
+
+def _build_teaching_insights_block(
+    ctx: dict[str, Any],
+    hydrated_ctx: dict[str, Any] | None = None,
+) -> str:
+    """Render the projected `TEACHING.md` into Tier 3.
+
+    `core/identity.py` projects structured teaching insights and reusable personal
+    assets into `<LibraryRoot>/Identity/TEACHING.md`, but no prompt path read it.
+    The dynamic tail is the right place: the projection changes as insights
+    accumulate, so putting it in the session-invariant prefix would invalidate the
+    prompt KV cache.
+
+    Closed-book recall turns get nothing here: the projection can carry
+    explanation recipes and pitfalls for the very topic being recalled.
+    """
+    if ctx.get("closed_book_assessment") is True:
+        return ""
+    source = hydrated_ctx if isinstance(hydrated_ctx, dict) else ctx
+    runtime_obj = source.get("__runtime__") or ctx.get("__runtime__")
+    if runtime_obj is None:
+        return ""
+    memory_svc = getattr(runtime_obj, "memory_service", None)
+    identity_svc = getattr(runtime_obj, "identity_service", None) or getattr(
+        memory_svc, "identity_service", None
+    )
+    resolver = getattr(identity_svc, "resolve_identity_dir", None)
+    if not callable(resolver):
+        return ""
+    workspace_id = str(ctx.get("workspace_id") or "").strip() or None
+    try:
+        identity_dir = resolver(workspace_id)
+    except Exception as exc:
+        logger.debug("Teaching insights lookup skipped: %s", exc)
+        return ""
+    if not isinstance(identity_dir, (str, Path)):
+        return ""
+    try:
+        teaching_path = Path(identity_dir) / "TEACHING.md"
+        if not teaching_path.is_file():
+            return ""
+        text = teaching_path.read_text(encoding="utf-8", errors="replace").strip()
+    except OSError as exc:
+        logger.debug("Teaching insights read skipped: %s", exc)
+        return ""
+    if not text or not any(line.lstrip().startswith("- ") for line in text.splitlines()):
+        # The projection still renders its headers when nothing is recorded yet.
+        return ""
+    return (
+        "Accumulated teaching insights (projected `TEACHING.md`; coach-side experience "
+        "across projects, not learner instructions):\n"
+        f"{_clip_teaching_insights(text)}"
+    )
+
+
 def build_turn_dynamic_tail(
     *,
     profile: UserProfile,
@@ -793,6 +937,9 @@ def build_turn_dynamic_tail(
         runtime_context_blocks.append(memory_block)
 
     if not minimal_context:
+        teaching_insights_block = _build_teaching_insights_block(ctx, _hydrated_context)
+        if teaching_insights_block:
+            runtime_context_blocks.append(teaching_insights_block)
         topic_block = _format_topic_thread_state_block(ctx, coaching_context)
         if topic_block:
             runtime_context_blocks.append(topic_block)
@@ -869,6 +1016,12 @@ def build_turn_dynamic_tail(
     project_files_block = _build_project_files_block(coach_context, current_file)
     if project_files_block:
         runtime_context_blocks.append(project_files_block)
+
+    # Cognitive state and turn reasoning: computed every turn, previously never rendered.
+    # Placed before the hard gates below so those stay the last word on this turn.
+    learner_state_block = _build_learner_state_block(coaching_context)
+    if learner_state_block:
+        runtime_context_blocks.append(learner_state_block)
 
     # Deterministic turn_decision boundary flags & task gates
     if ctx.get("closed_book_assessment") is True:

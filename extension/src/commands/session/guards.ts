@@ -14,6 +14,7 @@ import { isComposerLanguage, type ComposerLanguage } from "../../../../shared/sr
 import { sanitizeErrorSurfaceText } from "../../../../shared/src/errorSurfaceSanitizer";
 import { normalizeProviderCapabilityTruth } from "../../../../shared/src/providerTest";
 import { invalidateActiveTrainingCardStream } from "../trainingCommands";
+import { sessionHostActionPhrase, sessionHostCopy } from "./sessionHostCopy";
 import type { ProviderSendConfig, ProviderFailureMeta, StreamAgentCompletionMeta, SidecarFailureShape, FriendlyStreamFailureCategory } from "./contextPayload";
 
 export const activeCoachStreamContexts = new WeakSet<CommandContext>();
@@ -350,12 +351,14 @@ export async function ensureCoachProviderReady(
     responseLanguage?: string;
   },
 ): Promise<CommandExecutionResult | undefined> {
+  const language = resolveProviderGuardLanguage(context, options?.responseLanguage);
+  const localizedAction = sessionHostActionPhrase(language, action);
   const providerConfig = context.providerStore.getConfig();
   const apiKey = await context.providerStore.getApiKey();
   if (!providerConfig) {
     return {
       ok: false,
-      message: `Trainer needs a saved provider before it can ${action}.`,
+      message: sessionHostCopy(language, 'providerReadyNeeded', { action: localizedAction }),
     };
   }
 
@@ -366,7 +369,7 @@ export async function ensureCoachProviderReady(
   ) {
     return {
       ok: false,
-      message: `Trainer needs a saved provider and API key before it can ${action}.`,
+      message: sessionHostCopy(language, 'providerAndKeyReadyNeeded', { action: localizedAction }),
     };
   }
 
@@ -382,7 +385,7 @@ export async function ensureCoachProviderReady(
   if (sendGuard.blocked) {
     return {
       ok: false,
-      message: sendGuard.message ?? `Trainer cannot ${action} until the provider state is ready.`,
+      message: sendGuard.message ?? sessionHostCopy(language, 'providerStateNotReady', { action: localizedAction }),
     };
   }
 

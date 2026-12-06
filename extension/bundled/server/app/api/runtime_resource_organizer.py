@@ -221,13 +221,18 @@ async def run_background_resource_organizer(runtime: Any) -> None:
         logger.exception("[resources] startup organizer sweep failed")
 
 
-async def organize_pending_resources_once(runtime: Any) -> int:
-    workspace_id = runtime.resolve_workspace_id()
-    if not workspace_id:
+async def organize_pending_resources_once(runtime: Any, workspace_id: str | None = None) -> int:
+    explicit_workspace_id = (workspace_id or "").strip()
+    resolved_workspace_id = (
+        runtime.resolve_workspace_id(workspace_id=explicit_workspace_id)
+        if explicit_workspace_id
+        else runtime.resolve_workspace_id()
+    )
+    if not resolved_workspace_id:
         return 0
     candidates = [
         record
-        for record in runtime.repository.list_resources(workspace_id)
+        for record in runtime.repository.list_resources(resolved_workspace_id)
         if record.index_status == "pending" and record.parse_status != "failed"
     ]
     organized = 0
@@ -235,10 +240,10 @@ async def organize_pending_resources_once(runtime: Any) -> int:
         try:
             indexed = await asyncio.to_thread(
                 runtime.resource_service.index,
-                workspace_id,
+                resolved_workspace_id,
                 ResourceIndexRequest(resource_id=record.id, enable_network=False),
             )
-            runtime.postprocess_indexed_resource(workspace_id, indexed)
+            runtime.postprocess_indexed_resource(resolved_workspace_id, indexed)
             organized += 1
         except Exception:  # noqa: BLE001 - one bad resource must not stop the sweep
             logger.exception("[resources] background index failed for %s", record.id)
@@ -297,6 +302,30 @@ def _schedule_resource_digestion(
     task.add_done_callback(bg_tasks.discard)
 
 
+def _learner_digest_context(runtime: Any, workspace_id: str) -> str:
+    """Return the learner-state section for the digestion prompt, or ``""``.
+
+    The cache key deliberately stays resource-only. Asset ids are derived from the
+    cache key and ``record_teaching_asset`` upserts on ``asset_id``, so a state-aware
+    key would mint a second row per resource and every ``list_teaching_assets``
+    consumer (stage materials, snapshot, catalog) would then show the same resource
+    twice. Trade-off: a digest is calibrated to the weaknesses the learner had when
+    it was generated and is not re-digested when they change.
+    """
+    weaknesses = sorted(
+        {
+            str(item).strip()
+            for item in (runtime.memory_service.weaknesses(workspace_id) or [])
+            if str(item).strip()
+        }
+    )[:5]
+    if not weaknesses:
+        return ""
+    return "学习者当前薄弱点（据此校准预备题难度与侧重点，不要直接罗列）：\n" + "\n".join(
+        f"- {item}" for item in weaknesses
+    )
+
+
 async def digest_resource_for_teaching(
     runtime: Any,
     workspace_id: str,
@@ -319,6 +348,7 @@ async def digest_resource_for_teaching(
         content_hash = version_store.current_content_hash(workspace_id, resource_id) or ""
     content_language = (record.content_language or "").strip()
     lang_suffix = f"::{content_language}" if content_language else ""
+    learner_section = _learner_digest_context(runtime, workspace_id)
     cache_key = f"resource-digest::{resource_id}::{content_hash or 'v0'}{lang_suffix}"
     current_version = [
         asset
@@ -356,7 +386,10 @@ async def digest_resource_for_teaching(
             },
             {
                 "role": "user",
-                "content": f"材料标题：{record.name}\n\n材料内容：\n{material}",
+                "content": (
+                    f"材料标题：{record.name}\n\n材料内容：\n{material}"
+                    + (f"\n\n{learner_section}" if learner_section else "")
+                ),
             },
         ],
         temperature=0.2,
@@ -412,18 +445,24 @@ async def digest_resource_for_teaching(
     return {"cached": False, "assets": saved}
 
 
-def request_organizer_sweep(runtime: Any) -> None:
-    """Thread-safe, debounced, single-flight sweep request."""
+def request_organizer_sweep(runtime: Any, workspace_id: str | None = None) -> None:
+    """Thread-safe, debounced, single-flight sweep request.
+
+    ``workspace_id`` names the workspace whose pending resources the pass must
+    index. Without it the pass falls back to the runtime's resolved workspace
+    (the latest session's), which is only correct for single-workspace use.
+    """
     loop = runtime._organizer_loop
     if loop is None or loop.is_closed():
         return
     try:
-        loop.call_soon_threadsafe(_schedule_organizer_sweep, runtime)
+        loop.call_soon_threadsafe(_schedule_organizer_sweep, runtime, workspace_id)
     except RuntimeError:
         return
 
 
-def _schedule_organizer_sweep(runtime: Any) -> None:
+def _schedule_organizer_sweep(runtime: Any, workspace_id: str | None = None) -> None:
+    runtime._organizer_sweep_workspaces.add((workspace_id or "").strip())
     if runtime._organizer_sweep_task is not None and not runtime._organizer_sweep_task.done():
         runtime._organizer_sweep_pending = True
         return
@@ -432,17 +471,23 @@ def _schedule_organizer_sweep(runtime: Any) -> None:
         await asyncio.sleep(BACKGROUND_ORGANIZER_DEBOUNCE_SECONDS)
         while True:
             runtime._organizer_sweep_pending = False
-            try:
-                organized = await runtime.organize_pending_resources_once()
-                if organized:
-                    logger.info(
-                        "[resources] event organizer indexed %d pending resource(s)",
-                        organized,
-                    )
-            except asyncio.CancelledError:
-                raise
-            except Exception:  # noqa: BLE001 - one bad pass must not strand the flag
-                logger.exception("[resources] event organizer sweep failed")
+            # Drain the requested workspaces so an arrival for another workspace
+            # during a running pass is not silently dropped by the single-flight
+            # chain. "" means "resolve the runtime workspace at pass time".
+            targets = sorted(runtime._organizer_sweep_workspaces) or [""]
+            runtime._organizer_sweep_workspaces.clear()
+            for target in targets:
+                try:
+                    organized = await runtime.organize_pending_resources_once(target or None)
+                    if organized:
+                        logger.info(
+                            "[resources] event organizer indexed %d pending resource(s)",
+                            organized,
+                        )
+                except asyncio.CancelledError:
+                    raise
+                except Exception:  # noqa: BLE001 - one bad pass must not strand the flag
+                    logger.exception("[resources] event organizer sweep failed")
             if not runtime._organizer_sweep_pending:
                 return
 

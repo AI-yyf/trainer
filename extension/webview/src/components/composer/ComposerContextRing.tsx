@@ -64,6 +64,10 @@ interface ComposerModelSwitchButtonProps {
   label: string;
   baseTitle: string;
   language: ComposerLanguage;
+  /** Whether the model panel this control opens is open, when it opens one. */
+  expanded?: boolean;
+  /** Id of that panel, named by `aria-controls` while it is open. */
+  controlsId?: string;
   onClick?: () => void;
 }
 
@@ -73,6 +77,8 @@ export const ComposerModelSwitchButton = memo(function ComposerModelSwitchButton
   label,
   baseTitle,
   language,
+  expanded,
+  controlsId,
   onClick,
 }: ComposerModelSwitchButtonProps) {
   const { conversation, providerConfig, latestTokenUsage, isStreaming, streamMessageId, streamBucket } =
@@ -259,6 +265,9 @@ export const ComposerModelSwitchButton = memo(function ComposerModelSwitchButton
         icon={icon}
         label={baseTitle}
         title={title}
+        ariaHasPopup={expanded === undefined ? undefined : "dialog"}
+        ariaExpanded={expanded}
+        ariaControls={expanded ? controlsId : undefined}
         onClick={onClick}
       />
     );
@@ -270,6 +279,9 @@ export const ComposerModelSwitchButton = memo(function ComposerModelSwitchButton
       type="button"
       disabled={disabled}
       title={title}
+      aria-haspopup={expanded === undefined ? undefined : "dialog"}
+      aria-expanded={expanded}
+      aria-controls={expanded ? controlsId : undefined}
       onClick={onClick}
     >
       <span className="button__icon" aria-hidden="true">

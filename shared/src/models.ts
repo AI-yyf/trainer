@@ -1,4 +1,3 @@
-import type { TrainerCommandCatalogItem } from "./commands";
 import type { TrainerMessagePart, TrainerStreamingState } from "./protocol";
 import type { ProviderCapabilityEvidence, ProviderCapabilityVerificationState } from "./providerTest";
 import type { ProviderThinkingConfig } from "./providerThinking";
@@ -1267,19 +1266,6 @@ export interface EvidenceQueue {
 
 export type EvidenceQueueSnapshot = EvidenceQueue;
 
-export interface PlanChangeCandidate {
-  id: string;
-  workspaceId?: string;
-  planId?: string;
-  reason: string;
-  diff: Record<string, unknown>;
-  impact: Record<string, unknown>;
-  status: "pending" | "acknowledged" | "rejected";
-  createdAt?: string;
-  acknowledgedAt?: string | null;
-  acknowledgementNote?: string;
-}
-
 export interface MemorySnapshot {
   learningActivity?: LearningActivity[];
   researchBriefs?: ResearchBriefView[];
@@ -1300,7 +1286,6 @@ export interface MemorySnapshot {
   memoryEvidence: string[];
   evidenceQueue?: EvidenceQueue;
   flashDeck?: { selectedCardId?: string; selected_card_id?: string };
-  planChangeCandidates?: PlanChangeCandidate[];
   subplans?: SubPlan[];
   providerDiagnostics?: Array<Record<string, unknown>>;
   selectedResourceDetail?: ResourceDetailRecord;
@@ -2090,7 +2075,6 @@ export interface BootstrapData {
   resourceSearch?: ResourceSearchState;
   conversation: ConversationMessage[];
   suggestedActions: SuggestedAction[];
-  commands: TrainerCommandCatalogItem[];
 }
 
 export interface StageMaterialItem {

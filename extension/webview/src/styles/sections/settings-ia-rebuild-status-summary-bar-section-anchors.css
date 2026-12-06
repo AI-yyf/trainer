@@ -196,6 +196,13 @@
   animation: trainer-pop-in var(--motion-base, 180ms) var(--motion-ease);
 }
 
+/* The panel body is the region the trigger controls, so it is one element with
+   an id; it keeps the grid the panel used to spread across its own children. */
+.settings-endpoint-speed__body {
+  display: grid;
+  gap: 6px;
+}
+
 .settings-endpoint-speed__rows {
   display: grid;
   gap: var(--space-1);
@@ -344,27 +351,10 @@
   animation: trainer-pop-in var(--motion-base, 180ms) var(--motion-ease);
 }
 
-.settings-quick-setup--connected {
-  grid-auto-flow: column;
-  grid-auto-columns: auto 1fr auto;
-  align-items: center;
-  gap: var(--space-2);
-  border-color: color-mix(in srgb, var(--fg-0) 42%, var(--line));
-}
-
 .settings-quick-setup__head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-}
-
-.settings-quick-setup__connected-dot {
-  color: var(--fg-0);
-}
-
-.settings-quick-setup__connected-line {
-  font-size: var(--trainer-font-2xs, 11px);
-  opacity: 0.85;
 }
 
 /* Resources orientation banner (needs setup / waiting / blocked / ready) */

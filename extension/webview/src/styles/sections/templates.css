@@ -429,15 +429,25 @@
 .inline-practice-answer { display: flex; flex-direction: column; align-items: stretch; gap: 6px; margin-top: 8px; }
 .inline-practice-answer__cue {
   margin: 0;
-  padding-top: 2px;
-  border-top: 0;
-  color: var(--fg-muted);
+  padding: 2px 0 0;
+  border: 0;
+  background: transparent;
+  font: inherit;
   font-size: var(--trainer-font-2xs);
   line-height: 1.5;
+  text-align: start;
+  color: var(--fg-muted);
+}
+/* Only the actionable cue — a real button — looks and behaves like one. */
+button.inline-practice-answer__cue {
   cursor: pointer;
 }
-.inline-practice-answer__cue:hover {
+button.inline-practice-answer__cue:hover {
   color: var(--fg-1);
+}
+button.inline-practice-answer__cue:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
 }
 .inline-progress-card {
   display: flex;

@@ -1,14 +1,12 @@
-"""Task specification, deterministic file/snippet evaluation, learning signals, and plan candidates."""
+"""Register task, evaluation, and learning-signal routes."""
 
 from __future__ import annotations
 
 import logging
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
-from uuid import uuid4
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter
 
 from ...core.models import (
     EvaluateCurrentFileRequest,
@@ -17,16 +15,13 @@ from ...core.models import (
     EvaluationReport,
     LearningPlan,
     LearningSignalRequest,
-    PlanChangeCandidate,
     TaskNextRequest,
     TaskSpec,
     TaskSpecifyRequest,
-    UserFeedbackRequest,
     WorkbenchSnapshot,
 )
 from ...core.workspace_runtime_checkpoints import (
     coach_focus_runtime_from_snapshot,
-    live_runtime_stage_id,
 )
 from ...core.workspace_scope_runtime import (
     PLAN_RUNTIME_KEY,
@@ -35,8 +30,6 @@ from ...core.workspace_scope_runtime import (
     stamp_produced_workspace_record,
 )
 from ...core.workspace_snapshot_overlay import (
-    live_plan_mismatch_candidate_plan_id,
-    live_plan_mismatch_candidate_step,
     live_task_clean_step_candidates,
 )
 from ...training.assistance import is_independent_mastery_eligible, normalize_assistance_level
@@ -829,37 +822,12 @@ def _finalize_evaluation_report(
     return report
 
 
-def _decide_plan_change_candidate(
-    runtime: TrainerRuntime,
-    candidate_id: str,
-    decision: str,
-    payload: dict[str, str] | None,
-) -> PlanChangeCandidate:
-    candidate = runtime.repository.get_plan_change_candidate(candidate_id)
-    if candidate is None:
-        raise HTTPException(status_code=404, detail="Plan change candidate not found.")
-    workspace_id = str((payload or {}).get("workspace_id") or "").strip()
-    if workspace_id and workspace_id != candidate.workspace_id:
-        raise HTTPException(status_code=409, detail="Candidate belongs to another workspace.")
-    if candidate.status != "pending":
-        return candidate
-    updated = candidate.model_copy(
-        update={
-            "status": decision,
-            "acknowledged_at": datetime.now(UTC).isoformat(),
-            "acknowledgement_note": str((payload or {}).get("note") or "").strip(),
-        }
-    )
-    runtime.repository.save_plan_change_candidate(updated)
-    return updated
-
-
 def register_core_evaluation_routes(
     router: APIRouter,
     runtime: TrainerRuntime,
     core: CoreRouteDeps,
 ) -> None:
-    """Register task, evaluation, learning-signal, feedback, and plan-candidate routes."""
+    """Register task, evaluation, learning-signal, and plan-candidate routes."""
 
     @router.post("/task/next", response_model=TaskSpec)
     def task_next(request: TaskNextRequest) -> TaskSpec:
@@ -1148,89 +1116,3 @@ def register_core_evaluation_routes(
                     reason=f"milestone:{request.outcome}",
                 )
             return state.snapshot
-
-    @router.post("/memory/feedback", response_model=WorkbenchSnapshot)
-    def record_user_feedback(request: UserFeedbackRequest) -> WorkbenchSnapshot:
-        workspace_id = current_workspace_id(
-            runtime,
-            session_id=request.session_id,
-            workspace_id=request.workspace_id,
-        )
-        state = runtime.ensure_session(request.session_id, workspace_id=workspace_id)
-        focus_area = (request.focus_area or "").strip() or "general"
-        runtime.memory_service.record_user_feedback(
-            workspace_id=workspace_id,
-            kind=request.kind,
-            message=request.message,
-            focus_area=focus_area,
-            scenario=request.scenario or "coach",
-            training_card_id=request.training_card_id or "",
-            plan_id=request.plan_id or "",
-        )
-        state.snapshot.memory = turn_memory_snapshot(runtime, workspace_id, refresh=True)
-        plan = runtime.repository.get_latest_plan(workspace_id)
-        state.snapshot.memory.plan_change_candidates = (
-            runtime.repository.list_plan_change_candidates(workspace_id)
-        )
-        if request.kind == "plan_mismatch" and plan is not None:
-            _, mismatch_runtime = leftover_runtime_for_workspace(runtime, workspace_id)
-            mismatch_step = live_plan_mismatch_candidate_step(
-                plan=plan,
-                runtime=mismatch_runtime,
-                existing=mismatch_runtime,
-                current_step=plan.current_step,
-            )
-            candidate = PlanChangeCandidate(
-                id=f"plan-change:{uuid4().hex}",
-                workspace_id=workspace_id,
-                plan_id=live_plan_mismatch_candidate_plan_id(
-                    plan=plan,
-                    runtime=mismatch_runtime,
-                    existing=mismatch_runtime,
-                    request_plan_id=request.plan_id or "",
-                    current_step=plan.current_step,
-                ),
-                feedback_id=f"feedback:{uuid4().hex}",
-                reason=request.message,
-                diff={
-                    "current_step": mismatch_step,
-                    "suggested_action": "Re-scope or reorder the current plan after explicit review.",
-                },
-                impact={
-                    "stage_id": live_runtime_stage_id(
-                        plan=plan,
-                        runtime=mismatch_runtime,
-                        existing=mismatch_runtime,
-                        current_step=mismatch_step,
-                    ),
-                    "verification": plan.verify_method,
-                    "formal_plan_changed": False,
-                },
-            )
-            runtime.repository.save_plan_change_candidate(candidate)
-            state.snapshot.memory.plan_change_candidates = (
-                runtime.repository.list_plan_change_candidates(workspace_id)
-            )
-        runtime.save_session_state(state.session_id)
-        return state.snapshot
-
-    @router.get("/plan/change-candidates", response_model=list[PlanChangeCandidate])
-    def list_plan_change_candidates(
-        workspace_id: str,
-        plan_id: str | None = None,
-    ) -> list[PlanChangeCandidate]:
-        return runtime.repository.list_plan_change_candidates(workspace_id, plan_id)
-
-    @router.post("/plan/change-candidates/{candidate_id}/ack", response_model=PlanChangeCandidate)
-    def acknowledge_plan_change_candidate(
-        candidate_id: str,
-        payload: dict[str, str] | None = None,
-    ) -> PlanChangeCandidate:
-        return _decide_plan_change_candidate(runtime, candidate_id, "acknowledged", payload)
-
-    @router.post("/plan/change-candidates/{candidate_id}/reject", response_model=PlanChangeCandidate)
-    def reject_plan_change_candidate(
-        candidate_id: str,
-        payload: dict[str, str] | None = None,
-    ) -> PlanChangeCandidate:
-        return _decide_plan_change_candidate(runtime, candidate_id, "rejected", payload)

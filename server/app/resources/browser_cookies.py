@@ -777,6 +777,17 @@ def resolve_cookie_vault_path(
     return candidate_dir / "browser-cookies.json"
 
 
+def active_cookie_vault_data_dir() -> Path | None:
+    """Return the scoped data dir bound to the running sidecar, or ``None`` when unbound."""
+    with _ACTIVE_VAULT_LOCK:
+        return _ACTIVE_VAULT_DATA_DIR
+
+
+def active_cookie_vault_path() -> Path:
+    """Return the vault path the running sidecar resolves to, for sandbox deny rules."""
+    return resolve_cookie_vault_path(active_cookie_vault_data_dir())
+
+
 def set_active_cookie_vault_dir(data_dir: Path | None) -> None:
     """Bind the active sidecar's scoped runtime directory for process-wide cookie helpers."""
     with _ACTIVE_VAULT_LOCK:
@@ -1125,6 +1136,8 @@ __all__ = [
     "SENSITIVE_QUERY_PARAM_NAMES",
     "SameSiteValue",
     "StoredCookie",
+    "active_cookie_vault_data_dir",
+    "active_cookie_vault_path",
     "get_cookie_vault",
     "merge_cookie_headers",
     "parse_cookies_input",

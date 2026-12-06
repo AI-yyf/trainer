@@ -1034,6 +1034,23 @@ class RepositoryAssetsAndTransferMixin:
             ).fetchone()
         return json.loads(row["payload"]) if row else None
 
+    def load_latest_session(self) -> dict[str, Any] | None:
+        """Return the newest stored session payload across every workspace.
+
+        A restarted sidecar holds no resident session until the host reconnects,
+        so callers that must answer "which workspace did this sidecar serve
+        last?" read it from storage instead of refusing.
+        """
+        with self._connect() as connection:
+            row = connection.execute(
+                """
+                SELECT payload FROM sessions
+                ORDER BY updated_at DESC, rowid DESC
+                LIMIT 1
+                """
+            ).fetchone()
+        return json.loads(row["payload"]) if row else None
+
     def load_latest_session_by_ids(
         self,
         workspace_id: str,

@@ -15,7 +15,6 @@ from ...core.models import (
     LearningPlan,
     PlanGenerateRequest,
     PlanUpdateRequest,
-    SubPlan,
     UserProfile,
     WorkbenchSnapshot,
 )
@@ -177,16 +176,6 @@ def build_plan_router(runtime: TrainerRuntime, domain: DomainState) -> APIRouter
             why_now=why_now or None,
             verify_method=verify_method or None,
         )
-
-    def subplan_payload(subplan: SubPlan) -> dict[str, object]:
-        return subplan.model_dump(mode="json", by_alias=False)
-
-    def require_plan(plan_id: str) -> LearningPlan:
-        plan_record = runtime.repository.get_plan_by_id(plan_id)
-        if plan_record is None:
-            raise HTTPException(status_code=404, detail="This learning plan could not be found in this workspace.")
-        _, plan = plan_record
-        return plan
 
     def plan_context_snapshot(
         *,
@@ -397,17 +386,6 @@ def build_plan_router(runtime: TrainerRuntime, domain: DomainState) -> APIRouter
             session_id=request.session_id,
             workspace_id=workspace_id,
         )
-        return global_plan_context_payload(snapshot)
-
-    @router.delete("/plan/global/projects/{workspace_id}", response_model=None)
-    def unlink_project_plan(workspace_id: str) -> dict[str, object]:
-        global_plan = runtime.repository.get_default_global_plan()
-        if global_plan is None:
-            raise HTTPException(status_code=404, detail="No global plan is available yet.")
-        if global_plan.frozen:
-            raise HTTPException(status_code=409, detail="The global plan is frozen.")
-        runtime.repository.delete_global_plan_project_link(global_plan.id, workspace_id)
-        snapshot = plan_context_snapshot(workspace_id=workspace_id)
         return global_plan_context_payload(snapshot)
 
     def frozen_plan_generation_detail(payload: dict) -> str:
@@ -927,34 +905,6 @@ def build_plan_router(runtime: TrainerRuntime, domain: DomainState) -> APIRouter
         if "weekly_cadence" in payload or "frozen" in payload or "title" in payload or request.instructions:
             return response_payload
         return response_payload["plan"]
-
-    @router.get("/plan/{plan_id}/subplans", response_model=None)
-    def list_plan_subplans(plan_id: str) -> list[dict[str, object]]:
-        return [subplan_payload(item) for item in runtime.planner_service.get_subplans_for_plan(plan_id)]
-
-    @router.post("/plan/{plan_id}/subplan", response_model=None)
-    def create_plan_subplan(plan_id: str, payload: dict) -> dict[str, object]:
-        require_plan(plan_id)
-        subplan = SubPlan.model_validate(payload)
-        created = runtime.planner_service.create_subplan(plan_id, subplan)
-        return subplan_payload(created)
-
-    @router.put("/plan/{plan_id}/subplan/{subplan_id}", response_model=None)
-    def update_plan_subplan(plan_id: str, subplan_id: str, payload: dict) -> dict[str, object]:
-        require_plan(plan_id)
-        subplan = SubPlan.model_validate(payload)
-        updated = runtime.planner_service.update_subplan(plan_id, subplan_id, subplan)
-        if updated is None:
-            raise HTTPException(status_code=404, detail="This sub-plan could not be found in this workspace.")
-        return subplan_payload(updated)
-
-    @router.delete("/plan/{plan_id}/subplan/{subplan_id}", response_model=None)
-    def delete_plan_subplan(plan_id: str, subplan_id: str) -> dict[str, str]:
-        require_plan(plan_id)
-        deleted = runtime.planner_service.delete_subplan(plan_id, subplan_id)
-        if not deleted:
-            raise HTTPException(status_code=404, detail="This sub-plan could not be found in this workspace.")
-        return {"status": "deleted", "subplan_id": subplan_id, "plan_id": plan_id}
 
     @router.get("/goal/current")
     def current_goal(

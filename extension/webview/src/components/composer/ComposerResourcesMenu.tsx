@@ -1,3 +1,4 @@
+import { composerPanelAttributes,type ComposerPanelProps } from "../../lib/composerPanel";
 import type { Copy } from "../../lib/i18n/copyTypes";
 import type { ComposerLanguage,ResourceRecord } from "../../lib/types";
 import { FolderIcon,LinkIcon,UploadIcon } from "../icons";
@@ -13,6 +14,8 @@ type ResourceChip = Pick<ResourceRecord, "id" | "title" | "status">;
 
 interface ComposerResourcesMenuProps {
   copy: Copy;
+  /** Dialog contract: id, ref and label the opener drives the panel with. */
+  panel: ComposerPanelProps;
   composerLanguage: ComposerLanguage;
   /** 本地化辅助 (appUiCopy)：与 App 内同一实现，保持文案行为不变。 */
   localize: (language: ComposerLanguage, text: string) => string;
@@ -37,6 +40,7 @@ const MAX_VISIBLE_RESOURCE_CHIPS = 6;
  */
 export function ComposerResourcesMenu({
   copy,
+  panel,
   composerLanguage,
   localize,
   resources,
@@ -55,7 +59,7 @@ export function ComposerResourcesMenu({
     });
 
   return (
-    <section className="composer-menu-panel composer-menu-panel--resources">
+    <section className="composer-menu-panel composer-menu-panel--resources" {...composerPanelAttributes(panel)}>
       <div className="composer-menu-panel__header">
         <span className="eyebrow">{copy.resourcesMenu}</span>
         <strong>

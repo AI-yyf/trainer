@@ -75,6 +75,25 @@ class RepoIndex:
         }
 
 
+def _is_sidecar_state_dir(entry: Path) -> bool:
+    """Sidecar runtime state is never project source, even when it lands inside the repo.
+
+    A Trainer root can live inside the learner's workspace, so the scoped data dir — the cookie
+    vault, the SQLite database, the managed sandboxes — has to stay out of the symbol index.
+    """
+    if entry.name == ".trainer-runtime" or (entry.name == "runtime" and entry.parent.name == ".trainer"):
+        return True
+    from ..resources.browser_cookies import active_cookie_vault_data_dir
+
+    data_dir = active_cookie_vault_data_dir()
+    if data_dir is None:
+        return False
+    try:
+        return entry.resolve(strict=False) == Path(data_dir).expanduser().resolve(strict=False)
+    except (OSError, RuntimeError, ValueError):
+        return False
+
+
 def walk_source_files(root: Path) -> tuple[list[Path], bool]:
     """Sorted source files, skipping vendored/build dirs. Returns (files, truncated)."""
 
@@ -89,7 +108,7 @@ def walk_source_files(root: Path) -> tuple[list[Path], bool]:
             continue
         for entry in entries:
             if entry.is_dir():
-                if entry.name in _SKIP_DIRS:
+                if entry.name in _SKIP_DIRS or _is_sidecar_state_dir(entry):
                     continue
                 stack.append(entry)
                 continue

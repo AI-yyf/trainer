@@ -1460,8 +1460,20 @@ async def _handle_read_workspace_file(context: ToolContext, args: dict[str, Any]
 
     start_line_raw = args.get("start_line")
     end_line_raw = args.get("end_line")
+    from ..library_exec_process import (
+        sidecar_runtime_relpath_reason,
+        sidecar_secret_read_deny_reason,
+    )
+
+    lexical_reason = sidecar_runtime_relpath_reason(path_raw)
+    if lexical_reason is not None:
+        return {"ok": False, "error": "protected_sidecar_path", "detail": lexical_reason}
     root = _resolve_workspace_root(context)
     target = _safe_path_under(root, path_raw) if root is not None else None
+    if target is not None:
+        active_reason = sidecar_secret_read_deny_reason(target, access_root=root)
+        if active_reason is not None:
+            return {"ok": False, "error": "protected_sidecar_path", "detail": active_reason}
     if target is not None and target.is_dir():
         from .workspace_memory_and_plan import _handle_list_workspace_files
 

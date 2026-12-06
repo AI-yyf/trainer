@@ -29,6 +29,12 @@ interface ComposerActionItem {
   description?: string;
   group?: string;
   focusComposer?: boolean;
+  /**
+   * The row opens another surface that takes focus. Focus is parked on this
+   * menu's trigger before the row unmounts, so that surface can hand focus
+   * back here when it closes instead of dropping it on the document body.
+   */
+  opensSurface?: boolean;
   onClick?: () => void;
 }
 
@@ -136,6 +142,12 @@ interface CoachComposerProps {
   onKeyDown?: (event: KeyboardEvent<HTMLTextAreaElement>) => void;
   onNavigateHistory?: (direction: "previous" | "next") => boolean;
   accessory?: ReactNode;
+  /**
+   * The deck the input opened (skills for `$`, commands for `/`), described
+   * the way the mention menu describes itself: the listbox id, and the option
+   * the arrow keys are on. Absent while no deck is open.
+   */
+  accessoryPopup?: { id: string; activeOptionId?: string };
   /** Image attachments staged for the next send (paste / drop). */
   attachments?: MessageAttachment[];
   attachmentScope?: string;
@@ -253,6 +265,7 @@ export const CoachComposer = memo(function CoachComposer({
   onKeyDown,
   onNavigateHistory,
   accessory,
+  accessoryPopup,
   attachments,
   onAttachmentsChange,
   attachmentScope = textareaId,
@@ -516,6 +529,27 @@ export const CoachComposer = memo(function CoachComposer({
   const selectedModeOption = modeControl?.options.find((option) => option.value === modeControl.value) ?? modeControl?.options[0];
   const modeMenuId = `${modeControl?.id ?? textareaId}-menu`;
   const plusMenuId = `${textareaId}-plus-menu`;
+  const mentionMenuId = `${textareaId}-mention-menu`;
+  // The option the mention menu highlights is the one the textarea points at;
+  // the two can disagree for a render when the filtered list shrinks.
+  const activeMentionIndex = mentionMenu
+    ? Math.min(mentionMenu.activeIndex, filteredMentionItems.length - 1)
+    : -1;
+  const activeMentionOptionId =
+    activeMentionIndex >= 0 ? `${mentionMenuId}-option-${activeMentionIndex}` : undefined;
+  // The mention menu owns the arrow keys while it has candidates; an empty one
+  // leaves them to whichever deck the draft opened, so the popup the input
+  // announces is always the popup the keys drive.
+  const mentionOwnsKeyboard = Boolean(mentionMenu) && filteredMentionItems.length > 0;
+  const comboboxPopupId =
+    mentionOwnsKeyboard || !accessoryPopup
+      ? mentionMenu
+        ? mentionMenuId
+        : undefined
+      : accessoryPopup.id;
+  const comboboxActiveOptionId =
+    mentionOwnsKeyboard || !accessoryPopup ? activeMentionOptionId : accessoryPopup.activeOptionId;
+  const comboboxExpanded = Boolean(mentionMenu) || Boolean(accessoryPopup);
   const plusMenuAriaLabel = addCopy.heading;
   const showToolbarDivider = false;
   const steerHint = steerable && busy && hasSubmissionContent
@@ -718,6 +752,14 @@ export const CoachComposer = memo(function CoachComposer({
         return;
       }
       action.onClick?.();
+      if (action.opensSurface) {
+        // The surface that just opened moves focus into itself and hands it
+        // back to whatever held it when it opened. Park focus on the trigger
+        // now, while this row is still mounted, so the hand-back lands there.
+        plusControlRef.current?.querySelector<HTMLButtonElement>("button")?.focus();
+        closePlusMenu(false);
+        return;
+      }
       closePlusMenu(!action.focusComposer);
       if (action.focusComposer) window.requestAnimationFrame(() => textareaRef.current?.focus());
     },
@@ -1102,18 +1144,25 @@ export const CoachComposer = memo(function CoachComposer({
             </div>
           ) : null}
           {mentionMenu ? (
-            <div
-              className="composer__mention-menu"
-              role="listbox"
-              aria-label={localizedCopy.mentionMenu}
-            >
-              {filteredMentionItems.length > 0 ? (
-                filteredMentionItems.map((item, index) => (
+            <div className="composer__mention-menu">
+              {/* A listbox owns options and nothing else: the "no match" text
+                  is a sibling of it, not its content. */}
+              <div
+                className="composer__mention-list"
+                id={mentionMenuId}
+                role="listbox"
+                aria-label={localizedCopy.mentionMenu}
+              >
+                {filteredMentionItems.map((item, index) => (
                   <button
                     key={item.id}
+                    id={`${mentionMenuId}-option-${index}`}
                     type="button"
                     role="option"
                     aria-selected={index === mentionMenu.activeIndex}
+                    // Focus stays in the textarea; aria-activedescendant
+                    // points at the active option, so options are not tab stops.
+                    tabIndex={-1}
                     className={`composer__mention-item${
                       index === mentionMenu.activeIndex
                         ? " composer__mention-item--active"
@@ -1137,10 +1186,11 @@ export const CoachComposer = memo(function CoachComposer({
                       <span className="composer__mention-detail">{item.detail}</span>
                     ) : null}
                   </button>
-                ))
-              ) : (
+                ))}
+              </div>
+              {filteredMentionItems.length === 0 ? (
                 <div className="composer__mention-empty">{localizedCopy.mentionEmpty}</div>
-              )}
+              ) : null}
             </div>
           ) : null}
           <textarea
@@ -1150,6 +1200,12 @@ export const CoachComposer = memo(function CoachComposer({
             rows={minRows}
             disabled={isTextareaDisabled}
             readOnly={inputReadOnly}
+            role="combobox"
+            aria-expanded={comboboxExpanded}
+            aria-haspopup="listbox"
+            aria-autocomplete="list"
+            aria-controls={comboboxPopupId}
+            aria-activedescendant={comboboxActiveOptionId}
             aria-describedby={[
               composerStatusId,
               showAttachmentCapabilityNote ? attachmentCapabilityNoteId : "",
@@ -1211,7 +1267,13 @@ export const CoachComposer = memo(function CoachComposer({
             </div>
           ) : null}
           {showCharCount && isNearLimit && (
-            <span className={`composer__char-count ${isNearLimit ? "composer__char-count--near-limit" : ""}`}>
+            <span
+              className={`composer__char-count ${isNearLimit ? "composer__char-count--near-limit" : ""}`}
+              // The count only exists near the limit, and that is exactly when
+              // a learner needs to hear it: a polite live region says so
+              // without taking focus away from the text.
+              role="status"
+            >
               {charCount}/{maxLength}
             </span>
           )}
@@ -1367,6 +1429,9 @@ export const CoachComposer = memo(function CoachComposer({
                           modeOptionRefs.current[index] = element;
                         }}
                         role="menuitemradio"
+                        // The menu moves focus with the arrow keys, so its rows
+                        // are not tab stops of their own.
+                        tabIndex={-1}
                         type="button"
                       >
                         <span className="composer-mode-menu__copy">

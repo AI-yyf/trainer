@@ -1,4 +1,4 @@
-import { lazy, Suspense, useState } from "react";
+import { lazy, Suspense, useId, useState } from "react";
 import {
   sanitizeErrorSurface,
   sanitizeErrorSurfaceText,
@@ -41,10 +41,17 @@ interface CoachMessagePartsProps {
 
 const LazyDocxPreviewContent = lazy(() => import("../preview/DocxPreviewContent"));
 
+/** The protocol's test verdict, as the copy table keys that name it. */
+const TEST_RESULT_STATUS_KEYS: Record<"pass" | "fail" | "unknown", string> = {
+  pass: "通过",
+  fail: "失败",
+  unknown: "未知",
+};
+
 function DocxPreview({
-  fallbackLabel = "Loading DOCX preview...",
+  fallbackLabel,
   ...props
-}: DocxPreviewContentProps & { fallbackLabel?: string }) {
+}: DocxPreviewContentProps & { fallbackLabel: string }) {
   return (
     <Suspense fallback={<div className="docx-preview__status">{fallbackLabel}</div>}>
       <LazyDocxPreviewContent {...props} />
@@ -363,6 +370,9 @@ function CitationPartView({
       : resourceMissing ? copy(language, "资料已删除") : copy(language, "资料已更新");
   const safeTooltip = invalid ? `${tooltip} · ${invalidLabel}` : tooltip;
   const previewSnippet = typeof part.snippet === "string" ? part.snippet.replace(/\s+/g, " ").trim().slice(0, 220) : "";
+  // The hover preview is the only place the quoted text exists for a keyboard
+  // or screen-reader learner, so the focusable chip points at it by id.
+  const previewId = useId();
   const [alignEnd, setAlignEnd] = useState(false);
   const page = citationPageNumber(part);
   const resolvedHref =
@@ -410,6 +420,7 @@ function CitationPartView({
           target="_blank"
           rel="noopener noreferrer"
           aria-label={accessibleLabel}
+          aria-describedby={previewSnippet ? previewId : undefined}
         >
           {content}
         </a>
@@ -419,6 +430,7 @@ function CitationPartView({
           type="button"
           onClick={() => openCitationResource(part)}
           aria-label={accessibleLabel}
+          aria-describedby={previewSnippet ? previewId : undefined}
         >
           {content}
         </button>
@@ -430,6 +442,7 @@ function CitationPartView({
         <span
           className="resource-citation-chip__popover"
           data-testid="citation-hover-preview"
+          id={previewId}
           role="tooltip"
         >
           <span className="resource-citation-chip__popover-head">{safeTooltip}</span>
@@ -535,6 +548,8 @@ function renderPart(
             columnCount={part.columns.length}
             rowLabel={copy(language, "行")}
             columnLabel={copy(language, "列")}
+            columnFallbackLabel={copy(language, "列")}
+            tableLabel={copy(language, "数据表")}
             truncatedLabel={copy(language, "仅预览关键信息")}
             emptyLabel={copy(language, "没有可显示的行。")}
           />
@@ -668,18 +683,24 @@ function renderPart(
           <strong>{copy(language, "计划更新")}</strong>
         </div>
       );
-    case "test_result":
+    case "test_result": {
+      // The protocol sends a raw enum; a learner reads a word. A verdict this
+      // build does not know still shows what the sidecar said, rather than
+      // the word "undefined".
+      const statusKey = TEST_RESULT_STATUS_KEYS[part.status];
+      const verdict = statusKey ? copy(language, statusKey) : part.status;
       return (
         <div key={`part-${index}`} className="message-part message-part--test-result">
           <strong>{copy(language, "测试结果")}</strong>
           <p className="message-part__meta">
             <code>{part.command}</code>
-            <span>{` | ${part.status}`}</span>
+            <span>{` | ${verdict}`}</span>
           </p>
           {part.detail ? <p>{sanitizeErrorSurfaceText(part.detail, language)}</p> : null}
           {part.outputRef ? <p className="message-part__meta">{part.outputRef}</p> : null}
         </div>
       );
+    }
     case "file_preview": {
       const raw = part as TrainerMessagePart & Record<string, unknown>;
       const previewKind =
@@ -711,7 +732,9 @@ function renderPart(
             <DocxPreview
               src={assetUri}
               title={part.title || part.path}
+              language={language}
               compact
+              fallbackLabel={copy(language, "正在加载 DOCX 预览…")}
             />
           ) : part.content ? (
             <RichCodeBlock
@@ -729,7 +752,11 @@ function renderPart(
           <ul className="message-part__checklist">
             {part.items.map((item, itemIndex) => (
               <li key={`check-${itemIndex}`} className={item.done ? "is-done" : ""}>
-                <span aria-hidden="true">{item.done ? "done" : "todo"}</span>
+                {/* The marker is the state, so it has to reach assistive
+                    technology as well as the eye: a tint alone says nothing
+                    to a screen reader, and in forced-colors mode nothing at
+                    all. */}
+                <span>{item.done ? copy(language, "已完成") : copy(language, "待办")}</span>
                 <span>{item.label}</span>
               </li>
             ))}

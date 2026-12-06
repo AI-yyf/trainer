@@ -1,6 +1,8 @@
+import { useId } from "react";
 import { templateCopy } from "../../lib/i18n/appUiCopy";
 import type { ComposerLanguage, ResourceRecord } from "../../lib/types";
 import { CollapseSection } from "../common/CollapseSection";
+import { resolveTreeFocusTarget } from "../../lib/resourceTreeFocus";
 import { ArrowRightIcon, CheckMarkIcon, ComposeIcon, EditRenameIcon, XMarkIcon } from "../icons";
 import { resourceFolderIconUrl, resourceFolderOpenIconUrl, resourceIconKey, resourceIconUrl } from "./resourceIconAssets";
 import { resourceLibraryText as localize } from "../../lib/i18n/segments/resourcesInlineText";
@@ -110,6 +112,8 @@ export function ResourceTreeItem({
   onActiveTreeItemChange,
   onMoveTreeFocus,
 }: ResourceTreeItemProps) {
+  // Called before the branch below so both node kinds run the same hooks.
+  const descriptionId = useId();
   if (node.kind === "resource" && node.resource) {
     const isSelected = selectedResourceId === node.resource.id;
     const displayTitle = formatLibraryResourceTitle(node.resource);
@@ -172,10 +176,13 @@ export function ResourceTreeItem({
           }
           if (event.key === "ArrowLeft" && parentId) {
             event.preventDefault();
+            // The parent folder answers the same key by collapsing itself. A
+            // leaf only asks to be moved up to it, so the event stops here.
+            event.stopPropagation();
             onMoveTreeFocus(parentId);
           }
         }}
-        aria-keyshortcuts="Enter Space F2"
+        aria-keyshortcuts="Enter Space F2 Shift+F10"
       >
         <span
           className="resources-library-tree__kind"
@@ -190,6 +197,10 @@ export function ResourceTreeItem({
               className="resources-inline-rename"
               data-inline-rename="resource"
               onClick={(event) => event.stopPropagation()}
+              // The row answers a right click with its own menu. Inside the
+              // rename field that would take away the browser's menu, and with
+              // it paste, copy and select-all.
+              onContextMenu={(event) => event.stopPropagation()}
               onSubmit={(event) => {
                 event.preventDefault();
                 event.stopPropagation();
@@ -241,6 +252,11 @@ export function ResourceTreeItem({
           )}
         </span>
         {!isEditingThisResource ? (
+          // The tree is one tab stop: the row is the stop, and these are the
+          // pointer shortcuts for the same actions the row's own keys reach —
+          // F2 renames, Shift+F10 opens the menu that carries every one of
+          // them. A tab stop per button per row would mean four stops for
+          // every resource in the library.
           <span className="resources-library-tree__actions">
             {onRenameResource ? (
               <button
@@ -249,6 +265,7 @@ export function ResourceTreeItem({
                 data-resource-rename="true"
                 aria-label={`${localize(language, "folderRenameAction")}: ${displayTitle}`}
                 title={localize(language, "folderRenameAction")}
+                tabIndex={-1}
                 onClick={(event) => {
                   event.stopPropagation();
                   onRenameResource(node.resource!);
@@ -264,6 +281,7 @@ export function ResourceTreeItem({
                 data-resource-quick-ask="true"
                 aria-label={`${templateCopy[language].askCoach}: ${displayTitle}`}
                 title={templateCopy[language].askCoach}
+                tabIndex={-1}
                 onClick={(event) => {
                   event.stopPropagation();
                   onAsk(node.resource!);
@@ -277,6 +295,8 @@ export function ResourceTreeItem({
               type="button"
               aria-label={`${localize(language, "fileActionsTitle")}: ${displayTitle}`}
               title={localize(language, "fileActionsTitle")}
+              aria-haspopup="menu"
+              tabIndex={-1}
               onClick={(event) => {
                 event.stopPropagation();
                 onMenu(node.resource!, event);
@@ -300,15 +320,31 @@ export function ResourceTreeItem({
   const collectionDescription = isLogicalCollection
     ? `${localize(language, "logicalCollection")}: ${node.label}`
     : node.label;
+  // aria-description is not announced by every screen reader; a described-by
+  // reference to a hidden node is.
+  const descriptionText = `${descendantResourceIds.length}${isLogicalCollection ? ` · ${localize(language, "logicalCollection")}` : ""}`;
   return (
     <div
       className={`resources-library-tree__item${isDropTarget ? " is-drop-target" : ""}${isEditingThisFolder ? " is-renaming" : ""}`}
       role="group"
       aria-label={node.label}
-      aria-description={`${descendantResourceIds.length}${isLogicalCollection ? ` · ${localize(language, "logicalCollection")}` : ""}`}
+      aria-describedby={descriptionId}
       data-resource-tree-item-id={node.id}
       data-folder-path={folderPath || undefined}
       tabIndex={-1}
+      onFocus={(event) => {
+        // Roving focus has to follow the control the learner landed on: this
+        // container or the toggle inside it, never a resource row further
+        // down, which reports its own id.
+        const target = event.target as HTMLElement | null;
+        if (!target) {
+          return;
+        }
+        const ownHeader = resolveTreeFocusTarget(event.currentTarget);
+        if (target === event.currentTarget || ownHeader.contains(target)) {
+          onActiveTreeItemChange(node.id);
+        }
+      }}
       onDragOver={
         folderPath
           ? (event) => onFolderDragOver?.(folderPath, event)
@@ -350,6 +386,21 @@ export function ResourceTreeItem({
             return;
           }
         }
+        if (
+          (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) &&
+          folderPath &&
+          onFolderMenu
+        ) {
+          const target = event.target as HTMLElement | null;
+          // A resource row below answers the same key with its own menu, and
+          // stops the event there.
+          if (!target?.closest(".resources-library-tree__node--resource")) {
+            event.preventDefault();
+            event.stopPropagation();
+            onFolderMenu(folderPath, node.label, event as unknown as React.MouseEvent<HTMLElement>);
+            return;
+          }
+        }
         if (event.key === "ArrowRight") {
           event.preventDefault();
           event.stopPropagation();
@@ -370,6 +421,9 @@ export function ResourceTreeItem({
         }
       }}
     >
+      <span id={descriptionId} hidden>
+        {descriptionText}
+      </span>
       <CollapseSection
         level={depth === 0 ? 1 : depth === 1 ? 2 : 3}
         persistenceKey={resourceCollectionPersistenceKey(node.id)}
@@ -380,6 +434,10 @@ export function ResourceTreeItem({
               data-inline-rename="folder"
               onClick={(event) => event.stopPropagation()}
               onMouseDown={(event) => event.stopPropagation()}
+              // The folder container answers a right click with its own menu.
+              // Inside the rename field that would take away the browser's menu,
+              // and with it paste, copy and select-all.
+              onContextMenu={(event) => event.stopPropagation()}
               onSubmit={(event) => {
                 event.preventDefault();
                 event.stopPropagation();
@@ -463,6 +521,10 @@ export function ResourceTreeItem({
         subtitle={undefined}
         actions={
           folderPath && !isEditingThisFolder ? (
+            // Pointer shortcuts for what the folder's own keys already reach:
+            // F2 renames, Shift+F10 opens the menu that carries every one of
+            // these. Keeping them out of the tab order is what lets the whole
+            // tree stay a single stop.
             <span className="resources-finder-folder-actions">
               {onRenameFolder ? (
                 <button
@@ -471,6 +533,7 @@ export function ResourceTreeItem({
                   data-folder-rename="true"
                   aria-label={`${localize(language, "folderRenameAction")}: ${node.label}`}
                   title={localize(language, "folderRenameAction")}
+                  tabIndex={-1}
                   onClick={(event) => {
                     event.stopPropagation();
                     onRenameFolder(folderPath);
@@ -485,6 +548,7 @@ export function ResourceTreeItem({
                   type="button"
                   aria-label={`${localize(language, "finderOpenFolder")}: ${node.label}`}
                   title={localize(language, "finderOpenFolder")}
+                  tabIndex={-1}
                   onClick={(event) => {
                     event.stopPropagation();
                     onEnterFolder(folderPath);
@@ -499,6 +563,8 @@ export function ResourceTreeItem({
                   type="button"
                   aria-label={`${localize(language, "finderActions")}: ${node.label}`}
                   title={localize(language, "finderActions")}
+                  aria-haspopup="menu"
+                  tabIndex={-1}
                   onClick={(event) => {
                     event.stopPropagation();
                     onFolderMenu(folderPath, node.label, event);
@@ -510,6 +576,8 @@ export function ResourceTreeItem({
             </span>
           ) : undefined
         }
+        headerTabIndex={activeTreeItemId === node.id ? 0 : -1}
+        headerStatic={isEditingThisFolder}
         open={isExpanded}
         onToggle={() => {
           if (!isEditingThisFolder) {
@@ -565,6 +633,11 @@ export function ResourceTreeItem({
                 <button
                   type="button"
                   className="resources-finder-empty-action"
+                  // Unlike the header's shortcuts, this one has no guaranteed
+                  // twin in the folder menu — that entry needs onImportFiles,
+                  // this one needs onImportToFolder — so the folder the
+                  // learner is standing on keeps it in the tab order.
+                  tabIndex={activeTreeItemId === node.id ? 0 : -1}
                   onClick={(event) => {
                     event.stopPropagation();
                     onQuickAddToFolder(folderPath);

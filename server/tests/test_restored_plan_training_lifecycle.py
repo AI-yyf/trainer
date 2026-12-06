@@ -32,7 +32,6 @@ objects; nothing here asserts on source text or code shape):
   * server/tests/test_task_tool_live_plan_gate.py
   * server/tests/test_training_runtime_handoff.py
   * server/tests/test_formal_plan_stage_constraints.py
-  * server/tests/test_plan_change_candidates.py
   * server/tests/test_write_tool_implicit_activation.py
   * server/tests/test_training_plan_binding.py
   * server/tests/test_training_card_implicit_activation.py
@@ -59,7 +58,6 @@ from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 
 from app.api.training_card_identity import completed_return_feedback
-from app.core.config import AppSettings
 from app.core.models import (
     ActiveCardSelectionResult,
     CardGenerationContext,
@@ -4615,39 +4613,6 @@ def test_practice_handoff_implements_only_after_recovered_terminal_return(tmp_pa
 )
 def test_explicit_stage_count_does_not_confuse_stage_numbers(message, expected):
     assert _explicit_formal_plan_stage_count(message) == expected
-
-
-# ---------------------------------------------------------------------------
-# Restored from test_plan_change_candidates.py (commit df0a3e2a^)
-# ---------------------------------------------------------------------------
-
-
-def test_non_plan_feedback_does_not_create_candidate(tmp_path: Path) -> None:
-    client = TestClient(
-        create_app(
-            AppSettings(
-                app_name="Candidate Test",
-                host="127.0.0.1",
-                port=8765,
-                default_session_stage="intake",
-                summary_message_limit=6,
-                data_dir=tmp_path,
-                database_name="candidate-noop.db",
-                enable_network_fetch=False,
-            )
-        )
-    )
-    with client:
-        response = client.post(
-            "/memory/feedback",
-            json={
-                "workspace_id": "workspace-feedback-noop",
-                "kind": "too_hard",
-                "message": "This is too hard.",
-            },
-        )
-        assert response.status_code == 200, response.text
-        assert response.json()["memory"]["planChangeCandidates"] == []
 
 
 # ---------------------------------------------------------------------------

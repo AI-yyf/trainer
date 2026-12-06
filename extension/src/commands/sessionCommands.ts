@@ -11,6 +11,9 @@ import { normalizeResourceSearchMode } from "../../../shared/src/resourceSearch"
 import { asNonEmptyString, asRecord as asTrainingRecord } from "./trainingRestoreGovernance";
 import { extractTextPayload, extractGoals, extractCoachSettingsPayload } from "./session/contextPayload";
 import { resolveProviderGuardLanguage, frozenPlanGenerationMessage, ensureCoachProviderReady, userFacingErrorText, livePlanTaskGateCommandFailure, planRevisionConflictResult } from "./session/guards";
+import { resolveHostCommandLanguage } from "./hostCommandCopy";
+import { sidecarStatusMessage } from "../core/sidecarStatusCopy";
+import { sessionHostCopy, type SessionHostCopyKey } from "./session/sessionHostCopy";
 import { sendStreamMessageCommand } from "./session/streaming";
 
 export async function generatePlanCommand(
@@ -42,6 +45,7 @@ export async function updatePlanCommand(
   context: CommandContext,
   payload?: unknown,
 ): Promise<CommandExecutionResult> {
+  const lang = resolveHostCommandLanguage(context);
   const payloadRecord = payload && typeof payload === 'object' ? (payload as Record<string, unknown>) : undefined;
   if (
     payloadRecord &&
@@ -57,7 +61,7 @@ export async function updatePlanCommand(
   ) {
     return {
       ok: false,
-      message: 'This governed plan route is not supported in the current Trainer command surface.',
+      message: sessionHostCopy(lang, 'governedPlanRouteUnsupported'),
     };
   }
 
@@ -91,7 +95,7 @@ export async function updatePlanCommand(
     const restoreResult = await runPlanCommand(
       context,
       '/plan/update',
-      'Update Trainer plan',
+      'planTitleUpdate',
       restorePayload,
     );
     if (restoreResult.ok) {
@@ -127,7 +131,7 @@ export async function updatePlanCommand(
   const result = await runPlanCommand(
     context,
     '/plan/update',
-    'Update Trainer plan',
+    'planTitleUpdate',
     planPayload,
   );
   if (result.ok) {
@@ -155,7 +159,7 @@ export async function createGlobalPlanCommand(
     context,
     'post',
     '/plan/global',
-    'Create global Trainer plan',
+    'planTitleCreateGlobal',
     request,
   );
 }
@@ -163,11 +167,12 @@ export async function createGlobalPlanCommand(
 export async function linkCurrentProjectPlanCommand(
   context: CommandContext,
 ): Promise<CommandExecutionResult> {
+  const lang = resolveHostCommandLanguage(context);
   const projectPlanId = context.getHostState().bootstrap.plan.id.trim();
   if (!projectPlanId) {
     return {
       ok: false,
-      message: 'Create a project plan before linking it to a global plan.',
+      message: sessionHostCopy(lang, 'createProjectPlanBeforeLinking'),
     };
   }
 
@@ -175,7 +180,7 @@ export async function linkCurrentProjectPlanCommand(
     context,
     'put',
     '/plan/global/projects',
-    'Link current project plan',
+    'planTitleLinkProject',
     {
       session_id: context.getSessionId(),
       workspace_id: getRuntimeWorkspaceId(context),
@@ -188,8 +193,9 @@ export async function specifyTaskCommand(
   context: CommandContext,
   payload?: unknown,
 ): Promise<CommandExecutionResult> {
+  const lang = resolveHostCommandLanguage(context);
   if (!(await context.trustGuard.ensureTrusted('turn a natural-language goal into a task spec'))) {
-    return { ok: false, message: 'Workspace trust is required to specify a Trainer task.' };
+    return { ok: false, message: sessionHostCopy(lang, 'trustRequiredSpecifyTask') };
   }
 
   const providerGuard = await ensureCoachProviderReady(context, 'specify training tasks');
@@ -200,18 +206,18 @@ export async function specifyTaskCommand(
   const naturalLanguageGoal =
     extractTextPayload(payload) ??
     (await vscode.window.showInputBox({
-      title: 'Specify Trainer task',
-      prompt: 'Describe the coding task in natural language.',
+      title: sessionHostCopy(lang, 'inputTitleSpecifyTask'),
+      prompt: sessionHostCopy(lang, 'inputPromptSpecifyTask'),
       ignoreFocusOut: true,
     }));
 
   if (!naturalLanguageGoal) {
-    return { ok: false, message: 'No natural-language goal provided.' };
+    return { ok: false, message: sessionHostCopy(lang, 'noNaturalLanguageGoal') };
   }
 
   const status = await context.sidecarManager.ensureRunning();
   if (status.lifecycle !== 'ready' || !status.port) {
-    return { ok: false, message: status.detail ?? 'Sidecar is unavailable.' };
+    return { ok: false, message: sidecarStatusMessage(status, lang) ?? sessionHostCopy(lang, 'sidecarUnavailable') };
   }
 
   let response: unknown;
@@ -242,7 +248,7 @@ export async function specifyTaskCommand(
   );
   return {
     ok: true,
-    message: 'Trainer turned the prompt into a task spec.',
+    message: sessionHostCopy(lang, 'taskSpecCreated'),
     data: response,
   };
 }
@@ -251,8 +257,9 @@ export async function nextTaskCommand(
   context: CommandContext,
   payload?: unknown,
 ): Promise<CommandExecutionResult> {
+  const lang = resolveHostCommandLanguage(context);
   if (!(await context.trustGuard.ensureTrusted('request the next Trainer task'))) {
-    return { ok: false, message: 'Workspace trust is required to request the next task.' };
+    return { ok: false, message: sessionHostCopy(lang, 'trustRequiredNextTask') };
   }
 
   const providerGuard = await ensureCoachProviderReady(context, 'generate the next training task');
@@ -262,7 +269,7 @@ export async function nextTaskCommand(
 
   const status = await context.sidecarManager.ensureRunning();
   if (status.lifecycle !== 'ready' || !status.port) {
-    return { ok: false, message: status.detail ?? 'Sidecar is unavailable.' };
+    return { ok: false, message: sidecarStatusMessage(status, lang) ?? sessionHostCopy(lang, 'sidecarUnavailable') };
   }
 
   const focusArea =
@@ -291,7 +298,7 @@ export async function nextTaskCommand(
   );
   return {
     ok: true,
-    message: 'Trainer generated the next task.',
+    message: sessionHostCopy(lang, 'nextTaskGenerated'),
     data: response,
   };
 }
@@ -300,8 +307,9 @@ export async function saveCoachSettingsCommand(
   context: CommandContext,
   payload?: unknown,
 ): Promise<CommandExecutionResult> {
+  const lang = resolveHostCommandLanguage(context);
   if (!(await context.trustGuard.ensureTrusted('save Trainer coach settings'))) {
-    return { ok: false, message: 'Workspace trust is required to save coach settings.' };
+    return { ok: false, message: sessionHostCopy(lang, 'trustRequiredSaveCoachSettings') };
   }
 
   const settings = extractCoachSettingsPayload(payload);
@@ -311,7 +319,7 @@ export async function saveCoachSettingsCommand(
 
   const status = await context.sidecarManager.ensureRunning();
   if (status.lifecycle !== 'ready' || !status.port) {
-    return { ok: false, message: status.detail ?? 'Sidecar is unavailable.' };
+    return { ok: false, message: sidecarStatusMessage(status, lang) ?? sessionHostCopy(lang, 'sidecarUnavailable') };
   }
 
   const userProfileUpdates: Record<string, unknown> = {
@@ -339,7 +347,7 @@ export async function saveCoachSettingsCommand(
         );
       } else {
         const message =
-          error instanceof Error ? error.message : 'Failed updating global coaching profile.';
+          error instanceof Error ? error.message : sessionHostCopy(lang, 'coachProfileUpdateFailed');
         context.outputChannel.appendLine(
           `[user] failed updating /user/profile from settings/saveCoach: ${message}`,
         );
@@ -411,11 +419,12 @@ export async function saveCoachSettingsCommand(
 async function runPlanCommand(
   context: CommandContext,
   path: string,
-  title: string,
+  titleKey: SessionHostCopyKey,
   requestBody?: unknown,
 ): Promise<CommandExecutionResult> {
+  const lang = resolveHostCommandLanguage(context);
   if (!(await context.trustGuard.ensureTrusted('work with learning plans'))) {
-    return { ok: false, message: 'Workspace trust is required for plan operations.' };
+    return { ok: false, message: sessionHostCopy(lang, 'trustRequiredPlanOperations') };
   }
 
   const providerGuard = await ensureCoachProviderReady(context, 'work with learning plans');
@@ -425,7 +434,7 @@ async function runPlanCommand(
 
   const status = await context.sidecarManager.ensureRunning();
   if (status.lifecycle !== 'ready' || !status.port) {
-    return { ok: false, message: status.detail ?? 'Sidecar is unavailable.' };
+    return { ok: false, message: sidecarStatusMessage(status, lang) ?? sessionHostCopy(lang, 'sidecarUnavailable') };
   }
 
   try {
@@ -438,7 +447,9 @@ async function runPlanCommand(
     await context.workbench.syncState();
     return {
       ok: true,
-      message: `${title} request sent.`,
+      message: sessionHostCopy(lang, 'planRequestSent', {
+        title: sessionHostCopy(lang, titleKey),
+      }),
       data: response,
     };
   } catch (error) {
@@ -460,16 +471,17 @@ async function runGlobalPlanCommand(
   context: CommandContext,
   method: 'post' | 'put',
   path: string,
-  title: string,
+  titleKey: SessionHostCopyKey,
   requestBody: unknown,
 ): Promise<CommandExecutionResult> {
+  const lang = resolveHostCommandLanguage(context);
   if (!(await context.trustGuard.ensureTrusted('manage global learning plans'))) {
-    return { ok: false, message: 'Workspace trust is required for global plan operations.' };
+    return { ok: false, message: sessionHostCopy(lang, 'trustRequiredGlobalPlanOperations') };
   }
 
   const status = await context.sidecarManager.ensureRunning();
   if (status.lifecycle !== 'ready' || !status.port) {
-    return { ok: false, message: status.detail ?? 'Sidecar is unavailable.' };
+    return { ok: false, message: sidecarStatusMessage(status, lang) ?? sessionHostCopy(lang, 'sidecarUnavailable') };
   }
 
   const response =
@@ -487,7 +499,9 @@ async function runGlobalPlanCommand(
 
   return {
     ok: true,
-    message: `${title} request sent.`,
+    message: sessionHostCopy(lang, 'planRequestSent', {
+      title: sessionHostCopy(lang, titleKey),
+    }),
     data: response,
   };
 }
@@ -516,8 +530,9 @@ function globalPlanCreateOverrides(payload: unknown): Record<string, string | st
 export async function restartSidecarCommand(
   context: CommandContext,
 ): Promise<CommandExecutionResult> {
+  const lang = resolveHostCommandLanguage(context);
   if (!(await context.trustGuard.ensureTrusted('start the Trainer sidecar'))) {
-    return { ok: false, message: 'Workspace trust is required to start the sidecar.' };
+    return { ok: false, message: sessionHostCopy(lang, 'trustRequiredStartSidecar') };
   }
 
   const status = await context.sidecarManager.restart();
@@ -540,11 +555,12 @@ export async function restartSidecarCommand(
 export async function stopSidecarCommand(
   context: CommandContext,
 ): Promise<CommandExecutionResult> {
+  const lang = resolveHostCommandLanguage(context);
   await context.sidecarManager.stop();
   await context.workbench.syncState();
   return {
     ok: true,
-    message: 'Sidecar stopped.',
+    message: sessionHostCopy(lang, 'sidecarStopped'),
   };
 }
 

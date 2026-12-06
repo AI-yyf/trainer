@@ -248,26 +248,49 @@ def create_app(settings_override: Settings | AppSettings | None = None) -> FastA
         runtime.memory_service.expire_in_flight_training_reliability_at_startup()
         runtime.bind_organizer_loop(asyncio.get_running_loop())
         organizer_task = asyncio.create_task(runtime.run_background_resource_organizer())
-        yield
-        organizer_task.cancel()
-        sweep_task = getattr(runtime, "_organizer_sweep_task", None)
-        if sweep_task is not None:
-            sweep_task.cancel()
-        for digest_task in list(getattr(runtime, "_background_digest_tasks", ()) or ()):
-            if not digest_task.done():
-                digest_task.cancel()
-        with contextlib.suppress(asyncio.CancelledError):
-            await organizer_task
-        from .api.routes.core import drain_background_tail_tasks
-        from .llm.mcp_client import aclose_runtime_mcp_sessions
-        from .resources.browser_fetch import shutdown_managed_browser
+        try:
+            yield
+        finally:
+            organizer_task.cancel()
+            sweep_task = getattr(runtime, "_organizer_sweep_task", None)
+            if sweep_task is not None:
+                sweep_task.cancel()
+            for digest_task in list(getattr(runtime, "_background_digest_tasks", ()) or ()):
+                if not digest_task.done():
+                    digest_task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await organizer_task
+            from .api.routes.core import drain_background_tail_tasks
+            from .llm.mcp_client import aclose_runtime_mcp_sessions
+            from .resources.browser_fetch import shutdown_managed_browser
 
-        await drain_background_tail_tasks(timeout=3.0)
-        await aclose_runtime_mcp_sessions(runtime)
-        shutdown_managed_browser()
-        set_active_cookie_vault_dir(None)
-        runtime.resource_service.close()
-        runtime.repository.close()
+            # An exception thrown into this generator at the yield point used to skip every
+            # line below it, and one failing teardown step used to cancel all the later ones
+            # — stranding the SQLite connection, the MCP child processes and the managed
+            # browser until the process died. Each step is independent now and still runs on
+            # the error path; failures are logged instead of silently swallowed.
+            for step_name, step in (
+                ("drain_background_tail_tasks", lambda: drain_background_tail_tasks(timeout=3.0)),
+                ("aclose_runtime_mcp_sessions", lambda: aclose_runtime_mcp_sessions(runtime)),
+            ):
+                try:
+                    await step()
+                except Exception:
+                    logging.getLogger(__name__).warning(
+                        "Sidecar teardown step %s failed.", step_name, exc_info=True
+                    )
+            for step_name, step in (
+                ("shutdown_managed_browser", shutdown_managed_browser),
+                ("resource_service.close", runtime.resource_service.close),
+                ("repository.close", runtime.repository.close),
+            ):
+                try:
+                    step()
+                except Exception:
+                    logging.getLogger(__name__).warning(
+                        "Sidecar teardown step %s failed.", step_name, exc_info=True
+                    )
+            set_active_cookie_vault_dir(None)
 
     app = FastAPI(title="Trainer Sidecar", version="0.1.0", lifespan=lifespan)
 

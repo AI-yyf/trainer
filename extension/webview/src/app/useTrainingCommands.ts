@@ -125,11 +125,18 @@ type TrainingCommandBridgeOptions = {
   onOpenCoachWithBridge?: (bridge: TrainingCoachBridgeInput) => void;
   /** Same App wrapper that stamps __trainerTrainingPersistenceId before host relay. */
   requestTrainingPersistence?: RequestTrainingPersistence;
+  /**
+   * `requestTrainingPersistence` rejects on a failing ack, a timeout and on
+   * unmount. Dropping that rejection would leave the learner with a card that
+   * silently did nothing and would hand the error to the global
+   * `unhandledrejection` handler, which asks for a full bootstrap recovery.
+   */
+  onDurableCommandFailure?: (error: unknown) => void;
 };
 
 export function useTrainingCommands(
   setActiveView: (view: ActiveWorkbenchView) => void,
-  { onOpenCoachWithBridge, requestTrainingPersistence }: TrainingCommandBridgeOptions = {},
+  { onOpenCoachWithBridge, requestTrainingPersistence, onDurableCommandFailure }: TrainingCommandBridgeOptions = {},
 ) {
   const sendDurableTrainingCommand = useCallback(
     (commandId: string, payload: Record<string, unknown>) => {
@@ -138,7 +145,9 @@ export function useTrainingCommands(
         return;
       }
       if (requestTrainingPersistence) {
-        void requestTrainingPersistence(commandId, payload);
+        void requestTrainingPersistence(commandId, payload).catch((error: unknown) => {
+          onDurableCommandFailure?.(error);
+        });
         return;
       }
       const existing = payload[TRAINING_PERSISTENCE_REQUEST_ID_KEY];
@@ -151,7 +160,7 @@ export function useTrainingCommands(
         [TRAINING_PERSISTENCE_REQUEST_ID_KEY]: persistenceId,
       });
     },
-    [requestTrainingPersistence],
+    [onDurableCommandFailure, requestTrainingPersistence],
   );
 
   const onRefreshTask = useCallback((focusArea?: string, prompt?: string, planBinding?: TrainingPlanBinding) => {

@@ -20,7 +20,6 @@ from .foundations_and_provider import (
     ResourceRecord,
     SourceIntakeDeclaration,
     TrainingLearningPhase,
-    UserFeedbackKind,
     UserProfile,
     utc_now_iso,
 )
@@ -246,14 +245,6 @@ class ResourceCanonicalizeRequest(BaseModel):
     resource_ids: list[str] = Field(default_factory=list)
 
 
-class ResourceDigestRequest(BaseModel):
-    """One-resource teaching digestion (总结/预备题目/直观案例/常见误区)."""
-
-    session_id: str | None = None
-    workspace_id: str | None = None
-    resource_id: str
-
-
 class ResourceCaptureRequest(BaseModel):
     """Browser-capture intake: one URL handed over by the Trainer Capture extension.
 
@@ -437,25 +428,6 @@ class LearningSignalRequest(BaseModel):
     blocked_reason: str | None = None
     abandoned_reason: str | None = None
     selected_teaching_asset_ids: list[str] = Field(default_factory=list)
-
-
-class UserFeedbackRequest(BaseModel):
-    session_id: str | None = None
-    workspace_id: str | None = None
-    kind: UserFeedbackKind
-    message: str = ""
-    focus_area: str | None = None
-    scenario: str | None = None
-    training_card_id: str | None = None
-    plan_id: str | None = None
-
-    @field_validator("message")
-    @classmethod
-    def require_message(cls, value: str) -> str:
-        normalized = value.strip()
-        if not normalized:
-            raise ValueError("feedback message is required")
-        return normalized
 
 
 class WorkspaceContext(BaseModel):

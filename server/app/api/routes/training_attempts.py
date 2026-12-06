@@ -61,14 +61,22 @@ class AttemptEvidenceRequest(BaseModel):
     resource_version_id: str | None = None
 
 
+# Route-handler annotations are resolved from the module globals, so these must
+# stay module-level. Defined inside build_training_attempts_router() they stay
+# unresolved ForwardRefs, FastAPI falls back to a required `request` query
+# parameter, and the endpoint answers 422 to every JSON body.
+class AttemptRecoverRequest(BaseModel):
+    workspace_id: str
+    card_id: str
+
+
+class AttemptCloseRequest(BaseModel):
+    attempt_id: str
+    workspace_id: str
+
+
 def build_training_attempts_router(runtime: TrainerRuntime) -> APIRouter:
     router = APIRouter(tags=["training"])
-
-    def _projection_records(store, *, workspace_id: str, card_id: str) -> list[dict[str, Any]]:
-        records: list[dict[str, Any]] = []
-        for attempt in store.list_attempts(workspace_id=workspace_id, card_id=card_id):
-            records.extend(store.list_evidence(attempt["attempt_id"]))
-        return records
 
     def persist_skill_projection(workspace_id: str, attempt_id: str) -> dict | None:
         return persist_workspace_skill_projection(runtime, workspace_id, attempt_id)
@@ -250,16 +258,6 @@ def build_training_attempts_router(runtime: TrainerRuntime) -> APIRouter:
             runtime.publish_goal(workspace_id)
         return {"ok": True, "evidence": evidence}
 
-    @router.get("/teaching/quality")
-    def teaching_quality(workspace_id: str) -> dict:
-        """真实教学质量评估 — 仅用持久化学习证据, 样本不足如实标注."""
-
-        from ...pedagogy.quality import evaluate_teaching_quality
-
-        store = require_store()
-        report = evaluate_teaching_quality(store, workspace_id)
-        return {"ok": True, **report.as_payload()}
-
     @router.get("/training/attempt/{attempt_id}")
     def get_attempt(attempt_id: str, workspace_id: str | None = None) -> dict:
         store = require_store()
@@ -267,10 +265,6 @@ def build_training_attempts_router(runtime: TrainerRuntime) -> APIRouter:
         if attempt is None:
             raise HTTPException(status_code=404, detail="Training attempt not found.")
         return {"ok": True, "attempt": attempt}
-
-    class AttemptRecoverRequest(BaseModel):
-        workspace_id: str
-        card_id: str
 
     @router.post("/training/attempt/recover")
     def recover_attempt(request: AttemptRecoverRequest) -> dict:
@@ -281,10 +275,6 @@ def build_training_attempts_router(runtime: TrainerRuntime) -> APIRouter:
             persist_skill_projection(request.workspace_id, active["attempt_id"])
         return {"ok": True, "attempt": active}
 
-    class AttemptCloseRequest(BaseModel):
-        attempt_id: str
-        workspace_id: str
-
     @router.post("/training/attempt/close")
     def close_attempt(request: AttemptCloseRequest) -> dict:
         # Return retires the lifecycle; history stays queryable.
@@ -293,35 +283,5 @@ def build_training_attempts_router(runtime: TrainerRuntime) -> APIRouter:
         if closed is None:
             raise HTTPException(status_code=404, detail="Training attempt not found.")
         return {"ok": True, "attempt": closed}
-
-    @router.get("/training/attempt/{attempt_id}/projection")
-    def get_skill_projection(attempt_id: str, workspace_id: str | None = None) -> dict:
-        """Evidence → skill state projection (Phase-D capability model)."""
-        from app.api.training_skill_evidence import resolve_workspace_projection_scope
-        from app.training.skill_projection import project_skills
-        store = require_store()
-        attempt = store.get_attempt(attempt_id, workspace_id=workspace_id)
-        if attempt is None:
-            raise HTTPException(status_code=404, detail="Training attempt not found.")
-        workspace_id_resolved = str(attempt.get("workspace_id") or workspace_id or "")
-        family, dimensions, default_dimension = resolve_workspace_projection_scope(
-            runtime, workspace_id_resolved
-        )
-        projection = project_skills(
-            _projection_records(
-                store,
-                workspace_id=workspace_id_resolved,
-                card_id=str(attempt.get("card_id") or ""),
-            ),
-            card_id=attempt.get("card_id"),
-            dimensions=dimensions,
-            default_dimension=default_dimension,
-        )
-        return {
-            "ok": True,
-            "card_id": attempt.get("card_id"),
-            "subject_family": family,
-            "projection": projection,
-        }
 
     return router

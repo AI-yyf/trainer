@@ -16,13 +16,20 @@ type StructuredTableProps = {
   rowLabel?: string;
   columnLabel?: string;
   truncatedLabel?: string;
+  /** Names a column the model left blank, as "Column 1" would in English. */
+  columnFallbackLabel?: string;
+  /** The accessible name of the table itself: without one it reads as "table". */
+  tableLabel?: string;
 };
 
-function buildColumnDefinitions(columns: string[]): ColumnDef<string[]>[] {
-  const effectiveColumns = columns.length > 0 ? columns : ["Value"];
+function buildColumnDefinitions(
+  columns: string[],
+  columnFallbackLabel: string,
+): ColumnDef<string[]>[] {
+  const effectiveColumns = columns.length > 0 ? columns : [columnFallbackLabel];
   return effectiveColumns.map((column, index) => ({
     id: `column-${index}`,
-    header: column || `Column ${index + 1}`,
+    header: column || `${columnFallbackLabel} ${index + 1}`,
     accessorFn: (row) => row[index] ?? "",
     cell: (info) => info.getValue<string>() || " ",
   }));
@@ -38,8 +45,13 @@ export function StructuredTable({
   rowLabel = "rows",
   columnLabel = "columns",
   truncatedLabel = "Quick preview only",
+  columnFallbackLabel = "Column",
+  tableLabel,
 }: StructuredTableProps) {
-  const columnDefs = useMemo(() => buildColumnDefinitions(columns), [columns]);
+  const columnDefs = useMemo(
+    () => buildColumnDefinitions(columns, columnFallbackLabel),
+    [columns, columnFallbackLabel],
+  );
   const table = useReactTable({
     data: rows,
     columns: columnDefs,
@@ -54,7 +66,7 @@ export function StructuredTable({
         {truncated ? <span>{truncatedLabel}</span> : null}
       </div>
       <div className="message-table-wrap">
-        <table>
+        <table aria-label={tableLabel}>
           <thead>
             {table.getHeaderGroups().map((headerGroup) => (
               <tr key={headerGroup.id}>

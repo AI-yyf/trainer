@@ -11,8 +11,14 @@ import {
   normalizeTrainingFilePath,
   trainingFileMatchesEditorPath,
 } from '../../../shared/src/trainingFilePaths';
+import { hostCommandCopy, resolveHostCommandLanguage } from './hostCommandCopy';
+import { sidecarStatusMessage } from '../core/sidecarStatusCopy';
+import { trainingHostCopy } from './trainingHostCopy';
 
-function leftoverTrainingEvaluateHttpFailure(error: unknown): CommandExecutionResult | undefined {
+function leftoverTrainingEvaluateHttpFailure(
+  context: CommandContext,
+  error: unknown,
+): CommandExecutionResult | undefined {
   if (typeof error !== "object" || error === null) {
     return undefined;
   }
@@ -32,8 +38,10 @@ function leftoverTrainingEvaluateHttpFailure(error: unknown): CommandExecutionRe
   }
   return {
     ok: false,
-    message:
-      "Recovered training card is leftover-not-live. Trainer will not skip, grade, reflect, return, verify, or resurrect leftover as live.",
+    message: trainingHostCopy(
+      resolveHostCommandLanguage(context),
+      "evaluationLeftoverNotLive",
+    ),
   };
 }
 
@@ -41,8 +49,9 @@ export async function evaluateCurrentFileCommand(
   context: CommandContext,
   payload?: unknown,
 ): Promise<CommandExecutionResult> {
+  const lang = resolveHostCommandLanguage(context);
   if (!(await context.trustGuard.ensureTrusted('evaluate the current file'))) {
-    return { ok: false, message: 'Workspace trust is required to evaluate files.' };
+    return { ok: false, message: trainingHostCopy(lang, 'trustRequiredEvaluateFiles') };
   }
 
   const evaluationPayload = extractEvaluationPayload(payload);
@@ -64,12 +73,12 @@ export async function evaluateCurrentFileCommand(
   if (!targetDocument) {
     const message =
       evaluationPayload.filesToTouch.length > 0
-        ? 'No readable training target file. Open a filesToTouch path, then verify.'
-        : 'No active editor.';
+        ? trainingHostCopy(lang, 'noReadableTrainingTarget')
+        : trainingHostCopy(lang, 'noActiveEditor');
     vscode.window.showWarningMessage(
       evaluationPayload.filesToTouch.length > 0
-        ? 'Open one of the training card files before running Trainer evaluation.'
-        : 'Open a file before running Trainer evaluation.',
+        ? trainingHostCopy(lang, 'openTrainingCardFileFirst')
+        : trainingHostCopy(lang, 'openFileBeforeEvaluation'),
     );
     return { ok: false, message };
   }
@@ -118,26 +127,27 @@ export async function evaluateSelectionCommand(
   context: CommandContext,
   payload?: unknown,
 ): Promise<CommandExecutionResult> {
+  const lang = resolveHostCommandLanguage(context);
   if (!(await context.trustGuard.ensureTrusted('evaluate the current selection'))) {
-    return { ok: false, message: 'Workspace trust is required to evaluate code selections.' };
+    return { ok: false, message: trainingHostCopy(lang, 'trustRequiredEvaluateSelection') };
   }
 
   const evaluationPayload = extractEvaluationPayload(payload);
   if (evaluationPayload.source === 'training') {
     return {
       ok: false,
-      message: 'Training practice verification must read the active IDE file and diagnostics. Use Verify current file.',
+      message: trainingHostCopy(lang, 'trainingVerifyNeedsCurrentFile'),
     };
   }
 
   const editor = vscode.window.activeTextEditor;
   if (!editor) {
-    return { ok: false, message: 'No active editor.' };
+    return { ok: false, message: trainingHostCopy(lang, 'noActiveEditor') };
   }
 
   const selectedText = editor.document.getText(editor.selection);
   if (!selectedText.trim()) {
-    return { ok: false, message: 'No selection to evaluate.' };
+    return { ok: false, message: trainingHostCopy(lang, 'noSelectionToEvaluate') };
   }
 
   return evaluateDocument(context, editor.document, selectedText, '/evaluate/snippet', payload);
@@ -150,6 +160,7 @@ async function evaluateDocument(
   path: string,
   payload?: unknown,
 ): Promise<CommandExecutionResult> {
+  const lang = resolveHostCommandLanguage(context);
   if (path === '/evaluate/snippet') {
     const providerConfig = context.providerStore.getConfig();
     const apiKey = await context.providerStore.getApiKey();
@@ -161,22 +172,22 @@ async function evaluateDocument(
     ) {
       return {
         ok: false,
-        message: 'Trainer needs a saved provider and API key before evaluation can run.',
+        message: trainingHostCopy(lang, 'providerAndKeyRequiredForEvaluation'),
       };
     }
 
-    const sendState = describeProviderSendState(context.getHostState().bootstrap.providerConfig, 'en-US');
+    const sendState = describeProviderSendState(context.getHostState().bootstrap.providerConfig, lang);
     if (sendState.blocked) {
       return {
         ok: false,
-        message: sendState.reason ?? 'Trainer evaluation is blocked until the provider state is ready.',
+        message: sendState.reason ?? trainingHostCopy(lang, 'evaluationBlockedUntilProviderReady'),
       };
     }
   }
 
   const status = await context.sidecarManager.ensureRunning();
   if (status.lifecycle !== 'ready' || !status.port) {
-    return { ok: false, message: status.detail ?? 'Sidecar is unavailable.' };
+    return { ok: false, message: sidecarStatusMessage(status, lang) ?? hostCommandCopy(lang, 'sidecarUnavailable') };
   }
 
   const evaluationPayload = extractEvaluationPayload(payload);
@@ -228,12 +239,14 @@ async function evaluateDocument(
     return {
       ok: true,
       message: memoryRefreshError
-        ? `Trainer evaluation completed. Training state refresh will recover on the next sync: ${memoryRefreshError}`
-        : 'Trainer evaluation completed.',
+        ? trainingHostCopy(lang, 'evaluationCompletedRefreshPending', {
+            error: memoryRefreshError,
+          })
+        : trainingHostCopy(lang, 'evaluationCompleted'),
       data: response,
     };
   } catch (error) {
-    const leftover = leftoverTrainingEvaluateHttpFailure(error);
+    const leftover = leftoverTrainingEvaluateHttpFailure(context, error);
     if (leftover) {
       return leftover;
     }

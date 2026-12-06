@@ -51,7 +51,7 @@ from .coaching_replies import (
     _strip_internal_coach_meta,
     preserve_streamed_reply_prefix,
 )
-from .harness import build_latest_token_usage, estimate_tokens, extract_provider_usage
+from .harness import estimate_tokens, extract_provider_usage
 from .library_practice import (
     build_library_practice,
     library_practice_requested,
@@ -63,9 +63,6 @@ from .prompts import (
     extract_coaching_context,
     infer_learner_signal,
     normalize_answer_policy,
-)
-from .provider.agentic_execution import (
-    agent_provider_failure_result as _agent_provider_failure_result_impl,
 )
 from .provider.agentic_execution import (
     build_agent_provider_with_budget as _build_agent_provider_with_budget_impl,
@@ -236,9 +233,6 @@ from .provider.context_budget import (
     prepare_context_budget as _prepare_context_budget_impl,
 )
 from .provider.context_budget import (
-    selected_model_token_limit as _selected_model_token_limit_impl,
-)
-from .provider.context_budget import (
     smart_coaching_history_budget as _smart_coaching_history_budget_impl,
 )
 from .provider.error_classification import (
@@ -266,7 +260,6 @@ from .provider.errors import (
 )
 from .provider.failure_copy import (
     provider_failure_next_step_text,
-    provider_failure_reply_text,
     provider_failure_summary_text,
     provider_quota_reply,
 )
@@ -292,9 +285,6 @@ from .provider.model_catalog import (
     gemini_base_url_is_google_native as _gemini_base_url_is_google_native_impl,
 )
 from .provider.model_catalog import (
-    get_cached_models as _get_cached_models_impl,
-)
-from .provider.model_catalog import (
     list_models_for as _list_models_impl,
 )
 from .provider.model_catalog import (
@@ -304,13 +294,7 @@ from .provider.model_catalog import (
     provider_cache_key as _provider_cache_key_impl,
 )
 from .provider.model_catalog import (
-    resolve_model_from_list as _resolve_model_from_list_impl,
-)
-from .provider.model_catalog import (
     resolve_model_name as _resolve_model_name_impl,
-)
-from .provider.model_catalog import (
-    store_cached_models as _store_cached_models_impl,
 )
 from .provider.redaction import _compact_text, redact_provider_error
 from .provider.runtime_shared import (
@@ -394,13 +378,14 @@ from .provider_protocols import (
     provider_protocol_family,
     provider_protocol_required_capability,
 )
+from .provider_reply_state import ProviderReplyStateMixin
 from .vision_challenge import (
     build_vision_challenge,
     openai_responses_input_image_parts,
 )
 
 
-class ProviderService:
+class ProviderService(ProviderReplyStateMixin):
     _MODEL_CACHE_TTL_SECONDS = 30.0
 
     def __init__(
@@ -547,157 +532,6 @@ class ProviderService:
         if _allows_keyless_local_provider(provider):
             return "local-no-key"
         return ""
-
-    def clear_last_reply_state(self) -> None:
-        self.clear_last_reply_failure()
-        self.clear_last_reply_override()
-        self._last_stream_finalization.set(None)
-        self._last_reply_usage.set(None)
-        self._last_reply_reasoning.set(None)
-
-    def clear_last_reply_failure(self) -> None:
-        self._last_reply_failure.set(None)
-
-    def clear_last_reply_override(self) -> None:
-        self._last_reply_override.set(None)
-
-    def _record_last_reply_usage(
-        self,
-        raw_usage: Any,
-        *,
-        model: str | None = None,
-    ) -> dict[str, Any] | None:
-        resolved_model = str(model or "").strip() or (
-            str(getattr(self._config, "model", "") or "").strip() if self._config is not None else ""
-        )
-        normalized = build_latest_token_usage(raw_usage, model=resolved_model)
-        if normalized is not None:
-            self._last_reply_usage.set(normalized)
-        return normalized
-
-    def peek_last_reply_usage(self) -> dict[str, Any] | None:
-        usage = self._last_reply_usage.get()
-        return dict(usage) if isinstance(usage, dict) else None
-
-    def consume_last_reply_usage(self) -> dict[str, Any] | None:
-        usage = self.peek_last_reply_usage()
-        self._last_reply_usage.set(None)
-        return usage
-
-    def _record_last_reply_reasoning(
-        self,
-        reasoning_text: object,
-        duration_ms: int | None = None,
-    ) -> None:
-        cleaned = str(reasoning_text or "").strip()
-        if not cleaned:
-            return
-        payload: dict[str, Any] = {"text": cleaned[:16_000]}
-        if isinstance(duration_ms, int) and not isinstance(duration_ms, bool) and duration_ms >= 0:
-            payload["duration_ms"] = duration_ms
-        self._last_reply_reasoning.set(payload)
-
-    def peek_last_reply_reasoning(self) -> dict[str, Any] | None:
-        reasoning = self._last_reply_reasoning.get()
-        return dict(reasoning) if isinstance(reasoning, dict) else None
-
-    def consume_last_reply_reasoning(self) -> dict[str, Any] | None:
-        reasoning = self.peek_last_reply_reasoning()
-        self._last_reply_reasoning.set(None)
-        return reasoning
-
-    def _record_stream_finalization(self, raw_content: str, final_content: str) -> None:
-        self._last_stream_finalization.set((raw_content, final_content))
-
-    def consume_stream_finalization(self) -> tuple[str, str] | None:
-        finalization = self._last_stream_finalization.get()
-        self._last_stream_finalization.set(None)
-        return finalization
-
-    def _agent_provider_context_budget_exhausted(self, provider: object) -> bool:
-        state = self._agent_context_budget_states.get(id(provider))
-        return isinstance(state, dict) and isinstance(state.get("error"), ContextBudgetExhaustedError)
-
-    def peek_last_reply_failure(self) -> dict[str, Any] | None:
-        failure = self._last_reply_failure.get()
-        if not isinstance(failure, dict):
-            return None
-        return dict(failure)
-
-    def consume_last_reply_failure(self) -> dict[str, Any] | None:
-        failure = self.peek_last_reply_failure()
-        self.clear_last_reply_failure()
-        return failure
-
-    def peek_last_reply_override(self) -> dict[str, Any] | None:
-        override = self._last_reply_override.get()
-        if not isinstance(override, dict):
-            return None
-        return dict(override)
-
-    def consume_last_reply_override(self) -> dict[str, Any] | None:
-        override = self.peek_last_reply_override()
-        self.clear_last_reply_override()
-        return override
-
-    def _record_last_reply_failure(
-        self,
-        *,
-        category: str,
-        detail: str,
-        retryable: bool,
-        status_code: int | None,
-        provider_reachable: bool,
-        model_supported: bool | None,
-        error: Exception,
-    ) -> None:
-        # Provider turn failures must be observable in the sidecar log: the
-        # user-facing copy is intentionally generic, which previously left a
-        # failing gateway with no diagnostic trail at all. ``detail`` is
-        # already redacted by the classifier.
-        logger.warning(
-            "[provider] reply failure category=%s status=%s retryable=%s detail=%s",
-            category,
-            status_code,
-            retryable,
-            _compact_text(detail, limit=400),
-        )
-        if category in {"network", "timeout", "upstream_unavailable", "unknown"}:
-            self.reset_transport_client()
-        self._last_reply_failure.set(
-            {
-                "error_category": category,
-                "detail": detail,
-                "retryable": retryable,
-                "status_code": status_code,
-                "provider_reachable": provider_reachable,
-                "model_supported": model_supported,
-                "error": redact_provider_error(error, api_key=self._api_key),
-            }
-        )
-
-    def _record_last_reply_override(self, **payload: Any) -> None:
-        self._last_reply_override.set(dict(payload))
-
-
-    def provider_failure_summary(self, category: str, response_language: str | None) -> str:
-        return provider_failure_summary_text(category, response_language)
-
-    def provider_failure_next_step(self, category: str, response_language: str | None) -> str:
-        return provider_failure_next_step_text(category, response_language)
-
-    def provider_failure_reply(
-        self,
-        category: str,
-        detail: str | None,
-        response_language: str | None,
-    ) -> str:
-        return provider_failure_reply_text(
-            category,
-            detail,
-            response_language,
-            api_key=self._api_key,
-        )
 
     def _load_openai_module(self) -> Any:
         return import_module("openai")
@@ -1152,13 +986,6 @@ class ProviderService:
         }
 
 
-
-
-
-
-
-
-
     async def _create_chat_completion(
         self,
         *,
@@ -1213,13 +1040,6 @@ class ProviderService:
             raise last_error
 
         raise RuntimeError(f"Unable to resolve a usable model for {last_model}.")
-
-
-
-
-
-
-
 
 
     def _configured_protocol(self, provider: ProviderConfig) -> ProviderProtocol | None:
@@ -1850,8 +1670,6 @@ class ProviderService:
             bypass_system_proxy=self._should_bypass_system_proxy(provider),
         )
 
-    def _selected_model_token_limit(self, provider: ProviderConfig, model: str | None = None) -> Any:
-        return _selected_model_token_limit_impl(self, provider, model)
 
     def _configured_token_limits(self, provider: ProviderConfig | None = None, model: str | None = None) -> tuple[int | None, int | None]:
         return _configured_token_limits_impl(self, provider, model)
@@ -1890,11 +1708,6 @@ class ProviderService:
     def _provider_cache_key(provider: ProviderConfig, api_key: str | None) -> tuple[str, str]:
         return _provider_cache_key_impl(provider, api_key)
 
-    def _get_cached_models(self, provider: ProviderConfig, api_key: str | None) -> ProviderModelsResponse | None:
-        return _get_cached_models_impl(self, provider, api_key)
-
-    def _store_cached_models(self, provider: ProviderConfig, api_key: str | None, response: ProviderModelsResponse) -> None:
-        _store_cached_models_impl(self, provider, api_key, response)
 
     def _resolve_model(self, override: str | None = None) -> str:
         return _resolve_model_name_impl(self._config, override)
@@ -1902,8 +1715,6 @@ class ProviderService:
     def _model_candidates(self, override: str | None = None) -> list[str]:
         return _model_candidates_impl(self._config, override)
 
-    def _resolve_model_from_list(self, requested_model: str, available_models: list[str]) -> str | None:
-        return _resolve_model_from_list_impl(self._config, requested_model, available_models, candidates_fn=self._model_candidates)
 
     def _gateway_fingerprint_diagnostics(self, provider: ProviderConfig, api_key: str) -> list[str]:
         return _gateway_fingerprint_diagnostics_impl(self, provider, api_key)
@@ -2080,8 +1891,6 @@ class ProviderService:
     def _record_selected_skill_usage(runtime_obj: Any, workspace_id: str, session_id: str | None, selected_skills: list[Any], **kwargs: Any) -> None:
         _record_selected_skill_usage_impl(runtime_obj, workspace_id, session_id, selected_skills, **kwargs)
 
-    def _agent_provider_failure_result(self, provider: object, **kwargs: Any) -> dict[str, Any] | None:
-        return _agent_provider_failure_result_impl(self, provider, **kwargs)
 
     def _build_agent_provider_with_budget(self, **kwargs: Any):
         return _build_agent_provider_with_budget_impl(self, **kwargs)

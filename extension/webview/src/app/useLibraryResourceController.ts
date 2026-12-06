@@ -122,6 +122,7 @@ export function useLibraryResourceController({
       resourceOperationResolversRef.current.clear();
       for (const handoff of resourceTrainingHandoffResolversRef.current.values()) {
         window.clearTimeout(handoff.timeoutId);
+        handoff.cleanup?.();
         handoff.resolve({
           requestId: "",
           resourceId: handoff.resourceId,
@@ -183,6 +184,7 @@ export function useLibraryResourceController({
       if (handoff?.resourceId === payload.resourceId) {
         resourceTrainingHandoffResolversRef.current.delete(payload.requestId);
         window.clearTimeout(handoff.timeoutId);
+        handoff.cleanup?.();
         handoff.resolve(payload);
       }
     },
@@ -484,6 +486,19 @@ export function useLibraryResourceController({
     ): Promise<ResourceTrainingHandoffResult> => {
       const requestId = `resource-training-${Date.now().toString(36)}-${++resourceTrainingHandoffSequenceRef.current}`;
       const scope = useWorkbenchState.getState();
+      // The minted card is a candidate the learner has to be able to see. The
+      // host receipt is one way to learn that it exists; the card list is the
+      // authoritative one. A receipt that is lost, delayed, or dropped because
+      // the operation scope moved under the command must never leave a minted
+      // card invisible, so the handoff also settles from the card list itself.
+      const knownCardIds = new Set(
+        (scope.data.workspaceTrainingState?.trainingCardCandidates ?? []).map((card) => card.cardId),
+      );
+      const mintedCandidateAppeared = (state: ReturnType<typeof useWorkbenchState.getState>) =>
+        state.syncCursor.workspaceId === scope.syncCursor.workspaceId &&
+        (state.data.workspaceTrainingState?.trainingCardCandidates ?? []).some(
+          (card) => !knownCardIds.has(card.cardId),
+        );
       return new Promise<ResourceTrainingHandoffResult>((resolve) => {
         const timeoutId = window.setTimeout(() => {
           const handoff = resourceTrainingHandoffResolversRef.current.get(requestId);
@@ -491,12 +506,27 @@ export function useLibraryResourceController({
             return;
           }
           resourceTrainingHandoffResolversRef.current.delete(requestId);
+          handoff.cleanup?.();
           handoff.resolve({ requestId, resourceId, outcome: "failed" });
         }, cardType === "practice" ? 135_000 : RESOURCE_TRAINING_HANDOFF_TIMEOUT_MS);
+        const cleanup = useWorkbenchState.subscribe((state) => {
+          if (!mintedCandidateAppeared(state)) {
+            return;
+          }
+          const handoff = resourceTrainingHandoffResolversRef.current.get(requestId);
+          if (!handoff) {
+            return;
+          }
+          resourceTrainingHandoffResolversRef.current.delete(requestId);
+          window.clearTimeout(handoff.timeoutId);
+          handoff.cleanup?.();
+          handoff.resolve({ requestId, resourceId, outcome: "ready" });
+        });
         resourceTrainingHandoffResolversRef.current.set(requestId, {
           resourceId,
           resolve,
           timeoutId,
+          cleanup,
         });
         try {
           postMessage({
@@ -524,20 +554,41 @@ export function useLibraryResourceController({
           resourceTrainingHandoffResolversRef.current.delete(requestId);
           if (handoff) {
             window.clearTimeout(handoff.timeoutId);
+            handoff.cleanup?.();
           }
           resolve({ requestId, resourceId, outcome: "failed" });
         }
       }).then((result) => {
         const current = useWorkbenchState.getState();
+        // A card the learner can already see is the outcome, whatever the
+        // receipt said: reporting "the practice was not generated" for a card
+        // that is sitting in the list would be a false statement about the
+        // learner's own request.
+        const outcome = result.outcome === "ready" || !mintedCandidateAppeared(current)
+          ? result.outcome
+          : "ready";
         if (
-          result.outcome === "ready" &&
+          outcome === "ready" &&
           scope.layout.activeView === current.layout.activeView &&
-          scope.syncCursor.workspaceId === current.syncCursor.workspaceId &&
-          scope.syncCursor.sessionId === current.syncCursor.sessionId
+          scope.syncCursor.workspaceId === current.syncCursor.workspaceId
         ) {
-          setActiveView("training");
+          // The minted card is a candidate: the learner still has to accept it
+          // before it becomes a practice. Starting it for them would skip a
+          // gate the server keeps on purpose (a card whose source is not
+          // trusted yet must not be practiced silently), so the card is left
+          // in the library where the learner can see and choose it.
+          //
+          // The practice belongs in the conversation, not behind a modal
+          // sheet: switching to the legacy training route would open the
+          // learning drawer over the very card the learner is waiting for.
+          //
+          // The session is deliberately not part of this guard. The card list
+          // is workspace state, so a session that moved on while the card was
+          // being generated does not make the card belong anywhere else, and
+          // the learner is still waiting for the practice they asked for.
+          setActiveView("coach");
         }
-        return result;
+        return outcome === result.outcome ? result : { ...result, outcome };
       });
     },
     [setActiveView],

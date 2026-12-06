@@ -112,8 +112,8 @@ export function useTrainingWorkbenchDerivedState(ctx: WorkbenchCtxAfterE3) {
       (normalizedTrainingSubmode === "review-queue" || normalizedTrainingSubmode === "review"),
   );
   const restoredTrainingCardCandidate = useMemo(
-    () => restoredTrainingCard(trainingState, trainingRestoreContext),
-    [trainingRestoreContext, trainingState],
+    () => restoredTrainingCard(trainingState, trainingRestoreContext, layout.composerLanguage),
+    [layout.composerLanguage, trainingRestoreContext, trainingState],
   );
   const selectedTrainingCardCandidate = useMemo(() => {
     const restoredCard = restoredTrainingCardCandidate;
@@ -124,10 +124,14 @@ export function useTrainingWorkbenchDerivedState(ctx: WorkbenchCtxAfterE3) {
       return restoredCard;
     }
     if (shouldPrioritizeReviewArtifact && trainingState?.reviewArtifact?.id) {
-      return restoredTrainingCard(trainingState, {
-        target: "review_artifact",
-        reviewArtifactId: trainingState.reviewArtifact.id,
-      });
+      return restoredTrainingCard(
+        trainingState,
+        {
+          target: "review_artifact",
+          reviewArtifactId: trainingState.reviewArtifact.id,
+        },
+        layout.composerLanguage,
+      );
     }
     const candidates = trainingState?.trainingCardCandidates;
     if (!candidates?.length) {
@@ -169,7 +173,7 @@ export function useTrainingWorkbenchDerivedState(ctx: WorkbenchCtxAfterE3) {
     }
 
     return restoredCard;
-  }, [data.workspaceProjection, restoredTrainingCardCandidate, shouldPrioritizeReviewArtifact, trainingState]);
+  }, [data.workspaceProjection, layout.composerLanguage, restoredTrainingCardCandidate, shouldPrioritizeReviewArtifact, trainingState]);
   const trainingRestoreForeground = Boolean(
     trainingRestoreContext?.target &&
       restoredTrainingCardCandidate?.cardId &&

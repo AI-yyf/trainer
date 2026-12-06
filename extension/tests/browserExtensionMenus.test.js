@@ -84,11 +84,35 @@ test('asking about a selection stages it as the pending question and opens the s
 
   assert.equal(app.sidePanel.open.length, 1);
   assert.equal(app.sidePanel.open[0].tabId, 7);
-  const taken = await app.send({ type: 'trainer:take-pending-question' });
+  // Every tab keeps its own staged question, so the panel asks for the one
+  // belonging to the tab it is open on.
+  const taken = await app.send({ type: 'trainer:take-pending-question', tabId: 7 });
   assert.equal(taken.question.selection, 'list comprehensions');
   assert.equal(taken.question.url, 'https://docs.example.org/guide');
   // Taken once: the panel does not get the same question twice.
-  const again = await app.send({ type: 'trainer:take-pending-question' });
+  const again = await app.send({ type: 'trainer:take-pending-question', tabId: 7 });
+  assert.equal(again.question, null);
+});
+
+test('two windows asking at once keep their own selection', async () => {
+  const app = loadBackground();
+  await app.listeners.menu(
+    { menuItemId: 'trainer-ask', selectionText: 'window A selection', pageUrl: 'https://a.example.org/' },
+    { id: 7, url: 'https://a.example.org/', title: 'A' },
+  );
+  await app.settle();
+  await app.listeners.menu(
+    { menuItemId: 'trainer-ask', selectionText: 'window B selection', pageUrl: 'https://b.example.org/' },
+    { id: 9, url: 'https://b.example.org/', title: 'B' },
+  );
+  await app.settle();
+
+  const fromA = await app.send({ type: 'trainer:take-pending-question', tabId: 7 });
+  assert.equal(fromA.question.selection, 'window A selection');
+  const fromB = await app.send({ type: 'trainer:take-pending-question', tabId: 9 });
+  assert.equal(fromB.question.selection, 'window B selection');
+  // The other window's question is untouched by the first take.
+  const again = await app.send({ type: 'trainer:take-pending-question', tabId: 7 });
   assert.equal(again.question, null);
 });
 
@@ -100,7 +124,7 @@ test('asking with no selected text says so and stages nothing', async () => {
   );
   await app.settle();
   assert.equal(app.sidePanel.open.length, 0);
-  const taken = await app.send({ type: 'trainer:take-pending-question' });
+  const taken = await app.send({ type: 'trainer:take-pending-question', tabId: 7 });
   assert.equal(taken.question, null);
 });
 
@@ -160,7 +184,7 @@ test('the shortcut opens the panel with the selection, and closes it when presse
   await app.settle();
 
   assert.equal(app.sidePanel.open.length, 1);
-  const taken = await app.send({ type: 'trainer:take-pending-question' });
+  const taken = await app.send({ type: 'trainer:take-pending-question', tabId: 7 });
   assert.equal(taken.question.selection, 'highlighted passage');
 
   await app.listeners.command('toggle-side-panel');
@@ -202,8 +226,8 @@ test('a panel the learner closed by hand is reopened by the next press', async (
 test('a question staged an hour ago is not revived', async () => {
   const app = loadBackground();
   await app.settle();
-  app.storage['trainerCapture.pendingQuestion'] = { selection: 'stale', stagedAt: Date.now() - 2 * 60 * 60 * 1000 };
-  const taken = await app.send({ type: 'trainer:take-pending-question' });
+  app.storage['trainerCapture.pendingQuestion:7'] = { selection: 'stale', stagedAt: Date.now() - 2 * 60 * 60 * 1000 };
+  const taken = await app.send({ type: 'trainer:take-pending-question', tabId: 7 });
   assert.equal(taken.question, null);
 });
 
@@ -223,6 +247,7 @@ test('when the panel cannot open, the question goes as a draft and nothing stays
   const queued = app.storage['trainerCapture.draftQueue'] || [];
   assert.equal(queued.length, 1);
   assert.equal(queued[0].selection, 'list comprehensions');
+  // Nothing stays staged: the question already went out as a draft.
   const taken = await app.send({ type: 'trainer:take-pending-question' });
   assert.equal(taken.question, null);
 });

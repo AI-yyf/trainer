@@ -3,10 +3,11 @@ import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import type { CommandContext } from "../../core/commandContext";
 import { attachPreviewAssetUris } from "../../core/previewAssetUris";
-import type { BootstrapData, CommandExecutionResult, ResourceDetailRecordView, ResourceRecordView } from "../../core/types";
+import type { BootstrapData, CommandExecutionResult, ResourceDetailRecordView, ResourceRecordView, SidecarStatus } from "../../core/types";
 import type { ManagedDataFolderChangeResult } from "../../core/sidecarProcessManager";
 import { mergeMemorySummarySnapshot, resetWorkbenchAfterRuntimeDataChange } from "../../core/workbenchData";
 import { rehydrateWorkbenchRuntime } from "../../core/runtimeRehydration";
+import { sidecarStatusMessage } from "../../core/sidecarStatusCopy";
 import { getRuntimeWorkspaceId, withWorkspaceQuery } from "../workspaceContext";
 import { basenameFs, normalizeFsPath } from "../../core/workspaceRoots";
 import type { ComposerLanguage } from "../../../../shared/src/types";
@@ -39,7 +40,7 @@ export async function restoreSandboxPathCommand(
 
   const status = await context.sidecarManager.ensureRunning();
   if (status.lifecycle !== 'ready' || !status.port) {
-    return { ok: false, message: status.detail ?? hostCommandCopy(lang, 'sidecarUnavailable') };
+    return { ok: false, message: sidecarStatusMessage(status, lang) ?? hostCommandCopy(lang, 'sidecarUnavailable') };
   }
 
   const workspace = context.getHostState().workspace;
@@ -272,7 +273,7 @@ export async function createSandboxDirectoryCommand(
 
   const status = await context.sidecarManager.ensureRunning();
   if (status.lifecycle !== 'ready' || !status.port) {
-    return { ok: false, message: status.detail ?? hostCommandCopy(lang, 'sidecarUnavailable') };
+    return { ok: false, message: sidecarStatusMessage(status, lang) ?? hostCommandCopy(lang, 'sidecarUnavailable') };
   }
 
   const current = context.getHostState().bootstrap;
@@ -338,7 +339,7 @@ export async function createSandboxFileCommand(
 
   const status = await context.sidecarManager.ensureRunning();
   if (status.lifecycle !== 'ready' || !status.port) {
-    return { ok: false, message: status.detail ?? hostCommandCopy(lang, 'sidecarUnavailable') };
+    return { ok: false, message: sidecarStatusMessage(status, lang) ?? hostCommandCopy(lang, 'sidecarUnavailable') };
   }
 
   const current = context.getHostState().bootstrap;
@@ -400,7 +401,7 @@ export async function renameSandboxPathCommand(
 
   const status = await context.sidecarManager.ensureRunning();
   if (status.lifecycle !== 'ready' || !status.port) {
-    return { ok: false, message: status.detail ?? hostCommandCopy(lang, 'sidecarUnavailable') };
+    return { ok: false, message: sidecarStatusMessage(status, lang) ?? hostCommandCopy(lang, 'sidecarUnavailable') };
   }
 
   const current = context.getHostState().bootstrap;
@@ -454,7 +455,7 @@ export async function deleteSandboxPathCommand(
 
   const status = await context.sidecarManager.ensureRunning();
   if (status.lifecycle !== 'ready' || !status.port) {
-    return { ok: false, message: status.detail ?? hostCommandCopy(lang, 'sidecarUnavailable') };
+    return { ok: false, message: sidecarStatusMessage(status, lang) ?? hostCommandCopy(lang, 'sidecarUnavailable') };
   }
 
   const current = context.getHostState().bootstrap;
@@ -546,7 +547,7 @@ export async function refreshSandboxCommand(
 
   const status = await context.sidecarManager.ensureRunning();
   if (status.lifecycle !== 'ready' || !status.port) {
-    return { ok: false, message: status.detail ?? hostCommandCopy(lang, 'sidecarUnavailable') };
+    return { ok: false, message: sidecarStatusMessage(status, lang) ?? hostCommandCopy(lang, 'sidecarUnavailable') };
   }
   const port = status.port;
 
@@ -797,7 +798,7 @@ async function applySandboxRootChange(
   const lang = resourceResponseLanguage(context);
   const status = await context.sidecarManager.ensureRunning();
   if (status.lifecycle !== 'ready' || !status.port) {
-    return { ok: false, message: status.detail ?? hostCommandCopy(lang, 'sidecarUnavailable') };
+    return { ok: false, message: sidecarStatusMessage(status, lang) ?? hostCommandCopy(lang, 'sidecarUnavailable') };
   }
   const port = status.port;
   const current = context.getHostState().bootstrap;
@@ -853,7 +854,7 @@ async function applySandboxRootChange(
 
 function buildManagedDataFolderChangeMessage(
   change: ManagedDataFolderChangeResult,
-  status: { lifecycle: string; detail?: string },
+  status: SidecarStatus,
   lang: ComposerLanguage = 'en-US',
 ): string {
   const changeSummary = hostCommandCopy(
@@ -873,7 +874,7 @@ function buildManagedDataFolderChangeMessage(
   const previousFolderNote = ` ${hostCommandCopy(lang, 'managedFolderPrevUnchanged')}`;
   if (status.lifecycle !== 'ready') {
     const attention = hostCommandCopy(lang, 'managedFolderSidecarAttention', {
-      detail: status.detail ?? hostCommandCopy(lang, 'backendUnavailable'),
+      detail: sidecarStatusMessage(status, lang) ?? hostCommandCopy(lang, 'backendUnavailable'),
     });
     return `${changeSummary}${migrationSummary}${previousFolderNote} ${attention}`;
   }

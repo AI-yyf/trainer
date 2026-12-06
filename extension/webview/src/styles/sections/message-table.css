@@ -30,8 +30,7 @@
 }
 
 .message-table-wrap table {
-  width: max-content;
-  min-width: 100%;
+  width: 100%;
   border-collapse: collapse;
   font-size: var(--trainer-font-xs);
   line-height: 1.48;
@@ -39,6 +38,8 @@
 
 .message-table-wrap th,
 .message-table-wrap td {
+  min-width: 5em;
+  overflow-wrap: anywhere;
   padding: 7px 11px;
   border-inline-end: 0;
   border-bottom: 1px solid color-mix(in srgb, var(--line) 46%, transparent);

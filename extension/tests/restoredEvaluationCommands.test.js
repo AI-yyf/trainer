@@ -298,7 +298,7 @@ test('evaluateCurrentFileCommand reads IDE file content and diagnostics for trai
     },
   ]);
   assert.equal(context.__patches.length, 2);
-  assert.equal(context.__patches[0].evaluation.headline, '1 of 1 checks passed');
+  assert.equal(context.__patches[0].evaluation.headline, '1/1 项检查已通过');
   assert.equal(context.__patches[0].evaluation.summary, 'Practice verification completed.');
   assert.equal(context.__patches[0].evaluation.passRate, 1);
   assert.equal(context.__patches[1].workspaceTrainingState.selectedCardId, 'card-practice-1');

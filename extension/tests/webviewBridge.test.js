@@ -1710,3 +1710,67 @@ test('resource training handoff returns a linked failure when generation throws'
   assert.equal(harness.postedMessages.at(-1).payload.reason, 'connection');
   assert.equal(harness.postedMessages.some((message) => message.type === 'operation/status'), false);
 });
+
+test('a resource training handoff still settles when the operation scope moved under the command', async () => {
+  // The receipt is what releases the composer's pending promise. A scope that
+  // moved while the card was being generated must not swallow it: without the
+  // frame the learner waits out the full handoff timeout and is then told the
+  // practice was not generated, for a card the sidecar did mint.
+  const extensionPath = await createExtensionFixtureDir();
+  const harness = createViewHarness();
+  let hostState = createBootstrapState();
+  let finish;
+  const result = new Promise(resolve => { finish = resolve; });
+  const { WorkbenchSidebarController } = loadWithVscodeMock(bridgeModulePath, createVscodeMock());
+  const controller = new WorkbenchSidebarController(
+    { extensionPath, extensionUri: { fsPath: extensionPath } },
+    { async execute() { return result; } },
+    () => hostState,
+    { appendLine() {} },
+  );
+  await controller.resolveWebviewView(harness.view);
+  await flushAsyncBridgeWork();
+  const sync = harness.postedMessages.find(message => message.sync).sync;
+  const message = {
+    type: 'command/execute',
+    payload: {
+      commandId: 'trainer.training.generateCard',
+      payload: {
+        source: 'resource_knowledge',
+        cardType: 'practice',
+        resourceId: 'resource-42',
+        __trainerResourceTrainingHandoffId: 'resource-training-bridge-scope',
+      },
+    },
+    operation: {
+      requestId: 'request-handoff-scope-moved',
+      generation: sync.generation,
+      revision: sync.revision,
+      workspaceId: sync.workspaceId,
+      sessionId: sync.sessionId,
+    },
+  };
+  harness.postedMessages.length = 0;
+  const executing = harness.dispatchMessage(message);
+  await flushAsyncBridgeWork();
+  hostState = { ...hostState, sessionId: 'new-session' };
+  await controller.syncState();
+  await flushAsyncBridgeWork();
+  harness.postedMessages.length = 0;
+  finish({
+    ok: true,
+    data: { success: true, generatedCardId: 'card-from-resource', selectedCardId: '' },
+  });
+  await executing;
+  await flushAsyncBridgeWork();
+
+  const handoff = harness.postedMessages.find(item => item.type === 'training/resourceHandoff');
+  assert.ok(
+    handoff,
+    `the handoff receipt has to settle the learner promise: ${JSON.stringify(harness.postedMessages.map(item => item.type))}`,
+  );
+  assert.equal(handoff.payload.requestId, 'resource-training-bridge-scope');
+  assert.equal(handoff.payload.resourceId, 'resource-42');
+  assert.equal(handoff.payload.outcome, 'ready');
+  controller.dispose();
+});

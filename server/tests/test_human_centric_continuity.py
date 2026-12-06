@@ -402,7 +402,14 @@ def test_learning_tools_remember_recall_and_unified_library_resource_search(tmp_
         registry = build_default_tool_registry()
         saved = asyncio.run(
             registry.invoke(
-                ToolContext(runtime=runtime, workspace_id=ws_a, session_id="s-tool-a"),
+                ToolContext(
+                    runtime=runtime,
+                    workspace_id=ws_a,
+                    session_id="s-tool-a",
+                    extra={
+                        "learner_message": "Please always trace tensor shapes before gradients."
+                    },
+                ),
                 "learning_action",
                 {
                     "action": "remember_personal_memory",
@@ -410,6 +417,7 @@ def test_learning_tools_remember_recall_and_unified_library_resource_search(tmp_
                     "title": "Trace shapes first",
                     "content": "Always trace tensor shapes before computing gradients.",
                     "evidence_summary": "Requested directly by learner.",
+                    "learner_quote": "always trace tensor shapes before gradients",
                 },
             )
         )

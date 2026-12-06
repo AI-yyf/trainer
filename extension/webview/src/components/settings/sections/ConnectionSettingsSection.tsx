@@ -43,13 +43,11 @@ export function ConnectionSettingsLead({ controller }: { controller: CoachSettin
     onSaveProvider,
     providerSaveBusy,
     onUseProviderTemplateLabel,
-    provider,
     language,
     onTrustWindow,
     setConnectionView,
     providerTestPending,
     resolvedWorkspaceTrustState,
-    providerCoachReady,
     providerDraftCanReuseSavedApiKey,
     showQuickSetup,
     showAvailabilityStrip,
@@ -61,9 +59,6 @@ export function ConnectionSettingsLead({ controller }: { controller: CoachSettin
           <ProviderQuickSetup
             language={language}
             draft={providerDraft}
-            savedBaseUrl={provider.baseUrl}
-            savedModel={provider.model}
-            connected={providerCoachReady}
             hasStoredApiKey={providerDraftCanReuseSavedApiKey}
             trusted={resolvedWorkspaceTrustState === "trusted"}
             busy={providerSaveBusy || providerTestPending}
@@ -636,6 +631,7 @@ export function ConnectionSettingsSectionBody({ controller }: { controller: Coac
                   <span>{settingsText(language, "网络代理", "Network proxy")}</span>
                   <ChoiceList
                     active={providerDraft.ignoreSystemProxy ? "direct" : "system"}
+                    label={settingsText(language, "网络代理", "Network proxy")}
                     items={[
                       {
                         label: settingsText(language, "跟随系统代理", "Use system proxy"),

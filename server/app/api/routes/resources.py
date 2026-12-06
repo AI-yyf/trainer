@@ -25,7 +25,6 @@ from ...core.models import (
     AssetSourceReference,
     LibraryAsset,
     LibraryAssetLifecycleRequest,
-    LibraryAssetLinkRequest,
     LibraryAssetUpsertRequest,
     LibraryGroupNode,
     LibraryGroupsResponse,
@@ -36,7 +35,6 @@ from ...core.models import (
     ResourceCaptureRequest,
     ResourceCaptureResponse,
     ResourceDeleteRequest,
-    ResourceDigestRequest,
     ResourceIndexRequest,
     ResourceOrganizeRequest,
     ResourceRecord,
@@ -463,29 +461,6 @@ def build_resources_router(runtime: TrainerRuntime) -> tuple[APIRouter, PrepareR
             )
         }
 
-    @router.post("/assets/{asset_id}/links")
-    def link_library_asset(asset_id: str, request: LibraryAssetLinkRequest) -> dict[str, object]:
-        project_id, context_id = resolve_asset_context_identity(request.project_id, request.context_id)
-        assert context_id is not None
-
-        def _do_link() -> tuple[LibraryAsset, Any]:
-            asset = asset_library.get(asset_id, include_deleted=True)
-            link = asset_library.link(
-                asset_id,
-                request.model_copy(update={"project_id": project_id, "context_id": context_id}),
-            )
-            return asset, link
-
-        asset, link = _run_asset_op(_do_link, permission_status=422)
-        refresh_asset_sessions(asset, context_ids=(link.context_id,))
-        return {"link": link.model_dump(by_alias=True, mode="json")}
-
-    @router.get("/assets/{asset_id}/links")
-    def list_library_asset_links(asset_id: str, context_id: str | None = None) -> dict[str, object]:
-        resolved_context_id = require_asset_context_authority(context_id)
-        links = _run_asset_op(lambda: asset_library.links(asset_id, context_id=resolved_context_id))
-        return {"items": [link.model_dump(by_alias=True, mode="json") for link in links]}
-
     @router.post("/assets/{asset_id}/archive")
     def archive_library_asset(
         asset_id: str,
@@ -626,47 +601,6 @@ def build_resources_router(runtime: TrainerRuntime) -> tuple[APIRouter, PrepareR
         )
         asset = _run_asset_op(lambda: asset_library.upsert(upsert))
         refresh_asset_sessions(asset)
-        return research_brief_response(asset)
-
-    @router.get("/resource/research-briefs")
-    def list_research_briefs(
-        query: str = "",
-        scope: str | None = None,
-        project_id: str | None = None,
-        context_id: str | None = None,
-        include_deleted: bool = False,
-        limit: int = 50,
-    ) -> dict[str, object]:
-        resolved_project_id, resolved_context_id = resolve_asset_context_identity(project_id, context_id)
-        result = _run_asset_op(
-            lambda: asset_library.list(
-                query=query,
-                scope=scope,
-                asset_type="research_brief",
-                project_id=resolved_project_id,
-                context_id=resolved_context_id,
-                include_deleted=include_deleted,
-                limit=limit,
-            )
-        )
-        return {
-            "items": [research_brief_response(asset) for asset in result.items],
-            "total": result.total,
-            "query": query,
-        }
-
-    @router.get("/resource/research-briefs/{asset_id}")
-    def get_research_brief(
-        asset_id: str,
-        context_id: str | None = None,
-        include_deleted: bool = False,
-    ) -> dict[str, object]:
-        resolved_context_id = require_asset_context_authority(context_id)
-        asset = _run_asset_op(
-            lambda: asset_library.get(
-                asset_id, context_id=resolved_context_id, include_deleted=include_deleted
-            )
-        )
         return research_brief_response(asset)
 
     @router.post("/resource/research-brief/draft")
@@ -1029,40 +963,9 @@ def build_resources_router(runtime: TrainerRuntime) -> tuple[APIRouter, PrepareR
             },
             log_label="uploaded resource",
         )
-        runtime.request_organizer_sweep()
+        runtime.request_organizer_sweep(workspace_id)
         notify_browser_library_changed(workspace_id, record.id)
         return record
-
-    @router.post("/resource/digest")
-    def resource_digest(request: ResourceDigestRequest) -> dict[str, object]:
-        """Digest one indexed resource into teaching materials."""
-        workspace_id = current_workspace_id(
-            runtime, session_id=request.session_id, workspace_id=request.workspace_id
-        )
-        import asyncio
-
-        try:
-            result = asyncio.run(
-                runtime.digest_resource_for_teaching(workspace_id, request.resource_id)
-            )
-        except RuntimeError as exc:
-            raise HTTPException(status_code=503, detail=str(exc)) from exc
-        except Exception as exc:  # noqa: BLE001 - surface honest failures
-            raise HTTPException(status_code=502, detail=f"Digestion failed: {exc}") from exc
-        if result is None:
-            raise HTTPException(
-                status_code=404,
-                detail="Resource must be indexed (and a provider configured) before digestion.",
-            )
-        raw_assets = result.get("assets")
-        assets = raw_assets if isinstance(raw_assets, list) else []
-        return {
-            "cached": bool(result.get("cached")),
-            "assets": [
-                asset.model_dump(by_alias=True) if hasattr(asset, "model_dump") else asset
-                for asset in assets
-            ],
-        }
 
     @router.post("/resource/index", response_model=ResourceRecord)
     def resource_index(request: ResourceIndexRequest) -> ResourceRecord:
@@ -2253,23 +2156,5 @@ def build_resources_router(runtime: TrainerRuntime) -> tuple[APIRouter, PrepareR
             )
         notify_browser_library_changed(workspace_id, resource_id)
         return restoration
-
-    @router.get("/generated-images/{image_id}")
-    def get_generated_image(image_id: str) -> Response:
-        """Serve a generated pedagogical SVG or PNG image by safe `img_*` id."""
-        from ...llm.image_generation import load_generated_image
-
-        clean_id = str(image_id or "").strip()
-        if not re.fullmatch(r"img_[a-z0-9_]{4,40}", clean_id):
-            raise HTTPException(status_code=422, detail="Invalid generated image identifier.")
-        loaded = load_generated_image(runtime, clean_id)
-        if loaded is None:
-            raise HTTPException(status_code=404, detail="Generated image not found.")
-        raw_bytes, mime_type, _title = loaded
-        return Response(
-            content=raw_bytes,
-            media_type=mime_type,
-            headers={"Cache-Control": "public, max-age=86400"},
-        )
 
     return router, prepare_research_turn

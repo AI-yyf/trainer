@@ -1,5 +1,6 @@
 import type { CommandContext } from '../core/commandContext';
 import type { CommandExecutionResult } from '../core/types';
+import { hostCommandCopy } from './hostCommandCopy';
 
 export async function generateSkillDraftCommand(
   context: CommandContext, payload?: unknown,
@@ -8,16 +9,14 @@ export async function generateSkillDraftCommand(
   const requestId = typeof input.requestId === 'string' ? input.requestId.trim() : '';
   const description = typeof input.description === 'string' ? input.description.trim() : '';
   const language = context.getHostState().bootstrap.memory.workspace?.responseLanguage ?? 'en-US';
-  const zh = language.startsWith('zh');
   if (payload === undefined) {
     await context.workbench.show();
     await context.workbench.postMessage({ type: 'ui/restoreView', payload: { activeView: 'settings' } });
-    return { ok: true, message: zh ? '在教学偏好中描述技能，即可生成草稿。' : 'Describe a skill in Coaching settings to draft it.' };
+    return { ok: true, message: hostCommandCopy(language, 'skillDraftDescribeInSettings') };
   }
-  const failure = zh ? '技能生成失败，请重试，也可以直接填写下方的技能内容。'
-    : 'Skill generation failed. Retry, or enter the skill below.';
+  const failure = hostCommandCopy(language, 'skillDraftFailed');
   if (!/^[a-z0-9-]{1,96}$/i.test(requestId)) {
-    return { ok: false, message: zh ? '请在设置的教学偏好中生成技能草稿。' : 'Generate a skill draft in Settings → Coaching.' };
+    return { ok: false, message: hostCommandCopy(language, 'skillDraftGenerateInSettings') };
   }
   try {
     if (description.length < 2 || description.length > 2000) throw new Error('Invalid skill description');
@@ -31,7 +30,7 @@ export async function generateSkillDraftCommand(
       provider, api_key: apiKey, description, response_language: language,
     }, { timeoutMs: 55_000 });
     await context.workbench.postMessage({ type: 'skills/draftResult', payload: { requestId, ok: true, draft } });
-    return { ok: true, message: zh ? '已生成技能草稿，修改后再添加。' : 'Skill drafted. Review it before adding.' };
+    return { ok: true, message: hostCommandCopy(language, 'skillDraftReady') };
   } catch (error) {
     context.outputChannel.appendLine(`[skill-draft] ${error instanceof Error ? error.name : 'Request failed'}`);
     await context.workbench.postMessage({ type: 'skills/draftResult', payload: { requestId, ok: false, message: failure } });

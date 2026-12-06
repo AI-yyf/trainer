@@ -1,7 +1,7 @@
-import { useMemo,useState } from "react";
+import { useId, useMemo, useState } from "react";
 import { endpointLatencyTier } from "../../../../../shared/src/providerStatus";
 import type { ComposerLanguage } from "../../../../../shared/src/types";
-import { SPEED_TEST_TEXT } from "../../lib/i18n/segments/speedTestCopy";
+import { speedTestCopy } from "../../lib/i18n/segments/speedTestCopy";
 import type { ProviderEndpointSpeedTestResult } from "../../lib/types";
 
 interface ProviderEndpointSpeedTestProps {
@@ -18,25 +18,12 @@ const MAX_ENDPOINTS = 8;
 function tierColor(tier: "fast" | "ok" | "slow" | "failed"): string {
   switch (tier) {
     case "fast":
-      return "var(--pass, var(--trainer-fallback-success))";
+      return "var(--success)";
     case "ok":
       return "var(--warning, var(--trainer-fallback-warning))";
     default:
       return "var(--danger, var(--trainer-fallback-danger))";
   }
-}
-
-function copy(
-  language: ComposerLanguage,
-  key: "label" | "detail" | "addPlaceholder" | "run" | "running" | "adoptFastest" | "selected" | "collapse",
-): string {
-  // The zh source key doubles as the lookup; all 8 locales are covered.
-  const zhKeys = Object.keys(SPEED_TEST_TEXT);
-  const zhByIndex = ["⚡ 端点测速", "对服务地址做一次轻量测速(不消耗模型额度)。点结果行直接采用该地址。", "再添加一个端点地址(可选)", "开始测速", "测速中…", "采用最快端点", "当前", "收起"];
-  const keyByIndex = ["label", "detail", "addPlaceholder", "run", "running", "adoptFastest", "selected", "collapse"];
-  const idx = keyByIndex.indexOf(key);
-  if (idx < 0 || idx >= zhKeys.length) return key;
-  return SPEED_TEST_TEXT[zhKeys[idx]]?.[language] ?? zhByIndex[idx] ?? key;
 }
 
 export function ProviderEndpointSpeedTest({
@@ -50,6 +37,7 @@ export function ProviderEndpointSpeedTest({
   const [open, setOpen] = useState(false);
   const [extraUrlDraft, setExtraUrlDraft] = useState("");
   const [extraUrls, setExtraUrls] = useState<string[]>([]);
+  const panelId = useId();
 
   const endpoints = useMemo(() => {
     const list: string[] = [];
@@ -89,81 +77,92 @@ export function ProviderEndpointSpeedTest({
     setExtraUrlDraft("");
   };
 
-  if (!open) {
-    return (
-      <div className="settings-endpoint-speed">
-        <button type="button" className="toolbar-button" onClick={() => setOpen(true)}>
-          {copy(language, "label")}
-        </button>
-      </div>
-    );
-  }
-
+  // The trigger stays mounted in both states and keeps the same place in the
+  // tree: a button that is unmounted when the panel opens takes the focus
+  // with it, and the focus falls back to the document body (WCAG 2.4.3).
   return (
-    <div className="settings-field settings-endpoint-speed">
+    <div className={open ? "settings-field settings-endpoint-speed" : "settings-endpoint-speed"}>
       <span>
-        <button type="button" className="toolbar-button" onClick={() => setOpen(false)}>
-          {copy(language, "collapse")}
-        </button>
-        {copy(language, "label")}
-      </span>
-      <p className="settings-sheet__note settings-sheet__note--compact">{copy(language, "detail")}</p>
-      <div className="settings-endpoint-speed__rows">
-        {results.map((item) => {
-          const tier = endpointLatencyTier(item.latencyMs);
-          const selected = item.url.trim().replace(/\/+$/, "") === normalizedBaseUrl;
-          return (
-            <button
-              key={item.url}
-              type="button"
-              className="settings-endpoint-speed__row"
-              title={item.error ?? `${item.latencyMs ?? "?"}ms · HTTP ${item.status ?? "-"}`}
-              onClick={() => onAdopt(item.url)}
-            >
-              <span aria-hidden className="settings-endpoint-speed__dot" style={{ color: tierColor(tier) }}>
-                ●
-              </span>
-              <span className="settings-endpoint-speed__url">{item.url}</span>
-              <span className="settings-endpoint-speed__latency">
-                {item.latencyMs !== null ? `${item.latencyMs}ms` : (item.error ?? "—")}
-              </span>
-              {selected ? <span className="settings-endpoint-speed__tag">{copy(language, "selected")}</span> : null}
-            </button>
-          );
-        })}
-      </div>
-      <div className="settings-endpoint-speed__actions">
-        <input
-          type="text"
-          value={extraUrlDraft}
-          placeholder={copy(language, "addPlaceholder")}
-          onChange={(event) => setExtraUrlDraft(event.target.value)}
-          onKeyDown={(event) => {
-            if (event.key === "Enter") {
-              event.preventDefault();
-              addExtra();
-            }
-          }}
-        />
-        <button type="button" className="toolbar-button" onClick={addExtra}>
-          +
-        </button>
-      </div>
-      <div className="settings-endpoint-speed__actions">
         <button
           type="button"
           className="toolbar-button"
-          disabled={pending || endpoints.length === 0}
-          onClick={() => onRun(endpoints)}
+          aria-expanded={open}
+          aria-controls={open ? panelId : undefined}
+          onClick={() => setOpen((current) => !current)}
         >
-          {pending ? copy(language, "running") : copy(language, "run")}
+          {open ? speedTestCopy(language, "collapse") : speedTestCopy(language, "label")}
         </button>
-        {fastest && fastest.url.trim().replace(/\/+$/, "") !== normalizedBaseUrl ? (
-          <button type="button" className="toolbar-button" onClick={() => onAdopt(fastest.url)}>
-            {copy(language, "adoptFastest")} ({fastest.latencyMs}ms)
-          </button>
-        ) : null}
-      </div>
+        {open ? speedTestCopy(language, "label") : null}
+      </span>
+      {open ? (
+        <div id={panelId} className="settings-endpoint-speed__body">
+          <p className="settings-sheet__note settings-sheet__note--compact">{speedTestCopy(language, "detail")}</p>
+          <div className="settings-endpoint-speed__rows">
+            {results.map((item) => {
+              const tier = endpointLatencyTier(item.latencyMs);
+              const selected = item.url.trim().replace(/\/+$/, "") === normalizedBaseUrl;
+              return (
+                <button
+                  key={item.url}
+                  type="button"
+                  className="settings-endpoint-speed__row"
+                  title={item.error ?? `${item.latencyMs ?? "?"}ms · HTTP ${item.status ?? "-"}`}
+                  onClick={() => onAdopt(item.url)}
+                >
+                  <span aria-hidden className="settings-endpoint-speed__dot" style={{ color: tierColor(tier) }}>
+                    ●
+                  </span>
+                  <span className="settings-endpoint-speed__url">{item.url}</span>
+                  <span className="settings-endpoint-speed__latency">
+                    {item.latencyMs !== null ? `${item.latencyMs}ms` : (item.error ?? "—")}
+                  </span>
+                  {selected ? <span className="settings-endpoint-speed__tag">{speedTestCopy(language, "selected")}</span> : null}
+                </button>
+              );
+            })}
+          </div>
+          <div className="settings-endpoint-speed__actions">
+            <input
+              type="text"
+              value={extraUrlDraft}
+              // A placeholder is not a name: it disappears the moment the field
+              // has content, so a screen reader would announce an empty field.
+              aria-label={speedTestCopy(language, "addPlaceholder")}
+              placeholder={speedTestCopy(language, "addPlaceholder")}
+              onChange={(event) => setExtraUrlDraft(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Enter") {
+                  event.preventDefault();
+                  addExtra();
+                }
+              }}
+            />
+            <button
+              type="button"
+              className="toolbar-button"
+              aria-label={speedTestCopy(language, "add")}
+              onClick={addExtra}
+            >
+              +
+            </button>
+          </div>
+          <div className="settings-endpoint-speed__actions">
+            <button
+              type="button"
+              className="toolbar-button"
+              disabled={pending || endpoints.length === 0}
+              onClick={() => onRun(endpoints)}
+            >
+              {pending ? speedTestCopy(language, "running") : speedTestCopy(language, "run")}
+            </button>
+            {fastest && fastest.url.trim().replace(/\/+$/, "") !== normalizedBaseUrl ? (
+              <button type="button" className="toolbar-button" onClick={() => onAdopt(fastest.url)}>
+                {speedTestCopy(language, "adoptFastest")} ({fastest.latencyMs}ms)
+              </button>
+            ) : null}
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 }

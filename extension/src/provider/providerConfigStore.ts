@@ -3,6 +3,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import * as vscode from 'vscode';
 import { TrainerFileStore } from '../core/trainerFileStore';
+import { hostCommandCopy, resolveHostCommandLanguage } from '../commands/hostCommandCopy';
 
 import { SECRET_KEYS, STORAGE_KEYS } from '../core/constants';
 import type {
@@ -800,8 +801,8 @@ export class ProviderConfigStore implements vscode.Disposable {
   async promptForApiKey(): Promise<void> {
     const existing = this.getConfig() ?? this.createDefaultConfig();
     const apiKey = await vscode.window.showInputBox({
-      title: 'Trainer API key',
-      prompt: 'Paste the provider API key to store in VS Code SecretStorage.',
+      title: hostCommandCopy(resolveHostCommandLanguage(), 'apiKeyTitle'),
+      prompt: hostCommandCopy(resolveHostCommandLanguage(), 'apiKeyPrompt'),
       password: true,
       ignoreFocusOut: true,
     });

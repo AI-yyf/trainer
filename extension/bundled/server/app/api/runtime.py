@@ -341,6 +341,11 @@ class TrainerRuntime:
     _organizer_sweep_pending: bool = field(
         default=False, init=False, repr=False, compare=False
     )
+    # Workspaces whose pending resources an event sweep still owes a pass.
+    # "" means "resolve the runtime workspace at pass time" (legacy callers).
+    _organizer_sweep_workspaces: set[str] = field(
+        default_factory=set, init=False, repr=False, compare=False
+    )
     # Just-in-time teaching digestion: one queued/in-flight resource set.
     _digest_queued: set[str] = field(default_factory=set, init=False, repr=False, compare=False)
     # Capability observations are request-gating truth, not provider declarations.
@@ -1306,6 +1311,37 @@ class TrainerRuntime:
         self.sessions[restored.session_id] = restored
         return restored
 
+    def restore_session_for_workspace(
+        self,
+        workspace_id: str,
+        session_id: str,
+    ) -> SessionState | None:
+        """Restore one named session of this workspace.
+
+        A caller that names a session (the browser history does) gets that
+        session back, not the workspace's most recent one. A session that
+        belongs to another workspace is refused: the restore stays inside the
+        workspace boundary.
+        """
+        requested = str(session_id or "").strip()
+        if not requested:
+            return None
+        resolved_workspace = self.repository.resolve_context_id(workspace_id) or workspace_id
+        payload = self.repository.load_session(requested)
+        if not payload:
+            return None
+        payload_workspace = (
+            self.repository.resolve_context_id(payload.get("workspace_id"))
+            or str(payload.get("workspace_id") or "").strip()
+        )
+        if payload_workspace != resolved_workspace:
+            return None
+        restored = self._restore_session(payload)
+        if restored is None:
+            return None
+        self.sessions[restored.session_id] = restored
+        return restored
+
     def next_snapshot_revision(self, workspace_id: str) -> int:
         """Bump and return the workspace snapshot revision (slim-payload support)."""
         next_revision = self.snapshot_revisions.get(workspace_id, 0) + 1
@@ -1706,109 +1742,6 @@ class TrainerRuntime:
         )
         return authority
 
-    def storage_truth_snapshot(self, workspace_id: str | None = None) -> dict[str, Any]:
-        """Report where every Trainer data, resource, and memory store resides."""
-        resolved_workspace_id = (
-            (self.repository.resolve_context_id(workspace_id) or workspace_id)
-            if workspace_id
-            else ""
-        )
-        data_dir = self.repository.database_path.parent.resolve(strict=False)
-        library_root = self.resolve_library_carrier_root(resolved_workspace_id or None)
-        if library_root is None and data_dir.name == "runtime" and data_dir.parent.name == ".trainer":
-            candidate = data_dir.parent.parent.resolve(strict=False)
-            if candidate.is_dir():
-                library_root = candidate
-
-        semantic = getattr(self.resource_service, "semantic_memory", None)
-        qdrant_path = getattr(semantic, "storage_path", None) or (data_dir / "qdrant")
-        research_db_path = (
-            getattr(self.research_service, "database_path", None)
-            or self.research_database_path
-            or (data_dir / "research.db")
-        )
-        cost_ledger_dir = (
-            getattr(self.cost_ledger, "_storage_dir", None)
-            or (data_dir / "cost-ledger")
-        )
-        telemetry_path = getattr(self.telemetry_service, "_path", None)
-        telemetry_dir = Path(telemetry_path).parent if telemetry_path else (data_dir / "telemetry")
-        bridge_path = getattr(self.browser_bridge, "_state_path", None) or (
-            data_dir / "browser_bridge.json"
-        )
-        skills_dir = data_dir / "skills"
-
-        if resolved_workspace_id:
-            search_index_path: Path | None = self.resource_service._search_index_path(
-                resolved_workspace_id
-            )
-            inline_resources_dir: Path = self.resource_service._inline_resource_root(
-                resolved_workspace_id
-            )
-            if self.sandbox_service is not None:
-                sandbox_root: Path = (
-                    self.sandbox_service.sandboxes_root
-                    / self.sandbox_service._safe_workspace_slug(resolved_workspace_id)
-                )
-            else:
-                sandbox_root = data_dir / "sandboxes"
-        else:
-            search_index_path = None
-            inline_resources_dir = data_dir / "inline-resources"
-            sandbox_root = (
-                self.sandbox_service.sandboxes_root
-                if self.sandbox_service is not None
-                else (data_dir / "sandboxes")
-            )
-
-        library_folder_root = (library_root / "Trainer Library") if library_root else None
-        canonical_markdown_root = (
-            (library_root / "Trainer Library" / ".trainer-resources" / "markdown")
-            if library_root
-            else None
-        )
-
-        raw_stores: dict[str, Path | None] = {
-            "runtime_data_dir": data_dir,
-            "database_path": self.repository.database_path,
-            "research_database_path": Path(research_db_path),
-            "qdrant_path": Path(qdrant_path),
-            "search_index_path": search_index_path,
-            "canonical_markdown_root": canonical_markdown_root,
-            "library_folder_root": library_folder_root,
-            "inline_resources_dir": inline_resources_dir,
-            "sandbox_root": sandbox_root,
-            "cost_ledger_dir": Path(cost_ledger_dir),
-            "telemetry_dir": telemetry_dir,
-            "browser_bridge_path": Path(bridge_path),
-            "skills_dir": skills_dir,
-        }
-
-        stores: dict[str, str | None] = {}
-        outside: list[str] = []
-        resolved_root = library_root.resolve(strict=False) if library_root else None
-        for name, path in raw_stores.items():
-            if path is None:
-                stores[name] = None
-                continue
-            resolved_path = Path(path).resolve(strict=False)
-            stores[name] = str(resolved_path)
-            if resolved_root is not None:
-                try:
-                    resolved_path.relative_to(resolved_root)
-                except ValueError:
-                    outside.append(name)
-
-        return {
-            "workspace_id": resolved_workspace_id or None,
-            "library_root": str(resolved_root) if resolved_root is not None else None,
-            "runtime_data_dir": str(data_dir),
-            "stores": stores,
-            "all_under_library_root": bool(resolved_root is not None and not outside),
-            "outside_library_root": outside,
-            "secrets_in_keychain_only": True,
-        }
-
     cost_ledger: Any | None = None
     # P3 Skill 生态: lazily created cross-workspace SkillRegistry
     # (routes/skills.py); persisted under data_root/skills.
@@ -1904,8 +1837,8 @@ class TrainerRuntime:
     async def run_background_resource_organizer(self) -> None:
         await _resource_organizer.run_background_resource_organizer(self)
 
-    async def organize_pending_resources_once(self) -> int:
-        return await _resource_organizer.organize_pending_resources_once(self)
+    async def organize_pending_resources_once(self, workspace_id: str | None = None) -> int:
+        return await _resource_organizer.organize_pending_resources_once(self, workspace_id)
 
     def bind_organizer_loop(self, loop: asyncio.AbstractEventLoop) -> None:
         _resource_organizer.bind_organizer_loop(self, loop)
@@ -1920,5 +1853,5 @@ class TrainerRuntime:
             self, workspace_id, resource_id
         )
 
-    def request_organizer_sweep(self) -> None:
-        _resource_organizer.request_organizer_sweep(self)
+    def request_organizer_sweep(self, workspace_id: str | None = None) -> None:
+        _resource_organizer.request_organizer_sweep(self, workspace_id)

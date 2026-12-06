@@ -983,23 +983,6 @@ class EvidenceQueueSnapshot(BaseModel):
     total_count: int = 0
 
 
-PlanChangeCandidateStatus = Literal["pending", "acknowledged", "rejected"]
-
-
-class PlanChangeCandidate(BaseModel):
-    id: str = ""
-    workspace_id: str
-    plan_id: str = ""
-    feedback_id: str = ""
-    reason: str
-    diff: dict[str, Any] = Field(default_factory=dict)
-    impact: dict[str, Any] = Field(default_factory=dict)
-    status: PlanChangeCandidateStatus = "pending"
-    created_at: str = Field(default_factory=utc_now_iso)
-    acknowledged_at: str | None = None
-    acknowledgement_note: str = ""
-
-
 class EvidenceAdoptResponse(BaseModel):
     evidence: EvidenceItem
     plan_updated: bool = False
@@ -1143,6 +1126,9 @@ class FlashcardAttempt(BaseModel):
     sort_order: list[int] = Field(default_factory=list, alias="sortOrder")
     answer_mode: str = "text"
     feedback: dict[str, Any] = Field(default_factory=dict)
+    #: The answer passed only because it named the dependency, not because it
+    #: matched this open question's rubric key. Such a pass is not recall.
+    keyword_fallback: bool = False
     recorded_at: str = Field(default_factory=utc_now_iso)
     dependency_key: str = ""
     dependency_layer: str = ""

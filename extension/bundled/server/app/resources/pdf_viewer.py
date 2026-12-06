@@ -423,16 +423,6 @@ def render_pdf_page_png_with_dimensions(
     return png_bytes, float(result.get("width_pt") or 0.0), float(result.get("height_pt") or 0.0)
 
 
-def render_pdf_page_png(target: ResolvedPdfTarget, *, page: int, scale: float = 1.5) -> bytes:
-    """Render one 1-indexed PDF page to crisp PNG bytes."""
-    png_bytes, _width_pt, _height_pt = render_pdf_page_png_with_dimensions(
-        target,
-        page=page,
-        scale=scale,
-    )
-    return png_bytes
-
-
 def extract_pdf_page_text(target: ResolvedPdfTarget, *, page: int) -> dict[str, Any]:
     """Extract ordered text blocks and bounding boxes for one 1-indexed PDF page."""
     result, _binary = _call_viewer_worker(

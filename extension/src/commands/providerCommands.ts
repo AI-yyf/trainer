@@ -60,6 +60,8 @@ import {
   providerHostCopy,
   type ProviderHostCopyKey,
 } from './providerHostCopy';
+import { providerMemoryHostCopy } from './providerMemoryHostCopy';
+import { sidecarStatusMessage } from '../core/sidecarStatusCopy';
 import {
   applyProviderModelCatalog,
   resolveProviderModelTokenState,
@@ -568,40 +570,54 @@ export async function configureProviderCommand(
 ): Promise<CommandExecutionResult<ProviderConfig>> {
   const existing = context.providerStore.getConfig();
   const protocol = normalizeProviderProtocol(existing?.protocol);
+  const language = resolveProviderResponseLanguage(context);
 
-  const name = await prompt('Provider name', existing?.name ?? 'custom-openai-compatible');
+  const name = await prompt(
+    providerMemoryHostCopy(language, 'providerNameTitle'),
+    existing?.name ?? 'custom-openai-compatible',
+  );
   if (!name) {
-    return { ok: false, message: 'Provider configuration cancelled.' };
+    return { ok: false, message: providerMemoryHostCopy(language, 'providerConfigCancelled') };
   }
 
-  const baseUrl = await prompt('Base URL', existing?.baseUrl ?? 'http://localhost:1234/v1');
+  const baseUrl = await prompt(
+    providerMemoryHostCopy(language, 'baseUrlTitle'),
+    existing?.baseUrl ?? 'http://localhost:1234/v1',
+  );
   if (!baseUrl) {
-    return { ok: false, message: 'Provider configuration cancelled.' };
+    return { ok: false, message: providerMemoryHostCopy(language, 'providerConfigCancelled') };
   }
 
   // P0: no silent placeholder. The model must come from the user — picked
   // from the known list or typed as a model ID — never pre-filled.
-  const model = await prompt('Chat model', existing?.model ?? '');
+  const model = await prompt(
+    providerMemoryHostCopy(language, 'chatModelTitle'),
+    existing?.model ?? '',
+  );
   if (!model) {
     return {
       ok: false,
-      message: 'Model is required. Pick one from the known model list or type the model ID.',
+      message: providerMemoryHostCopy(language, 'modelRequired'),
     };
   }
 
-  const capabilities = await promptCapabilities(existing?.capabilities, protocol);
+  const capabilities = await promptCapabilities(
+    existing?.capabilities,
+    providerMemoryHostCopy(language, 'providerCapabilitiesTitle'),
+    protocol,
+  );
   if (!capabilities) {
-    return { ok: false, message: 'Provider configuration cancelled.' };
+    return { ok: false, message: providerMemoryHostCopy(language, 'providerConfigCancelled') };
   }
 
   const apiKey = await prompt(
-    'API key (leave blank to keep current or store none)',
+    providerMemoryHostCopy(language, 'apiKeyPromptTitle'),
     '',
     true,
-    'Paste provider API key',
+    providerMemoryHostCopy(language, 'pasteProviderApiKeyPrompt'),
   );
   if (apiKey === undefined) {
-    return { ok: false, message: 'Provider configuration cancelled.' };
+    return { ok: false, message: providerMemoryHostCopy(language, 'providerConfigCancelled') };
   }
 
   const normalizedBaseUrl = normalizeBaseUrl(baseUrl);
@@ -642,7 +658,8 @@ export async function configureProviderCommand(
   if (!modelPolicy.allowed) {
     return providerModelPolicyFailure(
       modelPolicy,
-      'Trainer did not change the saved connection.',
+      providerMemoryHostCopy(language, 'providerModelPolicySavedConnectionUnchanged'),
+      language ?? 'en-US',
     );
   }
 
@@ -665,10 +682,12 @@ export async function configureProviderCommand(
   );
   await context.workbench.syncState();
 
-  vscode.window.showInformationMessage('Trainer provider configuration saved.');
+  vscode.window.showInformationMessage(
+    providerMemoryHostCopy(language, 'providerConfigSavedToast'),
+  );
   return {
     ok: true,
-    message: 'Provider configuration saved.',
+    message: providerMemoryHostCopy(language, 'providerConfigSaved'),
     data: savedConfig,
   };
 }
@@ -682,9 +701,13 @@ export async function clearProviderCommand(
   }
 
   const decision = await vscode.window.showWarningMessage(
-    `Clear provider configuration for ${existing.name}?`,
+    providerMemoryHostCopy(
+      resolveProviderResponseLanguage(context),
+      'clearProviderConfirm',
+      { name: existing.name },
+    ),
     { modal: true },
-    'Clear',
+    providerMemoryHostCopy(resolveProviderResponseLanguage(context), 'clearProviderConfirmButton'),
   );
   if (!decision) {
     return { ok: false, message: providerHostCopy(resolveProviderResponseLanguage(context), 'clearCancelled') };
@@ -731,6 +754,7 @@ export async function testProviderCommand(
   const draftInput = payload?.draft;
   const draftConfig = draftInput ? buildDraftTestConfig(context, draftInput, savedConfig) : undefined;
   const resolvedConfig = draftInput ? draftConfig : savedConfig;
+  const language = resolveProviderResponseLanguage(context, payload?.responseLanguage);
 
   if (draftInput && !draftConfig) {
     const hasTarget = Boolean(
@@ -739,22 +763,23 @@ export async function testProviderCommand(
     return {
       ok: false,
       message: hasTarget
-        ? 'Select a chat protocol before testing. A gateway connection type is not a protocol, and unknown gateways are not assumed OpenAI-compatible. Your saved connection was not changed.'
-        : 'Add the service root and model before testing this draft. Your saved connection was not changed.',
+        ? providerMemoryHostCopy(language, 'protocolRequiredBeforeTestDraft')
+        : providerMemoryHostCopy(language, 'draftNeedsRootAndModel'),
     };
   }
 
   if (!resolvedConfig) {
-    vscode.window.showWarningMessage('Configure a provider before testing.');
-    return { ok: false, message: 'Provider is not configured.' };
+    vscode.window.showWarningMessage(
+      providerMemoryHostCopy(language, 'configureProviderBeforeTest'),
+    );
+    return { ok: false, message: providerMemoryHostCopy(language, 'providerNotConfigured') };
   }
 
   const requestedProtocol = normalizeProviderProtocol(payload?.protocol ?? resolvedConfig.protocol);
   if (!requestedProtocol) {
     return {
       ok: false,
-      message:
-        'Select a chat protocol before testing. A gateway connection type is not a protocol, and unknown gateways are not assumed OpenAI-compatible.',
+      message: providerMemoryHostCopy(language, 'protocolRequiredBeforeTest'),
     };
   }
   const testConfig: ProviderConfig = {
@@ -768,16 +793,16 @@ export async function testProviderCommand(
     return providerModelPolicyFailure(
       modelPolicy,
       draftInput
-        ? 'Your saved connection was not changed.'
-        : 'Trainer did not run the connection check.',
+        ? providerMemoryHostCopy(language, 'providerModelPolicyYourConnectionUnchanged')
+        : providerMemoryHostCopy(language, 'providerModelPolicyNoConnectionCheck'),
+      language ?? 'en-US',
     );
   }
   const apiKey = draftInput
     ? await resolveDraftTestApiKey(context, draftInput, testConfig, savedConfig)
     : await resolveProviderApiKey(context, testConfig);
   if (draftInput && !apiKey && !isLocalDraftService(draftInput.baseUrl ?? testConfig.baseUrl)) {
-    const message =
-      'Add an API key for this draft before testing it. Trainer did not reuse the saved key for a different connection.';
+    const message = providerMemoryHostCopy(language, 'draftApiKeyRequired');
     vscode.window.showWarningMessage(message);
     return { ok: false, message };
   }
@@ -786,8 +811,8 @@ export async function testProviderCommand(
     return {
       ok: false,
       message: draftInput
-        ? 'Trust this workspace before testing the draft. Your saved connection was not changed.'
-        : 'Workspace trust is required to test the provider.',
+        ? providerMemoryHostCopy(language, 'trustRequiredTestProviderDraft')
+        : providerMemoryHostCopy(language, 'trustRequiredTestProvider'),
     };
   }
 
@@ -795,7 +820,7 @@ export async function testProviderCommand(
   if (status.lifecycle !== 'ready' || !status.port) {
     return {
       ok: false,
-      message: status.detail ?? 'Sidecar is unavailable; provider test skipped.',
+      message: sidecarStatusMessage(status, language ?? 'en-US') ?? providerMemoryHostCopy(language, 'sidecarUnavailableProviderTest'),
     };
   }
 
@@ -831,7 +856,7 @@ export async function testProviderCommand(
       return {
         ok: false,
         cancelled: true,
-        message: 'Provider connection test cancelled. Your saved settings were not changed.',
+        message: providerMemoryHostCopy(language, 'providerTestCancelled'),
       };
     }
     response = {
@@ -841,7 +866,7 @@ export async function testProviderCommand(
       success: false,
       status: 'sidecar_unavailable',
       provider_name: testConfig.name,
-      detail: 'Trainer could not finish the connection check. Your saved settings are unchanged; try again in a moment.',
+      detail: providerMemoryHostCopy(language, 'providerCheckInterruptedDetail'),
       error_category: 'sidecar_unavailable',
       retryable: true,
     };
@@ -858,7 +883,7 @@ export async function testProviderCommand(
   // Fail-closed: never toast/persist raw key-shaped strings from provider detail.
   const message = sanitizeErrorSurfaceText(
     draftInput
-      ? `${baseMessage} Your saved connection was not changed.`
+      ? `${baseMessage} ${providerMemoryHostCopy(responseLanguage, 'providerTestSavedConnectionUnchanged')}`
       : baseMessage,
   );
   const ok = Boolean(response.ok);
@@ -1035,7 +1060,10 @@ async function staleProviderProfileModelLookupResult(
   };
   return {
     ok: true,
-    message: 'The connection changed while models were refreshing, so Trainer kept your newer choice.',
+    message: providerMemoryHostCopy(
+      resolveProviderResponseLanguage(context),
+      'connectionChangedWhileRefreshing',
+    ),
     data: currentConfig ? currentConfigWithoutApiKey : fallback,
   };
 }
@@ -1281,14 +1309,27 @@ async function activateProviderProfile(
       return {
         result: providerModelPolicyFailure(
           switchPreparation.targetModelPolicy,
-          'Trainer kept the current connection active.',
+          providerMemoryHostCopy(
+            resolveProviderResponseLanguage(context),
+            'providerModelPolicyKeptConnectionActive',
+          ),
+          resolveProviderResponseLanguage(context) ?? 'en-US',
         ),
       };
     }
 
     const switched = await switchActiveProfileCompat(context, profileId, reason);
     if (!switched) {
-      return { result: { ok: false, message: `Profile '${profileId}' could not be activated.` } };
+      return {
+        result: {
+          ok: false,
+          message: providerMemoryHostCopy(
+            resolveProviderResponseLanguage(context),
+            'profileActivateFailed',
+            { name: profileId },
+          ),
+        },
+      };
     }
 
     const activeProfileId = currentActiveProfileId(context);
@@ -1300,7 +1341,10 @@ async function activateProviderProfile(
       return {
         result: {
           ok: true,
-          message: 'The connection changed while Trainer was switching, so Trainer kept your newer choice.',
+          message: providerMemoryHostCopy(
+            resolveProviderResponseLanguage(context),
+            'connectionChangedWhileSwitching',
+          ),
         },
       };
     }
@@ -1330,8 +1374,15 @@ async function activateProviderProfile(
       result: providerModelPolicyFailure(
         activeModelPolicy,
         recovery === 'restored'
-          ? 'Trainer restored your previous connection. Choose another model before switching this connection.'
-          : 'Trainer could not finish the switch. Choose another model before using this connection.',
+          ? providerMemoryHostCopy(
+              resolveProviderResponseLanguage(context),
+              'providerModelPolicyRestoredPreviousConnection',
+            )
+          : providerMemoryHostCopy(
+              resolveProviderResponseLanguage(context),
+              'providerModelPolicySwitchIncomplete',
+            ),
+        resolveProviderResponseLanguage(context) ?? 'en-US',
       ),
     };
   });
@@ -1343,26 +1394,39 @@ export async function diagnoseProviderCommand(
   const checkGeneration = beginProviderCheck(context);
   const config = await resolveProviderConfig(context);
   if (!config) {
-    return { ok: false, message: 'Provider is not configured.' };
+    return { ok: false, message: providerMemoryHostCopy(resolveProviderResponseLanguage(context), 'providerNotConfigured') };
   }
 
   const modelPolicy = evaluateProviderModelPolicy(config.model, config);
   if (!modelPolicy.allowed) {
     return providerModelPolicyFailure(
       modelPolicy,
-      'Trainer did not run diagnostics for this connection.',
+      providerMemoryHostCopy(
+        resolveProviderResponseLanguage(context),
+        'providerModelPolicyNoDiagnostics',
+      ),
+      resolveProviderResponseLanguage(context) ?? 'en-US',
     );
   }
 
   if (!(await context.trustGuard.ensureTrusted('diagnose the provider'))) {
-    return { ok: false, message: 'Workspace trust is required to diagnose the provider.' };
+    return {
+      ok: false,
+      message: providerMemoryHostCopy(
+        resolveProviderResponseLanguage(context),
+        'trustRequiredDiagnoseProvider',
+      ),
+    };
   }
 
   const status = await context.sidecarManager.ensureRunning();
   if (status.lifecycle !== 'ready' || !status.port) {
     return {
       ok: false,
-      message: status.detail ?? 'Sidecar is unavailable; provider diagnostics skipped.',
+      message: sidecarStatusMessage(status, resolveProviderResponseLanguage(context) ?? 'en-US') ?? providerMemoryHostCopy(
+        resolveProviderResponseLanguage(context),
+        'sidecarUnavailableProviderDiagnostics',
+      ),
     };
   }
 
@@ -1414,7 +1478,10 @@ export async function diagnoseProviderCommand(
     ok: Boolean(response.ok ?? true),
     // Fail-closed: diagnose message must not carry key-shaped detail to toast/UI.
     message: sanitizeErrorSurfaceText(
-      String(response.detail ?? 'Provider diagnostics complete.'),
+      String(response.detail ?? providerMemoryHostCopy(
+        resolveProviderResponseLanguage(context),
+        'providerDiagnosticsComplete',
+      )),
     ),
     data: response,
   };
@@ -1426,7 +1493,13 @@ export async function switchProviderProfileCommand(
 ): Promise<CommandExecutionResult> {
   const profileId = payload?.profileId?.trim();
   if (!profileId) {
-    return { ok: false, message: 'profileId is required.' };
+    return {
+      ok: false,
+      message: providerMemoryHostCopy(
+        resolveProviderResponseLanguage(context),
+        'profileIdRequired',
+      ),
+    };
   }
 
   const reason = payload?.reason?.trim() || 'manual_switch';
@@ -1556,7 +1629,11 @@ export async function switchProviderProfileCommand(
     ok: true,
     message:
       modelLookupMessage ??
-      `Switched to profile '${profileId}'.`,
+      providerMemoryHostCopy(
+        resolveProviderResponseLanguage(context),
+        'switchedToProfile',
+        { name: profileId },
+      ),
     data: finalConfig,
   };
 }
@@ -1573,8 +1650,10 @@ export async function createProviderProfileFromDraftCommand(
   if (!protocol) {
     return {
       ok: false,
-      message:
-        'Select a chat protocol before saving. A gateway connection type is not a protocol, and unknown gateways are not assumed OpenAI-compatible.',
+      message: providerMemoryHostCopy(
+        resolveProviderResponseLanguage(context),
+        'protocolRequiredBeforeSave',
+      ),
     };
   }
   const name = resolveProviderName(input.name, existing?.name);
@@ -1583,7 +1662,10 @@ export async function createProviderProfileFromDraftCommand(
   if (!baseUrl || !model) {
     return {
       ok: false,
-      message: 'Base URL and model are required before saving a profile.',
+      message: providerMemoryHostCopy(
+        resolveProviderResponseLanguage(context),
+        'baseUrlAndModelRequiredForProfile',
+      ),
     };
   }
   const sameConnection =
@@ -1597,7 +1679,11 @@ export async function createProviderProfileFromDraftCommand(
   if (!modelPolicy.allowed) {
     return providerModelPolicyFailure(
       modelPolicy,
-      'Trainer did not create or switch to a new connection.',
+      providerMemoryHostCopy(
+        resolveProviderResponseLanguage(context),
+        'providerModelPolicyNoNewConnection',
+      ),
+      resolveProviderResponseLanguage(context) ?? 'en-US',
     );
   }
   const fallbackApiKey =
@@ -1719,7 +1805,13 @@ export async function createProviderProfileFromDraftCommand(
     input.reason?.trim() || 'manual_create_from_draft',
   );
   if (!createdConfig) {
-    return { ok: false, message: 'Trainer could not save the current draft as a provider profile.' };
+    return {
+      ok: false,
+      message: providerMemoryHostCopy(
+        resolveProviderResponseLanguage(context),
+        'draftSaveAsProfileFailed',
+      ),
+    };
   }
 
   const hasApiKey = Boolean((await Promise.resolve(store.getApiKey?.()))?.trim());
@@ -1750,7 +1842,11 @@ export async function createProviderProfileFromDraftCommand(
 
   return {
     ok: true,
-    message: `Saved provider draft as profile '${createdConfig.profileLabel ?? createdConfig.name}'.`,
+    message: providerMemoryHostCopy(
+      resolveProviderResponseLanguage(context),
+      'draftSavedAsProfile',
+      { name: createdConfig.profileLabel ?? createdConfig.name },
+    ),
     data: createdConfig,
   };
 }
@@ -1759,10 +1855,11 @@ export async function createProviderProfileFromTemplateCommand(
   context: CommandContext,
   payload?: { templateIndex?: number; templateLabel?: string; skipPicker?: boolean; apiKey?: string },
 ): Promise<CommandExecutionResult> {
+  const language = resolveProviderResponseLanguage(context);
   const templateItems = PROVIDER_PROFILE_TEMPLATES.map((template, templateIndex) => ({
     label: template.label,
-    description: 'Add an API key now or later',
-    detail: 'You can change the model later in Settings.',
+    description: providerMemoryHostCopy(language, 'providerTemplateDescription'),
+    detail: providerMemoryHostCopy(language, 'providerTemplateDetail'),
     templateIndex,
   }));
 
@@ -1776,8 +1873,8 @@ export async function createProviderProfileFromTemplateCommand(
     directTemplate && payload?.skipPicker
        ? directTemplate
        : await vscode.window.showQuickPick(templateItems, {
-          title: 'Choose a provider template',
-          placeHolder: 'Choose how you want to connect',
+          title: providerMemoryHostCopy(language, 'chooseProviderTemplateTitle'),
+          placeHolder: providerMemoryHostCopy(language, 'chooseProviderTemplatePlaceholder'),
           canPickMany: false,
           ignoreFocusOut: true,
         });
@@ -1791,8 +1888,8 @@ export async function createProviderProfileFromTemplateCommand(
     (useWebviewKeyEntry
       ? ''
       : await vscode.window.showInputBox({
-          title: `Add API key for ${picked.label}`,
-          prompt: 'Paste the API key now, or leave this empty and add it later in Settings.',
+          title: providerMemoryHostCopy(language, 'addApiKeyForTemplateTitle', { name: picked.label }),
+          prompt: providerMemoryHostCopy(language, 'pasteApiKeyPrompt'),
           password: true,
           ignoreFocusOut: true,
         }));
@@ -1810,13 +1907,16 @@ export async function createProviderProfileFromTemplateCommand(
     (await store.createProfileFromTemplate?.(picked.templateIndex, apiKey)) ??
     (await store.createFromTemplate?.(picked.templateIndex, apiKey));
   if (!createdProfile) {
-    return { ok: false, message: 'Trainer could not create a provider profile from that template.' };
+    return {
+      ok: false,
+      message: providerMemoryHostCopy(language, 'templateProfileCreateFailed'),
+    };
   }
 
   const profileId = resolveProfileIdentifier(createdProfile) ?? `template-${picked.templateIndex}`;
   const switched = await switchActiveProfileCompat(context, profileId, 'template_create');
   if (!switched) {
-    return { ok: false, message: 'Trainer created the template, but could not activate it.' };
+    return { ok: false, message: providerMemoryHostCopy(language, 'templateActivateFailed') };
   }
 
   const activeConfig = await resolveProviderConfig(context);
@@ -1851,7 +1951,11 @@ export async function createProviderProfileFromTemplateCommand(
 
   return {
     ok: true,
-    message: `Created provider profile from template '${picked.label}'.`,
+    message: providerMemoryHostCopy(
+      resolveProviderResponseLanguage(context),
+      'createdProfileFromTemplate',
+      { name: picked.label },
+    ),
     data: syncConfig,
     ui: !apiKey?.trim() && directTemplate && payload?.skipPicker
       ? { focusProviderApiKey: true }
@@ -1867,6 +1971,7 @@ export async function createProviderProfileFromTemplateCommand(
 export async function startProviderTrialCommand(
   context: CommandContext,
 ): Promise<CommandExecutionResult> {
+  const language = resolveProviderResponseLanguage(context);
   let trialBaseUrl: string;
   let trialApiKey: string;
   try {
@@ -1876,9 +1981,9 @@ export async function startProviderTrialCommand(
   } catch (error) {
     return {
       ok: false,
-      message: `Trainer could not start the local practice service: ${
-        error instanceof Error ? error.message : String(error)
-      }`,
+      message: providerMemoryHostCopy(language, 'localPracticeStartFailed', {
+        error: error instanceof Error ? error.message : String(error),
+      }),
     };
   }
 
@@ -1904,7 +2009,7 @@ export async function startProviderTrialCommand(
     TRIAL_PROVIDER_TEMPLATE_INDEX,
     trialApiKey,
     {
-      label: 'Trainer Practice (Local)',
+      label: providerMemoryHostCopy(language, 'practiceProfileLabel'),
       baseUrl: trialBaseUrl,
       model: TRIAL_PROVIDER_MODEL_ID,
       catalogSource: 'manual',
@@ -1917,13 +2022,19 @@ export async function startProviderTrialCommand(
     },
   );
   if (!createdProfile) {
-    return { ok: false, message: 'Trainer could not create the local practice profile.' };
+    return {
+      ok: false,
+      message: providerMemoryHostCopy(language, 'localPracticeProfileFailed'),
+    };
   }
 
   const profileId = resolveProfileIdentifier(createdProfile) ?? 'trainer-practice-local';
   const switched = await switchActiveProfileCompat(context, profileId, 'zero_config_trial');
   if (!switched) {
-    return { ok: false, message: 'Trainer created the practice profile, but could not activate it.' };
+    return {
+      ok: false,
+      message: providerMemoryHostCopy(language, 'localPracticeActivateFailed'),
+    };
   }
 
   const activeConfig = await resolveProviderConfig(context);
@@ -1951,8 +2062,11 @@ export async function startProviderTrialCommand(
   return {
     ok: verification.ok,
     message: verification.ok
-      ? `Practice mode is ready at ${trialBaseUrl}. The key stays on this machine; add your own key in Settings any time.`
-      : `Practice mode started at ${trialBaseUrl}, but the connection test did not pass: ${verification.message}`,
+      ? providerMemoryHostCopy(language, 'practiceModeReady', { url: trialBaseUrl })
+      : providerMemoryHostCopy(language, 'practiceModeTestFailed', {
+        url: trialBaseUrl,
+        error: String(verification.message),
+      }),
     data: { profileId, trialBaseUrl, verification: verification.data },
   };
 }
@@ -1973,7 +2087,8 @@ async function prompt(
 }
 
 async function promptCapabilities(
-  existing?: CapabilityFlags,
+  existing: CapabilityFlags | undefined,
+  title: string,
   _protocol: string = DEFAULT_PROVIDER_PROTOCOL,
 ): Promise<CapabilityFlags | undefined> {
   // Fail-closed: do not seed protocol-default chips as ready. Only pre-pick
@@ -1995,7 +2110,7 @@ async function promptCapabilities(
   }));
 
   const picked = await vscode.window.showQuickPick(items, {
-    title: 'Provider capabilities',
+    title,
     canPickMany: true,
     ignoreFocusOut: true,
   });

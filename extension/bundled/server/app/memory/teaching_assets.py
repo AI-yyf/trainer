@@ -104,6 +104,20 @@ def _normalize_source_freshness(value: object) -> Literal["fresh", "stale", "unk
     return "unknown"
 
 
+def _asset_recall_signature(asset: TeachingKnowledgeAsset) -> str:
+    """Dedupe recall per ``(source_key, kind)``, not per source.
+
+    One digested resource yields a concept card, an exercise set, a code example,
+    and a common pitfall under the same ``source_key``. Dedupe by source alone let
+    only the highest-ranked kind reach the prompt and silently dropped the other
+    three.
+    """
+    source_key = asset.source_key.strip().lower()
+    if source_key:
+        return f"{source_key}::{str(asset.kind or '').strip().lower()}"
+    return asset.id.strip().lower()
+
+
 class TeachingAssetCatalog:
     """Hosts the teaching-asset catalog, creation, ranking, and effectiveness methods."""
 
@@ -531,11 +545,11 @@ class TeachingAssetCatalog:
                 focus_tokens=focus_tokens,
             ):
                 continue
-            source_key = asset.source_key.strip().lower()
-            if source_key and source_key in seen_source_keys:
+            signature = _asset_recall_signature(asset)
+            if signature and signature in seen_source_keys:
                 continue
-            if source_key:
-                seen_source_keys.add(source_key)
+            if signature:
+                seen_source_keys.add(signature)
             selected.append(asset)
             if len(selected) >= limit:
                 break
@@ -574,7 +588,7 @@ class TeachingAssetCatalog:
                 focus_tokens=focus_tokens,
             ):
                 continue
-            signature = asset.source_key.strip().lower() or asset.id.strip().lower()
+            signature = _asset_recall_signature(asset)
             if signature and signature in seen_source_keys:
                 continue
             lesson = self._recalled_memory_lesson(asset)

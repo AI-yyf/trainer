@@ -38,6 +38,7 @@ import type {
 } from '../../../shared/src/remoteProtocol';
 import type { RemoteWorkspaceType } from '../../../shared/src/remoteWorkspace';
 import type { WorkspaceUriInput } from './remoteUri';
+import { hostCommandCopy, resolveHostCommandLanguage } from '../commands/hostCommandCopy';
 
 export type WorkspaceLocation = {
   uri: vscode.Uri;
@@ -196,14 +197,16 @@ export abstract class WorkspaceProtocolGatewayBase implements WorkspaceProtocolG
 
   async verifyDto(capability: WorkspaceGatewayCapability): Promise<WorkspaceGatewayVerificationResult> {
     const enabled = this.protocolCapabilities[capability];
+    const kind = this.protocolCapabilities.kind;
+    const language = resolveHostCommandLanguage();
     return {
       ok: enabled,
       capability,
-      kind: this.protocolCapabilities.kind,
+      kind,
       checkedAt: new Date().toISOString(),
       detail: enabled
-        ? `${capability} is available on the ${this.protocolCapabilities.kind} workspace gateway.`
-        : `${capability} is not available on the ${this.protocolCapabilities.kind} workspace gateway.`,
+        ? hostCommandCopy(language, 'workspaceGatewayCapabilityAvailable', { capability, kind })
+        : hostCommandCopy(language, 'workspaceGatewayCapabilityUnavailable', { capability, kind }),
       ...(enabled ? {} : { errorCode: 'capability_unavailable' }),
     };
   }

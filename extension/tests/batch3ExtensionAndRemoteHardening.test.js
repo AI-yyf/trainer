@@ -188,6 +188,8 @@ test('Batch 3 #1: remote companion blocks arbitrary executable paths, Node/Pytho
         },
       },
       workspace: {
+        // The companion refuses to start a process in an untrusted workspace.
+        isTrusted: true,
         workspaceFolders: [{ uri: makeUri(workspaceRoot) }],
         fs: { readFile: (u) => fs.promises.readFile(u.fsPath) },
         findFiles: async () => [],
@@ -306,7 +308,10 @@ test('Batch 3 #1: remote companion blocks arbitrary executable paths, Node/Pytho
   assert.equal(started.ok, true, started.error?.detail);
   const sessionId = started.verification_session.session_id;
   let status;
-  for (let i = 0; i < 60; i += 1) {
+  // The verification runs as a child process. Under a loaded test run it can
+  // take a few seconds to spawn and finish, so the poll budget has to cover
+  // the wait, not just the work.
+  for (let i = 0; i < 240; i += 1) {
     const polled = await request({
       operation: 'verify_status',
       session_id: sessionId,
@@ -317,7 +322,7 @@ test('Batch 3 #1: remote companion blocks arbitrary executable paths, Node/Pytho
     if (status.state !== 'running') {
       break;
     }
-    await new Promise((r) => setTimeout(r, 25));
+    await new Promise((r) => setTimeout(r, 50));
   }
   assert.equal(status.state, 'completed');
   assert.equal(status.result, 'passed');

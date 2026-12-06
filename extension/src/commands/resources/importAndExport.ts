@@ -2,12 +2,13 @@ import * as vscode from "vscode";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import type { CommandContext } from "../../core/commandContext";
-import type { CommandExecutionResult } from "../../core/types";
+import type { CommandExecutionResult, MarkdownOnlyMigrationSummary } from "../../core/types";
 import { mergeMemorySummarySnapshot, mergeResourceRecords } from "../../core/workbenchData";
 import { getRuntimeWorkspaceId, withWorkspaceQuery } from "../workspaceContext";
 import { basenameFs, looksLikeWindowsAbsolutePath } from "../../core/workspaceRoots";
 import type { ComposerLanguage } from "../../../../shared/src/types";
 import { hostCommandCopy } from "../hostCommandCopy";
+import { sidecarStatusMessage } from "../../core/sidecarStatusCopy";
 import { MAX_RESOURCE_UPLOADS, type ResourceSourceMode, RESOURCE_FILTER_EXTENSIONS, SUPPORTED_RESOURCE_EXTENSIONS, RESOURCE_UPLOAD_KINDS, type ResourceUploadKind, type ResourceUploadBatchResult, type ResourceRecordObserver, type InlineResourceUpload, resourceMutationAdmissionBlock, resourceResponseLanguage, typedResourcePathFallback, workspaceImportCopy, normalizeRequestedTargetFolder, RESOURCE_CAPTURE_TIMEOUT_MS, RESOURCE_INDEX_TIMEOUT_MS, libraryCopy, libraryFailure, errorSidecarDetail, refreshResourceLearningState, indexUploadedResources, formatFileCount, formatResourceCount, asRecord, asString, asNumber, asBoolean } from "./shared";
 
 export async function uploadResourceCommand(
@@ -110,7 +111,7 @@ export async function uploadResourceCommand(
 
   const status = await context.sidecarManager.ensureRunning();
   if (status.lifecycle !== 'ready' || !status.port) {
-    return { ok: false, message: status.detail ?? hostCommandCopy(lang, 'sidecarUnavailable') };
+    return { ok: false, message: sidecarStatusMessage(status, lang) ?? hostCommandCopy(lang, 'sidecarUnavailable') };
   }
 
   const uploads: unknown[] = [];
@@ -548,7 +549,7 @@ export async function captureResourceCommand(
 
   const status = await context.sidecarManager.ensureRunning();
   if (status.lifecycle !== 'ready' || !status.port) {
-    return libraryFailure('captureFetchFailed', lang, status.detail ?? hostCommandCopy(lang, 'sidecarUnavailable'));
+    return libraryFailure('captureFetchFailed', lang, sidecarStatusMessage(status, lang) ?? hostCommandCopy(lang, 'sidecarUnavailable'));
   }
   if ((request.workspace_id && request.workspace_id !== workspaceId) || workspaceId !== getRuntimeWorkspaceId(context)) {
     return { ok: false, message: hostCommandCopy(lang, 'projectChangedResubmitCapture') };
@@ -707,23 +708,6 @@ export async function exportResourceCommand(
     return libraryFailure('exportSaveFailed', language, error instanceof Error ? error.message : String(error));
   }
   return { ok: true, message: libraryCopy('exportSucceeded', language, sanitize(filename)), data: { path: target.fsPath } };
-}
-
-/** One Markdown-only library migration step: preview first, then one confirmation. */
-interface MarkdownOnlyMigrationSummary {
-  status: 'preview' | 'confirmation_required' | 'complete' | 'partial';
-  workspace_id?: string;
-  dry_run?: boolean;
-  resources?: number;
-  originals_to_delete?: number;
-  records_to_mark?: number;
-  convertible?: number;
-  /** Originals kept because no canonical Markdown stands behind them. */
-  originals_kept?: number;
-  kept_originals?: string[];
-  manifest?: Array<Record<string, unknown>>;
-  manifest_path?: string;
-  failures?: Array<Record<string, unknown>>;
 }
 
 /**

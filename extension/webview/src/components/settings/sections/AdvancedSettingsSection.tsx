@@ -5,11 +5,57 @@ import {
 } from "../SettingsControls";
 
 import { CollapseSection } from "../../common/CollapseSection";
+import type { ComposerLanguage } from "../../../lib/types";
 import { settingsText } from "../settingsText";
 import type { CoachSettingsSheetController } from "../useCoachSettingsSheetController";
 
 interface AdvancedSettingsSectionProps {
   controller: CoachSettingsSheetController;
+}
+
+/**
+ * The daily-activity grid.
+ *
+ * It used to be one `role="img"` with a label: assistive technology was told
+ * "Daily activity" and then given nothing at all, because the image role hid
+ * every cell. Each cell now says its own date and whether that day had
+ * activity, and an active day carries an edge as well as a fill so forced
+ * colours cannot flatten the two states into one.
+ *
+ * The cell itself is painted by the stylesheet (`.settings-usage-activity__day`
+ * in styles/sections/settings-section.css): the size and the corner come from
+ * tokens, and the edge that forced colours keep lives there too, next to the
+ * rule that restores it in styles/sections/forced-colors.css.
+ */
+export function UsageActivityGrid({
+  language,
+  days,
+}: {
+  language: ComposerLanguage;
+  days: ReadonlyArray<{ date: string; any_activity: boolean }>;
+}) {
+  return (
+    <div
+      data-usage-insights-daily="true"
+      role="group"
+      aria-label={settingsText(language, "每日活跃", "Daily activity")}
+    >
+      {days.map((day) => (
+        <span
+          key={day.date}
+          title={day.date}
+          className="settings-usage-activity__day"
+          data-usage-activity={day.any_activity ? "active" : "idle"}
+        >
+          <span className="sr-only">
+            {`${day.date}: ${day.any_activity
+              ? settingsText(language, "有活动", "Active")
+              : settingsText(language, "无活动", "No activity")}`}
+          </span>
+        </span>
+      ))}
+    </div>
+  );
 }
 
 export function AdvancedSettingsSection({ controller }: AdvancedSettingsSectionProps) {
@@ -87,6 +133,7 @@ export function AdvancedSettingsSection({ controller }: AdvancedSettingsSectionP
                     <span className="eyebrow">{settingsText(language, "统计区间", "Window")}</span>
                     <ChoiceList
                       active={String(usageWindowDays)}
+                      label={settingsText(language, "统计区间", "Window")}
                       items={[
                         { label: settingsText(language, "近 7 天", "Last 7 days"), value: "7" },
                         { label: settingsText(language, "近 30 天", "Last 30 days"), value: "30" },
@@ -103,7 +150,7 @@ export function AdvancedSettingsSection({ controller }: AdvancedSettingsSectionP
                   <p className="settings-sheet__note settings-sheet__note--compact">{settingsText(language, "这个区间还没有任何记录。", "No activity recorded in this window yet.")}</p>
                 ) : usageInsights ? (
                   <>
-                    <div className="settings-sheet__simple-list" data-usage-insights-totals="true">
+                    <div className="settings-sheet__simple-list" role="list" data-usage-insights-totals="true">
                       <SimpleInfoRow label={settingsText(language, "卡片", "Cards")} value={String(usageInsights.totals.cards ?? 0)} />
                       <SimpleInfoRow label={settingsText(language, "计划", "Plans")} value={String(usageInsights.totals.plans ?? 0)} />
                       <SimpleInfoRow label={settingsText(language, "证据", "Evidence")} value={String(usageInsights.totals.evidence ?? 0)} />
@@ -115,24 +162,7 @@ export function AdvancedSettingsSection({ controller }: AdvancedSettingsSectionP
                       <SimpleInfoRow label={settingsText(language, "连续活跃", "Day streak")} value={String(usageInsights.streak_days)} />
                     </div>
                     <span className="eyebrow">{settingsText(language, "每日活跃", "Daily activity")}</span>
-                    <div data-usage-insights-daily="true" role="img" aria-label={settingsText(language, "每日活跃", "Daily activity")}>
-                      {usageInsights.daily.map((day) => (
-                        <span
-                          key={day.date}
-                          title={day.date}
-                          style={{
-                            display: "inline-block",
-                            width: 8,
-                            height: 8,
-                            borderRadius: 2,
-                            marginRight: 2,
-                            background: day.any_activity
-                              ? "var(--accent)"
-                              : "var(--line, transparent)",
-                          }}
-                        />
-                      ))}
-                    </div>
+                    <UsageActivityGrid language={language} days={usageInsights.daily} />
                   </>
                 ) : null}
                 <button
@@ -161,6 +191,7 @@ export function AdvancedSettingsSection({ controller }: AdvancedSettingsSectionP
                     <span className="eyebrow">{copy.followCurrentFile}</span>
                     <ChoiceList
                       active={followCurrentFile ? "on" : "off"}
+                      label={copy.followCurrentFile}
                       items={[
                         { label: copy.on, value: "on" },
                         { label: copy.off, value: "off" },
@@ -174,6 +205,7 @@ export function AdvancedSettingsSection({ controller }: AdvancedSettingsSectionP
                     <span className="eyebrow">{copy.contextMode}</span>
                     <ChoiceList
                       active={contextDetail}
+                      label={copy.contextMode}
                       items={[
                         { label: copy.focused, value: "focused" },
                         { label: copy.balancedContext, value: "balanced" },

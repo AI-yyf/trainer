@@ -6,6 +6,8 @@ import type { SidecarHttpClient } from '../core/httpClient';
 import type { SidecarProcessManager } from '../core/sidecarProcessManager';
 import type { TrainerHostState } from '../core/types';
 import { getRuntimeWorkspaceContext } from '../commands/workspaceContext';
+import { resolveHostCommandLanguage } from '../commands/hostCommandCopy';
+import { sidecarStatusMessage } from '../core/sidecarStatusCopy';
 import type { RemoteVerificationArtifact } from '../../../shared/src/remoteProtocol';
 
 /** Sidecar endpoint that records a trusted host-side training verification. */
@@ -202,7 +204,7 @@ async function postTrainingVerificationAttestation(
   const status = await runtime.sidecarManager.ensureRunning();
   if (status.lifecycle !== 'ready' || !status.port) {
     throw new AttestationNotArrivedError(
-      status.detail ?? 'Sidecar is unavailable; training attestation not sent.',
+      sidecarStatusMessage(status, resolveHostCommandLanguage(runtime)) ?? 'Sidecar is unavailable; training attestation not sent.',
     );
   }
   // ensureRunning can finish after the learner changes scope or selects another card.

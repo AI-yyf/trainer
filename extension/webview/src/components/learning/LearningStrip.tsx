@@ -43,13 +43,20 @@ export function LearningStrip({ language, goalTitle, currentStep, goalText, dueC
     step ? { key: "step", value: step } : undefined,
     dueCount > 0 ? { key: "due", value: copy.due.replace("{n}", String(dueCount)) } : undefined,
   ].filter((item): item is { key: string; value: string } => Boolean(item));
+  // The whole line is one control, and the line is the state readout: goal,
+  // step and due count. An `aria-label` of "open the overview" alone hid all
+  // three from assistive technology and dropped the visible word "Learning",
+  // so a voice-control user saying "click Learning" could not hit it
+  // (WCAG 2.5.3). The name therefore carries the visible label and the
+  // values; `copy.open` stays available as the tooltip and the description.
+  const values = items.map((item) => item.value);
   return (
     <button
       type="button"
       className="learning-strip"
       data-learning-strip="true"
-      aria-label={copy.open}
-      title={items.map((item) => item.value).join(" · ")}
+      aria-label={`${copy.learning} · ${values.join(" · ")}`}
+      title={copy.open}
       onClick={onOpen}
     >
       <span className="learning-strip__icon" aria-hidden="true"><LearningNavIcon size={14} /></span>

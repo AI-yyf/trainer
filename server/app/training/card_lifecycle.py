@@ -50,6 +50,7 @@ from ..core.workspace_scope_runtime import (
 from ..core.workspace_snapshot_overlay import live_memory_snapshot_overlay
 from .assistance import is_independent_mastery_eligible
 from .evidence import build_evidence_queue_snapshot
+from .handoff import TrainingPhase
 from .plan_revision import save_plan_advancing_revision
 
 logger = logging.getLogger(__name__)
@@ -67,7 +68,7 @@ _DEPENDENCY_KEY_ALIASES = {
     "depends": "fastapi",
     "fastapi depends": "fastapi",
 }
-_LEARNING_PHASE_ORDER = {"learn": 0, "try": 1, "verify": 2, "reflect": 3, "return": 4}
+_LEARNING_PHASE_ORDER = {phase.value: index for index, phase in enumerate(TrainingPhase)}
 _CARD_PRIORITY = {
     "needs_primer": 0,
     "active": 1,
@@ -244,7 +245,20 @@ class CardLifecycleCoordinator:
         card: TrainingCardCandidateSnapshot,
         phase: str,
     ) -> TrainingCardCandidateSnapshot:
-        next_phase = self._normalize_learning_phase(phase)
+        requested = str(phase or "").strip().lower()
+        if requested not in _LEARNING_PHASE_ORDER:
+            # An unknown phase must never reset a card that already advanced. Normalizing
+            # it to "learn" would turn a renamed or newly added phase into a silent
+            # regression on every card that reached it. Callers pass `TrainingPhase.value`,
+            # so this only fires for a persisted value the enum no longer knows.
+            logger.warning(
+                "Ignoring unknown learning phase %r for card %s; keeping %r.",
+                phase,
+                card.card_id,
+                card.learning_phase,
+            )
+            return card
+        next_phase = requested
         if card.learning_phase == next_phase:
             return card
         updated = card.model_copy(

@@ -13,8 +13,10 @@ import { CheckMarkIcon, EditRenameIcon, FolderIcon, LinkIcon, PageIcon, PlusIcon
 import { ResourceCaptureDialog } from "./ResourceCaptureDialog";
 import { compactResourceSearchPlaceholder, resourceImportPdfLabel, resourceLibraryText as localize, resourceRowOpenMarkdownNotesLabel, resourceRowOpenPdfReaderLabel, resourceRowOpenPreviewLabel, resourceRowOpenSourceLabel } from "../../lib/i18n/segments/resourcesInlineText";
 import { deletedResourceId, ResourcesTrashPanel } from "./ResourcesTrashPanel";
-import { type ResourcesWorkbenchViewProps, type ResourceOrganizeInput, type ResourceMutationOutcome, RESOURCE_SEARCH_SCOPE_LABELS, resourceReadOnlyNotice, localizeCount, localizeValue, localizeTemplate, thrownReasonText, readPersistedExpandedCollectionIds, normalizeSearchText, sourceChain, resourceCanStartTraining, type ResourceMutationKind, type ResourceMutationResult, type ResourceSearchRequestState, collectionLabel, buildResourceTree, findTreeNodeByFolderPath, filterResourceTree, findResourceAncestorCollectionIds, firstResourceAncestorCollectionIds, collectionIds, visibleTreeItemIds, formatLibraryResourceTitle, isPdfLibraryResource, resourceCurrentFolderPath, orientationStateLabel } from "./resourceWorkbenchHelpers";
+import { type ResourcesWorkbenchViewProps, type ResourceOrganizeInput, type ResourceMutationOutcome, RESOURCE_SEARCH_SCOPE_LABELS, resourceReadOnlyNotice, localizeCount, localizeValue, localizeTemplate, thrownReasonText, readPersistedExpandedCollectionIds, normalizeSearchText, sourceChain, resourceCanStartTraining, type ResourceMutationKind, type ResourceMutationResult, type ResourceSearchRequestState, collectionLabel, buildResourceTree, findTreeNodeByFolderPath, filterResourceTree, findResourceAncestorCollectionIds, firstResourceAncestorCollectionIds, collectionIds, visibleTreeItemIds, formatLibraryResourceTitle, isPdfLibraryResource, resourceCurrentFolderPath, orientationStateLabel, directoryCollectionNodeId } from "./resourceWorkbenchHelpers";
 import { selectRenameInputText, ResourceTreeItem } from "./ResourceTreeItem";
+import { resolveTreeFocusTarget } from "../../lib/resourceTreeFocus";
+import { focusFirstMenuItem, moveMenuItemFocus, resolveMenuTrigger, restoreMenuTriggerFocus } from "../../lib/menuKeyboard";
 export type { ResourceCaptureInput, ResourceCaptureFocusOption, ResourceOrganizeInput, ResourceMutationOutcome, ResourceSearchRequest } from "./resourceWorkbenchHelpers";
 
 export const ResourcesWorkbenchView = memo(function ResourcesWorkbenchView({
@@ -76,7 +78,13 @@ export const ResourcesWorkbenchView = memo(function ResourcesWorkbenchView({
   const deleteConfirmationFocusRef = useRef<HTMLButtonElement>(null);
   const importMenuTriggerRef = useRef<HTMLButtonElement>(null);
   const importMenuRef = useRef<HTMLDivElement>(null);
+  const rowMenuRef = useRef<HTMLDivElement>(null);
+  const folderRowMenuRef = useRef<HTMLDivElement>(null);
+  const rowMenuTriggerRef = useRef<HTMLElement | null>(null);
+  const folderRowMenuTriggerRef = useRef<HTMLElement | null>(null);
   const importMenuId = useId();
+  const shelfRegionId = useId();
+  const rowMoveMenuId = useId();
   const [isImportMenuOpen, setIsImportMenuOpen] = useState(false);
   const [urlImportOpen, setUrlImportOpen] = useState(false);
   const [captureDialogOpen, setCaptureDialogOpen] = useState(false);
@@ -453,14 +461,13 @@ export const ResourcesWorkbenchView = memo(function ResourcesWorkbenchView({
     () => visibleTreeItemIds(displayedResourceTree, renderedExpandedCollectionIds),
     [displayedResourceTree, renderedExpandedCollectionIds],
   );
-  const renderedResourceRowIds = useMemo(
-    () => renderedTreeItemIds.filter((id) => id.startsWith("resource:")),
-    [renderedTreeItemIds],
-  );
+  // The tree is one tab stop, so exactly one node carries it: the one the
+  // learner last stood on while it is still on screen, otherwise the first
+  // node that is. Folders count — a collapsed collection is a node too.
   const resolvedActiveTreeItemId =
-    activeTreeItemId && renderedResourceRowIds.includes(activeTreeItemId)
+    activeTreeItemId && renderedTreeItemIds.includes(activeTreeItemId)
       ? activeTreeItemId
-      : renderedResourceRowIds[0] ?? null;
+      : renderedTreeItemIds[0] ?? null;
 
   useEffect(() => {
     const sequence = ++searchRequestSequenceRef.current;
@@ -635,7 +642,10 @@ export const ResourcesWorkbenchView = memo(function ResourcesWorkbenchView({
       (item) => item.dataset.resourceTreeItemId === pendingTreeFocusId,
     );
     if (pendingTreeItem) {
-      pendingTreeItem.focus();
+      // A folder's control is the toggle that opens it; the container around
+      // that toggle only carries the folder's name and its state would be
+      // announced as a plain group.
+      resolveTreeFocusTarget(pendingTreeItem).focus();
     }
     if (pendingTreeItem || !renderedTreeItemIds.includes(pendingTreeFocusId)) {
       setPendingTreeFocusId(null);
@@ -713,6 +723,31 @@ export const ResourcesWorkbenchView = memo(function ResourcesWorkbenchView({
     onOpenResource?.(resource.id, options);
   };
 
+  /**
+   * The control focus returns to when a menu closes: whatever holds focus when
+   * the menu opens, falling back to the element the event came from for the
+   * hosts that do not move focus on a click.
+   */
+  const menuTriggerFor = (event: React.MouseEvent<HTMLElement>) =>
+    resolveMenuTrigger(document.activeElement, event.currentTarget);
+
+  const handlePopupMenuKeyDown = (
+    event: React.KeyboardEvent<HTMLDivElement>,
+    close: () => void,
+  ) => {
+    if (event.key === "Tab") {
+      // A menu is a closed popup, not a stop on the way somewhere: Tab closes
+      // it and hands focus back to the row, the way a native menu does.
+      event.preventDefault();
+      close();
+      return;
+    }
+    if (moveMenuItemFocus(event.currentTarget, event.key)) {
+      event.preventDefault();
+      event.stopPropagation();
+    }
+  };
+
   const openResourceRowMenu = (
     resource: ResourceRecord,
     event: React.MouseEvent<HTMLElement>,
@@ -728,11 +763,20 @@ export const ResourcesWorkbenchView = memo(function ResourcesWorkbenchView({
     );
     setFolderRowMenu(null);
     setRowMoveMenuOpen(false);
+    rowMenuTriggerRef.current = menuTriggerFor(event);
     setRowMenu({ resource, x, y });
+    // The items sit at the end of the document; without this a keyboard user
+    // would have to tab past the whole tree to reach them.
+    window.requestAnimationFrame(() => focusFirstMenuItem(rowMenuRef.current));
   };
   const closeResourceRowMenu = () => {
+    const menu = rowMenuRef.current;
+    const trigger = rowMenuTriggerRef.current;
     setRowMenu(null);
     setRowMoveMenuOpen(false);
+    if (menu) {
+      window.requestAnimationFrame(() => restoreMenuTriggerFocus(trigger, menu));
+    }
   };
   const openFolderRowMenu = (
     folderPath: string,
@@ -750,9 +794,18 @@ export const ResourcesWorkbenchView = memo(function ResourcesWorkbenchView({
     );
     setRowMenu(null);
     setRowMoveMenuOpen(false);
+    folderRowMenuTriggerRef.current = menuTriggerFor(event);
     setFolderRowMenu({ folderPath, label, x, y });
+    window.requestAnimationFrame(() => focusFirstMenuItem(folderRowMenuRef.current));
   };
-  const closeFolderRowMenu = () => setFolderRowMenu(null);
+  const closeFolderRowMenu = () => {
+    const menu = folderRowMenuRef.current;
+    const trigger = folderRowMenuTriggerRef.current;
+    setFolderRowMenu(null);
+    if (menu) {
+      window.requestAnimationFrame(() => restoreMenuTriggerFocus(trigger, menu));
+    }
+  };
   useEffect(() => {
     if (!rowMenu && !folderRowMenu) {
       return;
@@ -1073,6 +1126,7 @@ export const ResourcesWorkbenchView = memo(function ResourcesWorkbenchView({
         return;
       }
       const targetResourceId = prompt.resourceId;
+      setPendingTreeFocusId(activeTreeItemId);
       setFolderPrompt(undefined);
       setFolderPromptState(undefined);
       if (targetResourceId) {
@@ -1203,6 +1257,7 @@ export const ResourcesWorkbenchView = memo(function ResourcesWorkbenchView({
             targetPath,
           ),
         });
+        setPendingTreeFocusId(directoryCollectionNodeId(targetPath));
         setFolderPrompt(undefined);
         setFolderPromptState(undefined);
         if (prompt.mode === "rename") {
@@ -1482,6 +1537,14 @@ export const ResourcesWorkbenchView = memo(function ResourcesWorkbenchView({
     setPendingTreeFocusId(id);
   };
 
+  const focusTreeItem = (item: HTMLElement | undefined) => {
+    // A folder node is a container; the control a keyboard user needs inside it
+    // is the toggle that opens it.
+    if (item) {
+      resolveTreeFocusTarget(item).focus();
+    }
+  };
+
   const handleTreeKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
     if (event.key === "Escape" && selectedResourceId) {
       event.preventDefault();
@@ -1501,11 +1564,11 @@ export const ResourcesWorkbenchView = memo(function ResourcesWorkbenchView({
     }
     event.preventDefault();
     if (event.key === "Home") {
-      items[0]?.focus();
+      focusTreeItem(items[0]);
       return;
     }
     if (event.key === "End") {
-      items[items.length - 1]?.focus();
+      focusTreeItem(items[items.length - 1]);
       return;
     }
     const currentItem = (event.target as HTMLElement).closest<HTMLElement>(
@@ -1517,7 +1580,7 @@ export const ResourcesWorkbenchView = memo(function ResourcesWorkbenchView({
     }
     const delta = event.key === "ArrowDown" ? 1 : -1;
     const nextIndex = Math.min(Math.max(currentIndex + delta, 0), items.length - 1);
-    items[nextIndex]?.focus();
+    focusTreeItem(items[nextIndex]);
   };
 
   const sandboxRoot = sandboxState?.sandboxRootPath ?? sandboxState?.rootPath;
@@ -1644,6 +1707,7 @@ export const ResourcesWorkbenchView = memo(function ResourcesWorkbenchView({
               className={`button button--ghost button--compact resources-shelf-toggle${shelfOpen ? " is-open" : ""}`}
               data-resources-shelf-toggle="true"
               aria-expanded={shelfOpen}
+              aria-controls={shelfRegionId}
               onClick={() => setShelfExpanded((open) => !open)}
             >
               <span>{isZhLocale ? `目录 (${resources.length})` : `Files (${resources.length})`}</span>
@@ -2154,7 +2218,7 @@ export const ResourcesWorkbenchView = memo(function ResourcesWorkbenchView({
         action={mutationStatus.tone === "failed" && onRefreshDeletedResources ? { label: localize(language, "refreshTrash"), onClick: onRefreshDeletedResources } : undefined} /> : null}
 
       {omitLeftoverLibrary ? null : (
-      <div className="resources-library-shell" hidden={!shelfOpen}>
+      <div className="resources-library-shell" id={shelfRegionId} hidden={!shelfOpen}>
       {!hasSearchQuery && activeFolderPath ? (
         <nav className="resources-finder-bar" aria-label={localize(language, "finderRoot")}>
           <div className="resources-finder-bar__crumbs">
@@ -2490,6 +2554,10 @@ export const ResourcesWorkbenchView = memo(function ResourcesWorkbenchView({
                 }
                 onInlineRenameSubmit={submitFolderPrompt}
                 onInlineRenameCancel={() => {
+                  // The field the learner was typing in leaves the DOM here, and
+                  // a focused element that is removed hands focus back to the
+                  // document. Put it on the node that was being renamed.
+                  setPendingTreeFocusId(activeTreeItemId);
                   setFolderPrompt(undefined);
                   setFolderPromptState(undefined);
                 }}
@@ -2662,10 +2730,12 @@ export const ResourcesWorkbenchView = memo(function ResourcesWorkbenchView({
                 : localize(language, "openInVsCode");
         return (
           <div
+            ref={rowMenuRef}
             className="menu-list is-compact resources-row-menu"
             role="menu"
             aria-label={localize(language, "fileActionsTitle")}
             style={{ position: "fixed", left: rowMenu.x, top: rowMenu.y, zIndex: 60 }}
+            onKeyDown={(event) => handlePopupMenuKeyDown(event, closeResourceRowMenu)}
           >
             <button
               className="menu-list__item"
@@ -2785,13 +2855,14 @@ export const ResourcesWorkbenchView = memo(function ResourcesWorkbenchView({
                   type="button"
                   role="menuitem"
                   aria-expanded={rowMoveMenuOpen}
+                  aria-controls={rowMoveMenuOpen ? rowMoveMenuId : undefined}
                   onClick={() => setRowMoveMenuOpen((open) => !open)}
                 >
                   <span className="menu-list__body"><strong>{localize(language, "finderMoveTo")}</strong></span>
                   <span className="menu-list__state" aria-hidden="true">{rowMoveMenuOpen ? "▾" : "▸"}</span>
                 </button>
                 {rowMoveMenuOpen ? (
-                  <div className="resources-row-menu__move-list" role="group" aria-label={localize(language, "finderMoveTo")}>
+                  <div className="resources-row-menu__move-list" id={rowMoveMenuId} role="group" aria-label={localize(language, "finderMoveTo")}>
                     {(() => {
                       const currentFolder = resourceCurrentFolderPath(resource);
                       return (
@@ -2862,10 +2933,12 @@ export const ResourcesWorkbenchView = memo(function ResourcesWorkbenchView({
       })() : null}
       {folderRowMenu ? (
         <div
+          ref={folderRowMenuRef}
           className="menu-list is-compact resources-row-menu"
           role="menu"
           aria-label={localize(language, "finderActions")}
           style={{ position: "fixed", left: folderRowMenu.x, top: folderRowMenu.y, zIndex: 60 }}
+          onKeyDown={(event) => handlePopupMenuKeyDown(event, closeFolderRowMenu)}
         >
           <button
             className="menu-list__item"

@@ -2,6 +2,7 @@ import type { CommandContext } from '../core/commandContext';
 import type { CommandExecutionResult, StageMaterialItem } from '../core/types';
 import { normalizeStageMaterials } from '../../../shared/src/models';
 import { getRuntimeWorkspaceId } from './workspaceContext';
+import { hostCommandCopy } from './hostCommandCopy';
 
 function readNonEmptyString(value: unknown): string {
   return typeof value === 'string' ? value.trim() : '';
@@ -15,8 +16,7 @@ export async function generateStageMaterialCommand(
   const stageId = readNonEmptyString(input.stageId);
   const workspaceId = getRuntimeWorkspaceId(context);
   const language = context.getHostState().bootstrap.memory.workspace?.responseLanguage ?? 'en-US';
-  const zh = language.startsWith('zh');
-  const failure = zh ? '资料生成失败，请重试并检查模型连接。' : 'Material generation failed. Retry and check the model connection.';
+  const failure = hostCommandCopy(language, 'stageMaterialFailed');
   if (!planId || !stageId) return { ok: false, message: failure };
   try {
     if (readNonEmptyString(input.workspaceId) && input.workspaceId !== workspaceId) throw new Error('Workspace changed');
@@ -37,15 +37,15 @@ export async function generateStageMaterialCommand(
     if (materials.length === 0) throw new Error('No materials returned');
     if (getRuntimeWorkspaceId(context) !== workspaceId
       || context.getHostState().bootstrap.plan.id !== planId) {
-      return { ok: false, cancelled: true, message: zh ? '计划已切换。' : 'The plan has changed.' };
+      return { ok: false, cancelled: true, message: hostCommandCopy(language, 'stageMaterialPlanChanged') };
     }
     await context.patchWorkbenchData({ stageMaterials: {
       ...context.getHostState().bootstrap.stageMaterials, [stageId]: materials,
     } });
     const templates = materials.some(item => item.generationSource === 'template');
     return { ok: true, message: templates
-      ? (zh ? '模型未完成生成，已提供阶段模板；可以重试生成完整资料。' : 'The model did not complete generation. Stage templates are available; retry for full materials.')
-      : (zh ? `已生成 ${materials.length} 份学习资料。` : `Generated ${materials.length} learning materials.`),
+      ? hostCommandCopy(language, 'stageMaterialTemplatesOnly')
+      : hostCommandCopy(language, 'stageMaterialGenerated', { count: materials.length }),
       data: { stageId, materials } };
   } catch (error) {
     context.outputChannel.appendLine(`[stage-material] ${error instanceof Error ? error.name : 'Request failed'}`);

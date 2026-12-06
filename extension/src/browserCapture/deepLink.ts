@@ -2,6 +2,7 @@ import type * as vscode from 'vscode';
 
 import type { ComposerLanguage } from '../../../shared/src/types';
 import type { WorkbenchHost } from '../core/commandContext';
+import type { HostMessage } from '../core/types';
 import {
   browserCaptureHostCopy,
   type BrowserCaptureHostCopyKey,
@@ -183,7 +184,7 @@ async function deliverOpenResource(
   deps: TrainerUriHandlerDeps,
   resourceId: string,
 ): Promise<number> {
-  const message = { type: OPEN_RESOURCE_MESSAGE, resourceId };
+  const message: HostMessage = { type: OPEN_RESOURCE_MESSAGE, resourceId };
   for (let attempt = 0; attempt < MAX_DELIVERY_ATTEMPTS; attempt += 1) {
     await deps.workbench.postMessage(message);
     if (deps.workbench.isVisible?.() !== false) {

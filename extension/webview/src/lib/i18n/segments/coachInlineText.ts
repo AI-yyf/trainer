@@ -439,11 +439,11 @@ export const THINKING_INTENSITY_COPY: Record<
   "zh-CN": { heading: "思考强度", auto: "自动", disabled: "关闭", low: "低", medium: "中", high: "高", xhigh: "极高" },
   "en-US": { heading: "Thinking", auto: "Auto", disabled: "Off", low: "Low", medium: "Med", high: "High", xhigh: "XHigh" },
   "es-ES": { heading: "Razonamiento", auto: "Auto", disabled: "No", low: "Bajo", medium: "Medio", high: "Alto", xhigh: "Máx" },
-  "fr-FR": { heading: "Réflexion", auto: "Auto", disabled: "Off", low: "Bas", medium: "Moyen", high: "Haut", xhigh: "Max" },
+  "fr-FR": { heading: "Réflexion", auto: "Auto", disabled: "Désactivé", low: "Bas", medium: "Moyen", high: "Haut", xhigh: "Max" },
   "de-DE": { heading: "Denktiefe", auto: "Auto", disabled: "Aus", low: "Niedrig", medium: "Mittel", high: "Hoch", xhigh: "Max" },
   "ja-JP": { heading: "思考強度", auto: "自動", disabled: "オフ", low: "低", medium: "中", high: "高", xhigh: "最高" },
   "ko-KR": { heading: "사고 강도", auto: "자동", disabled: "끄기", low: "낮음", medium: "보통", high: "높음", xhigh: "최고" },
-  "pt-BR": { heading: "Raciocínio", auto: "Auto", disabled: "Off", low: "Baixo", medium: "Médio", high: "Alto", xhigh: "Máx" },
+  "pt-BR": { heading: "Raciocínio", auto: "Auto", disabled: "Desativado", low: "Baixo", medium: "Médio", high: "Alto", xhigh: "Máx" },
 };
 
 export const CONTEXT_RING_COPY: Record<
@@ -529,7 +529,7 @@ export const workspaceAuthoritySummaryCopy: Record<
     source: "来源",
     ledger: "台账 / 检查点",
     mountedSources: "挂载来源",
-    trash: "Trash",
+    trash: "回收站",
     nextSafeMove: "下一步安全动作",
   },
   "en-US": {
@@ -553,7 +553,7 @@ export const workspaceAuthoritySummaryCopy: Record<
     source: "Origen",
     ledger: "Registro / checkpoints",
     mountedSources: "Fuentes montadas",
-    trash: "Trash",
+    trash: "Papelera",
     nextSafeMove: "Siguiente movimiento seguro",
   },
   "fr-FR": {
@@ -565,7 +565,7 @@ export const workspaceAuthoritySummaryCopy: Record<
     source: "Source",
     ledger: "Journal / checkpoints",
     mountedSources: "Sources montées",
-    trash: "Trash",
+    trash: "Corbeille",
     nextSafeMove: "Prochain mouvement sûr",
   },
   "de-DE": {
@@ -577,7 +577,7 @@ export const workspaceAuthoritySummaryCopy: Record<
     source: "Quelle",
     ledger: "Protokoll / Checkpoints",
     mountedSources: "Eingebundene Quellen",
-    trash: "Trash",
+    trash: "Papierkorb",
     nextSafeMove: "Nächster sicherer Schritt",
   },
   "ja-JP": {
@@ -589,7 +589,7 @@ export const workspaceAuthoritySummaryCopy: Record<
     source: "ソース",
     ledger: "台帳 / チェックポイント",
     mountedSources: "マウント元",
-    trash: "Trash",
+    trash: "ゴミ箱",
     nextSafeMove: "次の安全な一手",
   },
   "ko-KR": {
@@ -601,7 +601,7 @@ export const workspaceAuthoritySummaryCopy: Record<
     source: "출처",
     ledger: "기록 / 체크포인트",
     mountedSources: "마운트된 소스",
-    trash: "Trash",
+    trash: "휴지통",
     nextSafeMove: "다음 안전한 움직임",
   },
   "pt-BR": {
@@ -613,7 +613,7 @@ export const workspaceAuthoritySummaryCopy: Record<
     source: "Origem",
     ledger: "Registro / checkpoints",
     mountedSources: "Fontes montadas",
-    trash: "Trash",
+    trash: "Lixeira",
     nextSafeMove: "Próximo movimento seguro",
   },
 };

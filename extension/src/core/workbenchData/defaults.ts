@@ -1,6 +1,6 @@
 import * as path from "node:path";
 import type { ResourceVersionCheckResult } from "../../../../shared/src/models";
-import { trainerCommandCatalog } from "../../../../shared/src/commands";
+import type { ComposerLanguage } from "../../../../shared/src/types";
 import { createEmptyTrainerStreamingState, type TrainerOperationMessage } from "../../../../shared/src/protocol";
 import { defaultCapabilitiesForProtocol, normalizeProviderProtocol, providerEndpointIdentity, providerProtocolFamily } from "../../../../shared/src/providerProtocols";
 import { providerTransportIsConfigured } from "../../../../shared/src/providerStatus";
@@ -9,6 +9,7 @@ import { stripHostLastTestSecrets } from "../../../../shared/src/hostLastTestGov
 import type { RecoveryScope } from "../../../../shared/src/workspaceRecoveryGovernance";
 import type { AffectStateView, BootstrapData, CapabilityFlags, EvaluationReportView, ImplementationGuideView, LearnerStateView, HostMessage, LiveContextView, LearningPlanView, NextStepHintView, PrincipleNoteView, ProviderConfig, ProviderSummary, ProviderConfigView, ProjectAdaptationGuideView, SidecarStatus, TaskSpecView, TeachingDecisionView, TrainerHostState, ToneDecisionView, WorkspaceSnapshot, ProviderTestOutcomeSummary } from "../types";
 import { asString, truncateText } from "./coercion";
+import { DEFAULT_BOOTSTRAP_COPY_LANGUAGE, defaultBootstrapCopy } from "./defaultBootstrapCopy";
 
 export function coachSurfaceText(value: unknown): string | undefined {
   const text = asString(value);
@@ -22,20 +23,33 @@ export function coachSurfaceText(value: unknown): string | undefined {
   return normalized;
 }
 
+/**
+ * Builds the first `BootstrapData` of a session.
+ *
+ * The language argument is required in arity so a caller cannot forget it:
+ * TypeScript rejects a call that omits it. It stays nullable because the
+ * activation-time default has no workspace language yet, the runtime-data
+ * reset may run before the sidecar reported one, and the compiled module is
+ * also loaded by the extension's JavaScript test harness, which cannot pass a
+ * language. `undefined` falls back to the shipped zh-CN default, which is what
+ * this product has always rendered.
+ */
 export function createDefaultBootstrapData(
   workspace: WorkspaceSnapshot,
-  provider?: ProviderConfig,
-  sidecar?: SidecarStatus,
+  provider: ProviderConfig | undefined,
+  sidecar: SidecarStatus | undefined,
+  language: ComposerLanguage | undefined,
 ): BootstrapData {
   const resolvedSidecar: SidecarStatus = sidecar ?? {
     lifecycle: 'idle',
     host: '127.0.0.1',
     canStart: true,
   };
+  const copyLanguage: ComposerLanguage = language ?? DEFAULT_BOOTSTRAP_COPY_LANGUAGE;
   return applyDerivedHostState(
     {
       workspaceName: workspaceName(workspace),
-      sessionLabel: '新的 Trainer 会话',
+      sessionLabel: defaultBootstrapCopy(copyLanguage, "sessionLabel"),
       connection: {
         state: 'offline',
         provider: toProviderSummary(provider),
@@ -43,8 +57,8 @@ export function createDefaultBootstrapData(
       providerConfig: toProviderConfigView(provider, false),
       liveContext: toLiveContext(workspace),
       profile: {
-        learnerName: '你',
-        goals: ['先完成模型连接，再开始第一轮训练。'],
+        learnerName: defaultBootstrapCopy(copyLanguage, "learnerName"),
+        goals: [defaultBootstrapCopy(copyLanguage, "firstGoal")],
         weeklyHours: 4,
         preferredStyle: 'auto',
         answerPolicy: 'auto',
@@ -57,34 +71,34 @@ export function createDefaultBootstrapData(
       },
       plan: {
         id: 'plan-pending',
-        title: '计划尚未开始',
+        title: defaultBootstrapCopy(copyLanguage, "planPendingTitle"),
         frozen: false,
-        cadence: '每周 4 小时',
-        summary: '完成模型连接后，Trainer 会根据你的项目和对话生成第一条训练主线。',
+        cadence: defaultBootstrapCopy(copyLanguage, "planWeeklyCadence"),
+        summary: defaultBootstrapCopy(copyLanguage, "planPendingSummary"),
         stages: [],
       },
       task: {
         id: 'task-pending',
-        title: '还没有训练任务',
-        description: '先配置模型连接，然后告诉教练你想实现什么。',
+        title: defaultBootstrapCopy(copyLanguage, "taskPendingTitle"),
+        description: defaultBootstrapCopy(copyLanguage, "taskPendingDescription"),
         constraints: [],
         acceptanceCriteria: [],
-        nextActionLabel: '先完成连接',
+        nextActionLabel: defaultBootstrapCopy(copyLanguage, "taskPendingNextAction"),
       },
       evaluation: {
-        headline: '还没有训练评估',
-        summary: '等教练开始工作后，这里会出现当前实现的判断与下一步建议。',
+        headline: defaultBootstrapCopy(copyLanguage, "evaluationPendingHeadline"),
+        summary: defaultBootstrapCopy(copyLanguage, "evaluationPendingSummary"),
         passRate: 0,
-        updatedAt: '未运行',
+        updatedAt: defaultBootstrapCopy(copyLanguage, "evaluationNotRun"),
         checks: [],
-        nextStep: '先完成模型连接。',
+        nextStep: defaultBootstrapCopy(copyLanguage, "evaluationPendingNextStep"),
       },
       memory: {
-        currentFocus: '先完成连接。',
+        currentFocus: defaultBootstrapCopy(copyLanguage, "memoryPendingFocus"),
         weakSpots: [],
         recentWins: [],
-        reviewSummary: '开始几轮训练后，这里才会出现稳定的复习节奏。',
-        reviewRhythm: '当前还没有复习安排。',
+        reviewSummary: defaultBootstrapCopy(copyLanguage, "memoryPendingReviewSummary"),
+        reviewRhythm: defaultBootstrapCopy(copyLanguage, "noReviewScheduled"),
         dueReviews: [],
         teachingObservations: [],
         memoryEvidence: [],
@@ -95,9 +109,9 @@ export function createDefaultBootstrapData(
         scenario: 'general',
         answerMode: 'guided',
         learnerSignal: 'steady',
-        summary: '先把模型连接起来，再开始你的第一轮教练对话。',
-        nextStep: '去设置里保存 provider、base URL、model 和 API key。',
-        encouragement: '连通之后，我们就能把你的想法压成真正的实现步骤。',
+        summary: defaultBootstrapCopy(copyLanguage, "coachingPendingSummary"),
+        nextStep: defaultBootstrapCopy(copyLanguage, "coachingPendingNextStep"),
+        encouragement: defaultBootstrapCopy(copyLanguage, "coachingPendingEncouragement"),
         updatedAt: new Date().toISOString(),
       },
       learnerState: undefined,
@@ -114,13 +128,12 @@ export function createDefaultBootstrapData(
       coachOrientation: undefined,
       planRuntimeStatus: undefined,
       nextStepHint: undefined,
-      reviewQueueSummary: '当前还没有复习安排。',
+      reviewQueueSummary: defaultBootstrapCopy(copyLanguage, "noReviewScheduled"),
       nextReviewDue: undefined,
       streamingState: createEmptyTrainerStreamingState(),
       resources: [],
       conversation: [],
       suggestedActions: [],
-      commands: trainerCommandCatalog.map((command) => ({ ...command })),
     },
     provider,
     resolvedSidecar,
@@ -225,7 +238,7 @@ export function toBootstrapPayload(state: TrainerHostState): BootstrapData {
 
 type OperationStatusMeta = Pick<
   TrainerOperationMessage,
-  'code' | 'curated' | 'currentRevision' | 'gateKind' | 'resourceOperation' | 'learningFeedbackRequestId'
+  'code' | 'curated' | 'currentRevision' | 'gateKind' | 'resourceOperation'
 >;
 
 export function toOperationStatus(
@@ -246,7 +259,6 @@ export function toOperationStatus(
       ...(meta?.currentRevision !== undefined ? { currentRevision: meta.currentRevision } : {}),
       ...(meta?.gateKind ? { gateKind: meta.gateKind } : {}),
       ...(meta?.resourceOperation ? { resourceOperation: meta.resourceOperation } : {}),
-      ...(meta?.learningFeedbackRequestId ? { learningFeedbackRequestId: meta.learningFeedbackRequestId } : {}),
       ...(resourceCapture ? { resourceCapture } : {}),
       ...(resourceVersionResults ? { resourceVersionResults } : {}),
       ...(providerTest ? { providerTest: {

@@ -483,16 +483,6 @@ class TrainerRepository(RepositoryPersonalMemoryMixin, RepositoryAssetsAndTransf
                 );
                 CREATE INDEX IF NOT EXISTS idx_asset_links_owner_workspace
                 ON asset_links(owner_id, workspace_id);
-                CREATE TABLE IF NOT EXISTS plan_change_candidates (
-                    candidate_id TEXT PRIMARY KEY,
-                    workspace_id TEXT NOT NULL,
-                    plan_id TEXT NOT NULL,
-                    status TEXT NOT NULL,
-                    created_at TEXT NOT NULL,
-                    payload TEXT NOT NULL
-                );
-                CREATE INDEX IF NOT EXISTS idx_plan_change_candidates_workspace_status
-                ON plan_change_candidates(workspace_id, status, created_at DESC);
                 CREATE TABLE IF NOT EXISTS provider_capability (
                     cache_key TEXT PRIMARY KEY,
                     states_json TEXT NOT NULL,
@@ -883,49 +873,6 @@ class TrainerRepository(RepositoryPersonalMemoryMixin, RepositoryAssetsAndTransf
                 (workspace_id,),
             ).fetchall()
         return [LearningPlan.model_validate_json(row["payload"]) for row in rows]
-
-    def save_plan_change_candidate(self, candidate) -> None:
-        with self._connect() as connection:
-            connection.execute(
-                """
-                INSERT INTO plan_change_candidates
-                    (candidate_id, workspace_id, plan_id, status, created_at, payload)
-                VALUES (?, ?, ?, ?, ?, ?)
-                ON CONFLICT(candidate_id) DO UPDATE SET
-                    status = excluded.status, payload = excluded.payload
-                """,
-                (
-                    candidate.id,
-                    candidate.workspace_id,
-                    candidate.plan_id,
-                    candidate.status,
-                    candidate.created_at,
-                    candidate.model_dump_json(),
-                ),
-            )
-
-    def get_plan_change_candidate(self, candidate_id: str):
-        from ..core.models import PlanChangeCandidate
-
-        with self._connect() as connection:
-            row = connection.execute(
-                "SELECT payload FROM plan_change_candidates WHERE candidate_id = ?",
-                (candidate_id,),
-            ).fetchone()
-        return PlanChangeCandidate.model_validate_json(row["payload"]) if row else None
-
-    def list_plan_change_candidates(self, workspace_id: str, plan_id: str | None = None):
-        from ..core.models import PlanChangeCandidate
-
-        query = "SELECT payload FROM plan_change_candidates WHERE workspace_id = ?"
-        params: list[str] = [workspace_id]
-        if plan_id:
-            query += " AND plan_id = ?"
-            params.append(plan_id)
-        query += " ORDER BY created_at DESC"
-        with self._connect() as connection:
-            rows = connection.execute(query, params).fetchall()
-        return [PlanChangeCandidate.model_validate_json(row["payload"]) for row in rows]
 
     def get_plan_by_id(self, plan_id: str) -> tuple[str, LearningPlan] | None:
         with self._connect() as connection:

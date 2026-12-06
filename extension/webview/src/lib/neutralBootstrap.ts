@@ -1,4 +1,3 @@
-import { trainerCommandCatalog } from "../../../../shared/src/commands";
 import { createEmptyTrainerStreamingState } from "../../../../shared/src/protocol";
 
 import type { BootstrapData } from "./types";
@@ -101,6 +100,5 @@ export function createNeutralBootstrapData(
     resources: [],
     conversation: [],
     suggestedActions: [],
-    commands: trainerCommandCatalog.map((command) => ({ ...command })),
   };
 }

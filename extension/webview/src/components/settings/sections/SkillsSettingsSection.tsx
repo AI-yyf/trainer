@@ -101,7 +101,10 @@ export function SkillsSettingsSection({ controller }: SkillsSettingsSectionProps
                       <button
                         type="button"
                         className="settings-skill-row__remove"
-                        aria-label={settingsText(language, "删除技能", "Remove skill")}
+                        // Every row would otherwise offer the same unnamed
+                        // "Remove skill": with several skills the learner
+                        // cannot tell which one a button belongs to.
+                        aria-label={`${settingsText(language, "删除技能", "Remove skill")}: ${skill.title}`}
                         title={settingsText(language, "删除技能", "Remove skill")}
                         onClick={() =>
                           onCoachDefaultsChange?.({
@@ -128,12 +131,13 @@ export function SkillsSettingsSection({ controller }: SkillsSettingsSectionProps
               {customSkillFormOpen ? (
               <div className="settings-skill-form">
                 <div className="settings-skill-form__field">
-                  <span className="eyebrow">
+                  <span className="eyebrow" id="settings-skill-description-label">
                     {settingsText(language, "用一句话描述这个技能", "Describe the skill in one line")}
                   </span>
                   <textarea
                     value={customSkillDescription}
                     rows={2}
+                    aria-labelledby="settings-skill-description-label"
                     placeholder={settingsText(
                       language,
                       "例如:每周五把学习记录整理成周报,按完成/卡住/下一步输出",
@@ -199,10 +203,11 @@ export function SkillsSettingsSection({ controller }: SkillsSettingsSectionProps
                 ) : null}
 
                 <div className="settings-skill-form__field">
-                  <span className="eyebrow">{settingsText(language, "触发器", "Trigger")}</span>
+                  <span className="eyebrow" id="settings-skill-trigger-label">{settingsText(language, "触发器", "Trigger")}</span>
                   <input
                     type="text"
                     value={customSkillDraft.trigger}
+                    aria-labelledby="settings-skill-trigger-label"
                     placeholder="$my-skill"
                     onChange={(event) => {
                       setCustomSkillDraft((draft) => ({ ...draft, trigger: event.target.value }));
@@ -211,10 +216,11 @@ export function SkillsSettingsSection({ controller }: SkillsSettingsSectionProps
                   />
                 </div>
                 <div className="settings-skill-form__field">
-                  <span className="eyebrow">{settingsText(language, "名称", "Name")}</span>
+                  <span className="eyebrow" id="settings-skill-title-label">{settingsText(language, "名称", "Name")}</span>
                   <input
                     type="text"
                     value={customSkillDraft.title}
+                    aria-labelledby="settings-skill-title-label"
                     placeholder={settingsText(language, "例如:整理周报", "e.g. Tidy my weekly report")}
                     onChange={(event) => {
                       setCustomSkillDraft((draft) => ({ ...draft, title: event.target.value }));
@@ -223,10 +229,11 @@ export function SkillsSettingsSection({ controller }: SkillsSettingsSectionProps
                   />
                 </div>
                 <div className="settings-skill-form__field">
-                  <span className="eyebrow">{settingsText(language, "提示词", "Prompt")}</span>
+                  <span className="eyebrow" id="settings-skill-prompt-label">{settingsText(language, "提示词", "Prompt")}</span>
                   <textarea
                     value={customSkillDraft.prompt}
                     rows={3}
+                    aria-labelledby="settings-skill-prompt-label"
                     onChange={(event) => {
                       setCustomSkillDraft((draft) => ({ ...draft, prompt: event.target.value }));
                       setCustomSkillError(null);

@@ -1,12 +1,25 @@
 import { randomUUID } from "node:crypto";
 import type { BootstrapData, ResourceRecordView, TrainerHostState } from "./types";
+import type { ComposerLanguage } from "../../../shared/src/types";
 import type { UnknownRecord } from "./workbenchData/coercion";
-import { asRecord, asString, asNumber, asStringArray, firstPresentRecordValue } from "./workbenchData/coercion";
+import { asRecord, asString, asNumber, asStringArray, firstPresentRecordValue, toComposerLanguage } from "./workbenchData/coercion";
 import { createDefaultBootstrapData, recoveryScopeFromProvider, workspaceIdsChanged, emptyLiveCoachingAdaptation } from "./workbenchData/defaults";
 import { mapRecoveredStreamingState, lastTestForRecoveryScope, mapReviewQueueChrome, applyRecoveryScopeToWorkspace, applyLeftoverBoundPlanFiveViewOmit, applyLeftoverNotLiveTaskGuideFocus, leftoverLibraryFallbackIsNotLiveForBoundPlan, applyAuthoritativeWorkspaceProjection } from "./workbenchData/recovery";
 import { mapWorkspaceTrainingState, normalizeGoalSession, normalizeLatestTokenUsage } from "../../../shared/src/snapshotMapper";
 import { mapProfile, applyWorkspaceProfileHints, mapStageMaterials, mapPlan, mapPlanRuntimeStatus, mapNextStepHint, turnRequiresConfirmationFrom, mapTask, mapEvaluation, mapGlobalPlan, mapGlobalPlanProjectLink, mapCoachingState, mapLearnerState, mapAffectState, mapTeachingDecision, mapToneDecision, mapImplementationGuide, mapProjectIdeas, mapProjectAdaptationGuide, mapPrincipleNote, mapCoachTurn, mapProjectSources, mapCoachOrientation, mapCoachFocus, resolveCurrentTaskPayload } from "./workbenchData/planAndCoachingMappers";
 import { mapMemory, mapActiveThread, mapResources, mapResource, mergeDefinedResourceFields, mapConversation, mapSuggestedActions, ensureLiveTurnBodies, createConversationMessage } from "./workbenchData/memoryAndResourceMappers";
+
+/**
+ * The language the coach answers in, as reported by the sidecar in the
+ * workspace record. Placeholders the sidecar leaves empty are rendered in
+ * that same language, so a learner never sees a Chinese or English
+ * placeholder inside a Spanish conversation. `undefined` means the sidecar has
+ * not reported one yet; the mappers then fall back to the shipped zh-CN
+ * default.
+ */
+function learnerResponseLanguage(current: BootstrapData): ComposerLanguage | undefined {
+  return toComposerLanguage(current.memory.workspace?.responseLanguage);
+}
 
 export function mergeSessionMessage(
   current: BootstrapData,
@@ -20,6 +33,7 @@ export function mergeSessionMessage(
   const replyMetadata = asRecord(reply?.metadata);
   const coachContext = asRecord(record?.coach_context ?? replyMetadata?.coach_context);
   const agentMeta = asRecord(record?.agent_meta ?? record?.agentMeta ?? record?.agent);
+  const language = learnerResponseLanguage(current);
   const pressureBlocksLiveObjectMint =
     coachContext?.pressure_blocks_live_object_mint === true ||
     coachContext?.pressureBlocksLiveObjectMint === true ||
@@ -43,10 +57,13 @@ export function mergeSessionMessage(
     asRecord(record?.plan_runtime_status)?.next_step_hint ??
     snapshotPlanRuntimeStatus?.next_step_hint;
   const sessionId = asString(record?.session_id) ?? asString(record?.sessionId);
+  const content = asString(reply?.content);
+  const replyBody = content?.trim() ? content : fallbackReplyText;
+  const replyId = asString(reply?.id);
   const fallbackConversation = [
     ...current.conversation,
     createConversationMessage('user', '你', userMessage),
-    createConversationMessage('assistant', 'Trainer', asString(reply?.content) ?? 'Trainer 已返回回复。'),
+    { ...createConversationMessage('assistant', 'Trainer', replyBody), ...(replyId ? { id: replyId } : {}) },
   ];
   const incomingWorkspaceId =
     asString(snapshot?.context_id) ??
@@ -56,7 +73,7 @@ export function mergeSessionMessage(
   const currentWorkspaceId =
     current.workspaceTrainingState?.workspaceId ?? current.memory.workspace?.workspaceId;
   const mappedMemory = snapshot
-    ? mapMemory(snapshot.memory, current.memory, incomingWorkspaceId, currentWorkspaceId, snapshot)
+    ? mapMemory(snapshot.memory, current.memory, incomingWorkspaceId, currentWorkspaceId, snapshot, language)
     : current.memory;
   const memoryWithPressureStamp =
     pressureBlocksLiveObjectMint === true ||
@@ -111,8 +128,8 @@ export function mergeSessionMessage(
   const conversation = ensureLiveTurnBodies(
     mappedConversation,
     userMessage,
-    asString(reply?.content) || fallbackReplyText,
-    asString(reply?.id),
+    replyBody,
+    replyId,
   );
   const incomingLatestTokenUsage = normalizeLatestTokenUsage(
     record?.latest_token_usage ??
@@ -148,7 +165,7 @@ export function mergeSessionMessage(
       : {}),
     stageMaterials: mapStageMaterials(snapshot, current, incomingWorkspaceId, currentWorkspaceId),
     plan: snapshot
-      ? mapPlan(snapshot.plan, current.plan, incomingWorkspaceId, currentWorkspaceId)
+      ? mapPlan(snapshot.plan, current.plan, incomingWorkspaceId, currentWorkspaceId, language)
       : current.plan,
     goal: snapshot
       ? Object.prototype.hasOwnProperty.call(snapshot, 'goal')
@@ -161,6 +178,7 @@ export function mergeSessionMessage(
       ? mapGlobalPlan(
           firstPresentRecordValue(snapshot, ['global_plan', 'globalPlan']),
           current.globalPlan,
+          language,
         )
       : current.globalPlan,
     projectPlanLink: snapshot
@@ -175,6 +193,7 @@ export function mergeSessionMessage(
           current.task,
           incomingWorkspaceId,
           currentWorkspaceId,
+          language,
         )
       : current.task,
     resources: snapshot
@@ -188,10 +207,11 @@ export function mergeSessionMessage(
             : current.resources,
           incomingWorkspaceId,
           currentWorkspaceId,
+          language,
         )
       : current.resources,
     evaluation: snapshot
-      ? mapEvaluation(snapshot.evaluation, current.evaluation, incomingWorkspaceId, currentWorkspaceId)
+      ? mapEvaluation(snapshot.evaluation, current.evaluation, incomingWorkspaceId, currentWorkspaceId, language)
       : current.evaluation,
     coachingState: snapshot
       ? mapCoachingState(
@@ -240,6 +260,7 @@ export function mergeSessionMessage(
       current.projectIdeas,
       incomingWorkspaceId,
       currentWorkspaceId,
+      language,
     ),
     projectAdaptationGuide: mapProjectAdaptationGuide(
       record?.project_adaptation_guide ??
@@ -361,13 +382,15 @@ export function mergePlanResult(
     'project_plan_link',
     'projectPlanLink',
   ]);
+  const language = learnerResponseLanguage(current);
   return {
-    plan: mapPlan(planPayload, current.plan),
+    plan: mapPlan(planPayload, current.plan, undefined, undefined, language),
     globalPlan: mapGlobalPlan(
       globalPlanValue === undefined
         ? firstPresentRecordValue(snapshot, ['global_plan', 'globalPlan'])
         : globalPlanValue,
       current.globalPlan,
+      language,
     ),
     projectPlanLink: mapGlobalPlanProjectLink(
       projectPlanLinkValue === undefined
@@ -592,6 +615,7 @@ export function mergeEvaluationResultSnapshot(
       current.evaluation,
       incomingId,
       currentWorkspaceId,
+      learnerResponseLanguage(current),
     ),
   };
 }
@@ -609,12 +633,14 @@ export function mergeMemorySummary(
     asString(asRecord(memoryRecord?.workspace)?.workspaceId);
   const currentWorkspaceId =
     current.workspaceTrainingState?.workspaceId ?? current.memory.workspace?.workspaceId;
+  const language = learnerResponseLanguage(current);
   const mappedMemory = mapMemory(
     memoryRecord,
     current.memory,
     incomingWorkspaceId,
     currentWorkspaceId,
     snapshot,
+    language,
   );
   const scopedWorkspaceFacts = applyRecoveryScopeToWorkspace(
     mappedMemory.workspace,
@@ -644,7 +670,7 @@ export function mergeMemorySummary(
       current.plan.currentStep?.trim() ||
       (current.plan.stages?.length ?? 0) > 0,
   );
-  const mappedPlan = mapPlan(snapshot?.plan, current.plan, incomingWorkspaceId, currentWorkspaceId);
+  const mappedPlan = mapPlan(snapshot?.plan, current.plan, incomingWorkspaceId, currentWorkspaceId, language);
   let mappedPlanRuntimeStatus = mapPlanRuntimeStatus(
     planRuntimeStatus,
     snapshot,
@@ -704,6 +730,7 @@ export function mergeMemorySummary(
     globalPlan: mapGlobalPlan(
       firstPresentRecordValue(snapshot, ['global_plan', 'globalPlan']),
       current.globalPlan,
+      language,
     ),
     projectPlanLink: mapGlobalPlanProjectLink(
       firstPresentRecordValue(snapshot, ['project_plan_link', 'projectPlanLink']),
@@ -714,12 +741,14 @@ export function mergeMemorySummary(
       current.task,
       incomingWorkspaceId,
       currentWorkspaceId,
+      language,
     ),
     evaluation: mapEvaluation(
       snapshot?.evaluation,
       current.evaluation,
       incomingWorkspaceId,
       currentWorkspaceId,
+      language,
     ),
     memory: {
       ...mappedMemory,
@@ -780,6 +809,7 @@ export function mergeMemorySummary(
       current.projectIdeas,
       incomingWorkspaceId,
       currentWorkspaceId,
+      language,
     ),
     projectAdaptationGuide: mapProjectAdaptationGuide(
       snapshot?.project_adaptation_guide ??
@@ -846,6 +876,7 @@ export function mergeMemorySummary(
         : current.resources,
       incomingWorkspaceId,
       currentWorkspaceId,
+      language,
     ),
     suggestedActions: mapSuggestedActions(
       firstPresentRecordValue(snapshot, ['suggested_actions', 'suggestedActions']) ??
@@ -895,7 +926,12 @@ export function resetWorkbenchAfterRuntimeDataChange(
   // Backups retain context IDs. A different database must not inherit even
   // same-context fallbacks from the previous dataset.
   const current = state.bootstrap;
-  const reset = createDefaultBootstrapData(state.workspace, state.provider, state.sidecar);
+  const reset = createDefaultBootstrapData(
+    state.workspace,
+    state.provider,
+    state.sidecar,
+    state.bootstrap.memory.workspace?.responseLanguage,
+  );
   return {
     ...reset,
     runtimeDataGeneration: randomUUID(),
@@ -1149,9 +1185,10 @@ export function mergeResourceRecords(
   payload: unknown,
 ): Partial<BootstrapData> {
   const list = Array.isArray(payload) ? payload : [payload];
+  const language = learnerResponseLanguage(current);
   return {
     resources: list
-      .map((item) => mapResource(item))
+      .map((item) => mapResource(item, language))
       .filter((item): item is ResourceRecordView => item !== undefined)
       .reduce<ResourceRecordView[]>((accumulator, resource) => {
         const existingIndex = accumulator.findIndex((item) => item.id === resource.id);

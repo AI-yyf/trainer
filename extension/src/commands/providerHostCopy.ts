@@ -1,6 +1,21 @@
-import * as vscode from 'vscode';
-
 import { isComposerLanguage, type ComposerLanguage } from '../../../shared/src/types';
+
+/**
+ * The editor API, loaded lazily.
+ *
+ * This module is a pure copy table. Requiring `vscode` at load time made every
+ * command module that imports it unusable outside the editor, including the
+ * restored behavioural tests that load those modules directly.
+ */
+type VscodeApi = typeof import('vscode');
+
+function vscodeApi(): VscodeApi | undefined {
+  try {
+    return require('vscode') as VscodeApi;
+  } catch {
+    return undefined;
+  }
+}
 
 /**
  * Host-side provider copy. The host posts operation/status messages before the
@@ -552,7 +567,7 @@ const providerHostCopyTable: Record<ComposerLanguage, ProviderHostCopyTable> = {
 };
 
 export function hostUiLanguage(): ComposerLanguage | undefined {
-  const language = vscode.env?.language?.trim().toLowerCase();
+  const language = vscodeApi()?.env?.language?.trim().toLowerCase();
   if (!language) {
     return undefined;
   }

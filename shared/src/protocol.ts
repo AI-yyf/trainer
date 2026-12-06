@@ -348,8 +348,6 @@ export type TrainerOperationMessage = {
   gateKind?: "no_live" | "leftover";
   /** Correlates an async resource command invocation with its webview waiter. */
   resourceOperation?: { kind: TrainerResourceOperationKind; requestId: string };
-  /** Correlates a learning-feedback command invocation with its composer waiter. */
-  learningFeedbackRequestId?: string;
   /**
    * Structured provider outcome attached by the host for connection actions.
    * Surfaces use it to tell "saved but not verified" apart from a clean pass
@@ -717,12 +715,14 @@ export function normalizeTrainerStreamingState(value: unknown): TrainerStreaming
   };
 }
 
+/** One learner-visible streaming phrase in all eight languages. */
+type TrainerStreamingCopy = Record<ComposerLanguage, string>;
+
 function localizeTrainerStreamingCopy(
   language: ComposerLanguage,
-  english: string,
-  chinese: string,
+  copy: TrainerStreamingCopy,
 ): string {
-  return language === "zh-CN" ? chinese : english;
+  return copy[language] ?? copy["en-US"];
 }
 
 export function describeTrainerStopReason(
@@ -734,24 +734,156 @@ export function describeTrainerStopReason(
     return undefined;
   }
 
-  const labels: Record<string, { en: string; zh: string }> = {
-    cancelled: { en: "Cancelled", zh: "已取消" },
-    coach_finalize: { en: "Coach wrapped up", zh: "教练收束" },
-    no_progress: { en: "No new evidence", zh: "没有新证据" },
-    timeout: { en: "Took too long", zh: "超时" },
-    provider_error: { en: "Model error", zh: "模型错误" },
-    invalid_key_or_permission: { en: "API key blocked", zh: "API key 被拒绝" },
-    quota_exhausted: { en: "Provider quota exhausted", zh: "服务商额度已用完" },
-    model_unsupported: { en: "Model unsupported", zh: "模型不可用" },
-    model_not_found: { en: "Model unavailable", zh: "模型无通道" },
-    malformed_response: { en: "Protocol mismatch", zh: "protocol 不匹配" },
-    rate_limit: { en: "Rate limited", zh: "rate limit" },
-    network: { en: "Network issue", zh: "网络问题" },
-    agent_error: { en: "Execution error", zh: "执行错误" },
-    max_steps: { en: "Step cap reached", zh: "步数上限" },
+  const labels: Record<string, Record<ComposerLanguage, string>> = {
+    cancelled: {
+      "zh-CN": "已取消",
+      "en-US": "Cancelled",
+      "es-ES": "Cancelado",
+      "fr-FR": "Annulé",
+      "de-DE": "Abgebrochen",
+      "ja-JP": "キャンセル",
+      "ko-KR": "취소됨",
+      "pt-BR": "Cancelado",
+    },
+    coach_finalize: {
+      "zh-CN": "教练收束",
+      "en-US": "Coach wrapped up",
+      "es-ES": "El coach cerró la ronda",
+      "fr-FR": "Le coach a conclu",
+      "de-DE": "Coach abgeschlossen",
+      "ja-JP": "コーチが収束しました",
+      "ko-KR": "코치가 마무리했습니다",
+      "pt-BR": "O coach encerrou a rodada",
+    },
+    no_progress: {
+      "zh-CN": "没有新证据",
+      "en-US": "No new evidence",
+      "es-ES": "Sin evidencia nueva",
+      "fr-FR": "Aucune nouvelle preuve",
+      "de-DE": "Keine neuen Belege",
+      "ja-JP": "新しい証拠がありません",
+      "ko-KR": "새로운 증거가 없습니다",
+      "pt-BR": "Sem novas evidências",
+    },
+    timeout: {
+      "zh-CN": "超时",
+      "en-US": "Took too long",
+      "es-ES": "Tardó demasiado",
+      "fr-FR": "Trop long",
+      "de-DE": "Hat zu lange gedauert",
+      "ja-JP": "時間がかかりました",
+      "ko-KR": "시간이 너무 오래 걸렸습니다",
+      "pt-BR": "Demorou demais",
+    },
+    provider_error: {
+      "zh-CN": "模型错误",
+      "en-US": "Model error",
+      "es-ES": "Error del modelo",
+      "fr-FR": "Erreur du modèle",
+      "de-DE": "Modellfehler",
+      "ja-JP": "モデルエラー",
+      "ko-KR": "모델 오류",
+      "pt-BR": "Erro do modelo",
+    },
+    invalid_key_or_permission: {
+      "zh-CN": "API key 被拒绝",
+      "en-US": "API key blocked",
+      "es-ES": "API key bloqueada",
+      "fr-FR": "Clé API bloquée",
+      "de-DE": "API-Schlüssel blockiert",
+      "ja-JP": "API キーがブロックされました",
+      "ko-KR": "API 키 차단됨",
+      "pt-BR": "API key bloqueada",
+    },
+    quota_exhausted: {
+      "zh-CN": "服务商额度已用完",
+      "en-US": "Provider quota exhausted",
+      "es-ES": "Cuota del provider agotada",
+      "fr-FR": "Quota du provider épuisé",
+      "de-DE": "Provider-Kontingent aufgebraucht",
+      "ja-JP": "provider の利用枠を使い切りました",
+      "ko-KR": "provider 할당량 소진",
+      "pt-BR": "Cota do provider esgotada",
+    },
+    model_unsupported: {
+      "zh-CN": "模型不可用",
+      "en-US": "Model unsupported",
+      "es-ES": "Modelo no compatible",
+      "fr-FR": "Modèle non pris en charge",
+      "de-DE": "Modell nicht unterstützt",
+      "ja-JP": "モデルが未対応です",
+      "ko-KR": "지원되지 않는 모델",
+      "pt-BR": "Modelo sem suporte",
+    },
+    model_not_found: {
+      "zh-CN": "模型无通道",
+      "en-US": "Model unavailable",
+      "es-ES": "Modelo no disponible",
+      "fr-FR": "Modèle indisponible",
+      "de-DE": "Modell nicht verfügbar",
+      "ja-JP": "モデルを利用できません",
+      "ko-KR": "모델을 사용할 수 없음",
+      "pt-BR": "Modelo indisponível",
+    },
+    malformed_response: {
+      "zh-CN": "protocol 不匹配",
+      "en-US": "Protocol mismatch",
+      "es-ES": "Protocolo no coincide",
+      "fr-FR": "Protocole incompatible",
+      "de-DE": "Protokoll passt nicht",
+      "ja-JP": "protocol が一致しません",
+      "ko-KR": "protocol 불일치",
+      "pt-BR": "Protocolo incompatível",
+    },
+    rate_limit: {
+      "zh-CN": "rate limit",
+      "en-US": "Rate limited",
+      "es-ES": "Límite de peticiones",
+      "fr-FR": "Limite de débit atteinte",
+      "de-DE": "Ratenlimit erreicht",
+      "ja-JP": "レート制限に達しました",
+      "ko-KR": "요청 한도 초과",
+      "pt-BR": "Limite de requisições",
+    },
+    network: {
+      "zh-CN": "网络问题",
+      "en-US": "Network issue",
+      "es-ES": "Problema de red",
+      "fr-FR": "Problème réseau",
+      "de-DE": "Netzwerkproblem",
+      "ja-JP": "ネットワークの問題",
+      "ko-KR": "네트워크 문제",
+      "pt-BR": "Problema de rede",
+    },
+    agent_error: {
+      "zh-CN": "执行错误",
+      "en-US": "Execution error",
+      "es-ES": "Error de ejecución",
+      "fr-FR": "Erreur d'exécution",
+      "de-DE": "Ausführungsfehler",
+      "ja-JP": "実行エラー",
+      "ko-KR": "실행 오류",
+      "pt-BR": "Erro de execução",
+    },
+    max_steps: {
+      "zh-CN": "步数上限",
+      "en-US": "Step cap reached",
+      "es-ES": "Se alcanzó el límite de pasos",
+      "fr-FR": "Limite d'étapes atteinte",
+      "de-DE": "Schrittlimit erreicht",
+      "ja-JP": "上限ステップ数に達しました",
+      "ko-KR": "단계 한도 도달",
+      "pt-BR": "Limite de etapas atingido",
+    },
     local_guided_training: {
-      en: "Local guided training (no model call)",
-      zh: "本地引导训练（未调用模型）",
+      "zh-CN": "本地引导训练（未调用模型）",
+      "en-US": "Local guided training (no model call)",
+      "es-ES": "Entrenamiento guiado local (sin llamada al modelo)",
+      "fr-FR": "Entraînement guidé local (sans appel au modèle)",
+      "de-DE": "Lokales geführtes Training (kein Modellaufruf)",
+      "ja-JP": "ローカルのガイド学習（モデル呼び出しなし）",
+      "ko-KR": "로컬 가이드 학습(모델 호출 없음)",
+      "pt-BR": "Treino guiado local (sem chamada ao modelo)",
     },
   };
 
@@ -771,13 +903,13 @@ export function describeTrainerStopReason(
   };
   for (const [key, value] of Object.entries(repairedZhLabels)) {
     if (value) {
-      labels[key as keyof typeof labels].zh = value;
+      labels[key as keyof typeof labels]["zh-CN"] = value;
     }
   }
 
   const entry = labels[normalized.split(":", 1)[0].trim()] ?? labels[normalized];
   if (entry) {
-    return language === "zh-CN" ? entry.zh : entry.en;
+    return entry[language] ?? entry["en-US"];
   }
 
   const humanized = normalized.replace(/[_-]+/g, " ").trim();
@@ -824,42 +956,89 @@ function buildTrainerStreamingCompletionMessage(
   const summary = normalizeTrainerStreamingNoticeText(payload.summary);
   const nextStep = normalizeTrainerStreamingNoticeText(payload.nextStep);
   if (summary && nextStep) {
-    return localizeTrainerStreamingCopy(
-      language,
-      `${summary} Next: ${nextStep}`,
-      `本轮教练收口：${summary} 下一步：${nextStep}`,
-    );
+    return localizeTrainerStreamingCopy(language, {
+      "zh-CN": `本轮教练收口：${summary} 下一步：${nextStep}`,
+      "en-US": `${summary} Next: ${nextStep}`,
+      "es-ES": `${summary} Siguiente: ${nextStep}`,
+      "fr-FR": `${summary} Suite : ${nextStep}`,
+      "de-DE": `${summary} Nächster Schritt: ${nextStep}`,
+      "ja-JP": `${summary} 次のステップ：${nextStep}`,
+      "ko-KR": `${summary} 다음 단계: ${nextStep}`,
+      "pt-BR": `${summary} Próximo: ${nextStep}`,
+    });
   }
   if (summary) {
-    return localizeTrainerStreamingCopy(
-      language,
-      `Coach loop closed: ${summary}`,
-      `本轮教练收口：${summary}`,
-    );
+    return localizeTrainerStreamingCopy(language, {
+      "zh-CN": `本轮教练收口：${summary}`,
+      "en-US": `Coach loop closed: ${summary}`,
+      "es-ES": `Ciclo del coach cerrado: ${summary}`,
+      "fr-FR": `Boucle du coach terminée : ${summary}`,
+      "de-DE": `Coach-Runde abgeschlossen: ${summary}`,
+      "ja-JP": `コーチ往復の締め：${summary}`,
+      "ko-KR": `코치 라운드 마무리: ${summary}`,
+      "pt-BR": `Ciclo do coach encerrado: ${summary}`,
+    });
   }
   if (nextStep) {
-    return localizeTrainerStreamingCopy(language, `Next step: ${nextStep}`, `下一步：${nextStep}`);
+    return localizeTrainerStreamingCopy(language, {
+      "zh-CN": `下一步：${nextStep}`,
+      "en-US": `Next step: ${nextStep}`,
+      "es-ES": `Siguiente paso: ${nextStep}`,
+      "fr-FR": `Étape suivante : ${nextStep}`,
+      "de-DE": `Nächster Schritt: ${nextStep}`,
+      "ja-JP": `次のステップ：${nextStep}`,
+      "ko-KR": `다음 단계: ${nextStep}`,
+      "pt-BR": `Próximo passo: ${nextStep}`,
+    });
   }
 
   const toolCount = typeof payload.toolCount === "number" ? payload.toolCount : undefined;
   if ((toolCount ?? 0) > 0) {
-    return localizeTrainerStreamingCopy(
-      language,
-      `Coach loop completed after ${toolCount} tool step${toolCount === 1 ? "" : "s"}.`,
-      `教练回合已完成，共执行 ${toolCount} 个工具步骤。`,
-    );
+    return localizeTrainerStreamingCopy(language, {
+      "zh-CN": `教练回合已完成，共执行 ${toolCount} 个工具步骤。`,
+      "en-US": `Coach loop completed after ${toolCount} tool step${toolCount === 1 ? "" : "s"}.`,
+      "es-ES": `Ciclo del coach completado tras ${toolCount} paso${toolCount === 1 ? "" : "s"} de herramienta.`,
+      "fr-FR": `Boucle du coach terminée après ${toolCount} étape${toolCount === 1 ? "" : "s"} d'outil.`,
+      "de-DE": `Coach-Runde abgeschlossen nach ${toolCount} Tool-Schritt${toolCount === 1 ? "" : "en"}.`,
+      "ja-JP": `コーチ往復は ${toolCount} 件のツールステップで完了しました。`,
+      "ko-KR": `코치 라운드가 도구 단계 ${toolCount}개로 완료되었습니다.`,
+      "pt-BR": `Ciclo do coach concluído após ${toolCount} passo${toolCount === 1 ? "" : "s"} de ferramenta.`,
+    });
   }
   if (payload.agentic) {
-    return localizeTrainerStreamingCopy(language, "Coach loop completed.", "教练回合已完成。");
+    return localizeTrainerStreamingCopy(language, {
+      "zh-CN": "教练回合已完成。",
+      "en-US": "Coach loop completed.",
+      "es-ES": "Ciclo del coach completado.",
+      "fr-FR": "Boucle du coach terminée.",
+      "de-DE": "Coach-Runde abgeschlossen.",
+      "ja-JP": "コーチ往復が完了しました。",
+      "ko-KR": "코치 라운드가 완료되었습니다.",
+      "pt-BR": "Ciclo do coach concluído.",
+    });
   }
   if (typeof payload.tokens === "number") {
-    return localizeTrainerStreamingCopy(
-      language,
-      `Stream completed (${payload.tokens} tokens)`,
-      `流式回复已完成（${payload.tokens} tokens）。`,
-    );
+    return localizeTrainerStreamingCopy(language, {
+      "zh-CN": `流式回复已完成（${payload.tokens} tokens）。`,
+      "en-US": `Stream completed (${payload.tokens} tokens)`,
+      "es-ES": `Flujo completado (${payload.tokens} tokens)`,
+      "fr-FR": `Flux terminé (${payload.tokens} tokens)`,
+      "de-DE": `Stream abgeschlossen (${payload.tokens} Tokens)`,
+      "ja-JP": `ストリーム完了（${payload.tokens} tokens）。`,
+      "ko-KR": `스트리밍 완료 (${payload.tokens} tokens).`,
+      "pt-BR": `Stream concluído (${payload.tokens} tokens)`,
+    });
   }
-  return localizeTrainerStreamingCopy(language, "Coach reply completed.", "本轮教练回复已完成。");
+  return localizeTrainerStreamingCopy(language, {
+    "zh-CN": "本轮教练回复已完成。",
+    "en-US": "Coach reply completed.",
+    "es-ES": "Respuesta del coach completada.",
+    "fr-FR": "Réponse du coach terminée.",
+    "de-DE": "Coach-Antwort abgeschlossen.",
+    "ja-JP": "コーチの返信が完了しました。",
+    "ko-KR": "코치 답변이 완료되었습니다.",
+    "pt-BR": "Resposta do coach concluída.",
+  });
 }
 
 export function buildTrainerStreamingErrorMessage(
@@ -878,11 +1057,16 @@ export function buildTrainerStreamingErrorMessage(
       normalizedError,
     );
   if (invalidProviderError) {
-    return localizeTrainerStreamingCopy(
-      language,
-      "The current API key is invalid or does not have access to this model. Open Settings and update the provider connection.",
-      "当前 API key 无效，或没有访问这个模型的权限。请打开设置并更新 provider 连接。",
-    );
+    return localizeTrainerStreamingCopy(language, {
+      "zh-CN": "当前 API key 无效，或没有访问这个模型的权限。请打开设置并更新 provider 连接。",
+      "en-US": "The current API key is invalid or does not have access to this model. Open Settings and update the provider connection.",
+      "es-ES": "La API key actual no es válida o no tiene acceso a este modelo. Abre Ajustes y actualiza la conexión del provider.",
+      "fr-FR": "La clé API actuelle n'est pas valide ou n'a pas accès à ce modèle. Ouvrez Réglages et mettez à jour la connexion du provider.",
+      "de-DE": "Der aktuelle API-Schlüssel ist ungültig oder hat keinen Zugriff auf dieses Modell. Öffne Einstellungen und aktualisiere die provider-Verbindung.",
+      "ja-JP": "現在の API キーが無効か、このモデルにアクセスする権限がありません。設定を開いて provider 接続を更新してください。",
+      "ko-KR": "현재 API 키가 잘못되었거나 이 모델에 접근할 권한이 없습니다. 설정을 열고 provider 연결을 업데이트하세요.",
+      "pt-BR": "A API key atual é inválida ou não tem acesso a este modelo. Abra Configurações e atualize a conexão do provider.",
+    });
   }
 
   const unsupportedModelError =
@@ -891,51 +1075,76 @@ export function buildTrainerStreamingErrorMessage(
       normalizedError,
     );
   if (unsupportedModelError) {
-    return localizeTrainerStreamingCopy(
-      language,
-      "The current model is not accepted by this provider. Open Settings and choose a supported model.",
-      "当前模型不被这个 provider 接受。请打开设置并选择可用模型。",
-    );
+    return localizeTrainerStreamingCopy(language, {
+      "zh-CN": "当前模型不被这个 provider 接受。请打开设置并选择可用模型。",
+      "en-US": "The current model is not accepted by this provider. Open Settings and choose a supported model.",
+      "es-ES": "El modelo actual no lo acepta este provider. Abre Ajustes y elige un modelo compatible.",
+      "fr-FR": "Le modèle actuel n'est pas accepté par ce provider. Ouvrez Réglages et choisissez un modèle pris en charge.",
+      "de-DE": "Das aktuelle Modell wird von diesem provider nicht akzeptiert. Öffne Einstellungen und wähle ein unterstütztes Modell.",
+      "ja-JP": "現在のモデルはこの provider では受け付けられていません。設定を開いて対応しているモデルを選んでください。",
+      "ko-KR": "현재 모델은 이 provider에서 받아들이지 않습니다. 설정을 열고 지원되는 모델을 선택하세요.",
+      "pt-BR": "O modelo atual não é aceito por este provider. Abra Configurações e escolha um modelo compatível.",
+    });
   }
 
   if (
     normalizedCategory === "rate_limit" ||
     /rate[_\s-]?limit|too many requests/i.test(normalizedError)
   ) {
-    return localizeTrainerStreamingCopy(
-      language,
-      "The model is busy right now. Wait a moment, then try again.",
-      "模型现在比较忙。等一会儿再试一次。",
-    );
+    return localizeTrainerStreamingCopy(language, {
+      "zh-CN": "模型现在比较忙。等一会儿再试一次。",
+      "en-US": "The model is busy right now. Wait a moment, then try again.",
+      "es-ES": "El modelo está ocupado ahora mismo. Espera un momento y vuelve a intentarlo.",
+      "fr-FR": "Le modèle est occupé pour le moment. Patientez un instant, puis réessayez.",
+      "de-DE": "Das Modell ist gerade ausgelastet. Warte einen Moment und versuche es erneut.",
+      "ja-JP": "現在モデルは混み合っています。しばらく待ってからもう一度試してください。",
+      "ko-KR": "지금은 모델이 바쁩니다. 잠시 기다린 뒤 다시 시도하세요.",
+      "pt-BR": "O modelo está ocupado agora. Espere um momento e tente de novo.",
+    });
   }
 
   if (
     normalizedCategory === "timeout" ||
     /timed out|timeout|deadline exceeded/i.test(normalizedError)
   ) {
-    return localizeTrainerStreamingCopy(
-      language,
-      "This reply took too long to finish. Try again in a moment.",
-      "这次回复花的时间太久了。等一会儿再试一次。",
-    );
+    return localizeTrainerStreamingCopy(language, {
+      "zh-CN": "这次回复花的时间太久了。等一会儿再试一次。",
+      "en-US": "This reply took too long to finish. Try again in a moment.",
+      "es-ES": "Esta respuesta tardó demasiado en terminar. Vuelve a intentarlo en un momento.",
+      "fr-FR": "Cette réponse a mis trop de temps à se terminer. Réessayez dans un instant.",
+      "de-DE": "Diese Antwort hat zu lange gebraucht. Versuche es gleich noch einmal.",
+      "ja-JP": "この返信の終了に時間がかかりすぎました。しばらくしてからもう一度試してください。",
+      "ko-KR": "이 답변이 끝나기에 너무 오래 걸렸습니다. 잠시 후 다시 시도하세요.",
+      "pt-BR": "Esta resposta demorou demais para terminar. Tente de novo em um momento.",
+    });
   }
 
   if (
     normalizedCategory === "network" ||
     /network|fetch failed|econn|connection refused|dns/i.test(normalizedError)
   ) {
-    return localizeTrainerStreamingCopy(
-      language,
-      "Trainer could not reach the model. Check the connection and try again.",
-      "Trainer 暂时连不上模型。检查连接后再试一次。",
-    );
+    return localizeTrainerStreamingCopy(language, {
+      "zh-CN": "Trainer 暂时连不上模型。检查连接后再试一次。",
+      "en-US": "Trainer could not reach the model. Check the connection and try again.",
+      "es-ES": "Trainer no pudo conectar con el modelo. Revisa la conexión y vuelve a intentarlo.",
+      "fr-FR": "Trainer n'a pas pu joindre le modèle. Vérifiez la connexion et réessayez.",
+      "de-DE": "Trainer konnte das Modell nicht erreichen. Prüfe die Verbindung und versuche es erneut.",
+      "ja-JP": "Trainer はモデルに接続できませんでした。接続を確認してからもう一度試してください。",
+      "ko-KR": "Trainer가 모델에 연결하지 못했습니다. 연결을 확인한 뒤 다시 시도하세요.",
+      "pt-BR": "O Trainer não conseguiu alcançar o modelo. Verifique a conexão e tente de novo.",
+    });
   }
 
-  return localizeTrainerStreamingCopy(
-    language,
-    "Trainer could not finish this reply. Try again in a moment.",
-    "Trainer 这次没有完成回复。等一会儿再试一次。",
-  );
+  return localizeTrainerStreamingCopy(language, {
+    "zh-CN": "Trainer 这次没有完成回复。等一会儿再试一次。",
+    "en-US": "Trainer could not finish this reply. Try again in a moment.",
+    "es-ES": "Trainer no pudo completar esta respuesta. Vuelve a intentarlo en un momento.",
+    "fr-FR": "Trainer n'a pas pu terminer cette réponse. Réessayez dans un instant.",
+    "de-DE": "Trainer konnte diese Antwort nicht abschließen. Versuche es gleich noch einmal.",
+    "ja-JP": "Trainer はこの返信を完了できませんでした。しばらくしてからもう一度試してください。",
+    "ko-KR": "Trainer가 이 답변이 끝내지 못했습니다. 잠시 후 다시 시도하세요.",
+    "pt-BR": "O Trainer não conseguiu finalizar esta resposta. Tente de novo em um momento.",
+  });
 }
 
 export function isNominalTrainerStopReason(stopReason: string | undefined): boolean {
@@ -970,11 +1179,16 @@ export function deriveTrainerStreamingOperationMessage(
   if (state.completionStopReason?.trim().toLowerCase() === "cancelled") {
     return {
       tone: "info",
-      message: localizeTrainerStreamingCopy(
-        language,
-        "This reply was cancelled. The generated content is still here.",
-        "已取消本轮回复，已保留已生成内容。",
-      ),
+      message: localizeTrainerStreamingCopy(language, {
+        "zh-CN": "已取消本轮回复，已保留已生成内容。",
+        "en-US": "This reply was cancelled. The generated content is still here.",
+        "es-ES": "Se canceló esta respuesta. El contenido generado sigue aquí.",
+        "fr-FR": "Cette réponse a été annulée. Le contenu généré est toujours là.",
+        "de-DE": "Diese Antwort wurde abgebrochen. Der erzeugte Inhalt ist noch da.",
+        "ja-JP": "この返信はキャンセルされました。生成済みの内容は残っています。",
+        "ko-KR": "이 답변이 취소되었습니다. 생성된 내용은 그대로 남아 있습니다.",
+        "pt-BR": "Esta resposta foi cancelada. O conteúdo gerado continua aqui.",
+      }),
     };
   }
   if (!hasRecoverableTrainerStreamingCompletion(state)) {

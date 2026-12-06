@@ -158,11 +158,19 @@ async function handleRequest(value: unknown): Promise<RemoteCompanionResponse> {
         return { ok: true, environment: await environment(value.uri) };
       case 'snapshot':
         return { ok: true, snapshot: await buildSnapshot(value.snapshot_options) };
-      case 'verify_start':
+      case 'verify_start': {
+        // VS Code does not tell a command handler which extension called it, so
+        // this cannot authenticate the caller. Workspace trust is the one
+        // signal the companion does have: an untrusted workspace must not be
+        // able to start a process here.
+        if (!vscode.workspace.isTrusted) {
+          return failure('workspace_untrusted', 'Remote verification needs a trusted workspace.');
+        }
         return {
           ok: true,
           verification_session: await verifyStart(value.spec),
         };
+      }
       case 'verify_status': {
         const status = verificationSessions.status(
           requireSessionId(value.session_id),
@@ -434,11 +442,29 @@ const DENIED_VERIFY_BINARIES = new Set([
   'kill', 'pkill', 'killall', 'sed', 'awk', 'perl',
 ]);
 
+// A verification run promises to leave the workspace as it found it. The
+// runners below are the ones whose arguments cannot name code to execute: a
+// package manager runs the scripts and packages its arguments name, a build
+// tool runs the recipes, build scripts and generators the workspace defines,
+// and a compiler writes its output. None of that is a check, so none of it is
+// on this list — the host only ever asks for a pytest run.
 const ALLOWED_VERIFY_RUNNERS = new Set([
-  'pytest', 'python', 'python3', 'node', 'npm', 'npx', 'pnpm', 'yarn',
-  'vitest', 'jest', 'mocha', 'tsc', 'eslint', 'ruff', 'mypy', 'pyright',
-  'cargo', 'go', 'dotnet', 'mvn', 'gradle', 'ctest', 'make', 'cmake', 'bazel',
-  'java', 'javac', 'rustc', 'gcc', 'g++', 'clang', 'clang++',
+  'pytest', 'python', 'python3', 'node',
+  'vitest', 'jest', 'mocha', 'ctest',
+  'tsc', 'eslint', 'ruff', 'mypy', 'pyright',
+]);
+
+/**
+ * Options that make an otherwise read-only checker write to the workspace.
+ * Node and Python have their own validators; this covers the rest.
+ */
+const DENIED_CHECKER_OPTIONS = new Set([
+  '--fix', '--fix-only', '--fix-type', '--unsafe-fixes', '--add-noqa',
+  '--out', '--outdir', '--outfile', '--output', '--output-file', '--outputfile',
+  '--declaration', '--declarationdir', '--emitdeclarationonly', '--build', '--watch',
+  '--incremental', '--tsbuildinfo', '--update', '--updatesnapshot', '--write',
+  '--write-file', '--save', '--apply', '--report-dir', '--report-directory',
+  '--report-filename', '--coverage-dir', '--coverage-directory',
 ]);
 
 const TRUSTED_POSIX_VERIFY_DIRS = new Set([
@@ -695,6 +721,33 @@ function pythonInvokesPytestModule(args: string[]): boolean {
   return false;
 }
 
+/**
+ * Options that turn a read-only checker into a writer. Node and Python have
+ * their own validators; this covers every other runner on the allowlist.
+ */
+function validateCheckerArgs(binary: string, args: string[]): void {
+  if (binary === 'tsc' && !args.some((arg) => arg === '--noEmit' || arg === '--noEmit=true')) {
+    throw new Error('Verification tsc run must pass --noEmit: a type check that emits is not a check.');
+  }
+  for (const arg of args) {
+    if (arg === '--') {
+      break;
+    }
+    if (!arg.startsWith('-')) {
+      continue;
+    }
+    const normalized = arg.startsWith('--')
+      ? `--${arg.slice(2, arg.indexOf('=') < 0 ? undefined : arg.indexOf('=')).replace(/_/g, '-').toLowerCase()}`
+      : arg.toLowerCase();
+    if (DENIED_CHECKER_OPTIONS.has(normalized)) {
+      throw new Error(`Verification option that writes to the workspace is not allowed: ${normalized}.`);
+    }
+    if (!arg.startsWith('--') && /^-[a-z]*u[a-z]*$/.test(arg)) {
+      throw new Error(`Verification option that writes to the workspace is not allowed: ${arg}.`);
+    }
+  }
+}
+
 function validateVerificationSpec(executable: string, args: string[]): void {
   const binary = normalizeVerifyBinaryName(executable);
   if (!binary || DENIED_VERIFY_BINARIES.has(binary)) {
@@ -713,7 +766,9 @@ function validateVerificationSpec(executable: string, args: string[]): void {
   }
   if (binary === 'python' || binary === 'python3' || allowedVersionedPython) {
     validatePythonVerificationArgs(args);
+    return;
   }
+  validateCheckerArgs(binary, args);
 }
 
 function buildNonPollutingVerifyEnv(

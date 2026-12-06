@@ -167,7 +167,7 @@ export function installCaptureBundle({
   }
 
   for (const relative of collectCaptureBundleFiles(targetDir)) {
-    if (!copied.has(relative)) {
+    if (!copied.has(relative) && relative !== "browser-home.json") {
       fs.rmSync(path.join(targetDir, relative), { force: true });
     }
   }

@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { CloseIcon, HistoryIcon, LearningNavIcon, SettingsIcon } from "../components/icons";
+import { firstEnabledInput, useModalFocus } from "../lib/modalFocus";
 import type { ActiveWorkbenchView, ComposerLanguage } from "../lib/types";
 import { viewLabels } from "../lib/viewLabels";
 import { PRIMARY_DESTINATIONS, primaryDestinationForRoute } from "../lib/composerDock";
@@ -18,6 +19,15 @@ const HISTORY_LABEL: Record<ComposerLanguage, string> = {
   "zh-CN": "会话历史", "en-US": "History", "es-ES": "Historial", "fr-FR": "Historique",
   "de-DE": "Verlauf", "ja-JP": "履歴", "ko-KR": "기록", "pt-BR": "Histórico",
 };
+
+type UtilityOverlayKind = "history" | "learning";
+
+/**
+ * The header toggles and the overlay panels are separate components in this
+ * module, so the panel ids travel from the shell to the overlay through this
+ * context instead of a document-wide constant.
+ */
+const UtilityOverlayPanelIdsContext = createContext<Record<UtilityOverlayKind, string> | null>(null);
 
 interface AppShellProps {
   language: ComposerLanguage;
@@ -56,6 +66,14 @@ export function AppShell({
 }: AppShellProps) {
   const selected = primaryDestinationForRoute(activeView);
   const trimmedContext = context?.trim();
+  const overlayBaseId = useId();
+  const overlayPanelIds = useMemo(
+    () => ({
+      history: `${overlayBaseId}-overlay-history`,
+      learning: `${overlayBaseId}-overlay-learning`,
+    }),
+    [overlayBaseId],
+  );
   return (
     <div className="trainer-shell" lang={language} dir={direction} data-text-direction={direction} data-template="AppShell">
       <header className="app-shell-header">
@@ -94,6 +112,7 @@ export function AppShell({
               title={LEARNING_LABEL[language]}
               aria-haspopup="dialog"
               aria-expanded={learningOpen === true}
+              aria-controls={learningOpen === true ? overlayPanelIds.learning : undefined}
               aria-pressed={learningOpen === true}
               onClick={onLearning}
             >
@@ -106,7 +125,9 @@ export function AppShell({
             data-testid="trainer-history-toggle"
             aria-label={HISTORY_LABEL[language]}
             title={HISTORY_LABEL[language]}
+            aria-haspopup="dialog"
             aria-expanded={historyOpen}
+            aria-controls={historyOpen ? overlayPanelIds.history : undefined}
             aria-pressed={historyOpen}
             onClick={onHistory}
           >
@@ -127,7 +148,9 @@ export function AppShell({
           {surfaceControl ? <span className="app-shell-header__surface">{surfaceControl}</span> : null}
         </div>
       </header>
-      {children}
+      <UtilityOverlayPanelIdsContext.Provider value={overlayPanelIds}>
+        {children}
+      </UtilityOverlayPanelIdsContext.Provider>
     </div>
   );
 }
@@ -162,6 +185,8 @@ export function UtilityOverlay({
 }) {
   const [mounted, setMounted] = useState(open);
   const [closing, setClosing] = useState(false);
+  const overlayPanelIds = useContext(UtilityOverlayPanelIdsContext);
+  const panelId = overlayPanelIds ? overlayPanelIds[overlay] : undefined;
   const rootRef = useRef<HTMLDivElement>(null);
   const panel = useRef<HTMLDivElement>(null);
   const close = useRef(onClose);
@@ -189,59 +214,14 @@ export function UtilityOverlay({
     return () => window.clearTimeout(timer);
   }, [mounted, open]);
 
-  useEffect(() => {
-    if (!open || !mounted) {
-      return;
-    }
-    const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    const element = panel.current;
-    if (!element) return;
-    const controls = () =>
-      Array.from(
-        element.querySelectorAll<HTMLElement>(
-          "button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex='0']",
-        ),
-      ).filter((control) => control.getClientRects().length > 0);
-    const initialTarget =
-      element.querySelector<HTMLInputElement>("input") ??
-      (overlay === "learning" ? element : controls()[0] ?? element);
-    initialTarget.focus();
-    const keydown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        event.preventDefault();
-        close.current();
-        return;
-      }
-      if (event.key !== "Tab") return;
-      const items = controls();
-      const first = items[0];
-      const last = items[items.length - 1];
-      if (!first || !last) {
-        event.preventDefault();
-        element.focus();
-        return;
-      }
-      if (event.shiftKey && (document.activeElement === first || document.activeElement === element || !element.contains(document.activeElement))) {
-        event.preventDefault();
-        last.focus();
-      } else if (!event.shiftKey && (document.activeElement === last || !element.contains(document.activeElement))) {
-        event.preventDefault();
-        first.focus();
-      }
-    };
-    document.addEventListener("keydown", keydown);
-    return () => {
-      document.removeEventListener("keydown", keydown);
-      const active = document.activeElement;
-      const overlayStillFocused =
-        active === null ||
-        active === document.body ||
-        Boolean(rootRef.current?.contains(active));
-      if (overlayStillFocused && previous?.isConnected) {
-        previous.focus();
-      }
-    };
-  }, [mounted, open, overlay]);
+  useModalFocus({
+    containerRef: panel,
+    active: open && mounted,
+    onEscape: () => close.current(),
+    reopenKey: overlay,
+    resolveInitialFocus: (element, controls) =>
+      firstEnabledInput(element) ?? (overlay === "learning" ? element : controls[0] ?? element),
+  });
 
   if (!mounted) {
     return null;
@@ -263,6 +243,7 @@ export function UtilityOverlay({
       />
       <div
         ref={panel}
+        id={panelId}
         className={`app-shell-overlay__panel${panelClassName ? ` ${panelClassName}` : ""}`}
         role="dialog"
         aria-modal="true"

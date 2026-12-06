@@ -3,7 +3,10 @@
 //
 // Coverage: useWorkbenchState store: draft persistence, surface-keyed scopes, bootstrap hydration, stream completion/cancellation, store application ACK.
 //
-// Restoration: whole - all 24 original test definitions, code and assertions unchanged.
+// Restoration: 23 of the 24 original test definitions, code and assertions unchanged. The
+// original page-exit draft case is rewritten as "a composer keystroke is persisted
+// immediately, with nothing left for a page exit", and one new case drives the real browser
+// side panel storage. 25 tests in total.
 // Target: webview TypeScript transpiled in memory with typescript.transpileModule.
 
 'use strict';
@@ -14,6 +17,7 @@ const fs = require('node:fs');
 const Module = require('node:module');
 const path = require('node:path');
 const typescript = require('typescript');
+const { loadWebviewModuleAsync } = require('./helpers/loadWebviewModule');
 
 const stateSourcePath = path.resolve(
   __dirname,
@@ -211,7 +215,7 @@ function createProtocolShim() {
   };
 }
 
-function loadWorkbenchState({ injectedBootstrap, persisted } = {}) {
+function loadWorkbenchState({ injectedBootstrap, persisted, sidePanelTransport } = {}) {
   const fixture = createFixtureBootstrap();
   const postedMessages = [];
   const persistedWrites = [];
@@ -242,10 +246,24 @@ function loadWorkbenchState({ injectedBootstrap, persisted } = {}) {
           getInjectedBootstrapState: () => injectedBootstrap,
           getPersistedState: () => persisted,
           inVsCodeWebview: () => true,
-          setPersistedState(state) { persistedWrites.push(state); },
+          setPersistedState(state) {
+            persistedWrites.push(state);
+            // A test that supplies the real side-panel transport sees the write
+            // land in chrome.storage.local, not just in this harness's log.
+            if (sidePanelTransport) sidePanelTransport.setState(state);
+          },
           adoptHostSyncScope() {},
           postMessage(message) { postedMessages.push(message); },
         };
+      }
+      if (request === '../lib/hostTransport' && sidePanelTransport) {
+        // Unreachable today: the store imports only ../lib/vscode. This stays as a
+        // tripwire for a reintroduced surface branch — if the store ever asks which
+        // surface it runs on again, the answer must be the side panel (the surface
+        // that used to batch drafts) and the draft must still be written per keystroke.
+        // A check routed through ../lib/vscode's re-export is not stubbed here, so it
+        // would fail loudly rather than pass silently.
+        return { resolveWorkbenchHostTransport: () => sidePanelTransport };
       }
       if (request === '../lib/types') {
         return {
@@ -283,7 +301,7 @@ function loadWorkbenchState({ injectedBootstrap, persisted } = {}) {
   }
 }
 
-test('page exit immediately persists the latest scoped draft before the debounce expires', () => {
+test('a composer keystroke is persisted immediately, with nothing left for a page exit', () => {
   const previousWindow = global.window;
   const events = new EventTarget();
   const timers = new Map();
@@ -295,19 +313,61 @@ test('page exit immediately persists the latest scoped draft before the debounce
     removeEventListener: (...args) => events.removeEventListener(...args),
   };
   try {
+    // A closing webview does not reliably run page exit, so a draft that only
+    // the flush could save was lost on restart: the practice card came back and
+    // the composer was empty. Every keystroke is now durable on its own, on
+    // every surface, and nothing is left pending.
     const state = loadWorkbenchState();
     state.getState().selectComposerDraftScope('workspace-one\0session-one');
     state.persistedWrites.length = 0;
     state.getState().setComposerDraft('first keystrokes');
     state.getState().setComposerDraft('last keystrokes before reload');
-    assert.equal(state.persistedWrites.length, 0, 'typing stays batched');
+    assert.equal(state.persistedWrites.length, 2, 'every keystroke is durable on its own');
+    assert.equal(state.persistedWrites[1].composerDraft, 'last keystrokes before reload');
+    assert.equal(state.persistedWrites[1].composerDrafts['workspace-one\0session-one'], 'last keystrokes before reload');
+    assert.equal(timers.size, 0, 'nothing is left for a page exit that may never run');
     events.dispatchEvent(new Event('pagehide'));
-    assert.equal(state.persistedWrites.length, 1);
-    assert.equal(state.persistedWrites[0].composerDraft, 'last keystrokes before reload');
-    assert.equal(state.persistedWrites[0].composerDrafts['workspace-one\0session-one'], 'last keystrokes before reload');
-    assert.equal(timers.size, 0, 'exit cannot leave a delayed stale write');
-    events.dispatchEvent(new Event('pagehide'));
-    assert.equal(state.persistedWrites.length, 1, 'a clean exit does not serialize again');
+    assert.equal(state.persistedWrites.length, 2, 'page exit has nothing left to flush');
+  } finally { global.window = previousWindow; }
+});
+
+test('the browser side panel storage receives every composer keystroke', async () => {
+  const previousWindow = global.window;
+  const { createChromeSidePanelTransport } = await loadWebviewModuleAsync(
+    'src/lib/chromeSidePanelTransport.ts',
+  );
+  const storageWrites = [];
+  const transport = createChromeSidePanelTransport({
+    enableEventStream: false,
+    platform: {
+      storageGet: async (defaults) => ({ ...defaults }),
+      storageSet: async (items) => { storageWrites.push(items); },
+      sendRuntimeMessage: async () => ({}),
+      queryActiveTab: async () => undefined,
+      fetchFn: async () => { throw new Error('this test never reaches the sidecar'); },
+    },
+  });
+  global.window = {
+    setTimeout: () => 0,
+    clearTimeout: () => {},
+    addEventListener: () => {},
+    removeEventListener: () => {},
+  };
+  try {
+    // The side panel used to batch typing behind a debounce because its storage
+    // was believed to cap writes per minute; `chrome.storage.local` has no such
+    // cap (that limit belongs to `sync`). This drives the real transport, so a
+    // reintroduced surface branch or a debounce inside the transport is caught.
+    const state = loadWorkbenchState({ sidePanelTransport: transport });
+    state.getState().selectComposerDraftScope('workspace-one\0session-one');
+    storageWrites.length = 0;
+    state.getState().setComposerDraft('first keystrokes');
+    state.getState().setComposerDraft('last keystrokes before reload');
+    assert.equal(storageWrites.length, 2, 'one chrome.storage.local write per keystroke');
+    const written = storageWrites[1];
+    const key = Object.keys(written)[0];
+    assert.equal(written[key].composerDraft, 'last keystrokes before reload');
+    assert.equal(written[key].composerDrafts['workspace-one\0session-one'], 'last keystrokes before reload');
   } finally { global.window = previousWindow; }
 });
 

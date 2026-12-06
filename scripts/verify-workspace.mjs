@@ -71,6 +71,11 @@ function runNpm(args, label) {
 export function verifyWorkspace() {
   runNpm(["run", "verify:credentials"], "Plaintext credential gate");
   runNpm(["run", "check"], "Root source & typecheck");
+  // CI runs both copy gates between `check` and `build`; the local one-shot
+  // runner used to skip them, so `npm run verify` and `verify:delivery` could
+  // report green on a tree that CI would reject.
+  runNpm(["run", "verify:i18n"], "i18n completeness gate");
+  runNpm(["run", "verify:copy-vocabulary"], "Copy vocabulary gate");
   runNpm(["run", "build"], "Root build & artifact verification");
   runNpm(["run", "test:extension"], "Extension tests");
   runServerCommand({

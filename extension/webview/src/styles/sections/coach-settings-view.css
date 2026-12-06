@@ -58,8 +58,8 @@
 }
 
 .settings-trust-action__state[data-trust-state="trusted"] {
-  border-color: var(--pass, var(--trainer-fallback-success));
-  background: var(--pass, var(--trainer-fallback-success));
+  border-color: var(--success);
+  background: var(--success);
 }
 
 .settings-quick-setup__trust {

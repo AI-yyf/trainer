@@ -11,6 +11,7 @@ import type {
 import { postMessage } from "../../lib/vscode";
 import { ReloadIcon } from "../icons/inline";
 import { IDENTITY_MEMORY_COPY } from "./identityMemoryCopy";
+import { IdentityFileTabs, type IdentityFileKey } from "./IdentityFileTabs";
 import type { CoachSettingsSheetController } from "./useCoachSettingsSheetController";
 
 const MEMORY_KIND_ORDER: PersonalMemoryKind[] = [
@@ -22,8 +23,6 @@ const MEMORY_KIND_ORDER: PersonalMemoryKind[] = [
 ];
 
 const EMPTY_PERSONAL_MEMORIES: PersonalMemoryItem[] = [];
-
-type IdentityFileKey = "soul" | "user" | "memory" | "teaching";
 
 function splitListInput(text: string): string[] {
   return text
@@ -432,6 +431,7 @@ export function IdentityAndMemoryPanel({
             type="text"
             value={newMemoryText}
             placeholder={copy.addMemoryPlaceholder}
+            aria-label={copy.addMemoryPlaceholder}
             data-identity-add-memory-input="true"
             onChange={(e) => setNewMemoryText(e.target.value)}
             onKeyDown={(e) => {
@@ -495,6 +495,7 @@ export function IdentityAndMemoryPanel({
                           <div className="settings-identity__memory-edit">
                             <select
                               className="settings-identity__select"
+                              aria-label={copy.memoryHeading}
                               value={editingMemoryKind}
                               onChange={(e) =>
                                 setEditingMemoryKind(e.target.value as PersonalMemoryKind)
@@ -508,6 +509,7 @@ export function IdentityAndMemoryPanel({
                             </select>
                             <textarea
                               rows={2}
+                              aria-label={copy.addMemoryPlaceholder}
                               value={editingMemoryContent}
                               onChange={(e) => setEditingMemoryContent(e.target.value)}
                             />
@@ -574,66 +576,27 @@ export function IdentityAndMemoryPanel({
       {/* Identity Files (SOUL.md editable + USER.md/MEMORY.md/TEACHING.md read-only) */}
       <section className="settings-sheet__workspace-card settings-identity__card">
         <span className="eyebrow">{copy.identityFilesHeading}</span>
-        <div className="settings-identity__file-tabs" role="tablist">
-          {fileTabs.map((tab) => (
-            <button
-              key={tab.key}
-              type="button"
-              role="tab"
-              aria-selected={activeFileTab === tab.key}
-              className={`toolbar-button settings-sheet__choice-pill${
-                activeFileTab === tab.key ? " is-active" : ""
-              }`}
-              data-identity-file-tab={tab.key}
-              onClick={() => setActiveFileTab(tab.key)}
-            >
-              <span>{tab.label}</span>
-            </button>
-          ))}
-        </div>
-        <div className="settings-identity__file-meta">
-          <span>
-            {activeFileTab === "soul" ? copy.editableTag : copy.readOnlyTag}
-          </span>
-          {activeFileInfo?.path ? (
-            <code className="settings-identity__file-path">{activeFileInfo.path}</code>
-          ) : null}
-        </div>
-        {activeFileTab === "soul" ? (
-          <div className="settings-identity__soul-editor">
-            <textarea
-              rows={6}
-              value={soulDraft}
-              data-identity-soul-editor="true"
-              onChange={(e) => {
-                setSoulDraft(e.target.value);
-                setSoulDirty(true);
-              }}
-            />
-            <div className="settings-actions settings-actions--compact">
-              <button
-                type="button"
-                className="button button--accent button--compact"
-                data-identity-save-soul="true"
-                onClick={handleSaveSoul}
-                disabled={soulSaveStatus === "saving" || !soulDraft.trim()}
-              >
-                {soulSaveStatus === "saving"
-                  ? copy.saving
-                  : soulSaveStatus === "saved"
-                    ? copy.saved
-                    : copy.saveSoul}
-              </button>
-            </div>
-          </div>
-        ) : (
-          <pre
-            className="settings-identity__file-preview"
-            data-identity-readonly-file={activeFileTab}
-          >
-            {activeFileInfo?.content?.trim() || copy.fileEmpty}
-          </pre>
-        )}
+        <IdentityFileTabs
+          label={copy.identityFilesHeading}
+          tabs={fileTabs}
+          activeKey={activeFileTab}
+          onSelect={setActiveFileTab}
+          editableTag={copy.editableTag}
+          readOnlyTag={copy.readOnlyTag}
+          path={activeFileInfo?.path}
+          soulDraft={soulDraft}
+          onSoulDraftChange={(value) => {
+            setSoulDraft(value);
+            setSoulDirty(true);
+          }}
+          soulSaveStatus={soulSaveStatus}
+          onSaveSoul={handleSaveSoul}
+          savingLabel={copy.saving}
+          savedLabel={copy.saved}
+          saveLabel={copy.saveSoul}
+          fileContentOf={(key) => identityFiles?.[key]?.content}
+          emptyLabel={copy.fileEmpty}
+        />
       </section>
 
       {/* Cross-Domain Capability Overview */}

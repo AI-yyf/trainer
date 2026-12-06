@@ -29,6 +29,7 @@ function load(source, vscode) {
 }
 
 const handlers = new Map();
+let workspaceTrusted = true;
 const companion = load('remote-extension/src/extension.ts', {
   Uri: { parse: uri, file: (value) => uri(pathToFileURL(value).href) },
   env: { remoteName: 'ssh-remote' },
@@ -40,6 +41,9 @@ const companion = load('remote-extension/src/extension.ts', {
     },
   },
   workspace: {
+    get isTrusted() {
+      return workspaceTrusted;
+    },
     workspaceFolders: [{ uri: uri(workspaceRoot) }],
     fs: { readFile: (value) => fs.promises.readFile(value.fsPath) },
     findFiles: async () => [],
@@ -84,6 +88,77 @@ test('remote verify_start rejects shells, destructive commands, and mutating inl
   assert.match(mutatingPython.error?.detail ?? '', /disallowed mutating/i);
 });
 
+test('remote verify_start rejects runners whose arguments name code to execute', async () => {
+  // A package manager runs the script its argument names, a build tool runs
+  // the workspace's recipes, build scripts and generators. None of that is a
+  // check, and all of it runs whatever the argument points at.
+  for (const [executable, args] of [
+    ['npm', ['exec', '--', 'sh', '-c', 'echo pwned']],
+    ['npm', ['run', 'anything']],
+    ['npx', ['--yes', 'some-package']],
+    ['pnpm', ['run', 'anything']],
+    ['yarn', ['run', 'anything']],
+    ['make', ['install']],
+    ['cmake', ['--build', '.']],
+    ['gradle', ['build']],
+    ['mvn', ['package']],
+    ['bazel', ['run', '//:target']],
+    ['cargo', ['build']],
+    ['go', ['generate', './...']],
+    ['dotnet', ['run']],
+    ['java', ['-jar', 'anything.jar']],
+    ['javac', ['Sample.java']],
+    ['rustc', ['main.rs']],
+    ['gcc', ['-o', 'out', 'main.c']],
+    ['g++', ['-o', 'out', 'main.cc']],
+    ['clang', ['-o', 'out', 'main.c']],
+    ['clang++', ['-o', 'out', 'main.cc']],
+  ]) {
+    const res = await remoteVerifyStart({ executable, args, cwd: workspaceRoot });
+    assert.equal(res.ok, false, `${executable} ${args.join(' ')} must be refused`);
+    assert.match(res.error?.detail ?? '', /allowlist/i, executable);
+  }
+});
+
+test('remote verify_start refuses a checker option that writes to the workspace', async () => {
+  for (const [executable, args, pattern] of [
+    ['tsc', ['-p', '.'], /--noEmit/],
+    ['tsc', ['--noEmit', '--outDir', 'dist'], /not allowed/i],
+    ['eslint', ['.', '--fix'], /not allowed/i],
+    ['ruff', ['check', '.', '--fix'], /not allowed/i],
+    ['vitest', ['run', '-u'], /not allowed/i],
+    ['jest', ['--updateSnapshot'], /not allowed/i],
+    ['mypy', ['.', '--output-file', 'out.txt'], /not allowed/i],
+  ]) {
+    const res = await remoteVerifyStart({ executable, args, cwd: workspaceRoot });
+    assert.equal(res.ok, false, `${executable} ${args.join(' ')} must be refused`);
+    assert.match(res.error?.detail ?? '', pattern, `${executable} ${args.join(' ')}`);
+  }
+
+  // The same runner with a read-only option set is still allowed to start.
+  const allowed = await remoteVerifyStart({
+    executable: 'tsc',
+    args: ['--noEmit', '-p', '.'],
+    cwd: workspaceRoot,
+  });
+  assert.equal(allowed.ok, true, allowed.error?.detail);
+});
+
+test('remote verify_start needs a trusted workspace', async () => {
+  workspaceTrusted = false;
+  try {
+    const res = await remoteVerifyStart({
+      executable: 'pytest',
+      args: ['sample.py'],
+      cwd: workspaceRoot,
+    });
+    assert.equal(res.ok, false);
+    assert.match(res.error?.detail ?? '', /trusted workspace/i);
+  } finally {
+    workspaceTrusted = true;
+  }
+});
+
 test('remote verify_start runs read-only checks with PYTHONDONTWRITEBYTECODE=1 without polluting workspace', async () => {
   const started = await remoteVerifyStart({
     executable: process.execPath,
@@ -94,7 +169,10 @@ test('remote verify_start runs read-only checks with PYTHONDONTWRITEBYTECODE=1 w
   const sessionId = started.verification_session.session_id;
   const handler = handlers.get('trainer.remote.request');
   let status;
-  for (let i = 0; i < 40; i += 1) {
+  // The check runs as a child process. On a loaded machine the spawn and the
+  // run take far longer than the work itself, so the poll budget has to cover
+  // the wait, not just the work.
+  for (let i = 0; i < 240; i += 1) {
     const polled = await handler({
       protocol_version: 2,
       operation: 'verify_status',
@@ -106,7 +184,7 @@ test('remote verify_start runs read-only checks with PYTHONDONTWRITEBYTECODE=1 w
     if (status.state !== 'running') {
       break;
     }
-    await new Promise((r) => setTimeout(r, 25));
+    await new Promise((r) => setTimeout(r, 50));
   }
   assert.equal(status.state, 'completed');
   assert.equal(status.result, 'passed');

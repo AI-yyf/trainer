@@ -1,202 +1,166 @@
 [
- {
-  "file": "styles/sections/trainer-design-tokens-base-styles.css",
-  "title": "Trainer Design Tokens & Base Styles",
-  "lines": 113
- },
- {
-  "file": "styles/sections/reset-base.css",
-  "title": "Reset & Base",
-  "lines": 100
- },
- {
-  "file": "styles/sections/utilities.css",
-  "title": "Utilities",
-  "lines": 98
- },
- {
-  "file": "styles/sections/buttons.css",
-  "title": "Buttons",
-  "lines": 759
- },
- {
-  "file": "styles/sections/app-shell.css",
-  "title": "App Shell",
-  "lines": 184
- },
- {
-  "file": "styles/sections/templates.css",
-  "title": "Design templates",
-  "lines": 111
- },
- {
-  "file": "styles/sections/views-panes.css",
-  "title": "Views & Panes",
-  "lines": 7486
- },
- {
-  "file": "styles/sections/section-blocks.css",
-  "title": "Section Blocks",
-  "lines": 93
- },
- {
-  "file": "styles/sections/menu-lists.css",
-  "title": "Menu Lists",
-  "lines": 165
- },
- {
-  "file": "styles/sections/composer.css",
-  "title": "Composer",
-  "lines": 1662
- },
- {
-  "file": "styles/sections/message-bubbles.css",
-  "title": "Message Bubbles",
-  "lines": 885
- },
- {
-  "file": "styles/sections/message-markdown.css",
-  "title": "Message Markdown",
-  "lines": 193
- },
- {
-  "file": "styles/sections/code-block-with-copy-button.css",
-  "title": "Code Block (with copy button)",
-  "lines": 107
- },
- {
-  "file": "styles/sections/message-table.css",
-  "title": "Message Table",
-  "lines": 63
- },
- {
-  "file": "styles/sections/mermaid-block.css",
-  "title": "Mermaid Block",
-  "lines": 75
- },
- {
-  "file": "styles/sections/artifact-card.css",
-  "title": "Artifact Card",
-  "lines": 104
- },
- {
-  "file": "styles/sections/coach-conversation-view.css",
-  "title": "Coach Conversation View",
-  "lines": 686
- },
- {
-  "file": "styles/sections/coach-empty-state.css",
-  "title": "Coach Empty State",
-  "lines": 791
- },
- {
-  "file": "styles/sections/coach-plan-view.css",
-  "title": "Coach Plan View",
-  "lines": 1304
- },
- {
-  "file": "styles/sections/board.css",
-  "title": "Learning cards & library shell",
-  "lines": 399
- },
- {
-  "file": "styles/sections/coach-settings-view.css",
-  "title": "Coach Settings View",
-  "lines": 44
- },
- {
-  "file": "styles/sections/settings-sheet.css",
-  "title": "Settings Sheet",
-  "lines": 2092
- },
- {
-  "file": "styles/sections/settings-section.css",
-  "title": "Settings Section",
-  "lines": 97
- },
- {
-  "file": "styles/sections/settings-grid-field.css",
-  "title": "Settings Grid & Field",
-  "lines": 141
- },
- {
-  "file": "styles/sections/settings-actions.css",
-  "title": "Settings Actions",
-  "lines": 76
- },
- {
-  "file": "styles/sections/command-deck.css",
-  "title": "Command Deck",
-  "lines": 226
- },
- {
-  "file": "styles/sections/composer-enhancements.css",
-  "title": "Composer Enhancements",
-  "lines": 123
- },
- {
-  "file": "styles/sections/trainer-agent-loop-activity-strip.css",
-  "title": "Trainer Agent Loop Activity Strip",
-  "lines": 200
- },
- {
-  "file": "styles/sections/composer-image-attachments.css",
-  "title": "Composer image attachments",
-  "lines": 216
- },
- {
-  "file": "styles/sections/narrow-sidebar-recovery.css",
-  "title": "Narrow Sidebar Recovery",
-  "lines": 279
- },
- {
-  "file": "styles/sections/surface-materials-document-column-hairline-chrome-crafted-disclosure.css",
-  "title": "Surface materials: document column, hairline chrome, crafted disclosure",
-  "lines": 382
- },
- {
-  "file": "styles/sections/plan-stage-learning-materials-f1-training-card-mismatch-recovery-f2.css",
-  "title": "Plan stage learning materials (F1) + training card mismatch recovery (F2)",
-  "lines": 174
- },
- {
-  "file": "styles/sections/collapsesection-the-unified-multi-level-folding-primitive.css",
-  "title": "CollapseSection — the unified multi-level folding primitive.",
-  "lines": 124
- },
- {
-  "file": "styles/sections/shared-design-system-primitives-empty-state-skeleton-shimmer.css",
-  "title": "Shared design-system primitives: empty state, skeleton shimmer,",
-  "lines": 167
- },
- {
-  "file": "styles/sections/resources-workbench-w1-collapsesection-collections-row.css",
-  "title": "Resources workbench (W1): CollapseSection collections, row",
-  "lines": 166
- },
- {
-  "file": "styles/sections/coach-conversation-polish-w2-additive-coach-classes.css",
-  "title": "Coach conversation polish (W2). Additive `.coach-*` classes",
-  "lines": 121
- },
- {
-  "file": "styles/sections/plan-view-staging-w3-w1-stage-collapsesections-with-the.css",
-  "title": "Plan view staging (W3+W1): stage CollapseSections with the",
-  "lines": 126
- },
- {
-  "file": "styles/sections/settings-ia-rebuild-status-summary-bar-section-anchors.css",
-  "title": "Settings IA rebuild: status summary bar, section anchors,",
-  "lines": 493
- },
- {
-  "file": "styles/sections/message-bubble-refinement-pass-premium-surfaces-calmer-hierarchy.css",
-  "title": "Message bubble refinement pass — premium surfaces, calmer hierarchy",
-  "lines": 892
- },
- {
-  "file": "styles/sections/panel-surface.css",
-  "title": "Workbench surface controls + open-in-editor width behaviour",
-  "lines": 51
- }
+  {
+    "file": "styles/sections/trainer-design-tokens-base-styles.css",
+    "title": "Trainer Design Tokens & Base Styles"
+  },
+  {
+    "file": "styles/sections/reset-base.css",
+    "title": "Reset & Base"
+  },
+  {
+    "file": "styles/sections/utilities.css",
+    "title": "Utilities"
+  },
+  {
+    "file": "styles/sections/buttons.css",
+    "title": "Buttons"
+  },
+  {
+    "file": "styles/sections/app-shell.css",
+    "title": "App Shell"
+  },
+  {
+    "file": "styles/sections/templates.css",
+    "title": "Design templates"
+  },
+  {
+    "file": "styles/sections/views-panes.css",
+    "title": "Views & Panes"
+  },
+  {
+    "file": "styles/sections/section-blocks.css",
+    "title": "Section Blocks"
+  },
+  {
+    "file": "styles/sections/menu-lists.css",
+    "title": "Menu Lists"
+  },
+  {
+    "file": "styles/sections/composer.css",
+    "title": "Composer"
+  },
+  {
+    "file": "styles/sections/message-bubbles.css",
+    "title": "Message Bubbles"
+  },
+  {
+    "file": "styles/sections/message-markdown.css",
+    "title": "Message Markdown"
+  },
+  {
+    "file": "styles/sections/code-block-with-copy-button.css",
+    "title": "Code Block (with copy button)"
+  },
+  {
+    "file": "styles/sections/message-table.css",
+    "title": "Message Table"
+  },
+  {
+    "file": "styles/sections/mermaid-block.css",
+    "title": "Mermaid Block"
+  },
+  {
+    "file": "styles/sections/artifact-card.css",
+    "title": "Artifact Card"
+  },
+  {
+    "file": "styles/sections/coach-conversation-view.css",
+    "title": "Coach Conversation View"
+  },
+  {
+    "file": "styles/sections/coach-empty-state.css",
+    "title": "Coach Empty State"
+  },
+  {
+    "file": "styles/sections/coach-plan-view.css",
+    "title": "Coach Plan View"
+  },
+  {
+    "file": "styles/sections/board.css",
+    "title": "Learning cards & library shell"
+  },
+  {
+    "file": "styles/sections/coach-settings-view.css",
+    "title": "Coach Settings View"
+  },
+  {
+    "file": "styles/sections/settings-sheet.css",
+    "title": "Settings Sheet"
+  },
+  {
+    "file": "styles/sections/settings-section.css",
+    "title": "Settings Section"
+  },
+  {
+    "file": "styles/sections/settings-grid-field.css",
+    "title": "Settings Grid & Field"
+  },
+  {
+    "file": "styles/sections/settings-actions.css",
+    "title": "Settings Actions"
+  },
+  {
+    "file": "styles/sections/command-deck.css",
+    "title": "Command Deck"
+  },
+  {
+    "file": "styles/sections/composer-enhancements.css",
+    "title": "Composer Enhancements"
+  },
+  {
+    "file": "styles/sections/trainer-agent-loop-activity-strip.css",
+    "title": "Trainer Agent Loop Activity Strip"
+  },
+  {
+    "file": "styles/sections/composer-image-attachments.css",
+    "title": "Composer image attachments"
+  },
+  {
+    "file": "styles/sections/narrow-sidebar-recovery.css",
+    "title": "Narrow Sidebar Recovery"
+  },
+  {
+    "file": "styles/sections/surface-materials-document-column-hairline-chrome-crafted-disclosure.css",
+    "title": "Surface materials: document column, hairline chrome, crafted disclosure"
+  },
+  {
+    "file": "styles/sections/plan-stage-learning-materials-f1-training-card-mismatch-recovery-f2.css",
+    "title": "Plan stage learning materials (F1) + training card mismatch recovery (F2)"
+  },
+  {
+    "file": "styles/sections/collapsesection-the-unified-multi-level-folding-primitive.css",
+    "title": "CollapseSection — the unified multi-level folding primitive."
+  },
+  {
+    "file": "styles/sections/shared-design-system-primitives-empty-state-skeleton-shimmer.css",
+    "title": "Shared design-system primitives: empty state, skeleton shimmer,"
+  },
+  {
+    "file": "styles/sections/resources-workbench-w1-collapsesection-collections-row.css",
+    "title": "Resources workbench (W1): CollapseSection collections, row"
+  },
+  {
+    "file": "styles/sections/coach-conversation-polish-w2-additive-coach-classes.css",
+    "title": "Coach conversation polish (W2). Additive `.coach-*` classes"
+  },
+  {
+    "file": "styles/sections/plan-view-staging-w3-w1-stage-collapsesections-with-the.css",
+    "title": "Plan view staging (W3+W1): stage CollapseSections with the"
+  },
+  {
+    "file": "styles/sections/settings-ia-rebuild-status-summary-bar-section-anchors.css",
+    "title": "Settings IA rebuild: status summary bar, section anchors,"
+  },
+  {
+    "file": "styles/sections/message-bubble-refinement-pass-premium-surfaces-calmer-hierarchy.css",
+    "title": "Message bubble refinement pass — premium surfaces, calmer hierarchy"
+  },
+  {
+    "file": "styles/sections/panel-surface.css",
+    "title": "Workbench surface controls + open-in-editor width behaviour"
+  },
+  {
+    "file": "styles/sections/forced-colors.css",
+    "title": "High-contrast (forced-colors) support"
+  }
 ]

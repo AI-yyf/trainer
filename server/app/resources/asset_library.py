@@ -21,7 +21,6 @@ from ..core.models import (
     LibraryAssetCatalogEntry,
     LibraryAssetCatalogSnapshot,
     LibraryAssetLifecycleRequest,
-    LibraryAssetLinkRequest,
     LibraryAssetUpsertRequest,
     ProjectContext,
     utc_now_iso,
@@ -182,47 +181,6 @@ class AssetLibraryService:
             active=[entry for entry in entries if entry.asset.status == "active"],
             deleted=[entry for entry in entries if entry.asset.status == "deleted"],
         )
-
-    def link(self, asset_id: str, request: LibraryAssetLinkRequest) -> AssetLink:
-        owner_id = self.repository.ensure_default_local_owner().id
-        asset = self._require_asset(owner_id, asset_id)
-        if asset.status != "active":
-            raise AssetLibraryError("Deleted assets cannot be linked until they are restored.")
-        context = self._resolve_context(request.project_id, request.context_id)
-        assert context is not None
-
-        crosses_project_boundary = bool(
-            asset.scope == "project"
-            and asset.context_id
-            and asset.context_id != context.context_id
-        )
-        if crosses_project_boundary:
-            self._assert_approved(AssetGovernanceOperation.SHARE_CROSS_PROJECT, request.approved)
-
-        link = AssetLink(
-            id=f"asset-link-{uuid4().hex}",
-            ownerId=owner_id,
-            assetId=asset.id,
-            workspaceId=context.context_id,
-            projectId=context.project_id,
-            contextId=context.context_id,
-            relation=request.relation,
-            sourceRef=request.source_ref.strip(),
-            payload=dict(request.payload),
-        )
-        self.repository.save_asset_link(link)
-        for stored in self.repository.list_asset_links(
-            owner_id,
-            asset_id=asset.id,
-            workspace_id=context.context_id,
-        ):
-            if (
-                stored.relation == link.relation
-                and stored.source_ref == link.source_ref
-                and stored.context_id == link.context_id
-            ):
-                return stored
-        raise RuntimeError("Asset link could not be read after persistence.")
 
     def links(self, asset_id: str, *, context_id: str | None = None) -> list[AssetLink]:
         owner_id = self.repository.ensure_default_local_owner().id

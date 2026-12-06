@@ -939,14 +939,20 @@ def _sandbox_resource_kind(path: str) -> Literal["pdf", "image", "text", "markdo
     return "text"
 
 
-def _flatten_sandbox_nodes(nodes: Any, *, limit: int, items: list[dict[str, Any]]) -> None:
+def _flatten_sandbox_nodes(
+    nodes: Any,
+    *,
+    limit: int,
+    items: list[dict[str, Any]],
+    root: Path | None = None,
+) -> None:
     from ..library_exec_process import protected_library_read_deny_reason
 
     for node in nodes or []:
         if len(items) >= limit:
             return
         relative = str(getattr(node, "relative_path", "") or getattr(node, "path", "") or "")
-        if protected_library_read_deny_reason(relative) is not None:
+        if protected_library_read_deny_reason(relative, root=root) is not None:
             continue
         items.append(
             {
@@ -960,7 +966,7 @@ def _flatten_sandbox_nodes(nodes: Any, *, limit: int, items: list[dict[str, Any]
         )
         children = getattr(node, "children", None) or []
         if children:
-            _flatten_sandbox_nodes(children, limit=limit, items=items)
+            _flatten_sandbox_nodes(children, limit=limit, items=items, root=root)
 
 
 def _sandbox_preview_payload(preview: Any, *, max_chars: int) -> dict[str, Any]:
@@ -1057,10 +1063,16 @@ async def _handle_list_sandbox(context: ToolContext, args: dict[str, Any]) -> di
         logger.debug("Suppressed exception in organization_and_sandbox: %s", exc)
         return {"ok": False, "error": exc.__class__.__name__, "detail": str(exc)}
     items: list[dict[str, Any]] = []
-    _flatten_sandbox_nodes(getattr(state, "nodes", None) or [], limit=limit, items=items)
+    state_root = str(getattr(state, "sandbox_root_path", "") or getattr(state, "root_path", "") or "")
+    _flatten_sandbox_nodes(
+        getattr(state, "nodes", None) or [],
+        limit=limit,
+        items=items,
+        root=Path(state_root) if state_root else None,
+    )
     return {
         "ok": True,
-        "root": str(getattr(state, "sandbox_root_path", "") or getattr(state, "root_path", "") or ""),
+        "root": state_root,
         "total_files": int(getattr(state, "total_files", 0) or 0),
         "total_directories": int(getattr(state, "total_directories", 0) or 0),
         "linked_resource_count": int(getattr(state, "linked_resource_count", 0) or 0),

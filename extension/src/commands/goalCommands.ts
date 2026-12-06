@@ -2,6 +2,9 @@ import type { CommandContext } from '../core/commandContext';
 import type { CommandExecutionResult } from '../core/types';
 import { normalizeGoalSession } from '../core/workbenchData';
 import { getRuntimeWorkspaceId } from './workspaceContext';
+import { hostCommandCopy, resolveHostCommandLanguage } from './hostCommandCopy';
+import { sidecarStatusMessage } from '../core/sidecarStatusCopy';
+import { trainingHostCopy } from './trainingHostCopy';
 
 type GoalAction = 'start' | 'pause' | 'resume' | 'complete';
 
@@ -17,21 +20,22 @@ export async function goalControlCommand(
   context: CommandContext,
   payload?: unknown,
 ): Promise<CommandExecutionResult> {
+  const lang = resolveHostCommandLanguage(context);
   if (!(await context.trustGuard.ensureTrusted('control the Trainer learning goal'))) {
-    return { ok: false, message: 'Workspace trust is required to control the learning goal.' };
+    return { ok: false, message: trainingHostCopy(lang, 'trustRequiredControlGoal') };
   }
   const input = (payload && typeof payload === 'object' ? payload : {}) as GoalControlPayload;
   const action = String(input.action ?? '').trim().toLowerCase();
   if (!GOAL_ACTIONS.has(action as GoalAction)) {
-    return { ok: false, message: 'A supported goal action is required.' };
+    return { ok: false, message: trainingHostCopy(lang, 'goalActionRequired') };
   }
   const title = typeof input.title === 'string' ? input.title.trim() : '';
   if (action === 'start' && !title) {
-    return { ok: false, message: 'A goal title is required.' };
+    return { ok: false, message: trainingHostCopy(lang, 'goalTitleRequired') };
   }
   const status = await context.sidecarManager.ensureRunning();
   if (status.lifecycle !== 'ready' || !status.port) {
-    return { ok: false, message: status.detail ?? 'Sidecar is unavailable.' };
+    return { ok: false, message: sidecarStatusMessage(status, lang) ?? hostCommandCopy(lang, 'sidecarUnavailable') };
   }
   try {
     const result = await context.sidecarClient.postJson<{ goal?: unknown }>(

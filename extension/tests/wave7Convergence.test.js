@@ -439,9 +439,11 @@ test('Wave 7 deep bug-fix regressions: packaging, JS syntax, isolation, preview 
     });
     await openDone;
     assert.equal(openResponse.ok, true);
-    assert.equal(localStore['trainerCapture.pendingQuestion']?.autoIncludePage, true);
+    // Every tab keeps its own staged question, so the panel finds it under
+    // its tab's slot rather than one shared entry.
+    assert.equal(localStore['trainerCapture.pendingQuestion:42']?.autoIncludePage, true);
     assert.equal(
-      localStore['trainerCapture.pendingQuestion']?.url,
+      localStore['trainerCapture.pendingQuestion:42']?.url,
       'https://arxiv.org/pdf/2409.18869.pdf',
     );
 

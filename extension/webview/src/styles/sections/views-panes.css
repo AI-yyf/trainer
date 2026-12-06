@@ -327,13 +327,15 @@
 .view-stack {
   --view-stack-divider-height: 10px;
   --view-stack-chat-min-height: 168px;
+  /* Split between the primary surface and the docked conversation; an inline style may override it. */
+  --view-stack-primary-ratio: 61.0%;
   display: grid;
   grid-template-rows:
-    minmax(0, var(--view-stack-primary-ratio, 61.0%))
+    minmax(0, var(--view-stack-primary-ratio))
     var(--view-stack-divider-height)
     minmax(
       var(--view-stack-chat-min-height),
-      calc(100% - var(--view-stack-primary-ratio, 61.0%) - var(--view-stack-divider-height))
+      calc(100% - var(--view-stack-primary-ratio) - var(--view-stack-divider-height))
     );
   gap: 0;
   flex: 1 1 auto;
@@ -494,12 +496,13 @@
   .view-stack:not(.view-stack--single) {
     --view-stack-divider-height: 8px;
     --view-stack-chat-min-height: 144px;
+    --view-stack-primary-ratio: 58.0%;
     grid-template-rows:
-      minmax(0, var(--view-stack-primary-ratio, 58.0%))
+      minmax(0, var(--view-stack-primary-ratio))
       var(--view-stack-divider-height)
       minmax(
         var(--view-stack-chat-min-height),
-        calc(100% - var(--view-stack-primary-ratio, 58.0%) - var(--view-stack-divider-height))
+        calc(100% - var(--view-stack-primary-ratio) - var(--view-stack-divider-height))
       );
   }
 
@@ -3236,4 +3239,24 @@
   border-color: color-mix(in srgb, var(--accent) 44%, var(--line));
   background: color-mix(in srgb, var(--accent) 9%, var(--bg-1));
   color: var(--fg-0);
+}
+
+/* Reduced motion.
+ *
+ * The motion tokens are not neutralised globally, so every sheet carries its
+ * own fallback. The rows and cards here enter with a real move (translate +
+ * scale) and the disclosure chevrons rotate; none of that is information. */
+@media (prefers-reduced-motion: reduce) {
+  .resource-library-authority > summary::after,
+  .training-active-card-route,
+  .resources-search input,
+  .resource-library-row,
+  .training-review-row,
+  .training-review-row__actions-details > summary::before,
+  .training-review-row__fsrs > summary::before,
+  .training-guidance-details__nested > summary::before,
+  .resources-starter-pill {
+    transition: none;
+    animation: none;
+  }
 }

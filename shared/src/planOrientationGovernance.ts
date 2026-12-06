@@ -849,14 +849,14 @@ function hasRealMultiSceneTransferProof(transfer: TransferSkillStateRecord | und
 }
 
 export function preferRecoveredTransferSkill(
-  input: RecoveredRuntimeScope & { transfer?: TransferSkillStateRecord },
+  input: RecoveredRuntimeScope & { transfer?: TransferSkillStateRecord; language?: string },
 ): TransferSkillStateRecord | undefined {
   const transfer = input.transfer;
   if (!transfer) return undefined;
   if (!recoveredRuntimeIsNotLive(input) || hasRealMultiSceneTransferProof(transfer) || transfer.state !== "transferable") {
     return transfer;
   }
-  const copy = describeTransferSkillState("awaiting_second_scene", transfer.concept);
+  const copy = describeTransferSkillState("awaiting_second_scene", transfer.concept, input.language);
   return {
     ...transfer,
     state: "awaiting_second_scene",

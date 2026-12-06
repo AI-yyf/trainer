@@ -379,6 +379,16 @@ function sortResourceTree(nodes: ResourceTreeNode[]): ResourceTreeNode[] {
     });
 }
 
+/**
+ * The tree node id a library folder path lands on. Kept next to the builder so
+ * a caller that has to point at a folder it is about to rename — the focus
+ * restore after an inline rename — derives the same id the tree renders.
+ */
+export function directoryCollectionNodeId(normalizedFolderPath: string): string {
+  const idSegments = normalizedFolderPath.split("/").map((seg) => encodeURIComponent(seg));
+  return `collection:directory:${idSegments.join("/")}`;
+}
+
 export function buildResourceTree(
   resources: ResourceRecord[],
   sandboxState: SandboxState | undefined,
@@ -401,9 +411,8 @@ export function buildResourceTree(
       const key = normalized.toLowerCase();
       let node = folderNodesByPath.get(key);
       if (!node) {
-        const idSegments = normalized.split("/").map((seg) => encodeURIComponent(seg));
         node = {
-          id: `collection:directory:${idSegments.join("/")}`,
+          id: directoryCollectionNodeId(normalized),
           label: collectionLabel(folder.name, language),
           kind: "collection",
           collectionKind: "directory",

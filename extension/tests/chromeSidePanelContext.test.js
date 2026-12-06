@@ -273,6 +273,24 @@ test('a locked project is the only one the panel talks to; another pairing does 
   assert.equal(status.payload.pinnedWorkspaceId, 'ws-other');
 });
 
+test('a personal browser installation ignores the previous project pin even when its own service is offline', async () => {
+  const workspaceId = 'trainer-browser-personal';
+  const harness = await createHarness({
+    storage: { ...AUTH, 'trainerCapture.pinnedWorkspaceId': AUTH['trainerCapture.workspaceId'] },
+    onRuntimeMessage: ({type}) => {
+      if (type === 'trainer:browser-home') return { workspaceId, baseUrl: 'http://127.0.0.1:34880' };
+      if (type === 'trainer:auto-pair') return { ok: false };
+    },
+  });
+  await harness.bootstrap();
+  const status = harness.messages.find((m) => m.type === 'ui/sidePanelProjects');
+  assert.equal(status.payload.workspaceId, workspaceId);
+  assert.equal(status.payload.pinnedWorkspaceId, '');
+  assert.equal(status.payload.connection, 'offline');
+  assert.equal(harness.fetchCalls.length, 0);
+  assert.equal(harness.runtimeMessages.some((message) => message.type === 'trainer:follow-focus'), false);
+});
+
 test('the chip lists the open windows on request, and a pick locks the panel to that project', async () => {
   const harness = await createHarness({
     onRuntimeMessage: (message) => {

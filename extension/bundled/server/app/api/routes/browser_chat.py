@@ -140,6 +140,15 @@ _TRAINING_FIELDS: dict[str, tuple[str, ...]] = {
         "assistance_level",
         "assistanceLevel",
     ),
+    # Starting a card is what turns a freshly minted candidate into the
+    # practice in front of the learner. Without this lane the browser panel
+    # could generate a card that it then has no way to show.
+    "/training/card/library": (
+        "card_id",
+        "action",
+        "prompt",
+        "acceptance_criteria",
+    ),
 }
 
 _RESOURCE_SEARCH_FIELDS = (
@@ -713,7 +722,19 @@ def build_browser_chat_router(runtime: TrainerRuntime, deps: object = None) -> A
                 payload=payload,
             )
 
-        router.add_api_route(browser_path, handler, methods=methods, name=name)
+        if len(methods) == 1:
+            router.add_api_route(browser_path, handler, methods=methods, name=name)
+            return
+        # A single multi-method route emits the same operation id once per method,
+        # which collides in the OpenAPI schema; register one route per method.
+        for method in methods:
+            router.add_api_route(
+                browser_path,
+                handler,
+                methods=[method],
+                name=name,
+                operation_id=f"{name}_{method.lower()}",
+            )
 
     @router.get("/bootstrap")
     async def browser_chat_bootstrap(
@@ -1273,7 +1294,19 @@ def build_browser_chat_router(runtime: TrainerRuntime, deps: object = None) -> A
                 payload=payload,
             )
 
-        router.add_api_route(browser_path, handler, methods=methods, name=name)
+        if len(methods) == 1:
+            router.add_api_route(browser_path, handler, methods=methods, name=name)
+            return
+        # A single multi-method route emits the same operation id once per method,
+        # which collides in the OpenAPI schema; register one route per method.
+        for method in methods:
+            router.add_api_route(
+                browser_path,
+                handler,
+                methods=[method],
+                name=name,
+                operation_id=f"{name}_{method.lower()}",
+            )
 
     @router.delete("/user/skills/{skill_id}")
     async def browser_chat_delete_user_skill(request: Request, skill_id: str) -> JSONResponse:

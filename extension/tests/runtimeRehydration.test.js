@@ -185,7 +185,7 @@ test('auto-start guard respects explicitly stopped and unavailable sidecars', ()
       lifecycle: 'stopped',
       host: '127.0.0.1',
       canStart: true,
-      detail: 'Sidecar stopped.',
+      detailCode: 'stopped',
     }),
     false,
   );

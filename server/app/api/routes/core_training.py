@@ -41,7 +41,11 @@ from ...core.models import (
 from ...llm.provider_service import ProviderService, redact_provider_error
 from ...training.card_generator import CardGenerationProviderFailure
 from ...training.drills_and_labs import theory_answer_matches
-from ...training.evidence import record_recall_evidence
+from ...training.evidence import (
+    record_recall_evidence,
+    resolve_recall_assistance_level,
+    schedule_recall_reinforcement,
+)
 from ...training.reliability import busy_marker, should_replay
 from .._helpers import localized_text
 from .._singleflight import (
@@ -698,17 +702,27 @@ def _register_training_drill_and_artifact_routes(
         )
         refresh_workspace_sessions(runtime, request.workspace_id)
         card = runtime.memory_service.get_card(request.workspace_id, request.card_id)
-        recall_evidence = record_recall_evidence(
-            runtime,
-            workspace_id=request.workspace_id,
-            card_id=request.card_id,
-            correct=attempt.correct,
-            source="flashcard",
-            answer_mode=attempt.answer_mode,
-            detail=attempt.detail,
-            assistance_level=request.assistance_level or "independent",
-            immediate_dimension="delayed_recall",
-        )
+        if attempt.correct and attempt.keyword_fallback:
+            # Naming the dependency is not recall of this open question: keep the
+            # pass out of the evidence store and bring the card back for a real answer.
+            schedule_recall_reinforcement(
+                runtime, workspace_id=request.workspace_id, card_id=request.card_id
+            )
+            recall_evidence = None
+        else:
+            recall_evidence = record_recall_evidence(
+                runtime,
+                workspace_id=request.workspace_id,
+                card_id=request.card_id,
+                correct=attempt.correct,
+                source="flashcard",
+                answer_mode=attempt.answer_mode,
+                detail=attempt.detail,
+                assistance_level=resolve_recall_assistance_level(
+                    runtime, request.workspace_id, request.card_id, request.assistance_level
+                ),
+                immediate_dimension="delayed_recall",
+            )
         return {
             "correct": attempt.correct,
             "score": attempt.score,
@@ -782,7 +796,9 @@ def _register_training_drill_and_artifact_routes(
             source="theory_drill",
             answer_mode="text",
             detail=detail,
-            assistance_level=request.assistance_level or "independent",
+            assistance_level=resolve_recall_assistance_level(
+                runtime, request.workspace_id, theory_drill.id, request.assistance_level
+            ),
             immediate_dimension="comprehension",
             allow_missing_card=True,
         )

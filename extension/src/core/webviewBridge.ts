@@ -1,13 +1,16 @@
 import * as vscode from 'vscode';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import type { WebviewOperationIdentity, WebviewOperationPhase, WebviewSyncCursor } from '../../../shared/src/webviewSync';
+import type { CompanionInstallState } from '../../../shared/src/companionInstallState';
 import type { TrainerOperationMessage, TrainerResourceOperationKind } from '../../../shared/src/protocol';
 
 import { COMMAND_IDS, TRAINER_SIDEBAR_VIEW_ID } from './constants';
 import { buildWorkbenchHtml } from './webviewContent';
 import type { CommandRegistry } from './commandRegistry';
 import type {
+  CoachSessionSummary,
   CommandExecutionResult,
+  HostMessage,
   ResourceTrainingHandoffResult,
   TrainerHostState,
   TrainerWebviewMessage,
@@ -27,6 +30,7 @@ import {
 import { toBootstrapPayload, toOperationStatus } from './workbenchData';
 import { WebviewStateTransport } from './webviewStateTransport';
 import { getRuntimeWorkspaceContext } from '../commands/workspaceContext';
+import { hostCommandCopy, resolveHostCommandLanguage } from '../commands/hostCommandCopy';
 
 const RESOURCE_OPERATION_REQUEST_ID_KEY = '__trainerResourceOperationId';
 const RESOURCE_SEARCH_REQUEST_ID_KEY = 'requestId';
@@ -122,9 +126,6 @@ export function operationStatusFromCommandResult(
       ...(result.currentRevision !== undefined ? { currentRevision: result.currentRevision } : {}),
       ...(result.gateKind ? { gateKind: result.gateKind } : {}),
       ...(resourceOperation ? { resourceOperation } : {}),
-      ...(result.learningFeedbackRequestId
-        ? { learningFeedbackRequestId: result.learningFeedbackRequestId }
-        : {}),
     },
   );
 }
@@ -268,7 +269,7 @@ export class WorkbenchSidebarController
   private lastPostedMessageType?: string;
   private readonly recentOutboundMessageTypes: string[] = [];
   private lastRestorePayload?: unknown;
-  private pendingRestoreMessage?: unknown;
+  private pendingRestoreMessage?: HostMessage;
   private lastOperationStatusPayload?: unknown;
   private lastVisibleFactsPayload?: unknown;
   /**
@@ -292,7 +293,9 @@ export class WorkbenchSidebarController
     this.stateTransport = new WebviewStateTransport({
       send: async (message) => {
         recordWebviewSync({ full: message.sync.baseRevision === 0, bytes: JSON.stringify(message).length });
-        const delivered = await this.deliverMessage(message);
+        // The state transport is deliberately schema-agnostic: it diffs generic
+        // record payloads, so its delivery is typed at this hand-off.
+        const delivered = await this.deliverMessage(message as HostMessage);
         if (!delivered) recordWebviewSyncFailure();
         return delivered;
       },
@@ -462,7 +465,7 @@ export class WorkbenchSidebarController
     return this.lastSeenHostState !== this.getState();
   }
 
-  async postMessage(message: unknown): Promise<void> {
+  async postMessage(message: HostMessage): Promise<void> {
     // All state publications use the ACK-governed transport, including callers
     // that formerly posted unversioned patches directly through CommandContext.
     if (message && typeof message === 'object' && 'type' in message &&
@@ -473,7 +476,7 @@ export class WorkbenchSidebarController
     await this.deliverMessage(message);
   }
 
-  private async deliverMessage(message: unknown): Promise<boolean> {
+  private async deliverMessage(message: HostMessage): Promise<boolean> {
     const view = this.view;
     if (!view) return false;
     try {
@@ -736,8 +739,8 @@ export class WorkbenchSidebarController
                 type: 'session/list',
                 payload: {
                   ok: result.ok,
-                  sessions: result.ok && result.data ? (result.data as { sessions?: unknown[] }).sessions ?? [] : [],
-                  ...(!result.ok ? { message: result.message ?? 'Trainer could not load sessions.' } : {}),
+                  sessions: result.ok && result.data ? (result.data as { sessions?: CoachSessionSummary[] }).sessions ?? [] : [],
+                  ...(!result.ok ? { message: result.message ?? hostCommandCopy(resolveHostCommandLanguage(), 'sessionsLoadFailed') } : {}),
                 },
               });
             } else if (command.commandId === COMMAND_IDS.providerSpeedTest) {
@@ -746,7 +749,7 @@ export class WorkbenchSidebarController
                 payload: (result.data as { results: unknown[] } | undefined) ?? { results: [] },
               });
             } else if (command.commandId === COMMAND_IDS.remoteCompanionState) {
-              const companionData = (result.data ?? {}) as { state?: string; remoteName?: string };
+              const companionData = (result.data ?? {}) as { state?: CompanionInstallState; remoteName?: string };
               await this.deliverMessage({
                 type: 'remoteCompanion/state',
                 payload: {
@@ -755,14 +758,30 @@ export class WorkbenchSidebarController
                 },
               });
             }
+            // A resource→practice handoff owns a pending learner promise. Without
+            // its settlement frame the composer waits out the full handoff
+            // timeout and then reports "the practice was not generated" for a
+            // card the server did mint. The frame is a receipt, not state: it
+            // must be delivered even when the scope moved under the command.
+            const scopeMovedHandoff = resourceTrainingHandoffResult(
+              command.commandId,
+              command.payload,
+              result,
+            );
             await this.syncState();
+            if (scopeMovedHandoff) {
+              await this.postMessage({
+                type: 'training/resourceHandoff',
+                payload: scopeMovedHandoff,
+              });
+            }
             return;
           }
         }
         if (command.commandId === COMMAND_IDS.remoteCompanionState) {
           // A quiet query: the Settings panel consumes the dedicated state
           // message instead of a toast.
-          const data = (result.data ?? {}) as { state?: string; remoteName?: string };
+          const data = (result.data ?? {}) as { state?: CompanionInstallState; remoteName?: string };
           await this.postMessage({
             type: 'remoteCompanion/state',
             payload: {
@@ -799,7 +818,7 @@ export class WorkbenchSidebarController
               ...(!result.ok || result.cancelled
                 ? {
                     message: sanitizeErrorSurfaceText(
-                      result.message ?? 'Trainer could not complete this action. Try again.',
+                      result.message ?? hostCommandCopy(resolveHostCommandLanguage(), 'actionFailed'),
                     ),
                   }
                 : {}),
@@ -851,8 +870,8 @@ export class WorkbenchSidebarController
             type: 'session/list',
             payload: {
               ok: result.ok,
-              sessions: result.ok && result.data ? (result.data as { sessions?: unknown[] }).sessions ?? [] : [],
-              ...(!result.ok ? { message: result.message ?? 'Trainer could not load sessions.' } : {}),
+              sessions: result.ok && result.data ? (result.data as { sessions?: CoachSessionSummary[] }).sessions ?? [] : [],
+              ...(!result.ok ? { message: result.message ?? hostCommandCopy(resolveHostCommandLanguage(), 'sessionsLoadFailed') } : {}),
             },
           });
         }
@@ -899,14 +918,14 @@ export class WorkbenchSidebarController
               ok: false,
               data: undefined,
               message: sanitizeErrorSurfaceText(
-                error instanceof Error ? error.message : 'Trainer could not complete this action. Try again.',
+                error instanceof Error ? error.message : hostCommandCopy(resolveHostCommandLanguage(), 'actionFailed'),
               ),
             },
           });
           await this.postMessage(
             operationStatusFromCommandResult(command.commandId, command.payload, {
               ok: false,
-              message: 'Trainer could not complete this action. Try again.',
+              message: hostCommandCopy(resolveHostCommandLanguage(), 'actionFailed'),
             }),
           );
           return;
@@ -914,7 +933,7 @@ export class WorkbenchSidebarController
         await this.postMessage(
           operationStatusFromCommandResult(command.commandId, command.payload, {
             ok: false,
-            message: 'Trainer could not complete this action. Try again.',
+            message: hostCommandCopy(resolveHostCommandLanguage(), 'actionFailed'),
           }),
         );
         await this.syncState();
@@ -1143,7 +1162,7 @@ export class WorkbenchSidebarController
     }
     const record = message as { type?: unknown; payload?: unknown };
     if (record.type === 'ui/restoreView') {
-      this.pendingRestoreMessage = cloneDebugValue(message);
+      this.pendingRestoreMessage = cloneDebugValue(message as HostMessage);
     }
   }
 }

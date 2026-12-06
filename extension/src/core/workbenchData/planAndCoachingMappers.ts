@@ -3,10 +3,12 @@ import { normalizeNextStepHint } from "../../../../shared/src/protocol";
 import { normalizeCoachOrientationRecord } from "../../../../shared/src/coachOrientationGovernance";
 import { mergeCanonicalUserProfile } from "../../../../shared/src/snapshotMapper";
 import { normalizePlanRuntimeResumeState, selectPlanRuntimeForScope, planRuntimeStatusFromRecovery, selectNextStepHintForScope, selectCoachingAdaptationForScope, isCurrentForWorkspace, trainingRecordMatchesWorkspace } from "../../../../shared/src/workspaceRecoveryGovernance";
+import type { ComposerLanguage } from "../../../../shared/src/types";
 import type { AffectStateView, BootstrapData, EvaluationReportView, GlobalPlanProjectLinkView, GlobalPlanView, ImplementationGuideView, LearnerStateView, LearningPlanView, NextStepHintView, PlanRuntimeStatusView, PrincipleNoteView, ProjectAdaptationGuideView, ProjectIdeaView, ProjectSourceSuggestion, SubPlanView, TaskSpecView, TeachingDecisionView, ToneDecisionView, UserProfileView } from "../types";
 import { asRecord, asString, asText, asNumber, asBoolean, asStringArray, asRecordArray, formatTimestamp, toLinkedContext, toAnswerPolicy, toReviewSeverity, toReviewSurfaceMode, toCoachingScenario, toCoachingMode, toTeachingMode, toLearnerSignal, toToneProfile, toTone, toVerbosityBias, toUrgencyLevel, toProjectIdeaKind, mapArtifactKinds, mapSuggestedActionTypes, type UnknownRecord } from "./coercion";
 import { coachSurfaceText, workspaceIdsChanged, emptyLivePlan, emptyLiveCoachingState, emptyLiveEvaluation, emptyLiveLearnerState, emptyLiveTeachingDecision, emptyLiveAffectState, emptyLiveToneDecision, emptyLiveImplementationGuide, emptyLiveAdaptationGuide, emptyLivePrincipleNotes, emptyLiveCoachTurn, emptyLiveCoachFocus, emptyLiveTask, emptyLiveNextStepHint, emptyLiveCoachingAdaptation } from "./defaults";
 import { recoveredPlanRuntimeFromSnapshot } from "./recovery";
+import { workbenchFallbackCopy } from "./fallbackCopy";
 
 export function mapProfile(
   value: unknown,
@@ -105,6 +107,7 @@ export function mapPlan(
   fallback: LearningPlanView,
   incomingWorkspaceId?: string,
   previousWorkspaceId?: string,
+  language: ComposerLanguage = 'zh-CN',
 ): LearningPlanView {
   // Fail-closed: explicit null means no live plan (leftover may stay stored server-side).
   if (value === null) {
@@ -134,7 +137,7 @@ export function mapPlan(
     blockedReason: asString(record.blocked_reason) ?? (useFallback ? fallback.blockedReason : undefined),
     nextAfterCurrent: asString(record.next_after_current) ?? (useFallback ? fallback.nextAfterCurrent : undefined),
     revision: asNumber(record._plan_revision) ?? asNumber(record.revision) ?? (useFallback ? fallback.revision : undefined),
-    stages: stages.map((stage, index) => mapPlanStage(stage, index)),
+    stages: stages.map((stage, index) => mapPlanStage(stage, index, language)),
   };
 }
 
@@ -542,19 +545,23 @@ function deriveCurrentStageFromSnapshot(snapshot: UnknownRecord | undefined) {
   };
 }
 
-function mapPlanStage(value: unknown, index: number) {
+function mapPlanStage(
+  value: unknown,
+  index: number,
+  language: ComposerLanguage = 'zh-CN',
+) {
   const record = asRecord(value);
   const rawStatus = asString(record?.status);
   const resourceIds = asStringArray(record?.resources);
   return {
     id: asString(record?.id) ?? `stage-${index + 1}`,
-    title: asString(record?.title) ?? `阶段 ${index + 1}`,
+    title: asString(record?.title) ?? workbenchFallbackCopy(language, 'planStageTitle', { index: index + 1 }),
     ...(resourceIds?.length ? { resourceIds } : {}),
     objective:
       asString(record?.goal) ??
       asString(record?.objective) ??
       asString(record?.completion_signal) ??
-      '继续推进当前训练计划。',
+      workbenchFallbackCopy(language, 'planStageObjective'),
     status:
       rawStatus === 'completed'
         ? 'done'
@@ -569,6 +576,7 @@ export function mapTask(
   fallback: TaskSpecView,
   incomingWorkspaceId?: string,
   previousWorkspaceId?: string,
+  language: ComposerLanguage = 'zh-CN',
 ): TaskSpecView {
   if (value === null) {
     return emptyLiveTask();
@@ -592,7 +600,9 @@ export function mapTask(
       asStringArray(record.outputs) ??
       asStringArray(record.verification_strategy) ??
       (useFallback ? fallback.acceptanceCriteria : []),
-    nextActionLabel: useFallback ? fallback.nextActionLabel || '评估当前文件' : '',
+    nextActionLabel: useFallback
+      ? fallback.nextActionLabel || workbenchFallbackCopy(language, 'taskNextActionLabel')
+      : '',
   };
 }
 
@@ -601,6 +611,7 @@ export function mapEvaluation(
   fallback: EvaluationReportView,
   incomingWorkspaceId?: string,
   previousWorkspaceId?: string,
+  language: ComposerLanguage = 'zh-CN',
 ): EvaluationReportView {
   const workspaceChanged = workspaceIdsChanged(incomingWorkspaceId, previousWorkspaceId);
   const record = asRecord(value);
@@ -609,16 +620,19 @@ export function mapEvaluation(
   }
   const useFallback = !workspaceChanged;
   const checks = [
-    ...mapEvaluationChecks(record.static_checks),
-    ...mapEvaluationChecks(record.dynamic_checks),
-    ...mapEvaluationChecks(record.semantic_checks),
+    ...mapEvaluationChecks(record.static_checks, language),
+    ...mapEvaluationChecks(record.dynamic_checks, language),
+    ...mapEvaluationChecks(record.semantic_checks, language),
   ];
   const passCount = checks.filter((check) => check.status === 'pass').length;
   const passRate = checks.length === 0 ? 0 : passCount / checks.length;
 
   return {
     headline: checks.length
-      ? `${passCount} of ${checks.length} checks passed`
+      ? workbenchFallbackCopy(language, 'evaluationChecksPassedHeadline', {
+          passed: passCount,
+          total: checks.length,
+        })
       : (useFallback ? fallback.headline : ''),
     summary: asString(record.summary) ?? (useFallback ? fallback.summary : ''),
     passRate,
@@ -628,7 +642,10 @@ export function mapEvaluation(
   };
 }
 
-function mapEvaluationChecks(value: unknown): EvaluationReportView['checks'] {
+function mapEvaluationChecks(
+  value: unknown,
+  language: ComposerLanguage = 'zh-CN',
+): EvaluationReportView['checks'] {
   if (!Array.isArray(value)) {
     return [];
   }
@@ -637,7 +654,7 @@ function mapEvaluationChecks(value: unknown): EvaluationReportView['checks'] {
     const rawStatus = asString(record?.status);
     return {
       id: asString(record?.id) ?? `check-${index + 1}`,
-      label: asString(record?.label) ?? `检查项 ${index + 1}`,
+      label: asString(record?.label) ?? workbenchFallbackCopy(language, 'evaluationCheckLabel', { index: index + 1 }),
       status:
         rawStatus === 'passed'
           ? 'pass'
@@ -851,6 +868,7 @@ export function mapCoachingAdaptation(
 export function mapGlobalPlan(
   value: unknown,
   fallback: BootstrapData['globalPlan'],
+  language: ComposerLanguage = 'zh-CN',
 ): GlobalPlanView | undefined {
   if (value === null) {
     return undefined;
@@ -865,7 +883,7 @@ export function mapGlobalPlan(
     title: asString(record.title) ?? fallback?.title ?? '',
     summary: asString(record.summary) ?? fallback?.summary ?? '',
     goals: asStringArray(record.goals) ?? fallback?.goals ?? [],
-    stages: stages.map((stage, index) => mapPlanStage(stage, index)),
+    stages: stages.map((stage, index) => mapPlanStage(stage, index, language)),
     frozen: asBoolean(record.frozen) ?? fallback?.frozen ?? false,
     currentProjectPlanId:
       asString(record.current_project_plan_id) ??
@@ -906,6 +924,7 @@ export function mapGlobalPlanProjectLink(
 export function mapSubplans(
   value: unknown,
   fallback: BootstrapData['memory']['subplans'],
+  language: ComposerLanguage = 'zh-CN',
 ): SubPlanView[] | undefined {
   const records = asRecordArray(value);
   if (!records) {
@@ -918,10 +937,10 @@ export function mapSubplans(
       id: asString(record.id) ?? `subplan-${index + 1}`,
       parentPlanId:
         asString(record.parent_plan_id) ?? asString(record.parentPlanId) ?? '',
-      title: asString(record.title) ?? `Sub-plan ${index + 1}`,
+      title: asString(record.title) ?? workbenchFallbackCopy(language, 'subplanTitle', { index: index + 1 }),
       description: asString(record.description) ?? '',
       stages: Array.isArray(record.stages)
-        ? record.stages.map((stage, stageIndex) => mapPlanStage(stage, stageIndex))
+        ? record.stages.map((stage, stageIndex) => mapPlanStage(stage, stageIndex, language))
         : [],
       status:
         rawStatus === 'active' || rawStatus === 'completed' || rawStatus === 'archived'
@@ -1137,6 +1156,7 @@ export function mapProjectIdeas(
   fallback: BootstrapData['projectIdeas'],
   incomingWorkspaceId?: string,
   previousWorkspaceId?: string,
+  language: ComposerLanguage = 'zh-CN',
 ): BootstrapData['projectIdeas'] {
   const workspaceChanged = workspaceIdsChanged(incomingWorkspaceId, previousWorkspaceId);
   if (!Array.isArray(value)) {
@@ -1147,7 +1167,7 @@ export function mapProjectIdeas(
     .filter((item): item is UnknownRecord => Boolean(item))
     .map((item, index) => ({
       id: asString(item.id) ?? `project-idea-${index + 1}`,
-      title: asString(item.title) ?? 'Project idea',
+      title: asString(item.title) ?? workbenchFallbackCopy(language, 'projectIdeaTitle'),
       summary: asString(item.summary) ?? '',
       sourceArea: asString(item.source_area) ?? '',
       ideaKind: toProjectIdeaKind(asString(item.idea_kind)),

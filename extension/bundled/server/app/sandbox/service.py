@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import logging
+import threading
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
-from typing import TYPE_CHECKING, Any, Callable, Iterable, Literal, Mapping
+from typing import TYPE_CHECKING, Any, Callable, Iterable, Iterator, Literal, Mapping
 
 from ..core.models import (
     LearningPlan,
@@ -68,6 +70,8 @@ class SandboxService:
         self.sandboxes_root = self.data_root / "sandboxes"
         ops.ensure_directory(self.sandboxes_root)
         self._workspace_authorities: dict[str, "WorkspaceAuthority"] = {}
+        self._workspace_operation_locks: dict[str, threading.RLock] = {}
+        self._workspace_operation_locks_guard = threading.Lock()
         self._event_ledger = event_ledger
         self._workspace_path_resolver = workspace_path_resolver
         self._workspace_sandbox_root_resolver = workspace_sandbox_root_resolver
@@ -367,28 +371,45 @@ class SandboxService:
     def _workspace_authority(self, workspace_id: str) -> "WorkspaceAuthority":
         return self._resolved_workspace_authority(workspace_id) or self._sandbox_authority(workspace_id)
 
+    def _workspace_operation_lock(self, workspace_id: str) -> threading.RLock:
+        """One re-entrant lock per workspace, guarding sandbox mutations.
+
+        The authority below is cached per workspace and its permission level is
+        mutable state that an operation raises for the duration of its own
+        checks. Without a lock, two overlapping mutations in one workspace read
+        and write that level: the second either inherits the first one's
+        elevation and never restores it, or restores the level it captured and
+        strips the first one's elevation mid-flight, so a legitimate delete is
+        refused. The same instance owns the checkpoint counter, so the lock
+        keeps checkpoint ids unique too.
+        """
+        with self._workspace_operation_locks_guard:
+            lock = self._workspace_operation_locks.get(workspace_id)
+            if lock is None:
+                lock = threading.RLock()
+                self._workspace_operation_locks[workspace_id] = lock
+            return lock
+
+    @contextmanager
     def _operation_authority(
         self,
         workspace_id: str,
         minimum_level: "PermissionLevel",
         *,
         explicit_destructive_policy: bool = False,
-    ) -> tuple["WorkspaceAuthority", "PermissionLevel | None"]:
+    ) -> Iterator["WorkspaceAuthority"]:
         _ = explicit_destructive_policy
-        authority = self._sandbox_authority(workspace_id)
-        previous_level = authority.permission_level
-        if int(previous_level) < int(minimum_level):
-            authority.set_permission_level(minimum_level)
-            return authority, previous_level
-        return authority, None
-
-    @staticmethod
-    def _restore_authority_permission(
-        authority: "WorkspaceAuthority",
-        previous_level: "PermissionLevel | None",
-    ) -> None:
-        if previous_level is not None:
-            authority.set_permission_level(previous_level)
+        with self._workspace_operation_lock(workspace_id):
+            authority = self._sandbox_authority(workspace_id)
+            previous_level = authority.permission_level
+            elevated = int(previous_level) < int(minimum_level)
+            if elevated:
+                authority.set_permission_level(minimum_level)
+            try:
+                yield authority
+            finally:
+                if elevated:
+                    authority.set_permission_level(previous_level)
 
     @staticmethod
     def _patch_required_permission_level(operations: Iterable[object]) -> "PermissionLevel":
@@ -839,9 +860,8 @@ class SandboxService:
                 "authority_summary": self.authority_summary(workspace_id),
             }
 
-        authority, previous_level = self._operation_authority(workspace_id, PermissionLevel.DESTRUCTIVE)
-        checkpoint = None
-        try:
+        with self._operation_authority(workspace_id, PermissionLevel.DESTRUCTIVE) as authority:
+            checkpoint = None
             for source, _ in planned_moves:
                 if not authority.check_permission("restore", source):
                     raise PermissionError(f"Restore permission denied for sandbox path: {source}")
@@ -890,8 +910,6 @@ class SandboxService:
                         "Resource artifact restore failed and automatic compensation was incomplete."
                     ) from exc
                 raise
-        finally:
-            self._restore_authority_permission(authority, previous_level)
 
         restored_paths = [str(destination) for _, destination in planned_moves]
         restore_handle = [
@@ -936,9 +954,8 @@ class SandboxService:
                 "authority_summary": self.authority_summary(workspace_id),
             }
 
-        authority, previous_level = self._operation_authority(workspace_id, PermissionLevel.DESTRUCTIVE)
-        checkpoint = None
-        try:
+        with self._operation_authority(workspace_id, PermissionLevel.DESTRUCTIVE) as authority:
+            checkpoint = None
             for source, _ in planned_moves:
                 if not authority.check_permission("delete", source):
                     raise PermissionError(f"Delete permission denied for sandbox path: {source}")
@@ -971,8 +988,6 @@ class SandboxService:
                         "Resource artifact activation compensation was incomplete."
                     ) from exc
                 raise
-        finally:
-            self._restore_authority_permission(authority, previous_level)
 
         trashed_paths = [str(destination) for _, destination in planned_moves]
         if self._event_ledger is not None and checkpoint is not None:
@@ -1402,17 +1417,14 @@ class SandboxService:
             raise ValueError("Sandbox path must stay inside the active workspace root.") from None
         if target == root:
             raise ValueError("Sandbox folder path cannot target the sandbox root directly.")
-        authority, previous_level = self._operation_authority(
+        with self._operation_authority(
             workspace_id,
             PermissionLevel.REORGANIZE,
             explicit_destructive_policy=bool(getattr(request, "explicit_destructive_policy", False)),
-        )
-        try:
+        ) as authority:
             if not authority.check_permission("mkdir", target):
                 raise PermissionError(f"Mkdir permission denied for sandbox path: {request.path}")
             target.mkdir(parents=True, exist_ok=True)
-        finally:
-            self._restore_authority_permission(authority, previous_level)
         return self.list_state(
             workspace_id,
             list(resources or []),
@@ -1440,20 +1452,17 @@ class SandboxService:
                 reason="Path is outside the active workspace root.",
             )
             raise ValueError("Sandbox path must stay inside the active workspace root.") from None
-        authority, previous_level = self._operation_authority(
+        with self._operation_authority(
             workspace_id,
             PermissionLevel.APPLY,
             explicit_destructive_policy=bool(getattr(request, "explicit_destructive_policy", False)),
-        )
-        try:
+        ) as authority:
             if not authority.check_permission("write", target):
                 raise PermissionError(f"Write permission denied for sandbox path: {request.path}")
             if ops.path_exists(target) and ops.path_is_dir(target):
                 raise IsADirectoryError(f"Cannot write directory content: {target}")
             ops.ensure_directory(target.parent)
             ops.write_text(target, request.content, encoding="utf-8")
-        finally:
-            self._restore_authority_permission(authority, previous_level)
         if self._event_ledger is not None:
             self._event_ledger.record_event(
                 "sandbox_file_written",
@@ -1494,12 +1503,11 @@ class SandboxService:
             raise ValueError("Sandbox path must stay inside the active workspace root.") from None
         if target == root:
             raise ValueError("Cannot delete sandbox root.")
-        authority, previous_level = self._operation_authority(
+        with self._operation_authority(
             workspace_id,
             PermissionLevel.DESTRUCTIVE,
             explicit_destructive_policy=bool(getattr(request, "explicit_destructive_policy", False)),
-        )
-        try:
+        ) as authority:
             if not authority.check_permission("delete", target):
                 raise PermissionError(f"Delete permission denied for sandbox path: {request.path}")
             checkpoint = authority.create_trash_checkpoint(
@@ -1508,8 +1516,6 @@ class SandboxService:
                 metadata={"workspace_id": workspace_id, "sandbox_root": str(root)},
             )
             trashed_path = authority.trash_path(target)
-        finally:
-            self._restore_authority_permission(authority, previous_level)
         if self._event_ledger is not None:
             self._event_ledger.record_event(
                 "sandbox_file_deleted",
@@ -1567,12 +1573,11 @@ class SandboxService:
         if target == root:
             raise ValueError("Cannot restore the sandbox root.")
 
-        authority, previous_level = self._operation_authority(
+        with self._operation_authority(
             workspace_id,
             PermissionLevel.DESTRUCTIVE,
             explicit_destructive_policy=bool(getattr(request, "explicit_destructive_policy", False)),
-        )
-        try:
+        ) as authority:
             checkpoint = authority.create_checkpoint(
                 f"Before restoring sandbox path {request.path}",
                 metadata={
@@ -1585,8 +1590,6 @@ class SandboxService:
                 target,
                 str(restore_destination) if restore_destination is not None else None,
             )
-        finally:
-            self._restore_authority_permission(authority, previous_level)
         if self._event_ledger is not None:
             self._event_ledger.record_event(
                 "sandbox_file_restored",
@@ -1633,18 +1636,15 @@ class SandboxService:
                 details={"newPath": request.new_path},
             )
             raise ValueError("Sandbox path must stay inside the active workspace root.") from None
-        authority, previous_level = self._operation_authority(
+        with self._operation_authority(
             workspace_id,
             PermissionLevel.REORGANIZE,
             explicit_destructive_policy=bool(getattr(request, "explicit_destructive_policy", False)),
-        )
-        try:
+        ) as authority:
             if not authority.check_permission("rename", source):
                 raise PermissionError(f"Rename permission denied for sandbox path: {request.path}")
             ops.ensure_directory(target.parent)
             source.rename(target)
-        finally:
-            self._restore_authority_permission(authority, previous_level)
         if self._event_ledger is not None:
             self._event_ledger.record_event(
                 "sandbox_file_renamed",
@@ -1670,17 +1670,16 @@ class SandboxService:
         if not items:
             raise ValueError("At least one rename item is required.")
 
-        authority, previous_level = self._operation_authority(
+        with self._operation_authority(
             workspace_id,
             PermissionLevel.REORGANIZE,
             explicit_destructive_policy=bool(getattr(request, "explicit_destructive_policy", False)),
-        )
-        planned_moves: list[tuple[Path, Path, str, str]] = []
-        seen_targets: set[str] = set()
-        before_paths: list[str] = []
-        after_paths: list[str] = []
-        patch_lines: list[str] = []
-        try:
+        ) as authority:
+            planned_moves: list[tuple[Path, Path, str, str]] = []
+            seen_targets: set[str] = set()
+            before_paths: list[str] = []
+            after_paths: list[str] = []
+            patch_lines: list[str] = []
             for item in items:
                 try:
                     source = ops.resolve_within_root(root, item.path)
@@ -1736,8 +1735,6 @@ class SandboxService:
                     except Exception as exc:
                         logger.warning("Sandbox batch rename rollback failed (%s -> %s): %s", target, source, exc)
                 raise
-        finally:
-            self._restore_authority_permission(authority, previous_level)
 
         if self._event_ledger is not None:
             self._event_ledger.record_event(

@@ -368,6 +368,7 @@ export function buildCoachSettingsConnectionNodes(core: CoachSettingsCoreState) 
   const renderProviderSetupChecks = (className: string) => (
     <div
       className={`settings-setup-checks ${className}`.trim()}
+      role="group"
       aria-label={settingsPhrase(language, "connectionChecklist")}
     >
       {providerSetupChecks.map((item) => (
@@ -432,24 +433,30 @@ export function buildCoachSettingsConnectionNodes(core: CoachSettingsCoreState) 
       id: "connection",
       label: settingsGlobalCopy.settingsSectionConnection,
       dirty: connectionDirty,
+      // A dirty section says so in words, not with a dot alone: the dot is
+      // read out as "middle dot" and tells the learner nothing.
+      dirtyLabel: settingsGlobalCopy.settingsUnsavedState,
       icon: <SettingsConnectionIcon size={18} active={activeSettingsCategory === "connection"} />,
     },
     {
       id: "workspace",
       label: settingsPhrase(language, "navWorkspace"),
       dirty: false,
+      dirtyLabel: settingsGlobalCopy.settingsUnsavedState,
       icon: <SettingsWorkspaceIcon size={18} active={activeSettingsCategory === "workspace"} />,
     },
     {
       id: "teaching",
       label: templateCopy[language].coach,
       dirty: false,
+      dirtyLabel: settingsGlobalCopy.settingsUnsavedState,
       icon: <SettingsTeachingIcon size={18} active={activeSettingsCategory === "teaching"} />,
     },
     {
       id: "preferences",
       label: settingsGlobalCopy.settingsPreferences,
       dirty: false,
+      dirtyLabel: settingsGlobalCopy.settingsUnsavedState,
       icon: <SettingsPreferencesIcon size={18} active={activeSettingsCategory === "preferences"} />,
     },
   ] as const;
@@ -859,6 +866,7 @@ export function buildCoachSettingsConnectionNodes(core: CoachSettingsCoreState) 
             <span>{localizedCredentialModeLabel}</span>
             <ChoiceList
               active={draftCredentialMode}
+              label={localizedCredentialModeLabel}
               items={[
                 { label: localizedCredentialModeUiProxy, value: "ui_proxy" },
                 {
@@ -874,6 +882,7 @@ export function buildCoachSettingsConnectionNodes(core: CoachSettingsCoreState) 
             <span>{localizedCatalogSourceLabel}</span>
             <ChoiceList
               active={draftCatalogSource}
+              label={localizedCatalogSourceLabel}
               items={[
                 {
                   label: modelCardCopy.liveFetch,
@@ -1012,7 +1021,7 @@ export function buildCoachSettingsConnectionNodes(core: CoachSettingsCoreState) 
         <p className="settings-sheet__note settings-sheet__note--compact">
           {localizedCatalogPanelDetail}
         </p>
-        <div className="settings-sheet__simple-list" aria-label={localizedCatalogPanelLabel}>
+        <div className="settings-sheet__simple-list" role="list" aria-label={localizedCatalogPanelLabel}>
           {providerCatalogRows.map((row) => (
             <SimpleInfoRow key={row.label} label={row.label} value={row.value} />
           ))}
@@ -1043,46 +1052,47 @@ export function buildCoachSettingsConnectionNodes(core: CoachSettingsCoreState) 
       >
         <div
           className="settings-sheet__provider-profiles settings-provider-bar__content"
+          role="group"
           aria-label={providerSummaryText}
         >
           <div className="settings-provider-bar__list" role="list">
           {providerProfiles.map((profile) => (
-            <button
-              key={profile.id}
-              className={`settings-provider-profile settings-provider-profile--bar ${
-                profile.isActive ? "is-active" : ""
-              }`}
-              type="button"
-              role="listitem"
-              aria-pressed={profile.isActive}
-              title={profile.detail ?? profile.label}
-              disabled={!onSwitchProviderProfile || profile.isActive}
-              onClick={() => {
-                resetModelPickerSearch();
-                setModelPickerOpen(false);
-                setConnectionView("auto");
-                onSwitchProviderProfile?.(profile.id);
-              }}
-            >
-              <span className="settings-provider-profile__row">
-                <span
-                  className="settings-provider-profile__dot"
-                  data-state={profile.isActive ? "active" : "idle"}
-                  aria-hidden="true"
-                />
-                <span className="settings-provider-profile__label">{profile.label}</span>
-                <span className="settings-provider-profile__meta">
-                  <span className="settings-provider-profile__model">
-                    {profile.model || provider.model}
-                  </span>
-                  {profile.isActive ? (
-                    <span className="settings-provider-profile__state" aria-hidden="true">
-                      <DoneIcon size={12} />
+            <div key={profile.id} role="listitem" className="settings-provider-bar__item">
+              <button
+                className={`settings-provider-profile settings-provider-profile--bar ${
+                  profile.isActive ? "is-active" : ""
+                }`}
+                type="button"
+                aria-pressed={profile.isActive}
+                title={profile.detail ?? profile.label}
+                disabled={!onSwitchProviderProfile || profile.isActive}
+                onClick={() => {
+                  resetModelPickerSearch();
+                  setModelPickerOpen(false);
+                  setConnectionView("auto");
+                  onSwitchProviderProfile?.(profile.id);
+                }}
+              >
+                <span className="settings-provider-profile__row">
+                  <span
+                    className="settings-provider-profile__dot"
+                    data-state={profile.isActive ? "active" : "idle"}
+                    aria-hidden="true"
+                  />
+                  <span className="settings-provider-profile__label">{profile.label}</span>
+                  <span className="settings-provider-profile__meta">
+                    <span className="settings-provider-profile__model">
+                      {profile.model || provider.model}
                     </span>
-                  ) : null}
+                    {profile.isActive ? (
+                      <span className="settings-provider-profile__state" aria-hidden="true">
+                        <DoneIcon size={12} />
+                      </span>
+                    ) : null}
+                  </span>
                 </span>
-              </span>
-            </button>
+              </button>
+            </div>
           ))}
           </div>
           <div className="settings-provider-bar__actions">
@@ -1155,23 +1165,24 @@ export function buildCoachSettingsConnectionNodes(core: CoachSettingsCoreState) 
             <div className="settings-provider-directory__group" key={group}>
               <div className="settings-provider-directory__heading">
                 {providerTemplateGroupLabel(language, group)}
-                <span className="settings-section-count" aria-hidden="true">
+                <span className="settings-section-count">
                   {groupLabels.length}
                 </span>
               </div>
               <div role="list">
                 {groupLabels.map((templateLabel) => (
-                  <button
-                    key={templateLabel}
-                    type="button"
-                    className="settings-provider-directory__item"
-                    onClick={() => {
-                      setConnectionView("edit");
-                      onUseProviderTemplateLabel?.(templateLabel);
-                    }}
-                  >
-                    {templateLabel}
-                  </button>
+                  <div key={templateLabel} role="listitem" className="settings-provider-directory__item-wrap">
+                    <button
+                      type="button"
+                      className="settings-provider-directory__item"
+                      onClick={() => {
+                        setConnectionView("edit");
+                        onUseProviderTemplateLabel?.(templateLabel);
+                      }}
+                    >
+                      {templateLabel}
+                    </button>
+                  </div>
                 ))}
               </div>
             </div>

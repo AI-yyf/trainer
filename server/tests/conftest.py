@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import importlib
 import os
+import shutil
 import sqlite3
 import sys
 from collections.abc import Callable
@@ -43,14 +44,28 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 # order-dependent failures in the evidence, flashcard and evaluator modules.
 # Scope the directory to the worker process so each worker owns its state.
 _TEST_WORKER = os.environ.get("PYTEST_XDIST_WORKER") or f"pid{os.getpid()}"
+# The worker id is only unique inside one run, and two runs can be in flight at once
+# (a dev terminal next to an agent or CI), so the pid keeps one run from deleting the
+# data directory another run is still using.
 _TEST_DATA_DIR = (
-    Path(__file__).resolve().parents[2] / "tmp" / f"pytest-trainer-data-{_TEST_WORKER}"
+    Path(__file__).resolve().parents[2] / "tmp" / f"pytest-trainer-data-{_TEST_WORKER}-{os.getpid()}"
 )
 _TEST_DATA_DIR.mkdir(parents=True, exist_ok=True)
 # Assignment, not setdefault: the controller imports this module first and its
 # environment is inherited by every worker, so setdefault would hand all
 # workers the controller's directory and re-introduce the shared-state races.
 os.environ["TRAINER_DATA_DIR"] = str(_TEST_DATA_DIR)
+
+
+def pytest_sessionfinish(session, exitstatus) -> None:
+    """Leave no data directory behind after a green run.
+
+    Every process owns one ``tmp/pytest-trainer-data-*`` directory (see above), so a
+    plain run leaves one behind each time; a few thousand had piled up in the repo.
+    A failed run keeps its directory, because that state is the one worth inspecting.
+    """
+    if exitstatus == 0:
+        shutil.rmtree(_TEST_DATA_DIR, ignore_errors=True)
 
 provider_fixtures = importlib.import_module("provider_fixtures")
 seed_verified_capabilities = provider_fixtures.seed_verified_capabilities

@@ -17,17 +17,21 @@ import type { ComposerLanguage } from "../../../../shared/src/types";
 import { sanitizeErrorSurfaceText, sanitizeHostToolResult } from "../../../../shared/src/errorSurfaceSanitizer";
 import { asNonEmptyString } from "../trainingRestoreGovernance";
 import { cancelTrainingCardStreamCommand, hasActiveTrainingCardStream } from "../trainingCommands";
+import { sidecarStatusMessage } from "../../core/sidecarStatusCopy";
 import { isLibraryMutatingActivity, noteResourceOrganizationToolResult, noteResourceOrganizationFromSessionResponse, consumeResourceOrganizationConfirmed, notifyResourceOrganizationPending } from "./organizationHooks";
 import { type StreamAgentCompletionMeta, extractSessionPayload, resourceComposerIntentWire, normalizeAttachments, extractBranchFrom, extractStreamPayload, getCurrentFilePayload, normalizeAnswerMode, usesSessionMessageRoute } from "./contextPayload";
 import { activeCoachStreamContexts, type ActiveCoachStream, activeCoachStreams, streamGenerations, nextStreamGeneration, isCurrentCoachStream, isWorkspaceInvalidatedCoachStream, trainerWorkspaceSessionGate, providerImageInputGuard, resolveProviderGuardLanguage, streamAlreadyInProgressMessage, ensureCoachProviderReady, currentStreamingState, updateStreamingState, normalizeErrorText, userFacingErrorText, classifyProviderFailure, patchProviderFailureState, providerUsesWorkspaceSecret, buildCoachProviderRequestBody, friendlyStreamFailureMessage, unusableReplyFailure, extractUnusableReplyFailureFromResponse, resolveStreamOperationReliability, markProviderReplyUnusable, isRetryableTimeoutFailure, extractStreamAgentCompletion } from "./guards";
 import { activeWorkspaceRoot, fetchMemorySummaryForWorkspace, branchAndAdoptSession } from "./checkpointsAndSessions";
+import { sessionHostCopy } from "./sessionHostCopy";
 
 export async function sendMessageCommand(
   context: CommandContext,
   payload?: unknown,
 ): Promise<CommandExecutionResult> {
+  const sessionPayload = extractSessionPayload(payload);
+  const sessionLanguage = resolveProviderGuardLanguage(context, sessionPayload?.responseLanguage);
   if (!(await context.trustGuard.ensureTrusted('send Trainer session messages'))) {
-    return { ok: false, message: 'Workspace trust is required for session messages.' };
+    return { ok: false, message: sessionHostCopy(sessionLanguage, 'trustRequiredSessionMessages') };
   }
 
   const workspaceGate = trainerWorkspaceSessionGate(context, payload);
@@ -48,15 +52,15 @@ export async function sendMessageCommand(
     !isCurrentSessionActivation(context, requestActivationGeneration);
 
   const message =
-    extractSessionPayload(payload)?.text ??
+    sessionPayload?.text ??
     (await vscode.window.showInputBox({
-      title: 'Trainer message',
-      prompt: 'Describe your learning goal, change request, or question.',
+      title: sessionHostCopy(sessionLanguage, 'inputTitleTrainerMessage'),
+      prompt: sessionHostCopy(sessionLanguage, 'inputPromptSessionMessage'),
       ignoreFocusOut: true,
     }));
 
   if (!message) {
-    return { ok: false, message: 'No message provided.' };
+    return { ok: false, message: sessionHostCopy(sessionLanguage, 'noMessageProvided') };
   }
 
   const branchFrom = extractBranchFrom(payload);
@@ -68,24 +72,23 @@ export async function sendMessageCommand(
     if ('cancelled' in branched) {
       return {
         ok: true,
-        message: 'Session response discarded after the workspace changed.',
+        message: sessionHostCopy(sessionLanguage, 'sessionResponseDiscarded'),
       };
     }
   }
 
-  const sessionPayload = extractSessionPayload(payload);
   const providerConfig = context.providerStore.getConfig();
   const apiKey = await context.providerStore.getApiKey();
   if (responseIsStale()) {
     return {
       ok: true,
-      message: 'Session response discarded after the workspace changed.',
+      message: sessionHostCopy(sessionLanguage, 'sessionResponseDiscarded'),
     };
   }
   if (!providerConfig) {
     return {
       ok: false,
-      message: 'Trainer needs a saved provider before sending messages.',
+      message: sessionHostCopy(sessionLanguage, 'providerNeededToSend'),
     };
   }
   if (
@@ -95,7 +98,7 @@ export async function sendMessageCommand(
   ) {
     return {
       ok: false,
-      message: 'Trainer needs a saved provider and API key before sending messages.',
+      message: sessionHostCopy(sessionLanguage, 'providerAndKeyNeededToSend'),
     };
   }
   const providerGuard = await ensureCoachProviderReady(context, 'send messages', {
@@ -107,7 +110,7 @@ export async function sendMessageCommand(
   if (responseIsStale()) {
     return {
       ok: true,
-      message: 'Session response discarded after the workspace changed.',
+      message: sessionHostCopy(sessionLanguage, 'sessionResponseDiscarded'),
     };
   }
   if (sessionPayload?.attachments?.length) {
@@ -122,19 +125,24 @@ export async function sendMessageCommand(
         ok: false,
         message:
           imageGuard.message ??
-          'This provider connection cannot send images to the model yet.',
+          sessionHostCopy(sessionLanguage, 'providerImageInputUnsupported'),
       };
     }
   }
 
   const status = await context.sidecarManager.ensureRunning();
   if (status.lifecycle !== 'ready' || !status.port) {
-    return { ok: false, message: status.detail ?? 'Sidecar is unavailable.' };
+    return {
+      ok: false,
+      message:
+        sidecarStatusMessage(status, sessionLanguage) ??
+        sessionHostCopy(sessionLanguage, 'sidecarUnavailable'),
+    };
   }
   if (responseIsStale()) {
     return {
       ok: true,
-      message: 'Session response discarded after the workspace changed.',
+      message: sessionHostCopy(sessionLanguage, 'sessionResponseDiscarded'),
     };
   }
 
@@ -190,36 +198,23 @@ export async function sendMessageCommand(
   try {
     response = await sendRequest();
   } catch (error) {
-    if (false) {
-      response = await sendRequest().catch(async (retryError) => {
-        if (responseIsStale()) {
-          throw retryError;
-        }
-        const retryFailure = classifyProviderFailure(normalizeErrorText(retryError));
-        if (retryFailure.category) {
-          await patchProviderFailureState(context, retryFailure, providerConfig, apiKey);
-        }
-        throw retryError;
-      });
-    } else {
-      if (responseIsStale()) {
-        throw error;
-      }
-      const failure = classifyProviderFailure(normalizeErrorText(error));
-      if (failure.category) {
-        await patchProviderFailureState(context, failure, providerConfig, apiKey);
-      }
-      if (isRetryableTimeoutFailure(error)) {
-        return { ok: false, message: userFacingErrorText(error) };
-      }
+    if (responseIsStale()) {
       throw error;
     }
+    const failure = classifyProviderFailure(normalizeErrorText(error));
+    if (failure.category) {
+      await patchProviderFailureState(context, failure, providerConfig, apiKey);
+    }
+    if (isRetryableTimeoutFailure(error)) {
+      return { ok: false, message: userFacingErrorText(error) };
+    }
+    throw error;
   }
 
   if (responseIsStale()) {
     return {
       ok: true,
-      message: 'Session response discarded after the workspace changed.',
+      message: sessionHostCopy(sessionLanguage, 'sessionResponseDiscarded'),
     };
   }
   const { sessionId, patch } = mergeSessionMessageSnapshot(
@@ -241,7 +236,7 @@ export async function sendMessageCommand(
   if (responseIsStale()) {
     return {
       ok: true,
-      message: 'Session response discarded after the workspace changed.',
+      message: sessionHostCopy(sessionLanguage, 'sessionResponseDiscarded'),
     };
   }
   try {
@@ -255,8 +250,7 @@ export async function sendMessageCommand(
     } catch {
       return {
         ok: false,
-        message:
-          'The message reached the coach, but the conversation could not refresh. Reload the workbench to see it.',
+        message: sessionHostCopy(sessionLanguage, 'conversationRefreshFailed'),
         data: response,
       };
     }
@@ -278,7 +272,7 @@ export async function sendMessageCommand(
   }
   return {
     ok: true,
-    message: 'Session message sent.',
+    message: sessionHostCopy(sessionLanguage, 'sessionMessageSent'),
     data: response,
   };
 }
@@ -287,8 +281,10 @@ export async function sendStreamMessageCommand(
   context: CommandContext,
   payload?: unknown,
 ): Promise<CommandExecutionResult> {
+  const streamPayload = extractStreamPayload(payload);
+  const responseLanguage = resolveProviderGuardLanguage(context, streamPayload?.responseLanguage);
   if (!(await context.trustGuard.ensureTrusted('send Trainer session messages'))) {
-    return { ok: false, message: 'Workspace trust is required for session messages.' };
+    return { ok: false, message: sessionHostCopy(responseLanguage, 'trustRequiredSessionMessages') };
   }
 
   const workspaceGate = trainerWorkspaceSessionGate(context, payload);
@@ -296,9 +292,8 @@ export async function sendStreamMessageCommand(
     return workspaceGate;
   }
 
-  const streamPayload = extractStreamPayload(payload);
   if (!streamPayload?.text) {
-    return { ok: false, message: 'No message provided.' };
+    return { ok: false, message: sessionHostCopy(responseLanguage, 'noMessageProvided') };
   }
   // A side question is asked on a branch: the conversation is branched at the
   // anchored message and the branch adopted, before this message goes out on
@@ -312,10 +307,9 @@ export async function sendStreamMessageCommand(
     // A newer activation or a workspace switch took the screen while branching:
     // this message must not go out on whatever conversation they put there.
     if ('cancelled' in branched) {
-      return { ok: true, message: 'Stream invalidated.' };
+      return { ok: true, message: sessionHostCopy(responseLanguage, 'streamInvalidated') };
     }
   }
-  const responseLanguage = resolveProviderGuardLanguage(context, streamPayload.responseLanguage);
   if (
     activeCoachStreamContexts.has(context) ||
     hasActiveTrainingCardStream(context) ||
@@ -360,7 +354,7 @@ export async function sendStreamMessageCommand(
     if (!providerConfig) {
       return {
         ok: false,
-        message: 'Trainer needs a saved provider before streaming messages.',
+        message: sessionHostCopy(responseLanguage, 'providerNeededToStream'),
       };
     }
     if (
@@ -370,7 +364,7 @@ export async function sendStreamMessageCommand(
     ) {
       return {
         ok: false,
-        message: 'Trainer needs a saved provider and API key before streaming messages.',
+        message: sessionHostCopy(responseLanguage, 'providerAndKeyNeededToStream'),
       };
     }
     const providerGuard = await ensureCoachProviderReady(context, 'stream messages', {
@@ -391,7 +385,7 @@ export async function sendStreamMessageCommand(
           ok: false,
           message:
             imageGuard.message ??
-            'This provider connection cannot send images to the model yet.',
+            sessionHostCopy(responseLanguage, 'providerImageInputUnsupported'),
         };
       }
     }
@@ -401,14 +395,19 @@ export async function sendStreamMessageCommand(
     // request-failure attribution instead of a pre-flight re-test demand.
 
     if (streamGenerations.get(context) !== streamGeneration) {
-      return { ok: true, message: 'Stream invalidated.' };
+      return { ok: true, message: sessionHostCopy(responseLanguage, 'streamInvalidated') };
     }
     const status = await context.sidecarManager.ensureRunning();
     if (status.lifecycle !== 'ready' || !status.port) {
-      return { ok: false, message: status.detail ?? 'Sidecar is unavailable.' };
+      return {
+        ok: false,
+        message:
+          sidecarStatusMessage(status, responseLanguage) ??
+          sessionHostCopy(responseLanguage, 'sidecarUnavailable'),
+      };
     }
     if (streamGenerations.get(context) !== streamGeneration) {
-      return { ok: true, message: 'Stream invalidated.' };
+      return { ok: true, message: sessionHostCopy(responseLanguage, 'streamInvalidated') };
     }
 
     const messageId = `msg_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
@@ -622,7 +621,7 @@ export async function sendStreamMessageCommand(
         );
         return {
           ok: true,
-          message: 'Stream invalidated.',
+          message: sessionHostCopy(responseLanguage, 'streamInvalidated'),
         };
       }
 
@@ -675,6 +674,7 @@ export async function sendStreamMessageCommand(
 
       if (event.event === 'complete') {
         await flushReasoningFrame(true);
+        await flushChunkFrame(true);
         const completion = parseSseJson(event);
         const response = completion?.response;
         if (!completion || !response || typeof response !== 'object' || Array.isArray(response)) {
@@ -718,7 +718,7 @@ export async function sendStreamMessageCommand(
         if (!activeCoachStream || !isCurrentCoachStream(context, activeCoachStream)) {
           return {
             ok: true,
-            message: 'Stream invalidated.',
+            message: sessionHostCopy(responseLanguage, 'streamInvalidated'),
           };
         }
         // F3: slim complete frames carry snapshot_revision instead of the full
@@ -765,14 +765,6 @@ export async function sendStreamMessageCommand(
           }
         }
         completionResponse = effectiveResponse;
-        clearPendingFlushTimer();
-        // The final coalesced chunk is still pending here; the completion
-        // merge runs before the loop's final flush. Fold it into the fallback
-        // now so an empty slim reply never persists a truncated answer.
-        if (pendingChunkText) {
-          streamedVisibleText += pendingChunkText;
-          pendingChunkText = '';
-        }
         const { sessionId, patch } = mergeSessionMessageSnapshot(
           context.getHostState().bootstrap,
           effectiveResponse,
@@ -795,7 +787,7 @@ export async function sendStreamMessageCommand(
         if (!activeCoachStream || !isCurrentCoachStream(context, activeCoachStream)) {
           return {
             ok: true,
-            message: 'Stream invalidated.',
+            message: sessionHostCopy(responseLanguage, 'streamInvalidated'),
           };
         }
         await context.patchWorkbenchData(patch);
@@ -814,7 +806,7 @@ export async function sendStreamMessageCommand(
               context.getSessionId(),
             );
             if (!activeCoachStream || !isCurrentCoachStream(context, activeCoachStream)) {
-              return { ok: true, message: 'Stream invalidated.' };
+              return { ok: true, message: sessionHostCopy(responseLanguage, 'streamInvalidated') };
             }
             await context.patchWorkbenchData(
               mergeMemorySummarySnapshot(
@@ -840,7 +832,7 @@ export async function sendStreamMessageCommand(
         const parsed = parseSseJson(event);
         if (parsed) {
           if (!activeCoachStream || !isCurrentCoachStream(context, activeCoachStream)) {
-            return { ok: true, message: 'Stream invalidated.' };
+            return { ok: true, message: sessionHostCopy(responseLanguage, 'streamInvalidated') };
           }
           const toolName = typeof parsed.name === 'string' ? parsed.name : String(parsed.name ?? '');
           const sanitizedArgs =
@@ -866,7 +858,7 @@ export async function sendStreamMessageCommand(
             }),
           }));
           if (!activeCoachStream || !isCurrentCoachStream(context, activeCoachStream)) {
-            return { ok: true, message: 'Stream invalidated.' };
+            return { ok: true, message: sessionHostCopy(responseLanguage, 'streamInvalidated') };
           }
           await context.workbench.postMessage({
             type: 'stream/tool_call',
@@ -888,7 +880,7 @@ export async function sendStreamMessageCommand(
         const parsed = parseSseJson(event);
         if (parsed) {
           if (!activeCoachStream || !isCurrentCoachStream(context, activeCoachStream)) {
-            return { ok: true, message: 'Stream invalidated.' };
+            return { ok: true, message: sessionHostCopy(responseLanguage, 'streamInvalidated') };
           }
           const toolName =
             typeof parsed.name === 'string' ? parsed.name : String(parsed.name ?? '');
@@ -916,7 +908,7 @@ export async function sendStreamMessageCommand(
             };
           });
           if (!activeCoachStream || !isCurrentCoachStream(context, activeCoachStream)) {
-            return { ok: true, message: 'Stream invalidated.' };
+            return { ok: true, message: sessionHostCopy(responseLanguage, 'streamInvalidated') };
           }
           await context.workbench.postMessage({
             type: 'stream/tool_result',
@@ -948,7 +940,7 @@ export async function sendStreamMessageCommand(
         const parsed = parseSseJson(event);
         if (parsed) {
           if (!activeCoachStream || !isCurrentCoachStream(context, activeCoachStream)) {
-            return { ok: true, message: 'Stream invalidated.' };
+            return { ok: true, message: sessionHostCopy(responseLanguage, 'streamInvalidated') };
           }
           await updateStreamingState(context, (state) => ({
             ...state,
@@ -956,7 +948,7 @@ export async function sendStreamMessageCommand(
             agentStep: typeof parsed.index === 'number' ? parsed.index : 0,
           }));
           if (!activeCoachStream || !isCurrentCoachStream(context, activeCoachStream)) {
-            return { ok: true, message: 'Stream invalidated.' };
+            return { ok: true, message: sessionHostCopy(responseLanguage, 'streamInvalidated') };
           }
           await context.workbench.postMessage({
             type: 'stream/step',
@@ -981,7 +973,7 @@ export async function sendStreamMessageCommand(
           // The turn runs the agent loop: a learner interjection is read at
           // its next step, so the composer offers steering instead of queueing.
           if (!activeCoachStream || !isCurrentCoachStream(context, activeCoachStream)) {
-            return { ok: true, message: 'Stream invalidated.' };
+            return { ok: true, message: sessionHostCopy(responseLanguage, 'streamInvalidated') };
           }
           await updateStreamingState(context, (state) => ({ ...state, agentic: true }));
           await context.workbench.postMessage({
@@ -991,7 +983,7 @@ export async function sendStreamMessageCommand(
         }
         if (phase === 'preparing_context' || phase === 'requesting_model') {
           if (!activeCoachStream || !isCurrentCoachStream(context, activeCoachStream)) {
-            return { ok: true, message: 'Stream invalidated.' };
+            return { ok: true, message: sessionHostCopy(responseLanguage, 'streamInvalidated') };
           }
           const currentStageKind = context.getStreamingState().liveStageKind;
           if (!currentStageKind) {
@@ -1009,7 +1001,7 @@ export async function sendStreamMessageCommand(
         if (phase === 'model_reasoning' || phase === 'tool_intent') {
           await flushReasoningFrame(true);
           if (!activeCoachStream || !isCurrentCoachStream(context, activeCoachStream)) {
-            return { ok: true, message: 'Stream invalidated.' };
+            return { ok: true, message: sessionHostCopy(responseLanguage, 'streamInvalidated') };
           }
           const toolName = typeof parsed?.name === 'string' ? parsed.name : undefined;
           const toolArgs =
@@ -1033,7 +1025,7 @@ export async function sendStreamMessageCommand(
               : {}),
           }));
           if (!activeCoachStream || !isCurrentCoachStream(context, activeCoachStream)) {
-            return { ok: true, message: 'Stream invalidated.' };
+            return { ok: true, message: sessionHostCopy(responseLanguage, 'streamInvalidated') };
           }
           await context.workbench.postMessage({
             type: 'stream/stage',
@@ -1047,7 +1039,7 @@ export async function sendStreamMessageCommand(
         const reliabilityPhase = mapStreamStatusToReliabilityPhase(phase);
         if (reliabilityPhase) {
           if (!activeCoachStream || !isCurrentCoachStream(context, activeCoachStream)) {
-            return { ok: true, message: 'Stream invalidated.' };
+            return { ok: true, message: sessionHostCopy(responseLanguage, 'streamInvalidated') };
           }
           await updateStreamingState(context, (state) => ({
             ...state,
@@ -1062,7 +1054,7 @@ export async function sendStreamMessageCommand(
           }));
         }
         if (!activeCoachStream || !isCurrentCoachStream(context, activeCoachStream)) {
-          return { ok: true, message: 'Stream invalidated.' };
+          return { ok: true, message: sessionHostCopy(responseLanguage, 'streamInvalidated') };
         }
         await postStreamReliabilityStatus(context, phase, responseLanguage);
         continue;
@@ -1072,7 +1064,7 @@ export async function sendStreamMessageCommand(
         await flushChunkFrame(true);
         const parsed = parseSseJson(event);
         if (!activeCoachStream || !isCurrentCoachStream(context, activeCoachStream)) {
-          return { ok: true, message: 'Stream invalidated.' };
+          return { ok: true, message: sessionHostCopy(responseLanguage, 'streamInvalidated') };
         }
         const rawToolName =
           typeof parsed?.tool_name === 'string'
@@ -1100,7 +1092,7 @@ export async function sendStreamMessageCommand(
             : {}),
         }));
         if (!activeCoachStream || !isCurrentCoachStream(context, activeCoachStream)) {
-          return { ok: true, message: 'Stream invalidated.' };
+          return { ok: true, message: sessionHostCopy(responseLanguage, 'streamInvalidated') };
         }
         await context.workbench.postMessage({
           type: 'stream/stage',
@@ -1115,7 +1107,7 @@ export async function sendStreamMessageCommand(
 
       if (event.event === 'error') {
         if (!activeCoachStream || !isCurrentCoachStream(context, activeCoachStream)) {
-          return { ok: true, message: 'Stream invalidated.' };
+          return { ok: true, message: sessionHostCopy(responseLanguage, 'streamInvalidated') };
         }
         const parsed = parseSseJson(event);
         const detail =
@@ -1131,9 +1123,7 @@ export async function sendStreamMessageCommand(
           const message =
             failure.category && failure.category !== 'unknown'
               ? friendlyStreamFailureMessage(failure, responseLanguage)
-              : responseLanguage === 'zh-CN'
-                ? 'Provider 流式传输已降级；Trainer 会继续等待完整回复，不会伪装成增量文本。'
-                : 'Provider streaming is degraded; Trainer will finish this reply without pretending buffered text is incremental.';
+              : sessionHostCopy(responseLanguage, 'providerStreamingDegraded');
           await context.workbench.postMessage({
             type: 'operation/status',
             payload: { tone: 'info', message, surface: 'stream' },
@@ -1195,7 +1185,7 @@ export async function sendStreamMessageCommand(
     }
 
     if (!activeCoachStream || !isCurrentCoachStream(context, activeCoachStream)) {
-      return { ok: true, message: 'Stream invalidated.' };
+      return { ok: true, message: sessionHostCopy(responseLanguage, 'streamInvalidated') };
     }
     const replyFailure =
       completionResponse !== undefined
@@ -1223,7 +1213,7 @@ export async function sendStreamMessageCommand(
       reliabilityOutcome: reliability.outcome,
     }));
     if (!activeCoachStream || !isCurrentCoachStream(context, activeCoachStream)) {
-      return { ok: true, message: 'Stream invalidated.' };
+      return { ok: true, message: sessionHostCopy(responseLanguage, 'streamInvalidated') };
     }
     const providerResultIsCurrent = sameProviderRequestIdentity(providerConfig, context.providerStore.getConfig()) &&
       (apiKey?.trim() ?? '') === ((await context.providerStore.getApiKey())?.trim() ?? '') &&
@@ -1259,7 +1249,7 @@ export async function sendStreamMessageCommand(
       }
     }
     if (!activeCoachStream || !isCurrentCoachStream(context, activeCoachStream)) {
-      return { ok: true, message: 'Stream invalidated.' };
+      return { ok: true, message: sessionHostCopy(responseLanguage, 'streamInvalidated') };
     }
     await context.workbench.postMessage({
       type: 'stream/complete',
@@ -1288,7 +1278,7 @@ export async function sendStreamMessageCommand(
     await context.workbench.syncState();
     return {
       ok: true,
-      message: 'Stream message completed.',
+      message: sessionHostCopy(responseLanguage, 'streamMessageCompleted'),
     };
   } catch (error) {
     clearPendingFlushTimer();
@@ -1308,7 +1298,7 @@ export async function sendStreamMessageCommand(
       ) {
         return {
           ok: true,
-          message: 'Stream invalidated.',
+          message: sessionHostCopy(responseLanguage, 'streamInvalidated'),
         };
       }
       const partialContent =
@@ -1340,7 +1330,7 @@ export async function sendStreamMessageCommand(
       await context.workbench.syncState();
       return {
         ok: true,
-        message: 'Stream cancelled.',
+        message: sessionHostCopy(responseLanguage, 'streamCancelled'),
       };
     }
     const errorMessage = normalizeErrorText(error);
@@ -1395,6 +1385,7 @@ export async function steerStreamMessageCommand(
   context: CommandContext,
   payload?: unknown,
 ): Promise<CommandExecutionResult> {
+  const responseLanguage = resolveProviderGuardLanguage(context);
   const payloadRecord = payload && typeof payload === 'object' && !Array.isArray(payload)
     ? (payload as Record<string, unknown>)
     : undefined;
@@ -1402,10 +1393,9 @@ export async function steerStreamMessageCommand(
     .find((value): value is string => typeof value === 'string' && value.trim().length > 0)
     ?.trim() ?? '';
   if (!text) {
-    return { ok: false, message: 'Type a message before steering the reply.' };
+    return { ok: false, message: sessionHostCopy(responseLanguage, 'steerNeedsMessage') };
   }
   const active = activeCoachStreams.get(context);
-  const responseLanguage = resolveProviderGuardLanguage(context);
   if (!active || !currentStreamingState(context).isStreaming) {
     // The reply already finished: an interjection typed against it is an
     // ordinary follow-up, so nothing the learner wrote is dropped.
@@ -1438,24 +1428,21 @@ export async function steerStreamMessageCommand(
       await context.workbench.postMessage({ type: 'stream/steerRejected', payload: { text, ...(rejection ?? {}) } });
       return {
         ok: true,
-        message: responseLanguage === 'zh-CN'
-          ? '这一轮回答已在收尾，这句话会在回复结束后作为新消息发送。'
-          : 'This reply is finishing; the message goes out right after it.',
+        message: sessionHostCopy(responseLanguage, 'steerQueuedAfterReply'),
       };
     }
     return sendMessageCommand(context, { text, responseLanguage, includeCurrentFile: false });
   }
   return {
     ok: true,
-    message: responseLanguage === 'zh-CN'
-      ? '已插入当前回答，下一步就会按你的补充调整。'
-      : 'Added to the running reply; the next step follows your note.',
+    message: sessionHostCopy(responseLanguage, 'steerAddedToRunningReply'),
   };
 }
 
 export async function cancelStreamMessageCommand(  context: CommandContext,
   payload?: unknown,
 ): Promise<CommandExecutionResult> {
+  const responseLanguage = resolveProviderGuardLanguage(context);
   const active = activeCoachStreams.get(context);
   const streamingState = currentStreamingState(context);
   const requestedMessageId =
@@ -1474,7 +1461,7 @@ export async function cancelStreamMessageCommand(  context: CommandContext,
     activeCoachStreamContexts.delete(context);
     if (!streamingState.isStreaming) {
       await context.workbench.syncState();
-      return { ok: true, message: 'The Trainer stream has already stopped.' };
+      return { ok: true, message: sessionHostCopy(responseLanguage, 'streamAlreadyStopped') };
     }
   }
 
@@ -1485,7 +1472,6 @@ export async function cancelStreamMessageCommand(  context: CommandContext,
     nextStreamGeneration(context);
     activeCoachStreams.delete(context);
     activeCoachStreamContexts.delete(context);
-    const responseLanguage = resolveProviderGuardLanguage(context);
     await updateStreamingState(context, (state) => ({
       ...state,
       isStreaming: false,
@@ -1503,15 +1489,13 @@ export async function cancelStreamMessageCommand(  context: CommandContext,
     await context.workbench.syncState();
     return {
       ok: true,
-      message: responseLanguage === 'zh-CN'
-        ? '已取消本轮回复。'
-        : 'Reply cancelled.',
+      message: sessionHostCopy(responseLanguage, 'replyCancelled'),
     };
   }
   if (typeof requestedMessageId === 'string' && requestedMessageId.trim() && requestedMessageId !== messageId) {
     return {
       ok: false,
-      message: 'The requested Trainer stream is no longer current.',
+      message: sessionHostCopy(responseLanguage, 'requestedStreamNotCurrent'),
     };
   }
 
@@ -1533,7 +1517,6 @@ export async function cancelStreamMessageCommand(  context: CommandContext,
       // disconnected or is shutting down.
     });
   const partialContent = streamingState.streamedContent || undefined;
-  const responseLanguage = resolveProviderGuardLanguage(context);
   await postStreamReliabilityStatus(context, 'failed', responseLanguage);
   await updateStreamingState(context, (state) => ({
     ...state,
@@ -1552,9 +1535,7 @@ export async function cancelStreamMessageCommand(  context: CommandContext,
   await context.workbench.syncState();
   return {
     ok: true,
-    message: responseLanguage === 'zh-CN'
-      ? '已取消本轮回复，已保留已生成内容。'
-      : 'Reply cancelled. Generated content was kept.',
+    message: sessionHostCopy(responseLanguage, 'replyCancelledContentKept'),
   };
 }
 

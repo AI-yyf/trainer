@@ -42,14 +42,12 @@ from pathlib import Path, PureWindowsPath
 from typing import Any
 
 from ..core.config import SIDECAR_SECRET_ENV_VARS
-from ..core.models import (
-    SandboxDeleteRequest,
-    SandboxMkdirRequest,
-    SandboxRenameRequest,
-    SandboxRestoreRequest,
-    SandboxWriteRequest,
-)
 from .learner_code_guard import is_closed_book_turn
+from .library_exec_capability import (
+    LibraryExecCapability,
+    library_exec_capability,
+    library_exec_tool_description,
+)
 from .library_exec_process import (
     EXEC_OVERFLOW_FACTOR as _EXEC_OVERFLOW_FACTOR,
 )
@@ -67,6 +65,9 @@ from .library_exec_process import (
 )
 from .library_exec_process import (
     abandon_process_group as _abandon_process_group,
+)
+from .library_exec_process import (
+    bwrap_secret_deny_args as _bwrap_secret_deny_args,
 )
 from .library_exec_process import (
     collect_process_output as _collect_process_output,
@@ -87,31 +88,25 @@ from .library_exec_process import (
     sbpl_deny_process_exec as _sbpl_deny_process_exec,
 )
 from .library_exec_process import (
+    sidecar_secret_deny_paths as _sidecar_secret_deny_paths,
+)
+from .library_exec_process import (
     terminate_process_group as _terminate_process_group,
-)
-from .library_exec_process import (
-    validate_lecture_note_target_fields as _validate_lecture_note_target_fields,
-)
-from .library_exec_process import (
-    validate_library_restore_paths as _validate_library_restore_paths,
 )
 from .library_exec_process import (
     validate_library_target_path as _validate_library_target_path,
 )
+from .library_write_dispatch import (
+    _handle_library_write,
+    _library_mutation_allowed_in_agent_turn,
+)
 from .tool_handlers.organization_and_sandbox import (
     _INDEXABLE_LIBRARY_EXTENSIONS,
     _auto_index_library_path,
-    _handle_delete_resource,
-    _handle_index_sandbox_file,
     _handle_inspect_current_file,
     _handle_list_resources,
     _handle_list_sandbox,
-    _handle_organize_resources,
     _handle_read_sandbox_file,
-    _handle_refresh_resource_index,
-    _handle_restore_resource,
-    _handle_write_sandbox_file,
-    _path_after_index,
     _safe_sandbox_relative_path,
     _sandbox_service,
 )
@@ -142,10 +137,8 @@ from .tool_handlers.verification_and_excerpt import (
     _handle_verify_practice_current_file,
 )
 from .tool_handlers.workspace_memory_and_plan import (
-    _handle_curate_library_resources,
     _handle_fetch_web_page,
     _handle_generate_image,
-    _handle_import_workspace_file,
     _handle_inspect_learning_truth,
     _handle_inspect_personal_memory,
     _handle_inspect_plan,
@@ -159,7 +152,6 @@ from .tool_handlers.workspace_memory_and_plan import (
     _handle_remember_personal_memory,
     _handle_run_diagnostics,
     _handle_save_formal_plan,
-    _handle_save_lecture_note,
     _handle_search_academic_papers,
     _handle_specify_task,
     _handle_web_search,
@@ -577,7 +569,7 @@ def _grep_library_root(
                 rel = resolved_file.relative_to(resolved_root).as_posix()
             except (OSError, ValueError):
                 continue
-            if _protected_library_read_deny_reason(rel) is not None:
+            if _protected_library_read_deny_reason(rel, root=resolved_root) is not None:
                 continue
             try:
                 if file_path.stat(follow_symlinks=False).st_size > 1_048_576:
@@ -677,443 +669,6 @@ async def _handle_library_read(context: ToolContext, args: dict[str, Any]) -> di
             ),
         }
     if isinstance(result, dict):
-        result.setdefault("domain", "library_sandbox")
-        result["action"] = action
-    return result
-
-
-# ---------------------------------------------------------------------------
-# 4. library_write (<LibraryRoot> full Pi writes + .trash/ soft-delete + auto FTS5)
-# ---------------------------------------------------------------------------
-
-
-def _infer_curate_sub_action(args: dict[str, Any]) -> str:
-    explicit = str(args.get("curate_action") or args.get("operation") or "").strip().lower()
-    if explicit:
-        return explicit
-    folder_path = str(args.get("folder_path") or "").strip()
-    new_folder_path = str(args.get("new_folder_path") or "").strip()
-    resource_id = str(args.get("resource_id") or "").strip()
-    title = str(args.get("title") or "").strip()
-    if folder_path and new_folder_path:
-        return "rename_folder"
-    if resource_id and folder_path:
-        return "move_to_folder"
-    if folder_path and not resource_id:
-        return "create_folder"
-    if resource_id and title:
-        return "rename_resource"
-    if resource_id and isinstance(args.get("tags"), list):
-        return "tag_resource"
-    return ""
-
-
-def _library_mutation_allowed_in_agent_turn(context: ToolContext, action: str) -> bool:
-    """Allow <LibraryRoot> mutations on open coaching turns; block closed-book recall turns."""
-    _ = action
-    extra = context.extra if isinstance(context.extra, dict) else {}
-    return not is_closed_book_turn(extra)
-
-
-def _with_open_library_context(context: ToolContext, **flags: Any) -> ToolContext:
-    extra = dict(context.extra) if isinstance(context.extra, dict) else {}
-    extra.update(flags)
-    return ToolContext(
-        runtime=context.runtime,
-        workspace_id=context.workspace_id,
-        session_id=context.session_id,
-        profile=context.profile,
-        response_language=context.response_language,
-        extra=extra,
-    )
-
-
-async def _handle_library_write(context: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
-    action = str(args.get("action") or "write").strip().lower()
-    if not _library_mutation_allowed_in_agent_turn(context, action):
-        return {
-            "ok": False,
-            "domain": "library_sandbox",
-            "action": action,
-            "error": "closed_book_library_mutation_blocked",
-            "detail": (
-                "Library mutations are disabled during an active closed-book recall turn."
-            ),
-        }
-    sandbox_service = _sandbox_service(context)
-
-    if action == "write":
-        result = await _handle_write_sandbox_file(context, args)
-        if isinstance(result, dict) and result.get("ok") and result.get("path"):
-            requested_path = str(result["path"])
-            index_info = await _auto_index_library_path(
-                context,
-                requested_path,
-                tags=args.get("tags") if isinstance(args.get("tags"), list) else None,
-            )
-            result["auto_indexed"] = index_info.get("auto_indexed", False)
-            if index_info.get("resource_id"):
-                result["resource_id"] = index_info["resource_id"]
-            existing_path = _path_after_index(index_info.get("path"), requested=requested_path)
-            if existing_path != requested_path:
-                result["requested_path"] = requested_path
-                result["path"] = existing_path
-        return _stamp_library_result(result, action)
-
-    if action == "edit":
-        if sandbox_service is None:
-            return {
-                "ok": False,
-                "error": "service_unavailable",
-                "detail": "The managed library sandbox is not configured.",
-            }
-        try:
-            relative = _safe_sandbox_relative_path(args.get("path"), field_name="path")
-        except ValueError as exc:
-            return {"ok": False, "error": "invalid_path", "detail": str(exc)}
-        root = Path(sandbox_service.ensure_operation_root(context.workspace_id)).resolve()
-        target, err_code, err_detail = _validate_library_target_path(root, relative, mode="write")
-        if err_code is not None or target is None:
-            return {"ok": False, "error": err_code or "protected_path", "detail": err_detail or "Protected or invalid library path."}
-        old_text = args.get("old_text")
-        new_text = args.get("new_text")
-        if not isinstance(old_text, str) or not old_text:
-            return {
-                "ok": False,
-                "error": "missing_old_text",
-                "detail": "library_write(action='edit') requires non-empty old_text.",
-            }
-        if not isinstance(new_text, str):
-            return {
-                "ok": False,
-                "error": "missing_new_text",
-                "detail": "library_write(action='edit') requires string new_text.",
-            }
-        if not target.exists() or not target.is_file():
-            return {
-                "ok": False,
-                "error": "not_found",
-                "detail": f"File not found in library: {relative}",
-            }
-        try:
-            current_content = _read_file_nofollow(target)
-        except OSError as exc:
-            return {"ok": False, "error": "symlink_not_allowed", "detail": str(exc)}
-        # The composer sends LF text even when the learner's file uses CRLF.
-        # Match across either line ending and keep untouched bytes intact.
-        normalized_old = old_text.replace("\r\n", "\n")
-        pattern = re.compile(r"\r?\n".join(re.escape(line) for line in normalized_old.split("\n")))
-        occurrences = sum(1 for _ in pattern.finditer(current_content))
-        if occurrences == 0:
-            return {
-                "ok": False,
-                "error": "old_text_not_found",
-                "detail": f"old_text was not found in {relative}.",
-            }
-        replace_all = args.get("replace_all") is True
-        if occurrences > 1 and not replace_all:
-            return {
-                "ok": False,
-                "error": "ambiguous_edit",
-                "detail": f"old_text matched {occurrences} times in {relative}; provide more context or set replace_all=true.",
-            }
-        file_eol = re.search(r"\r?\n", current_content)
-        default_eol = file_eol.group() if file_eol else "\n"
-
-        def replacement(match: re.Match[str]) -> str:
-            matched_eol = re.search(r"\r?\n", match.group())
-            eol = matched_eol.group() if matched_eol else default_eol
-            return new_text.replace("\r\n", "\n").replace("\n", eol)
-
-        updated_content = pattern.sub(replacement, current_content, count=0 if replace_all else 1)
-        try:
-            sandbox_service.write(
-                context.workspace_id,
-                SandboxWriteRequest(
-                    workspace_id=context.workspace_id,
-                    path=relative,
-                    content=updated_content,
-                    create=False,
-                    explicitDestructivePolicy=True,
-                ),
-            )
-        except Exception as exc:
-            logger.debug("Suppressed exception in tool_primitives: %s", exc)
-            return {"ok": False, "error": exc.__class__.__name__, "detail": str(exc)}
-        index_info = await _auto_index_library_path(context, relative)
-        return {
-            "ok": True,
-            "domain": "library_sandbox",
-            "action": "edit",
-            "path": relative,
-            "replacements": occurrences if replace_all else 1,
-            "bytes": len(updated_content.encode("utf-8", errors="replace")),
-            "auto_indexed": index_info.get("auto_indexed", False),
-            **({"resource_id": index_info["resource_id"]} if index_info.get("resource_id") else {}),
-        }
-
-    if action == "mkdir":
-        if sandbox_service is None:
-            return {
-                "ok": False,
-                "error": "service_unavailable",
-                "detail": "The managed library sandbox is not configured.",
-            }
-        try:
-            relative = _safe_sandbox_relative_path(
-                args.get("path") or args.get("folder_path"), field_name="path"
-            )
-        except ValueError as exc:
-            return {"ok": False, "error": "invalid_path", "detail": str(exc)}
-        root = Path(sandbox_service.ensure_operation_root(context.workspace_id)).resolve()
-        _validated, err_code, err_detail = _validate_library_target_path(root, relative, mode="write")
-        if err_code is not None:
-            return {"ok": False, "error": err_code, "detail": err_detail or "Protected or invalid library path."}
-        try:
-            sandbox_service.mkdir(
-                context.workspace_id,
-                SandboxMkdirRequest(workspace_id=context.workspace_id, path=relative),
-            )
-        except Exception as exc:
-            logger.debug("Suppressed exception in tool_primitives: %s", exc)
-            return {"ok": False, "error": exc.__class__.__name__, "detail": str(exc)}
-        return {
-            "ok": True,
-            "domain": "library_sandbox",
-            "action": "mkdir",
-            "path": relative,
-            "created": True,
-        }
-
-    if action in {"rename", "move"}:
-        if sandbox_service is None:
-            return {
-                "ok": False,
-                "error": "service_unavailable",
-                "detail": "The managed library sandbox is not configured.",
-            }
-        try:
-            src_rel = _safe_sandbox_relative_path(args.get("path"), field_name="path")
-            dst_rel = _safe_sandbox_relative_path(
-                args.get("new_path") or args.get("destination"), field_name="new_path"
-            )
-        except ValueError as exc:
-            return {"ok": False, "error": "invalid_path", "detail": str(exc)}
-        root = Path(sandbox_service.ensure_operation_root(context.workspace_id)).resolve()
-        for candidate_rel in (src_rel, dst_rel):
-            _validated, err_code, err_detail = _validate_library_target_path(
-                root, candidate_rel, mode="write"
-            )
-            if err_code is not None:
-                return {"ok": False, "error": err_code, "detail": err_detail or "Protected or invalid library path."}
-        try:
-            sandbox_service.rename(
-                context.workspace_id,
-                SandboxRenameRequest(
-                    path=src_rel,
-                    new_path=dst_rel,
-                ),
-            )
-        except Exception as exc:
-            logger.debug("Suppressed exception in tool_primitives: %s", exc)
-            return {"ok": False, "error": exc.__class__.__name__, "detail": str(exc)}
-        index_info = await _auto_index_library_path(context, dst_rel)
-        return {
-            "ok": True,
-            "domain": "library_sandbox",
-            "action": action,
-            "path": src_rel,
-            "new_path": _path_after_index(index_info.get("path"), requested=dst_rel),
-            "auto_indexed": index_info.get("auto_indexed", False),
-            **({"resource_id": index_info["resource_id"]} if index_info.get("resource_id") else {}),
-        }
-
-    if action == "soft_delete":
-        if args.get("resource_id"):
-            return _stamp_library_result(await _handle_delete_resource(context, args), action)
-        if sandbox_service is None:
-            return {
-                "ok": False,
-                "error": "service_unavailable",
-                "detail": "The managed library sandbox is not configured.",
-            }
-        try:
-            relative = _safe_sandbox_relative_path(args.get("path"), field_name="path")
-        except ValueError as exc:
-            return {"ok": False, "error": "invalid_path", "detail": str(exc)}
-        root = Path(sandbox_service.ensure_operation_root(context.workspace_id)).resolve()
-        _validated, err_code, err_detail = _validate_library_target_path(root, relative, mode="write")
-        if err_code is not None:
-            return {"ok": False, "error": err_code, "detail": err_detail or "Protected or invalid library path."}
-        try:
-            sandbox_service.delete(
-                context.workspace_id,
-                SandboxDeleteRequest(
-                    workspace_id=context.workspace_id,
-                    path=relative,
-                    explicitDestructivePolicy=True,
-                ),
-            )
-        except Exception as exc:
-            logger.debug("Suppressed exception in tool_primitives: %s", exc)
-            return {"ok": False, "error": exc.__class__.__name__, "detail": str(exc)}
-        trashed_rel = None
-        for trash_name in (".trash", "trash", ".trainer-trash"):
-            trash_dir = root / trash_name
-            if trash_dir.exists():
-                matches = sorted(
-                    trash_dir.rglob(Path(relative).name),
-                    key=lambda p: p.stat().st_mtime,
-                    reverse=True,
-                )
-                if matches:
-                    trashed_rel = matches[0].resolve().relative_to(root).as_posix()
-                    break
-        return {
-            "ok": True,
-            "domain": "library_sandbox",
-            "action": "soft_delete",
-            "path": relative,
-            "soft_deleted": True,
-            "trashed_path": trashed_rel,
-        }
-
-    if action == "restore":
-        if args.get("resource_id"):
-            return _stamp_library_result(await _handle_restore_resource(context, args), action)
-        if sandbox_service is None:
-            return {
-                "ok": False,
-                "error": "service_unavailable",
-                "detail": "The managed library sandbox is not configured.",
-            }
-        raw_path = str(args.get("path") or args.get("trashed_path") or "").strip()
-        if not raw_path:
-            return {
-                "ok": False,
-                "error": "missing_path",
-                "detail": "library_write(action='restore') requires path or resource_id.",
-            }
-        restore_path = str(args.get("restore_path") or "").strip() or None
-        raw_root = Path(sandbox_service.ensure_operation_root(context.workspace_id))
-        raw_rel, restore_err_code, restore_err_detail = _validate_library_restore_paths(
-            raw_root, raw_path, restore_path
-        )
-        if restore_err_code is not None or raw_rel is None:
-            return {
-                "ok": False,
-                "error": restore_err_code or "invalid_path",
-                "detail": restore_err_detail or "Protected or invalid restore path.",
-            }
-        try:
-            restored_state = sandbox_service.restore(
-                context.workspace_id,
-                SandboxRestoreRequest(
-                    workspace_id=context.workspace_id,
-                    path=raw_rel,
-                    restore_path=restore_path,
-                    explicitDestructivePolicy=True,
-                ),
-            )
-        except Exception as exc:
-            logger.debug("Suppressed exception in tool_primitives: %s", exc)
-            return {"ok": False, "error": exc.__class__.__name__, "detail": str(exc)}
-        # The service reports where the file landed: the requested destination, or
-        # its original place when none was given. The trash path no longer exists,
-        # so it must not be handed back as the path to read, edit or delete next.
-        restored_rel = str(getattr(restored_state, "selected_path", "") or "").strip()
-        if not restored_rel:
-            restored_rel = restore_path or raw_path
-        index_info = await _auto_index_library_path(context, restored_rel)
-        return {
-            "ok": True,
-            "domain": "library_sandbox",
-            "action": "restore",
-            "path": _path_after_index(index_info.get("path"), requested=restored_rel),
-            "trashed_path": raw_path,
-            "restored_path": restored_rel,
-            "auto_indexed": index_info.get("auto_indexed", False),
-            **({"resource_id": index_info["resource_id"]} if index_info.get("resource_id") else {}),
-        }
-
-    if action == "import_url":
-        if not _network_fetch_enabled(context):
-            return {
-                "ok": False,
-                "domain": "library_sandbox",
-                "action": "import_url",
-                "error": "network_disabled",
-                "detail": (
-                    "Live URL import is disabled by Trainer settings (`trainer.research.networkEnabled`)."
-                ),
-            }
-        mapped = dict(args)
-        if not mapped.get("name") and mapped.get("title"):
-            mapped["name"] = mapped["title"]
-        return _stamp_library_result(await _handle_import_resource_url(context, mapped), action)
-    if action == "import_workspace":
-        return _stamp_library_result(await _handle_import_workspace_file(context, args), action)
-    if action == "organize":
-        organize_ctx = _with_open_library_context(context, explicit_resource_organize=True)
-        return _stamp_library_result(await _handle_organize_resources(organize_ctx, args), action)
-    if action == "curate":
-        curate_sub_action = _infer_curate_sub_action(args)
-        mapped = dict(args)
-        mapped["action"] = curate_sub_action
-        curate_result = await _handle_curate_library_resources(context, mapped)
-        if isinstance(curate_result, dict):
-            curate_result = dict(curate_result)
-            if curate_sub_action:
-                curate_result["curate_action"] = curate_sub_action
-            curate_result["action"] = "curate"
-            curate_result.setdefault("domain", "library_sandbox")
-        return curate_result
-    if action == "save_lecture_note":
-        mapped = dict(args)
-        if not mapped.get("markdown_content") and mapped.get("content"):
-            mapped["markdown_content"] = mapped["content"]
-        if not mapped.get("folder") and mapped.get("folder_path"):
-            mapped["folder"] = mapped["folder_path"]
-        lecture_root = (
-            Path(sandbox_service.ensure_operation_root(context.workspace_id)).resolve()
-            if sandbox_service is not None
-            else None
-        )
-        lecture_err_code, lecture_err_detail = _validate_lecture_note_target_fields(
-            lecture_root, mapped
-        )
-        if lecture_err_code is not None:
-            return _stamp_library_result(
-                {
-                    "ok": False,
-                    "error": lecture_err_code,
-                    "detail": lecture_err_detail or "Protected or invalid library path.",
-                },
-                action,
-            )
-        lecture_ctx = _with_open_library_context(
-            context, explicit_lecture_note_save_request=True
-        )
-        return _stamp_library_result(await _handle_save_lecture_note(lecture_ctx, mapped), action)
-    if action == "refresh_index":
-        if args.get("path") and not args.get("resource_id"):
-            return _stamp_library_result(await _handle_index_sandbox_file(context, args), action)
-        return _stamp_library_result(await _handle_refresh_resource_index(context, args), action)
-
-    return {
-        "ok": False,
-        "error": "invalid_action",
-        "detail": (
-            f"Unsupported library_write action {action!r}. Use one of: write, edit, mkdir, "
-            "rename, move, soft_delete, restore, import_url, import_workspace, organize, curate, "
-            "save_lecture_note, refresh_index."
-        ),
-    }
-
-
-def _stamp_library_result(result: dict[str, Any], action: str) -> dict[str, Any]:
-    if isinstance(result, dict):
-        result = dict(result)
         result.setdefault("domain", "library_sandbox")
         result["action"] = action
     return result
@@ -1372,6 +927,13 @@ def _build_macos_seatbelt_profile(library_root: Path, project_root: Path | None)
                 continue
             _emit_rule(f'(deny file-read* (literal "{_sbpl_escape_str(cand_lit)}"))')
 
+    # Sidecar runtime state (SQLite DB, personal memory, cookie vault) is never library
+    # content. Deny the scoped data dir BEFORE the library allow, so a library that lives
+    # inside it stays readable; the vault file itself is denied last, below.
+    secret_data_roots, secret_vault_files = _sidecar_secret_deny_paths()
+    for secret_root in secret_data_roots:
+        _emit_rule(f'(deny file-read* (subpath "{_sbpl_escape(secret_root)}"))')
+
     _emit_rule(f'(allow file-read* (subpath "{lib_escaped}"))')
     for runtime_root_raw in {sys.prefix, sys.base_prefix}:
         if not runtime_root_raw:
@@ -1381,19 +943,32 @@ def _build_macos_seatbelt_profile(library_root: Path, project_root: Path | None)
             _emit_rule(f'(allow file-read* (subpath "{_sbpl_escape_str(runtime_root)}"))')
 
     # Keep <ProjectRoot> denied LAST so last-rule-wins SBPL always isolates it.
+    #
+    # A nested binding (<LibraryRoot> inside <ProjectRoot>, or the reverse) used to skip
+    # this rule entirely. Because the profile starts from ``(allow default)``, skipping it
+    # left the whole learner codebase readable through relative traversal (``cat ../app.py``)
+    # whenever <ProjectRoot> sat outside the host home directory, where the home deny above
+    # happens to cover it. The deny is therefore unconditional now; when the library lives
+    # inside the project it is re-allowed right after, so last-rule-wins keeps the sandbox
+    # usable while every other path under <ProjectRoot> stays denied.
+    #
+    # The bwrap lane needs no equivalent: its minimal rootfs never mounts <ProjectRoot>,
+    # so the parent directory of a nested library is an empty directory there.
     if project_root is not None and project_root.resolve() != resolved_lib:
         resolved_proj = project_root.resolve()
-        if not _is_within_root(resolved_lib, resolved_proj) and not _is_within_root(
-            resolved_proj, resolved_lib
-        ):
-            proj_escaped = _sbpl_escape(resolved_proj)
-            _emit_rule(f'(deny file-read* (subpath "{proj_escaped}"))')
+        _emit_rule(f'(deny file-read* (subpath "{_sbpl_escape(resolved_proj)}"))')
+        if _is_within_root(resolved_proj, resolved_lib):
+            # Deliberately bypass _emit_rule de-duplication: the identical allow was already
+            # emitted above, and re-emitting it here is exactly what outranks the project deny
+            # for the library subtree. The protected-library denies appended below still win.
+            lines.append(f'(allow file-read* (subpath "{lib_escaped}"))')
 
     # Recoverable deletions and protected library areas (Identity/, .trainer/runtime)
     # are never writable inside library_exec; runtime storage is also read-denied.
     _emit_rule(
         _sbpl_deny_file_write_subpaths(
             [_sbpl_escape(resolved_lib / rel) for rel in (*_TRASH_DIRNAMES, *_PROTECTED_LIBRARY_SUBPATHS)]
+            + [_sbpl_escape(r) for r in secret_data_roots if _is_within_root(resolved_lib, r)]
         )
     )
     _emit_rule(
@@ -1402,6 +977,15 @@ def _build_macos_seatbelt_profile(library_root: Path, project_root: Path | None)
         )
     )
 
+    # Last rule wins: the vault stays unreadable even when the data dir was configured
+    # inside <LibraryRoot>, where the library allow above would otherwise outrank it.
+    for vault_file in secret_vault_files:
+        _emit_rule(f'(deny file-read* (literal "{_sbpl_escape(vault_file)}"))')
+        _emit_rule(f'(deny file-write* (literal "{_sbpl_escape(vault_file)}"))')
+
+    # Deny a data dir inside <LibraryRoot> last; lines.append bypasses de-dup (last-rule-wins).
+    for secret_root in [r for r in secret_data_roots if _is_within_root(resolved_lib, r)]:
+        lines.append(f'(deny file-read* (subpath "{_sbpl_escape(secret_root)}"))')
     return "\n".join(lines)
 
 
@@ -1663,6 +1247,7 @@ def _build_sandboxed_exec_argv(
             if is_existing and str(protected_path) not in mounted_targets:
                 mounted_targets.add(str(protected_path))
                 argv.extend(["--ro-bind", str(protected_path), str(protected_path)])
+        argv.extend(_bwrap_secret_deny_args(resolved_lib))
         argv.extend(["--chdir", str(resolved_lib), "/bin/sh", "-c", command])
         return argv, "linux_bwrap"
     return _build_direct_audited_fallback_argv(command)
@@ -2344,9 +1929,7 @@ def build_orthogonal_primitive_tools() -> list[ToolDefinition]:
         ),
         ToolDefinition(
             name="library_exec",
-            description=(
-                "Run a bounded command strictly inside cwd=<LibraryRoot> (blocks rm/escapes; auto-indexes new files)."
-            ),
+            description=library_exec_tool_description(),
             parameters={
                 "type": "object",
                 "properties": {
@@ -2512,6 +2095,11 @@ def build_orthogonal_primitive_tools() -> list[ToolDefinition]:
                     ),
                     "scope": _string("Memory scope (e.g. 'global' or 'project:<id>')."),
                     "evidence_summary": _string("Evidence summary for remember_personal_memory."),
+                    "learner_quote": _string(
+                        "The learner's own words from this turn that state this memory "
+                        "(remember_personal_memory). Only a verbatim quote is recorded as "
+                        "learner-confirmed; without one the memory is stored as a model inference."
+                    ),
                     "natural_language_goal": _string("Task objective (specify_task)."),
                     "goal": _string("Alias of natural_language_goal."),
                     "focus_area": _string("Focus area (next_task)."),
@@ -2551,7 +2139,9 @@ def select_orthogonal_tools_for_turn(
 __all__ = [
     "ORTHOGONAL_PRIMITIVE_NAMES",
     "ORTHOGONAL_PRIMITIVE_SET",
+    "LibraryExecCapability",
     "build_orthogonal_primitive_tools",
+    "library_exec_capability",
     "register_orthogonal_primitives",
     "select_orthogonal_tools_for_turn",
 ]

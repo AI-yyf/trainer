@@ -498,7 +498,7 @@ class TestEvaluatorProperties:
         overall = pipeline._overall_status(checks, semantic_review)
 
         has_error = any(c.status == CheckStatus.ERROR for c in checks)
-        has_failed = any(c.status == CheckStatus.FAILED for c in checks if c.name != "hypothesis")
+        has_failed = any(c.status == CheckStatus.FAILED for c in checks)
 
         if has_error:
             assert overall == CheckStatus.ERROR
@@ -637,7 +637,7 @@ class TestEvaluatorProperties:
     def test_overall_status_priority(self, checks):
         """Property: ERROR status should take priority over FAILED."""
         has_error = any(c.status == CheckStatus.ERROR for c in checks)
-        has_failed = any(c.status == CheckStatus.FAILED for c in checks if c.name != "hypothesis")
+        has_failed = any(c.status == CheckStatus.FAILED for c in checks)
         
         if has_error and has_failed:
             # ERROR should take priority

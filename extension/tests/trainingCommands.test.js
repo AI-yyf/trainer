@@ -2007,3 +2007,147 @@ test('orphaned training streaming state does not block the next card retry', asy
     true,
   );
 });
+
+test('a minted practice card reaches the workbench training state', async () => {
+  // The card list the conversation renders is built from the workbench's
+  // training state. A card the learner just made has to be in it, or the
+  // practice they asked for exists only in the ledger.
+  const vscodeMock = { commands: { async executeCommand() { return undefined; } } };
+  const { trainingGenerateCardCommand } = loadWithVscodeMock(
+    trainingCommandsModulePath,
+    vscodeMock,
+  );
+  const context = createContext({
+    sidecarClient: {
+      async postJson(port, requestPath, body) {
+        context.__postCalls.push([port, requestPath, body]);
+        if (requestPath === '/training/generate-card') {
+          return { card: { card_id: 'generated-card', card_type: body.card_type }, success: true, score: 0.9 };
+        }
+        throw new Error(`Unexpected POST ${requestPath}`);
+      },
+      async *fetchSSE(port, requestPath, body) {
+        context.__postCalls.push([port, requestPath, body]);
+        yield {
+          event: 'complete',
+          data: JSON.stringify({
+            response: {
+              card: { card_id: 'generated-card', card_type: body.card_type },
+              score: 0.9,
+              success: true,
+            },
+          }),
+        };
+      },
+      async getJson(port, requestPath) {
+        context.__postCalls.push([port, requestPath]);
+        return {
+          memory: {
+            workspace: { workspace_id: 'F:\\trainer-training' },
+            training_card_candidates: [
+              {
+                card_id: 'generated-card',
+                card_type: 'practice',
+                title: 'Check the workspace boundary',
+                status: 'candidate',
+                review_state: 'pending',
+              },
+            ],
+            training_event_ledger: [],
+          },
+        };
+      },
+    },
+  });
+  prepareResourceTrainingContext(context);
+
+  const result = await trainingGenerateCardCommand(context, {
+    cardType: 'practice',
+    source: 'resource_knowledge',
+    resourceId: 'resource-42',
+  });
+
+  assert.equal(result.ok, true, JSON.stringify(result));
+  const published = context.__patched.at(-1)?.workspaceTrainingState?.trainingCardCandidates;
+  assert.ok(Array.isArray(published), `the training state must carry the card list: ${JSON.stringify(published)}`);
+  assert.ok(
+    published.some((card) => card.cardId === 'generated-card'),
+    `the minted card is missing from the published state: ${JSON.stringify(published)}`,
+  );
+  assert.ok(context.__synced.length >= 1, 'the refreshed state has to reach the workbench');
+});
+
+test('a minted practice card still reaches the workbench when the stream lost ownership during the refresh', async () => {
+  // The card is real the moment the sidecar answers. A stream that lost its
+  // ownership while the authoritative summary was in flight does not make the
+  // card less real: the learner asked for this practice, so the refreshed
+  // state has to reach the workbench before the command reports invalidation.
+  const vscodeMock = { commands: { async executeCommand() { return undefined; } } };
+  const { trainingGenerateCardCommand, invalidateActiveTrainingCardStream } = loadWithVscodeMock(
+    trainingCommandsModulePath,
+    vscodeMock,
+  );
+  const context = createContext({
+    sidecarClient: {
+      async postJson(port, requestPath, body) {
+        context.__postCalls.push([port, requestPath, body]);
+        if (requestPath === '/training/generate-card') {
+          return { card: { card_id: 'generated-card', card_type: body.card_type }, success: true, score: 0.9 };
+        }
+        throw new Error(`Unexpected POST ${requestPath}`);
+      },
+      async *fetchSSE(port, requestPath, body) {
+        context.__postCalls.push([port, requestPath, body]);
+        yield {
+          event: 'complete',
+          data: JSON.stringify({
+            response: {
+              card: { card_id: 'generated-card', card_type: body.card_type },
+              score: 0.9,
+              success: true,
+            },
+          }),
+        };
+      },
+      async getJson(port, requestPath) {
+        context.__postCalls.push([port, requestPath]);
+        // The scope moves while the authoritative summary is being fetched.
+        invalidateActiveTrainingCardStream(context);
+        return {
+          memory: {
+            workspace: { workspace_id: 'F:\\trainer-training' },
+            training_card_candidates: [
+              {
+                card_id: 'generated-card',
+                card_type: 'practice',
+                title: 'Check the workspace boundary',
+                status: 'candidate',
+                review_state: 'pending',
+              },
+            ],
+            training_event_ledger: [],
+          },
+        };
+      },
+    },
+  });
+  prepareResourceTrainingContext(context);
+
+  const result = await trainingGenerateCardCommand(context, {
+    cardType: 'practice',
+    source: 'resource_knowledge',
+    resourceId: 'resource-42',
+  });
+
+  assert.equal(result.ok, true, JSON.stringify(result));
+  assert.equal(result.message, 'Training stream invalidated.');
+  const published = context.__patched.at(-1)?.workspaceTrainingState?.trainingCardCandidates;
+  assert.ok(
+    published?.some((card) => card.cardId === 'generated-card'),
+    `the minted card is missing from the published state: ${JSON.stringify(published)}`,
+  );
+  assert.ok(
+    context.__synced.length >= 1,
+    'a card the learner made has to reach the workbench even when its stream lost ownership',
+  );
+});

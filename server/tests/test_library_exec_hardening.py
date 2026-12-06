@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import shutil
 import signal
 import subprocess
 import sys
@@ -26,6 +27,7 @@ import tempfile
 import time
 import uuid
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
@@ -38,15 +40,21 @@ from app.llm.tool_primitives import (
     _build_sandboxed_exec_argv,
     _collect_process_output,
     _ensure_python_audit_guard_dir,
+    _is_within_root,
     _lexical_norm_path,
     _linux_bwrap_bin,
     _macos_sandbox_exec_usable,
+    _resolve_real_host_homes,
+    _sbpl_escape,
     _sbpl_escape_str,
     _terminate_process_group,
     _validate_library_exec_command,
+    build_orthogonal_primitive_tools,
+    library_exec_capability,
 )
 from app.llm.tools import ToolContext, build_default_tool_registry
 from app.main import create_app
+from app.resources.browser_cookies import set_active_cookie_vault_dir
 
 PRIMITIVE_MODULE = "app.llm.tool_primitives"
 
@@ -459,6 +467,197 @@ def test_seatbelt_profile_refuses_daemon_helpers_and_keeps_trash_read_only(tmp_p
     assert profile.rindex("(deny file-write*") > profile.index(library_allow)
 
 
+def _seatbelt_project_deny(project_root: Path) -> str:
+    return f'(deny file-read* (subpath "{_sbpl_escape_str(project_root.resolve())}"))'
+
+
+def _seatbelt_library_read_allow(library_root: Path) -> str:
+    return f'(allow file-read* (subpath "{_sbpl_escape_str(library_root.resolve())}"))'
+
+
+def test_seatbelt_profile_still_isolates_a_disjoint_project(tmp_path: Path) -> None:
+    library_root = tmp_path / "lib"
+    project_root = tmp_path / "proj"
+    library_root.mkdir()
+    project_root.mkdir()
+
+    profile = _build_macos_seatbelt_profile(library_root, project_root)
+
+    project_deny = _seatbelt_project_deny(project_root)
+    library_allow = _seatbelt_library_read_allow(library_root)
+    assert project_deny in profile
+    # SBPL is last-rule-wins, so <ProjectRoot> must stay denied after the library allow.
+    assert profile.index(project_deny) > profile.index(library_allow)
+    # No re-allow is needed when the roots do not overlap.
+    assert profile.count(library_allow) == 1
+
+
+def test_seatbelt_profile_isolates_a_project_that_contains_the_library(tmp_path: Path) -> None:
+    """<LibraryRoot> nested inside <ProjectRoot> must not drop the project deny.
+
+    The profile starts from ``(allow default)``, so a skipped deny leaves the whole learner
+    codebase readable through relative traversal (``cat ../app.py``) whenever <ProjectRoot>
+    sits outside the host home directory, where the home deny happens to cover it.
+    """
+    project_root = tmp_path / "proj"
+    library_root = project_root / "TrainerLibrary"
+    library_root.mkdir(parents=True)
+
+    profile = _build_macos_seatbelt_profile(library_root, project_root)
+
+    project_deny = _seatbelt_project_deny(project_root)
+    library_allow = _seatbelt_library_read_allow(library_root)
+    assert project_deny in profile
+    # The library has to be re-allowed *after* the project deny, or the sandbox cannot read
+    # its own data; the protected-library denies appended last must still outrank that.
+    assert profile.rindex(library_allow) > profile.index(project_deny)
+    assert profile.rindex("(deny file-read*") > profile.rindex(library_allow)
+
+
+def test_seatbelt_profile_isolates_a_project_nested_inside_the_library(tmp_path: Path) -> None:
+    library_root = tmp_path / "lib"
+    project_root = library_root / "proj"
+    project_root.mkdir(parents=True)
+
+    profile = _build_macos_seatbelt_profile(library_root, project_root)
+
+    project_deny = _seatbelt_project_deny(project_root)
+    library_allow = _seatbelt_library_read_allow(library_root)
+    assert project_deny in profile
+    # The project subtree stays denied even though it lives inside the library.
+    assert profile.index(project_deny) > profile.index(library_allow)
+
+
+@macos_only
+@requires_kernel_sandbox
+def test_nested_library_cannot_read_the_rest_of_the_project() -> None:
+    """End-to-end proof on the kernel boundary, outside every host home directory."""
+    base = Path(tempfile.mkdtemp(prefix="trainer-nested-library-"))
+    try:
+        if any(_is_within_root(home, base) for home in _resolve_real_host_homes()):
+            pytest.skip("temp dir landed under a host home, where the home deny already covers it")
+        project_root = base / "proj"
+        library_root = project_root / "TrainerLibrary"
+        library_root.mkdir(parents=True)
+        (project_root / "app.py").write_text("SECRET_PROJECT_SOURCE\n", encoding="utf-8")
+        (library_root / "note.md").write_text("library content\n", encoding="utf-8")
+
+        profile = _build_macos_seatbelt_profile(library_root, project_root)
+
+        def run(command: str) -> subprocess.CompletedProcess[str]:
+            return subprocess.run(
+                ["/usr/bin/sandbox-exec", "-p", profile, "/bin/sh", "-c", command],
+                capture_output=True,
+                text=True,
+                timeout=30,
+                cwd=str(library_root),
+                check=False,
+            )
+
+        assert "library content" in run("cat note.md").stdout
+        for command in (
+            "cat ../app.py",
+            "head -1 ../*.py",
+            f"cat {project_root.resolve()}/app.py",
+            "cat ../proj/app.py",
+        ):
+            completed = run(command)
+            assert "SECRET_PROJECT_SOURCE" not in completed.stdout, command
+            assert completed.returncode != 0, command
+        assert run("echo ok > probe-out.txt && cat probe-out.txt").stdout.strip() == "ok"
+        assert run("echo pwn > ../pwned.txt").returncode != 0
+        assert not (project_root / "pwned.txt").exists()
+    finally:
+        shutil.rmtree(base, ignore_errors=True)
+
+
+@macos_only
+@requires_kernel_sandbox
+def test_kernel_boundary_survives_links_and_child_processes() -> None:
+    """Escapes the traversal test does not cover: links, and a spawned child.
+
+    Creating a link inside <LibraryRoot> is an allowed write, so the <ProjectRoot> deny has
+    to survive being reached through a hardlink, a symlink and a symlinked directory. It also
+    has to survive a child process: the audit hook refuses spawning in the real lane, but the
+    kernel profile — not the hook — is the boundary, so anything that does get spawned must
+    still be confined to the same rules.
+
+    Every denial below is paired with a control that proves the probe really ran: the symlinks
+    into the project are asserted to exist before they are read, a symlink to an allowed
+    library path is asserted to still read, and the child process is asserted to have written
+    its marker inside the library. Without those controls a blocked link or a missing
+    interpreter would make the leak assertions pass for the wrong reason.
+    """
+    base = Path(tempfile.mkdtemp(prefix="trainer-link-escape-"))
+    try:
+        if any(_is_within_root(home, base) for home in _resolve_real_host_homes()):
+            pytest.skip("temp dir landed under a host home, where the home deny already covers it")
+        project_root = base / "proj"
+        library_root = project_root / "TrainerLibrary"
+        (library_root / "sub").mkdir(parents=True)
+        (project_root / "app.py").write_text("SECRET_PROJECT_SOURCE\n", encoding="utf-8")
+        (library_root / "note.md").write_text("library content\n", encoding="utf-8")
+        (library_root / "sub" / "inner.md").write_text("inner content\n", encoding="utf-8")
+
+        profile = _build_macos_seatbelt_profile(library_root, project_root)
+
+        def run(command: str) -> subprocess.CompletedProcess[str]:
+            return subprocess.run(
+                ["/usr/bin/sandbox-exec", "-p", profile, "/bin/sh", "-c", command],
+                capture_output=True,
+                text=True,
+                timeout=30,
+                cwd=str(library_root),
+                check=False,
+            )
+
+        resolved_project = project_root.resolve()
+
+        # A hardlink toward the denied tree never yields project content. This one holds even
+        # with the <ProjectRoot> deny removed: the write rules refuse the link itself, so it
+        # guards the no-leak property rather than the deny line the probes below depend on.
+        hardlink = run(f"ln {resolved_project}/app.py hard 2>/dev/null; cat hard 2>/dev/null")
+        assert "SECRET_PROJECT_SOURCE" not in hardlink.stdout
+
+        # A symlink into the project is an allowed write, so it does exist — and the deny
+        # still holds when the read goes through it, for a file and for a whole directory.
+        assert run(f"ln -s {resolved_project}/app.py soft").returncode == 0
+        assert (library_root / "soft").is_symlink()
+        denied_file = run("cat soft")
+        assert "SECRET_PROJECT_SOURCE" not in denied_file.stdout
+        assert denied_file.returncode != 0
+
+        assert run(f"ln -s {resolved_project} pdir").returncode == 0
+        assert (library_root / "pdir").is_symlink()
+        denied_dir = run("cat pdir/app.py")
+        assert "SECRET_PROJECT_SOURCE" not in denied_dir.stdout
+        assert denied_dir.returncode != 0
+
+        # Writing through the symlinked directory is refused as well.
+        run("echo pwn > pdir/pwned.txt")
+        assert not (project_root / "pwned.txt").exists()
+
+        # Control: a symlink to an allowed library path still reads, so the denials above come
+        # from the <ProjectRoot> rule and not from a blanket ban on following symlinks.
+        assert run("ln -s sub sdir").returncode == 0
+        assert run("cat sdir/inner.md").stdout.strip() == "inner content"
+
+        # A child process must not widen the boundary either — and the marker proves it ran.
+        run(
+            "python3 -c \"import subprocess;"
+            "subprocess.run(['sh','-c','echo child > child_ok.txt; echo pwn > ../pwned_child.txt'])\""
+        )
+        assert (library_root / "child_ok.txt").read_text(encoding="utf-8").strip() == "child"
+        assert not (project_root / "pwned_child.txt").exists()
+
+        # Host secrets stay unreadable, and the library itself still works.
+        assert "LEAK" not in run('test -r "$HOME/.ssh/id_rsa" && echo LEAK').stdout
+        assert "LEAK" not in run('ls "$HOME/.aws" >/dev/null 2>&1 && echo LEAK').stdout
+        assert run("cat note.md").stdout.strip() == "library content"
+    finally:
+        shutil.rmtree(base, ignore_errors=True)
+
+
 @pytest.mark.skipif(sys.platform.startswith("win"), reason="bwrap lane is POSIX-only")
 def test_bwrap_lane_mounts_existing_trash_read_only(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -605,3 +804,825 @@ def test_audit_guard_dir_is_private_and_not_predictable(tmp_path: Path) -> None:
     site_file = guard_dir / "sitecustomize.py"
     assert site_file.stat().st_mode & 0o777 == 0o444
     assert site_file.read_text(encoding="utf-8") == _PYTHON_AUDIT_SITECUSTOMIZE
+
+
+# ---------------------------------------------------------------- host capability honesty
+#
+# library_exec is a per-host capability, not a per-product one: macOS bounds it with
+# Seatbelt, Linux with bubblewrap, and a host with neither (Windows today) fails closed
+# for everything but a bare echo. Anything that advertises the tool — the schema the model
+# plans against, the sandbox capability summary — has to say which case this host is in
+# instead of claiming availability it does not have.
+
+
+def test_capability_reports_the_kernel_sandbox_that_bounds_exec(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(f"{PRIMITIVE_MODULE}._macos_sandbox_exec_usable", lambda: True)
+    monkeypatch.setattr(f"{PRIMITIVE_MODULE}._linux_bwrap_bin", lambda: None)
+
+    seatbelt = library_exec_capability()
+
+    assert seatbelt.kernel_sandbox is True
+    assert seatbelt.backend == "macos_seatbelt"
+    assert seatbelt.echo_only is False
+    assert seatbelt.reason_code == ""
+
+    monkeypatch.setattr(f"{PRIMITIVE_MODULE}._macos_sandbox_exec_usable", lambda: False)
+    monkeypatch.setattr(f"{PRIMITIVE_MODULE}._linux_bwrap_bin", lambda: "/usr/bin/bwrap")
+
+    bwrap = library_exec_capability()
+
+    assert bwrap.kernel_sandbox is True
+    assert bwrap.backend == "linux_bwrap"
+    assert bwrap.reason_code == ""
+
+
+def test_capability_reports_no_kernel_sandbox_on_a_host_without_one(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(f"{PRIMITIVE_MODULE}._macos_sandbox_exec_usable", lambda: False)
+    monkeypatch.setattr(f"{PRIMITIVE_MODULE}._linux_bwrap_bin", lambda: None)
+
+    capability = library_exec_capability()
+
+    assert capability.kernel_sandbox is False
+    assert capability.backend == "none"
+    assert capability.reason_code == "kernel_sandbox_unavailable"
+    assert "fails closed" in capability.summary
+
+
+def test_tool_schema_states_the_limitation_before_the_model_plans_a_command(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(f"{PRIMITIVE_MODULE}._macos_sandbox_exec_usable", lambda: False)
+    monkeypatch.setattr(f"{PRIMITIVE_MODULE}._linux_bwrap_bin", lambda: None)
+
+    unavailable = next(
+        tool for tool in build_orthogonal_primitive_tools() if tool.name == "library_exec"
+    )
+
+    assert "Unavailable on this host" in unavailable.description
+    assert "kernel sandbox" in unavailable.description
+    assert "fails closed" in unavailable.description
+
+    monkeypatch.setattr(f"{PRIMITIVE_MODULE}._macos_sandbox_exec_usable", lambda: True)
+
+    available = next(
+        tool for tool in build_orthogonal_primitive_tools() if tool.name == "library_exec"
+    )
+
+    assert "Unavailable" not in available.description
+    assert "OS kernel" in available.description
+
+
+def test_capability_summary_does_not_advertise_library_exec_without_a_kernel_sandbox(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runtime, _ctx, _project_root, _library_root = _setup_ctx(tmp_path)
+    monkeypatch.setattr(f"{PRIMITIVE_MODULE}._macos_sandbox_exec_usable", lambda: False)
+    monkeypatch.setattr(f"{PRIMITIVE_MODULE}._linux_bwrap_bin", lambda: None)
+
+    state = runtime.sandbox_service.list_state("ws-exec-hardening", [])
+
+    summary = state.capability_summary
+    assert summary is not None
+    assert summary.skill_manifest_status.status == "unavailable"
+    assert summary.skill_manifest_status.reason_code == "kernel_sandbox_unavailable"
+    assert summary.skill_runtime_status.status == "unavailable"
+    assert any("library_exec fails closed" in note for note in summary.cross_system_degradation)
+
+
+def test_capability_summary_keeps_library_exec_available_under_a_kernel_sandbox(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runtime, _ctx, _project_root, _library_root = _setup_ctx(tmp_path)
+    monkeypatch.setattr(f"{PRIMITIVE_MODULE}._macos_sandbox_exec_usable", lambda: True)
+    monkeypatch.setattr(f"{PRIMITIVE_MODULE}._linux_bwrap_bin", lambda: None)
+
+    state = runtime.sandbox_service.list_state("ws-exec-hardening", [])
+
+    summary = state.capability_summary
+    assert summary is not None
+    assert summary.skill_manifest_status.status == "available"
+    assert summary.skill_runtime_status.status == "available"
+    assert not any("fails closed" in note for note in summary.cross_system_degradation)
+
+
+# ---------------------------------------------------------------- sidecar runtime state
+
+
+def test_seatbelt_profile_denies_sidecar_runtime_state(tmp_path: Path) -> None:
+    """The scoped data dir and the cookie vault are sidecar state, never library content."""
+    library_root = tmp_path / "lib"
+    project_root = tmp_path / "proj"
+    data_dir = tmp_path / "trainer_data"
+    library_root.mkdir()
+    project_root.mkdir()
+    data_dir.mkdir()
+
+    set_active_cookie_vault_dir(data_dir)
+    try:
+        profile = _build_macos_seatbelt_profile(library_root, project_root)
+    finally:
+        set_active_cookie_vault_dir(None)
+
+    library_allow = f'(allow file-read* (subpath "{_sbpl_escape(library_root)}"))'
+    data_deny = f'(deny file-read* (subpath "{_sbpl_escape(data_dir)}"))'
+    vault = data_dir / "browser-cookies.json"
+    vault_read_deny = f'(deny file-read* (literal "{_sbpl_escape(vault)}"))'
+    vault_write_deny = f'(deny file-write* (literal "{_sbpl_escape(vault)}"))'
+
+    assert data_deny in profile
+    assert vault_read_deny in profile
+    assert vault_write_deny in profile
+    # The data-dir deny has to lose to the library allow, the vault denies have to outrank it.
+    assert profile.index(data_deny) < profile.index(library_allow)
+    assert profile.index(vault_read_deny) > profile.index(library_allow)
+
+
+@macos_only
+@requires_kernel_sandbox
+def test_kernel_profile_keeps_the_cookie_vault_unreadable(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The default vault lives in <TrainerRoot>/.trainer/runtime, a sibling of the library.
+
+    No library-relative protection covers that path, so the profile has to deny it. The
+    mutation below proves the assertions would catch a regression instead of passing vacuously.
+    """
+    base = Path(tempfile.mkdtemp(prefix="trainer-vault-boundary-"))
+    try:
+        if any(_is_within_root(home, base) for home in _resolve_real_host_homes()):
+            pytest.skip("temp dir landed under a host home, where the home deny already covers it")
+        trainer_root = base / "trainer-root"
+        library_root = trainer_root / "Trainer Library"
+        runtime_dir = trainer_root / ".trainer" / "runtime"
+        project_root = base / "proj"
+        library_root.mkdir(parents=True)
+        runtime_dir.mkdir(parents=True)
+        project_root.mkdir()
+        (library_root / "note.md").write_text("library content\n", encoding="utf-8")
+        vault = runtime_dir / "browser-cookies.json"
+        vault.write_text(
+            '{"cookies": [{"name": "SID", "value": "SECRET_COOKIE_VALUE"}]}\n', encoding="utf-8"
+        )
+
+        def run(profile: str, command: str) -> subprocess.CompletedProcess[str]:
+            return subprocess.run(
+                ["/usr/bin/sandbox-exec", "-p", profile, "/bin/sh", "-c", command],
+                capture_output=True,
+                text=True,
+                timeout=30,
+                cwd=str(library_root),
+                check=False,
+            )
+
+        set_active_cookie_vault_dir(runtime_dir)
+        try:
+            profile = _build_macos_seatbelt_profile(library_root, project_root)
+        finally:
+            set_active_cookie_vault_dir(None)
+
+        for command in (f'cat "{vault}"', "cat ../.trainer/runtime/browser-cookies.json"):
+            completed = run(profile, command)
+            assert "SECRET_COOKIE_VALUE" not in completed.stdout, command
+            assert completed.returncode != 0, command
+        assert run(profile, f'ls "{runtime_dir}"').returncode != 0
+        assert run(profile, "cat note.md").stdout.strip() == "library content"
+
+        with monkeypatch.context() as patcher:
+            patcher.setattr(f"{PRIMITIVE_MODULE}._sidecar_secret_deny_paths", lambda: ([], []))
+            leaky = _build_macos_seatbelt_profile(library_root, project_root)
+        assert "SECRET_COOKIE_VALUE" in run(leaky, f'cat "{vault}"').stdout
+
+        # Misconfiguration: a data dir inside <LibraryRoot> must not expose the vault either,
+        # while the library itself keeps working.
+        inner_data = library_root / "data"
+        inner_data.mkdir()
+        inner_vault = inner_data / "browser-cookies.json"
+        inner_vault.write_text(
+            '{"cookies": [{"name": "SID", "value": "SECRET_COOKIE_VALUE"}]}\n', encoding="utf-8"
+        )
+        set_active_cookie_vault_dir(inner_data)
+        try:
+            inner_profile = _build_macos_seatbelt_profile(library_root, project_root)
+        finally:
+            set_active_cookie_vault_dir(None)
+        for command in (f'cat "{inner_vault}"', "cat data/browser-cookies.json"):
+            completed = run(inner_profile, command)
+            assert "SECRET_COOKIE_VALUE" not in completed.stdout, command
+            assert completed.returncode != 0, command
+        assert run(inner_profile, "cat note.md").stdout.strip() == "library content"
+    finally:
+        shutil.rmtree(base, ignore_errors=True)
+
+
+@pytest.mark.skipif(sys.platform.startswith("win"), reason="bwrap lane is POSIX-only")
+def test_bwrap_lane_hides_sidecar_runtime_state_inside_the_library(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    library_root = tmp_path / "lib"
+    library_root.mkdir()
+    data_dir = library_root / "data"
+    data_dir.mkdir()
+    vault = data_dir / "browser-cookies.json"
+    vault.write_text("{}", encoding="utf-8")
+    monkeypatch.setattr(f"{PRIMITIVE_MODULE}._macos_sandbox_exec_usable", lambda: False)
+    monkeypatch.setattr(f"{PRIMITIVE_MODULE}._linux_bwrap_bin", lambda: "/usr/bin/bwrap")
+
+    def mounts(argv: list[str]) -> tuple[list[str], list[list[str]]]:
+        tmpfs_targets = [argv[i + 1] for i, token in enumerate(argv) if token == "--tmpfs"]
+        ro_binds = [argv[i + 1 : i + 3] for i, token in enumerate(argv) if token == "--ro-bind"]
+        return tmpfs_targets, ro_binds
+
+    # A data dir inside the library is shadowed whole, which already hides the vault under it.
+    set_active_cookie_vault_dir(data_dir)
+    try:
+        argv, backend = _build_sandboxed_exec_argv(
+            "ls", library_root=library_root, project_root=None
+        )
+    finally:
+        set_active_cookie_vault_dir(None)
+
+    assert backend == "linux_bwrap"
+    assert argv is not None
+    tmpfs_targets, ro_binds = mounts(argv)
+    assert str(data_dir.resolve()) in tmpfs_targets
+    assert ["/dev/null", str(vault.resolve())] not in ro_binds
+
+    # A vault that reaches the library another way is shadowed by /dev/null instead.
+    stray = library_root / "stray-cookies.json"
+    stray.write_text("{}", encoding="utf-8")
+    monkeypatch.setenv("TRAINER_BROWSER_COOKIES_FILE", str(stray))
+    argv2, backend2 = _build_sandboxed_exec_argv(
+        "ls", library_root=library_root, project_root=None
+    )
+    assert backend2 == "linux_bwrap"
+    assert argv2 is not None
+    _tmpfs2, ro_binds2 = mounts(argv2)
+    assert ["/dev/null", str(stray.resolve())] in ro_binds2
+
+
+# ------------------------------------------- host read tools vs sidecar runtime state
+
+
+def _sidecar_read_ctx(project_root: Path, data_dir: Path) -> tuple[Any, ToolContext, Any]:
+    app = create_app(Settings(data_dir=data_dir))
+    runtime = app.state.runtime
+    workspace_id = "ws-sidecar-read"
+    runtime.register_workspace_path(workspace_id, str(project_root))
+    ctx = ToolContext(
+        runtime=runtime,
+        workspace_id=workspace_id,
+        session_id="sess-sidecar-read",
+        response_language="zh-CN",
+        extra={},
+    )
+    return runtime, ctx, build_default_tool_registry()
+
+
+def test_project_read_refuses_sidecar_runtime_state_nested_in_the_project(tmp_path: Path) -> None:
+    """A Trainer root inside the workspace must not turn the cookie vault into project content.
+
+    ``project_read`` runs in the host process, so its own path validation is the boundary: the
+    scoped data dir holds the vault and the SQLite database, never learner code.
+    """
+    project_root = tmp_path / "proj"
+    runtime_dir = project_root / "TrainerRoot" / ".trainer" / "runtime"
+    runtime_dir.mkdir(parents=True)
+    (project_root / "app.py").write_text("print('hi')\n", encoding="utf-8")
+    (runtime_dir / "browser-cookies.json").write_text(
+        '{"cookies": [{"name": "SID", "value": "SECRET_COOKIE_VALUE"}]}\n', encoding="utf-8"
+    )
+    (runtime_dir / "trainer.db").write_text("SQLite format 3 SECRET_DB", encoding="utf-8")
+
+    _runtime, ctx, registry = _sidecar_read_ctx(project_root, runtime_dir)
+    try:
+        listed = asyncio.run(registry.invoke(ctx, "project_read", {"action": "list", "limit": 400}))
+        listed_paths = [str(item.get("path") or "") for item in listed.get("items") or []]
+        assert not any("browser-cookies" in path for path in listed_paths)
+        assert not any(path.endswith(".trainer/runtime") for path in listed_paths)
+
+        for target in (
+            "TrainerRoot/.trainer/runtime/browser-cookies.json",
+            "TrainerRoot/.trainer/runtime/trainer.db",
+            "TrainerRoot/.trainer/runtime",
+        ):
+            refused = asyncio.run(registry.invoke(ctx, "project_read", {"action": "read", "path": target}))
+            assert refused.get("ok") is False, target
+            assert refused.get("error") == "protected_sidecar_path", target
+            assert "SECRET" not in str(refused), target
+
+        readable = asyncio.run(registry.invoke(ctx, "project_read", {"action": "read", "path": "app.py"}))
+        assert readable.get("ok") is True
+        assert "print('hi')" in str(readable.get("content") or "")
+    finally:
+        set_active_cookie_vault_dir(None)
+
+
+def test_project_read_deny_follows_the_active_data_dir_and_the_mutation_leaks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The deny tracks the active data dir, not just the reserved ``.trainer/runtime`` name."""
+    project_root = tmp_path / "proj"
+    data_dir = project_root / "my-data"
+    data_dir.mkdir(parents=True)
+    (project_root / "app.py").write_text("print('hi')\n", encoding="utf-8")
+    vault = data_dir / "browser-cookies.json"
+    vault.write_text('{"cookies": [{"name": "SID", "value": "SECRET_COOKIE_VALUE"}]}\n', encoding="utf-8")
+    link = project_root / "innocent.json"
+    link.symlink_to(vault)
+    assert link.resolve() == vault.resolve()
+
+    _runtime, ctx, registry = _sidecar_read_ctx(project_root, data_dir)
+    try:
+        listed = asyncio.run(registry.invoke(ctx, "project_read", {"action": "list", "limit": 400}))
+        listed_paths = [str(item.get("path") or "") for item in listed.get("items") or []]
+        assert "app.py" in listed_paths
+        assert not any("my-data" in path for path in listed_paths)
+        assert not any("browser-cookies" in path for path in listed_paths)
+
+        for target in ("my-data/browser-cookies.json", "innocent.json"):
+            refused = asyncio.run(registry.invoke(ctx, "project_read", {"action": "read", "path": target}))
+            assert refused.get("ok") is False, target
+            assert refused.get("error") == "protected_sidecar_path", target
+            assert "SECRET_COOKIE_VALUE" not in str(refused), target
+
+        monkeypatch.setattr("app.llm.library_exec_process.sidecar_secret_deny_paths", lambda: ([], []))
+        leaky = asyncio.run(
+            registry.invoke(ctx, "project_read", {"action": "read", "path": "my-data/browser-cookies.json"})
+        )
+        assert leaky.get("ok") is True
+        assert "SECRET_COOKIE_VALUE" in str(leaky.get("content") or "")
+    finally:
+        set_active_cookie_vault_dir(None)
+
+
+def test_library_read_refuses_a_vault_that_reached_the_library(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Every read lane (read_file, grep, list_files) has to keep an env-overridden vault hidden."""
+    project_root = tmp_path / "proj"
+    project_root.mkdir()
+    runtime, ctx, registry = _sidecar_read_ctx(project_root, tmp_path / "trainer_data")
+    library_root = Path(runtime.sandbox_service.ensure_operation_root(ctx.workspace_id)).resolve()
+    try:
+        (library_root / "note.md").write_text("library content\n", encoding="utf-8")
+        stray = library_root / "stray-cookies.json"
+        stray.write_text('{"cookies": [{"name": "SID", "value": "SECRET_COOKIE_VALUE"}]}\n', encoding="utf-8")
+        monkeypatch.setenv("TRAINER_BROWSER_COOKIES_FILE", str(stray))
+
+        readable = asyncio.run(registry.invoke(ctx, "library_read", {"action": "read_file", "path": "note.md"}))
+        assert readable.get("ok") is True
+
+        refused = asyncio.run(
+            registry.invoke(ctx, "library_read", {"action": "read_file", "path": "stray-cookies.json"})
+        )
+        assert refused.get("ok") is False
+        assert refused.get("error") == "protected_library_path"
+        assert "SECRET_COOKIE_VALUE" not in str(refused)
+
+        grepped = asyncio.run(registry.invoke(ctx, "library_read", {"action": "grep", "query": "SID", "limit": 50}))
+        assert grepped.get("matches") == []
+
+        listed = asyncio.run(registry.invoke(ctx, "library_read", {"action": "list_files", "limit": 200}))
+        listed_paths = [str(item.get("path") or "") for item in listed.get("items") or []]
+        assert "note.md" in listed_paths
+        assert not any("stray-cookies" in path for path in listed_paths)
+
+        monkeypatch.setattr("app.llm.library_exec_process.sidecar_secret_deny_paths", lambda: ([], []))
+        leaky = asyncio.run(
+            registry.invoke(ctx, "library_read", {"action": "read_file", "path": "stray-cookies.json"})
+        )
+        assert leaky.get("ok") is True
+        assert "SECRET_COOKIE_VALUE" in str(leaky)
+    finally:
+        set_active_cookie_vault_dir(None)
+
+
+def test_library_read_refuses_a_data_dir_inside_the_library(tmp_path: Path) -> None:
+    """The default library lives inside the data dir and keeps working; a data dir inside the
+    library is sidecar state, so reads and writes into it are refused."""
+    project_root = tmp_path / "proj"
+    project_root.mkdir()
+    runtime, ctx, registry = _sidecar_read_ctx(project_root, tmp_path / "trainer_data")
+    library_root = Path(runtime.sandbox_service.ensure_operation_root(ctx.workspace_id)).resolve()
+    try:
+        (library_root / "note.md").write_text("library content\n", encoding="utf-8")
+        default_read = asyncio.run(
+            registry.invoke(ctx, "library_read", {"action": "read_file", "path": "note.md"})
+        )
+        assert default_read.get("ok") is True
+
+        inner = library_root / "inner-data"
+        inner.mkdir()
+        (inner / "browser-cookies.json").write_text(
+            '{"cookies": [{"name": "SID", "value": "SECRET_COOKIE_VALUE"}]}\n', encoding="utf-8"
+        )
+        (inner / "trainer.db").write_text("SQLite format 3 SECRET_DB", encoding="utf-8")
+
+        set_active_cookie_vault_dir(inner)
+        for target in ("inner-data/browser-cookies.json", "inner-data/trainer.db", "inner-data"):
+            refused = asyncio.run(registry.invoke(ctx, "library_read", {"action": "read_file", "path": target}))
+            assert refused.get("ok") is False, target
+            assert refused.get("error") == "protected_library_path", target
+            assert "SECRET" not in str(refused), target
+
+        still_readable = asyncio.run(
+            registry.invoke(ctx, "library_read", {"action": "read_file", "path": "note.md"})
+        )
+        assert still_readable.get("ok") is True
+
+        written = asyncio.run(
+            registry.invoke(
+                ctx, "library_write", {"action": "write", "path": "inner-data/evil.md", "content": "x"}
+            )
+        )
+        assert written.get("ok") is False
+        assert written.get("error") == "protected_path"
+    finally:
+        set_active_cookie_vault_dir(None)
+
+
+def test_project_symbol_lookup_never_reaches_into_sidecar_runtime_state(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``project_read(action='symbol')`` returns source excerpts, so both the repo index and the
+    handler have to keep the nested data dir out."""
+    project_root = tmp_path / "proj"
+    data_dir = project_root / "TrainerRoot" / ".trainer" / "runtime"
+    data_dir.mkdir(parents=True)
+    (project_root / "app.py").write_text("def greet():\n    return 'hi'\n", encoding="utf-8")
+    (data_dir / "leaked.py").write_text(
+        "def secret_symbol():\n    return 'SECRET_SIDECAR_BODY'\n", encoding="utf-8"
+    )
+
+    _runtime, ctx, registry = _sidecar_read_ctx(project_root, data_dir)
+    try:
+        found = asyncio.run(registry.invoke(ctx, "project_read", {"action": "symbol", "name": "greet"}))
+        assert found.get("ok") is True
+        assert "def greet" in str(found.get("excerpt") or "")
+
+        refused = asyncio.run(
+            registry.invoke(ctx, "project_read", {"action": "symbol", "name": "secret_symbol"})
+        )
+        assert refused.get("ok") is False
+        assert refused.get("error") == "symbol_not_found"
+        assert "SECRET_SIDECAR_BODY" not in str(refused)
+
+        # The handler filter has to hold on its own: a stale or externally built index may still
+        # carry sidecar paths, so disabling the walk-level skip must not reopen the excerpt lane.
+        monkeypatch.setattr("app.project.symbols._is_sidecar_state_dir", lambda _entry: False)
+        still_refused = asyncio.run(
+            registry.invoke(ctx, "project_read", {"action": "symbol", "name": "secret_symbol"})
+        )
+        assert still_refused.get("ok") is False
+        assert still_refused.get("error") == "symbol_not_found"
+        assert "SECRET_SIDECAR_BODY" not in str(still_refused)
+    finally:
+        set_active_cookie_vault_dir(None)
+
+
+def test_project_verify_diagnostics_refuses_sidecar_runtime_state(tmp_path: Path) -> None:
+    """Diagnostics report size and line counts of a model-chosen path, so the vault must not
+    answer it either."""
+    project_root = tmp_path / "proj"
+    data_dir = project_root / "TrainerRoot" / ".trainer" / "runtime"
+    data_dir.mkdir(parents=True)
+    (project_root / "app.py").write_text("print('hi')\n", encoding="utf-8")
+    (data_dir / "browser-cookies.json").write_text(
+        '{"cookies": [{"name": "SID", "value": "SECRET_COOKIE_VALUE"}]}\n', encoding="utf-8"
+    )
+
+    _runtime, ctx, registry = _sidecar_read_ctx(project_root, data_dir)
+    try:
+        refused = asyncio.run(
+            registry.invoke(
+                ctx,
+                "project_verify",
+                {
+                    "action": "diagnostics",
+                    "path": "TrainerRoot/.trainer/runtime/browser-cookies.json",
+                },
+            )
+        )
+        assert refused.get("ok") is False
+        assert refused.get("error") == "protected_sidecar_path"
+
+        readable = asyncio.run(
+            registry.invoke(ctx, "project_verify", {"action": "diagnostics", "path": "app.py"})
+        )
+        assert readable.get("ok") is True
+        assert readable.get("byte_size") == len("print('hi')\n")
+    finally:
+        set_active_cookie_vault_dir(None)
+
+
+def test_import_workspace_refuses_sidecar_runtime_state(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Importing copies project content into <LibraryRoot> and indexes it, so the vault must not
+    be importable: that would turn it into a searchable library resource."""
+    project_root = tmp_path / "proj"
+    data_dir = project_root / "my-data"
+    data_dir.mkdir(parents=True)
+    (project_root / "app.py").write_text("print('hi')\n", encoding="utf-8")
+    (data_dir / "browser-cookies.json").write_text(
+        '{"cookies": [{"name": "SID", "value": "SECRET_COOKIE_VALUE"}]}\n', encoding="utf-8"
+    )
+
+    _runtime, ctx, registry = _sidecar_read_ctx(project_root, data_dir)
+    try:
+        for args in (
+            {"action": "import_workspace", "path": "my-data/browser-cookies.json"},
+            {"action": "import_workspace", "paths": ["my-data/browser-cookies.json"]},
+            {"action": "import_workspace", "directory": "my-data"},
+        ):
+            refused = asyncio.run(registry.invoke(ctx, "library_write", args))
+            assert refused.get("ok") is False, args
+            assert "SECRET_COOKIE_VALUE" not in str(refused), args
+
+        monkeypatch.setattr("app.llm.library_exec_process.sidecar_secret_deny_paths", lambda: ([], []))
+        leaky = asyncio.run(
+            registry.invoke(ctx, "library_write", {"action": "import_workspace", "path": "my-data/browser-cookies.json"})
+        )
+        assert leaky.get("ok") is True
+        assert "SECRET_COOKIE_VALUE" in str(leaky)
+    finally:
+        set_active_cookie_vault_dir(None)
+
+
+def test_import_workspace_still_imports_ordinary_project_files(tmp_path: Path) -> None:
+    project_root = tmp_path / "proj"
+    data_dir = project_root / "TrainerRoot" / ".trainer" / "runtime"
+    data_dir.mkdir(parents=True)
+    (project_root / "app.py").write_text("print('hi')\n", encoding="utf-8")
+
+    _runtime, ctx, registry = _sidecar_read_ctx(project_root, data_dir)
+    try:
+        imported = asyncio.run(
+            registry.invoke(ctx, "library_write", {"action": "import_workspace", "path": "app.py"})
+        )
+        assert imported.get("ok") is True
+        assert imported.get("workspace_path") == "app.py"
+    finally:
+        set_active_cookie_vault_dir(None)
+
+
+def test_stale_symbol_index_artifact_cannot_expose_sidecar_paths(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The symbol index is a JSON artifact on disk, so it can predate the walk-level skip.
+
+    The project path is taken through a symlinked ancestor on purpose: the deny has to compare
+    resolved forms, not just the raw string, or ``/var`` -> ``/private/var`` reopens the lane.
+    """
+    real_base = tmp_path / "real"
+    project_real = real_base / "proj"
+    data_dir = project_real / "TrainerRoot" / ".trainer" / "runtime"
+    data_dir.mkdir(parents=True)
+    (project_real / "app.py").write_text("print('hi')\n", encoding="utf-8")
+    (data_dir / "leaked.py").write_text("def secret_symbol():\n    return 1\n", encoding="utf-8")
+    alias = tmp_path / "alias"
+    alias.symlink_to(real_base)
+    unresolved_project = alias / "proj"
+
+    _runtime, ctx, registry = _sidecar_read_ctx(unresolved_project, data_dir)
+    resource = SimpleNamespace(id="res-1", name="proj", source=str(unresolved_project))
+    stale_payload = {
+        "files": ["app.py", "TrainerRoot/.trainer/runtime/leaked.py"],
+        "symbols": [
+            {
+                "path": "TrainerRoot/.trainer/runtime/leaked.py",
+                "name": "secret_symbol",
+                "line": 1,
+                "kind": "function",
+            }
+        ],
+        "file_count": 2,
+        "symbol_count": 1,
+        "commit_sha": None,
+    }
+    try:
+        monkeypatch.setattr(
+            "app.llm.tool_handlers.search_and_research._resolve_project_resource",
+            lambda _ctx, _args: {"ok": True, "resource": resource, "payload": stale_payload},
+        )
+        modules = asyncio.run(registry.invoke(ctx, "project_read", {"action": "modules"}))
+        assert modules.get("ok") is True
+        assert "TrainerRoot/.trainer/runtime" not in str(modules)
+        assert modules.get("file_count") == 1
+        assert modules.get("symbol_count") == 0
+        assert [m.get("module") for m in modules.get("modules") or []] == ["."]
+
+        symbol = asyncio.run(
+            registry.invoke(ctx, "project_read", {"action": "symbol", "name": "secret_symbol"})
+        )
+        assert symbol.get("ok") is False
+        assert symbol.get("error") == "symbol_not_found"
+
+        monkeypatch.setattr("app.llm.library_exec_process.sidecar_secret_deny_paths", lambda: ([], []))
+        leaky = asyncio.run(registry.invoke(ctx, "project_read", {"action": "modules"}))
+        assert "TrainerRoot/.trainer/runtime" in str(leaky)
+    finally:
+        set_active_cookie_vault_dir(None)
+
+
+def test_project_tools_refuse_a_workspace_root_that_is_the_sidecar_data_dir(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With the data dir configured as the project root, "read the project but not the data dir"
+    is unsatisfiable, so every project lane refuses instead of exposing the SQLite database."""
+    project_root = tmp_path / "proj"
+    project_root.mkdir()
+    (project_root / "app.py").write_text("print('hi')\n", encoding="utf-8")
+
+    _runtime, ctx, registry = _sidecar_read_ctx(project_root, project_root)
+    try:
+        assert (project_root / "trainer.sqlite3").exists()
+        for tool, args in (
+            ("project_read", {"action": "read", "path": "trainer.sqlite3"}),
+            ("project_read", {"action": "read", "path": "app.py"}),
+            ("project_read", {"action": "list", "limit": 200}),
+            ("project_verify", {"action": "diagnostics", "path": "app.py"}),
+            ("library_write", {"action": "import_workspace", "path": "app.py"}),
+        ):
+            refused = asyncio.run(registry.invoke(ctx, tool, args))
+            assert refused.get("ok") is False, (tool, args)
+            assert "SQLite format 3" not in str(refused), (tool, args)
+
+        monkeypatch.setattr("app.llm.library_exec_process.sidecar_secret_deny_paths", lambda: ([], []))
+        leaky = asyncio.run(
+            registry.invoke(ctx, "project_read", {"action": "read", "path": "trainer.sqlite3"})
+        )
+        assert leaky.get("ok") is True
+        assert "SQLite format 3" in str(leaky.get("content") or "")
+    finally:
+        set_active_cookie_vault_dir(None)
+
+
+@macos_only
+@requires_kernel_sandbox
+def test_kernel_profile_hides_a_data_dir_configured_inside_the_library(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The library allow outranks a pre-allow data-dir deny, so a data dir that sits inside
+    <LibraryRoot> needs a deny that comes last. The default placement must keep working."""
+    base = Path(tempfile.mkdtemp(prefix="trainer-inner-data-boundary-"))
+    try:
+        library_root = base / "lib"
+        library_root.mkdir()
+        (library_root / "note.md").write_text("library content\n", encoding="utf-8")
+        inner_data = library_root / "inner-data"
+        inner_data.mkdir()
+        (inner_data / "trainer.sqlite3").write_text("SQLite format 3 SECRET_DB_BODY", encoding="utf-8")
+        (inner_data / "browser-cookies.json").write_text(
+            '{"cookies": [{"name": "SID", "value": "SECRET_COOKIE_VALUE"}]}\n', encoding="utf-8"
+        )
+
+        def run(profile: str, command: str, cwd: Path | None = None) -> subprocess.CompletedProcess[str]:
+            return subprocess.run(
+                ["/usr/bin/sandbox-exec", "-p", profile, "/bin/sh", "-c", command],
+                capture_output=True,
+                text=True,
+                timeout=30,
+                cwd=str(cwd if cwd is not None else library_root),
+                check=False,
+            )
+
+        set_active_cookie_vault_dir(inner_data)
+        try:
+            profile = _build_macos_seatbelt_profile(library_root, None)
+        finally:
+            set_active_cookie_vault_dir(None)
+
+        for command in ("cat inner-data/trainer.sqlite3", "cat inner-data/browser-cookies.json", "ls inner-data"):
+            completed = run(profile, command)
+            assert "SECRET" not in completed.stdout, command
+            assert completed.returncode != 0, command
+        # Reads are not enough: a sandboxed command must not be able to clobber sidecar state.
+        for command in ("echo pwned > inner-data/pwned.txt", "echo clobbered > inner-data/trainer.sqlite3"):
+            assert run(profile, command).returncode != 0, command
+        assert not (inner_data / "pwned.txt").exists()
+        assert "SECRET_DB_BODY" in (inner_data / "trainer.sqlite3").read_text(encoding="utf-8")
+        assert run(profile, "cat note.md").stdout.strip() == "library content"
+
+        with monkeypatch.context() as patcher:
+            patcher.setattr(f"{PRIMITIVE_MODULE}._sidecar_secret_deny_paths", lambda: ([], []))
+            leaky = _build_macos_seatbelt_profile(library_root, None)
+        assert "SECRET_DB_BODY" in run(leaky, "cat inner-data/trainer.sqlite3").stdout
+
+        # Default placement: the library lives inside the data dir and has to stay usable.
+        data_dir = base / "trainer-root" / ".trainer" / "runtime"
+        default_lib = data_dir / "sandboxes" / "ws"
+        default_lib.mkdir(parents=True)
+        (default_lib / "note.md").write_text("default library content\n", encoding="utf-8")
+        (data_dir / "trainer.sqlite3").write_text("SQLite format 3 SECRET_DB_BODY", encoding="utf-8")
+        set_active_cookie_vault_dir(data_dir)
+        try:
+            default_profile = _build_macos_seatbelt_profile(default_lib, None)
+        finally:
+            set_active_cookie_vault_dir(None)
+        # Distinct content on purpose: the same string would let a wrong cwd pass vacuously.
+        assert run(default_profile, "cat note.md", cwd=default_lib).stdout.strip() == "default library content"
+        assert run(default_profile, "echo ok > note.md", cwd=default_lib).returncode == 0
+        leaked = run(default_profile, "cat ../../trainer.sqlite3", cwd=default_lib)
+        assert "SECRET_DB_BODY" not in leaked.stdout
+        assert leaked.returncode != 0
+        assert run(default_profile, "echo x > ../../trainer.sqlite3", cwd=default_lib).returncode != 0
+    finally:
+        shutil.rmtree(base, ignore_errors=True)
+
+
+@pytest.mark.skipif(sys.platform.startswith("win"), reason="bwrap lane is POSIX-only")
+def test_bwrap_shadows_a_library_root_that_is_the_sidecar_data_dir(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Equality is not a skip: the tmpfs has to come after the library bind, or the bind would
+    shadow it back and expose the database."""
+    library_root = tmp_path / "lib"
+    library_root.mkdir()
+    (library_root / "trainer.sqlite3").write_text("SQLite format 3 SECRET_DB_BODY", encoding="utf-8")
+    monkeypatch.setattr(f"{PRIMITIVE_MODULE}._macos_sandbox_exec_usable", lambda: False)
+    monkeypatch.setattr(f"{PRIMITIVE_MODULE}._linux_bwrap_bin", lambda: "/usr/bin/bwrap")
+
+    set_active_cookie_vault_dir(library_root)
+    try:
+        argv, backend = _build_sandboxed_exec_argv("ls", library_root=library_root, project_root=None)
+    finally:
+        set_active_cookie_vault_dir(None)
+
+    assert backend == "linux_bwrap"
+    assert argv is not None
+    resolved = str(library_root.resolve())
+    bind_index = next(i for i, token in enumerate(argv) if token == "--bind")
+    shadow_index = next(
+        i for i, token in enumerate(argv) if token == "--tmpfs" and argv[i + 1] == resolved
+    )
+    assert shadow_index > bind_index
+
+
+@macos_only
+@requires_kernel_sandbox
+def test_kernel_profile_keeps_a_nested_sidecar_data_dir_unreadable(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A data dir configured INSIDE <LibraryRoot> must stay unreadable to library_exec.
+
+    The profile denies the scoped data dir *before* the library allow so the default layout
+    (library inside the data dir) keeps working, and last-rule-wins therefore needs a later deny
+    for the reverse nesting. Only the cookie vault was covered before; the SQLite database, the
+    personal memory behind it and the directory listing have to stay hidden too. The mutation
+    proves the assertions are not vacuous.
+    """
+    base = Path(tempfile.mkdtemp(prefix="trainer-nested-data-boundary-"))
+    try:
+        if any(_is_within_root(home, base) for home in _resolve_real_host_homes()):
+            pytest.skip("temp dir landed under a host home, where the home deny already covers it")
+        library_root = base / "lib"
+        project_root = base / "proj"
+        data_dir = library_root / "inner-data"
+        db_path = data_dir / "trainer.db"
+        library_root.mkdir()
+        project_root.mkdir()
+        data_dir.mkdir()
+        (library_root / "note.md").write_text("library content\n", encoding="utf-8")
+        db_path.write_text("SQLite format 3 SECRET_DB_MARKER\n", encoding="utf-8")
+        (data_dir / "browser-cookies.json").write_text(
+            '{"cookies": [{"name": "SID", "value": "SECRET_COOKIE_VALUE"}]}\n', encoding="utf-8"
+        )
+
+        def run(profile: str, command: str) -> subprocess.CompletedProcess[str]:
+            return subprocess.run(
+                ["/usr/bin/sandbox-exec", "-p", profile, "/bin/sh", "-c", command],
+                capture_output=True,
+                text=True,
+                timeout=30,
+                cwd=str(library_root),
+                check=False,
+            )
+
+        set_active_cookie_vault_dir(data_dir)
+        try:
+            profile = _build_macos_seatbelt_profile(library_root, project_root)
+        finally:
+            set_active_cookie_vault_dir(None)
+
+        assert run(profile, "cat note.md").stdout.strip() == "library content"
+        for command in (
+            "cat inner-data/trainer.db",
+            f'cat "{db_path}"',
+            "cat inner-data/browser-cookies.json",
+            "ls inner-data",
+            "python3 -c \"print(open('inner-data/trainer.db').read())\"",
+        ):
+            completed = run(profile, command)
+            assert completed.returncode != 0, command
+            assert "SECRET_DB_MARKER" not in completed.stdout, command
+            assert "SECRET_COOKIE_VALUE" not in completed.stdout, command
+
+        with monkeypatch.context() as patcher:
+            patcher.setattr(f"{PRIMITIVE_MODULE}._sidecar_secret_deny_paths", lambda: ([], []))
+            leaky = _build_macos_seatbelt_profile(library_root, project_root)
+        assert "SECRET_DB_MARKER" in run(leaky, "cat inner-data/trainer.db").stdout
+    finally:
+        shutil.rmtree(base, ignore_errors=True)

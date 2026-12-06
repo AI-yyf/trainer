@@ -406,7 +406,6 @@ function normalizeBootstrapData(
     suggestedActions: Array.isArray(source.suggestedActions)
       ? source.suggestedActions
       : fallback.suggestedActions,
-    commands: Array.isArray(source.commands) ? source.commands : fallback.commands,
     projectIdeas: source.projectIdeas ?? fallback.projectIdeas,
     stageMaterials: source.stageMaterials ?? fallback.stageMaterials,
   };
@@ -436,6 +435,8 @@ type StreamingState = ReturnType<typeof normalizeTrainerStreamingState> & {
    * `isStreaming: false, reliabilityPhase: "acked"` before `stream/complete`.
    */
   completionAppliedMessageId?: string;
+  /** Last assistant row before this turn. Null means the transcript had no reply yet. */
+  previousAssistantId?: string | null;
 };
 type OperationMessage = TrainerOperationMessage;
 
@@ -643,37 +644,15 @@ function persistLayout(next: PersistedWorkbenchState): PersistedWorkbenchState {
 }
 
 
-// Keep draft updates immediate while batching expensive layout persistence.
-// Page exit flushes the latest scoped layout, including keystrokes inside the
-// debounce window.
-const COMPOSER_DRAFT_PERSIST_DEBOUNCE_MS = 500;
-let composerDraftPersistTimer: number | undefined;
-let pendingComposerDraftLayout: (() => PersistedWorkbenchState) | undefined;
-
-function flushComposerDraftPersist(): void {
-  if (typeof window !== "undefined") {
-    window.clearTimeout(composerDraftPersistTimer);
-    window.removeEventListener("pagehide", flushComposerDraftPersist);
-  }
-  composerDraftPersistTimer = undefined;
-  const getLayout = pendingComposerDraftLayout;
-  pendingComposerDraftLayout = undefined;
-  if (getLayout) setPersistedState(withPersistedSurfaceScroll(getLayout()));
-}
-
-function scheduleComposerDraftPersist(getLayout: () => PersistedWorkbenchState): void {
-  if (typeof window === "undefined") {
-    setPersistedState(withPersistedSurfaceScroll(getLayout()));
-    return;
-  }
-  pendingComposerDraftLayout = getLayout;
-  if (composerDraftPersistTimer !== undefined) {
-    window.clearTimeout(composerDraftPersistTimer);
-  } else {
-    window.addEventListener("pagehide", flushComposerDraftPersist);
-  }
-  composerDraftPersistTimer = window.setTimeout(flushComposerDraftPersist, COMPOSER_DRAFT_PERSIST_DEBOUNCE_MS);
-}
+// The learner's own words are written on every change. A learner who typed and
+// then quit used to lose the draft: only a page-exit flush could have saved it,
+// and a closing webview does not reliably run one (a restart restored the
+// practice card and an empty composer). One write per change costs one
+// `setState` call on the VS Code webview API, one `chrome.storage.local.set` in
+// the browser side panel — an area with a size quota and no write-rate cap,
+// unlike `sync` — and one localStorage write in the DOM preview, so the draft is
+// durable before the learner can quit and nothing is left pending for an exit
+// that may never run.
 
 function isTerminalAgentActivityStatus(status: TrainerToolActivity["status"]): boolean {
   return status === "succeeded" || status === "failed" || status === "skipped";
@@ -777,6 +756,13 @@ export function mergeAgentActivities(
   return result;
 }
 
+export function lastTranscriptAssistant(messages: ConversationMessage[]): ConversationMessage | undefined {
+  for (let index = messages.length - 1; index >= 0; index--) {
+    if (messages[index].role === "assistant") return messages[index];
+  }
+  return undefined;
+}
+
 function mergeLiveStreamingStates(
   current: StreamingState,
   incoming: StreamingState,
@@ -801,6 +787,7 @@ function mergeLiveStreamingStates(
       : (incoming.liveStageKind ?? current.liveStageKind);
   return {
     ...incoming,
+    previousAssistantId: current.previousAssistantId !== undefined ? current.previousAssistantId : incoming.previousAssistantId,
     streamedContent:
       current.streamedContent.length >= incoming.streamedContent.length
         ? current.streamedContent
@@ -854,12 +841,18 @@ function resolvePatchedStreamingState(params: {
 }): StreamingState {
   const {
     prevStreaming,
-    incomingStreaming,
+    incomingStreaming: hostStreaming,
     prevConversation,
     nextConversation,
     streamScopeChanged,
     resetOnWorkspaceChange = false,
   } = params;
+  const incomingStreaming = hostStreaming?.isStreaming
+    ? {
+        ...hostStreaming,
+        previousAssistantId: lastTranscriptAssistant(streamScopeChanged ? nextConversation : prevConversation)?.id ?? null,
+      }
+    : hostStreaming;
   const retainedMemoryUpdates = !streamScopeChanged
     ? {
         latestMemoryUpdates: prevStreaming.latestMemoryUpdates,
@@ -918,6 +911,20 @@ function resolvePatchedStreamingState(params: {
       );
     }
     return prevStreaming;
+  }
+
+  // A completed SSE frame can precede the transcript fetch. An idle refresh
+  // in that gap has no turn id and no replacement for the text on screen.
+  if (prevStreaming.completionAppliedMessageId && incomingStreaming.isStreaming &&
+      incomingStreaming.streamMessageId === prevStreaming.completionAppliedMessageId) {
+    return prevStreaming;
+  }
+  if (prevStreaming.completionAppliedMessageId && prevStreaming.reliabilityOutcome === "success" &&
+      prevStreaming.previousAssistantId !== undefined && !incomingStreaming.isStreaming && !incomingStreaming.streamMessageId) {
+    const last = lastTranscriptAssistant(nextConversation);
+    if (!last || last.id === prevStreaming.previousAssistantId || !last.body.trim()) {
+      return prevStreaming;
+    }
   }
 
   const preserveCancelledPartial = Boolean(
@@ -1253,6 +1260,9 @@ function syncLayoutFromBootstrap(
 }
 
 const initialStreamingState = normalizeWorkbenchStreamingState(initialData.streamingState);
+if (initialStreamingState.isStreaming) {
+  initialStreamingState.previousAssistantId = lastTranscriptAssistant(initialData.conversation)?.id ?? null;
+}
 const initialOperationBanner = operationBannerState(
   deriveRecoveredStreamingOperationMessage(initialUi.composerLanguage, initialStreamingState),
 );
@@ -1324,9 +1334,18 @@ function readGoalState(sessionId: string | undefined): PersistedGoal | undefined
   return resolvedSessionId ? readGoalStore()[resolvedSessionId] : undefined;
 }
 
-export function composerSessionKeyFor(data: WorkbenchBootstrapState): string {
+/**
+ * The identity an unsent composer draft belongs to.
+ *
+ * The session id comes from the bootstrap when the host names one, and from
+ * the sync envelope otherwise: the browser panel carries its conversation
+ * identity there. Without it a draft written in one conversation would follow
+ * the learner into the next one.
+ */
+export function composerSessionKeyFor(data: WorkbenchBootstrapState, sessionId?: string): string {
   const workspace = data.memory.workspace;
-  return `${workspace?.resourceSandbox?.effectivePath ?? workspace?.workspaceId ?? data.workspaceName}\u0000${data.sessionLabel}`;
+  const session = String(data.sessionLabel ?? "").trim() || String(sessionId ?? "").trim();
+  return `${workspace?.resourceSandbox?.effectivePath ?? workspace?.workspaceId ?? data.workspaceName}\u0000${session}`;
 }
 
 function switchComposerScope(layout: PersistedWorkbenchState, scope: string): PersistedWorkbenchState {
@@ -1613,7 +1632,9 @@ export const useWorkbenchState = create<WorkbenchStore>((set, get) => ({
           ? { ...state.layout.composerDrafts, [scope]: composerDraft }
           : state.layout.composerDrafts,
       };
-      scheduleComposerDraftPersist(() => get().layout);
+      // Durable before the learner can quit: no debounce window, and nothing
+      // left for a page exit that may never run.
+      setPersistedState(withPersistedSurfaceScroll(nextLayout));
       return { layout: nextLayout };
     }),
   selectComposerDraftScope: (scope) => set((state) => {
@@ -1983,11 +2004,10 @@ export const useWorkbenchState = create<WorkbenchStore>((set, get) => ({
               state.syncCursor.workspaceId &&
               versionedState.workspaceId !== state.syncCursor.workspaceId,
           );
-        const bootstrapSessionChanged = Boolean(
-          versionedState &&
-            state.syncCursor.sessionId &&
-            versionedState.sessionId !== state.syncCursor.sessionId,
-        );
+        const bootstrapSessionChanged = versionedState
+          ? Boolean(state.syncCursor.sessionId && versionedState.sessionId !== state.syncCursor.sessionId)
+          : Boolean(!state.streaming.isStreaming && state.data.sessionLabel && resolvedData.sessionLabel &&
+              state.data.sessionLabel !== resolvedData.sessionLabel);
         // Never wipe live streaming state on a same-workspace, same-session
         // generation bump; only an actual workspace/session scope switch resets it.
         const streamScopeChanged = bootstrapWorkspaceChanged || bootstrapSessionChanged;
@@ -2071,11 +2091,10 @@ export const useWorkbenchState = create<WorkbenchStore>((set, get) => ({
               state.syncCursor.workspaceId &&
               versionedState.workspaceId !== state.syncCursor.workspaceId,
           );
-        const patchSessionChanged = Boolean(
-          versionedState &&
-            state.syncCursor.sessionId &&
-            versionedState.sessionId !== state.syncCursor.sessionId,
-        );
+        const patchSessionChanged = versionedState
+          ? Boolean(state.syncCursor.sessionId && versionedState.sessionId !== state.syncCursor.sessionId)
+          : Boolean(!state.streaming.isStreaming && state.data.sessionLabel && nextData.sessionLabel &&
+              state.data.sessionLabel !== nextData.sessionLabel);
         // Never wipe live streaming state just because generation bumped on the
         // same workspaceId and same sessionId.
         const streamScopeChanged = patchWorkspaceChanged || patchSessionChanged;
@@ -2159,6 +2178,8 @@ export const useWorkbenchState = create<WorkbenchStore>((set, get) => ({
             ...freshStreamingState(),
             isStreaming: true,
             streamMessageId: message.payload.messageId,
+            previousAssistantId: state.streaming.isStreaming && state.streaming.previousAssistantId !== undefined
+              ? state.streaming.previousAssistantId : lastTranscriptAssistant(state.data.conversation)?.id ?? null,
             reliabilityPhase: "pending",
           },
           ...operationBannerState(undefined),
@@ -2889,6 +2910,7 @@ export const useWorkbenchState = create<WorkbenchStore>((set, get) => ({
           ...freshStreamingState(),
           isStreaming: true,
           streamMessageId: undefined,
+          previousAssistantId: lastTranscriptAssistant(state.data.conversation)?.id ?? null,
           reliabilityPhase: "pending",
           liveStageKind: "think",
         },
@@ -2896,15 +2918,16 @@ export const useWorkbenchState = create<WorkbenchStore>((set, get) => ({
       };
     }),
   startStream: (messageId) =>
-    set({
+    set((state) => ({
       streaming: {
         ...freshStreamingState(),
         isStreaming: true,
         streamMessageId: messageId,
+        previousAssistantId: lastTranscriptAssistant(state.data.conversation)?.id ?? null,
         reliabilityPhase: "pending",
       },
       ...operationBannerState(undefined),
-    }),
+    })),
   appendChunk: (chunk) =>
     set((state) => {
       const safeContent = appendSafeStreamContent(state.streaming, chunk);

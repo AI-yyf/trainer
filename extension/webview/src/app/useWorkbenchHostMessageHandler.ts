@@ -35,10 +35,10 @@ import {
   OPEN_RESOURCE_SYNC_TIMEOUT_MS,
   focusComposerInput,
   isEditingAnotherField,
-  parseLearningFeedbackStatus,
   parseResourceOperationStatus,
   readBrowserPreviewLocationOverrides,
   sanitizeHostFailureMessage,
+  trainingDurableCommandFailureMessage,
   waitForResourceInSnapshot
 } from "./appHelpers";
 
@@ -79,6 +79,7 @@ export function useWorkbenchHostMessageHandler(ctx: WorkbenchCtxAfterK0) {
     layout,
     hasReceivedHostState,
     setActiveView,
+    setOperationMessage,
     closeLearningDrawer,
     setComposerDraft,
     setComposerLanguage,
@@ -108,18 +109,11 @@ export function useWorkbenchHostMessageHandler(ctx: WorkbenchCtxAfterK0) {
     setComposerModelActionDensity,
     composerSessionKey,
     hostMessageSequenceRef,
-    setUserFeedbackState,
-    userFeedbackPendingKindRef,
-    userFeedbackTimeoutRef,
-    userFeedbackRequestIdRef,
     browserPreviewLocationOverridesAppliedRef,
     requestCoachComposerFocus,
     localizedResourceOperationFallback,
     planText,
   } = ctx;
-  useEffect(() => () => {
-    window.clearTimeout(userFeedbackTimeoutRef.current);
-  }, []);
   const applySessionListRef = useRef<((payload: unknown) => void) | undefined>(undefined);
   const applyHostMessage = useCallback(
     (message: HostMessage, isProviderActionOverride = false) => {
@@ -169,16 +163,6 @@ export function useWorkbenchHostMessageHandler(ctx: WorkbenchCtxAfterK0) {
       }
       if (message.type === "session/list") {
         applySessionListRef.current?.(message.payload);
-        return;
-      }
-      const learningFeedbackStatus = parseLearningFeedbackStatus(message);
-      if (
-        learningFeedbackStatus &&
-        userFeedbackRequestIdRef.current === learningFeedbackStatus.requestId
-      ) {
-        userFeedbackRequestIdRef.current = undefined;
-        window.clearTimeout(userFeedbackTimeoutRef.current);
-        setUserFeedbackState((current) => current.busy ? { busy: false, submittedKind: userFeedbackPendingKindRef.current } : current);
         return;
       }
       const resourceOperationStatus = parseResourceOperationStatus(
@@ -343,6 +327,12 @@ export function useWorkbenchHostMessageHandler(ctx: WorkbenchCtxAfterK0) {
   } = useTrainingCommands(setActiveView, {
     onOpenCoachWithBridge: openTrainingCoachBridge,
     requestTrainingPersistence,
+    onDurableCommandFailure: () => {
+      setOperationMessage({
+        tone: "error",
+        message: trainingDurableCommandFailureMessage(layout.composerLanguage),
+      });
+    },
   });
   const draft = layout.composerDraft;
   const surfaceInstanceKey = `${composerSessionKey}\u0000${data.runtimeDataGeneration ?? ""}`;
