@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import shlex
 import shutil
 import signal
 import subprocess
@@ -571,6 +572,43 @@ def test_nested_library_cannot_read_the_rest_of_the_project() -> None:
         shutil.rmtree(base, ignore_errors=True)
 
 
+def _python_outside_host_homes() -> str | None:
+    """Return a python3 the Seatbelt profile can read, or None when there is none.
+
+    The profile denies ``file-read*`` across every host home, and a real binary whose
+    resolved path lands in one is killed inside the sandbox. GitHub's macOS runners keep
+    CPython under ``$HOME/hostedtoolcache`` — and a venv symlink resolves back into it — so
+    the child-process control probe cannot use whatever ``python3`` PATH happens to point
+    at. The resolved path is returned, so no symlink chain re-enters a denied home.
+    """
+    homes = _resolve_real_host_homes()
+    candidates = (
+        sys.executable,
+        shutil.which("python3") or "",
+        "/usr/bin/python3",
+        "/opt/homebrew/bin/python3",
+        "/usr/local/bin/python3",
+    )
+    seen: set[str] = set()
+    for raw in candidates:
+        if not raw:
+            continue
+        try:
+            resolved = Path(raw).resolve()
+        except OSError:
+            continue
+        key = str(resolved)
+        if key in seen:
+            continue
+        seen.add(key)
+        if not resolved.is_file() or not os.access(resolved, os.X_OK):
+            continue
+        if any(_is_within_root(home, resolved) for home in homes):
+            continue
+        return key
+    return None
+
+
 @macos_only
 @requires_kernel_sandbox
 def test_kernel_boundary_survives_links_and_child_processes() -> None:
@@ -586,7 +624,10 @@ def test_kernel_boundary_survives_links_and_child_processes() -> None:
     into the project are asserted to exist before they are read, a symlink to an allowed
     library path is asserted to still read, and the child process is asserted to have written
     its marker inside the library. Without those controls a blocked link or a missing
-    interpreter would make the leak assertions pass for the wrong reason.
+    interpreter would make the leak assertions pass for the wrong reason. The child therefore
+    runs an interpreter whose resolved path is outside every host home (the profile denies
+    reads there, so an interpreter that resolves into one is killed), and its rc, stdout and
+    stderr are reported whenever the marker is missing.
     """
     base = Path(tempfile.mkdtemp(prefix="trainer-link-escape-"))
     try:
@@ -643,12 +684,21 @@ def test_kernel_boundary_survives_links_and_child_processes() -> None:
         assert run("cat sdir/inner.md").stdout.strip() == "inner content"
 
         # A child process must not widen the boundary either — and the marker proves it ran.
-        run(
-            "python3 -c \"import subprocess;"
+        interpreter = _python_outside_host_homes()
+        if interpreter is None:
+            pytest.skip("no python3 outside the host home for the child-process control probe")
+        child = run(
+            f"{shlex.quote(interpreter)} -c \"import subprocess;"
             "subprocess.run(['sh','-c','echo child > child_ok.txt; echo pwn > ../pwned_child.txt'])\""
         )
-        assert (library_root / "child_ok.txt").read_text(encoding="utf-8").strip() == "child"
-        assert not (project_root / "pwned_child.txt").exists()
+        probe = (
+            f"interpreter={interpreter} rc={child.returncode} "
+            f"stdout={child.stdout!r} stderr={child.stderr!r}"
+        )
+        marker = library_root / "child_ok.txt"
+        assert marker.exists(), f"child-process control probe did not run: {probe}"
+        assert marker.read_text(encoding="utf-8").strip() == "child", probe
+        assert not (project_root / "pwned_child.txt").exists(), f"child widened it: {probe}"
 
         # Host secrets stay unreadable, and the library itself still works.
         assert "LEAK" not in run('test -r "$HOME/.ssh/id_rsa" && echo LEAK').stdout
