@@ -21,40 +21,160 @@ logger = logging.getLogger("trainer.llm.harness")
 _BACKGROUND_EXTRACTION_TASKS: set[asyncio.Task[Any]] = set()
 
 
+_ALLOWED_EXTRACTED_KINDS = frozenset(
+    {
+        "cognitive_habit",
+        "shared_episode",
+        "preference",
+        "coach_correction",
+        "teaching_insight",
+    }
+)
+
+_MAX_EXTRACTED_ITEMS_PER_CALL = 4
+_MAX_TRANSCRIPT_TURNS = 10
+_MAX_CHARS_PER_TURN = 1200
+_MAX_TOTAL_EXCERPT_CHARS = 6000
+_EXTRACTION_MAX_TOKENS = 640
+
 _DEFAULT_MEMORY_EXTRACTION_PROMPT = (
-    "Extract at most 2 durable personal coaching observations from this excerpt that help "
-    "future sessions with this learner: either a `cognitive_habit` (how they reason, "
-    "debug, learn, or get stuck) or a `shared_episode` (a concrete breakthrough, milestone, "
-    "or recurring blocker). Return a strict JSON array only (or [] if nothing is durable). "
-    "Each element must be an object with keys: kind ('cognitive_habit' or 'shared_episode'), "
-    "title (<= 60 chars), content (<= 220 chars), evidence_summary (<= 140 chars), "
-    "scope ('global' or 'project'), confidence (number between 0.5 and 0.85). "
+    "Extract at most 4 durable personal coaching observations from this conversation excerpt "
+    "that should carry into future sessions with this learner. Allowed kinds:\n"
+    "- `cognitive_habit`: how the learner reasons, debugs, builds mental models, or gets stuck.\n"
+    "- `shared_episode`: a concrete breakthrough, milestone, or recurring blocker.\n"
+    "- `preference`: durable explanation/pacing/example preferences expressed by the learner.\n"
+    "- `coach_correction`: an explicit correction the learner gave about how Trainer should teach or respond.\n"
+    "- `teaching_insight`: a domain-grounded explanation angle or analogy that visibly clicked for this learner.\n"
+    "Return a strict JSON array only (or [] if nothing is durable). "
+    "Each element must be an object with keys: kind, title (<= 60 chars), content (<= 220 chars), "
+    "evidence_summary (<= 140 chars), scope ('global' or 'project'), confidence (number between 0.5 and 0.85). "
     "Do NOT store secrets, passwords, API keys, or transient file paths."
 )
 
 
 _RECENT_EXTRACTED_TURN_DIGESTS: set[str] = set()
+_EXTRACTION_STATS: dict[str, Any] = {
+    "attempts": 0,
+    "succeeded": 0,
+    "saved_items": 0,
+    "parse_failures": 0,
+    "provider_failures": 0,
+    "persist_failures": 0,
+    "last_error": "",
+}
 
 
-def _parse_extracted_memory_candidates(raw_text: str) -> list[dict[str, Any]]:
+def get_memory_extraction_stats() -> dict[str, Any]:
+    """Return a snapshot of in-process background memory-extraction telemetry."""
+    return dict(_EXTRACTION_STATS)
+
+
+def reset_memory_extraction_stats() -> None:
+    """Reset in-process extraction counters and digest cache (for tests/diagnostics)."""
+    _RECENT_EXTRACTED_TURN_DIGESTS.clear()
+    _EXTRACTION_STATS.update(
+        {
+            "attempts": 0,
+            "succeeded": 0,
+            "saved_items": 0,
+            "parse_failures": 0,
+            "provider_failures": 0,
+            "persist_failures": 0,
+            "last_error": "",
+        }
+    )
+
+
+def _head_tail_trim(text: str, max_chars: int) -> str:
+    """Keep 65% head + 35% tail so conclusions/breakthroughs at turn end are preserved."""
+    cleaned = text.strip()
+    if len(cleaned) <= max_chars:
+        return cleaned
+    marker = " ... "
+    budget = max(20, max_chars - len(marker))
+    head = max(1, int(budget * 0.65))
+    tail = max(1, budget - head)
+    return f"{cleaned[:head].rstrip()}{marker}{cleaned[-tail:].lstrip()}"
+
+
+def _build_extraction_excerpt(transcript_turns: list[dict[str, str]]) -> str:
+    recent = transcript_turns[-_MAX_TRANSCRIPT_TURNS:]
+    lines: list[str] = []
+    total_chars = 0
+    # Build from newest to oldest so recent breakthroughs always survive the budget, then restore order.
+    for turn in reversed(recent):
+        role = str(turn.get("role") or "").strip()
+        body = _head_tail_trim(str(turn.get("content") or ""), _MAX_CHARS_PER_TURN)
+        if not body:
+            continue
+        line = f"{role}: {body}"
+        if lines and total_chars + len(line) + 1 > _MAX_TOTAL_EXCERPT_CHARS:
+            break
+        lines.append(line)
+        total_chars += len(line) + 1
+    lines.reverse()
+    return "\n".join(lines)
+
+
+def _decode_json_array_resilient(raw_text: str) -> tuple[list[Any] | None, bool]:
+    """Parse a JSON array from LLM output, stripping fences and recovering clipped trailing items.
+
+    Returns ``(parsed_list, ok)``. ``ok=False`` signals a real parse failure.
+    """
     text = raw_text.strip()
     if not text:
-        return []
+        return [], True
+    # Strip optional markdown fenced code block wrapper.
+    fence = re.search(r"```(?:json)?\s*(.*?)```", text, re.DOTALL | re.IGNORECASE)
+    if fence:
+        text = fence.group(1).strip()
     match = re.search(r"\[.*\]", text, re.DOTALL)
     candidate_json = match.group(0) if match else text
     try:
         parsed = json.loads(candidate_json)
-    except Exception as exc:
-        logger.debug("Failed parsing extracted memory candidates JSON: %s", exc)
-        return []
-    if not isinstance(parsed, list):
+        if isinstance(parsed, list):
+            return parsed, True
+        return None, False
+    except (json.JSONDecodeError, ValueError) as exc:
+        logger.debug("Direct JSON decode of memory extraction failed; attempting salvage: %s", exc)
+    # Recovery path: if the array was clipped mid-object by a token cap, salvage complete top-level objects.
+    start = text.find("[")
+    if start == -1:
+        return None, False
+    decoder = json.JSONDecoder()
+    salvaged: list[Any] = []
+    idx = start + 1
+    n = len(text)
+    while idx < n:
+        while idx < n and text[idx] in " \t\r\n,":
+            idx += 1
+        if idx >= n or text[idx] == "]":
+            break
+        try:
+            obj, end_idx = decoder.raw_decode(text, idx)
+        except Exception:
+            break
+        if isinstance(obj, dict):
+            salvaged.append(obj)
+        idx = end_idx
+    if salvaged:
+        return salvaged, True
+    return None, False
+
+
+def _parse_extracted_memory_candidates(raw_text: str) -> list[dict[str, Any]]:
+    parsed, ok = _decode_json_array_resilient(raw_text)
+    if not ok or not isinstance(parsed, list):
+        _EXTRACTION_STATS["parse_failures"] += 1
+        _EXTRACTION_STATS["last_error"] = "invalid_extraction_json"
+        logger.warning("Failed parsing extracted memory candidates JSON (len=%d)", len(raw_text))
         return []
     cleaned: list[dict[str, Any]] = []
-    for item in parsed[:2]:
+    for item in parsed[:_MAX_EXTRACTED_ITEMS_PER_CALL]:
         if not isinstance(item, dict):
             continue
         kind = str(item.get("kind") or "").strip().lower()
-        if kind not in {"cognitive_habit", "shared_episode"}:
+        if kind not in _ALLOWED_EXTRACTED_KINDS:
             continue
         content = re.sub(r"\s+", " ", str(item.get("content") or "").strip())
         if len(content) < 12:
@@ -83,6 +203,12 @@ def _parse_extracted_memory_candidates(raw_text: str) -> list[dict[str, Any]]:
     return cleaned
 
 
+def _weighted_excerpt_units(text: str) -> int:
+    """Count CJK ideographs as 2.5x Latin chars so concise Chinese exchanges aren't dropped."""
+    cjk = sum(1 for ch in text if "\u4e00" <= ch <= "\u9fff")
+    return len(text) + int(cjk * 1.5)
+
+
 async def _default_llm_memory_extraction(
     *,
     transcript_turns: list[dict[str, str]],
@@ -99,12 +225,8 @@ async def _default_llm_memory_extraction(
     ) is True
     if not allow_llm or len(transcript_turns) < 2:
         return None
-    excerpt_lines = [
-        f"{turn['role']}: {turn['content'][:500]}"
-        for turn in transcript_turns[-6:]
-    ]
-    excerpt = "\n".join(excerpt_lines)
-    if len(excerpt) < 120:
+    excerpt = _build_extraction_excerpt(transcript_turns)
+    if _weighted_excerpt_units(excerpt) < 100:
         return None
 
     digest = hashlib.sha256(f"{workspace_id}:{excerpt}".encode("utf-8", errors="ignore")).hexdigest()
@@ -134,12 +256,7 @@ async def _default_llm_memory_extraction(
         logger.debug("Provider credential probe failed in memory extraction hook: %s", exc)
         return None
 
-    if len(_RECENT_EXTRACTED_TURN_DIGESTS) > 256:
-        _RECENT_EXTRACTED_TURN_DIGESTS.clear()
-    _RECENT_EXTRACTED_TURN_DIGESTS.add(digest)
-    if isinstance(seen_hashes, set):
-        seen_hashes.add(digest)
-
+    _EXTRACTION_STATS["attempts"] += 1
     try:
         raw_reply = chat_fn(
             [
@@ -147,16 +264,41 @@ async def _default_llm_memory_extraction(
                 {"role": "user", "content": excerpt},
             ],
             temperature=0.1,
-            max_tokens=280,
+            max_tokens=_EXTRACTION_MAX_TOKENS,
         )
         if inspect.isawaitable(raw_reply):
             raw_reply = await raw_reply
     except Exception as exc:
-        logger.debug("Default async memory extraction skipped (%s): %s", reason, exc)
+        _EXTRACTION_STATS["provider_failures"] += 1
+        _EXTRACTION_STATS["last_error"] = f"provider_error:{type(exc).__name__}"
+        logger.warning("Default async memory extraction failed (%s): %s", reason, exc)
         return None
     if not isinstance(raw_reply, str):
+        _EXTRACTION_STATS["provider_failures"] += 1
+        _EXTRACTION_STATS["last_error"] = "non_string_reply"
         return None
-    candidates = _parse_extracted_memory_candidates(raw_reply)
+
+    # Validate JSON before recording the dedup digest so transient provider or
+    # malformed responses never poison future retries of the same excerpt.
+    parsed_raw, parse_ok = _decode_json_array_resilient(raw_reply)
+    if not parse_ok or parsed_raw is None:
+        _EXTRACTION_STATS["parse_failures"] += 1
+        _EXTRACTION_STATS["last_error"] = "invalid_extraction_json"
+        logger.warning(
+            "Memory extraction returned unparseable JSON (%s, len=%d); leaving excerpt retryable.",
+            reason,
+            len(raw_reply),
+        )
+        return None
+
+    if len(_RECENT_EXTRACTED_TURN_DIGESTS) > 256:
+        _RECENT_EXTRACTED_TURN_DIGESTS.clear()
+    _RECENT_EXTRACTED_TURN_DIGESTS.add(digest)
+    if isinstance(seen_hashes, set):
+        seen_hashes.add(digest)
+    _EXTRACTION_STATS["succeeded"] += 1
+
+    candidates = _parse_extracted_memory_candidates(json.dumps(parsed_raw, ensure_ascii=False))
     if not candidates:
         return []
 
@@ -185,7 +327,10 @@ async def _default_llm_memory_extraction(
             if saved is not None:
                 saved_items.append(saved)
         except Exception as exc:
-            logger.debug("Persisting inferred memory item skipped (%s): %s", reason, exc)
+            _EXTRACTION_STATS["persist_failures"] += 1
+            _EXTRACTION_STATS["last_error"] = f"persist_error:{type(exc).__name__}"
+            logger.warning("Persisting inferred memory item failed (%s): %s", reason, exc)
+    _EXTRACTION_STATS["saved_items"] += len(saved_items)
     return saved_items
 
 
@@ -220,32 +365,7 @@ async def run_memory_extraction_hook(
         return None
 
     callback = extra_map.get("memory_extraction_hook")
-    candidates: list[Any] = []
-    if callable(callback):
-        candidates.append(callback)
-    if resolved_runtime is not None:
-        for attr in (
-            "extract_personal_memories_from_turns",
-            "extract_inferred_memories",
-        ):
-            fn = getattr(resolved_runtime, attr, None)
-            if callable(fn):
-                candidates.append(fn)
-        for svc_name in ("personal_memory_service", "memory_service"):
-            svc = getattr(resolved_runtime, svc_name, None)
-            if svc is None:
-                continue
-            for method_name in (
-                "extract_from_turns",
-                "extract_inferred_memories",
-                "extract_from_compaction",
-                "record_inferred_memories_from_turns",
-            ):
-                fn = getattr(svc, method_name, None)
-                if callable(fn):
-                    candidates.append(fn)
-
-    if not candidates:
+    if not callable(callback):
         return await _default_llm_memory_extraction(
             transcript_turns=transcript_turns,
             extra_map=extra_map,
@@ -255,7 +375,7 @@ async def run_memory_extraction_hook(
             reason=reason,
         )
 
-    fn = candidates[0]
+    fn = callback
     try:
         outcome = fn(
             messages=transcript_turns,

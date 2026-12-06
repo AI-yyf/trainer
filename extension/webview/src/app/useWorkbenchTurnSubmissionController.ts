@@ -703,8 +703,6 @@ export function createWorkbenchSubmitHandler(ctx: WorkbenchCtxAfterE7) {
     liveEvidenceQueue,
     liveResources,
     trainingState,
-    selectedTrainingCardCandidate,
-    reviewArtifactForeground,
     trainingCardType,
     activeTrainingCardId,
     activityDraftKey,
@@ -721,8 +719,6 @@ export function createWorkbenchSubmitHandler(ctx: WorkbenchCtxAfterE7) {
     authoritativeVerifyItems,
     trainingHandoffReturnRequired,
     trainingComposerPhase,
-    activeTheoryDrill,
-    flashQuestion,
     trainingFlashPrompt,
     trainingProblemStatement,
     normalizedTrainingFlashChoices,
@@ -1577,21 +1573,12 @@ export function createWorkbenchSubmitHandler(ctx: WorkbenchCtxAfterE7) {
         let answerResult: unknown;
         try {
           answerResult = await requestTrainingPersistence(
-            activeTheoryDrill?.id
-              ? trainerCommands.trainingTheoryDrillAnswer
-              : trainerCommands.trainingFlashcardAnswer,
-            activeTheoryDrill?.id
-              ? {
-                  theoryDrillId: activeTheoryDrill.id,
-                  questionId: flashQuestion?.id,
-                  learnerAnswer: normalizedAnswer,
-                  selectedOptionIndex: selectedOptionIndex >= 0 ? selectedOptionIndex : undefined,
-                }
-              : {
-                  cardId: activeTrainingCardId,
-                  learnerAnswer: normalizedAnswer,
-                  selectedOptionIndex: selectedOptionIndex >= 0 ? selectedOptionIndex : undefined,
-                },
+            trainerCommands.trainingFlashcardAnswer,
+            {
+              cardId: activeTrainingCardId,
+              learnerAnswer: normalizedAnswer,
+              selectedOptionIndex: selectedOptionIndex >= 0 ? selectedOptionIndex : undefined,
+            },
           );
         } catch {
           setOperationMessage({
@@ -1604,7 +1591,7 @@ export function createWorkbenchSubmitHandler(ctx: WorkbenchCtxAfterE7) {
           phase: "answer",
           assessment: trainingAnswerAssessment(answerResult),
           cardTitle: visibleTrainingCardTitle ?? liveTrainingTitle,
-          question: flashQuestion?.prompt ?? trainingFlashPrompt ?? trainingProblemStatement,
+          question: trainingFlashPrompt ?? trainingProblemStatement,
           learnerAnswer: normalizedAnswer,
           evidenceItems: authoritativeVerifyItems,
         });
@@ -1627,13 +1614,9 @@ export function createWorkbenchSubmitHandler(ctx: WorkbenchCtxAfterE7) {
         sendTrainingFeedback({
           phase: trainingComposerReflectMode ? "reflection" : "evidence",
           cardTitle: visibleTrainingCardTitle ?? liveTrainingTitle,
-          question: reviewArtifactForeground
-            ? trainingState?.reviewArtifact?.summary
-            : trainingComposerSelectedVerifyItem ?? trainingProblemStatement,
+          question: trainingComposerSelectedVerifyItem ?? trainingProblemStatement,
           learnerAnswer: normalizedDraft,
-          evidenceItems: reviewArtifactForeground
-            ? selectedTrainingCardCandidate?.verificationSteps ?? []
-            : authoritativeVerifyItems,
+          evidenceItems: authoritativeVerifyItems,
         });
         clearSubmission();
       }

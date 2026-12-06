@@ -300,11 +300,6 @@ def extract_coaching_context(
         "relationship_stage": _ctx_pick_str(std_sources, "relationship_stage"),
         "first_turn_priority": _ctx_pick_str(std_sources, "first_turn_priority"),
         "history_mode": _ctx_pick_str(std_sources, "history_mode"),
-        "review_artifact": (
-            cc.get("review_artifact")
-            if cc and isinstance(cc.get("review_artifact"), dict)
-            else None
-        ),
         "learning_outcomes": _list_or_empty(
             _ctx_pick((cc, cc_mem, cc_inner, cf, cf_inner, cf_mem), "learning_outcomes")
         ),
@@ -1084,16 +1079,6 @@ def build_turn_dynamic_tail(
         honesty_block = _growth_loop_honesty_block(ctx)
         if honesty_block:
             runtime_context_blocks.append(honesty_block.strip())
-
-    recall = coaching_context.get("review_artifact")
-    if isinstance(recall, dict):
-        runtime_context_blocks.append(
-            "## Current Recall Review\n"
-            "Evaluate this recall's own prompt and answer directly without requiring coding checks or inventing test counts.\n"
-            f"Prompt: {_compact_text(recall.get('summary'), 600)}\n"
-            f"Recall rule: {_compact_text(recall.get('guardrail'), 240)}\n"
-            f"Recorded answer: {_compact_text(recall.get('verified_result'), 1000)}"
-        )
 
     raw_diag_hint = ctx.get("diagnostic_weakness_hint")
     if (

@@ -69,9 +69,6 @@ type ResumeProjectLanePayload = {
   targetTrainingSubmode?: string;
   trainingSubmode?: string;
   trainingRestoreTarget?: string;
-  theoryDrillId?: string;
-  scenarioLabId?: string;
-  reviewArtifactId?: string;
   resourceSurface?: string;
   resourceId?: string;
   sandboxPath?: string;
@@ -125,10 +122,6 @@ export function normalizeResumeProjectLanePayload(payload: unknown): ResumeProje
       typeof record.trainingSubmode === 'string' ? record.trainingSubmode : undefined,
     trainingRestoreTarget:
       typeof record.trainingRestoreTarget === 'string' ? record.trainingRestoreTarget : undefined,
-    theoryDrillId: typeof record.theoryDrillId === 'string' ? record.theoryDrillId : undefined,
-    scenarioLabId: typeof record.scenarioLabId === 'string' ? record.scenarioLabId : undefined,
-    reviewArtifactId:
-      typeof record.reviewArtifactId === 'string' ? record.reviewArtifactId : undefined,
     resourceSurface:
       typeof record.resourceSurface === 'string' ? record.resourceSurface : undefined,
     resourceId: typeof record.resourceId === 'string' ? record.resourceId : undefined,

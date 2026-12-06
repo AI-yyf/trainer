@@ -117,15 +117,11 @@ const LIVE_TRAINING_COMMAND_IDS = new Set<string>([
   trainerCommands.trainingGenerateCard,
   trainerCommands.trainingCardStatusTransition,
   trainerCommands.trainingFlashcardAnswer,
-  trainerCommands.trainingTheoryDrillAnswer,
   trainerCommands.trainingPracticeReturn,
   trainerCommands.trainingReflect,
   trainerCommands.trainingReturn,
   trainerCommands.evidenceEnqueue,
   trainerCommands.trainingReviewQueueAction,
-  trainerCommands.trainingReviewArtifactAction,
-  trainerCommands.trainingScenarioLabAction,
-  trainerCommands.trainingDependencySkillMapAction,
   // Attempt lifecycle — without these the preview's "Start this step" and the
   // verify/return cycle dead-end even with a fully working provider.
   trainerCommands.trainingAttemptStart,
@@ -139,12 +135,10 @@ const LIVE_TRAINING_PERSISTENCE_COMMAND_IDS = new Set<string>([
   trainerCommands.trainingGenerateCard,
   trainerCommands.trainingCardStatusTransition,
   trainerCommands.trainingFlashcardAnswer,
-  trainerCommands.trainingTheoryDrillAnswer,
   trainerCommands.trainingPracticeReturn,
   trainerCommands.trainingReflect,
   trainerCommands.trainingReturn,
   trainerCommands.evidenceEnqueue,
-  trainerCommands.trainingReviewArtifactAction,
   trainerCommands.trainingAttemptUpdate,
   trainerCommands.trainingAttemptEvidence,
   trainerCommands.trainingAttemptClose,
@@ -563,16 +557,6 @@ const LIVE_TRAINING_SUCCESS_TEXT: Record<string, Record<ComposerLanguage, string
     "ko-KR": "실제 플래시카드 답변이 기록되었습니다.",
     "pt-BR": "A resposta real do flashcard foi registrada.",
   },
-  [trainerCommands.trainingTheoryDrillAnswer]: {
-    "zh-CN": "真实理论练习答案已记录。",
-    "en-US": "The real theory-drill answer was recorded.",
-    "es-ES": "La respuesta real del ejercicio de teoría quedó registrada.",
-    "fr-FR": "La réponse réelle de l’exercice de théorie a été enregistrée.",
-    "de-DE": "Die echte Theorieübungs-Antwort wurde aufgezeichnet.",
-    "ja-JP": "実際の理論ドリルの解答を記録しました。",
-    "ko-KR": "실제 이론 드릴 답변이 기록되었습니다.",
-    "pt-BR": "A resposta real do exercício de teoria foi registrada.",
-  },
   [trainerCommands.trainingPracticeReturn]: {
     "zh-CN": "真实练习返回已记录。",
     "en-US": "The real practice return was recorded.",
@@ -612,36 +596,6 @@ const LIVE_TRAINING_SUCCESS_TEXT: Record<string, Record<ComposerLanguage, string
     "ja-JP": "実際の復習キューの操作を適用しました。",
     "ko-KR": "실제 복습 대기열 작업이 적용되었습니다.",
     "pt-BR": "A ação real da fila de revisão foi aplicada.",
-  },
-  [trainerCommands.trainingReviewArtifactAction]: {
-    "zh-CN": "真实复习产物动作已应用。",
-    "en-US": "The real review artifact action was applied.",
-    "es-ES": "La acción real del artefacto de repaso se aplicó.",
-    "fr-FR": "L’action réelle sur l’artefact de révision a été appliquée.",
-    "de-DE": "Die echte Rezensionsartefakt-Aktion wurde angewendet.",
-    "ja-JP": "実際の復習成果物の操作を適用しました。",
-    "ko-KR": "실제 복습 산출물 작업이 적용되었습니다.",
-    "pt-BR": "A ação real do artefato de revisão foi aplicada.",
-  },
-  [trainerCommands.trainingScenarioLabAction]: {
-    "zh-CN": "真实场景实验动作已应用。",
-    "en-US": "The real scenario-lab action was applied.",
-    "es-ES": "La acción real del laboratorio de escenarios se aplicó.",
-    "fr-FR": "L’action réelle du laboratoire de scénarios a été appliquée.",
-    "de-DE": "Die echte Szenario-Labor-Aktion wurde angewendet.",
-    "ja-JP": "実際のシナリオラボの操作を適用しました。",
-    "ko-KR": "실제 시나리오 랩 작업이 적용되었습니다.",
-    "pt-BR": "A ação real do laboratório de cenários foi aplicada.",
-  },
-  [trainerCommands.trainingDependencySkillMapAction]: {
-    "zh-CN": "真实依赖技能图动作已应用。",
-    "en-US": "The real dependency-skill-map action was applied.",
-    "es-ES": "La acción real del mapa de dependencias y habilidades se aplicó.",
-    "fr-FR": "L’action réelle de la carte dépendances-compétences a été appliquée.",
-    "de-DE": "Die echte Abhängigkeits-Skillkarten-Aktion wurde angewendet.",
-    "ja-JP": "実際の依存スキルマップの操作を適用しました。",
-    "ko-KR": "실제 의존성-스킬 맵 작업이 적용되었습니다.",
-    "pt-BR": "A ação real do mapa de dependências e habilidades foi aplicada.",
   },
   default: {
     "zh-CN": "训练步骤已在真实侧车中应用。",
@@ -879,16 +833,6 @@ async function runBrowserPreviewLiveTrainingAction(
             typeof payload?.selectedOptionIndex === "number" ? payload.selectedOptionIndex : undefined,
         });
         break;
-      case trainerCommands.trainingTheoryDrillAnswer:
-        response = await requestFor("/training/theory-drill/answer", {
-          workspace_id: workspaceId,
-          theory_drill_id: browserPreviewString(payload?.theoryDrillId),
-          question_id: browserPreviewString(payload?.questionId),
-          learner_answer: browserPreviewString(payload?.learnerAnswer) || browserPreviewString(payload?.answer),
-          selected_option_index:
-            typeof payload?.selectedOptionIndex === "number" ? payload.selectedOptionIndex : undefined,
-        });
-        break;
       case trainerCommands.trainingPracticeReturn:
         response = await requestFor("/training/practice-return", {
           workspace_id: workspaceId,
@@ -959,38 +903,6 @@ async function runBrowserPreviewLiveTrainingAction(
             typeof payload?.batchLimit === "number" && Number.isFinite(payload.batchLimit)
               ? payload.batchLimit
               : 4,
-        });
-        break;
-      case trainerCommands.trainingReviewArtifactAction:
-        response = await requestFor("/training/review-artifact/action", {
-          workspace_id: workspaceId,
-          review_artifact_id: browserPreviewString(payload?.reviewArtifactId),
-          action: browserPreviewString(payload?.action),
-          note: browserPreviewString(payload?.note),
-          edit_patch:
-            payload?.editPatch && typeof payload.editPatch === "object" && !Array.isArray(payload.editPatch)
-              ? payload.editPatch
-              : {},
-        });
-        break;
-      case trainerCommands.trainingScenarioLabAction:
-        response = await requestFor("/training/scenario-lab/action", {
-          workspace_id: workspaceId,
-          scenario_lab_id: browserPreviewString(payload?.scenarioLabId),
-          action: browserPreviewString(payload?.action),
-          note: browserPreviewString(payload?.note),
-          review_outcome: browserPreviewString(payload?.reviewOutcome),
-        });
-        break;
-      case trainerCommands.trainingDependencySkillMapAction:
-        response = await requestFor("/training/dependency-skill-map/action", {
-          workspace_id: workspaceId,
-          dependency_key: browserPreviewString(payload?.dependencyKey),
-          action: browserPreviewString(payload?.action),
-          note: browserPreviewString(payload?.note),
-          focus_item_key: browserPreviewString(payload?.focusItemKey),
-          related_api: browserPreviewString(payload?.relatedApi),
-          scenario: browserPreviewString(payload?.scenario),
         });
         break;
       default:
@@ -3506,7 +3418,6 @@ function applyGuidedTrainingPreviewScenario(
     selectedCardType: selectedCard.type,
     selectedCardTitle: selectedCard.title,
     selectedCardStatus: "active",
-    reviewArtifact: undefined,
     trainingCardCandidates: [selectedCard],
     activeTrainingCardRouting: {
       selectedCardId: selectedCard.cardId,
@@ -3542,22 +3453,6 @@ function applyGuidedTrainingPreviewScenario(
         statusKind: "active",
       },
     ],
-    theoryDrill: {
-      id: `theory-${scenario}`,
-      title: flashCard.title,
-      focusArea: currentFocus,
-      status: isFlash ? "in_progress" : "ready",
-      summary: flashCard.scenario,
-      successSignal: flashCard.successSignal,
-      returnWith: flashCard.returnWith,
-      questions: [
-        {
-          id: `theory-${scenario}-q1`,
-          prompt: flashCard.problemStatement,
-        },
-      ],
-      updatedAt: "2026-06-29T10:00:00.000Z",
-    },
     dueReviews: [],
   };
 
@@ -3618,13 +3513,6 @@ function applyDoneTrainingLifecycle(
           : "The current card is complete, so Coach decides the next step.",
       ),
     },
-    reviewArtifact: {
-      ...bootstrap.workspaceTrainingState?.reviewArtifact,
-      status: "resolved",
-      verifiedResult: previewText(language, "训练结果已经被验证。", "The training result has been verified."),
-    },
-    theoryDrill: { ...bootstrap.workspaceTrainingState?.theoryDrill, status: "completed" },
-    scenarioLab: { ...bootstrap.workspaceTrainingState?.scenarioLab, status: "done" },
   };
   bootstrap.coachTurn = {
     ...bootstrap.coachTurn,
@@ -3794,19 +3682,6 @@ function applyTrainingLifecyclePreviewScenario(
         ),
         blockedBy: blocker,
       },
-      reviewArtifact: {
-        ...bootstrap.workspaceTrainingState?.reviewArtifact,
-        status: "active",
-        blockedReason: blocker,
-      },
-      theoryDrill: {
-        ...bootstrap.workspaceTrainingState?.theoryDrill,
-        status: "ready",
-      },
-      scenarioLab: {
-        ...bootstrap.workspaceTrainingState?.scenarioLab,
-        status: "ready",
-      },
     };
     bootstrap.coachTurn = {
       ...bootstrap.coachTurn,
@@ -3881,16 +3756,6 @@ function applyTrainingLifecyclePreviewScenario(
           language,
           "复盘完成后继续同一张卡。",
           "Continue on the same card after reflection.",
-        ),
-      },
-      reviewArtifact: {
-        ...bootstrap.workspaceTrainingState?.reviewArtifact,
-        status: "active",
-        blockedReason: recoveryReason,
-        nextSelfImplementationRule: previewText(
-          language,
-          "先把失败解释清楚，再改动当前文件。",
-          "Explain the failure clearly before changing the current file.",
         ),
       },
     };
@@ -6872,6 +6737,35 @@ export function installBrowserPreviewHarness(): void {
               "A failure boundary you can restate",
             ),
             validationMethod: previewText(language, "选择 / 填空 / 简答", "Select / fill / short answer"),
+            question: previewText(
+              language,
+              "哪一种 provider 返回必须判为教练不可用？",
+              "Which provider return must be marked unusable for coaching?",
+            ),
+            choices: previewText(
+              language,
+              [
+                "HTTP 200，但 visible content 为空或只有 reasoning",
+                "HTTP 200，且有完整可见教学内容",
+                "模型列表刷新成功，且还未发送教学消息",
+              ],
+              [
+                "HTTP 200, but visible content is empty or reasoning-only",
+                "HTTP 200 with complete visible teaching content",
+                "The model list refreshed successfully, and no teaching message has been sent yet",
+              ],
+            ),
+            expectedAnswer: previewText(
+              language,
+              "HTTP 200，但 visible content 为空或只有 reasoning",
+              "HTTP 200, but visible content is empty or reasoning-only",
+            ),
+            successSignal: previewText(
+              language,
+              "能选出必须判失败的返回，并能简短解释。",
+              "Pick the returns that must fail and explain why briefly.",
+            ),
+            returnWith: previewText(language, "闪记答案和解释", "Flash answer and explanation"),
           },
         ],
         activeTrainingCardRouting: {
@@ -6911,57 +6805,6 @@ export function installBrowserPreviewHarness(): void {
             ),
           },
         ],
-        theoryDrill: {
-          id: "theory-provider-boundary",
-          title: previewText(language, "provider 失败边界", "Provider failure boundaries"),
-          focusArea: "provider readiness recall",
-          status: "active",
-          summary: previewText(
-            language,
-            "确认你能判断哪些 provider 返回不能继续教学。",
-            "Confirm that you can judge which provider returns cannot continue teaching.",
-          ),
-          successSignal: previewText(
-            language,
-            "能选出必须判失败的返回，并能简短解释。",
-            "Pick the returns that must fail and explain why briefly.",
-          ),
-          returnWith: previewText(language, "闪记答案和解释", "Flash answer and explanation"),
-          questions: [
-            {
-              id: "q-provider-boundary",
-              prompt: previewText(
-                language,
-                "哪一种 provider 返回必须判为教练不可用？",
-                "Which provider return must be marked unusable for coaching?",
-              ),
-              choices: previewText(
-                language,
-                [
-                  "HTTP 200，但 visible content 为空或只有 reasoning",
-                  "HTTP 200，且有完整可见教学内容",
-                  "模型列表刷新成功，且还未发送教学消息",
-                ],
-                [
-                  "HTTP 200, but visible content is empty or reasoning-only",
-                  "HTTP 200 with complete visible teaching content",
-                  "The model list refreshed successfully, and no teaching message has been sent yet",
-                ],
-              ),
-              answer: previewText(
-                language,
-                "HTTP 200，但 visible content 为空或只有 reasoning",
-                "HTTP 200, but visible content is empty or reasoning-only",
-              ),
-              explanation: previewText(
-                language,
-                "接口连通不等于教练可用；必须有可见、完整、可教学的内容。",
-                "API reachability does not mean the coach is usable; the content must be visible, complete, and teachable.",
-              ),
-            },
-          ],
-          updatedAt: "2026-06-04T18:16:00.000Z",
-        },
       };
     }
   }

@@ -305,27 +305,6 @@ class TrainerRepository(RepositoryPersonalMemoryMixin, RepositoryAssetsAndTransf
                 );
                 CREATE INDEX IF NOT EXISTS idx_subplans_parent_plan
                 ON subplans(parent_plan_id);
-                CREATE TABLE IF NOT EXISTS concept_mastery (
-                    workspace_id TEXT NOT NULL,
-                    concept TEXT NOT NULL,
-                    score REAL NOT NULL DEFAULT 0,
-                    PRIMARY KEY (workspace_id, concept)
-                );
-                CREATE TABLE IF NOT EXISTS attempts (
-                    attempt_id TEXT PRIMARY KEY,
-                    workspace_id TEXT NOT NULL,
-                    payload TEXT NOT NULL
-                );
-                CREATE TABLE IF NOT EXISTS mistakes (
-                    mistake_id TEXT PRIMARY KEY,
-                    workspace_id TEXT NOT NULL,
-                    payload TEXT NOT NULL
-                );
-                CREATE TABLE IF NOT EXISTS reflections (
-                    reflection_id TEXT PRIMARY KEY,
-                    workspace_id TEXT NOT NULL,
-                    payload TEXT NOT NULL
-                );
                 CREATE TABLE IF NOT EXISTS resources (
                     resource_id TEXT PRIMARY KEY,
                     workspace_id TEXT NOT NULL,
@@ -1466,10 +1445,6 @@ class TrainerRepository(RepositoryPersonalMemoryMixin, RepositoryAssetsAndTransf
             "user_profile",
             "learning_plan",
             "subplans",
-            "concept_mastery",
-            "attempts",
-            "mistakes",
-            "reflections",
             "resources",
             "resource_tombstones",
             "teaching_assets",

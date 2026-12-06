@@ -189,23 +189,12 @@ class MemoryServiceTests(unittest.TestCase):
 
         snapshot = service.snapshot(workspace_id)
         self.assertIsNotNone(snapshot.flash_deck)
-        self.assertIsNotNone(snapshot.theory_drill)
         assert snapshot.flash_deck is not None
-        assert snapshot.theory_drill is not None
         self.assertTrue(any("\u4e00" <= ch <= "\u9fff" for ch in snapshot.flash_deck.title))
-        self.assertTrue(any("\u4e00" <= ch <= "\u9fff" for ch in snapshot.theory_drill.title))
-        self.assertTrue(any("\u4e00" <= ch <= "\u9fff" for ch in snapshot.dependency_skill_maps[0].priority_summary))
-        saved_example = next(q for q in snapshot.theory_drill.questions if q.grading_mode == "reference")
-        self.assertEqual(saved_example.answer, snapshot.dependency_skill_maps[0].items[0].scenario)
-        self.assertTrue(any("\u4e00" <= ch <= "\u9fff" for ch in snapshot.theory_drill.questions[0].prompt))
 
         localized_strings = [
             snapshot.flash_deck.title,
             snapshot.flash_deck.focus_area,
-            snapshot.theory_drill.title,
-            snapshot.theory_drill.summary,
-            snapshot.theory_drill.success_signal,
-            snapshot.theory_drill.return_with,
         ]
         for card in snapshot.flash_deck.cards:
             localized_strings.extend(
@@ -219,8 +208,6 @@ class MemoryServiceTests(unittest.TestCase):
                     card.feedback.get("incorrect", ""),
                 ]
             )
-        for question in snapshot.theory_drill.questions:
-            localized_strings.extend([question.prompt, question.answer, question.explanation])
 
         for value in localized_strings:
             self.assertNotIn("???", value)

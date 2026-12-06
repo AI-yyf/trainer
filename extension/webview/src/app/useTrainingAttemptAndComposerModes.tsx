@@ -108,7 +108,6 @@ export function useTrainingAttemptAndComposerModes(ctx: WorkbenchCtxAfterE5a) {
     liveSandboxState,
     trainingState,
     selectedTrainingCardCandidate,
-    reviewArtifactForeground,
     trainingCardType,
     activeTrainingCardId,
     selectedTrainingRouteCard,
@@ -160,13 +159,13 @@ export function useTrainingAttemptAndComposerModes(ctx: WorkbenchCtxAfterE5a) {
 
   // When a formal training card becomes active, start or resume its attempt.
   useEffect(() => {
-    if (activeView !== "training" || !activeTrainingCardId || isBrowserPreview || trainingComposerReturnMode || reviewArtifactForeground) {
+    if (activeView !== "training" || !activeTrainingCardId || isBrowserPreview || trainingComposerReturnMode) {
       return;
     }
     attemptLifecycle.startOrRecover(activeTrainingCardId, {
       filePath: attemptStartFilePathRef.current ?? undefined,
     });
-  }, [activeView, activeTrainingCardId, attemptLifecycle, isBrowserPreview, trainingComposerReturnMode, reviewArtifactForeground]);
+  }, [activeView, activeTrainingCardId, attemptLifecycle, isBrowserPreview, trainingComposerReturnMode]);
 
   const handleHintReveal = useCallback(
     (hintLevel: number) => {
@@ -254,17 +253,6 @@ export function useTrainingAttemptAndComposerModes(ctx: WorkbenchCtxAfterE5a) {
 
   const handleSubmitTrainingEvidence = useCallback(async (evidence: string, returnMode = trainingComposerPracticeReturnMode): Promise<boolean> => {
     const normalizedEvidence = evidence.trim();
-    if (reviewArtifactForeground && trainingState?.reviewArtifact?.id) {
-      if (!normalizedEvidence) {
-        return false;
-      }
-      await requestTrainingPersistence(trainerCommands.trainingReviewArtifactAction, {
-        reviewArtifactId: trainingState.reviewArtifact.id,
-        action: "resolved",
-        note: normalizedEvidence,
-      });
-      return true;
-    }
     const shouldSubmitTrainingHandoffReturn =
       trainingComposerReturnMode &&
       trainingHandoffReturnRequired &&
@@ -406,7 +394,6 @@ export function useTrainingAttemptAndComposerModes(ctx: WorkbenchCtxAfterE5a) {
     activePlanStage?.id,
     activeTrainingCardId,
     requestTrainingPersistence,
-    reviewArtifactForeground,
     resolvedCoachFocus,
     selectedTrainingCardCandidate?.focusArea,
     selectedTrainingRouteCard?.focusArea,
@@ -427,23 +414,9 @@ export function useTrainingAttemptAndComposerModes(ctx: WorkbenchCtxAfterE5a) {
     trainingNextAfterCompletionText,
     trainingState?.latestLearningFocusArea,
     trainingState?.latestLearningFollowup,
-    trainingState?.reviewArtifact?.id,
   ]);
 
   const handleResumeTrainingInCoach = useCallback(() => {
-    if (reviewArtifactForeground && trainingState?.reviewArtifact?.status === "resolved") {
-      const title = trainingState.reviewArtifact.title ?? trainingState.reviewArtifact.focusArea ?? "review";
-      const result = trainingState.reviewArtifact.verifiedResult ?? trainingState.reviewArtifact.summary ?? "";
-      setActiveView("coach");
-      setComposerDraft(
-        appUiCopy(layout.composerLanguage, "我完成了“{t}”的回顾。结论：{r}\n\n请帮我安排下一步。")
-          .replace("{t}", () => title)
-          .replace("{r}", () => result),
-      );
-      requestCoachComposerFocus();
-      return;
-    }
-
     if (trainingHandoffReflectionRequired) {
       setTrainingComposerRoute("card");
       setActivityDraft("");
@@ -470,18 +443,12 @@ export function useTrainingAttemptAndComposerModes(ctx: WorkbenchCtxAfterE5a) {
     handleSubmitTrainingEvidence,
     layout.composerLanguage,
     requestCoachComposerFocus,
-    reviewArtifactForeground,
     setActiveView,
     setComposerDraft,
     setOperationMessage,
     trainingCoachBridge,
     trainingHandoffReflectionRequired,
     trainingHandoffReturnRequired,
-    trainingState?.reviewArtifact?.focusArea,
-    trainingState?.reviewArtifact?.status,
-    trainingState?.reviewArtifact?.summary,
-    trainingState?.reviewArtifact?.title,
-    trainingState?.reviewArtifact?.verifiedResult,
     trainingState?.selectedCardId,
   ]);
 

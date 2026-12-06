@@ -257,36 +257,6 @@ def test_assisted_pass_severs_mastery_fsrs_weakness_and_global_transfer(tmp_path
         assert structured._mastery["sliding_window"].score > baseline_score
 
 
-def test_review_artifact_resolved_does_not_forge_mastery(tmp_path: Path) -> None:
-    from app.core.models import ReviewArtifactSnapshot
-
-    with build_client(tmp_path / "sidecar", configure_provider=False) as client:
-        runtime = _runtime(client)
-        ws = "ws-review-no-forge"
-        runtime.ensure_session("sess-r", workspace_id=ws)
-        structured = runtime.memory_service.structured_for_workspace(ws)
-        artifact = ReviewArtifactSnapshot(
-            id="rev-m2-1",
-            title="Review pointer bug",
-            focus_area="pointer_math",
-            summary="Check loop invariant",
-            root_cause="off by one",
-            guardrail="assert bounds",
-            next_self_implementation_rule="re-derive loop bounds",
-            recommended_recovery_mode="guided",
-        )
-        structured._review_artifact = artifact
-        baseline = structured._mastery.get("pointer_math")
-        assert baseline is None
-
-        runtime.memory_service.apply_review_artifact_action(
-            workspace_id=ws,
-            review_artifact_id=artifact.id,
-            action="resolved",
-            note="Read through the notes",
-        )
-        # Resolving a review note must NOT fabricate +0.08 mastery without independent evidence.
-        assert structured._mastery.get("pointer_math") is None
 
 
 def test_start_attempt_monotonically_merges_assistance_level_on_active_reuse(tmp_path: Path) -> None:

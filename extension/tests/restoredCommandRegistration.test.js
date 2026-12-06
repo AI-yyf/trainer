@@ -214,14 +214,8 @@ test('registerCommands wires internal recovery and training compatibility comman
   assert.ok(vscodeMock.__registeredCommandIds.includes(COMMAND_IDS.trainingGenerateCard));
   assert.ok(vscodeMock.__registeredCommandIds.includes(COMMAND_IDS.trainingFlashcardCreate));
   assert.ok(vscodeMock.__registeredCommandIds.includes(COMMAND_IDS.trainingFlashcardAnswer));
-  assert.ok(vscodeMock.__registeredCommandIds.includes(COMMAND_IDS.trainingTheoryDrillAnswer));
-  assert.ok(vscodeMock.__registeredCommandIds.includes(COMMAND_IDS.trainingDependencySkillMapAction));
   assert.ok(vscodeMock.__registeredCommandIds.includes(COMMAND_IDS.trainingReviewQueueAction));
-  assert.ok(vscodeMock.__registeredCommandIds.includes(COMMAND_IDS.trainingReviewArtifactAction));
-  assert.ok(vscodeMock.__registeredCommandIds.includes(COMMAND_IDS.trainingScenarioLabAction));
-  assert.ok(vscodeMock.__registeredCommandIds.includes(COMMAND_IDS.theoryDrillSubmitAnswer));
   assert.ok(vscodeMock.__registeredCommandIds.includes(COMMAND_IDS.reviewQueueAction));
-  assert.ok(vscodeMock.__registeredCommandIds.includes(COMMAND_IDS.scenarioLabAction));
   assert.ok(vscodeMock.__registeredCommandIds.includes(COMMAND_IDS.useProviderTemplate));
   assert.ok(vscodeMock.__registeredCommandIds.includes(COMMAND_IDS.switchProviderProfile));
   assert.ok(vscodeMock.__registeredCommandIds.includes(COMMAND_IDS.saveProviderProfile));

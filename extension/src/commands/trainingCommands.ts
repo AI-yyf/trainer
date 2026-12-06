@@ -1860,48 +1860,6 @@ export async function trainingFlashcardAnswerCommand(
   }
 }
 
-export async function trainingTheoryDrillAnswerCommand(
-  context: CommandContext,
-  payload?: unknown,
-): Promise<CommandExecutionResult> {
-  const lang = resolveHostCommandLanguage(context);
-  const p = payload as {
-    theoryDrillId?: string;
-    questionId?: string;
-    learnerAnswer?: string;
-    assistanceLevel?: string;
-    answer?: string;
-    selectedOptionIndex?: number;
-  } | undefined;
-  const learnerAnswer = p?.learnerAnswer ?? p?.answer ?? '';
-  const workspaceId = getRuntimeWorkspaceId(context);
-  const status = context.sidecarManager.getStatus();
-  if (status.lifecycle !== 'ready' || !status.port) {
-    return { ok: false, message: trainingHostCopy(lang, 'sidecarNotRunning') };
-  }
-  try {
-    const response = await context.sidecarClient.postJson<{ ok: boolean; detail: string }>(
-      status.port,
-      '/training/theory-drill/answer',
-      {
-        workspace_id: workspaceId,
-        theory_drill_id: p?.theoryDrillId ?? '',
-        ...(p?.assistanceLevel && { assistance_level: normalizeAssistanceLevel(p.assistanceLevel) }),
-        question_id: p?.questionId ?? '',
-        learner_answer: learnerAnswer,
-        selected_option_index: p?.selectedOptionIndex ?? null,
-      },
-    );
-    context.outputChannel.appendLine('[training] Theory drill answer submitted');
-    await rehydrateTrainingSummary(context, status.port);
-    await context.workbench.syncState();
-    return { ok: true, data: response };
-  } catch (error) {
-    context.outputChannel.appendLine(`[training] Theory drill answer error: ${error}`);
-    return { ok: false, message: String(error) };
-  }
-}
-
 export async function trainingPracticeReturnCommand(
   context: CommandContext,
   payload?: unknown,
@@ -2226,53 +2184,6 @@ export async function trainingReliabilityControlCommand(
   }
 }
 
-export async function trainingDependencySkillMapActionCommand(
-  context: CommandContext,
-  payload?: unknown,
-): Promise<CommandExecutionResult> {
-  const lang = resolveHostCommandLanguage(context);
-  const p = payload as { dependencyKey?: string; action?: string; note?: string; focusItemKey?: string; relatedApi?: string; scenario?: string } | undefined;
-  const action = p?.action?.trim() ?? '';
-  if (["mark_practiced", "mark_applied", "mark_transferable"].includes(action)) {
-    return {
-      ok: false,
-      message: trainingHostCopy(lang, 'verifyBeforeMasteryNote'),
-    };
-  }
-  const workspaceId = getRuntimeWorkspaceId(context);
-  const status = context.sidecarManager.getStatus();
-  if (status.lifecycle !== 'ready' || !status.port) {
-    return { ok: false, message: trainingHostCopy(lang, 'sidecarNotRunning') };
-  }
-  try {
-    const response = await context.sidecarClient.postJson<{
-      maps: unknown[];
-      history: unknown[];
-      scenario_lab: unknown;
-      detail?: string;
-    }>(
-      status.port,
-      '/training/dependency-skill-map/action',
-      {
-        workspace_id: workspaceId,
-        dependency_key: p?.dependencyKey ?? '',
-        action,
-        note: p?.note ?? '',
-        focus_item_key: p?.focusItemKey ?? '',
-        related_api: p?.relatedApi ?? '',
-        scenario: p?.scenario ?? '',
-      },
-    );
-    context.outputChannel.appendLine('[training] Dependency skill map action applied');
-    await rehydrateTrainingSummary(context, status.port, workspaceId);
-    await context.workbench.syncState();
-    return { ok: true, message: response.detail, data: response };
-  } catch (error) {
-    context.outputChannel.appendLine(`[training] Dependency skill map action error: ${error}`);
-    return { ok: false, message: String(error) };
-  }
-}
-
 export async function trainingReviewQueueActionCommand(
   context: CommandContext,
   payload?: unknown,
@@ -2313,76 +2224,6 @@ export async function trainingReviewQueueActionCommand(
     return { ok: true, data: response };
   } catch (error) {
     context.outputChannel.appendLine(`[training] Review queue action error: ${error}`);
-    return { ok: false, message: String(error) };
-  }
-}
-
-export async function trainingReviewArtifactActionCommand(
-  context: CommandContext,
-  payload?: unknown,
-): Promise<CommandExecutionResult> {
-  const lang = resolveHostCommandLanguage(context);
-  const p = payload as {
-    reviewArtifactId?: string;
-    action?: string;
-    note?: string;
-    editPatch?: Record<string, unknown>;
-  } | undefined;
-  const workspaceId = getRuntimeWorkspaceId(context);
-  const status = context.sidecarManager.getStatus();
-  if (status.lifecycle !== 'ready' || !status.port) {
-    return { ok: false, message: trainingHostCopy(lang, 'sidecarNotRunning') };
-  }
-  try {
-    const response = await context.sidecarClient.postJson<{ ok: boolean; detail?: string }>(
-      status.port,
-      '/training/review-artifact/action',
-      {
-        workspace_id: workspaceId,
-        review_artifact_id: p?.reviewArtifactId ?? '',
-        action: p?.action ?? '',
-        note: p?.note ?? '',
-        edit_patch: p?.editPatch ?? {},
-      },
-    );
-    context.outputChannel.appendLine('[training] Review result recorded');
-    await rehydrateTrainingSummary(context, status.port);
-    await context.workbench.syncState();
-    return { ok: true, data: response };
-  } catch (error) {
-    context.outputChannel.appendLine(`[training] Review result error: ${error}`);
-    return { ok: false, message: String(error) };
-  }
-}
-
-export async function trainingScenarioLabActionCommand(
-  context: CommandContext,
-  payload?: unknown,
-): Promise<CommandExecutionResult> {
-  const lang = resolveHostCommandLanguage(context);
-  const p = payload as { scenarioLabId?: string; action?: string; note?: string } | undefined;
-  const workspaceId = getRuntimeWorkspaceId(context);
-  const status = context.sidecarManager.getStatus();
-  if (status.lifecycle !== 'ready' || !status.port) {
-    return { ok: false, message: trainingHostCopy(lang, 'sidecarNotRunning') };
-  }
-  try {
-    const response = await context.sidecarClient.postJson<{ ok: boolean; detail: string }>(
-      status.port,
-      '/training/scenario-lab/action',
-      {
-        workspace_id: workspaceId,
-        scenario_lab_id: p?.scenarioLabId ?? '',
-        action: p?.action ?? '',
-        note: p?.note ?? '',
-      },
-    );
-    context.outputChannel.appendLine('[training] Scenario lab action applied');
-    await rehydrateTrainingSummary(context, status.port);
-    await context.workbench.syncState();
-    return { ok: true, data: response };
-  } catch (error) {
-    context.outputChannel.appendLine(`[training] Scenario lab action error: ${error}`);
     return { ok: false, message: String(error) };
   }
 }

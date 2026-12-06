@@ -27,7 +27,6 @@ const TRAINING_LANES = new Map([
   ['trainer.training.attempt.update', '/training/attempt/update'],
   ['trainer.training.attempt.evidence', '/training/attempt/evidence'],
   ['trainer.training.flashcardAnswer', '/training/flashcard/answer'],
-  ['trainer.training.theoryDrillAnswer', '/training/theory-drill/answer'],
   ['trainer.training.practiceReturn', '/training/practice-return'],
   ['trainer.training.return', '/training/practice-return'],
   ['trainer.training.generateCard', '/training/generate-card'],

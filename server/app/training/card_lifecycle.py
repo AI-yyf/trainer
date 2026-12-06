@@ -177,16 +177,9 @@ class CardLifecycleCoordinator:
         structured._card_ledger = []
         structured._active_training_card_routing = None
         structured._evidence_items = {}
-        structured._dependency_skill_map_history = []
         structured._flash_deck = None
         structured._recent_flash_attempts = []
-        structured._theory_drill = None
-        structured._theory_drill_history = []
-        structured._scenario_lab = None
-        structured._scenario_lab_history = []
         structured._review_queue_actions = []
-        structured._review_artifact = None
-        structured._review_artifact_history = []
         structured._training_event_ledger = []
         structured.update_workspace(
             selected_card_id="",

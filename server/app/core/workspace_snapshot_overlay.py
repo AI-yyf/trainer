@@ -933,50 +933,6 @@ _TRAINING_CARD_LIVE_LIST_KEYS = (
 )
 
 
-_SCENARIO_LAB_LIVE_TEXT_KEYS = (
-    "title",
-    "focus_area",
-    "summary",
-    "success_signal",
-    "review_outcome",
-)
-
-
-_SCENARIO_LAB_LIVE_LIST_KEYS = (
-    "learner_deliverables",
-    "verification_steps",
-    "migrate_back_guidance",
-)
-
-
-_THEORY_DRILL_LIVE_TEXT_KEYS = (
-    "title",
-    "focus_area",
-    "summary",
-    "success_signal",
-    "return_with",
-)
-
-
-_THEORY_DRILL_QUESTION_LIVE_TEXT_KEYS = (
-    "prompt",
-    "answer",
-    "explanation",
-    "knowledge_type",
-)
-
-
-_REVIEW_ARTIFACT_LIVE_TEXT_KEYS = (
-    "title",
-    "focus_area",
-    "summary",
-    "root_cause",
-    "guardrail",
-    "verified_result",
-    "blocker",
-)
-
-
 def _replace_leftover_live_text(
     text: Any,
     leftover: set[str],
@@ -1094,50 +1050,6 @@ def _gate_flash_deck_payload(
     return gated
 
 
-def _gate_theory_drill_payload(
-    item: dict[str, Any],
-    leftover: set[str],
-    recovered: str,
-) -> dict[str, Any]:
-    gated = _gate_record_title_fields(item, leftover, recovered, _THEORY_DRILL_LIVE_TEXT_KEYS)
-    gated["questions"] = [
-        _gate_payload_fields(
-            question,
-            leftover,
-            recovered,
-            _THEORY_DRILL_QUESTION_LIVE_TEXT_KEYS,
-            ("choices",),
-        )
-        for question in item.get("questions") or []
-        if isinstance(question, dict)
-    ]
-    return gated
-
-
-def _gate_snapshot_history(
-    entries: list[dict[str, Any]],
-    leftover: set[str],
-    recovered: str,
-    gate_payload: Any,
-) -> list[dict[str, Any]]:
-    gated: list[dict[str, Any]] = []
-    for item in entries:
-        copy = dict(item)
-        if "note" in copy:
-            copy["note"] = _replace_leftover_live_text(
-                copy.get("note"),
-                leftover,
-                recovered,
-                embedded=True,
-            )
-        for key in ("before_snapshot", "after_snapshot"):
-            snap = copy.get(key)
-            if isinstance(snap, dict):
-                copy[key] = gate_payload(snap, leftover, recovered)
-        gated.append(copy)
-    return gated
-
-
 def live_memory_snapshot_overlay(
     *,
     plan: Any | None = None,
@@ -1161,13 +1073,7 @@ def live_memory_snapshot_overlay(
     due_reviews: list[dict[str, Any]] | None = None,
     teaching_assets: list[dict[str, Any]] | None = None,
     training_cards: list[dict[str, Any]] | None = None,
-    review_artifact: dict[str, Any] | None = None,
-    review_artifact_history: list[dict[str, Any]] | None = None,
-    scenario_lab: dict[str, Any] | None = None,
-    scenario_lab_history: list[dict[str, Any]] | None = None,
     flash_deck: dict[str, Any] | None = None,
-    theory_drill: dict[str, Any] | None = None,
-    theory_drill_history: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Gate leftover formal titles/ids on live memory snapshot surfaces."""
 
@@ -1218,13 +1124,7 @@ def live_memory_snapshot_overlay(
     review_items = [dict(item) for item in due_reviews or [] if isinstance(item, dict)]
     asset_items = [dict(item) for item in teaching_assets or [] if isinstance(item, dict)]
     card_items = [dict(item) for item in training_cards or [] if isinstance(item, dict)]
-    artifact = dict(review_artifact) if isinstance(review_artifact, dict) else {}
-    history_items = [dict(item) for item in review_artifact_history or [] if isinstance(item, dict)]
-    lab = dict(scenario_lab) if isinstance(scenario_lab, dict) else {}
-    lab_history = [dict(item) for item in scenario_lab_history or [] if isinstance(item, dict)]
     deck = dict(flash_deck) if isinstance(flash_deck, dict) else {}
-    drill = dict(theory_drill) if isinstance(theory_drill, dict) else {}
-    drill_history = [dict(item) for item in theory_drill_history or [] if isinstance(item, dict)]
     if live_plan:
         return {
             "recent_summary": _text(recent_summary),
@@ -1245,13 +1145,7 @@ def live_memory_snapshot_overlay(
             "due_reviews": review_items,
             "teaching_assets": asset_items,
             "training_cards": card_items,
-            "review_artifact": artifact,
-            "review_artifact_history": history_items,
-            "scenario_lab": lab,
-            "scenario_lab_history": lab_history,
             "flash_deck": deck,
-            "theory_drill": drill,
-            "theory_drill_history": drill_history,
         }
     gated_workspace = dict(workspace_payload)
     for key, value in list(gated_workspace.items()):
@@ -1400,47 +1294,6 @@ def live_memory_snapshot_overlay(
             )
             for item in card_items
         ],
-        "review_artifact": {
-            **artifact,
-            **(
-                _gate_payload_fields(
-                    artifact,
-                    leftover,
-                    recovered_step,
-                    _REVIEW_ARTIFACT_LIVE_TEXT_KEYS,
-                )
-                if artifact
-                else {}
-            ),
-        },
-        "review_artifact_history": _gate_snapshot_history(
-            history_items,
-            leftover,
-            recovered_step,
-            lambda snap, lo, rec: _gate_payload_fields(snap, lo, rec, _REVIEW_ARTIFACT_LIVE_TEXT_KEYS),
-        ),
-        "scenario_lab": {
-            **lab,
-            **(
-                _gate_payload_fields(
-                    lab,
-                    leftover,
-                    recovered_step,
-                    _SCENARIO_LAB_LIVE_TEXT_KEYS,
-                    _SCENARIO_LAB_LIVE_LIST_KEYS,
-                )
-                if lab
-                else {}
-            ),
-        },
-        "scenario_lab_history": _gate_snapshot_history(
-            lab_history,
-            leftover,
-            recovered_step,
-            lambda snap, lo, rec: _gate_payload_fields(
-                snap, lo, rec, _SCENARIO_LAB_LIVE_TEXT_KEYS, _SCENARIO_LAB_LIVE_LIST_KEYS
-            ),
-        ),
         "flash_deck": {
             **deck,
             **(
@@ -1449,18 +1302,4 @@ def live_memory_snapshot_overlay(
                 else {}
             ),
         },
-        "theory_drill": {
-            **drill,
-            **(
-                _gate_theory_drill_payload(drill, leftover, recovered_step)
-                if drill
-                else {}
-            ),
-        },
-        "theory_drill_history": _gate_snapshot_history(
-            drill_history,
-            leftover,
-            recovered_step,
-            _gate_theory_drill_payload,
-        ),
     }

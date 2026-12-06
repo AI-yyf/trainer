@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import re
+import unicodedata
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -92,6 +94,57 @@ def _record_turn_memory_update(
 
 def _make_memory_id() -> str:
     return f"pmem-{uuid4().hex[:16]}"
+
+
+_PROVENANCE_RANK: dict[PersonalMemoryProvenance, int] = {
+    "model_inferred": 1,
+    "verified_outcome": 2,
+    "explicit_user": 3,
+}
+_MEMORY_WORD_RE = re.compile(r"[a-z0-9_]+|[\u4e00-\u9fff]+")
+
+
+def _normalize_memory_text(text: str) -> str:
+    normalized = unicodedata.normalize("NFKC", text or "").casefold()
+    return re.sub(r"\s+", " ", normalized).strip()
+
+
+def _memory_tokens(text: str) -> set[str]:
+    """Bilingual lexical tokens (ASCII words + CJK character bigrams) for consolidation."""
+    normalized = _normalize_memory_text(text)
+    tokens: set[str] = set()
+    for seg in _MEMORY_WORD_RE.findall(normalized):
+        if seg.isascii():
+            if len(seg) >= 2:
+                tokens.add(seg)
+        else:
+            if len(seg) <= 2:
+                tokens.add(seg)
+            else:
+                for idx in range(len(seg) - 1):
+                    tokens.add(seg[idx : idx + 2])
+    return tokens
+
+
+def _memory_jaccard(left: str, right: str) -> float:
+    a = _memory_tokens(left)
+    b = _memory_tokens(right)
+    if not a or not b:
+        return 0.0
+    union = a | b
+    return len(a & b) / len(union)
+
+
+def _merge_evidence_summary(existing: str, incoming: str) -> str:
+    old = existing.strip()
+    new = incoming.strip()
+    if not new:
+        return old
+    if not old or new in old:
+        return old or new
+    if old in new:
+        return new[:160]
+    return f"{old}; {new}"[:160]
 
 
 class PersonalMemoryService:
@@ -498,7 +551,8 @@ class PersonalMemoryService:
         cleaned_scope = (scope or "global").strip() or "global"
         now = utc_now_iso()
 
-        # Deduplicate exact active item with same kind, scope, and content.
+        # Consolidate exact or near-duplicate active items and supersede stale
+        # inferred memories when explicit/correction guidance updates the same topic.
         if not supersede_id:
             existing_items = self.repository.list_personal_memory_items(
                 resolved_owner,
@@ -507,17 +561,67 @@ class PersonalMemoryService:
                 status="active",
                 limit=200,
             )
+            norm_incoming_content = _normalize_memory_text(cleaned_content)
+            norm_incoming_title = _normalize_memory_text(cleaned_title)
+            incoming_rank = _PROVENANCE_RANK.get(provenance, 1)
             for existing in existing_items:
-                if existing.content.strip() == cleaned_content:
+                norm_existing_content = _normalize_memory_text(existing.content)
+                norm_existing_title = _normalize_memory_text(existing.title)
+                exact_match = norm_existing_content == norm_incoming_content
+                similarity = 1.0 if exact_match else _memory_jaccard(cleaned_content, existing.content)
+                same_title = bool(norm_incoming_title and norm_incoming_title == norm_existing_title)
+                containment = (
+                    (norm_existing_content in norm_incoming_content or norm_incoming_content in norm_existing_content)
+                    and min(len(norm_existing_content), len(norm_incoming_content))
+                    >= 0.6 * max(len(norm_existing_content), len(norm_incoming_content), 1)
+                )
+                if exact_match or similarity >= 0.65 or (same_title and similarity >= 0.40) or containment:
+                    existing_rank = _PROVENANCE_RANK.get(existing.provenance, 1)
+                    merged_provenance: PersonalMemoryProvenance = (
+                        provenance if incoming_rank > existing_rank else existing.provenance
+                    )
+                    max_cap = 0.95 if merged_provenance == "model_inferred" else 1.0
+                    reinforced_conf = min(max_cap, max(existing.confidence, float(confidence)) + 0.05)
+                    merged_evidence = _merge_evidence_summary(
+                        existing.evidence_summary, evidence_summary
+                    )
+                    # Upgrade content in-place if the incoming statement is strictly richer
+                    # and comes from equal or stronger provenance.
+                    if (
+                        not exact_match
+                        and incoming_rank >= existing_rank
+                        and len(cleaned_content) > len(existing.content.strip())
+                    ):
+                        self.update(
+                            existing.id,
+                            title=cleaned_title or existing.title,
+                            content=cleaned_content,
+                            evidence_summary=merged_evidence,
+                            confidence=reinforced_conf,
+                            workspace_id=source_workspace_id,
+                            session_id=source_session_id,
+                            owner_id=resolved_owner,
+                            actor=actor,
+                        )
                     return self.confirm(
                         existing.id,
-                        confidence=max(existing.confidence, confidence),
-                        evidence_summary=evidence_summary or existing.evidence_summary,
+                        confidence=reinforced_conf,
+                        evidence_summary=merged_evidence,
+                        provenance=merged_provenance,
                         workspace_id=source_workspace_id,
                         session_id=source_session_id,
                         owner_id=resolved_owner,
                         actor=actor,
                     )
+                # Conflict superseding: explicit/verified guidance or a coach correction
+                # with the same topic title replaces an older model-inferred guess.
+                if (
+                    same_title
+                    and existing.provenance == "model_inferred"
+                    and (incoming_rank >= 2 or kind == "coach_correction")
+                ):
+                    supersede_id = existing.id
+                    break
 
         item = PersonalMemoryItem(
             id=memory_id or _make_memory_id(),

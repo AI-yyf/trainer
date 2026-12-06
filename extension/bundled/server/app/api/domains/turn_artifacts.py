@@ -21,7 +21,6 @@ from ...core.workspace_snapshot_overlay import (
     live_task_thin_slice_copy,
 )
 from ...llm.prompts import infer_learner_signal as infer_message_learner_signal
-from ...llm.training_review_context import active_training_review
 from .._helpers import (
     localized_text,
     prefers_chinese,
@@ -37,7 +36,6 @@ from .guided_focus import (
     active_view_coaching_lane_override,
     active_view_owns_turn_lane,
     function_guidance_current_file_name,
-    normalize_active_view_name,
 )
 from .resources import resolve_turn_focus_hint, resource_grounding_turn_prefers_fresh_lane
 from .training import normalize_answer_mode
@@ -64,16 +62,7 @@ def build_coaching_artifacts(runtime: TrainerRuntime,
     active_view: str | None = None,
 ) -> dict[str, object]:
     artifacts: dict[str, object] = {}
-    recall = active_training_review(memory, normalize_active_view_name(active_view))
-    if recall is not None:
-        recall_rule = recall.guardrail or recall.next_self_implementation_rule
-        return {"review": artifact_payload(
-            kind="review", title=recall.title, summary=recall.summary,
-            content="\n\n".join(part for part in [recall.summary, recall_rule] if part),
-            bullets=[recall_rule], focus_area=recall.focus_area,
-            metadata={"review_artifact_id": recall.id, "evidence_scope": "self_reported_recall",
-                      "status": recall.status},
-        )}
+    _ = active_view
 
     evaluation_checks = (
         [*evaluation.static_checks, *evaluation.dynamic_checks, *evaluation.semantic_checks]

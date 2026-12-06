@@ -234,8 +234,6 @@ export function useWorkbenchSurfaceRenderers(ctx: WorkbenchCtxAfterK3) {
     trainingState,
     selectedTrainingCardCandidate,
     trainingRestoreForeground,
-    reviewArtifactForeground,
-    activeTrainingReviewArtifact,
     trainingCardType,
     activeTrainingCardId,
     selectedTrainingRouteCard,
@@ -294,7 +292,6 @@ export function useWorkbenchSurfaceRenderers(ctx: WorkbenchCtxAfterK3) {
     hasTrainingCard,
     hasRenderableTrainingCard,
     boundTrainingCardFacts,
-    resolvedReviewArtifact,
     trainingComposerTalkMode,
     trainingComposerUsesAnswerMode,
     trainingComposerPracticeInputMode,
@@ -731,7 +728,6 @@ export function useWorkbenchSurfaceRenderers(ctx: WorkbenchCtxAfterK3) {
         : pickFirstText(
           trainingState?.latestLearningBlocker,
           trainingState?.latestTrainingHandoff?.blockedBy,
-          activeTrainingReviewArtifact?.blockedReason,
           runtimeBlockedReason,
         )
       : isSettings
@@ -744,9 +740,7 @@ export function useWorkbenchSurfaceRenderers(ctx: WorkbenchCtxAfterK3) {
         ? undefined
         : pickFirstText(
           trainingState?.latestLearningVerifiedResult,
-          activeTrainingReviewArtifact?.verifiedResult,
           trainingState?.latestLearningPartialProgress,
-          activeTrainingReviewArtifact?.partialProgress,
         )
       : isSettings
         ? undefined
@@ -1601,7 +1595,7 @@ export function useWorkbenchSurfaceRenderers(ctx: WorkbenchCtxAfterK3) {
     );
   };
 
-  const trainingHintLadderForCard = !reviewArtifactForeground && hasTrainingCard && !trainingComposerReturnMode
+  const trainingHintLadderForCard = hasTrainingCard && !trainingComposerReturnMode
     ? readTrainingCardList(boundTrainingCardFacts, "hintLadder", () => trainingHintLadder) : [];
   const handleTrainingHintReveal = (level: number) => {
     setComposerHintLevels((levels) => ({ ...levels, [activityDraftKey]: level }));
@@ -1704,23 +1698,14 @@ export function useWorkbenchSurfaceRenderers(ctx: WorkbenchCtxAfterK3) {
           cardType={trainingCardType}
           trainingSubmode={effectiveTrainingSubmode}
           cardOnly={true}
-          response={resolvedReviewArtifact ? (
-            <SystemState kind="success" title={templateCopy[layout.composerLanguage].reviewRecorded}
-              detail={trainingState?.reviewArtifact?.verifiedResult ?? trainingState?.reviewArtifact?.summary}
-              action={{ label: templateCopy[layout.composerLanguage].askCoach, onClick: handleResumeTrainingInCoach }} />
-          ) : (
+          response={(
             <InlinePracticeAnswer
               language={layout.composerLanguage}
               reflectMode={trainingComposerReflectMode}
               onFocusComposer={focusComposerInput}
               prompt={trainingComposerReflectMode ? (
                 <MessageRichContent body={
-                  // P4 review artifact foreground: the review's own summary is the
-                  // recall ask — show it as the reflection prompt instead of an
-                  // empty body when no candidate reflection prompt exists.
-                  reviewArtifactForeground && trainingState?.reviewArtifact?.summary?.trim()
-                    ? trainingState.reviewArtifact.summary
-                    : readTrainingCardText(boundTrainingCardFacts, "reflectionPrompt", () => trainingReflectionPrompt) ?? ""
+                  readTrainingCardText(boundTrainingCardFacts, "reflectionPrompt", () => trainingReflectionPrompt) ?? ""
                 } language={layout.composerLanguage} />
               ) : undefined}
             />
@@ -1741,11 +1726,11 @@ export function useWorkbenchSurfaceRenderers(ctx: WorkbenchCtxAfterK3) {
           onMarkImportant={inline ? undefined : handleMarkCandidateImportant}
           onSetPriority={inline ? undefined : handleSetCandidatePriority}
           onMergeDuplicates={inline ? undefined : handleMergeCandidateDuplicates}
-          onVerifyCurrentFile={reviewArtifactForeground ? undefined : handleVerifyCurrentFileFromCard}
+          onVerifyCurrentFile={handleVerifyCurrentFileFromCard}
           // In the browser side panel the check cannot run: one way back into
           // the editor stands in for it, landing on this practice and its file.
           continueInVsCode={
-            isBrowserSidePanelSurface() && !reviewArtifactForeground
+            isBrowserSidePanelSurface()
               ? {
                   ...CONTINUE_IN_VS_CODE_COPY[layout.composerLanguage],
                   run: () => postMessage({
@@ -1769,13 +1754,12 @@ export function useWorkbenchSurfaceRenderers(ctx: WorkbenchCtxAfterK3) {
             currentStep,
             learningFamily: trainingLearningFamily,
             learningSubtype: trainingLearningSubtype,
-            whyThisCard: reviewArtifactForeground ? trainingState?.reviewArtifact?.guardrail : localizedWhyNow,
+            whyThisCard: localizedWhyNow,
             targetSkill: readTrainingCardText(boundTrainingCardFacts, "targetSkill", () => liveTrainingSkill),
-            problemStatement: reviewArtifactForeground ? trainingState?.reviewArtifact?.summary
-              : readTrainingCardText(boundTrainingCardFacts, "problemStatement", () => trainingProblemStatement),
+            problemStatement: readTrainingCardText(boundTrainingCardFacts, "problemStatement", () => trainingProblemStatement),
             suggestedWorkspaceAction: localizedSuggestedWorkspaceAction,
             scenario: localizedScenario,
-            whyNow: reviewArtifactForeground ? trainingState?.reviewArtifact?.guardrail : localizedWhyNow,
+            whyNow: localizedWhyNow,
             sourceSummary: localizedSourceSummary,
             sourceDetail:
               hasRenderableTrainingCard
@@ -1785,24 +1769,24 @@ export function useWorkbenchSurfaceRenderers(ctx: WorkbenchCtxAfterK3) {
                     liveTrainingHandoffChrome.nextHopHandoffSummary,
                   )
                 : undefined,
-            apiHints: !reviewArtifactForeground && hasTrainingCard ? readTrainingCardList(boundTrainingCardFacts, "apiHints", () => trainingApiHints) : [],
-            selfCheck: !reviewArtifactForeground && hasTrainingCard ? readTrainingCardList(boundTrainingCardFacts, "selfCheck", () => trainingSelfCheck) : [],
-            deliverable: reviewArtifactForeground ? trainingState?.reviewArtifact?.summary : hasTrainingCard ? readTrainingCardText(boundTrainingCardFacts, "deliverable", () => trainingDeliverable) : undefined,
-            deliverables: reviewArtifactForeground ? selectedTrainingCardCandidate?.learnerDeliverables ?? [] : hasTrainingCard ? readTrainingCardList(boundTrainingCardFacts, "learnerDeliverables", () => trainingDeliverables) : [],
-            validationMethod: !reviewArtifactForeground && hasTrainingCard ? readTrainingCardText(boundTrainingCardFacts, "validationMethod", () => trainingValidationMethod) : undefined,
-            verificationMethod: !reviewArtifactForeground && hasTrainingCard ? readTrainingCardText(boundTrainingCardFacts, "verificationMethod", () => trainingVerificationMethod) : undefined,
-            verifyItems: reviewArtifactForeground ? selectedTrainingCardCandidate?.verificationSteps ?? [] : hasTrainingCard ? boundTrainingCardFacts ? boundTrainingCardFacts.lists.verificationSteps ?? boundTrainingCardFacts.lists.acceptanceCriteria ?? [] : authoritativeVerifyItems : [],
-            successSignal: reviewArtifactForeground ? trainingState?.reviewArtifact?.verifiedResult : hasTrainingCard ? readTrainingCardText(boundTrainingCardFacts, "successSignal", () => trainingSuccessSignal) : undefined,
-            returnWith: reviewArtifactForeground ? trainingState?.reviewArtifact?.nextSelfImplementationRule : hasTrainingCard ? readTrainingCardText(boundTrainingCardFacts, "returnWith", () => trainingReturnWithText) : undefined,
-            nextAfterCompletion: !reviewArtifactForeground && hasTrainingCard ? readTrainingCardText(boundTrainingCardFacts, "nextAfterCompletion", () => trainingNextAfterCompletionText) : undefined,
-            fallbackAction: !reviewArtifactForeground && hasTrainingCard ? readTrainingCardText(boundTrainingCardFacts, "fallbackAction", () => trainingFallbackActionText) : undefined,
-            filesToTouch: !reviewArtifactForeground && hasTrainingCard ? readTrainingCardList(boundTrainingCardFacts, "filesToTouch", () => trainingFilesToTouch) : [],
+            apiHints: hasTrainingCard ? readTrainingCardList(boundTrainingCardFacts, "apiHints", () => trainingApiHints) : [],
+            selfCheck: hasTrainingCard ? readTrainingCardList(boundTrainingCardFacts, "selfCheck", () => trainingSelfCheck) : [],
+            deliverable: hasTrainingCard ? readTrainingCardText(boundTrainingCardFacts, "deliverable", () => trainingDeliverable) : undefined,
+            deliverables: hasTrainingCard ? readTrainingCardList(boundTrainingCardFacts, "learnerDeliverables", () => trainingDeliverables) : [],
+            validationMethod: hasTrainingCard ? readTrainingCardText(boundTrainingCardFacts, "validationMethod", () => trainingValidationMethod) : undefined,
+            verificationMethod: hasTrainingCard ? readTrainingCardText(boundTrainingCardFacts, "verificationMethod", () => trainingVerificationMethod) : undefined,
+            verifyItems: hasTrainingCard ? boundTrainingCardFacts ? boundTrainingCardFacts.lists.verificationSteps ?? boundTrainingCardFacts.lists.acceptanceCriteria ?? [] : authoritativeVerifyItems : [],
+            successSignal: hasTrainingCard ? readTrainingCardText(boundTrainingCardFacts, "successSignal", () => trainingSuccessSignal) : undefined,
+            returnWith: hasTrainingCard ? readTrainingCardText(boundTrainingCardFacts, "returnWith", () => trainingReturnWithText) : undefined,
+            nextAfterCompletion: hasTrainingCard ? readTrainingCardText(boundTrainingCardFacts, "nextAfterCompletion", () => trainingNextAfterCompletionText) : undefined,
+            fallbackAction: hasTrainingCard ? readTrainingCardText(boundTrainingCardFacts, "fallbackAction", () => trainingFallbackActionText) : undefined,
+            filesToTouch: hasTrainingCard ? readTrainingCardList(boundTrainingCardFacts, "filesToTouch", () => trainingFilesToTouch) : [],
             hintLadder: trainingHintLadderForCard,
-            commonMistakes: !reviewArtifactForeground && hasTrainingCard ? readTrainingCardList(boundTrainingCardFacts, "commonMistakes", () => trainingCommonMistakes) : [],
-            stuckRecovery: reviewArtifactForeground ? trainingState?.reviewArtifact?.guardrail : hasTrainingCard ? readTrainingCardText(boundTrainingCardFacts, "stuckRecovery", () => trainingStuckRecovery) : undefined,
-            outcome: !reviewArtifactForeground && hasTrainingCard ? trainingOutcomeCard : undefined,
+            commonMistakes: hasTrainingCard ? readTrainingCardList(boundTrainingCardFacts, "commonMistakes", () => trainingCommonMistakes) : [],
+            stuckRecovery: hasTrainingCard ? readTrainingCardText(boundTrainingCardFacts, "stuckRecovery", () => trainingStuckRecovery) : undefined,
+            outcome: hasTrainingCard ? trainingOutcomeCard : undefined,
             nextHop:
-              hasRenderableTrainingCard && !trainingRestoreForeground && !reviewArtifactForeground
+              hasRenderableTrainingCard && !trainingRestoreForeground
                 ? trainingNextHopCard
                 : undefined,
             flashPrompt: trainingFlashPrompt,
@@ -1812,15 +1796,15 @@ export function useWorkbenchSurfaceRenderers(ctx: WorkbenchCtxAfterK3) {
           }}
           handoff={{
             latestTrainingHandoffStatus:
-              reviewArtifactForeground || trainingRestoreReplacesSelectedCard
+              trainingRestoreReplacesSelectedCard
                 ? undefined
                 : trainingState?.latestTrainingHandoff?.handoffStatus,
             latestTrainingVerificationState:
-              reviewArtifactForeground || trainingRestoreReplacesSelectedCard
+              trainingRestoreReplacesSelectedCard
                 ? undefined
                 : trainingState?.latestTrainingHandoff?.verificationState,
             latestTrainingLearningPhase:
-              reviewArtifactForeground || trainingRestoreReplacesSelectedCard
+              trainingRestoreReplacesSelectedCard
                 ? selectedTrainingCardCandidate?.learningPhase
                 : (trainingState?.latestTrainingHandoff?.learningPhase ??
                   selectedTrainingCardCandidate?.learningPhase),
@@ -1830,30 +1814,25 @@ export function useWorkbenchSurfaceRenderers(ctx: WorkbenchCtxAfterK3) {
                 : undefined,
             reliabilityInFlight: trainingPersistencePending,
             latestTrainingNextHopStatus:
-              reviewArtifactForeground || trainingRestoreReplacesSelectedCard
+              trainingRestoreReplacesSelectedCard
                 ? undefined
                 : trainingState?.latestTrainingNextHop?.status,
             latestTrainingNextHopReason:
-              !reviewArtifactForeground &&
               !trainingRestoreReplacesSelectedCard &&
               trainingState?.latestTrainingNextHop?.status === "blocked"
                 ? trainingState.latestTrainingNextHop.statusReason
                 : undefined,
             latestTrainingBlockedBy:
-              reviewArtifactForeground ||
               trainingRestoreReplacesSelectedCard
                 ? undefined
                 : liveTrainingHandoffChrome.blocker ??
                   trainingState?.latestTrainingHandoff?.blockedBy,
             latestVerifiedResult:
-              reviewArtifactForeground
-                ? undefined
-                : trainingRestoreReplacesSelectedCard
+              trainingRestoreReplacesSelectedCard
                 ? undefined
                 : trainingState?.latestLearningVerifiedResult,
             latestLearningBlocker:
-              (reviewArtifactForeground ? trainingState?.reviewArtifact?.blockedReason : undefined) ??
-              (reviewArtifactForeground || trainingRestoreReplacesSelectedCard
+              trainingRestoreReplacesSelectedCard
                 ? undefined
                 : pickFirstText(
                     liveTrainingHandoffChrome.blocker,
@@ -1863,10 +1842,10 @@ export function useWorkbenchSurfaceRenderers(ctx: WorkbenchCtxAfterK3) {
                     trainingState?.latestTrainingNextHop?.status === "verification_required"
                       ? trainingState?.latestTrainingNextHop?.statusReason || trainingState?.latestTrainingNextHop?.summary
                       : undefined
-                  )),
+                  ),
             verificationNotice: trainingVerifyNotice,
             latestLearningFollowup:
-              reviewArtifactForeground || trainingRestoreReplacesSelectedCard
+              trainingRestoreReplacesSelectedCard
                 ? undefined
                 : pickFirstText(
                     liveTrainingHandoffChrome.followup,
@@ -1962,7 +1941,7 @@ export function useWorkbenchSurfaceRenderers(ctx: WorkbenchCtxAfterK3) {
           workspaceId: trainingState?.workspaceId ?? data.memory.workspace?.workspaceId ?? "",
           cardId: activeTrainingCardId,
           title: readTrainingCardText(boundTrainingCardFacts, "title", () => visibleTrainingCardTitle ?? selectedTrainingCardCandidate?.title) ?? trainingViewLabel(layout.composerLanguage),
-          status: normalizedTrainingNextHopStatus === "continued_in_chat" || resolvedReviewArtifact
+          status: normalizedTrainingNextHopStatus === "continued_in_chat"
             ? "completed" : trainingHandoffReturnRequired || trainingComposerReturnMode
               ? "return_pending" : "active",
         }

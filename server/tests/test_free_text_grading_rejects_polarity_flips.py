@@ -12,11 +12,10 @@ from pathlib import Path
 
 import pytest
 
-from app.core.model_domains.memory_and_coach import TheoryDrillQuestion
 from app.core.model_domains.resources_and_training import TrainingCardCandidateSnapshot
 from app.db.repository import TrainerRepository
 from app.memory.service import MemoryService
-from app.training.drills_and_labs import theory_answer_matches
+from app.training.drills_and_labs import free_text_answer_matches
 
 _KEY = "the cache must be invalidated after every write"
 _PROMPT = "What happens to the cache on write?"
@@ -117,11 +116,10 @@ _FLASH_CASES = [
     _THEORY_CASES,
     ids=[case[0] for case in _THEORY_CASES],
 )
-def test_theory_grading_rejects_polarity_flips(
+def test_free_text_grading_rejects_polarity_flips(
     label: str, prompt: str, key: str, answer: str, expected: bool
 ) -> None:
-    question = TheoryDrillQuestion(id="q1", prompt=prompt, answer=key)
-    assert theory_answer_matches(question, answer) is expected, label
+    assert free_text_answer_matches(prompt, key, answer) is expected, label
 
 
 @pytest.mark.parametrize(

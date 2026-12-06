@@ -135,21 +135,6 @@ def _has_usable_distillation_target(
         return True
     if runtime is None:
         return False
-    for attr in ("extract_personal_memories_from_turns", "extract_inferred_memories"):
-        if callable(getattr(runtime, attr, None)):
-            return True
-    for svc_name in ("personal_memory_service", "memory_service"):
-        svc = getattr(runtime, svc_name, None)
-        if svc is None:
-            continue
-        for method_name in (
-            "extract_from_turns",
-            "extract_inferred_memories",
-            "extract_from_compaction",
-            "record_inferred_memories_from_turns",
-        ):
-            if callable(getattr(svc, method_name, None)):
-                return True
     ws_providers = getattr(runtime, "workspace_provider_services", None)
     candidates = [getattr(runtime, "provider_service", None)]
     if isinstance(ws_providers, dict) and workspace_id:

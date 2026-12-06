@@ -658,18 +658,6 @@ export function buildTrainingLaneRequest(
       }),
     };
   }
-  if (commandId === trainerCommands.trainingTheoryDrillAnswer) {
-    return {
-      lanePath: "/training/theory-drill/answer",
-      body: omitUndefined({
-        theory_drill_id: rawPayload.theoryDrillId,
-        question_id: rawPayload.questionId,
-        learner_answer: rawPayload.learnerAnswer ?? rawPayload.answer ?? "",
-        selected_option_index: rawPayload.selectedOptionIndex,
-        assistance_level: rawPayload.assistanceLevel,
-      }),
-    };
-  }
   if (commandId === trainerCommands.trainingPracticeReturn || commandId === trainerCommands.trainingReturn) {
     return {
       lanePath: "/training/practice-return",

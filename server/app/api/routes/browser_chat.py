@@ -24,9 +24,10 @@ import json
 import logging
 import os
 import re
+from collections.abc import Callable
 from typing import Any
+from urllib.parse import urlencode
 
-import httpx
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 
@@ -126,9 +127,6 @@ _TRAINING_FIELDS: dict[str, tuple[str, ...]] = {
         "sortOrder",
         "assistance_level",
         "assistanceLevel",
-    ),
-    "/training/theory-drill/answer": (
-        "theory_drill_id", "question_id", "learner_answer", "selected_option_index", "assistance_level",
     ),
     "/training/practice-return": (
         "card_id",
@@ -348,8 +346,64 @@ def _sidecar_token(request: Request) -> str:
     return own or os.getenv("TRAINER_SIDECAR_TOKEN", "").strip()
 
 
-def _transport(request: Request) -> httpx.ASGITransport:
-    return httpx.ASGITransport(app=request.app)
+def _encode_query_params(params: dict[str, Any] | None) -> bytes:
+    if not params:
+        return b""
+    pairs: list[tuple[str, str]] = []
+    for key, value in params.items():
+        if value is None:
+            continue
+        if isinstance(value, bool):
+            pairs.append((key, "true" if value else "false"))
+        elif isinstance(value, (list, tuple)):
+            for item in value:
+                if item is None:
+                    continue
+                pairs.append(
+                    (
+                        key,
+                        "true" if item is True else "false" if item is False else str(item),
+                    )
+                )
+        else:
+            pairs.append((key, str(value)))
+    return urlencode(pairs).encode("ascii")
+
+
+def _build_inprocess_scope(
+    request: Request,
+    *,
+    method: str,
+    path: str,
+    body: bytes = b"",
+    params: dict[str, Any] | None = None,
+    accept: bytes | None = None,
+    include_content_type: bool = False,
+) -> dict[str, Any]:
+    """Construct a minimal in-process ASGI HTTP scope for direct app dispatch
+    (zero httpx.AsyncClient / ASGITransport self-proxy overhead)."""
+    headers: list[tuple[bytes, bytes]] = []
+    if include_content_type:
+        headers.append((b"content-type", b"application/json"))
+        headers.append((b"content-length", str(len(body)).encode("ascii")))
+    if accept is not None:
+        headers.append((b"accept", accept))
+    token = _sidecar_token(request)
+    if token:
+        headers.append((b"x-trainer-token", token.encode("utf-8")))
+    return {
+        "type": "http",
+        "asgi": {"version": "3.0"},
+        "http_version": "1.1",
+        "method": method.upper(),
+        "scheme": request.scope.get("scheme", "http"),
+        "path": path,
+        "raw_path": path.encode("ascii"),
+        "query_string": _encode_query_params(params),
+        "headers": headers,
+        "client": request.scope.get("client"),
+        "server": request.scope.get("server"),
+    }
 
 
 async def _read_json_object(request: Request) -> dict[str, Any]:
@@ -606,54 +660,63 @@ def build_browser_chat_router(runtime: TrainerRuntime, deps: object = None) -> A
     del deps
     router = APIRouter(prefix="/browser/chat", tags=["browser-chat"])
 
-    async def proxy_json(
+    async def dispatch_json(
         request: Request,
         *,
         method: str,
         path: str,
-        workspace_id: str,
         payload: dict[str, Any] | None = None,
         params: dict[str, Any] | None = None,
     ) -> JSONResponse:
-        del workspace_id
-        headers: dict[str, str] = {}
-        token = _sidecar_token(request)
-        if token:
-            headers["x-trainer-token"] = token
-        async with httpx.AsyncClient(
-            transport=_transport(request),
-            base_url="http://trainer-browser-chat",
-        ) as client:
-            response = await client.request(
-                method,
-                path,
-                json=payload,
-                params=params,
-                headers=headers,
-            )
+        raw_body = json.dumps(payload).encode("utf-8") if payload is not None else b""
+        scope = _build_inprocess_scope(
+            request,
+            method=method,
+            path=path,
+            body=raw_body,
+            params=params,
+            include_content_type=payload is not None,
+        )
+        status_code = 500
+        chunks: list[bytes] = []
+        body_sent = False
+
+        async def receive() -> dict[str, Any]:
+            nonlocal body_sent
+            if not body_sent:
+                body_sent = True
+                return {"type": "http.request", "body": raw_body, "more_body": False}
+            return {"type": "http.disconnect"}
+
+        async def send(message: dict[str, Any]) -> None:
+            nonlocal status_code
+            msg_type = message.get("type")
+            if msg_type == "http.response.start":
+                status_code = int(message.get("status", 200))
+            elif msg_type == "http.response.body":
+                chunk = message.get("body") or b""
+                if chunk:
+                    chunks.append(bytes(chunk))
+
+        await request.app(scope, receive, send)
+        raw_response = b"".join(chunks)
         try:
-            body = response.json()
-        except ValueError as exc:
+            body = json.loads(raw_response.decode("utf-8"))
+        except (ValueError, UnicodeDecodeError) as exc:
             raise HTTPException(
                 status_code=502,
                 detail={"code": "browser_chat_bad_upstream", "message": str(exc)},
             ) from exc
-        return JSONResponse(body, status_code=response.status_code)
+        return JSONResponse(body, status_code=status_code)
 
-    async def proxy_with_provider(
+    async def dispatch_with_provider(
         request: Request,
         *,
         path: str,
         workspace_id: str,
         payload: dict[str, Any],
     ) -> JSONResponse:
-        upstream = await proxy_json(
-            request,
-            method="POST",
-            path=path,
-            workspace_id=workspace_id,
-            payload=payload,
-        )
+        upstream = await dispatch_json(request, method="POST", path=path, payload=payload)
         if upstream.status_code == 200:
             try:
                 data = json.loads(bytes(upstream.body).decode("utf-8"))
@@ -663,6 +726,26 @@ def build_browser_chat_router(runtime: TrainerRuntime, deps: object = None) -> A
             except ValueError:
                 pass
         return upstream
+
+    def add_routes(
+        browser_path: str,
+        handler: Callable[..., Any],
+        methods: list[str],
+        name: str,
+    ) -> None:
+        if len(methods) == 1:
+            router.add_api_route(browser_path, handler, methods=methods, name=name)
+            return
+        # A single multi-method route emits the same operation id once per method,
+        # which collides in the OpenAPI schema; register one route per method.
+        for method in methods:
+            router.add_api_route(
+                browser_path,
+                handler,
+                methods=[method],
+                name=name,
+                operation_id=f"{name}_{method.lower()}",
+            )
 
     def prepare_message_payload(workspace_id: str, body: dict[str, Any], *, stream: bool) -> dict[str, Any]:
         payload = _normalize_message_payload(
@@ -691,13 +774,7 @@ def build_browser_chat_router(runtime: TrainerRuntime, deps: object = None) -> A
         async def handler(request: Request) -> JSONResponse:
             credential = _require_browser_credential(runtime, request)
             params = {"workspace_id": credential.workspace_id} if pass_workspace_param else None
-            return await proxy_json(
-                request,
-                method="GET",
-                path=upstream_path,
-                workspace_id=credential.workspace_id,
-                params=params,
-            )
+            return await dispatch_json(request, method="GET", path=upstream_path, params=params)
 
         router.add_api_route(browser_path, handler, methods=["GET"], name=name)
 
@@ -714,27 +791,9 @@ def build_browser_chat_router(runtime: TrainerRuntime, deps: object = None) -> A
             body = await _read_json_object(request)
             payload = _browser_payload(credential.workspace_id, body, allowed)
             upstream_method = "POST" if upstream_path == "/memory/global" else request.method.upper()
-            return await proxy_json(
-                request,
-                method=upstream_method,
-                path=upstream_path,
-                workspace_id=credential.workspace_id,
-                payload=payload,
-            )
+            return await dispatch_json(request, method=upstream_method, path=upstream_path, payload=payload)
 
-        if len(methods) == 1:
-            router.add_api_route(browser_path, handler, methods=methods, name=name)
-            return
-        # A single multi-method route emits the same operation id once per method,
-        # which collides in the OpenAPI schema; register one route per method.
-        for method in methods:
-            router.add_api_route(
-                browser_path,
-                handler,
-                methods=[method],
-                name=name,
-                operation_id=f"{name}_{method.lower()}",
-            )
+        add_routes(browser_path, handler, methods, name)
 
     @router.get("/bootstrap")
     async def browser_chat_bootstrap(
@@ -748,7 +807,7 @@ def build_browser_chat_router(runtime: TrainerRuntime, deps: object = None) -> A
         }
         if session_id:
             payload["session_id"] = session_id
-        return await proxy_with_provider(
+        return await dispatch_with_provider(
             request,
             path="/session/start",
             workspace_id=credential.workspace_id,
@@ -761,7 +820,7 @@ def build_browser_chat_router(runtime: TrainerRuntime, deps: object = None) -> A
         credential = _require_browser_credential(runtime, request)
         body = await _read_json_object(request)
         payload = _browser_payload(credential.workspace_id, body, _SESSION_FORK_FIELDS)
-        return await proxy_with_provider(
+        return await dispatch_with_provider(
             request,
             path="/session/fork",
             workspace_id=credential.workspace_id,
@@ -771,7 +830,7 @@ def build_browser_chat_router(runtime: TrainerRuntime, deps: object = None) -> A
     @router.post("/session/new")
     async def browser_chat_new_session(request: Request) -> JSONResponse:
         credential = _require_browser_credential(runtime, request)
-        return await proxy_with_provider(
+        return await dispatch_with_provider(
             request,
             path="/session/start",
             workspace_id=credential.workspace_id,
@@ -790,13 +849,7 @@ def build_browser_chat_router(runtime: TrainerRuntime, deps: object = None) -> A
         safe_id = _safe_opaque_path_id(session_id, "session_id")
         body = await _read_json_object(request)
         payload = _browser_payload(credential.workspace_id, body, ("title", "summary"))
-        return await proxy_json(
-            request,
-            method="PATCH",
-            path=f"/session/{safe_id}",
-            workspace_id=credential.workspace_id,
-            payload=payload,
-        )
+        return await dispatch_json(request, method="PATCH", path=f"/session/{safe_id}", payload=payload)
 
     @router.delete("/session/{session_id}")
     async def browser_chat_delete_session(
@@ -811,13 +864,7 @@ def build_browser_chat_router(runtime: TrainerRuntime, deps: object = None) -> A
             params["active_session_id"] = _safe_opaque_path_id(
                 active_session_id, "active_session_id"
             )
-        return await proxy_json(
-            request,
-            method="DELETE",
-            path=f"/session/{safe_id}",
-            workspace_id=credential.workspace_id,
-            params=params,
-        )
+        return await dispatch_json(request, method="DELETE", path=f"/session/{safe_id}", params=params)
 
     @router.post("/resource/upload")
     async def browser_chat_resource_upload(request: Request) -> JSONResponse:
@@ -856,23 +903,16 @@ def build_browser_chat_router(runtime: TrainerRuntime, deps: object = None) -> A
             "content_encoding": "utf-8",
             "tags": tags,
         }
-        uploaded = await proxy_json(
-            request,
-            method="POST",
-            path="/resource/upload",
-            workspace_id=credential.workspace_id,
-            payload=upload_payload,
-        )
+        uploaded = await dispatch_json(request, method="POST", path="/resource/upload", payload=upload_payload)
         if uploaded.status_code == 200:
             try:
                 record = json.loads(bytes(uploaded.body).decode("utf-8"))
                 resource_id = str(record.get("id") or "").strip() if isinstance(record, dict) else ""
                 if resource_id:
-                    indexed = await proxy_json(
+                    indexed = await dispatch_json(
                         request,
                         method="POST",
                         path="/resource/index",
-                        workspace_id=credential.workspace_id,
                         payload={
                             "workspace_id": credential.workspace_id,
                             **({"session_id": session_id} if session_id else {}),
@@ -912,11 +952,10 @@ def build_browser_chat_router(runtime: TrainerRuntime, deps: object = None) -> A
             **({"contextId": resolved_ctx} if resolved_ctx else {}),
             **({"responseLanguage": language} if _LANGUAGE_TAG_RE.match(language) else {}),
         }
-        return await proxy_json(
+        return await dispatch_json(
             request,
             method="POST",
             path="/resource/research-brief/draft",
-            workspace_id=credential.workspace_id,
             payload=draft_payload,
         )
 
@@ -1115,20 +1154,13 @@ def build_browser_chat_router(runtime: TrainerRuntime, deps: object = None) -> A
         )
 
     @router.get("/history")
-    async def browser_chat_history(
-        request: Request,
-        session_id: str,
-    ) -> JSONResponse:
+    async def browser_chat_history(request: Request, session_id: str) -> JSONResponse:
         credential = _require_browser_credential(runtime, request)
-        return await proxy_json(
+        return await dispatch_json(
             request,
             method="GET",
             path="/session/history",
-            workspace_id=credential.workspace_id,
-            params={
-                "workspace_id": credential.workspace_id,
-                "session_id": session_id,
-            },
+            params={"workspace_id": credential.workspace_id, "session_id": session_id},
         )
 
     @router.post("/message")
@@ -1136,13 +1168,7 @@ def build_browser_chat_router(runtime: TrainerRuntime, deps: object = None) -> A
         credential = _require_browser_credential(runtime, request)
         body = await _read_json_object(request)
         payload = prepare_message_payload(credential.workspace_id, body, stream=False)
-        return await proxy_json(
-            request,
-            method="POST",
-            path="/session/message",
-            workspace_id=credential.workspace_id,
-            payload=payload,
-        )
+        return await dispatch_json(request, method="POST", path="/session/message", payload=payload)
 
     @router.post("/message/stream")
     async def browser_chat_message_stream(request: Request) -> Any:
@@ -1151,28 +1177,14 @@ def build_browser_chat_router(runtime: TrainerRuntime, deps: object = None) -> A
         payload = prepare_message_payload(credential.workspace_id, body, stream=True)
 
         raw_body = json.dumps(payload).encode("utf-8")
-        asgi_headers: list[tuple[bytes, bytes]] = [
-            (b"content-type", b"application/json"),
-            (b"accept", b"text/event-stream"),
-            (b"content-length", str(len(raw_body)).encode("ascii")),
-        ]
-        token = _sidecar_token(request)
-        if token:
-            asgi_headers.append((b"x-trainer-token", token.encode("utf-8")))
-
-        scope: dict[str, Any] = {
-            "type": "http",
-            "asgi": {"version": "3.0"},
-            "http_version": "1.1",
-            "method": "POST",
-            "scheme": request.scope.get("scheme", "http"),
-            "path": "/session/message/stream",
-            "raw_path": b"/session/message/stream",
-            "query_string": b"",
-            "headers": asgi_headers,
-            "client": request.scope.get("client"),
-            "server": request.scope.get("server"),
-        }
+        scope = _build_inprocess_scope(
+            request,
+            method="POST",
+            path="/session/message/stream",
+            body=raw_body,
+            accept=b"text/event-stream",
+            include_content_type=True,
+        )
 
         queue: asyncio.Queue[dict[str, Any] | Exception | None] = asyncio.Queue()
         disconnect_event = asyncio.Event()
@@ -1286,41 +1298,23 @@ def build_browser_chat_router(runtime: TrainerRuntime, deps: object = None) -> A
             safe_id = _safe_opaque_path_id(memory_id, "memory_id")
             body = await _read_json_object(request)
             payload = _browser_payload(credential.workspace_id, body, allowed)
-            return await proxy_json(
+            return await dispatch_json(
                 request,
                 method=request.method.upper(),
                 path=f"/user/memory/{safe_id}{suffix}",
-                workspace_id=credential.workspace_id,
                 payload=payload,
             )
 
-        if len(methods) == 1:
-            router.add_api_route(browser_path, handler, methods=methods, name=name)
-            return
-        # A single multi-method route emits the same operation id once per method,
-        # which collides in the OpenAPI schema; register one route per method.
-        for method in methods:
-            router.add_api_route(
-                browser_path,
-                handler,
-                methods=[method],
-                name=name,
-                operation_id=f"{name}_{method.lower()}",
-            )
+        add_routes(browser_path, handler, methods, name)
 
     @router.delete("/user/skills/{skill_id}")
     async def browser_chat_delete_user_skill(request: Request, skill_id: str) -> JSONResponse:
         credential = _require_browser_credential(runtime, request)
-        safe_skill_id = _safe_opaque_path_id(
-            skill_id,
-            "skill_id",
-            pattern=_SAFE_SKILL_ID_RE,
-        )
-        return await proxy_json(
+        safe_skill_id = _safe_opaque_path_id(skill_id, "skill_id", pattern=_SAFE_SKILL_ID_RE)
+        return await dispatch_json(
             request,
             method="DELETE",
             path=f"/user/skills/{safe_skill_id}",
-            workspace_id=credential.workspace_id,
             params={"workspace_id": credential.workspace_id},
         )
 
@@ -1340,17 +1334,13 @@ def build_browser_chat_router(runtime: TrainerRuntime, deps: object = None) -> A
             "workspace_id": credential.workspace_id,
             "include_inactive": include_inactive,
             "limit": limit,
+            **{
+                k: v
+                for k, v in (("q", q), ("query", query), ("kind", kind), ("scope", scope), ("status", status))
+                if v is not None
+            },
         }
-        for key, value in (("q", q), ("query", query), ("kind", kind), ("scope", scope), ("status", status)):
-            if value is not None:
-                params[key] = value
-        return await proxy_json(
-            request,
-            method="GET",
-            path="/user/memory",
-            workspace_id=credential.workspace_id,
-            params=params,
-        )
+        return await dispatch_json(request, method="GET", path="/user/memory", params=params)
 
     @router.post("/user/memory")
     async def browser_chat_create_user_memory(request: Request) -> JSONResponse:
@@ -1359,13 +1349,7 @@ def build_browser_chat_router(runtime: TrainerRuntime, deps: object = None) -> A
         payload = _browser_payload(credential.workspace_id, body, _USER_MEMORY_CREATE_FIELDS)
         if not payload.get("source_workspace_id") and not payload.get("sourceWorkspaceId"):
             payload["sourceWorkspaceId"] = credential.workspace_id
-        return await proxy_json(
-            request,
-            method="POST",
-            path="/user/memory",
-            workspace_id=credential.workspace_id,
-            payload=payload,
-        )
+        return await dispatch_json(request, method="POST", path="/user/memory", payload=payload)
 
     for b_path, b_methods, suffix, allowed, b_name in (
         ("/user/memory/{memory_id}", ["PATCH", "PUT"], "", _USER_MEMORY_UPDATE_FIELDS, "browser_chat_update_user_memory"),
@@ -1382,11 +1366,10 @@ def build_browser_chat_router(runtime: TrainerRuntime, deps: object = None) -> A
     ) -> JSONResponse:
         credential = _require_browser_credential(runtime, request)
         safe_id = _safe_opaque_path_id(memory_id, "memory_id")
-        return await proxy_json(
+        return await dispatch_json(
             request,
             method="DELETE",
             path=f"/user/memory/{safe_id}",
-            workspace_id=credential.workspace_id,
             params={"reason": reason, "workspace_id": credential.workspace_id},
         )
 
@@ -1396,15 +1379,11 @@ def build_browser_chat_router(runtime: TrainerRuntime, deps: object = None) -> A
         include_content: bool = True,
     ) -> JSONResponse:
         credential = _require_browser_credential(runtime, request)
-        return await proxy_json(
+        return await dispatch_json(
             request,
             method="GET",
             path="/user/identity-files",
-            workspace_id=credential.workspace_id,
-            params={
-                "workspace_id": credential.workspace_id,
-                "include_content": include_content,
-            },
+            params={"workspace_id": credential.workspace_id, "include_content": include_content},
         )
 
     @router.get("/user/capability")
@@ -1413,17 +1392,9 @@ def build_browser_chat_router(runtime: TrainerRuntime, deps: object = None) -> A
         domain: str | None = None,
         limit: int = 50,
     ) -> JSONResponse:
-        credential = _require_browser_credential(runtime, request)
-        params: dict[str, Any] = {"limit": limit}
-        if domain is not None:
-            params["domain"] = domain
-        return await proxy_json(
-            request,
-            method="GET",
-            path="/user/capability",
-            workspace_id=credential.workspace_id,
-            params=params,
-        )
+        _require_browser_credential(runtime, request)
+        params: dict[str, Any] = {"limit": limit, **({"domain": domain} if domain is not None else {})}
+        return await dispatch_json(request, method="GET", path="/user/capability", params=params)
 
     @router.get("/cookies/status")
     async def browser_chat_cookies_status(request: Request) -> JSONResponse:
@@ -1521,25 +1492,13 @@ def build_browser_chat_router(runtime: TrainerRuntime, deps: object = None) -> A
         )
 
     @router.get("/snapshot")
-    async def browser_chat_snapshot(
-        request: Request,
-        session_id: str = "",
-    ) -> JSONResponse:
+    async def browser_chat_snapshot(request: Request, session_id: str = "") -> JSONResponse:
         """Read-only snapshot lookup for exporting an inactive session without switching active state."""
         credential = _require_browser_credential(runtime, request)
-        params: dict[str, Any] = {
-            "workspace_id": credential.workspace_id,
-            "fields": "full",
-        }
+        params: dict[str, Any] = {"workspace_id": credential.workspace_id, "fields": "full"}
         if session_id.strip():
             params["session_id"] = _safe_opaque_path_id(session_id, "session_id")
-        return await proxy_json(
-            request,
-            method="GET",
-            path="/snapshot",
-            workspace_id=credential.workspace_id,
-            params=params,
-        )
+        return await dispatch_json(request, method="GET", path="/snapshot", params=params)
 
     @router.get("/insights/local-usage")
     async def browser_chat_local_usage(
@@ -1547,12 +1506,11 @@ def build_browser_chat_router(runtime: TrainerRuntime, deps: object = None) -> A
         window_days: int = Query(default=30, ge=1, le=365),
     ) -> JSONResponse:
         """Read-only local usage insights for the paired Side Panel."""
-        credential = _require_browser_credential(runtime, request)
-        return await proxy_json(
+        _require_browser_credential(runtime, request)
+        return await dispatch_json(
             request,
             method="GET",
             path="/insights/local-usage",
-            workspace_id=credential.workspace_id,
             params={"window_days": window_days},
         )
 
@@ -1592,16 +1550,8 @@ def build_browser_chat_router(runtime: TrainerRuntime, deps: object = None) -> A
         credential = _require_browser_credential(runtime, request)
         body = await _read_json_object(request)
         url = str(body.get("url") or "").strip()[:2048]
-        payload: dict[str, Any] = {"workspace_id": credential.workspace_id}
-        if url:
-            payload["url"] = url
-        return await proxy_json(
-            request,
-            method="POST",
-            path="/browser/profile/open",
-            workspace_id=credential.workspace_id,
-            payload=payload,
-        )
+        payload: dict[str, Any] = {"workspace_id": credential.workspace_id, **({"url": url} if url else {})}
+        return await dispatch_json(request, method="POST", path="/browser/profile/open", payload=payload)
 
     return router
 

@@ -1,4 +1,4 @@
-import type { AffectState, BootstrapData, CapabilityFlags, CoachAnswerMode, CoachDefaults, CoachingAdaptationProfile, CoachingState, CoachMemoryScope, CoachTurnSummary, ComposerLanguage, ConversationArtifact, ConversationMessage, EvaluationCheck, EvaluationReport, EvidenceItem, FirstLookSummary, GlobalPlan, GlobalPlanProjectLink, GlobalUserProfile, GoalActivity, GoalSession, ImplementationGuide, LatestTokenUsage, LearnerState, LearningPlan, LiveContext, ManagedDataFolder, MemorySnapshot, NextStepHint, PersonalMemoryItem, PersonalMemoryKind, PersonalMemoryProvenance, PersonalMemorySearchHit, PersonalMemoryStatus, PlanRuntimeStatus, PlanStage, PrincipleNote, ProjectAdaptationGuide, ProjectIdea, ProjectProfileOverride, ProjectSourceSuggestion, ProviderCapabilityEvidence, ProviderCapabilityVerificationState, ProviderConfig, ProviderConfigView, ProviderCredentialMode, ProviderLastTestResult, ProviderModelTokenLimit, ProviderProtocol, ProviderRequestDefaults, ProviderSummary, ProviderTaskBinding, RelationshipMaturityTier, RemoteWorkspaceType, ResearchCitationPin, ResourceCaptureReceipt, ResourceDetailRecord, ResourceRecord, ResourceSearchMode, ResourceTrainingHandoffResult, ResourceVersionCheckResult, ReviewCadence, ReviewQueueItem, ReviewReminderMode, SandboxPreview, SandboxState, StageMaterialItem, SubPlan, SuggestedAction, TaskSpec, TeachingDecision, TeachingStyle, TheoryDrillQuestion, ToneDecision, TopicThreadState, TrainerCustomSkill, TrainerProjectListEntry, TrainerProjectsList, TrainerStreamingState, TrainerWorkspaceAdmission, TrainerWorkspaceReconciliation, TrainingCardType, TrainingLearningFamily, TurnMemoryUpdate, UserIdentityFileInfo, UserIdentityFilesSnapshot, UserProfile, UserRelationshipMaturity, WorkingSetMode, WorkspaceAuthority, WorkspaceMemoryToggles, WorkspaceUnderstandingSnapshot } from '../../../shared/src/models';
+import type { AffectState, BootstrapData, CapabilityFlags, CoachAnswerMode, CoachDefaults, CoachingAdaptationProfile, CoachingState, CoachMemoryScope, CoachTurnSummary, ComposerLanguage, ConversationArtifact, ConversationMessage, EvaluationCheck, EvaluationReport, EvidenceItem, FirstLookSummary, GlobalPlan, GlobalPlanProjectLink, GlobalUserProfile, GoalActivity, GoalSession, ImplementationGuide, LatestTokenUsage, LearnerState, LearningPlan, LiveContext, ManagedDataFolder, MemorySnapshot, NextStepHint, PersonalMemoryItem, PersonalMemoryKind, PersonalMemoryProvenance, PersonalMemorySearchHit, PersonalMemoryStatus, PlanRuntimeStatus, PlanStage, PrincipleNote, ProjectAdaptationGuide, ProjectIdea, ProjectProfileOverride, ProjectSourceSuggestion, ProviderCapabilityEvidence, ProviderCapabilityVerificationState, ProviderConfig, ProviderConfigView, ProviderCredentialMode, ProviderLastTestResult, ProviderModelTokenLimit, ProviderProtocol, ProviderRequestDefaults, ProviderSummary, ProviderTaskBinding, RelationshipMaturityTier, RemoteWorkspaceType, ResearchCitationPin, ResourceCaptureReceipt, ResourceDetailRecord, ResourceRecord, ResourceSearchMode, ResourceTrainingHandoffResult, ResourceVersionCheckResult, ReviewCadence, ReviewQueueItem, ReviewReminderMode, SandboxPreview, SandboxState, StageMaterialItem, SubPlan, SuggestedAction, TaskSpec, TeachingDecision, TeachingStyle, ToneDecision, TopicThreadState, TrainerCustomSkill, TrainerProjectListEntry, TrainerProjectsList, TrainerStreamingState, TrainerWorkspaceAdmission, TrainerWorkspaceReconciliation, TrainingCardType, TrainingLearningFamily, TurnMemoryUpdate, UserIdentityFileInfo, UserIdentityFilesSnapshot, UserProfile, UserRelationshipMaturity, WorkingSetMode, WorkspaceAuthority, WorkspaceMemoryToggles, WorkspaceUnderstandingSnapshot } from '../../../shared/src/models';
 import type {
   TrainerOperationCode,
   TrainerResourceOperationKind,
@@ -13,7 +13,7 @@ import type {
 } from '../../../shared/src/webviewSync';
 import type { CompanionInstallState } from '../../../shared/src/companionInstallState';
 
-export type { AffectState, BootstrapData, CapabilityFlags, CoachDefaults, CoachingAdaptationProfile, CoachingState, CoachMemoryScope, CoachTurnSummary, ComposerLanguage, EvaluationCheck, EvaluationReport, EvidenceItem, FirstLookSummary, GlobalPlan, GlobalPlanProjectLink, GlobalUserProfile, GoalActivity, GoalSession, ImplementationGuide, LatestTokenUsage, LearnerState, LearningPlan, MemorySnapshot, PersonalMemoryItem, PersonalMemoryKind, PersonalMemoryProvenance, PersonalMemorySearchHit, PersonalMemoryStatus, PlanStage, PrincipleNote, ProjectAdaptationGuide, ProjectIdea, ProjectProfileOverride, ProjectSourceSuggestion, ProviderCapabilityEvidence, ProviderCapabilityVerificationState, ProviderConfig, ProviderConfigView, ProviderCredentialMode, ProviderLastTestResult, ProviderModelTokenLimit, ProviderProtocol, ProviderRequestDefaults, ProviderSummary, ProviderTaskBinding, RelationshipMaturityTier, ResourceRecord, ResourceTrainingHandoffResult, ResourceVersionCheckResult, ReviewCadence, ReviewQueueItem, ReviewReminderMode, SandboxPreview, SandboxState, StageMaterialItem, SubPlan, SuggestedAction, TaskSpec, TeachingDecision, TheoryDrillQuestion, ToneDecision, TopicThreadState, TrainingCardType, TrainingLearningFamily, TurnMemoryUpdate, UserIdentityFileInfo, UserIdentityFilesSnapshot, UserProfile, UserRelationshipMaturity, WorkingSetMode, WorkspaceAuthority, WorkspaceMemoryToggles, WorkspaceUnderstandingSnapshot };
+export type { AffectState, BootstrapData, CapabilityFlags, CoachDefaults, CoachingAdaptationProfile, CoachingState, CoachMemoryScope, CoachTurnSummary, ComposerLanguage, EvaluationCheck, EvaluationReport, EvidenceItem, FirstLookSummary, GlobalPlan, GlobalPlanProjectLink, GlobalUserProfile, GoalActivity, GoalSession, ImplementationGuide, LatestTokenUsage, LearnerState, LearningPlan, MemorySnapshot, PersonalMemoryItem, PersonalMemoryKind, PersonalMemoryProvenance, PersonalMemorySearchHit, PersonalMemoryStatus, PlanStage, PrincipleNote, ProjectAdaptationGuide, ProjectIdea, ProjectProfileOverride, ProjectSourceSuggestion, ProviderCapabilityEvidence, ProviderCapabilityVerificationState, ProviderConfig, ProviderConfigView, ProviderCredentialMode, ProviderLastTestResult, ProviderModelTokenLimit, ProviderProtocol, ProviderRequestDefaults, ProviderSummary, ProviderTaskBinding, RelationshipMaturityTier, ResourceRecord, ResourceTrainingHandoffResult, ResourceVersionCheckResult, ReviewCadence, ReviewQueueItem, ReviewReminderMode, SandboxPreview, SandboxState, StageMaterialItem, SubPlan, SuggestedAction, TaskSpec, TeachingDecision, ToneDecision, TopicThreadState, TrainingCardType, TrainingLearningFamily, TurnMemoryUpdate, UserIdentityFileInfo, UserIdentityFilesSnapshot, UserProfile, UserRelationshipMaturity, WorkingSetMode, WorkspaceAuthority, WorkspaceMemoryToggles, WorkspaceUnderstandingSnapshot };
 
 // Legacy host `*View` aliases preserved for internal extension callers & existing tests.
 export type LiveContextView = LiveContext;
@@ -397,11 +397,8 @@ interface RestoreViewPayload {
   activeView?: string;
   focusProviderApiKey?: boolean;
   trainingSubmode?: string;
-  trainingRestoreTarget?: 'theory_drill' | 'scenario_lab' | 'review_artifact' | 'next_hop';
+  trainingRestoreTarget?: 'next_hop';
   trainingCardId?: string;
-  theoryDrillId?: string;
-  scenarioLabId?: string;
-  reviewArtifactId?: string;
   latestTrainingNextHop?: Record<string, unknown>;
   resourceSurface?: string;
   resourceId?: string;
@@ -430,19 +427,6 @@ interface DebugVisibleTrainingFacts {
   latestReviewQueueAttemptKind?: string;
   latestReviewQueueAuthoritySource?: string;
   latestReviewQueueCurrentSubmode?: string;
-  theoryDrillVisible?: boolean;
-  theoryDrillId?: string;
-  theoryDrillTitle?: string;
-  theoryDrillStatus?: string;
-  theoryQuestionPrompt?: string;
-  scenarioLabVisible?: boolean;
-  scenarioLabId?: string;
-  scenarioLabTitle?: string;
-  scenarioLabStatus?: string;
-  scenarioLabScenario?: string;
-  reviewArtifactVisible?: boolean;
-  reviewArtifactId?: string;
-  reviewArtifactStatus?: string;
   nextHopVisible?: boolean;
   nextHopTitle?: string;
   nextHopStatus?: string;
@@ -450,7 +434,6 @@ interface DebugVisibleTrainingFacts {
   nextHopCandidateType?: string;
   nextHopTargetKind?: string;
   nextHopTargetId?: string;
-  nextHopReviewArtifactId?: string;
   nextHopPlanEvidenceId?: string;
   singleCardImmersive?: boolean;
   routeStripCollapsedByDefault?: boolean;

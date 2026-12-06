@@ -17,21 +17,14 @@ if TYPE_CHECKING:
     from ..core.models import (
         ActiveCardSelectionResult,
         CardStatusTransitionResponse,
-        DependencySkillMapHistoryEntry,
         EvidenceAdoptResponse,
         EvidenceItem,
         EvidenceQueueSnapshot,
         FlashcardAttempt,
         FlashDeckSnapshot,
         LearningPlan,
-        ReviewArtifactHistoryEntry,
-        ReviewArtifactSnapshot,
         ReviewQueueAction,
         ReviewQueueItem,
-        ScenarioLab,
-        ScenarioLabHistoryEntry,
-        TheoryDrillHistoryEntry,
-        TheoryDrillSnapshot,
         WorkspaceUnderstandingSnapshot,
     )
     from ..pedagogy.material_recommendation import MaterialRoutingDecision
@@ -50,7 +43,6 @@ from ..core.event_ledger import EventLedgerService
 from ..core.identity import IdentityService
 from ..core.models import (
     CoachDefaults,
-    DependencySkillMapSnapshot,
     GlobalMemory,
     GlobalUserProfile,
     GlobalUserProfileUpdateRequest,
@@ -1351,42 +1343,6 @@ class MemoryService:
             sort_order=sort_order,
         )
 
-    def build_scenario_lab(self, workspace_id: str) -> ScenarioLab | None:
-        return self._drills.build_scenario_lab(workspace_id)
-
-    def apply_scenario_lab_action(
-        self,
-        workspace_id: str,
-        scenario_lab_id: str,
-        action: str,
-        note: str = "",
-        review_outcome: str = "",
-        *,
-        verified_by_evaluator: bool = False,
-        verification_source: str = "",
-    ) -> tuple[ScenarioLab | None, list[ScenarioLabHistoryEntry]]:
-        return self._drills.apply_scenario_lab_action(
-            workspace_id,
-            scenario_lab_id,
-            action,
-            note,
-            review_outcome,
-            verified_by_evaluator=verified_by_evaluator,
-            verification_source=verification_source,
-        )
-
-    def restore_scenario_lab_history(
-        self,
-        workspace_id: str,
-        scenario_lab_id: str,
-        history_entry_id: str,
-        history_version: int,
-        note: str = "",
-    ) -> tuple[ScenarioLab | None, list[ScenarioLabHistoryEntry]]:
-        return self._drills.restore_scenario_lab_history(
-            workspace_id, scenario_lab_id, history_entry_id, history_version, note,
-        )
-
     def apply_review_queue_action(
         self,
         workspace_id: str,
@@ -1408,100 +1364,6 @@ class MemoryService:
             task_hint=task_hint,
             note=note,
             batch_limit=batch_limit,
-        )
-
-    def apply_review_artifact_action(
-        self,
-        workspace_id: str,
-        review_artifact_id: str,
-        action: str,
-        note: str = "",
-        edit_patch: dict[str, Any] | None = None,
-    ) -> tuple[ReviewArtifactSnapshot | None, list[ReviewArtifactHistoryEntry]]:
-        return self._drills.apply_review_artifact_action(
-            workspace_id, review_artifact_id, action, note, edit_patch,
-        )
-
-    def restore_review_artifact_history(
-        self,
-        workspace_id: str,
-        review_artifact_id: str,
-        history_entry_id: str,
-        history_version: int,
-        note: str = "",
-    ) -> tuple[ReviewArtifactSnapshot | None, list[ReviewArtifactHistoryEntry]]:
-        return self._drills.restore_review_artifact_history(
-            workspace_id, review_artifact_id, history_entry_id, history_version, note,
-        )
-
-    def apply_theory_drill_action(
-        self,
-        workspace_id: str,
-        theory_drill_id: str,
-        action: str,
-        note: str = "",
-    ) -> tuple[TheoryDrillSnapshot | None, list[TheoryDrillHistoryEntry]]:
-        return self._drills.apply_theory_drill_action(workspace_id, theory_drill_id, action, note)
-
-    def restore_theory_drill_history(
-        self,
-        workspace_id: str,
-        theory_drill_id: str,
-        history_entry_id: str,
-        history_version: int,
-        note: str = "",
-    ) -> tuple[TheoryDrillSnapshot | None, list[TheoryDrillHistoryEntry]]:
-        return self._drills.restore_theory_drill_history(
-            workspace_id, theory_drill_id, history_entry_id, history_version, note,
-        )
-
-    def apply_dependency_skill_map_action(
-        self,
-        workspace_id: str,
-        *,
-        dependency_key: str,
-        action: str,
-        note: str = "",
-        focus_item_key: str = "",
-        related_api: str = "",
-        scenario: str = "",
-        verified_result: str = "",
-        transfer_source_workspace_id: str = "",
-        transfer_target_workspace_id: str = "",
-        transfer_source_context: str = "",
-        transfer_target_context: str = "",
-        transfer_evidence_summary: str = "",
-        verified_by_evaluator: bool = False,
-        verification_source: str = "",
-    ) -> tuple[list[DependencySkillMapSnapshot], list[DependencySkillMapHistoryEntry], ScenarioLab | None]:
-        return self._drills.apply_dependency_skill_map_action(
-            workspace_id,
-            dependency_key=dependency_key,
-            action=action,
-            note=note,
-            focus_item_key=focus_item_key,
-            related_api=related_api,
-            scenario=scenario,
-            verified_result=verified_result,
-            transfer_source_workspace_id=transfer_source_workspace_id,
-            transfer_target_workspace_id=transfer_target_workspace_id,
-            transfer_source_context=transfer_source_context,
-            transfer_target_context=transfer_target_context,
-            transfer_evidence_summary=transfer_evidence_summary,
-            verified_by_evaluator=verified_by_evaluator,
-            verification_source=verification_source,
-        )
-
-    def restore_dependency_skill_map_history(
-        self,
-        workspace_id: str,
-        *,
-        dependency_key: str,
-        history_entry_id: str,
-        note: str = "",
-    ) -> tuple[list[DependencySkillMapSnapshot], list[DependencySkillMapHistoryEntry]]:
-        return self._drills.restore_dependency_skill_map_history(
-            workspace_id, dependency_key=dependency_key, history_entry_id=history_entry_id, note=note,
         )
 
     def record_training_handoff_reflection(self, **kwargs: Any) -> dict[str, Any]:

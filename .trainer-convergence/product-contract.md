@@ -120,3 +120,4 @@ Trainer 是一个**能够自由教学、严格保护用户实践主权、并只�
 | 2026-11-28 | 解除浏览器侧栏对话客户端冻结，与 VS Code 共享同一工作台与 `TurnRuntime` |
 | 2026-11-28 | **锁定 Product Contract v3**：放弃正常教学中的代码展示拦截（`learner_code_guard` 仅保留显式 `closed_book` 考核防泄题），改为**教学不设限 + `<ProjectRoot>` 绝对只读 + 工程通过与独立掌握彻底分离 + 完整答案转概念级 FSRS 复习 + 单一 `TurnRuntime` 与 `EventLedger` 权威化 + 无目录多学科支持** |
 | 2026-11-29 | **Contract v3.1 心智收敛增补**：隐藏五阶段与常驻状态干扰、学习项目/仓库/会话分离、学习抽屉具体知识档案化、三场景交互自适应、资料来源三分与不打断阅读提问、情境化主动时机控制 |
+| 2026-12-06 | **Contract v3.2 成熟收敛与旧式 LMS 彻底切除**：修复 `LocalRubricReviewer` 锚点注入绕过并上线 7 语言只读代码验证（Python/TS/JS/Go/Rust/C/C++）；升级跨学科长期记忆五类自动提取与双语去重合并；瘦身 8 工具 Schema 与静态系统前缀（约省 30% 常驻 token）；物理删除 4 套旧式 LMS 子系统（`theory_drill`/`scenario_lab`/`review_artifact`/`dependency_skill_map`）及 9 个路由与 4 张僵尸表；消除 `browser_chat.py` 的 `httpx` 自代理并通用化收紧 `snapshotMapper.ts` 与前端规模基线 |

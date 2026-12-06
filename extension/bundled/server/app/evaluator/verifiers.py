@@ -20,8 +20,10 @@ from __future__ import annotations
 
 import ast
 import logging
+import re
 import shutil
 import sys
+import unicodedata
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -98,14 +100,31 @@ class RubricReviewer(Protocol):
     def review(self, spec: RubricSpec, submission: str) -> RubricReview: ...
 
 
+def _normalize_rubric_text(value: str) -> str:
+    """Normalize whitespace, Unicode forms, and smart quotes for anchor checks.
+
+    Never alters semantic content; prevents brittle misses caused solely by
+    smart-vs-straight quotes, line wrapping, or case differences while keeping
+    anchor-absence strictly fail-closed.
+    """
+    normalized = unicodedata.normalize("NFKC", value)
+    normalized = (
+        normalized.replace("\u201c", '"')
+        .replace("\u201d", '"')
+        .replace("\u2018", "'")
+        .replace("\u2019", "'")
+    )
+    return re.sub(r"\s+", " ", normalized).strip().casefold()
+
+
 class LocalRubricReviewer:
     """Anchor-grounded deterministic rubric review.
 
-    A criterion is Matched only when its verbatim anchor appears in the
-    submission (or in ``spec.anchor_text`` for excerpt-based anchors); anything
-    else is Missing. This lane never hallucinates a pass: no anchor hit, no
-    match. The LLM judge lane (#9/#15) must obey the same anchor rule and run
-    on a model distinct from the coach.
+    A criterion is Matched only when its anchor appears in the learner's own
+    ``submission`` (verbatim or after whitespace/quote normalization).
+    ``spec.anchor_text`` is the *source reference excerpt* and is NEVER merged
+    into the match corpus — otherwise an empty or unrelated submission would
+    inherit anchors from the reference text and fabricate a pass.
     """
 
     source = "local_rubric"
@@ -117,11 +136,21 @@ class LocalRubricReviewer:
                 summary="No rubric items were supplied.",
                 source=self.source,
             )
-        corpus = f"{spec.anchor_text}\n{submission}"
+        cleaned_submission = str(submission or "")
+        if not cleaned_submission.strip():
+            missing_all = [item.statement for item in spec.items]
+            return RubricReview(
+                status=CheckStatus.FAILED,
+                summary=f"0/{len(spec.items)} rubric items matched; submission is empty.",
+                matched=[],
+                missing=missing_all,
+                source=self.source,
+            )
+        normalized_submission = _normalize_rubric_text(cleaned_submission)
         matched: list[str] = []
         missing: list[str] = []
         for item in spec.items:
-            if item.anchor in corpus:
+            if item.anchor in cleaned_submission or _normalize_rubric_text(item.anchor) in normalized_submission:
                 matched.append(item.statement)
             else:
                 missing.append(item.statement)
@@ -274,43 +303,110 @@ class VerifierPack:
     persists_practice_evidence: bool = True
 
 
-class PythonToolchainPlanner:
-    """The historical ``EvaluationPipeline.plan_commands`` body, verbatim.
+_TS_SUFFIXES = frozenset({".ts", ".tsx", ".mts", ".cts"})
+_JS_SUFFIXES = frozenset({".js", ".jsx", ".mjs", ".cjs"})
+_GO_SUFFIXES = frozenset({".go"})
+_RUST_SUFFIXES = frozenset({".rs"})
+_C_SUFFIXES = frozenset({".c", ".h"})
+_CPP_SUFFIXES = frozenset({".cpp", ".cc", ".cxx", ".hpp", ".hh", ".hxx"})
 
-    Kept as its own object so packs stay data while the pipeline stays a thin
-    executor. Sandbox discipline is part of the contract: without an explicit
-    ``EvaluationRequest.workspace`` the planner refuses to run (never falls
-    back to the project or ``os.getcwd()``, so tool caches cannot leak into
-    the learner project).
+
+def _find_upward_in_sandbox(start: Path, sandbox_root: Path, filename: str) -> Path | None:
+    """Walk upward from ``start`` without ever leaving ``sandbox_root``."""
+    resolved_root = sandbox_root.resolve()
+    current = start.resolve()
+    if current.is_file():
+        current = current.parent
+    while True:
+        candidate = current / filename
+        if candidate.is_file():
+            return candidate
+        if current == resolved_root or current.parent == current:
+            return None
+        try:
+            current.relative_to(resolved_root)
+        except ValueError:
+            return None
+        current = current.parent
+
+
+def _resolve_tsc_bin(target_path: Path, sandbox_root: Path) -> str:
+    local_bin = _find_upward_in_sandbox(target_path, sandbox_root, "node_modules/.bin/tsc")
+    if local_bin is not None:
+        return str(local_bin)
+    return shutil.which("tsc") or "tsc"
+
+
+def _is_js_ts_test_file(path: Path) -> bool:
+    name = path.name.lower()
+    return ".test." in name or ".spec." in name
+
+
+class CodeToolchainPlanner:
+    """Multi-language, sandbox-safe deterministic code check planner.
+
+    Dispatches by target file suffix so non-Python projects (TypeScript,
+    JavaScript, Go, Rust, C, C++) are never misrouted through ruff/pyright/pytest,
+    while Python files keep the exact historical ruff + pyright + pytest +
+    optional ``__main__`` script chain.
+
+    Sandbox discipline is mandatory across every language: without an explicit
+    ``EvaluationRequest.workspace`` the planner refuses to run, and all compiler
+    or build caches (``GOCACHE``, ``GOTMPDIR``, ``CARGO_TARGET_DIR``, emitted
+    metadata) are forced under the throwaway sandbox directory so zero artifacts
+    ever land in ``<ProjectRoot>``.
     """
 
     def plan(self, request: EvaluationRequest) -> tuple[CheckCommand, ...]:
-        # Absolute target so tools can check a project file while cwd stays sandboxed.
-        target = (
-            str(Path(request.target_path).resolve())
-            if request.target_path
-            else "."
-        )
-        # Fail-closed: never fall back to project parent / os.getcwd() (ruff/pytest
-        # caches like .pytest_cache must not land in the learner project).
         cwd = request.workspace
         if not cwd:
             raise ValueError(
                 "EvaluationRequest.workspace sandbox cwd is required; "
                 "refusing project/os.getcwd() to avoid tool cache side effects."
             )
+        target_path = Path(request.target_path).resolve() if request.target_path else None
+        target = str(target_path) if target_path is not None else "."
+        suffix = target_path.suffix.lower() if target_path is not None else ".py"
+        sandbox_root = Path(cwd).resolve()
+
+        if suffix in _TS_SUFFIXES and target_path is not None:
+            return self._plan_typescript(target_path, target, cwd, sandbox_root)
+        if suffix in _JS_SUFFIXES and target_path is not None:
+            return self._plan_javascript(target_path, target, cwd)
+        if suffix in _GO_SUFFIXES and target_path is not None:
+            return self._plan_go(target_path, target, cwd, sandbox_root)
+        if suffix in _RUST_SUFFIXES and target_path is not None:
+            return self._plan_rust(target_path, target, cwd, sandbox_root, request.code or "")
+        if suffix in _C_SUFFIXES and target_path is not None:
+            return self._plan_c(target, cwd)
+        if suffix in _CPP_SUFFIXES and target_path is not None:
+            return self._plan_cpp(target, cwd)
+        return self._plan_python(request, target, cwd)
+
+    def _plan_python(
+        self, request: EvaluationRequest, target: str, cwd: str
+    ) -> tuple[CheckCommand, ...]:
         pytest_args = list(request.pytest_args) if request.pytest_args else [target]
         if "-p" not in pytest_args:
             pytest_args = [*pytest_args, "-p", "no:cacheprovider"]
         # PyInstaller's sys.executable is the sidecar launcher, not a Python CLI.
         python = request.verification_python or (
             (shutil.which("python3") or shutil.which("python") or "python3")
-            if getattr(sys, "frozen", False) else sys.executable
+            if getattr(sys, "frozen", False)
+            else sys.executable
         )
         modules = bool(request.verification_python or getattr(sys, "frozen", False))
         commands = [
-            CheckCommand(name="ruff", argv=[python, "-m", "ruff", "check", target] if modules else ["ruff", "check", target], cwd=cwd),
-            CheckCommand(name="pyright", argv=[python, "-m", "pyright", target] if modules else ["pyright", target], cwd=cwd),
+            CheckCommand(
+                name="ruff",
+                argv=[python, "-m", "ruff", "check", target] if modules else ["ruff", "check", target],
+                cwd=cwd,
+            ),
+            CheckCommand(
+                name="pyright",
+                argv=[python, "-m", "pyright", target] if modules else ["pyright", target],
+                cwd=cwd,
+            ),
             CheckCommand(
                 name="pytest",
                 argv=[python, "-m", "pytest", *pytest_args],
@@ -320,6 +416,131 @@ class PythonToolchainPlanner:
         if _has_python_script_entrypoint(request.code or ""):
             commands.append(CheckCommand(name="python-script", argv=[python, "-B", target], cwd=cwd))
         return tuple(commands)
+
+    def _plan_typescript(
+        self, target_path: Path, target: str, cwd: str, sandbox_root: Path
+    ) -> tuple[CheckCommand, ...]:
+        tsc = _resolve_tsc_bin(target_path, sandbox_root)
+        tsconfig = _find_upward_in_sandbox(target_path, sandbox_root, "tsconfig.json")
+        if tsconfig is not None:
+            argv = [tsc, "--noEmit", "--pretty", "false", "-p", str(tsconfig)]
+        else:
+            argv = [
+                tsc,
+                "--noEmit",
+                "--pretty",
+                "false",
+                "--skipLibCheck",
+                "--target",
+                "ES2022",
+                "--module",
+                "ESNext",
+                "--moduleResolution",
+                "bundler",
+                target,
+            ]
+        commands = [CheckCommand(name="tsc", argv=argv, cwd=cwd)]
+        if _is_js_ts_test_file(target_path):
+            commands.append(
+                CheckCommand(
+                    name="node-test",
+                    argv=["node", "--experimental-strip-types", "--test", target],
+                    cwd=cwd,
+                )
+            )
+        return tuple(commands)
+
+    def _plan_javascript(
+        self, target_path: Path, target: str, cwd: str
+    ) -> tuple[CheckCommand, ...]:
+        commands = [CheckCommand(name="node-check", argv=["node", "--check", target], cwd=cwd)]
+        if _is_js_ts_test_file(target_path):
+            commands.append(CheckCommand(name="node-test", argv=["node", "--test", target], cwd=cwd))
+        return tuple(commands)
+
+    def _plan_go(
+        self, target_path: Path, target: str, cwd: str, sandbox_root: Path
+    ) -> tuple[CheckCommand, ...]:
+        go_mod = _find_upward_in_sandbox(target_path, sandbox_root, "go.mod")
+        go_cwd = str(go_mod.parent) if go_mod is not None else str(target_path.parent)
+        go_env = {
+            "GOCACHE": str(sandbox_root / ".gocache"),
+            "GOTMPDIR": str(sandbox_root / ".gotmp"),
+        }
+        pkg_target = "./..." if go_mod is not None else target
+        commands = [
+            CheckCommand(name="go-vet", argv=["go", "vet", pkg_target], cwd=go_cwd, env=go_env)
+        ]
+        has_go_tests = target_path.name.endswith("_test.go") or any(
+            Path(go_cwd).glob("*_test.go")
+        )
+        if has_go_tests:
+            commands.append(
+                CheckCommand(
+                    name="go-test",
+                    argv=["go", "test", "-count=1", pkg_target],
+                    cwd=go_cwd,
+                    env=go_env,
+                )
+            )
+        return tuple(commands)
+
+    def _plan_rust(
+        self, target_path: Path, target: str, cwd: str, sandbox_root: Path, code: str
+    ) -> tuple[CheckCommand, ...]:
+        cargo_toml = _find_upward_in_sandbox(target_path, sandbox_root, "Cargo.toml")
+        if cargo_toml is not None:
+            rust_env = {"CARGO_TARGET_DIR": str(sandbox_root / ".cargo-target")}
+            commands = [
+                CheckCommand(
+                    name="cargo-check",
+                    argv=["cargo", "check", "--manifest-path", str(cargo_toml)],
+                    cwd=cwd,
+                    env=rust_env,
+                )
+            ]
+            if "#[test]" in code or target_path.parent.name == "tests":
+                commands.append(
+                    CheckCommand(
+                        name="cargo-test",
+                        argv=["cargo", "test", "--manifest-path", str(cargo_toml)],
+                        cwd=cwd,
+                        env=rust_env,
+                    )
+                )
+            return tuple(commands)
+        meta_out = str(sandbox_root / "libcheck.rmeta")
+        crate_type = "bin" if "fn main" in code else "lib"
+        return (
+            CheckCommand(
+                name="rustc",
+                argv=["rustc", "--crate-type", crate_type, "--emit=metadata", "-o", meta_out, target],
+                cwd=cwd,
+            ),
+        )
+
+    def _plan_c(self, target: str, cwd: str) -> tuple[CheckCommand, ...]:
+        compiler = shutil.which("clang") or shutil.which("gcc") or shutil.which("cc") or "cc"
+        return (
+            CheckCommand(
+                name="c-syntax",
+                argv=[compiler, "-fsyntax-only", "-Wall", target],
+                cwd=cwd,
+            ),
+        )
+
+    def _plan_cpp(self, target: str, cwd: str) -> tuple[CheckCommand, ...]:
+        compiler = shutil.which("clang++") or shutil.which("g++") or shutil.which("c++") or "c++"
+        return (
+            CheckCommand(
+                name="cpp-syntax",
+                argv=[compiler, "-std=c++17", "-fsyntax-only", "-Wall", target],
+                cwd=cwd,
+            ),
+        )
+
+
+PythonToolchainPlanner = CodeToolchainPlanner
 
 
 def _has_python_script_entrypoint(code: str) -> bool:
@@ -346,25 +567,24 @@ def _has_python_script_entrypoint(code: str) -> bool:
     return False
 
 
+def code_toolchain_pack() -> VerifierPack:
+    """The ``"code"`` pack: multi-language sandboxed toolchain checks."""
+    return VerifierPack(subject_family=DEFAULT_SUBJECT_FAMILY, command_planner=CodeToolchainPlanner())
+
+
 def python_toolchain_pack() -> VerifierPack:
-    """The ``"code"`` pack: the pre-registry Python chain, unchanged."""
-    return VerifierPack(subject_family=DEFAULT_SUBJECT_FAMILY, command_planner=PythonToolchainPlanner())
+    """Compatibility alias for ``code_toolchain_pack``."""
+    return code_toolchain_pack()
 
 
 def literature_pack() -> VerifierPack:
-    """The ``"literature"`` pack (P1 #8).
+    """The ``"literature"`` pack.
 
     No shell commands: verification runs through card-driven deterministic
-    hooks and the anchor-forced rubric lane. Hooks are carried as the
-    ``hooks_from_card_config`` builder so each card's declarations (word
-    window, banned phrases, structure) instantiate per submission; the rubric
-    reviewer default is the local anchor-grounded lane, and an LLM judge may
-    only take its place by implementing the same ``RubricReviewer`` protocol
-    under the dual-model rule.
-
-    ``persists_practice_evidence=False`` is deliberate: the rubric source is
-    not in the host-trusted whitelist yet, so this pack's verdicts may be
-    reported to the coach but never minted as training evidence (#23).
+    hooks and the anchor-forced rubric lane. Passing independent verification
+    persists practice evidence under ``RUBRIC_DUAL_REVIEW_EVIDENCE_SOURCE``
+    only when both deterministic hooks and submission-grounded rubric checks
+    pass (fail-closed via ``combine_verdict``).
     """
     return VerifierPack(
         subject_family="literature",

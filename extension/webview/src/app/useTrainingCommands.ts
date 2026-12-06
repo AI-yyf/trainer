@@ -189,14 +189,6 @@ export function useTrainingCommands(
     sendTrainingCommand(trainerCommands.trainingFlashcardAnswer, payload);
   }, []);
 
-  const onSubmitTheoryDrillAnswer = useCallback((payload: Record<string, unknown>) => {
-    sendTrainingCommand(trainerCommands.trainingTheoryDrillAnswer, payload);
-  }, []);
-
-  const onTheoryDrillAction = useCallback((payload: Record<string, unknown>) => {
-    sendTrainingCommand(trainerCommands.trainingTheoryDrillAnswer, { ...payload, action: payload.action });
-  }, []);
-
   const onOpenCoachFromFlash = useCallback(() => setActiveView("coach"), [setActiveView]);
   const onOpenCoachBridgeFromFlash = useCallback((bridge: TrainingCoachBridgeInput) => {
     if (onOpenCoachWithBridge) {
@@ -229,18 +221,6 @@ export function useTrainingCommands(
     sendTrainingCommand(trainerCommands.trainingReviewQueueAction, payload);
   }, []);
 
-  const onReviewArtifactAction = useCallback((payload: Record<string, unknown>) => {
-    sendTrainingCommand(trainerCommands.trainingReviewArtifactAction, payload);
-  }, []);
-
-  const onScenarioLabAction = useCallback((payload: Record<string, unknown>) => {
-    sendTrainingCommand(trainerCommands.trainingScenarioLabAction, payload);
-  }, []);
-
-  const onDependencySkillMapAction = useCallback((payload: Record<string, unknown>) => {
-    sendTrainingCommand(trainerCommands.trainingDependencySkillMapAction, payload);
-  }, []);
-
   const onCardStatusTransition = useCallback((cardId: string, newStatus: string, reason?: string) => {
     sendDurableTrainingCommand(trainerCommands.trainingCardStatusTransition, {
       cardId,
@@ -267,8 +247,6 @@ export function useTrainingCommands(
     onOpenCoachFromPractice,
     onRefreshDeck,
     onSubmitFlashAnswer,
-    onSubmitTheoryDrillAnswer,
-    onTheoryDrillAction,
     onOpenCoachFromFlash,
     onOpenCoachBridgeFromFlash,
     onOpenPracticeFromFlash,
@@ -276,9 +254,6 @@ export function useTrainingCommands(
     onCreateFlashcard,
     onOpenReviewCoach,
     onReviewQueueAction,
-    onReviewArtifactAction,
-    onScenarioLabAction,
-    onDependencySkillMapAction,
     onCardStatusTransition,
     onVerifyCurrentFile,
   };

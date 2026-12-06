@@ -49,8 +49,6 @@ from .foundations_and_provider import (
 from .resources_and_training import (
     ActiveCardSelectionResult,
     DependencyMasterySnapshot,
-    DependencySkillMapHistoryEntry,
-    DependencySkillMapSnapshot,
     EvaluationReport,
     EvidenceQueueSnapshot,
     FlashcardAttempt,
@@ -62,119 +60,6 @@ from .resources_and_training import (
     TrainingCardCandidateSnapshot,
     TrainingReliabilityRequestFields,
 )
-
-
-class ReviewArtifactSnapshot(BaseModel):
-    id: str
-    title: str = ""
-    focus_area: str = ""
-    source: str = ""
-    status: str = "active"
-    summary: str = ""
-    root_cause: str = ""
-    guardrail: str = ""
-    next_self_implementation_rule: str = ""
-    recommended_recovery_mode: str = ""
-    recommended_actions: list[str] = Field(default_factory=list)
-    verified_result: str = ""
-    blocker: str = ""
-    blocked_reason: str = ""
-    partial_progress: str = ""
-    last_action: str = "reviewed"
-    version: int = 1
-    updated_at: str = Field(default_factory=utc_now_iso)
-    metadata: dict[str, Any] = Field(default_factory=dict)
-
-
-class ReviewArtifactHistoryEntry(BaseModel):
-    entry_id: str
-    review_artifact_id: str
-    action: str
-    version: int
-    note: str = ""
-    before_snapshot: dict[str, Any] = Field(default_factory=dict)
-    after_snapshot: dict[str, Any] = Field(default_factory=dict)
-    created_at: str = Field(default_factory=utc_now_iso)
-
-
-class ScenarioLab(BaseModel):
-    id: str
-    title: str = ""
-    focus_area: str = ""
-    status: str = "ready"
-    summary: str = ""
-    success_signal: str = ""
-    review_outcome: str = ""
-    learner_deliverables: list[str] = Field(default_factory=list)
-    verification_steps: list[str] = Field(default_factory=list)
-    migrate_back_guidance: list[str] = Field(default_factory=list)
-    dependency_keys: list[str] = Field(default_factory=list)
-    related_apis: list[str] = Field(default_factory=list)
-    minimum_environment: list[str] = Field(default_factory=list)
-    last_action: str = "created"
-    version: int = 1
-    updated_at: str = Field(default_factory=utc_now_iso)
-
-
-class ScenarioLabHistoryEntry(BaseModel):
-    entry_id: str
-    scenario_lab_id: str
-    action: str
-    version: int
-    note: str = ""
-    before_snapshot: dict[str, Any] = Field(default_factory=dict)
-    after_snapshot: dict[str, Any] = Field(default_factory=dict)
-    created_at: str = Field(default_factory=utc_now_iso)
-
-
-class TheoryDrillQuestion(BaseModel):
-    id: str
-    prompt: str
-    choices: list[str] = Field(default_factory=list)
-    answer: str = ""
-    explanation: str = ""
-    dependency_key: str = ""
-    dependency_layer: str = ""
-    knowledge_type: str = ""
-    question_style: str = ""
-
-    grading_mode: Literal["reference", "coach_review"] = "reference"
-
-    @model_validator(mode="after")
-    def recognize_legacy_answer_instruction(self) -> TheoryDrillQuestion:
-        if self.answer.strip() in {
-            "Give the smallest grounded explanation and one concrete proof.",
-            "给出最小、贴着真实边界的解释，再补一个具体证据。",
-        }:
-            self.grading_mode = "coach_review"
-            self.answer = ""
-        return self
-
-
-class TheoryDrillSnapshot(BaseModel):
-    id: str
-    title: str = ""
-    focus_area: str = ""
-    status: str = "ready"
-    summary: str = ""
-    success_signal: str = ""
-    return_with: str = ""
-    questions: list[TheoryDrillQuestion] = Field(default_factory=list)
-    dependency_keys: list[str] = Field(default_factory=list)
-    last_action: str = "created"
-    version: int = 1
-    updated_at: str = Field(default_factory=utc_now_iso)
-
-
-class TheoryDrillHistoryEntry(BaseModel):
-    entry_id: str
-    theory_drill_id: str
-    action: str
-    version: int
-    note: str = ""
-    before_snapshot: dict[str, Any] = Field(default_factory=dict)
-    after_snapshot: dict[str, Any] = Field(default_factory=dict)
-    created_at: str = Field(default_factory=utc_now_iso)
 
 
 class FlashcardAnswerRequest(BaseModel):
@@ -193,17 +78,6 @@ class FlashcardAnswerRequest(BaseModel):
         alias="fillBlankAnswers",
     )
     sort_order: list[int] = Field(default_factory=list, alias="sortOrder")
-    assistance_level: str | None = Field(default=None, alias="assistanceLevel")
-
-
-class TheoryDrillAnswerRequest(BaseModel):
-    model_config = ConfigDict(populate_by_name=True)
-
-    workspace_id: str
-    theory_drill_id: str
-    question_id: str
-    learner_answer: str = ""
-    selected_option_index: int | None = None
     assistance_level: str | None = Field(default=None, alias="assistanceLevel")
 
 
@@ -291,62 +165,6 @@ class ReviewQueueActionRequest(BaseModel):
     task_hint: str = ""
     note: str = ""
     batch_limit: int = 4
-
-
-class ReviewArtifactActionRequest(BaseModel):
-    workspace_id: str
-    review_artifact_id: str
-    action: str
-    note: str = ""
-    edit_patch: dict[str, Any] = Field(default_factory=dict)
-
-
-class RestoreHistoryRequest(BaseModel):
-    workspace_id: str
-    history_entry_id: str
-    history_version: int
-    note: str = ""
-
-
-class ScenarioLabActionRequest(BaseModel):
-    workspace_id: str
-    scenario_lab_id: str
-    action: str
-    note: str = ""
-    review_outcome: str = ""
-
-
-class ScenarioLabRestoreRequest(RestoreHistoryRequest):
-    scenario_lab_id: str
-
-
-class TheoryDrillActionRequest(BaseModel):
-    workspace_id: str
-    theory_drill_id: str
-    action: str
-    note: str = ""
-
-
-class TheoryDrillRestoreRequest(RestoreHistoryRequest):
-    theory_drill_id: str
-
-
-class ReviewArtifactRestoreRequest(RestoreHistoryRequest):
-    review_artifact_id: str
-
-
-class DependencySkillMapActionRequest(BaseModel):
-    workspace_id: str
-    dependency_key: str
-    action: str
-    note: str = ""
-    focus_item_key: str = ""
-    related_api: str = ""
-    scenario: str = ""
-
-
-class DependencySkillMapRestoreRequest(RestoreHistoryRequest):
-    dependency_key: str
 
 
 class EvidenceAdoptRequest(BaseModel):
@@ -973,17 +791,9 @@ class MemorySnapshot(BaseModel):
     memory_evidence: list[str] = Field(default_factory=list)
     workspace_understanding: WorkspaceUnderstandingSnapshot | None = None
     dependency_mastery: list[DependencyMasterySnapshot] = Field(default_factory=list)
-    dependency_skill_maps: list[DependencySkillMapSnapshot] = Field(default_factory=list)
-    dependency_skill_map_history: list[DependencySkillMapHistoryEntry] = Field(default_factory=list)
     flash_deck: FlashDeckSnapshot | None = None
     recent_flash_attempts: list[FlashcardAttempt] = Field(default_factory=list)
-    theory_drill: TheoryDrillSnapshot | None = None
-    theory_drill_history: list[TheoryDrillHistoryEntry] = Field(default_factory=list)
-    scenario_lab: ScenarioLab | None = None
-    scenario_lab_history: list[ScenarioLabHistoryEntry] = Field(default_factory=list)
     review_queue_actions: list[ReviewQueueAction] = Field(default_factory=list)
-    review_artifact: ReviewArtifactSnapshot | None = None
-    review_artifact_history: list[ReviewArtifactHistoryEntry] = Field(default_factory=list)
     training_card_candidates: list[TrainingCardCandidateSnapshot] = Field(default_factory=list)
     active_training_card_routing: ActiveCardSelectionResult | None = None
     training_event_ledger: list[dict[str, Any]] = Field(default_factory=list)

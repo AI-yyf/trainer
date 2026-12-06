@@ -8,19 +8,11 @@ from typing import Any
 
 from ..core.models import (
     ActiveCardSelectionResult,
-    DependencySkillMapHistoryEntry,
-    DependencySkillMapSnapshot,
     EvidenceItem,
     FlashcardAttempt,
     FlashDeckSnapshot,
-    ReviewArtifactHistoryEntry,
-    ReviewArtifactSnapshot,
     ReviewQueueAction,
-    ScenarioLab,
-    ScenarioLabHistoryEntry,
     TeachingKnowledgeAsset,
-    TheoryDrillHistoryEntry,
-    TheoryDrillSnapshot,
     TrainingCardCandidateSnapshot,
 )
 from ..workspace.remote_identity import validate_remote_verification_artifact
@@ -166,17 +158,9 @@ class StructuredMemoryService:
         self._card_ledger: list[dict[str, Any]] = []
         self._active_training_card_routing: ActiveCardSelectionResult | None = None
         self._evidence_items: dict[str, EvidenceItem] = {}
-        self._dependency_skill_maps: dict[str, DependencySkillMapSnapshot] = {}
-        self._dependency_skill_map_history: list[DependencySkillMapHistoryEntry] = []
         self._flash_deck: FlashDeckSnapshot | None = None
         self._recent_flash_attempts: list[FlashcardAttempt] = []
-        self._theory_drill: TheoryDrillSnapshot | None = None
-        self._theory_drill_history: list[TheoryDrillHistoryEntry] = []
-        self._scenario_lab: ScenarioLab | None = None
-        self._scenario_lab_history: list[ScenarioLabHistoryEntry] = []
         self._review_queue_actions: list[ReviewQueueAction] = []
-        self._review_artifact: ReviewArtifactSnapshot | None = None
-        self._review_artifact_history: list[ReviewArtifactHistoryEntry] = []
         self._training_event_ledger: list[dict[str, Any]] = []
 
     def update_profile(self, **profile: Any) -> dict[str, Any]:
@@ -915,19 +899,9 @@ class StructuredMemoryService:
                 else None
             ),
             "evidence_items": [item.model_dump(mode="json") for item in self._evidence_items.values()],
-            "dependency_skill_maps": [item.model_dump(mode="json") for item in self._dependency_skill_maps.values()],
-            "dependency_skill_map_history": [
-                item.model_dump(mode="json") for item in self._dependency_skill_map_history
-            ],
             "flash_deck": self._flash_deck.model_dump(mode="json") if self._flash_deck else None,
             "recent_flash_attempts": [item.model_dump(mode="json") for item in self._recent_flash_attempts],
-            "theory_drill": self._theory_drill.model_dump(mode="json") if self._theory_drill else None,
-            "theory_drill_history": [item.model_dump(mode="json") for item in self._theory_drill_history],
-            "scenario_lab": self._scenario_lab.model_dump(mode="json") if self._scenario_lab else None,
-            "scenario_lab_history": [item.model_dump(mode="json") for item in self._scenario_lab_history],
             "review_queue_actions": [item.model_dump(mode="json") for item in self._review_queue_actions],
-            "review_artifact": self._review_artifact.model_dump(mode="json") if self._review_artifact else None,
-            "review_artifact_history": [item.model_dump(mode="json") for item in self._review_artifact_history],
             "training_event_ledger": [dict(item) for item in self._training_event_ledger],
         }
 
@@ -1036,15 +1010,6 @@ class StructuredMemoryService:
             key_field="id",
         )
         service._evidence_items = restore_return_artifact(service._workspace, service._evidence_items)
-        service._dependency_skill_maps = cls._restore_index(
-            payload.get("dependency_skill_maps"),
-            DependencySkillMapSnapshot,
-            key_field="dependency_key",
-        )
-        service._dependency_skill_map_history = cls._restore_list(
-            payload.get("dependency_skill_map_history"),
-            DependencySkillMapHistoryEntry,
-        )
         flash_deck_payload = payload.get("flash_deck")
         if isinstance(flash_deck_payload, dict):
             try:
@@ -1056,42 +1021,9 @@ class StructuredMemoryService:
             payload.get("recent_flash_attempts"),
             FlashcardAttempt,
         )
-        theory_drill_payload = payload.get("theory_drill")
-        if isinstance(theory_drill_payload, dict):
-            try:
-                service._theory_drill = TheoryDrillSnapshot.model_validate(theory_drill_payload)
-            except Exception as exc:
-                logger.debug("Suppressed exception in structured_memory_service: %s", exc)
-                service._theory_drill = None
-        service._theory_drill_history = cls._restore_list(
-            payload.get("theory_drill_history"),
-            TheoryDrillHistoryEntry,
-        )
-        scenario_lab_payload = payload.get("scenario_lab")
-        if isinstance(scenario_lab_payload, dict):
-            try:
-                service._scenario_lab = ScenarioLab.model_validate(scenario_lab_payload)
-            except Exception as exc:
-                logger.debug("Suppressed exception in structured_memory_service: %s", exc)
-                service._scenario_lab = None
-        service._scenario_lab_history = cls._restore_list(
-            payload.get("scenario_lab_history"),
-            ScenarioLabHistoryEntry,
-        )
         service._review_queue_actions = cls._restore_list(
             payload.get("review_queue_actions"),
             ReviewQueueAction,
-        )
-        review_artifact_payload = payload.get("review_artifact")
-        if isinstance(review_artifact_payload, dict):
-            try:
-                service._review_artifact = ReviewArtifactSnapshot.model_validate(review_artifact_payload)
-            except Exception as exc:
-                logger.debug("Suppressed exception in structured_memory_service: %s", exc)
-                service._review_artifact = None
-        service._review_artifact_history = cls._restore_list(
-            payload.get("review_artifact_history"),
-            ReviewArtifactHistoryEntry,
         )
         service._training_event_ledger = [
             dict(item) for item in payload.get("training_event_ledger", []) if isinstance(item, dict)

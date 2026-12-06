@@ -450,10 +450,7 @@ interface ResourceRestoreContext {
 }
 
 export interface TrainingRestoreContext {
-  target?: "theory_drill" | "scenario_lab" | "review_artifact" | "next_hop";
-  theoryDrillId?: string;
-  scenarioLabId?: string;
-  reviewArtifactId?: string;
+  target?: "next_hop";
 }
 
 interface WorkbenchStore {
@@ -2654,9 +2651,6 @@ export const useWorkbenchState = create<WorkbenchStore>((set, get) => ({
                 target:
                   payload.trainingRestoreTarget ??
                   (restoredNextHop ? "next_hop" : undefined),
-                theoryDrillId: payload.theoryDrillId,
-                scenarioLabId: payload.scenarioLabId,
-                reviewArtifactId: payload.reviewArtifactId,
               }
             : undefined;
         const resourceRestoreContext =

@@ -1598,8 +1598,6 @@ export interface TrainingNextHop {
   returnMode?: "result" | "blocker" | "verification_required" | "reflection_required" | "return_required";
   returnSummary?: string;
   judgedAt?: string;
-  reviewArtifactId?: string;
-  reviewArtifactStatus?: string;
   reviewRecoveryMode?: string;
   planEvidenceId?: string;
   nextAfterCompletion?: string;
@@ -1729,8 +1727,6 @@ interface TrainingEventLedgerEntry {
   nextAfterCompletion?: string;
   fallbackAction?: string;
   planEvidenceId?: string;
-  reviewArtifactId?: string;
-  reviewArtifactStatus?: string;
   reviewRecoveryMode?: string;
   judgedAt?: string;
   sourceChain?: string[];
@@ -1748,68 +1744,6 @@ interface TrainingEventLedgerEntry {
   statusKind?: string;
   blockedCandidates?: TrainingBlockedCardCandidate[];
   createdAt?: string;
-}
-
-interface ReviewArtifactSummary {
-  id?: string;
-  title?: string;
-  focusArea?: string;
-  source?: string;
-  status?: string;
-  summary?: string;
-  rootCause?: string;
-  guardrail?: string;
-  nextSelfImplementationRule?: string;
-  recommendedRecoveryMode?: string;
-  recommendedActions?: string[];
-  verifiedResult?: string;
-  blockedReason?: string;
-  partialProgress?: string;
-  lastAction?: string;
-  updatedAt?: string;
-}
-
-interface ScenarioLabSummary {
-  id?: string;
-  title?: string;
-  summary?: string;
-  focusArea?: string;
-  learningPhase?: "learn" | "try" | "verify" | "return" | "reflect";
-  learningFamily?: TrainingLearningFamily;
-  learningSubtype?: string;
-  filesToTouch?: string[];
-  expectedSymbols?: string[];
-  status?: string;
-  successSignal?: string;
-  reviewOutcome?: string;
-  learnerDeliverables?: string[];
-  verificationSteps?: string[];
-  migrateBackGuidance?: string[];
-  dependencyKeys?: string[];
-  relatedApis?: string[];
-  lastAction?: string;
-  updatedAt?: string;
-}
-
-export interface TheoryDrillQuestion {
-  id?: string;
-  prompt: string;
-  choices?: string[];
-  answer?: string;
-  explanation?: string;
-}
-
-interface TheoryDrillSummary {
-  id?: string;
-  title?: string;
-  focusArea?: string;
-  status?: string;
-  summary?: string;
-  successSignal?: string;
-  returnWith?: string;
-  questions?: TheoryDrillQuestion[];
-  lastAction?: string;
-  updatedAt?: string;
 }
 
 export interface TrainingReliability {
@@ -1906,9 +1840,6 @@ export interface WorkspaceTrainingState {
   trainingCardCandidates?: TrainingCardCandidate[];
   activeTrainingCardRouting?: ActiveTrainingCardRouting;
   trainingEventLedger?: TrainingEventLedgerEntry[];
-  reviewArtifact?: ReviewArtifactSummary;
-  scenarioLab?: ScenarioLabSummary;
-  theoryDrill?: TheoryDrillSummary;
   dueReviews?: ReviewQueueItem[];
   skillProjection?: TrainingSkillProjection;
 }

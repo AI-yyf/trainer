@@ -22,7 +22,6 @@ import {
   asNumber,
   asRecord,
   buildMemorySummaryQueryPath,
-  resolveExplicitTrainingRestoreStepFromSummary,
   resolveLatestTrainingNextHopFromSummary,
 } from './trainingRestoreGovernance';
 import { resolveHostCommandLanguage } from './hostCommandCopy';
@@ -38,9 +37,6 @@ type DebugRestorePayload = {
   activeView?: string;
   trainingSubmode?: string;
   trainingRestoreTarget?: string;
-  theoryDrillId?: string;
-  scenarioLabId?: string;
-  reviewArtifactId?: string;
   resourceSurface?: string;
   resourceId?: string;
   resourceDetailId?: string;
@@ -58,11 +54,6 @@ type TrainingRestoreOrchestrationPayload = {
   note?: string;
   sessionId?: string;
   workspaceId?: string;
-};
-
-type RestoreRequestStep = {
-  requestPath: string;
-  body: Record<string, unknown>;
 };
 
 export async function refreshMemoryCommand(
@@ -179,28 +170,7 @@ export async function trainingRestoreOrchestrationCommand(
   // workspace the runtime has switched to mid-flight.
   const runtimeIdentity = captureRuntimeIdentity(context);
 
-  let summary = await fetchMemorySummary(context, workspaceId, sessionId);
-  if (runtimeIdentityChanged(context, runtimeIdentity)) {
-    return {
-      ok: false,
-      message: providerMemoryHostCopy(language, 'dataChangedWhileRestoring'),
-    };
-  }
-  await patchFromSummary(context, summary);
-
-  const status = await context.sidecarManager.ensureRunning();
-  if (status.lifecycle !== 'ready' || !status.port) {
-    return {
-      ok: false,
-      message: sidecarStatusMessage(status, language) ?? providerMemoryHostCopy(language, 'sidecarUnavailable'),
-    };
-  }
-
-  for (const step of resolveTrainingRestoreOrchestrationSteps(summary, workspaceId, note)) {
-    await context.sidecarClient.postJson(status.port, step.requestPath, step.body);
-  }
-
-  summary = await fetchMemorySummary(context, workspaceId, sessionId);
+  const summary = await fetchMemorySummary(context, workspaceId, sessionId);
   if (runtimeIdentityChanged(context, runtimeIdentity)) {
     return {
       ok: false,
@@ -215,9 +185,6 @@ export async function trainingRestoreOrchestrationCommand(
       activeView: 'training',
       trainingSubmode: resolveTrainingSubmode(summary, undefined),
       trainingRestoreTarget: undefined,
-      theoryDrillId: undefined,
-      scenarioLabId: undefined,
-      reviewArtifactId: undefined,
       resumeReason: note,
     },
   });
@@ -246,44 +213,7 @@ export async function debugRestoreViewCommand(
   const requestedSessionId = request.sessionId ?? context.getSessionId();
   const runtimeIdentity = captureRuntimeIdentity(context);
 
-  let summary = await fetchMemorySummary(context, workspaceId, requestedSessionId);
-  const restoreStep = resolveExplicitTrainingRestoreStepFromSummary(summary, request, workspaceId);
-  const requestedTarget = request.trainingRestoreTarget;
-  if (
-    (requestedTarget === 'theory_drill' ||
-      requestedTarget === 'scenario_lab' ||
-      requestedTarget === 'review_artifact') &&
-    !restoreStep
-  ) {
-    return {
-      ok: false,
-      message: providerMemoryHostCopy(language, 'noGovernedRestoreHistory'),
-    };
-  }
-
-  if (runtimeIdentityChanged(context, runtimeIdentity)) {
-    return {
-      ok: false,
-      message: providerMemoryHostCopy(language, 'dataChangedWhileRestoring'),
-    };
-  }
-  await patchFromSummary(context, summary);
-
-  if (restoreStep) {
-    const status = await context.sidecarManager.ensureRunning();
-    if (status.lifecycle !== 'ready' || !status.port) {
-      return {
-      ok: false,
-      message: sidecarStatusMessage(status, language) ?? providerMemoryHostCopy(language, 'sidecarUnavailable'),
-    };
-    }
-    await context.sidecarClient.postJson(status.port, restoreStep.requestPath, restoreStep.body);
-    summary = await fetchMemorySummary(context, workspaceId, requestedSessionId);
-  }
-
-  // T-0039: the second fetch ran after awaits — re-check the runtime fence
-  // before re-stamping, or a mid-flight workspace switch gets workspace A's
-  // summary (and session id) committed into workspace B.
+  const summary = await fetchMemorySummary(context, workspaceId, requestedSessionId);
   if (runtimeIdentityChanged(context, runtimeIdentity)) {
     return {
       ok: false,
@@ -295,28 +225,11 @@ export async function debugRestoreViewCommand(
   const resolvedSessionId = requestedSessionId ?? context.getSessionId();
   await context.setSessionId(resolvedSessionId);
 
-  const memory = asRecord(asRecord(summary)?.memory);
-  const theoryDrill = asRecord(memory?.theory_drill);
-  const scenarioLab = asRecord(memory?.scenario_lab);
-  const reviewArtifact = asRecord(memory?.review_artifact);
-
   const restorePayload: Record<string, unknown> = {
     sessionId: resolvedSessionId,
     activeView: request.activeView ?? 'training',
     trainingSubmode: resolveTrainingSubmode(summary, request.trainingSubmode),
     trainingRestoreTarget: request.trainingRestoreTarget,
-    theoryDrillId:
-      request.trainingRestoreTarget === 'theory_drill'
-        ? asNonEmptyString(theoryDrill?.id) ?? request.theoryDrillId
-        : request.theoryDrillId,
-    scenarioLabId:
-      request.trainingRestoreTarget === 'scenario_lab'
-        ? asNonEmptyString(scenarioLab?.id) ?? request.scenarioLabId
-        : request.scenarioLabId,
-    reviewArtifactId:
-      request.trainingRestoreTarget === 'review_artifact'
-        ? asNonEmptyString(reviewArtifact?.id) ?? request.reviewArtifactId
-        : request.reviewArtifactId,
     resourceSurface: request.resourceSurface,
     resourceId: request.resourceId,
     resourceDetailId: request.resourceDetailId,
@@ -485,9 +398,6 @@ function normalizeDebugRestorePayload(payload: unknown): DebugRestorePayload {
     activeView: asNonEmptyString(record?.activeView),
     trainingSubmode: asNonEmptyString(record?.trainingSubmode),
     trainingRestoreTarget: asNonEmptyString(record?.trainingRestoreTarget),
-    theoryDrillId: asNonEmptyString(record?.theoryDrillId),
-    scenarioLabId: asNonEmptyString(record?.scenarioLabId),
-    reviewArtifactId: asNonEmptyString(record?.reviewArtifactId),
     resourceSurface: asNonEmptyString(record?.resourceSurface),
     resourceId: asNonEmptyString(record?.resourceId),
     resourceDetailId: asNonEmptyString(record?.resourceDetailId),
@@ -521,140 +431,6 @@ function resolveTrainingSubmode(
     asNonEmptyString(asRecord(asRecord(asRecord(summary)?.memory)?.workspace)?.latest_training_submode) ??
     fallback
   );
-}
-
-function resolveTrainingRestoreOrchestrationSteps(
-  summary: unknown,
-  workspaceId: string,
-  note: string | undefined,
-): RestoreRequestStep[] {
-  const memory = asRecord(asRecord(summary)?.memory);
-  if (!memory) {
-    return [];
-  }
-
-  const steps: RestoreRequestStep[] = [];
-  const dependencyStep = resolveDependencySkillMapRestoreStep(memory, workspaceId, note);
-  if (dependencyStep) {
-    steps.push(dependencyStep);
-  }
-
-  const theoryDrillId =
-    asNonEmptyString(asRecord(memory.theory_drill)?.id) ??
-    asNonEmptyString(asRecord(latestHistoryEntry(memory.theory_drill_history))?.theory_drill_id) ??
-    asNonEmptyString(asRecord(latestHistoryEntry(memory.theory_drill_history))?.theoryDrillId);
-  const theoryStep =
-    theoryDrillId
-      ? resolveExplicitTrainingRestoreStepFromSummary(
-          summary,
-          {
-            trainingRestoreTarget: 'theory_drill',
-            theoryDrillId,
-            resumeReason: note,
-          },
-          workspaceId,
-        )
-      : undefined;
-  if (theoryStep) {
-    steps.push(theoryStep);
-  }
-
-  const scenarioLabId =
-    asNonEmptyString(asRecord(memory.scenario_lab)?.id) ??
-    asNonEmptyString(asRecord(latestHistoryEntry(memory.scenario_lab_history))?.scenario_lab_id) ??
-    asNonEmptyString(asRecord(latestHistoryEntry(memory.scenario_lab_history))?.scenarioLabId);
-  const scenarioStep =
-    scenarioLabId
-      ? resolveExplicitTrainingRestoreStepFromSummary(
-          summary,
-          {
-            trainingRestoreTarget: 'scenario_lab',
-            scenarioLabId,
-            resumeReason: note,
-          },
-          workspaceId,
-        )
-      : undefined;
-  if (scenarioStep) {
-    steps.push(scenarioStep);
-  }
-
-  const reviewArtifactId =
-    asNonEmptyString(asRecord(memory.review_artifact)?.id) ??
-    asNonEmptyString(asRecord(latestHistoryEntry(memory.review_artifact_history))?.review_artifact_id) ??
-    asNonEmptyString(asRecord(latestHistoryEntry(memory.review_artifact_history))?.reviewArtifactId);
-  const reviewStep =
-    reviewArtifactId
-      ? resolveExplicitTrainingRestoreStepFromSummary(
-          summary,
-          {
-            trainingRestoreTarget: 'review_artifact',
-            reviewArtifactId,
-            resumeReason: note,
-          },
-          workspaceId,
-        )
-      : undefined;
-  if (reviewStep) {
-    steps.push(reviewStep);
-  }
-
-  return steps;
-}
-
-function resolveDependencySkillMapRestoreStep(
-  memory: Record<string, unknown>,
-  workspaceId: string,
-  note: string | undefined,
-): RestoreRequestStep | undefined {
-  const latestEntry = latestHistoryEntry(memory.dependency_skill_map_history);
-  const record = asRecord(latestEntry);
-  const entryId = asNonEmptyString(record?.entry_id) ?? asNonEmptyString(record?.entryId);
-  const dependencyKey =
-    asNonEmptyString(record?.dependency_key) ??
-    asNonEmptyString(record?.dependencyKey) ??
-    asNonEmptyString(asRecord(memory.workspace)?.latest_learning_focus_area);
-  if (!entryId || !dependencyKey) {
-    return undefined;
-  }
-
-  return {
-    requestPath: '/training/dependency-skill-map/restore',
-    body: {
-      workspace_id: workspaceId,
-      dependency_key: dependencyKey,
-      history_entry_id: entryId,
-      note,
-    },
-  };
-}
-
-function latestHistoryEntry(history: unknown): Record<string, unknown> | undefined {
-  if (!Array.isArray(history) || history.length === 0) {
-    return undefined;
-  }
-
-  return history
-    .map((item) => asRecord(item))
-    .filter((item): item is Record<string, unknown> => Boolean(item))
-    .sort(compareHistoryEntries)
-    .at(-1);
-}
-
-function compareHistoryEntries(
-  left: Record<string, unknown>,
-  right: Record<string, unknown>,
-): number {
-  const leftVersion = asNumber(left.version) ?? -1;
-  const rightVersion = asNumber(right.version) ?? -1;
-  if (leftVersion !== rightVersion) {
-    return leftVersion - rightVersion;
-  }
-
-  const leftCreatedAt = asNonEmptyString(left.created_at) ?? asNonEmptyString(left.createdAt) ?? '';
-  const rightCreatedAt =
-    asNonEmptyString(right.created_at) ?? asNonEmptyString(right.createdAt) ?? '';
-  return leftCreatedAt.localeCompare(rightCreatedAt);
 }
 
 export async function refreshHumanCentricUserState(

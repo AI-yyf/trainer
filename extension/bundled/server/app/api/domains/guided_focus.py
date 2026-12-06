@@ -31,7 +31,6 @@ from ...core.workspace_snapshot_overlay import (
     live_training_lane_copy,
 )
 from ...llm.prompts import infer_coaching_scenario as infer_message_coaching_scenario
-from ...llm.training_review_context import active_training_review
 from ...llm.turn_grounding import (
     looks_like_narration_opening,
 )
@@ -1561,15 +1560,6 @@ def active_view_coaching_lane_override(
         return summary, next_step
 
     if normalized == "training":
-        review = active_training_review(snapshot.memory, normalized)
-        if review is not None:
-            summary = localized_text(
-                f"Current recall review: {review.title or review.focus_area}.",
-                f"当前复习：{review.title or review.focus_area}。",
-                response_language,
-            )
-            next_step = review.guardrail or review.next_self_implementation_rule
-            return summary, next_step
         active_training_routing = getattr(snapshot.memory, "active_training_card_routing", None)
         active_card = (
             active_training_routing.selected_card

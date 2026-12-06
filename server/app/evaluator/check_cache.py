@@ -114,7 +114,19 @@ class CheckResultCache:
             for token in command.argv[1:]
             if token != target
         )
-        return (command.name, command.argv[0], digest, args, command.cwd is not None, id(runner) if runner is not None else None)
+        env_items = tuple(
+            (str(k), self._normalize(str(v), sandbox))
+            for k, v in sorted(command.env.items())
+        )
+        return (
+            command.name,
+            command.argv[0],
+            digest,
+            args,
+            env_items,
+            command.cwd is not None,
+            id(runner) if runner is not None else None,
+        )
 
     # -- get / put ---------------------------------------------------------
     def get(

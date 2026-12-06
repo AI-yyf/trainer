@@ -611,33 +611,3 @@ def test_learning_signal_transfer_requires_explicit_cross_project_evidence(tmp_p
     assert preserved.mastery_stage == "transferable"
 
 
-def test_parameter_flashcard_requires_semantic_answer_and_writes_back_skill_item_key(tmp_path: Path) -> None:
-    service, workspace_id = _make_service(tmp_path)
-    structured = service.structured_for_workspace(workspace_id)
-    structured.upsert_dependency_mastery(
-        "fastapi",
-        dependency_name="FastAPI",
-        apis=["Depends"],
-        scenarios=["Use dependency injection in one route"],
-        weakest_points=["Still cannot explain the parameter meaning for Depends."],
-        evidence=["The learner only repeats the API name."],
-        mastery_stage="understood",
-        mastery_stage_progress=["understood"],
-    )
-
-    deck = service.build_flash_deck(workspace_id)
-    parameter_card = next(card for card in deck.cards if card.card_id.startswith("skill-fastapi-parameter-"))
-
-    failed = service.submit_flashcard_answer(
-        workspace_id,
-        card_id=parameter_card.card_id,
-        learner_answer="Depends",
-    )
-    assert not failed.correct
-    assert failed.dependency_skill_map_history
-    assert failed.dependency_skill_map_history[0].focus_item_key
-    assert failed.dependency_skill_map_history[0].focus_item_key != parameter_card.card_id
-
-    refreshed = service.snapshot(workspace_id)
-    assert refreshed.recent_flash_attempts[0].dependency_layer == "parameter"
-    assert refreshed.workspace["latest_flashcard_recovery_mode"] == "flashcards"

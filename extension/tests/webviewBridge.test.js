@@ -1487,8 +1487,8 @@ test('queued restore is replayed after a webview reports ready', async () => {
   );
   const payload = {
     activeView: 'training',
-    trainingRestoreTarget: 'scenario_lab',
-    scenarioLabId: 'scenario-restore-1',
+    trainingRestoreTarget: 'next_hop',
+    trainingCardId: 'card-restore-1',
   };
 
   await controller.resolveWebviewView(harness.view);

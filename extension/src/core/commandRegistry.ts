@@ -19,7 +19,6 @@ const LONG_RUNNING_COMMANDS: Record<string, string> = {
   [COMMAND_IDS.evaluateSelection]: 'Trainer is evaluating the selection…',
   [COMMAND_IDS.trainingGenerateCard]: 'Trainer is generating a training card…',
   [COMMAND_IDS.trainingFlashcardAnswer]: 'Trainer is evaluating the answer…',
-  [COMMAND_IDS.trainingTheoryDrillAnswer]: 'Trainer is evaluating the answer…',
 };
 
 const WORKSPACE_ADMISSION_REQUIRED_COMMAND_IDS = new Set<string>([
@@ -57,14 +56,9 @@ const WORKSPACE_ADMISSION_REQUIRED_COMMAND_IDS = new Set<string>([
   COMMAND_IDS.trainingGenerateCard,
   COMMAND_IDS.trainingFlashcardCreate,
   COMMAND_IDS.trainingFlashcardAnswer,
-  COMMAND_IDS.trainingTheoryDrillAnswer,
   COMMAND_IDS.trainingPracticeReturn,
-  COMMAND_IDS.trainingDependencySkillMapAction,
   COMMAND_IDS.trainingReviewQueueAction,
-  COMMAND_IDS.trainingScenarioLabAction,
-  COMMAND_IDS.theoryDrillSubmitAnswer,
   COMMAND_IDS.reviewQueueAction,
-  COMMAND_IDS.scenarioLabAction,
 ]);
 
 /** Resource changes name their admission block in resource terms (see workspaceAdmissionGate). */

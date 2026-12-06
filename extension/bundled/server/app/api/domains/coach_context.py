@@ -22,7 +22,6 @@ from ...core.workspace_runtime_records import accept_plan_runtime_resume_request
 from ...llm.provider_service import (
     ProviderService,
 )
-from ...llm.training_review_context import active_training_review, apply_training_review_context
 from ...memory.proactive_review import (
     decide_proactive_timing,
     derive_review_budget,
@@ -82,7 +81,6 @@ from .guided_focus import (
     inherit_active_thread_scenario_for_continuation,
     model_learner_state,
     model_teaching_decision,
-    normalize_active_view_name,
     preserve_requested_domain_scenario,
 )
 from .plan_status import coach_suggested_actions
@@ -1210,7 +1208,7 @@ def build_coach_context(runtime: TrainerRuntime,
         coach_context["formal_plan_mutation"] = False
     if isinstance(message, str) and message.strip():
         coach_context["learner_message"] = message
-    return apply_training_review_context(coach_context, memory, normalized_active_view)
+    return coach_context
 
 
 def resolve_coach_turn(domain: DomainState, 
@@ -1719,8 +1717,6 @@ def resolve_coach_turn(domain: DomainState,
         completed_return=completed_return,
         active_view=request.active_view,
     )
-    if active_training_review(memory, normalize_active_view_name(request.active_view)) is not None:
-        suggested_actions = []
     return {
         "scenario": scenario,
         "learner_signal": learner_signal,

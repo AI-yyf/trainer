@@ -1680,6 +1680,18 @@ async def _handle_learning_inspect(context: ToolContext, args: dict[str, Any]) -
         if not mapped.get("query") and mapped.get("focus"):
             mapped["query"] = mapped["focus"]
         result = await _handle_recall_memory(context, mapped)
+        # Unify memory inspection: attach personal memories under the same call so
+        # the model never has to guess between two split memory actions.
+        if isinstance(result, dict):
+            try:
+                personal = await _handle_inspect_personal_memory(context, args)
+                if isinstance(personal, dict) and personal.get("ok") is True:
+                    result = dict(result)
+                    result["personal_memories"] = personal.get("items", [])
+                    if personal.get("profile") is not None:
+                        result["personal_profile"] = personal.get("profile")
+            except Exception as exc:
+                logger.debug("Optional personal memory attachment skipped: %s", exc)
     elif action == "personal_memory":
         result = await _handle_inspect_personal_memory(context, args)
     elif action == "skills":
@@ -1690,7 +1702,7 @@ async def _handle_learning_inspect(context: ToolContext, args: dict[str, Any]) -
             "error": "invalid_action",
             "detail": (
                 f"Unsupported learning_inspect action {action!r}. "
-                "Use one of: plan, truth, memory, personal_memory, skills."
+                "Use one of: plan, truth, memory, skills."
             ),
         }
     if inspect.isawaitable(result):
@@ -1791,30 +1803,26 @@ def build_orthogonal_primitive_tools() -> list[ToolDefinition]:
     return [
         ToolDefinition(
             name="project_read",
-            description=(
-                "Read-only inspection of <ProjectRoot> (never edits code): "
-                "'inspect_current', 'list', 'read', 'modules', 'symbol', or 'impact'."
-            ),
+            description="Read-only inspection of <ProjectRoot> (never edits code).",
             parameters={
                 "type": "object",
                 "properties": {
                     "action": _enum(
-                        "Action.",
+                        "Operation.",
                         ["inspect_current", "list", "read", "modules", "symbol", "impact"],
                     ),
-                    "path": _string("Relative path in <ProjectRoot> (read/list)."),
-                    "directory": _string("Directory in <ProjectRoot> (list)."),
+                    "path": _string("Relative path (read/list)."),
+                    "directory": _string("Subdirectory (list)."),
                     "pattern": _string("Glob filter (list)."),
                     "name": _string("Symbol name (symbol)."),
-                    "symbol": _string("Alias of name (symbol)."),
                     "file": _string("Path filter (symbol)."),
                     "query": _string("Substring filter (list)."),
-                    "start_line": {"type": "integer", "description": "1-based start line."},
-                    "end_line": {"type": "integer", "description": "1-based end line."},
-                    "max_chars": {"type": "integer", "description": "Char cap."},
-                    "limit": {"type": "integer", "description": "Item cap."},
+                    "start_line": {"type": "integer"},
+                    "end_line": {"type": "integer"},
+                    "max_chars": {"type": "integer"},
+                    "limit": {"type": "integer"},
                     "since": _string("Git ref (impact)."),
-                    "depth": {"type": "integer", "description": "Caller depth 1-3 (impact)."},
+                    "depth": {"type": "integer"},
                     "resource_id": _string("Imported-project resource id."),
                 },
                 "required": ["action"],
@@ -1823,32 +1831,21 @@ def build_orthogonal_primitive_tools() -> list[ToolDefinition]:
         ),
         ToolDefinition(
             name="project_verify",
-            description=(
-                "Read-only verification in <ProjectRoot>: 'diagnostics', 'verify_practice', "
-                "'rubric_review', or 'compare_anchor'."
-            ),
+            description="Read-only verification in <ProjectRoot>.",
             parameters={
                 "type": "object",
                 "properties": {
                     "action": _enum(
-                        "Action.",
+                        "Operation.",
                         ["diagnostics", "verify_practice", "rubric_review", "compare_anchor"],
                     ),
                     "path": _string("Relative file path."),
-                    "acceptance_criteria": {
-                        "type": "array",
-                        "items": {"type": "string"},
-                        "description": "Checks for verify_practice.",
-                    },
-                    "expected_symbols": {
-                        "type": "array",
-                        "items": {"type": "string"},
-                        "description": "Expected symbols (verify_practice).",
-                    },
+                    "acceptance_criteria": {"type": "array", "items": {"type": "string"}},
+                    "expected_symbols": {"type": "array", "items": {"type": "string"}},
                     "submission": _string("Learner submission (compare_anchor/rubric_review)."),
                     "anchor_text": _string("Inline anchor text (compare_anchor)."),
-                    "resource_id": _string("Library resource id (compare_anchor)."),
-                    "anchor_id": _string("Anchor id (compare_anchor)."),
+                    "resource_id": _string("Library resource id."),
+                    "anchor_id": _string("Anchor id."),
                 },
                 "required": ["action"],
             },
@@ -1856,15 +1853,12 @@ def build_orthogonal_primitive_tools() -> list[ToolDefinition]:
         ),
         ToolDefinition(
             name="library_read",
-            description=(
-                "Search or read <LibraryRoot>: FTS5 'search', anchored 'excerpt', "
-                "'list_resources', 'list_folders', 'list_files', 'read_file', or 'grep'."
-            ),
+            description="Search or read <LibraryRoot> (auto FTS5 indexed).",
             parameters={
                 "type": "object",
                 "properties": {
                     "action": _enum(
-                        "Action.",
+                        "Operation.",
                         [
                             "search",
                             "excerpt",
@@ -1876,24 +1870,18 @@ def build_orthogonal_primitive_tools() -> list[ToolDefinition]:
                         ],
                     ),
                     "query": _string("Search query or grep pattern."),
-                    "pattern": _string("Alias for grep pattern."),
                     "path": _string("Relative path in <LibraryRoot>."),
                     "resource_id": _string("Resource id (excerpt)."),
-                    "resource_ids": {
-                        "type": "array",
-                        "items": {"type": "string"},
-                        "description": "Filter resource IDs (search).",
-                    },
-                    "anchor_id": _string("Paragraph ¶ anchor id (excerpt)."),
-                    "version_id": _string("Pinned version id (excerpt)."),
-                    "content_hash": _string("Pinned content hash (excerpt)."),
+                    "resource_ids": {"type": "array", "items": {"type": "string"}},
+                    "anchor_id": _string("Paragraph anchor id."),
+                    "version_id": _string("Pinned version id."),
+                    "content_hash": _string("Pinned content hash."),
                     "mode": _enum("Search mode.", ["broad", "narrow", "verify"]),
-                    "start_line": {"type": "integer", "description": "1-based start line."},
-                    "end_line": {"type": "integer", "description": "1-based end line."},
-                    "limit": {"type": "integer", "description": "Max items."},
-                    "max_chars": {"type": "integer", "description": "Max chars."},
-                    "chars": {"type": "integer", "description": "Alias of max_chars."},
-                    "include_trash": {"type": "boolean", "description": "Include .trash/."},
+                    "start_line": {"type": "integer"},
+                    "end_line": {"type": "integer"},
+                    "limit": {"type": "integer"},
+                    "max_chars": {"type": "integer"},
+                    "include_trash": {"type": "boolean"},
                 },
                 "required": ["action"],
             },
@@ -1901,16 +1889,12 @@ def build_orthogonal_primitive_tools() -> list[ToolDefinition]:
         ),
         ToolDefinition(
             name="library_write",
-            description=(
-                "Manage files/resources inside <LibraryRoot> (auto-FTS5 indexed; soft_delete uses .trash/): "
-                "write, edit, mkdir, rename, move, soft_delete, restore, import_url, import_workspace, "
-                "organize, curate, save_lecture_note, refresh_index."
-            ),
+            description="Manage files/resources in <LibraryRoot> (FTS5 auto-indexed; soft_delete uses .trash/).",
             parameters={
                 "type": "object",
                 "properties": {
                     "action": _enum(
-                        "Action.",
+                        "Operation.",
                         [
                             "write",
                             "edit",
@@ -1919,7 +1903,6 @@ def build_orthogonal_primitive_tools() -> list[ToolDefinition]:
                             "move",
                             "soft_delete",
                             "restore",
-                            "import_url",
                             "import_workspace",
                             "organize",
                             "curate",
@@ -1927,27 +1910,21 @@ def build_orthogonal_primitive_tools() -> list[ToolDefinition]:
                             "refresh_index",
                         ],
                     ),
-                    "path": _string("Relative path in <LibraryRoot> (or workspace path for import_workspace)."),
-                    "paths": {
-                        "type": "array",
-                        "items": {"type": "string"},
-                        "description": "Batch workspace paths (import_workspace).",
-                    },
-                    "directory": _string("Workspace directory (import_workspace)."),
-                    "new_path": _string("Target path in <LibraryRoot> (rename/move)."),
+                    "path": _string("Relative path (or project path for import_workspace)."),
+                    "paths": {"type": "array", "items": {"type": "string"}},
+                    "directory": _string("Workspace dir (import_workspace)."),
+                    "new_path": _string("Target path (rename/move)."),
                     "restore_path": _string("Target path (restore)."),
-                    "content": _string("Text content (write/save_lecture_note)."),
-                    "markdown_content": _string("Alias of content (save_lecture_note)."),
+                    "content": _string("File or lecture note content."),
                     "folder": _string("Target folder."),
                     "old_text": _string("Exact text to replace (edit)."),
                     "new_text": _string("Replacement text (edit)."),
-                    "replace_all": {"type": "boolean", "description": "Replace all matches (edit)."},
-                    "url": _string("Source URL (import_url)."),
+                    "replace_all": {"type": "boolean"},
                     "resource_id": _string("Resource id."),
                     "title": _string("Title."),
                     "tags": {"type": "array", "items": {"type": "string"}},
                     "curate_action": _enum(
-                        "Sub-action for curate.",
+                        "Curate op.",
                         [
                             "create_folder",
                             "rename_folder",
@@ -1958,12 +1935,8 @@ def build_orthogonal_primitive_tools() -> list[ToolDefinition]:
                     ),
                     "folder_path": _string("Folder path (curate)."),
                     "new_folder_path": _string("New folder path (curate)."),
-                    "operations": {
-                        "type": "array",
-                        "items": {"type": "object"},
-                        "description": "Batch ops (organize).",
-                    },
-                    "undo_id": _string("Undo history id (organize)."),
+                    "operations": {"type": "array", "items": {"type": "object"}},
+                    "undo_id": _string("Undo id (organize)."),
                 },
                 "required": ["action"],
             },
@@ -1976,8 +1949,8 @@ def build_orthogonal_primitive_tools() -> list[ToolDefinition]:
                 "type": "object",
                 "properties": {
                     "command": _string("Shell command in <LibraryRoot>."),
-                    "timeout_seconds": {"type": "number", "description": "Timeout 1-30s (default 15)."},
-                    "auto_index": {"type": "boolean", "description": "Auto-index modified files (default true)."},
+                    "timeout_seconds": {"type": "number"},
+                    "auto_index": {"type": "boolean"},
                 },
                 "required": ["command"],
             },
@@ -1985,15 +1958,12 @@ def build_orthogonal_primitive_tools() -> list[ToolDefinition]:
         ),
         ToolDefinition(
             name="web_fetch",
-            description=(
-                "External research: 'search', 'fetch', 'papers', 'learning_materials', "
-                "'assess_evidence', or 'import_url' (into <LibraryRoot>)."
-            ),
+            description="External research and URL import into <LibraryRoot>.",
             parameters={
                 "type": "object",
                 "properties": {
                     "action": _enum(
-                        "Action.",
+                        "Operation.",
                         [
                             "search",
                             "fetch",
@@ -2005,57 +1975,23 @@ def build_orthogonal_primitive_tools() -> list[ToolDefinition]:
                     ),
                     "query": _string("Search query."),
                     "url": _string("Target URL (fetch/import_url)."),
-                    "limit": {"type": "integer", "description": "Max results."},
-                    "max_chars": {"type": "integer", "description": "Char cap (fetch)."},
-                    "include_github": {"type": "boolean", "description": "Include GitHub repos (papers)."},
+                    "limit": {"type": "integer"},
+                    "max_chars": {"type": "integer"},
+                    "include_github": {"type": "boolean"},
                     "focus_area": _string("Focus label (learning_materials)."),
-                    "required_facets": {
-                        "type": "array",
-                        "items": {"type": "string"},
-                        "description": "2-8 facets (learning_materials).",
-                    },
-                    "preferred_domains": {
-                        "type": "array",
-                        "items": {"type": "string"},
-                        "description": "Preferred domains.",
-                    },
+                    "required_facets": {"type": "array", "items": {"type": "string"}},
+                    "preferred_domains": {"type": "array", "items": {"type": "string"}},
                     "verdict": _enum(
                         "Sufficiency verdict (assess_evidence).",
                         ["sufficient", "gaps_remain", "exhausted_with_gaps"],
                     ),
-                    "evidence_standard": {
-                        "type": "object",
-                        "properties": {
-                            "risk_level": _enum("Risk.", ["exploratory", "normal", "high_stakes"]),
-                            "minimum_independent_sources": {"type": "integer"},
-                            "requires_authoritative_source": {"type": "boolean"},
-                            "claim_types": {"type": "array", "items": {"type": "string"}},
-                            "freshness_requirement": _enum(
-                                "Freshness.", ["historical", "stable", "current", "latest"]
-                            ),
-                            "applicability_scope": _string("Scope (>=16 chars)."),
-                            "stopping_rule": _string("Stop rule (>=20 chars)."),
-                            "unresolved_uncertainties": {"type": "array", "items": {"type": "string"}},
-                            "quality_checks": {"type": "array", "items": {"type": "object"}},
-                        },
-                        "description": "Evidence standard (assess_evidence).",
-                    },
+                    "evidence_standard": {"type": "object", "description": "Standard (assess_evidence)."},
                     "facet_assessments": {
                         "type": "array",
-                        "items": {
-                            "type": "object",
-                            "properties": {
-                                "facet": _string("Facet."),
-                                "status": _enum("Status.", ["covered", "partial", "missing"]),
-                                "source_ids": {"type": "array", "items": {"type": "string"}},
-                                "evidence_quotes": {"type": "array", "items": {"type": "object"}},
-                                "rationale": _string("Rationale (>=16 chars)."),
-                            },
-                        },
-                        "description": "Per-facet judgments (assess_evidence).",
+                        "items": {"type": "object"},
+                        "description": "Facet judgments (assess_evidence).",
                     },
                     "title": _string("Title (import_url)."),
-                    "name": _string("Alias of title."),
                     "folder": _string("Folder (import_url)."),
                     "tags": {"type": "array", "items": {"type": "string"}},
                 },
@@ -2065,21 +2001,21 @@ def build_orthogonal_primitive_tools() -> list[ToolDefinition]:
         ),
         ToolDefinition(
             name="learning_inspect",
-            description="Inspect learning state: 'plan', 'truth', 'memory', 'personal_memory', or 'skills'.",
+            description="Inspect learning state (plan, truth, unified memory & personal profile, or skills).",
             parameters={
                 "type": "object",
                 "properties": {
-                    "action": _enum("Target.", ["plan", "truth", "memory", "personal_memory", "skills"]),
+                    "action": _enum("Target.", ["plan", "truth", "memory", "skills"]),
                     "query": _string("Lookup query."),
                     "focus": _string("Focus topic (memory)."),
                     "section": _enum(
                         "Section (truth).",
                         ["all", "profile", "plan", "goal", "evidence", "progress", "mastery", "review", "practice"],
                     ),
-                    "scope": _string("Memory scope filter (e.g. 'global', 'workspace')."),
+                    "scope": _string("Memory scope ('global' or 'workspace')."),
                     "limit": {"type": "integer"},
                     "evidence_limit": {"type": "integer"},
-                    "kind": _string("Skill kind or personal memory kind filter."),
+                    "kind": _string("Skill or personal memory kind filter."),
                 },
                 "required": ["action"],
             },
@@ -2087,15 +2023,12 @@ def build_orthogonal_primitive_tools() -> list[ToolDefinition]:
         ),
         ToolDefinition(
             name="learning_action",
-            description=(
-                "Governed learning actions: 'save_formal_plan', 'record_note', "
-                "'specify_task', 'next_task', 'invoke_skill', 'remember_personal_memory', or 'generate_image'."
-            ),
+            description="Governed learning actions (formal plan, note, task, skill, personal memory, or diagram).",
             parameters={
                 "type": "object",
                 "properties": {
                     "action": _enum(
-                        "Action.",
+                        "Operation.",
                         [
                             "save_formal_plan",
                             "record_note",
@@ -2106,23 +2039,12 @@ def build_orthogonal_primitive_tools() -> list[ToolDefinition]:
                             "generate_image",
                         ],
                     ),
-                    "title": _string("Plan/image title."),
+                    "title": _string("Plan/image/memory title."),
                     "summary": _string("Plan summary."),
                     "stages": {
                         "type": "array",
-                        "items": {
-                            "type": "object",
-                            "properties": {
-                                "id": _string("Stage id."),
-                                "title": _string("Stage title."),
-                                "goal": _string("Stage goal."),
-                                "outcomes": {"type": "array", "items": {"type": "string"}},
-                                "resources": {"type": "array", "items": {"type": "string"}},
-                                "status": _enum("Status.", ["pending", "active", "completed"]),
-                            },
-                            "required": ["title", "goal"],
-                        },
-                        "description": "Plan stages.",
+                        "items": {"type": "object"},
+                        "description": "Plan stages ({title, goal, outcomes?, resources?, status?}).",
                     },
                     "cadence": _string("Review cadence."),
                     "current_step": _string("First concrete step."),
@@ -2130,25 +2052,18 @@ def build_orthogonal_primitive_tools() -> list[ToolDefinition]:
                     "verify_method": {"type": "array", "items": {"type": "string"}},
                     "blocked_reason": _string("Blocker."),
                     "next_after_current": _string("Next step."),
-                    "note": _string("Note text (record_note / remember_personal_memory)."),
-                    "content": _string("Alias of note."),
-                    "kind": _string(
-                        "Note or personal memory kind (preference, cognitive_habit, shared_episode, coach_correction, teaching_insight)."
-                    ),
-                    "scope": _string("Memory scope (e.g. 'global' or 'project:<id>')."),
-                    "evidence_summary": _string("Evidence summary for remember_personal_memory."),
+                    "note": _string("Note or memory content."),
+                    "kind": _string("preference|cognitive_habit|shared_episode|coach_correction|teaching_insight"),
+                    "scope": _string("Memory scope ('global' or 'project:<id>')."),
+                    "evidence_summary": _string("Evidence summary."),
                     "learner_quote": _string(
-                        "The learner's own words from this turn that state this memory "
-                        "(remember_personal_memory). Only a verbatim quote is recorded as "
-                        "learner-confirmed; without one the memory is stored as a model inference."
+                        "Verbatim learner quote from this turn (required for learner-confirmed memory)."
                     ),
                     "natural_language_goal": _string("Task objective (specify_task)."),
-                    "goal": _string("Alias of natural_language_goal."),
                     "focus_area": _string("Focus area (next_task)."),
                     "skill_id": _string("Skill id/name (invoke_skill)."),
-                    "skill_name": _string("Alias of skill_id."),
                     "task_note": _string("Task context (invoke_skill)."),
-                    "prompt": _string("Image description (generate_image) or task prompt."),
+                    "prompt": _string("Diagram description (generate_image)."),
                     "style": _string("Image style (default 'diagram')."),
                     "aspect_ratio": _string("Aspect ratio (default '16:9')."),
                     "save_to_library": {"type": "boolean"},

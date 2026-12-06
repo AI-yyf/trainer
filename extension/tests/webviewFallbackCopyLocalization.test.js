@@ -155,9 +155,6 @@ test('restored training cards resolve their fallback titles from the learner lan
     /export function restoredTrainingCard\(\s*trainingState: WorkspaceTrainingState \| undefined,\s*restoreContext: TrainingRestoreContext \| undefined,\s*language: ComposerLanguage,\s*\)/,
     'the restored card takes the learner language',
   );
-  for (const key of ['场景练习', '理论练习', '补救复习']) {
-    assert.match(source, new RegExp(`appUiCopy\\(language, "${key}"\\)`), `${key} resolves through appUiCopy`);
-  }
   assert.match(
     source,
     /localizeTrainingNextHopLabel\(language, "target_kind", "next_hop"\)/,
@@ -166,7 +163,7 @@ test('restored training cards resolve their fallback titles from the learner lan
 
   const derived = readSource('extension/webview/src/app/useTrainingWorkbenchDerivedState.ts');
   const callSites = derived.match(/restoredTrainingCard\(/g) ?? [];
-  assert.equal(callSites.length, 2, 'both call sites stay accounted for');
+  assert.equal(callSites.length, 1, 'the single call site stays accounted for');
   assert.doesNotMatch(
     derived,
     /restoredTrainingCard\(trainingState, trainingRestoreContext\)/,

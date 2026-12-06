@@ -208,34 +208,6 @@ test('mergeMemorySummary maps authoritative workspace training state from memory
           verification_steps: ['Run the minimum route test.'],
         },
       ],
-      review_artifact: {
-        id: 'review-1',
-        title: 'Governed review',
-        status: 'resolved',
-        focus_area: 'dependency injection',
-        verified_result: 'The route resolves the dependency correctly.',
-        next_self_implementation_rule: 'Repeat the same route slice once more.',
-      },
-      scenario_lab: {
-        id: 'scenario-1',
-        title: 'Sandbox the dependency boundary',
-        status: 'ready',
-        learner_deliverables: ['Build one route plus one dependency.'],
-        verification_steps: ['Call the route once.'],
-        migrate_back_guidance: ['Move the same boundary back into the project.'],
-      },
-      theory_drill: {
-        id: 'theory-1',
-        title: 'Why this boundary?',
-        status: 'in_progress',
-        questions: [
-          {
-            question_id: 'q1',
-            prompt:
-              'Why does this dependency belong in the route instead of the service layer?',
-          },
-        ],
-      },
       due_reviews: [
         {
           concept: 'fastapi Depends',
@@ -377,15 +349,6 @@ test('mergeMemorySummary maps authoritative workspace training state from memory
     patch.workspaceTrainingState.trainingEventLedger[0].expectedSymbols,
     ['debounceSearch'],
   );
-  assert.equal(patch.workspaceTrainingState.reviewArtifact.status, 'resolved');
-  assert.equal(
-    patch.workspaceTrainingState.scenarioLab.title,
-    'Sandbox the dependency boundary',
-  );
-  assert.equal(
-    patch.workspaceTrainingState.theoryDrill.questions[0].prompt,
-    'Why does this dependency belong in the route instead of the service layer?',
-  );
   assert.equal(patch.workspaceTrainingState.dueReviews[0].concept, 'fastapi Depends');
 });
 
@@ -437,12 +400,6 @@ test('mergeSessionMessage carries training handoff truth through session snapsho
             selected_card_id: 'card-practice-1',
             why_this_card: 'Highest leverage next card.',
           },
-          review_artifact: {
-            id: 'review-1',
-            title: 'Governed review',
-            status: 'active',
-            focus_area: 'dependency injection',
-          },
         },
       },
     },
@@ -474,7 +431,6 @@ test('mergeSessionMessage carries training handoff truth through session snapsho
     result.patch.workspaceTrainingState.activeTrainingCardRouting.selectedCardId,
     'card-practice-1',
   );
-  assert.equal(result.patch.workspaceTrainingState.reviewArtifact.status, 'active');
 });
 
 test('a new handoff in the same workspace cannot inherit another card reflection', () => {

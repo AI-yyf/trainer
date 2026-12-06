@@ -700,9 +700,6 @@ export function applyLeftoverNotLiveTaskGuideFocus<
           latestLearningPartialProgress: leftoverTrainingHandoffNotLive
             ? undefined
             : patch.workspaceTrainingState.latestLearningPartialProgress,
-          reviewArtifact: leftoverTrainingHandoffNotLive
-            ? undefined
-            : patch.workspaceTrainingState.reviewArtifact,
           latestTrainingHandoff: patch.workspaceTrainingState.latestTrainingHandoff
             ? {
                 ...patch.workspaceTrainingState.latestTrainingHandoff,

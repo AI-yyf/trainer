@@ -174,6 +174,86 @@ export function asStringArray(value: unknown): string[] | undefined {
     .filter(Boolean);
 }
 
+function toSnakeKey(camel: string): string {
+  return camel.replace(/[A-Z]/g, (ch) => `_${ch.toLowerCase()}`);
+}
+
+function pickRawStr(
+  record: Record<string, unknown> | undefined,
+  camel: string,
+  fallback?: string,
+  snake = toSnakeKey(camel),
+): string | undefined {
+  return asRawString(record?.[snake]) ?? asRawString(record?.[camel]) ?? fallback;
+}
+
+function pickRawStrArr(
+  record: Record<string, unknown> | undefined,
+  camel: string,
+  fallback?: string[],
+  snake = toSnakeKey(camel),
+): string[] | undefined {
+  return asRawStringArray(record?.[snake] ?? record?.[camel]) ?? fallback;
+}
+
+function pickRawStrings<K extends string>(
+  record: Record<string, unknown> | undefined,
+  keys: readonly K[],
+  fallback?: Partial<Record<K, string>>,
+): Partial<Record<K, string>> {
+  const result: Partial<Record<K, string>> = {};
+  for (const key of keys) {
+    result[key] = pickRawStr(record, key, fallback?.[key]);
+  }
+  return result;
+}
+
+function pickRawStringArrays<K extends string>(
+  record: Record<string, unknown> | undefined,
+  keys: readonly K[],
+  fallback?: Partial<Record<K, string[]>>,
+): Partial<Record<K, string[]>> {
+  const result: Partial<Record<K, string[]>> = {};
+  for (const key of keys) {
+    result[key] = pickRawStrArr(record, key, fallback?.[key]);
+  }
+  return result;
+}
+
+function pickStr(
+  record: Record<string, unknown> | undefined,
+  camel: string,
+  fallback?: string,
+  snake = toSnakeKey(camel),
+): string | undefined {
+  return asString(record?.[snake]) ?? asString(record?.[camel]) ?? fallback;
+}
+
+function pickBool(
+  record: Record<string, unknown> | undefined,
+  camel: string,
+  fallback?: boolean,
+  snake = toSnakeKey(camel),
+): boolean | undefined {
+  return asBoolean(record?.[snake]) ?? asBoolean(record?.[camel]) ?? fallback;
+}
+
+function pickNum(
+  record: Record<string, unknown> | undefined,
+  camel: string,
+  fallback?: number,
+  snake = toSnakeKey(camel),
+): number | undefined {
+  return asNumber(record?.[snake]) ?? asNumber(record?.[camel]) ?? fallback;
+}
+
+function hasAnyPopulatedField<T extends object>(value: T, keys: readonly (keyof T)[]): boolean {
+  return keys.some((key) => {
+    const field = value[key];
+    return Array.isArray(field) ? field.length > 0 : Boolean(field);
+  });
+}
+
 export { normalizeTrainerCustomSkills };
 
 const PERSONAL_MEMORY_KINDS = new Set<PersonalMemoryKind>([
@@ -793,10 +873,6 @@ type TrainingBlockedCardCandidateStateView = NonNullable<
 type TrainingEventLedgerEntryStateView = NonNullable<
   WorkspaceTrainingStateView["trainingEventLedger"]
 >[number];
-type ReviewArtifactStateView = NonNullable<WorkspaceTrainingStateView["reviewArtifact"]>;
-type ScenarioLabStateView = NonNullable<WorkspaceTrainingStateView["scenarioLab"]>;
-type TheoryDrillStateView = NonNullable<WorkspaceTrainingStateView["theoryDrill"]>;
-type TheoryDrillQuestionStateView = NonNullable<TheoryDrillStateView["questions"]>[number];
 
 const COACH_SURFACE_NOISE_MARKERS = [
   "\uFFFD",
@@ -1177,22 +1253,22 @@ export function mapSandboxPreview(
   const metadata = asRecord(record.metadata) ?? fallback?.metadata;
   return {
     path,
-    relativePath: asString(record.relative_path) ?? asString(record.relativePath) ?? fallback?.relativePath,
+    relativePath: pickStr(record, "relativePath", fallback?.relativePath),
     title: asString(record.title) ?? fallback?.title,
-    fileKind: asString(record.file_kind) ?? asString(record.fileKind) ?? fallback?.fileKind,
-    previewTier: asString(record.preview_tier) ?? asString(record.previewTier) ?? fallback?.previewTier,
-    previewKind: asString(record.preview_kind) ?? asString(record.previewKind) ?? fallback?.previewKind,
-    languageHint: asString(record.language_hint) ?? asString(record.languageHint) ?? fallback?.languageHint,
-    renderedFrom: asString(record.rendered_from) ?? asString(record.renderedFrom) ?? fallback?.renderedFrom,
+    fileKind: pickStr(record, "fileKind", fallback?.fileKind),
+    previewTier: pickStr(record, "previewTier", fallback?.previewTier),
+    previewKind: pickStr(record, "previewKind", fallback?.previewKind),
+    languageHint: pickStr(record, "languageHint", fallback?.languageHint),
+    renderedFrom: pickStr(record, "renderedFrom", fallback?.renderedFrom),
     content: asString(record.content) ?? fallback?.content,
     excerpt: asString(record.excerpt) ?? fallback?.excerpt,
     html: asString(record.html) ?? fallback?.html,
-    isBinary: asBoolean(record.is_binary) ?? asBoolean(record.isBinary) ?? fallback?.isBinary,
-    isEditable: asBoolean(record.is_editable) ?? asBoolean(record.isEditable) ?? fallback?.isEditable,
-    canNativeOpen: asBoolean(record.can_native_open) ?? asBoolean(record.canNativeOpen) ?? fallback?.canNativeOpen,
+    isBinary: pickBool(record, "isBinary", fallback?.isBinary),
+    isEditable: pickBool(record, "isEditable", fallback?.isEditable),
+    canNativeOpen: pickBool(record, "canNativeOpen", fallback?.canNativeOpen),
     structuredData,
     metadata,
-    assetUri: asString(record.asset_uri) ?? asString(record.assetUri) ?? fallback?.assetUri,
+    assetUri: pickStr(record, "assetUri", fallback?.assetUri),
   };
 }
 
@@ -2256,50 +2332,29 @@ export function mapWorkspaceTrainingState(
       scopedNextHop,
       chromeFallback?.latestTrainingNextHop,
     ),
-    latestTrainingSubmode:
-      asRawString(workspaceRecord?.latest_training_submode) ??
-      asRawString(workspaceRecord?.latestTrainingSubmode) ??
-      chromeFallback?.latestTrainingSubmode,
-    latestLearningFocusArea:
-      asRawString(workspaceRecord?.latest_learning_focus_area) ??
-      asRawString(workspaceRecord?.latestLearningFocusArea) ??
-      chromeFallback?.latestLearningFocusArea,
-    latestLearningFollowup:
-      asRawString(workspaceRecord?.latest_learning_followup) ??
-      asRawString(workspaceRecord?.latestLearningFollowup) ??
-      chromeFallback?.latestLearningFollowup,
-    latestLearningVerifiedResult:
-      asRawString(workspaceRecord?.latest_learning_verified_result) ??
-      asRawString(workspaceRecord?.latestLearningVerifiedResult) ??
-      chromeFallback?.latestLearningVerifiedResult,
-    latestLearningBlocker:
-      asRawString(workspaceRecord?.latest_learning_blocker) ??
-      asRawString(workspaceRecord?.latestLearningBlocker) ??
-      chromeFallback?.latestLearningBlocker,
-    latestLearningAbandonReason:
-      asRawString(workspaceRecord?.latest_learning_abandon_reason) ??
-      asRawString(workspaceRecord?.latestLearningAbandonReason) ??
-      chromeFallback?.latestLearningAbandonReason,
-    latestLearningPartialProgress:
-      asRawString(workspaceRecord?.latest_learning_partial_progress) ??
-      asRawString(workspaceRecord?.latestLearningPartialProgress) ??
-      chromeFallback?.latestLearningPartialProgress,
-    selectedCardId:
-      asRawString(workspaceRecord?.selected_card_id) ??
-      asRawString(workspaceRecord?.selectedCardId) ??
-      chromeFallback?.selectedCardId,
+    ...pickRawStrings(
+      workspaceRecord,
+      [
+        "latestTrainingSubmode",
+        "latestLearningFocusArea",
+        "latestLearningFollowup",
+        "latestLearningVerifiedResult",
+        "latestLearningBlocker",
+        "latestLearningAbandonReason",
+        "latestLearningPartialProgress",
+        "selectedCardId",
+        "selectedCardStatus",
+      ] as const,
+      chromeFallback,
+    ),
     selectedCardType:
-      toTrainingCardType(asRawString(workspaceRecord?.selected_card_type) ?? asRawString(workspaceRecord?.selectedCardType)) ??
+      toTrainingCardType(pickRawStr(workspaceRecord, "selectedCardType")) ??
       chromeFallback?.selectedCardType,
     selectedCardTitle: titleMismatched
       ? undefined
       : (scopedChrome?.selectedCardTitle ??
         incomingTitle ??
         (sameWorkspace ? fallback?.selectedCardTitle : undefined)),
-    selectedCardStatus:
-      asRawString(workspaceRecord?.selected_card_status) ??
-      asRawString(workspaceRecord?.selectedCardStatus) ??
-      chromeFallback?.selectedCardStatus,
     trainingCardCandidates: mapTrainingCardCandidates(
       scopedTrainingSubmodeValue(
         record.training_card_candidates ?? record.trainingCardCandidates,
@@ -2323,30 +2378,6 @@ export function mapWorkspaceTrainingState(
         sameWorkspace,
       ),
       chromeFallback?.trainingEventLedger,
-    ),
-    reviewArtifact: mapReviewArtifact(
-      scopedTrainingSubmodeValue(
-        record.review_artifact ?? record.reviewArtifact,
-        incomingWorkspaceId,
-        sameWorkspace,
-      ),
-      chromeFallback?.reviewArtifact,
-    ),
-    scenarioLab: mapScenarioLab(
-      scopedTrainingSubmodeValue(
-        record.scenario_lab ?? record.scenarioLab,
-        incomingWorkspaceId,
-        sameWorkspace,
-      ),
-      chromeFallback?.scenarioLab,
-    ),
-    theoryDrill: mapTheoryDrill(
-      scopedTrainingSubmodeValue(
-        record.theory_drill ?? record.theoryDrill,
-        incomingWorkspaceId,
-        sameWorkspace,
-      ),
-      chromeFallback?.theoryDrill,
     ),
     dueReviews:
       record.due_reviews === undefined && record.dueReviews === undefined
@@ -2388,8 +2419,7 @@ export function mapWorkspaceTrainingState(
     mapped.latestLearningBlocker = undefined;
     mapped.latestLearningPartialProgress = undefined;
     mapped.latestLearningAbandonReason = undefined;
-    mapped.latestTrainingSubmode = mapped.reviewArtifact?.id === selectedCardId
-      ? mapped.latestTrainingSubmode : mapped.selectedCardType;
+    mapped.latestTrainingSubmode = mapped.selectedCardType;
     mapped.selectedCardTitle = selectedCard?.title;
   }
   if (selectionExplicitlyCleared) {
@@ -2406,7 +2436,7 @@ export function mapWorkspaceTrainingState(
   const selectedCardChanged = Boolean(
     sameWorkspace && fallback?.selectedCardId && incomingSelectedCardId && !sameSelectedCard,
   );
-  if (selectedCardChanged && mapped.reviewArtifact?.id !== selectedCardId) {
+  if (selectedCardChanged) {
     mapped.latestTrainingSubmode = mapped.selectedCardType;
   }
 
@@ -2463,33 +2493,32 @@ function mapTrainingReliability(
   }
   return {
     requestId,
-    idempotencyKey:
-      asRawString(record.idempotency_key) ?? asRawString(record.idempotencyKey) ?? fallback?.idempotencyKey,
-    commandId: asRawString(record.command_id) ?? asRawString(record.commandId) ?? fallback?.commandId,
-    cardId: asRawString(record.card_id) ?? asRawString(record.cardId) ?? fallback?.cardId,
-    handoffId: asRawString(record.handoff_id) ?? asRawString(record.handoffId) ?? fallback?.handoffId,
-    phase:
-      toTrainingReliabilityPhase(asRawString(record.phase)) ?? fallback?.phase,
+    ...pickRawStrings(
+      record,
+      [
+        "idempotencyKey",
+        "commandId",
+        "cardId",
+        "handoffId",
+        "createdAt",
+        "updatedAt",
+        "ackedAt",
+        "timeoutAt",
+        "recoveryAction",
+        "learningPhase",
+      ] as const,
+      fallback,
+    ),
+    phase: toTrainingReliabilityPhase(asRawString(record.phase)) ?? fallback?.phase,
     revision: asNumber(record.revision) ?? fallback?.revision,
-    snapshotRevision:
-      asNumber(record.snapshot_revision) ?? asNumber(record.snapshotRevision) ?? fallback?.snapshotRevision,
-    createdAt: asRawString(record.created_at) ?? asRawString(record.createdAt) ?? fallback?.createdAt,
-    updatedAt: asRawString(record.updated_at) ?? asRawString(record.updatedAt) ?? fallback?.updatedAt,
-    ackedAt: asRawString(record.acked_at) ?? asRawString(record.ackedAt) ?? fallback?.ackedAt,
-    timeoutAt: asRawString(record.timeout_at) ?? asRawString(record.timeoutAt) ?? fallback?.timeoutAt,
-    cancelRequested:
-      asBoolean(record.cancel_requested) ?? asBoolean(record.cancelRequested) ?? fallback?.cancelRequested,
-    outcome:
-      toTrainingReliabilityOutcome(asRawString(record.outcome)) ?? fallback?.outcome,
+    snapshotRevision: pickNum(record, "snapshotRevision", fallback?.snapshotRevision),
+    cancelRequested: pickBool(record, "cancelRequested", fallback?.cancelRequested),
+    outcome: toTrainingReliabilityOutcome(asRawString(record.outcome)) ?? fallback?.outcome,
     error: (() => {
       const rawError = asRawString(record.error) ?? fallback?.error;
       return rawError ? sanitizeErrorSurfaceText(rawError) : undefined;
     })(),
     recoverable: asBoolean(record.recoverable) ?? fallback?.recoverable,
-    recoveryAction:
-      asRawString(record.recovery_action) ?? asRawString(record.recoveryAction) ?? fallback?.recoveryAction,
-    learningPhase:
-      asRawString(record.learning_phase) ?? asRawString(record.learningPhase) ?? fallback?.learningPhase,
   };
 }
 
@@ -2505,81 +2534,56 @@ function mapTrainingHandoff(
     return fallback;
   }
 
-  const incomingHandoffId = asRawString(record.handoff_id) ?? asRawString(record.handoffId);
-  const incomingCardId = asRawString(record.card_id) ?? asRawString(record.cardId);
-  const incomingCandidateId = asRawString(record.candidate_id) ?? asRawString(record.candidateId);
+  const incomingHandoffId = pickRawStr(record, "handoffId");
+  const incomingCardId = pickRawStr(record, "cardId");
+  const incomingCandidateId = pickRawStr(record, "candidateId");
   const sameHandoff = (!incomingHandoffId || incomingHandoffId === fallback?.handoffId) &&
     (!incomingCardId || incomingCardId === fallback?.cardId) &&
     (!incomingCandidateId || incomingCandidateId === fallback?.candidateId);
   const mapped: TrainingHandoffStateView = {
+    ...pickRawStrings(
+      record,
+      [
+        "handoffId",
+        "candidateId",
+        "targetKind",
+        "targetId",
+        "acceptedInto",
+        "handoffStatus",
+        "handoffSummary",
+        "blockedBy",
+        "cardTitle",
+        "scenarioPack",
+        "successSignal",
+        "returnWith",
+        "nextAfterCompletion",
+        "fallbackAction",
+        "returnSummary",
+      ] as const,
+      fallback,
+    ),
+    ...pickRawStringArrays(
+      record,
+      ["learnerDeliverables", "verificationSteps", "sourceChain"] as const,
+      fallback,
+    ),
     cardId: incomingCardId ?? (sameHandoff ? fallback?.cardId : undefined),
     reflection: asRawString(record.reflection) ?? (sameHandoff ? fallback?.reflection : undefined),
-    reflectedAt:
-      asRawString(record.reflected_at) ?? asRawString(record.reflectedAt) ??
-      (sameHandoff ? fallback?.reflectedAt : undefined),
-    handoffId:
-      asRawString(record.handoff_id) ??
-      asRawString(record.handoffId) ??
-      fallback?.handoffId,
+    reflectedAt: pickRawStr(record, "reflectedAt", sameHandoff ? fallback?.reflectedAt : undefined),
     learningPhase:
-      toTrainingLearningPhase(asRawString(record.learning_phase) ?? asRawString(record.learningPhase)) ??
-      fallback?.learningPhase,
-    candidateId: asRawString(record.candidate_id) ?? asRawString(record.candidateId) ?? fallback?.candidateId,
+      toTrainingLearningPhase(pickRawStr(record, "learningPhase")) ?? fallback?.learningPhase,
     candidateType:
-      toTrainingConversationCandidateType(
-        asRawString(record.candidate_type) ?? asRawString(record.candidateType),
-      ) ?? fallback?.candidateType,
-    targetKind: asRawString(record.target_kind) ?? asRawString(record.targetKind) ?? fallback?.targetKind,
-    targetId: asRawString(record.target_id) ?? asRawString(record.targetId) ?? fallback?.targetId,
-    continueIn:
-      toTrainingContinueIn(asRawString(record.continue_in) ?? asRawString(record.continueIn)) ??
-      fallback?.continueIn,
-    acceptedInto:
-      asRawString(record.accepted_into) ?? asRawString(record.acceptedInto) ?? fallback?.acceptedInto,
-    handoffStatus:
-      asRawString(record.handoff_status) ?? asRawString(record.handoffStatus) ?? fallback?.handoffStatus,
-    handoffSummary:
-      asRawString(record.handoff_summary) ?? asRawString(record.handoffSummary) ?? fallback?.handoffSummary,
-    blockedBy: asRawString(record.blocked_by) ?? asRawString(record.blockedBy) ?? fallback?.blockedBy,
-    coachOnly: asBoolean(record.coach_only) ?? asBoolean(record.coachOnly) ?? fallback?.coachOnly,
-    cardType:
-      toTrainingCardType(asRawString(record.card_type) ?? asRawString(record.cardType)) ??
-      fallback?.cardType,
-    cardTitle: asRawString(record.card_title) ?? asRawString(record.cardTitle) ?? fallback?.cardTitle,
-    scenarioPack:
-      asRawString(record.scenario_pack) ?? asRawString(record.scenarioPack) ?? fallback?.scenarioPack,
-    learnerDeliverables:
-      asRawStringArray(record.learner_deliverables ?? record.learnerDeliverables) ??
-      fallback?.learnerDeliverables,
-    verificationSteps:
-      asRawStringArray(record.verification_steps ?? record.verificationSteps) ??
-      fallback?.verificationSteps,
-    successSignal:
-      asRawString(record.success_signal) ?? asRawString(record.successSignal) ?? fallback?.successSignal,
-    returnWith: asRawString(record.return_with) ?? asRawString(record.returnWith) ?? fallback?.returnWith,
-    nextAfterCompletion:
-      asRawString(record.next_after_completion) ??
-      asRawString(record.nextAfterCompletion) ??
-      fallback?.nextAfterCompletion,
-    fallbackAction:
-      asRawString(record.fallback_action) ?? asRawString(record.fallbackAction) ?? fallback?.fallbackAction,
-    returnMode:
-      toTrainingReturnMode(asRawString(record.return_mode) ?? asRawString(record.returnMode)) ??
-      fallback?.returnMode,
-    returnSummary:
-      asRawString(record.return_summary) ?? asRawString(record.returnSummary) ?? fallback?.returnSummary,
-    verificationState:
-      asRawString(record.verification_state) ??
-      asRawString(record.verificationState) ??
-      (sameHandoff ? fallback?.verificationState : undefined),
-    judgedAt:
-      asRawString(record.judged_at) ??
-      asRawString(record.judgedAt) ??
-      asRawString(record.fed_back_at) ??
-      asRawString(record.fedBackAt) ??
-      fallback?.judgedAt,
-    sourceChain:
-      asRawStringArray(record.source_chain ?? record.sourceChain) ?? fallback?.sourceChain,
+      toTrainingConversationCandidateType(pickRawStr(record, "candidateType")) ?? fallback?.candidateType,
+    continueIn: toTrainingContinueIn(pickRawStr(record, "continueIn")) ?? fallback?.continueIn,
+    coachOnly: pickBool(record, "coachOnly", fallback?.coachOnly),
+    cardType: toTrainingCardType(pickRawStr(record, "cardType")) ?? fallback?.cardType,
+    returnMode: toTrainingReturnMode(pickRawStr(record, "returnMode")) ?? fallback?.returnMode,
+    verificationState: pickRawStr(
+      record,
+      "verificationState",
+      sameHandoff ? fallback?.verificationState : undefined,
+    ),
+    judgedAt: pickRawStr(record, "judgedAt") ?? pickRawStr(record, "fedBackAt", fallback?.judgedAt),
   };
 
   return hasTrainingHandoffContent(mapped) ? mapped : undefined;
@@ -2598,70 +2602,40 @@ function mapTrainingNextHop(
   }
 
   const mapped: TrainingNextHopStateView = {
-    candidateId: asRawString(record.candidate_id) ?? asRawString(record.candidateId) ?? fallback?.candidateId,
+    ...pickRawStrings(
+      record,
+      [
+        "candidateId",
+        "title",
+        "summary",
+        "whyNow",
+        "targetKind",
+        "targetId",
+        "acceptedInto",
+        "statusReason",
+        "blockedBy",
+        "handoffStatus",
+        "handoffSummary",
+        "cardTitle",
+        "scenarioPack",
+        "returnSummary",
+        "judgedAt",
+        "reviewRecoveryMode",
+        "planEvidenceId",
+        "nextAfterCompletion",
+        "fallbackAction",
+      ] as const,
+      fallback,
+    ),
     candidateType:
-      toTrainingNextHopCandidateType(
-        asRawString(record.candidate_type) ?? asRawString(record.candidateType),
-      ) ?? fallback?.candidateType,
-    title: asRawString(record.title) ?? fallback?.title,
-    summary: asRawString(record.summary) ?? fallback?.summary,
-    whyNow: asRawString(record.why_now) ?? asRawString(record.whyNow) ?? fallback?.whyNow,
-    projectScope:
-      toTrainingProjectScope(asRawString(record.project_scope) ?? asRawString(record.projectScope)) ??
-      fallback?.projectScope,
-    continueIn:
-      toTrainingNextHopContinueIn(asRawString(record.continue_in) ?? asRawString(record.continueIn)) ??
-      fallback?.continueIn,
-    targetKind: asRawString(record.target_kind) ?? asRawString(record.targetKind) ?? fallback?.targetKind,
-    targetId: asRawString(record.target_id) ?? asRawString(record.targetId) ?? fallback?.targetId,
-    acceptedInto:
-      asRawString(record.accepted_into) ?? asRawString(record.acceptedInto) ?? fallback?.acceptedInto,
-    status:
-      toTrainingNextHopStatus(asRawString(record.status)) ??
-      fallback?.status,
-    statusReason:
-      asRawString(record.status_reason) ?? asRawString(record.statusReason) ?? fallback?.statusReason,
-    blockedBy: asRawString(record.blocked_by) ?? asRawString(record.blockedBy) ?? fallback?.blockedBy,
-    handoffStatus:
-      asRawString(record.handoff_status) ?? asRawString(record.handoffStatus) ?? fallback?.handoffStatus,
-    handoffSummary:
-      asRawString(record.handoff_summary) ?? asRawString(record.handoffSummary) ?? fallback?.handoffSummary,
-    coachOnly: asBoolean(record.coach_only) ?? asBoolean(record.coachOnly) ?? fallback?.coachOnly,
-    cardType:
-      toTrainingCardType(asRawString(record.card_type) ?? asRawString(record.cardType)) ??
-      fallback?.cardType,
-    cardTitle: asRawString(record.card_title) ?? asRawString(record.cardTitle) ?? fallback?.cardTitle,
-    scenarioPack:
-      asRawString(record.scenario_pack) ?? asRawString(record.scenarioPack) ?? fallback?.scenarioPack,
-    returnMode:
-      toTrainingReturnMode(asRawString(record.return_mode) ?? asRawString(record.returnMode)) ??
-      fallback?.returnMode,
-    returnSummary:
-      asRawString(record.return_summary) ?? asRawString(record.returnSummary) ?? fallback?.returnSummary,
-    judgedAt:
-      asRawString(record.judged_at) ?? asRawString(record.judgedAt) ?? fallback?.judgedAt,
-    reviewArtifactId:
-      asRawString(record.review_artifact_id) ??
-      asRawString(record.reviewArtifactId) ??
-      fallback?.reviewArtifactId,
-    reviewArtifactStatus:
-      asRawString(record.review_artifact_status) ??
-      asRawString(record.reviewArtifactStatus) ??
-      fallback?.reviewArtifactStatus,
-    reviewRecoveryMode:
-      asRawString(record.review_recovery_mode) ??
-      asRawString(record.reviewRecoveryMode) ??
-      fallback?.reviewRecoveryMode,
-    planEvidenceId:
-      asRawString(record.plan_evidence_id) ?? asRawString(record.planEvidenceId) ?? fallback?.planEvidenceId,
-    nextAfterCompletion:
-      asRawString(record.next_after_completion) ??
-      asRawString(record.nextAfterCompletion) ??
-      fallback?.nextAfterCompletion,
-    fallbackAction:
-      asRawString(record.fallback_action) ?? asRawString(record.fallbackAction) ?? fallback?.fallbackAction,
-    sourceChain:
-      asRawStringArray(record.source_chain ?? record.sourceChain) ?? fallback?.sourceChain,
+      toTrainingNextHopCandidateType(pickRawStr(record, "candidateType")) ?? fallback?.candidateType,
+    projectScope: toTrainingProjectScope(pickRawStr(record, "projectScope")) ?? fallback?.projectScope,
+    continueIn: toTrainingNextHopContinueIn(pickRawStr(record, "continueIn")) ?? fallback?.continueIn,
+    status: toTrainingNextHopStatus(asRawString(record.status)) ?? fallback?.status,
+    coachOnly: pickBool(record, "coachOnly", fallback?.coachOnly),
+    cardType: toTrainingCardType(pickRawStr(record, "cardType")) ?? fallback?.cardType,
+    returnMode: toTrainingReturnMode(pickRawStr(record, "returnMode")) ?? fallback?.returnMode,
+    sourceChain: pickRawStrArr(record, "sourceChain", fallback?.sourceChain),
   };
 
   return hasTrainingNextHopContent(mapped) ? mapped : undefined;
@@ -2754,95 +2728,57 @@ function mapTrainingCardVerificationFields(
   if (!record) {
     return fallback ?? {};
   }
+  const familyRaw = pickRawStr(record, "learningFamily");
   return {
+    ...pickRawStrings(
+      record,
+      [
+        "question",
+        "answerMode",
+        "expectedAnswer",
+        "learnerAnswer",
+        "learningSubtype",
+        "knowledgeType",
+        "focusArea",
+        "targetSkill",
+        "scenarioPack",
+        "scenario",
+        "problemStatement",
+        "suggestedWorkspaceAction",
+        "deliverable",
+        "expectedAnswerShape",
+        "validationMethod",
+        "verificationMethod",
+        "successSignal",
+        "returnWith",
+        "nextAfterCompletion",
+        "trainerReviewInput",
+        "stuckRecovery",
+        "reflectionPrompt",
+      ] as const,
+      fallback,
+    ),
+    ...pickRawStringArrays(
+      record,
+      [
+        "apiHints",
+        "constraints",
+        "selfCheck",
+        "filesToTouch",
+        "learnerDeliverables",
+        "verificationSteps",
+        "acceptanceCriteria",
+        "expectedSymbols",
+        "hintLadder",
+        "commonMistakes",
+      ] as const,
+      fallback,
+    ),
     learningPhase:
-      toTrainingLearningPhase(
-        asRawString(record.learning_phase) ?? asRawString(record.learningPhase),
-      ) ?? fallback?.learningPhase,
-    question: asRawString(record.question) ?? fallback?.question,
+      toTrainingLearningPhase(pickRawStr(record, "learningPhase")) ?? fallback?.learningPhase,
     choices: asRawStringArray(record.choices ?? record.options) ?? fallback?.choices,
-    answerMode:
-      asRawString(record.answer_mode) ??
-      asRawString(record.answerMode) ??
-      fallback?.answerMode,
-    expectedAnswer:
-      asRawString(record.expected_answer) ??
-      asRawString(record.expectedAnswer) ??
-      fallback?.expectedAnswer,
-    learnerAnswer:
-      asRawString(record.learner_answer) ?? asRawString(record.learnerAnswer) ?? fallback?.learnerAnswer,
     learningFamily:
-      (asRawString(record.learning_family) ?? asRawString(record.learningFamily)) === 'code'
-        ? 'code'
-        : (asRawString(record.learning_family) ?? asRawString(record.learningFamily)) === 'theory'
-          ? 'theory'
-          : fallback?.learningFamily,
-    learningSubtype:
-      asRawString(record.learning_subtype) ?? asRawString(record.learningSubtype) ?? fallback?.learningSubtype,
-    knowledgeType:
-      asRawString(record.knowledge_type) ?? asRawString(record.knowledgeType) ?? fallback?.knowledgeType,
-    focusArea: asRawString(record.focus_area) ?? asRawString(record.focusArea) ?? fallback?.focusArea,
-    targetSkill: asRawString(record.target_skill) ?? asRawString(record.targetSkill) ?? fallback?.targetSkill,
-    scenarioPack:
-      asRawString(record.scenario_pack) ?? asRawString(record.scenarioPack) ?? fallback?.scenarioPack,
-    scenario: asRawString(record.scenario) ?? fallback?.scenario,
-    problemStatement:
-      asRawString(record.problem_statement) ?? asRawString(record.problemStatement) ?? fallback?.problemStatement,
-    suggestedWorkspaceAction:
-      asRawString(record.suggested_workspace_action) ??
-      asRawString(record.suggestedWorkspaceAction) ??
-      fallback?.suggestedWorkspaceAction,
-    apiHints: asRawStringArray(record.api_hints ?? record.apiHints) ?? fallback?.apiHints,
-    constraints: asRawStringArray(record.constraints) ?? fallback?.constraints,
-    deliverable: asRawString(record.deliverable) ?? fallback?.deliverable,
-    selfCheck: asRawStringArray(record.self_check ?? record.selfCheck) ?? fallback?.selfCheck,
-    expectedAnswerShape:
-      asRawString(record.expected_answer_shape) ??
-      asRawString(record.expectedAnswerShape) ??
-      fallback?.expectedAnswerShape,
-    validationMethod:
-      asRawString(record.validation_method) ??
-      asRawString(record.validationMethod) ??
-      fallback?.validationMethod,
-    verificationMethod:
-      asRawString(record.verification_method) ??
-      asRawString(record.verificationMethod) ??
-      fallback?.verificationMethod,
-    filesToTouch:
-      asRawStringArray(record.files_to_touch ?? record.filesToTouch) ?? fallback?.filesToTouch,
-    learnerDeliverables:
-      asRawStringArray(record.learner_deliverables ?? record.learnerDeliverables) ??
-      fallback?.learnerDeliverables,
-    verificationSteps:
-      asRawStringArray(record.verification_steps ?? record.verificationSteps) ??
-      fallback?.verificationSteps,
-    acceptanceCriteria:
-      asRawStringArray(record.acceptance_criteria ?? record.acceptanceCriteria) ??
-      fallback?.acceptanceCriteria,
-    successSignal:
-      asRawString(record.success_signal) ?? asRawString(record.successSignal) ?? fallback?.successSignal,
-    expectedSymbols:
-      asRawStringArray(record.expected_symbols ?? record.expectedSymbols) ?? fallback?.expectedSymbols,
-    returnWith:
-      asRawString(record.return_with) ?? asRawString(record.returnWith) ?? fallback?.returnWith,
-    nextAfterCompletion:
-      asRawString(record.next_after_completion) ??
-      asRawString(record.nextAfterCompletion) ??
-      fallback?.nextAfterCompletion,
-    trainerReviewInput:
-      asRawString(record.trainer_review_input) ??
-      asRawString(record.trainerReviewInput) ??
-      fallback?.trainerReviewInput,
-    stuckRecovery:
-      asRawString(record.stuck_recovery) ?? asRawString(record.stuckRecovery) ?? fallback?.stuckRecovery,
-    reflectionPrompt:
-      asRawString(record.reflection_prompt) ??
-      asRawString(record.reflectionPrompt) ??
-      fallback?.reflectionPrompt,
-    hintLadder:
-      asRawStringArray(record.hint_ladder ?? record.hintLadder) ?? fallback?.hintLadder,
-    commonMistakes:
-      asRawStringArray(record.common_mistakes ?? record.commonMistakes) ?? fallback?.commonMistakes,
+      familyRaw === 'code' || familyRaw === 'theory' ? familyRaw : fallback?.learningFamily,
   };
 }
 
@@ -3039,106 +2975,53 @@ function mapTrainingEventLedger(
       return items;
     }
     const mapped: TrainingEventLedgerEntryStateView = {
-      eventId: asRawString(record.event_id) ?? asRawString(record.eventId) ?? undefined,
-      eventType: asRawString(record.event_type) ?? asRawString(record.eventType) ?? undefined,
-      candidateId: asRawString(record.candidate_id) ?? asRawString(record.candidateId) ?? undefined,
-      candidateStatus:
-        asRawString(record.candidate_status) ?? asRawString(record.candidateStatus) ?? undefined,
-      candidateStatusReason:
-        asRawString(record.candidate_status_reason) ??
-        asRawString(record.candidateStatusReason) ??
-        undefined,
-      candidateContinueIn:
-        toTrainingContinueIn(
-          asRawString(record.candidate_continue_in) ?? asRawString(record.candidateContinueIn),
-        ) ?? undefined,
-      candidateType:
-        toTrainingConversationCandidateType(
-          asRawString(record.candidate_type) ?? asRawString(record.candidateType),
-        ) ?? undefined,
-      selectedCardId:
-        asRawString(record.selected_card_id) ?? asRawString(record.selectedCardId) ?? undefined,
-      selectedCardType:
-        toTrainingCardType(asRawString(record.selected_card_type) ?? asRawString(record.selectedCardType)) ??
-        undefined,
-      selectedCardTitle:
-        asRawString(record.selected_card_title) ?? asRawString(record.selectedCardTitle) ?? undefined,
-      cardCandidateId:
-        asRawString(record.card_candidate_id) ?? asRawString(record.cardCandidateId) ?? undefined,
-      cardCandidateType:
-        toTrainingCardType(asRawString(record.card_candidate_type) ?? asRawString(record.cardCandidateType)) ??
-        undefined,
-      cardCandidateTitle:
-        asRawString(record.card_candidate_title) ?? asRawString(record.cardCandidateTitle) ?? undefined,
-      whyThisCard:
-        asRawString(record.why_this_card) ?? asRawString(record.whyThisCard) ?? undefined,
-      learnerDeliverables:
-        asRawStringArray(record.learner_deliverables ?? record.learnerDeliverables) ?? undefined,
-      verificationSteps:
-        asRawStringArray(record.verification_steps ?? record.verificationSteps) ?? undefined,
-      successSignal:
-        asRawString(record.success_signal) ?? asRawString(record.successSignal) ?? undefined,
-      expectedSymbols:
-        asRawStringArray(record.expected_symbols ?? record.expectedSymbols) ?? undefined,
-      filesToTouch:
-        asRawStringArray(record.files_to_touch ?? record.filesToTouch) ?? undefined,
-      returnWith:
-        asRawString(record.return_with) ?? asRawString(record.returnWith) ?? undefined,
-      nextAfterCompletion:
-        asRawString(record.next_after_completion) ??
-        asRawString(record.nextAfterCompletion) ??
-        undefined,
-      fallbackAction:
-        asRawString(record.fallback_action) ?? asRawString(record.fallbackAction) ?? undefined,
-      planEvidenceId:
-        asRawString(record.plan_evidence_id) ?? asRawString(record.planEvidenceId) ?? undefined,
-      reviewArtifactId:
-        asRawString(record.review_artifact_id) ?? asRawString(record.reviewArtifactId) ?? undefined,
-      reviewArtifactStatus:
-        asRawString(record.review_artifact_status) ??
-        asRawString(record.reviewArtifactStatus) ??
-        undefined,
-      reviewRecoveryMode:
-        asRawString(record.review_recovery_mode) ??
-        asRawString(record.reviewRecoveryMode) ??
-        undefined,
-      judgedAt: asRawString(record.judged_at) ?? asRawString(record.judgedAt) ?? undefined,
-      sourceChain:
-        asRawStringArray(record.source_chain ?? record.sourceChain) ?? undefined,
-      returnMode:
-        toTrainingReturnMode(asRawString(record.return_mode) ?? asRawString(record.returnMode)) ??
-        undefined,
-      returnSummary:
-        asRawString(record.return_summary) ?? asRawString(record.returnSummary) ?? undefined,
-      candidateTargetKind:
-        asRawString(record.candidate_target_kind) ?? asRawString(record.candidateTargetKind) ?? undefined,
-      candidateTargetId:
-        asRawString(record.candidate_target_id) ?? asRawString(record.candidateTargetId) ?? undefined,
-      candidateProjectScope:
-        toTrainingProjectScope(
-          asRawString(record.candidate_project_scope) ?? asRawString(record.candidateProjectScope),
-        ) ?? undefined,
-      candidateBlockedBy:
-        asRawString(record.candidate_blocked_by) ?? asRawString(record.candidateBlockedBy) ?? undefined,
-      candidateAcceptedInto:
-        asRawString(record.candidate_accepted_into) ??
-        asRawString(record.candidateAcceptedInto) ??
-        undefined,
-      candidateWhyNow:
-        asRawString(record.candidate_why_now) ?? asRawString(record.candidateWhyNow) ?? undefined,
-      candidateTitle:
-        asRawString(record.candidate_title) ?? asRawString(record.candidateTitle) ?? undefined,
-      statusSummary:
-        asRawString(record.status_summary) ?? asRawString(record.statusSummary) ?? undefined,
-      statusDetail:
-        asRawString(record.status_detail) ?? asRawString(record.statusDetail) ?? undefined,
-      statusKind:
-        asRawString(record.status_kind) ?? asRawString(record.statusKind) ?? undefined,
+      ...pickRawStrings(record, [
+        "eventId",
+        "eventType",
+        "candidateId",
+        "candidateStatus",
+        "candidateStatusReason",
+        "selectedCardId",
+        "selectedCardTitle",
+        "cardCandidateId",
+        "cardCandidateTitle",
+        "whyThisCard",
+        "successSignal",
+        "returnWith",
+        "nextAfterCompletion",
+        "fallbackAction",
+        "planEvidenceId",
+        "reviewRecoveryMode",
+        "judgedAt",
+        "returnSummary",
+        "candidateTargetKind",
+        "candidateTargetId",
+        "candidateBlockedBy",
+        "candidateAcceptedInto",
+        "candidateWhyNow",
+        "candidateTitle",
+        "statusSummary",
+        "statusDetail",
+        "statusKind",
+        "createdAt",
+      ] as const),
+      ...pickRawStringArrays(record, [
+        "learnerDeliverables",
+        "verificationSteps",
+        "expectedSymbols",
+        "filesToTouch",
+        "sourceChain",
+      ] as const),
+      candidateContinueIn: toTrainingContinueIn(pickRawStr(record, "candidateContinueIn")),
+      candidateType: toTrainingConversationCandidateType(pickRawStr(record, "candidateType")),
+      selectedCardType: toTrainingCardType(pickRawStr(record, "selectedCardType")),
+      cardCandidateType: toTrainingCardType(pickRawStr(record, "cardCandidateType")),
+      returnMode: toTrainingReturnMode(pickRawStr(record, "returnMode")),
+      candidateProjectScope: toTrainingProjectScope(pickRawStr(record, "candidateProjectScope")),
       blockedCandidates: mapTrainingBlockedCandidates(
         record.blocked_candidates ?? record.blockedCandidates,
         undefined,
       ),
-      createdAt: asRawString(record.created_at) ?? asRawString(record.createdAt) ?? undefined,
     };
 
     if (hasTrainingEventLedgerEntryContent(mapped)) {
@@ -3148,355 +3031,58 @@ function mapTrainingEventLedger(
   }, []);
 }
 
-function mapReviewArtifact(
-  value: unknown,
-  fallback: WorkspaceTrainingStateView['reviewArtifact'],
-): WorkspaceTrainingStateView['reviewArtifact'] {
-  if (value === undefined || value === null) {
-    return fallback;
-  }
-  const record = asRecord(value);
-  if (!record) {
-    return fallback;
-  }
-
-  const mapped: ReviewArtifactStateView = {
-    id: asRawString(record.id) ?? fallback?.id,
-    title: asRawString(record.title) ?? fallback?.title,
-    focusArea: asRawString(record.focus_area) ?? asRawString(record.focusArea) ?? fallback?.focusArea,
-    source: asRawString(record.source) ?? fallback?.source,
-    status: asRawString(record.status) ?? fallback?.status,
-    summary: asRawString(record.summary) ?? fallback?.summary,
-    rootCause: asRawString(record.root_cause) ?? asRawString(record.rootCause) ?? fallback?.rootCause,
-    guardrail: asRawString(record.guardrail) ?? fallback?.guardrail,
-    nextSelfImplementationRule:
-      asRawString(record.next_self_implementation_rule) ??
-      asRawString(record.nextSelfImplementationRule) ??
-      fallback?.nextSelfImplementationRule,
-    recommendedRecoveryMode:
-      asRawString(record.recommended_recovery_mode) ??
-      asRawString(record.recommendedRecoveryMode) ??
-      fallback?.recommendedRecoveryMode,
-    recommendedActions:
-      asRawStringArray(record.recommended_actions ?? record.recommendedActions) ??
-      fallback?.recommendedActions,
-    verifiedResult:
-      asRawString(record.verified_result) ?? asRawString(record.verifiedResult) ?? fallback?.verifiedResult,
-    blockedReason:
-      asRawString(record.blocked_reason) ?? asRawString(record.blockedReason) ?? fallback?.blockedReason,
-    partialProgress:
-      asRawString(record.partial_progress) ??
-      asRawString(record.partialProgress) ??
-      fallback?.partialProgress,
-    lastAction:
-      asRawString(record.last_action) ?? asRawString(record.lastAction) ?? fallback?.lastAction,
-    updatedAt:
-      asRawString(record.updated_at) ?? asRawString(record.updatedAt) ?? fallback?.updatedAt,
-  };
-
-  return hasReviewArtifactContent(mapped) ? mapped : undefined;
-}
-
-function mapScenarioLab(
-  value: unknown,
-  fallback: WorkspaceTrainingStateView['scenarioLab'],
-): WorkspaceTrainingStateView['scenarioLab'] {
-  if (value === undefined || value === null) {
-    return fallback;
-  }
-  const record = asRecord(value);
-  if (!record) {
-    return fallback;
-  }
-
-  const incomingId = asRawString(record.id);
-  // Partial refreshes may retain facts only for the same scenario. An explicit
-  // new identity must never inherit the previous task's authored content.
-  const inherited = incomingId === undefined || incomingId === fallback?.id ? fallback : undefined;
-
-  const mapped: ScenarioLabStateView = {
-    id: incomingId ?? inherited?.id,
-    title: asRawString(record.title) ?? inherited?.title,
-    summary: asRawString(record.summary) ?? inherited?.summary,
-    focusArea: asRawString(record.focus_area) ?? asRawString(record.focusArea) ?? inherited?.focusArea,
-    status: asRawString(record.status) ?? inherited?.status,
-    successSignal:
-      asRawString(record.success_signal) ?? asRawString(record.successSignal) ?? inherited?.successSignal,
-    reviewOutcome:
-      asRawString(record.review_outcome) ?? asRawString(record.reviewOutcome) ?? inherited?.reviewOutcome,
-    learnerDeliverables:
-      asRawStringArray(record.learner_deliverables ?? record.learnerDeliverables) ??
-      inherited?.learnerDeliverables,
-    verificationSteps:
-      asRawStringArray(record.verification_steps ?? record.verificationSteps) ??
-      inherited?.verificationSteps,
-    migrateBackGuidance:
-      asRawStringArray(record.migrate_back_guidance ?? record.migrateBackGuidance) ??
-      inherited?.migrateBackGuidance,
-    dependencyKeys:
-      asRawStringArray(record.dependency_keys ?? record.dependencyKeys) ?? inherited?.dependencyKeys,
-    relatedApis:
-      asRawStringArray(record.related_apis ?? record.relatedApis) ?? inherited?.relatedApis,
-    lastAction:
-      asRawString(record.last_action) ?? asRawString(record.lastAction) ?? inherited?.lastAction,
-    updatedAt:
-      asRawString(record.updated_at) ?? asRawString(record.updatedAt) ?? inherited?.updatedAt,
-  };
-
-  return hasScenarioLabContent(mapped) ? mapped : undefined;
-}
-
-function mapTheoryDrill(
-  value: unknown,
-  fallback: WorkspaceTrainingStateView['theoryDrill'],
-): WorkspaceTrainingStateView['theoryDrill'] {
-  if (value === undefined || value === null) {
-    return fallback;
-  }
-  const record = asRecord(value);
-  if (!record) {
-    return fallback;
-  }
-
-  const mapped: TheoryDrillStateView = {
-    id: asRawString(record.id) ?? fallback?.id,
-    title: asRawString(record.title) ?? fallback?.title,
-    focusArea: asRawString(record.focus_area) ?? asRawString(record.focusArea) ?? fallback?.focusArea,
-    status: asRawString(record.status) ?? fallback?.status,
-    summary: asRawString(record.summary) ?? fallback?.summary,
-    successSignal:
-      asRawString(record.success_signal) ?? asRawString(record.successSignal) ?? fallback?.successSignal,
-    returnWith:
-      asRawString(record.return_with) ?? asRawString(record.returnWith) ?? fallback?.returnWith,
-    questions: mapTheoryDrillQuestions(record.questions, fallback?.questions),
-    lastAction:
-      asRawString(record.last_action) ?? asRawString(record.lastAction) ?? fallback?.lastAction,
-    updatedAt:
-      asRawString(record.updated_at) ?? asRawString(record.updatedAt) ?? fallback?.updatedAt,
-  };
-
-  return hasTheoryDrillContent(mapped) ? mapped : undefined;
-}
-
-function mapTheoryDrillQuestions(
-  value: unknown,
-  fallback: TheoryDrillStateView['questions'],
-): TheoryDrillStateView['questions'] {
-  if (value === undefined || value === null) {
-    return fallback;
-  }
-  if (!Array.isArray(value)) {
-    return fallback;
-  }
-
-  return value.reduce<TheoryDrillQuestionStateView[]>((items, entry) => {
-    const record = asRecord(entry);
-    const prompt = asRawString(record?.prompt);
-    if (!prompt) {
-      return items;
-    }
-    items.push({
-      id: asRawString(record?.question_id) ?? asRawString(record?.questionId) ?? asRawString(record?.id),
-      prompt,
-      choices: asRawStringArray(record?.choices) ?? asRawStringArray(record?.options) ?? undefined,
-      answer: asRawString(record?.answer) ?? undefined,
-      explanation: asRawString(record?.explanation) ?? undefined,
-    });
-    return items;
-  }, []);
-}
-
 function hasWorkspaceTrainingStateContent(value: WorkspaceTrainingStateView): boolean {
-  return Boolean(
-    value.workspaceId ||
-      value.latestConversationHandoff ||
-      value.latestTrainingHandoff ||
-      value.latestTrainingReliability ||
-      value.latestTrainingNextHop ||
-      value.latestTrainingSubmode ||
-      value.latestLearningFocusArea ||
-      value.latestLearningFollowup ||
-      value.latestLearningVerifiedResult ||
-      value.latestLearningBlocker ||
-      value.latestLearningAbandonReason ||
-      value.latestLearningPartialProgress ||
-      value.selectedCardId ||
-      value.selectedCardTitle ||
-      value.selectedCardStatus ||
-      value.trainingCardCandidates?.length ||
-      value.activeTrainingCardRouting ||
-      value.trainingEventLedger?.length ||
-      value.reviewArtifact ||
-      value.scenarioLab ||
-      value.theoryDrill ||
-      value.dueReviews?.length ||
-      value.skillProjection,
-  );
+  return hasAnyPopulatedField(value, [
+    "workspaceId", "latestConversationHandoff", "latestTrainingHandoff", "latestTrainingReliability",
+    "latestTrainingNextHop", "latestTrainingSubmode", "latestLearningFocusArea",
+    "latestLearningFollowup", "latestLearningVerifiedResult", "latestLearningBlocker",
+    "latestLearningAbandonReason", "latestLearningPartialProgress", "selectedCardId",
+    "selectedCardTitle", "selectedCardStatus", "trainingCardCandidates",
+    "activeTrainingCardRouting", "trainingEventLedger", "dueReviews", "skillProjection",
+  ]);
 }
 
 function hasTrainingHandoffContent(value: TrainingHandoffStateView): boolean {
-  return Boolean(
-    value.candidateId ||
-      value.candidateType ||
-      value.targetKind ||
-      value.targetId ||
-      value.continueIn ||
-      value.acceptedInto ||
-      value.handoffStatus ||
-      value.handoffSummary ||
-      value.blockedBy ||
-      value.cardType ||
-      value.cardTitle ||
-      value.scenarioPack ||
-      value.learnerDeliverables?.length ||
-      value.verificationSteps?.length ||
-      value.successSignal ||
-      value.returnWith ||
-      value.nextAfterCompletion ||
-      value.fallbackAction ||
-      value.returnMode ||
-      value.returnSummary ||
-      value.judgedAt ||
-      value.sourceChain?.length ||
-      value.coachOnly ||
-      value.learningPhase ||
-      value.handoffId,
-  );
+  return hasAnyPopulatedField(value, [
+    "candidateId", "candidateType", "targetKind", "targetId", "continueIn", "acceptedInto",
+    "handoffStatus", "handoffSummary", "blockedBy", "cardType", "cardTitle", "scenarioPack",
+    "learnerDeliverables", "verificationSteps", "successSignal", "returnWith",
+    "nextAfterCompletion", "fallbackAction", "returnMode", "returnSummary", "judgedAt",
+    "sourceChain", "coachOnly", "learningPhase", "handoffId",
+  ]);
 }
 
 function hasTrainingNextHopContent(value: TrainingNextHopStateView): boolean {
-  return Boolean(
-    value.candidateId ||
-      value.candidateType ||
-      value.title ||
-      value.summary ||
-      value.whyNow ||
-      value.projectScope ||
-      value.continueIn ||
-      value.targetKind ||
-      value.targetId ||
-      value.acceptedInto ||
-      value.status ||
-      value.statusReason ||
-      value.blockedBy ||
-      value.handoffStatus ||
-      value.handoffSummary ||
-      value.cardType ||
-      value.cardTitle ||
-      value.scenarioPack ||
-      value.returnMode ||
-      value.returnSummary ||
-      value.judgedAt ||
-      value.reviewArtifactId ||
-      value.reviewArtifactStatus ||
-      value.reviewRecoveryMode ||
-      value.planEvidenceId ||
-      value.nextAfterCompletion ||
-      value.fallbackAction ||
-      value.sourceChain?.length ||
-      value.coachOnly,
-  );
+  return hasAnyPopulatedField(value, [
+    "candidateId", "candidateType", "title", "summary", "whyNow", "projectScope", "continueIn",
+    "targetKind", "targetId", "acceptedInto", "status", "statusReason", "blockedBy",
+    "handoffStatus", "handoffSummary", "cardType", "cardTitle", "scenarioPack", "returnMode",
+    "returnSummary", "judgedAt", "reviewRecoveryMode", "planEvidenceId", "nextAfterCompletion",
+    "fallbackAction", "sourceChain", "coachOnly",
+  ]);
 }
 
 function hasActiveTrainingCardRoutingContent(value: ActiveTrainingCardRoutingStateView): boolean {
-  return Boolean(
-      value.selectedCardId ||
-      value.selectedCard?.title ||
-      value.selectedCard?.type ||
-      value.selectedCard?.scenarioPack ||
-      value.selectedCard?.nextAfterCompletion ||
-      value.selectedCard?.expectedSymbols?.length ||
-      value.selectedCard?.apiHints?.length ||
-      value.selectedCard?.learnerDeliverables?.length ||
-      value.selectedCard?.verificationSteps?.length ||
-      value.selectedCard?.successSignal ||
-      value.whyThisCard ||
-      value.nextAfterCompletion ||
-      value.blockedCandidates?.length ||
-      value.fallbackAction ||
-      value.candidateCount ||
-      value.eligibleCount,
+  return (
+    hasAnyPopulatedField(value, [
+      "selectedCardId", "whyThisCard", "nextAfterCompletion", "blockedCandidates",
+      "fallbackAction", "candidateCount", "eligibleCount",
+    ]) ||
+    (value.selectedCard !== undefined &&
+      hasAnyPopulatedField(value.selectedCard, [
+        "title", "type", "scenarioPack", "nextAfterCompletion", "expectedSymbols",
+        "apiHints", "learnerDeliverables", "verificationSteps", "successSignal",
+      ]))
   );
 }
 
 function hasTrainingEventLedgerEntryContent(value: TrainingEventLedgerEntryStateView): boolean {
-  return Boolean(
-    value.eventId ||
-      value.eventType ||
-      value.candidateId ||
-      value.candidateStatus ||
-      value.selectedCardId ||
-      value.cardCandidateId ||
-      value.whyThisCard ||
-      value.learnerDeliverables?.length ||
-      value.verificationSteps?.length ||
-      value.successSignal ||
-      value.expectedSymbols?.length ||
-      value.filesToTouch?.length ||
-      value.returnWith ||
-      value.nextAfterCompletion ||
-      value.fallbackAction ||
-      value.reviewArtifactId ||
-      value.planEvidenceId ||
-      value.statusSummary ||
-      value.statusDetail ||
-      value.createdAt,
-  );
-}
-
-function hasReviewArtifactContent(value: ReviewArtifactStateView): boolean {
-  return Boolean(
-    value.id ||
-      value.title ||
-      value.focusArea ||
-      value.source ||
-      value.status ||
-      value.summary ||
-      value.rootCause ||
-      value.guardrail ||
-      value.nextSelfImplementationRule ||
-      value.recommendedRecoveryMode ||
-      value.recommendedActions?.length ||
-      value.verifiedResult ||
-      value.blockedReason ||
-      value.partialProgress ||
-      value.lastAction ||
-      value.updatedAt,
-  );
-}
-
-function hasScenarioLabContent(value: ScenarioLabStateView): boolean {
-  return Boolean(
-    value.id ||
-      value.title ||
-      value.summary ||
-      value.focusArea ||
-      value.status ||
-      value.successSignal ||
-      value.reviewOutcome ||
-      value.learnerDeliverables?.length ||
-      value.verificationSteps?.length ||
-      value.migrateBackGuidance?.length ||
-      value.dependencyKeys?.length ||
-      value.relatedApis?.length ||
-      value.lastAction ||
-      value.updatedAt,
-  );
-}
-
-function hasTheoryDrillContent(value: TheoryDrillStateView): boolean {
-  return Boolean(
-    value.id ||
-      value.title ||
-      value.focusArea ||
-      value.status ||
-      value.summary ||
-      value.successSignal ||
-      value.returnWith ||
-      value.questions?.length ||
-      value.lastAction ||
-      value.updatedAt,
-  );
+  return hasAnyPopulatedField(value, [
+    "eventId", "eventType", "candidateId", "candidateStatus", "selectedCardId",
+    "cardCandidateId", "whyThisCard", "learnerDeliverables", "verificationSteps",
+    "successSignal", "expectedSymbols", "filesToTouch", "returnWith", "nextAfterCompletion",
+    "fallbackAction", "planEvidenceId", "statusSummary", "statusDetail", "createdAt",
+  ]);
 }
 
 export function mapDueReviews(

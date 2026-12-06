@@ -54,12 +54,10 @@ const TRAINING_PERSISTENCE_COMMAND_IDS = new Set<string>([
   COMMAND_IDS.evaluateCurrentFile,
   COMMAND_IDS.trainingGenerateCard,
   COMMAND_IDS.trainingFlashcardAnswer,
-  COMMAND_IDS.trainingTheoryDrillAnswer,
   COMMAND_IDS.trainingPracticeReturn,
   COMMAND_IDS.trainingReflect,
   COMMAND_IDS.trainingReturn,
   COMMAND_IDS.evidenceEnqueue,
-  COMMAND_IDS.trainingReviewArtifactAction,
   COMMAND_IDS.trainingCardStatusTransition,
 ]);
 

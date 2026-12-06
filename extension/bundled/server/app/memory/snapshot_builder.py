@@ -140,30 +140,6 @@ def _freeze_readonly_value(value: Any) -> Any:
     return value
 
 
-def _history_payloads(items: list[Any]) -> list[dict[str, Any]]:
-    return [
-        {
-            "note": item.note,
-            "before_snapshot": dict(item.before_snapshot),
-            "after_snapshot": dict(item.after_snapshot),
-        }
-        for item in items
-    ]
-
-
-def _apply_history_overlay(items: list[Any], overlay_items: list[dict[str, Any]]) -> list[Any]:
-    return [
-        item.model_copy(
-            update={
-                "note": payload.get("note", item.note),
-                "before_snapshot": payload.get("before_snapshot", item.before_snapshot),
-                "after_snapshot": payload.get("after_snapshot", item.after_snapshot),
-            }
-        )
-        for item, payload in zip(items, overlay_items, strict=True)
-    ]
-
-
 def _readonly_snapshot_view(entry: list[Any]) -> MemorySnapshot:
     if entry[6] is None:
         entry[6] = _freeze_readonly_value(entry[5])
@@ -227,7 +203,6 @@ def build_memory_snapshot(
         resources = service._resource_dedupe_hook(resources)
     resources = select_resources_for_scope(resources, workspace_id)
     structured_service = service._structured_for(workspace_id)
-    service._drills._sync_dependency_training_views(structured_service)
     lane_snapshot = structured_service.snapshot()
     workspace = lane_snapshot.workspace if isinstance(lane_snapshot.workspace, dict) else {}
     coach_defaults = service._coach_defaults_from_workspace(workspace)
@@ -668,13 +643,10 @@ def build_memory_snapshot(
             if str(getattr(item, "name", "") or getattr(item, "title", "") or "").strip()
             not in competing_identity
         ]
-    review_artifact_item = structured_service._review_artifact
     dependency_mastery = service._drills._dependency_mastery_snapshots(structured_service)
     flash_deck = structured_service._flash_deck or (
         service._drills._build_flash_deck_snapshot(structured_service) if dependency_mastery else None
     )
-    scenario_lab_item = structured_service._scenario_lab
-    theory_drill = structured_service._theory_drill or service._drills._build_theory_drill_snapshot(structured_service)
     snapshot_overlay = live_memory_snapshot_overlay(
         plan=plan,
         runtime=recovered,
@@ -733,35 +705,6 @@ def build_memory_snapshot(
             }
             for item in training_card_items
         ],
-        review_artifact=(
-            {
-                "title": review_artifact_item.title,
-                "focus_area": review_artifact_item.focus_area,
-                "summary": review_artifact_item.summary,
-                "root_cause": review_artifact_item.root_cause,
-                "guardrail": review_artifact_item.guardrail,
-                "verified_result": review_artifact_item.verified_result,
-                "blocker": review_artifact_item.blocker,
-            }
-            if review_artifact_item is not None
-            else None
-        ),
-        review_artifact_history=_history_payloads(structured_service._review_artifact_history),
-        scenario_lab=(
-            {
-                "title": scenario_lab_item.title,
-                "focus_area": scenario_lab_item.focus_area,
-                "summary": scenario_lab_item.summary,
-                "success_signal": scenario_lab_item.success_signal,
-                "review_outcome": scenario_lab_item.review_outcome,
-                "learner_deliverables": list(scenario_lab_item.learner_deliverables),
-                "verification_steps": list(scenario_lab_item.verification_steps),
-                "migrate_back_guidance": list(scenario_lab_item.migrate_back_guidance),
-            }
-            if scenario_lab_item is not None
-            else None
-        ),
-        scenario_lab_history=_history_payloads(structured_service._scenario_lab_history),
         flash_deck=(
             {
                 "title": flash_deck.title,
@@ -784,28 +727,6 @@ def build_memory_snapshot(
             if flash_deck is not None
             else None
         ),
-        theory_drill=(
-            {
-                "title": theory_drill.title,
-                "focus_area": theory_drill.focus_area,
-                "summary": theory_drill.summary,
-                "success_signal": theory_drill.success_signal,
-                "return_with": theory_drill.return_with,
-                "questions": [
-                    {
-                        "prompt": question.prompt,
-                        "answer": question.answer,
-                        "explanation": question.explanation,
-                        "knowledge_type": question.knowledge_type,
-                        "choices": list(question.choices),
-                    }
-                    for question in theory_drill.questions
-                ],
-            }
-            if theory_drill is not None
-            else None
-        ),
-        theory_drill_history=_history_payloads(structured_service._theory_drill_history),
     )
     recent_summary = snapshot_overlay["recent_summary"]
     workspace_payload = apply_teaching_artifact_scope(
@@ -913,53 +834,6 @@ def build_memory_snapshot(
         )
         for item, payload in zip(training_card_items, snapshot_overlay["training_cards"], strict=True)
     ]
-    if review_artifact_item is not None and snapshot_overlay["review_artifact"]:
-        gated_artifact = snapshot_overlay["review_artifact"]
-        review_artifact_item = review_artifact_item.model_copy(
-            update={
-                "title": gated_artifact.get("title", review_artifact_item.title),
-                "focus_area": gated_artifact.get("focus_area", review_artifact_item.focus_area),
-                "summary": gated_artifact.get("summary", review_artifact_item.summary),
-                "root_cause": gated_artifact.get("root_cause", review_artifact_item.root_cause),
-                "guardrail": gated_artifact.get("guardrail", review_artifact_item.guardrail),
-                "verified_result": gated_artifact.get(
-                    "verified_result",
-                    review_artifact_item.verified_result,
-                ),
-                "blocker": gated_artifact.get("blocker", review_artifact_item.blocker),
-            }
-        )
-    review_artifact_history_items = _apply_history_overlay(
-        structured_service._review_artifact_history,
-        snapshot_overlay["review_artifact_history"],
-    )
-    if scenario_lab_item is not None and snapshot_overlay["scenario_lab"]:
-        gated_lab = snapshot_overlay["scenario_lab"]
-        scenario_lab_item = scenario_lab_item.model_copy(
-            update={
-                "title": gated_lab.get("title", scenario_lab_item.title),
-                "focus_area": gated_lab.get("focus_area", scenario_lab_item.focus_area),
-                "summary": gated_lab.get("summary", scenario_lab_item.summary),
-                "success_signal": gated_lab.get("success_signal", scenario_lab_item.success_signal),
-                "review_outcome": gated_lab.get("review_outcome", scenario_lab_item.review_outcome),
-                "learner_deliverables": gated_lab.get(
-                    "learner_deliverables",
-                    scenario_lab_item.learner_deliverables,
-                ),
-                "verification_steps": gated_lab.get(
-                    "verification_steps",
-                    scenario_lab_item.verification_steps,
-                ),
-                "migrate_back_guidance": gated_lab.get(
-                    "migrate_back_guidance",
-                    scenario_lab_item.migrate_back_guidance,
-                ),
-            }
-        )
-    scenario_lab_history_items = _apply_history_overlay(
-        structured_service._scenario_lab_history,
-        snapshot_overlay["scenario_lab_history"],
-    )
     if flash_deck is not None and snapshot_overlay["flash_deck"]:
         gated_deck = snapshot_overlay["flash_deck"]
         gated_flash_cards = list(gated_deck.get("cards") or [])
@@ -988,40 +862,8 @@ def build_memory_snapshot(
                 ],
             }
         )
-    if theory_drill is not None and snapshot_overlay["theory_drill"]:
-        gated_drill = snapshot_overlay["theory_drill"]
-        gated_questions = list(gated_drill.get("questions") or [])
-        theory_drill = theory_drill.model_copy(
-            update={
-                "title": gated_drill.get("title", theory_drill.title),
-                "focus_area": gated_drill.get("focus_area", theory_drill.focus_area),
-                "summary": gated_drill.get("summary", theory_drill.summary),
-                "success_signal": gated_drill.get("success_signal", theory_drill.success_signal),
-                "return_with": gated_drill.get("return_with", theory_drill.return_with),
-                "questions": [
-                    question.model_copy(
-                        update={
-                            "prompt": payload.get("prompt", question.prompt),
-                            "answer": payload.get("answer", question.answer),
-                            "explanation": payload.get("explanation", question.explanation),
-                            "knowledge_type": payload.get(
-                                "knowledge_type",
-                                question.knowledge_type,
-                            ),
-                            "choices": payload.get("choices", question.choices),
-                        }
-                    )
-                    for question, payload in zip(theory_drill.questions, gated_questions, strict=True)
-                ],
-            }
-        )
-    theory_drill_history_items = _apply_history_overlay(
-        structured_service._theory_drill_history,
-        snapshot_overlay["theory_drill_history"],
-    )
     if active_thread is not None and snapshot_overlay["active_thread"]:
         active_thread = active_thread.model_copy(update=snapshot_overlay["active_thread"])
-    dependency_skill_maps = list(structured_service._dependency_skill_maps.values())
     evidence_queue = service.evidence_queue(workspace_id)
     coaching_adaptation = service._adaptation._derive_coaching_adaptation_profile(
         active_lane_snapshot,
@@ -1109,17 +951,9 @@ def build_memory_snapshot(
         active_thread=active_thread,
         workspace_understanding=workspace_understanding,
         dependency_mastery=dependency_mastery,
-        dependency_skill_maps=dependency_skill_maps,
-        dependency_skill_map_history=list(structured_service._dependency_skill_map_history),
         flash_deck=flash_deck,
         recent_flash_attempts=list(structured_service._recent_flash_attempts),
-        theory_drill=theory_drill,
-        theory_drill_history=theory_drill_history_items,
-        scenario_lab=scenario_lab_item,
-        scenario_lab_history=scenario_lab_history_items,
         review_queue_actions=list(structured_service._review_queue_actions),
-        review_artifact=review_artifact_item,
-        review_artifact_history=review_artifact_history_items,
         training_card_candidates=training_card_items,
         active_training_card_routing=structured_service._active_training_card_routing,
         training_event_ledger=list(structured_service._training_event_ledger),

@@ -10,7 +10,7 @@ import { mergeMemorySummary, mergeMemorySummarySnapshot, mergeSessionStartSnapsh
 import { getRuntimeWorkspaceContext, getWorkspaceId } from "../workspaceContext";
 import { buildWorkspaceFileSnapshot } from "../../core/workspaceFileSnapshot";
 import { createEmptyTrainerStreamingState } from "../../../../shared/src/protocol";
-import { asNonEmptyString, asRecord as asTrainingRecord, buildMemorySummaryQueryPath, resolveExplicitTrainingRestoreStepFromSummary, resolveLatestTrainingNextHopFromSummary } from "../trainingRestoreGovernance";
+import { asNonEmptyString, asRecord as asTrainingRecord, buildMemorySummaryQueryPath, resolveLatestTrainingNextHopFromSummary } from "../trainingRestoreGovernance";
 import { type CoachCheckpointScope, type LatestCoachCheckpoint, normalizeResumeProjectLanePayload } from "./contextPayload";
 import { invalidateActiveTrainerStreams, trainerWorkspaceSessionGate, userFacingErrorText } from "./guards";
 import { sessionHostCopy } from "./sessionHostCopy";
@@ -32,48 +32,6 @@ export function activeWorkspaceRoot(context: CommandContext): string | undefined
     context.getHostState().workspace.activeWorkspaceRoot ??
     context.getHostState().workspace.workspaceFolder
   );
-}
-
-function deriveImplicitTrainingRestorePayload(
-  summary: unknown,
-  payload: Record<string, unknown>,
-): Record<string, unknown> {
-  if (payload.trainingRestoreTarget) {
-    return payload;
-  }
-  const memory = asTrainingRecord(asTrainingRecord(summary)?.memory);
-  if (!memory) {
-    return payload;
-  }
-  const theoryDrillId = asNonEmptyString(asTrainingRecord(memory.theory_drill)?.id);
-  if (theoryDrillId && Array.isArray(memory.theory_drill_history) && memory.theory_drill_history.length > 0) {
-    return {
-      ...payload,
-      trainingRestoreTarget: 'theory_drill',
-      theoryDrillId,
-    };
-  }
-  const scenarioLabId = asNonEmptyString(asTrainingRecord(memory.scenario_lab)?.id);
-  if (scenarioLabId && Array.isArray(memory.scenario_lab_history) && memory.scenario_lab_history.length > 0) {
-    return {
-      ...payload,
-      trainingRestoreTarget: 'scenario_lab',
-      scenarioLabId,
-    };
-  }
-  const reviewArtifactId = asNonEmptyString(asTrainingRecord(memory.review_artifact)?.id);
-  if (
-    reviewArtifactId &&
-    Array.isArray(memory.review_artifact_history) &&
-    memory.review_artifact_history.length > 0
-  ) {
-    return {
-      ...payload,
-      trainingRestoreTarget: 'review_artifact',
-      reviewArtifactId,
-    };
-  }
-  return payload;
 }
 
 function resolveResumeTrainingSubmode(
@@ -436,9 +394,6 @@ export async function resumeProjectLaneCommand(
       trainingSubmode: resumePayload.targetTrainingSubmode ?? resumePayload.trainingSubmode,
       resourceSurface: resumePayload.resourceSurface,
       trainingRestoreTarget: resumePayload.trainingRestoreTarget,
-      theoryDrillId: resumePayload.theoryDrillId,
-      scenarioLabId: resumePayload.scenarioLabId,
-      reviewArtifactId: resumePayload.reviewArtifactId,
       resourceId: resumePayload.resourceId,
       sandboxPath: resumePayload.sandboxPath,
       resourceDetailId: resumePayload.resourceDetailId,
@@ -471,70 +426,23 @@ export async function resumeProjectLaneCommand(
     return workspaceGate;
   }
 
-  let summary = await fetchMemorySummaryForWorkspace(
+  const summary = await fetchMemorySummaryForWorkspace(
     context,
     resumePayload.workspaceId,
     requestedSessionId,
   );
-  const derivedPayload = deriveImplicitTrainingRestorePayload(summary, {
-    ...resumePayload,
-    resumeReason: resumePayload.resumeReason,
-  });
-  const restoreStep = resolveExplicitTrainingRestoreStepFromSummary(
-    summary,
-    derivedPayload,
-    resumePayload.workspaceId,
-  );
-  if (derivedPayload.trainingRestoreTarget && !restoreStep) {
-    return {
-      ok: false,
-      message: sessionHostCopy(lang, 'noRestoreHistoryForAsset'),
-    };
-  }
-
-  if (restoreStep) {
-    await context.patchWorkbenchData(
-      mergeMemorySummarySnapshot(
-        context.getHostState().bootstrap,
-        summary,
-        resumePayload.workspaceId,
-      ),
-    );
-    const status = await context.sidecarManager.ensureRunning();
-    if (status.lifecycle !== 'ready' || !status.port) {
-      return { ok: false, message: sidecarStatusMessage(status, lang) ?? sessionHostCopy(lang, 'sidecarUnavailable') };
-    }
-    await context.sidecarClient.postJson(status.port, restoreStep.requestPath, restoreStep.body);
-    summary = await fetchMemorySummaryForWorkspace(
-      context,
+  await context.patchWorkbenchData(
+    mergeMemorySummarySnapshot(
+      context.getHostState().bootstrap,
+      summary,
       resumePayload.workspaceId,
-      requestedSessionId,
-    );
-    await context.patchWorkbenchData(
-      mergeMemorySummarySnapshot(
-        context.getHostState().bootstrap,
-        summary,
-        resumePayload.workspaceId,
-      ),
-    );
-  } else {
-    await context.patchWorkbenchData(
-      mergeMemorySummarySnapshot(
-        context.getHostState().bootstrap,
-        summary,
-        resumePayload.workspaceId,
-      ),
-    );
-  }
+    ),
+  );
 
   await context.setSessionId(requestedSessionId ?? context.getSessionId());
   await context.workbench.syncState();
 
   const latestTrainingNextHop = resolveLatestTrainingNextHopFromSummary(summary);
-  const memoryRecord = asTrainingRecord(asTrainingRecord(summary)?.memory);
-  const theoryDrillRecord = asTrainingRecord(memoryRecord?.theory_drill);
-  const scenarioLabRecord = asTrainingRecord(memoryRecord?.scenario_lab);
-  const reviewArtifactRecord = asTrainingRecord(memoryRecord?.review_artifact);
   const restorePayload: Record<string, unknown> = {
     sessionId: requestedSessionId ?? context.getSessionId(),
     activeView: 'training',
@@ -554,22 +462,6 @@ export async function resumeProjectLaneCommand(
     resourceDetailId: resumePayload.resourceDetailId,
     previewPath: resumePayload.previewPath,
   };
-  if (restoreStep?.target === 'theory_drill') {
-    restorePayload.trainingRestoreTarget = 'theory_drill';
-    restorePayload.theoryDrillId =
-      asNonEmptyString(theoryDrillRecord?.id) ??
-      derivedPayload.theoryDrillId;
-  } else if (restoreStep?.target === 'scenario_lab') {
-    restorePayload.trainingRestoreTarget = 'scenario_lab';
-    restorePayload.scenarioLabId =
-      asNonEmptyString(scenarioLabRecord?.id) ??
-      derivedPayload.scenarioLabId;
-  } else if (restoreStep?.target === 'review_artifact') {
-    restorePayload.trainingRestoreTarget = 'review_artifact';
-    restorePayload.reviewArtifactId =
-      asNonEmptyString(reviewArtifactRecord?.id) ??
-      derivedPayload.reviewArtifactId;
-  }
 
   await context.workbench.postMessage({
     type: 'ui/restoreView',

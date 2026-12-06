@@ -1891,44 +1891,6 @@ def test_unified_evidence_preserves_evidence_kind_and_delay() -> None:
     assert item.assistance_level == "independent"
 
 
-def test_theory_drill_answer_records_comprehension_not_delayed_recall(tmp_path) -> None:
-    with build_client(tmp_path) as client:
-        runtime = _runtime(client)
-        workspace = "ws-theory-comprehension"
-        structured = runtime.memory_service.structured_for_workspace(workspace)
-        structured.upsert_dependency_mastery(
-            "fastapi",
-            dependency_name="FastAPI",
-            apis=["Depends"],
-            scenarios=["Inject a dependency into one route"],
-            weakest_points=["Cannot yet explain the route boundary."],
-            evidence=["Initial theory check."],
-        )
-        theory_drill = runtime.memory_service.snapshot(workspace).theory_drill
-        assert theory_drill is not None
-        question = next(q for q in theory_drill.questions if q.grading_mode == "reference")
-
-        response = client.post(
-            "/training/theory-drill/answer",
-            json={
-                "workspace_id": workspace,
-                "theory_drill_id": theory_drill.id,
-                "question_id": question.id,
-                "learner_answer": question.answer,
-            },
-        )
-        assert response.status_code == 200, response.text
-        payload = response.json()
-        assert payload["correct"] is True
-        assert payload["recall_evidence"]["dimension"] == "comprehension"
-        assert payload["recall_evidence"]["delayed_recall"] is False
-        dimensions = (
-            (runtime.memory_service.snapshot(workspace).workspace or {})
-            .get("training_skill_projection", {})
-            .get("dimensions", {})
-        )
-        assert dimensions["comprehension"]["state"] == "independent"
-        assert dimensions["delayed_recall"]["state"] == "not_verified"
 
 
 def test_attempt_store_marks_no_hint_as_independent(tmp_path) -> None:

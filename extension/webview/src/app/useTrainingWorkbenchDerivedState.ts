@@ -24,7 +24,6 @@ import {
 } from "../../../../shared/src/trainingCoachBridge";
 import {
   deriveTrainingExecutionState,
-  normalizeTrainingSubmode as normalizeSharedTrainingSubmode,
 } from "../../../../shared/src/trainingExecutionGovernance";
 import { type ComposerMentionItem } from "../components/composer/CoachComposer";
 import type {
@@ -103,14 +102,6 @@ export function useTrainingWorkbenchDerivedState(ctx: WorkbenchCtxAfterE3) {
   } = ctx;
   const trainingState = normalizeTrainingStateTextFields(data.workspaceTrainingState);
   const rawTrainingRouteCard = trainingState?.activeTrainingCardRouting?.selectedCard;
-  const normalizedTrainingSubmode = normalizeSharedTrainingSubmode(
-    trainingState?.latestTrainingSubmode,
-  );
-  const shouldPrioritizeReviewArtifact = Boolean(
-    trainingState?.reviewArtifact?.id &&
-      trainingState.reviewArtifact.status !== "archived" &&
-      (normalizedTrainingSubmode === "review-queue" || normalizedTrainingSubmode === "review"),
-  );
   const restoredTrainingCardCandidate = useMemo(
     () => restoredTrainingCard(trainingState, trainingRestoreContext, layout.composerLanguage),
     [layout.composerLanguage, trainingRestoreContext, trainingState],
@@ -122,16 +113,6 @@ export function useTrainingWorkbenchDerivedState(ctx: WorkbenchCtxAfterE3) {
     // outlives the live selection it was restoring.
     if (trainingRestoreContext?.target && restoredCard) {
       return restoredCard;
-    }
-    if (shouldPrioritizeReviewArtifact && trainingState?.reviewArtifact?.id) {
-      return restoredTrainingCard(
-        trainingState,
-        {
-          target: "review_artifact",
-          reviewArtifactId: trainingState.reviewArtifact.id,
-        },
-        layout.composerLanguage,
-      );
     }
     const candidates = trainingState?.trainingCardCandidates;
     if (!candidates?.length) {
@@ -173,27 +154,17 @@ export function useTrainingWorkbenchDerivedState(ctx: WorkbenchCtxAfterE3) {
     }
 
     return restoredCard;
-  }, [data.workspaceProjection, layout.composerLanguage, restoredTrainingCardCandidate, shouldPrioritizeReviewArtifact, trainingState]);
+  }, [data.workspaceProjection, rawTrainingRouteCard?.cardId, restoredTrainingCardCandidate, trainingRestoreContext?.target, trainingState]);
   const trainingRestoreForeground = Boolean(
     trainingRestoreContext?.target &&
       restoredTrainingCardCandidate?.cardId &&
       selectedTrainingCardCandidate?.cardId === restoredTrainingCardCandidate.cardId,
   );
-  const reviewArtifactForeground = Boolean(
-    trainingState?.reviewArtifact?.id &&
-      selectedTrainingCardCandidate?.cardId === trainingState.reviewArtifact.id &&
-      (shouldPrioritizeReviewArtifact ||
-        (trainingRestoreForeground && trainingRestoreContext?.target === "review_artifact")),
-  );
-  // A retained review is history unless that exact review is the foreground card.
-  const activeTrainingReviewArtifact = reviewArtifactForeground
-    ? trainingState?.reviewArtifact
-    : undefined;
   const trainingLedgerEntry =
     trainingState?.trainingEventLedger?.find((entry) => entry.selectedCardId === trainingState?.selectedCardId) ??
     trainingState?.trainingEventLedger?.find((entry) => entry.cardCandidateId === trainingState?.selectedCardId) ??
     trainingState?.trainingEventLedger?.[0];
-  const trainingCardType = reviewArtifactForeground || trainingRestoreForeground
+  const trainingCardType = trainingRestoreForeground
     ? (selectedTrainingCardCandidate?.type ?? "practice")
     : (trainingState?.selectedCardType ??
       rawTrainingRouteCard?.type ??
@@ -202,7 +173,7 @@ export function useTrainingWorkbenchDerivedState(ctx: WorkbenchCtxAfterE3) {
   const authoritativeSelectedCardId = data.workspaceProjection?.hasCardAuthority
     ? data.workspaceProjection.selectedCardId
     : trainingState?.selectedCardId;
-  const activeTrainingCardId = reviewArtifactForeground || trainingRestoreForeground
+  const activeTrainingCardId = trainingRestoreForeground
     ? selectedTrainingCardCandidate?.cardId
     : (authoritativeSelectedCardId ??
       (rawTrainingRouteCard?.cardId &&
@@ -240,34 +211,16 @@ export function useTrainingWorkbenchDerivedState(ctx: WorkbenchCtxAfterE3) {
       activeTrainingCardId !== trainingState?.selectedCardId,
   );
   const restoredTrainingCardStatus = trainingRestoreForeground
-    ? trainingRestoreContext?.target === "scenario_lab"
-      ? trainingState?.scenarioLab?.status
-      : trainingRestoreContext?.target === "theory_drill"
-        ? trainingState?.theoryDrill?.status
-        : trainingRestoreContext?.target === "review_artifact"
-          ? trainingState?.reviewArtifact?.status
-          : trainingState?.latestTrainingNextHop?.status
+    ? trainingState?.latestTrainingNextHop?.status
     : undefined;
-  const effectiveTrainingSubmode = reviewArtifactForeground
-    ? "review"
-    : trainingRestoreForeground
-      ? trainingRestoreContext?.target === "theory_drill"
-        ? "flash"
-        : trainingRestoreContext?.target === "scenario_lab"
-          ? "scenario"
-          : trainingRestoreContext?.target === "review_artifact"
-            ? "review"
-            : (trainingState?.latestTrainingSubmode ??
-              (trainingCardType === "flash" ? "flash" : "practice"))
-      : trainingState?.latestTrainingSubmode;
-  const effectiveSelectedTrainingCardStatus = reviewArtifactForeground
-    ? (trainingState?.reviewArtifact?.status === "resolved" ? "reviewed" : "active")
-    : (trainingRestoreForeground
-      ? (restoredTrainingCardStatus ?? "active")
-      : trainingState?.selectedCardStatus);
-  const visibleTrainingCardTitle = reviewArtifactForeground
-    ? selectedTrainingCardCandidate?.title
-    : liveTrainingNextChallengeTitle({
+  const effectiveTrainingSubmode = trainingRestoreForeground
+    ? (trainingState?.latestTrainingSubmode ??
+      (trainingCardType === "flash" ? "flash" : "practice"))
+    : trainingState?.latestTrainingSubmode;
+  const effectiveSelectedTrainingCardStatus = trainingRestoreForeground
+    ? (restoredTrainingCardStatus ?? "active")
+    : trainingState?.selectedCardStatus;
+  const visibleTrainingCardTitle = liveTrainingNextChallengeTitle({
     ...formalPlanIdentity,
     recovered: formalPlanIdentity.recovered && !independentTrainingSelectionLive,
     planTitle: data.plan.title,
@@ -642,46 +595,34 @@ export function useTrainingWorkbenchDerivedState(ctx: WorkbenchCtxAfterE3) {
         cardType: trainingCardType,
         trainingSubmode: effectiveTrainingSubmode,
         selectedCardStatus: effectiveSelectedTrainingCardStatus,
-        latestTrainingHandoffStatus: reviewArtifactForeground || trainingRestoreReplacesSelectedCard
+        latestTrainingHandoffStatus: trainingRestoreReplacesSelectedCard
           ? undefined
           : trainingState?.latestTrainingHandoff?.handoffStatus,
-        latestTrainingNextHopStatus: reviewArtifactForeground || trainingRestoreReplacesSelectedCard
+        latestTrainingNextHopStatus: trainingRestoreReplacesSelectedCard
           ? undefined
           : trainingState?.latestTrainingNextHop?.status,
-        latestTrainingVerificationState:
-          reviewArtifactForeground || trainingRestoreReplacesSelectedCard
-            ? undefined
-            : trainingState?.latestTrainingHandoff?.verificationState,
-        latestTrainingBlockedBy:
-          reviewArtifactForeground || trainingRestoreReplacesSelectedCard
-            ? undefined
-            : (trainingState?.latestTrainingHandoff?.blockedBy ??
-              trainingState?.latestTrainingNextHop?.blockedBy),
-        latestVerifiedResult: reviewArtifactForeground
+        latestTrainingVerificationState: trainingRestoreReplacesSelectedCard
           ? undefined
-          : (trainingRestoreReplacesSelectedCard
-            ? undefined
-            : trainingState?.latestLearningVerifiedResult),
-        latestLearningBlocker: reviewArtifactForeground
-          ? trainingState?.reviewArtifact?.blockedReason
-          : (trainingRestoreReplacesSelectedCard
-            ? undefined
-            : trainingState?.latestLearningBlocker),
-        learningPhase: reviewArtifactForeground
-          // A foreground review artifact is always a reflection: the learner
-          // records what they recalled. The review-artifact card is built with
-          // the reflect phase, so the card's own phase never contradicts it.
-          ? "reflect"
-          : trainingRestoreReplacesSelectedCard
-            ? selectedTrainingCardCandidate?.learningPhase
-            : (trainingState?.latestTrainingHandoff?.learningPhase ??
-              selectedTrainingCardCandidate?.learningPhase),
+          : trainingState?.latestTrainingHandoff?.verificationState,
+        latestTrainingBlockedBy: trainingRestoreReplacesSelectedCard
+          ? undefined
+          : (trainingState?.latestTrainingHandoff?.blockedBy ??
+            trainingState?.latestTrainingNextHop?.blockedBy),
+        latestVerifiedResult: trainingRestoreReplacesSelectedCard
+          ? undefined
+          : trainingState?.latestLearningVerifiedResult,
+        latestLearningBlocker: trainingRestoreReplacesSelectedCard
+          ? undefined
+          : trainingState?.latestLearningBlocker,
+        learningPhase: trainingRestoreReplacesSelectedCard
+          ? selectedTrainingCardCandidate?.learningPhase
+          : (trainingState?.latestTrainingHandoff?.learningPhase ??
+            selectedTrainingCardCandidate?.learningPhase),
       }),
     [
       trainingCardType,
       effectiveSelectedTrainingCardStatus,
       effectiveTrainingSubmode,
-      reviewArtifactForeground,
       trainingRestoreReplacesSelectedCard,
       trainingState?.latestLearningBlocker,
       trainingState?.latestLearningVerifiedResult,
@@ -693,8 +634,6 @@ export function useTrainingWorkbenchDerivedState(ctx: WorkbenchCtxAfterE3) {
       trainingState?.latestTrainingNextHop?.status,
       trainingState?.latestTrainingNextHop?.blockedBy,
       trainingState?.latestTrainingSubmode,
-      trainingState?.reviewArtifact?.blockedReason,
-      trainingState?.reviewArtifact?.verifiedResult,
       trainingState?.selectedCardStatus,
     ],
   );
@@ -727,9 +666,6 @@ export function useTrainingWorkbenchDerivedState(ctx: WorkbenchCtxAfterE3) {
     }
     const verifiedResult = pickFirstText(
       trainingState?.latestLearningVerifiedResult,
-      activeTrainingReviewArtifact?.verifiedResult,
-      activeTrainingCardId && trainingState?.scenarioLab?.id === activeTrainingCardId
-        ? trainingState?.scenarioLab?.reviewOutcome : undefined,
     );
     if (verifiedResult) {
       return {
@@ -746,7 +682,6 @@ export function useTrainingWorkbenchDerivedState(ctx: WorkbenchCtxAfterE3) {
       trainingState?.latestTrainingHandoff?.blockedBy,
       trainingState?.latestTrainingNextHop?.statusReason,
       trainingState?.latestTrainingNextHop?.blockedBy,
-      activeTrainingReviewArtifact?.blockedReason,
     );
     if (blocker) {
       return {
@@ -758,7 +693,6 @@ export function useTrainingWorkbenchDerivedState(ctx: WorkbenchCtxAfterE3) {
 
     const partialProgress = pickFirstText(
       trainingState?.latestLearningPartialProgress,
-      activeTrainingReviewArtifact?.partialProgress,
     );
     if (partialProgress) {
       return {
@@ -868,7 +802,7 @@ export function useTrainingWorkbenchDerivedState(ctx: WorkbenchCtxAfterE3) {
         latestVerifiedResult:
           trainingRestoreReplacesSelectedCard
             ? undefined
-            : (trainingState?.latestLearningVerifiedResult ?? activeTrainingReviewArtifact?.verifiedResult),
+            : trainingState?.latestLearningVerifiedResult,
         latestSubmittedResult:
           selectedTrainingCardCandidate?.learnerAnswer ?? selectedTrainingRouteCard?.learnerAnswer,
         reflection:
@@ -885,41 +819,24 @@ export function useTrainingWorkbenchDerivedState(ctx: WorkbenchCtxAfterE3) {
             : (liveTrainingHandoffChrome.followup ??
               trainingState?.latestLearningFollowup ??
               trainingState?.latestTrainingNextHop?.nextAfterCompletion),
-        reviewSummary: trainingRestoreReplacesSelectedCard
-          ? undefined
-          : activeTrainingReviewArtifact?.summary,
         reviewBlocker:
           trainingRestoreReplacesSelectedCard
             ? undefined
             : (liveTrainingHandoffChrome.blocker ??
-              trainingState?.latestLearningBlocker ??
-              activeTrainingReviewArtifact?.blockedReason),
+              trainingState?.latestLearningBlocker),
         reviewPartialProgress:
           trainingRestoreReplacesSelectedCard
             ? undefined
-            : (trainingState?.latestLearningPartialProgress ??
-              activeTrainingReviewArtifact?.partialProgress),
-        reviewRootCause: trainingRestoreReplacesSelectedCard
-          ? undefined
-          : activeTrainingReviewArtifact?.rootCause,
-        reviewNextRule: trainingRestoreReplacesSelectedCard
-          ? undefined
-          : activeTrainingReviewArtifact?.nextSelfImplementationRule,
-        reviewRecommendedActions: trainingRestoreReplacesSelectedCard
-          ? undefined
-          : activeTrainingReviewArtifact?.recommendedActions,
+            : trainingState?.latestLearningPartialProgress,
         reviewStatus:
           trainingCardVerified
             ? "resolved"
-            : trainingCardBlocked || activeTrainingReviewArtifact?.status === "active"
+            : trainingCardBlocked
               ? "active"
-              : activeTrainingReviewArtifact?.status === "archived"
-                ? "archived"
-                : undefined,
+              : undefined,
       }),
     [
       activeTrainingCardId,
-      activeTrainingReviewArtifact,
       authoritativeVerifyItems,
       liveTrainingCurrentFocus,
       liveTrainingFocus,
@@ -955,14 +872,6 @@ export function useTrainingWorkbenchDerivedState(ctx: WorkbenchCtxAfterE3) {
       trainingState?.latestTrainingHandoff?.reflection,
       trainingState?.latestTrainingHandoff?.successSignal,
       trainingState?.latestTrainingNextHop?.nextAfterCompletion,
-      activeTrainingReviewArtifact?.blockedReason,
-      activeTrainingReviewArtifact?.nextSelfImplementationRule,
-      activeTrainingReviewArtifact?.partialProgress,
-      activeTrainingReviewArtifact?.recommendedActions,
-      activeTrainingReviewArtifact?.rootCause,
-      activeTrainingReviewArtifact?.status,
-      activeTrainingReviewArtifact?.summary,
-      activeTrainingReviewArtifact?.verifiedResult,
       trainingState?.selectedCardId,
       trainingState?.selectedCardTitle,
       visibleTrainingCardTitle,
@@ -976,14 +885,8 @@ export function useTrainingWorkbenchDerivedState(ctx: WorkbenchCtxAfterE3) {
             ? selectedTrainingRouteCard
             : undefined)
       : undefined;
-  const activeTheoryDrill =
-    trainingState?.theoryDrill?.id && trainingState.theoryDrill.id === activeTrainingCardId
-      ? trainingState.theoryDrill
-      : undefined;
-  const flashQuestion = activeTheoryDrill?.questions?.[0];
   const trainingFlashPrompt = pickFirstText(
     selectedTrainingFlashCard?.question,
-    flashQuestion?.prompt,
     selectedTrainingFlashCard?.problemStatement,
     selectedTrainingFlashCard?.scenario,
   );
@@ -1008,8 +911,7 @@ export function useTrainingWorkbenchDerivedState(ctx: WorkbenchCtxAfterE3) {
     selectedTrainingCardCandidate?.question,
     selectedTrainingRouteCard?.question,
   );
-  const trainingFlashChoices =
-    selectedTrainingFlashCard?.choices?.length ? selectedTrainingFlashCard.choices : flashQuestion?.choices;
+  const trainingFlashChoices = selectedTrainingFlashCard?.choices;
   const normalizedTrainingFlashChoices = useMemo(
     () =>
       (trainingFlashChoices ?? [])
@@ -1029,8 +931,7 @@ export function useTrainingWorkbenchDerivedState(ctx: WorkbenchCtxAfterE3) {
   const hasRenderableTrainingCard = hasTrainingCard || Boolean(trainingState?.latestTrainingNextHop);
   const boundTrainingCardFacts = useMemo(() => {
     const resolved = resolveBoundTrainingCardFacts({
-      eligible: hasTrainingCard && syncStatus === "current" &&
-        !reviewArtifactForeground && trainingCardType !== "flash",
+      eligible: hasTrainingCard && syncStatus === "current" && trainingCardType !== "flash",
       activeCardId: activeTrainingCardId,
       candidate: selectedTrainingCardCandidate,
       routeCard: selectedTrainingRouteCard,
@@ -1044,13 +945,12 @@ export function useTrainingWorkbenchDerivedState(ctx: WorkbenchCtxAfterE3) {
     if (
       hasTrainingCard &&
       activeTrainingCardId &&
-      !reviewArtifactForeground &&
       trainingCardType !== "flash"
     ) {
       return { cardId: activeTrainingCardId, text: {}, lists: {}, bound: false };
     }
     return undefined;
-  }, [hasTrainingCard, syncStatus, reviewArtifactForeground, trainingCardType,
+  }, [hasTrainingCard, syncStatus, trainingCardType,
     activeTrainingCardId, selectedTrainingCardCandidate, selectedTrainingRouteCard]);
   useEffect(() => {
     const shouldPublishTrainingFacts =
@@ -1061,18 +961,6 @@ export function useTrainingWorkbenchDerivedState(ctx: WorkbenchCtxAfterE3) {
     if (!shouldPublishTrainingFacts) {
       return;
     }
-    const scenarioLabVisible = Boolean(
-      trainingState?.scenarioLab?.id &&
-        selectedTrainingCardCandidate?.cardId === trainingState.scenarioLab.id,
-    );
-    const theoryDrillVisible = Boolean(
-      trainingState?.theoryDrill?.id &&
-        selectedTrainingCardCandidate?.cardId === trainingState.theoryDrill.id,
-    );
-    const reviewArtifactVisible = Boolean(
-      trainingState?.reviewArtifact?.id &&
-        selectedTrainingCardCandidate?.cardId === trainingState.reviewArtifact.id,
-    );
     const nextHopVisible = Boolean(
       trainingState?.latestTrainingNextHop &&
         selectedTrainingCardCandidate?.cardId ===
@@ -1082,15 +970,7 @@ export function useTrainingWorkbenchDerivedState(ctx: WorkbenchCtxAfterE3) {
     );
     const restoreKind =
       trainingRestoreContext?.target ??
-      (nextHopVisible
-        ? "next_hop"
-        : scenarioLabVisible
-          ? "scenario_lab"
-          : theoryDrillVisible
-            ? "theory_drill"
-            : reviewArtifactVisible
-              ? "review_artifact"
-              : undefined);
+      (nextHopVisible ? "next_hop" : undefined);
     const activeSubmode =
       effectiveTrainingSubmode ?? (trainingCardType === "flash" ? "flash" : "practice");
     const facts: DebugVisibleTrainingFacts = {
@@ -1101,21 +981,6 @@ export function useTrainingWorkbenchDerivedState(ctx: WorkbenchCtxAfterE3) {
       activeSubmode,
       visibleTitle: visibleTrainingCardTitle,
       visibleSummary: trainingProblemStatement,
-      scenarioLabVisible,
-      scenarioLabId: scenarioLabVisible ? trainingState?.scenarioLab?.id : undefined,
-      scenarioLabTitle: scenarioLabVisible ? trainingState?.scenarioLab?.title : undefined,
-      scenarioLabStatus: scenarioLabVisible ? trainingState?.scenarioLab?.status : undefined,
-      scenarioLabScenario: scenarioLabVisible
-        ? trainingState?.scenarioLab?.summary
-        : undefined,
-      theoryDrillVisible,
-      theoryDrillId: theoryDrillVisible ? trainingState?.theoryDrill?.id : undefined,
-      theoryDrillTitle: theoryDrillVisible ? trainingState?.theoryDrill?.title : undefined,
-      theoryDrillStatus: theoryDrillVisible ? trainingState?.theoryDrill?.status : undefined,
-      theoryQuestionPrompt: theoryDrillVisible ? trainingState?.theoryDrill?.questions?.[0]?.prompt : undefined,
-      reviewArtifactVisible,
-      reviewArtifactId: reviewArtifactVisible ? trainingState?.reviewArtifact?.id : undefined,
-      reviewArtifactStatus: reviewArtifactVisible ? trainingState?.reviewArtifact?.status : undefined,
       nextHopVisible,
       nextHopTitle: nextHopVisible ? visibleTrainingCardTitle : undefined,
       nextHopStatus: nextHopVisible ? trainingState?.latestTrainingNextHop?.status : undefined,
@@ -1127,9 +992,6 @@ export function useTrainingWorkbenchDerivedState(ctx: WorkbenchCtxAfterE3) {
         : undefined,
       nextHopTargetKind: nextHopVisible ? trainingState?.latestTrainingNextHop?.targetKind : undefined,
       nextHopTargetId: nextHopVisible ? trainingState?.latestTrainingNextHop?.targetId : undefined,
-      nextHopReviewArtifactId: nextHopVisible
-        ? trainingState?.latestTrainingNextHop?.reviewArtifactId
-        : undefined,
       nextHopPlanEvidenceId: nextHopVisible
         ? trainingState?.latestTrainingNextHop?.planEvidenceId
         : undefined,
@@ -1152,16 +1014,12 @@ export function useTrainingWorkbenchDerivedState(ctx: WorkbenchCtxAfterE3) {
     trainingRestoreContext?.target,
     trainingState?.latestTrainingNextHop,
     trainingState?.latestTrainingSubmode,
-    trainingState?.reviewArtifact,
-    trainingState?.scenarioLab,
     trainingState?.selectedCardTitle,
-    trainingState?.theoryDrill,
     visibleTrainingCardTitle,
   ]);
   useEffect(() => {
     setInlinePracticeCollapsed(false);
   }, [activeTrainingCardId, trainingReviewQueueRequested]);
-  const resolvedReviewArtifact = reviewArtifactForeground && trainingState?.reviewArtifact?.status === "resolved";
   const trainingComposerEnabled = activeView === "training" && hasTrainingCard;
   const trainingComposerTalkMode = false; // Explicit requests are routed directly from the shared input.
   const trainingComposerUsesAnswerMode = trainingComposerPhase === "answer";
@@ -1177,7 +1035,6 @@ export function useTrainingWorkbenchDerivedState(ctx: WorkbenchCtxAfterE3) {
     activeView === "coach" &&
     hasTrainingCard &&
     !inlinePracticeCollapsed &&
-    !resolvedReviewArtifact &&
     (trainingComposerUsesAnswerMode || trainingComposerReflectMode);
   useEffect(() => {
     const pending = pendingTrainingHandoffSubmissionRef.current;
@@ -1231,8 +1088,6 @@ export function useTrainingWorkbenchDerivedState(ctx: WorkbenchCtxAfterE3) {
     trainingState,
     selectedTrainingCardCandidate,
     trainingRestoreForeground,
-    reviewArtifactForeground,
-    activeTrainingReviewArtifact,
     trainingCardType,
     activeTrainingCardId,
     selectedTrainingRouteCard,
@@ -1293,8 +1148,6 @@ export function useTrainingWorkbenchDerivedState(ctx: WorkbenchCtxAfterE3) {
     liveTrainingFocusChrome,
     liveTrainingCurrentFocus,
     trainingCoachBridge,
-    activeTheoryDrill,
-    flashQuestion,
     trainingFlashPrompt,
     trainingTargetSkill,
     liveTrainingSkill,
@@ -1304,7 +1157,6 @@ export function useTrainingWorkbenchDerivedState(ctx: WorkbenchCtxAfterE3) {
     hasTrainingCard,
     hasRenderableTrainingCard,
     boundTrainingCardFacts,
-    resolvedReviewArtifact,
     trainingComposerEnabled,
     trainingComposerTalkMode,
     trainingComposerUsesAnswerMode,

@@ -918,89 +918,6 @@ test('mergeMemorySummary clears an explicitly removed global plan relationship',
   assert.equal(patch.projectPlanLink, undefined);
 });
 
-test('mergeMemorySummary normalizes scenario and theory state from a training summary', () => {
-  const patch = mergeMemorySummary(createBootstrap(), {
-    memory: {
-      workspace: { workspace_id: 'context-training-123' },
-      scenario_lab: {
-        id: 'scenario-managed-1',
-        title: 'FastAPI dependency boundary',
-        focus_area: 'dependency injection',
-        status: 'ready',
-        dependency_keys: ['fastapi'],
-        related_apis: ['Depends'],
-      },
-      theory_drill: {
-        id: 'theory-managed-1',
-        title: 'Dependency review',
-        focus_area: 'dependency injection',
-        status: 'ready',
-        summary: 'Recall why the route owns the boundary.',
-        questions: [{ id: 'question-managed-1', prompt: 'Where does Depends belong?' }],
-      },
-    },
-  });
-
-  assert.equal(patch.workspaceTrainingState?.workspaceId, 'context-training-123');
-  assert.equal(patch.workspaceTrainingState?.scenarioLab?.id, 'scenario-managed-1');
-  assert.equal(patch.workspaceTrainingState?.scenarioLab?.focusArea, 'dependency injection');
-  assert.deepEqual(patch.workspaceTrainingState?.scenarioLab?.dependencyKeys, ['fastapi']);
-  assert.equal(patch.workspaceTrainingState?.theoryDrill?.id, 'theory-managed-1');
-  assert.equal(
-    patch.workspaceTrainingState?.theoryDrill?.questions?.[0]?.prompt,
-    'Where does Depends belong?',
-  );
-});
-
-test('scenario task summary remains authored content rather than an action enum', () => {
-  const summary = '  Build a minimum route that proves dependency ownership.  ';
-  const patch = mergeMemorySummary(createBootstrap(), {
-    memory: {
-      workspace: { workspace_id: 'scenario-context' },
-      scenario_lab: { id: 'scenario-own', title: 'Dependency practice', summary,
-        last_action: 'restore_history', review_outcome: 'Do not use review verdict as task' },
-    },
-  });
-  const scenario = patch.workspaceTrainingState.scenarioLab;
-  assert.equal(scenario.summary, summary);
-  assert.equal(scenario.lastAction, 'restore_history');
-  assert.equal(scenario.reviewOutcome, 'Do not use review verdict as task');
-});
-
-for (const sameIdentity of [true, false]) {
-  test(`partial scenario updates inherit facts only for the same identity (${sameIdentity})`, () => {
-    const bootstrap = createBootstrap();
-    bootstrap.memory.workspace = { ...bootstrap.memory.workspace, workspaceId: 'scenario-context' };
-    const prior = { id: 'scenario-before', title: 'Prior title', summary: 'Prior authored task',
-      focusArea: 'Prior focus', learnerDeliverables: ['prior.py'], verificationSteps: ['prior check'],
-      successSignal: 'Prior completion', lastAction: 'created' };
-    bootstrap.workspaceTrainingState = { workspaceId: 'scenario-context', scenarioLab: prior };
-    const patch = mergeMemorySummary(bootstrap, {
-      memory: { workspace: { workspace_id: 'scenario-context' },
-        scenario_lab: { id: sameIdentity ? 'scenario-before' : 'scenario-after', last_action: 'restore_history' } },
-    });
-    const scenario = patch.workspaceTrainingState.scenarioLab;
-    assert.equal(scenario.id, sameIdentity ? 'scenario-before' : 'scenario-after');
-    assert.equal(scenario.lastAction, 'restore_history');
-    for (const field of ['title', 'summary', 'focusArea', 'learnerDeliverables', 'verificationSteps', 'successSignal']) {
-      assert.deepEqual(scenario[field], sameIdentity ? prior[field] : undefined, field);
-    }
-    assert.equal(prior.lastAction, 'created');
-  });
-}
-
-test('an explicit empty scenario summary clears earlier task text without a fallback', () => {
-  const bootstrap = createBootstrap();
-  bootstrap.memory.workspace = { ...bootstrap.memory.workspace, workspaceId: 'scenario-context' };
-  bootstrap.workspaceTrainingState = { workspaceId: 'scenario-context',
-    scenarioLab: { id: 'scenario-own', summary: 'Earlier task text' } };
-  const patch = mergeMemorySummary(bootstrap, {
-    memory: { workspace: { workspace_id: 'scenario-context' },
-      scenario_lab: { id: 'scenario-own', summary: '' } },
-  });
-  assert.equal(patch.workspaceTrainingState.scenarioLab.summary, '');
-});
-
 test('mergePlanResult keeps the project plan when a global-plan route returns it in a snapshot', () => {
   const bootstrap = createBootstrap();
   bootstrap.plan = {
@@ -1760,21 +1677,6 @@ test('mergeMemorySummary drops workspace A recovery leftover when switching to w
     latestLearningBlocker: 'Keep the leftover A learning blocker',
     latestLearningAbandonReason: 'Keep the leftover A abandon reason',
     latestLearningPartialProgress: 'Keep the leftover A partial progress',
-    reviewArtifact: {
-      title: 'Keep the leftover A review artifact',
-      focusArea: 'Keep the leftover A review focus',
-      summary: 'A leftover review artifact',
-    },
-    scenarioLab: {
-      title: 'Keep the leftover A scenario lab',
-      focusArea: 'Keep the leftover A scenario focus',
-      successSignal: 'A leftover scenario signal',
-    },
-    theoryDrill: {
-      title: 'Keep the leftover A theory drill',
-      focusArea: 'Keep the leftover A drill focus',
-      summary: 'A leftover theory drill',
-    },
     trainingCardCandidates: [
       {
         cardId: 'card-leftover-a',
@@ -2297,13 +2199,7 @@ test('mergeMemorySummary drops workspace A recovery leftover when switching to w
   assert.equal(patch.workspaceTrainingState?.selectedCardStatus, undefined);
   assert.notEqual(patch.workspaceTrainingState?.selectedCardId, 'card-leftover-a');
   assert.notEqual(patch.workspaceTrainingState?.selectedCardStatus, 'in_progress');
-  assert.equal(patch.workspaceTrainingState?.reviewArtifact, undefined);
-  assert.equal(patch.workspaceTrainingState?.scenarioLab, undefined);
-  assert.equal(patch.workspaceTrainingState?.theoryDrill, undefined);
   assert.deepEqual(patch.workspaceTrainingState?.trainingCardCandidates ?? [], []);
-  assert.notEqual(patch.workspaceTrainingState?.reviewArtifact?.title, 'Keep the leftover A review artifact');
-  assert.notEqual(patch.workspaceTrainingState?.scenarioLab?.title, 'Keep the leftover A scenario lab');
-  assert.notEqual(patch.workspaceTrainingState?.theoryDrill?.title, 'Keep the leftover A theory drill');
   assert.notEqual(
     patch.workspaceTrainingState?.trainingCardCandidates?.[0]?.title,
     'Keep the leftover A training card',
@@ -2857,24 +2753,6 @@ test('mergeMemorySummary re-scopes workspace A training chrome after switching b
           },
         },
       },
-      review_artifact: {
-        workspace_id: 'workspace-a',
-        title: 'Keep the leftover A review artifact',
-        focus_area: 'Keep the leftover A review focus',
-        summary: 'A leftover review artifact',
-      },
-      scenario_lab: {
-        workspace_id: 'workspace-a',
-        title: 'Keep the leftover A scenario lab',
-        focus_area: 'Keep the leftover A scenario focus',
-        success_signal: 'A leftover scenario signal',
-      },
-      theory_drill: {
-        workspace_id: 'workspace-a',
-        title: 'Keep the leftover A theory drill',
-        focus_area: 'Keep the leftover A drill focus',
-        summary: 'A leftover theory drill',
-      },
       training_card_candidates: [
         {
           workspace_id: 'workspace-a',
@@ -2978,9 +2856,6 @@ test('mergeMemorySummary re-scopes workspace A training chrome after switching b
   assert.equal(patch.workspaceTrainingState?.latestLearningBlocker, 'Keep the leftover A learning blocker');
   assert.equal(patch.workspaceTrainingState?.latestTrainingSubmode, 'practice');
   assert.equal(patch.memory.workspace.latestLearningFocusArea, 'Keep the leftover A learning focus');
-  assert.equal(patch.workspaceTrainingState?.reviewArtifact?.title, 'Keep the leftover A review artifact');
-  assert.equal(patch.workspaceTrainingState?.scenarioLab?.title, 'Keep the leftover A scenario lab');
-  assert.equal(patch.workspaceTrainingState?.theoryDrill?.title, 'Keep the leftover A theory drill');
   assert.equal(patch.workspaceTrainingState?.trainingCardCandidates?.[0]?.title, 'Keep the leftover A training card');
   assert.equal(patch.workspaceTrainingState?.activeTrainingCardRouting?.whyThisCard, 'Keep the leftover A routing why');
   assert.equal(
@@ -6910,7 +6785,6 @@ test('new selected card never inherits another card completed handoff or proof',
     latest_training_handoff: oldHandoff, latest_training_submode: 'review',
     latest_training_next_hop: { workspace_id: workspaceId, selected_card_id: 'card-new', status: 'return_required' },
     latest_learning_verified_result: 'Old file passed', latest_learning_followup: 'Return old proof' },
-    review_artifact: { id: 'recall-old', status: 'resolved', verified_result: 'Old closed-book recall' },
     training_card_candidates: [{ card_id: 'card-new', card_type: 'practice', title: 'New hash boundary practice', status: 'active' }],
   };
   const patch = mergeMemorySummary(current, { context_id: workspaceId, memory });
@@ -6922,8 +6796,6 @@ test('new selected card never inherits another card completed handoff or proof',
   assert.equal(training.latestTrainingNextHop, undefined);
   assert.equal(training.latestLearningVerifiedResult, undefined);
   assert.equal(training.latestLearningFollowup, undefined);
-  assert.equal(training.reviewArtifact.id, 'recall-old');
-  assert.equal(training.reviewArtifact.verifiedResult, 'Old closed-book recall');
   assert.equal(oldHandoff.card_id, 'card-old');
   assert.equal(oldHandoff.handoff_status, 'verified');
 
@@ -6945,7 +6817,6 @@ test('new selected card never inherits another card completed handoff or proof',
   assert.equal(verified.latestTrainingHandoff.cardId, 'card-new');
   assert.equal(verified.latestTrainingHandoff.handoffStatus, 'needs_reflection');
   assert.equal(verified.latestLearningVerifiedResult, 'New hash checks passed');
-  assert.equal(verified.reviewArtifact.id, 'recall-old');
 
   // A live card's own blocker/title survive a restored formal-plan identity.
   memory.workspace.latest_plan_runtime = { recovered: true, workspace_id: workspaceId,

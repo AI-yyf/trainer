@@ -32,15 +32,8 @@ from app.core.models import (
     MemorySnapshot,
     PlanStage,
     ProviderConfig,
-    ReviewArtifactHistoryEntry,
-    ReviewArtifactSnapshot,
-    ScenarioLab,
-    ScenarioLabHistoryEntry,
     TaskSpec,
     TeachingKnowledgeAsset,
-    TheoryDrillHistoryEntry,
-    TheoryDrillQuestion,
-    TheoryDrillSnapshot,
     TrainingCardCandidateSnapshot,
     WorkbenchSnapshot,
 )
@@ -2068,67 +2061,11 @@ def test_leftover_formal_titles_do_not_live_in_remaining_memory_snapshots(tmp_pa
             "learner_deliverables": [leftover_title],
         }
     ]
-    leftover_lab = {
-        "title": leftover_title,
-        "focus_area": leftover_title,
-        "summary": leftover_summary,
-        "success_signal": leftover_title,
-        "review_outcome": leftover_summary,
-        "learner_deliverables": [leftover_title],
-        "verification_steps": [leftover_summary],
-        "migrate_back_guidance": [leftover_title],
-    }
-    leftover_lab_history = [
-        {
-            "note": leftover_summary,
-            "before_snapshot": leftover_lab,
-            "after_snapshot": leftover_lab,
-        }
-    ]
     leftover_flash = {
         "title": leftover_title,
         "focus_area": leftover_title,
         "cards": leftover_cards,
     }
-    leftover_drill = {
-        "title": leftover_title,
-        "focus_area": leftover_title,
-        "summary": leftover_summary,
-        "success_signal": leftover_title,
-        "return_with": leftover_summary,
-        "questions": [
-            {
-                "prompt": leftover_title,
-                "answer": leftover_summary,
-                "explanation": leftover_title,
-                "knowledge_type": leftover_title,
-                "choices": [leftover_title],
-            }
-        ],
-    }
-    leftover_drill_history = [
-        {
-            "note": leftover_summary,
-            "before_snapshot": leftover_drill,
-            "after_snapshot": leftover_drill,
-        }
-    ]
-    leftover_artifact = {
-        "title": leftover_title,
-        "focus_area": leftover_title,
-        "summary": leftover_summary,
-        "root_cause": leftover_title,
-        "guardrail": leftover_summary,
-        "verified_result": leftover_title,
-        "blocker": leftover_title,
-    }
-    leftover_history = [
-        {
-            "note": leftover_summary,
-            "before_snapshot": leftover_artifact,
-            "after_snapshot": leftover_artifact,
-        }
-    ]
     overlay = live_memory_snapshot_overlay(
         plan=plan,
         runtime=advanced,
@@ -2151,13 +2088,7 @@ def test_leftover_formal_titles_do_not_live_in_remaining_memory_snapshots(tmp_pa
         due_reviews=leftover_reviews,
         teaching_assets=leftover_assets,
         training_cards=leftover_cards,
-        review_artifact=leftover_artifact,
-        review_artifact_history=leftover_history,
-        scenario_lab=leftover_lab,
-        scenario_lab_history=leftover_lab_history,
         flash_deck=leftover_flash,
-        theory_drill=leftover_drill,
-        theory_drill_history=leftover_drill_history,
     )
     assert leftover_title not in overlay["recent_summary"]
     assert leftover_summary not in overlay["recent_summary"]
@@ -2191,29 +2122,14 @@ def test_leftover_formal_titles_do_not_live_in_remaining_memory_snapshots(tmp_pa
     assert leftover_summary not in [item.get("summary") for item in overlay["teaching_assets"]]
     assert leftover_title not in [item.get("title") for item in overlay["training_cards"]]
     assert leftover_title not in [item.get("focus_area") for item in overlay["training_cards"]]
-    assert leftover_title not in overlay["review_artifact"].get("title", "")
-    assert leftover_summary not in overlay["review_artifact"].get("summary", "")
-    assert leftover_title not in overlay["review_artifact"].get("root_cause", "")
     assert leftover_summary not in [item.get("problem_statement") for item in overlay["training_cards"]]
     assert leftover_title not in [item.get("question") for item in overlay["training_cards"]]
     assert leftover_title not in [item.get("scenario") for item in overlay["training_cards"]]
-    assert leftover_title not in overlay["review_artifact_history"][0]["before_snapshot"].get("title", "")
-    assert leftover_summary not in overlay["review_artifact_history"][0].get("note", "")
-    assert leftover_title not in overlay["review_artifact_history"][0]["after_snapshot"].get("title", "")
     assert leftover_title not in [item.get("deliverable") for item in overlay["training_cards"]]
     assert leftover_title not in [item.get("success_signal") for item in overlay["training_cards"]]
-    assert leftover_title not in overlay["scenario_lab"].get("title", "")
-    assert leftover_summary not in overlay["scenario_lab"].get("summary", "")
-    assert leftover_title not in overlay["scenario_lab"].get("learner_deliverables", [])
-    assert leftover_title not in overlay["scenario_lab_history"][0]["before_snapshot"].get("title", "")
     assert leftover_title not in overlay["flash_deck"].get("title", "")
     assert leftover_title not in overlay["flash_deck"].get("focus_area", "")
     assert leftover_title not in [item.get("title") for item in overlay["flash_deck"].get("cards") or []]
-    assert leftover_title not in overlay["theory_drill"].get("title", "")
-    assert leftover_summary not in overlay["theory_drill"].get("summary", "")
-    assert leftover_title not in overlay["theory_drill"].get("focus_area", "")
-    assert leftover_title not in [item.get("prompt") for item in overlay["theory_drill"].get("questions") or []]
-    assert leftover_title not in overlay["theory_drill_history"][0]["before_snapshot"].get("title", "")
     still_on_plan = {
         "current_step": leftover_step,
         "plan_id": leftover_plan_id,
@@ -2242,13 +2158,7 @@ def test_leftover_formal_titles_do_not_live_in_remaining_memory_snapshots(tmp_pa
         due_reviews=leftover_reviews,
         teaching_assets=leftover_assets,
         training_cards=leftover_cards,
-        review_artifact=leftover_artifact,
-        review_artifact_history=leftover_history,
-        scenario_lab=leftover_lab,
-        scenario_lab_history=leftover_lab_history,
         flash_deck=leftover_flash,
-        theory_drill=leftover_drill,
-        theory_drill_history=leftover_drill_history,
     )
     assert leftover_title in still["recent_summary"]
     assert still["workspace"]["latest_coach_focus_area"] == leftover_title
@@ -2271,16 +2181,9 @@ def test_leftover_formal_titles_do_not_live_in_remaining_memory_snapshots(tmp_pa
     assert still["teaching_assets"][0]["title"] == leftover_title
     assert still["training_cards"][0]["title"] == leftover_title
     assert still["training_cards"][0]["problem_statement"] == leftover_summary
-    assert still["review_artifact"]["title"] == leftover_title
-    assert still["review_artifact"]["root_cause"] == leftover_title
-    assert still["review_artifact_history"][0]["before_snapshot"]["title"] == leftover_title
-    assert leftover_summary in still["review_artifact_history"][0]["note"]
     assert still["training_cards"][0]["deliverable"] == leftover_title
-    assert still["scenario_lab"]["title"] == leftover_title
     assert still["flash_deck"]["title"] == leftover_title
     assert still["flash_deck"]["cards"][0]["title"] == leftover_title
-    assert still["theory_drill"]["title"] == leftover_title
-    assert still["theory_drill"]["questions"][0]["prompt"] == leftover_title
     service = build_memory_service(tmp_path)
     service.repository.save_plan("workspace-plan", plan)
     service.persist_plan_runtime_recovery(
@@ -2352,67 +2255,6 @@ def test_leftover_formal_titles_do_not_live_in_remaining_memory_snapshots(tmp_pa
             learner_deliverables=[leftover_title],
         ),
     )
-    structured._review_artifact = ReviewArtifactSnapshot(
-        id="review-leftover",
-        title=leftover_title,
-        focus_area=leftover_title,
-        summary=leftover_summary,
-        root_cause=leftover_title,
-        guardrail=leftover_summary,
-        verified_result=leftover_title,
-        blocker=leftover_title,
-    )
-    structured._scenario_lab = ScenarioLab(
-        id="lab-leftover",
-        title=leftover_title,
-        focus_area=leftover_title,
-        summary=leftover_summary,
-        success_signal=leftover_title,
-        review_outcome=leftover_summary,
-        learner_deliverables=[leftover_title],
-        verification_steps=[leftover_summary],
-        migrate_back_guidance=[leftover_title],
-    )
-    structured._scenario_lab_history.append(
-        ScenarioLabHistoryEntry(
-            entry_id="lab-hist-leftover",
-            scenario_lab_id="lab-leftover",
-            action="created",
-            version=1,
-            note=leftover_summary,
-            before_snapshot={"title": leftover_title, "summary": leftover_summary},
-            after_snapshot={"title": leftover_title, "summary": leftover_summary},
-        )
-    )
-    structured._theory_drill = TheoryDrillSnapshot(
-        id="drill-leftover",
-        title=leftover_title,
-        focus_area=leftover_title,
-        summary=leftover_summary,
-        success_signal=leftover_title,
-        return_with=leftover_summary,
-        questions=[
-            TheoryDrillQuestion(
-                id="q-leftover",
-                prompt=leftover_title,
-                answer=leftover_summary,
-                explanation=leftover_title,
-                knowledge_type=leftover_title,
-                choices=[leftover_title],
-            )
-        ],
-    )
-    structured._theory_drill_history.append(
-        TheoryDrillHistoryEntry(
-            entry_id="drill-hist-leftover",
-            theory_drill_id="drill-leftover",
-            action="created",
-            version=1,
-            note=leftover_summary,
-            before_snapshot={"title": leftover_title, "summary": leftover_summary},
-            after_snapshot={"title": leftover_title, "summary": leftover_summary},
-        )
-    )
     structured._flash_deck = FlashDeckSnapshot(
         id="flash-leftover",
         title=leftover_title,
@@ -2426,25 +2268,6 @@ def test_leftover_formal_titles_do_not_live_in_remaining_memory_snapshots(tmp_pa
                 deliverable=leftover_title,
             )
         ],
-    )
-    structured._review_artifact_history.append(
-        ReviewArtifactHistoryEntry(
-            entry_id="hist-leftover",
-            review_artifact_id="review-leftover",
-            action="reviewed",
-            version=1,
-            note=leftover_summary,
-            before_snapshot={
-                "title": leftover_title,
-                "focus_area": leftover_title,
-                "summary": leftover_summary,
-            },
-            after_snapshot={
-                "title": leftover_title,
-                "focus_area": leftover_title,
-                "summary": leftover_summary,
-            },
-        )
     )
     snap = service.snapshot("workspace-plan")
     assert leftover_title not in snap.recent_summary
@@ -2480,27 +2303,10 @@ def test_leftover_formal_titles_do_not_live_in_remaining_memory_snapshots(tmp_pa
     assert leftover_title not in [item.scenario for item in snap.training_card_candidates]
     assert leftover_title not in [item.deliverable for item in snap.training_card_candidates]
     assert leftover_title not in [item.success_signal for item in snap.training_card_candidates]
-    assert snap.scenario_lab is not None
-    assert leftover_title not in snap.scenario_lab.title
-    assert leftover_summary not in snap.scenario_lab.summary
-    assert leftover_title not in snap.scenario_lab.learner_deliverables
-    assert leftover_title not in [item.before_snapshot.get("title", "") for item in snap.scenario_lab_history]
     assert snap.flash_deck is not None
     assert leftover_title not in snap.flash_deck.title
     assert leftover_title not in snap.flash_deck.focus_area
     assert leftover_title not in [item.title for item in snap.flash_deck.cards]
-    assert snap.theory_drill is not None
-    assert leftover_title not in snap.theory_drill.title
-    assert leftover_summary not in snap.theory_drill.summary
-    assert leftover_title not in snap.theory_drill.focus_area
-    assert leftover_title not in [item.prompt for item in snap.theory_drill.questions]
-    assert leftover_title not in [item.before_snapshot.get("title", "") for item in snap.theory_drill_history]
-    assert snap.review_artifact is not None
-    assert leftover_title not in snap.review_artifact.title
-    assert leftover_summary not in snap.review_artifact.summary
-    assert leftover_title not in snap.review_artifact.root_cause
-    assert leftover_title not in [item.before_snapshot.get("title", "") for item in snap.review_artifact_history]
-    assert leftover_summary not in [item.note for item in snap.review_artifact_history]
     planner = PlannerService()
     planner_plan = LearningPlan(
         id=leftover_plan_id,

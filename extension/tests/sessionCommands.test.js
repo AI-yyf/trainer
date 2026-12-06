@@ -413,196 +413,6 @@ test('resumeProjectLaneCommand blocks incomplete admission before reading the cu
   }
 });
 
-test('resumeProjectLaneCommand restores theory drill authority before posting ui restore', async () => {
-  const vscodeMock = {
-    env: {
-      remoteName: 'ssh-remote',
-    },
-    commands: {
-      async executeCommand() {
-        return undefined;
-      },
-    },
-    Uri: {
-      file(filePath) {
-        return { fsPath: filePath };
-      },
-    },
-  };
-  const { resumeProjectLaneCommand } = loadWithVscodeMock(sessionCommandsModulePath, vscodeMock);
-  const context = createContext({ initialSessionId: 'session-resume-theory' });
-  let summaryCallCount = 0;
-  context.sidecarClient = {
-    async getJson(port, requestPath) {
-      context.__postCalls.push([port, requestPath, null]);
-      if (!requestPath.startsWith('/memory/summary?')) {
-        throw new Error(`Unexpected GET ${requestPath}`);
-      }
-      summaryCallCount += 1;
-      if (summaryCallCount === 1) {
-        return {
-          session_id: 'session-resume-theory',
-          memory: {
-            theory_drill_history: [
-              {
-                entry_id: 'theory-history-resume-1',
-                theory_drill_id: 'theory-resume-1',
-                version: 3,
-              },
-            ],
-            theory_drill: {
-              id: 'theory-resume-1',
-              title: 'Dependency recall',
-            },
-            workspace: {
-              latest_training_submode: 'flash',
-              latest_learning_focus_area: 'dependency mastery',
-            },
-          },
-        };
-      }
-      return {
-        session_id: 'session-resume-theory',
-        memory: {
-          theory_drill_history: [
-            {
-              entry_id: 'theory-history-resume-1',
-              theory_drill_id: 'theory-resume-1',
-              version: 3,
-            },
-          ],
-          theory_drill: {
-            id: 'theory-resume-1',
-            title: 'Dependency recall',
-            status: 'ready',
-          },
-          workspace: {
-            latest_training_submode: 'flash',
-            latest_learning_focus_area: 'dependency mastery',
-          },
-        },
-      };
-    },
-    async postJson(port, requestPath, body) {
-      context.__postCalls.push([port, requestPath, body]);
-      if (requestPath === '/training/theory-drill/restore') {
-        return { ok: true };
-      }
-      throw new Error(`Unexpected POST ${requestPath}`);
-    },
-  };
-
-  const result = await resumeProjectLaneCommand(context, {
-    workspaceId: 'F:\\trainer-a',
-    workspacePath: 'F:\\trainer-a',
-    workspaceLabel: 'trainer-a',
-    resumeSessionId: 'session-resume-theory',
-    targetView: 'practice',
-    targetTrainingSubmode: 'review',
-    resumeReason: 'Resume the theory lane first.',
-  });
-
-  assert.equal(result.ok, true);
-  assert.equal(
-    context.__postCalls[0][1],
-    '/memory/summary?workspace_id=F%3A%5Ctrainer-a&session_id=session-resume-theory',
-  );
-  assert.equal(context.__postCalls[1][1], '/training/theory-drill/restore');
-  assert.deepEqual(context.__postCalls[1][2], {
-    workspace_id: 'F:\\trainer-a',
-    theory_drill_id: 'theory-resume-1',
-    history_entry_id: 'theory-history-resume-1',
-    history_version: 3,
-    note: 'Resume the theory lane first.',
-  });
-  assert.equal(
-    context.__postCalls[2][1],
-    '/memory/summary?workspace_id=F%3A%5Ctrainer-a&session_id=session-resume-theory',
-  );
-  assert.deepEqual(context.__postCalls.at(-1), [
-    'workbench',
-    'postMessage',
-    {
-      type: 'ui/restoreView',
-      payload: {
-        sessionId: 'session-resume-theory',
-        activeView: 'training',
-        trainingSubmode: 'flash',
-        trainingRestoreTarget: 'theory_drill',
-        theoryDrillId: 'theory-resume-1',
-        workspaceLabel: 'trainer-a',
-        resumeReason: 'Resume the theory lane first.',
-        focusArea: 'dependency mastery',
-        currentStageTitle: undefined,
-        latestSummary: undefined,
-        latestTrainingNextHop: undefined,
-        resourceSurface: undefined,
-        resourceId: undefined,
-        sandboxPath: undefined,
-        resourceDetailId: undefined,
-        previewPath: undefined,
-      },
-    },
-  ]);
-});
-
-test('resumeProjectLaneCommand honestly fails when explicit governed resume history is missing', async () => {
-  const vscodeMock = {
-    commands: {
-      async executeCommand() {
-        return undefined;
-      },
-    },
-    Uri: {
-      file(filePath) {
-        return { fsPath: filePath };
-      },
-    },
-  };
-  const { resumeProjectLaneCommand } = loadWithVscodeMock(sessionCommandsModulePath, vscodeMock);
-  const context = createContext({ initialSessionId: 'session-resume-missing-history' });
-  context.sidecarClient = {
-    async getJson(port, requestPath) {
-      context.__postCalls.push([port, requestPath, null]);
-      if (!requestPath.startsWith('/memory/summary?')) {
-        throw new Error(`Unexpected GET ${requestPath}`);
-      }
-      return {
-        session_id: 'session-resume-missing-history',
-        memory: {
-          theory_drill_history: [],
-          workspace: {
-            latest_training_submode: 'flash',
-          },
-        },
-      };
-    },
-    async postJson() {
-      throw new Error('Unexpected POST');
-    },
-  };
-
-  const result = await resumeProjectLaneCommand(context, {
-    workspaceId: 'F:\\trainer-a',
-    workspacePath: 'F:\\trainer-a',
-    workspaceLabel: 'trainer-a',
-    resumeSessionId: 'session-resume-missing-history',
-    targetView: 'practice',
-    targetTrainingSubmode: 'flash',
-    trainingRestoreTarget: 'theory_drill',
-    theoryDrillId: 'theory-missing',
-    resumeReason: 'Resume missing theory drill history.',
-  });
-
-  assert.equal(result.ok, false);
-  assert.match(result.message ?? '', /no governed restore history/i);
-  assert.equal(context.__synced.length, 0);
-  assert.equal(
-    context.__postCalls.some((call) => call[0] === 'workbench' && call[1] === 'postMessage'),
-    false,
-  );
-});
-
 test('restartSessionCommand forwards the workspace path to the sidecar', async () => {
   const vscodeMock = {
     commands: {
@@ -1731,9 +1541,6 @@ test('resumeProjectLaneCommand stores a handoff anchor and opens another workspa
       trainingSubmode: 'flash',
       resourceSurface: undefined,
       trainingRestoreTarget: undefined,
-      theoryDrillId: undefined,
-      scenarioLabId: undefined,
-      reviewArtifactId: undefined,
       resourceId: undefined,
       sandboxPath: undefined,
       resourceDetailId: undefined,
@@ -1759,9 +1566,6 @@ test('resumeProjectLaneCommand stores a handoff anchor and opens another workspa
     trainingSubmode: 'flash',
     resourceSurface: undefined,
     trainingRestoreTarget: undefined,
-    theoryDrillId: undefined,
-    scenarioLabId: undefined,
-    reviewArtifactId: undefined,
     resourceId: undefined,
     sandboxPath: undefined,
     resourceDetailId: undefined,
@@ -1771,111 +1575,6 @@ test('resumeProjectLaneCommand stores a handoff anchor and opens another workspa
     currentStageTitle: 'Stabilize recall',
     latestSummary: 'Flashcards are the next shortest path back in.',
   });
-});
-
-test('resumeProjectLaneCommand derives theory drill restore payload from the resumed snapshot', async () => {
-  const vscodeMock = {
-    commands: {
-      async executeCommand() {
-        return undefined;
-      },
-    },
-    Uri: {
-      file(filePath) {
-        return { fsPath: filePath };
-      },
-    },
-  };
-  const { resumeProjectLaneCommand } = loadWithVscodeMock(sessionCommandsModulePath, vscodeMock);
-  const context = createContext({
-    sidecarClient: {
-      async getJson(port, requestPath) {
-        context.__postCalls.push([port, requestPath, null]);
-        if (requestPath.startsWith('/memory/summary')) {
-          return {
-            session_id: 'session-target',
-            memory: {
-              theory_drill_history: [
-                {
-                  entry_id: 'theory-history-restore-1',
-                  theory_drill_id: 'theory-restore-1',
-                  version: 5,
-                },
-              ],
-              theory_drill: {
-                id: 'theory-restore-1',
-                title: 'Dependency recall',
-              },
-              workspace: {
-                latest_training_submode: 'flash',
-                latest_learning_focus_area: 'dependency mastery',
-              },
-            },
-          };
-        }
-        if (requestPath.startsWith('/session/history')) {
-          return [];
-        }
-        throw new Error(`Unexpected GET ${requestPath}`);
-      },
-      async postJson(port, requestPath, body) {
-        context.__postCalls.push([port, requestPath, body]);
-        if (requestPath === '/training/theory-drill/restore') {
-          return { ok: true };
-        }
-        throw new Error(`Unexpected POST ${requestPath}`);
-      },
-    },
-  });
-
-  const result = await resumeProjectLaneCommand(context, {
-    workspaceId: 'F:\\trainer-a',
-    workspacePath: 'F:\\trainer-a',
-    workspaceLabel: 'trainer-a',
-    resumeSessionId: 'session-target',
-    targetView: 'practice',
-    targetTrainingSubmode: 'review',
-    resumeReason: 'Resume the theory lane first.',
-  });
-
-  assert.equal(result.ok, true);
-  assert.equal(context.__postCalls[1][1], '/training/theory-drill/restore');
-  assert.deepEqual(context.__postCalls[1][2], {
-    workspace_id: 'F:\\trainer-a',
-    theory_drill_id: 'theory-restore-1',
-    history_entry_id: 'theory-history-restore-1',
-    history_version: 5,
-    note: 'Resume the theory lane first.',
-  });
-  assert.equal(
-    context.__postCalls[2][1],
-    '/memory/summary?workspace_id=F%3A%5Ctrainer-a&session_id=session-target',
-  );
-  assert.deepEqual(context.__postCalls.at(-1), [
-    'workbench',
-    'postMessage',
-    {
-      type: 'ui/restoreView',
-      payload: {
-        sessionId: 'session-target',
-        activeView: 'training',
-        trainingSubmode: 'flash',
-        trainingRestoreTarget: 'theory_drill',
-        theoryDrillId: 'theory-restore-1',
-        workspaceLabel: 'trainer-a',
-        resumeReason: 'Resume the theory lane first.',
-        focusArea: 'dependency mastery',
-        currentStageTitle: undefined,
-        latestSummary: undefined,
-        latestTrainingNextHop: undefined,
-        resourceSurface: undefined,
-        resourceId: undefined,
-        sandboxPath: undefined,
-        resourceDetailId: undefined,
-        previewPath: undefined,
-      },
-    },
-  ]);
 });
 
 test('updatePlanCommand honestly rejects unsupported batch evidence governance routes', async () => {
@@ -2287,60 +1986,23 @@ test('trainingRestoreOrchestrationCommand restores authoritative memory summary 
     vscodeMock,
   );
   const context = createContext({ initialSessionId: 'session-training-1' });
-  let summaryCallCount = 0;
   context.sidecarClient = {
     async getJson(port, requestPath) {
       context.__postCalls.push([port, requestPath, null]);
-      summaryCallCount += 1;
-      if (summaryCallCount === 1) {
-        return {
-          memory: {
-            workspace: {
-              latest_learning_focus_area: 'fastapi',
-            },
-            dependency_skill_map_history: [
-              {
-                entryId: 'dep-history-1',
-                dependencyKey: 'fastapi',
-                version: 1,
-                beforeSnapshot: { version: 0 },
-                afterSnapshot: { version: 1 },
-                createdAt: '2026-06-05T00:00:00.000Z',
-              },
-            ],
-            scenario_lab_history: [
-              {
-                entryId: 'scenario-history-1',
-                scenarioLabId: 'scenario-lab-1',
-                version: 2,
-                beforeSnapshot: { version: 1 },
-                afterSnapshot: { version: 2 },
-                createdAt: '2026-06-05T00:00:01.000Z',
-              },
-            ],
-            theory_drill_history: [],
-            review_artifact_history: [],
-            current_focus: 'Governed training restore',
-            weak_spots: ['scenario lab restore'],
-            recent_wins: [],
-            review_summary: 'Stopped on invalid scenario lab input.',
-            dependency_skill_maps: [],
-          },
-        };
-      }
       return {
         memory: {
+          workspace: {
+            latest_learning_focus_area: 'fastapi',
+          },
           current_focus: 'Governed training restore',
-          weak_spots: ['scenario lab restore'],
+          weak_spots: ['practice recovery'],
           recent_wins: [],
-          review_summary: 'Stopped on invalid scenario lab input.',
-          dependency_skill_maps: [],
+          review_summary: 'Ready to resume training.',
         },
       };
     },
-    async postJson(port, requestPath, body) {
-      context.__postCalls.push([port, requestPath, body]);
-      return { ok: true };
+    async postJson() {
+      throw new Error('Unexpected POST');
     },
   };
 
@@ -2355,25 +2017,6 @@ test('trainingRestoreOrchestrationCommand restores authoritative memory summary 
     context.__postCalls[0][1],
     '/memory/summary?workspace_id=F%3A%5Ctrainer-a&session_id=session-training-1',
   );
-  assert.equal(context.__postCalls[1][1], '/training/dependency-skill-map/restore');
-  assert.deepEqual(context.__postCalls[1][2], {
-    workspace_id: 'F:\\trainer-a',
-    dependency_key: 'fastapi',
-    history_entry_id: 'dep-history-1',
-    note: 'Restore governed training assets in order.',
-  });
-  assert.equal(context.__postCalls[2][1], '/training/scenario-lab/restore');
-  assert.deepEqual(context.__postCalls[2][2], {
-    workspace_id: 'F:\\trainer-a',
-    scenario_lab_id: 'scenario-lab-1',
-    history_entry_id: 'scenario-history-1',
-    history_version: 2,
-    note: 'Restore governed training assets in order.',
-  });
-  assert.equal(
-    context.__postCalls[3][1],
-    '/memory/summary?workspace_id=F%3A%5Ctrainer-a&session_id=session-training-1',
-  );
   assert.equal(context.__postCalls.at(-1)[1], 'postMessage');
   assert.deepEqual(context.__postCalls.at(-1)[2], {
     type: 'ui/restoreView',
@@ -2381,487 +2024,10 @@ test('trainingRestoreOrchestrationCommand restores authoritative memory summary 
       activeView: 'training',
       trainingSubmode: undefined,
       trainingRestoreTarget: undefined,
-      theoryDrillId: undefined,
-      scenarioLabId: undefined,
-      reviewArtifactId: undefined,
       resumeReason: 'Restore governed training assets in order.',
     },
   });
   assert.equal(context.__patches.at(-1).memory.currentFocus, 'Governed training restore');
-});
-
-test('debugRestoreViewCommand restores theory drill authority from the authoritative summary before posting ui restore', async () => {
-  const vscodeMock = {
-    commands: {
-      async executeCommand() {
-        return undefined;
-      },
-    },
-  };
-  const { debugRestoreViewCommand } = loadWithVscodeMock(memoryCommandsModulePath, vscodeMock);
-  const context = createContext({ initialSessionId: 'session-training-1' });
-  let summaryCallCount = 0;
-  context.sidecarClient = {
-    async getJson(port, requestPath) {
-      context.__postCalls.push([port, requestPath, null]);
-      if (!requestPath.startsWith('/memory/summary?')) {
-        throw new Error(`Unexpected GET ${requestPath}`);
-      }
-      summaryCallCount += 1;
-      if (summaryCallCount === 1) {
-        return {
-          memory: {
-            weak_spots: [],
-            recent_wins: [],
-            review_summary: 'Ready',
-            teaching_observations: [],
-            lowest_mastery_concepts: [],
-            due_reviews: [],
-            learning_outcomes: [],
-            dependency_mastery: [],
-            dependency_skill_maps: [],
-            dependency_skill_map_history: [],
-            theory_drill_history: [
-              {
-                entry_id: 'theory-history-1',
-                theory_drill_id: 'theory-restore-1',
-                version: 4,
-                before_snapshot: { status: 'pending' },
-                after_snapshot: { status: 'ready' },
-              },
-            ],
-            recent_flash_attempts: [],
-            review_queue_actions: [],
-            scenario_lab_history: [],
-            review_artifact_history: [],
-            training_event_ledger: [],
-            workspace: {
-              latest_training_submode: 'flash',
-            },
-          },
-        };
-      }
-      return {
-        memory: {
-          weak_spots: [],
-          recent_wins: [],
-          review_summary: 'Ready',
-          teaching_observations: [],
-          lowest_mastery_concepts: [],
-          due_reviews: [],
-          learning_outcomes: [],
-          dependency_mastery: [],
-          dependency_skill_maps: [],
-          dependency_skill_map_history: [],
-          theory_drill_history: [
-            {
-              entry_id: 'theory-history-1',
-              theory_drill_id: 'theory-restore-1',
-              version: 4,
-              before_snapshot: { status: 'pending' },
-              after_snapshot: { status: 'ready' },
-            },
-          ],
-          recent_flash_attempts: [],
-          review_queue_actions: [],
-          scenario_lab_history: [],
-          review_artifact_history: [],
-          training_event_ledger: [],
-          theory_drill: {
-            id: 'theory-restore-1',
-            title: 'Dependency recall',
-            status: 'ready',
-          },
-          workspace: {
-            latest_training_submode: 'flash',
-          },
-        },
-      };
-    },
-    async postJson(port, requestPath, body) {
-      context.__postCalls.push([port, requestPath, body]);
-      if (requestPath === '/training/theory-drill/restore') {
-        return { ok: true };
-      }
-      throw new Error(`Unexpected POST ${requestPath}`);
-    },
-  };
-  context.workbench = {
-    async show() {
-      context.__postCalls.push(['workbench', 'show', null]);
-    },
-    async postMessage(message) {
-      context.__postCalls.push(['workbench', 'postMessage', message]);
-    },
-    async syncState() {
-      context.__postCalls.push(['workbench', 'syncState', null]);
-    },
-    setRefreshHandler() {},
-  };
-
-  const result = await debugRestoreViewCommand(context, {
-    activeView: 'practice',
-    trainingSubmode: 'flash',
-    trainingRestoreTarget: 'theory_drill',
-    theoryDrillId: 'theory-restore-1',
-    resumeReason: 'Resume theory drill first.',
-  });
-
-  assert.equal(result.ok, true);
-  assert.equal(
-    context.__postCalls[0][1],
-    '/memory/summary?workspace_id=F%3A%5Ctrainer-a&session_id=session-training-1',
-  );
-  assert.equal(context.__postCalls[1][1], '/training/theory-drill/restore');
-  assert.deepEqual(context.__postCalls[1][2], {
-    workspace_id: 'F:\\trainer-a',
-    theory_drill_id: 'theory-restore-1',
-    history_entry_id: 'theory-history-1',
-    history_version: 4,
-    note: 'Resume theory drill first.',
-  });
-  assert.equal(
-    context.__postCalls[2][1],
-    '/memory/summary?workspace_id=F%3A%5Ctrainer-a&session_id=session-training-1',
-  );
-  assert.equal(context.__postCalls[3][1], 'show');
-  assert.equal(context.__postCalls[4][1], 'syncState');
-  const actualPayload = context.__postCalls[5][2].payload;
-  assert.equal(actualPayload.sessionId, 'session-training-1');
-  assert.equal(actualPayload.activeView, 'practice');
-  assert.equal(actualPayload.trainingSubmode, 'flash');
-  assert.equal(actualPayload.trainingRestoreTarget, 'theory_drill');
-  assert.equal(actualPayload.theoryDrillId, 'theory-restore-1');
-  assert.equal(actualPayload.resumeReason, 'Resume theory drill first.');
-  assert.equal(context.__patches.length, 2);
-});
-
-test('debugRestoreViewCommand restores scenario lab authority from the authoritative summary before posting ui restore', async () => {
-  const vscodeMock = {
-    commands: {
-      async executeCommand() {
-        return undefined;
-      },
-    },
-  };
-  const { debugRestoreViewCommand } = loadWithVscodeMock(memoryCommandsModulePath, vscodeMock);
-  const context = createContext({ initialSessionId: 'session-training-scenario' });
-  let summaryCallCount = 0;
-  context.sidecarClient = {
-    async getJson(port, requestPath) {
-      context.__postCalls.push([port, requestPath, null]);
-      if (!requestPath.startsWith('/memory/summary?')) {
-        throw new Error(`Unexpected GET ${requestPath}`);
-      }
-      summaryCallCount += 1;
-      if (summaryCallCount === 1) {
-        return {
-          memory: {
-            weak_spots: [],
-            recent_wins: [],
-            review_summary: 'Ready',
-            teaching_observations: [],
-            lowest_mastery_concepts: [],
-            due_reviews: [],
-            learning_outcomes: [],
-            dependency_mastery: [],
-            dependency_skill_maps: [],
-            dependency_skill_map_history: [],
-            theory_drill_history: [],
-            recent_flash_attempts: [],
-            review_queue_actions: [],
-            scenario_lab_history: [
-              {
-                entry_id: 'scenario-history-1',
-                scenario_lab_id: 'scenario-lab-1',
-                version: 2,
-                before_snapshot: { status: 'ready' },
-                after_snapshot: { status: 'in_progress' },
-              },
-            ],
-            review_artifact_history: [],
-            training_event_ledger: [],
-            workspace: {
-              latest_training_submode: 'practice',
-            },
-          },
-        };
-      }
-      return {
-        memory: {
-          weak_spots: [],
-          recent_wins: [],
-          review_summary: 'Ready',
-          teaching_observations: [],
-          lowest_mastery_concepts: [],
-          due_reviews: [],
-          learning_outcomes: [],
-          dependency_mastery: [],
-          dependency_skill_maps: [],
-          dependency_skill_map_history: [],
-          theory_drill_history: [],
-          recent_flash_attempts: [],
-          review_queue_actions: [],
-          scenario_lab_history: [
-            {
-              entry_id: 'scenario-history-1',
-              scenario_lab_id: 'scenario-lab-1',
-              version: 2,
-              before_snapshot: { status: 'ready' },
-              after_snapshot: { status: 'in_progress' },
-            },
-          ],
-          review_artifact_history: [],
-          training_event_ledger: [],
-          scenario_lab: {
-            id: 'scenario-lab-1',
-            title: 'Minimum dependency lab',
-            status: 'ready',
-          },
-          workspace: {
-            latest_training_submode: 'practice',
-          },
-        },
-      };
-    },
-    async postJson(port, requestPath, body) {
-      context.__postCalls.push([port, requestPath, body]);
-      if (requestPath === '/training/scenario-lab/restore') {
-        return { ok: true };
-      }
-      throw new Error(`Unexpected POST ${requestPath}`);
-    },
-  };
-  context.workbench = {
-    async show() {
-      context.__postCalls.push(['workbench', 'show', null]);
-    },
-    async postMessage(message) {
-      context.__postCalls.push(['workbench', 'postMessage', message]);
-    },
-    async syncState() {
-      context.__postCalls.push(['workbench', 'syncState', null]);
-    },
-    setRefreshHandler() {},
-  };
-
-  const result = await debugRestoreViewCommand(context, {
-    activeView: 'practice',
-    trainingSubmode: 'practice',
-    trainingRestoreTarget: 'scenario_lab',
-    scenarioLabId: 'scenario-lab-1',
-    resumeReason: 'Resume scenario lab first.',
-  });
-
-  assert.equal(result.ok, true);
-  assert.equal(
-    context.__postCalls[0][1],
-    '/memory/summary?workspace_id=F%3A%5Ctrainer-a&session_id=session-training-scenario',
-  );
-  assert.equal(context.__postCalls[1][1], '/training/scenario-lab/restore');
-  assert.deepEqual(context.__postCalls[1][2], {
-    workspace_id: 'F:\\trainer-a',
-    scenario_lab_id: 'scenario-lab-1',
-    history_entry_id: 'scenario-history-1',
-    history_version: 2,
-    note: 'Resume scenario lab first.',
-  });
-  assert.equal(
-    context.__postCalls[2][1],
-    '/memory/summary?workspace_id=F%3A%5Ctrainer-a&session_id=session-training-scenario',
-  );
-  const actualPayload = context.__postCalls[5][2].payload;
-  assert.equal(actualPayload.trainingRestoreTarget, 'scenario_lab');
-  assert.equal(actualPayload.scenarioLabId, 'scenario-lab-1');
-  assert.equal(actualPayload.trainingSubmode, 'practice');
-  assert.equal(actualPayload.resumeReason, 'Resume scenario lab first.');
-});
-
-test('debugRestoreViewCommand restores review artifact authority from the authoritative summary before posting ui restore', async () => {
-  const vscodeMock = {
-    commands: {
-      async executeCommand() {
-        return undefined;
-      },
-    },
-  };
-  const { debugRestoreViewCommand } = loadWithVscodeMock(memoryCommandsModulePath, vscodeMock);
-  const context = createContext({ initialSessionId: 'session-training-review' });
-  let summaryCallCount = 0;
-  context.sidecarClient = {
-    async getJson(port, requestPath) {
-      context.__postCalls.push([port, requestPath, null]);
-      if (!requestPath.startsWith('/memory/summary?')) {
-        throw new Error(`Unexpected GET ${requestPath}`);
-      }
-      summaryCallCount += 1;
-      if (summaryCallCount === 1) {
-        return {
-          memory: {
-            weak_spots: [],
-            recent_wins: [],
-            review_summary: 'Ready',
-            teaching_observations: [],
-            lowest_mastery_concepts: [],
-            due_reviews: [],
-            learning_outcomes: [],
-            dependency_mastery: [],
-            dependency_skill_maps: [],
-            dependency_skill_map_history: [],
-            theory_drill_history: [],
-            recent_flash_attempts: [],
-            review_queue_actions: [],
-            scenario_lab_history: [],
-            review_artifact_history: [
-              {
-                entry_id: 'review-history-1',
-                review_artifact_id: 'review-artifact-1',
-                version: 6,
-                before_snapshot: { status: 'active' },
-                after_snapshot: { status: 'resolved' },
-              },
-            ],
-            training_event_ledger: [],
-            workspace: {
-              latest_training_submode: 'review',
-            },
-          },
-        };
-      }
-      return {
-        memory: {
-          weak_spots: [],
-          recent_wins: [],
-          review_summary: 'Ready',
-          teaching_observations: [],
-          lowest_mastery_concepts: [],
-          due_reviews: [],
-          learning_outcomes: [],
-          dependency_mastery: [],
-          dependency_skill_maps: [],
-          dependency_skill_map_history: [],
-          theory_drill_history: [],
-          recent_flash_attempts: [],
-          review_queue_actions: [],
-          scenario_lab_history: [],
-          review_artifact_history: [
-            {
-              entry_id: 'review-history-1',
-              review_artifact_id: 'review-artifact-1',
-              version: 6,
-              before_snapshot: { status: 'active' },
-              after_snapshot: { status: 'resolved' },
-            },
-          ],
-          training_event_ledger: [],
-          review_artifact: {
-            id: 'review-artifact-1',
-            title: 'Governed review',
-            status: 'active',
-          },
-          workspace: {
-            latest_training_submode: 'review',
-          },
-        },
-      };
-    },
-    async postJson(port, requestPath, body) {
-      context.__postCalls.push([port, requestPath, body]);
-      if (requestPath === '/training/review-artifact/restore') {
-        return { ok: true };
-      }
-      throw new Error(`Unexpected POST ${requestPath}`);
-    },
-  };
-  context.workbench = {
-    async show() {
-      context.__postCalls.push(['workbench', 'show', null]);
-    },
-    async postMessage(message) {
-      context.__postCalls.push(['workbench', 'postMessage', message]);
-    },
-    async syncState() {
-      context.__postCalls.push(['workbench', 'syncState', null]);
-    },
-    setRefreshHandler() {},
-  };
-
-  const result = await debugRestoreViewCommand(context, {
-    activeView: 'practice',
-    trainingSubmode: 'review',
-    trainingRestoreTarget: 'review_artifact',
-    reviewArtifactId: 'review-artifact-1',
-    resumeReason: 'Resume governed review first.',
-  });
-
-  assert.equal(result.ok, true);
-  assert.equal(
-    context.__postCalls[0][1],
-    '/memory/summary?workspace_id=F%3A%5Ctrainer-a&session_id=session-training-review',
-  );
-  assert.equal(context.__postCalls[1][1], '/training/review-artifact/restore');
-  assert.deepEqual(context.__postCalls[1][2], {
-    workspace_id: 'F:\\trainer-a',
-    review_artifact_id: 'review-artifact-1',
-    history_entry_id: 'review-history-1',
-    history_version: 6,
-    note: 'Resume governed review first.',
-  });
-  assert.equal(
-    context.__postCalls[2][1],
-    '/memory/summary?workspace_id=F%3A%5Ctrainer-a&session_id=session-training-review',
-  );
-  const actualPayload = context.__postCalls[5][2].payload;
-  assert.equal(actualPayload.trainingRestoreTarget, 'review_artifact');
-  assert.equal(actualPayload.reviewArtifactId, 'review-artifact-1');
-  assert.equal(actualPayload.trainingSubmode, 'review');
-  assert.equal(actualPayload.resumeReason, 'Resume governed review first.');
-});
-
-test('debugRestoreViewCommand honestly fails when explicit governed restore history is missing', async () => {
-  const vscodeMock = {
-    commands: {
-      async executeCommand() {
-        return undefined;
-      },
-    },
-  };
-  const { debugRestoreViewCommand } = loadWithVscodeMock(memoryCommandsModulePath, vscodeMock);
-  const context = createContext({ initialSessionId: 'session-training-missing-history' });
-  context.sidecarClient = {
-    async getJson(port, requestPath) {
-      context.__postCalls.push([port, requestPath, null]);
-      if (requestPath.startsWith('/memory/summary?')) {
-        return {
-          memory: {
-            theory_drill_history: [],
-            scenario_lab_history: [],
-            review_artifact_history: [],
-            training_event_ledger: [],
-            workspace: {
-              latest_training_submode: 'flash',
-            },
-          },
-        };
-      }
-      throw new Error(`Unexpected GET ${requestPath}`);
-    },
-    async postJson() {
-      throw new Error('Unexpected POST');
-    },
-  };
-
-  const result = await debugRestoreViewCommand(context, {
-    activeView: 'practice',
-    trainingSubmode: 'flash',
-    trainingRestoreTarget: 'theory_drill',
-    theoryDrillId: 'theory-missing',
-    resumeReason: 'Try restoring a missing theory drill history.',
-  });
-
-  assert.equal(result.ok, false);
-  assert.match(result.message ?? '', /no governed restore history/i);
-  assert.equal(context.__patches.length, 0);
 });
 
 test('debugRestoreViewCommand refreshes memory summary before ui restore without explicit training target', async () => {
@@ -2932,7 +2098,7 @@ test('debugRestoreViewCommand refreshes memory summary before ui restore without
   assert.equal(context.__postCalls[1][1], 'show');
   assert.equal(context.__postCalls[2][1], 'syncState');
   assert.equal(context.__postCalls[3][1], 'postMessage');
-  assert.equal(context.__patches.length, 2);
+  assert.equal(context.__patches.length, 1);
   // latestTrainingSubmode is not part of the mapped MemorySnapshotView.workspace;
   // the command patches workbench state via mergeMemorySummary which maps only
   // standard workspace fields (responseLanguage, answerMode, etc.).
@@ -2979,7 +2145,6 @@ test('debugRestoreViewCommand carries restored next hop authority into ui restor
                 target_kind: 'training_card',
                 target_id: 'card-next-hop-1',
                 status: 'surfaced',
-                review_artifact_id: 'review-artifact-1',
                 next_after_completion: 'Review the blocker, then continue the practice card.',
               },
             },
@@ -3010,7 +2175,6 @@ test('debugRestoreViewCommand carries restored next hop authority into ui restor
     activeView: 'practice',
     trainingSubmode: 'practice',
     trainingRestoreTarget: 'next_hop',
-    reviewArtifactId: 'review-artifact-1',
     resumeReason: 'Show the next hop authority.',
   });
 
@@ -3030,7 +2194,6 @@ test('debugRestoreViewCommand carries restored next hop authority into ui restor
   assert.equal(context.__postCalls[3][2].payload.activeView, 'practice');
   assert.equal(context.__postCalls[3][2].payload.trainingSubmode, 'practice');
   assert.equal(context.__postCalls[3][2].payload.trainingRestoreTarget, 'next_hop');
-  assert.equal(context.__postCalls[3][2].payload.reviewArtifactId, 'review-artifact-1');
   assert.equal(context.__postCalls[3][2].payload.resumeReason, 'Show the next hop authority.');
   assert.equal(
     context.__postCalls[3][2].payload.latestTrainingNextHop?.candidateId,
@@ -3057,14 +2220,10 @@ test('debugRestoreViewCommand carries restored next hop authority into ui restor
     'surfaced',
   );
   assert.equal(
-    context.__postCalls[3][2].payload.latestTrainingNextHop?.reviewArtifactId,
-    'review-artifact-1',
-  );
-  assert.equal(
     context.__postCalls[3][2].payload.latestTrainingNextHop?.nextAfterCompletion,
     'Review the blocker, then continue the practice card.',
   );
-  assert.equal(context.__patches.length, 2);
+  assert.equal(context.__patches.length, 1);
   // latestTrainingNextHop is not part of the mapped MemorySnapshotView.workspace;
   // it is carried through the ui/restoreView payload instead.
   assert.equal(context.__sessionIds.at(-1), 'session-next-hop-override');

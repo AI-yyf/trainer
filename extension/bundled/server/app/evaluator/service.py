@@ -74,12 +74,15 @@ class SubprocessCommandRunner:
                 summary=f"{command.argv[0]} is not installed.",
             )
         argv = [executable, *command.argv[1:]]
+        run_env = child_process_environment()
+        if command.env:
+            run_env.update(command.env)
         try:
             completed = subprocess.run(
                 argv,
                 cwd=command.cwd,
                 # Learner code and project test suites never see the sidecar's token.
-                env=child_process_environment(),
+                env=run_env,
                 capture_output=True,
                 text=True,
                 encoding="utf-8",

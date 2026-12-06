@@ -134,7 +134,6 @@ import {
   trainingCardMergeCommand,
   trainingCardSetPriorityCommand,
   trainingCardStatusTransitionCommand,
-  trainingDependencySkillMapActionCommand,
   trainingFlashcardAnswerCommand,
   trainingGenerateCardCommand,
   trainingPracticeReturnCommand,
@@ -145,11 +144,8 @@ import {
   trainingAttemptUpdateCommand,
   trainingReflectCommand,
   trainingReliabilityControlCommand,
-  trainingReviewArtifactActionCommand,
   trainingReviewQueueActionCommand,
   trainingReturnCommand,
-  trainingScenarioLabActionCommand,
-  trainingTheoryDrillAnswerCommand,
 } from './trainingCommands';
 import { COMMAND_IDS } from '../core/constants';
 import type { CommandContext } from '../core/commandContext';
@@ -455,10 +451,6 @@ export function buildCommandRegistrations(context: CommandContext): CommandRegis
       register: (ctx, payload) => trainingFlashcardAnswerCommand(ctx, payload),
     },
     {
-      commandId: COMMAND_IDS.trainingTheoryDrillAnswer,
-      register: (ctx, payload) => trainingTheoryDrillAnswerCommand(ctx, payload),
-    },
-    {
       commandId: COMMAND_IDS.trainingPracticeReturn,
       register: (ctx, payload) => trainingPracticeReturnCommand(ctx, payload),
     },
@@ -474,32 +466,12 @@ export function buildCommandRegistrations(context: CommandContext): CommandRegis
       register: (ctx, payload) => trainingReliabilityControlCommand(ctx, payload),
     },
     {
-      commandId: COMMAND_IDS.trainingDependencySkillMapAction,
-      register: (ctx, payload) => trainingDependencySkillMapActionCommand(ctx, payload),
-    },
-    {
       commandId: COMMAND_IDS.trainingReviewQueueAction,
       register: (ctx, payload) => trainingReviewQueueActionCommand(ctx, payload),
     },
     {
-      commandId: COMMAND_IDS.trainingReviewArtifactAction,
-      register: (ctx, payload) => trainingReviewArtifactActionCommand(ctx, payload),
-    },
-    {
-      commandId: COMMAND_IDS.trainingScenarioLabAction,
-      register: (ctx, payload) => trainingScenarioLabActionCommand(ctx, payload),
-    },
-    {
-      commandId: COMMAND_IDS.theoryDrillSubmitAnswer,
-      register: (ctx, payload) => trainingTheoryDrillAnswerCommand(ctx, payload),
-    },
-    {
       commandId: COMMAND_IDS.reviewQueueAction,
       register: (ctx, payload) => trainingReviewQueueActionCommand(ctx, payload),
-    },
-    {
-      commandId: COMMAND_IDS.scenarioLabAction,
-      register: (ctx, payload) => trainingScenarioLabActionCommand(ctx, payload),
     },
     // Browser capture lane: VSIX-bundled extension install, pairing code
     // issuance, and revocation of the browser-side credential.

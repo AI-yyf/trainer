@@ -1488,78 +1488,7 @@ export function restoredTrainingCard(
   language: ComposerLanguage,
 ): TrainingCardCandidate | undefined {
   const target = restoreContext?.target;
-  const scenarioLab = trainingState?.scenarioLab;
-  const theoryDrill = trainingState?.theoryDrill;
-  const reviewArtifact = trainingState?.reviewArtifact;
   const nextHop = trainingState?.latestTrainingNextHop;
-
-  const scenarioLabCard =
-    scenarioLab?.id &&
-    (!restoreContext?.scenarioLabId || restoreContext.scenarioLabId === scenarioLab.id)
-      ? {
-          cardId: scenarioLab.id,
-          type: "practice" as const,
-          title: scenarioLab.title ?? appUiCopy(language, "场景练习"),
-          focusArea: scenarioLab.focusArea,
-          learningPhase: scenarioLab.learningPhase,
-          learningFamily: scenarioLab.learningFamily,
-          learningSubtype: scenarioLab.learningSubtype,
-          filesToTouch: scenarioLab.filesToTouch,
-          expectedSymbols: scenarioLab.expectedSymbols,
-          targetSkill: scenarioLab.focusArea,
-          scenario: scenarioLab.summary,
-          problemStatement: scenarioLab.summary,
-          learnerDeliverables: scenarioLab.learnerDeliverables,
-          verificationSteps: scenarioLab.verificationSteps,
-          successSignal: scenarioLab.successSignal,
-          returnWith: scenarioLab.migrateBackGuidance?.[0],
-          nextAfterCompletion: scenarioLab.migrateBackGuidance?.[0],
-        }
-      : undefined;
-  const theoryQuestion = theoryDrill?.questions?.[0];
-  const theoryDrillCard =
-    theoryDrill?.id &&
-    (!restoreContext?.theoryDrillId || restoreContext.theoryDrillId === theoryDrill.id)
-      ? {
-          cardId: theoryDrill.id,
-          type: "flash" as const,
-          title: theoryDrill.title ?? appUiCopy(language, "理论练习"),
-          focusArea: theoryDrill.focusArea,
-          targetSkill: theoryDrill.focusArea,
-          question: theoryQuestion?.prompt,
-          choices: theoryQuestion?.choices,
-          expectedAnswer: theoryQuestion?.answer,
-          problemStatement: theoryDrill.summary,
-          successSignal: theoryDrill.successSignal,
-          returnWith: theoryDrill.returnWith,
-        }
-      : undefined;
-  const reviewArtifactCard =
-    reviewArtifact?.id &&
-    (!restoreContext?.reviewArtifactId || restoreContext.reviewArtifactId === reviewArtifact.id)
-      ? {
-          cardId: reviewArtifact.id,
-          type: "practice" as const,
-          learningFamily: "theory" as const,
-          learningPhase: "reflect" as const,
-          title: reviewArtifact.focusArea
-            ? (reviewArtifact.title ?? appUiCopy(language, "补救复习")).replace(
-                reviewArtifact.focusArea, reviewConceptLabel(reviewArtifact.focusArea),
-              )
-            : reviewArtifact.title ?? appUiCopy(language, "补救复习"),
-          focusArea: reviewArtifact.focusArea,
-          targetSkill: reviewArtifact.focusArea,
-          deliverable: reviewArtifact.summary,
-          reflectionPrompt: reviewArtifact.guardrail,
-          problemStatement: reviewArtifact.summary ?? reviewArtifact.rootCause,
-          learnerDeliverables: reviewArtifact.recommendedActions,
-          verificationSteps: [reviewArtifact.nextSelfImplementationRule].filter(
-            (value): value is string => Boolean(value?.trim()),
-          ),
-          successSignal: reviewArtifact.verifiedResult,
-          returnWith: reviewArtifact.nextSelfImplementationRule,
-        }
-      : undefined;
   const nextHopTargetsTrainingCard =
     nextHop?.targetKind === "training_card" ||
     Boolean(nextHop?.cardType);
@@ -1585,20 +1514,11 @@ export function restoredTrainingCard(
         }
       : undefined;
 
-  if (target === "scenario_lab") {
-    return scenarioLabCard;
-  }
-  if (target === "theory_drill") {
-    return theoryDrillCard;
-  }
-  if (target === "review_artifact") {
-    return reviewArtifactCard;
-  }
-  if (target === "next_hop") {
-    return nextHopCard;
+  if (target && target !== "next_hop") {
+    return undefined;
   }
 
-  return nextHopCard ?? scenarioLabCard ?? theoryDrillCard ?? reviewArtifactCard;
+  return nextHopCard;
 }
 
 export function formatSparseWorkspaceControlValue(workspace: WorkspaceSettingsSnapshot, t: Copy): string | undefined {

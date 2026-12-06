@@ -14,7 +14,6 @@ from ..core.event_ledger import (
 )
 from ..core.models import (
     EvidenceItem,
-    TheoryDrillHistoryEntry,
     TrainingCardCandidateSnapshot,
 )
 from ..core.workspace_plan_chrome import (
@@ -309,14 +308,23 @@ class LearningOutcomesCoordinator:
             != current_dependency_stage
         )
         if should_advance_dependency:
-            self._memory.apply_dependency_skill_map_action(
-                resolved_workspace_id,
-                dependency_key=dependency_key,
-                action="mark_applied",
-                note=cleaned_summary or "Current-file practice verified.",
-                verified_result=cleaned_summary,
-                verified_by_evaluator=True,
-                verification_source=cleaned_evidence_source,
+            existing_dep = structured._dependency_mastery.get(dependency_key) or {}
+            structured.upsert_dependency_mastery(
+                dependency_key,
+                dependency_name=str(existing_dep.get("dependency_name") or dependency_key),
+                apis=list(existing_dep.get("apis") or []),
+                use_cases=list(existing_dep.get("use_cases") or []),
+                scenarios=list(existing_dep.get("scenarios") or []),
+                weakest_points=list(existing_dep.get("weakest_points") or []),
+                evidence=[
+                    *list(existing_dep.get("evidence") or []),
+                    cleaned_summary or "Current-file practice verified.",
+                ][-8:],
+                mastery_stage="applied",
+                mastery_stage_progress=self._memory._drills._ensure_stage_progress(
+                    list(existing_dep.get("mastery_stage_progress") or []),
+                    "applied",
+                ),
             )
         evidence_origin = "evaluation" if handoff_completed else "learner_return"
         try:
@@ -896,23 +904,6 @@ class LearningOutcomesCoordinator:
                 latest_transfer_source_context=transfer_source_context or "",
                 latest_transfer_target_context=transfer_target_context or "",
             )
-        self._memory._drills._sync_dependency_training_views(structured)
-        if repeated_failure and structured._dependency_mastery:
-            if structured._theory_drill is None:
-                structured._theory_drill = self._memory._drills._build_theory_drill_snapshot(structured)
-                if structured._theory_drill is not None:
-                    structured._theory_drill_history.append(
-                        TheoryDrillHistoryEntry(
-                            entry_id=f"hist-{uuid4().hex[:10]}",
-                            theory_drill_id=structured._theory_drill.id,
-                            action="created",
-                            version=structured._theory_drill.version,
-                            note="Created after repeated learning failure.",
-                            before_snapshot={},
-                            after_snapshot=structured._theory_drill.model_dump(mode="json"),
-                        )
-                    )
-            structured.update_workspace(latest_training_submode="review", latest_learning_scenario="theory_drill")
         if normalized_summary or normalized_outcome:
             next_practice_step = (
                 "Tighten the next practice loop." if repeated_failure else "Continue with the verified slice."

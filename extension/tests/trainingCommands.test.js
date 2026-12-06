@@ -1209,33 +1209,6 @@ test('trainingFlashcardAnswerCommand forwards structured answer modes', async ()
   ]);
 });
 
-test('trainingTheoryDrillAnswerCommand sends the current learner answer to sidecar', async () => {
-  const vscodeMock = { commands: { async executeCommand() { return undefined; } } };
-  const { trainingTheoryDrillAnswerCommand } = loadWithVscodeMock(
-    trainingCommandsModulePath,
-    vscodeMock,
-  );
-  const context = createContext({ workspaceFolder: 'F:\\trainer-training' });
-
-  const result = await trainingTheoryDrillAnswerCommand(context, {
-    theoryDrillId: 'theory-123',
-    questionId: 'question-123',
-    learnerAnswer: 'The route owns the boundary.',
-    selectedOptionIndex: 1,
-    assistanceLevel: 'demonstrated',
-  });
-
-  assert.equal(result.ok, true);
-  assert.deepEqual(context.__postCalls[0], [34891, '/training/theory-drill/answer', {
-    workspace_id: 'F:\\trainer-training',
-    theory_drill_id: 'theory-123',
-    question_id: 'question-123',
-    learner_answer: 'The route owns the boundary.',
-    selected_option_index: 1,
-    assistance_level: 'demonstrated',
-  }]);
-});
-
 test('training reflect and return commands use the formal handoff endpoints', async () => {
   const vscodeMock = { commands: { async executeCommand() { return undefined; } } };
   const { trainingReflectCommand, trainingReturnCommand } = loadWithVscodeMock(
@@ -1339,176 +1312,10 @@ test('flashcardCreateCommand sends coach-generated flashcard payloads to sidecar
   assert.equal(requestBody.response_language, 'zh-CN');
 });
 
-test('trainingDependencySkillMapActionCommand sends workspace_id to sidecar', async () => {
-  const vscodeMock = { commands: { async executeCommand() { return undefined; } } };
-  const { trainingDependencySkillMapActionCommand } = loadWithVscodeMock(
-    trainingCommandsModulePath,
-    vscodeMock,
-  );
-  const context = createContext({ workspaceFolder: 'F:\\trainer-training' });
-
-  const result = await trainingDependencySkillMapActionCommand(context, {
-    dependencyKey: 'api-client',
-    action: 'send_to_flashcards',
-    note: 'revisit edge cases',
-    focusItemKey: 'request retry',
-    relatedApi: 'fetch',
-    scenario: 'retry failure',
-  });
-
-  assert.equal(result.ok, true);
-  const [port, requestPath, requestBody] = context.__postCalls[0];
-  assert.equal(port, 34891);
-  assert.equal(requestPath, '/training/dependency-skill-map/action');
-  assert.deepEqual(requestBody, {
-    workspace_id: 'F:\\trainer-training',
-    dependency_key: 'api-client',
-    action: 'send_to_flashcards',
-    note: 'revisit edge cases',
-    focus_item_key: 'request retry',
-    related_api: 'fetch',
-    scenario: 'retry failure',
-  });
-});
-
-test('trainingDependencySkillMapActionCommand uses the managed workspace context ID', async () => {
-  const vscodeMock = { commands: { async executeCommand() { return undefined; } } };
-  const { trainingDependencySkillMapActionCommand } = loadWithVscodeMock(
-    trainingCommandsModulePath,
-    vscodeMock,
-  );
-  const context = createContext({ workspaceFolder: 'F:\\trainer-training' });
-  context.getHostState().bootstrap.memory.workspace = {
-    ...(context.getHostState().bootstrap.memory.workspace ?? {}),
-    trainerWorkspace: {
-      status: 'managed',
-      contextId: 'context-training-123',
-      canonicalProjectPath: 'f:\\trainer-training',
-      rootId: 'root-training',
-      projectId: 'project-training',
-    },
-  };
-
-  const result = await trainingDependencySkillMapActionCommand(context, {
-    dependencyKey: 'api-client',
-    action: 'send_to_flashcards',
-  });
-
-  assert.equal(result.ok, true);
-  const [, requestPath, requestBody] = context.__postCalls[0];
-  assert.equal(requestPath, '/training/dependency-skill-map/action');
-  assert.equal(requestBody.workspace_id, 'context-training-123');
-  assert.notEqual(requestBody.workspace_id, 'F:\\trainer-training');
-});
-
-test('trainingDependencySkillMapActionCommand rehydrates managed scenario and theory state from its runtime context', async () => {
-  const vscodeMock = { commands: { async executeCommand() { return undefined; } } };
-  const { trainingDependencySkillMapActionCommand } = loadWithVscodeMock(
-    trainingCommandsModulePath,
-    vscodeMock,
-  );
-  const calls = [];
-  const scenarioLab = {
-    id: 'scenario-managed-1',
-    title: 'FastAPI dependency boundary',
-    focus_area: 'dependency injection',
-    status: 'ready',
-    success_signal: 'Explain the boundary before coding.',
-    dependency_keys: ['fastapi'],
-    related_apis: ['Depends'],
-  };
-  const theoryDrill = {
-    id: 'theory-managed-1',
-    title: 'Dependency review',
-    focus_area: 'dependency injection',
-    status: 'ready',
-    summary: 'Recall why the route owns the boundary.',
-    questions: [{ id: 'question-managed-1', prompt: 'Where does Depends belong?' }],
-  };
-  const context = createContext({
-    workspaceFolder: 'F:\\trainer-training',
-    sidecarClient: {
-      async postJson(port, requestPath, body) {
-        calls.push([port, requestPath, body]);
-        return {
-          ok: true,
-          maps: [{ dependency_key: 'fastapi' }],
-          history: [],
-          scenario_lab: scenarioLab,
-        };
-      },
-      async getJson(port, requestPath) {
-        calls.push([port, requestPath]);
-        return {
-          memory: {
-            workspace: { workspace_id: 'context-training-123' },
-            scenario_lab: scenarioLab,
-            theory_drill: theoryDrill,
-          },
-        };
-      },
-    },
-  });
-  context.getHostState().bootstrap.memory.workspace = {
-    ...(context.getHostState().bootstrap.memory.workspace ?? {}),
-    trainerWorkspace: {
-      status: 'managed',
-      contextId: 'context-training-123',
-      canonicalProjectPath: 'f:\\trainer-training',
-      rootId: 'root-training',
-      projectId: 'project-training',
-    },
-  };
-
-  const result = await trainingDependencySkillMapActionCommand(context, {
-    dependencyKey: 'fastapi',
-    action: 'request_verification',
-    relatedApi: 'Depends',
-  });
-
-  assert.equal(result.ok, true);
-  assert.equal(calls[0][2].workspace_id, 'context-training-123');
-  assert.equal(calls[1][1], '/memory/summary?workspace_id=context-training-123');
-  assert.equal(context.__patched.length, 1);
-  assert.equal(context.__patched[0].workspaceTrainingState?.workspaceId, 'context-training-123');
-  assert.equal(context.__patched[0].workspaceTrainingState?.scenarioLab?.id, scenarioLab.id);
-  assert.equal(context.__patched[0].workspaceTrainingState?.scenarioLab?.focusArea, 'dependency injection');
-  assert.equal(context.__patched[0].workspaceTrainingState?.theoryDrill?.id, theoryDrill.id);
-  assert.equal(
-    context.__patched[0].workspaceTrainingState?.theoryDrill?.questions?.[0]?.prompt,
-    'Where does Depends belong?',
-  );
-});
-
-test('trainingDependencySkillMapActionCommand blocks direct mastery upgrades before any HTTP request', async () => {
-  const vscodeMock = { commands: { async executeCommand() { return undefined; } } };
-  const { trainingDependencySkillMapActionCommand } = loadWithVscodeMock(
-    trainingCommandsModulePath,
-    vscodeMock,
-  );
-  const context = createContext({ responseLanguage: 'zh-CN' });
-
-  for (const action of ['mark_practiced', 'mark_applied', 'mark_transferable']) {
-    const result = await trainingDependencySkillMapActionCommand(context, {
-      dependencyKey: 'fastapi',
-      action,
-    });
-
-    assert.equal(result.ok, false);
-    assert.equal(result.message, '先验证当前文件；填写说明不会直接改变掌握记录。');
-  }
-
-  assert.equal(context.__postCalls.length, 0);
-  assert.equal(context.__patched.length, 0);
-  assert.equal(context.__synced.length, 0);
-});
-
-test('trainingReviewQueueActionCommand and trainingScenarioLabActionCommand send workspace_id to sidecar', async () => {
+test('trainingReviewQueueActionCommand sends workspace_id to sidecar', async () => {
   const vscodeMock = { commands: { async executeCommand() { return undefined; } } };
   const {
-    trainingReviewArtifactActionCommand,
     trainingReviewQueueActionCommand,
-    trainingScenarioLabActionCommand,
   } = loadWithVscodeMock(trainingCommandsModulePath, vscodeMock);
 
   const reviewContext = createContext({ workspaceFolder: 'F:\\trainer-training' });
@@ -1534,38 +1341,6 @@ test('trainingReviewQueueActionCommand and trainingScenarioLabActionCommand send
     task_hint: 'Retry one failed request with a bounded policy.',
     note: 'pull into training',
   });
-
-  const artifactContext = createContext({ workspaceFolder: 'F:\\trainer-training' });
-  const artifactResult = await trainingReviewArtifactActionCommand(artifactContext, {
-    reviewArtifactId: 'review-123',
-    action: 'resolved',
-    note: 'The retry stops after the configured limit.',
-  });
-
-  assert.equal(artifactResult.ok, true);
-  assert.deepEqual(artifactContext.__postCalls[0], [34891, '/training/review-artifact/action', {
-    workspace_id: 'F:\\trainer-training',
-    review_artifact_id: 'review-123',
-    action: 'resolved',
-    note: 'The retry stops after the configured limit.',
-    edit_patch: {},
-  }]);
-
-  const scenarioContext = createContext({ workspaceFolder: 'F:\\trainer-training' });
-  const scenarioResult = await trainingScenarioLabActionCommand(scenarioContext, {
-    scenarioLabId: 'scenario-1',
-    action: 'start',
-    note: 'begin with the smallest slice',
-  });
-
-  assert.equal(scenarioResult.ok, true);
-  assert.equal(scenarioContext.__postCalls[0][1], '/training/scenario-lab/action');
-  assert.deepEqual(scenarioContext.__postCalls[0][2], {
-    workspace_id: 'F:\\trainer-training',
-    scenario_lab_id: 'scenario-1',
-    action: 'start',
-    note: 'begin with the smallest slice',
-  });
 });
 
 test('stateful training commands keep a managed workspace context across generation and follow-up actions', async () => {
@@ -1573,7 +1348,6 @@ test('stateful training commands keep a managed workspace context across generat
   const {
     trainingGenerateCardCommand,
     trainingReviewQueueActionCommand,
-    trainingScenarioLabActionCommand,
   } = loadWithVscodeMock(trainingCommandsModulePath, vscodeMock);
   const managedContextId = 'context-training-456';
   const makeManagedContext = () => {
@@ -1609,14 +1383,6 @@ test('stateful training commands keep a managed workspace context across generat
   });
   assert.equal(reviewResult.ok, true);
   assert.equal(reviewContext.__postCalls[0][2].workspace_id, managedContextId);
-
-  const scenarioContext = makeManagedContext();
-  const scenarioResult = await trainingScenarioLabActionCommand(scenarioContext, {
-    scenarioLabId: 'scenario-1',
-    action: 'start',
-  });
-  assert.equal(scenarioResult.ok, true);
-  assert.equal(scenarioContext.__postCalls[0][2].workspace_id, managedContextId);
 });
 
 test('trainingGenerateCardCommand posts a sanitized stream/error when the sidecar leaks', async () => {

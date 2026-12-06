@@ -1033,7 +1033,14 @@ def test_a_restore_that_launchd_refuses_is_reported_as_a_service_that_is_down(
         (lambda tmp_path: _previous_job_whose_program_is_blank(tmp_path), "is not a path"),
         (lambda tmp_path: _previous_job_without_any_program(tmp_path), "is not a path"),
         (lambda tmp_path: _previous_job_whose_arguments_are_not_a_list(tmp_path), "is not a list"),
-        (lambda tmp_path: _previous_job(tmp_path, program=_unexecutable(tmp_path)), "is not executable"),
+        pytest.param(
+            lambda tmp_path: _previous_job(tmp_path, program=_unexecutable(tmp_path)),
+            "is not executable",
+            marks=pytest.mark.skipif(
+                os.name == "nt",
+                reason="Windows has no POSIX execute bit: os.access(X_OK) is true for any file",
+            ),
+        ),
     ],
 )
 def test_a_previous_plist_that_cannot_run_this_job_is_not_registered(
@@ -1323,10 +1330,16 @@ def _prepare_main(
     # directory through os.path.expanduser or $HOME, or that starts a process without
     # subprocess, would reach the real machine, so those are redirected too.
     monkeypatch.setenv("HOME", str(home))
+    # Windows resolves the home directory from USERPROFILE (or HOMEDRIVE+HOMEPATH) and
+    # never from HOME, so redirect that too or expanduser reaches the real profile.
+    monkeypatch.setenv("USERPROFILE", str(home))
     for name in ("system", "popen", "execv", "execve", "spawnv", "spawnve"):
         monkeypatch.setattr(module.os, name, _no_process)
     monkeypatch.setattr(module.platform, "machine", lambda: "arm64")
     monkeypatch.setattr(module.sys, "platform", "darwin")
+    # main() names the launchd domain from the login uid, and Windows has no os.getuid,
+    # so this simulated macOS run needs one or the installer stops with a traceback.
+    monkeypatch.setattr(module.os, "getuid", lambda: 501, raising=False)
     monkeypatch.setattr(module, "subprocess", launchctl)
     monkeypatch.setattr(module, "time", launchctl)
     return module, agents
@@ -1432,9 +1445,15 @@ def test_main_refuses_to_register_a_sidecar_that_is_not_executable(
     home = agents.parent.parent
     plist = agents / "local.trainer.browser.plist"
     plist.write_bytes(b"previous-definition")
-    # The synced sidecar exists but cannot be run.
+    # The synced sidecar exists but cannot be run. Windows has no POSIX execute bit, so
+    # os.access(X_OK) is true for any file there and a path that is not a file at all is
+    # what reaches the same refusal.
     sidecar = home / ".trainer" / "browser" / "runtime" / "trainer-sidecar"
-    sidecar.chmod(0o644)
+    if os.name == "nt":
+        sidecar.unlink()
+        sidecar.mkdir()
+    else:
+        sidecar.chmod(0o644)
 
     with pytest.raises(SystemExit) as failure:
         module.main()
@@ -1589,7 +1608,14 @@ def test_a_sync_that_fails_says_so_instead_of_showing_a_traceback(
     assert plist.read_bytes() == previous
     assert launchctl.verbs() == []
     # Half a sync is still this build's files, so the tree is tightened anyway.
-    assert (home / ".trainer").stat().st_mode & 0o777 == 0o700
+    trainer = home / ".trainer"
+    if os.name == "nt":
+        # Windows does not implement POSIX mode bits: a directory reports 0o777 whatever
+        # chmod asked for, so only this login's reach into the tree is checkable there.
+        assert trainer.is_dir()
+        assert os.access(trainer, os.R_OK | os.W_OK)
+    else:
+        assert trainer.stat().st_mode & 0o777 == 0o700
 
 
 @pytest.mark.parametrize("missing", ["sidepanel", "sidecar"])

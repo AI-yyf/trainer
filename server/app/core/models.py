@@ -271,12 +271,6 @@ from .model_domains.memory_and_coach import (
     CustomSkill as CustomSkill,
 )
 from .model_domains.memory_and_coach import (
-    DependencySkillMapActionRequest as DependencySkillMapActionRequest,
-)
-from .model_domains.memory_and_coach import (
-    DependencySkillMapRestoreRequest as DependencySkillMapRestoreRequest,
-)
-from .model_domains.memory_and_coach import (
     EvidenceAdoptRequest as EvidenceAdoptRequest,
 )
 from .model_domains.memory_and_coach import (
@@ -382,34 +376,7 @@ from .model_domains.memory_and_coach import (
     ResourceComposerIntent as ResourceComposerIntent,
 )
 from .model_domains.memory_and_coach import (
-    RestoreHistoryRequest as RestoreHistoryRequest,
-)
-from .model_domains.memory_and_coach import (
-    ReviewArtifactActionRequest as ReviewArtifactActionRequest,
-)
-from .model_domains.memory_and_coach import (
-    ReviewArtifactHistoryEntry as ReviewArtifactHistoryEntry,
-)
-from .model_domains.memory_and_coach import (
-    ReviewArtifactRestoreRequest as ReviewArtifactRestoreRequest,
-)
-from .model_domains.memory_and_coach import (
-    ReviewArtifactSnapshot as ReviewArtifactSnapshot,
-)
-from .model_domains.memory_and_coach import (
     ReviewQueueActionRequest as ReviewQueueActionRequest,
-)
-from .model_domains.memory_and_coach import (
-    ScenarioLab as ScenarioLab,
-)
-from .model_domains.memory_and_coach import (
-    ScenarioLabActionRequest as ScenarioLabActionRequest,
-)
-from .model_domains.memory_and_coach import (
-    ScenarioLabHistoryEntry as ScenarioLabHistoryEntry,
-)
-from .model_domains.memory_and_coach import (
-    ScenarioLabRestoreRequest as ScenarioLabRestoreRequest,
 )
 from .model_domains.memory_and_coach import (
     SessionMessageRequest as SessionMessageRequest,
@@ -434,24 +401,6 @@ from .model_domains.memory_and_coach import (
 )
 from .model_domains.memory_and_coach import (
     TeachingDecision as TeachingDecision,
-)
-from .model_domains.memory_and_coach import (
-    TheoryDrillActionRequest as TheoryDrillActionRequest,
-)
-from .model_domains.memory_and_coach import (
-    TheoryDrillAnswerRequest as TheoryDrillAnswerRequest,
-)
-from .model_domains.memory_and_coach import (
-    TheoryDrillHistoryEntry as TheoryDrillHistoryEntry,
-)
-from .model_domains.memory_and_coach import (
-    TheoryDrillQuestion as TheoryDrillQuestion,
-)
-from .model_domains.memory_and_coach import (
-    TheoryDrillRestoreRequest as TheoryDrillRestoreRequest,
-)
-from .model_domains.memory_and_coach import (
-    TheoryDrillSnapshot as TheoryDrillSnapshot,
 )
 from .model_domains.memory_and_coach import (
     ToneDecision as ToneDecision,
@@ -554,12 +503,6 @@ from .model_domains.resources_and_training import (
 )
 from .model_domains.resources_and_training import (
     DependencySkillItemSnapshot as DependencySkillItemSnapshot,
-)
-from .model_domains.resources_and_training import (
-    DependencySkillMapHistoryEntry as DependencySkillMapHistoryEntry,
-)
-from .model_domains.resources_and_training import (
-    DependencySkillMapSnapshot as DependencySkillMapSnapshot,
 )
 from .model_domains.resources_and_training import (
     DependencyUsageEvidence as DependencyUsageEvidence,

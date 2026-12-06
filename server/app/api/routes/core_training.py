@@ -1,4 +1,4 @@
-"""Training card lifecycle, streaming card generation, recall drills, and artifact/lab actions."""
+"""Training card lifecycle, streaming card generation, flashcards, and review queue actions."""
 
 from __future__ import annotations
 
@@ -21,17 +21,9 @@ from ...core.models import (
     CardPriorityRequest,
     CardStatusTransitionRequest,
     CardStatusTransitionResponse,
-    DependencySkillMapActionRequest,
-    DependencySkillMapRestoreRequest,
     FlashcardAnswerRequest,
     PracticeReturnRequest,
-    ReviewArtifactActionRequest,
-    ReviewArtifactRestoreRequest,
     ReviewQueueActionRequest,
-    ScenarioLabActionRequest,
-    ScenarioLabRestoreRequest,
-    TheoryDrillAnswerRequest,
-    TheoryDrillRestoreRequest,
     TrainingCardCandidateSnapshot,
     TrainingHandoffActionResponse,
     TrainingHandoffReflectionRequest,
@@ -40,7 +32,6 @@ from ...core.models import (
 )
 from ...llm.provider_service import ProviderService, redact_provider_error
 from ...training.card_generator import CardGenerationProviderFailure
-from ...training.drills_and_labs import theory_answer_matches
 from ...training.evidence import (
     record_recall_evidence,
     resolve_recall_assistance_level,
@@ -68,7 +59,6 @@ from ..domains.stream_ops import (
     stream_status_event,
 )
 from ..domains.training import (
-    effective_response_language,
     routing_changed,
     select_active_training_card,
     trusted_training_card_request_from_api,
@@ -734,82 +724,6 @@ def _register_training_drill_and_artifact_routes(
             "recall_evidence": recall_evidence,
         }
 
-    @router.post("/training/theory-drill/answer")
-    def training_theory_drill_answer(request: TheoryDrillAnswerRequest) -> dict[str, object]:
-        snapshot = turn_memory_snapshot(runtime, request.workspace_id)
-        theory_drill = snapshot.theory_drill
-        if theory_drill is None:
-            raise HTTPException(
-                status_code=404,
-                detail="No current theory drill was found. Refresh Training and start a new drill.",
-            )
-        if theory_drill.id != request.theory_drill_id:
-            raise HTTPException(
-                status_code=409,
-                detail="This theory drill is no longer current. Refresh Training to load the latest drill.",
-            )
-        question = next(
-            (item for item in theory_drill.questions if item.id == request.question_id),
-            None,
-        )
-        if question is None:
-            raise HTTPException(
-                status_code=409,
-                detail="This theory question is no longer current. Refresh Training to load the latest question.",
-            )
-        language = effective_response_language(runtime, request.workspace_id)
-        if question.grading_mode == "coach_review":
-            if not request.learner_answer.strip():
-                raise HTTPException(status_code=422, detail="Enter an explanation before requesting feedback.")
-            return {
-                "ok": True, "grading_mode": "coach_review", "correct": None, "recall_evidence": None,
-                "detail": localized_text("This explanation is open for feedback.", "这是一道开放题，可以结合你的解释继续讨论。", language),
-            }
-        if not question.answer.strip():
-            raise HTTPException(
-                status_code=409,
-                detail="This theory question has no answer key yet. Refresh Training to load a gradeable question.",
-            )
-        correct = theory_answer_matches(question, request.learner_answer)
-        detail = (
-            localized_text("Your answer matches the reference for this question.", "你的回答和这道题的参考答案相符。", language)
-            if correct
-            else localized_text("Your answer did not match this question's reference.", "你的回答与这道题的参考答案暂未匹配。", language)
-        )
-        if correct:
-            updated, _ = runtime.memory_service.apply_theory_drill_action(
-                request.workspace_id,
-                theory_drill_id=request.theory_drill_id,
-                action="reopen",
-                note="Theory drill answer recorded.",
-            )
-            if updated is None:
-                raise HTTPException(
-                    status_code=409,
-                    detail="This theory drill changed before the answer could be saved. Refresh Training and try again.",
-                )
-        recall_evidence = record_recall_evidence(
-            runtime,
-            workspace_id=request.workspace_id,
-            card_id=theory_drill.id,
-            correct=correct,
-            source="theory_drill",
-            answer_mode="text",
-            detail=detail,
-            assistance_level=resolve_recall_assistance_level(
-                runtime, request.workspace_id, theory_drill.id, request.assistance_level
-            ),
-            immediate_dimension="comprehension",
-            allow_missing_card=True,
-        )
-        refresh_workspace_sessions(runtime, request.workspace_id)
-        return {
-            "ok": True,
-            "detail": detail,
-            "correct": correct,
-            "recall_evidence": recall_evidence,
-        }
-
     @router.post("/training/practice-return")
     def training_practice_return(request: PracticeReturnRequest) -> dict[str, object]:
         card = runtime.memory_service.get_card(request.workspace_id, request.card_id)
@@ -882,158 +796,6 @@ def _register_training_drill_and_artifact_routes(
             "ok": True,
             "detail": f"Applied review queue action '{request.action}'.",
             "actions": [item.model_dump(mode="json") for item in actions],
-        }
-
-    @router.post("/training/review-artifact/action")
-    def training_review_artifact_action(request: ReviewArtifactActionRequest) -> dict[str, object]:
-        artifact, history = runtime.memory_service.apply_review_artifact_action(
-            request.workspace_id,
-            review_artifact_id=request.review_artifact_id,
-            action=request.action,
-            note=request.note,
-            edit_patch=request.edit_patch,
-        )
-        refresh_workspace_sessions(runtime, request.workspace_id)
-        return {
-            "ok": artifact is not None,
-            "detail": "Review result saved." if artifact is not None else "Review item was not found.",
-            "review_artifact": artifact.model_dump(mode="json") if artifact is not None else None,
-            "history": [item.model_dump(mode="json") for item in history],
-        }
-
-    @router.post("/training/scenario-lab/action")
-    def training_scenario_lab_action(request: ScenarioLabActionRequest) -> dict[str, object]:
-        try:
-            scenario_lab, history = runtime.memory_service.apply_scenario_lab_action(
-                request.workspace_id,
-                scenario_lab_id=request.scenario_lab_id,
-                action=request.action,
-                note=request.note,
-                review_outcome=request.review_outcome,
-            )
-        except ValueError as exc:
-            raise HTTPException(status_code=409, detail=str(exc)) from exc
-        if scenario_lab is None:
-            raise HTTPException(
-                status_code=409,
-                detail="This scenario lab is no longer current. Refresh Training to load the current lab.",
-            )
-        refresh_workspace_sessions(runtime, request.workspace_id)
-        return {
-            "ok": True,
-            "detail": "Scenario lab updated.",
-            "scenario_lab": scenario_lab.model_dump(mode="json"),
-            "history": [item.model_dump(mode="json") for item in history],
-        }
-
-    @router.post("/training/scenario-lab/restore")
-    def training_scenario_lab_restore(request: ScenarioLabRestoreRequest) -> dict[str, object]:
-        scenario_lab, history = runtime.memory_service.restore_scenario_lab_history(
-            request.workspace_id,
-            scenario_lab_id=request.scenario_lab_id,
-            history_entry_id=request.history_entry_id,
-            history_version=request.history_version,
-            note=request.note,
-        )
-        refresh_workspace_sessions(runtime, request.workspace_id)
-        return {
-            "ok": scenario_lab is not None,
-            "scenario_lab": scenario_lab.model_dump(mode="json") if scenario_lab is not None else None,
-            "history": [item.model_dump(mode="json") for item in history],
-        }
-
-    @router.post("/training/theory-drill/restore")
-    def training_theory_drill_restore(request: TheoryDrillRestoreRequest) -> dict[str, object]:
-        theory_drill, history = runtime.memory_service.restore_theory_drill_history(
-            request.workspace_id,
-            theory_drill_id=request.theory_drill_id,
-            history_entry_id=request.history_entry_id,
-            history_version=request.history_version,
-            note=request.note,
-        )
-        refresh_workspace_sessions(runtime, request.workspace_id)
-        return {
-            "ok": theory_drill is not None,
-            "theory_drill": theory_drill.model_dump(mode="json") if theory_drill is not None else None,
-            "history": [item.model_dump(mode="json") for item in history],
-        }
-
-    @router.post("/training/review-artifact/restore")
-    def training_review_artifact_restore(request: ReviewArtifactRestoreRequest) -> dict[str, object]:
-        artifact, history = runtime.memory_service.restore_review_artifact_history(
-            request.workspace_id,
-            review_artifact_id=request.review_artifact_id,
-            history_entry_id=request.history_entry_id,
-            history_version=request.history_version,
-            note=request.note,
-        )
-        refresh_workspace_sessions(runtime, request.workspace_id)
-        return {
-            "ok": artifact is not None,
-            "review_artifact": artifact.model_dump(mode="json") if artifact is not None else None,
-            "history": [item.model_dump(mode="json") for item in history],
-        }
-
-    @router.post("/training/dependency-skill-map/action")
-    def training_dependency_skill_map_action(
-        request: DependencySkillMapActionRequest,
-    ) -> dict[str, object]:
-        workspace_id = current_workspace_id(runtime, workspace_id=request.workspace_id)
-        action = request.action.strip()
-        if action in {"mark_practiced", "mark_applied", "mark_transferable"}:
-            raise HTTPException(
-                status_code=409,
-                detail=(
-                    "Run Verify current file before Trainer updates dependency mastery. "
-                    "Your current stage has not changed."
-                ),
-            )
-        try:
-            maps, history, scenario_lab = runtime.memory_service.apply_dependency_skill_map_action(
-                workspace_id,
-                dependency_key=request.dependency_key,
-                action=action,
-                note=request.note,
-                focus_item_key=request.focus_item_key,
-                related_api=request.related_api,
-                scenario=request.scenario,
-            )
-        except ValueError as exc:
-            raise HTTPException(status_code=409, detail=str(exc)) from exc
-        if not maps or not history:
-            raise HTTPException(
-                status_code=409,
-                detail="Dependency skill map changed before the action could be saved. Refresh Training and try again.",
-            )
-        refresh_workspace_sessions(runtime, workspace_id)
-        return {
-            "ok": True,
-            "detail": (
-                "Trainer is waiting for current-file verification before changing dependency mastery."
-                if action == "request_verification"
-                else "Dependency training action recorded."
-            ),
-            "maps": [item.model_dump(mode="json") for item in maps],
-            "history": [item.model_dump(mode="json") for item in history],
-            "scenario_lab": scenario_lab.model_dump(mode="json") if scenario_lab is not None else None,
-        }
-
-    @router.post("/training/dependency-skill-map/restore")
-    def training_dependency_skill_map_restore(
-        request: DependencySkillMapRestoreRequest,
-    ) -> dict[str, object]:
-        workspace_id = current_workspace_id(runtime, workspace_id=request.workspace_id)
-        maps, history = runtime.memory_service.restore_dependency_skill_map_history(
-            workspace_id,
-            dependency_key=request.dependency_key,
-            history_entry_id=request.history_entry_id,
-            note=request.note,
-        )
-        refresh_workspace_sessions(runtime, workspace_id)
-        return {
-            "ok": bool(maps),
-            "maps": [item.model_dump(mode="json") for item in maps],
-            "history": [item.model_dump(mode="json") for item in history],
         }
 
 

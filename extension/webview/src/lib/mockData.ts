@@ -653,33 +653,6 @@ export const mockBootstrapData: BootstrapData = {
       candidateCount: 2,
       eligibleCount: 1,
     },
-    reviewArtifact: {
-      id: "review-ui-training-1",
-      title: "错误提示有没有对上",
-      status: "resolved",
-      focusArea: "登录错误提示",
-      verifiedResult: "",
-      nextSelfImplementationRule: "对了再补测试。",
-    },
-    scenarioLab: {
-      id: "scenario-ui-training-1",
-      title: "用错的账号登一次",
-      status: "ready",
-      learnerDeliverables: ["跑一次失败登录，记下提示和返回码。"],
-      verificationSteps: ["提示文案和返回码对得上。"],
-      migrateBackGuidance: ["把这次结果带回对话，再决定要不要补测试。"],
-    },
-    theoryDrill: {
-      id: "theory-ui-training-1",
-      title: "为什么提示要跟返回码对上",
-      status: "in_progress",
-      questions: [
-        {
-          id: "theory-ui-training-q1",
-          prompt: "登录失败时，提示为什么要跟返回码一致？",
-        },
-      ],
-    },
     dueReviews: [
       {
         concept: "错误提示要对上返回码",

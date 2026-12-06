@@ -1047,57 +1047,6 @@ class DependencySkillItemSnapshot(BaseModel):
         return 0.0
 
 
-class DependencySkillMapSnapshot(BaseModel):
-    dependency_key: str
-    dependency_name: str = ""
-    version: int = 1
-    covered_layers: list[str] = Field(default_factory=list)
-    items: list[DependencySkillItemSnapshot] = Field(default_factory=list)
-    top_review_items: list[DependencySkillItemSnapshot] = Field(default_factory=list)
-    priority_summary: str = ""
-    project_first_cut: str = ""
-    suggested_scenario_lab: list[str] = Field(default_factory=list)
-    last_action: str = "derived"
-    last_action_note: str = ""
-    updated_at: str = Field(default_factory=utc_now_iso)
-
-    @field_validator("project_first_cut", mode="before")
-    @classmethod
-    def normalize_project_first_cut(cls, value: Any) -> str:
-        if value is None:
-            return ""
-        if isinstance(value, str):
-            return value
-        if isinstance(value, bool):
-            return "Build one minimum project slice first." if value else ""
-        return str(value)
-
-    @field_validator("suggested_scenario_lab", mode="before")
-    @classmethod
-    def normalize_suggested_scenario_lab(cls, value: Any) -> list[str]:
-        if value is None:
-            return []
-        if isinstance(value, list):
-            return [str(item) for item in value if str(item).strip()]
-        if isinstance(value, str):
-            return [value] if value.strip() else []
-        return [str(value)]
-
-
-class DependencySkillMapHistoryEntry(BaseModel):
-    entry_id: str
-    dependency_key: str
-    action: str
-    version: int
-    focus_item_key: str = ""
-    focus_label: str = ""
-    note: str = ""
-    before_snapshot: dict[str, Any] = Field(default_factory=dict)
-    after_snapshot: dict[str, Any] = Field(default_factory=dict)
-    after_summary: str = ""
-    created_at: str = Field(default_factory=utc_now_iso)
-
-
 class FlashDeckSnapshot(BaseModel):
     id: str
     title: str = ""
@@ -1135,7 +1084,6 @@ class FlashcardAttempt(BaseModel):
     question_style: str = ""
     knowledge_type: str = ""
     dependency_mastery: list[DependencyMasterySnapshot] = Field(default_factory=list)
-    dependency_skill_map_history: list[DependencySkillMapHistoryEntry] = Field(default_factory=list)
 
 
 class ReviewQueueAction(BaseModel):
