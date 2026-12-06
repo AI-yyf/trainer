@@ -338,7 +338,11 @@ async function main() {
         );
       }
       const beforeIdentity = await panelBootstrapIdentity(page);
-      const historyButton = page.getByRole("button", { name: "会话历史", exact: true });
+      // The toggle's accessible name follows the panel's composer language, which a
+      // fresh Chrome profile resolves from `navigator.language`, so an English runner
+      // renders "History" instead of the Chinese label. Select the locale-independent
+      // test id so the draft-scope probe asserts scoping, not translation.
+      const historyButton = page.getByTestId("trainer-history-toggle");
       console.log("[draft-probe] history buttons:", await historyButton.count());
       await historyButton.first().click();
       await page.waitForTimeout(500);
