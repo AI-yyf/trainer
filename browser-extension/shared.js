@@ -52,6 +52,8 @@
     // SidecarProcessManager allocates from this range upwards.
     managedPortStart: 34891,
     managedPortEnd: 34911,
+    // Personal standalone LaunchAgent default port (scripts/install-personal-browser.py).
+    standalonePersonalPort: 34880,
     // Probes must fail fast: a cold port answers immediately with ECONNREFUSED.
     probeTimeoutMs: 900
   };
@@ -269,7 +271,9 @@
       importSiteCookiesEmpty: '当前网站没有可导入的登录 Cookie（请先登录目标页面）',
       importSiteCookiesUnpaired: '请先连接 Trainer，再同步当前网站登录 Cookie',
       importSiteCookiesNoUrl: '请切换到已打开的 http/https 网页再导入 Cookie',
-      importSiteCookiesFailed: '同步登录 Cookie 失败：{message}'
+      importSiteCookiesFailed: '同步登录 Cookie 失败：{message}',
+      sidecarVersionMismatch: '已连接的本地 Trainer 版本（{sidecar}）与扩展（{extension}）不一致。请打开 VS Code 中的 Trainer 或更新独立服务。',
+      sidecarVersionUnknown: '当前连接的本地 Trainer 版本过旧，缺少版本握手（扩展版本 {extension}）。请打开 VS Code 中的 Trainer 或更新独立服务。'
     },
     en: {
       askPanelPageChanged: 'The page changed. Review the current page, then ask again.',
@@ -370,7 +374,9 @@
       importSiteCookiesEmpty: 'No cookies found for this site (sign in on the page first)',
       importSiteCookiesUnpaired: 'Connect Trainer before importing site login cookies',
       importSiteCookiesNoUrl: 'Switch to an open http/https page to import cookies',
-      importSiteCookiesFailed: 'Failed importing login cookies: {message}'
+      importSiteCookiesFailed: 'Failed importing login cookies: {message}',
+      sidecarVersionMismatch: 'Connected Trainer service ({sidecar}) does not match this extension ({extension}). Open Trainer in VS Code or update the standalone service.',
+      sidecarVersionUnknown: 'The connected local Trainer service is outdated and does not report its version (extension {extension}). Open Trainer in VS Code or update the standalone service.'
     },
     es: {
       askPanelPageChanged: 'La página ha cambiado. Revísala y vuelve a preguntar.',
@@ -471,7 +477,9 @@
       importSiteCookiesEmpty: 'No hay cookies en este sitio (inicia sesión en la página primero)',
       importSiteCookiesUnpaired: 'Conecta Trainer antes de importar las cookies del sitio',
       importSiteCookiesNoUrl: 'Cambia a una página http/https abierta para importar cookies',
-      importSiteCookiesFailed: 'Error al importar cookies de sesión: {message}'
+      importSiteCookiesFailed: 'Error al importar cookies de sesión: {message}',
+      sidecarVersionMismatch: 'El servicio local de Trainer ({sidecar}) no coincide con esta extensión ({extension}). Abre Trainer en VS Code o actualiza el servicio independiente.',
+      sidecarVersionUnknown: 'El servicio local de Trainer está desactualizado y no informa su versión (extensión {extension}). Abre Trainer en VS Code o actualiza el servicio independiente.'
     },
     fr: {
       askPanelPageChanged: 'La page a changé. Vérifiez la page actuelle, puis posez de nouveau votre question.',
@@ -572,7 +580,9 @@
       importSiteCookiesEmpty: 'Aucun cookie trouvé sur ce site (connectez-vous d’abord)',
       importSiteCookiesUnpaired: 'Connectez Trainer avant d’importer les cookies du site',
       importSiteCookiesNoUrl: 'Ouvrez une page http/https pour importer les cookies',
-      importSiteCookiesFailed: 'Échec de l’import des cookies : {message}'
+      importSiteCookiesFailed: 'Échec de l’import des cookies : {message}',
+      sidecarVersionMismatch: 'Le service local Trainer ({sidecar}) ne correspond pas à cette extension ({extension}). Ouvrez Trainer dans VS Code ou mettez à jour le service autonome.',
+      sidecarVersionUnknown: 'Le service local Trainer est obsolète et n’indique pas sa version (extension {extension}). Ouvrez Trainer dans VS Code ou mettez à jour le service autonome.'
     },
     de: {
       askPanelPageChanged: 'Die Seite hat gewechselt. Prüfe die aktuelle Seite und frage erneut.',
@@ -673,7 +683,9 @@
       importSiteCookiesEmpty: 'Keine Cookies für diese Website gefunden (zuerst anmelden)',
       importSiteCookiesUnpaired: 'Trainer verbinden, bevor Cookies importiert werden',
       importSiteCookiesNoUrl: 'Wechsle zu einer offenen http/https-Seite, um Cookies zu importieren',
-      importSiteCookiesFailed: 'Cookie-Import fehlgeschlagen: {message}'
+      importSiteCookiesFailed: 'Cookie-Import fehlgeschlagen: {message}',
+      sidecarVersionMismatch: 'Der lokale Trainer-Dienst ({sidecar}) stimmt nicht mit dieser Erweiterung ({extension}) überein. Öffne Trainer in VS Code oder aktualisiere den eigenständigen Dienst.',
+      sidecarVersionUnknown: 'Der verbundene lokale Trainer-Dienst ist veraltet und meldet seine Version nicht (Erweiterung {extension}). Öffne Trainer in VS Code oder aktualisiere den eigenständigen Dienst.'
     },
     ja: {
       askPanelPageChanged: 'ページが切り替わりました。現在のページを確認してから、もう一度質問してください。',
@@ -774,7 +786,9 @@
       importSiteCookiesEmpty: 'このサイトに取り込める Cookie がありません（先にログインしてください）',
       importSiteCookiesUnpaired: 'サイト Cookie を取り込む前に Trainer へ接続してください',
       importSiteCookiesNoUrl: 'Cookie を取り込むには http/https ページを開いてください',
-      importSiteCookiesFailed: 'ログイン Cookie の同期に失敗しました：{message}'
+      importSiteCookiesFailed: 'ログイン Cookie の同期に失敗しました：{message}',
+      sidecarVersionMismatch: '接続中の Trainer サービス（{sidecar}）がこの拡張機能（{extension}）と一致しません。VS Code で Trainer を開くか、スタンドアロンサービスを更新してください。',
+      sidecarVersionUnknown: '接続中のローカル Trainer サービスが古く、バージョンを報告していません（拡張機能 {extension}）。VS Code で Trainer を開くか、スタンドアロンサービスを更新してください。'
     },
     ko: {
       askPanelPageChanged: '페이지가 바뀌었습니다. 현재 페이지를 확인하고 다시 질문하세요.',
@@ -875,7 +889,9 @@
       importSiteCookiesEmpty: '이 사이트에 가져올 쿠키가 없습니다 (먼저 페이지에 로그인하세요)',
       importSiteCookiesUnpaired: '사이트 쿠키를 가져오기 전에 Trainer에 연결하세요',
       importSiteCookiesNoUrl: '쿠키를 가져오려면 열린 http/https 페이지로 이동하세요',
-      importSiteCookiesFailed: '로그인 쿠키 동기화 실패: {message}'
+      importSiteCookiesFailed: '로그인 쿠키 동기화 실패: {message}',
+      sidecarVersionMismatch: '연결된 Trainer 서비스({sidecar})가 이 확장 프로그램({extension})과 일치하지 않습니다. VS Code에서 Trainer를 열거나 독립 서비스를 업데이트하세요.',
+      sidecarVersionUnknown: '연결된 로컬 Trainer 서비스가 오래되어 버전을 보고하지 않습니다(확장 프로그램 {extension}). VS Code에서 Trainer를 열거나 독립 서비스를 업데이트하세요.'
     },
     pt: {
       askPanelPageChanged: 'A página mudou. Confira a página atual e pergunte novamente.',
@@ -976,7 +992,9 @@
       importSiteCookiesEmpty: 'Nenhum cookie encontrado neste site (faça login na página primeiro)',
       importSiteCookiesUnpaired: 'Conecte o Trainer antes de importar cookies do site',
       importSiteCookiesNoUrl: 'Mude para uma página http/https aberta para importar cookies',
-      importSiteCookiesFailed: 'Falha ao importar cookies de login: {message}'
+      importSiteCookiesFailed: 'Falha ao importar cookies de login: {message}',
+      sidecarVersionMismatch: 'O serviço local do Trainer ({sidecar}) não corresponde a esta extensão ({extension}). Abra o Trainer no VS Code ou atualize o serviço independente.',
+      sidecarVersionUnknown: 'O serviço local do Trainer está desatualizado e não informa a versão (extensão {extension}). Abra o Trainer no VS Code ou atualize o serviço independente.'
     }
   };
 
@@ -1517,11 +1535,147 @@
     return `${parsed.protocol}//${parsed.host}${path}`;
   }
 
+  function isVsCodeManagedBaseUrl(baseUrl) {
+    const normalized = normalizeBaseUrl(baseUrl);
+    if (!normalized) {
+      return false;
+    }
+    let parsed;
+    try {
+      parsed = new URL(normalized);
+    } catch (_error) {
+      return false;
+    }
+    if (parsed.protocol !== 'http:') {
+      return false;
+    }
+    const host = String(parsed.hostname || '').replace(/^\[|\]$/g, '').toLowerCase();
+    if (host !== '127.0.0.1' && host !== 'localhost' && host !== '::1') {
+      return false;
+    }
+    const port = Number(parsed.port || 80);
+    if (!Number.isInteger(port)) {
+      return false;
+    }
+    let defaultPort = 8765;
+    try {
+      const parsedDefault = new URL(SIDECAR.defaultBaseUrl);
+      const num = Number(parsedDefault.port || 80);
+      if (Number.isInteger(num)) defaultPort = num;
+    } catch (_error) {
+      /* keep 8765 */
+    }
+    return port === defaultPort || (port >= SIDECAR.managedPortStart && port <= SIDECAR.managedPortEnd);
+  }
+
+  function normalizeRuntimeMode(value, options) {
+    const raw = String(value || '').trim().toLowerCase();
+    if (raw === 'vscode' || raw === 'standalone') {
+      return raw;
+    }
+    const opts = options || {};
+    if (String(opts.workspaceId || '').trim() === 'trainer-browser-personal') {
+      return 'standalone';
+    }
+    const base = normalizeBaseUrl(opts.baseUrl);
+    if (base) {
+      const standaloneBase = normalizeBaseUrl(opts.standaloneBaseUrl);
+      if (standaloneBase && base === standaloneBase) {
+        return 'standalone';
+      }
+      try {
+        const port = Number(new URL(base).port || 80);
+        if (port === SIDECAR.standalonePersonalPort) {
+          return 'standalone';
+        }
+      } catch (_error) {
+        /* ignore */
+      }
+    }
+    return '';
+  }
+
+  function isStandaloneCandidate(candidate) {
+    if (!candidate || typeof candidate !== 'object') {
+      return false;
+    }
+    const mode = normalizeRuntimeMode(candidate.runtimeMode || candidate.runtime_mode, {
+      baseUrl: candidate.baseUrl,
+      workspaceId: candidate.workspaceId
+    });
+    if (mode === 'standalone') {
+      return true;
+    }
+    if (mode === 'vscode') {
+      return false;
+    }
+    return Boolean(candidate.baseUrl && !isVsCodeManagedBaseUrl(candidate.baseUrl));
+  }
+
+  function parseSemverParts(version) {
+    const match = String(version || '').trim().match(/^v?(\d+)\.(\d+)\.(\d+)(?:-(.+))?$/);
+    if (!match) {
+      return null;
+    }
+    return {
+      major: Number(match[1]),
+      minor: Number(match[2]),
+      patch: Number(match[3]),
+      prerelease: match[4] || ''
+    };
+  }
+
+  function compareSidecarVersion(sidecarVersion, expectedVersion) {
+    const sidecar = String(sidecarVersion || '').trim();
+    const expected = String(expectedVersion || '').trim();
+    if (!expected) {
+      return { compatible: true, state: 'unknown', sidecarVersion: sidecar, expectedVersion: '' };
+    }
+    if (!sidecar) {
+      return { compatible: false, state: 'unversioned', sidecarVersion: '', expectedVersion: expected };
+    }
+    if (sidecar === expected) {
+      return { compatible: true, state: 'match', sidecarVersion: sidecar, expectedVersion: expected };
+    }
+    const left = parseSemverParts(sidecar);
+    const right = parseSemverParts(expected);
+    if (left && right) {
+      for (const part of ['major', 'minor', 'patch']) {
+        if (left[part] !== right[part]) {
+          return {
+            compatible: false,
+            state: left[part] < right[part] ? 'outdated' : 'newer',
+            sidecarVersion: sidecar,
+            expectedVersion: expected
+          };
+        }
+      }
+    }
+    return { compatible: false, state: 'mismatch', sidecarVersion: sidecar, expectedVersion: expected };
+  }
+
+  function formatVersionMismatchNotice(comparison, copy) {
+    if (!comparison || comparison.compatible) {
+      return '';
+    }
+    const dict = copy || COPY.en;
+    if (comparison.state === 'unversioned' || !comparison.sidecarVersion) {
+      return formatCopy(dict.sidecarVersionUnknown, { extension: comparison.expectedVersion });
+    }
+    return formatCopy(dict.sidecarVersionMismatch, {
+      sidecar: comparison.sidecarVersion,
+      extension: comparison.expectedVersion
+    });
+  }
+
   // ----------------------------------------------------------------- probes --
 
   /**
-   * Ordered, de-duplicated probe candidates: the last known base URL first
-   * (fast path), then the sidecar default, then the VS Code managed range.
+   * Ordered, de-duplicated probe candidates: a managed last-known VS Code URL
+   * first (fast path), then the default port, then the VS Code managed range,
+   * and finally any non-managed stored URL (e.g. a cached standalone daemon on
+   * :34880) or explicit fallback URL so a stale standalone daemon never shadows
+   * a live VS Code sidecar while still falling back cleanly when VS Code is closed.
    */
   function buildProbeCandidates(options) {
     const opts = options || {};
@@ -1538,13 +1692,21 @@
         candidates.push(normalized);
       }
     };
-    push(opts.storedBaseUrl);
+    const stored = normalizeBaseUrl(opts.storedBaseUrl);
+    const storedIsManaged = Boolean(stored && isVsCodeManagedBaseUrl(stored));
+    if (storedIsManaged) {
+      push(stored);
+    }
     push(defaultBaseUrl);
     const low = Math.min(start, end);
     const high = Math.max(start, end);
     for (let port = low; port <= high; port += 1) {
       push(`http://${host}:${port}`);
     }
+    if (stored && !storedIsManaged) {
+      push(stored);
+    }
+    push(opts.fallbackBaseUrl);
     return candidates;
   }
 
@@ -1930,11 +2092,16 @@
     const source = body && typeof body === 'object' ? body : {};
     const rawCount = source.library_count !== undefined ? source.library_count : source.libraryCount;
     const count = Number(rawCount);
+    const workspaceId = String(source.workspace_id || source.workspaceId || '').trim();
+    const sidecarVersion = String(source.sidecar_version || source.sidecarVersion || '').trim();
+    const runtimeMode = normalizeRuntimeMode(source.runtime_mode || source.runtimeMode, { workspaceId });
     return {
-      workspaceId: String(source.workspace_id || source.workspaceId || '').trim(),
+      workspaceId,
       workspaceName: String(source.workspace_name || source.workspaceName || '').trim(),
       downloadTarget: String(source.download_target || source.downloadTarget || '').trim(),
-      libraryCount: Number.isFinite(count) ? count : 0
+      libraryCount: Number.isFinite(count) ? count : 0,
+      ...(sidecarVersion ? { sidecarVersion } : {}),
+      ...(runtimeMode ? { runtimeMode } : {})
     };
   }
 
@@ -2032,6 +2199,18 @@
   const REQUEST_TIMEOUT_MS = 120000;
   const PAIR_TIMEOUT_MS = 15000;
   const STATUS_TIMEOUT_MS = 8000;
+
+  function extensionVersion() {
+    try {
+      if (typeof chrome !== 'undefined' && chrome.runtime && typeof chrome.runtime.getManifest === 'function') {
+        const manifest = chrome.runtime.getManifest();
+        return String((manifest && manifest.version) || '').trim();
+      }
+    } catch (_error) {
+      /* unavailable outside extension context */
+    }
+    return '';
+  }
 
   function browserLocale() {
     try {
@@ -2189,12 +2368,19 @@
       return { ok: false, reason: 'empty_credential', message: dict.pairCodeRejected };
     }
     const workspaceId = String((result.body && result.body.workspace_id) || '').trim();
+    const sidecarVersion = String((result.body && (result.body.sidecar_version || result.body.sidecarVersion)) || '').trim();
+    const runtimeMode = normalizeRuntimeMode(
+      result.body && (result.body.runtime_mode || result.body.runtimeMode),
+      { baseUrl: base, workspaceId }
+    );
     return {
       ok: true,
       credential,
       baseUrl: base,
       workspaceId,
-      workspaceName: String((result.body && result.body.workspace_name) || '').trim()
+      workspaceName: String((result.body && result.body.workspace_name) || '').trim(),
+      ...(sidecarVersion ? { sidecarVersion } : {}),
+      ...(runtimeMode ? { runtimeMode } : {})
     };
   }
 
@@ -2219,20 +2405,47 @@
       return null;
     }
     const focusAt = Date.parse(String(body.last_host_focus_at || ''));
+    const sidecarVersion = String(body.sidecar_version || body.sidecarVersion || '').trim();
+    const runtimeMode = normalizeRuntimeMode(body.runtime_mode || body.runtimeMode, {
+      baseUrl: base,
+      workspaceId
+    });
     return {
       baseUrl: base,
       workspaceId,
       workspaceName: String(body.workspace_name || '').trim(),
       hasSession: body.has_session === true,
       lastHostFocusAt: String(body.last_host_focus_at || ''),
-      focusAt: Number.isFinite(focusAt) ? focusAt : 0
+      focusAt: Number.isFinite(focusAt) ? focusAt : 0,
+      ...(sidecarVersion ? { sidecarVersion } : {}),
+      ...(runtimeMode ? { runtimeMode } : {})
     };
   }
 
-  function rankAutoPairCandidates(candidates) {
+  function rankAutoPairCandidates(candidates, options) {
+    const opts = options || {};
+    const expected = String(
+      opts.expectedVersion !== undefined ? opts.expectedVersion : extensionVersion()
+    ).trim();
     return (Array.isArray(candidates) ? candidates : [])
       .map((candidate, index) => ({ candidate, index }))
       .sort((left, right) => {
+        // Live VS Code-hosted sidecars always take priority over standalone daemons.
+        const runtimeDelta =
+          Number(!isStandaloneCandidate(right.candidate)) -
+          Number(!isStandaloneCandidate(left.candidate));
+        if (runtimeDelta !== 0) {
+          return runtimeDelta;
+        }
+        // Within the same runtime mode, prefer a sidecar whose version matches the extension.
+        if (expected) {
+          const versionDelta =
+            Number(compareSidecarVersion(right.candidate.sidecarVersion, expected).compatible) -
+            Number(compareSidecarVersion(left.candidate.sidecarVersion, expected).compatible);
+          if (versionDelta !== 0) {
+            return versionDelta;
+          }
+        }
         const sessionDelta =
           Number(right.candidate.hasSession === true) -
           Number(left.candidate.hasSession === true);
@@ -2287,12 +2500,20 @@
     if (!credential) {
       return { ok: false, reason: 'empty_credential', message: dict.pairCodeRejected };
     }
+    const workspaceId = String((result.body && result.body.workspace_id) || '').trim();
+    const sidecarVersion = String((result.body && (result.body.sidecar_version || result.body.sidecarVersion)) || '').trim();
+    const runtimeMode = normalizeRuntimeMode(
+      result.body && (result.body.runtime_mode || result.body.runtimeMode),
+      { baseUrl: base, workspaceId }
+    );
     return {
       ok: true,
       credential,
       baseUrl: base,
-      workspaceId: String((result.body && result.body.workspace_id) || '').trim(),
-      workspaceName: String((result.body && result.body.workspace_name) || '').trim()
+      workspaceId,
+      workspaceName: String((result.body && result.body.workspace_name) || '').trim(),
+      ...(sidecarVersion ? { sidecarVersion } : {}),
+      ...(runtimeMode ? { runtimeMode } : {})
     };
   }
 
@@ -2547,11 +2768,6 @@
       [STORAGE_KEYS.workspaceId]: '',
       [STORAGE_KEYS.workspaceFocusAt]: 0
     });
-    const home = await readBrowserHome();
-    if (home && (stored[STORAGE_KEYS.workspaceId] !== home.workspaceId ||
-        normalizeBaseUrl(stored[STORAGE_KEYS.baseUrl]) !== home.baseUrl)) {
-      return { baseUrl: home.baseUrl, credential: '', workspaceId: home.workspaceId, workspaceFocusAt: 0 };
-    }
     return {
       baseUrl: normalizeBaseUrl(stored[STORAGE_KEYS.baseUrl]),
       credential: String(stored[STORAGE_KEYS.credential] || '').trim(),
@@ -2777,6 +2993,11 @@
     detectKind,
     buildDeepLink,
     normalizeBaseUrl,
+    isVsCodeManagedBaseUrl,
+    normalizeRuntimeMode,
+    isStandaloneCandidate,
+    compareSidecarVersion,
+    formatVersionMismatchNotice,
     buildProbeCandidates,
     createClientCaptureId,
     createCoachDraftId,
@@ -2818,6 +3039,7 @@
     formatTimestamp,
     isRetryableStatus,
     // chrome wrappers
+    extensionVersion,
     browserLocale,
     activeCopy,
     discoverSidecar,

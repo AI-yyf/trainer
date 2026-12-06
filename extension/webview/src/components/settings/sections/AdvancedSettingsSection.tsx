@@ -90,7 +90,7 @@ export function AdvancedSettingsSection({ controller }: AdvancedSettingsSectionP
     <>
           <header className="settings-section-head">
             <span id="settings-section-advanced-title" className="eyebrow">
-              {settingsGlobalCopy.settingsAdvancedContext}
+              {copy.workspaceAdvanced ?? settingsGlobalCopy.settingsAdvancedContext}
             </span>
           </header>
           <div className="settings-sheet__minor-body settings-sheet__defaults-body">

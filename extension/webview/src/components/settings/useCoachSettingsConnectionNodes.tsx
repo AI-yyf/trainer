@@ -7,11 +7,7 @@ import {
   readProviderModelTokenLimit,
   withProviderModelTokenLimit
 } from "../../../../../shared/src/providerModelTokenLimits";
-import {
-  PROVIDER_TEMPLATE_GROUP_ORDER,
-  PROVIDER_TEMPLATE_GROUPS,
-  PROVIDER_TEMPLATE_LABELS
-} from "../../../../../shared/src/providerTemplateCatalog";
+import { ProviderTemplateDirectory } from "./ProviderTemplateDirectory";
 import { type SettingsSectionId } from "./SettingsLayout";
 import { StatusPill, SystemState } from "../common/WorkbenchStateBlocks";
 import { templateCopy } from "../../lib/i18n/appUiCopy";
@@ -34,7 +30,6 @@ import {
   modelPolicyHint,
   parseDraftStringList,
   parsePositiveIntegerInput,
-  providerTemplateGroupLabel,
   settingsPhrase,
   settingsStatusPhrase,
   shortenSummary
@@ -547,9 +542,13 @@ export function buildCoachSettingsConnectionNodes(core: CoachSettingsCoreState) 
   );
   const contextBehaviorSummary = followCurrentFile ? copy.followCurrentFile : copy.currentFile;
   const runtimeFlowSummary = `${runtimeSummaryText}${coachStateSummaryText ? ` · ${coachStateSummaryText}` : ""}`;
+  const normalizedLearnerName =
+    learnerName && (language === "en-US" || learnerName.trim().toLowerCase() !== "you")
+      ? learnerName
+      : undefined;
   const rememberedRows = [
-    learnerName
-      ? { label: settingsPhrase(language, "name"), value: learnerName }
+    normalizedLearnerName
+      ? { label: settingsPhrase(language, "name"), value: normalizedLearnerName }
       : null,
     targetProject
       ? { label: settingsPhrase(language, "project"), value: targetProject }
@@ -1145,54 +1144,16 @@ export function buildCoachSettingsConnectionNodes(core: CoachSettingsCoreState) 
         </div>
       </div>
     ) : null;
-  const providerDirectory =
-    showProviderTemplates ? (
-    <div className="settings-provider-directory-wrap">
-      <div
-        ref={providerTemplatesRef}
-        className="settings-provider-directory"
-        role="group"
-        aria-label={localizedProviderDirectoryLabel}
-      >
-        {PROVIDER_TEMPLATE_GROUP_ORDER.map((group) => {
-          const groupLabels = PROVIDER_TEMPLATE_LABELS.filter(
-            (templateLabel) => PROVIDER_TEMPLATE_GROUPS[templateLabel] === group,
-          );
-          if (groupLabels.length === 0) {
-            return null;
-          }
-          return (
-            <div className="settings-provider-directory__group" key={group}>
-              <div className="settings-provider-directory__heading">
-                {providerTemplateGroupLabel(language, group)}
-                <span className="settings-section-count">
-                  {groupLabels.length}
-                </span>
-              </div>
-              <div role="list">
-                {groupLabels.map((templateLabel) => (
-                  <div key={templateLabel} role="listitem" className="settings-provider-directory__item-wrap">
-                    <button
-                      type="button"
-                      className="settings-provider-directory__item"
-                      onClick={() => {
-                        setConnectionView("edit");
-                        onUseProviderTemplateLabel?.(templateLabel);
-                      }}
-                    >
-                      {templateLabel}
-                    </button>
-                  </div>
-                ))}
-              </div>
-            </div>
-          );
-        })}
-      </div>
-      <p className="settings-sheet__note settings-sheet__note--compact">
-        {settingsPhrase(language, "providerDirectoryNote")}
-      </p>
-    </div>
+  const providerDirectory = showProviderTemplates ? (
+    <ProviderTemplateDirectory
+      language={language}
+      ariaLabel={localizedProviderDirectoryLabel}
+      directoryRef={providerTemplatesRef}
+      onSelectTemplate={(templateLabel) => {
+        setConnectionView("edit");
+        onUseProviderTemplateLabel?.(templateLabel);
+      }}
+    />
   ) : null;
   const providerSecondaryActions = (
     <div className="settings-actions settings-actions--compact">

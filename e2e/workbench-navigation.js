@@ -57,14 +57,13 @@ async function closeLearningDrawer(page) {
 }
 
 /**
- * Assert the two-destination contract: exactly Chat and Resources in the nav,
- * plus the learning, history and settings utilities in the header.
+ * Assert the Chat-first + Resources-icon contract: Chat is the default primary
+ * surface (`trainer-view-nav-coach`), and Resources (`trainer-view-nav-resources`)
+ * sits as a single icon utility alongside learning, history and settings.
  */
 async function expectTwoPrimaryDestinations(page) {
-  const tabs = page.locator(".app-shell-nav button");
-  await expect(tabs).toHaveCount(2);
-  await expect(tabs.nth(0)).toHaveAttribute("data-testid", "trainer-view-nav-coach");
-  await expect(tabs.nth(1)).toHaveAttribute("data-testid", "trainer-view-nav-resources");
+  await expect(page.getByTestId("trainer-view-nav-coach")).toBeVisible();
+  await expect(page.getByTestId("trainer-view-nav-resources")).toBeVisible();
   await expect(page.getByTestId(LEARNING_TOGGLE)).toBeVisible();
   await expect(page.getByTestId("trainer-history-toggle")).toBeVisible();
   await expect(page.getByTestId("trainer-view-nav-settings")).toBeVisible();

@@ -287,7 +287,7 @@ interface TrainingPersistenceAck {
 export type TrainerWebviewMessage = TrainerWebviewMessageBody & { operation?: WebviewOperationIdentity };
 type TrainerWebviewMessageBody =
   | { type: 'state/ack'; payload: WebviewSyncAck }
-  | { type: 'webview/ready' }
+  | { type: 'webview/ready'; payload?: { language?: ComposerLanguage } }
   | { type: 'debug/error'; payload: { source: string; message: string; stack?: string } }
   | { type: 'debug/visibleFacts'; payload: DebugVisibleWorkbenchFacts }
   | { type: 'request/bootstrap' }

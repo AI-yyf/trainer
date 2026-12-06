@@ -152,6 +152,7 @@ export function useWorkbenchTurnSenderAndHistory(ctx: WorkbenchCtxAfterK2) {
     planComposerMode,
     planRuntimeRecovery,
     resourceComposerIntent,
+    resourcePreparation,
     resourceIds: resourceIdsOverride,
     attachments,
     goalMode: turnGoalMode,
@@ -173,6 +174,7 @@ export function useWorkbenchTurnSenderAndHistory(ctx: WorkbenchCtxAfterK2) {
     planComposerMode?: "explain" | "generate" | "evidence" | "blocker";
     planRuntimeRecovery?: RecoveredPlanResumeTurn;
     resourceComposerIntent?: ResourceComposerIntent;
+    resourcePreparation?: boolean;
     resourceIds?: string[];
     attachments?: MessageAttachment[];
     goalMode?: boolean;
@@ -299,7 +301,8 @@ export function useWorkbenchTurnSenderAndHistory(ctx: WorkbenchCtxAfterK2) {
           }
         : {}),
       useAgentLoop:
-        resolvedResourceComposerIntent?.mode === "analyze" || providerToolsExplicitlyUnsupported
+        (resolvedResourceComposerIntent?.mode === "analyze" && !resourcePreparation) ||
+        providerToolsExplicitlyUnsupported
           ? false
           : requiresVerifiedAgentTools
             ? true
@@ -1748,11 +1751,12 @@ export function createWorkbenchSubmitHandler(ctx: WorkbenchCtxAfterE7) {
       stream: true,
       formalPlanMutation: formalPlanGeneration && !previewPlanCandidateGeneration,
       planComposerMode: planComposerSubmission ? submittedPlanMode : undefined,
+      resourcePreparation: unified.kind === "resource-turn" ? unified.preparation : undefined,
       resourceComposerIntent: unified.kind === "resource-turn"
         ? { mode: unified.mode, resourceIds }
         : unified.kind === "practice" && resourceIds.length > 0
           ? { mode: "analyze", resourceIds }
-          : activeView === "resources" ? { mode: "analyze", resourceIds } : undefined,
+          : activeView === "resources" ? { mode: "locate", resourceIds } : undefined,
       resourceIds,
       includeDiagnostics: intent === "review" ? true : undefined,
       contextDetail: intent === "review" ? "full" : undefined,

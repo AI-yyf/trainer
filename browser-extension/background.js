@@ -923,7 +923,7 @@ async function redeemBootstrapSeed(candidateUrls) {
       if (workspaceName) {
         await TrainerCapture.saveWorkspaceName(workspaceName);
       }
-      await TrainerCapture.saveStatusCache(null);
+      await persistPairedSidecarStatus(paired, workspaceId, workspaceName, '');
       await chrome.storage.local.set({
         [TrainerCapture.STORAGE_KEYS.autoPairDisabled]: false
       });
@@ -944,13 +944,98 @@ async function redeemBootstrapSeed(candidateUrls) {
 
 // --------------------------------------------------------------- pin ----
 
+function effectiveRuntimeMode(auth, status) {
+  return TrainerCapture.normalizeRuntimeMode((status && status.runtimeMode) || '', {
+    baseUrl: auth && auth.baseUrl,
+    workspaceId: (auth && auth.workspaceId) || (status && status.workspaceId)
+  });
+}
+
+function isStandaloneAuth(auth, status) {
+  if (!auth || !auth.baseUrl) {
+    return false;
+  }
+  const mode = effectiveRuntimeMode(auth, status);
+  if (mode === 'standalone') {
+    return true;
+  }
+  if (mode === 'vscode') {
+    return false;
+  }
+  return !TrainerCapture.isVsCodeManagedBaseUrl(auth.baseUrl);
+}
+
+function hasObservedStatus(status) {
+  return Boolean(
+    status &&
+      (status.workspaceId || status.workspaceName || status.sidecarVersion || status.runtimeMode)
+  );
+}
+
+function versionComparisonForStatus(status) {
+  const expected = TrainerCapture.extensionVersion();
+  if (!expected) {
+    return {
+      compatible: true,
+      state: 'unknown',
+      sidecarVersion: String((status && status.sidecarVersion) || '').trim(),
+      expectedVersion: ''
+    };
+  }
+  return TrainerCapture.compareSidecarVersion((status && status.sidecarVersion) || '', expected);
+}
+
+function hasLiveVsCodeSidecar(discoveredUrls, ranked) {
+  const rankedList = Array.isArray(ranked) ? ranked : [];
+  if (rankedList.some((candidate) => !TrainerCapture.isStandaloneCandidate(candidate))) {
+    return true;
+  }
+  const standaloneRankedUrls = new Set(
+    rankedList
+      .filter((candidate) => TrainerCapture.isStandaloneCandidate(candidate))
+      .map((candidate) => candidate.baseUrl)
+  );
+  return (Array.isArray(discoveredUrls) ? discoveredUrls : []).some(
+    (url) => TrainerCapture.isVsCodeManagedBaseUrl(url) && !standaloneRankedUrls.has(url)
+  );
+}
+
+/**
+ * Personal standalone mode (`browser-home.json`) is active only while no live
+ * VS Code-hosted sidecar is reachable. Whenever VS Code is running on 8765 or
+ * 34891-34911, VS Code takes precedence cleanly; closing VS Code falls back to
+ * the personal standalone descriptor.
+ */
+async function resolveEffectiveBrowserHome() {
+  const home = await TrainerCapture.readBrowserHome();
+  if (!home) {
+    return null;
+  }
+  const existing = await TrainerCapture.loadAuth();
+  const preferredStored =
+    existing.baseUrl && TrainerCapture.isVsCodeManagedBaseUrl(existing.baseUrl)
+      ? existing.baseUrl
+      : '';
+  const discovered = await TrainerCapture.discoverSidecar({ storedBaseUrl: preferredStored });
+  const managedUrls = (discovered.baseUrls || []).filter((url) =>
+    TrainerCapture.isVsCodeManagedBaseUrl(url)
+  );
+  if (!managedUrls.length) {
+    return home;
+  }
+  const candidates = (
+    await Promise.all(managedUrls.map((baseUrl) => TrainerCapture.fetchAutoPairCandidate(baseUrl)))
+  ).filter(Boolean);
+  return hasLiveVsCodeSidecar(managedUrls, candidates) ? null : home;
+}
+
 /**
  * The learner can lock this browser to one Trainer project, so the side panel
  * and every capture stay on it instead of following whichever VS Code window
  * was focused last. Empty means "follow the focused window" (the default).
  */
 async function loadPinnedWorkspaceId() {
-  if (await TrainerCapture.readBrowserHome()) return '';
+  if (await resolveEffectiveBrowserHome()) return '';
   const stored = await chrome.storage.local.get({
     [TrainerCapture.STORAGE_KEYS.pinnedWorkspaceId]: ''
   });
@@ -989,7 +1074,7 @@ async function usableAuth(auth) {
 /** The Trainer windows open right now, most recently focused first. */
 async function listProjects() {
   const existing = await TrainerCapture.loadAuth();
-  if (await TrainerCapture.readBrowserHome()) return { existing, projects: [] };
+  if (await resolveEffectiveBrowserHome()) return { existing, projects: [] };
   const discovered = await TrainerCapture.discoverSidecar({ storedBaseUrl: existing.baseUrl });
   const urls = Array.isArray(discovered.baseUrls) ? discovered.baseUrls : [];
   const candidates = urls.length
@@ -1010,6 +1095,23 @@ async function listProjects() {
     });
   }
   return { existing, projects };
+}
+
+async function persistPairedSidecarStatus(paired, fallbackWorkspaceId, fallbackWorkspaceName, fallbackRuntimeMode) {
+  const seeded = TrainerCapture.normalizeStatusPayload({
+    workspaceId: paired.workspaceId || fallbackWorkspaceId || '',
+    workspaceName: paired.workspaceName || fallbackWorkspaceName || '',
+    sidecarVersion: paired.sidecarVersion || '',
+    runtimeMode: paired.runtimeMode || fallbackRuntimeMode || ''
+  });
+  await TrainerCapture.saveStatusCache(seeded);
+  const versionCheck = versionComparisonForStatus(seeded);
+  if (!versionCheck.compatible) {
+    await TrainerCapture.saveNotice(TrainerCapture.formatVersionMismatchNotice(versionCheck, dict()));
+  } else {
+    await TrainerCapture.clearNotice();
+  }
+  return seeded;
 }
 
 /**
@@ -1069,28 +1171,70 @@ async function ensureAutoPair(options) {
         return { ok: true, auth: beforeClear };
       }
     }
-    const existing = await TrainerCapture.loadAuth();
-    const disabled = await chrome.storage.local.get({
-      [TrainerCapture.STORAGE_KEYS.autoPairDisabled]: false
-    });
-    const home = await TrainerCapture.readBrowserHome();
+    const [existing, cachedStatus, disabled, home] = await Promise.all([
+      TrainerCapture.loadAuth(),
+      TrainerCapture.loadStatusCache(),
+      chrome.storage.local.get({
+        [TrainerCapture.STORAGE_KEYS.autoPairDisabled]: false
+      }),
+      TrainerCapture.readBrowserHome()
+    ]);
+    const expectedVersion = TrainerCapture.extensionVersion();
+    const currentIsStandalone = isStandaloneAuth(existing, cachedStatus);
+    const currentVersionMismatch = Boolean(
+      expectedVersion && hasObservedStatus(cachedStatus) && !versionComparisonForStatus(cachedStatus).compatible
+    );
     if (!force && disabled[TrainerCapture.STORAGE_KEYS.autoPairDisabled]) {
-      if (home) return { ok: false, disabled: true, needsPairing: true, pairingBaseUrl: home.baseUrl };
       // Zero-code pairing is off (an explicit revoke set this), but the learner
       // may still pair with a code. Probe without minting so the popup can
       // offer the code form instead of a dead "offline" card.
       const discovered = await TrainerCapture.discoverSidecar({
-        storedBaseUrl: existing.baseUrl
+        storedBaseUrl: existing.baseUrl,
+        fallbackBaseUrl: home ? home.baseUrl : ''
       });
-      const needsPairing = Boolean(existing.baseUrl || discovered.found);
+      const preferredUrl =
+        (discovered.baseUrls || []).find((url) => TrainerCapture.isVsCodeManagedBaseUrl(url)) ||
+        discovered.baseUrl ||
+        existing.baseUrl ||
+        (home ? home.baseUrl : '');
+      const needsPairing = Boolean(preferredUrl || discovered.found);
       return {
         ok: false,
         disabled: true,
         needsPairing,
-        pairingBaseUrl: existing.baseUrl || discovered.baseUrl || ''
+        pairingBaseUrl: preferredUrl
       };
     }
-    if (home) {
+    // The fast path keeps popup polls and periodic flushes cheap for a healthy
+    // VS Code pairing. A standalone or version-mismatched pairing still probes
+    // (throttled by lastAutoPairAt) so launching VS Code upgrades immediately.
+    if (existing.credential && existing.baseUrl && !force && !currentIsStandalone && !currentVersionMismatch) {
+      return { ok: true, auth: existing };
+    }
+    if (!existing.credential) {
+      const fastSeeded = await redeemBootstrapSeed([]);
+      if (fastSeeded && fastSeeded.ok) {
+        return fastSeeded;
+      }
+    }
+    const discovered = await TrainerCapture.discoverSidecar({
+      storedBaseUrl: existing.baseUrl || lastPairingNeededUrl,
+      fallbackBaseUrl: home ? home.baseUrl : ''
+    });
+    const discoveredUrls = discovered.baseUrls || [];
+    let ranked = [];
+    // Several VS Code windows can be open at once. Prefer live VS Code over
+    // standalone, matching version over stale, and most recently focused first.
+    if (discoveredUrls.length > 0) {
+      const candidates = (
+        await Promise.all(
+          discoveredUrls.map((baseUrl) => TrainerCapture.fetchAutoPairCandidate(baseUrl))
+        )
+      ).filter(Boolean);
+      ranked = TrainerCapture.rankAutoPairCandidates(candidates, { expectedVersion });
+    }
+    const liveVsCodeAvailable = hasLiveVsCodeSidecar(discoveredUrls, ranked);
+    if (home && !liveVsCodeAvailable) {
       if (existing.credential && existing.workspaceId === home.workspaceId && existing.baseUrl === home.baseUrl) {
         return { ok: true, auth: existing };
       }
@@ -1104,43 +1248,18 @@ async function ensureAutoPair(options) {
       }
       const saved = await TrainerCapture.saveAuth(home.baseUrl, paired.credential, home.workspaceId);
       await TrainerCapture.saveWorkspaceName(home.workspaceName);
-      await TrainerCapture.saveStatusCache(null);
+      await persistPairedSidecarStatus(paired, home.workspaceId, home.workspaceName, 'standalone');
       await recordConnection('ok');
       return { ok: true, auth: { ...saved, workspaceName: home.workspaceName } };
     }
-    // The fast path keeps popup polls and periodic flushes cheap. A forced
-    // call (user capture / selection) re-checks the focused window so a
-    // two-window setup does not stay pinned to the first sidecar.
-    if (existing.credential && existing.baseUrl && !force) {
-      return { ok: true, auth: existing };
-    }
-    if (!existing.credential) {
-      const fastSeeded = await redeemBootstrapSeed([]);
-      if (fastSeeded && fastSeeded.ok) {
-        return fastSeeded;
-      }
-    }
-    const discovered = await TrainerCapture.discoverSidecar({
-      storedBaseUrl: existing.baseUrl || lastPairingNeededUrl
-    });
-    const discoveredUrls = discovered.baseUrls || [];
-    let ranked = [];
-    // Several VS Code windows can be open at once. Prefer the sidecar whose
-    // Trainer window last had focus; fall back to discovery order when the
-    // focus route is unavailable.
-    if (discoveredUrls.length > 0) {
-      const candidates = (
-        await Promise.all(
-          discoveredUrls.map((baseUrl) => TrainerCapture.fetchAutoPairCandidate(baseUrl))
-        )
-      ).filter(Boolean);
-      ranked = TrainerCapture.rankAutoPairCandidates(candidates);
-    }
-    const pinnedWorkspaceId = await loadPinnedWorkspaceId();
+    const pinnedWorkspaceId = liveVsCodeAvailable
+      ? String((await chrome.storage.local.get({ [TrainerCapture.STORAGE_KEYS.pinnedWorkspaceId]: '' }))[TrainerCapture.STORAGE_KEYS.pinnedWorkspaceId] || '').trim()
+      : await loadPinnedWorkspaceId();
     const pinnedCandidates = pinnedWorkspaceId
       ? ranked.filter((candidate) => candidate.workspaceId === pinnedWorkspaceId)
       : [];
     let candidateUrls = discoveredUrls;
+    let attemptingVsCodeUpgrade = false;
     if (pinnedWorkspaceId) {
       // Locked: the pinned project's window is the only candidate (the
       // instance this browser already used first). A window that was
@@ -1174,14 +1293,72 @@ async function ensureAutoPair(options) {
       const existingReachable = discoveredUrls.includes(existing.baseUrl);
       const current = ranked.find((candidate) =>
         candidate.baseUrl === existing.baseUrl && candidate.workspaceId === existing.workspaceId);
+      const currentCandidateStandalone = current
+        ? TrainerCapture.isStandaloneCandidate(current)
+        : currentIsStandalone;
+      const currentCandidateVersionOk =
+        !expectedVersion ||
+        (current
+          ? TrainerCapture.compareSidecarVersion(current.sidecarVersion, expectedVersion).compatible
+          : !currentVersionMismatch);
       const lastFocus = Math.max(existing.workspaceFocusAt || 0, current?.focusAt || 0);
+      const upgradeCandidates = ranked.filter((candidate) => {
+        if (candidate.baseUrl === existing.baseUrl) return false;
+        const candidateStandalone = TrainerCapture.isStandaloneCandidate(candidate);
+        const candidateVersionOk =
+          !expectedVersion ||
+          TrainerCapture.compareSidecarVersion(candidate.sidecarVersion, expectedVersion).compatible;
+        if (currentCandidateStandalone && !candidateStandalone) {
+          return true;
+        }
+        if (!currentCandidateVersionOk && candidateVersionOk && (!candidateStandalone || currentCandidateStandalone)) {
+          return true;
+        }
+        return false;
+      });
+      const rankedUrlsSet = new Set(ranked.map((candidate) => candidate.baseUrl));
+      const unrankedManagedUrls =
+        currentCandidateStandalone || !currentCandidateVersionOk
+          ? discoveredUrls.filter(
+              (url) =>
+                url !== existing.baseUrl &&
+                TrainerCapture.isVsCodeManagedBaseUrl(url) &&
+                !rankedUrlsSet.has(url)
+            )
+          : [];
+      const upgradeUrls = [
+        ...upgradeCandidates.map((candidate) => candidate.baseUrl),
+        ...unrankedManagedUrls
+      ].filter((url, index, all) => all.indexOf(url) === index);
       // A stopped sidecar has no live focus record. Keep its known workspace
-      // until it returns or another workspace gets newer explicit host focus.
-      const replacements = ranked.filter((candidate) =>
-        (candidate.workspaceId === existing.workspaceId && candidate.baseUrl !== existing.baseUrl) ||
-        (candidate.workspaceId !== existing.workspaceId && candidate.focusAt > lastFocus));
-      if (!existingReachable || !current) {
-        candidateUrls = replacements.map((candidate) => candidate.baseUrl);
+      // until it returns or another VS Code workspace gets newer host focus.
+      const replacements = ranked.filter((candidate) => {
+        if (candidate.workspaceId === existing.workspaceId && candidate.baseUrl !== existing.baseUrl) {
+          return true;
+        }
+        if (candidate.workspaceId === existing.workspaceId) {
+          return false;
+        }
+        if (!currentCandidateStandalone && TrainerCapture.isStandaloneCandidate(candidate)) {
+          return false;
+        }
+        return candidate.focusAt > lastFocus;
+      });
+      if (upgradeUrls.length > 0) {
+        candidateUrls = upgradeUrls;
+        attemptingVsCodeUpgrade = currentCandidateStandalone;
+      } else if (!existingReachable || !current) {
+        const replacementUrls = replacements.map((candidate) => candidate.baseUrl);
+        if (replacementUrls.length > 0) {
+          candidateUrls = replacementUrls;
+        } else if (!existingReachable) {
+          // Live VS Code closed: fall back cleanly to any remaining reachable sidecar (including standalone).
+          candidateUrls = ranked
+            .filter((candidate) => candidate.baseUrl !== existing.baseUrl)
+            .map((candidate) => candidate.baseUrl);
+        } else {
+          candidateUrls = [];
+        }
       } else if (replacements.length && replacements[0].focusAt > lastFocus) {
         candidateUrls = [replacements[0].baseUrl];
       } else {
@@ -1191,34 +1368,69 @@ async function ensureAutoPair(options) {
         }
         return { ok: true, auth: existing };
       }
-    } else if (ranked.length) {
-      // A remembered base URL that the candidate probe refused (it answers
-      // 403 until this extension is paired) is still the window this browser
-      // last used: try it before the ranked strangers.
-      const rankedUrls = ranked.map((candidate) => candidate.baseUrl);
-      candidateUrls = [
-        ...(existing.baseUrl && !rankedUrls.includes(existing.baseUrl)
+    } else if (ranked.length || discoveredUrls.length) {
+      const rankedVsCodeUrls = ranked
+        .filter((candidate) => !TrainerCapture.isStandaloneCandidate(candidate))
+        .map((candidate) => candidate.baseUrl);
+      const rankedStandaloneUrls = ranked
+        .filter((candidate) => TrainerCapture.isStandaloneCandidate(candidate))
+        .map((candidate) => candidate.baseUrl);
+      const rankedSet = new Set([...rankedVsCodeUrls, ...rankedStandaloneUrls]);
+      const unrankedManagedUrls = discoveredUrls.filter(
+        (url) => TrainerCapture.isVsCodeManagedBaseUrl(url) && !rankedSet.has(url)
+      );
+      const rememberedManaged =
+        existing.baseUrl &&
+        TrainerCapture.isVsCodeManagedBaseUrl(existing.baseUrl) &&
+        !rankedVsCodeUrls.includes(existing.baseUrl) &&
+        !unrankedManagedUrls.includes(existing.baseUrl)
           ? [existing.baseUrl]
-          : []),
-        ...rankedUrls,
+          : [];
+      const remainingUrls = discoveredUrls.filter(
+        (url) => !rankedSet.has(url) && !unrankedManagedUrls.includes(url) && !rememberedManaged.includes(url)
+      );
+      candidateUrls = [
+        ...rememberedManaged,
+        ...rankedVsCodeUrls,
+        ...unrankedManagedUrls,
+        ...rankedStandaloneUrls,
+        ...remainingUrls
       ];
     }
     let pairingNeededUrl = '';
     for (const baseUrl of candidateUrls) {
+      // Do not silently fall back onto a standalone daemon when a live VS Code
+      // sidecar already answered and asked for one-time pairing.
+      if (
+        pairingNeededUrl &&
+        TrainerCapture.isVsCodeManagedBaseUrl(pairingNeededUrl) &&
+        !TrainerCapture.isVsCodeManagedBaseUrl(baseUrl)
+      ) {
+        break;
+      }
       const paired = await TrainerCapture.autoPairSidecar(baseUrl);
       if (paired.ok) {
+        const matchedCandidate = ranked.find(
+          (candidate) => candidate.baseUrl === baseUrl && candidate.workspaceId === paired.workspaceId
+        );
         const saved = await TrainerCapture.saveAuth(
           paired.baseUrl,
           paired.credential,
           paired.workspaceId,
-          ranked.find((candidate) => candidate.baseUrl === baseUrl && candidate.workspaceId === paired.workspaceId)?.focusAt || 0
+          matchedCandidate?.focusAt || 0
         );
         await TrainerCapture.saveWorkspaceName(paired.workspaceName);
-        await TrainerCapture.saveStatusCache(null);
+        await persistPairedSidecarStatus(
+          paired,
+          paired.workspaceId,
+          paired.workspaceName,
+          matchedCandidate?.runtimeMode || ''
+        );
         await chrome.storage.local.set({
           [TrainerCapture.STORAGE_KEYS.autoPairDisabled]: false
         });
         await recordConnection('ok');
+        await rememberPairingNeededUrl('');
         pairingNeededUrl = '';
         return {
           ok: true,
@@ -1244,6 +1456,30 @@ async function ensureAutoPair(options) {
       }
       await recordConnection('offline');
       return { ok: false, message: dict().autoPairFailed, pinnedMissing: true };
+    }
+    if (pairingNeededUrl && TrainerCapture.isVsCodeManagedBaseUrl(pairingNeededUrl)) {
+      const seededVsCode = await redeemBootstrapSeed([pairingNeededUrl, ...candidateUrls]);
+      if (seededVsCode && seededVsCode.ok) {
+        return seededVsCode;
+      }
+      await rememberPairingNeededUrl(pairingNeededUrl);
+      if (existing.credential && existing.baseUrl) {
+        return {
+          ok: true,
+          auth: existing,
+          needsPairing: true,
+          preferVsCodeUpgrade: attemptingVsCodeUpgrade || currentIsStandalone,
+          pairingBaseUrl: pairingNeededUrl,
+          message: dict().pairCodeHint
+        };
+      }
+      await recordConnection('offline');
+      return {
+        ok: false,
+        needsPairing: true,
+        pairingBaseUrl: pairingNeededUrl,
+        message: dict().pairCodeHint
+      };
     }
     if (existing.credential && existing.baseUrl) {
       return { ok: true, auth: existing };
@@ -1291,35 +1527,34 @@ async function pairWithCode(rawCode) {
   if (!secret) {
     return { ok: false, reason: 'invalid_code', message: dict().pairInvalidCode };
   }
-  const auth = await TrainerCapture.loadAuth();
+  const [auth, home, askedForTheCode] = await Promise.all([
+    TrainerCapture.loadAuth(),
+    TrainerCapture.readBrowserHome(),
+    loadPairingNeededUrl()
+  ]);
   // A service worker is torn down whenever it goes idle, so the sidecar that
-  // asked for the code is read back from storage. Without it the code went to
-  // whichever loopback listener answered the probe first — on a shared machine
-  // that can be an impostor that redeems the real code at the real sidecar.
-  const home = await TrainerCapture.readBrowserHome();
-  if (home) {
-    const paired = await TrainerCapture.pairSidecar(home.baseUrl, secret);
-    if (!paired.ok || paired.workspaceId !== home.workspaceId) return { ok: false, reason: 'rejected', message: dict().pairCodeRejected };
-    const saved = await TrainerCapture.saveAuth(home.baseUrl, paired.credential, home.workspaceId);
-    await TrainerCapture.saveWorkspaceName(home.workspaceName);
-    await chrome.storage.local.set({ [TrainerCapture.STORAGE_KEYS.autoPairDisabled]: false });
-    await recordConnection('ok');
-    resetAutoPairCache();
-    return { ok: true, auth: saved };
-  }
-  const askedForTheCode = await loadPairingNeededUrl();
+  // asked for the code is read back from storage. Prefer live VS Code ports
+  // ahead of a cached standalone fallback so a VS Code pairing code always
+  // reaches VS Code even when `browser-home.json` is installed on disk.
   const discovered = await TrainerCapture.discoverSidecar({
-    storedBaseUrl: askedForTheCode || auth.baseUrl
+    storedBaseUrl: askedForTheCode || auth.baseUrl,
+    fallbackBaseUrl: home ? home.baseUrl : ''
   });
-  // The sidecar that asked for the code comes first: a code is registered
-  // with one Trainer window, and another window answers "unknown code".
+  const discoveredUrls = Array.isArray(discovered.baseUrls) ? discovered.baseUrls : [];
+  const managedUrls = discoveredUrls.filter((url) => TrainerCapture.isVsCodeManagedBaseUrl(url));
+  const fallbackUrls = discoveredUrls.filter((url) => !TrainerCapture.isVsCodeManagedBaseUrl(url));
   const candidateUrls = [
-    ...new Set([
-      askedForTheCode,
-      auth.baseUrl,
-      ...(Array.isArray(discovered.baseUrls) ? discovered.baseUrls : []),
-      discovered.baseUrl
-    ].filter(Boolean))
+    ...new Set(
+      [
+        askedForTheCode,
+        auth.baseUrl && TrainerCapture.isVsCodeManagedBaseUrl(auth.baseUrl) ? auth.baseUrl : '',
+        ...managedUrls,
+        auth.baseUrl,
+        home ? home.baseUrl : '',
+        ...fallbackUrls,
+        discovered.baseUrl
+      ].filter(Boolean)
+    )
   ];
   for (const baseUrl of candidateUrls) {
     const paired = await TrainerCapture.pairSidecar(baseUrl, secret);
@@ -1333,7 +1568,7 @@ async function pairWithCode(rawCode) {
       if (paired.workspaceName) {
         await TrainerCapture.saveWorkspaceName(paired.workspaceName);
       }
-      await TrainerCapture.saveStatusCache(null);
+      await persistPairedSidecarStatus(paired, paired.workspaceId, paired.workspaceName, '');
       await chrome.storage.local.set({
         [TrainerCapture.STORAGE_KEYS.autoPairDisabled]: false
       });
@@ -1353,10 +1588,11 @@ async function pairWithCode(rawCode) {
 
 async function buildState() {
   let auth = await TrainerCapture.loadAuth();
+  const initialCached = await TrainerCapture.loadStatusCache();
   let auto = null;
-  if (!auth.credential || !auth.baseUrl) {
+  if (!auth.credential || !auth.baseUrl || isStandaloneAuth(auth, initialCached)) {
     auto = await ensureAutoPair();
-    if (auto.ok) {
+    if (auto.ok && auto.auth) {
       auth = auto.auth;
     }
   }
@@ -1384,7 +1620,14 @@ async function buildState() {
   const paired = Boolean(auth.credential && auth.baseUrl);
   // Trainer is running but has not authorised this extension yet: the popup
   // offers the one-time pairing code instead of a bare "not running".
-  const needsPairing = Boolean(auto && auto.needsPairing && !paired);
+  const needsPairing = Boolean(
+    auto && auto.needsPairing && (!paired || auto.preferVsCodeUpgrade)
+  );
+  const runtimeMode = effectiveRuntimeMode(auth, cached);
+  const versionCheck = paired && hasObservedStatus(cached) ? versionComparisonForStatus(cached) : null;
+  const versionMismatch = Boolean(versionCheck && !versionCheck.compatible);
+  const effectiveNotice =
+    notice || (versionMismatch ? TrainerCapture.formatVersionMismatchNotice(versionCheck, dict()) : '');
   const unscopedCount =
     queue.filter((entry) => !entry.workspaceId).length +
     drafts.filter((entry) => !entry.workspaceId).length;
@@ -1402,6 +1645,11 @@ async function buildState() {
     connected: paired && connection === 'ok',
     offline: !paired || connection === 'offline',
     baseUrl: auth.baseUrl,
+    runtimeMode,
+    sidecarVersion: (cached && cached.sidecarVersion) || '',
+    extensionVersion: TrainerCapture.extensionVersion(),
+    versionMismatch,
+    versionStatus: versionCheck ? versionCheck.state : 'unknown',
     workspaceName:
       auth.workspaceName ||
       (cached && cached.workspaceName) ||
@@ -1418,7 +1666,7 @@ async function buildState() {
     queue: queue.slice(),
     drafts: drafts.slice(),
     history: history.slice(0, TrainerCapture.LIMITS.historyDisplay),
-    notice
+    notice: effectiveNotice
   };
 }
 
@@ -1429,7 +1677,11 @@ async function buildState() {
  * turns a real "Trainer is offline" case into "credential invalid".
  */
 async function findPairedBaseUrl(auth) {
-  const rediscovered = await TrainerCapture.discoverSidecar({ storedBaseUrl: auth.baseUrl });
+  const home = await TrainerCapture.readBrowserHome();
+  const rediscovered = await TrainerCapture.discoverSidecar({
+    storedBaseUrl: auth.baseUrl,
+    fallbackBaseUrl: home ? home.baseUrl : ''
+  });
   const candidates = Array.isArray(rediscovered.baseUrls) && rediscovered.baseUrls.length
     ? rediscovered.baseUrls
     : (rediscovered.baseUrl ? [rediscovered.baseUrl] : []);
@@ -1470,9 +1722,17 @@ async function fetchStatusWithRecovery(auth) {
 
 async function refreshState() {
   let auth = await TrainerCapture.loadAuth();
-  if (!auth.credential || !auth.baseUrl) {
-    const auto = await ensureAutoPair();
-    if (auto.ok) {
+  const cached = await TrainerCapture.loadStatusCache();
+  let triedUpgrade = false;
+  const needsUpgradeCheck =
+    !auth.credential ||
+    !auth.baseUrl ||
+    isStandaloneAuth(auth, cached) ||
+    (hasObservedStatus(cached) && !versionComparisonForStatus(cached).compatible);
+  if (needsUpgradeCheck) {
+    triedUpgrade = true;
+    const auto = await ensureAutoPair({ force: Boolean(auth.credential && auth.baseUrl) });
+    if (auto.ok && auto.auth) {
       auth = auto.auth;
     }
   }
@@ -1481,18 +1741,45 @@ async function refreshState() {
     await updateBadge();
     return buildState();
   }
-  const result = await fetchStatusWithRecovery(auth);
+  let result = await fetchStatusWithRecovery(auth);
   if (result.ok) {
-    await TrainerCapture.saveStatusCache(result.status);
+    const liveStatus = TrainerCapture.normalizeStatusPayload({
+      ...result.status,
+      runtimeMode: effectiveRuntimeMode(auth, result.status)
+    });
+    const liveVersionCheck = versionComparisonForStatus(liveStatus);
+    if (!triedUpgrade && (isStandaloneAuth(auth, liveStatus) || !liveVersionCheck.compatible)) {
+      triedUpgrade = true;
+      const upgraded = await ensureAutoPair({ force: true });
+      if (upgraded.ok && upgraded.auth && upgraded.auth.baseUrl !== auth.baseUrl) {
+        auth = upgraded.auth;
+        const switched = await fetchStatusWithRecovery(auth);
+        if (switched.ok) {
+          result = switched;
+        }
+      }
+    }
+  }
+  if (result.ok) {
+    const finalStatus = TrainerCapture.normalizeStatusPayload({
+      ...result.status,
+      runtimeMode: effectiveRuntimeMode(auth, result.status)
+    });
+    await TrainerCapture.saveStatusCache(finalStatus);
     // Keep the pinned identity in sync with the instance that actually
     // accepted the credential (T-0008): a re-pair or migration updates it.
-    const authoritativeWorkspaceId = String(
-      (result.status && result.status.workspaceId) || ''
-    ).trim();
+    const authoritativeWorkspaceId = String(finalStatus.workspaceId || '').trim();
     if (authoritativeWorkspaceId && authoritativeWorkspaceId !== auth.workspaceId) {
       await TrainerCapture.saveAuth(auth.baseUrl, auth.credential, authoritativeWorkspaceId);
     }
-    await TrainerCapture.clearNotice();
+    const finalVersionCheck = versionComparisonForStatus(finalStatus);
+    if (!finalVersionCheck.compatible) {
+      await TrainerCapture.saveNotice(
+        TrainerCapture.formatVersionMismatchNotice(finalVersionCheck, dict())
+      );
+    } else {
+      await TrainerCapture.clearNotice();
+    }
     await recordConnection('ok');
   } else if (result.unauthorized) {
     // Trainer answered, the credential did not: running, just not usable.
@@ -2116,7 +2403,7 @@ async function extractTabSelectionOnDemand(tabId, expectedUrl) {
 const MESSAGE_HANDLERS = {
   'trainer:state': async () => buildState(),
   'trainer:browser-home': async () => {
-    const home = await TrainerCapture.readBrowserHome();
+    const home = await resolveEffectiveBrowserHome();
     return home ? { workspaceId: home.workspaceId, workspaceName: home.workspaceName, baseUrl: home.baseUrl } : {};
   },
   'trainer:auto-pair': async (message) => {
@@ -2197,7 +2484,7 @@ const MESSAGE_HANDLERS = {
   // window). Locking to another project drops that pairing at once, so
   // nothing is sent to the project the learner just left.
   'trainer:pin-project': async (message) => {
-    if (await TrainerCapture.readBrowserHome()) return { ok: false };
+    if (await resolveEffectiveBrowserHome()) return { ok: false };
     const workspaceId = String((message && message.workspaceId) || '').trim();
     const existing = await TrainerCapture.loadAuth();
     if (workspaceId && existing.workspaceId !== workspaceId) {
@@ -2222,7 +2509,7 @@ const MESSAGE_HANDLERS = {
   // Follow the VS Code window that was focused last (the default while no
   // project is locked). The panel asks for this when it opens.
   'trainer:follow-focus': async () => {
-    if (await TrainerCapture.readBrowserHome()) return { ok: true, changed: false };
+    if (await resolveEffectiveBrowserHome()) return { ok: true, changed: false };
     if (await loadPinnedWorkspaceId()) {
       return { ok: true, changed: false, pinned: true };
     }
@@ -2231,7 +2518,10 @@ const MESSAGE_HANDLERS = {
     const after = await TrainerCapture.loadAuth();
     return {
       ok: result.ok,
-      changed: Boolean(after.workspaceId && after.workspaceId !== before.workspaceId)
+      changed: Boolean(
+        (after.workspaceId && after.workspaceId !== before.workspaceId) ||
+          (after.baseUrl && after.baseUrl !== before.baseUrl)
+      )
     };
   },
   'trainer:extract-tab-context': async (message) => {

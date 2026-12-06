@@ -196,9 +196,79 @@ class DefaultHypothesisHook:
         )
 
 
+_STATIC_CHECK_NAMES = frozenset(
+    {
+        "ruff",
+        "pyright",
+        "tsc",
+        "node-check",
+        "go-vet",
+        "cargo-check",
+        "rustc",
+        "c-syntax",
+        "cpp-syntax",
+    }
+)
+_DYNAMIC_CHECK_NAMES = frozenset(
+    {
+        "pytest",
+        "hypothesis",
+        "python-script",
+        "node-test",
+        "go-test",
+        "cargo-test",
+    }
+)
+_EXECUTION_VERIFIED_CHECK_NAMES = frozenset(
+    {
+        *_DYNAMIC_CHECK_NAMES,
+        "tsc",
+        "node-check",
+        "go-vet",
+        "cargo-check",
+        "rustc",
+        "c-syntax",
+        "cpp-syntax",
+    }
+)
+_NON_PYTHON_SUFFIXES = frozenset(
+    {
+        ".ts",
+        ".tsx",
+        ".mts",
+        ".cts",
+        ".js",
+        ".jsx",
+        ".mjs",
+        ".cjs",
+        ".go",
+        ".rs",
+        ".c",
+        ".h",
+        ".cpp",
+        ".cc",
+        ".cxx",
+        ".hpp",
+        ".hh",
+        ".hxx",
+    }
+)
+
+
 class DefaultSemanticReviewer:
     def review(self, spec: TaskSpec, code: str, checks: list[CheckResult]) -> SemanticReview:
-        if not spec.requirements:
+        raw_requirements = getattr(spec, "requirements", None)
+        requirements: list[RequirementItem]
+        if raw_requirements is None:
+            raw_criteria = getattr(spec, "acceptance_criteria", None) or []
+            requirements = [
+                RequirementItem(category="constraint", text=str(item))
+                for item in raw_criteria
+                if str(item).strip()
+            ]
+        else:
+            requirements = list(raw_requirements)
+        if not requirements:
             return SemanticReview(
                 status=CheckStatus.SKIPPED,
                 summary="No task requirements were supplied; only the executable checks were evaluated.",
@@ -206,7 +276,7 @@ class DefaultSemanticReviewer:
         missing: list[str] = []
         recommendations: list[str] = []
         code_lower = code.lower()
-        for requirement in spec.requirements:
+        for requirement in requirements:
             signal = self._keyword_signal(requirement)
             if signal and signal not in code_lower:
                 missing.append(requirement.text)
@@ -215,22 +285,37 @@ class DefaultSemanticReviewer:
             for check in checks
             if check.status in {CheckStatus.FAILED, CheckStatus.ERROR}
         ]
+        passed_executable_tests = any(
+            check.name in _DYNAMIC_CHECK_NAMES and check.status == CheckStatus.PASSED
+            for check in checks
+        )
         if failed_tools:
             recommendations.append(f"Resolve failing checks first: {', '.join(failed_tools)}.")
         if missing:
             recommendations.append(
                 "Implement the requirement gaps before asking for the full answer."
             )
-        status = CheckStatus.PASSED if not missing and not failed_tools else CheckStatus.FAILED
-        summary = (
-            "Implementation satisfies the available signals."
-            if status is CheckStatus.PASSED
-            else "Implementation still misses requirement signals."
-        )
+        if not failed_tools and passed_executable_tests and code.strip():
+            # Deterministic executable tests all passed with zero tool errors:
+            # keep heuristic keyword signals as coaching recommendations rather
+            # than overriding passing tests into a false FAILED status.
+            status = CheckStatus.PASSED
+            summary = (
+                "Executable checks passed; review any remaining coaching hints."
+                if missing
+                else "Implementation satisfies the available signals."
+            )
+        else:
+            status = CheckStatus.PASSED if not missing and not failed_tools else CheckStatus.FAILED
+            summary = (
+                "Implementation satisfies the available signals."
+                if status is CheckStatus.PASSED
+                else "Implementation still misses requirement signals."
+            )
         return SemanticReview(
             status=status,
             summary=summary,
-            missing_requirements=missing,
+            missing_requirements=missing if status is CheckStatus.FAILED else [],
             recommendations=recommendations,
         )
 
@@ -497,7 +582,9 @@ class EvaluationPipeline:
             checks.extend(
                 self._runner.run(command) for command in planned if command.name == "python-script"
             )
-            checks.append(self._hypothesis_hook.run(request))
+            target_suffix = Path(request.target_path).suffix.lower() if request.target_path else ".py"
+            if target_suffix not in _NON_PYTHON_SUFFIXES:
+                checks.append(self._hypothesis_hook.run(request))
             semantic_review = self._semantic_reviewer.review(request.spec, code, checks)
             overall_status = self._overall_status(checks, semantic_review)
             return LaneEvaluationReport(
@@ -581,7 +668,7 @@ class EvaluatorService:
             learner_deliverables=request.learner_deliverables,
             expected_symbols=request.expected_symbols,
             execution_passed=report.overall_status == CheckStatus.PASSED and any(
-                check.name in {"pytest", "hypothesis", "python-script"} and check.status == CheckStatus.PASSED
+                check.name in _EXECUTION_VERIFIED_CHECK_NAMES and check.status == CheckStatus.PASSED
                 for check in report.checks
             ),
             script_stdout=next((
@@ -647,7 +734,7 @@ class EvaluatorService:
             learner_deliverables=request.learner_deliverables,
             expected_symbols=request.expected_symbols,
             execution_passed=report.overall_status == CheckStatus.PASSED and any(
-                check.name in {"pytest", "hypothesis", "python-script"} and check.status == CheckStatus.PASSED
+                check.name in _EXECUTION_VERIFIED_CHECK_NAMES and check.status == CheckStatus.PASSED
                 for check in report.checks
             ),
             script_stdout=next((
@@ -692,7 +779,7 @@ class EvaluatorService:
         static_checks = [
             self._to_api_check(check)
             for check in report.checks
-            if check.name in {"ruff", "pyright"}
+            if check.name in _STATIC_CHECK_NAMES
         ]
         if diagnostics:
             static_checks.append(
@@ -706,7 +793,7 @@ class EvaluatorService:
         dynamic_checks = [
             self._to_api_check(check)
             for check in report.checks
-            if check.name in {"pytest", "hypothesis", "python-script"}
+            if check.name in _DYNAMIC_CHECK_NAMES
         ]
         semantic_detail_lines = [
             *(context_notes or []),
@@ -721,7 +808,7 @@ class EvaluatorService:
             if check.status in {CheckStatus.FAILED, CheckStatus.ERROR}
         ]
         has_dynamic_verification = any(
-            check.name in {"pytest", "hypothesis", "python-script"} and check.status == CheckStatus.PASSED
+            check.name in _EXECUTION_VERIFIED_CHECK_NAMES and check.status == CheckStatus.PASSED
             for check in report.checks
         )
         verification_required = requires_dynamic_verification and not has_dynamic_verification

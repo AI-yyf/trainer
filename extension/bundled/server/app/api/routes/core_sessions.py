@@ -149,6 +149,10 @@ def _maybe_seed_learning_project_prompt(
     workspace_path: object,
     response_language: str | None,
 ) -> ChatMessage | None:
+    # Never greet a brand-new user with "Reply use this folder" while no model
+    # provider is configured and the chat composer is locked.
+    if runtime.provider_config is None and runtime.workspace_provider_service(workspace_id) is None:
+        return None
     if not workspace_learning_project_prompt_needed(runtime, workspace_id):
         return None
     runtime.memory_service.update_workspace_state(

@@ -73,6 +73,17 @@ from ..runtime import TrainerRuntime
 logger = logging.getLogger(__name__)
 
 
+def sidecar_runtime_metadata(app: Any) -> dict[str, str]:
+    """Return sidecar version and host runtime mode ('vscode' vs 'standalone')."""
+    version = str(getattr(app, "version", "") or "").strip()
+    standalone_state = getattr(getattr(app, "state", None), "standalone", None)
+    runtime_mode = "standalone" if isinstance(standalone_state, dict) else "vscode"
+    return {
+        "sidecar_version": version,
+        "runtime_mode": runtime_mode,
+    }
+
+
 def _browser_bridge(runtime: TrainerRuntime) -> BrowserBridgeService:
     service = getattr(runtime, "browser_bridge", None)
     if not isinstance(service, BrowserBridgeService):
@@ -450,7 +461,10 @@ def build_browser_router(runtime: TrainerRuntime, deps: object = None) -> APIRou
             ) from exc
         _cleanup_bootstrap_pair_file(raw_code)
         # The raw token is returned exactly once (only its hash is persisted).
-        return credential.as_payload(credential=token)
+        return {
+            **credential.as_payload(credential=token),
+            **sidecar_runtime_metadata(request.app),
+        }
 
     @router.delete("/browser/pair")
     def revoke_pairing(request: Request) -> dict[str, object]:
@@ -588,7 +602,10 @@ def build_browser_router(runtime: TrainerRuntime, deps: object = None) -> APIRou
                 status_code=exc.status_code,
                 detail={"code": exc.code, "message": exc.detail},
             ) from exc
-        return credential.as_payload(credential=token)
+        return {
+            **credential.as_payload(credential=token),
+            **sidecar_runtime_metadata(request.app),
+        }
 
     @router.post("/browser/host-focus")
     def host_focus(body: HostFocusRequest) -> dict[str, object]:
@@ -624,18 +641,21 @@ def build_browser_router(runtime: TrainerRuntime, deps: object = None) -> APIRou
         bridge = _browser_bridge(runtime)
         _require_auto_pair_caller(request, bridge)
         target_ws, has_session = _resolve_auto_pair_target(bridge, workspace_id)
+        metadata = sidecar_runtime_metadata(request.app)
         if not target_ws:
             return {
                 "workspace_id": "",
                 "workspace_name": "",
                 "has_session": False,
                 "last_host_focus_at": "",
+                **metadata,
             }
         return {
             "workspace_id": target_ws,
             "workspace_name": _workspace_display_name(runtime, target_ws, ""),
             "has_session": has_session,
             "last_host_focus_at": _host_focus_at(bridge, target_ws),
+            **metadata,
         }
 
     def download_target(workspace_id: str) -> str:
@@ -678,6 +698,7 @@ def build_browser_router(runtime: TrainerRuntime, deps: object = None) -> APIRou
             "focus_options": _focus_options(runtime, workspace_id),
             "library_count": library_count,
             "download_target": download_target(workspace_id),
+            **sidecar_runtime_metadata(request.app),
         }
 
     @router.post("/browser/coach-draft")

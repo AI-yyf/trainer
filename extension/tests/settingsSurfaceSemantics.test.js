@@ -55,6 +55,13 @@ const CONNECTION_NODES_FILE = path.join(
   'settings',
   'useCoachSettingsConnectionNodes.tsx',
 );
+const PROVIDER_DIRECTORY_FILE = path.join(
+  webviewRoot,
+  'src',
+  'components',
+  'settings',
+  'ProviderTemplateDirectory.tsx',
+);
 
 function world(t, options) {
   const created = createDomWorld(options);
@@ -287,7 +294,7 @@ test('every container that names itself has a role that can hold the name', () =
  * ------------------------------------------------------------------ */
 
 test('the template directory reports its templates as items of a list', () => {
-  const sourceFile = parseTsx(CONNECTION_NODES_FILE);
+  const sourceFile = parseTsx(PROVIDER_DIRECTORY_FILE);
   const elements = jsxElements(sourceFile);
 
   const directory = elements.find((element) => {
@@ -323,7 +330,7 @@ test('the template directory reports its templates as items of a list', () => {
  * ------------------------------------------------------------------ */
 
 test('the count of templates in a group heading is read out', () => {
-  const sourceFile = parseTsx(CONNECTION_NODES_FILE);
+  const sourceFile = parseTsx(PROVIDER_DIRECTORY_FILE);
   const elements = jsxElements(sourceFile);
 
   const heading = elements.find((element) => {
@@ -680,4 +687,275 @@ test('the telemetry status is asked for once, not on every re-render', (t) => {
     1,
     'an unrelated re-render does not ask for the status again',
   );
+});
+
+/* ------------------------------------------------------------------ *
+ * S14 — Preferences headings, browser wizard disclosure, answer style,
+ *       zh-CN placeholder, and jargon-free Resources submit aria-label
+ * ------------------------------------------------------------------ */
+
+function minimalPreferencesController(language = 'zh-CN') {
+  return {
+    language,
+    nextReviewDue: undefined,
+    onResetDefaults: () => {},
+    backendConnectionState: 'connected',
+    telemetryOptIn: false,
+    themePreference: 'system',
+    learningSurfaceAlignment: 'left',
+    onThemePreferenceChange: () => {},
+    onLearningSurfaceAlignmentChange: () => {},
+    onLanguageChange: () => {},
+    onCoachDefaultsChange: () => {},
+    onTelemetryOptInChange: () => {},
+    onTelemetryStatusRefresh: () => {},
+    onRefreshMemory: () => {},
+    copy: {
+      language: '语言',
+      theme: '主题',
+      system: '跟随系统',
+      light: '浅色',
+      dark: '深色',
+      memoryScope: '记忆范围',
+      memoryScopeProject: '当前项目',
+      memoryScopePersonal: '个人通用',
+      memoryScopeSession: '仅本次会话',
+      workingSet: '工作集范围',
+      workingSetFocused: '只跟当前任务',
+      workingSetBalanced: '兼顾邻近文件',
+      workingSetBroad: '允许更宽引用',
+      memoryStrategy: '记忆策略',
+      rememberDecisions: '架构决策',
+      rememberPatterns: '常用模式',
+      rememberResources: '参考资料',
+      on: '开启',
+      off: '关闭',
+      reviewStrategy: '复习策略',
+      reviewRhythmPace: '提醒强度',
+      reviewRhythmReminder: '提醒策略',
+      systemActions: '整理当前状态',
+      refreshMemory: '刷新当前记忆',
+      resetDefaults: '恢复推荐默认',
+      runtimeSection: '当前教练运行',
+      coachState: '教练判断',
+      nextReview: '下次提醒',
+      workspaceAdvanced: '高级',
+    },
+    settingsGlobalCopy: {
+      settingsPreferences: '偏好',
+      settingsAppearance: '外观',
+      settingsMemoryPrivacy: '记忆与隐私',
+      settingsAdvancedContext: '高级上下文',
+    },
+    browserCaptureCopy: {
+      title: '浏览器侧边栏与网站登录态',
+    },
+    browserCookieStatus: null,
+    surfaceAlignmentCopy: { label: '内容位置', left: '靠左', right: '靠右' },
+    memoryScope: 'personal',
+    workingSetMode: 'balanced',
+    reviewCadence: 'steady',
+    reviewReminderMode: 'due',
+    workspaceMemoryToggles: { decisions: true, patterns: true, resources: true },
+    localizedCoachStateText: '',
+    memoryScopeRuntimeSummary: '',
+    reviewCadenceItems: [{ label: '标准', value: 'steady' }],
+    reviewReminderItems: [{ label: '到期时', value: 'due' }],
+    updateWorkspaceMemoryToggles: () => {},
+    advancedSummaryText: '个人通用 · 兼顾邻近文件 · 标准 · 到期时',
+    runtimeSummaryText: '',
+    coachStateSummaryText: '',
+    coachSettingsAutosaveNode: null,
+    rememberedRows: [],
+    remembersSummary: '',
+  };
+}
+
+test('Preferences collapses the browser extension wizard by default and keeps focus on the toggle', (t) => {
+  const dom = world(t);
+  const { PreferencesSettingsSection } = loadWebviewModule(
+    'components/settings/sections/TeachingAndPreferencesSection.tsx',
+  );
+
+  dom.mount(
+    h(PreferencesSettingsSection, {
+      controller: minimalPreferencesController('zh-CN'),
+      onInstallBrowserCapture: () => {},
+      onImportBrowserCookies: () => {},
+      onOpenBrowserLoginProfile: () => {},
+    }),
+  );
+
+  const headingAnchor = dom.document.getElementById('settings-section-preferences-title');
+  assert.ok(headingAnchor, 'the Preferences section keeps its aria-labelledby anchor');
+  assert.equal(
+    headingAnchor.hidden,
+    true,
+    'the anchor stays hidden so it does not repeat the detail view heading visually',
+  );
+
+  const toggle = dom.document.querySelector('[data-testid="settings-preferences-browser-wizard-toggle"]');
+  assert.ok(toggle, 'Preferences renders a compact browser wizard disclosure toggle');
+  assert.equal(toggle.getAttribute('aria-expanded'), 'false', 'the browser wizard starts collapsed');
+
+  const controlsId = toggle.getAttribute('aria-controls');
+  assert.ok(controlsId, 'the toggle points to its controlled panel via aria-controls');
+  const panel = dom.document.getElementById(controlsId);
+  assert.ok(panel, 'the controlled wizard panel exists');
+  assert.equal(panel.hidden, true, 'the wizard panel is hidden by default');
+
+  toggle.focus();
+  dom.click(toggle);
+
+  assert.equal(toggle.getAttribute('aria-expanded'), 'true', 'clicking expands the wizard');
+  assert.equal(panel.hidden, false, 'expanding reveals the wizard panel');
+  assert.equal(dom.activeElement(), toggle, 'focus stays on the disclosure toggle');
+  assert.ok(dom.activeElement().isConnected, 'the toggle remains connected in the document');
+
+  dom.click(toggle);
+  assert.equal(toggle.getAttribute('aria-expanded'), 'false', 'clicking again collapses the wizard');
+  assert.equal(panel.hidden, true, 'collapsing hides the wizard panel again');
+});
+
+test('Settings Hub keeps a hidden landmark label instead of duplicating the visible h2 title', () => {
+  const settingsViewFile = path.join(
+    webviewRoot,
+    'src',
+    'components',
+    'settings',
+    'CoachSettingsView.tsx',
+  );
+  const sourceFile = parseTsx(settingsViewFile);
+  const elements = jsxElements(sourceFile);
+  const titleNode = elements.find(
+    (element) => literalValue(attributesOf(element, sourceFile), 'id') === 'coach-settings-view-title',
+  );
+  assert.ok(titleNode, 'CoachSettingsView provides the aria-labelledby target');
+  assert.notEqual(
+    tagNameOf(titleNode, sourceFile),
+    'h2',
+    'the landmark label is not a duplicate h2 beside SettingsIndex',
+  );
+  assert.ok(
+    hasAttribute(attributesOf(titleNode, sourceFile), 'hidden'),
+    'the landmark label stays hidden from visual flow and innerText',
+  );
+});
+
+test('AdvancedSettingsSection renders Advanced context once rather than repeating it as the section header', (t) => {
+  const dom = world(t);
+  const { AdvancedSettingsSection } = loadWebviewModule(
+    'components/settings/sections/AdvancedSettingsSection.tsx',
+  );
+
+  dom.mount(
+    h(AdvancedSettingsSection, {
+      controller: {
+        workspaceId: 'ws-1',
+        workspaceControlStatus: undefined,
+        provider: { profileId: '' },
+        language: 'zh-CN',
+        followCurrentFile: true,
+        contextDetail: 'balanced',
+        onFollowCurrentFileChange: () => {},
+        onContextDetailChange: () => {},
+        copy: {
+          workspaceAdvanced: '高级',
+          followCurrentFile: '实时跟随',
+          contextMode: '上下文强度',
+          on: '开启',
+          off: '关闭',
+          focused: '聚焦',
+          balancedContext: '标准',
+          fullContext: '扩展',
+        },
+        settingsGlobalCopy: {
+          settingsAdvancedContext: '高级上下文',
+        },
+        advancedContextPinned: false,
+        setAdvancedContextPinned: () => {},
+        usageInsightsPinned: false,
+        usageInsights: null,
+        usageInsightsError: null,
+        usageInsightsLoading: false,
+        usageWindowDays: 30,
+        loadUsageInsights: () => {},
+        handleUsageInsightsToggle: () => {},
+        handleUsageWindowChange: () => {},
+        answerStyle: 'balanced',
+        tuneAdvancedContextKnob: (fn) => fn(),
+        contextRows: [],
+        attachedContextSummaryText: '',
+        contextBehaviorSummary: '实时跟随 · 标准',
+      },
+    }),
+  );
+
+  const sectionTitle = dom.document.getElementById('settings-section-advanced-title');
+  assert.ok(sectionTitle, 'the advanced section keeps its header anchor');
+  assert.equal(sectionTitle.textContent.trim(), '高级', 'the section header uses Advanced, not Advanced context');
+
+  const matches = (dom.document.body.textContent ?? '').match(/高级上下文/g) ?? [];
+  assert.equal(matches.length, 1, '高级上下文 renders once on the Preferences page');
+});
+
+test('cold-start context defaults derive the balanced answer style and zh-CN name placeholder is localized', () => {
+  const { ANSWER_STYLE_PRESETS, deriveAnswerStylePreset } = loadWebviewModule(
+    'components/settings/coachSettingsHelpers.ts',
+  );
+
+  const coldStartDefaults = {
+    contextDetail: 'balanced',
+    includeCurrentFile: true,
+    includeSelection: true,
+    includeDiagnostics: true,
+    includeRelatedFiles: true,
+  };
+  assert.deepEqual(ANSWER_STYLE_PRESETS.balanced, coldStartDefaults);
+  assert.equal(deriveAnswerStylePreset(coldStartDefaults), 'balanced');
+  assert.equal(
+    deriveAnswerStylePreset({ ...coldStartDefaults, includeRelatedFiles: false }),
+    'custom',
+  );
+  assert.equal(deriveAnswerStylePreset(ANSWER_STYLE_PRESETS.simple), 'simple');
+  assert.equal(deriveAnswerStylePreset(ANSWER_STYLE_PRESETS.deep), 'deep');
+
+  const { IDENTITY_MEMORY_COPY } = loadWebviewModule('components/settings/identityMemoryCopy.ts');
+  const locales = ['zh-CN', 'en-US', 'es-ES', 'fr-FR', 'de-DE', 'ja-JP', 'ko-KR', 'pt-BR'];
+  for (const locale of locales) {
+    assert.ok(
+      typeof IDENTITY_MEMORY_COPY[locale]?.namePlaceholder === 'string' &&
+        IDENTITY_MEMORY_COPY[locale].namePlaceholder.trim().length > 0,
+      `namePlaceholder must exist for ${locale}`,
+    );
+  }
+  assert.doesNotMatch(
+    IDENTITY_MEMORY_COPY['zh-CN'].namePlaceholder,
+    /Alex/,
+    'zh-CN name placeholder uses natural Chinese instead of an English example name',
+  );
+});
+
+test('Resources submit aria-label removes internal 转卡 jargon across all eight locales', () => {
+  const { APP_UI_TEXT } = loadWebviewModule('lib/i18n/appUiCopy.ts');
+  const key = '发送资料提问或内容调整请求';
+  assert.ok(APP_UI_TEXT[key], 'new Resources submit aria-label exists in APP_UI_TEXT');
+  for (const locale of ['en-US', 'es-ES', 'fr-FR', 'de-DE', 'ja-JP', 'ko-KR', 'pt-BR']) {
+    assert.ok(
+      typeof APP_UI_TEXT[key][locale] === 'string' && APP_UI_TEXT[key][locale].trim().length > 0,
+      `Resources submit aria-label is localized for ${locale}`,
+    );
+  }
+  assert.equal(
+    Object.keys(APP_UI_TEXT).some((entry) => entry.includes('转卡')),
+    false,
+    'APP_UI_TEXT no longer retains internal 转卡 jargon',
+  );
+
+  const rendererSource = fs.readFileSync(
+    path.join(webviewRoot, 'src', 'app', 'useWorkbenchSurfaceRenderers.tsx'),
+    'utf8',
+  );
+  assert.equal(rendererSource.includes('转卡'), false, 'useWorkbenchSurfaceRenderers drops 转卡');
+  assert.ok(rendererSource.includes(key), 'useWorkbenchSurfaceRenderers uses the clean aria-label key');
 });

@@ -380,8 +380,12 @@ def _agent_loop_core_instructions() -> str:
 def _agent_loop_library_instructions() -> str:
     return (
         "\n\n## Library Domain (`<LibraryRoot>`)\n"
-        "- Search (`library_read`) before citing; create or save structured notes via `library_write(action='write' | 'edit' | 'save_lecture_note')`; "
-        "use `web_fetch(action='import_url')` for external URLs, `library_write(action='import_workspace')` to copy project files into `<LibraryRoot>`, and `library_exec` for sandboxed script/skill execution.\n"
+        "- `<LibraryRoot>` is your reversible managed study workspace (`.trash/` protected, auto FTS5 indexed). "
+        "Read materials with `library_read` before citing or editing, and when the learner asks to edit, rewrite, "
+        "reformat, or organize library files or notes, apply the change directly via "
+        "`library_write(action='edit' | 'write' | 'save_lecture_note' | 'organize' | ...)` instead of only proposing text.\n"
+        "- Use `web_fetch(action='import_url')` for external URLs, `library_write(action='import_workspace')` to copy project files into `<LibraryRoot>`, "
+        "and `library_exec` for sandboxed script/skill execution.\n"
         "- Prefer `soft_delete` / `restore` for reversible edits; refer to materials by title or heading without leaking internal IDs or anchors."
     )
 
@@ -587,12 +591,20 @@ def _resource_composer_mode(context: dict[str, Any]) -> str | None:
 
 def _resource_composer_focus(mode: str) -> str:
     return {
-        "locate": "find the most relevant material, name the evidence, and keep the search narrow",
+        "locate": (
+            "use `<LibraryRoot>` as a reversible managed workspace (`.trash/` protected): "
+            "read and cite relevant materials with `library_read`, or edit, rewrite, reformat, "
+            "and organize library content directly with `library_write` instead of only proposing"
+        ),
         "analyze": "compare the retrieved library excerpts and propose the next learning step",
         "download": (
             "clarify the source, trust, and confirmation point before any import is proposed"
         ),
-        "organize": "propose one small, reversible library organization with provenance intact",
+        "organize": (
+            "edit, rewrite, reformat, or organize the learner's managed library content directly "
+            "with `library_write` (`.trash/` protected) instead of only proposing, while keeping "
+            "provenance intact and changes reversible"
+        ),
         "cards": "derive one or two grounded learning-card candidates from the material",
     }[mode]
 
@@ -620,7 +632,7 @@ def _build_resource_composer_boundary(context: dict[str, Any]) -> str:
         (
             "- Composer metadata is advisory. It never authorizes writing the learner's project. "
             "Managed sandbox library tools may still list, edit, and index Trainer sandbox files "
-            "on a Resources turn. Import and organize still require their explicit modes."
+            "directly inside `<LibraryRoot>` (`.trash/` protected) on a Resources turn instead of only proposing."
         ),
         (
             "- Do not claim that a file, library item, plan, or training state changed unless a "
@@ -935,7 +947,7 @@ def active_view_guidance(active_view: str) -> str:
     return {
         "coach": "Treat this as the super-entry: answer directly, keep the next move small, and hand off explicitly when another view should own the work.",
         "plan": "Treat this as the formal plan lane: keep the reply compact and stage-first, covering current stage, why now, the smallest next step, verify method, and evidence gaps. If stale continuity conflicts with the current Plan request, answer the Plan request first and mention the return path instead of dragging the old lane. Do not silently rewrite the formal plan.",
-        "resources": "Treat this as the resource and sandbox lane: prefer one compact locate -> download -> organize -> convert path, name the likely sandbox folder, and keep provenance plus sandbox boundaries explicit. If stale continuity conflicts with the current Resources request, handle the resource task first and mention the return path instead of drifting back into code explanation.",
+        "resources": "Treat this as the managed library workspace (`<LibraryRoot>`, `.trash/` protected): use `library_read` and `library_write` to inspect, edit, rewrite, reformat, or organize materials directly instead of only proposing, while keeping provenance and `<ProjectRoot>` read-only boundaries explicit. If stale continuity conflicts with the current Resources request, handle the resource task first and mention the return path instead of drifting back into code explanation.",
         "training": "Treat this as the training lane: stay inside Learn -> Try -> Verify -> Reflect -> Return, never start with an exam when primer is missing, and prefer one dominant card with why now, problem, deliverable, verify, and return. If the learner asks for a card, give the card even when the scenario is remote, debug, or function guidance; keep the scenario inside the card instead of replacing the card with generic coaching.",
         "settings": "Treat this as the configuration lane: speak plainly about provider, model, runtime, and capability truth.",
     }.get(

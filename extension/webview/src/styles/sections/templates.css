@@ -16,12 +16,44 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  flex: 0 1 auto;
+  flex: 1 1 auto;
   min-height: 28px;
   min-width: 0;
-  max-width: 42%;
   color: var(--fg-1);
   font-size: var(--trainer-font-xs);
+}
+.app-shell-header__identity-slot {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  max-width: 100%;
+}
+.app-shell-header__identity-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+  min-height: 26px;
+  padding: 2px 6px 2px 2px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--fg-1);
+  font: inherit;
+  cursor: pointer;
+  transition: background-color 140ms var(--ease-trainer-spring), color 140ms var(--ease-trainer-spring);
+}
+.app-shell-header__identity-btn:hover {
+  color: var(--fg-0);
+  background: var(--bg-1);
+}
+.app-shell-header__identity-btn.is-back {
+  padding-inline: 4px 8px;
+  color: var(--fg-0);
+}
+.app-shell-header__back-icon {
+  flex: none;
 }
 .app-shell-header__project-pill {
   display: inline-flex;
@@ -50,9 +82,8 @@
 }
 .app-shell-header__utilities { display: inline-flex; align-items: center; gap: 2px; margin-inline-start: auto; flex: none; }
 .side-panel-project { position: relative; min-width: 0; max-width: 100%; }
-@container trainer (max-width: 280px) {
+@container trainer (max-width: 240px) {
   .app-shell-header { flex-wrap: wrap; row-gap: 4px; }
-  .app-shell-header__identity { max-width: 56%; }
 }
 /* Every direct child of the shell is its own layer at the same height, so
    the body would cover a list opening from the header. While the project
@@ -192,7 +223,8 @@
 }
 .app-shell-header__utility:hover { background: var(--bg-1); color: var(--fg-0); }
 .app-shell-header__utility:active:not(:disabled) { background: var(--bg-2); transform: scale(0.94); }
-.app-shell-header__utility[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent); }
+.app-shell-header__utility[aria-pressed="true"],
+.app-shell-header__utility[aria-current="page"] { background: var(--accent-soft); color: var(--accent); }
 .app-shell-header__utility:disabled { opacity: 0.45; cursor: default; background: transparent; color: var(--fg-muted); }
 :where(.app-shell-header button, .template-back):focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
 .template-metadata { overflow-wrap: anywhere; margin: 0; color: var(--fg-muted); font-size: var(--trainer-font-xs); line-height: 1.5; }

@@ -36,7 +36,7 @@ ARCHIVE_SUPPORTED_SUFFIXES = frozenset(ARCHIVE_CONVERTED_SUFFIXES)
 
 TRAINER_SANDBOX_LAYOUT: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("plan", ()),
-    ("cards", ("current", "flash", "practice", "scenario", "review")),
+    ("cards", ("current", "flash", "practice")),
     ("knowledge", ("remote", "debug", "function-guidance", "apis")),
     ("sources", ("inbox", "web", "folders")),
     ("notes", ()),

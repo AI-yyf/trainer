@@ -4,24 +4,13 @@ import type { ComposerLanguage } from "../../../../shared/src/types";
 import { createEmptyTrainerStreamingState, type TrainerOperationMessage } from "../../../../shared/src/protocol";
 import { defaultCapabilitiesForProtocol, normalizeProviderProtocol, providerEndpointIdentity, providerProtocolFamily } from "../../../../shared/src/providerProtocols";
 import { providerTransportIsConfigured } from "../../../../shared/src/providerStatus";
-import { looksLikeCoachSurfaceNoise } from "../../../../shared/src/snapshotMapper";
 import { stripHostLastTestSecrets } from "../../../../shared/src/hostLastTestGovernance";
 import type { RecoveryScope } from "../../../../shared/src/workspaceRecoveryGovernance";
 import type { AffectStateView, BootstrapData, CapabilityFlags, EvaluationReportView, ImplementationGuideView, LearnerStateView, HostMessage, LiveContextView, LearningPlanView, NextStepHintView, PrincipleNoteView, ProviderConfig, ProviderSummary, ProviderConfigView, ProjectAdaptationGuideView, SidecarStatus, TaskSpecView, TeachingDecisionView, TrainerHostState, ToneDecisionView, WorkspaceSnapshot, ProviderTestOutcomeSummary } from "../types";
-import { asString, truncateText } from "./coercion";
+import { truncateText } from "./coercion";
 import { DEFAULT_BOOTSTRAP_COPY_LANGUAGE, defaultBootstrapCopy } from "./defaultBootstrapCopy";
 
-export function coachSurfaceText(value: unknown): string | undefined {
-  const text = asString(value);
-  if (!text) {
-    return undefined;
-  }
-  const normalized = text.trim().replace(/\s+/g, ' ');
-  if (!normalized || looksLikeCoachSurfaceNoise(normalized)) {
-    return undefined;
-  }
-  return normalized;
-}
+export { coachSurfaceText } from "../../../../shared/src/snapshotMapper";
 
 /**
  * Builds the first `BootstrapData` of a session.

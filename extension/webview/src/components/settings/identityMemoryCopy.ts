@@ -67,7 +67,7 @@ export const IDENTITY_MEMORY_COPY: Record<ComposerLanguage, IdentityMemoryLocale
     maturityStats: (m, s, w) => `${m} 条记忆 · ${s} 次对话 · ${w} 个场景`,
     profileHeading: "你的档案与教练方式",
     nameLabel: "怎么称呼你",
-    namePlaceholder: "例如：Alex",
+    namePlaceholder: "例如：小李或你的昵称",
     backgroundLabel: "当前背景与基础",
     backgroundPlaceholder: "例如：有前端工程经验，正在系统学习分布式系统与 Rust",
     goalsLabel: "长期学习目标（每行或逗号分隔）",

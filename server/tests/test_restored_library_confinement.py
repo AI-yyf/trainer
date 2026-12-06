@@ -75,8 +75,6 @@ def test_workspace_root_scaffolds_trainer_layout(tmp_path: Path) -> None:
         root / "cards" / "current",
         root / "cards" / "flash",
         root / "cards" / "practice",
-        root / "cards" / "scenario",
-        root / "cards" / "review",
         root / "knowledge" / "remote",
         root / "knowledge" / "debug",
         root / "knowledge" / "function-guidance",

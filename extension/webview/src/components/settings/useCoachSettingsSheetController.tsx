@@ -729,9 +729,8 @@ function useCoachSettingsCoreState({
       }${probeUsageDetail ? ` · ${probeUsageDetail}` : ""}`
     : undefined;
   const localizedLastTestDetail = lastTestDetail;
-  const localizedCoachStateText =
-    stringifyNode(coachStateSummary) ??
-    (coachStateSummary ? settingsStatusPhrase(language, "available") : undefined);
+  const rawCoachStateText = stringifyNode(coachStateSummary) ?? (coachStateSummary ? settingsStatusPhrase(language, "available") : undefined);
+  const localizedCoachStateText = rawCoachStateText && (language === "en-US" || !/^Current coaching focus:/i.test(rawCoachStateText.trim())) ? rawCoachStateText : undefined;
   const runtimeSummary = compactSummaryValue(
     [longTermMemoryStateLabel, reviewSummary !== copy.off ? reviewSummary : null, coachSignal].filter(
       Boolean,
@@ -2556,7 +2555,7 @@ function useCoachSettingsCoreState({
     onCancelProviderTest,
     onClearProvider,
     onOpenConfig,
-    onResetDefaults,
+    onResetDefaults: onResetDefaults ? () => { setAnswerStyleCustomSelected(false); writeStoredAnswerStyle("balanced"); onResetDefaults(); } : undefined,
     provider,
     backendConnectionState,
     resourceSandbox,

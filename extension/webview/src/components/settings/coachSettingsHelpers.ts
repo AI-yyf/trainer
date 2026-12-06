@@ -164,7 +164,7 @@ export const ANSWER_STYLE_PRESETS: Record<"simple" | "balanced" | "deep", Answer
     includeCurrentFile: true,
     includeSelection: true,
     includeDiagnostics: true,
-    includeRelatedFiles: false,
+    includeRelatedFiles: true,
   },
   deep: {
     contextDetail: "full",

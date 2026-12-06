@@ -112,7 +112,7 @@ const providerRecoveryCopy: Record<ComposerLanguage, ProviderRecoveryLocale> = {
       needs_attention: "需处理",
     },
     stillAvailableDetail: "仍可查看设置、资料和当前计划；新的教练回合会暂停。",
-    draftWhilePaused: "连接恢复前，先把想法记在这里。",
+    draftWhilePaused: "先记下你想学的问题，连接模型后即可发送。",
     connectionStillWorks: "当前连接仍可继续",
   },
   "en-US": {

@@ -1,13 +1,13 @@
 import { createContext, useContext, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
-import { CloseIcon, HistoryIcon, LearningNavIcon, SettingsIcon } from "../components/icons";
+import { ChevronLeftIcon, CloseIcon, HistoryIcon, LearningNavIcon, ResourcesIcon, SettingsIcon } from "../components/icons";
 import { firstEnabledInput, useModalFocus } from "../lib/modalFocus";
 import type { ActiveWorkbenchView, ComposerLanguage } from "../lib/types";
 import { viewLabels } from "../lib/viewLabels";
-import { PRIMARY_DESTINATIONS, primaryDestinationForRoute } from "../lib/composerDock";
+import { primaryDestinationForRoute } from "../lib/composerDock";
 
-const NAV_LABEL: Record<ComposerLanguage, string> = {
-  "zh-CN": "主导航", "en-US": "Primary navigation", "es-ES": "Navegación principal", "fr-FR": "Navigation principale",
-  "de-DE": "Hauptnavigation", "ja-JP": "メインナビゲーション", "ko-KR": "기본 탐색", "pt-BR": "Navegação principal",
+const BACK_TO_CHAT_LABEL: Record<ComposerLanguage, string> = {
+  "zh-CN": "返回对话", "en-US": "Back to Chat", "es-ES": "Volver al chat", "fr-FR": "Retour au chat",
+  "de-DE": "Zurück zum Chat", "ja-JP": "チャットに戻る", "ko-KR": "채팅으로 돌아가기", "pt-BR": "Voltar ao chat",
 };
 
 const LEARNING_LABEL: Record<ComposerLanguage, string> = {
@@ -49,7 +49,7 @@ interface AppShellProps {
   children: ReactNode;
 }
 
-/** Compact 40px single-row header: unified project pill + segmented capsule nav + icon utilities. */
+/** Compact 40px single-row header: Chat-first identity/back + single Resources icon & utility icons. */
 export function AppShell({
   language,
   direction,
@@ -65,6 +65,7 @@ export function AppShell({
   children,
 }: AppShellProps) {
   const selected = primaryDestinationForRoute(activeView);
+  const inSubView = activeView === "resources" || activeView === "settings";
   const trimmedContext = context?.trim();
   const overlayBaseId = useId();
   const overlayPanelIds = useMemo(
@@ -74,35 +75,92 @@ export function AppShell({
     }),
     [overlayBaseId],
   );
+
+  useEffect(() => {
+    if (!inSubView || historyOpen || learningOpen) {
+      return;
+    }
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented) {
+        return;
+      }
+      const target = event.target as HTMLElement | null;
+      if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT" || target.isContentEditable)) {
+        return;
+      }
+      event.preventDefault();
+      onNavigate("coach");
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [historyOpen, inSubView, learningOpen, onNavigate]);
+
   return (
     <div className="trainer-shell" lang={language} dir={direction} data-text-direction={direction} data-template="AppShell">
       <header className="app-shell-header">
         <div className="app-shell-header__identity">
-          {contextControl ?? (trimmedContext ? (
-            <span className="app-shell-header__context" title={trimmedContext}>
-              <span className="app-shell-header__context-dot" aria-hidden="true" />
-              <span className="app-shell-header__context-name">{trimmedContext}</span>
-            </span>
-          ) : null)}
-        </div>
-        <nav className="app-shell-nav" aria-label={NAV_LABEL[language]}>
-          {PRIMARY_DESTINATIONS.map((view) => (
+          {contextControl ? (
+            inSubView ? (
+              <>
+                <button
+                  type="button"
+                  className="app-shell-header__utility app-shell-header__back-icon"
+                  data-testid="trainer-view-nav-coach"
+                  aria-label={viewLabels[language].coach}
+                  title={BACK_TO_CHAT_LABEL[language]}
+                  onClick={() => onNavigate("coach")}
+                >
+                  <ChevronLeftIcon size={14} aria-hidden="true" />
+                </button>
+                {contextControl}
+              </>
+            ) : (
+              <span
+                className="app-shell-header__identity-slot"
+                data-testid="trainer-view-nav-coach"
+                aria-label={viewLabels[language].coach}
+                aria-current="page"
+              >
+                {contextControl}
+              </span>
+            )
+          ) : (
             <button
-              key={view}
               type="button"
-              className="app-shell-nav__item"
-              data-testid={`trainer-view-nav-${view}`}
-              aria-label={viewLabels[language][view]}
-              title={viewLabels[language][view]}
-              aria-pressed={selected === view}
-              aria-current={selected === view ? "page" : undefined}
-              onClick={() => onNavigate(view)}
+              className={`app-shell-header__identity-btn${inSubView ? " is-back" : ""}`}
+              data-testid="trainer-view-nav-coach"
+              aria-label={viewLabels[language].coach}
+              title={inSubView ? BACK_TO_CHAT_LABEL[language] : (trimmedContext || viewLabels[language].coach)}
+              aria-current={selected === "coach" ? "page" : undefined}
+              onClick={() => onNavigate("coach")}
             >
-              <span>{viewLabels[language][view]}</span>
+              {inSubView ? (
+                <>
+                  <ChevronLeftIcon size={14} aria-hidden="true" />
+                  <span className="app-shell-header__context">{BACK_TO_CHAT_LABEL[language]}</span>
+                </>
+              ) : (
+                <>
+                  <span className="app-shell-header__project-dot" aria-hidden="true" />
+                  <span className="app-shell-header__context">{trimmedContext || viewLabels[language].coach}</span>
+                </>
+              )}
             </button>
-          ))}
-        </nav>
+          )}
+        </div>
         <div className="app-shell-header__utilities">
+          <button
+            type="button"
+            className="app-shell-header__utility"
+            data-testid="trainer-view-nav-resources"
+            aria-label={viewLabels[language].resources}
+            title={viewLabels[language].resources}
+            aria-pressed={activeView === "resources"}
+            aria-current={activeView === "resources" ? "page" : undefined}
+            onClick={() => onNavigate(activeView === "resources" ? "coach" : "resources")}
+          >
+            <ResourcesIcon size={16} aria-hidden="true" />
+          </button>
           {onLearning ? (
             <button
               type="button"
@@ -141,7 +199,7 @@ export function AppShell({
             title={viewLabels[language].settings}
             aria-pressed={activeView === "settings"}
             aria-current={activeView === "settings" ? "page" : undefined}
-            onClick={() => onNavigate("settings")}
+            onClick={() => onNavigate(activeView === "settings" ? "coach" : "settings")}
           >
             <SettingsIcon size={16} aria-hidden="true" />
           </button>

@@ -945,7 +945,7 @@ export function useWorkbenchSurfaceRenderers(ctx: WorkbenchCtxAfterK3) {
     sendBlocked
       ? blockedComposerFallback
       : activeView === "resources"
-        ? appUiCopy(layout.composerLanguage, "围绕资料提问或生成讲稿")
+        ? appUiCopy(layout.composerLanguage, "围绕资料提问、调整内容或整理笔记")
         : activeView === "training"
           ? trainingComposerModeTextCopy.genericPlaceholder
           : activeView === "plan"
@@ -953,7 +953,7 @@ export function useWorkbenchSurfaceRenderers(ctx: WorkbenchCtxAfterK3) {
             : blockedComposerFallback;
   const refinedUtilityComposerPlaceholder =
     activeView === "resources"
-      ? appUiCopy(layout.composerLanguage, "围绕资料提问或生成讲稿")
+      ? appUiCopy(layout.composerLanguage, "围绕资料提问、调整内容或整理笔记")
       : activeView === "plan"
         ? appUiCopy(layout.composerLanguage, "写下这一步")
         : compactUtilityComposerPlaceholder;
@@ -991,7 +991,7 @@ export function useWorkbenchSurfaceRenderers(ctx: WorkbenchCtxAfterK3) {
       : composerUsesTrainingFlow
       ? resolvedTrainingComposerPlaceholder
       : activeView === "resources"
-        ? appUiCopy(layout.composerLanguage, "围绕资料提问或生成讲稿")
+        ? appUiCopy(layout.composerLanguage, "围绕资料提问、调整内容或整理笔记")
         : activeView === "plan"
           ? appUiCopy(layout.composerLanguage, "写下这一步")
           : refinedUtilityComposerPlaceholder;
@@ -1110,7 +1110,7 @@ export function useWorkbenchSurfaceRenderers(ctx: WorkbenchCtxAfterK3) {
     : activeView === "plan"
       ? appUiCopy(layout.composerLanguage, "提交计划讨论、生成或证据整理请求")
       : activeView === "resources"
-        ? appUiCopy(layout.composerLanguage, "提交资料定位、整理、下载或转卡请求")
+        ? appUiCopy(layout.composerLanguage, "发送资料提问或内容调整请求")
         : activeView === "coach"
           ? t.composerAccessibility
           : activeView === "training"

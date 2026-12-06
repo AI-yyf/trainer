@@ -1322,8 +1322,8 @@ export class SidecarProcessManager implements vscode.Disposable {
           vscode.workspace.workspaceFolders?.[0]
             ? path.join(vscode.workspace.workspaceFolders[0].uri.fsPath, 'server')
             : undefined,
-          bundledServer,
           path.resolve(this.extensionContext.extensionPath, '..', 'server'),
+          bundledServer,
         ]
       : [bundledServer];
 

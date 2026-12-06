@@ -1776,6 +1776,8 @@ export function App() {
     settingsActionState,
     companionInstallState,
     workspaceSessionBlocked,
+    workspaceSessionBlockTitle,
+    openWorkspaceAdmission,
     handleBrowserUploads,
     streaming,
     openMenu,
@@ -1890,7 +1892,6 @@ export function App() {
     renderCoachRootView,
     composerSurfaceHint,
     blockedComposerFallback,
-    blockedComposerPresenceDetail,
     blockedComposerPresenceCopy,
     unifiedCopy,
     trainingFilePracticeTextCopy,
@@ -2231,7 +2232,11 @@ export function App() {
             openLearningDrawer(layout.learningSection ?? "goal");
           }
         }}
-        onNavigate={setActiveView}
+        onNavigate={(nextView) => {
+          setOpenMenu(undefined);
+          closeLearningDrawer();
+          setActiveView(nextView);
+        }}
         surfaceControl={
           editorPanelSurface ? (
             <WorkbenchSurfaceButton
@@ -2369,17 +2374,21 @@ export function App() {
                   <button
                     className="composer-presencebar__blocked"
                     type="button"
-                    aria-label={`${t.openSettings}: ${blockedComposerPresenceDetail}`}
+                    aria-label={`${workspaceSessionBlocked ? (workspaceSessionBlockTitle ?? t.openSettings) : t.openSettings}: ${blockedComposerPresenceCopy}`}
                     onClick={() => {
-                      useWorkbenchState.getState().requestSettingsCategory("connection");
-                      setActiveView("settings");
+                      if (workspaceSessionBlocked) {
+                        openWorkspaceAdmission();
+                      } else {
+                        useWorkbenchState.getState().requestSettingsCategory("connection");
+                        setActiveView("settings");
+                      }
                     }}
                   >
                     <span className="composer-presencebar__blocked-icon" aria-hidden="true">
                       <WarningIcon size={14} />
                     </span>
                     <span className="composer-presencebar__blocked-copy">
-                      <strong>{providerSetupState.actionLabel}</strong>
+                      <strong>{workspaceSessionBlocked ? (workspaceSessionBlockTitle ?? providerSetupState.actionLabel) : providerSetupState.actionLabel}</strong>
                       <span>{blockedComposerPresenceCopy}</span>
                     </span>
                     <ChevronRightIcon

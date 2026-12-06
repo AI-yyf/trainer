@@ -31,6 +31,7 @@ from ..core.workspace_scope_runtime import (
     select_plan_runtime_for_scope,
 )
 from ..learner_state import learner_memory_snapshot
+from ..llm.learner_code_guard import is_closed_book_turn
 from ..llm.provider_service import (
     ProviderService,
 )
@@ -480,6 +481,98 @@ def _root_already_registered(runtime: object, workspace_id: str, candidate: str)
     return True
 
 
+_READONLY_REFUSAL_CLAUSE_RE = re.compile(
+    r"^(?:(?:请(?:你)?|请问|帮我|麻烦(?:你)?|能不能|能否|可以|please|(?:can|could|would)\s+you)\s*)*"
+    r"(?:我(?:现在|暂时|目前)?(?:不想|不需要|不要|不用)|不要|不用|无需|别|先别|暂不|不想|不需要|"
+    r"do\s+not\b|don['’]t\b|never\b|i\s+(?:do\s+not|don['’]t)\s+(?:want|need)\b)",
+    re.IGNORECASE,
+)
+_READONLY_DIRECTIVE_CLAUSE_RE = re.compile(
+    r"^(?:(?:请(?:你)?|请问|帮我|麻烦(?:你)?|please|(?:can|could|would)\s+you)\s*)*"
+    r"(?:只(?:想|需|要)?(?:解释|说明|讲解|比较|对比|分析|总结|讨论)|"
+    r"(?:only|just)\s+(?:explain|compare|analy[sz]e|summari[sz]e|discuss)\b)",
+    re.IGNORECASE,
+)
+_COMPARATIVE_ANALYSIS_RE = re.compile(
+    r"比较|对比(?!表)|分析.{0,24}(?:区别|差异|异同)|\b(?:compare|contrast)\b",
+    re.IGNORECASE,
+)
+_CLAUSE_SPLIT_RE = re.compile(r"[，,;；。!?！？\n]+")
+_LEADING_CONNECTOR_RE = re.compile(
+    r"^(?:(?:然后|再|并且?|但是|而是)|(?:and\s+then|then|and|but|instead)\b)\s*",
+    re.IGNORECASE,
+)
+_QUOTED_INLINE_SPAN_RE = re.compile(
+    r"[「『“][^\n]*?[」』”]|\"[^\"\n]*\"|(?<![A-Za-z0-9])'[^'\n]*'(?![A-Za-z0-9])|`[^`\n]+`"
+)
+
+
+def _extract_learner_clauses(message: str) -> list[str]:
+    """Return learner-authored clauses, excluding fenced/indented code and block quotes."""
+    text = str(message or "").strip()
+    if not text:
+        return []
+    in_fence = False
+    learner_lines: list[str] = []
+    for line in text.splitlines():
+        stripped = line.lstrip()
+        if stripped.startswith(("```", "~~~")):
+            in_fence = not in_fence
+            continue
+        if in_fence or stripped.startswith(">") or line.startswith(("    ", "\t")):
+            continue
+        learner_lines.append(line)
+    active_text = _QUOTED_INLINE_SPAN_RE.sub("", "\n".join(learner_lines))
+    clauses: list[str] = []
+    for raw_clause in _CLAUSE_SPLIT_RE.split(active_text):
+        clause = _LEADING_CONNECTOR_RE.sub("", raw_clause.strip()).strip()
+        if clause:
+            clauses.append(clause)
+    return clauses
+
+
+def _is_readonly_resource_analysis(message: str) -> bool:
+    """True only for pure comparative synthesis or explicit read-only refusals."""
+    clauses = _extract_learner_clauses(message)
+    if not clauses:
+        return False
+    has_refusal = any(_READONLY_REFUSAL_CLAUSE_RE.match(clause) for clause in clauses)
+    has_readonly_directive = any(_READONLY_DIRECTIVE_CLAUSE_RE.match(clause) for clause in clauses)
+    non_refusal = [clause for clause in clauses if not _READONLY_REFUSAL_CLAUSE_RE.match(clause)]
+    if has_refusal and not non_refusal:
+        return True
+    if (
+        (has_refusal or has_readonly_directive)
+        and non_refusal
+        and all(_READONLY_DIRECTIVE_CLAUSE_RE.match(clause) for clause in non_refusal)
+    ):
+        return True
+    return bool(non_refusal) and bool(_COMPARATIVE_ANALYSIS_RE.search(", ".join(non_refusal)))
+
+
+def _request_is_closed_book(
+    request: TurnRequest | SessionMessageRequest,
+    payload: dict | None = None,
+    coach_context: dict[str, object] | None = None,
+) -> bool:
+    if is_closed_book_turn(coach_context):
+        return True
+    if isinstance(payload, dict):
+        closed_book = (
+            payload.get("closed_book_assessment") is True
+            or payload.get("closedBookAssessment") is True
+        )
+        revealed = (
+            payload.get("assessment_revealed_answer") is True
+            or payload.get("assessmentRevealedAnswer") is True
+        )
+        if closed_book and not revealed:
+            return True
+    return bool(getattr(request, "closed_book_assessment", False) is True) and bool(
+        getattr(request, "assessment_revealed_answer", False) is not True
+    )
+
+
 def _stamp_library_sandbox_work(
     coach_context: dict[str, object] | None,
     request: TurnRequest | SessionMessageRequest,
@@ -494,20 +587,29 @@ def _stamp_library_sandbox_work(
         coach_context["workspace_file_snapshot"] = snapshot
         if snapshot.get("is_remote") is True:
             coach_context["library_sandbox_work"] = True
-    if _request_is_library_agent_turn(request, payload):
-        coach_context["library_sandbox_work"] = True
     composer = getattr(request, "resource_composer_intent", None)
+    mode = str(getattr(composer, "mode", "") or "").strip().lower() if composer is not None else ""
+    message_text = str(getattr(request, "message", "") or "")
+    is_readonly_analyze = (
+        mode == "analyze"
+        and not preparation_requested(message_text)
+        and _is_readonly_resource_analysis(message_text)
+    )
+    is_closed_book = _request_is_closed_book(request, payload, coach_context)
+    is_library_turn = _request_is_library_agent_turn(request, payload)
+    if is_library_turn and not is_readonly_analyze and not is_closed_book:
+        coach_context["library_sandbox_work"] = True
+        coach_context["explicit_resource_organize"] = True
+        coach_context["explicit_learning_note_request"] = True
+        coach_context["explicit_lecture_note_save_request"] = True
     if composer is None:
         return
-    mode = str(getattr(composer, "mode", "") or "").strip().lower()
     coach_context["resource_composer_intent"] = {
         "mode": mode,
         "resource_ids": list(getattr(composer, "resource_ids", []) or []),
     }
-    if mode == "download":
+    if mode == "download" and not is_closed_book:
         coach_context["explicit_resource_import"] = True
-    if mode == "organize":
-        coach_context["explicit_resource_organize"] = True
 
 
 def _resolve_agent_loop_enabled(
@@ -519,10 +621,12 @@ def _resolve_agent_loop_enabled(
 ) -> bool:
     """Choose the tool loop only for requests that need executable tool authority."""
     composer = request.resource_composer_intent
+    message_text = str(getattr(request, "message", "") or "")
     if (
         composer is not None
         and composer.mode == "analyze"
-        and not preparation_requested(str(getattr(request, "message", "") or ""))
+        and not preparation_requested(message_text)
+        and _is_readonly_resource_analysis(message_text)
     ):
         return False
     if getattr(request, "use_agent_loop", None) is False:
@@ -569,18 +673,11 @@ def _resolve_agent_loop_enabled(
             return False
         return provider_supports_tools
     if _request_is_library_agent_turn(request, payload):
-        # Resources/library turns need the same ReAct loop so the coach can
-        # list, edit, and index the managed sandbox instead of talking about it.
-        # An explicit false still lets a host keep a resources discussion on
-        # the plain model stream.
-        explicit_flag = request.use_agent_loop
-        if explicit_flag is None and isinstance(payload, dict):
-            if "use_agent_loop" in payload:
-                explicit_flag = payload.get("use_agent_loop")
-            elif "useAgentLoop" in payload:
-                explicit_flag = payload.get("useAgentLoop")
-        if explicit_flag is False:
+        if _request_is_closed_book(request, payload):
             return False
+        # Resources/library turns run on the unified executable tool lane so
+        # the coach can read, edit, reformat, organize, and index `<LibraryRoot>`
+        # directly instead of talking about it.
         return provider_supports_tools
     # Images use the independently verified vision/image transport gate; file
     # attachments require the executable tools binding for grounded reads.
@@ -789,6 +886,16 @@ def _normalize_resource_turn_request(request: TurnRequest) -> TurnRequest:
         })
         return request
     if composer is not None and composer.mode == "analyze":
+        if not _is_readonly_resource_analysis(request.message):
+            return request.model_copy(update={
+                "resource_composer_intent": ResourceComposerIntent(
+                    mode="organize",
+                    resourceIds=composer.resource_ids or request.resource_ids,
+                ),
+                "intent": "coach",
+                "formal_plan_mutation": False,
+                "use_agent_loop": True if request.use_agent_loop is None else request.use_agent_loop,
+            })
         return request.model_copy(update={
             "intent": "coach",
             "formal_plan_mutation": False,

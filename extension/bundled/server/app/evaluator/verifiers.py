@@ -330,10 +330,21 @@ def _find_upward_in_sandbox(start: Path, sandbox_root: Path, filename: str) -> P
         current = current.parent
 
 
-def _resolve_tsc_bin(target_path: Path, sandbox_root: Path) -> str:
+def _resolve_tsc_bin(
+    target_path: Path,
+    sandbox_root: Path,
+    project_root: Path | None = None,
+) -> str:
     local_bin = _find_upward_in_sandbox(target_path, sandbox_root, "node_modules/.bin/tsc")
     if local_bin is not None:
         return str(local_bin)
+    if project_root is not None:
+        project_bin = _find_upward_in_sandbox(target_path, project_root, "node_modules/.bin/tsc")
+        if project_bin is not None:
+            return str(project_bin)
+        direct_project_bin = project_root.resolve() / "node_modules" / ".bin" / "tsc"
+        if direct_project_bin.is_file():
+            return str(direct_project_bin)
     return shutil.which("tsc") or "tsc"
 
 
@@ -369,8 +380,9 @@ class CodeToolchainPlanner:
         suffix = target_path.suffix.lower() if target_path is not None else ".py"
         sandbox_root = Path(cwd).resolve()
 
+        project_root = Path(request.project_root).resolve() if request.project_root else None
         if suffix in _TS_SUFFIXES and target_path is not None:
-            return self._plan_typescript(target_path, target, cwd, sandbox_root)
+            return self._plan_typescript(target_path, target, cwd, sandbox_root, project_root)
         if suffix in _JS_SUFFIXES and target_path is not None:
             return self._plan_javascript(target_path, target, cwd)
         if suffix in _GO_SUFFIXES and target_path is not None:
@@ -418,10 +430,17 @@ class CodeToolchainPlanner:
         return tuple(commands)
 
     def _plan_typescript(
-        self, target_path: Path, target: str, cwd: str, sandbox_root: Path
+        self,
+        target_path: Path,
+        target: str,
+        cwd: str,
+        sandbox_root: Path,
+        project_root: Path | None = None,
     ) -> tuple[CheckCommand, ...]:
-        tsc = _resolve_tsc_bin(target_path, sandbox_root)
+        tsc = _resolve_tsc_bin(target_path, sandbox_root, project_root)
         tsconfig = _find_upward_in_sandbox(target_path, sandbox_root, "tsconfig.json")
+        if tsconfig is None and project_root is not None:
+            tsconfig = _find_upward_in_sandbox(target_path, project_root, "tsconfig.json")
         if tsconfig is not None:
             argv = [tsc, "--noEmit", "--pretty", "false", "-p", str(tsconfig)]
         else:

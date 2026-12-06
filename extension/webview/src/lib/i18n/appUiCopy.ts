@@ -1117,6 +1117,15 @@ export const APP_UI_TEXT: Record<string, Record<string, string>> = {
     "ko-KR": "다음 계획 메모를 여기에 적어주세요.",
     "pt-BR": "Anote aqui a próxima nota do plano.",
   },
+  "围绕资料提问、调整内容或整理笔记": {
+    "en-US": "Ask about, edit, or organize resources",
+    "es-ES": "Pregunta, edita u organiza tus recursos",
+    "fr-FR": "Questionner, modifier ou organiser vos ressources",
+    "de-DE": "Ressourcen abfragen, bearbeiten oder ordnen",
+    "ja-JP": "資料への質問、内容の編集、ノート整理",
+    "ko-KR": "자료 질문, 내용 수정 또는 노트 정리",
+    "pt-BR": "Pergunte, edite ou organize seus recursos",
+  },
   "围绕资料提问或生成讲稿": {
     "en-US": "Ask about resources or request a lecture note",
     "es-ES": "Pregunta sobre los recursos o pide unos apuntes",
@@ -1189,14 +1198,14 @@ export const APP_UI_TEXT: Record<string, Record<string, string>> = {
     "ko-KR": "계획 논의, 생성 또는 증거 정리 요청 제출",
     "pt-BR": "Envie uma solicitação de discussão, geração ou evidências do plano",
   },
-  "提交资料定位、整理、下载或转卡请求": {
-    "en-US": "Submit a resource locate, organize, download, or card request",
-    "es-ES": "Envía una solicitud de localizar, organizar, descargar o convertir recursos",
-    "fr-FR": "Soumettre une demande de localisation, organisation, téléchargement ou conversion de ressources",
-    "de-DE": "Ressourcen-Positionieren, -Ordnen, -Herunterladen oder -Karten-Anfrage einreichen",
-    "ja-JP": "資料の検索・整理・ダウンロード・カード化のリクエストを送信",
-    "ko-KR": "자료 찾기, 정리, 다운로드 또는 카드 전환 요청 제출",
-    "pt-BR": "Envie uma solicitação de localizar, organizar, baixar ou converter recursos",
+  "发送资料提问或内容调整请求": {
+    "en-US": "Send resource question or edit request",
+    "es-ES": "Enviar consulta o solicitud de edición de recursos",
+    "fr-FR": "Envoyer une question ou une demande de modification de ressources",
+    "de-DE": "Frage oder Bearbeitungsanfrage zu Ressourcen senden",
+    "ja-JP": "資料への質問や内容編集のリクエストを送信",
+    "ko-KR": "자료 질문 또는 내용 수정 요청 전송",
+    "pt-BR": "Enviar pergunta ou pedido de edição de recursos",
   },
   "提交当前视图请求": {
     "en-US": "Submit the current view request",
@@ -2299,7 +2308,7 @@ type UnifiedComposerCopy = {
 };
 
 export const unifiedComposerCopy: Record<ComposerLanguage, UnifiedComposerCopy> = {
-  "zh-CN": { context: "当前上下文", file: "当前文件", selection: "当前选区", task: "当前任务", resources: "资料", learningPrompt: "继续学习、安排练习或问一个问题", resourcePrompt: "围绕资料提问或生成讲稿", activityPrompt: "输入作答内容、追问或说明遇到的问题", filePracticePrompt: "输入作答内容、说明遇到的问题，或请求验证当前文件", history: "学习活动", emptyHistory: "这里会显示已记录的学习活动。", actionPreview: "请确认此操作", confirm: "确认并执行", selectResources: "先选中要操作的资料。", selectIndexedSource: "请选择一份已索引的资料来生成练习。", linkedPracticeFailed: "资料已加入学习计划，练习暂未生成。", cancel: "取消", stale: "学习上下文已变化。请重新发起请求。" },
+  "zh-CN": { context: "当前上下文", file: "当前文件", selection: "当前选区", task: "当前任务", resources: "资料", learningPrompt: "继续学习、安排练习或问一个问题", resourcePrompt: "围绕资料提问、调整内容或整理笔记", activityPrompt: "输入作答内容、追问或说明遇到的问题", filePracticePrompt: "输入作答内容、说明遇到的问题，或请求验证当前文件", history: "学习活动", emptyHistory: "这里会显示已记录的学习活动。", actionPreview: "请确认此操作", confirm: "确认并执行", selectResources: "先选中要操作的资料。", selectIndexedSource: "请选择一份已索引的资料来生成练习。", linkedPracticeFailed: "资料已加入学习计划，练习暂未生成。", cancel: "取消", stale: "学习上下文已变化。请重新发起请求。" },
   "en-US": { context: "Current context", file: "Current file", selection: "Current selection", task: "Current task", resources: "Resources", learningPrompt: "Continue learning, start a practice, or ask a question", resourcePrompt: "Search, read, or organize resources", activityPrompt: "Answer, ask a question, or describe a blocker", filePracticePrompt: "Ask to verify the current file or describe a blocker", history: "Learning activity", emptyHistory: "Recorded learning activity will appear here.", actionPreview: "Confirm this action", confirm: "Confirm and run", selectResources: "Select the resources you want to change.", selectIndexedSource: "Select one indexed source for the practice.", linkedPracticeFailed: "The source was linked to the plan. The practice is still pending.", cancel: "Cancel", stale: "The learning context changed. Submit the request again." },
   "es-ES": { context: "Contexto actual", file: "Archivo actual", selection: "Selección actual", task: "Tarea actual", resources: "Recursos", learningPrompt: "Sigue aprendiendo, practica o haz una pregunta", resourcePrompt: "Busca, lee u organiza recursos", activityPrompt: "Responde, pregunta o describe un bloqueo", filePracticePrompt: "Pide verificar el archivo actual o describe un bloqueo", history: "Actividad de aprendizaje", emptyHistory: "Aquí aparecerá la actividad registrada.", actionPreview: "Confirma esta acción", confirm: "Confirmar y ejecutar", selectResources: "Selecciona los recursos primero.", selectIndexedSource: "Selecciona una fuente indexada para el ejercicio.", linkedPracticeFailed: "La fuente se vinculó al plan. El ejercicio sigue pendiente.", cancel: "Cancelar", stale: "El contexto cambió. Envía la solicitud de nuevo." },
   "fr-FR": { context: "Contexte actuel", file: "Fichier actuel", selection: "Sélection actuelle", task: "Tâche actuelle", resources: "Ressources", learningPrompt: "Continuez, lancez un exercice ou posez une question", resourcePrompt: "Recherchez, lisez ou organisez les ressources", activityPrompt: "Répondez, posez une question ou décrivez un blocage", filePracticePrompt: "Demandez une vérification du fichier ou décrivez un blocage", history: "Activité d’apprentissage", emptyHistory: "Les activités enregistrées apparaîtront ici.", actionPreview: "Confirmez cette action", confirm: "Confirmer et exécuter", selectResources: "Sélectionnez d’abord les ressources.", selectIndexedSource: "Sélectionnez une source indexée pour l’exercice.", linkedPracticeFailed: "La source a été liée au plan. L’exercice reste à créer.", cancel: "Annuler", stale: "Le contexte a changé. Renvoyez votre demande." },

@@ -19,8 +19,9 @@ test('AppShell renders two-destination navigation, header controls, and settings
       onNavigate() {},
       children: null,
     });
-    const nav = html.slice(html.indexOf('<nav'), html.indexOf('</nav>'));
-    assert.equal((nav.match(/<button/g) || []).length, 2);
+    assert.ok(html.includes('trainer-view-nav-coach'));
+    assert.ok(html.includes('trainer-view-nav-resources'));
+    assert.equal(html.includes('app-shell-nav'), false);
     assert.ok(html.includes('trainer-learning-toggle'));
     assert.ok(html.includes('trainer-history-toggle'));
     assert.ok(html.includes('trainer-view-nav-settings'));

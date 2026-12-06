@@ -2,6 +2,7 @@ import * as vscode from 'vscode';
 
 import { isComposerLanguage, type ComposerLanguage } from '../../../shared/src/types';
 
+import { getWebviewPreferredLanguage } from '../commands/hostLanguageState';
 import { COMMAND_IDS } from './constants';
 import type { BootstrapData } from './types';
 
@@ -129,7 +130,9 @@ export class CoachStatusBar {
   refresh(bootstrap: BootstrapData | undefined): CoachStatusBarState {
     const state = deriveCoachStatusBar(bootstrap);
     const responseLanguage = bootstrap?.memory?.workspace?.responseLanguage;
-    const language: ComposerLanguage = isComposerLanguage(responseLanguage) ? responseLanguage : 'en-US';
+    const language: ComposerLanguage = isComposerLanguage(responseLanguage)
+      ? responseLanguage
+      : getWebviewPreferredLanguage() ?? 'en-US';
     return this.set(state.dueReviews, state.awaitingVerification, language);
   }
 

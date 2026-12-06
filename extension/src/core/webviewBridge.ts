@@ -31,13 +31,14 @@ import { toBootstrapPayload, toOperationStatus } from './workbenchData';
 import { WebviewStateTransport } from './webviewStateTransport';
 import { getRuntimeWorkspaceContext } from '../commands/workspaceContext';
 import { hostCommandCopy, resolveHostCommandLanguage } from '../commands/hostCommandCopy';
+import { setWebviewPreferredLanguage } from '../commands/hostLanguageState';
 
 const RESOURCE_OPERATION_REQUEST_ID_KEY = '__trainerResourceOperationId';
 const RESOURCE_SEARCH_REQUEST_ID_KEY = 'requestId';
 const RESOURCE_TRAINING_HANDOFF_REQUEST_ID_KEY = '__trainerResourceTrainingHandoffId';
 const TRAINING_PERSISTENCE_REQUEST_ID_KEY = '__trainerTrainingPersistenceId';
-// Chat-stream commands report through the stream itself; a success banner
-// would leak internal command copy ("Stream message completed.") into Coach.
+// Chat-stream & read-only background sync commands report via state updates
+// rather than surfacing a generic "Action completed." banner into the workbench.
 const SILENT_SUCCESS_COMMAND_IDS = new Set<string>([
   COMMAND_IDS.sendMessage,
   COMMAND_IDS.sendStreamMessage,
@@ -47,6 +48,23 @@ const SILENT_SUCCESS_COMMAND_IDS = new Set<string>([
   COMMAND_IDS.goalControl,
   COMMAND_IDS.renameSession,
   COMMAND_IDS.deleteSession,
+  COMMAND_IDS.openWorkbench,
+  COMMAND_IDS.openViewInEditor,
+  COMMAND_IDS.listCoachSessions,
+  COMMAND_IDS.activateCoachSession,
+  COMMAND_IDS.refreshTelemetryStatus,
+  COMMAND_IDS.refreshMemory,
+  COMMAND_IDS.refreshLocalUsage,
+  COMMAND_IDS.refreshProviderProfiles,
+  COMMAND_IDS.refreshWorkspaceAuthority,
+  COMMAND_IDS.refreshSandbox,
+  COMMAND_IDS.refreshResourceTrash,
+  COMMAND_IDS.userIdentityRefresh,
+  COMMAND_IDS.evidenceRefreshQueue,
+  COMMAND_IDS.libraryFoldersList,
+  COMMAND_IDS.projectStructure,
+  COMMAND_IDS.remoteCompanionState,
+  COMMAND_IDS.trainingCardLibrary,
 ]);
 
 const TRAINING_PERSISTENCE_COMMAND_IDS = new Set<string>([
@@ -656,6 +674,9 @@ export class WorkbenchSidebarController
     }
     try {
       if (message.type === 'webview/ready') {
+        if (message.payload?.language) {
+          setWebviewPreferredLanguage(message.payload.language);
+        }
         this.lastLifecycleAckAt = Date.now();
         this.awaitingLifecycleAck = false;
         this.outputChannel.appendLine(`[webview] lifecycle ${message.type}`);

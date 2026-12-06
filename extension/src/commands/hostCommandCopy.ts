@@ -1,5 +1,6 @@
 import { isComposerLanguage, type ComposerLanguage } from '../../../shared/src/types';
 import type { CommandContext } from '../core/commandContext';
+import { getWebviewPreferredLanguage } from './hostLanguageState';
 import { hostUiLanguage } from './providerHostCopy';
 
 /**
@@ -3555,24 +3556,18 @@ export function resolveHostCommandLanguage(
   context?: Pick<CommandContext, 'getHostState'> | null,
   explicitLanguage?: unknown,
 ): ComposerLanguage {
-  if (isComposerLanguage(explicitLanguage)) {
-    return explicitLanguage;
-  }
+  if (isComposerLanguage(explicitLanguage)) return explicitLanguage;
   const workspaceLanguage = context?.getHostState?.()?.bootstrap?.memory?.workspace?.responseLanguage;
-  if (isComposerLanguage(workspaceLanguage)) {
-    return workspaceLanguage;
-  }
+  if (isComposerLanguage(workspaceLanguage)) return workspaceLanguage;
   const configured = readSettingResponseLanguage();
-  if (isComposerLanguage(configured)) {
-    return configured;
-  }
-  let uiLang: ComposerLanguage | undefined;
+  if (isComposerLanguage(configured)) return configured;
+  const preferred = getWebviewPreferredLanguage();
+  if (preferred) return preferred;
   try {
-    uiLang = hostUiLanguage();
+    return hostUiLanguage() ?? 'en-US';
   } catch {
-    uiLang = undefined;
+    return 'en-US';
   }
-  return uiLang ?? 'en-US';
 }
 
 export function hostCommandCopy(

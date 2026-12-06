@@ -514,6 +514,12 @@ export function sanitizeBogusLearningStep(value?: string): string | undefined {
   if (!cleaned) {
     return undefined;
   }
+  if (
+    /^Review rhythm:\s*finish one visible move/i.test(cleaned) ||
+    /^复习节奏[：:]\s*先完成一个看得见的小动作/u.test(cleaned)
+  ) {
+    return undefined;
+  }
   for (const pattern of BOGUS_SMALLTALK_STEP_PATTERNS) {
     const match = pattern.exec(cleaned);
     if (match && isCasualGreetingTarget(match[1])) {

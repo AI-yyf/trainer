@@ -146,20 +146,14 @@ async function expectActiveView(page, language, view, options = {}) {
 
 async function expectTwoPrimaryDestinations(page, language) {
   await expectTwoPrimaryDestinationContract(page);
-  const views = ["coach", "resources"];
-  const tabs = page.locator(".app-shell-nav button");
-  for (let i = 0; i < views.length; i++) {
-    await expect(tabs.nth(i)).toBeVisible();
-    await expect(tabs.nth(i)).toHaveAttribute("aria-label", VIEW_LABELS[language][views[i]]);
-  }
+  await expect(page.getByTestId("trainer-view-nav-coach")).toHaveAttribute("aria-label", VIEW_LABELS[language].coach);
+  await expect(page.getByTestId("trainer-view-nav-resources")).toHaveAttribute("aria-label", VIEW_LABELS[language].resources);
   await expect(page.getByTestId("trainer-view-nav-settings")).toHaveAttribute("aria-label", VIEW_LABELS[language].settings);
 }
 
 async function expectHeaderLabelsVisible(page) {
-  const displays = await page
-    .locator(".app-shell-nav__item")
-    .evaluateAll((nodes) => nodes.map((node) => window.getComputedStyle(node).display));
-  expect(displays.every((display) => display !== "none")).toBeTruthy();
+  await expect(page.getByTestId("trainer-view-nav-coach")).toBeVisible();
+  await expect(page.getByTestId("trainer-view-nav-resources")).toBeVisible();
 }
 
 async function expectNoHorizontalOverflow(page) {
@@ -367,14 +361,11 @@ test.describe("Trainer two-destination shell", () => {
     });
 
     for (const view of ["coach", "resources"]) {
-      const tabs = page
-        .locator(".app-shell-nav")
-        .getByTestId(/^trainer-view-nav-(coach|resources)$/);
       await expectTwoPrimaryDestinations(page, "en-US");
 
       await page.getByTestId(viewNavigationTestId(view)).click();
       await expectActiveView(page, "en-US", view);
-      await expect(tabs.first()).toBeVisible();
+      await expect(page.getByTestId("trainer-view-nav-resources")).toBeVisible();
       await expect(page.locator(".composer-shell")).toHaveCount(1);
       await expect(page.locator("[data-dock-send-preference]")).toHaveCount(0);
     }
@@ -710,19 +701,7 @@ test.describe("Trainer two-destination shell", () => {
 
         await expectTwoPrimaryDestinations(page, language);
         await expectActiveView(page, language, "coach");
-        // Usability contract at any width: the switcher either shows readable
-        // labels or swaps to icons — every entry stays reachable either way.
-        const switcher = page.locator(".app-shell-nav");
-        const switcherClass = (await switcher.getAttribute("class")) ?? "";
-        if (/header-switcher--icon/.test(switcherClass)) {
-          const icons = switcher.locator(".app-shell-nav__icon");
-          const iconCount = await icons.count();
-          for (let index = 0; index < iconCount; index += 1) {
-            await expect(icons.nth(index)).toBeVisible();
-          }
-        } else {
-          await expectHeaderLabelsVisible(page);
-        }
+        await expectHeaderLabelsVisible(page);
         await expectNoHorizontalOverflow(page);
         await expectNoConsoleErrors(errors);
       });

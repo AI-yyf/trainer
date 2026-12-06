@@ -11,7 +11,11 @@ import httpx
 import pytest
 
 from app.api.domains.coach_context import build_coach_context
-from app.api.router_support import _normalize_resource_turn_request, _resolve_agent_loop_enabled
+from app.api.router_support import (
+    _normalize_resource_turn_request,
+    _resolve_agent_loop_enabled,
+    _stamp_library_sandbox_work,
+)
 from app.core.config import AppSettings
 from app.core.models import (
     CapabilityFlags,
@@ -59,6 +63,128 @@ def test_lesson_prep_keeps_agent_tools_and_dynamically_binds_provider() -> None:
         api_key="sk-prep-test",
     )
     assert _resolve_agent_loop_enabled(normalized, service) is True
+
+
+def test_resources_content_adjustment_upgrades_analyze_to_tool_enabled_organize() -> None:
+    from app.llm.agent_tool_context import _denied_auto_mint_tool_names
+    from app.llm.prompts import build_coaching_messages
+
+    service = ProviderService(
+        config=ProviderConfig(
+            name="test",
+            baseUrl="https://example.invalid/v1",
+            apiKeyRef="ref",
+            model="m1",
+            capabilities=CapabilityFlags(tools=True, chat=True, streaming=True),
+        ),
+        api_key="sk-res-edit",
+    )
+    natural_edit_phrasings = (
+        "帮我调整这份资料的结构，精简第三段并补充一个示例",
+        "把这段重新排版",
+        "改成表格",
+        "加个目录",
+        "换个更通顺的说法",
+        "format this as bullets",
+        "reformat this as a table",
+        "改成对比表格",
+        "不要删掉原公式，只把第三段改成表格",
+    )
+    for msg in natural_edit_phrasings:
+        # Both legacy mode="analyze" payloads and unified mode="locate" payloads
+        # route into the tool-enabled library editing lane without verb lists.
+        for initial_mode in ("analyze", "locate"):
+            edit_req = TurnRequest.model_validate(
+                {
+                    "workspace_id": "ws-res-edit",
+                    "session_id": "s-res-edit",
+                    "message": msg,
+                    "intent": "coach",
+                    "active_view": "resources",
+                    "resource_composer_intent": {"mode": initial_mode, "resourceIds": ["res-1"]},
+                }
+            )
+            normalized = _normalize_resource_turn_request(edit_req)
+            assert normalized.resource_composer_intent is not None
+            assert normalized.resource_composer_intent.mode != "analyze", msg
+            assert normalized.resource_composer_intent.resource_ids == ["res-1"]
+            assert _resolve_agent_loop_enabled(normalized, service) is True, msg
+            # Direct callers that skip _normalize_resource_turn_request also keep tools enabled.
+            assert _resolve_agent_loop_enabled(edit_req, service) is True, msg
+
+            coach_context: dict[str, object] = {"active_view": "resources"}
+            _stamp_library_sandbox_work(coach_context, normalized)
+            assert coach_context.get("library_sandbox_work") is True, msg
+            assert coach_context.get("explicit_resource_organize") is True, msg
+            assert coach_context.get("explicit_learning_note_request") is True, msg
+            assert coach_context.get("explicit_lecture_note_save_request") is True, msg
+            denied = _denied_auto_mint_tool_names(coach_context)
+            assert "organize_resources" not in denied, msg
+            assert "save_lecture_note" not in denied, msg
+            assert "record_learning_note" not in denied, msg
+
+    # Prompt boundary clearly tells the model <LibraryRoot> is its reversible workspace.
+    prompt_msgs = build_coaching_messages(
+        UserProfile(target_project="Paper"),
+        "把这段重新排版",
+        response_language="zh",
+        agent_loop_enabled=True,
+        coach_context={
+            "active_view": "resources",
+            "library_sandbox_work": True,
+            "resource_composer_intent": {"mode": "locate", "resource_ids": ["res-1"]},
+        },
+    )
+    tail = prompt_msgs[-1]["content"]
+    assert ".trash/" in tail
+    assert "library_write" in tail
+    assert "instead of only proposing" in tail
+
+    # Pure comparative read-only analysis and refused edits stay read-only.
+    for readonly_msg in (
+        "比较这两篇论文的方法区别",
+        "Compare these two papers",
+        "把资料库里自动驾驶相关论文找出来，比较它们的研究路线，并安排下一阶段学习。",
+        "不要备课，只解释这篇论文。",
+        "不要修改这份资料，只解释一下。",
+        "不要修改这份资料，只比较两篇论文。",
+        "Do not edit this note, only explain it.",
+    ):
+        ro_req = TurnRequest.model_validate(
+            {
+                "workspace_id": "ws-res-edit",
+                "session_id": "s-res-edit",
+                "message": readonly_msg,
+                "intent": "coach",
+                "active_view": "resources",
+                "resource_composer_intent": {"mode": "analyze", "resourceIds": ["res-1"]},
+            }
+        )
+        ro_norm = _normalize_resource_turn_request(ro_req)
+        assert ro_norm.resource_composer_intent is not None
+        assert ro_norm.resource_composer_intent.mode == "analyze", readonly_msg
+        assert ro_norm.use_agent_loop is False, readonly_msg
+        assert _resolve_agent_loop_enabled(ro_norm, service) is False, readonly_msg
+        ro_ctx: dict[str, object] = {"active_view": "resources"}
+        _stamp_library_sandbox_work(ro_ctx, ro_norm)
+        assert ro_ctx.get("explicit_resource_organize") is not True, readonly_msg
+
+    # Closed-book assessment turns in Resources never unlock autonomous library writes.
+    cb_req = TurnRequest.model_validate(
+        {
+            "workspace_id": "ws-res-edit",
+            "session_id": "s-res-edit",
+            "message": "把这段重新排版",
+            "intent": "coach",
+            "active_view": "resources",
+            "resource_composer_intent": {"mode": "locate", "resourceIds": ["res-1"]},
+        }
+    )
+    assert _resolve_agent_loop_enabled(cb_req, service, payload={"closed_book_assessment": True}) is False
+    cb_ctx: dict[str, object] = {"active_view": "resources", "closed_book_assessment": True}
+    _stamp_library_sandbox_work(cb_ctx, cb_req)
+    assert cb_ctx.get("explicit_resource_organize") is not True
+    assert cb_ctx.get("library_sandbox_work") is not True
 
 
 def test_prepared_brief_feeds_coach_context_and_resource_provenance(

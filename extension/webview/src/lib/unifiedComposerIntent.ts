@@ -38,7 +38,15 @@ const VERSION_CHECK_REQUESTS = [
 const RESOURCE_LINK_REQUEST = /(?:把|将).{0,30}(?:资料|文档|论文|文章|网页|选段|摘录).{0,12}(?:加入|纳入|关联到).{0,8}(?:学习|计划|阶段)|\b(?:add|link|attach)\b.{0,40}\b(?:resources?|papers?|articles?|webpages?|documents?|sources?)\b.{0,24}\b(?:learning|study plan|current stage)\b/iu;
 const PRACTICE_REQUEST = /(?:给我|来|出|生成|安排|设计).{0,14}(?:一道题|练习卡?|训练卡|闪记?卡)|(?:^|, )(?:(?:please |(?:can|could|would) you ))*(?:give me|create|generate|make|set)\b.{0,45}\b(?:exercise|practice card|training card|flash\s*card)\b/iu;
 const PRACTICE_SOURCE_REFERENCE = /(?:这|该)(?:篇|份|段|个)?(?:论文|文章|文档|资料|材料|选段|摘录|来源)|\b(?:this|the linked) (?:paper|article|document|resource|source|excerpt|material)\b/iu;
-const RESOURCE_ANALYSIS_REQUEST = /比较|对比|总结|提取|解释|分析|\b(?:compare|summari[sz]e|extract|explain|analy[sz]e)\b/iu;
+// Pure read-only analysis in Resources: comparing sources or explicitly
+// declining edits/prep in favor of explanation. Natural edit/format/reorganize
+// instructions ("把这段重新排版", "改成表格", "加个目录", "reformat this as a table")
+// skip this lane and go straight to the coach with full <LibraryRoot> tools.
+const COMPARATIVE_ANALYSIS_REQUEST = /比较|对比(?!表)|分析.{0,24}(?:区别|差异|异同)|\b(?:compare|contrast)\b/iu;
+const REFUSAL_CLAUSE =
+  /^(?:(?:请(?:你)?|请问|帮我|麻烦(?:你)?|能不能|能否|可以|please|(?:can|could|would)\s+you)\s*)*(?:我(?:现在|暂时|目前)?(?:不想|不需要|不要|不用)|不要|不用|无需|别|先别|暂不|不想|不需要|do\s+not\b|don['’]t\b|never\b|i\s+(?:do\s+not|don['’]t)\s+(?:want|need)\b)/iu;
+const EXPLICIT_READONLY_CLAUSE =
+  /^(?:(?:请(?:你)?|请问|帮我|麻烦(?:你)?|please|(?:can|could|would)\s+you)\s*)*(?:只(?:想|需|要)?(?:解释|说明|讲解|比较|对比|分析|总结|讨论)|(?:only|just)\s+(?:explain|compare|analy[sz]e|summari[sz]e|discuss)\b)/iu;
 // Outside the Resources view, only treat explicit references to the learner's
 // own saved library/papers as resource-library turns. Bare "library" or
 // "resources" in code discussions (e.g. "Find a good HTTP library in Go",
@@ -49,12 +57,38 @@ const USER_LIBRARY_SEARCH_REFERENCE =
   /资料库|资源库|我的资料|已上传|相关(?:论文|资料|文献|资源)|论文|文献|\b(?:my|the|this|our|trainer)\s+(?:resource\s+)?library\b|\b(?:saved|uploaded|linked)\s+(?:resources?|papers?|documents?)\b|\blibrary\s+(?:papers?|resources?|files?|documents?)\b/iu;
 const USER_LIBRARY_TURN_REFERENCE =
   /资料库|资源库|我的资料|这些资料|这几篇|相关论文|\b(?:my|the|this|our|trainer)\s+(?:resource\s+)?library\b|\b(?:saved|uploaded|linked)\s+(?:resources?|papers?|documents?)\b|\blibrary\s+(?:papers?|resources?|files?|documents?|folders?)\b/iu;
-// A short phrase in the Resources view is a search term only when it reads as
-// one. "transformer" names what to look for; "API这个文档有啥" asks about it,
-// and belongs to the coach with the library at hand — as a filter it matched
-// nothing and showed the learner an empty shelf for a fair question.
-const QUESTION_LIKE_TEXT =
-  /啥|什么|怎么|怎样|为什么|为何|如何|吗|呢|有没有|是否|哪些|哪个|哪里|是多少|是什么|区别|介绍|讲解|解释|讲讲|说说|聊聊|告诉|\?|？|\b(?:what|which|who|whose|why|how|when|where|is|are|was|were|do|does|did|can|could|should|would|will|tell|explain|describe|introduce|about|any)\b/iu;
+// Resources already has a dedicated top filter box ("筛选资料"). In the bottom
+// composer, only bare 1-2 word Latin/acronym topic lookups ("transformer",
+// "TLS handshake") filter the list; any Chinese/English sentence or natural
+// edit/format/question goes straight to the coach with full <LibraryRoot> tools.
+const BARE_LIBRARY_SEARCH_TERM = /^[A-Za-z0-9][A-Za-z0-9._+-]*(?: [A-Za-z0-9._+-]+)?$/u;
+const NON_SEARCH_ENGLISH_WORD =
+  /\b(?:this|that|these|those|it|them|my|our|your|me|what|which|who|whose|why|how|when|where|is|are|was|were|do|does|did|can|could|should|would|will|please)\b/iu;
+
+function splitInstructionClauses(text: string): string[] {
+  return text
+    .replace(/[「『“][^\n]*?[」』”]|"[^"\n]*"|(?<![A-Za-z0-9])'[^'\n]*'(?![A-Za-z0-9])|`[^`\n]+`/gu, "")
+    .split(/[，,;；。!?！？\n]+/u)
+    .map((clause) =>
+      clause
+        .trim()
+        .replace(/^(?:(?:然后|再|并且?|但是|而是)|(?:and\s+then|then|and|but|instead)\b)\s*/iu, ""),
+    )
+    .filter(Boolean);
+}
+
+function isReadOnlyResourceAnalysis(clean: string): boolean {
+  const clauses = splitInstructionClauses(clean);
+  if (!clauses.length) return false;
+  const hasRefusal = clauses.some((clause) => REFUSAL_CLAUSE.test(clause));
+  const hasReadOnlyDirective = clauses.some((clause) => EXPLICIT_READONLY_CLAUSE.test(clause));
+  const nonRefusal = clauses.filter((clause) => !REFUSAL_CLAUSE.test(clause));
+  if (hasRefusal && nonRefusal.length === 0) return true;
+  if ((hasRefusal || hasReadOnlyDirective) && nonRefusal.every((clause) => EXPLICIT_READONLY_CLAUSE.test(clause))) {
+    return true;
+  }
+  return nonRefusal.length > 0 && COMPARATIVE_ANALYSIS_REQUEST.test(nonRefusal.join(", "));
+}
 
 export function unifiedComposerCommands(text: string, language: string): string[] {
   const prefix = text.trim().toLowerCase();
@@ -86,8 +120,12 @@ export function resolveUnifiedComposerIntent(
   if (!resourceLink && !training && preparationRequested(clean)) {
     return { kind: "resource-turn", mode: "analyze", preparation: true };
   }
-  const analysisRequested = RESOURCE_ANALYSIS_REQUEST.test(clean);
-  if (!resourceLink && analysisRequested && (view === "resources" || USER_LIBRARY_ANALYSIS_REFERENCE.test(clean))) {
+  const readOnlyAnalysis = isReadOnlyResourceAnalysis(clean);
+  if (
+    !resourceLink &&
+    readOnlyAnalysis &&
+    (view === "resources" || USER_LIBRARY_ANALYSIS_REFERENCE.test(clean))
+  ) {
     return { kind: "resource-turn", mode: "analyze" };
   }
   if (/^(?:(?:我)?(?:已经)?(?:在\s*(?:VS\s*Code|IDE)\s*里?)?完成了[，, ]*)?(?:请|帮我|请帮我)?(?:验证|检查)(?:一下)?\s*(?:当前文件|实现|结果|(?:我)?(?:在\s*)?(?:VS\s*Code|IDE)\s*(?:里)?(?:写|改)的代码)?$/iu.test(sentence) ||
@@ -115,14 +153,26 @@ export function resolveUnifiedComposerIntent(
 
   const resourceCommand = /^(?:请|帮我|请帮我)?(?:搜索|搜一下|查找|找出|检索)\s*(?:资料库(?:里|中|内)(?:的)?\s*)?(?:所有)?(?:关于)?\s*(.+)$/u.exec(sentence) ??
     /^(?:(?:please|can you) )?(?:search(?: the library)?(?: for)?|find(?: library)?|look up)\s+(.+)$/iu.exec(sentence);
-  if (resourceCommand && !analysisRequested && (view === "resources" || USER_LIBRARY_SEARCH_REFERENCE.test(clean))) {
+  if (resourceCommand && !readOnlyAnalysis && (view === "resources" || USER_LIBRARY_SEARCH_REFERENCE.test(clean))) {
     return { kind: "resource-search", query: resourceCommand[1].replace(/(?:的)?相关(?:论文|资料|文献|资源)$|(?:related )?(?:papers|resources)\s*$/iu, "").trim() || resourceCommand[1].trim() };
   }
   if (view === "resources" || USER_LIBRARY_TURN_REFERENCE.test(clean)) {
-    if (/归[入类]|移动|重命名|删除|标签|\b(?:move|rename|delete|tag)\b|(?:整理|organize).{0,24}(?:资料库|目录|文件夹|folders?|library)/iu.test(actionText)) return { kind: "resource-turn", mode: "organize" };
-    if (/下载|导入|保存|\b(?:download|import|save|ingest)\b/iu.test(actionText)) return { kind: "resource-turn", mode: "download" };
+    if (/下载|导入|\b(?:download|import|ingest)\b|(?:保存|\bsave\b).{0,20}(?:网页|链接|页面|文章|url|link|page|pdf)|https?:\/\//iu.test(actionText)) {
+      return { kind: "resource-turn", mode: "download" };
+    }
+    if (/归[入类]|移动|重命名|删除|标签|\b(?:move|rename|delete|tag)\b|(?:整理|organize).{0,24}(?:资料库|目录|文件夹|folders?|library)/iu.test(actionText)) {
+      return { kind: "resource-turn", mode: "organize" };
+    }
     if (/闪卡|知识卡|\bflashcards?\b/iu.test(actionText)) return { kind: "resource-turn", mode: "cards" };
-    if (view === "resources" && !analysisRequested && !QUESTION_LIKE_TEXT.test(clean) && /^[\p{L}\p{N} -]{2,48}$/u.test(clean)) return { kind: "resource-search", query: clean };
+    if (
+      view === "resources" &&
+      clean.length >= 2 &&
+      clean.length <= 36 &&
+      BARE_LIBRARY_SEARCH_TERM.test(clean) &&
+      !NON_SEARCH_ENGLISH_WORD.test(clean)
+    ) {
+      return { kind: "resource-search", query: clean };
+    }
     if (view === "resources" || actionText.length > 0) return { kind: "resource-turn", mode: "locate" };
   }
   return { kind: "message" };

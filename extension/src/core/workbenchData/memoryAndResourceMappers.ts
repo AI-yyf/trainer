@@ -1,14 +1,26 @@
 import { normalizeTrainerMessageParts } from "../../../../shared/src/protocol";
 import { normalizeResourceSearchMode } from "../../../../shared/src/resourceSearch";
 import { mapResearchBriefCatalog, mapResearchPreparation } from "../../../../shared/src/researchBrief";
-import { deriveResourceTrustState } from "../../../../shared/src/resourcesOrientationGovernance";
 import { describeWorkspaceAuthoritySummary } from "../../../../shared/src/workspaceAuthority";
-import { normalizeTrainerCustomSkills } from "../../../../shared/src/skillCatalog";
-import { extractHumanCentricSnapshotState, mapDueReviews, mapSandboxPreview as mapCanonicalSandboxPreview, mapTrainerProjectsList, mapTrainerWorkspaceAdmission, scopedLatestTransferState, scopedTrainingSubmodeValue } from "../../../../shared/src/snapshotMapper";
+import {
+  extractHumanCentricSnapshotState,
+  mapActiveThread as mapCanonicalActiveThread,
+  mapCoachDefaultsRecord,
+  mapDueReviews,
+  mapMessageArtifacts,
+  mapMessageImagePreviews,
+  mapResourceRecord,
+  mapSandboxPreview as mapCanonicalSandboxPreview,
+  mapTrainerProjectsList,
+  mapTrainerWorkspaceAdmission,
+  mapWorkspaceUnderstanding as mapCanonicalWorkspaceUnderstanding,
+  scopedLatestTransferState,
+  scopedTrainingSubmodeValue,
+} from "../../../../shared/src/snapshotMapper";
 import { normalizePlanRuntimeRecovery, normalizeProviderCapabilityRecovery, recoverStreamingCheckpointAfterRestart, selectPlanRuntimeForScope, selectResourcesForScope, isCurrentForWorkspace, trainingRecordMatchesWorkspace } from "../../../../shared/src/workspaceRecoveryGovernance";
 import type { ComposerLanguage } from "../../../../shared/src/types";
-import type { BootstrapData, ConversationArtifactView, ConversationMessageView, ResourceDetailRecordView, ResourceRecordView, SuggestedActionView, EvidenceItemView } from "../types";
-import { asRecord, asString, asText, asNumber, asBoolean, asStringArray, asRecordArray, canonicalResourceFields, formatTimestamp, inferSuggestedAction, toAnswerPolicy, toComposerLanguage, toArtifactKind, toFirstLookFolderRole, toProjectTypeGuess, toSuggestedAction, toContextDetail, toMemoryScope, toWorkingSetMode, toReviewCadence, toReviewReminderMode, asResourceKind, asResourceStatus, asPreviewTier, type UnknownRecord, type SandboxAuthorityView, type FirstLookSummaryView } from "./coercion";
+import type { BootstrapData, ConversationMessageView, ResourceRecordView, SuggestedActionView, EvidenceItemView } from "../types";
+import { asRecord, asString, asText, asNumber, asBoolean, asStringArray, asRecordArray, formatTimestamp, inferSuggestedAction, normalizeConversationSourceView, pickBool, pickNum, pickRawStr, pickRawStrArr, pickStr, toAnswerPolicy, toComposerLanguage, toArtifactKind, toContextDetail, type UnknownRecord, type SandboxAuthorityView } from "./coercion";
 import { workspaceIdsChanged, emptyLiveEvidenceQueue } from "./defaults";
 import { leftoverFallbackTitleIsNotLiveForBoundPlan } from "./recovery";
 import { mapCoachingAdaptation, mapSubplans, mapCurrentFocus } from "./planAndCoachingMappers";
@@ -160,7 +172,7 @@ export function mapMemory(
         : fallback.selectedResourceDetail,
       language,
     ),
-    sandboxPreview: mapSandboxPreview(
+    sandboxPreview: mapCanonicalSandboxPreview(
       scopedTrainingSubmodeValue(
         record.sandbox_preview ?? record.sandboxPreview,
         incomingWorkspaceId,
@@ -173,6 +185,7 @@ export function mapMemory(
         )
         ? undefined
         : fallback.sandboxPreview,
+      true,
     ),
     sandboxState: mapSandboxState(
       scopedTrainingSubmodeValue(
@@ -182,13 +195,14 @@ export function mapMemory(
       ),
       workspaceChanged ? undefined : fallback.sandboxState,
     ),
-    workspaceUnderstanding: mapWorkspaceUnderstanding(
+    workspaceUnderstanding: mapCanonicalWorkspaceUnderstanding(
       scopedTrainingSubmodeValue(
         record.workspace_understanding ?? record.workspaceUnderstanding,
         incomingWorkspaceId,
         !workspaceChanged,
       ),
       workspaceChanged ? undefined : fallback.workspaceUnderstanding,
+      { defaultUpdatedAt: new Date().toISOString(), includeSubjectFamily: true },
     ),
     ...humanCentric,
     workspace: mapMemoryWorkspace(record.workspace, fallback.workspace),
@@ -201,101 +215,20 @@ function mapResourceDetail(
   language: ComposerLanguage = 'zh-CN',
 ): BootstrapData['memory']['selectedResourceDetail'] {
   const record = asRecord(value);
-  if (!record) {
-    return fallback;
-  }
-
-  const base = mapResource(record, language);
-  const id =
-    asText(record.id) ??
-    asText(record.resource_id) ??
-    asText(record.resourceId) ??
-    base?.id ??
-    fallback?.id;
-  const title =
-    asText(record.title) ??
-    asText(record.name) ??
-    asText(record.resource_title) ??
-    asText(record.resourceTitle) ??
-    base?.title ??
-    fallback?.title;
-  if (!id || !title) {
-    return fallback;
-  }
-
-  return {
-    ...(base ?? fallback ?? {}),
-    id,
-    title,
-    kind:
-      asResourceKind(asText(record.kind)) ??
-      asResourceKind(asText(record.preview_kind)) ??
-      asResourceKind(asText(record.previewKind)) ??
-      base?.kind ??
-      fallback?.kind ??
-      'text',
-    status:
-      asResourceStatus(asText(record.status)) ??
-      base?.status ??
-      fallback?.status ??
-      'ready',
-    summary:
-      asText(record.summary) ??
-      asText(record.match_summary) ??
-      asText(record.matchSummary) ??
-      base?.summary ??
-      fallback?.summary ??
-      '',
-    source: asText(record.source) ?? asText(record.path) ?? base?.source ?? fallback?.source,
-    canonicalSource:
-      asText(record.canonical_source) ?? asText(record.canonicalSource) ?? base?.canonicalSource ?? fallback?.canonicalSource,
-    sourceType: asText(record.source_type) ?? asText(record.sourceType) ?? base?.sourceType ?? fallback?.sourceType,
-    fileType: asText(record.file_type) ?? asText(record.fileType) ?? base?.fileType ?? fallback?.fileType,
-    projectScope:
-      asText(record.project_scope) ?? asText(record.projectScope) ?? base?.projectScope ?? fallback?.projectScope,
-    trustState:
-      asText(record.trust_state) ?? asText(record.trustState) ?? base?.trustState ?? fallback?.trustState,
-    trustScore: asNumber(record.trust_score) ?? asNumber(record.trustScore) ?? base?.trustScore ?? fallback?.trustScore,
-    freshness:
-      asText(record.freshness) === 'fresh' || asText(record.freshness) === 'stale' || asText(record.freshness) === 'unknown'
-        ? (asText(record.freshness) as ResourceDetailRecordView['freshness'])
-        : base?.freshness ?? fallback?.freshness,
-    indexState: asText(record.index_state) ?? asText(record.indexState) ?? base?.indexState ?? fallback?.indexState,
-    citationId: asText(record.citation_id) ?? asText(record.citationId) ?? base?.citationId ?? fallback?.citationId,
-    previewTier: asPreviewTier(asText(record.preview_tier) ?? asText(record.previewTier)) ?? base?.previewTier ?? fallback?.previewTier,
-    previewKind: asText(record.preview_kind) ?? asText(record.previewKind) ?? base?.previewKind ?? fallback?.previewKind,
-    rankScore: asNumber(record.rank_score) ?? asNumber(record.rankScore) ?? base?.rankScore ?? fallback?.rankScore,
-    rankReasons: asStringArray(record.rank_reasons ?? record.rankReasons) ?? base?.rankReasons ?? fallback?.rankReasons,
-    matchSummary: asText(record.match_summary) ?? asText(record.matchSummary) ?? base?.matchSummary ?? fallback?.matchSummary,
-    canInjectTrainingCard:
-      asBoolean(record.can_inject_training_card) ??
-      asBoolean(record.canInjectTrainingCard) ??
-      base?.canInjectTrainingCard ??
-      fallback?.canInjectTrainingCard,
-    qualityFlags: asStringArray(record.quality_flags ?? record.qualityFlags) ?? base?.qualityFlags ?? fallback?.qualityFlags,
-    sandboxPath: asText(record.sandbox_path) ?? asText(record.sandboxPath) ?? base?.sandboxPath ?? fallback?.sandboxPath,
-    sandboxOrigin: asText(record.sandbox_origin) ?? asText(record.sandboxOrigin) ?? base?.sandboxOrigin ?? fallback?.sandboxOrigin,
-    sandboxSyncedAt:
-      asText(record.sandbox_synced_at) ?? asText(record.sandboxSyncedAt) ?? base?.sandboxSyncedAt ?? fallback?.sandboxSyncedAt,
-    sandboxDirty:
-      asBoolean(record.sandbox_dirty) ?? asBoolean(record.sandboxDirty) ?? base?.sandboxDirty ?? fallback?.sandboxDirty,
-    extractedArtifactPath:
-      asText(record.extracted_artifact_path) ??
-      asText(record.extractedArtifactPath) ??
-      base?.extractedArtifactPath ??
-      fallback?.extractedArtifactPath,
-    updatedAt: asText(record.updated_at) ?? asText(record.updatedAt) ?? base?.updatedAt ?? fallback?.updatedAt,
-    sourceItems: asStringArray(record.source_items ?? record.sourceItems) ?? fallback?.sourceItems,
-    tags: asStringArray(record.tags) ?? fallback?.tags,
-    warnings: asStringArray(record.warnings) ?? fallback?.warnings,
-  };
-}
-
-function mapSandboxPreview(
-  value: unknown,
-  fallback: BootstrapData['memory']['sandboxPreview'],
-): BootstrapData['memory']['sandboxPreview'] {
-  return mapCanonicalSandboxPreview(value, fallback, true);
+  if (!record) return fallback;
+  const base = mapResourceRecord(record, {
+    fallbackId: fallback?.id ?? 'resource',
+    fallbackTitle: fallback?.title ?? workbenchFallbackCopy(language, 'resourceTitle'),
+    defaultKind: fallback?.kind ?? 'text',
+    preferNameOverTitle: false,
+    trimText: true,
+    parseStatusTakesPrecedence: false,
+    deriveTrustState: true,
+    includeCanonicalFields: true,
+    kindFallbackKeys: ['preview_kind', 'previewKind', 'file_kind', 'fileKind'],
+  });
+  if (!base) return fallback;
+  return fallback ? mergeDefinedResourceFields(fallback, base) : base;
 }
 
 export function mapWorkspaceAuthority(
@@ -303,76 +236,45 @@ export function mapWorkspaceAuthority(
   fallback: SandboxAuthorityView,
 ): SandboxAuthorityView {
   const record = asRecord(value);
-  if (!record) {
-    return fallback;
-  }
+  if (!record) return fallback;
 
-  const activeWorkspaceRoot =
-    asText(record.activeWorkspaceRoot) ?? asText(record.active_workspace_root) ?? fallback?.activeWorkspaceRoot;
+  const activeWorkspaceRoot = pickStr(record, 'activeWorkspaceRoot', fallback?.activeWorkspaceRoot);
   const writeEvidence = asRecord(record.resourceWriteEvidence ?? record.resource_write_evidence);
-  const rootUri = asText(record.rootUri) ?? asText(record.root_uri) ?? fallback?.rootUri;
-  const authoritySource =
-    asText(record.authoritySource) ?? asText(record.authority_source) ?? fallback?.authoritySource;
-  const remoteName = asText(record.remoteName) ?? asText(record.remote_name) ?? fallback?.remoteName;
-  const authorityMode = asText(record.authorityMode) ?? asText(record.authority_mode) ?? fallback?.authorityMode;
-  const permissionLevel =
-    asText(record.permissionLevel) ?? asText(record.permission_level) ?? fallback?.permissionLevel;
-  const permissionLabel =
-    asText(record.permissionLabel) ?? asText(record.permission_label) ?? fallback?.permissionLabel;
-  const allowedOperations =
-    asStringArray(record.allowedOperations ?? record.allowed_operations) ?? fallback?.allowedOperations;
-  const mountedSources =
-    asStringArray(record.mountedSources ?? record.mounted_sources) ?? fallback?.mountedSources;
-  const ledgerEntryCount =
-    asNumber(record.ledgerEntryCount) ?? asNumber(record.ledger_entry_count) ?? fallback?.ledgerEntryCount;
-  const checkpointCount =
-    asNumber(record.checkpointCount) ?? asNumber(record.checkpoint_count) ?? fallback?.checkpointCount;
-  const trashRoot = asText(record.trashRoot) ?? asText(record.trash_root) ?? fallback?.trashRoot;
+  const rootUri = pickStr(record, 'rootUri', fallback?.rootUri);
+  const authoritySource = pickStr(record, 'authoritySource', fallback?.authoritySource);
+  const remoteName = pickStr(record, 'remoteName', fallback?.remoteName);
+  const authorityMode = pickStr(record, 'authorityMode', fallback?.authorityMode);
+  const permissionLevel = pickStr(record, 'permissionLevel', fallback?.permissionLevel);
+  const permissionLabel = pickStr(record, 'permissionLabel', fallback?.permissionLabel);
+  const allowedOperations = pickRawStrArr(record, 'allowedOperations', fallback?.allowedOperations);
+  const mountedSources = pickRawStrArr(record, 'mountedSources', fallback?.mountedSources);
+  const ledgerEntryCount = pickNum(record, 'ledgerEntryCount', fallback?.ledgerEntryCount);
+  const checkpointCount = pickNum(record, 'checkpointCount', fallback?.checkpointCount);
+  const trashRoot = pickStr(record, 'trashRoot', fallback?.trashRoot);
   const nextSafeAction =
-    asText(record.nextSafeAction) ??
-    asText(record.next_safe_action) ??
-    fallback?.nextSafeAction ??
+    pickStr(record, 'nextSafeAction', fallback?.nextSafeAction) ??
     describeWorkspaceAuthoritySummary(
       {
-        activeWorkspaceRoot,
-        rootUri,
-        authoritySource,
-        remoteName,
-        authorityMode,
-        permissionLevel,
-        permissionLabel,
-        allowedOperations,
-        mountedSources,
-        ledgerEntryCount,
-        checkpointCount,
-        trashRoot,
+        activeWorkspaceRoot, rootUri, authoritySource, remoteName, authorityMode,
+        permissionLevel, permissionLabel, allowedOperations, mountedSources,
+        ledgerEntryCount, checkpointCount, trashRoot,
       },
       'en-US',
     ).nextSafeAction;
 
   return {
-    activeWorkspaceRoot,
-    rootUri,
-    authoritySource,
-    remoteName,
-    authorityMode,
-    authorityScope: asText(record.authorityScope ?? record.authority_scope),
-    resourceWriteAllowed: asBoolean(record.resourceWriteAllowed ?? record.resource_write_allowed),
+    activeWorkspaceRoot, rootUri, authoritySource, remoteName, authorityMode,
+    authorityScope: pickStr(record, 'authorityScope'),
+    resourceWriteAllowed: pickBool(record, 'resourceWriteAllowed'),
     resourceWriteEvidence: writeEvidence ? {
       operation: asText(writeEvidence.operation),
       scope: asText(writeEvidence.scope),
-      targetRoot: asText(writeEvidence.targetRoot ?? writeEvidence.target_root),
+      targetRoot: pickStr(writeEvidence, 'targetRoot'),
       allowed: asBoolean(writeEvidence.allowed),
       reason: asText(writeEvidence.reason),
     } : undefined,
-    permissionLevel,
-    permissionLabel,
-    allowedOperations,
-    mountedSources,
-    ledgerEntryCount,
-    checkpointCount,
-    trashRoot,
-    nextSafeAction,
+    permissionLevel, permissionLabel, allowedOperations, mountedSources,
+    ledgerEntryCount, checkpointCount, trashRoot, nextSafeAction,
   };
 }
 
@@ -509,39 +411,29 @@ function mapSandboxState(
   }
 
   return {
-    rootPath: asText(record.rootPath) ?? asText(record.root_path) ?? fallback?.rootPath,
-    sandboxRootPath:
-      asText(record.sandboxRootPath) ?? asText(record.sandbox_root_path) ?? fallback?.sandboxRootPath,
-    workspaceRootPath:
-      asText(record.workspaceRootPath) ?? asText(record.workspace_root_path) ?? fallback?.workspaceRootPath,
-    activeWorkspaceRoot:
-      asText(record.activeWorkspaceRoot) ?? asText(record.active_workspace_root) ?? fallback?.activeWorkspaceRoot,
-    trashRootPath: asText(record.trashRootPath) ?? asText(record.trash_root_path) ?? fallback?.trashRootPath,
-    managedRoots:
-      asStringArray(record.managedRoots ?? record.managed_roots) ?? fallback?.managedRoots,
+    rootPath: pickStr(record, 'rootPath', fallback?.rootPath),
+    sandboxRootPath: pickStr(record, 'sandboxRootPath', fallback?.sandboxRootPath),
+    workspaceRootPath: pickStr(record, 'workspaceRootPath', fallback?.workspaceRootPath),
+    activeWorkspaceRoot: pickStr(record, 'activeWorkspaceRoot', fallback?.activeWorkspaceRoot),
+    trashRootPath: pickStr(record, 'trashRootPath', fallback?.trashRootPath),
+    managedRoots: pickRawStrArr(record, 'managedRoots', fallback?.managedRoots),
     ready: asBoolean(record.ready) ?? fallback?.ready,
-    linkedResourceCount:
-      asNumber(record.linkedResourceCount) ?? asNumber(record.linked_resource_count) ?? fallback?.linkedResourceCount,
-    totalFiles: asNumber(record.totalFiles) ?? asNumber(record.total_files) ?? fallback?.totalFiles,
-    totalDirectories:
-      asNumber(record.totalDirectories) ?? asNumber(record.total_directories) ?? fallback?.totalDirectories,
-    totalSizeBytes:
-      asNumber(record.totalSizeBytes) ?? asNumber(record.total_size_bytes) ?? fallback?.totalSizeBytes,
-    lastUpdatedAt:
-      asText(record.lastUpdatedAt) ?? asText(record.last_updated_at) ?? fallback?.lastUpdatedAt,
-    selectedPath: asText(record.selectedPath) ?? asText(record.selected_path) ?? fallback?.selectedPath,
+    linkedResourceCount: pickNum(record, 'linkedResourceCount', fallback?.linkedResourceCount),
+    totalFiles: pickNum(record, 'totalFiles', fallback?.totalFiles),
+    totalDirectories: pickNum(record, 'totalDirectories', fallback?.totalDirectories),
+    totalSizeBytes: pickNum(record, 'totalSizeBytes', fallback?.totalSizeBytes),
+    lastUpdatedAt: pickStr(record, 'lastUpdatedAt', fallback?.lastUpdatedAt),
+    selectedPath: pickStr(record, 'selectedPath', fallback?.selectedPath),
     nodes: Array.isArray(record.nodes)
       ? record.nodes.filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === 'object' && !Array.isArray(item))
       : fallback?.nodes,
     notes: asStringArray(record.notes) ?? fallback?.notes,
-    preview: mapSandboxPreview(record.preview ?? record.previewData, fallback?.preview),
+    preview: mapCanonicalSandboxPreview(record.preview ?? record.previewData, fallback?.preview, true),
     recentCommands: asRecordArray(record.recentCommands ?? record.recent_commands) ?? fallback?.recentCommands,
     latestCommand: asRecord(record.latestCommand ?? record.latest_command) ?? fallback?.latestCommand ?? null,
     authority: mapWorkspaceAuthority(record.authority, fallback?.authority),
-    capabilitySummary:
-      asRecord(record.capabilitySummary) ?? asRecord(record.capability_summary) ?? fallback?.capabilitySummary,
-    threatSummary:
-      asRecord(record.threatSummary) ?? asRecord(record.threat_summary) ?? fallback?.threatSummary,
+    capabilitySummary: asRecord(record.capabilitySummary ?? record.capability_summary) ?? fallback?.capabilitySummary,
+    threatSummary: asRecord(record.threatSummary ?? record.threat_summary) ?? fallback?.threatSummary,
   };
 }
 
@@ -556,140 +448,7 @@ export function mapActiveThread(
   if (!record || (incomingWorkspaceId && !trainingRecordMatchesWorkspace(record, incomingWorkspaceId))) {
     return workspaceChanged ? undefined : fallback;
   }
-  const useFallback = !workspaceChanged;
-  return {
-    scenario: asString(record.scenario) ?? (useFallback ? fallback?.scenario : undefined),
-    focusArea: asString(record.focus_area) ?? (useFallback ? fallback?.focusArea : undefined),
-    summary: asString(record.summary) ?? (useFallback ? fallback?.summary : undefined),
-    nextStep: asString(record.next_step) ?? (useFallback ? fallback?.nextStep : undefined),
-    blocker: asString(record.blocker) ?? (useFallback ? fallback?.blocker : undefined),
-    verifiedResult: asString(record.verified_result) ?? (useFallback ? fallback?.verifiedResult : undefined),
-    decision: asString(record.decision) ?? (useFallback ? fallback?.decision : undefined),
-    teachingNote: asString(record.teaching_note) ?? (useFallback ? fallback?.teachingNote : undefined),
-    confidence: asString(record.confidence) ?? (useFallback ? fallback?.confidence : undefined),
-    evidence: asStringArray(record.evidence) ?? (useFallback ? fallback?.evidence : undefined),
-    updatedAt: asString(record.updated_at) ?? (useFallback ? fallback?.updatedAt : undefined),
-  };
-}
-
-function mapFirstLookSummary(
-  value: unknown,
-  fallback: FirstLookSummaryView | undefined,
-): FirstLookSummaryView | undefined {
-  const record = asRecord(value);
-  if (!record) {
-    return fallback;
-  }
-
-  const folderRole = toFirstLookFolderRole(asString(record.folder_role));
-  const projectTypeGuess = toProjectTypeGuess(asString(record.project_type_guess));
-  const subjectFamily =
-    asString(record.subject_family) ?? asString(record.subjectFamily);
-  const confidence = asNumber(record.confidence);
-  const whyThisGuess = asString(record.why_this_guess) ?? asString(record.whyThisGuess) ?? "";
-  const entryPoints = asStringArray(record.entry_points) ?? asStringArray(record.entryPoints) ?? [];
-  const directoryAnchors =
-    asStringArray(record.directory_anchors) ?? asStringArray(record.directoryAnchors) ?? [];
-  const coreModulesOrMaterials =
-    asStringArray(record.core_modules_or_materials) ?? asStringArray(record.coreModulesOrMaterials) ?? [];
-  const riskZones = asStringArray(record.risk_zones) ?? asStringArray(record.riskZones) ?? [];
-  const trainingOpportunities =
-    asStringArray(record.training_opportunities) ?? asStringArray(record.trainingOpportunities) ?? [];
-  const unknowns = asStringArray(record.unknowns) ?? [];
-  const recommendedNextStep =
-    asString(record.recommended_next_step) ?? asString(record.recommendedNextStep) ?? "";
-  const classificationMethod = asString(record.classification_method) ?? asString(record.classificationMethod);
-  const classifiedAt = asString(record.classified_at) ?? asString(record.classifiedAt) ?? "";
-
-  if (
-    !folderRole &&
-    !projectTypeGuess &&
-    !subjectFamily &&
-    confidence === undefined &&
-    !whyThisGuess &&
-    entryPoints.length === 0 &&
-    directoryAnchors.length === 0 &&
-    coreModulesOrMaterials.length === 0 &&
-    riskZones.length === 0 &&
-    trainingOpportunities.length === 0 &&
-    unknowns.length === 0 &&
-    !recommendedNextStep &&
-    !classificationMethod &&
-    !classifiedAt
-  ) {
-    return fallback;
-  }
-
-  return {
-    folderRole: folderRole ?? fallback?.folderRole ?? 'mixed_uncertain',
-    projectTypeGuess: projectTypeGuess ?? fallback?.projectTypeGuess ?? 'unknown',
-    subjectFamily:
-      subjectFamily === 'literature'
-        ? 'literature'
-        : subjectFamily === 'code'
-          ? 'code'
-          : fallback?.subjectFamily ?? 'code',
-    confidence: confidence ?? fallback?.confidence ?? 0,
-    whyThisGuess: whyThisGuess || fallback?.whyThisGuess || '',
-    entryPoints: entryPoints.length > 0 ? entryPoints : fallback?.entryPoints ?? [],
-    directoryAnchors: directoryAnchors.length > 0 ? directoryAnchors : fallback?.directoryAnchors ?? [],
-    coreModulesOrMaterials:
-      coreModulesOrMaterials.length > 0 ? coreModulesOrMaterials : fallback?.coreModulesOrMaterials ?? [],
-    riskZones: riskZones.length > 0 ? riskZones : fallback?.riskZones ?? [],
-    trainingOpportunities:
-      trainingOpportunities.length > 0 ? trainingOpportunities : fallback?.trainingOpportunities ?? [],
-    unknowns: unknowns.length > 0 ? unknowns : fallback?.unknowns ?? [],
-    recommendedNextStep: recommendedNextStep || fallback?.recommendedNextStep || '',
-    classificationMethod:
-      classificationMethod === 'llm_enhanced' ? 'llm_enhanced' : 'heuristic',
-    classifiedAt: classifiedAt || fallback?.classifiedAt || new Date().toISOString(),
-  };
-}
-
-function mapWorkspaceUnderstanding(
-  value: unknown,
-  fallback: BootstrapData['memory']['workspaceUnderstanding'],
-): BootstrapData['memory']['workspaceUnderstanding'] {
-  const record = asRecord(value);
-  if (!record) {
-    return fallback;
-  }
-
-  const firstLookSummary = mapFirstLookSummary(
-    record.first_look_summary ?? record.firstLookSummary,
-    fallback?.firstLookSummary,
-  );
-  const repoSummary = asString(record.repo_summary) ?? asString(record.repoSummary) ?? '';
-  const entryPoints = asStringArray(record.entry_points) ?? asStringArray(record.entryPoints) ?? [];
-  const featureLanes = asStringArray(record.feature_lanes) ?? asStringArray(record.featureLanes) ?? [];
-  const riskZones = asStringArray(record.risk_zones) ?? asStringArray(record.riskZones) ?? [];
-  const trainingOpportunities =
-    asStringArray(record.training_opportunities) ?? asStringArray(record.trainingOpportunities) ?? [];
-  const resourceBrief = asString(record.resource_brief) ?? asString(record.resourceBrief) ?? '';
-
-  if (
-    !repoSummary &&
-    entryPoints.length === 0 &&
-    featureLanes.length === 0 &&
-    riskZones.length === 0 &&
-    trainingOpportunities.length === 0 &&
-    !resourceBrief &&
-    !firstLookSummary
-  ) {
-    return fallback;
-  }
-
-  return {
-    repoSummary: repoSummary || fallback?.repoSummary || '',
-    entryPoints: entryPoints.length > 0 ? entryPoints : fallback?.entryPoints ?? [],
-    featureLanes: featureLanes.length > 0 ? featureLanes : fallback?.featureLanes ?? [],
-    riskZones: riskZones.length > 0 ? riskZones : fallback?.riskZones ?? [],
-    trainingOpportunities:
-      trainingOpportunities.length > 0 ? trainingOpportunities : fallback?.trainingOpportunities ?? [],
-    resourceBrief: resourceBrief || fallback?.resourceBrief || '',
-    firstLookSummary,
-    updatedAt: asString(record.updated_at) ?? asString(record.updatedAt) ?? fallback?.updatedAt ?? new Date().toISOString(),
-  };
+  return mapCanonicalActiveThread(record, asString, workspaceChanged ? undefined : fallback);
 }
 
 function mapMemoryWorkspace(
@@ -697,22 +456,11 @@ function mapMemoryWorkspace(
   fallback: BootstrapData['memory']['workspace'],
 ): BootstrapData['memory']['workspace'] {
   const record = asRecord(value);
-  if (!record) {
-    return fallback;
-  }
-  const coachDefaults = asRecord(record.coach_defaults ?? record.coachDefaults);
-  const toggles = asRecord(
-    coachDefaults?.workspace_memory_toggles ??
-      coachDefaults?.workspaceMemoryToggles ??
-      record.workspace_memory_toggles ??
-      record.workspaceMemoryToggles,
-  );
-  const incomingAnswerMode = asString(record.answer_mode) ?? asString(record.answerMode);
+  if (!record) return fallback;
+  const incomingAnswerMode = pickRawStr(record, 'answerMode');
   const answerMode = incomingAnswerMode ? toAnswerPolicy(incomingAnswerMode) : undefined;
-  const responseLanguage = toComposerLanguage(
-    asString(record.response_language) ?? asString(record.responseLanguage),
-  );
-  const incomingWorkspaceId = asString(record.workspace_id) ?? asString(record.workspaceId);
+  const responseLanguage = toComposerLanguage(pickRawStr(record, 'responseLanguage'));
+  const incomingWorkspaceId = pickRawStr(record, 'workspaceId');
   // A managed admission contextId is this host's runtime workspace identity (see
   // getRuntimeWorkspaceContext); honour it when workspaceId was never stamped yet.
   const fallbackWorkspaceId =
@@ -724,6 +472,7 @@ function mapMemoryWorkspace(
     Boolean(incomingWorkspaceId) &&
     Boolean(fallbackWorkspaceId) &&
     incomingWorkspaceId === fallbackWorkspaceId;
+  const fb = sameWorkspace ? fallback : undefined;
   const latestPlanRuntime = incomingWorkspaceId
     ? selectPlanRuntimeForScope(record.latest_plan_runtime ?? record.latestPlanRuntime, {
         workspaceId: incomingWorkspaceId,
@@ -735,201 +484,78 @@ function mapMemoryWorkspace(
   const latestStreamingCheckpoint = recoverStreamingCheckpointAfterRestart(
     record.latest_streaming_checkpoint ?? record.latestStreamingCheckpoint,
   );
+  const selection = asRecord(record.live_training_selection ?? record.liveTrainingSelection);
+  const scopedSandbox = asRecord(
+    scopedTrainingSubmodeValue(
+      record.resource_sandbox ?? record.resourceSandbox,
+      incomingWorkspaceId,
+      sameWorkspace,
+    ),
+  );
+  const effectivePath = pickStr(scopedSandbox, 'effectivePath');
+  const defaultPath = pickStr(scopedSandbox, 'defaultPath');
 
   return {
     workspaceId: incomingWorkspaceId ?? (sameWorkspace ? fallbackWorkspaceId : undefined),
-    responseLanguage: responseLanguage ?? (sameWorkspace ? fallback?.responseLanguage : undefined),
-    answerMode: answerMode ?? (sameWorkspace ? fallback?.answerMode : undefined),
+    responseLanguage: responseLanguage ?? fb?.responseLanguage,
+    answerMode: answerMode ?? fb?.answerMode,
     resourceSearchMode:
       record.resource_search_mode || record.resourceSearchMode
         ? normalizeResourceSearchMode(
             record.resource_search_mode ?? record.resourceSearchMode,
-            sameWorkspace ? fallback?.resourceSearchMode ?? 'lexical' : 'lexical',
+            fb?.resourceSearchMode ?? 'lexical',
           )
-        : sameWorkspace
-          ? fallback?.resourceSearchMode
-          : undefined,
-    followCurrentFile:
-      asBoolean(record.follow_current_file) ??
-      asBoolean(record.followCurrentFile) ??
-      (sameWorkspace ? fallback?.followCurrentFile : undefined),
-    contextDetail:
-      toContextDetail(asString(record.context_detail) ?? asString(record.contextDetail)) ??
-      (sameWorkspace ? fallback?.contextDetail : undefined),
-    includeCurrentFile:
-      asBoolean(record.include_current_file) ??
-      asBoolean(record.includeCurrentFile) ??
-      (sameWorkspace ? fallback?.includeCurrentFile : undefined),
-    includeSelection:
-      asBoolean(record.include_selection) ??
-      asBoolean(record.includeSelection) ??
-      (sameWorkspace ? fallback?.includeSelection : undefined),
-    includeDiagnostics:
-      asBoolean(record.include_diagnostics) ??
-      asBoolean(record.includeDiagnostics) ??
-      (sameWorkspace ? fallback?.includeDiagnostics : undefined),
-    includeRelatedFiles:
-      asBoolean(record.include_related_files) ??
-      asBoolean(record.includeRelatedFiles) ??
-      (sameWorkspace ? fallback?.includeRelatedFiles : undefined),
-    learnerName:
-      asString(record.learner_name) ??
-      asString(record.learnerName) ??
-      (sameWorkspace ? fallback?.learnerName : undefined),
-    projectContext:
-      asString(record.project_context) ??
-      asString(record.projectContext) ??
-      (sameWorkspace ? fallback?.projectContext : undefined),
-    preferredRhythm:
-      asString(record.preferred_rhythm) ??
-      asString(record.preferredRhythm) ??
-      (sameWorkspace ? fallback?.preferredRhythm : undefined),
-    preferredLearningMode:
-      asString(record.preferred_learning_mode) ??
-      asString(record.preferredLearningMode) ??
-      (sameWorkspace ? fallback?.preferredLearningMode : undefined),
-    onboardingRequest:
-      asString(record.onboarding_request) ??
-      asString(record.onboardingRequest) ??
-      (sameWorkspace ? fallback?.onboardingRequest : undefined),
-    latestLearningFocusArea:
-      asString(record.latest_learning_focus_area) ??
-      asString(record.latestLearningFocusArea) ??
-      (sameWorkspace ? fallback?.latestLearningFocusArea : undefined),
+        : fb?.resourceSearchMode,
+    followCurrentFile: pickBool(record, 'followCurrentFile', fb?.followCurrentFile),
+    contextDetail: toContextDetail(pickRawStr(record, 'contextDetail')) ?? fb?.contextDetail,
+    includeCurrentFile: pickBool(record, 'includeCurrentFile', fb?.includeCurrentFile),
+    includeSelection: pickBool(record, 'includeSelection', fb?.includeSelection),
+    includeDiagnostics: pickBool(record, 'includeDiagnostics', fb?.includeDiagnostics),
+    includeRelatedFiles: pickBool(record, 'includeRelatedFiles', fb?.includeRelatedFiles),
+    learnerName: pickRawStr(record, 'learnerName', fb?.learnerName),
+    projectContext: pickRawStr(record, 'projectContext', fb?.projectContext),
+    preferredRhythm: pickRawStr(record, 'preferredRhythm', fb?.preferredRhythm),
+    preferredLearningMode: pickRawStr(record, 'preferredLearningMode', fb?.preferredLearningMode),
+    onboardingRequest: pickRawStr(record, 'onboardingRequest', fb?.onboardingRequest),
+    latestLearningFocusArea: pickRawStr(record, 'latestLearningFocusArea', fb?.latestLearningFocusArea),
     latestTransferState:
       scopedLatestTransferState(
         record.latest_transfer_state ?? record.latestTransferState,
         incomingWorkspaceId,
         sameWorkspace,
-      ) ?? (sameWorkspace ? fallback?.latestTransferState : undefined),
-    latestPlanRuntime: latestPlanRuntime ?? (sameWorkspace ? fallback?.latestPlanRuntime : undefined),
-    liveTrainingSelection: (() => {
-      const selection = asRecord(record.live_training_selection ?? record.liveTrainingSelection);
-      if (!selection) return undefined;
-      return {
-        workspaceId: asString(selection.workspace_id) ?? asString(selection.workspaceId),
-        cardId: asString(selection.card_id) ?? asString(selection.cardId),
-        selectedAt: asString(selection.selected_at) ?? asString(selection.selectedAt),
-      };
-    })(),
-    latestProviderCapability:
-      latestProviderCapability ?? (sameWorkspace ? fallback?.latestProviderCapability : undefined),
-    latestStreamingCheckpoint:
-      latestStreamingCheckpoint ?? (sameWorkspace ? fallback?.latestStreamingCheckpoint : undefined),
+      ) ?? fb?.latestTransferState,
+    latestPlanRuntime: latestPlanRuntime ?? fb?.latestPlanRuntime,
+    liveTrainingSelection: selection
+      ? {
+          workspaceId: pickRawStr(selection, 'workspaceId'),
+          cardId: pickRawStr(selection, 'cardId'),
+          selectedAt: pickRawStr(selection, 'selectedAt'),
+        }
+      : undefined,
+    latestProviderCapability: latestProviderCapability ?? fb?.latestProviderCapability,
+    latestStreamingCheckpoint: latestStreamingCheckpoint ?? fb?.latestStreamingCheckpoint,
     trainerWorkspace: mapTrainerWorkspaceAdmission(
-      scopedTrainingSubmodeValue(
-        record.trainer_workspace ?? record.trainerWorkspace,
-        incomingWorkspaceId,
-        sameWorkspace,
-      ),
-      sameWorkspace ? fallback?.trainerWorkspace : undefined,
+      scopedTrainingSubmodeValue(record.trainer_workspace ?? record.trainerWorkspace, incomingWorkspaceId, sameWorkspace),
+      fb?.trainerWorkspace,
     ),
     trainerProjects: mapTrainerProjectsList(
-      scopedTrainingSubmodeValue(
-        record.trainer_projects ?? record.trainerProjects,
-        incomingWorkspaceId,
-        sameWorkspace,
-      ),
-      sameWorkspace ? fallback?.trainerProjects : undefined,
+      scopedTrainingSubmodeValue(record.trainer_projects ?? record.trainerProjects, incomingWorkspaceId, sameWorkspace),
+      fb?.trainerProjects,
     ),
-    resourceSandbox: (() => {
-      const scopedSandbox = asRecord(
-        scopedTrainingSubmodeValue(
-          record.resource_sandbox ?? record.resourceSandbox,
-          incomingWorkspaceId,
-          sameWorkspace,
-        ),
-      );
-      const chromeSandbox = sameWorkspace ? fallback?.resourceSandbox : undefined;
-      if (
-        scopedSandbox &&
-        asText(scopedSandbox.effective_path ?? scopedSandbox.effectivePath) &&
-        asText(scopedSandbox.default_path ?? scopedSandbox.defaultPath)
-      ) {
-        return {
-          configuredPath:
-            asText(scopedSandbox.configured_path ?? scopedSandbox.configuredPath) ??
-            chromeSandbox?.configuredPath,
-          effectivePath:
-            asText(scopedSandbox.effective_path ?? scopedSandbox.effectivePath) ??
-            chromeSandbox?.effectivePath ??
-            '',
-          defaultPath:
-            asText(scopedSandbox.default_path ?? scopedSandbox.defaultPath) ??
-            chromeSandbox?.defaultPath ??
-            '',
-          source: asText(scopedSandbox.source) === 'custom' ? 'custom' : 'recommended',
-          status: 'ready',
-        };
-      }
-      return chromeSandbox;
-    })(),
-    coachDefaults: (() => {
-      const chromeDefaults = sameWorkspace ? fallback?.coachDefaults : undefined;
-      const incomingMemoryScope =
-        asString(coachDefaults?.memory_scope ?? coachDefaults?.memoryScope ?? record.memory_scope ?? record.memoryScope);
-      const incomingWorkingSetMode =
-        asString(
-          coachDefaults?.working_set_mode ??
-            coachDefaults?.workingSetMode ??
-            record.working_set_mode ??
-            record.workingSetMode,
-        );
-      const incomingReviewCadence =
-        asString(
-          coachDefaults?.review_cadence ??
-            coachDefaults?.reviewCadence ??
-            record.review_cadence ??
-            record.reviewCadence,
-        );
-      const incomingReviewReminderMode =
-        asString(
-          coachDefaults?.review_reminder_mode ??
-            coachDefaults?.reviewReminderMode ??
-            record.review_reminder_mode ??
-            record.reviewReminderMode,
-        );
-      const incomingCustomSkills =
-        coachDefaults?.custom_skills ??
-        coachDefaults?.customSkills ??
-        record.custom_skills ??
-        record.customSkills;
-      if (
-        !coachDefaults &&
-        !incomingMemoryScope &&
-        !incomingWorkingSetMode &&
-        !incomingReviewCadence &&
-        !incomingReviewReminderMode &&
-        incomingCustomSkills === undefined
-      ) {
-        return chromeDefaults;
-      }
-      return {
-        memoryScope: toMemoryScope(incomingMemoryScope) ?? chromeDefaults?.memoryScope,
-        workingSetMode: toWorkingSetMode(incomingWorkingSetMode) ?? chromeDefaults?.workingSetMode,
-        reviewCadence: toReviewCadence(incomingReviewCadence) ?? chromeDefaults?.reviewCadence,
-        reviewReminderMode:
-          toReviewReminderMode(incomingReviewReminderMode) ?? chromeDefaults?.reviewReminderMode,
-        workspaceMemoryToggles: toggles
-          ? {
-              decisions:
-                asBoolean(toggles.decisions) ?? chromeDefaults?.workspaceMemoryToggles?.decisions,
-              patterns:
-                asBoolean(toggles.patterns) ?? chromeDefaults?.workspaceMemoryToggles?.patterns,
-              resources:
-                asBoolean(toggles.resources) ?? chromeDefaults?.workspaceMemoryToggles?.resources,
-            }
-          : chromeDefaults?.workspaceMemoryToggles,
-        // Only emit the key when a real value exists — an explicit
-        // `customSkills: undefined` would wipe locally pending skills the next
-        // time this snapshot spreads over the layout chrome.
-        ...(incomingCustomSkills !== undefined
-          ? { customSkills: normalizeTrainerCustomSkills(incomingCustomSkills) }
-          : chromeDefaults?.customSkills !== undefined
-            ? { customSkills: chromeDefaults.customSkills }
-            : {}),
-      };
-    })(),
+    resourceSandbox:
+      scopedSandbox && effectivePath && defaultPath
+        ? {
+            configuredPath: pickStr(scopedSandbox, 'configuredPath', fb?.resourceSandbox?.configuredPath),
+            effectivePath,
+            defaultPath,
+            source: asText(scopedSandbox.source) === 'custom' ? 'custom' : 'recommended',
+            status: 'ready',
+          }
+        : fb?.resourceSandbox,
+    coachDefaults: mapCoachDefaultsRecord(record, {
+      fallback: fb?.coachDefaults,
+      requirePresence: true,
+    }),
   };
 }
 
@@ -956,98 +582,33 @@ export function mapResource(
   value: unknown,
   language: ComposerLanguage = 'zh-CN',
 ): ResourceRecordView | undefined {
-  const record = asRecord(value);
-  if (!record) {
-    return undefined;
-  }
-  const parseStatus = asText(record.parse_status) ?? asText(record.parseStatus);
-  const indexStatus = asText(record.index_status) ?? asText(record.indexStatus);
-  let status = asResourceStatus(asText(record.status)) ?? 'ready';
-  if (parseStatus === 'failed' || indexStatus === 'failed') {
-    status = 'attention';
-  } else if (parseStatus || indexStatus) {
-    status = parseStatus === 'parsed' && indexStatus === 'indexed' ? 'ready' : 'indexing';
-  }
-  const freshness = asText(record.freshness);
-  const trustScore = asNumber(record.trust_score) ?? asNumber(record.trustScore);
-  const qualityFlags = asStringArray(record.quality_flags ?? record.qualityFlags);
-  const trustState =
-    asText(record.trust_state) ??
-    asText(record.trustState) ??
-    (trustScore !== undefined || freshness !== undefined || qualityFlags !== undefined
-      ? deriveResourceTrustState({ trustScore, freshness, qualityFlags })
-      : undefined);
-  return {
-    id: asText(record.id) ?? asText(record.resource_id) ?? asText(record.resourceId) ?? 'resource',
-    title:
-      asText(record.name) ??
-      asText(record.title) ??
-      asText(record.resource_title) ??
-      asText(record.resourceTitle) ??
-      workbenchFallbackCopy(language, 'resourceTitle'),
-    kind:
-      asResourceKind(asText(record.kind)) ??
-      asResourceKind(asText(record.file_kind)) ??
-      asResourceKind(asText(record.fileKind)) ??
-      'text',
-    status,
-    summary: asText(record.summary) ?? asText(record.match_summary) ?? asText(record.matchSummary) ?? '',
-    source: asText(record.source) ?? asText(record.path),
-    collectionPath: asText(record.collection_path) ?? asText(record.collectionPath),
-    collectionRoot: asText(record.collection_root) ?? asText(record.collectionRoot),
-    canonicalSource: asText(record.canonical_source) ?? asText(record.canonicalSource),
-    sourceItems: asStringArray(record.source_items ?? record.sourceItems),
-    tags: asStringArray(record.tags),
-    warnings: asStringArray(record.warnings),
-    sourceType: asText(record.source_type) ?? asText(record.sourceType),
-    fileType: asText(record.file_type) ?? asText(record.fileType),
-    projectScope: asText(record.project_scope) ?? asText(record.projectScope),
-    trustState,
-    trustScore,
-    freshness:
-      freshness === 'fresh' || freshness === 'stale' || freshness === 'unknown' ? freshness : undefined,
-    indexState: asText(record.index_state) ?? asText(record.indexState) ?? indexStatus,
-    citationId: asText(record.citation_id) ?? asText(record.citationId),
-    previewTier: asPreviewTier(asText(record.preview_tier) ?? asText(record.previewTier)),
-    previewKind: asText(record.preview_kind) ?? asText(record.previewKind),
-    rankScore: asNumber(record.rank_score) ?? asNumber(record.rankScore),
-    rankReasons: asStringArray(record.rank_reasons ?? record.rankReasons),
-    matchSummary: asText(record.match_summary) ?? asText(record.matchSummary),
-    canInjectTrainingCard:
-      asBoolean(record.can_inject_training_card) ?? asBoolean(record.canInjectTrainingCard),
-    qualityFlags,
-    sandboxPath: asText(record.sandbox_path) ?? asText(record.sandboxPath),
-    sandboxOrigin: asText(record.sandbox_origin) ?? asText(record.sandboxOrigin),
-    sandboxSyncedAt: asText(record.sandbox_synced_at) ?? asText(record.sandboxSyncedAt),
-    sandboxDirty: asBoolean(record.sandbox_dirty) ?? asBoolean(record.sandboxDirty),
-    extractedArtifactPath:
-      asText(record.extracted_artifact_path) ?? asText(record.extractedArtifactPath),
-    ...canonicalResourceFields(record),
-    updatedAt: asText(record.updated_at) ?? asText(record.updatedAt),
-  };
+  return mapResourceRecord(value, {
+    fallbackId: 'resource',
+    fallbackTitle: workbenchFallbackCopy(language, 'resourceTitle'),
+    defaultKind: 'text',
+    preferNameOverTitle: true,
+    trimText: true,
+    parseStatusTakesPrecedence: true,
+    deriveTrustState: true,
+    includeCanonicalFields: true,
+    kindFallbackKeys: ['file_kind', 'fileKind'],
+  });
 }
 
 function mapDeletedResource(
   value: unknown,
 ): NonNullable<BootstrapData['deletedResources']>[number] | undefined {
   const record = asRecord(value);
-  if (!record) {
-    return undefined;
-  }
-  const resourceId = asText(record.resource_id) ?? asText(record.resourceId);
+  if (!record) return undefined;
+  const resourceId = pickStr(record, 'resourceId');
   const title =
-    asText(record.title) ??
-    asText(record.resource_title) ??
-    asText(record.resourceTitle) ??
-    asText(record.name);
-  if (!resourceId || !title) {
-    return undefined;
-  }
+    asText(record.title) ?? pickStr(record, 'resourceTitle') ?? asText(record.name);
+  if (!resourceId || !title) return undefined;
   return {
     resourceId,
     title,
-    deletedAt: asText(record.deleted_at) ?? asText(record.deletedAt),
-    collectionPath: asText(record.collection_path) ?? asText(record.collectionPath),
+    deletedAt: pickStr(record, 'deletedAt'),
+    collectionPath: pickStr(record, 'collectionPath'),
     recoverable: asBoolean(record.recoverable) ?? false,
   };
 }
@@ -1060,35 +621,6 @@ export function mergeDefinedResourceFields(
     ...existing,
     ...Object.fromEntries(Object.entries(incoming).filter(([, value]) => value !== undefined)),
   } as ResourceRecordView;
-}
-
-function mapConversationImagePreviews(
-  value: unknown,
-): BootstrapData['conversation'][number]['imagePreviews'] {
-  if (!Array.isArray(value) || value.length === 0) {
-    return undefined;
-  }
-  const previews: NonNullable<BootstrapData['conversation'][number]['imagePreviews']> = [];
-  for (const item of value) {
-    const record = asRecord(item);
-    const id = asString(record?.id);
-    const mimeType = asString(record?.mime_type ?? record?.mimeType);
-    const dataUrl = asString(record?.data_url ?? record?.dataUrl);
-    if (!id || !mimeType || !dataUrl) {
-      continue;
-    }
-    if (!/^data:image\/(?:png|jpeg|jpg|webp|gif);base64,[a-zA-Z0-9+/=]+$/.test(dataUrl)) {
-      continue;
-    }
-    const name = asString(record?.name);
-    previews.push({
-      id,
-      mimeType,
-      dataUrl,
-      ...(name ? { name } : {}),
-    });
-  }
-  return previews.length > 0 ? previews : undefined;
 }
 
 export function mapConversation(
@@ -1105,41 +637,34 @@ export function mapConversation(
     const record = asRecord(item);
     const role = asString(record?.role) === 'user' ? 'user' : 'assistant';
     const metadata = asRecord(record?.metadata);
-    const imagePreviews = mapConversationImagePreviews(metadata?.image_previews);
+    const imagePreviews = mapMessageImagePreviews(metadata?.image_previews);
+    const durationMs = asNumber(metadata?.duration_ms);
+    const artifacts = mapMessageArtifacts(metadata?.artifacts, asString, {
+      maxBullets: 3,
+      maxVerification: 3,
+      omitEmptyArrays: true,
+    })?.filter((artifact) => Boolean(artifact.kind && artifact.title));
     return {
       id: asString(record?.id) ?? `message-${index + 1}`,
       role,
       author: role === 'user' ? '你' : 'Trainer',
       body: asString(record?.content) ?? '',
       timestamp: formatTimestamp(asString(record?.timestamp)),
-      sourceView: normalizeConversationSourceView(metadata?.active_view),
+      sourceView: normalizeConversationSourceView(asString(metadata?.active_view)),
       sourceResourceIds: asStringArray(metadata?.resource_ids),
-      ...(typeof asNumber(metadata?.duration_ms) === "number" ? { durationMs: asNumber(metadata?.duration_ms) } : {}),
+      ...(durationMs !== undefined ? { durationMs } : {}),
       researchPreparation: mapResearchPreparation(metadata?.research_preparation),
-      parts: mapConversationParts(metadata),
+      parts: metadata ? normalizeTrainerMessageParts(metadata.parts) : undefined,
       ...(imagePreviews ? { imagePreviews } : {}),
       // Context provenance (intent / mode / strategy / selection / file) stays
       // in the raw metadata for diagnostics, but the thread no longer prints
       // it under every user turn: Copilot-style chat keeps the user bubble to
       // what the learner actually said.
-      artifacts: mapConversationArtifacts(metadata),
+      artifacts: artifacts && artifacts.length > 0 ? artifacts : undefined,
       contextNote: asString(metadata?.context_note),
       support: mapConversationSupport(metadata),
     };
   });
-}
-
-function normalizeConversationSourceView(
-  value: unknown,
-): ConversationMessageView['sourceView'] | undefined {
-  const normalized = asString(value);
-  return normalized === 'coach' ||
-    normalized === 'plan' ||
-    normalized === 'resources' ||
-    normalized === 'training' ||
-    normalized === 'settings'
-    ? normalized
-    : undefined;
 }
 
 export function mapSuggestedActions(
@@ -1233,63 +758,12 @@ export function createConversationMessage(
   };
 }
 
-function mapConversationArtifacts(
-  metadata: UnknownRecord | undefined,
-): ConversationArtifactView[] | undefined {
-  if (!metadata || !Array.isArray(metadata.artifacts)) {
-    return undefined;
-  }
-
-  const artifacts = metadata.artifacts
-    .map((item) => asRecord(item))
-    .filter((item): item is UnknownRecord => Boolean(item))
-    .map<ConversationArtifactView>((item) => ({
-      kind: toArtifactKind(asString(item.kind)),
-      title: asString(item.title) ?? 'Artifact',
-      summary: asString(item.summary),
-      content: asString(item.content),
-      bullets: asStringArray(item.bullets)?.slice(0, 3),
-      teaser: asString(item.teaser),
-      recommendedAction: toSuggestedAction(asString(item.recommended_action)),
-      rationale: asString(item.rationale),
-      focusArea: asString(item.focus_area),
-      verification: asStringArray(item.verification)?.slice(0, 3),
-      metadata: asRecord(item.metadata) ?? undefined,
-    }))
-    .filter((artifact) => Boolean(artifact.kind && artifact.title));
-
-  return artifacts.length > 0 ? artifacts : undefined;
-}
-
-function mapConversationParts(
-  metadata: UnknownRecord | undefined,
-): ConversationMessageView['parts'] | undefined {
-  if (!metadata) {
-    return undefined;
-  }
-  return normalizeTrainerMessageParts(metadata.parts);
-}
-
 function mapConversationSupport(
   metadata: UnknownRecord | undefined,
 ): ConversationMessageView['support'] | undefined {
-  if (!metadata) {
-    return undefined;
-  }
-
-  const support = asRecord(metadata.support);
-  if (!support) {
-    return undefined;
-  }
-
+  const support = asRecord(metadata?.support);
+  if (!support) return undefined;
   const preview = asString(support.preview);
   const lines = asStringArray(support.lines)?.slice(0, 6);
-  if (!preview && (!lines || lines.length === 0)) {
-    return undefined;
-  }
-
-  return {
-    preview: preview ?? undefined,
-    lines,
-  };
+  return !preview && (!lines || lines.length === 0) ? undefined : { preview, lines };
 }

@@ -1,14 +1,40 @@
 import { normalizeStageMaterials } from "../../../../shared/src/models";
 import { normalizeNextStepHint } from "../../../../shared/src/protocol";
 import { normalizeCoachOrientationRecord } from "../../../../shared/src/coachOrientationGovernance";
-import { mergeCanonicalUserProfile } from "../../../../shared/src/snapshotMapper";
-import { normalizePlanRuntimeResumeState, selectPlanRuntimeForScope, planRuntimeStatusFromRecovery, selectNextStepHintForScope, selectCoachingAdaptationForScope, isCurrentForWorkspace, trainingRecordMatchesWorkspace } from "../../../../shared/src/workspaceRecoveryGovernance";
+import {
+  mapCoachFocus as mapCanonicalCoachFocus,
+  mapCoachingState as mapCanonicalCoachingState,
+  mapCoachTurn as mapCanonicalCoachTurn,
+  mapImplementationGuide as mapCanonicalImplementationGuide,
+  mapPlanRuntimeStatus as mapCanonicalPlanRuntimeStatus,
+  mapPlanStage as mapCanonicalPlanStage,
+  mapPrincipleNote as mapCanonicalPrincipleNote,
+  mapProjectAdaptationGuide as mapCanonicalProjectAdaptationGuide,
+  mapProjectIdeas as mapCanonicalProjectIdeas,
+  mergeCanonicalUserProfile,
+} from "../../../../shared/src/snapshotMapper";
+import { selectPlanRuntimeForScope, planRuntimeStatusFromRecovery, selectNextStepHintForScope, selectCoachingAdaptationForScope, isCurrentForWorkspace, trainingRecordMatchesWorkspace } from "../../../../shared/src/workspaceRecoveryGovernance";
 import type { ComposerLanguage } from "../../../../shared/src/types";
-import type { AffectStateView, BootstrapData, EvaluationReportView, GlobalPlanProjectLinkView, GlobalPlanView, ImplementationGuideView, LearnerStateView, LearningPlanView, NextStepHintView, PlanRuntimeStatusView, PrincipleNoteView, ProjectAdaptationGuideView, ProjectIdeaView, ProjectSourceSuggestion, SubPlanView, TaskSpecView, TeachingDecisionView, ToneDecisionView, UserProfileView } from "../types";
-import { asRecord, asString, asText, asNumber, asBoolean, asStringArray, asRecordArray, formatTimestamp, toLinkedContext, toAnswerPolicy, toReviewSeverity, toReviewSurfaceMode, toCoachingScenario, toCoachingMode, toTeachingMode, toLearnerSignal, toToneProfile, toTone, toVerbosityBias, toUrgencyLevel, toProjectIdeaKind, mapArtifactKinds, mapSuggestedActionTypes, type UnknownRecord } from "./coercion";
+import type { AffectStateView, BootstrapData, EvaluationReportView, GlobalPlanProjectLinkView, GlobalPlanView, LearnerStateView, LearningPlanView, NextStepHintView, PlanRuntimeStatusView, ProjectSourceSuggestion, SubPlanView, TaskSpecView, TeachingDecisionView, ToneDecisionView, UserProfileView } from "../types";
+import { asRecord, asString, asNumber, asBoolean, asStringArray, asRecordArray, formatTimestamp, pickBool, pickEnum, pickNum, pickRawStr, pickRawStrArr, pickStr, toAnswerPolicy, toTeachingMode, toLearnerSignal, toToneProfile, toTone, toVerbosityBias, toUrgencyLevel, type UnknownRecord } from "./coercion";
 import { coachSurfaceText, workspaceIdsChanged, emptyLivePlan, emptyLiveCoachingState, emptyLiveEvaluation, emptyLiveLearnerState, emptyLiveTeachingDecision, emptyLiveAffectState, emptyLiveToneDecision, emptyLiveImplementationGuide, emptyLiveAdaptationGuide, emptyLivePrincipleNotes, emptyLiveCoachTurn, emptyLiveCoachFocus, emptyLiveTask, emptyLiveNextStepHint, emptyLiveCoachingAdaptation } from "./defaults";
 import { recoveredPlanRuntimeFromSnapshot } from "./recovery";
 import { workbenchFallbackCopy } from "./fallbackCopy";
+
+function resolveScopedRecord<T>(
+  value: unknown,
+  fallback: T,
+  empty: () => T,
+  incomingWorkspaceId: string | undefined,
+  previousWorkspaceId: string | undefined,
+): { record: UnknownRecord; useFallback: boolean } | { result: T } {
+  const workspaceChanged = workspaceIdsChanged(incomingWorkspaceId, previousWorkspaceId);
+  const record = asRecord(value);
+  if (!record || (incomingWorkspaceId && !trainingRecordMatchesWorkspace(record, incomingWorkspaceId))) {
+    return { result: workspaceChanged ? empty() : fallback };
+  }
+  return { record, useFallback: !workspaceChanged };
+}
 
 export function mapProfile(
   value: unknown,
@@ -28,42 +54,20 @@ export function mapProfile(
         onboardingRequest: undefined,
       }
     : fallback;
-  if (!record) {
-    return scopedFallback;
-  }
-  const goals =
-    asStringArray(record.long_term_goals) ??
-    (asString(record.long_term_goal) ? [asString(record.long_term_goal)!] : scopedFallback.goals);
-  const preferredStyle = asString(record.teaching_style) ?? scopedFallback.preferredStyle;
-  const answerPolicy = toAnswerPolicy(asString(record.answer_policy), scopedFallback.answerPolicy);
-  const learnerName =
-    asString(workspaceRecord?.learner_name) ??
-    asString(workspaceRecord?.learnerName) ??
-    scopedFallback.learnerName;
-  const projectContext =
-    asString(workspaceRecord?.project_context) ??
-    asString(workspaceRecord?.projectContext) ??
-    scopedFallback.projectContext;
+  if (!record) return scopedFallback;
+  const longTermGoal = asString(record.long_term_goal);
+  const projectContext = pickRawStr(workspaceRecord, 'projectContext', scopedFallback.projectContext);
   return {
-    learnerName,
-    goals,
+    learnerName: pickRawStr(workspaceRecord, 'learnerName', scopedFallback.learnerName) ?? '',
+    goals: asStringArray(record.long_term_goals) ?? (longTermGoal ? [longTermGoal] : scopedFallback.goals),
     weeklyHours: asNumber(record.weekly_hours) ?? scopedFallback.weeklyHours,
-    preferredStyle,
-    answerPolicy,
+    preferredStyle: asString(record.teaching_style) ?? scopedFallback.preferredStyle,
+    answerPolicy: toAnswerPolicy(asString(record.answer_policy), scopedFallback.answerPolicy),
     focusAreas: asStringArray(record.preferred_libraries) ?? scopedFallback.focusAreas,
     targetProject: asString(record.target_project) ?? projectContext ?? scopedFallback.targetProject,
-    preferredRhythm:
-      asString(workspaceRecord?.preferred_rhythm) ??
-      asString(workspaceRecord?.preferredRhythm) ??
-      scopedFallback.preferredRhythm,
-    preferredLearningMode:
-      asString(workspaceRecord?.preferred_learning_mode) ??
-      asString(workspaceRecord?.preferredLearningMode) ??
-      scopedFallback.preferredLearningMode,
-    onboardingRequest:
-      asString(workspaceRecord?.onboarding_request) ??
-      asString(workspaceRecord?.onboardingRequest) ??
-      scopedFallback.onboardingRequest,
+    preferredRhythm: pickRawStr(workspaceRecord, 'preferredRhythm', scopedFallback.preferredRhythm),
+    preferredLearningMode: pickRawStr(workspaceRecord, 'preferredLearningMode', scopedFallback.preferredLearningMode),
+    onboardingRequest: pickRawStr(workspaceRecord, 'onboardingRequest', scopedFallback.onboardingRequest),
     projectContext,
   };
 }
@@ -71,10 +75,7 @@ export function mapProfile(
 export function applyWorkspaceProfileHints(
   profile: UserProfileView,
   workspace: BootstrapData['memory']['workspace'],
-  memory?: Pick<
-    BootstrapData['memory'],
-    'globalUserProfile' | 'projectProfileOverride'
-  >,
+  memory?: Pick<BootstrapData['memory'], 'globalUserProfile' | 'projectProfileOverride'>,
   workspaceChanged = false,
 ): UserProfileView {
   return mergeCanonicalUserProfile({
@@ -110,33 +111,29 @@ export function mapPlan(
   language: ComposerLanguage = 'zh-CN',
 ): LearningPlanView {
   // Fail-closed: explicit null means no live plan (leftover may stay stored server-side).
-  if (value === null) {
-    return emptyLivePlan();
-  }
-  const workspaceChanged = workspaceIdsChanged(incomingWorkspaceId, previousWorkspaceId);
-  const record = asRecord(value);
-  if (!record || (incomingWorkspaceId && !trainingRecordMatchesWorkspace(record, incomingWorkspaceId))) {
-    return workspaceChanged ? emptyLivePlan() : fallback;
-  }
-  const useFallback = !workspaceChanged;
+  if (value === null) return emptyLivePlan();
+  const scoped = resolveScopedRecord(value, fallback, emptyLivePlan, incomingWorkspaceId, previousWorkspaceId);
+  if ('result' in scoped) return scoped.result;
+  const { record, useFallback } = scoped;
   const stages = Array.isArray(record.stages)
     ? record.stages
     : Array.isArray(record.phases)
       ? record.phases
       : [];
+  const fb = useFallback ? fallback : undefined;
   return {
-    id: asString(record.id) ?? asString(record.plan_id) ?? (useFallback ? fallback.id : ''),
-    title: asString(record.title) ?? (useFallback ? fallback.title : ''),
-    frozen: asBoolean(record.frozen) ?? (useFallback ? fallback.frozen : false),
-    cadence: asString(record.cadence) ?? asString(record.weekly_cadence) ?? (useFallback ? fallback.cadence : ''),
-    summary: asString(record.summary) ?? asString(record.objective) ?? (useFallback ? fallback.summary : ''),
-    currentStageId: asString(record.current_stage_id) ?? (useFallback ? fallback.currentStageId : undefined),
-    currentStep: asString(record.current_step) ?? (useFallback ? fallback.currentStep : undefined),
-    whyNow: asString(record.why_now) ?? (useFallback ? fallback.whyNow : undefined),
-    verifyMethod: asStringArray(record.verify_method) ?? (useFallback ? fallback.verifyMethod : undefined),
-    blockedReason: asString(record.blocked_reason) ?? (useFallback ? fallback.blockedReason : undefined),
-    nextAfterCurrent: asString(record.next_after_current) ?? (useFallback ? fallback.nextAfterCurrent : undefined),
-    revision: asNumber(record._plan_revision) ?? asNumber(record.revision) ?? (useFallback ? fallback.revision : undefined),
+    id: asString(record.id) ?? asString(record.plan_id) ?? fb?.id ?? '',
+    title: asString(record.title) ?? fb?.title ?? '',
+    frozen: asBoolean(record.frozen) ?? fb?.frozen ?? false,
+    cadence: asString(record.cadence) ?? asString(record.weekly_cadence) ?? fb?.cadence ?? '',
+    summary: asString(record.summary) ?? asString(record.objective) ?? fb?.summary ?? '',
+    currentStageId: asString(record.current_stage_id) ?? fb?.currentStageId,
+    currentStep: asString(record.current_step) ?? fb?.currentStep,
+    whyNow: asString(record.why_now) ?? fb?.whyNow,
+    verifyMethod: asStringArray(record.verify_method) ?? fb?.verifyMethod,
+    blockedReason: asString(record.blocked_reason) ?? fb?.blockedReason,
+    nextAfterCurrent: asString(record.next_after_current) ?? fb?.nextAfterCurrent,
+    revision: asNumber(record._plan_revision) ?? asNumber(record.revision) ?? fb?.revision,
     stages: stages.map((stage, index) => mapPlanStage(stage, index, language)),
   };
 }
@@ -150,18 +147,12 @@ export function mapCurrentFocus(
 ): string {
   const workspaceChanged = workspaceIdsChanged(incomingWorkspaceId, previousWorkspaceId);
   const incomingFocus = asString(value);
-  if (incomingFocus) {
-    return incomingFocus;
-  }
+  if (incomingFocus) return incomingFocus;
   const workspace = asRecord(memoryRecord?.workspace);
   const stored = workspace?.latest_coaching_focus ?? workspace?.latestCoachingFocus;
   if (incomingWorkspaceId && stored && trainingRecordMatchesWorkspace(stored, incomingWorkspaceId)) {
-    return (
-      asString(asRecord(stored)?.focus_area) ??
-      asString(asRecord(stored)?.focusArea) ??
-      asString(asRecord(stored)?.current_focus) ??
-      ''
-    );
+    const storedRec = asRecord(stored);
+    return pickRawStr(storedRec, 'focusArea') ?? asString(storedRec?.current_focus) ?? '';
   }
   return workspaceChanged ? '' : fallback;
 }
@@ -170,35 +161,24 @@ export function resolveCurrentTaskPayload(
   snapshot: UnknownRecord | undefined,
   memoryRecord?: UnknownRecord,
 ): unknown {
-  if (!snapshot) {
-    return undefined;
-  }
+  if (!snapshot) return undefined;
   // Explicit null from start/hydrate: do not fall back to leftover workspace task chrome.
-  if (Object.prototype.hasOwnProperty.call(snapshot, 'current_task') && snapshot.current_task == null) {
-    return null;
-  }
-  if (Object.prototype.hasOwnProperty.call(snapshot, 'currentTask') && snapshot.currentTask == null) {
-    return null;
-  }
-  if (Object.prototype.hasOwnProperty.call(snapshot, 'task') && snapshot.task == null) {
-    return null;
+  for (const key of ['current_task', 'currentTask', 'task'] as const) {
+    if (Object.prototype.hasOwnProperty.call(snapshot, key) && snapshot[key] == null) {
+      return null;
+    }
   }
   const workspace =
     asRecord(memoryRecord?.workspace) ?? asRecord(asRecord(snapshot?.memory)?.workspace);
   const candidates = [
-    snapshot?.current_task,
-    snapshot?.currentTask,
+    snapshot.current_task,
+    snapshot.currentTask,
     workspace?.latest_current_task,
     workspace?.latestCurrentTask,
     workspace?.current_task,
     workspace?.currentTask,
   ];
-  for (const candidate of candidates) {
-    if (asRecord(candidate)) {
-      return candidate;
-    }
-  }
-  return undefined;
+  return candidates.find((candidate) => Boolean(asRecord(candidate)));
 }
 
 export function mapPlanRuntimeStatus(
@@ -212,15 +192,9 @@ export function mapPlanRuntimeStatus(
   const scopedFallback = workspaceChanged ? undefined : fallback;
   let incomingRecord = asRecord(value);
   if (incomingWorkspaceId && incomingRecord) {
-    const incomingWorkspaceStamp =
-      asString(incomingRecord.workspace_id) ?? asString(incomingRecord.workspaceId);
+    const incomingWorkspaceStamp = pickRawStr(incomingRecord, 'workspaceId');
     if (workspaceChanged) {
-      if (
-        !isCurrentForWorkspace(
-          { workspaceId: incomingWorkspaceStamp || undefined },
-          incomingWorkspaceId,
-        )
-      ) {
+      if (!isCurrentForWorkspace({ workspaceId: incomingWorkspaceStamp || undefined }, incomingWorkspaceId)) {
         incomingRecord = undefined;
       }
     } else if (!trainingRecordMatchesWorkspace(incomingRecord, incomingWorkspaceId)) {
@@ -235,10 +209,7 @@ export function mapPlanRuntimeStatus(
     incomingWorkspaceId && incomingRecord
       ? planRuntimeStatusFromRecovery(incomingRecord, incomingWorkspaceId)
       : incomingRecord?.recovered === true
-        ? planRuntimeStatusFromRecovery(
-            incomingRecord,
-            asString(incomingRecord.workspace_id) ?? asString(incomingRecord.workspaceId) ?? '',
-          )
+        ? planRuntimeStatusFromRecovery(incomingRecord, pickRawStr(incomingRecord, 'workspaceId') ?? '')
         : undefined;
   const overlay = latestOverlay ?? incomingOverlay;
   const recovered = incomingWorkspaceId
@@ -246,17 +217,11 @@ export function mapPlanRuntimeStatus(
     : latestRuntime;
   const record = incomingRecord ?? asRecord(recovered);
   if (!record) {
-    if (!snapshot) {
-      return scopedFallback;
-    }
+    if (!snapshot) return scopedFallback;
     const derivedCurrentStage = deriveCurrentStageFromSnapshot(snapshot);
-    const reviewQueueSummary =
-      asString(snapshot.review_queue_summary) ?? scopedFallback?.reviewQueueSummary;
-    const nextReviewDue =
-      asString(snapshot.next_review_due) ?? scopedFallback?.nextReviewDue;
-    if (!derivedCurrentStage && !reviewQueueSummary && !nextReviewDue) {
-      return scopedFallback;
-    }
+    const reviewQueueSummary = asString(snapshot.review_queue_summary) ?? scopedFallback?.reviewQueueSummary;
+    const nextReviewDue = asString(snapshot.next_review_due) ?? scopedFallback?.nextReviewDue;
+    if (!derivedCurrentStage && !reviewQueueSummary && !nextReviewDue) return scopedFallback;
     return {
       currentStage: derivedCurrentStage ?? scopedFallback?.currentStage,
       currentMainThread: scopedFallback?.currentMainThread,
@@ -268,140 +233,60 @@ export function mapPlanRuntimeStatus(
     };
   }
 
-  const currentStage = asRecord(record.current_stage);
-  const currentMainThread = asRecord(record.current_main_thread);
-  const coachJudgment = asRecord(record.coach_judgment);
-  const reviewPoints: PlanRuntimeStatusView['reviewPoints'] = Array.isArray(record.review_points)
-    ? record.review_points.reduce<PlanRuntimeStatusView['reviewPoints']>((items, point) => {
-        const pointRecord = asRecord(point);
-        if (!pointRecord) {
-          return items;
-        }
-        items.push({
-          concept: asString(pointRecord.concept) ?? '',
-          reason: asString(pointRecord.reason) ?? '',
-          severity: toReviewSeverity(asString(pointRecord.severity)),
-          dueAt: asString(pointRecord.due_at) ?? undefined,
-          source: asString(pointRecord.source) ?? undefined,
-          surfaceMode: toReviewSurfaceMode(asString(pointRecord.surface_mode)),
-          taskHint: asString(pointRecord.task_hint) ?? undefined,
-          focusArea: asString(pointRecord.focus_area) ?? undefined,
-          linkedContext: toLinkedContext(pointRecord.linked_context),
-          intervalDays: asNumber(pointRecord.interval_days) ?? undefined,
-          masteryScore: asNumber(pointRecord.mastery_score) ?? undefined,
-        });
-        return items;
-      }, [])
-    : (scopedFallback?.reviewPoints ?? []);
+  const mapped = mapCanonicalPlanRuntimeStatus(record, asString, {
+    defaultReviewSeverityLow: true,
+    splitLinkedContextPipe: false,
+    requireReviewPointConcept: false,
+    normalizeJudgmentSummary: asString,
+    normalizeInterventionStrategy: coachSurfaceText,
+    normalizeNextReviewDue: asString,
+  })!;
+  const allowFb = !overlay && record.recovered !== true;
+  const hasReviewPoints = Array.isArray(record.review_points ?? record.reviewPoints);
 
   return {
     currentStage: overlay
-      ? overlay.currentStep && currentStage
-        ? {
-            id: asString(currentStage.id) ?? undefined,
-            title: asString(currentStage.title) ?? undefined,
-            goal: asString(currentStage.goal) ?? undefined,
-            status: asString(currentStage.status) ?? undefined,
-          }
-        : undefined
-      : currentStage
+      ? overlay.currentStep ? mapped.currentStage : undefined
+      : mapped.currentStage ?? deriveCurrentStageFromSnapshot(snapshot) ?? scopedFallback?.currentStage,
+    currentMainThread: mapped.currentMainThread
       ? {
-          id: asString(currentStage.id) ?? undefined,
-          title: asString(currentStage.title) ?? undefined,
-          goal: asString(currentStage.goal) ?? undefined,
-          status: asString(currentStage.status) ?? undefined,
-        }
-      : deriveCurrentStageFromSnapshot(snapshot) ?? scopedFallback?.currentStage,
-    currentMainThread: currentMainThread
-      ? {
-          scenario: asString(currentMainThread.scenario) ?? undefined,
-          focusArea:
-            overlay && !overlay.currentStep
-              ? undefined
-              : asString(currentMainThread.focus_area) ?? undefined,
-          summary: asString(currentMainThread.summary) ?? undefined,
-          nextStep: asString(currentMainThread.next_step) ?? undefined,
-          blocker: overlay
-            ? overlay.blockedReason
-            : asString(currentMainThread.blocker) ?? undefined,
-          currentStep: overlay
-            ? overlay.currentStep
-            : asString(currentMainThread.current_step) ??
-              asString(record.current_step) ??
-              undefined,
-          whyNow: overlay
-            ? overlay.whyNow
-            : asString(currentMainThread.why_now) ?? asString(record.why_now) ?? undefined,
-          verifyMethod: overlay
-            ? overlay.verifyMethod
-            : asStringArray(currentMainThread.verify_method) ??
-              asStringArray(record.verify_method) ??
-              undefined,
-          blockedReason: overlay
-            ? overlay.blockedReason
-            : asString(currentMainThread.blocked_reason) ??
-              asString(record.blocked_reason) ??
-              asString(currentMainThread.blocker) ??
-              undefined,
-          nextAfterCurrent: overlay
-            ? overlay.nextAfterCurrent
-            : asString(currentMainThread.next_after_current) ??
-              asString(record.next_after_current) ??
-              undefined,
-          verifiedResult: asString(currentMainThread.verified_result) ?? undefined,
+          ...mapped.currentMainThread,
+          focusArea: overlay && !overlay.currentStep ? undefined : mapped.currentMainThread.focusArea,
+          blocker: overlay ? overlay.blockedReason : mapped.currentMainThread.blocker,
+          currentStep: overlay ? overlay.currentStep : mapped.currentMainThread.currentStep ?? mapped.currentStep,
+          whyNow: overlay ? overlay.whyNow : mapped.currentMainThread.whyNow ?? mapped.whyNow,
+          verifyMethod: overlay ? overlay.verifyMethod : mapped.currentMainThread.verifyMethod ?? mapped.verifyMethod,
+          blockedReason: overlay ? overlay.blockedReason : mapped.currentMainThread.blockedReason ?? mapped.blockedReason,
+          nextAfterCurrent: overlay ? overlay.nextAfterCurrent : mapped.currentMainThread.nextAfterCurrent ?? mapped.nextAfterCurrent,
         }
       : overlay
         ? undefined
         : scopedFallback?.currentMainThread,
-    reviewPoints,
-    coachJudgment: coachJudgment
+    reviewPoints: hasReviewPoints ? mapped.reviewPoints : scopedFallback?.reviewPoints ?? [],
+    coachJudgment: mapped.coachJudgment
       ? {
-          summary: asString(coachJudgment.summary) ?? undefined,
-          teachingGoal: coachSurfaceText(coachJudgment.teaching_goal) ?? undefined,
-          interventionStrategy: coachSurfaceText(coachJudgment.intervention_strategy) ?? undefined,
-          supportStrategy: coachSurfaceText(coachJudgment.support_strategy) ?? undefined,
-          resumeThread: coachSurfaceText(coachJudgment.resume_thread) ?? undefined,
+          summary: mapped.coachJudgment.summary,
+          teachingGoal: coachSurfaceText(mapped.coachJudgment.teachingGoal),
+          interventionStrategy: mapped.coachJudgment.interventionStrategy,
+          supportStrategy: coachSurfaceText(mapped.coachJudgment.supportStrategy),
+          resumeThread: coachSurfaceText(mapped.coachJudgment.resumeThread),
         }
       : scopedFallback?.coachJudgment,
     nextTrainingAction:
       overlay && !overlay.currentStep
         ? undefined
-        : asString(record.next_training_action) ??
-          (overlay ? undefined : scopedFallback?.nextTrainingAction),
+        : mapped.nextTrainingAction ?? (overlay ? undefined : scopedFallback?.nextTrainingAction),
     reviewQueueSummary:
-      coachSurfaceText(record.review_queue_summary) ??
+      coachSurfaceText(mapped.reviewQueueSummary) ??
       coachSurfaceText(snapshot?.review_queue_summary) ??
       scopedFallback?.reviewQueueSummary,
     nextReviewDue:
-      asString(record.next_review_due) ??
-      asString(snapshot?.next_review_due) ??
-      scopedFallback?.nextReviewDue,
-    currentStep: overlay
-      ? overlay.currentStep
-      : asString(record.current_step) ??
-        asString(currentMainThread?.current_step) ??
-        (record.recovered === true ? undefined : scopedFallback?.currentStep),
-    whyNow: overlay
-      ? overlay.whyNow
-      : asString(record.why_now) ??
-        asString(currentMainThread?.why_now) ??
-        (record.recovered === true ? undefined : scopedFallback?.whyNow),
-    verifyMethod: overlay
-      ? overlay.verifyMethod
-      : asStringArray(record.verify_method) ??
-        asStringArray(currentMainThread?.verify_method) ??
-        (record.recovered === true ? undefined : scopedFallback?.verifyMethod),
-    blockedReason: overlay
-      ? overlay.blockedReason
-      : asString(record.blocked_reason) ??
-        asString(currentMainThread?.blocked_reason) ??
-        asString(currentMainThread?.blocker) ??
-        (record.recovered === true ? undefined : scopedFallback?.blockedReason),
-    nextAfterCurrent: overlay
-      ? overlay.nextAfterCurrent
-      : asString(record.next_after_current) ??
-        asString(currentMainThread?.next_after_current) ??
-        (record.recovered === true ? undefined : scopedFallback?.nextAfterCurrent),
+      mapped.nextReviewDue ?? asString(snapshot?.next_review_due) ?? scopedFallback?.nextReviewDue,
+    currentStep: overlay ? overlay.currentStep : mapped.currentStep ?? (allowFb ? scopedFallback?.currentStep : undefined),
+    whyNow: overlay ? overlay.whyNow : mapped.whyNow ?? (allowFb ? scopedFallback?.whyNow : undefined),
+    verifyMethod: overlay ? overlay.verifyMethod : mapped.verifyMethod ?? (allowFb ? scopedFallback?.verifyMethod : undefined),
+    blockedReason: overlay ? overlay.blockedReason : mapped.blockedReason ?? (allowFb ? scopedFallback?.blockedReason : undefined),
+    nextAfterCurrent: overlay ? overlay.nextAfterCurrent : mapped.nextAfterCurrent ?? (allowFb ? scopedFallback?.nextAfterCurrent : undefined),
     nextStepHint: mapNextStepHint(
       record.next_step_hint,
       scopedFallback?.nextStepHint,
@@ -409,51 +294,12 @@ export function mapPlanRuntimeStatus(
       previousWorkspaceId,
     ),
     recovered: overlay ? true : record.recovered === true,
-    currentStageId: overlay
-      ? overlay.currentStep
-        ? overlay.currentStageId
-        : undefined
-      : asString(record.current_stage_id) ??
-        asString(record.currentStageId) ??
-        undefined,
-    resumeState:
-      overlay?.resumeState ??
-      normalizePlanRuntimeResumeState(record.resume_state ?? record.resumeState) ??
-      (record.recovered === true || overlay ? 'interrupted' : undefined),
-    requestId:
-      overlay?.requestId ??
-      asString(record.request_id) ??
-      asString(record.requestId) ??
-      undefined,
-    revision: overlay?.revision ?? asNumber(record.revision) ?? undefined,
-    verifyPlanAdvance: mapVerifyPlanAdvance(
-      record.verify_plan_advance ?? record.verifyPlanAdvance,
-      scopedFallback?.verifyPlanAdvance,
-    ),
+    currentStageId: overlay ? (overlay.currentStep ? overlay.currentStageId : undefined) : mapped.currentStageId,
+    resumeState: overlay?.resumeState ?? mapped.resumeState ?? (overlay ? 'interrupted' : undefined),
+    requestId: overlay?.requestId ?? mapped.requestId,
+    revision: overlay?.revision ?? mapped.revision,
+    verifyPlanAdvance: mapped.verifyPlanAdvance ?? scopedFallback?.verifyPlanAdvance,
   } satisfies PlanRuntimeStatusView;
-}
-
-function mapVerifyPlanAdvance(
-  value: unknown,
-  fallback: PlanRuntimeStatusView['verifyPlanAdvance'],
-): PlanRuntimeStatusView['verifyPlanAdvance'] {
-  const record = asRecord(value);
-  if (!record) {
-    return fallback;
-  }
-  const what = asString(record.what) ?? '';
-  const why = asString(record.why) ?? '';
-  const next = asString(record.next) ?? '';
-  if (!what && !why && !next && record.advanced !== true && record.advanced !== false) {
-    return fallback;
-  }
-  return {
-    advanced: record.advanced === true,
-    what: what || undefined,
-    why: why || undefined,
-    next: next || undefined,
-    planId: asString(record.plan_id) ?? asString(record.planId) ?? null,
-  };
 }
 
 export function mapNextStepHint(
@@ -468,35 +314,26 @@ export function mapNextStepHint(
     const scoped = incomingWorkspaceId
       ? selectNextStepHintForScope(value, { workspaceId: incomingWorkspaceId })
       : undefined;
-    if (!scoped) {
-      return emptyLiveNextStepHint();
-    }
+    if (!scoped) return emptyLiveNextStepHint();
   }
   const record = asRecord(value);
-  if (
-    incomingWorkspaceId &&
-    record &&
-    !trainingRecordMatchesWorkspace(record, incomingWorkspaceId)
-  ) {
+  if (incomingWorkspaceId && record && !trainingRecordMatchesWorkspace(record, incomingWorkspaceId)) {
     return workspaceChanged ? emptyLiveNextStepHint() : fallback;
   }
   const normalized = normalizeNextStepHint(value);
-  if (!normalized) {
-    return workspaceChanged ? emptyLiveNextStepHint() : fallback;
-  }
-  const useFallback = !workspaceChanged;
+  if (!normalized) return workspaceChanged ? emptyLiveNextStepHint() : fallback;
+  const fb = workspaceChanged ? undefined : fallback;
   return {
     title: normalized.title,
-    summary: normalized.summary ?? (useFallback ? fallback?.summary : undefined),
-    recommendedAction: normalized.recommendedAction ?? (useFallback ? fallback?.recommendedAction : undefined),
-    focusArea: normalized.focusArea ?? (useFallback ? fallback?.focusArea : undefined),
-    prompt: normalized.prompt ?? (useFallback ? fallback?.prompt : undefined),
-    resumeThread: normalized.resumeThread ?? (useFallback ? fallback?.resumeThread : undefined),
-    source: normalized.source ?? (useFallback ? fallback?.source : undefined),
-    continueIn: normalized.continueIn ?? (useFallback ? fallback?.continueIn : undefined),
-    verification: normalized.verification ?? (useFallback ? fallback?.verification : undefined),
-    requiresConfirmation:
-      turnRequiresConfirmation ?? (useFallback ? fallback?.requiresConfirmation : undefined),
+    summary: normalized.summary ?? fb?.summary,
+    recommendedAction: normalized.recommendedAction ?? fb?.recommendedAction,
+    focusArea: normalized.focusArea ?? fb?.focusArea,
+    prompt: normalized.prompt ?? fb?.prompt,
+    resumeThread: normalized.resumeThread ?? fb?.resumeThread,
+    source: normalized.source ?? fb?.source,
+    continueIn: normalized.continueIn ?? fb?.continueIn,
+    verification: normalized.verification ?? fb?.verification,
+    requiresConfirmation: turnRequiresConfirmation ?? fb?.requiresConfirmation,
   } satisfies NextStepHintView;
 }
 
@@ -510,16 +347,11 @@ export function turnRequiresConfirmationFrom(
   snapshot: UnknownRecord | undefined,
 ): boolean | undefined {
   const coachTurnRecord =
-    asRecord(record?.coach_turn) ??
-    asRecord(record?.coachTurn) ??
-    asRecord(snapshot?.coach_turn) ??
-    asRecord(snapshot?.coachTurn);
+    asRecord(record?.coach_turn ?? record?.coachTurn ?? snapshot?.coach_turn ?? snapshot?.coachTurn);
   const agentMeta = asRecord(record?.agent_meta ?? record?.agentMeta ?? record?.agent);
   return (
-    asBoolean(coachTurnRecord?.requires_confirmation) ??
-    asBoolean(coachTurnRecord?.requiresConfirmation) ??
-    asBoolean(agentMeta?.next_step_requires_confirmation) ??
-    asBoolean(agentMeta?.nextStepRequiresConfirmation)
+    pickBool(coachTurnRecord, 'requiresConfirmation') ??
+    pickBool(agentMeta, 'nextStepRequiresConfirmation')
   );
 }
 
@@ -529,20 +361,12 @@ function deriveCurrentStageFromSnapshot(snapshot: UnknownRecord | undefined) {
   const currentStageId = asString(plan?.current_stage_id);
   const activeStage = stages.find((stage) => {
     const record = asRecord(stage);
-    const stageId = asString(record?.id);
-    const status = asString(record?.status);
-    return stageId === currentStageId || status === 'active';
+    return asString(record?.id) === currentStageId || asString(record?.status) === 'active';
   });
   const record = asRecord(activeStage);
-  if (!record) {
-    return undefined;
-  }
-  return {
-    id: asString(record.id) ?? undefined,
-    title: asString(record.title) ?? undefined,
-    goal: asString(record.goal) ?? undefined,
-    status: asString(record.status) ?? undefined,
-  };
+  return record
+    ? { id: asString(record.id), title: asString(record.title), goal: asString(record.goal), status: asString(record.status) }
+    : undefined;
 }
 
 function mapPlanStage(
@@ -550,25 +374,11 @@ function mapPlanStage(
   index: number,
   language: ComposerLanguage = 'zh-CN',
 ) {
-  const record = asRecord(value);
-  const rawStatus = asString(record?.status);
-  const resourceIds = asStringArray(record?.resources);
-  return {
-    id: asString(record?.id) ?? `stage-${index + 1}`,
-    title: asString(record?.title) ?? workbenchFallbackCopy(language, 'planStageTitle', { index: index + 1 }),
-    ...(resourceIds?.length ? { resourceIds } : {}),
-    objective:
-      asString(record?.goal) ??
-      asString(record?.objective) ??
-      asString(record?.completion_signal) ??
-      workbenchFallbackCopy(language, 'planStageObjective'),
-    status:
-      rawStatus === 'completed'
-        ? 'done'
-        : rawStatus === 'active'
-          ? 'active'
-          : 'queued',
-  } as const;
+  return mapCanonicalPlanStage(value, index, {
+    defaultTitle: workbenchFallbackCopy(language, 'planStageTitle', { index: index + 1 }),
+    defaultObjective: workbenchFallbackCopy(language, 'planStageObjective'),
+    includeCompletionSignal: true,
+  });
 }
 
 export function mapTask(
@@ -578,28 +388,18 @@ export function mapTask(
   previousWorkspaceId?: string,
   language: ComposerLanguage = 'zh-CN',
 ): TaskSpecView {
-  if (value === null) {
-    return emptyLiveTask();
-  }
-  const workspaceChanged = workspaceIdsChanged(incomingWorkspaceId, previousWorkspaceId);
-  const record = asRecord(value);
-  if (!record || (incomingWorkspaceId && !trainingRecordMatchesWorkspace(record, incomingWorkspaceId))) {
-    return workspaceChanged ? emptyLiveTask() : fallback;
-  }
-  const useFallback = !workspaceChanged;
+  if (value === null) return emptyLiveTask();
+  const scoped = resolveScopedRecord(value, fallback, emptyLiveTask, incomingWorkspaceId, previousWorkspaceId);
+  if ('result' in scoped) return scoped.result;
+  const { record, useFallback } = scoped;
+  const fb = useFallback ? fallback : undefined;
   return {
-    id: asString(record.id) ?? (useFallback ? fallback.id : ''),
-    title: asString(record.title) ?? (useFallback ? fallback.title : ''),
-    description:
-      asString(record.natural_language_goal) ??
-      asString(record.naturalLanguageGoal) ??
-      asString(record.description) ??
-      (useFallback ? fallback.description : ''),
-    constraints: asStringArray(record.constraints) ?? (useFallback ? fallback.constraints : []),
+    id: asString(record.id) ?? fb?.id ?? '',
+    title: asString(record.title) ?? fb?.title ?? '',
+    description: pickRawStr(record, 'naturalLanguageGoal') ?? asString(record.description) ?? fb?.description ?? '',
+    constraints: asStringArray(record.constraints) ?? fb?.constraints ?? [],
     acceptanceCriteria:
-      asStringArray(record.outputs) ??
-      asStringArray(record.verification_strategy) ??
-      (useFallback ? fallback.acceptanceCriteria : []),
+      asStringArray(record.outputs) ?? asStringArray(record.verification_strategy) ?? fb?.acceptanceCriteria ?? [],
     nextActionLabel: useFallback
       ? fallback.nextActionLabel || workbenchFallbackCopy(language, 'taskNextActionLabel')
       : '',
@@ -613,29 +413,21 @@ export function mapEvaluation(
   previousWorkspaceId?: string,
   language: ComposerLanguage = 'zh-CN',
 ): EvaluationReportView {
-  const workspaceChanged = workspaceIdsChanged(incomingWorkspaceId, previousWorkspaceId);
-  const record = asRecord(value);
-  if (!record || (incomingWorkspaceId && !trainingRecordMatchesWorkspace(record, incomingWorkspaceId))) {
-    return workspaceChanged ? emptyLiveEvaluation() : fallback;
-  }
-  const useFallback = !workspaceChanged;
+  const scoped = resolveScopedRecord(value, fallback, emptyLiveEvaluation, incomingWorkspaceId, previousWorkspaceId);
+  if ('result' in scoped) return scoped.result;
+  const { record, useFallback } = scoped;
   const checks = [
     ...mapEvaluationChecks(record.static_checks, language),
     ...mapEvaluationChecks(record.dynamic_checks, language),
     ...mapEvaluationChecks(record.semantic_checks, language),
   ];
   const passCount = checks.filter((check) => check.status === 'pass').length;
-  const passRate = checks.length === 0 ? 0 : passCount / checks.length;
-
   return {
     headline: checks.length
-      ? workbenchFallbackCopy(language, 'evaluationChecksPassedHeadline', {
-          passed: passCount,
-          total: checks.length,
-        })
-      : (useFallback ? fallback.headline : ''),
+      ? workbenchFallbackCopy(language, 'evaluationChecksPassedHeadline', { passed: passCount, total: checks.length })
+      : useFallback ? fallback.headline : '',
     summary: asString(record.summary) ?? (useFallback ? fallback.summary : ''),
-    passRate,
+    passRate: checks.length === 0 ? 0 : passCount / checks.length,
     updatedAt: formatTimestamp(new Date().toISOString()),
     checks,
     nextStep: asString(record.next_step) ?? (useFallback ? fallback.nextStep : ''),
@@ -646,9 +438,7 @@ function mapEvaluationChecks(
   value: unknown,
   language: ComposerLanguage = 'zh-CN',
 ): EvaluationReportView['checks'] {
-  if (!Array.isArray(value)) {
-    return [];
-  }
+  if (!Array.isArray(value)) return [];
   return value.map((item, index) => {
     const record = asRecord(item);
     const rawStatus = asString(record?.status);
@@ -679,189 +469,43 @@ export function mapCoachingAdaptation(
     const scoped = incomingWorkspaceId
       ? selectCoachingAdaptationForScope(value, { workspaceId: incomingWorkspaceId })
       : undefined;
-    if (!scoped) {
-      return emptyLiveCoachingAdaptation();
-    }
+    if (!scoped) return emptyLiveCoachingAdaptation();
   }
-  const record = asRecord(value);
-  if (
-    incomingWorkspaceId &&
-    record &&
-    !trainingRecordMatchesWorkspace(record, incomingWorkspaceId)
-  ) {
-    return workspaceChanged ? emptyLiveCoachingAdaptation() : fallback;
-  }
-  if (!record) {
-    return workspaceChanged ? emptyLiveCoachingAdaptation() : fallback;
-  }
-  const useFallback = !workspaceChanged;
-  const challenge = asText(record.challenge_level) ?? asText(record.challengeLevel);
-  const hintDepth = asText(record.hint_depth) ?? asText(record.hintDepth);
-  const reviewUrgency = asText(record.review_urgency) ?? asText(record.reviewUrgency);
-  const explanationMode = asText(record.explanation_mode) ?? asText(record.explanationMode);
-  const nextStepBias = asText(record.next_step_bias) ?? asText(record.nextStepBias);
-  const difficulty = asText(record.difficulty);
-  const explanationDepth = asText(record.explanation_depth) ?? asText(record.explanationDepth);
-  const codeReveal = asText(record.code_reveal) ?? asText(record.codeReveal);
-  const practiceType = asText(record.practice_type) ?? asText(record.practiceType);
-  const reviewFrequency = asText(record.review_frequency) ?? asText(record.reviewFrequency);
-  const materialRecommendation =
-    asText(record.material_recommendation) ?? asText(record.materialRecommendation);
-  const nextPlanStep = asText(record.next_plan_step) ?? asText(record.nextPlanStep);
-  const pedagogyMode = asText(record.pedagogy_mode) ?? asText(record.pedagogyMode);
-  const timeBudget = asText(record.time_budget) ?? asText(record.timeBudget);
-  const projectComplexity = asText(record.project_complexity) ?? asText(record.projectComplexity);
-  const taskUrgency = asText(record.task_urgency) ?? asText(record.taskUrgency);
-  const pressureBlocksLiveObjectMint =
-    asBoolean(record.pressure_blocks_live_object_mint) ??
-    asBoolean(record.pressureBlocksLiveObjectMint);
-  const streakBlocksLiveObjectMint =
-    asBoolean(record.streak_blocks_live_object_mint) ??
-    asBoolean(record.streakBlocksLiveObjectMint);
-  const closedLoopReturnBlocksTaskMint =
-    asBoolean(record.closed_loop_return_blocks_task_mint) ??
-    asBoolean(record.closedLoopReturnBlocksTaskMint);
+  const scoped = resolveScopedRecord(value, fallback, emptyLiveCoachingAdaptation, incomingWorkspaceId, previousWorkspaceId);
+  if ('result' in scoped) return scoped.result;
+  const { record, useFallback } = scoped;
+  const fb = useFallback ? fallback : undefined;
+  const enumField = <T extends string>(camel: string, allowed: readonly T[], fbVal?: T) =>
+    pickEnum(pickStr(record, camel), allowed, fbVal);
+  const trueFlag = (camel: string, fbVal?: boolean) => (pickBool(record, camel) === true ? true : fbVal);
+
   return {
-    challengeLevel:
-      challenge === 'lower' || challenge === 'raise' || challenge === 'steady'
-        ? challenge
-        : useFallback
-          ? fallback?.challengeLevel
-          : undefined,
-    hintDepth:
-      hintDepth === 'direct' || hintDepth === 'guided' || hintDepth === 'lighter'
-        ? hintDepth
-        : useFallback
-          ? fallback?.hintDepth
-          : undefined,
-    reviewUrgency:
-      reviewUrgency === 'high' || reviewUrgency === 'normal' || reviewUrgency === 'low'
-        ? reviewUrgency
-        : useFallback
-          ? fallback?.reviewUrgency
-          : undefined,
-    explanationMode:
-      explanationMode === 'rebuild' || explanationMode === 'grounded' || explanationMode === 'transfer'
-        ? explanationMode
-        : useFallback
-          ? fallback?.explanationMode
-          : undefined,
-    nextStepBias:
-      nextStepBias === 'shrink' || nextStepBias === 'steady' || nextStepBias === 'widen'
-        ? nextStepBias
-        : useFallback
-          ? fallback?.nextStepBias
-          : undefined,
-    summary: asString(record.summary) ?? (useFallback ? fallback?.summary : ''),
-    evidence: asStringArray(record.evidence) ?? (useFallback ? fallback?.evidence : []),
-    difficulty:
-      difficulty === 'easy' || difficulty === 'medium' || difficulty === 'hard'
-        ? difficulty
-        : useFallback
-          ? fallback?.difficulty
-          : undefined,
-    hintCount:
-      asNumber(record.hint_count) ??
-      asNumber(record.hintCount) ??
-      (useFallback ? fallback?.hintCount : undefined),
-    explanationDepth:
-      explanationDepth === 'rebuild' || explanationDepth === 'grounded' || explanationDepth === 'transfer'
-        ? explanationDepth
-        : useFallback
-          ? fallback?.explanationDepth
-          : undefined,
-    codeReveal:
-      codeReveal === 'full' || codeReveal === 'scaffold' || codeReveal === 'withhold'
-        ? codeReveal
-        : useFallback
-          ? fallback?.codeReveal
-          : undefined,
-    practiceType:
-      practiceType === 'recover' || practiceType === 'focused' || practiceType === 'stretch'
-        ? practiceType
-        : useFallback
-          ? fallback?.practiceType
-          : undefined,
-    reviewFrequency:
-      reviewFrequency === 'sooner' || reviewFrequency === 'normal' || reviewFrequency === 'later'
-        ? reviewFrequency
-        : useFallback
-          ? fallback?.reviewFrequency
-          : undefined,
-    materialRecommendation:
-      materialRecommendation === 'simpler' ||
-      materialRecommendation === 'current' ||
-      materialRecommendation === 'transfer'
-        ? materialRecommendation
-        : useFallback
-          ? fallback?.materialRecommendation
-          : undefined,
-    nextPlanStep:
-      nextPlanStep === 'shrink' || nextPlanStep === 'hold' || nextPlanStep === 'widen'
-        ? nextPlanStep
-        : useFallback
-          ? fallback?.nextPlanStep
-          : undefined,
-    shouldRevealCode:
-      asBoolean(record.should_reveal_code) ??
-      asBoolean(record.shouldRevealCode) ??
-      (useFallback ? fallback?.shouldRevealCode : undefined),
-    successStreak:
-      asNumber(record.success_streak) ??
-      asNumber(record.successStreak) ??
-      (useFallback ? fallback?.successStreak : undefined),
-    failureStreak:
-      asNumber(record.failure_streak) ??
-      asNumber(record.failureStreak) ??
-      (useFallback ? fallback?.failureStreak : undefined),
-    pedagogyMode:
-      pedagogyMode === 'socratic' || pedagogyMode === 'direct' || pedagogyMode === 'debug_guide'
-        ? pedagogyMode
-        : useFallback
-          ? fallback?.pedagogyMode
-          : undefined,
-    transferSceneCount:
-      asNumber(record.transfer_scene_count) ??
-      asNumber(record.transferSceneCount) ??
-      (useFallback ? fallback?.transferSceneCount : undefined),
-    timeBudget:
-      timeBudget === 'tight' || timeBudget === 'normal' || timeBudget === 'ample'
-        ? timeBudget
-        : useFallback
-          ? fallback?.timeBudget
-          : undefined,
-    projectComplexity:
-      projectComplexity === 'simple' ||
-      projectComplexity === 'moderate' ||
-      projectComplexity === 'complex'
-        ? projectComplexity
-        : useFallback
-          ? fallback?.projectComplexity
-          : undefined,
-    taskUrgency:
-      taskUrgency === 'low' || taskUrgency === 'medium' || taskUrgency === 'high'
-        ? taskUrgency
-        : useFallback
-          ? fallback?.taskUrgency
-          : undefined,
-    pressureBlocksLiveObjectMint:
-      pressureBlocksLiveObjectMint === true
-        ? true
-        : useFallback
-          ? fallback?.pressureBlocksLiveObjectMint
-          : undefined,
-    streakBlocksLiveObjectMint:
-      streakBlocksLiveObjectMint === true
-        ? true
-        : useFallback
-          ? fallback?.streakBlocksLiveObjectMint
-          : undefined,
-    closedLoopReturnBlocksTaskMint:
-      closedLoopReturnBlocksTaskMint === true
-        ? true
-        : useFallback
-          ? fallback?.closedLoopReturnBlocksTaskMint
-          : undefined,
+    challengeLevel: enumField('challengeLevel', ['lower', 'raise', 'steady'] as const, fb?.challengeLevel),
+    hintDepth: enumField('hintDepth', ['direct', 'guided', 'lighter'] as const, fb?.hintDepth),
+    reviewUrgency: enumField('reviewUrgency', ['high', 'normal', 'low'] as const, fb?.reviewUrgency),
+    explanationMode: enumField('explanationMode', ['rebuild', 'grounded', 'transfer'] as const, fb?.explanationMode),
+    nextStepBias: enumField('nextStepBias', ['shrink', 'steady', 'widen'] as const, fb?.nextStepBias),
+    summary: asString(record.summary) ?? fb?.summary ?? '',
+    evidence: asStringArray(record.evidence) ?? fb?.evidence ?? [],
+    difficulty: enumField('difficulty', ['easy', 'medium', 'hard'] as const, fb?.difficulty),
+    hintCount: pickNum(record, 'hintCount', fb?.hintCount),
+    explanationDepth: enumField('explanationDepth', ['rebuild', 'grounded', 'transfer'] as const, fb?.explanationDepth),
+    codeReveal: enumField('codeReveal', ['full', 'scaffold', 'withhold'] as const, fb?.codeReveal),
+    practiceType: enumField('practiceType', ['recover', 'focused', 'stretch'] as const, fb?.practiceType),
+    reviewFrequency: enumField('reviewFrequency', ['sooner', 'normal', 'later'] as const, fb?.reviewFrequency),
+    materialRecommendation: enumField('materialRecommendation', ['simpler', 'current', 'transfer'] as const, fb?.materialRecommendation),
+    nextPlanStep: enumField('nextPlanStep', ['shrink', 'hold', 'widen'] as const, fb?.nextPlanStep),
+    shouldRevealCode: pickBool(record, 'shouldRevealCode', fb?.shouldRevealCode),
+    successStreak: pickNum(record, 'successStreak', fb?.successStreak),
+    failureStreak: pickNum(record, 'failureStreak', fb?.failureStreak),
+    pedagogyMode: enumField('pedagogyMode', ['socratic', 'direct', 'debug_guide'] as const, fb?.pedagogyMode),
+    transferSceneCount: pickNum(record, 'transferSceneCount', fb?.transferSceneCount),
+    timeBudget: enumField('timeBudget', ['tight', 'normal', 'ample'] as const, fb?.timeBudget),
+    projectComplexity: enumField('projectComplexity', ['simple', 'moderate', 'complex'] as const, fb?.projectComplexity),
+    taskUrgency: enumField('taskUrgency', ['low', 'medium', 'high'] as const, fb?.taskUrgency),
+    pressureBlocksLiveObjectMint: trueFlag('pressureBlocksLiveObjectMint', fb?.pressureBlocksLiveObjectMint),
+    streakBlocksLiveObjectMint: trueFlag('streakBlocksLiveObjectMint', fb?.streakBlocksLiveObjectMint),
+    closedLoopReturnBlocksTaskMint: trueFlag('closedLoopReturnBlocksTaskMint', fb?.closedLoopReturnBlocksTaskMint),
   };
 }
 
@@ -870,13 +514,9 @@ export function mapGlobalPlan(
   fallback: BootstrapData['globalPlan'],
   language: ComposerLanguage = 'zh-CN',
 ): GlobalPlanView | undefined {
-  if (value === null) {
-    return undefined;
-  }
+  if (value === null) return undefined;
   const record = asRecord(value);
-  if (!record) {
-    return fallback;
-  }
+  if (!record) return fallback;
   const stages = Array.isArray(record.stages) ? record.stages : [];
   return {
     id: asString(record.id) ?? fallback?.id ?? '',
@@ -885,19 +525,11 @@ export function mapGlobalPlan(
     goals: asStringArray(record.goals) ?? fallback?.goals ?? [],
     stages: stages.map((stage, index) => mapPlanStage(stage, index, language)),
     frozen: asBoolean(record.frozen) ?? fallback?.frozen ?? false,
-    currentProjectPlanId:
-      asString(record.current_project_plan_id) ??
-      asString(record.currentProjectPlanId) ??
-      fallback?.currentProjectPlanId,
-    currentStageId:
-      asString(record.current_stage_id) ?? asString(record.currentStageId) ?? fallback?.currentStageId,
-    currentStep:
-      asString(record.current_step) ?? asString(record.currentStep) ?? fallback?.currentStep,
-    whyNow: asString(record.why_now) ?? asString(record.whyNow) ?? fallback?.whyNow,
-    verifyMethod:
-      asStringArray(record.verify_method) ??
-      asStringArray(record.verifyMethod) ??
-      fallback?.verifyMethod,
+    currentProjectPlanId: pickRawStr(record, 'currentProjectPlanId', fallback?.currentProjectPlanId),
+    currentStageId: pickRawStr(record, 'currentStageId', fallback?.currentStageId),
+    currentStep: pickRawStr(record, 'currentStep', fallback?.currentStep),
+    whyNow: pickRawStr(record, 'whyNow', fallback?.whyNow),
+    verifyMethod: pickRawStrArr(record, 'verifyMethod', fallback?.verifyMethod),
   };
 }
 
@@ -905,19 +537,15 @@ export function mapGlobalPlanProjectLink(
   value: unknown,
   fallback: BootstrapData['projectPlanLink'],
 ): GlobalPlanProjectLinkView | undefined {
-  if (value === null) {
-    return undefined;
-  }
+  if (value === null) return undefined;
   const record = asRecord(value);
-  if (!record) {
-    return fallback;
-  }
+  if (!record) return fallback;
   return {
-    globalPlanId: asString(record.global_plan_id) ?? asString(record.globalPlanId) ?? '',
-    workspaceId: asString(record.workspace_id) ?? asString(record.workspaceId) ?? '',
-    projectPlanId: asString(record.project_plan_id) ?? asString(record.projectPlanId) ?? '',
-    linkedAt: asString(record.linked_at) ?? asString(record.linkedAt) ?? '',
-    updatedAt: asString(record.updated_at) ?? asString(record.updatedAt) ?? '',
+    globalPlanId: pickRawStr(record, 'globalPlanId') ?? '',
+    workspaceId: pickRawStr(record, 'workspaceId') ?? '',
+    projectPlanId: pickRawStr(record, 'projectPlanId') ?? '',
+    linkedAt: pickRawStr(record, 'linkedAt') ?? '',
+    updatedAt: pickRawStr(record, 'updatedAt') ?? '',
   };
 }
 
@@ -927,28 +555,21 @@ export function mapSubplans(
   language: ComposerLanguage = 'zh-CN',
 ): SubPlanView[] | undefined {
   const records = asRecordArray(value);
-  if (!records) {
-    return fallback;
-  }
+  if (!records) return fallback;
   return records.map((record, index) => {
-    const rawStatus = asString(record.status);
-    const progressPercent = asNumber(record.progress_percent ?? record.progressPercent) ?? 0;
+    const progressPercent = pickNum(record, 'progressPercent') ?? 0;
     return {
       id: asString(record.id) ?? `subplan-${index + 1}`,
-      parentPlanId:
-        asString(record.parent_plan_id) ?? asString(record.parentPlanId) ?? '',
+      parentPlanId: pickRawStr(record, 'parentPlanId') ?? '',
       title: asString(record.title) ?? workbenchFallbackCopy(language, 'subplanTitle', { index: index + 1 }),
       description: asString(record.description) ?? '',
       stages: Array.isArray(record.stages)
         ? record.stages.map((stage, stageIndex) => mapPlanStage(stage, stageIndex, language))
         : [],
-      status:
-        rawStatus === 'active' || rawStatus === 'completed' || rawStatus === 'archived'
-          ? rawStatus
-          : 'draft',
+      status: pickEnum(asString(record.status), ['active', 'completed', 'archived'] as const) ?? 'draft',
       progressPercent: Math.max(0, Math.min(100, progressPercent)),
-      createdAt: asString(record.created_at) ?? asString(record.createdAt) ?? '',
-      updatedAt: asString(record.updated_at) ?? asString(record.updatedAt) ?? '',
+      createdAt: pickRawStr(record, 'createdAt') ?? '',
+      updatedAt: pickRawStr(record, 'updatedAt') ?? '',
     };
   });
 }
@@ -959,35 +580,11 @@ export function mapCoachingState(
   incomingWorkspaceId?: string,
   previousWorkspaceId?: string,
 ): BootstrapData['coachingState'] {
-  const workspaceChanged = workspaceIdsChanged(incomingWorkspaceId, previousWorkspaceId);
-  const record = asRecord(value);
-  if (!record || (incomingWorkspaceId && !trainingRecordMatchesWorkspace(record, incomingWorkspaceId))) {
-    return workspaceChanged ? emptyLiveCoachingState() : fallback;
-  }
-  const useFallback = !workspaceChanged;
-  return {
-    scenario: toCoachingScenario(asString(record.scenario)),
-    answerMode: toCoachingMode(asString(record.answer_mode)),
-    learnerSignal: toLearnerSignal(asString(record.learner_signal)),
-    summary: coachSurfaceText(record.summary) ?? (useFallback ? fallback?.summary : undefined) ?? '',
-    nextStep: coachSurfaceText(record.next_step) ?? (useFallback ? fallback?.nextStep : undefined) ?? '',
-    encouragement:
-      coachSurfaceText(record.encouragement) ?? (useFallback ? fallback?.encouragement : undefined) ?? '',
-    interventionStrategy:
-      coachSurfaceText(record.intervention_strategy) ??
-      (useFallback ? fallback?.interventionStrategy : undefined),
-    teachingGoal: coachSurfaceText(record.teaching_goal) ?? (useFallback ? fallback?.teachingGoal : undefined),
-    resumeThread: coachSurfaceText(record.resume_thread) ?? (useFallback ? fallback?.resumeThread : undefined),
-    decision: asString(record.decision) ?? (useFallback ? fallback?.decision : undefined),
-    blocker: coachSurfaceText(record.blocker) ?? (useFallback ? fallback?.blocker : undefined),
-    teachingNote: coachSurfaceText(record.teaching_note) ?? (useFallback ? fallback?.teachingNote : undefined),
-    confidence: asString(record.confidence) ?? (useFallback ? fallback?.confidence : undefined),
-    evidence: asStringArray(record.evidence) ?? (useFallback ? fallback?.evidence : undefined),
-    supportStrategy:
-      coachSurfaceText(record.support_strategy) ?? (useFallback ? fallback?.supportStrategy : undefined),
-    updatedAt:
-      asString(record.updated_at) ?? (useFallback ? fallback?.updatedAt : undefined) ?? new Date().toISOString(),
-  };
+  const scoped = resolveScopedRecord(value, fallback, emptyLiveCoachingState, incomingWorkspaceId, previousWorkspaceId);
+  if ('result' in scoped) return scoped.result;
+  return mapCanonicalCoachingState(scoped.record, coachSurfaceText, scoped.useFallback ? fallback : undefined, {
+    strictScenario: true,
+  });
 }
 
 export function mapLearnerState(
@@ -996,24 +593,20 @@ export function mapLearnerState(
   incomingWorkspaceId?: string,
   previousWorkspaceId?: string,
 ): BootstrapData['learnerState'] {
-  const workspaceChanged = workspaceIdsChanged(incomingWorkspaceId, previousWorkspaceId);
-  const record = asRecord(value);
-  if (!record || (incomingWorkspaceId && !trainingRecordMatchesWorkspace(record, incomingWorkspaceId))) {
-    return workspaceChanged ? emptyLiveLearnerState() : fallback;
-  }
-  const useFallback = !workspaceChanged;
+  const scoped = resolveScopedRecord(value, fallback, emptyLiveLearnerState, incomingWorkspaceId, previousWorkspaceId);
+  if ('result' in scoped) return scoped.result;
+  const { record, useFallback } = scoped;
+  const fb = useFallback ? fallback : undefined;
   return {
-    currentConfidence: asNumber(record.current_confidence) ?? (useFallback ? fallback?.currentConfidence : undefined) ?? 0,
-    frustrationLevel: asNumber(record.frustration_level) ?? (useFallback ? fallback?.frustrationLevel : undefined) ?? 0,
-    attemptCountRecent:
-      asNumber(record.attempt_count_recent) ?? (useFallback ? fallback?.attemptCountRecent : undefined) ?? 0,
-    needsRescue: asBoolean(record.needs_rescue) ?? (useFallback ? fallback?.needsRescue : undefined) ?? false,
-    needsReview: asBoolean(record.needs_review) ?? (useFallback ? fallback?.needsReview : undefined) ?? false,
-    preferredHintDepth:
-      asString(record.preferred_hint_depth) ?? (useFallback ? fallback?.preferredHintDepth : undefined) ?? 'guided',
+    currentConfidence: asNumber(record.current_confidence) ?? fb?.currentConfidence ?? 0,
+    frustrationLevel: asNumber(record.frustration_level) ?? fb?.frustrationLevel ?? 0,
+    attemptCountRecent: asNumber(record.attempt_count_recent) ?? fb?.attemptCountRecent ?? 0,
+    needsRescue: asBoolean(record.needs_rescue) ?? fb?.needsRescue ?? false,
+    needsReview: asBoolean(record.needs_review) ?? fb?.needsReview ?? false,
+    preferredHintDepth: asString(record.preferred_hint_depth) ?? fb?.preferredHintDepth ?? 'guided',
     learnerSignal: toLearnerSignal(asString(record.learner_signal)),
-    activeFocus: asString(record.active_focus) ?? (useFallback ? fallback?.activeFocus : undefined) ?? '',
-    evidence: asStringArray(record.evidence) ?? (useFallback ? fallback?.evidence : undefined) ?? [],
+    activeFocus: asString(record.active_focus) ?? fb?.activeFocus ?? '',
+    evidence: asStringArray(record.evidence) ?? fb?.evidence ?? [],
   } satisfies LearnerStateView;
 }
 
@@ -1023,21 +616,16 @@ export function mapAffectState(
   incomingWorkspaceId?: string,
   previousWorkspaceId?: string,
 ): BootstrapData['affectState'] {
-  const workspaceChanged = workspaceIdsChanged(incomingWorkspaceId, previousWorkspaceId);
-  const record = asRecord(value);
-  if (!record || (incomingWorkspaceId && !trainingRecordMatchesWorkspace(record, incomingWorkspaceId))) {
-    return workspaceChanged ? emptyLiveAffectState() : fallback;
-  }
-  const useFallback = !workspaceChanged;
+  const scoped = resolveScopedRecord(value, fallback, emptyLiveAffectState, incomingWorkspaceId, previousWorkspaceId);
+  if ('result' in scoped) return scoped.result;
+  const { record, useFallback } = scoped;
+  const fb = useFallback ? fallback : undefined;
   return {
-    frustrationLevel: asNumber(record.frustration_level) ?? (useFallback ? fallback?.frustrationLevel : undefined) ?? 0,
-    confidenceLevel: asNumber(record.confidence_level) ?? (useFallback ? fallback?.confidenceLevel : undefined) ?? 0.5,
-    momentumLevel: asNumber(record.momentum_level) ?? (useFallback ? fallback?.momentumLevel : undefined) ?? 0.5,
-    needsReassurance:
-      asBoolean(record.needs_reassurance) ?? (useFallback ? fallback?.needsReassurance : undefined) ?? false,
-    urgencyLevel: toUrgencyLevel(
-      asString(record.urgency_level) ?? (useFallback ? fallback?.urgencyLevel : undefined),
-    ),
+    frustrationLevel: asNumber(record.frustration_level) ?? fb?.frustrationLevel ?? 0,
+    confidenceLevel: asNumber(record.confidence_level) ?? fb?.confidenceLevel ?? 0.5,
+    momentumLevel: asNumber(record.momentum_level) ?? fb?.momentumLevel ?? 0.5,
+    needsReassurance: asBoolean(record.needs_reassurance) ?? fb?.needsReassurance ?? false,
+    urgencyLevel: toUrgencyLevel(asString(record.urgency_level) ?? fb?.urgencyLevel),
   } satisfies AffectStateView;
 }
 
@@ -1047,50 +635,28 @@ export function mapTeachingDecision(
   incomingWorkspaceId?: string,
   previousWorkspaceId?: string,
 ): BootstrapData['teachingDecision'] {
-  const workspaceChanged = workspaceIdsChanged(incomingWorkspaceId, previousWorkspaceId);
-  const record = asRecord(value);
-  if (!record || (incomingWorkspaceId && !trainingRecordMatchesWorkspace(record, incomingWorkspaceId))) {
-    return workspaceChanged ? emptyLiveTeachingDecision() : fallback;
-  }
-  const useFallback = !workspaceChanged;
+  const scoped = resolveScopedRecord(value, fallback, emptyLiveTeachingDecision, incomingWorkspaceId, previousWorkspaceId);
+  if ('result' in scoped) return scoped.result;
+  const { record, useFallback } = scoped;
+  const fb = useFallback ? fallback : undefined;
   return {
     mode: toTeachingMode(asString(record.mode)),
-    reason: asString(record.reason) ?? (useFallback ? fallback?.reason : undefined) ?? '',
-    primaryGoal: asString(record.primary_goal) ?? (useFallback ? fallback?.primaryGoal : undefined) ?? '',
-    lessonShape: asString(record.lesson_shape) ?? (useFallback ? fallback?.lessonShape : undefined) ?? '',
-    exerciseShape: asString(record.exercise_shape) ?? (useFallback ? fallback?.exerciseShape : undefined) ?? '',
-    teachingStrategy: asString(record.teaching_strategy) ?? (useFallback ? fallback?.teachingStrategy : undefined) ?? '',
-    closingMove: asString(record.closing_move) ?? (useFallback ? fallback?.closingMove : undefined) ?? '',
-    artifactPriority:
-      asStringArray(record.artifact_priority) ?? (useFallback ? fallback?.artifactPriority : undefined) ?? [],
-    shouldEndWithQuestion:
-      asBoolean(record.should_end_with_question) ??
-      (useFallback ? fallback?.shouldEndWithQuestion : undefined) ??
-      false,
-    shouldGenerateExercise:
-      asBoolean(record.should_generate_exercise) ??
-      (useFallback ? fallback?.shouldGenerateExercise : undefined) ??
-      false,
-    shouldRevealCode:
-      asBoolean(record.should_reveal_code) ?? (useFallback ? fallback?.shouldRevealCode : undefined) ?? false,
-    shouldProducePlanArtifact:
-      asBoolean(record.should_produce_plan_artifact) ??
-      (useFallback ? fallback?.shouldProducePlanArtifact : undefined) ??
-      false,
-    shouldTriggerDeepAnalysis:
-      asBoolean(record.should_trigger_deep_analysis) ??
-      (useFallback ? fallback?.shouldTriggerDeepAnalysis : undefined) ??
-      false,
+    reason: asString(record.reason) ?? fb?.reason ?? '',
+    primaryGoal: asString(record.primary_goal) ?? fb?.primaryGoal ?? '',
+    lessonShape: asString(record.lesson_shape) ?? fb?.lessonShape ?? '',
+    exerciseShape: asString(record.exercise_shape) ?? fb?.exerciseShape ?? '',
+    teachingStrategy: asString(record.teaching_strategy) ?? fb?.teachingStrategy ?? '',
+    closingMove: asString(record.closing_move) ?? fb?.closingMove ?? '',
+    artifactPriority: asStringArray(record.artifact_priority) ?? fb?.artifactPriority ?? [],
+    shouldEndWithQuestion: asBoolean(record.should_end_with_question) ?? fb?.shouldEndWithQuestion ?? false,
+    shouldGenerateExercise: asBoolean(record.should_generate_exercise) ?? fb?.shouldGenerateExercise ?? false,
+    shouldRevealCode: asBoolean(record.should_reveal_code) ?? fb?.shouldRevealCode ?? false,
+    shouldProducePlanArtifact: asBoolean(record.should_produce_plan_artifact) ?? fb?.shouldProducePlanArtifact ?? false,
+    shouldTriggerDeepAnalysis: asBoolean(record.should_trigger_deep_analysis) ?? fb?.shouldTriggerDeepAnalysis ?? false,
     shouldFocusOnImplementationSteps:
-      asBoolean(record.should_focus_on_implementation_steps) ??
-      (useFallback ? fallback?.shouldFocusOnImplementationSteps : undefined) ??
-      false,
+      asBoolean(record.should_focus_on_implementation_steps) ?? fb?.shouldFocusOnImplementationSteps ?? false,
     toneProfile: toToneProfile(asString(record.tone_profile)),
-    focusArea:
-      asString(record.focus_area) ??
-      asString(record.focusArea) ??
-      (useFallback ? fallback?.focusArea : undefined) ??
-      '',
+    focusArea: pickRawStr(record, 'focusArea', fb?.focusArea) ?? '',
     // A new turn always states its own assessment flags; an older value is never carried over.
     closedBookAssessment: asBoolean(record.closed_book_assessment) ?? false,
     assessmentRevealedAnswer: asBoolean(record.assessment_revealed_answer) ?? false,
@@ -1103,21 +669,15 @@ export function mapToneDecision(
   incomingWorkspaceId?: string,
   previousWorkspaceId?: string,
 ): BootstrapData['toneDecision'] {
-  const workspaceChanged = workspaceIdsChanged(incomingWorkspaceId, previousWorkspaceId);
-  const record = asRecord(value);
-  if (!record || (incomingWorkspaceId && !trainingRecordMatchesWorkspace(record, incomingWorkspaceId))) {
-    return workspaceChanged ? emptyLiveToneDecision() : fallback;
-  }
-  const useFallback = !workspaceChanged;
+  const scoped = resolveScopedRecord(value, fallback, emptyLiveToneDecision, incomingWorkspaceId, previousWorkspaceId);
+  if ('result' in scoped) return scoped.result;
+  const { record, useFallback } = scoped;
+  const fb = useFallback ? fallback : undefined;
   return {
     tone: toTone(asString(record.tone)),
     verbosityBias: toVerbosityBias(asString(record.verbosity_bias)),
-    acknowledgeProgress:
-      asBoolean(record.acknowledge_progress) ??
-      (useFallback ? fallback?.acknowledgeProgress : undefined) ??
-      false,
-    avoidOverwhelm:
-      asBoolean(record.avoid_overwhelm) ?? (useFallback ? fallback?.avoidOverwhelm : undefined) ?? false,
+    acknowledgeProgress: asBoolean(record.acknowledge_progress) ?? fb?.acknowledgeProgress ?? false,
+    avoidOverwhelm: asBoolean(record.avoid_overwhelm) ?? fb?.avoidOverwhelm ?? false,
   } satisfies ToneDecisionView;
 }
 
@@ -1127,28 +687,9 @@ export function mapImplementationGuide(
   incomingWorkspaceId?: string,
   previousWorkspaceId?: string,
 ): BootstrapData['implementationGuide'] {
-  const workspaceChanged = workspaceIdsChanged(incomingWorkspaceId, previousWorkspaceId);
-  const record = asRecord(value);
-  if (!record || (incomingWorkspaceId && !trainingRecordMatchesWorkspace(record, incomingWorkspaceId))) {
-    return workspaceChanged ? emptyLiveImplementationGuide() : fallback;
-  }
-  const useFallback = !workspaceChanged;
-  return {
-    ideaSummary: asString(record.idea_summary) ?? (useFallback ? fallback?.ideaSummary : undefined) ?? '',
-    scopeBoundary: asString(record.scope_boundary) ?? (useFallback ? fallback?.scopeBoundary : undefined) ?? '',
-    mvpDefinition: asString(record.mvp_definition) ?? (useFallback ? fallback?.mvpDefinition : undefined) ?? '',
-    currentStep: asString(record.current_step) ?? (useFallback ? fallback?.currentStep : undefined) ?? '',
-    nextSteps: asStringArray(record.next_steps) ?? (useFallback ? fallback?.nextSteps : undefined) ?? [],
-    validationStrategy:
-      asStringArray(record.validation_strategy) ?? (useFallback ? fallback?.validationStrategy : undefined) ?? [],
-    openQuestions: asStringArray(record.open_questions) ?? (useFallback ? fallback?.openQuestions : undefined) ?? [],
-    codebaseEntryPoints:
-      asStringArray(record.codebase_entry_points) ?? (useFallback ? fallback?.codebaseEntryPoints : undefined),
-    riskNotes: asStringArray(record.risk_notes) ?? (useFallback ? fallback?.riskNotes : undefined),
-    teachingGoal: asString(record.teaching_goal) ?? (useFallback ? fallback?.teachingGoal : undefined),
-    successSignal: asString(record.success_signal) ?? (useFallback ? fallback?.successSignal : undefined),
-    fallbackStep: asString(record.fallback_step) ?? (useFallback ? fallback?.fallbackStep : undefined),
-  } satisfies ImplementationGuideView;
+  const scoped = resolveScopedRecord(value, fallback, emptyLiveImplementationGuide, incomingWorkspaceId, previousWorkspaceId);
+  if ('result' in scoped) return scoped.result;
+  return mapCanonicalImplementationGuide(scoped.record, asString, scoped.useFallback ? fallback : undefined, false);
 }
 
 export function mapProjectIdeas(
@@ -1159,26 +700,14 @@ export function mapProjectIdeas(
   language: ComposerLanguage = 'zh-CN',
 ): BootstrapData['projectIdeas'] {
   const workspaceChanged = workspaceIdsChanged(incomingWorkspaceId, previousWorkspaceId);
-  if (!Array.isArray(value)) {
-    return workspaceChanged ? [] : fallback;
-  }
-  return value
-    .map((item) => asRecord(item))
-    .filter((item): item is UnknownRecord => Boolean(item))
-    .map((item, index) => ({
-      id: asString(item.id) ?? `project-idea-${index + 1}`,
-      title: asString(item.title) ?? workbenchFallbackCopy(language, 'projectIdeaTitle'),
-      summary: asString(item.summary) ?? '',
-      sourceArea: asString(item.source_area) ?? '',
-      ideaKind: toProjectIdeaKind(asString(item.idea_kind)),
-      learningValue: asString(item.learning_value) ?? '',
-      engineeringValue: asString(item.engineering_value) ?? '',
-      difficulty: asString(item.difficulty) ?? '',
-      suggestedScope: asString(item.suggested_scope) ?? '',
-      firstStep: asString(item.first_step) ?? '',
-      acceptanceSignals: asStringArray(item.acceptance_signals) ?? [],
-      whyNow: asString(item.why_now) ?? '',
-    }) satisfies ProjectIdeaView);
+  if (!Array.isArray(value)) return workspaceChanged ? [] : fallback;
+  return (
+    mapCanonicalProjectIdeas(value, asString, {
+      defaultTitle: workbenchFallbackCopy(language, 'projectIdeaTitle'),
+      requireTitle: false,
+      emptyAsUndefined: false,
+    }) ?? []
+  );
 }
 
 export function mapProjectAdaptationGuide(
@@ -1187,28 +716,9 @@ export function mapProjectAdaptationGuide(
   incomingWorkspaceId?: string,
   previousWorkspaceId?: string,
 ): BootstrapData['projectAdaptationGuide'] {
-  const workspaceChanged = workspaceIdsChanged(incomingWorkspaceId, previousWorkspaceId);
-  const record = asRecord(value);
-  if (!record || (incomingWorkspaceId && !trainingRecordMatchesWorkspace(record, incomingWorkspaceId))) {
-    return workspaceChanged ? emptyLiveAdaptationGuide() : fallback;
-  }
-  const useFallback = !workspaceChanged;
-  return {
-    targetOutcome: asString(record.target_outcome) ?? (useFallback ? fallback?.targetOutcome : undefined) ?? '',
-    currentConstraints:
-      asStringArray(record.current_constraints) ?? (useFallback ? fallback?.currentConstraints : undefined) ?? [],
-    affectedAreas: asStringArray(record.affected_areas) ?? (useFallback ? fallback?.affectedAreas : undefined) ?? [],
-    preserveAreas: asStringArray(record.preserve_areas) ?? (useFallback ? fallback?.preserveAreas : undefined) ?? [],
-    firstMigrationStep:
-      asString(record.first_migration_step) ?? (useFallback ? fallback?.firstMigrationStep : undefined) ?? '',
-    migrationSequence:
-      asStringArray(record.migration_sequence) ?? (useFallback ? fallback?.migrationSequence : undefined) ?? [],
-    validationCheckpoints:
-      asStringArray(record.validation_checkpoints) ??
-      (useFallback ? fallback?.validationCheckpoints : undefined) ??
-      [],
-    rollbackNotes: asStringArray(record.rollback_notes) ?? (useFallback ? fallback?.rollbackNotes : undefined) ?? [],
-  } satisfies ProjectAdaptationGuideView;
+  const scoped = resolveScopedRecord(value, fallback, emptyLiveAdaptationGuide, incomingWorkspaceId, previousWorkspaceId);
+  if ('result' in scoped) return scoped.result;
+  return mapCanonicalProjectAdaptationGuide(scoped.record, scoped.useFallback ? fallback : undefined);
 }
 
 export function mapPrincipleNote(
@@ -1217,42 +727,11 @@ export function mapPrincipleNote(
   incomingWorkspaceId?: string,
   previousWorkspaceId?: string,
 ): BootstrapData['principleNotes'] {
-  const workspaceChanged = workspaceIdsChanged(incomingWorkspaceId, previousWorkspaceId);
-  const record = asRecord(value);
-  if (!record || (incomingWorkspaceId && !trainingRecordMatchesWorkspace(record, incomingWorkspaceId))) {
-    return workspaceChanged ? emptyLivePrincipleNotes() : fallback;
-  }
-  const useFallback = !workspaceChanged;
-  return {
-    currentPrinciple: asString(record.current_principle) ?? (useFallback ? fallback?.currentPrinciple : undefined) ?? '',
-    whyItMatters:
-      asString(record.why_it_matters) ??
-      asString(record.why_this_approach) ??
-      (useFallback ? fallback?.whyItMatters : undefined) ??
-      '',
-    commonMistake:
-      asString(record.common_mistake) ??
-      asString(record.common_wrong_intuition) ??
-      (useFallback ? fallback?.commonMistake : undefined) ??
-      '',
-    applyNow:
-      asString(record.apply_now) ??
-      asString(record.follow_up_exercise) ??
-      (useFallback ? fallback?.applyNow : undefined) ??
-      '',
-    transferTargets:
-      asStringArray(record.transfer_targets) ??
-      asStringArray(record.related_checks) ??
-      (useFallback ? fallback?.transferTargets : undefined) ??
-      [],
-    concreteAnchor: asString(record.concrete_anchor) ?? (useFallback ? fallback?.concreteAnchor : undefined) ?? '',
-    transferableLesson:
-      asString(record.transferable_lesson) ??
-      asString(record.transfer_lesson) ??
-      (useFallback ? fallback?.transferableLesson : undefined),
-    relatedChecks: asStringArray(record.related_checks) ?? (useFallback ? fallback?.relatedChecks : undefined),
-    sourceAssetTitle: asString(record.source_asset_title) ?? (useFallback ? fallback?.sourceAssetTitle : undefined),
-  } satisfies PrincipleNoteView;
+  const scoped = resolveScopedRecord(value, fallback, emptyLivePrincipleNotes, incomingWorkspaceId, previousWorkspaceId);
+  if ('result' in scoped) return scoped.result;
+  return mapCanonicalPrincipleNote(scoped.record, scoped.useFallback ? fallback : undefined, {
+    defaultOptionalToEmpty: false,
+  });
 }
 
 export function mapCoachTurn(
@@ -1262,58 +741,15 @@ export function mapCoachTurn(
   incomingWorkspaceId?: string,
   previousWorkspaceId?: string,
 ): BootstrapData['coachTurn'] {
-  const workspaceChanged = workspaceIdsChanged(incomingWorkspaceId, previousWorkspaceId);
-  const direct = asRecord(value);
-  const metadata = asRecord(reply?.metadata);
-  const nested = asRecord(metadata?.coach_turn);
-  const record = direct ?? nested;
-  if (!record || (incomingWorkspaceId && !trainingRecordMatchesWorkspace(record, incomingWorkspaceId))) {
-    return workspaceChanged ? emptyLiveCoachTurn() : fallback;
-  }
-  const useFallback = !workspaceChanged;
-
-  return {
-    scenario: toCoachingScenario(asString(record.scenario)),
-    learnerSignal: toLearnerSignal(asString(record.learner_signal)),
-    summary: coachSurfaceText(record.summary) ?? (useFallback ? fallback?.summary : undefined) ?? '',
-    nextStep: coachSurfaceText(record.next_step) ?? (useFallback ? fallback?.nextStep : undefined) ?? '',
-    encouragement: coachSurfaceText(record.encouragement) ?? (useFallback ? fallback?.encouragement : undefined),
-    interventionStrategy:
-      coachSurfaceText(record.intervention_strategy) ??
-      (useFallback ? fallback?.interventionStrategy : undefined),
-    teachingGoal: coachSurfaceText(record.teaching_goal) ?? (useFallback ? fallback?.teachingGoal : undefined),
-    resumeThread: coachSurfaceText(record.resume_thread) ?? (useFallback ? fallback?.resumeThread : undefined),
-    decision: asString(record.decision) ?? (useFallback ? fallback?.decision : undefined),
-    blocker: coachSurfaceText(record.blocker) ?? (useFallback ? fallback?.blocker : undefined),
-    teachingNote: coachSurfaceText(record.teaching_note) ?? (useFallback ? fallback?.teachingNote : undefined),
-    confidence: asString(record.confidence) ?? (useFallback ? fallback?.confidence : undefined),
-    evidence: asStringArray(record.evidence) ?? (useFallback ? fallback?.evidence : undefined),
-    supportStrategy:
-      coachSurfaceText(record.support_strategy) ?? (useFallback ? fallback?.supportStrategy : undefined),
-    decisionReason: asString(record.decision_reason) ?? (useFallback ? fallback?.decisionReason : undefined),
-    tone: toTone(asString(record.tone)),
-    verbosityBias: toVerbosityBias(asString(record.verbosity_bias)),
-    activeStage: asString(record.active_stage) ?? (useFallback ? fallback?.activeStage : undefined),
-    activeTask: asString(record.active_task) ?? (useFallback ? fallback?.activeTask : undefined),
-    dueReviewCount: asNumber(record.due_review_count) ?? (useFallback ? fallback?.dueReviewCount : undefined),
-    reviewQueueSummary:
-      coachSurfaceText(record.review_queue_summary) ?? (useFallback ? fallback?.reviewQueueSummary : undefined),
-    failingChecks: asStringArray(record.failing_checks) ?? (useFallback ? fallback?.failingChecks : undefined),
-    artifactKinds: mapArtifactKinds(record.artifact_kinds) ?? (useFallback ? fallback?.artifactKinds : undefined),
-    suggestedActionTypes:
-      mapSuggestedActionTypes(record.suggested_action_types) ??
-      (useFallback ? fallback?.suggestedActionTypes : undefined),
-    backgroundMode:
-      asString(record.background_mode) === 'embedded'
-        ? 'embedded'
-        : useFallback
-          ? fallback?.backgroundMode
-          : undefined,
-    requiresConfirmation:
-      asBoolean(record.requires_confirmation) ??
-      asBoolean(record.requiresConfirmation) ??
-      (useFallback ? fallback?.requiresConfirmation : undefined),
-  };
+  const raw = asRecord(value) ?? asRecord(asRecord(reply?.metadata)?.coach_turn);
+  const scoped = resolveScopedRecord(raw, fallback, emptyLiveCoachTurn, incomingWorkspaceId, previousWorkspaceId);
+  if ('result' in scoped) return scoped.result;
+  return mapCanonicalCoachTurn(scoped.record, coachSurfaceText, scoped.useFallback ? fallback : undefined, {
+    strictScenario: true,
+    requireSummaryOrNextStep: false,
+    defaultBackgroundMode: undefined,
+    defaultEmptyFailingChecks: false,
+  });
 }
 
 export function mapProjectSources(
@@ -1333,9 +769,7 @@ export function mapProjectSources(
     return workspaceChanged ? [] : fallback;
   }
   const items = Array.isArray(value) ? value : envelope?.sources;
-  if (!Array.isArray(items)) {
-    return workspaceChanged ? [] : fallback;
-  }
+  if (!Array.isArray(items)) return workspaceChanged ? [] : fallback;
   return items
     .map((item) => {
       const record = asRecord(item);
@@ -1343,16 +777,11 @@ export function mapProjectSources(
         return undefined;
       }
       const title = asString(record.title);
-      if (!title) {
-        return undefined;
-      }
+      if (!title) return undefined;
+      const sourceKind = pickEnum(asString(record.source_kind), ['reference_impl', 'training_repo'] as const) ?? 'reference_repo';
       return {
         title,
-        sourceKind:
-          asString(record.source_kind) === 'reference_impl' ||
-          asString(record.source_kind) === 'training_repo'
-            ? (asString(record.source_kind) as ProjectSourceSuggestion['sourceKind'])
-            : 'reference_repo',
+        sourceKind,
         repoHint: asString(record.repo_hint) ?? '',
         fitReason: asString(record.fit_reason) ?? '',
         trainingValue: asString(record.training_value) ?? '',
@@ -1391,65 +820,13 @@ export function mapCoachFocus(
   incomingWorkspaceId?: string,
   previousWorkspaceId?: string,
 ): BootstrapData['coachFocus'] {
-  const workspaceChanged = workspaceIdsChanged(incomingWorkspaceId, previousWorkspaceId);
-  const metadata = asRecord(reply?.metadata);
-  const record = asRecord(value) ?? asRecord(metadata?.coach_focus);
-  if (!record || (incomingWorkspaceId && !trainingRecordMatchesWorkspace(record, incomingWorkspaceId))) {
-    return workspaceChanged ? emptyLiveCoachFocus() : fallback;
-  }
-  const useFallback = !workspaceChanged;
-
-  return {
-    currentFocus: asString(record.current_focus) ?? (useFallback ? fallback?.currentFocus : undefined),
-    reviewRhythm: asString(record.review_rhythm) ?? (useFallback ? fallback?.reviewRhythm : undefined),
-    nextStep: asString(record.next_step) ?? (useFallback ? fallback?.nextStep : undefined),
-    activeStage: asString(record.active_stage) ?? (useFallback ? fallback?.activeStage : undefined),
-    activeTask: asString(record.active_task) ?? (useFallback ? fallback?.activeTask : undefined),
-    scenario: toCoachingScenario(asString(record.scenario)),
-    relationshipStage:
-      asString(record.relationship_stage) === 'active'
-        ? 'active'
-        : asString(record.relationship_stage) === 'intake'
-          ? 'intake'
-          : useFallback
-            ? fallback?.relationshipStage
-            : undefined,
-    firstTurnPriority:
-      asString(record.first_turn_priority) ?? (useFallback ? fallback?.firstTurnPriority : undefined),
-    strategyPreferenceSummary:
-      asString(record.strategy_preference_summary) ??
-      (useFallback ? fallback?.strategyPreferenceSummary : undefined),
-    continuitySummary:
-      asString(record.continuity_summary) ?? (useFallback ? fallback?.continuitySummary : undefined),
-    recentTeachingSignals:
-      asStringArray(record.recent_teaching_signals) ??
-      (useFallback ? fallback?.recentTeachingSignals : undefined),
-    teachingObservations:
-      asStringArray(record.teaching_observations) ??
-      (useFallback ? fallback?.teachingObservations : undefined),
-    recentWins: asStringArray(record.recent_wins) ?? (useFallback ? fallback?.recentWins : undefined),
-    dueReviewCount: asNumber(record.due_review_count) ?? (useFallback ? fallback?.dueReviewCount : undefined),
-    language: asString(record.language) ?? (useFallback ? fallback?.language : undefined),
-    pressureBlocksLiveObjectMint:
-      asBoolean(record.pressure_blocks_live_object_mint) === true ||
-      asBoolean(record.pressureBlocksLiveObjectMint) === true
-        ? true
-        : useFallback
-          ? fallback?.pressureBlocksLiveObjectMint
-          : undefined,
-    streakBlocksLiveObjectMint:
-      asBoolean(record.streak_blocks_live_object_mint) === true ||
-      asBoolean(record.streakBlocksLiveObjectMint) === true
-        ? true
-        : useFallback
-          ? fallback?.streakBlocksLiveObjectMint
-          : undefined,
-    closedLoopReturnBlocksTaskMint:
-      asBoolean(record.closed_loop_return_blocks_task_mint) === true ||
-      asBoolean(record.closedLoopReturnBlocksTaskMint) === true
-        ? true
-        : useFallback
-          ? fallback?.closedLoopReturnBlocksTaskMint
-          : undefined,
-  };
+  const raw = asRecord(value) ?? asRecord(asRecord(reply?.metadata)?.coach_focus);
+  const scoped = resolveScopedRecord(raw, fallback, emptyLiveCoachFocus, incomingWorkspaceId, previousWorkspaceId);
+  if ('result' in scoped) return scoped.result;
+  return mapCanonicalCoachFocus(scoped.record, asString, scoped.useFallback ? fallback : undefined, {
+    strictScenario: true,
+    defaultEmptyArrays: false,
+    includeMintGuards: true,
+    unwrapNested: false,
+  });
 }

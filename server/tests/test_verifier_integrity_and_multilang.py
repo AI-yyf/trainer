@@ -166,3 +166,56 @@ def test_evaluation_pipeline_executes_real_javascript_check_without_polluting_pr
     assert broken_report.overall_status is CheckStatus.FAILED
     assert broken_report.checks[0].name == "node-check"
     assert broken_report.checks[0].status is CheckStatus.FAILED
+    assert all(c.name != "hypothesis" for c in report.checks)
+
+
+def test_default_semantic_reviewer_does_not_false_fail_when_tests_pass() -> None:
+    from app.evaluator.models import CheckResult
+    from app.evaluator.service import DefaultSemanticReviewer
+    from app.training.specs import RequirementItem
+
+    spec = TaskSpec(
+        id="spec-test-1",
+        title="moving average",
+        objective="Implement sliding window average",
+        requirements=[
+            RequirementItem(
+                category="constraint",
+                text="Must return empty list when window exceeds input length",
+            )
+        ],
+    )
+    checks = [
+        CheckResult(name="ruff", status=CheckStatus.PASSED, command=["ruff"], summary="ok"),
+        CheckResult(name="pytest", status=CheckStatus.PASSED, command=["pytest"], summary="2 passed"),
+    ]
+    review = DefaultSemanticReviewer().review(
+        spec,
+        "def moving_average(xs, w):\n    return [] if w > len(xs) else [sum(xs[i:i+w])/w for i in range(len(xs)-w+1)]\n",
+        checks,
+    )
+    assert review.status is CheckStatus.PASSED
+
+
+def test_typescript_planner_discovers_project_local_tsc(tmp_path: Path) -> None:
+    project = tmp_path / "ts_app"
+    local_bin = project / "node_modules" / ".bin"
+    local_bin.mkdir(parents=True)
+    tsc_path = local_bin / "tsc"
+    tsc_path.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    src = project / "src" / "util.ts"
+    src.parent.mkdir(parents=True)
+    src.write_text("export const x: number = 1;\n", encoding="utf-8")
+    sandbox = tmp_path / "sb"
+    sandbox.mkdir()
+    commands = CodeToolchainPlanner().plan(
+        EvaluationRequest(
+            spec=_task_spec(),
+            target_path=str(src),
+            workspace=str(sandbox),
+            project_root=str(project),
+        )
+    )
+    assert commands[0].name == "tsc"
+    assert Path(commands[0].argv[0]).resolve() == tsc_path.resolve()
+

@@ -1,12 +1,13 @@
-import { memo, useRef } from "react";
+import { memo, useId, useRef, useState } from "react";
 import { trainerCommands } from "../../../../../shared/src/commands";
 import {
   resolveProviderModelTokenState
 } from "../../../../../shared/src/providerModelTokenLimits";
 import { normalizeProviderProtocol } from "../../../../../shared/src/providerProtocols";
 import { useProviderConnection } from "../../app/useProviderConnectionController";
-import { postMessage as postWebviewMessage } from "../../lib/vscode";
+import { isBrowserSidePanelSurface, postMessage as postWebviewMessage } from "../../lib/vscode";
 import { useSettingsSectionSwap } from "../../lib/settingsSectionSwap";
+import { BrowserExtensionWizardCard, browserWizardPromoCopy } from "./BrowserExtensionWizardCard";
 import { SettingsDetail, SettingsIndex } from "./SettingsLayout";
 import { SystemState } from "../common/WorkbenchStateBlocks";
 import {
@@ -244,6 +245,10 @@ function CoachSettingsViewSheet(props: CoachSettingsViewSheetProps) {
     rootRef: settingsRootRef,
   });
 
+  const [indexBrowserWizardOpen, setIndexBrowserWizardOpen] = useState(false);
+  const indexBrowserWizardId = useId();
+  const browserPromo = browserWizardPromoCopy(language);
+
   const handleInstallBrowserCapture = () =>
     postWebviewMessage({
       type: "command/execute",
@@ -264,17 +269,53 @@ function CoachSettingsViewSheet(props: CoachSettingsViewSheetProps) {
 
   return (
     <section className={classes} aria-labelledby="coach-settings-view-title" ref={settingsRootRef}>
-      <h2 id="coach-settings-view-title" className="sr-only">
+      <span id="coach-settings-view-title" hidden>
         {copy.title}
-      </h2>
+      </span>
 
       {settingsIndexOpen && backendRecovery ? availabilityState : null}
       {settingsIndexOpen ? (
-        <SettingsIndex
-          title={copy.title}
-          items={settingsIndexItems}
-          onSelect={openSettingsCategorySection}
-        />
+        <>
+          <SettingsIndex
+            title={copy.title}
+            items={settingsIndexItems}
+            onSelect={openSettingsCategorySection}
+          />
+          {!isBrowserSidePanelSurface() ? (
+            <section className="settings-browser-companion" data-testid="settings-index-browser-companion">
+              <div className="settings-browser-companion__head">
+                <div className="settings-browser-companion__meta">
+                  <span className="settings-browser-companion__badge">{browserPromo.badge}</span>
+                  <strong>{browserPromo.title}</strong>
+                  <span>{browserPromo.subtitle}</span>
+                </div>
+                <button
+                  type="button"
+                  className="button button--accent"
+                  data-testid="settings-index-browser-wizard-toggle"
+                  aria-expanded={indexBrowserWizardOpen}
+                  aria-controls={indexBrowserWizardOpen ? indexBrowserWizardId : undefined}
+                  onClick={() => setIndexBrowserWizardOpen((prev) => !prev)}
+                >
+                  {indexBrowserWizardOpen ? browserPromo.close : browserPromo.action}
+                </button>
+              </div>
+              {indexBrowserWizardOpen ? (
+                <div className="settings-browser-companion__body" id={indexBrowserWizardId}>
+                  <BrowserExtensionWizardCard
+                    language={language}
+                    compact
+                    hideBrowsersLine
+                    onInstallBrowserCapture={handleInstallBrowserCapture}
+                    browserCookieStatus={controller.browserCookieStatus}
+                    onImportBrowserCookies={handleImportBrowserCookies}
+                    onOpenBrowserLoginWindow={handleOpenBrowserLoginProfile}
+                  />
+                </div>
+              ) : null}
+            </section>
+          ) : null}
+        </>
       ) : null}
       <div hidden={settingsIndexOpen}>
       <SettingsDetail

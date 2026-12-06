@@ -1,3 +1,5 @@
+import { useId, useState } from "react";
+import { BrowserExtensionWizardCard, browserWizardPromoCopy } from "../BrowserExtensionWizardCard";
 import {
   ChoiceList,
   SimpleInfoRow,
@@ -12,7 +14,6 @@ import { SettingsSkillsIcon } from "../../icons/navigation/settingsNav";
 import { IdentityAndMemoryPanel } from "../IdentityAndMemoryPanel";
 import { AnswerStyleRadioGroup } from "./AnswerStyleRadioGroup";
 import {
-  formatBrowserCookieStatusSummary,
   settingsPhrase
 } from "../coachSettingsHelpers";
 import { settingsText } from "../settingsText";
@@ -135,19 +136,25 @@ export function PreferencesSettingsSection({
     runtimeSummaryText,
     coachStateSummaryText,
     coachSettingsAutosaveNode,
-    runtimeFlowSummary,
     rememberedRows,
     remembersSummary,
   } = controller;
+  const [browserWizardOpen, setBrowserWizardOpen] = useState(false);
+  const browserWizardPanelId = useId();
+  const browserPromo = browserWizardPromoCopy(language);
   return (
     <>
-          <header className="settings-section-head">
-            <span id="settings-section-preferences-title" className="eyebrow">
-              {settingsGlobalCopy.settingsPreferences}
-            </span>
-            <span className="settings-section-head__summary">{advancedSummaryText}</span>
-            {coachSettingsAutosaveNode}
-          </header>
+          <span id="settings-section-preferences-title" hidden>
+            {settingsGlobalCopy.settingsPreferences}
+          </span>
+          {advancedSummaryText || coachSettingsAutosaveNode ? (
+            <header className="settings-section-head">
+              {advancedSummaryText ? (
+                <span className="settings-section-head__summary">{advancedSummaryText}</span>
+              ) : null}
+              {coachSettingsAutosaveNode}
+            </header>
+          ) : null}
           <div className="settings-sheet__minor-body settings-sheet__defaults-body">
               <div className="settings-grid settings-grid--compact settings-grid--tight">
                 <div className="settings-row" data-settings-language="true">
@@ -195,60 +202,36 @@ export function PreferencesSettingsSection({
             </div>
 
             <div className="settings-subsection" data-settings-subsection="browser-capture">
-              <span className="eyebrow settings-subsection__title">{browserCaptureCopy.title}</span>
-              <div className="settings-sheet__utility-grid">
-                <section className="settings-sheet__workspace-card">
-                  <span className="eyebrow">{browserCaptureCopy.extensionTitle}</span>
-                  <p className="settings-sheet__note settings-sheet__note--compact">{browserCaptureCopy.body}</p>
-                  <div className="settings-actions settings-actions--compact">
-                    <button
-                      type="button"
-                      className="button"
-                      data-browser-capture-action="install"
-                      data-testid="settings-browser-install-extension"
-                      onClick={onInstallBrowserCapture}
-                    >
-                      {browserCaptureCopy.install}
-                    </button>
-                  </div>
-                  <p className="settings-sheet__note settings-sheet__note--compact">{browserCaptureCopy.hint}</p>
-                </section>
-
-                <section className="settings-sheet__workspace-card">
-                  <span className="eyebrow">{browserCaptureCopy.cookiesTitle}</span>
-                  <p className="settings-sheet__note settings-sheet__note--compact">{browserCaptureCopy.cookiesBody}</p>
-                  <p
-                    className="settings-sheet__note settings-sheet__note--compact"
-                    data-testid="settings-browser-cookie-status"
-                  >
-                    {formatBrowserCookieStatusSummary(language, browserCookieStatus)}
-                  </p>
-                  <div className="settings-actions settings-actions--compact">
-                    {onImportBrowserCookies ? (
-                      <button
-                        type="button"
-                        className="button"
-                        data-browser-capture-action="import-cookies"
-                        data-testid="settings-browser-import-cookies"
-                        onClick={onImportBrowserCookies}
-                      >
-                        {browserCaptureCopy.importCookies}
-                      </button>
-                    ) : null}
-                    {onOpenBrowserLoginProfile ? (
-                      <button
-                        type="button"
-                        className="toolbar-button"
-                        data-browser-capture-action="open-login-profile"
-                        data-testid="settings-browser-open-login-profile"
-                        onClick={onOpenBrowserLoginProfile}
-                      >
-                        {browserCaptureCopy.openLoginWindow}
-                      </button>
-                    ) : null}
-                  </div>
-                  <p className="settings-sheet__note settings-sheet__note--compact">{browserCaptureCopy.openLoginWindowNote}</p>
-                </section>
+              <div className="settings-browser-disclosure__head">
+                <div className="settings-browser-disclosure__meta">
+                  <span className="eyebrow settings-subsection__title">{browserCaptureCopy.title}</span>
+                  <span className="settings-browser-disclosure__summary">{browserPromo.subtitle}</span>
+                </div>
+                <button
+                  type="button"
+                  className="button button--ghost button--compact settings-browser-disclosure__toggle"
+                  data-testid="settings-preferences-browser-wizard-toggle"
+                  aria-expanded={browserWizardOpen}
+                  aria-controls={browserWizardPanelId}
+                  onClick={() => setBrowserWizardOpen((prev) => !prev)}
+                >
+                  {browserWizardOpen ? browserPromo.close : browserPromo.action}
+                </button>
+              </div>
+              <div
+                id={browserWizardPanelId}
+                className="settings-browser-disclosure__body"
+                hidden={!browserWizardOpen}
+              >
+                <BrowserExtensionWizardCard
+                  language={language}
+                  compact
+                  hideBrowsersLine
+                  onInstallBrowserCapture={onInstallBrowserCapture}
+                  browserCookieStatus={browserCookieStatus}
+                  onImportBrowserCookies={onImportBrowserCookies}
+                  onOpenBrowserLoginWindow={onOpenBrowserLoginProfile}
+                />
               </div>
             </div>
 
@@ -375,46 +358,41 @@ export function PreferencesSettingsSection({
               </div>
             </div>
 
-            <div className="settings-subsection" data-settings-subsection="maintenance">
-              <div className="settings-sheet__utility-grid">
-                <section className="settings-sheet__workspace-card">
-                  <span className="eyebrow">{copy.systemActions}</span>
-                  <div className="settings-actions settings-actions--compact">
-                    <ActionButton
-                      fullWidth={false}
-                      icon={<ReloadIcon size={14} />}
-                      label={copy.refreshMemory}
-                      detail={settingsText(language, "重建摘要", "Rebuild summary")}
-                      onClick={onRefreshMemory}
-                    />
-                    <ActionButton
-                      fullWidth={false}
-                      icon={<SettingsSkillsIcon size={14} />}
-                      label={copy.resetDefaults}
-                      detail={settingsText(language, "推荐值", "Recommended")}
-                      onClick={onResetDefaults}
-                    />
-                  </div>
-                </section>
-              </div>
-          <div className="settings-sheet__minor-body settings-sheet__minor-body--flat">
-              <div className="settings-sheet__summary-grid">
-                <SummaryCard
-                  label={copy.runtimeSection}
-                  value={runtimeSummaryText}
-                  detail={memoryScopeRuntimeSummary}
-                />
-                {localizedCoachStateText ? (
-                  <SummaryCard
-                    label={copy.coachState}
-                    value={<span title={localizedCoachStateText}>{coachStateSummaryText}</span>}
+            <details className="settings-sheet__workspace-card settings-preferences-maintenance" data-settings-subsection="maintenance">
+              <summary>{copy.systemActions}</summary>
+              <div className="settings-sheet__stack settings-sheet__stack--tight">
+                <div className="settings-actions settings-actions--compact">
+                  <ActionButton
+                    fullWidth={false}
+                    icon={<ReloadIcon size={14} />}
+                    label={copy.refreshMemory}
+                    detail={settingsText(language, "重建摘要", "Rebuild summary")}
+                    onClick={onRefreshMemory}
                   />
-                ) : null}
-                {nextReviewDue ? <SummaryCard label={copy.nextReview} value={nextReviewDue} /> : null}
+                  <ActionButton
+                    fullWidth={false}
+                    icon={<SettingsSkillsIcon size={14} />}
+                    label={copy.resetDefaults}
+                    detail={settingsText(language, "推荐值", "Recommended")}
+                    onClick={onResetDefaults}
+                  />
+                </div>
+                <div className="settings-sheet__summary-grid">
+                  <SummaryCard
+                    label={copy.runtimeSection}
+                    value={runtimeSummaryText}
+                    detail={memoryScopeRuntimeSummary}
+                  />
+                  {localizedCoachStateText ? (
+                    <SummaryCard
+                      label={copy.coachState}
+                      value={<span title={localizedCoachStateText}>{coachStateSummaryText}</span>}
+                    />
+                  ) : null}
+                  {nextReviewDue ? <SummaryCard label={copy.nextReview} value={nextReviewDue} /> : null}
+                </div>
               </div>
-              <p className="settings-sheet__note settings-sheet__note--compact">{runtimeFlowSummary}</p>
-            </div>
-            </div>
+            </details>
           </div>
     </>
   );

@@ -182,9 +182,22 @@ function renderState(state) {
     }
   }
 
-  if (state && state.notice) {
+  const versionNotice =
+    state && state.versionMismatch
+      ? TrainerCapture.formatVersionMismatchNotice(
+          {
+            compatible: false,
+            state: state.versionStatus || (state.sidecarVersion ? 'mismatch' : 'unversioned'),
+            sidecarVersion: state.sidecarVersion || '',
+            expectedVersion: state.extensionVersion || TrainerCapture.extensionVersion()
+          },
+          copy
+        )
+      : '';
+  const noticeText = String((state && state.notice) || versionNotice || '').trim();
+  if (noticeText) {
     elements.notice.hidden = false;
-    elements.notice.textContent = state.notice;
+    elements.notice.textContent = noticeText;
   } else {
     elements.notice.hidden = true;
     elements.notice.textContent = '';

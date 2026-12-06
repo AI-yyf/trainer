@@ -4,6 +4,7 @@ import { parseProviderConnectionPaste } from "../../../../../shared/src/provider
 import { providerBaseUrlIsLocalService } from "../../../../../shared/src/providerStatus";
 import type { CopyKey } from "../../lib/i18n/copy";
 import { useTranslation } from "../../lib/i18n/context";
+import { BrowserExtensionWizardCard, browserWizardPromoCopy } from "../settings/BrowserExtensionWizardCard";
 
 /**
  * §十六 conversation-first cold start (§四十八: extracted component).
@@ -32,6 +33,7 @@ interface OnboardingWizardProps {
   onSaveConnection: () => void;
   onStartTrial?: () => void;
   onOpenSettings?: () => void;
+  onInstallBrowserCapture?: () => void;
 }
 
 type OnboardingWizardStepId = OnboardingStep["id"];
@@ -59,10 +61,11 @@ export function OnboardingWizard({
   onSaveConnection,
   onStartTrial,
   onOpenSettings,
+  onInstallBrowserCapture,
 }: OnboardingWizardProps) {
-  const { t } = useTranslation();
+  const { language, t } = useTranslation();
   const [pasteHint, setPasteHint] = useState<string | null>(null);
-  const [expandedPanel, setExpandedPanel] = useState<"model" | "workspace" | null>(null);
+  const [expandedPanel, setExpandedPanel] = useState<"model" | "workspace" | "browser" | null>(null);
   const [modelOptions, setModelOptions] = useState<string[]>([]);
   const [modelAutoState, setModelAutoState] = useState<"idle" | "loading" | "auto" | "failed">(
     "idle",
@@ -70,6 +73,8 @@ export function OnboardingWizard({
   const fetchedModelsKeyRef = useRef("");
   const modelPanelId = useId();
   const workspacePanelId = useId();
+  const browserPanelId = useId();
+  const browserPromo = browserWizardPromoCopy(language);
 
   const stepById = useMemo(
     () => new Map(steps.map((step) => [step.id, step] as const)),
@@ -287,6 +292,37 @@ export function OnboardingWizard({
               </div>
             ) : null}
           </div>
+        ) : null}
+
+        {onInstallBrowserCapture ? (
+          <>
+            <div className="onboarding-setup__row onboarding-setup__row--companion" data-testid="onboarding-browser-extension-row">
+              <span className="onboarding-setup__marker" aria-hidden>✦</span>
+              <span className="onboarding-setup__name">
+                {browserPromo.title}
+                <span className="onboarding-setup__subbadge">{browserPromo.badge}</span>
+              </span>
+              <button
+                type="button"
+                className="button button--ghost onboarding-setup__action"
+                data-testid="onboarding-browser-extension-toggle"
+                aria-expanded={expandedPanel === "browser"}
+                aria-controls={expandedPanel === "browser" ? browserPanelId : undefined}
+                onClick={() => setExpandedPanel((current) => (current === "browser" ? null : "browser"))}
+              >
+                {expandedPanel === "browser" ? browserPromo.close : browserPromo.action}
+              </button>
+            </div>
+            {expandedPanel === "browser" ? (
+              <div className="onboarding-setup__panel onboarding-setup__panel--browser" id={browserPanelId}>
+                <BrowserExtensionWizardCard
+                  language={language}
+                  compact
+                  onInstallBrowserCapture={onInstallBrowserCapture}
+                />
+              </div>
+            ) : null}
+          </>
         ) : null}
       </div>
     </div>

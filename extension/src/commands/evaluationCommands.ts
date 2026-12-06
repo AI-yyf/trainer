@@ -235,6 +235,34 @@ async function evaluateDocument(
     context.tests.publishReport(response, document.uri);
 
     const memoryRefreshError = await refreshMemorySummaryAfterEvaluation(context, status.port);
+    if (evaluationPayload.source !== 'training') {
+      const evalRecord =
+        response && typeof response === 'object' ? (response as Record<string, unknown>) : undefined;
+      const evalPassed = evalRecord?.passed === true;
+      const rawName = document.uri.fsPath || document.fileName || 'file';
+      const fileName = rawName.split(/[\\/]/).pop() || rawName;
+      const summaryText =
+        typeof evalRecord?.summary === 'string' && evalRecord.summary.trim()
+          ? evalRecord.summary.trim()
+          : '';
+      const passLabelByLocale: Record<string, [string, string]> = {
+        'zh-CN': [`${fileName} 验证通过。`, `${fileName} 存在未通过项。`],
+        'en-US': [`${fileName} passed verification.`, `${fileName} needs fixes.`],
+        'es-ES': [`${fileName} superó la verificación.`, `${fileName} requiere correcciones.`],
+        'fr-FR': [`${fileName} a réussi la vérification.`, `${fileName} nécessite des corrections.`],
+        'de-DE': [`${fileName} hat die Prüfung bestanden.`, `${fileName} benötigt Korrekturen.`],
+        'ja-JP': [`${fileName} の検証に合格しました。`, `${fileName} に修正が必要です。`],
+        'ko-KR': [`${fileName} 검증을 통과했습니다.`, `${fileName}에 수정이 필요합니다.`],
+        'pt-BR': [`${fileName} passou na verificação.`, `${fileName} precisa de ajustes.`],
+      };
+      const [passedLabel, failedLabel] = passLabelByLocale[lang] ?? passLabelByLocale['en-US'];
+      const toastText = `Trainer: ${evalPassed ? passedLabel : failedLabel}${summaryText ? ` ${summaryText}` : ''}`;
+      if (evalPassed) {
+        void vscode.window?.showInformationMessage?.(toastText);
+      } else {
+        void vscode.window?.showWarningMessage?.(toastText);
+      }
+    }
 
     return {
       ok: true,

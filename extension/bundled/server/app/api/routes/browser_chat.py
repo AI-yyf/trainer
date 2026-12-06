@@ -44,7 +44,7 @@ from ...resources.pdf_export import (
     safe_unicode_filename_stem,
 )
 from ..runtime import TrainerRuntime
-from .browser import _browser_bridge, _require_browser_credential
+from .browser import _browser_bridge, _require_browser_credential, sidecar_runtime_metadata
 from .provider import generate_skill_draft
 
 logger = logging.getLogger(__name__)
@@ -722,6 +722,7 @@ def build_browser_chat_router(runtime: TrainerRuntime, deps: object = None) -> A
                 data = json.loads(bytes(upstream.body).decode("utf-8"))
                 if isinstance(data, dict):
                     data["workspace_provider"] = _redacted_workspace_provider(runtime, workspace_id)
+                    data.update(sidecar_runtime_metadata(request.app))
                     return JSONResponse(data, status_code=200)
             except ValueError:
                 pass

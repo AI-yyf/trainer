@@ -13,7 +13,6 @@ import {
   type CoachingAdaptationProfile,
   type CoachingState,
   type CoachOrientationView,
-  type CoachDefaults,
   type CoachFocusView,
   type CoachTurnSummary,
   type ComposerLanguage,
@@ -61,6 +60,7 @@ import {
 } from "./protocol";
 import { normalizeProviderProtocol, providerProtocolFamily } from "./providerProtocols";
 import { mapResearchBriefCatalog, mapResearchPreparation } from "./researchBrief";
+import { deriveResourceTrustState } from "./resourcesOrientationGovernance";
 import { normalizeTrainerCustomSkills } from "./skillCatalog";
 import { normalizeTransferSkillStateRecord } from "./transferSkillGovernance";
 import { isComposerLanguage } from "./types";
@@ -178,7 +178,7 @@ function toSnakeKey(camel: string): string {
   return camel.replace(/[A-Z]/g, (ch) => `_${ch.toLowerCase()}`);
 }
 
-function pickRawStr(
+export function pickRawStr(
   record: Record<string, unknown> | undefined,
   camel: string,
   fallback?: string,
@@ -187,7 +187,7 @@ function pickRawStr(
   return asRawString(record?.[snake]) ?? asRawString(record?.[camel]) ?? fallback;
 }
 
-function pickRawStrArr(
+export function pickRawStrArr(
   record: Record<string, unknown> | undefined,
   camel: string,
   fallback?: string[],
@@ -196,7 +196,7 @@ function pickRawStrArr(
   return asRawStringArray(record?.[snake] ?? record?.[camel]) ?? fallback;
 }
 
-function pickRawStrings<K extends string>(
+export function pickRawStrings<K extends string>(
   record: Record<string, unknown> | undefined,
   keys: readonly K[],
   fallback?: Partial<Record<K, string>>,
@@ -208,7 +208,7 @@ function pickRawStrings<K extends string>(
   return result;
 }
 
-function pickRawStringArrays<K extends string>(
+export function pickRawStringArrays<K extends string>(
   record: Record<string, unknown> | undefined,
   keys: readonly K[],
   fallback?: Partial<Record<K, string[]>>,
@@ -220,7 +220,7 @@ function pickRawStringArrays<K extends string>(
   return result;
 }
 
-function pickStr(
+export function pickStr(
   record: Record<string, unknown> | undefined,
   camel: string,
   fallback?: string,
@@ -229,7 +229,7 @@ function pickStr(
   return asString(record?.[snake]) ?? asString(record?.[camel]) ?? fallback;
 }
 
-function pickBool(
+export function pickBool(
   record: Record<string, unknown> | undefined,
   camel: string,
   fallback?: boolean,
@@ -238,13 +238,29 @@ function pickBool(
   return asBoolean(record?.[snake]) ?? asBoolean(record?.[camel]) ?? fallback;
 }
 
-function pickNum(
+export function pickNum(
   record: Record<string, unknown> | undefined,
   camel: string,
   fallback?: number,
   snake = toSnakeKey(camel),
 ): number | undefined {
   return asNumber(record?.[snake]) ?? asNumber(record?.[camel]) ?? fallback;
+}
+
+export function pickEnum<T extends string>(
+  value: string | undefined,
+  allowed: readonly T[],
+  fallback?: T,
+): T | undefined {
+  return value !== undefined && (allowed as readonly string[]).includes(value) ? (value as T) : fallback;
+}
+
+function definedProps<T extends Record<string, unknown>>(obj: T): Partial<T> {
+  const out: Partial<T> = {};
+  for (const [k, v] of Object.entries(obj)) {
+    if (v !== undefined) (out as Record<string, unknown>)[k] = v;
+  }
+  return out;
 }
 
 function hasAnyPopulatedField<T extends object>(value: T, keys: readonly (keyof T)[]): boolean {
@@ -257,125 +273,73 @@ function hasAnyPopulatedField<T extends object>(value: T, keys: readonly (keyof 
 export { normalizeTrainerCustomSkills };
 
 const PERSONAL_MEMORY_KINDS = new Set<PersonalMemoryKind>([
-  "preference",
-  "cognitive_habit",
-  "shared_episode",
-  "coach_correction",
-  "teaching_insight",
+  "preference", "cognitive_habit", "shared_episode", "coach_correction", "teaching_insight",
 ]);
-
-const PERSONAL_MEMORY_PROVENANCES = new Set<PersonalMemoryProvenance>([
-  "explicit_user",
-  "verified_outcome",
-  "model_inferred",
-]);
-
-const PERSONAL_MEMORY_STATUSES = new Set<PersonalMemoryStatus>([
-  "active",
-  "superseded",
-  "deleted",
-]);
+const PERSONAL_MEMORY_PROVENANCES = new Set<PersonalMemoryProvenance>(["explicit_user", "verified_outcome", "model_inferred"]);
+const PERSONAL_MEMORY_STATUSES = new Set<PersonalMemoryStatus>(["active", "superseded", "deleted"]);
 
 export function normalizeGlobalUserProfile(value: unknown): GlobalUserProfile | undefined {
   const record = asRecord(value);
-  if (!record) {
-    return undefined;
-  }
-  const customSkills =
-    normalizeTrainerCustomSkills(record.customSkills ?? record.custom_skills) ?? [];
+  if (!record) return undefined;
   return {
-    ownerId: asString(record.ownerId ?? record.owner_id) ?? "default",
+    ownerId: pickStr(record, "ownerId") ?? "default",
     name: asRawString(record.name)?.trim() ?? "",
     background: asRawString(record.background)?.trim() ?? "",
-    longTermGoals:
-      asStringArray(record.longTermGoals ?? record.long_term_goals) ?? [],
-    weeklyHours: asNumber(record.weeklyHours ?? record.weekly_hours) ?? 4,
-    teachingStyle: normalizeTeachingStyle(
-      asString(record.teachingStyle ?? record.teaching_style),
-    ),
-    answerPolicy: normalizeCoachAnswerMode(
-      asString(record.answerPolicy ?? record.answer_policy),
-      "auto",
-    ),
-    responseLanguage:
-      asString(record.responseLanguage ?? record.response_language) ?? "zh-CN",
-    learnerInstructions:
-      asRawString(record.learnerInstructions ?? record.learner_instructions)?.trim() ?? "",
-    preferredLibraries:
-      asStringArray(record.preferredLibraries ?? record.preferred_libraries) ?? [],
-    customSkills,
-    createdAt: asString(record.createdAt ?? record.created_at),
-    updatedAt: asString(record.updatedAt ?? record.updated_at),
+    longTermGoals: asStringArray(record.longTermGoals ?? record.long_term_goals) ?? [],
+    weeklyHours: pickNum(record, "weeklyHours") ?? 4,
+    teachingStyle: normalizeTeachingStyle(pickStr(record, "teachingStyle")),
+    answerPolicy: normalizeCoachAnswerMode(pickStr(record, "answerPolicy"), "auto"),
+    responseLanguage: pickStr(record, "responseLanguage") ?? "zh-CN",
+    learnerInstructions: asRawString(record.learnerInstructions ?? record.learner_instructions)?.trim() ?? "",
+    preferredLibraries: asStringArray(record.preferredLibraries ?? record.preferred_libraries) ?? [],
+    customSkills: normalizeTrainerCustomSkills(record.customSkills ?? record.custom_skills) ?? [],
+    createdAt: pickStr(record, "createdAt"),
+    updatedAt: pickStr(record, "updatedAt"),
   };
 }
 
-function normalizeProjectProfileOverride(
-  value: unknown,
-): ProjectProfileOverride | undefined {
+function normalizeProjectProfileOverride(value: unknown): ProjectProfileOverride | undefined {
   const record = asRecord(value);
-  if (!record) {
-    return undefined;
-  }
+  if (!record) return undefined;
   return {
-    workspaceId: asString(record.workspaceId ?? record.workspace_id),
-    targetProject: asString(record.targetProject ?? record.target_project),
-    projectContext: asString(record.projectContext ?? record.project_context),
+    workspaceId: pickStr(record, "workspaceId"),
+    targetProject: pickStr(record, "targetProject"),
+    projectContext: pickStr(record, "projectContext"),
     focusAreas: asStringArray(record.focusAreas ?? record.focus_areas),
-    preferredRhythm: asString(record.preferredRhythm ?? record.preferred_rhythm),
-    preferredLearningMode: asString(
-      record.preferredLearningMode ?? record.preferred_learning_mode,
-    ),
-    onboardingRequest: asString(record.onboardingRequest ?? record.onboarding_request),
-    updatedAt: asString(record.updatedAt ?? record.updated_at),
+    preferredRhythm: pickStr(record, "preferredRhythm"),
+    preferredLearningMode: pickStr(record, "preferredLearningMode"),
+    onboardingRequest: pickStr(record, "onboardingRequest"),
+    updatedAt: pickStr(record, "updatedAt"),
   };
+}
+
+function normalizeNullableStringPair(
+  record: Record<string, unknown>,
+  camel: string,
+  snake = toSnakeKey(camel),
+): string | null | undefined {
+  return record[camel] === null || record[snake] === null
+    ? null
+    : asString(record[camel] ?? record[snake]);
 }
 
 function normalizePersonalMemoryItem(value: unknown): PersonalMemoryItem | undefined {
   const record = asRecord(value);
-  if (!record) {
-    return undefined;
-  }
-  const id = asString(record.id);
-  const content = asString(record.content);
-  if (!id || !content) {
-    return undefined;
-  }
-  const rawKind = asString(record.kind) ?? "preference";
-  const kind: PersonalMemoryKind = PERSONAL_MEMORY_KINDS.has(rawKind as PersonalMemoryKind)
-    ? (rawKind as PersonalMemoryKind)
-    : "preference";
-  const rawProvenance = asString(record.provenance) ?? "model_inferred";
-  const provenance: PersonalMemoryProvenance = PERSONAL_MEMORY_PROVENANCES.has(
-    rawProvenance as PersonalMemoryProvenance,
-  )
-    ? (rawProvenance as PersonalMemoryProvenance)
-    : "model_inferred";
-  const rawStatus = asString(record.status) ?? "active";
-  const status: PersonalMemoryStatus = PERSONAL_MEMORY_STATUSES.has(
-    rawStatus as PersonalMemoryStatus,
-  )
-    ? (rawStatus as PersonalMemoryStatus)
-    : "active";
-
-  const evidenceSummary = asString(
-    record.evidenceSummary ?? record.evidence_summary,
-  );
+  const id = asString(record?.id);
+  const content = asString(record?.content);
+  if (!record || !id || !content) return undefined;
+  const kind = pickLiteralOr(asString(record.kind), PERSONAL_MEMORY_KINDS, "preference");
+  const provenance = pickLiteralOr(asString(record.provenance), PERSONAL_MEMORY_PROVENANCES, "model_inferred");
+  const status = pickLiteralOr(asString(record.status), PERSONAL_MEMORY_STATUSES, "active");
+  const evidenceSummary = pickStr(record, "evidenceSummary");
   const title = asString(record.title);
-  const supersededById =
-    record.supersededById === null || record.superseded_by_id === null
-      ? null
-      : asString(record.supersededById ?? record.superseded_by_id);
-  const supersededBy =
-    record.supersededBy === null || record.superseded_by === null
-      ? null
-      : asString(record.supersededBy ?? record.superseded_by) ?? supersededById;
+  const supersededById = normalizeNullableStringPair(record, "supersededById");
+  const supersededBy = normalizeNullableStringPair(record, "supersededBy") ?? supersededById;
   const confirmedByUser =
-    asBoolean(record.confirmedByUser ?? record.confirmed_by_user) ??
-    (provenance === "explicit_user" ? true : undefined);
-
+    pickBool(record, "confirmedByUser") ?? (provenance === "explicit_user" ? true : undefined);
   return {
     id,
-    ownerId: asString(record.ownerId ?? record.owner_id),
+    ownerId: pickStr(record, "ownerId"),
     scope: asString(record.scope),
     kind,
     ...(title ? { title } : {}),
@@ -386,51 +350,33 @@ function normalizePersonalMemoryItem(value: unknown): PersonalMemoryItem | undef
     status,
     confidence: asNumber(record.confidence),
     confirmedByUser,
-    sourceSessionId:
-      record.sourceSessionId === null || record.source_session_id === null
-        ? null
-        : asString(record.sourceSessionId ?? record.source_session_id),
-    sourceWorkspaceId:
-      record.sourceWorkspaceId === null || record.source_workspace_id === null
-        ? null
-        : asString(record.sourceWorkspaceId ?? record.source_workspace_id),
+    sourceSessionId: normalizeNullableStringPair(record, "sourceSessionId"),
+    sourceWorkspaceId: normalizeNullableStringPair(record, "sourceWorkspaceId"),
     supersededBy,
     ...(supersededById !== undefined ? { supersededById } : {}),
-    supersedes:
-      record.supersedes === null ? null : asString(record.supersedes),
+    supersedes: record.supersedes === null ? null : asString(record.supersedes),
     tags: asStringArray(record.tags),
-    createdAt: asString(record.createdAt ?? record.created_at),
-    updatedAt: asString(record.updatedAt ?? record.updated_at),
+    createdAt: pickStr(record, "createdAt"),
+    updatedAt: pickStr(record, "updatedAt"),
   };
 }
 
 export function normalizePersonalMemoryItems(value: unknown): PersonalMemoryItem[] | undefined {
-  if (!Array.isArray(value)) {
-    return undefined;
-  }
-  return value
-    .map((entry) => normalizePersonalMemoryItem(entry))
-    .filter((entry): entry is PersonalMemoryItem => entry !== undefined);
+  return Array.isArray(value)
+    ? value.map(normalizePersonalMemoryItem).filter((e): e is PersonalMemoryItem => e !== undefined)
+    : undefined;
 }
 
 function normalizeIdentityFileInfo(value: unknown): UserIdentityFileInfo | undefined {
   const record = asRecord(value);
-  if (!record) {
-    return undefined;
-  }
+  if (!record) return undefined;
   const fileName = asString(record.filename ?? record.name);
   const role = asString(record.role);
   const path = asString(record.path) ?? "";
-  if (!fileName && !path) {
-    return undefined;
-  }
+  if (!fileName && !path) return undefined;
   const resolvedName = fileName ?? (path.split(/[\\/]/).pop() || "SOUL.md");
-  const readOnly =
-    asBoolean(record.readOnly ?? record.read_only) ??
-    (role ? role === "projected_readonly" : resolvedName !== "SOUL.md");
-  const editable =
-    asBoolean(record.editable) ??
-    (role ? role === "ssot_markdown" : !readOnly);
+  const readOnly = pickBool(record, "readOnly") ?? (role ? role === "projected_readonly" : resolvedName !== "SOUL.md");
+  const editable = asBoolean(record.editable) ?? (role ? role === "ssot_markdown" : !readOnly);
   return {
     name: resolvedName,
     ...(fileName ? { filename: fileName } : {}),
@@ -439,178 +385,103 @@ function normalizeIdentityFileInfo(value: unknown): UserIdentityFileInfo | undef
     exists: asBoolean(record.exists) ?? Boolean(asRawString(record.content)),
     editable,
     readOnly,
-    updatedAt: asString(record.updatedAt ?? record.updated_at),
-    byteSize: asNumber(record.byteSize ?? record.byte_size),
+    updatedAt: pickStr(record, "updatedAt"),
+    byteSize: pickNum(record, "byteSize"),
     content: asRawString(record.content),
   };
 }
 
-export function normalizeIdentityFilesSnapshot(
-  value: unknown,
-): UserIdentityFilesSnapshot | undefined {
+export function normalizeIdentityFilesSnapshot(value: unknown): UserIdentityFilesSnapshot | undefined {
   const record = asRecord(value);
-  if (!record) {
-    return undefined;
-  }
+  if (!record) return undefined;
   const filesRecord = asRecord(record.files) ?? record;
   const soul = normalizeIdentityFileInfo(filesRecord.soul ?? filesRecord["SOUL.md"]);
   const user = normalizeIdentityFileInfo(filesRecord.user ?? filesRecord["USER.md"]);
   const memory = normalizeIdentityFileInfo(filesRecord.memory ?? filesRecord["MEMORY.md"]);
-  const teaching = normalizeIdentityFileInfo(
-    filesRecord.teaching ?? filesRecord["TEACHING.md"],
-  );
-  const identityDir = asString(record.identityDir ?? record.identity_dir) ?? "";
-  if (!identityDir && !soul && !user && !memory && !teaching) {
-    return undefined;
-  }
-  return {
-    identityDir,
-    ...(soul ? { soul } : {}),
-    ...(user ? { user } : {}),
-    ...(memory ? { memory } : {}),
-    ...(teaching ? { teaching } : {}),
-  };
+  const teaching = normalizeIdentityFileInfo(filesRecord.teaching ?? filesRecord["TEACHING.md"]);
+  const identityDir = pickStr(record, "identityDir") ?? "";
+  if (!identityDir && !soul && !user && !memory && !teaching) return undefined;
+  return { identityDir, ...definedProps({ soul, user, memory, teaching }) };
 }
 
-function normalizeCapabilityProfile(
-  value: unknown,
-): Record<string, CapabilityProfileEntry> | undefined {
+function normalizeCapabilityProfile(value: unknown): Record<string, CapabilityProfileEntry> | undefined {
   const record = asRecord(value);
-  if (!record) {
-    return undefined;
-  }
+  if (!record) return undefined;
   const normalized: Record<string, CapabilityProfileEntry> = {};
   for (const [key, rawEntry] of Object.entries(record)) {
     const entry = asRecord(rawEntry);
-    if (!entry) {
-      continue;
-    }
-    const concept = asString(entry.concept) ?? key;
-    const workspaceIds =
-      asStringArray(entry.workspaceIds ?? entry.workspace_ids) ?? [];
+    if (!entry) continue;
+    const workspaceIds = asStringArray(entry.workspaceIds ?? entry.workspace_ids) ?? [];
     normalized[key] = {
-      concept,
-      verifiedCount: asNumber(entry.verifiedCount ?? entry.verified_count) ?? 0,
-      lastOutcome: asString(entry.lastOutcome ?? entry.last_outcome) ?? "",
-      lastVerifiedAt: asString(entry.lastVerifiedAt ?? entry.last_verified_at) ?? "",
+      concept: asString(entry.concept) ?? key,
+      verifiedCount: pickNum(entry, "verifiedCount") ?? 0,
+      lastOutcome: pickStr(entry, "lastOutcome") ?? "",
+      lastVerifiedAt: pickStr(entry, "lastVerifiedAt") ?? "",
       workspaceIds,
-      sceneCount:
-        asNumber(entry.sceneCount ?? entry.scene_count) ?? workspaceIds.length,
+      sceneCount: pickNum(entry, "sceneCount") ?? workspaceIds.length,
     };
   }
   return normalized;
 }
 
-function normalizeCapabilityGrowthHistory(
-  value: unknown,
-): CapabilityGrowthEvent[] | undefined {
-  if (!Array.isArray(value)) {
-    return undefined;
-  }
+function normalizeCapabilityGrowthHistory(value: unknown): CapabilityGrowthEvent[] | undefined {
+  if (!Array.isArray(value)) return undefined;
   const events: CapabilityGrowthEvent[] = [];
   for (const item of value) {
     const entry = asRecord(item);
-    if (!entry) {
-      continue;
-    }
-    const outcome = asString(entry.outcome);
-    if (!outcome) {
-      continue;
-    }
+    const outcome = asString(entry?.outcome);
+    if (!entry || !outcome) continue;
     events.push({
       outcome,
       concepts: asStringArray(entry.concepts) ?? [],
-      verifiedAt: asString(entry.verifiedAt ?? entry.verified_at) ?? "",
+      verifiedAt: pickStr(entry, "verifiedAt") ?? "",
     });
   }
   return events;
 }
 
 function extractTeachingInsights(value: unknown): string[] | undefined {
-  if (!Array.isArray(value)) {
-    return undefined;
-  }
+  if (!Array.isArray(value)) return undefined;
   const items: string[] = [];
   for (const entry of value) {
     if (typeof entry === "string") {
       const trimmed = entry.trim();
-      if (trimmed) {
-        items.push(trimmed);
-      }
+      if (trimmed) items.push(trimmed);
       continue;
     }
     const record = asRecord(entry);
-    if (!record) {
-      continue;
-    }
+    if (!record) continue;
     const title = asString(record.title);
     const summary = asString(record.summary ?? record.content);
-    const conceptCard = asString(record.conceptCard ?? record.concept_card);
-    if (title && summary && title !== summary) {
-      items.push(`${title}: ${summary}`);
-    } else if (summary || title || conceptCard) {
-      items.push((summary ?? title ?? conceptCard)!);
-    }
+    const conceptCard = pickStr(record, "conceptCard");
+    if (title && summary && title !== summary) items.push(`${title}: ${summary}`);
+    else if (summary || title || conceptCard) items.push((summary ?? title ?? conceptCard)!);
   }
   return items;
 }
 
-function normalizeGlobalMemoryProjection(
-  value: unknown,
-): GlobalMemoryProjection | undefined {
+function normalizeGlobalMemoryProjection(value: unknown): GlobalMemoryProjection | undefined {
   const record = asRecord(value);
-  if (!record) {
-    return undefined;
-  }
-  const capabilityProfile = normalizeCapabilityProfile(
-    record.capabilityProfile ?? record.capability_profile,
-  );
-  const growthHistory = normalizeCapabilityGrowthHistory(
-    record.growthHistory ?? record.growth_history,
-  );
-  const teachingInsights = extractTeachingInsights(
-    record.teachingInsights ?? record.teaching_insights,
-  );
-  const preferences = asStringArray(record.preferences);
-  const longTermGoals = asStringArray(record.longTermGoals ?? record.long_term_goals);
-  const crossDomainSummary = asString(
-    record.crossDomainSummary ?? record.cross_domain_summary,
-  );
-  if (
-    !capabilityProfile &&
-    !growthHistory &&
-    !teachingInsights &&
-    !preferences &&
-    !longTermGoals &&
-    !crossDomainSummary
-  ) {
-    return undefined;
-  }
-  return {
-    ...(capabilityProfile ? { capabilityProfile } : {}),
-    ...(growthHistory ? { growthHistory } : {}),
-    ...(teachingInsights ? { teachingInsights } : {}),
-    ...(preferences ? { preferences } : {}),
-    ...(longTermGoals ? { longTermGoals } : {}),
-    ...(crossDomainSummary ? { crossDomainSummary } : {}),
-  };
+  if (!record) return undefined;
+  const mapped = definedProps({
+    capabilityProfile: normalizeCapabilityProfile(record.capabilityProfile ?? record.capability_profile),
+    growthHistory: normalizeCapabilityGrowthHistory(record.growthHistory ?? record.growth_history),
+    teachingInsights: extractTeachingInsights(record.teachingInsights ?? record.teaching_insights),
+    preferences: asStringArray(record.preferences),
+    longTermGoals: asStringArray(record.longTermGoals ?? record.long_term_goals),
+    crossDomainSummary: pickStr(record, "crossDomainSummary"),
+  });
+  return Object.keys(mapped).length > 0 ? mapped : undefined;
 }
 
-export function normalizeCrossDomainCapabilityOverview(
-  value: unknown,
-): CrossDomainCapabilityOverview | undefined {
+export function normalizeCrossDomainCapabilityOverview(value: unknown): CrossDomainCapabilityOverview | undefined {
   const record = asRecord(value);
-  if (!record) {
-    return undefined;
-  }
+  if (!record) return undefined;
   return {
-    ownerId: asString(record.ownerId ?? record.owner_id),
-    capabilityProfile:
-      normalizeCapabilityProfile(record.capabilityProfile ?? record.capability_profile) ?? {},
-    growthHistory:
-      normalizeCapabilityGrowthHistory(record.growthHistory ?? record.growth_history) ?? [],
-    teachingInsights:
-      extractTeachingInsights(record.teachingInsights ?? record.teaching_insights) ?? [],
+    ownerId: pickStr(record, "ownerId"),
+    capabilityProfile: normalizeCapabilityProfile(record.capabilityProfile ?? record.capability_profile) ?? {},
+    growthHistory: normalizeCapabilityGrowthHistory(record.growthHistory ?? record.growth_history) ?? [],
+    teachingInsights: extractTeachingInsights(record.teachingInsights ?? record.teaching_insights) ?? [],
     userRelationshipMaturity: normalizeUserRelationshipMaturity(
       record.userRelationshipMaturity ?? record.user_relationship_maturity,
     ),
@@ -633,56 +504,35 @@ export function extractHumanCentricSnapshotState(
   memoryRecord: Record<string, unknown> | undefined,
   fallback?: HumanCentricSnapshotState,
 ): HumanCentricSnapshotState {
-  const globalUserProfile =
-    normalizeGlobalUserProfile(
-      firstPresentRecordValue(snapshotRecord, ["globalUserProfile", "global_user_profile"]) ??
-        firstPresentRecordValue(memoryRecord, ["globalUserProfile", "global_user_profile"]),
-    ) ?? fallback?.globalUserProfile;
+  const pickFirst = (
+    primary: Record<string, unknown> | undefined,
+    secondary: Record<string, unknown> | undefined,
+    keys: readonly string[],
+  ) => firstPresentRecordValue(primary, keys) ?? firstPresentRecordValue(secondary, keys);
 
-  const projectProfileOverride =
-    normalizeProjectProfileOverride(
-      firstPresentRecordValue(memoryRecord, ["projectProfileOverride", "project_profile_override"]) ??
-        firstPresentRecordValue(snapshotRecord, ["projectProfileOverride", "project_profile_override"]),
-    ) ?? fallback?.projectProfileOverride;
-
-  const personalMemoryRaw =
-    firstPresentRecordValue(memoryRecord, ["personalMemoryItems", "personal_memory_items"]) ??
-    firstPresentRecordValue(snapshotRecord, ["personalMemoryItems", "personal_memory_items"]);
-  const personalMemoryItems =
-    normalizePersonalMemoryItems(personalMemoryRaw) ?? fallback?.personalMemoryItems;
-
-  const userRelationshipMaturity =
-    normalizeUserRelationshipMaturity(
-      firstPresentRecordValue(snapshotRecord, [
-        "userRelationshipMaturity",
-        "user_relationship_maturity",
-      ]) ??
-        firstPresentRecordValue(memoryRecord, [
-          "userRelationshipMaturity",
-          "user_relationship_maturity",
-        ]),
-    ) ?? fallback?.userRelationshipMaturity;
-
-  const identityFiles =
-    normalizeIdentityFilesSnapshot(
-      firstPresentRecordValue(memoryRecord, ["identityFiles", "identity_files"]) ??
-        firstPresentRecordValue(snapshotRecord, ["identityFiles", "identity_files"]),
-    ) ?? fallback?.identityFiles;
-
-  const globalMemory =
-    normalizeGlobalMemoryProjection(
-      firstPresentRecordValue(memoryRecord, ["globalMemory", "global_memory"]) ??
-        firstPresentRecordValue(snapshotRecord, ["globalMemory", "global_memory"]),
-    ) ?? fallback?.globalMemory;
-
-  return {
-    ...(globalUserProfile ? { globalUserProfile } : {}),
-    ...(projectProfileOverride ? { projectProfileOverride } : {}),
-    ...(personalMemoryItems ? { personalMemoryItems } : {}),
-    ...(userRelationshipMaturity ? { userRelationshipMaturity } : {}),
-    ...(identityFiles ? { identityFiles } : {}),
-    ...(globalMemory ? { globalMemory } : {}),
-  };
+  return definedProps({
+    globalUserProfile:
+      normalizeGlobalUserProfile(pickFirst(snapshotRecord, memoryRecord, ["globalUserProfile", "global_user_profile"])) ??
+      fallback?.globalUserProfile,
+    projectProfileOverride:
+      normalizeProjectProfileOverride(
+        pickFirst(memoryRecord, snapshotRecord, ["projectProfileOverride", "project_profile_override"]),
+      ) ?? fallback?.projectProfileOverride,
+    personalMemoryItems:
+      normalizePersonalMemoryItems(
+        pickFirst(memoryRecord, snapshotRecord, ["personalMemoryItems", "personal_memory_items"]),
+      ) ?? fallback?.personalMemoryItems,
+    userRelationshipMaturity:
+      normalizeUserRelationshipMaturity(
+        pickFirst(snapshotRecord, memoryRecord, ["userRelationshipMaturity", "user_relationship_maturity"]),
+      ) ?? fallback?.userRelationshipMaturity,
+    identityFiles:
+      normalizeIdentityFilesSnapshot(pickFirst(memoryRecord, snapshotRecord, ["identityFiles", "identity_files"])) ??
+      fallback?.identityFiles,
+    globalMemory:
+      normalizeGlobalMemoryProjection(pickFirst(memoryRecord, snapshotRecord, ["globalMemory", "global_memory"])) ??
+      fallback?.globalMemory,
+  });
 }
 
 /**
@@ -908,6 +758,13 @@ export function looksLikeCoachSurfaceNoise(value: string): boolean {
   return false;
 }
 
+export function coachSurfaceText(value: unknown): string | undefined {
+  const text = asRawString(value);
+  if (!text) return undefined;
+  const normalized = text.trim().replace(/\s+/g, " ");
+  return normalized && !looksLikeCoachSurfaceNoise(normalized) ? normalized : undefined;
+}
+
 export function formatTimestamp(value: string | undefined, emptyFallback = "Just now"): string {
   if (!value) {
     return emptyFallback;
@@ -935,14 +792,14 @@ export function normalizeConversationSourceView(
     : undefined;
 }
 
-function pickLiteral<T extends string>(
+export function pickLiteral<T extends string>(
   value: string | undefined,
   allowed: ReadonlySet<T>,
 ): T | undefined {
   return value !== undefined && allowed.has(value as T) ? (value as T) : undefined;
 }
 
-function pickLiteralOr<T extends string>(
+export function pickLiteralOr<T extends string>(
   value: string | undefined,
   allowed: ReadonlySet<T>,
   fallback: T,
@@ -951,212 +808,74 @@ function pickLiteralOr<T extends string>(
 }
 
 const ARTIFACT_KINDS = new Set<ConversationArtifact['kind']>([
-  'task',
-  'plan',
-  'evaluation',
-  'idea_implementation',
-  'project_idea',
-  'project_adaptation',
-  'principle',
-  'review',
-  'plan_update',
-  'next_step',
+  'task', 'plan', 'evaluation', 'idea_implementation', 'project_idea',
+  'project_adaptation', 'principle', 'review', 'plan_update', 'next_step',
 ]);
-const REVIEW_SOURCES = new Set<BootstrapData['memory']['dueReviews'][number]['source']>([
-  'mastery',
-  'reflection',
-  'plan',
-]);
-const REVIEW_SEVERITIES = new Set<BootstrapData['memory']['dueReviews'][number]['severity']>([
-  'high',
-  'medium',
-]);
-const REVIEW_SURFACE_MODES = new Set<NonNullable<BootstrapData['memory']['dueReviews'][number]['surfaceMode']>>([
-  'due',
-  'ahead',
-  'digest',
-]);
+const REVIEW_SOURCES = new Set<BootstrapData['memory']['dueReviews'][number]['source']>(['mastery', 'reflection', 'plan']);
+const REVIEW_SEVERITIES = new Set<BootstrapData['memory']['dueReviews'][number]['severity']>(['high', 'medium']);
+const REVIEW_SURFACE_MODES = new Set<NonNullable<BootstrapData['memory']['dueReviews'][number]['surfaceMode']>>(['due', 'ahead', 'digest']);
 const COACHING_SCENARIOS = new Set<NonNullable<BootstrapData['coachingState']>['scenario']>([
-  'onboarding',
-  'idea_implementation',
-  'project_idea',
-  'project_adaptation',
-  'project_sourcing',
-  'principle',
-  'review',
-  'plan',
-  'task',
-  'next_task',
+  'onboarding', 'idea_implementation', 'project_idea', 'project_adaptation',
+  'project_sourcing', 'principle', 'review', 'plan', 'task', 'next_task',
 ]);
-const COACHING_MODES = new Set<NonNullable<BootstrapData['coachingState']>['answerMode']>([
-  'balanced',
-  'direct',
-]);
+const COACHING_MODES = new Set<NonNullable<BootstrapData['coachingState']>['answerMode']>(['balanced', 'direct']);
 const TEACHING_MODES = new Set<NonNullable<BootstrapData['teachingDecision']>['mode']>([
-  'onboarding',
-  'idea_implementation',
-  'project_idea_mining',
-  'project_adaptation',
-  'planning',
-  'concept_teaching',
-  'engineering_challenge',
-  'review_reflection',
-  'project_sourcing',
-  'principle_explanation',
-  'scaffold',
-  'balanced',
-  'direct_rescue',
-  'challenge',
-  'reflection',
+  'onboarding', 'idea_implementation', 'project_idea_mining', 'project_adaptation',
+  'planning', 'concept_teaching', 'engineering_challenge', 'review_reflection',
+  'project_sourcing', 'principle_explanation', 'scaffold', 'balanced',
+  'direct_rescue', 'challenge', 'reflection',
 ]);
-const LEARNER_SIGNALS = new Set<NonNullable<BootstrapData['coachingState']>['learnerSignal']>([
-  'blocked',
-  'uncertain',
-  'curious',
-]);
+const LEARNER_SIGNALS = new Set<NonNullable<BootstrapData['coachingState']>['learnerSignal']>(['blocked', 'uncertain', 'curious']);
 const TONE_PROFILES = new Set<NonNullable<BootstrapData['teachingDecision']>['toneProfile']>([
-  'guided_build',
-  'proactive_coach',
-  'steady_migration',
-  'teaching_clarity',
-  'review_loop',
-  'concise_rescue',
+  'guided_build', 'proactive_coach', 'steady_migration', 'teaching_clarity', 'review_loop', 'concise_rescue',
 ]);
-const TONES = new Set<NonNullable<BootstrapData['toneDecision']>['tone']>([
-  'encouraging',
-  'concise_rescue',
-  'reflective',
-]);
-const VERBOSITY_BIASES = new Set<NonNullable<BootstrapData['toneDecision']>['verbosityBias']>([
-  'short',
-  'expanded',
-]);
+const TONES = new Set<NonNullable<BootstrapData['toneDecision']>['tone']>(['encouraging', 'concise_rescue', 'reflective']);
+const VERBOSITY_BIASES = new Set<NonNullable<BootstrapData['toneDecision']>['verbosityBias']>(['short', 'expanded']);
 const URGENCY_LEVELS = new Set<NonNullable<BootstrapData['affectState']>['urgencyLevel']>(['low', 'high']);
-const PROJECT_IDEA_KINDS = new Set<ProjectIdea['ideaKind']>([
-  'refactor',
-  'test',
-  'architecture',
-  'developer_experience',
-]);
+const PROJECT_IDEA_KINDS = new Set<ProjectIdea['ideaKind']>(['refactor', 'test', 'architecture', 'developer_experience']);
 const FOLDER_ROLES = new Set<NonNullable<FirstLookSummary['folderRole']>>([
-  'empty_new_project',
-  'existing_engineering',
-  'algorithm_model',
-  'idea_scratchpad',
-  'learning_materials',
-  'mixed_uncertain',
+  'empty_new_project', 'existing_engineering', 'algorithm_model', 'idea_scratchpad', 'learning_materials', 'mixed_uncertain',
 ]);
 const PROJECT_TYPE_GUESSES = new Set<NonNullable<FirstLookSummary['projectTypeGuess']>>([
-  'web_app',
-  'api_service',
-  'cli_tool',
-  'library_package',
-  'ml_model',
-  'notebook_research',
-  'mobile_app',
-  'desktop_app',
-  'embedded_iot',
-  'data_pipeline',
-  'monorepo',
-  'documentation',
-  'game',
-  'config_dotfiles',
-  'unknown',
+  'web_app', 'api_service', 'cli_tool', 'library_package', 'ml_model', 'notebook_research',
+  'mobile_app', 'desktop_app', 'embedded_iot', 'data_pipeline', 'monorepo', 'documentation',
+  'game', 'config_dotfiles', 'unknown',
 ]);
-const SUGGESTED_ACTIONS = new Set<SuggestedAction['action']>([
-  'plan',
-  'next_task',
-  'review',
-  'hint',
-  'retry_review',
-  'task',
-]);
+const SUGGESTED_ACTIONS = new Set<SuggestedAction['action']>(['plan', 'next_task', 'review', 'hint', 'retry_review', 'task']);
 const CONTEXT_DETAILS = new Set<'focused' | 'balanced' | 'full'>(['focused', 'balanced', 'full']);
 const MEMORY_SCOPES = new Set<'project' | 'personal' | 'session'>(['project', 'personal', 'session']);
 const WORKING_SET_MODES = new Set<'focused' | 'balanced' | 'broad'>(['focused', 'balanced', 'broad']);
 const REVIEW_CADENCES = new Set<'light' | 'steady' | 'active'>(['light', 'steady', 'active']);
 const REVIEW_REMINDER_MODES = new Set<'due' | 'ahead' | 'digest'>(['due', 'ahead', 'digest']);
 const RESOURCE_KINDS = new Set<ResourceRecord['kind']>([
-  'pdf',
-  'epub',
-  'docx',
-  'pptx',
-  'html',
-  'image',
-  'markdown',
-  'text',
-  'code',
-  'url',
-  'video',
+  'pdf', 'epub', 'docx', 'pptx', 'html', 'image', 'markdown', 'text', 'code', 'url', 'video',
 ]);
 const RESOURCE_STATUSES = new Set<ResourceRecord['status']>(['ready', 'indexing', 'attention']);
-const PREVIEW_TIERS = new Set<NonNullable<ResourceRecord['previewTier']>>([
-  'rich',
-  'converted',
-  'metadata',
-]);
+const PREVIEW_TIERS = new Set<NonNullable<ResourceRecord['previewTier']>>(['rich', 'converted', 'metadata']);
 const TRAINING_CANDIDATE_TYPES = new Set<NonNullable<TrainingHandoffStateView['candidateType']>>([
-  'project_context_candidate',
-  'resource_import_candidate',
-  'evidence_candidate',
-  'flash_candidate',
-  'practice_candidate',
-  'coach_visible_status',
-  'micro_drill_prompt',
-  'card_invocation',
+  'project_context_candidate', 'resource_import_candidate', 'evidence_candidate', 'flash_candidate',
+  'practice_candidate', 'coach_visible_status', 'micro_drill_prompt', 'card_invocation',
 ]);
 const TRAINING_CARD_TYPES = new Set<TrainingCardCandidateStateView['type']>(['practice', 'flash']);
 const TRAINING_LEARNING_PHASES = new Set<NonNullable<TrainingHandoffStateView['learningPhase']>>([
-  'learn',
-  'try',
-  'verify',
-  'reflect',
-  'return',
+  'learn', 'try', 'verify', 'reflect', 'return',
 ]);
 const TRAINING_CONTINUE_INS = new Set<NonNullable<TrainingHandoffStateView['continueIn']>>([
-  'chat',
-  'training',
-  'plan',
-  'resources',
-  'none',
+  'chat', 'training', 'plan', 'resources', 'none',
 ]);
 const TRAINING_NEXT_HOP_CANDIDATE_TYPES = new Set<NonNullable<TrainingNextHopStateView['candidateType']>>([
-  'evidence_candidate',
-  'flash_candidate',
-  'practice_candidate',
+  'evidence_candidate', 'flash_candidate', 'practice_candidate',
 ]);
 const TRAINING_PROJECT_SCOPES = new Set<NonNullable<TrainingNextHopStateView['projectScope']>>([
-  'global',
-  'current_project',
-  'project_subplan',
-  'sandbox',
-  'unknown',
+  'global', 'current_project', 'project_subplan', 'sandbox', 'unknown',
 ]);
-const TRAINING_NEXT_HOP_CONTINUE_INS = new Set<NonNullable<TrainingNextHopStateView['continueIn']>>([
-  'chat',
-  'training',
-  'plan',
-]);
+const TRAINING_NEXT_HOP_CONTINUE_INS = new Set<NonNullable<TrainingNextHopStateView['continueIn']>>(['chat', 'training', 'plan']);
 const TRAINING_NEXT_HOP_STATUSES = new Set<NonNullable<TrainingNextHopStateView['status']>>([
-  'created',
-  'surfaced',
-  'accepted',
-  'continued_in_chat',
-  'verification_required',
-  'reflection_required',
-  'return_required',
-  'dismissed',
-  'deferred',
-  'blocked',
-  'expired',
-  'archived',
+  'created', 'surfaced', 'accepted', 'continued_in_chat', 'verification_required', 'reflection_required',
+  'return_required', 'dismissed', 'deferred', 'blocked', 'expired', 'archived',
 ]);
 const TRAINING_RETURN_MODES = new Set<NonNullable<TrainingHandoffStateView['returnMode']>>([
-  'result',
-  'blocker',
-  'verification_required',
-  'reflection_required',
-  'return_required',
+  'result', 'blocker', 'verification_required', 'reflection_required', 'return_required',
 ]);
 
 export const toArtifactKind = (v: string | undefined) => pickLiteralOr(v, ARTIFACT_KINDS, 'note');
@@ -1272,273 +991,454 @@ export function mapSandboxPreview(
   };
 }
 
-function mapFirstLookSummary(value: unknown): FirstLookSummary | undefined {
+export function mapFirstLookSummary(
+  value: unknown,
+  fallback?: FirstLookSummary,
+  options?: { includeSubjectFamily?: boolean },
+): FirstLookSummary | undefined {
   const record = asRecord(value);
-  if (!record) return undefined;
-  const folderRole = asRawString(record.folder_role) ?? asRawString(record.folderRole);
-  const projectTypeGuess = asRawString(record.project_type_guess) ?? asRawString(record.projectTypeGuess);
+  if (!record) return fallback;
+  const folderRole = pickRawStr(record, "folderRole");
+  const projectTypeGuess = pickRawStr(record, "projectTypeGuess");
+  const subjectFamily = pickRawStr(record, "subjectFamily");
   const confidence = asNumber(record.confidence);
-  const whyThisGuess = asRawString(record.why_this_guess) ?? asRawString(record.whyThisGuess) ?? "";
-  const entryPoints = asRawStringArray(record.entry_points ?? record.entryPoints) ?? [];
-  const directoryAnchors = asRawStringArray(record.directory_anchors ?? record.directoryAnchors) ?? [];
-  const coreModulesOrMaterials = asRawStringArray(record.core_modules_or_materials ?? record.coreModulesOrMaterials) ?? [];
-  const riskZones = asRawStringArray(record.risk_zones ?? record.riskZones) ?? [];
-  const trainingOpportunities = asRawStringArray(record.training_opportunities ?? record.trainingOpportunities) ?? [];
+  const whyThisGuess = pickRawStr(record, "whyThisGuess") ?? "";
+  const entryPoints = pickRawStrArr(record, "entryPoints") ?? [];
+  const directoryAnchors = pickRawStrArr(record, "directoryAnchors") ?? [];
+  const coreModulesOrMaterials = pickRawStrArr(record, "coreModulesOrMaterials") ?? [];
+  const riskZones = pickRawStrArr(record, "riskZones") ?? [];
+  const trainingOpportunities = pickRawStrArr(record, "trainingOpportunities") ?? [];
   const unknowns = asRawStringArray(record.unknowns) ?? [];
-  const recommendedNextStep = asRawString(record.recommended_next_step) ?? asRawString(record.recommendedNextStep) ?? "";
-  const classificationMethod = asRawString(record.classification_method) ?? asRawString(record.classificationMethod);
-  const classifiedAt = asRawString(record.classified_at) ?? asRawString(record.classifiedAt) ?? "";
+  const recommendedNextStep = pickRawStr(record, "recommendedNextStep") ?? "";
+  const classificationMethod = pickRawStr(record, "classificationMethod");
+  const classifiedAt = pickRawStr(record, "classifiedAt") ?? "";
   if (
-    !folderRole && !projectTypeGuess && confidence === undefined && !whyThisGuess &&
+    !folderRole && !projectTypeGuess && (!options?.includeSubjectFamily || !subjectFamily) &&
+    confidence === undefined && !whyThisGuess &&
     entryPoints.length === 0 && directoryAnchors.length === 0 &&
     coreModulesOrMaterials.length === 0 && riskZones.length === 0 &&
     trainingOpportunities.length === 0 && unknowns.length === 0 &&
     !recommendedNextStep && !classificationMethod && !classifiedAt
   ) {
-    return undefined;
+    return fallback;
   }
   return {
-    folderRole: toFirstLookFolderRole(folderRole),
-    projectTypeGuess: toProjectTypeGuess(projectTypeGuess),
-    confidence: confidence ?? 0,
-    whyThisGuess,
-    entryPoints,
-    directoryAnchors,
-    coreModulesOrMaterials,
-    riskZones,
-    trainingOpportunities,
-    unknowns,
-    recommendedNextStep,
+    folderRole: folderRole ? toFirstLookFolderRole(folderRole) : fallback?.folderRole ?? "mixed_uncertain",
+    projectTypeGuess: projectTypeGuess ? toProjectTypeGuess(projectTypeGuess) : fallback?.projectTypeGuess ?? "unknown",
+    ...(options?.includeSubjectFamily
+      ? {
+          subjectFamily:
+            subjectFamily === "literature"
+              ? "literature"
+              : subjectFamily === "code"
+                ? "code"
+                : fallback?.subjectFamily ?? "code",
+        }
+      : {}),
+    confidence: confidence ?? fallback?.confidence ?? 0,
+    whyThisGuess: whyThisGuess || fallback?.whyThisGuess || "",
+    entryPoints: entryPoints.length > 0 ? entryPoints : fallback?.entryPoints ?? [],
+    directoryAnchors: directoryAnchors.length > 0 ? directoryAnchors : fallback?.directoryAnchors ?? [],
+    coreModulesOrMaterials:
+      coreModulesOrMaterials.length > 0 ? coreModulesOrMaterials : fallback?.coreModulesOrMaterials ?? [],
+    riskZones: riskZones.length > 0 ? riskZones : fallback?.riskZones ?? [],
+    trainingOpportunities:
+      trainingOpportunities.length > 0 ? trainingOpportunities : fallback?.trainingOpportunities ?? [],
+    unknowns: unknowns.length > 0 ? unknowns : fallback?.unknowns ?? [],
+    recommendedNextStep: recommendedNextStep || fallback?.recommendedNextStep || "",
     classificationMethod: classificationMethod === "llm_enhanced" ? "llm_enhanced" : "heuristic",
-    classifiedAt: classifiedAt || new Date().toISOString(),
+    classifiedAt: classifiedAt || fallback?.classifiedAt || new Date().toISOString(),
   };
 }
 
-export function mapWorkspaceUnderstanding(raw: unknown): WorkspaceUnderstandingSnapshot | undefined {
+export function mapWorkspaceUnderstanding(
+  raw: unknown,
+  fallback?: WorkspaceUnderstandingSnapshot,
+  options?: { defaultUpdatedAt?: string; includeSubjectFamily?: boolean },
+): WorkspaceUnderstandingSnapshot | undefined {
   const record = asRecord(raw);
-  if (!record) return undefined;
-  const firstLookSummary = mapFirstLookSummary(record.first_look_summary ?? record.firstLookSummary);
-  const repoSummary = asRawString(record.repo_summary ?? record.repoSummary) ?? "";
-  const resourceBrief = asRawString(record.resource_brief ?? record.resourceBrief) ?? "";
-  const entryPoints = asRawStringArray(record.entry_points ?? record.entryPoints) ?? [];
-  const featureLanes = asRawStringArray(record.feature_lanes ?? record.featureLanes) ?? [];
-  const riskZones = asRawStringArray(record.risk_zones ?? record.riskZones) ?? [];
-  const trainingOpportunities = asRawStringArray(record.training_opportunities ?? record.trainingOpportunities) ?? [];
+  if (!record) return fallback;
+  const firstLookSummary = mapFirstLookSummary(
+    record.first_look_summary ?? record.firstLookSummary,
+    fallback?.firstLookSummary,
+    options,
+  );
+  const repoSummary = pickRawStr(record, "repoSummary") ?? "";
+  const resourceBrief = pickRawStr(record, "resourceBrief") ?? "";
+  const entryPoints = pickRawStrArr(record, "entryPoints") ?? [];
+  const featureLanes = pickRawStrArr(record, "featureLanes") ?? [];
+  const riskZones = pickRawStrArr(record, "riskZones") ?? [];
+  const trainingOpportunities = pickRawStrArr(record, "trainingOpportunities") ?? [];
   if (
     !repoSummary && !resourceBrief && entryPoints.length === 0 &&
     featureLanes.length === 0 && riskZones.length === 0 &&
     trainingOpportunities.length === 0 && !firstLookSummary
   ) {
-    return undefined;
+    return fallback;
   }
   return {
-    repoSummary,
-    entryPoints,
-    featureLanes,
-    riskZones,
-    trainingOpportunities,
-    resourceBrief,
+    repoSummary: repoSummary || fallback?.repoSummary || "",
+    entryPoints: entryPoints.length > 0 ? entryPoints : fallback?.entryPoints ?? [],
+    featureLanes: featureLanes.length > 0 ? featureLanes : fallback?.featureLanes ?? [],
+    riskZones: riskZones.length > 0 ? riskZones : fallback?.riskZones ?? [],
+    trainingOpportunities:
+      trainingOpportunities.length > 0 ? trainingOpportunities : fallback?.trainingOpportunities ?? [],
+    resourceBrief: resourceBrief || fallback?.resourceBrief || "",
     ...(firstLookSummary ? { firstLookSummary } : {}),
-    updatedAt: asRawString(record.updated_at ?? record.updatedAt) ?? "",
+    updatedAt: pickRawStr(record, "updatedAt") ?? fallback?.updatedAt ?? options?.defaultUpdatedAt ?? "",
   };
 }
 
 export function mapImplementationGuide(
   raw: unknown,
   normalizeText: (v: unknown) => string | undefined = asRawString,
+  fallback?: ImplementationGuide,
+  requireIdeaSummary = normalizeText === asRawString && fallback === undefined,
 ): ImplementationGuide | undefined {
   const record = asRecord(raw);
   if (!record) return undefined;
-  const ideaSummary = asRawString(record.idea_summary ?? record.ideaSummary);
-  if (ideaSummary === undefined && normalizeText === asRawString) {
-    return undefined;
-  }
+  const ideaSummary = pickRawStr(record, "ideaSummary");
+  if (ideaSummary === undefined && requireIdeaSummary) return undefined;
   return {
-    ideaSummary: ideaSummary ?? "",
-    scopeBoundary: asRawString(record.scope_boundary ?? record.scopeBoundary) ?? "",
-    mvpDefinition: asRawString(record.mvp_definition ?? record.mvpDefinition) ?? "",
-    currentStep: normalizeText(record.current_step ?? record.currentStep) ?? "",
-    nextSteps: asRawStringArray(record.next_steps ?? record.nextSteps) ?? [],
-    validationStrategy: asRawStringArray(record.validation_strategy ?? record.validationStrategy) ?? [],
-    openQuestions: asRawStringArray(record.open_questions ?? record.openQuestions) ?? [],
-    codebaseEntryPoints: asRawStringArray(record.codebase_entry_points ?? record.codebaseEntryPoints),
-    riskNotes: asRawStringArray(record.risk_notes ?? record.riskNotes),
-    teachingGoal: normalizeText(record.teaching_goal ?? record.teachingGoal),
-    successSignal: asRawString(record.success_signal ?? record.successSignal),
-    fallbackStep: normalizeText(record.fallback_step ?? record.fallbackStep),
+    ideaSummary: ideaSummary ?? fallback?.ideaSummary ?? "",
+    scopeBoundary: pickRawStr(record, "scopeBoundary", fallback?.scopeBoundary) ?? "",
+    mvpDefinition: pickRawStr(record, "mvpDefinition", fallback?.mvpDefinition) ?? "",
+    currentStep: normalizeText(record.current_step ?? record.currentStep) ?? fallback?.currentStep ?? "",
+    nextSteps: pickRawStrArr(record, "nextSteps", fallback?.nextSteps) ?? [],
+    validationStrategy: pickRawStrArr(record, "validationStrategy", fallback?.validationStrategy) ?? [],
+    openQuestions: pickRawStrArr(record, "openQuestions", fallback?.openQuestions) ?? [],
+    codebaseEntryPoints: pickRawStrArr(record, "codebaseEntryPoints", fallback?.codebaseEntryPoints),
+    riskNotes: pickRawStrArr(record, "riskNotes", fallback?.riskNotes),
+    teachingGoal: normalizeText(record.teaching_goal ?? record.teachingGoal) ?? fallback?.teachingGoal,
+    successSignal: pickRawStr(record, "successSignal", fallback?.successSignal),
+    fallbackStep: normalizeText(record.fallback_step ?? record.fallbackStep) ?? fallback?.fallbackStep,
   };
 }
 
 export function mapProjectIdeas(
   raw: unknown,
   normalizeText: (v: unknown) => string | undefined = asRawString,
+  options?: { defaultTitle?: string; requireTitle?: boolean; emptyAsUndefined?: boolean },
 ): ProjectIdea[] | undefined {
   if (!Array.isArray(raw)) return undefined;
+  const defaultTitle = options?.defaultTitle ?? "Project idea";
+  const requireTitle = options?.requireTitle ?? (normalizeText === asRawString);
+  const emptyAsUndefined = options?.emptyAsUndefined ?? true;
   const ideas = raw
     .map((entry, index): ProjectIdea | undefined => {
       const r = asRecord(entry);
       if (!r) return undefined;
       const title = asRawString(r.title);
-      if (!title && normalizeText === asRawString) return undefined;
+      if (!title && requireTitle) return undefined;
       return {
         id: asRawString(r.id) ?? `project-idea-${index + 1}`,
-        title: title ?? "Project idea",
+        title: title ?? defaultTitle,
         summary: normalizeText(r.summary) ?? "",
-        sourceArea: asRawString(r.source_area ?? r.sourceArea) ?? "",
-        ideaKind: toProjectIdeaKind(asRawString(r.idea_kind ?? r.ideaKind)),
-        learningValue: asRawString(r.learning_value ?? r.learningValue) ?? "",
-        engineeringValue: asRawString(r.engineering_value ?? r.engineeringValue) ?? "",
+        sourceArea: pickRawStr(r, "sourceArea") ?? "",
+        ideaKind: toProjectIdeaKind(pickRawStr(r, "ideaKind")),
+        learningValue: pickRawStr(r, "learningValue") ?? "",
+        engineeringValue: pickRawStr(r, "engineeringValue") ?? "",
         difficulty: asRawString(r.difficulty) ?? "",
-        suggestedScope: asRawString(r.suggested_scope ?? r.suggestedScope) ?? "",
-        firstStep: asRawString(r.first_step ?? r.firstStep) ?? "",
-        acceptanceSignals: asRawStringArray(r.acceptance_signals ?? r.acceptanceSignals) ?? [],
+        suggestedScope: pickRawStr(r, "suggestedScope") ?? "",
+        firstStep: pickRawStr(r, "firstStep") ?? "",
+        acceptanceSignals: pickRawStrArr(r, "acceptanceSignals") ?? [],
         whyNow: normalizeText(r.why_now ?? r.whyNow) ?? "",
       };
     })
     .filter((item): item is ProjectIdea => item !== undefined);
-  return ideas.length > 0 ? ideas : undefined;
+  return ideas.length > 0 || !emptyAsUndefined ? ideas : undefined;
 }
 
-export function mapProjectAdaptationGuide(raw: unknown): ProjectAdaptationGuide | undefined {
+export function mapProjectAdaptationGuide(
+  raw: unknown,
+  fallback?: ProjectAdaptationGuide,
+): ProjectAdaptationGuide | undefined {
   const record = asRecord(raw);
   if (!record) return undefined;
   return {
-    targetOutcome: asRawString(record.target_outcome ?? record.targetOutcome) ?? "",
-    currentConstraints: asRawStringArray(record.current_constraints ?? record.currentConstraints) ?? [],
-    affectedAreas: asRawStringArray(record.affected_areas ?? record.affectedAreas) ?? [],
-    preserveAreas: asRawStringArray(record.preserve_areas ?? record.preserveAreas) ?? [],
-    firstMigrationStep: asRawString(record.first_migration_step ?? record.firstMigrationStep) ?? "",
-    migrationSequence: asRawStringArray(record.migration_sequence ?? record.migrationSequence) ?? [],
-    validationCheckpoints: asRawStringArray(record.validation_checkpoints ?? record.validationCheckpoints) ?? [],
-    rollbackNotes: asRawStringArray(record.rollback_notes ?? record.rollbackNotes) ?? [],
+    targetOutcome: pickRawStr(record, "targetOutcome", fallback?.targetOutcome) ?? "",
+    currentConstraints: pickRawStrArr(record, "currentConstraints", fallback?.currentConstraints) ?? [],
+    affectedAreas: pickRawStrArr(record, "affectedAreas", fallback?.affectedAreas) ?? [],
+    preserveAreas: pickRawStrArr(record, "preserveAreas", fallback?.preserveAreas) ?? [],
+    firstMigrationStep: pickRawStr(record, "firstMigrationStep", fallback?.firstMigrationStep) ?? "",
+    migrationSequence: pickRawStrArr(record, "migrationSequence", fallback?.migrationSequence) ?? [],
+    validationCheckpoints: pickRawStrArr(record, "validationCheckpoints", fallback?.validationCheckpoints) ?? [],
+    rollbackNotes: pickRawStrArr(record, "rollbackNotes", fallback?.rollbackNotes) ?? [],
   };
 }
 
-export function mapPrincipleNote(raw: unknown): PrincipleNote | undefined {
+export function mapPrincipleNote(
+  raw: unknown,
+  fallback?: PrincipleNote,
+  options?: { defaultOptionalToEmpty?: boolean },
+): PrincipleNote | undefined {
   const record = asRecord(raw);
   if (!record) return undefined;
+  const emptyOpt = options?.defaultOptionalToEmpty ?? true;
+  const transferableLesson =
+    asRawString(record.transferable_lesson ?? record.transferableLesson ?? record.transfer_lesson) ??
+    fallback?.transferableLesson;
+  const relatedChecks = pickRawStrArr(record, "relatedChecks", fallback?.relatedChecks);
+  const sourceAssetTitle = pickRawStr(record, "sourceAssetTitle", fallback?.sourceAssetTitle);
   return {
-    currentPrinciple: asRawString(record.current_principle ?? record.currentPrinciple ?? record.principle) ?? "",
-    whyItMatters: asRawString(record.why_it_matters ?? record.whyItMatters ?? record.why_this_approach) ?? "",
-    commonMistake: asRawString(record.common_mistake ?? record.commonMistake ?? record.common_wrong_intuition) ?? "",
-    applyNow: asRawString(record.apply_now ?? record.applyNow ?? record.follow_up_exercise) ?? "",
-    transferTargets: asRawStringArray(record.transfer_targets ?? record.transferTargets ?? record.related_checks) ?? [],
-    concreteAnchor: asRawString(record.concrete_anchor ?? record.concreteAnchor) ?? "",
-    transferableLesson: asRawString(record.transferable_lesson ?? record.transferableLesson ?? record.transfer_lesson) ?? "",
-    relatedChecks: asRawStringArray(record.related_checks ?? record.relatedChecks) ?? [],
-    sourceAssetTitle: asRawString(record.source_asset_title ?? record.sourceAssetTitle) ?? "",
+    currentPrinciple:
+      asRawString(record.current_principle ?? record.currentPrinciple ?? record.principle) ??
+      fallback?.currentPrinciple ??
+      "",
+    whyItMatters:
+      asRawString(record.why_it_matters ?? record.whyItMatters ?? record.why_this_approach) ??
+      fallback?.whyItMatters ??
+      "",
+    commonMistake:
+      asRawString(record.common_mistake ?? record.commonMistake ?? record.common_wrong_intuition) ??
+      fallback?.commonMistake ??
+      "",
+    applyNow:
+      asRawString(record.apply_now ?? record.applyNow ?? record.follow_up_exercise) ??
+      fallback?.applyNow ??
+      "",
+    transferTargets:
+      asRawStringArray(record.transfer_targets ?? record.transferTargets ?? record.related_checks) ??
+      fallback?.transferTargets ??
+      [],
+    concreteAnchor: pickRawStr(record, "concreteAnchor", fallback?.concreteAnchor) ?? "",
+    transferableLesson: emptyOpt ? transferableLesson ?? "" : transferableLesson,
+    relatedChecks: emptyOpt ? relatedChecks ?? [] : relatedChecks,
+    sourceAssetTitle: emptyOpt ? sourceAssetTitle ?? "" : sourceAssetTitle,
+  };
+}
+
+function mapCoachScenarioValue(
+  value: unknown,
+  strict = false,
+): CoachingState["scenario"] {
+  const scenario = asRawString(value);
+  return !strict &&
+    (scenario === "remote_workspace" || scenario === "debug_loop" || scenario === "function_guidance")
+    ? scenario
+    : toCoachingScenario(scenario);
+}
+
+function mapCoachSharedFields(
+  record: Record<string, unknown>,
+  normalizeText: (v: unknown) => string | undefined,
+  fallback?: Partial<Pick<
+    CoachingState,
+    | "summary" | "nextStep" | "encouragement" | "interventionStrategy" | "teachingGoal"
+    | "resumeThread" | "decision" | "blocker" | "teachingNote" | "confidence"
+    | "evidence" | "supportStrategy"
+  >>,
+) {
+  return {
+    learnerSignal: toLearnerSignal(pickRawStr(record, "learnerSignal")),
+    summary: normalizeText(record.summary) ?? fallback?.summary ?? "",
+    nextStep: normalizeText(record.next_step ?? record.nextStep) ?? fallback?.nextStep ?? "",
+    encouragement: normalizeText(record.encouragement) ?? fallback?.encouragement,
+    interventionStrategy:
+      normalizeText(record.intervention_strategy ?? record.interventionStrategy) ?? fallback?.interventionStrategy,
+    teachingGoal: normalizeText(record.teaching_goal ?? record.teachingGoal) ?? fallback?.teachingGoal,
+    resumeThread: normalizeText(record.resume_thread ?? record.resumeThread) ?? fallback?.resumeThread,
+    decision: asRawString(record.decision) ?? fallback?.decision,
+    blocker: normalizeText(record.blocker) ?? fallback?.blocker,
+    teachingNote: normalizeText(record.teaching_note ?? record.teachingNote) ?? fallback?.teachingNote,
+    confidence: asRawString(record.confidence) ?? fallback?.confidence,
+    evidence: asRawStringArray(record.evidence) ?? fallback?.evidence,
+    supportStrategy: normalizeText(record.support_strategy ?? record.supportStrategy) ?? fallback?.supportStrategy,
   };
 }
 
 export function mapCoachingState(
   value: unknown,
   normalizeText: (v: unknown) => string | undefined = asRawString,
+  fallback?: CoachingState,
+  options?: { strictScenario?: boolean },
 ): CoachingState | undefined {
   const record = asRecord(value);
   if (!record) return undefined;
-  const scenario = asRawString(record.scenario);
+  const shared = mapCoachSharedFields(record, normalizeText, fallback);
   return {
-    scenario:
-      scenario === "remote_workspace" || scenario === "debug_loop" || scenario === "function_guidance"
-        ? scenario
-        : toCoachingScenario(scenario),
-    answerMode: toCoachingMode(asRawString(record.answer_mode ?? record.answerMode)),
-    learnerSignal: toLearnerSignal(asRawString(record.learner_signal ?? record.learnerSignal)),
-    summary: normalizeText(record.summary) ?? "",
-    nextStep: normalizeText(record.next_step ?? record.nextStep) ?? "",
-    encouragement: normalizeText(record.encouragement) ?? "",
-    interventionStrategy: normalizeText(record.intervention_strategy ?? record.interventionStrategy),
-    teachingGoal: normalizeText(record.teaching_goal ?? record.teachingGoal),
-    resumeThread: normalizeText(record.resume_thread ?? record.resumeThread),
-    decision: asRawString(record.decision),
-    blocker: normalizeText(record.blocker),
-    teachingNote: normalizeText(record.teaching_note ?? record.teachingNote),
-    confidence: asRawString(record.confidence),
-    evidence: asRawStringArray(record.evidence),
-    supportStrategy: normalizeText(record.support_strategy ?? record.supportStrategy),
-    updatedAt: asRawString(record.updated_at ?? record.updatedAt) ?? new Date().toISOString(),
+    ...shared,
+    scenario: mapCoachScenarioValue(record.scenario, options?.strictScenario),
+    answerMode: toCoachingMode(pickRawStr(record, "answerMode")),
+    encouragement: shared.encouragement ?? "",
+    updatedAt: pickRawStr(record, "updatedAt", fallback?.updatedAt) ?? new Date().toISOString(),
   };
 }
 
 export function mapCoachTurn(
   raw: unknown,
   normalizeText: (v: unknown) => string | undefined = asRawString,
+  fallback?: CoachTurnSummary,
+  options?: {
+    strictScenario?: boolean;
+    requireSummaryOrNextStep?: boolean;
+    defaultBackgroundMode?: "embedded";
+    defaultEmptyFailingChecks?: boolean;
+  },
 ): CoachTurnSummary | undefined {
   const record = asRecord(raw);
   if (!record) return undefined;
-  const summary = normalizeText(record.summary);
-  const nextStep = normalizeText(record.next_step ?? record.nextStep);
-  if (normalizeText === asRawString && !summary && !nextStep) return undefined;
-  const scenario = asRawString(record.scenario);
+  const requireSummary = options?.requireSummaryOrNextStep ?? (normalizeText === asRawString);
+  const rawSummary = normalizeText(record.summary);
+  const rawNextStep = normalizeText(record.next_step ?? record.nextStep);
+  if (requireSummary && !rawSummary && !rawNextStep) return undefined;
+  const shared = mapCoachSharedFields(record, normalizeText, fallback);
+  const defaultBg = options && "defaultBackgroundMode" in options ? options.defaultBackgroundMode : "embedded";
+  const defaultEmptyFailing = options?.defaultEmptyFailingChecks ?? true;
+  const requiresConfirmation = pickBool(record, "requiresConfirmation", fallback?.requiresConfirmation);
+  const backgroundMode =
+    defaultBg ??
+    (pickRawStr(record, "backgroundMode") === "embedded" ? "embedded" : fallback?.backgroundMode);
   return {
-    scenario:
-      scenario === "remote_workspace" || scenario === "debug_loop" || scenario === "function_guidance"
-        ? scenario
-        : toCoachingScenario(scenario),
-    learnerSignal: toLearnerSignal(asRawString(record.learner_signal ?? record.learnerSignal)),
-    summary: summary ?? "",
-    nextStep: nextStep ?? "",
-    encouragement: normalizeText(record.encouragement),
-    interventionStrategy: normalizeText(record.intervention_strategy ?? record.interventionStrategy),
-    teachingGoal: normalizeText(record.teaching_goal ?? record.teachingGoal),
-    resumeThread: normalizeText(record.resume_thread ?? record.resumeThread),
-    decision: asRawString(record.decision),
-    blocker: normalizeText(record.blocker),
-    teachingNote: normalizeText(record.teaching_note ?? record.teachingNote),
-    confidence: asRawString(record.confidence),
-    evidence: asRawStringArray(record.evidence),
-    supportStrategy: normalizeText(record.support_strategy ?? record.supportStrategy),
-    decisionReason: asRawString(record.decision_reason ?? record.decisionReason),
+    ...shared,
+    scenario: mapCoachScenarioValue(record.scenario, options?.strictScenario),
+    decisionReason: pickRawStr(record, "decisionReason", fallback?.decisionReason),
     tone: toTone(asRawString(record.tone)),
-    verbosityBias: toVerbosityBias(asRawString(record.verbosity_bias ?? record.verbosityBias)),
-    activeStage: asRawString(record.active_stage ?? record.activeStage),
-    activeTask: asRawString(record.active_task ?? record.activeTask),
-    dueReviewCount: asNumber(record.due_review_count ?? record.dueReviewCount),
-    reviewQueueSummary: normalizeText(record.review_queue_summary ?? record.reviewQueueSummary),
-    failingChecks: asRawStringArray(record.failing_checks ?? record.failingChecks) ?? [],
-    artifactKinds: mapArtifactKinds(record.artifact_kinds ?? record.artifactKinds),
-    suggestedActionTypes: mapSuggestedActionTypes(record.suggested_action_types ?? record.suggestedActionTypes),
-    backgroundMode: "embedded",
-    ...(typeof (record.requires_confirmation ?? record.requiresConfirmation) === "boolean"
-      ? { requiresConfirmation: Boolean(record.requires_confirmation ?? record.requiresConfirmation) }
-      : {}),
+    verbosityBias: toVerbosityBias(pickRawStr(record, "verbosityBias")),
+    activeStage: pickRawStr(record, "activeStage", fallback?.activeStage),
+    activeTask: pickRawStr(record, "activeTask", fallback?.activeTask),
+    dueReviewCount: pickNum(record, "dueReviewCount", fallback?.dueReviewCount),
+    reviewQueueSummary:
+      normalizeText(record.review_queue_summary ?? record.reviewQueueSummary) ?? fallback?.reviewQueueSummary,
+    failingChecks:
+      pickRawStrArr(record, "failingChecks", fallback?.failingChecks) ?? (defaultEmptyFailing ? [] : undefined),
+    artifactKinds: mapArtifactKinds(record.artifact_kinds ?? record.artifactKinds) ?? fallback?.artifactKinds,
+    suggestedActionTypes:
+      mapSuggestedActionTypes(record.suggested_action_types ?? record.suggestedActionTypes) ??
+      fallback?.suggestedActionTypes,
+    backgroundMode,
+    ...(requiresConfirmation !== undefined ? { requiresConfirmation } : {}),
   };
 }
 
 export function mapCoachFocus(
   value: unknown,
   normalizeText: (v: unknown) => string | undefined = asRawString,
+  fallback?: CoachFocusView,
+  options?: {
+    strictScenario?: boolean;
+    defaultEmptyArrays?: boolean;
+    includeMintGuards?: boolean;
+    unwrapNested?: boolean;
+  },
 ): CoachFocusView | undefined {
   const source = asRecord(value);
-  const focus = asRecord(source?.coach_focus ?? value);
+  const focus = (options?.unwrapNested ?? true) ? asRecord(source?.coach_focus ?? value) : source;
   if (!focus) return undefined;
-  const scenario = asRawString(focus.scenario);
-  const relStage = asRawString(focus.relationship_stage ?? focus.relationshipStage);
+  const relStage = pickRawStr(focus, "relationshipStage");
+  const defaultEmpty = options?.defaultEmptyArrays ?? true;
+  const mintGuard = (snake: string, camel: string, fb: boolean | undefined) =>
+    asBoolean(focus[snake]) === true || asBoolean(focus[camel]) === true ? true : fb;
   return {
-    currentFocus: normalizeText(focus.current_focus ?? focus.currentFocus),
-    reviewRhythm: normalizeText(focus.review_rhythm ?? focus.reviewRhythm),
-    nextStep: normalizeText(focus.next_step ?? focus.nextStep),
-    activeStage: asRawString(focus.active_stage ?? focus.activeStage),
-    activeTask: asRawString(focus.active_task ?? focus.activeTask),
-    scenario:
-      scenario === "remote_workspace" || scenario === "debug_loop" || scenario === "function_guidance"
-        ? scenario
-        : toCoachingScenario(scenario),
-    relationshipStage: relStage === "active" || relStage === "intake" ? relStage : undefined,
-    firstTurnPriority: asRawString(focus.first_turn_priority ?? focus.firstTurnPriority),
-    strategyPreferenceSummary: normalizeText(focus.strategy_preference_summary ?? focus.strategyPreferenceSummary),
-    continuitySummary: normalizeText(focus.continuity_summary ?? focus.continuitySummary),
-    recentTeachingSignals: asRawStringArray(focus.recent_teaching_signals ?? focus.recentTeachingSignals) ?? [],
-    teachingObservations: asRawStringArray(focus.teaching_observations ?? focus.teachingObservations) ?? [],
-    recentWins: asRawStringArray(focus.recent_wins ?? focus.recentWins) ?? [],
-    dueReviewCount: asNumber(focus.due_review_count ?? focus.dueReviewCount),
-    language: asRawString(focus.language),
+    currentFocus: normalizeText(focus.current_focus ?? focus.currentFocus) ?? fallback?.currentFocus,
+    reviewRhythm: normalizeText(focus.review_rhythm ?? focus.reviewRhythm) ?? fallback?.reviewRhythm,
+    nextStep: normalizeText(focus.next_step ?? focus.nextStep) ?? fallback?.nextStep,
+    activeStage: pickRawStr(focus, "activeStage", fallback?.activeStage),
+    activeTask: pickRawStr(focus, "activeTask", fallback?.activeTask),
+    scenario: mapCoachScenarioValue(focus.scenario, options?.strictScenario),
+    relationshipStage:
+      relStage === "active" || relStage === "intake" ? relStage : fallback?.relationshipStage,
+    firstTurnPriority: pickRawStr(focus, "firstTurnPriority", fallback?.firstTurnPriority),
+    strategyPreferenceSummary:
+      normalizeText(focus.strategy_preference_summary ?? focus.strategyPreferenceSummary) ??
+      fallback?.strategyPreferenceSummary,
+    continuitySummary:
+      normalizeText(focus.continuity_summary ?? focus.continuitySummary) ?? fallback?.continuitySummary,
+    recentTeachingSignals:
+      pickRawStrArr(focus, "recentTeachingSignals", fallback?.recentTeachingSignals) ??
+      (defaultEmpty ? [] : undefined),
+    teachingObservations:
+      pickRawStrArr(focus, "teachingObservations", fallback?.teachingObservations) ??
+      (defaultEmpty ? [] : undefined),
+    recentWins:
+      pickRawStrArr(focus, "recentWins", fallback?.recentWins) ?? (defaultEmpty ? [] : undefined),
+    dueReviewCount: pickNum(focus, "dueReviewCount", fallback?.dueReviewCount),
+    language: asRawString(focus.language) ?? fallback?.language,
+    ...(options?.includeMintGuards
+      ? {
+          pressureBlocksLiveObjectMint: mintGuard(
+            "pressure_blocks_live_object_mint",
+            "pressureBlocksLiveObjectMint",
+            fallback?.pressureBlocksLiveObjectMint,
+          ),
+          streakBlocksLiveObjectMint: mintGuard(
+            "streak_blocks_live_object_mint",
+            "streakBlocksLiveObjectMint",
+            fallback?.streakBlocksLiveObjectMint,
+          ),
+          closedLoopReturnBlocksTaskMint: mintGuard(
+            "closed_loop_return_blocks_task_mint",
+            "closedLoopReturnBlocksTaskMint",
+            fallback?.closedLoopReturnBlocksTaskMint,
+          ),
+        }
+      : {}),
+  };
+}
+
+export function mapPlanStage(
+  value: unknown,
+  index: number,
+  options?: {
+    defaultTitle?: string;
+    defaultObjective?: string;
+    includeCompletionSignal?: boolean;
+    acceptDoneStatus?: boolean;
+    trimStrings?: boolean;
+  },
+): PlanStage {
+  const record = asRecord(value);
+  const read = options?.trimStrings ? asString : asRawString;
+  const readArr = options?.trimStrings ? asStringArray : asRawStringArray;
+  const rawStatus = read(record?.status);
+  const resourceIds = readArr(record?.resources ?? record?.resourceIds);
+  const isDone = rawStatus === "completed" || (Boolean(options?.acceptDoneStatus) && rawStatus === "done");
+  return {
+    id: read(record?.id) ?? `stage-${index + 1}`,
+    title: read(record?.title) ?? options?.defaultTitle ?? `Stage ${index + 1}`,
+    ...(resourceIds?.length ? { resourceIds } : {}),
+    objective:
+      read(record?.goal) ??
+      read(record?.objective) ??
+      (options?.includeCompletionSignal ? read(record?.completion_signal) : undefined) ??
+      options?.defaultObjective ??
+      "",
+    status: isDone ? "done" : rawStatus === "active" ? "active" : "queued",
+  };
+}
+
+export function mapVerifyPlanAdvance(
+  value: unknown,
+  fallback?: PlanRuntimeStatus["verifyPlanAdvance"],
+): PlanRuntimeStatus["verifyPlanAdvance"] {
+  const record = asRecord(value);
+  if (!record) return fallback;
+  const what = asRawString(record.what) ?? "";
+  const why = asRawString(record.why) ?? "";
+  const next = asRawString(record.next) ?? "";
+  if (!what && !why && !next && record.advanced !== true && record.advanced !== false) {
+    return fallback;
+  }
+  return {
+    advanced: record.advanced === true,
+    what: what || undefined,
+    why: why || undefined,
+    next: next || undefined,
+    planId: pickRawStr(record, "planId") ?? null,
   };
 }
 
 export function mapPlanRuntimeStatus(
   raw: unknown,
   normalizeText: (v: unknown) => string | undefined = asRawString,
+  options?: {
+    defaultReviewSeverityLow?: boolean;
+    splitLinkedContextPipe?: boolean;
+    requireReviewPointConcept?: boolean;
+    normalizeJudgmentSummary?: (v: unknown) => string | undefined;
+    normalizeInterventionStrategy?: (v: unknown) => string | undefined;
+    normalizeNextReviewDue?: (v: unknown) => string | undefined;
+  },
 ): PlanRuntimeStatus | undefined {
   const record = asRecord(raw);
   if (!record) return undefined;
@@ -1546,34 +1446,41 @@ export function mapPlanRuntimeStatus(
   const currentMainThread = asRecord(record.current_main_thread ?? record.currentMainThread);
   const coachJudgment = asRecord(record.coach_judgment ?? record.coachJudgment);
   const rawReviewPoints = record.review_points ?? record.reviewPoints;
+  const requireConcept = options?.requireReviewPointConcept ?? (normalizeText === asRawString);
+  const splitPipe = options?.splitLinkedContextPipe ?? true;
   const reviewPoints: PlanRuntimeReviewPoint[] = Array.isArray(rawReviewPoints)
     ? rawReviewPoints
         .map((point): PlanRuntimeReviewPoint | undefined => {
           const r = asRecord(point);
           if (!r) return undefined;
           const concept = asRawString(r.concept);
-          if (!concept && normalizeText === asRawString) return undefined;
+          if (!concept && requireConcept) return undefined;
           const severityRaw = asRawString(r.severity);
-          const severity: "low" | "medium" | "high" | undefined =
-            severityRaw === "low" || severityRaw === "medium" || severityRaw === "high"
+          const severity: "low" | "medium" | "high" | undefined = options?.defaultReviewSeverityLow
+            ? toReviewSeverity(severityRaw)
+            : severityRaw === "low" || severityRaw === "medium" || severityRaw === "high"
               ? severityRaw
               : undefined;
           return {
             concept: concept ?? "",
             reason: asRawString(r.reason) ?? "",
             severity,
-            dueAt: asRawString(r.due_at ?? r.dueAt),
+            dueAt: pickRawStr(r, "dueAt"),
             source: asRawString(r.source),
-            surfaceMode: toReviewSurfaceMode(asRawString(r.surface_mode ?? r.surfaceMode)),
-            taskHint: asRawString(r.task_hint ?? r.taskHint),
-            focusArea: asRawString(r.focus_area ?? r.focusArea),
-            linkedContext: toLinkedContext(r.linked_context ?? r.linkedContext, true),
-            intervalDays: asNumber(r.interval_days ?? r.intervalDays),
-            masteryScore: asNumber(r.mastery_score ?? r.masteryScore),
+            surfaceMode: toReviewSurfaceMode(pickRawStr(r, "surfaceMode")),
+            taskHint: pickRawStr(r, "taskHint"),
+            focusArea: pickRawStr(r, "focusArea"),
+            linkedContext: toLinkedContext(r.linked_context ?? r.linkedContext, splitPipe),
+            intervalDays: pickNum(r, "intervalDays"),
+            masteryScore: pickNum(r, "masteryScore"),
           };
         })
         .filter((p): p is PlanRuntimeReviewPoint => p !== undefined)
     : [];
+  const normJudgmentSummary = options?.normalizeJudgmentSummary ?? normalizeText;
+  const normIntervention = options?.normalizeInterventionStrategy ?? asRawString;
+  const normDue = options?.normalizeNextReviewDue ?? normalizeText;
+  const verifyPlanAdvance = mapVerifyPlanAdvance(record.verify_plan_advance ?? record.verifyPlanAdvance);
   return {
     ...(currentStage
       ? {
@@ -1595,7 +1502,7 @@ export function mapPlanRuntimeStatus(
             blocker: normalizeText(currentMainThread.blocker),
             currentStep: normalizeText(currentMainThread.current_step ?? currentMainThread.currentStep),
             whyNow: normalizeText(currentMainThread.why_now ?? currentMainThread.whyNow),
-            verifyMethod: asRawStringArray(currentMainThread.verify_method ?? currentMainThread.verifyMethod),
+            verifyMethod: pickRawStrArr(currentMainThread, "verifyMethod"),
             blockedReason:
               normalizeText(currentMainThread.blocked_reason ?? currentMainThread.blockedReason) ??
               normalizeText(currentMainThread.blocker),
@@ -1608,19 +1515,21 @@ export function mapPlanRuntimeStatus(
     ...(coachJudgment
       ? {
           coachJudgment: {
-            summary: normalizeText(coachJudgment.summary),
+            summary: normJudgmentSummary(coachJudgment.summary),
             teachingGoal: normalizeText(coachJudgment.teaching_goal ?? coachJudgment.teachingGoal),
-            interventionStrategy: asRawString(coachJudgment.intervention_strategy ?? coachJudgment.interventionStrategy),
+            interventionStrategy: normIntervention(
+              coachJudgment.intervention_strategy ?? coachJudgment.interventionStrategy,
+            ),
             supportStrategy: normalizeText(coachJudgment.support_strategy ?? coachJudgment.supportStrategy),
             resumeThread: normalizeText(coachJudgment.resume_thread ?? coachJudgment.resumeThread),
           },
         }
       : {}),
     nextStepHint: normalizeNextStepHint(record.next_step_hint ?? record.nextStepHint),
-    nextTrainingAction: asRawString(record.next_training_action ?? record.nextTrainingAction),
+    nextTrainingAction: pickRawStr(record, "nextTrainingAction"),
     reviewQueueSummary: normalizeText(record.review_queue_summary ?? record.reviewQueueSummary),
-    nextReviewDue: normalizeText(record.next_review_due ?? record.nextReviewDue),
-    currentStageId: asRawString(record.current_stage_id ?? record.currentStageId),
+    nextReviewDue: normDue(record.next_review_due ?? record.nextReviewDue),
+    currentStageId: pickRawStr(record, "currentStageId"),
     currentStep:
       normalizeText(record.current_step ?? record.currentStep) ??
       normalizeText(currentMainThread?.current_step ?? currentMainThread?.currentStep),
@@ -1628,8 +1537,7 @@ export function mapPlanRuntimeStatus(
       normalizeText(record.why_now ?? record.whyNow) ??
       normalizeText(currentMainThread?.why_now ?? currentMainThread?.whyNow),
     verifyMethod:
-      asRawStringArray(record.verify_method ?? record.verifyMethod) ??
-      asRawStringArray(currentMainThread?.verify_method ?? currentMainThread?.verifyMethod),
+      pickRawStrArr(record, "verifyMethod") ?? pickRawStrArr(currentMainThread, "verifyMethod"),
     blockedReason:
       normalizeText(record.blocked_reason ?? record.blockedReason) ??
       normalizeText(currentMainThread?.blocked_reason ?? currentMainThread?.blockedReason) ??
@@ -1641,40 +1549,42 @@ export function mapPlanRuntimeStatus(
     resumeState:
       normalizePlanRuntimeResumeState(record.resume_state ?? record.resumeState) ??
       (record.recovered === true ? "interrupted" : undefined),
-    requestId: asRawString(record.request_id ?? record.requestId),
+    requestId: pickRawStr(record, "requestId"),
     revision: asNumber(record.revision),
+    ...(verifyPlanAdvance ? { verifyPlanAdvance } : {}),
   };
 }
 
 export function mapActiveThread(
   raw: unknown,
   normalizeText: (v: unknown) => string | undefined = asRawString,
+  fallback?: ActiveThread,
 ): ActiveThread | undefined {
   const record = asRecord(raw);
   if (!record) return undefined;
   return {
-    scenario: asRawString(record.scenario),
-    focusArea: normalizeText(record.focus_area ?? record.focusArea),
-    summary: normalizeText(record.summary),
-    nextStep: normalizeText(record.next_step ?? record.nextStep),
-    blocker: normalizeText(record.blocker),
-    verifiedResult: normalizeText(record.verified_result ?? record.verifiedResult),
-    decision: asRawString(record.decision),
-    teachingNote: normalizeText(record.teaching_note ?? record.teachingNote),
-    confidence: asRawString(record.confidence),
-    evidence: asRawStringArray(record.evidence),
-    updatedAt: asRawString(record.updated_at ?? record.updatedAt),
+    scenario: asRawString(record.scenario) ?? fallback?.scenario,
+    focusArea: normalizeText(record.focus_area ?? record.focusArea) ?? fallback?.focusArea,
+    summary: normalizeText(record.summary) ?? fallback?.summary,
+    nextStep: normalizeText(record.next_step ?? record.nextStep) ?? fallback?.nextStep,
+    blocker: normalizeText(record.blocker) ?? fallback?.blocker,
+    verifiedResult: normalizeText(record.verified_result ?? record.verifiedResult) ?? fallback?.verifiedResult,
+    decision: asRawString(record.decision) ?? fallback?.decision,
+    teachingNote: normalizeText(record.teaching_note ?? record.teachingNote) ?? fallback?.teachingNote,
+    confidence: asRawString(record.confidence) ?? fallback?.confidence,
+    evidence: asRawStringArray(record.evidence) ?? fallback?.evidence,
+    updatedAt: pickRawStr(record, "updatedAt", fallback?.updatedAt),
   };
 }
 
-function mapMessageImagePreviews(value: unknown): ConversationMessage["imagePreviews"] {
+export function mapMessageImagePreviews(value: unknown): ConversationMessage["imagePreviews"] {
   if (!Array.isArray(value) || value.length === 0) return undefined;
   const previews: NonNullable<ConversationMessage["imagePreviews"]> = [];
   for (const item of value) {
     const record = asRecord(item);
     const id = asRawString(record?.id);
-    const mimeType = asRawString(record?.mime_type ?? record?.mimeType);
-    const dataUrl = asRawString(record?.data_url ?? record?.dataUrl);
+    const mimeType = pickRawStr(record, "mimeType");
+    const dataUrl = pickRawStr(record, "dataUrl");
     if (!id || !mimeType || !dataUrl) continue;
     if (!/^data:image\/(?:png|jpeg|jpg|webp|gif);base64,[a-zA-Z0-9+/=]+$/.test(dataUrl)) continue;
     const name = asRawString(record?.name);
@@ -1683,11 +1593,16 @@ function mapMessageImagePreviews(value: unknown): ConversationMessage["imagePrev
   return previews.length > 0 ? previews : undefined;
 }
 
-function mapMessageArtifacts(
+export function mapMessageArtifacts(
   value: unknown,
-  normalizeText: (v: unknown) => string | undefined,
+  normalizeText: (v: unknown) => string | undefined = asRawString,
+  options?: { maxBullets?: number; maxVerification?: number; omitEmptyArrays?: boolean },
 ): ConversationArtifact[] | undefined {
   if (!Array.isArray(value)) return undefined;
+  const sliceArr = (arr: string[] | undefined, max?: number) => {
+    const out = max !== undefined ? arr?.slice(0, max) : arr;
+    return options?.omitEmptyArrays ? out : out ?? [];
+  };
   const artifacts: ConversationArtifact[] = value
     .map((item) => asRecord(item))
     .filter((item): item is Record<string, unknown> => Boolean(item))
@@ -1696,12 +1611,12 @@ function mapMessageArtifacts(
       title: asRawString(item.title) ?? "Artifact",
       summary: normalizeText(item.summary),
       content: asRawString(item.content),
-      bullets: asRawStringArray(item.bullets) ?? [],
+      bullets: sliceArr(asRawStringArray(item.bullets), options?.maxBullets),
       teaser: asRawString(item.teaser),
-      recommendedAction: toSuggestedAction(asRawString(item.recommended_action ?? item.recommendedAction)),
+      recommendedAction: toSuggestedAction(pickRawStr(item, "recommendedAction")),
       rationale: asRawString(item.rationale),
       focusArea: normalizeText(item.focus_area ?? item.focusArea),
-      verification: asRawStringArray(item.verification) ?? [],
+      verification: sliceArr(asRawStringArray(item.verification), options?.maxVerification),
       metadata: asRecord(item.metadata),
     }));
   return artifacts.length > 0 ? artifacts : undefined;
@@ -1776,66 +1691,151 @@ function normalizeFreshnessValue(value: string | undefined): ResourceRecord["fre
   return value === "fresh" || value === "stale" || value === "unknown" ? value : undefined;
 }
 
-function mapResourceRecord(raw: unknown, index: number, isSearchHit = false): ResourceRecord | undefined {
+export function canonicalResourceFields(
+  record: Record<string, unknown>,
+): Partial<ResourceRecord> {
+  return definedProps({
+    canonicalMarkdownPath: pickStr(record, "canonicalMarkdownPath"),
+    canonicalOriginalPath: pickStr(record, "canonicalOriginalPath"),
+    parser: asString(record.parser),
+    parserVersion: pickStr(record, "parserVersion"),
+    pageCount: pickNum(record, "pageCount"),
+    slideCount: pickNum(record, "slideCount"),
+    versionId: pickStr(record, "versionId"),
+    contentHash: pickStr(record, "contentHash"),
+  });
+}
+
+export interface MapResourceRecordOptions {
+  index?: number;
+  isSearchHit?: boolean;
+  fallbackId?: string;
+  fallbackTitle?: string;
+  defaultKind?: ResourceRecord["kind"];
+  preferNameOverTitle?: boolean;
+  trimText?: boolean;
+  parseStatusTakesPrecedence?: boolean;
+  deriveTrustState?: boolean;
+  includeCanonicalFields?: boolean;
+  kindFallbackKeys?: readonly string[];
+}
+
+export function mapResourceRecord(
+  raw: unknown,
+  options?: MapResourceRecordOptions,
+): ResourceRecord | undefined {
   const item = asRecord(raw);
+  const index = options?.index ?? 0;
+  const isSearchHit = options?.isSearchHit ?? false;
+  const fallbackId = options?.fallbackId ?? `resource-${index + 1}`;
+  const fallbackTitle = options?.fallbackTitle ?? "Resource";
+  const defaultKind = options?.defaultKind ?? (isSearchHit ? "text" : "url");
   if (!item) {
-    return isSearchHit
+    return isSearchHit || options?.fallbackId !== undefined
       ? undefined
-      : { id: `resource-${index + 1}`, title: "Resource", kind: "url", status: "ready", summary: "" };
+      : { id: fallbackId, title: fallbackTitle, kind: defaultKind, status: "ready", summary: "" };
   }
-  const id = asRawString(item.id ?? item.resource_id ?? item.resourceId);
-  const title = asRawString(item.title ?? item.name ?? item.resource_title ?? item.resourceTitle);
+  const readStr = options?.trimText ? asString : asRawString;
+  const readPair = (camel: string, snake = toSnakeKey(camel)) =>
+    readStr(item[snake]) ?? readStr(item[camel]);
+  const readPairCamelFirst = (camel: string, snake = toSnakeKey(camel)) =>
+    readStr(item[camel]) ?? readStr(item[snake]);
+  const readField = options?.trimText ? readPair : readPairCamelFirst;
+
+  const id = readStr(item.id) ?? readStr(item.resource_id) ?? readStr(item.resourceId);
+  const title = options?.preferNameOverTitle
+    ? readStr(item.name) ?? readStr(item.title) ?? readStr(item.resource_title) ?? readStr(item.resourceTitle)
+    : readStr(item.title) ?? readStr(item.name) ?? readStr(item.resource_title) ?? readStr(item.resourceTitle);
   if (isSearchHit && (!id || !title)) return undefined;
-  const parseStatus = asRawString(item.parse_status ?? item.parseStatus);
-  const indexStatus = asRawString(item.index_status ?? item.indexStatus ?? item.index_state ?? item.indexState);
-  const explicitStatus = asResourceStatus(asRawString(item.status));
-  const status: ResourceRecord["status"] =
-    explicitStatus ??
-    (parseStatus === "failed" || indexStatus === "failed"
-      ? "attention"
-      : (parseStatus && parseStatus !== "parsed") || (indexStatus && indexStatus !== "indexed" && indexStatus !== "ready")
-        ? "indexing"
-        : indexStatus === "indexing" || parseStatus === "parsing"
+
+  const parseStatus = readPair("parseStatus");
+  const indexStatus = readPair("indexStatus") ?? (options?.parseStatusTakesPrecedence ? undefined : readPair("indexState"));
+  const explicitStatus = asResourceStatus(readStr(item.status));
+  let status: ResourceRecord["status"];
+  if (options?.parseStatusTakesPrecedence) {
+    status = explicitStatus ?? "ready";
+    if (parseStatus === "failed" || indexStatus === "failed") {
+      status = "attention";
+    } else if (parseStatus || indexStatus) {
+      status = parseStatus === "parsed" && indexStatus === "indexed" ? "ready" : "indexing";
+    }
+  } else {
+    status =
+      explicitStatus ??
+      (parseStatus === "failed" || indexStatus === "failed"
+        ? "attention"
+        : (parseStatus && parseStatus !== "parsed") || (indexStatus && indexStatus !== "indexed" && indexStatus !== "ready")
           ? "indexing"
-          : "ready");
-  const kindRaw = asRawString(item.kind ?? item.resource_kind ?? (isSearchHit ? item.preview_kind ?? item.previewKind : undefined));
-  const kind = asResourceKind(kindRaw) ?? (isSearchHit ? "text" : "url");
+          : indexStatus === "indexing" || parseStatus === "parsing"
+            ? "indexing"
+            : "ready");
+  }
+
+  let kind: ResourceRecord["kind"] | undefined = asResourceKind(readStr(item.kind));
+  if (!kind && options?.kindFallbackKeys) {
+    for (const key of options.kindFallbackKeys) {
+      kind = asResourceKind(readStr(item[key]));
+      if (kind) break;
+    }
+  } else if (!kind) {
+    kind = asResourceKind(
+      readStr(item.resource_kind ?? (isSearchHit ? item.preview_kind ?? item.previewKind : undefined)),
+    );
+  }
+
+  const freshness = normalizeFreshnessValue(readStr(item.freshness));
+  const trustScore = pickNum(item, "trustScore");
+  const qualityFlags = pickRawStrArr(item, "qualityFlags");
+  const explicitTrustState = readField("trustState");
+  const trustState =
+    explicitTrustState ??
+    (options?.deriveTrustState && (trustScore !== undefined || freshness !== undefined || qualityFlags !== undefined)
+      ? deriveResourceTrustState({ trustScore, freshness, qualityFlags })
+      : undefined);
+
   return {
-    id: id ?? `resource-${index + 1}`,
-    title: title ?? "Resource",
-    kind,
+    id: id ?? fallbackId,
+    title: title ?? fallbackTitle,
+    kind: kind ?? defaultKind,
     status,
-    summary: asRawString(item.summary ?? item.excerpt ?? item.match_summary ?? item.matchSummary) ?? "",
-    source: asRawString(item.source ?? item.path ?? item.url),
-    canonicalSource: asRawString(item.canonicalSource ?? item.canonical_source),
-    collectionPath: asRawString(item.collectionPath ?? item.collection_path),
-    collectionRoot: asRawString(item.collectionRoot ?? item.collection_root),
-    sourceType: asRawString(item.sourceType ?? item.source_type),
-    fileType: asRawString(item.fileType ?? item.file_type),
-    projectScope: asRawString(item.projectScope ?? item.project_scope),
-    sandboxPath: asRawString(item.sandboxPath ?? item.sandbox_path),
-    sandboxOrigin: asRawString(item.sandboxOrigin ?? item.sandbox_origin),
-    sandboxSyncedAt: asRawString(item.sandboxSyncedAt ?? item.sandbox_synced_at),
-    sandboxDirty: asBoolean(item.sandboxDirty ?? item.sandbox_dirty),
-    trustState: asRawString(item.trustState ?? item.trust_state),
-    trustScore: asNumber(item.trustScore ?? item.trust_score),
-    freshness: normalizeFreshnessValue(asRawString(item.freshness)),
-    indexState: indexStatus ?? asRawString(item.indexState ?? item.index_state),
-    citationId: asRawString(item.citationId ?? item.citation_id),
-    versionId: asRawString(item.versionId ?? item.version_id),
-    contentHash: asRawString(item.contentHash ?? item.content_hash),
-    previewTier: asPreviewTier(asRawString(item.previewTier ?? item.preview_tier)),
-    previewKind: asRawString(item.previewKind ?? item.preview_kind),
-    rankScore: asNumber(item.rankScore ?? item.rank_score),
-    rankReasons: asRawStringArray(item.rankReasons ?? item.rank_reasons),
-    matchSummary: asRawString(item.matchSummary ?? item.match_summary),
-    canInjectTrainingCard: asBoolean(item.canInjectTrainingCard ?? item.can_inject_training_card),
-    qualityFlags: asRawStringArray(item.qualityFlags ?? item.quality_flags),
+    summary:
+      readStr(item.summary) ??
+      (options?.trimText ? undefined : readStr(item.excerpt)) ??
+      readPair("matchSummary") ??
+      "",
+    source: readStr(item.source) ?? readStr(item.path) ?? (options?.trimText ? undefined : readStr(item.url)),
+    collectionPath: readField("collectionPath"),
+    collectionRoot: readField("collectionRoot"),
+    canonicalSource: readField("canonicalSource"),
+    sourceItems: pickRawStrArr(item, "sourceItems"),
     tags: asRawStringArray(item.tags),
     warnings: asRawStringArray(item.warnings),
-    sourceItems: asRawStringArray(item.sourceItems ?? item.source_items),
-    extractedArtifactPath: asRawString(item.extractedArtifactPath ?? item.extracted_artifact_path),
-    updatedAt: asRawString(item.updatedAt ?? item.updated_at),
+    sourceType: readField("sourceType"),
+    fileType: readField("fileType"),
+    projectScope: readField("projectScope"),
+    trustState,
+    trustScore,
+    freshness,
+    indexState: options?.parseStatusTakesPrecedence
+      ? readField("indexState") ?? indexStatus
+      : indexStatus ?? readField("indexState"),
+    citationId: readField("citationId"),
+    previewTier: asPreviewTier(readField("previewTier")),
+    previewKind: readField("previewKind"),
+    rankScore: pickNum(item, "rankScore"),
+    rankReasons: pickRawStrArr(item, "rankReasons"),
+    matchSummary: readField("matchSummary"),
+    canInjectTrainingCard: pickBool(item, "canInjectTrainingCard"),
+    qualityFlags,
+    sandboxPath: readField("sandboxPath"),
+    sandboxOrigin: readField("sandboxOrigin"),
+    sandboxSyncedAt: readField("sandboxSyncedAt"),
+    sandboxDirty: pickBool(item, "sandboxDirty"),
+    extractedArtifactPath: readField("extractedArtifactPath"),
+    ...(options?.includeCanonicalFields
+      ? canonicalResourceFields(item)
+      : { versionId: readField("versionId"), contentHash: readField("contentHash") }),
+    updatedAt: readField("updatedAt"),
   };
 }
 
@@ -1851,7 +1851,7 @@ export function mapResourceSearchResult(
       ? record.results
       : [];
   const hits = rawHits
-    .map((item, idx) => mapResourceRecord(item, idx, true))
+    .map((item, idx) => mapResourceRecord(item, { index: idx, isSearchHit: true }))
     .filter((item): item is ResourceRecord => Boolean(item));
   const filters: Record<string, string> = {};
   const rawFilters = asRecord(record?.filters);
@@ -1864,12 +1864,80 @@ export function mapResourceSearchResult(
   }
   return {
     ...(requestId ? { requestId } : {}),
-    workspaceId: asRawString(record?.workspace_id ?? record?.workspaceId),
+    workspaceId: pickRawStr(record, "workspaceId"),
     query: asRawString(record?.query) ?? fallbackQuery,
     total: asNumber(record?.total) ?? hits.length,
-    rankingStrategy: asRawString(record?.ranking_strategy ?? record?.rankingStrategy) ?? "lexical_first",
+    rankingStrategy: pickRawStr(record, "rankingStrategy") ?? "lexical_first",
     filters,
     hits,
+  };
+}
+
+export type WorkspaceCoachDefaults = NonNullable<
+  NonNullable<BootstrapData["memory"]["workspace"]>["coachDefaults"]
+>;
+
+export function mapCoachDefaultsRecord(
+  workspaceRecord: Record<string, unknown> | undefined,
+  options?: {
+    fallback?: WorkspaceCoachDefaults;
+    requirePresence?: boolean;
+    fillShippedDefaults?: boolean;
+    overrideCustomSkills?: WorkspaceCoachDefaults["customSkills"];
+  },
+): WorkspaceCoachDefaults | undefined {
+  const coachDefaultsRaw = asRecord(workspaceRecord?.coach_defaults ?? workspaceRecord?.coachDefaults);
+  const togglesRaw = asRecord(
+    coachDefaultsRaw?.workspace_memory_toggles ??
+      coachDefaultsRaw?.workspaceMemoryToggles ??
+      workspaceRecord?.workspace_memory_toggles ??
+      workspaceRecord?.workspaceMemoryToggles,
+  );
+  const readSetting = (camel: string, snake = toSnakeKey(camel)) =>
+    asString(coachDefaultsRaw?.[snake] ?? coachDefaultsRaw?.[camel] ?? workspaceRecord?.[snake] ?? workspaceRecord?.[camel]);
+  const incomingMemoryScope = readSetting("memoryScope");
+  const incomingWorkingSetMode = readSetting("workingSetMode");
+  const incomingReviewCadence = readSetting("reviewCadence");
+  const incomingReviewReminderMode = readSetting("reviewReminderMode");
+  const incomingCustomSkillsRaw =
+    coachDefaultsRaw?.custom_skills ??
+    coachDefaultsRaw?.customSkills ??
+    workspaceRecord?.custom_skills ??
+    workspaceRecord?.customSkills;
+  if (
+    options?.requirePresence &&
+    !coachDefaultsRaw &&
+    !incomingMemoryScope &&
+    !incomingWorkingSetMode &&
+    !incomingReviewCadence &&
+    !incomingReviewReminderMode &&
+    incomingCustomSkillsRaw === undefined
+  ) {
+    return options.fallback;
+  }
+  const fb = options?.fallback;
+  const fill = Boolean(options?.fillShippedDefaults);
+  const normalizedSkills =
+    options?.overrideCustomSkills ??
+    (incomingCustomSkillsRaw !== undefined ? normalizeTrainerCustomSkills(incomingCustomSkillsRaw) : undefined);
+  return {
+    memoryScope: toMemoryScope(incomingMemoryScope) ?? fb?.memoryScope ?? (fill ? "personal" : undefined),
+    workingSetMode: toWorkingSetMode(incomingWorkingSetMode) ?? fb?.workingSetMode ?? (fill ? "balanced" : undefined),
+    reviewCadence: toReviewCadence(incomingReviewCadence) ?? fb?.reviewCadence ?? (fill ? "steady" : undefined),
+    reviewReminderMode:
+      toReviewReminderMode(incomingReviewReminderMode) ?? fb?.reviewReminderMode ?? (fill ? "due" : undefined),
+    workspaceMemoryToggles: togglesRaw
+      ? {
+          decisions: asBoolean(togglesRaw.decisions) ?? fb?.workspaceMemoryToggles?.decisions ?? (fill ? true : undefined),
+          patterns: asBoolean(togglesRaw.patterns) ?? fb?.workspaceMemoryToggles?.patterns ?? (fill ? true : undefined),
+          resources: asBoolean(togglesRaw.resources) ?? fb?.workspaceMemoryToggles?.resources ?? (fill ? true : undefined),
+        }
+      : fb?.workspaceMemoryToggles ?? (fill ? { decisions: true, patterns: true, resources: true } : undefined),
+    ...(normalizedSkills !== undefined
+      ? { customSkills: normalizedSkills }
+      : fb?.customSkills !== undefined
+        ? { customSkills: fb.customSkills }
+        : {}),
   };
 }
 
@@ -1878,84 +1946,23 @@ function mapMemoryWorkspaceRecord(
   humanCentric: ReturnType<typeof extractHumanCentricSnapshotState>,
   options: Pick<MapSidecarSnapshotOptions, "workspaceId" | "workspaceName" | "previewMode">,
 ): NonNullable<BootstrapData["memory"]["workspace"]> {
-  const memoryWorkspaceRaw = asRecord(value);
-  const rawWorkspaceId = asRawString(memoryWorkspaceRaw?.workspace_id ?? memoryWorkspaceRaw?.workspaceId)?.trim();
+  const rec = asRecord(value);
+  const rawWorkspaceId = pickRawStr(rec, "workspaceId")?.trim();
   const scopedWorkspaceId = rawWorkspaceId || options.workspaceId;
   const responseLanguage = toComposerLanguage(
-    humanCentric.globalUserProfile?.responseLanguage ??
-      asString(memoryWorkspaceRaw?.response_language ?? memoryWorkspaceRaw?.responseLanguage),
+    humanCentric.globalUserProfile?.responseLanguage ?? pickStr(rec, "responseLanguage"),
   );
-  const coachDefaultsRaw = asRecord(memoryWorkspaceRaw?.coach_defaults ?? memoryWorkspaceRaw?.coachDefaults);
-  const hasFlatDefaults =
-    !options.previewMode ||
-    Boolean(
-      coachDefaultsRaw ||
-        memoryWorkspaceRaw?.memory_scope ||
-        memoryWorkspaceRaw?.working_set_mode ||
-        memoryWorkspaceRaw?.review_cadence ||
-        memoryWorkspaceRaw?.review_reminder_mode,
-    );
-  const togglesRaw = asRecord(
-    coachDefaultsRaw?.workspace_memory_toggles ??
-      coachDefaultsRaw?.workspaceMemoryToggles ??
-      memoryWorkspaceRaw?.workspace_memory_toggles,
-  );
-  const customSkillsFromWorkspace = normalizeTrainerCustomSkills(
-    coachDefaultsRaw?.custom_skills ?? coachDefaultsRaw?.customSkills,
-  );
-  const mergedCustomSkills = humanCentric.globalUserProfile?.customSkills ?? customSkillsFromWorkspace;
-  const coachDefaults: CoachDefaults | undefined = hasFlatDefaults
-    ? {
-        memoryScope:
-          toMemoryScope(
-            asString(
-              coachDefaultsRaw?.memory_scope ??
-                coachDefaultsRaw?.memoryScope ??
-                memoryWorkspaceRaw?.memory_scope,
-            ),
-          ) ?? "personal",
-        workingSetMode:
-          toWorkingSetMode(
-            asString(
-              coachDefaultsRaw?.working_set_mode ??
-                coachDefaultsRaw?.workingSetMode ??
-                memoryWorkspaceRaw?.working_set_mode,
-            ),
-          ) ?? "balanced",
-        reviewCadence:
-          toReviewCadence(
-            asString(
-              coachDefaultsRaw?.review_cadence ??
-                coachDefaultsRaw?.reviewCadence ??
-                memoryWorkspaceRaw?.review_cadence,
-            ),
-          ) ?? "steady",
-        reviewReminderMode:
-          toReviewReminderMode(
-            asString(
-              coachDefaultsRaw?.review_reminder_mode ??
-                coachDefaultsRaw?.reviewReminderMode ??
-                memoryWorkspaceRaw?.review_reminder_mode,
-            ),
-          ) ?? "due",
-        workspaceMemoryToggles: togglesRaw
-          ? {
-              decisions: asBoolean(togglesRaw.decisions) ?? true,
-              patterns: asBoolean(togglesRaw.patterns) ?? true,
-              resources: asBoolean(togglesRaw.resources) ?? true,
-            }
-          : { decisions: true, patterns: true, resources: true },
-        ...(mergedCustomSkills !== undefined ? { customSkills: mergedCustomSkills } : {}),
-      }
-    : undefined;
-
-  const rawPlanRuntime = memoryWorkspaceRaw?.latest_plan_runtime ?? memoryWorkspaceRaw?.latestPlanRuntime;
+  const coachDefaults = mapCoachDefaultsRecord(rec, {
+    requirePresence: Boolean(options.previewMode),
+    fillShippedDefaults: true,
+    overrideCustomSkills: humanCentric.globalUserProfile?.customSkills,
+  });
+  const rawPlanRuntime = rec?.latest_plan_runtime ?? rec?.latestPlanRuntime;
   const rawProviderCap = normalizeProviderCapabilityRecovery(
-    memoryWorkspaceRaw?.latest_provider_capability ?? memoryWorkspaceRaw?.latestProviderCapability,
+    rec?.latest_provider_capability ?? rec?.latestProviderCapability,
   );
-  const rawStreamingCheckpoint =
-    memoryWorkspaceRaw?.latest_streaming_checkpoint ?? memoryWorkspaceRaw?.latestStreamingCheckpoint;
-  const answerModeRaw = asString(memoryWorkspaceRaw?.answer_mode ?? memoryWorkspaceRaw?.answerMode);
+  const rawStreamingCheckpoint = rec?.latest_streaming_checkpoint ?? rec?.latestStreamingCheckpoint;
+  const answerModeRaw = pickStr(rec, "answerMode");
 
   return {
     workspaceId: scopedWorkspaceId,
@@ -1969,75 +1976,44 @@ function mapMemoryWorkspaceRecord(
           },
         }
       : {}),
-    ...(responseLanguage ? { responseLanguage } : {}),
-    ...(answerModeRaw ? { answerMode: normalizeCoachAnswerMode(answerModeRaw) } : {}),
-    ...(asBoolean(memoryWorkspaceRaw?.follow_current_file) !== undefined
-      ? { followCurrentFile: asBoolean(memoryWorkspaceRaw?.follow_current_file) }
-      : {}),
-    ...(toContextDetail(asString(memoryWorkspaceRaw?.context_detail))
-      ? { contextDetail: toContextDetail(asString(memoryWorkspaceRaw?.context_detail)) }
-      : {}),
-    ...(asBoolean(memoryWorkspaceRaw?.include_current_file) !== undefined
-      ? { includeCurrentFile: asBoolean(memoryWorkspaceRaw?.include_current_file) }
-      : {}),
-    ...(asBoolean(memoryWorkspaceRaw?.include_selection) !== undefined
-      ? { includeSelection: asBoolean(memoryWorkspaceRaw?.include_selection) }
-      : {}),
-    ...(asBoolean(memoryWorkspaceRaw?.include_diagnostics) !== undefined
-      ? { includeDiagnostics: asBoolean(memoryWorkspaceRaw?.include_diagnostics) }
-      : {}),
-    ...(asBoolean(memoryWorkspaceRaw?.include_related_files) !== undefined
-      ? { includeRelatedFiles: asBoolean(memoryWorkspaceRaw?.include_related_files) }
-      : {}),
-    ...(coachDefaults ? { coachDefaults } : {}),
-    ...(asString(memoryWorkspaceRaw?.learner_name ?? memoryWorkspaceRaw?.learnerName)
-      ? { learnerName: asString(memoryWorkspaceRaw?.learner_name ?? memoryWorkspaceRaw?.learnerName) }
-      : {}),
-    ...(humanCentric.projectProfileOverride?.projectContext ||
-    asString(memoryWorkspaceRaw?.project_context ?? memoryWorkspaceRaw?.projectContext)
-      ? {
-          projectContext:
-            humanCentric.projectProfileOverride?.projectContext ??
-            asString(memoryWorkspaceRaw?.project_context ?? memoryWorkspaceRaw?.projectContext),
-        }
-      : {}),
-    ...(asRawString(memoryWorkspaceRaw?.preferred_rhythm ?? memoryWorkspaceRaw?.preferredRhythm)
-      ? { preferredRhythm: asRawString(memoryWorkspaceRaw?.preferred_rhythm ?? memoryWorkspaceRaw?.preferredRhythm) }
-      : {}),
-    ...(asRawString(memoryWorkspaceRaw?.preferred_learning_mode ?? memoryWorkspaceRaw?.preferredLearningMode)
-      ? { preferredLearningMode: asRawString(memoryWorkspaceRaw?.preferred_learning_mode ?? memoryWorkspaceRaw?.preferredLearningMode) }
-      : {}),
-    ...(asRawString(memoryWorkspaceRaw?.onboarding_request ?? memoryWorkspaceRaw?.onboardingRequest)
-      ? { onboardingRequest: asRawString(memoryWorkspaceRaw?.onboarding_request ?? memoryWorkspaceRaw?.onboardingRequest) }
-      : {}),
-    ...(memoryWorkspaceRaw?.latest_transfer_state !== undefined || memoryWorkspaceRaw?.latestTransferState !== undefined
-      ? {
-          latestTransferState: normalizeTransferSkillStateRecord(
-            memoryWorkspaceRaw?.latest_transfer_state ?? memoryWorkspaceRaw?.latestTransferState,
-          ),
-        }
-      : {}),
-    ...(rawPlanRuntime !== undefined
-      ? {
-          latestPlanRuntime: rawWorkspaceId
+    ...definedProps({
+      responseLanguage,
+      answerMode: answerModeRaw ? normalizeCoachAnswerMode(answerModeRaw) : undefined,
+      followCurrentFile: pickBool(rec, "followCurrentFile"),
+      contextDetail: toContextDetail(pickStr(rec, "contextDetail")),
+      includeCurrentFile: pickBool(rec, "includeCurrentFile"),
+      includeSelection: pickBool(rec, "includeSelection"),
+      includeDiagnostics: pickBool(rec, "includeDiagnostics"),
+      includeRelatedFiles: pickBool(rec, "includeRelatedFiles"),
+      coachDefaults,
+      learnerName: pickStr(rec, "learnerName"),
+      projectContext: humanCentric.projectProfileOverride?.projectContext ?? pickStr(rec, "projectContext"),
+      preferredRhythm: pickRawStr(rec, "preferredRhythm") || undefined,
+      preferredLearningMode: pickRawStr(rec, "preferredLearningMode") || undefined,
+      onboardingRequest: pickRawStr(rec, "onboardingRequest") || undefined,
+      latestTransferState:
+        rec?.latest_transfer_state !== undefined || rec?.latestTransferState !== undefined
+          ? normalizeTransferSkillStateRecord(rec?.latest_transfer_state ?? rec?.latestTransferState)
+          : undefined,
+      latestPlanRuntime:
+        rawPlanRuntime !== undefined
+          ? rawWorkspaceId
             ? selectPlanRuntimeForScope(rawPlanRuntime, { workspaceId: rawWorkspaceId })
-            : normalizePlanRuntimeRecovery(rawPlanRuntime),
-        }
-      : {}),
-    ...(rawProviderCap !== undefined
-      ? {
-          latestProviderCapability: rawWorkspaceId
+            : normalizePlanRuntimeRecovery(rawPlanRuntime)
+          : undefined,
+      latestProviderCapability:
+        rawProviderCap !== undefined
+          ? rawWorkspaceId
             ? selectProviderCapabilityForScope(rawProviderCap, { workspaceId: rawWorkspaceId })
-            : rawProviderCap,
-        }
-      : {}),
-    ...(rawStreamingCheckpoint !== undefined
-      ? {
-          latestStreamingCheckpoint: rawWorkspaceId
+            : rawProviderCap
+          : undefined,
+      latestStreamingCheckpoint:
+        rawStreamingCheckpoint !== undefined
+          ? rawWorkspaceId
             ? selectStreamingCheckpointForScope(rawStreamingCheckpoint, { workspaceId: rawWorkspaceId })
-            : recoverStreamingCheckpointAfterRestart(rawStreamingCheckpoint),
-        }
-      : {}),
+            : recoverStreamingCheckpointAfterRestart(rawStreamingCheckpoint)
+          : undefined,
+    }),
   } as NonNullable<BootstrapData["memory"]["workspace"]>;
 }
 
@@ -2443,81 +2419,35 @@ export function mapWorkspaceTrainingState(
   return mapped;
 }
 
-function toTrainingReliabilityPhase(
-  value: string | undefined,
-): NonNullable<WorkspaceTrainingStateView['latestTrainingReliability']>['phase'] {
-  if (
-    value === "intent" ||
-    value === "pending" ||
-    value === "executing" ||
-    value === "succeeded" ||
-    value === "failed" ||
-    value === "acked" ||
-    value === "cancelled"
-  ) {
-    return value;
-  }
-  return undefined;
-}
-
-function toTrainingReliabilityOutcome(
-  value: string | undefined,
-): NonNullable<WorkspaceTrainingStateView['latestTrainingReliability']>['outcome'] {
-  if (
-    value === "success" ||
-    value === "failure" ||
-    value === "cancelled" ||
-    value === "timeout" ||
-    value === ""
-  ) {
-    return value;
-  }
-  return undefined;
-}
+const TRAINING_RELIABILITY_PHASES = [
+  "intent", "pending", "executing", "succeeded", "failed", "acked", "cancelled",
+] as const;
+const TRAINING_RELIABILITY_OUTCOMES = ["success", "failure", "cancelled", "timeout", ""] as const;
 
 function mapTrainingReliability(
   value: unknown,
   fallback: WorkspaceTrainingStateView['latestTrainingReliability'],
 ): WorkspaceTrainingStateView['latestTrainingReliability'] {
-  if (value === undefined || value === null) {
-    return fallback;
-  }
   const record = asRecord(value);
-  if (!record) {
-    return fallback;
-  }
-  const requestId =
-    asRawString(record.request_id) ?? asRawString(record.requestId) ?? fallback?.requestId;
-  if (!requestId) {
-    return fallback;
-  }
+  const requestId = pickRawStr(record, "requestId", fallback?.requestId);
+  if (!record || !requestId) return fallback;
+  const rawError = asRawString(record.error) ?? fallback?.error;
   return {
     requestId,
     ...pickRawStrings(
       record,
       [
-        "idempotencyKey",
-        "commandId",
-        "cardId",
-        "handoffId",
-        "createdAt",
-        "updatedAt",
-        "ackedAt",
-        "timeoutAt",
-        "recoveryAction",
-        "learningPhase",
+        "idempotencyKey", "commandId", "cardId", "handoffId", "createdAt",
+        "updatedAt", "ackedAt", "timeoutAt", "recoveryAction", "learningPhase",
       ] as const,
       fallback,
     ),
-    phase: toTrainingReliabilityPhase(asRawString(record.phase)) ?? fallback?.phase,
+    phase: pickEnum(asRawString(record.phase), TRAINING_RELIABILITY_PHASES, fallback?.phase),
     revision: asNumber(record.revision) ?? fallback?.revision,
     snapshotRevision: pickNum(record, "snapshotRevision", fallback?.snapshotRevision),
     cancelRequested: pickBool(record, "cancelRequested", fallback?.cancelRequested),
-    outcome: toTrainingReliabilityOutcome(asRawString(record.outcome)) ?? fallback?.outcome,
-    error: (() => {
-      const rawError = asRawString(record.error) ?? fallback?.error;
-      return rawError ? sanitizeErrorSurfaceText(rawError) : undefined;
-    })(),
+    outcome: pickEnum(asRawString(record.outcome), TRAINING_RELIABILITY_OUTCOMES, fallback?.outcome),
+    error: rawError ? sanitizeErrorSurfaceText(rawError) : undefined,
     recoverable: asBoolean(record.recoverable) ?? fallback?.recoverable,
   };
 }
@@ -2526,14 +2456,8 @@ function mapTrainingHandoff(
   value: unknown,
   fallback: WorkspaceTrainingStateView['latestTrainingHandoff'],
 ): WorkspaceTrainingStateView['latestTrainingHandoff'] {
-  if (value === undefined || value === null) {
-    return fallback;
-  }
   const record = asRecord(value);
-  if (!record) {
-    return fallback;
-  }
-
+  if (!record) return fallback;
   const incomingHandoffId = pickRawStr(record, "handoffId");
   const incomingCardId = pickRawStr(record, "cardId");
   const incomingCandidateId = pickRawStr(record, "candidateId");
@@ -2544,48 +2468,25 @@ function mapTrainingHandoff(
     ...pickRawStrings(
       record,
       [
-        "handoffId",
-        "candidateId",
-        "targetKind",
-        "targetId",
-        "acceptedInto",
-        "handoffStatus",
-        "handoffSummary",
-        "blockedBy",
-        "cardTitle",
-        "scenarioPack",
-        "successSignal",
-        "returnWith",
-        "nextAfterCompletion",
-        "fallbackAction",
-        "returnSummary",
+        "handoffId", "candidateId", "targetKind", "targetId", "acceptedInto",
+        "handoffStatus", "handoffSummary", "blockedBy", "cardTitle", "scenarioPack",
+        "successSignal", "returnWith", "nextAfterCompletion", "fallbackAction", "returnSummary",
       ] as const,
       fallback,
     ),
-    ...pickRawStringArrays(
-      record,
-      ["learnerDeliverables", "verificationSteps", "sourceChain"] as const,
-      fallback,
-    ),
+    ...pickRawStringArrays(record, ["learnerDeliverables", "verificationSteps", "sourceChain"] as const, fallback),
     cardId: incomingCardId ?? (sameHandoff ? fallback?.cardId : undefined),
     reflection: asRawString(record.reflection) ?? (sameHandoff ? fallback?.reflection : undefined),
     reflectedAt: pickRawStr(record, "reflectedAt", sameHandoff ? fallback?.reflectedAt : undefined),
-    learningPhase:
-      toTrainingLearningPhase(pickRawStr(record, "learningPhase")) ?? fallback?.learningPhase,
-    candidateType:
-      toTrainingConversationCandidateType(pickRawStr(record, "candidateType")) ?? fallback?.candidateType,
+    learningPhase: toTrainingLearningPhase(pickRawStr(record, "learningPhase")) ?? fallback?.learningPhase,
+    candidateType: toTrainingConversationCandidateType(pickRawStr(record, "candidateType")) ?? fallback?.candidateType,
     continueIn: toTrainingContinueIn(pickRawStr(record, "continueIn")) ?? fallback?.continueIn,
     coachOnly: pickBool(record, "coachOnly", fallback?.coachOnly),
     cardType: toTrainingCardType(pickRawStr(record, "cardType")) ?? fallback?.cardType,
     returnMode: toTrainingReturnMode(pickRawStr(record, "returnMode")) ?? fallback?.returnMode,
-    verificationState: pickRawStr(
-      record,
-      "verificationState",
-      sameHandoff ? fallback?.verificationState : undefined,
-    ),
+    verificationState: pickRawStr(record, "verificationState", sameHandoff ? fallback?.verificationState : undefined),
     judgedAt: pickRawStr(record, "judgedAt") ?? pickRawStr(record, "fedBackAt", fallback?.judgedAt),
   };
-
   return hasTrainingHandoffContent(mapped) ? mapped : undefined;
 }
 
@@ -2593,42 +2494,20 @@ function mapTrainingNextHop(
   value: unknown,
   fallback: WorkspaceTrainingStateView['latestTrainingNextHop'],
 ): WorkspaceTrainingStateView['latestTrainingNextHop'] {
-  if (value === undefined || value === null) {
-    return fallback;
-  }
   const record = asRecord(value);
-  if (!record) {
-    return fallback;
-  }
-
+  if (!record) return fallback;
   const mapped: TrainingNextHopStateView = {
     ...pickRawStrings(
       record,
       [
-        "candidateId",
-        "title",
-        "summary",
-        "whyNow",
-        "targetKind",
-        "targetId",
-        "acceptedInto",
-        "statusReason",
-        "blockedBy",
-        "handoffStatus",
-        "handoffSummary",
-        "cardTitle",
-        "scenarioPack",
-        "returnSummary",
-        "judgedAt",
-        "reviewRecoveryMode",
-        "planEvidenceId",
-        "nextAfterCompletion",
+        "candidateId", "title", "summary", "whyNow", "targetKind", "targetId", "acceptedInto",
+        "statusReason", "blockedBy", "handoffStatus", "handoffSummary", "cardTitle", "scenarioPack",
+        "returnSummary", "judgedAt", "reviewRecoveryMode", "planEvidenceId", "nextAfterCompletion",
         "fallbackAction",
       ] as const,
       fallback,
     ),
-    candidateType:
-      toTrainingNextHopCandidateType(pickRawStr(record, "candidateType")) ?? fallback?.candidateType,
+    candidateType: toTrainingNextHopCandidateType(pickRawStr(record, "candidateType")) ?? fallback?.candidateType,
     projectScope: toTrainingProjectScope(pickRawStr(record, "projectScope")) ?? fallback?.projectScope,
     continueIn: toTrainingNextHopContinueIn(pickRawStr(record, "continueIn")) ?? fallback?.continueIn,
     status: toTrainingNextHopStatus(asRawString(record.status)) ?? fallback?.status,
@@ -2637,7 +2516,6 @@ function mapTrainingNextHop(
     returnMode: toTrainingReturnMode(pickRawStr(record, "returnMode")) ?? fallback?.returnMode,
     sourceChain: pickRawStrArr(record, "sourceChain", fallback?.sourceChain),
   };
-
   return hasTrainingNextHopContent(mapped) ? mapped : undefined;
 }
 
@@ -2645,183 +2523,93 @@ function mapTrainingCardCandidates(
   value: unknown,
   fallback: WorkspaceTrainingStateView['trainingCardCandidates'],
 ): WorkspaceTrainingStateView['trainingCardCandidates'] {
-  if (value === undefined || value === null) {
-    return fallback;
-  }
-  if (!Array.isArray(value)) {
-    return fallback;
-  }
-
+  if (!Array.isArray(value)) return fallback;
   return value.reduce<TrainingCardCandidateStateView[]>((items, entry) => {
     const record = asRecord(entry);
-    const cardId = asRawString(record?.card_id) ?? asRawString(record?.cardId) ?? asRawString(record?.id);
+    const cardId = pickRawStr(record, "cardId") ?? asRawString(record?.id);
     const title = asRawString(record?.title);
-    const type = toTrainingCardType(asRawString(record?.card_type) ?? asRawString(record?.cardType) ?? asRawString(record?.type));
-    if (!cardId || !title || !type) {
-      return items;
-    }
-    const reviewState = record?.review_state ?? record?.reviewState;
+    const type = toTrainingCardType(pickRawStr(record, "cardType") ?? asRawString(record?.type));
+    if (!cardId || !title || !type) return items;
+    const reviewState = pickEnum(pickRawStr(record, "reviewState"), ["pending", "deferred", "saved", "rejected"] as const);
     items.push({
       cardId,
       type,
       title,
-      whyNow: asRawString(record?.why_now) ?? asRawString(record?.whyNow) ?? undefined,
-      status: asRawString(record?.status) ?? undefined,
-      reviewState: reviewState === "pending" || reviewState === "deferred" ||
-        reviewState === "saved" || reviewState === "rejected" ? reviewState : undefined,
+      whyNow: pickRawStr(record, "whyNow"),
+      status: asRawString(record?.status),
+      reviewState,
       important: asBoolean(record?.important),
-      cardPriority: asNumber(record?.card_priority ?? record?.cardPriority) ?? undefined,
-      mergedInto: asRawString(record?.merged_into ?? record?.mergedInto) ?? undefined,
-      learningPhase:
-        toTrainingLearningPhase(
-          asRawString(record?.learning_phase) ?? asRawString(record?.learningPhase),
-        ) ?? undefined,
+      cardPriority: pickNum(record, "cardPriority"),
+      mergedInto: pickRawStr(record, "mergedInto"),
+      learningPhase: toTrainingLearningPhase(pickRawStr(record, "learningPhase")),
       ...mapTrainingCardVerificationFields(record),
     });
     return items;
   }, []);
 }
 
+const TRAINING_CARD_VERIFICATION_STRING_KEYS = [
+  "question", "answerMode", "expectedAnswer", "learnerAnswer", "learningSubtype",
+  "knowledgeType", "focusArea", "targetSkill", "scenarioPack", "scenario",
+  "problemStatement", "suggestedWorkspaceAction", "deliverable", "expectedAnswerShape",
+  "validationMethod", "verificationMethod", "successSignal", "returnWith",
+  "nextAfterCompletion", "trainerReviewInput", "stuckRecovery", "reflectionPrompt",
+] as const;
+
+const TRAINING_CARD_VERIFICATION_ARRAY_KEYS = [
+  "apiHints", "constraints", "selfCheck", "filesToTouch", "learnerDeliverables",
+  "verificationSteps", "acceptanceCriteria", "expectedSymbols", "hintLadder", "commonMistakes",
+] as const;
+
 type TrainingCardVerificationFields = Pick<
   TrainingCardCandidateStateView,
-  | 'learningPhase'
-  | 'question'
-  | 'choices'
-  | 'answerMode'
-  | 'expectedAnswer'
-  | 'learnerAnswer'
-  | 'learningFamily'
-  | 'learningSubtype'
-  | 'knowledgeType'
-  | 'focusArea'
-  | 'targetSkill'
-  | 'scenarioPack'
-  | 'scenario'
-  | 'problemStatement'
-  | 'suggestedWorkspaceAction'
-  | 'apiHints'
-  | 'constraints'
-  | 'deliverable'
-  | 'selfCheck'
-  | 'expectedAnswerShape'
-  | 'validationMethod'
-  | 'verificationMethod'
-  | 'filesToTouch'
-  | 'learnerDeliverables'
-  | 'verificationSteps'
-  | 'acceptanceCriteria'
-  | 'successSignal'
-  | 'expectedSymbols'
-  | 'returnWith'
-  | 'nextAfterCompletion'
-  | 'trainerReviewInput'
-  | 'stuckRecovery'
-  | 'reflectionPrompt'
-  | 'hintLadder'
-  | 'commonMistakes'
+  | "learningPhase" | "choices" | "learningFamily"
+  | (typeof TRAINING_CARD_VERIFICATION_STRING_KEYS)[number]
+  | (typeof TRAINING_CARD_VERIFICATION_ARRAY_KEYS)[number]
 >;
 
 function mapTrainingCardVerificationFields(
   record: Record<string, unknown> | undefined,
   fallback?: Partial<TrainingCardVerificationFields>,
 ): Partial<TrainingCardVerificationFields> {
-  if (!record) {
-    return fallback ?? {};
-  }
-  const familyRaw = pickRawStr(record, "learningFamily");
+  if (!record) return fallback ?? {};
   return {
-    ...pickRawStrings(
-      record,
-      [
-        "question",
-        "answerMode",
-        "expectedAnswer",
-        "learnerAnswer",
-        "learningSubtype",
-        "knowledgeType",
-        "focusArea",
-        "targetSkill",
-        "scenarioPack",
-        "scenario",
-        "problemStatement",
-        "suggestedWorkspaceAction",
-        "deliverable",
-        "expectedAnswerShape",
-        "validationMethod",
-        "verificationMethod",
-        "successSignal",
-        "returnWith",
-        "nextAfterCompletion",
-        "trainerReviewInput",
-        "stuckRecovery",
-        "reflectionPrompt",
-      ] as const,
-      fallback,
-    ),
-    ...pickRawStringArrays(
-      record,
-      [
-        "apiHints",
-        "constraints",
-        "selfCheck",
-        "filesToTouch",
-        "learnerDeliverables",
-        "verificationSteps",
-        "acceptanceCriteria",
-        "expectedSymbols",
-        "hintLadder",
-        "commonMistakes",
-      ] as const,
-      fallback,
-    ),
-    learningPhase:
-      toTrainingLearningPhase(pickRawStr(record, "learningPhase")) ?? fallback?.learningPhase,
+    ...pickRawStrings(record, TRAINING_CARD_VERIFICATION_STRING_KEYS, fallback),
+    ...pickRawStringArrays(record, TRAINING_CARD_VERIFICATION_ARRAY_KEYS, fallback),
+    learningPhase: toTrainingLearningPhase(pickRawStr(record, "learningPhase")) ?? fallback?.learningPhase,
     choices: asRawStringArray(record.choices ?? record.options) ?? fallback?.choices,
-    learningFamily:
-      familyRaw === 'code' || familyRaw === 'theory' ? familyRaw : fallback?.learningFamily,
+    learningFamily: pickEnum(pickRawStr(record, "learningFamily"), ["code", "theory"] as const, fallback?.learningFamily),
   };
 }
 
 export function mapTrainerWorkspaceAdmission(
   value: unknown,
   fallback: TrainerWorkspaceAdmission | undefined,
-): TrainerWorkspaceAdmission | undefined {  const record = asRecord(value);
-  if (!record) {
-    return fallback;
-  }
-
-  const status = asRawString(record.status);
-  if (
-    status !== 'root-missing' &&
-    status !== 'project-found' &&
-    status !== 'managed' &&
-    status !== 'browse' &&
-    status !== 'ignored'
-  ) {
-    return fallback;
-  }
-
+): TrainerWorkspaceAdmission | undefined {
+  const record = asRecord(value);
+  const status = pickEnum(asRawString(record?.status), [
+    "root-missing", "project-found", "managed", "browse", "ignored",
+  ] as const);
+  if (!record || !status) return fallback;
+  const reconciliation = asRecord(record.reconciliation);
+  const recState = pickEnum(asRawString(reconciliation?.state), ["waiting", "retry-required"] as const);
   return {
     status,
-    rootPath: asRawString(record.root_path) ?? asRawString(record.rootPath) ?? fallback?.rootPath,
-    projectId: asRawString(record.project_id) ?? asRawString(record.projectId) ?? fallback?.projectId,
-    projectName: asRawString(record.project_name) ?? asRawString(record.projectName) ?? fallback?.projectName,
-    projectPath: asRawString(record.project_path) ?? asRawString(record.projectPath) ?? fallback?.projectPath,
-    updatedAt: asRawString(record.updated_at) ?? asRawString(record.updatedAt) ?? fallback?.updatedAt,
-    reconciliation: (() => {
-      const reconciliation = asRecord(record.reconciliation);
-      const state = asRawString(reconciliation?.state);
-      if (!reconciliation || (state !== 'waiting' && state !== 'retry-required')) return fallback?.reconciliation;
-      return {
-        reason: asRawString(reconciliation.reason) ?? 'Workspace admission needs reconciliation.',
-        jobId: asRawString(reconciliation.job_id) ?? asRawString(reconciliation.jobId),
-        updatedAt: asRawString(reconciliation.updated_at) ?? asRawString(reconciliation.updatedAt) ?? new Date(0).toISOString(),
-        state,
-        availableActions: Array.isArray(reconciliation.available_actions)
-          ? reconciliation.available_actions.filter((action): action is 'continue-waiting' | 'retry' | 'abandon' => action === 'continue-waiting' || action === 'retry' || action === 'abandon')
-          : [],
-      };
-    })(),
+    ...pickRawStrings(record, ["rootPath", "projectId", "projectName", "projectPath", "updatedAt"] as const, fallback),
+    reconciliation: reconciliation && recState
+      ? {
+          reason: asRawString(reconciliation.reason) ?? "Workspace admission needs reconciliation.",
+          jobId: pickRawStr(reconciliation, "jobId"),
+          updatedAt: pickRawStr(reconciliation, "updatedAt") ?? new Date(0).toISOString(),
+          state: recState,
+          availableActions: Array.isArray(reconciliation.available_actions)
+            ? reconciliation.available_actions.filter(
+                (action): action is "continue-waiting" | "retry" | "abandon" =>
+                  action === "continue-waiting" || action === "retry" || action === "abandon",
+              )
+            : [],
+        }
+      : fallback?.reconciliation,
   };
 }
 
@@ -2830,51 +2618,31 @@ export function mapTrainerProjectsList(
   fallback: TrainerProjectsList | undefined,
 ): TrainerProjectsList | undefined {
   const record = asRecord(value);
-  if (!record) {
-    return fallback;
-  }
+  if (!record) return fallback;
   const rawProjects = Array.isArray(record.projects) ? record.projects : [];
   const projects = rawProjects
     .map((entry) => {
       const project = asRecord(entry);
-      if (!project) {
-        return undefined;
-      }
-      const projectPath =
-        asRawString(project.project_path) ?? asRawString(project.projectPath) ?? undefined;
-      if (!projectPath?.trim()) {
-        return undefined;
-      }
-      const adoptionMode =
-        asRawString(project.adoption_mode) ?? asRawString(project.adoptionMode) ?? undefined;
-      const identityStatus =
-        asRawString(project.identity_status) ?? asRawString(project.identityStatus) ?? undefined;
-      const normalizedAdoptionMode: TrainerProjectListEntry['adoptionMode'] =
-        adoptionMode === 'managed' || adoptionMode === 'browse' || adoptionMode === 'ignored'
-          ? adoptionMode
-          : 'managed';
-      const normalizedIdentityStatus: TrainerProjectListEntry['identityStatus'] =
-        identityStatus === 'pending' ||
-        identityStatus === 'verified' ||
-        identityStatus === 'reconcile-required'
-          ? identityStatus
-          : undefined;
+      const projectPath = pickRawStr(project, "projectPath");
+      if (!project || !projectPath?.trim()) return undefined;
       return {
         projectPath,
-        projectName:
-          asRawString(project.project_name) ?? asRawString(project.projectName) ?? projectPath,
-        adoptionMode: normalizedAdoptionMode,
-        identityStatus: normalizedIdentityStatus,
-        isCurrent: asBoolean(project.is_current) ?? asBoolean(project.isCurrent) ?? false,
-        updatedAt: asRawString(project.updated_at) ?? asRawString(project.updatedAt) ?? undefined,
+        projectName: pickRawStr(project, "projectName") ?? projectPath,
+        adoptionMode: (pickEnum(pickRawStr(project, "adoptionMode"), ["managed", "browse", "ignored"] as const) ??
+          "managed") as TrainerProjectListEntry["adoptionMode"],
+        identityStatus: pickEnum(
+          pickRawStr(project, "identityStatus"),
+          ["pending", "verified", "reconcile-required"] as const,
+        ) as TrainerProjectListEntry["identityStatus"],
+        isCurrent: pickBool(project, "isCurrent") ?? false,
+        updatedAt: pickRawStr(project, "updatedAt"),
       };
     })
     .filter((entry): entry is NonNullable<typeof entry> => Boolean(entry));
-  if (projects.length === 0 && !asRawString(record.root_path) && !asRawString(record.rootPath)) {
-    return fallback;
-  }
+  const rootPath = pickRawStr(record, "rootPath");
+  if (projects.length === 0 && !rootPath) return fallback;
   return {
-    rootPath: asRawString(record.root_path) ?? asRawString(record.rootPath) ?? fallback?.rootPath,
+    rootPath: rootPath ?? fallback?.rootPath,
     projects: projects.length > 0 ? projects : fallback?.projects ?? [],
   };
 }
@@ -2883,49 +2651,23 @@ function mapActiveTrainingCardRouting(
   value: unknown,
   fallback: WorkspaceTrainingStateView['activeTrainingCardRouting'],
 ): WorkspaceTrainingStateView['activeTrainingCardRouting'] {
-  if (value === undefined || value === null) {
-    return fallback;
-  }
   const record = asRecord(value);
-  if (!record) {
-    return fallback;
-  }
-
+  if (!record) return fallback;
   const selectedCard = asRecord(record.selected_card ?? record.selectedCard);
   const mapped: ActiveTrainingCardRoutingStateView = {
-    selectedCardId:
-      asRawString(record.selected_card_id) ?? asRawString(record.selectedCardId) ?? fallback?.selectedCardId,
+    ...pickRawStrings(record, ["selectedCardId", "whyThisCard", "nextAfterCompletion", "fallbackAction"] as const, fallback),
     selectedCard: selectedCard
       ? {
-          cardId:
-            asRawString(selectedCard.card_id) ??
-            asRawString(selectedCard.cardId) ??
-            fallback?.selectedCard?.cardId,
+          cardId: pickRawStr(selectedCard, "cardId", fallback?.selectedCard?.cardId),
           title: asRawString(selectedCard.title) ?? fallback?.selectedCard?.title,
-          type:
-            toTrainingCardType(asRawString(selectedCard.type) ?? asRawString(selectedCard.card_type)) ??
-            fallback?.selectedCard?.type,
+          type: toTrainingCardType(asRawString(selectedCard.type) ?? asRawString(selectedCard.card_type)) ?? fallback?.selectedCard?.type,
           ...mapTrainingCardVerificationFields(selectedCard, fallback?.selectedCard),
         }
       : fallback?.selectedCard,
-    whyThisCard:
-      asRawString(record.why_this_card) ?? asRawString(record.whyThisCard) ?? fallback?.whyThisCard,
-    nextAfterCompletion:
-      asRawString(record.next_after_completion) ??
-      asRawString(record.nextAfterCompletion) ??
-      fallback?.nextAfterCompletion,
-    blockedCandidates: mapTrainingBlockedCandidates(
-      record.blocked_candidates ?? record.blockedCandidates,
-      fallback?.blockedCandidates,
-    ),
-    fallbackAction:
-      asRawString(record.fallback_action) ?? asRawString(record.fallbackAction) ?? fallback?.fallbackAction,
-    candidateCount:
-      asNumber(record.candidate_count) ?? asNumber(record.candidateCount) ?? fallback?.candidateCount,
-    eligibleCount:
-      asNumber(record.eligible_count) ?? asNumber(record.eligibleCount) ?? fallback?.eligibleCount,
+    blockedCandidates: mapTrainingBlockedCandidates(record.blocked_candidates ?? record.blockedCandidates, fallback?.blockedCandidates),
+    candidateCount: pickNum(record, "candidateCount", fallback?.candidateCount),
+    eligibleCount: pickNum(record, "eligibleCount", fallback?.eligibleCount),
   };
-
   return hasActiveTrainingCardRoutingContent(mapped) ? mapped : undefined;
 }
 
@@ -2933,27 +2675,14 @@ function mapTrainingBlockedCandidates(
   value: unknown,
   fallback: ActiveTrainingCardRoutingStateView['blockedCandidates'],
 ): ActiveTrainingCardRoutingStateView['blockedCandidates'] {
-  if (value === undefined || value === null) {
-    return fallback;
-  }
-  if (!Array.isArray(value)) {
-    return fallback;
-  }
-
+  if (!Array.isArray(value)) return fallback;
   return value.reduce<TrainingBlockedCardCandidateStateView[]>((items, entry) => {
     const record = asRecord(entry);
-    const cardId = asRawString(record?.card_id) ?? asRawString(record?.cardId);
+    const cardId = pickRawStr(record, "cardId");
     const title = asRawString(record?.title);
     const type = toTrainingCardType(asRawString(record?.type) ?? asRawString(record?.card_type));
-    if (!cardId || !title || !type) {
-      return items;
-    }
-    items.push({
-      cardId,
-      type,
-      title,
-      reasons: asRawStringArray(record?.reasons) ?? [],
-    });
+    if (!cardId || !title || !type) return items;
+    items.push({ cardId, type, title, reasons: asRawStringArray(record?.reasons) ?? [] });
     return items;
   }, []);
 }
@@ -2962,55 +2691,21 @@ function mapTrainingEventLedger(
   value: unknown,
   fallback: WorkspaceTrainingStateView['trainingEventLedger'],
 ): WorkspaceTrainingStateView['trainingEventLedger'] {
-  if (value === undefined || value === null) {
-    return fallback;
-  }
-  if (!Array.isArray(value)) {
-    return fallback;
-  }
-
+  if (!Array.isArray(value)) return fallback;
   return value.reduce<TrainingEventLedgerEntryStateView[]>((items, entry) => {
     const record = asRecord(entry);
-    if (!record) {
-      return items;
-    }
+    if (!record) return items;
     const mapped: TrainingEventLedgerEntryStateView = {
       ...pickRawStrings(record, [
-        "eventId",
-        "eventType",
-        "candidateId",
-        "candidateStatus",
-        "candidateStatusReason",
-        "selectedCardId",
-        "selectedCardTitle",
-        "cardCandidateId",
-        "cardCandidateTitle",
-        "whyThisCard",
-        "successSignal",
-        "returnWith",
-        "nextAfterCompletion",
-        "fallbackAction",
-        "planEvidenceId",
-        "reviewRecoveryMode",
-        "judgedAt",
-        "returnSummary",
-        "candidateTargetKind",
-        "candidateTargetId",
-        "candidateBlockedBy",
-        "candidateAcceptedInto",
-        "candidateWhyNow",
-        "candidateTitle",
-        "statusSummary",
-        "statusDetail",
-        "statusKind",
-        "createdAt",
+        "eventId", "eventType", "candidateId", "candidateStatus", "candidateStatusReason",
+        "selectedCardId", "selectedCardTitle", "cardCandidateId", "cardCandidateTitle",
+        "whyThisCard", "successSignal", "returnWith", "nextAfterCompletion", "fallbackAction",
+        "planEvidenceId", "reviewRecoveryMode", "judgedAt", "returnSummary", "candidateTargetKind",
+        "candidateTargetId", "candidateBlockedBy", "candidateAcceptedInto", "candidateWhyNow",
+        "candidateTitle", "statusSummary", "statusDetail", "statusKind", "createdAt",
       ] as const),
       ...pickRawStringArrays(record, [
-        "learnerDeliverables",
-        "verificationSteps",
-        "expectedSymbols",
-        "filesToTouch",
-        "sourceChain",
+        "learnerDeliverables", "verificationSteps", "expectedSymbols", "filesToTouch", "sourceChain",
       ] as const),
       candidateContinueIn: toTrainingContinueIn(pickRawStr(record, "candidateContinueIn")),
       candidateType: toTrainingConversationCandidateType(pickRawStr(record, "candidateType")),
@@ -3018,15 +2713,9 @@ function mapTrainingEventLedger(
       cardCandidateType: toTrainingCardType(pickRawStr(record, "cardCandidateType")),
       returnMode: toTrainingReturnMode(pickRawStr(record, "returnMode")),
       candidateProjectScope: toTrainingProjectScope(pickRawStr(record, "candidateProjectScope")),
-      blockedCandidates: mapTrainingBlockedCandidates(
-        record.blocked_candidates ?? record.blockedCandidates,
-        undefined,
-      ),
+      blockedCandidates: mapTrainingBlockedCandidates(record.blocked_candidates ?? record.blockedCandidates, undefined),
     };
-
-    if (hasTrainingEventLedgerEntryContent(mapped)) {
-      items.push(mapped);
-    }
+    if (hasTrainingEventLedgerEntryContent(mapped)) items.push(mapped);
     return items;
   }, []);
 }
@@ -3359,23 +3048,9 @@ export function mapCanonicalSidecarSnapshotToBootstrapData(
   };
 
   const planStagesRaw = Array.isArray(plan?.stages) ? plan.stages : [];
-  const mappedStages: PlanStage[] = planStagesRaw.map((stageItem, idx) => {
-    const stage = asRecord(stageItem);
-    const statusRaw = asString(stage?.status);
-    const resourceIds = asStringArray(stage?.resources ?? stage?.resourceIds);
-    return {
-      id: asString(stage?.id) ?? `stage-${idx + 1}`,
-      title: asString(stage?.title) ?? `Stage ${idx + 1}`,
-      objective: asString(stage?.goal ?? stage?.objective) ?? "",
-      status:
-        statusRaw === "active"
-          ? "active"
-          : statusRaw === "completed" || statusRaw === "done"
-            ? "done"
-            : "queued",
-      ...(resourceIds?.length ? { resourceIds } : {}),
-    };
-  });
+  const mappedStages: PlanStage[] = planStagesRaw.map((stageItem, idx) =>
+    mapPlanStage(stageItem, idx, { acceptDoneStatus: true, trimStrings: true }),
+  );
 
   const rawMessages = Array.isArray(record?.messages)
     ? record.messages
@@ -3601,7 +3276,7 @@ export function mapCanonicalSidecarSnapshotToBootstrapData(
     reviewQueueSummary: normalizeText(record?.review_queue_summary) ?? "",
     nextReviewDue: asString(record?.next_review_due),
     streamingState: createEmptyTrainerStreamingState(),
-    resources: rawResources.map((item, idx) => mapResourceRecord(item, idx)!),
+    resources: rawResources.map((item, idx) => mapResourceRecord(item, { index: idx })!),
     conversation: rawMessages.map((item, idx) =>
       mapConversationMessage(item, idx, { previewMode: options.previewMode, normalizeText }),
     ),

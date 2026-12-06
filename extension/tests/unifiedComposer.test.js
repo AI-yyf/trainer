@@ -146,3 +146,41 @@ test('in the library a short term is a search and a short question is a turn', (
     assert.equal(route(text, 'resources').kind, 'resource-turn', text);
   }
 });
+
+test('in the library any natural edit, reformat, or adjustment routes to the tool-enabled resource lane instead of local search or read-only analyze', () => {
+  for (const text of [
+    '把这段重新排版',
+    '改成表格',
+    '加个目录',
+    '换个更通顺的说法',
+    'format this as bullets',
+    'reformat this as a table',
+    '改成对比表格',
+    '改成表格并保存',
+    '不要删掉原公式，只把第三段改成表格',
+    '修改这份笔记',
+    '调整资料内容',
+    '精简第三段',
+    '帮我调整这份资料的结构并补充总结',
+    '整理这些资料',
+    'Edit this note',
+    'Update section 2 and condense the summary',
+  ]) {
+    const routed = route(text, 'resources');
+    assert.equal(routed.kind, 'resource-turn', text);
+    assert.notEqual(routed.mode, 'analyze', text);
+    assert.notEqual(routed.mode, 'download', text);
+  }
+  const coachLibEdit = route('帮我调整资料库里的这份笔记', 'coach');
+  assert.equal(coachLibEdit.kind, 'resource-turn');
+  assert.notEqual(coachLibEdit.mode, 'analyze');
+
+  for (const readonlyText of [
+    '比较这两篇论文的方法区别',
+    '不要修改这份资料，只解释一下。',
+    '不要修改这份资料，只比较两篇论文。',
+    'Do not edit this note, only explain it.',
+  ]) {
+    assert.deepEqual(route(readonlyText, 'resources'), { kind: 'resource-turn', mode: 'analyze' }, readonlyText);
+  }
+});

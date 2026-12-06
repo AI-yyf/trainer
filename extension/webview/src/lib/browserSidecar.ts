@@ -558,10 +558,8 @@ export async function ensureBrowserPreviewSidecar(): Promise<string> {
       const controller = new AbortController();
       const timeoutId = setTimeout(() => controller.abort(), DEV_SIDECAR_HEALTH_TIMEOUT_MS);
       try {
-        const response = await fetch(`http://127.0.0.1:${port}/health`, {
-          method: "GET",
-          signal: controller.signal,
-        });
+        const probeToken = previewSidecarToken();
+        const response = await fetch(`http://127.0.0.1:${port}/health`, { method: "GET", headers: probeToken ? { "x-trainer-token": probeToken } : undefined, signal: controller.signal });
         if (response.ok) {
           resolvedDevSidecarPort = port;
           return `http://127.0.0.1:${port}`;

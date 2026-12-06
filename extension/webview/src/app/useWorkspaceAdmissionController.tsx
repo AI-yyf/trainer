@@ -30,7 +30,7 @@ import type {
   MessageAttachment,
   ProviderConfigView,
 } from "../lib/types";
-import { postMessage } from "../lib/vscode";
+import { isBrowserSidePanelSurface, postMessage } from "../lib/vscode";
 import { requireBrowserPreviewAdapter,type SettingsActionState } from "./appHelpers";
 import { useWorkbenchState } from "./useWorkbenchState";
 
@@ -130,6 +130,23 @@ export function useWorkspaceAdmissionState({
   }, [setActiveView, trainerWorkspaceAdmission?.status]);
 
   const runWorkspaceAdmissionCommand = useCallback((commandId: string, payload?: unknown) => {
+    if (commandId === trainerCommands.adoptWorkspaceProject) {
+      const lang = useWorkbenchState.getState().layout.composerLanguage;
+      const pendingByLocale: Record<ComposerLanguage, string> = {
+        "zh-CN": "正在将当前项目关联到 Trainer…",
+        "en-US": "Connecting the current project to Trainer…",
+        "es-ES": "Conectando el proyecto actual con Trainer…",
+        "fr-FR": "Association du projet actuel à Trainer…",
+        "de-DE": "Aktuelles Projekt wird mit Trainer verbunden…",
+        "ja-JP": "現在のプロジェクトを Trainer に関連付けています…",
+        "ko-KR": "현재 프로젝트를 Trainer에 연결하는 중…",
+        "pt-BR": "Conectando o projeto atual ao Trainer…",
+      };
+      useWorkbenchState.getState().setOperationMessage({
+        tone: "info",
+        message: pendingByLocale[lang] ?? pendingByLocale["en-US"],
+      });
+    }
     postMessage({
       type: "command/execute",
       payload: payload === undefined ? { commandId } : { commandId, payload },
@@ -404,6 +421,15 @@ export function useWorkspaceAdmissionFlow({
       onSaveConnection={saveProviderDraft}
       onStartTrial={startOnboardingTrial}
       onOpenSettings={() => openProviderSetup()}
+      onInstallBrowserCapture={
+        isBrowserSidePanelSurface()
+          ? undefined
+          : () =>
+              postMessage({
+                type: "command/execute",
+                payload: { commandId: trainerCommands.installBrowserCapture },
+              })
+      }
     />
   ) : null;
 

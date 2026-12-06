@@ -9,6 +9,6 @@
     "extension/webview/src/lib/browserPreviewHarness.ts": 6897,
     "extension/webview/src/lib/browserSidecar.ts": 5303,
     "extension/webview/src/lib/chromeSidePanelTransport.ts": 3078,
-    "shared/src/snapshotMapper.ts": 3610
+    "shared/src/snapshotMapper.ts": 3285
   }
 }

@@ -92,8 +92,10 @@ test('a settled practice leaves its progress receipt inside the conversation', a
   // to the learning drawer instead of repeating the whole growth view.
   await expect(receipt.getByRole('button')).toHaveCount(1);
 
-  // No third learning surface appeared anywhere.
-  await expect(page.locator('.app-shell-nav button')).toHaveCount(2);
+  // No third learning surface appeared anywhere; Chat-first + single Resources icon.
+  await expect(page.getByTestId('trainer-view-nav-coach')).toBeVisible();
+  await expect(page.getByTestId('trainer-view-nav-resources')).toBeVisible();
+  await expect(page.locator('.app-shell-nav')).toHaveCount(0);
 });
 
 test('inline practice keeps single-composer sovereignty and collapses cleanly', async ({ page }) => {
@@ -178,5 +180,6 @@ test('a malformed host field does not take the workbench down', async ({ page })
   // The error boundary is not the answer: the conversation still renders.
   await expect(page.getByText('Trainer 暂时无法打开')).toHaveCount(0);
   await expect(page.locator('.trainer-body')).toBeVisible();
-  await expect(page.locator('.app-shell-nav button')).toHaveCount(2);
+  await expect(page.getByTestId('trainer-view-nav-coach')).toBeVisible();
+  await expect(page.getByTestId('trainer-view-nav-resources')).toBeVisible();
 });

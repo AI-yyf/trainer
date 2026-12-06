@@ -31,7 +31,7 @@ interface VsCodeApi {
   postMessage(
     message:
       | WebviewAction
-      | { type: "webview/ready" }
+      | { type: "webview/ready"; payload?: { language?: ComposerLanguage } }
       | { type: "debug/visibleFacts"; payload: DebugVisibleWorkbenchFacts }
       | { type: "debug/error"; payload: { source: string; message: string; stack?: string } },
   ): void;
@@ -621,10 +621,27 @@ export function postMessage(action: WebviewAction): WebviewOperationIdentity | u
   return action.operation;
 }
 
+function detectWebviewPreferredLanguage(): ComposerLanguage | undefined {
+  if (typeof window === "undefined") {
+    return undefined;
+  }
+  const raw = (window.navigator?.language || "").toLowerCase();
+  if (raw.startsWith("zh")) return "zh-CN";
+  if (raw.startsWith("es")) return "es-ES";
+  if (raw.startsWith("fr")) return "fr-FR";
+  if (raw.startsWith("de")) return "de-DE";
+  if (raw.startsWith("ja")) return "ja-JP";
+  if (raw.startsWith("ko")) return "ko-KR";
+  if (raw.startsWith("pt")) return "pt-BR";
+  if (raw.startsWith("en")) return "en-US";
+  return undefined;
+}
+
 export function announceReady(): void {
   const transport = resolveWorkbenchHostTransport();
   if (transport.isNativeHost) {
-    transport.postMessage({ type: "webview/ready" });
+    const language = detectWebviewPreferredLanguage();
+    transport.postMessage(language ? { type: "webview/ready", payload: { language } } : { type: "webview/ready" });
   }
 }
 

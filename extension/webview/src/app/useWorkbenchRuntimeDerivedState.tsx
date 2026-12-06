@@ -293,10 +293,16 @@ export function useWorkbenchRuntimeDerivedState(ctx: WorkbenchCtxAfterE2) {
       liveCoachTaskChrome.nextStep ??
       data.task.nextActionLabel,
   );
-  const resolvedCoachReview =
+  const rawCoachReview =
     liveCoachTurnChrome.reviewQueueSummary ??
     data.coachFocus?.reviewRhythm ??
     data.memory.reviewRhythm;
+  const resolvedCoachReview =
+    rawCoachReview &&
+    isLanguageAlignedUiText(layout.composerLanguage, rawCoachReview) &&
+    !/^Review rhythm:\s*finish one visible move/i.test(rawCoachReview.trim())
+      ? rawCoachReview
+      : undefined;
   const resolvedCoachFocus =
     runtimeCurrentThread?.focusArea ??
     activeThreadFocus ??
@@ -625,8 +631,7 @@ export function useWorkbenchRuntimeDerivedState(ctx: WorkbenchCtxAfterE2) {
       return (
         formattedNextReviewDue ??
         resolvedCoachReview ??
-        data.reviewQueueSummary ??
-        data.memory.reviewRhythm
+        data.reviewQueueSummary
       );
     }
     return [
@@ -635,7 +640,6 @@ export function useWorkbenchRuntimeDerivedState(ctx: WorkbenchCtxAfterE2) {
       primary.focusArea,
     ].filter(Boolean)[0] ?? primary.title;
   }, [
-    data.memory.reviewRhythm,
     data.reviewQueueSummary,
     formattedNextReviewDue,
     planReviewItems,
