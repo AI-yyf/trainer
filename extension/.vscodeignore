@@ -11,6 +11,17 @@ src/**
 webview/node_modules
 webview/node_modules/**
 webview/src/**
+webview/public/**
+webview/.gitignore
+webview/index.html
+webview/sidepanel.html
+webview/vscode-preview.html
+webview/package.json
+webview/package-lock.json
+webview/tsconfig.json
+webview/tsconfig.node.json
+webview/*.tsbuildinfo
+webview/vite.config.*
 # Development-only surfaces of the (shared) webview dist. These are the
 # paths the files really have: the two rules that used to sit here named them
 # one directory too high, so they never matched anything and both files shipped.

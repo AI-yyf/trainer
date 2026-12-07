@@ -1,61 +1,86 @@
 import { useEffect,useMemo,useState } from "react";
-
-
-/**
- * Shiki is imported lazily, and it has to be.
- *
- * A top-level `import { codeToHtml } from "shiki"` pulls *every* bundled
- * grammar into the eager graph — the production build was emitting cpp at
- * 785 kB, emacs-lisp at 790 kB, wasm at 622 kB, and dozens more, none of which
- * a coach reply ever highlights. VS Code loads this webview on every sidebar
- * activation, so all of that was being parsed and held in memory before the
- * first message rendered.
- *
- * `codeToHtml` is only ever called from an async function, so a dynamic import
- * costs nothing in code shape and keeps the grammars out of the initial load.
- */
-type ShikiModule = typeof import("shiki");
-type ShikiHighlighter = Awaited<ReturnType<ShikiModule["createHighlighter"]>>;
-
-let shikiModulePromise: Promise<ShikiModule> | undefined;
-let javaScriptEngine: ReturnType<ShikiModule["createJavaScriptRegexEngine"]> | undefined;
-const highlighterCache = new Map<ThemeName, Promise<ShikiHighlighter>>();
-
-async function loadShikiModule(): Promise<ShikiModule> {
-  shikiModulePromise ??= import("shiki");
-  return shikiModulePromise;
-}
+import type { HighlighterCore, LanguageRegistration, ThemeRegistrationAny } from "shiki/core";
 
 /**
- * The Oniguruma engine needs WebAssembly, which the VS Code webview CSP
- * blocks; the failure was silent, so every block fell back to plain text.
- * Shiki's JavaScript engine is slower but wasm-free and safe here.
+ * Shiki is loaded via `shiki/core` + `shiki/engine/javascript` with a curated
+ * lazy map of common study/coding grammars and the two workbench themes only.
  *
- * `codeToHtml`'s shorthand uses the wasm engine; an explicit highlighter is
- * required to inject the JavaScript engine. Cache one per language/theme.
+ * Importing the full `"shiki"` barrel causes Vite to emit 300+ obscure grammars
+ * (e.g. emacs-lisp 771 KB, wasm 607 KB, cobol, abap) and 60+ unused themes into
+ * both `extension/webview/dist` and `extension/browser-capture/sidepanel`.
+ * Keeping explicit lazy loaders trims >10 MB and ~300 chunk files while still
+ * highlighting every core language without WebAssembly (CSP-safe in VS Code).
  */
-async function getHighlighter(themeName: ThemeName): Promise<ShikiHighlighter> {
-  let pending = highlighterCache.get(themeName);
-  if (!pending) {
-    pending = (async () => {
-      const shiki = await loadShikiModule();
-      javaScriptEngine ??= shiki.createJavaScriptRegexEngine();
-      return shiki.createHighlighter({
-        themes: [themeName],
+type ThemeName = "github-dark-default" | "github-light-default";
+type LangModule = { default: LanguageRegistration | LanguageRegistration[] };
+type ThemeModule = { default: ThemeRegistrationAny };
+
+const SHIKI_THEME_LOADERS: Record<ThemeName, () => Promise<ThemeModule>> = {
+  "github-dark-default": () => import("shiki/themes/github-dark-default.mjs"),
+  "github-light-default": () => import("shiki/themes/github-light-default.mjs"),
+};
+
+const SHIKI_LANG_LOADERS: Record<string, () => Promise<LangModule>> = {
+  bash: () => import("shiki/langs/bash.mjs"),
+  c: () => import("shiki/langs/c.mjs"),
+  cpp: () => import("shiki/langs/cpp.mjs"),
+  csharp: () => import("shiki/langs/csharp.mjs"),
+  css: () => import("shiki/langs/css.mjs"),
+  diff: () => import("shiki/langs/diff.mjs"),
+  docker: () => import("shiki/langs/docker.mjs"),
+  go: () => import("shiki/langs/go.mjs"),
+  html: () => import("shiki/langs/html.mjs"),
+  java: () => import("shiki/langs/java.mjs"),
+  javascript: () => import("shiki/langs/javascript.mjs"),
+  json: () => import("shiki/langs/json.mjs"),
+  jsx: () => import("shiki/langs/jsx.mjs"),
+  kotlin: () => import("shiki/langs/kotlin.mjs"),
+  latex: () => import("shiki/langs/latex.mjs"),
+  markdown: () => import("shiki/langs/markdown.mjs"),
+  python: () => import("shiki/langs/python.mjs"),
+  rust: () => import("shiki/langs/rust.mjs"),
+  sql: () => import("shiki/langs/sql.mjs"),
+  swift: () => import("shiki/langs/swift.mjs"),
+  toml: () => import("shiki/langs/toml.mjs"),
+  tsx: () => import("shiki/langs/tsx.mjs"),
+  typescript: () => import("shiki/langs/typescript.mjs"),
+  xml: () => import("shiki/langs/xml.mjs"),
+  yaml: () => import("shiki/langs/yaml.mjs"),
+};
+
+let coreHighlighterPromise: Promise<HighlighterCore> | undefined;
+const loadedThemes = new Set<ThemeName>();
+const loadedLanguages = new Set<string>();
+
+async function getHighlighter(themeName: ThemeName): Promise<HighlighterCore> {
+  if (!coreHighlighterPromise) {
+    coreHighlighterPromise = (async () => {
+      const [{ createHighlighterCore }, { createJavaScriptRegexEngine }, themeMod] = await Promise.all([
+        import("shiki/core"),
+        import("shiki/engine/javascript"),
+        SHIKI_THEME_LOADERS[themeName](),
+      ]);
+      loadedThemes.add(themeName);
+      return createHighlighterCore({
+        themes: [themeMod.default],
         langs: [],
-        engine: javaScriptEngine,
+        engine: createJavaScriptRegexEngine(),
       });
     })().catch((error) => {
-      // A transient grammar/chunk failure must not stick for the session.
-      highlighterCache.delete(themeName);
+      coreHighlighterPromise = undefined;
+      loadedThemes.clear();
+      loadedLanguages.clear();
       throw error;
     });
-    highlighterCache.set(themeName, pending);
   }
-  return pending;
+  const highlighter = await coreHighlighterPromise;
+  if (!loadedThemes.has(themeName)) {
+    const themeMod = await SHIKI_THEME_LOADERS[themeName]();
+    await highlighter.loadTheme(themeMod.default);
+    loadedThemes.add(themeName);
+  }
+  return highlighter;
 }
-
-type ThemeName = "github-dark-default" | "github-light-default";
 
 const SHIKI_THEME_BY_THEME: Record<string, ThemeName> = {
   dark: "github-dark-default",
@@ -81,25 +106,40 @@ function normalizeLanguage(languageId: string): string {
   if (!normalized) {
     return "text";
   }
-  if (normalized === "js") {
-    return "javascript";
-  }
-  if (normalized === "ts") {
-    return "typescript";
-  }
-  if (normalized === "md") {
-    return "markdown";
-  }
-  if (normalized === "yml") {
-    return "yaml";
-  }
-  if (normalized === "sh" || normalized === "shell") {
-    return "bash";
-  }
-  return normalized;
+  const aliases: Record<string, string> = {
+    js: "javascript",
+    mjs: "javascript",
+    cjs: "javascript",
+    ts: "typescript",
+    mts: "typescript",
+    cts: "typescript",
+    py: "python",
+    rs: "rust",
+    "c++": "cpp",
+    cc: "cpp",
+    cxx: "cpp",
+    hpp: "cpp",
+    h: "c",
+    cs: "csharp",
+    "c#": "csharp",
+    kt: "kotlin",
+    md: "markdown",
+    yml: "yaml",
+    sh: "bash",
+    shell: "bash",
+    zsh: "bash",
+    dockerfile: "docker",
+    tex: "latex",
+    jsonc: "json",
+  };
+  return aliases[normalized] ?? normalized;
 }
 
 async function highlightCode(code: string, languageId: string, themeName: ThemeName): Promise<string> {
+  const loader = SHIKI_LANG_LOADERS[languageId];
+  if (!loader) {
+    throw new Error(`Unsupported Shiki language: ${languageId}`);
+  }
   const key = `${themeName}::${languageId}::${code}`;
   const cached = shikiHtmlCache.get(key);
   if (cached) {
@@ -107,9 +147,13 @@ async function highlightCode(code: string, languageId: string, themeName: ThemeN
   }
 
   const highlighter = await getHighlighter(themeName);
-  await highlighter.loadLanguage(languageId as never);
+  if (!loadedLanguages.has(languageId)) {
+    const langMod = await loader();
+    await highlighter.loadLanguage(langMod.default);
+    loadedLanguages.add(languageId);
+  }
   const html = highlighter.codeToHtml(code, {
-    lang: languageId as never,
+    lang: languageId,
     theme: themeName,
   });
   shikiHtmlCache.set(key, html);

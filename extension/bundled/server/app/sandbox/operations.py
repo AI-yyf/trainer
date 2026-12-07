@@ -494,9 +494,12 @@ def resource_relative_path(resource: ResourceRecord) -> str:
     if resource.kind == "url":
         return f"sources/web/{safe_name(resource.id)}/{safe_name(resource.name or resource.id)}{default_suffix}"
     source_path = local_path(resource.source)
+    bucket = safe_name(resource.id).strip("/") or "resource"
     if source_path is not None:
-        return f"sources/inbox/{safe_name(resource.id)}/{source_path.name or resource.name}"
-    return f"sources/inbox/{safe_name(resource.id)}/{safe_name(resource.name or resource.id)}{default_suffix}"
+        leaf = (source_path.name or resource.name or bucket).lstrip("/")
+        return f"sources/inbox/{bucket}/{leaf}"
+    leaf = safe_name(resource.name or resource.id).lstrip("/") or "resource"
+    return f"sources/inbox/{bucket}/{leaf}{default_suffix}"
 
 
 def resource_operation_path(resource: ResourceRecord, *, root: Path) -> Path | None:

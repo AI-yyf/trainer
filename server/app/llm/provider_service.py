@@ -6,6 +6,7 @@ import logging
 import math
 import re
 import weakref
+from contextlib import aclosing
 from contextvars import ContextVar
 from importlib import import_module
 from typing import Any, cast
@@ -574,7 +575,7 @@ class ProviderService(ProviderReplyStateMixin):
 
         protocol = normalize_provider_protocol(getattr(config, "protocol", None))
         lowered = raw_base_url.lower().rstrip("/")
-        if protocol == "gemini_generate_content" and "googleapis.com" in lowered:
+        if protocol == "gemini_generate_content" and self._gemini_base_url_is_google_native(config):
             return raw_base_url
         if protocol == "anthropic_messages" and "anthropic.com" in lowered:
             return raw_base_url
@@ -590,7 +591,7 @@ class ProviderService(ProviderReplyStateMixin):
             "openai_chat_completions_compatible",
             "openai_responses",
         } or (
-            protocol == "gemini_generate_content" and "googleapis.com" not in lowered
+            protocol == "gemini_generate_content" and not self._gemini_base_url_is_google_native(config)
         ) or (
             protocol == "anthropic_messages" and "anthropic.com" not in lowered
         )
@@ -1045,19 +1046,25 @@ class ProviderService(ProviderReplyStateMixin):
     def _configured_protocol(self, provider: ProviderConfig) -> ProviderProtocol | None:
         return normalize_provider_protocol(getattr(provider, "protocol", None))
 
+    def _has_thinking_headroom(self, provider: ProviderConfig | None = None) -> bool:
+        target = provider or self._config
+        if target is None:
+            return False
+        if bool(getattr(getattr(target, "capabilities", None), "thinking", False)):
+            return True
+        model = str(getattr(target, "model", "") or "").strip().lower()
+        return bool(model and model in self._reasoning_observed_models)
+
     def recommended_generation_max_tokens(
         self,
         default: int,
         *,
         provider: ProviderConfig | None = None,
     ) -> int:
-        """Thinking-enabled models (declared by the user) can spend the whole
-        default budget on hidden reasoning before any visible content appears,
-        so grant them headroom."""
-        target = provider or self._config
-        if target is not None and bool(
-            getattr(getattr(target, "capabilities", None), "thinking", False)
-        ):
+        """Thinking-enabled or runtime-observed reasoning models can spend the
+        whole default budget on hidden reasoning before any visible content
+        appears, so grant them headroom without vendor-name hardcoding."""
+        if self._has_thinking_headroom(provider):
             return max(default, 8192)
         return default
 
@@ -1070,12 +1077,9 @@ class ProviderService(ProviderReplyStateMixin):
         agent_loop_enabled: bool = False,
     ) -> int | None:
         """Grant sufficient output headroom for deep RethinkFun lectures,
-        formal-plan updates, library analysis, and thinking-enabled agentic
-        turns without inflating fast Q&A."""
-        generous_model = (
-            self._config is not None
-            and bool(getattr(getattr(self._config, "capabilities", None), "thinking", False))
-        )
+        formal-plan updates, library analysis, and thinking/observed-reasoning
+        agentic turns without inflating fast Q&A or hardcoding vendor names."""
+        generous_model = self._has_thinking_headroom()
         if (coach_context or {}).get("formal_plan_mutation") is True:
             base = FORMAL_PLAN_OUTPUT_TOKENS
             if generous_model:
@@ -1208,39 +1212,42 @@ class ProviderService(ProviderReplyStateMixin):
         if stream_call is None:
             raise RuntimeError("The configured agent provider does not support streaming.")
         try:
-            async for event in _iterate_provider_stream_with_cancellation(
-                stream_call(prepared_messages, None),
-                cancel_event,
-            ):
-                event_type = str(event.get("type") or "")
-                if event_type in {"delta", "text"}:
-                    chunk = str(event.get("delta") or event.get("chunk") or "")
-                    if chunk:
-                        emitted += chunk
-                        yield chunk
-                    continue
-                if event_type != "final":
-                    continue
-                if event.get("usage"):
-                    self._record_last_reply_usage(event.get("usage"))
-                if event.get("reasoning_text"):
-                    self._record_last_reply_reasoning(
-                        event.get("reasoning_text"),
-                        event.get("reasoning_duration_ms")
-                        if isinstance(event.get("reasoning_duration_ms"), int)
-                        else None,
-                    )
-                final_content = _visible_model_text(event.get("content"))
-                if not final_content:
-                    continue
-                if not emitted:
-                    emitted = final_content
-                    yield final_content
-                elif final_content.startswith(emitted):
-                    suffix = final_content[len(emitted) :]
-                    if suffix:
+            async with aclosing(
+                _iterate_provider_stream_with_cancellation(
+                    stream_call(prepared_messages, None),
+                    cancel_event,
+                )
+            ) as stream_events:
+                async for event in stream_events:
+                    event_type = str(event.get("type") or "")
+                    if event_type in {"delta", "text"}:
+                        chunk = str(event.get("delta") or event.get("chunk") or "")
+                        if chunk:
+                            emitted += chunk
+                            yield chunk
+                        continue
+                    if event_type != "final":
+                        continue
+                    if event.get("usage"):
+                        self._record_last_reply_usage(event.get("usage"))
+                    if event.get("reasoning_text"):
+                        self._record_last_reply_reasoning(
+                            event.get("reasoning_text"),
+                            event.get("reasoning_duration_ms")
+                            if isinstance(event.get("reasoning_duration_ms"), int)
+                            else None,
+                        )
+                    final_content = _visible_model_text(event.get("content"))
+                    if not final_content:
+                        continue
+                    if not emitted:
                         emitted = final_content
-                        yield suffix
+                        yield final_content
+                    elif final_content.startswith(emitted):
+                        suffix = final_content[len(emitted) :]
+                        if suffix:
+                            emitted = final_content
+                            yield suffix
         except ProviderRuntimeResponseError as exc:
             if allow_local_empty_fallback and exc.provider_error_category in {
                 "empty_response",
@@ -1870,10 +1877,13 @@ class ProviderService(ProviderReplyStateMixin):
         self, messages: list[dict[str, str]], model: str | None = None,
         temperature: float = 0.7, max_tokens: int | None = None, cancel_event: asyncio.Event | None = None,
     ):
-        async for chunk in _run_chat_completion_stream_impl(
-            self, messages, model=model, temperature=temperature, max_tokens=max_tokens, cancel_event=cancel_event,
-        ):
-            yield chunk
+        async with aclosing(
+            _run_chat_completion_stream_impl(
+                self, messages, model=model, temperature=temperature, max_tokens=max_tokens, cancel_event=cancel_event,
+            )
+        ) as chunks:
+            async for chunk in chunks:
+                yield chunk
 
     def build_agent_provider(
         self, *, attachments: list[dict[str, Any]] | None = None, protocol: str | None = None,
@@ -1922,11 +1932,14 @@ class ProviderService(ProviderReplyStateMixin):
         coach_context: dict[str, Any] | None = None, attachments: list[dict[str, Any]] | None = None,
         protocol: str | None = None, max_steps: int | None = None, history: list[dict[str, str]] | None = None,
     ):
-        async for event in _run_coaching_reply_agentic_stream_impl(
-            self, profile, message, current_file, response_language, answer_mode,
-            coach_context, attachments, protocol, max_steps, history,
-        ):
-            yield event
+        async with aclosing(
+            _run_coaching_reply_agentic_stream_impl(
+                self, profile, message, current_file, response_language, answer_mode,
+                coach_context, attachments, protocol, max_steps, history,
+            )
+        ) as events:
+            async for event in events:
+                yield event
 
 
 __all__ = [

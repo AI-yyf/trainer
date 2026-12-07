@@ -730,15 +730,15 @@
 }
 
 .resources-knowledge__toolbar {
-  gap: 4px;
+  gap: 4px 6px;
 }
 
 .resources-knowledge__search {
   display: flex;
+  flex: 1 1 116px;
   align-items: center;
   gap: 4px;
-  min-width: 0;
-  width: 100%;
+  min-width: min(116px, 100%);
   min-height: 26px;
   padding-inline: 8px 4px;
   border: 1px solid color-mix(in srgb, var(--line) 46%, transparent);

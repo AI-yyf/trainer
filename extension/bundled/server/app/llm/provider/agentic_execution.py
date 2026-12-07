@@ -482,6 +482,8 @@ async def run_coaching_reply_agentic(
         "coach_context": coach_context, "history": history,
     }
     if not final_text.strip() and result.stop_reason == "empty_response":
+        if getattr(result, "reasoning_text", None) and hasattr(service, "_note_hidden_reasoning"):
+            service._note_hidden_reasoning(getattr(service, "_config", None))
         if not tool_events and (plain := await _try_plain_llm_recovery(service, **plain_kwargs, rejected_stops={"empty_response"})):
             final_text, result.stop_reason, result.summary, result.next_step, result.resume_thread = plain, "completed", None, None, None
         if not final_text.strip():
@@ -893,6 +895,8 @@ async def run_coaching_reply_agentic_stream(
                     and final_content_str.strip() in buffered_text
                 ):
                     event = {**event, "content": buffered_text}
+                if event.get("reasoning_text") and hasattr(service, "_note_hidden_reasoning"):
+                    service._note_hidden_reasoning(getattr(service, "_config", None))
                 event = await service._recover_agentic_stream_final_event(
                     event, profile=resolved_profile, message=message, current_file=current_file,
                     response_language=response_language, answer_mode=answer_mode, coach_context=coach_context,

@@ -1,5 +1,5 @@
 import { useId,useState } from "react";
-import { parseProviderConnectionPaste } from "../../../../../shared/src/providerGateway";
+import { isNewApiConnectionType,parseProviderConnectionPaste } from "../../../../../shared/src/providerGateway";
 import { providerBaseUrlIsLocalService } from "../../../../../shared/src/providerStatus";
 import type { ComposerLanguage } from "../../../../../shared/src/types";
 import { resolveCopy } from "../../lib/i18n/copy";
@@ -62,7 +62,11 @@ export function ProviderQuickSetup({
   const handlePasteOrType = (value: string) => {
     const parsed = parseProviderConnectionPaste(value);
     if (parsed) {
-      onDraftChange({ baseUrl: parsed.baseUrl, apiKey: parsed.apiKey });
+      onDraftChange({
+        ...(isNewApiConnectionType(parsed.connectionType) ? { name: "New API" } : {}),
+        baseUrl: parsed.baseUrl,
+        apiKey: parsed.apiKey,
+      });
       setPasteHint(copy(language, "parsedHint"));
       return;
     }

@@ -647,6 +647,9 @@ def _resolve_agent_loop_enabled(
             and bool(getattr(capabilities, "tools", False))
         )
     )
+    can_attempt_tools = provider_supports_tools or _provider_can_attempt_autonomous_tools(
+        coaching_service
+    )
     formal_plan_turn = bool(
         isinstance(request, TurnRequest)
         and request.intent == "plan"
@@ -656,7 +659,7 @@ def _resolve_agent_loop_enabled(
     if snapshot is None and isinstance(payload, dict):
         snapshot = payload.get("workspace_file_snapshot") or payload.get("workspaceFileSnapshot")
     remote_workspace_turn = isinstance(snapshot, dict) and snapshot.get("is_remote") is True
-    if remote_workspace_turn and provider_supports_tools:
+    if remote_workspace_turn and can_attempt_tools:
         return True
     if formal_plan_turn:
         # A formal plan is a model-authored mutation. Never silently downgrade
@@ -677,8 +680,9 @@ def _resolve_agent_loop_enabled(
             return False
         # Resources/library turns run on the unified executable tool lane so
         # the coach can read, edit, reformat, organize, and index `<LibraryRoot>`
-        # directly instead of talking about it.
-        return provider_supports_tools
+        # directly instead of talking about it — including keyed, known
+        # tool-capable models before an optional Settings -> Test probe.
+        return can_attempt_tools
     # Images use the independently verified vision/image transport gate; file
     # attachments require the executable tools binding for grounded reads.
     if request.attachments:
@@ -692,18 +696,17 @@ def _resolve_agent_loop_enabled(
         # accepted any keyed provider, then failed later inside tool binding.
         return bool(request.use_agent_loop) and provider_supports_tools
     message_text = str(getattr(request, "message", "") or "")
-    if provider_supports_tools and (
-        _message_requests_single_composer_truth_or_note(message_text)
-        or _message_benefits_from_autonomous_tools(message_text)
-    ):
-        return True
-    if not provider_supports_tools and _provider_can_attempt_autonomous_tools(coaching_service):
-        from ..pedagogy.turn_decision import is_exploratory_or_research_query
-
-        if is_exploratory_or_research_query(message_text) or _message_requests_single_composer_truth_or_note(
-            message_text
+    if can_attempt_tools:
+        if (
+            _message_requests_single_composer_truth_or_note(message_text)
+            or _message_benefits_from_autonomous_tools(message_text)
         ):
             return True
+        if not provider_supports_tools:
+            from ..pedagogy.turn_decision import is_exploratory_or_research_query
+
+            if is_exploratory_or_research_query(message_text):
+                return True
     # Plan discussion and Training feedback stay on the model stream unless the
     # host asked for tools. Resources/library work is handled above.
     return False

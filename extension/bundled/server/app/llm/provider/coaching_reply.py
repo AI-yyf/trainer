@@ -5,6 +5,8 @@ from __future__ import annotations
 import asyncio
 import time
 from collections.abc import Callable
+from contextlib import aclosing
+from inspect import isawaitable
 from typing import Any, cast
 
 from ...core.models import ProviderConfig, UserProfile
@@ -442,10 +444,13 @@ async def run_chat_completion_stream(
     model = service._resolve_model(model)
     try:
         if service._plain_completion_uses_agent_binding():
-            async for chunk in service._completion_stream_via_agent_binding(
-                cast(Any, messages), temperature=temperature, max_tokens=max_tokens, cancel_event=cancel_event,
-            ):
-                yield chunk
+            async with aclosing(
+                service._completion_stream_via_agent_binding(
+                    cast(Any, messages), temperature=temperature, max_tokens=max_tokens, cancel_event=cancel_event,
+                )
+            ) as chunks:
+                async for chunk in chunks:
+                    yield chunk
             return
         client = service._get_client()
         stream, _ = await _await_provider_stream_with_cancellation(
@@ -459,17 +464,20 @@ async def run_chat_completion_stream(
         finish_reason: str | None = None
         done = [False]
 
-        async for chunk in _iterate_provider_stream_with_cancellation(
-            stream, cancel_event, finish_seen=lambda d=done: d[0],
-        ):
-            choice = chunk.choices[0] if getattr(chunk, "choices", None) else None
-            if isinstance(cf := getattr(choice, "finish_reason", None), str) and cf.strip():
-                finish_reason, done[0] = cf, True
-            delta = getattr(choice, "delta", None)
-            if delta is not None and getattr(delta, "content", None):
-                if visible := normalize_chunk(reasoning_filter.push(delta.content)):
-                    raw_content += visible
-                    yield visible
+        async with aclosing(
+            _iterate_provider_stream_with_cancellation(
+                stream, cancel_event, finish_seen=lambda d=done: d[0],
+            )
+        ) as stream_chunks:
+            async for chunk in stream_chunks:
+                choice = chunk.choices[0] if getattr(chunk, "choices", None) else None
+                if isinstance(cf := getattr(choice, "finish_reason", None), str) and cf.strip():
+                    finish_reason, done[0] = cf, True
+                delta = getattr(choice, "delta", None)
+                if delta is not None and getattr(delta, "content", None):
+                    if visible := normalize_chunk(reasoning_filter.push(delta.content)):
+                        raw_content += visible
+                        yield visible
         if tail := normalize_chunk(reasoning_filter.flush()):
             raw_content += tail
             yield tail
@@ -577,11 +585,19 @@ def build_agent_provider_for_service(
             binding._max_tokens = call_max  # noqa: SLF001
             try:
                 provider_obj.last_failure = None
-                async for event in original_call_stream(prepared, tools):
-                    if tools and str(event.get("type") or "") in {"delta", "text"}:
-                        yield {**event, "safe_to_stream": True}
-                    else:
-                        yield event
+                inner_stream = original_call_stream(prepared, tools)
+                try:
+                    async for event in inner_stream:
+                        if tools and str(event.get("type") or "") in {"delta", "text"}:
+                            yield {**event, "safe_to_stream": True}
+                        else:
+                            yield event
+                finally:
+                    aclose = getattr(inner_stream, "aclose", None)
+                    if callable(aclose):
+                        outcome = aclose()
+                        if isawaitable(outcome):
+                            await outcome
             except Exception as exc:
                 record_transport_failure(exc)
                 raise
@@ -645,14 +661,17 @@ async def run_coaching_reply_stream(
             messages, model=model, requested_max_tokens=output_budget, prefer_configured_output=True,
         )
         if service._plain_completion_uses_agent_binding():
-            async for chunk in service._completion_stream_via_agent_binding(
-                messages, temperature=0.7, max_tokens=max_tokens,
-                prefer_configured_output=True, allow_local_empty_fallback=True, cancel_event=cancel_event,
-            ):
-                raw_content += chunk
-                if safe_prefix := emitter.push(raw_content):
-                    yielded_visible = True
-                    yield safe_prefix
+            async with aclosing(
+                service._completion_stream_via_agent_binding(
+                    messages, temperature=0.7, max_tokens=max_tokens,
+                    prefer_configured_output=True, allow_local_empty_fallback=True, cancel_event=cancel_event,
+                )
+            ) as chunks:
+                async for chunk in chunks:
+                    raw_content += chunk
+                    if safe_prefix := emitter.push(raw_content):
+                        yielded_visible = True
+                        yield safe_prefix
         else:
             client = service._get_client()
             stream, chosen_model = await _await_provider_stream_with_cancellation(

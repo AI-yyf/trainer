@@ -124,6 +124,15 @@ def _decode_json_array_resilient(raw_text: str) -> tuple[list[Any] | None, bool]
     text = raw_text.strip()
     if not text:
         return [], True
+    # Strip inline reasoning blocks (<think>...</think>) emitted by reasoning-first models
+    # so brackets inside internal reasoning never poison JSON array extraction.
+    text = re.sub(r"<think\b[^>]*>.*?</think>", "", text, flags=re.DOTALL | re.IGNORECASE).strip()
+    if re.match(r"^<think\b", text, flags=re.IGNORECASE):
+        bracket_after_think = text.find("[")
+        if bracket_after_think != -1:
+            text = text[bracket_after_think:].strip()
+    if not text:
+        return [], True
     # Strip optional markdown fenced code block wrapper.
     fence = re.search(r"```(?:json)?\s*(.*?)```", text, re.DOTALL | re.IGNORECASE)
     if fence:
@@ -236,7 +245,19 @@ async def _default_llm_memory_extraction(
     if digest in _RECENT_EXTRACTED_TURN_DIGESTS:
         return None
 
-    provider_svc = getattr(resolved_runtime, "provider_service", None)
+    provider_svc = None
+    ws_provider_resolver = getattr(resolved_runtime, "workspace_provider_service", None)
+    if callable(ws_provider_resolver) and workspace_id:
+        candidate_svc = ws_provider_resolver(workspace_id)
+        candidate_cred = getattr(candidate_svc, "has_usable_credential", None)
+        if candidate_svc is not None and callable(candidate_cred):
+            try:
+                if candidate_cred() is True:
+                    provider_svc = candidate_svc
+            except Exception as exc:
+                logger.debug("Workspace provider credential probe failed in memory extraction hook: %s", exc)
+    if provider_svc is None:
+        provider_svc = getattr(resolved_runtime, "provider_service", None)
     memory_svc = getattr(resolved_runtime, "memory_service", None) or getattr(
         resolved_runtime, "personal_memory_service", None
     )

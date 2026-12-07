@@ -1019,13 +1019,13 @@ def build_turn_dynamic_tail(
         runtime_context_blocks.append(learner_state_block)
 
     # Deterministic turn_decision boundary flags & task gates
-    if ctx.get("closed_book_assessment") is True:
+    if ctx.get("closed_book_assessment") is True and ctx.get("assessment_revealed_answer") is not True:
         runtime_context_blocks.append(
             "## Closed-Book Assessment — withhold spoilers\n"
             "The learner is in an active closed-book recall or self-test turn.\n"
-            "- Do NOT reveal the complete solution, exact answer key, or fixed implementation of the tested target.\n"
+            "- NEVER reveal the complete solution code, fixed implementation, or exact answer key in this turn—even if the learner asks you directly.\n"
             "- Ask focused recall, output-prediction, or reasoning questions and judge their attempt honestly.\n"
-            "- If the learner explicitly asks to see the answer, stop withholding and explain thoroughly."
+            "- If the learner insists on seeing the full answer, invite them to click Reveal Answer (or explicitly exit closed-book mode) first so mastery attribution stays honest."
         )
     elif ctx.get("assessment_revealed_answer") is True:
         runtime_context_blocks.append(

@@ -1353,10 +1353,19 @@ def resolve_coach_turn(domain: DomainState,
             now=intervention_now,
         )
     normalized_active_view = str(getattr(request, "active_view", "") or "").strip().lower()
+    explicit_closed_book = getattr(request, "closed_book_assessment", None)
+    explicit_revealed = getattr(request, "assessment_revealed_answer", None) is True
     active_closed_book = bool(
-        normalized_active_view not in {"resources", "plan"}
-        and isinstance(memory_workspace_payload, dict)
-        and memory_workspace_payload.get("active_closed_book")
+        not explicit_revealed
+        and explicit_closed_book is not False
+        and normalized_active_view not in {"resources", "plan"}
+        and (
+            explicit_closed_book is True
+            or (
+                isinstance(memory_workspace_payload, dict)
+                and memory_workspace_payload.get("active_closed_book")
+            )
+        )
     )
     pedagogy_decision_raw = domain.runtime.pedagogy_service.decide_teaching(
         request=pedagogy_request,
@@ -1380,6 +1389,24 @@ def resolve_coach_turn(domain: DomainState,
         intervention_reason=review_budget.reason,
         active_closed_book=active_closed_book,
     )
+    if explicit_revealed:
+        pedagogy_decision_raw = replace(
+            pedagogy_decision_raw,
+            closed_book_assessment=False,
+            assessment_revealed_answer=True,
+        )
+    elif explicit_closed_book is False:
+        pedagogy_decision_raw = replace(
+            pedagogy_decision_raw,
+            closed_book_assessment=False,
+        )
+    elif explicit_closed_book is True and not getattr(
+        pedagogy_decision_raw, "assessment_revealed_answer", False
+    ):
+        pedagogy_decision_raw = replace(
+            pedagogy_decision_raw,
+            closed_book_assessment=True,
+        )
     if getattr(pedagogy_decision_raw, "turn_may_interrupt", False):
         domain.runtime.memory_service.record_review_offer(
             state.workspace_id,

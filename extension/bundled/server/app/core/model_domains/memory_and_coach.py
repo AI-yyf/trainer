@@ -1177,6 +1177,14 @@ class SessionMessageRequest(BaseModel):
     )
     response_language: str | None = Field(default=None, alias="responseLanguage")
     answer_mode: CoachRequestAnswerMode | None = None
+    closed_book_assessment: bool | None = Field(
+        default=None,
+        alias="closedBookAssessment",
+    )
+    assessment_revealed_answer: bool | None = Field(
+        default=None,
+        alias="assessmentRevealedAnswer",
+    )
     # Goal mode: one small learning goal, learner does the work. The flag only
     # changes the coaching contract; explicit plan/card actions stay separate.
     goal_mode: bool = Field(default=False, alias="goalMode")

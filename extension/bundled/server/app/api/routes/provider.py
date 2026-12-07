@@ -474,7 +474,7 @@ def build_provider_router(runtime: TrainerRuntime) -> APIRouter:
     ) -> str:
         del provider
         text = str(line or "").strip()
-        if not text or not prefers_chinese(response_language) or contains_cjk_text(text):
+        if not text or not prefers_chinese(response_language):
             return text
         for prefix in ("provider", "base URL", "model"):
             if text.startswith(f"{prefix}: "):
@@ -485,6 +485,8 @@ def build_provider_router(runtime: TrainerRuntime) -> APIRouter:
             match = re.fullmatch(pattern, text)
             if match:
                 return str(formatter(match))
+        if contains_cjk_text(text):
+            return text
         return text
 
     def _provider_route_localized_diagnostics(
@@ -520,7 +522,7 @@ def build_provider_router(runtime: TrainerRuntime) -> APIRouter:
                 f"provider 已连通，chat probe 已通过，当前 model「{provider.model}」可以返回可见内容。",
                 response_language,
             )
-        if not prefers_chinese(response_language) or contains_cjk_text(detail):
+        if not prefers_chinese(response_language):
             return detail
 
         success_match = re.fullmatch(
@@ -531,7 +533,20 @@ def build_provider_router(runtime: TrainerRuntime) -> APIRouter:
             model_name = success_match.group(1).strip()
             preview = success_match.group(2).strip()
             return (
-                f"provider 已连通，chat probe 已通过，当前 model「{model_name}」可以返回可见内容。"
+                f"provider 已连通，当前模型「{model_name}」已通过对话连通性检查。"
+                f" 响应预览：{preview}"
+            )
+
+        native_success_match = re.fullmatch(
+            r"Provider reachable\. Native ([a-z_]+) probe succeeded with model (.+?)\. Response:\s*(.+)",
+            detail,
+        )
+        if native_success_match:
+            proto_name = native_success_match.group(1).strip()
+            model_name = native_success_match.group(2).strip()
+            preview = native_success_match.group(3).strip()
+            return (
+                f"provider 已连通，当前模型「{model_name}」已通过原生 {proto_name} 连通性检查。"
                 f" 响应预览：{preview}"
             )
 
@@ -543,14 +558,17 @@ def build_provider_router(runtime: TrainerRuntime) -> APIRouter:
             count = listed_match.group(1)
             resolved_model = (listed_match.group(2) or "").strip()
             suffix = (
-                f" 当前配置的 model 对应到「{resolved_model}」。"
+                f" 当前配置的模型对应到「{resolved_model}」。"
                 if resolved_model
                 else ""
             )
-            return f"provider 已连通，并成功列出了 {count} 个 models。{suffix}".strip()
+            return f"provider 已连通，已获取 {count} 个可用模型。{suffix}".strip()
+
+        if contains_cjk_text(detail):
+            return detail
 
         if detail.startswith("Provider reachable."):
-            return f"provider 已连通，当前 model「{provider.model}」已经通过 live probe。"
+            return f"provider 已连通，当前模型「{provider.model}」已通过连通性检查。"
 
         return detail
 

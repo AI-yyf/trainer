@@ -12,7 +12,7 @@ from __future__ import annotations
 import json
 import logging
 import time
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncGenerator, AsyncIterator, Callable
 from inspect import isawaitable
 from typing import Any
 
@@ -83,7 +83,7 @@ async def _iter_sse_json_events(
     *,
     finish_seen: Callable[[], bool],
     on_done: Callable[[], None] | None = None,
-) -> AsyncIterator[dict[str, Any]]:
+) -> AsyncGenerator[dict[str, Any], None]:
     """Yield decoded JSON objects from an SSE HTTP response stream.
 
     Buffers multi-line ``data:`` frames until the blank-line SSE delimiter while
@@ -271,7 +271,16 @@ def _url_is_anthropic(base_url: str | None) -> bool:
 
 
 def _url_is_google_gemini_native(base_url: str | None) -> bool:
-    return isinstance(base_url, str) and "googleapis.com" in base_url.strip().lower()
+    if not isinstance(base_url, str):
+        return False
+    lowered = base_url.strip().lower().rstrip("/")
+    return (
+        "googleapis.com" in lowered
+        or lowered.endswith("/v1beta")
+        or "/v1beta/" in lowered
+        or ":generatecontent" in lowered
+        or ":streamgeneratecontent" in lowered
+    )
 
 
 def _requested_protocol_is_gemini(raw: str | None) -> bool:

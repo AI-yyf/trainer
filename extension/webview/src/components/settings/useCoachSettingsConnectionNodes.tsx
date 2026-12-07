@@ -218,12 +218,20 @@ export function buildCoachSettingsConnectionNodes(core: CoachSettingsCoreState) 
     connectionSummaryNote,
   } = core;
 
+  const rawProviderLabel = provider.profileLabel?.trim() || provider.name?.trim() || "";
+  const connectionProviderTitle =
+    rawProviderLabel && rawProviderLabel !== "custom-openai-compatible"
+      ? rawProviderLabel
+      : rawProviderLabel === "custom-openai-compatible"
+        ? settingsText(language, "OpenAI 兼容", "OpenAI Compat")
+        : copy.provider;
+
   const connectionSummaryCard = showConnectionSummary ? (
     <div className="settings-connection-summary">
       <div className="settings-connection-summary__main">
         <div className="settings-connection-summary__eyebrow">
           <span className="settings-connection-summary__provider">
-            {provider.profileLabel?.trim() || provider.name?.trim() || copy.provider}
+            {connectionProviderTitle}
           </span>
           <StatusPill tone={resolvedAvailabilityTone}>{connectionSummaryStatusLabel}</StatusPill>
         </div>
@@ -243,7 +251,6 @@ export function buildCoachSettingsConnectionNodes(core: CoachSettingsCoreState) 
               {connectionHost}
             </span>
           ) : null}
-          {connectionHost && connectionSummaryNote ? <span aria-hidden="true">·</span> : null}
           {connectionSummaryNote ? (
             <span className="settings-connection-summary__note-inline">{connectionSummaryNote}</span>
           ) : null}

@@ -123,7 +123,14 @@ def gemini_models_endpoint(provider: ProviderConfig) -> str:
 
 
 def gemini_base_url_is_google_native(provider: ProviderConfig) -> bool:
-    return "googleapis.com" in str(provider.base_url or "").strip().lower()
+    base_url = str(provider.base_url or "").strip().lower().rstrip("/")
+    return (
+        "googleapis.com" in base_url
+        or base_url.endswith("/v1beta")
+        or "/v1beta/" in base_url
+        or ":generatecontent" in base_url
+        or ":streamgeneratecontent" in base_url
+    )
 
 
 def iter_listed_models(response: object) -> list[object]:

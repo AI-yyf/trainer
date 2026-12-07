@@ -10,7 +10,8 @@ canonical agent-loop events.
 from __future__ import annotations
 
 import logging
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncGenerator, Awaitable, Callable
+from contextlib import aclosing
 from typing import Any, cast
 from urllib.parse import quote, urlsplit
 
@@ -300,7 +301,7 @@ class ProviderAgentBinding:
 
     async def _call_stream(
         self, messages: list[dict[str, Any]], tools: list[dict[str, Any]] | None
-    ) -> AsyncIterator[dict[str, Any]]:
+    ) -> AsyncGenerator[dict[str, Any], None]:
         if self._protocol == "anthropic_messages":
             stream = self._anthropic_stream(messages, tools)
         elif self._protocol == "openai_responses":
@@ -309,8 +310,9 @@ class ProviderAgentBinding:
             stream = self._gemini_stream(messages, tools)
         else:
             stream = self._openai_chat_stream(messages, tools)
-        async for event in stream:
-            yield event
+        async with aclosing(stream):
+            async for event in stream:
+                yield event
 
     async def _run_openai_candidates(
         self,
@@ -423,7 +425,7 @@ class ProviderAgentBinding:
 
     async def _openai_responses_stream(
         self, messages: list[dict[str, Any]], tools: list[dict[str, Any]] | None
-    ) -> AsyncIterator[dict[str, Any]]:
+    ) -> AsyncGenerator[dict[str, Any], None]:
         client = self._provider_service._get_client()  # noqa: SLF001
         kwargs = self._responses_request_kwargs(messages, tools)
         model = self._provider_service._resolve_model()  # noqa: SLF001
@@ -605,7 +607,7 @@ class ProviderAgentBinding:
 
     async def _gemini_stream(
         self, messages: list[dict[str, Any]], tools: list[dict[str, Any]] | None
-    ) -> AsyncIterator[dict[str, Any]]:
+    ) -> AsyncGenerator[dict[str, Any], None]:
         api_key, model = self._native_credentials("Gemini GenerateContent", "gemini-2.0-flash")
         payload = self._apply_gemini_request_defaults(
             _format_gemini_payload(
@@ -630,73 +632,76 @@ class ProviderAgentBinding:
                 if response.status_code >= 400:
                     body = await response.aread()
                     raise self._http_failure(status_code=response.status_code, body=body.decode("utf-8", errors="replace"))
-                async for event in _iter_sse_json_events(
-                    response,
-                    finish_seen=lambda d=done: d[0],
-                    on_done=lambda m=saw_done_marker: m.__setitem__(0, True),
-                ):
-                    if event.get("_sse_event") == "error" or event.get("error") is not None:
-                        raise self._sse_error_failure(event, protocol="gemini_generate_content")
-                    if isinstance(event.get("usageMetadata") or event.get("usage_metadata"), dict):
-                        last_usage_event = event
-                    for candidate in event.get("candidates") or []:
-                        if not isinstance(candidate, dict):
-                            continue
-                        cf = candidate.get("finishReason") or candidate.get("finish_reason")
-                        if isinstance(cf, str) and cf.strip():
-                            finish_reason, done[0] = cf.strip(), True
-                        content = candidate.get("content") or {}
-                        parts = content.get("parts") if isinstance(content, dict) else []
-                        for part in parts or []:
-                            if not isinstance(part, dict):
+                async with aclosing(
+                    _iter_sse_json_events(
+                        response,
+                        finish_seen=lambda d=done: d[0],
+                        on_done=lambda m=saw_done_marker: m.__setitem__(0, True),
+                    )
+                ) as sse_events:
+                    async for event in sse_events:
+                        if event.get("_sse_event") == "error" or event.get("error") is not None:
+                            raise self._sse_error_failure(event, protocol="gemini_generate_content")
+                        if isinstance(event.get("usageMetadata") or event.get("usage_metadata"), dict):
+                            last_usage_event = event
+                        for candidate in event.get("candidates") or []:
+                            if not isinstance(candidate, dict):
                                 continue
-                            if part.get("thought") is True:
-                                if not emitted_reasoning:
-                                    emitted_reasoning = True
-                                    if self._emit_activity:
-                                        yield {"type": "provider_activity", "phase": "model_reasoning"}
-                                thought_text = part.get("text")
-                                if isinstance(thought_text, str) and thought_text:
-                                    if r_event := reasoning_tracker.push(thought_text):
-                                        yield r_event
-                                continue
-                            piece = part.get("text")
-                            if isinstance(piece, str) and piece:
-                                filtered_piece = reasoning_filter.push(piece)
-                                if think_piece := reasoning_filter.consume_reasoning():
-                                    if self._emit_activity:
-                                        if not emitted_reasoning:
-                                            emitted_reasoning = True
+                            cf = candidate.get("finishReason") or candidate.get("finish_reason")
+                            if isinstance(cf, str) and cf.strip():
+                                finish_reason, done[0] = cf.strip(), True
+                            content = candidate.get("content") or {}
+                            parts = content.get("parts") if isinstance(content, dict) else []
+                            for part in parts or []:
+                                if not isinstance(part, dict):
+                                    continue
+                                if part.get("thought") is True:
+                                    if not emitted_reasoning:
+                                        emitted_reasoning = True
+                                        if self._emit_activity:
                                             yield {"type": "provider_activity", "phase": "model_reasoning"}
-                                        if r_event := reasoning_tracker.push(think_piece):
+                                    thought_text = part.get("text")
+                                    if isinstance(thought_text, str) and thought_text:
+                                        if r_event := reasoning_tracker.push(thought_text):
                                             yield r_event
-                                if visible_piece := trimmer.push(filtered_piece):
-                                    text_buffer += visible_piece
-                                    yield {"type": "delta", "delta": visible_piece}
-                            fc = part.get("functionCall") or part.get("function_call")
-                            if not isinstance(fc, dict) or not (name := str(fc.get("name") or "")):
-                                continue
-                            call_id = str(fc.get("id") or "")
-                            args = fc.get("args") if fc.get("args") is not None else fc.get("arguments")
-                            sig = part.get("thoughtSignature") or part.get("thought_signature")
-                            resolved_sig = str(sig) if isinstance(sig, str) and sig else None
-                            matched = (
-                                next((e for e in tool_call_entries if call_id and e.get("id") == call_id), None)
-                                if call_id else None
-                            )
-                            if matched is None:
-                                tool_call_entries.append({
-                                    "id": call_id or name, "name": name,
-                                    "arguments": dict(args) if isinstance(args, dict) else (str(args) if args is not None else {}),
-                                })
-                                thought_signatures.append(resolved_sig)
-                                if self._emit_activity:
-                                    yield {"type": "provider_activity", "phase": "tool_drafting", "name": name}
-                            elif isinstance(args, dict):
-                                cur = matched.get("arguments")
-                                matched["arguments"] = self._merge_record(cur, args) if isinstance(cur, dict) else dict(args)
-                            elif args is not None:
-                                matched["arguments"] = str(args)
+                                    continue
+                                piece = part.get("text")
+                                if isinstance(piece, str) and piece:
+                                    filtered_piece = reasoning_filter.push(piece)
+                                    if think_piece := reasoning_filter.consume_reasoning():
+                                        if self._emit_activity:
+                                            if not emitted_reasoning:
+                                                emitted_reasoning = True
+                                                yield {"type": "provider_activity", "phase": "model_reasoning"}
+                                            if r_event := reasoning_tracker.push(think_piece):
+                                                yield r_event
+                                    if visible_piece := trimmer.push(filtered_piece):
+                                        text_buffer += visible_piece
+                                        yield {"type": "delta", "delta": visible_piece}
+                                fc = part.get("functionCall") or part.get("function_call")
+                                if not isinstance(fc, dict) or not (name := str(fc.get("name") or "")):
+                                    continue
+                                call_id = str(fc.get("id") or "")
+                                args = fc.get("args") if fc.get("args") is not None else fc.get("arguments")
+                                sig = part.get("thoughtSignature") or part.get("thought_signature")
+                                resolved_sig = str(sig) if isinstance(sig, str) and sig else None
+                                matched = (
+                                    next((e for e in tool_call_entries if call_id and e.get("id") == call_id), None)
+                                    if call_id else None
+                                )
+                                if matched is None:
+                                    tool_call_entries.append({
+                                        "id": call_id or name, "name": name,
+                                        "arguments": dict(args) if isinstance(args, dict) else (str(args) if args is not None else {}),
+                                    })
+                                    thought_signatures.append(resolved_sig)
+                                    if self._emit_activity:
+                                        yield {"type": "provider_activity", "phase": "tool_drafting", "name": name}
+                                elif isinstance(args, dict):
+                                    cur = matched.get("arguments")
+                                    matched["arguments"] = self._merge_record(cur, args) if isinstance(cur, dict) else dict(args)
+                                elif args is not None:
+                                    matched["arguments"] = str(args)
                 flushed_piece = reasoning_filter.flush()
                 if think_tail := reasoning_filter.consume_reasoning():
                     if self._emit_activity:
@@ -894,7 +899,7 @@ class ProviderAgentBinding:
 
     async def _openai_chat_stream(
         self, messages: list[dict[str, Any]], tools: list[dict[str, Any]] | None
-    ) -> AsyncIterator[dict[str, Any]]:
+    ) -> AsyncGenerator[dict[str, Any], None]:
         client = self._provider_service._get_client()  # noqa: SLF001
         formatted = _format_openai_messages(messages, attachments=self._attachments, vision_enabled=self._vision_enabled)
         kwargs = self._provider_service._apply_request_defaults({  # noqa: SLF001
@@ -1091,7 +1096,7 @@ class ProviderAgentBinding:
 
     async def _anthropic_stream(
         self, messages: list[dict[str, Any]], tools: list[dict[str, Any]] | None
-    ) -> AsyncIterator[dict[str, Any]]:
+    ) -> AsyncGenerator[dict[str, Any], None]:
         api_key, model = self._native_credentials("Anthropic", "claude-3-5-sonnet-latest")
         payload = self._apply_anthropic_request_defaults(
             _format_anthropic_payload(
@@ -1120,89 +1125,93 @@ class ProviderAgentBinding:
                     if _anthropic_response_indicates_protocol_mismatch(response.status_code, body_text):
                         logger.info("anthropic_messages_protocol_mismatch_falling_back", extra={"status_code": response.status_code})
                         if not _url_is_anthropic(self._base_url):
-                            async for event in self._openai_chat_stream(messages, tools):
-                                yield event
+                            async with aclosing(self._openai_chat_stream(messages, tools)) as fallback_stream:
+                                async for event in fallback_stream:
+                                    yield event
                             return
                     raise self._http_failure(status_code=response.status_code, body=body_text)
-                async for event in _iter_sse_json_events(response, finish_seen=lambda d=done: d[0]):
-                    saw_any_event = True
-                    event_type = str(event.get("type") or "")
-                    if (
-                        event_type == "error"
-                        or event.get("_sse_event") == "error"
-                        or event.get("error") is not None
-                    ):
-                        raise self._sse_error_failure(event, protocol="anthropic_messages")
-                    if event_type == "message_start":
-                        msg_obj = event.get("message")
-                        if isinstance(msg_obj, dict) and isinstance(msg_obj.get("usage"), dict):
-                            anthropic_usage_raw.update(msg_obj["usage"])
-                    elif event_type == "content_block_start":
-                        block = event.get("content_block") or {}
-                        block_type, block_index = str(block.get("type") or ""), int(event.get("index") or 0)
-                        if block_type == "thinking":
-                            initial_thinking = str(block.get("thinking") or "")
-                            thinking_block_states[block_index] = {
-                                "type": "thinking",
-                                "thinking": initial_thinking,
-                                **({"signature": str(block["signature"])} if isinstance(block.get("signature"), str) and block["signature"] else {}),
-                            }
-                            if not emitted_reasoning:
-                                emitted_reasoning = True
-                                if self._emit_activity:
-                                    yield {"type": "provider_activity", "phase": "model_reasoning"}
-                            if initial_thinking:
-                                if r_event := reasoning_tracker.push(initial_thinking):
-                                    yield r_event
-                        elif block_type == "redacted_thinking":
-                            thinking_block_states[block_index] = {
-                                "type": "redacted_thinking",
-                                **({"data": str(block["data"])} if isinstance(block.get("data"), str) else {}),
-                            }
-                        elif block_type == "tool_use":
-                            block_name = str(block.get("name") or "")
-                            tool_block_states[block_index] = {"id": str(block.get("id") or ""), "name": block_name, "arguments": ""}
-                            if block_name and self._emit_activity:
-                                yield {"type": "provider_activity", "phase": "tool_drafting", "name": block_name}
-                    elif event_type == "content_block_delta":
-                        delta, block_index = event.get("delta") or {}, int(event.get("index") or 0)
-                        delta_kind = str(delta.get("type") or "")
-                        if delta_kind in {"thinking_delta", "signature_delta"}:
-                            slot = thinking_block_states.setdefault(block_index, {"type": "thinking", "thinking": ""})
-                            fk = "thinking" if delta_kind == "thinking_delta" else "signature"
-                            delta_val = str(delta.get(fk) or "")
-                            slot[fk] = str(slot.get(fk) or "") + delta_val
-                            if delta_kind == "thinking_delta" and delta_val:
+                async with aclosing(
+                    _iter_sse_json_events(response, finish_seen=lambda d=done: d[0])
+                ) as sse_events:
+                    async for event in sse_events:
+                        saw_any_event = True
+                        event_type = str(event.get("type") or "")
+                        if (
+                            event_type == "error"
+                            or event.get("_sse_event") == "error"
+                            or event.get("error") is not None
+                        ):
+                            raise self._sse_error_failure(event, protocol="anthropic_messages")
+                        if event_type == "message_start":
+                            msg_obj = event.get("message")
+                            if isinstance(msg_obj, dict) and isinstance(msg_obj.get("usage"), dict):
+                                anthropic_usage_raw.update(msg_obj["usage"])
+                        elif event_type == "content_block_start":
+                            block = event.get("content_block") or {}
+                            block_type, block_index = str(block.get("type") or ""), int(event.get("index") or 0)
+                            if block_type == "thinking":
+                                initial_thinking = str(block.get("thinking") or "")
+                                thinking_block_states[block_index] = {
+                                    "type": "thinking",
+                                    "thinking": initial_thinking,
+                                    **({"signature": str(block["signature"])} if isinstance(block.get("signature"), str) and block["signature"] else {}),
+                                }
                                 if not emitted_reasoning:
                                     emitted_reasoning = True
                                     if self._emit_activity:
                                         yield {"type": "provider_activity", "phase": "model_reasoning"}
-                                if r_event := reasoning_tracker.push(delta_val):
-                                    yield r_event
-                        elif delta_kind == "text_delta" and (piece := str(delta.get("text") or "")):
-                            filtered_piece = reasoning_filter.push(piece)
-                            if think_piece := reasoning_filter.consume_reasoning():
-                                if self._emit_activity:
+                                if initial_thinking:
+                                    if r_event := reasoning_tracker.push(initial_thinking):
+                                        yield r_event
+                            elif block_type == "redacted_thinking":
+                                thinking_block_states[block_index] = {
+                                    "type": "redacted_thinking",
+                                    **({"data": str(block["data"])} if isinstance(block.get("data"), str) else {}),
+                                }
+                            elif block_type == "tool_use":
+                                block_name = str(block.get("name") or "")
+                                tool_block_states[block_index] = {"id": str(block.get("id") or ""), "name": block_name, "arguments": ""}
+                                if block_name and self._emit_activity:
+                                    yield {"type": "provider_activity", "phase": "tool_drafting", "name": block_name}
+                        elif event_type == "content_block_delta":
+                            delta, block_index = event.get("delta") or {}, int(event.get("index") or 0)
+                            delta_kind = str(delta.get("type") or "")
+                            if delta_kind in {"thinking_delta", "signature_delta"}:
+                                slot = thinking_block_states.setdefault(block_index, {"type": "thinking", "thinking": ""})
+                                fk = "thinking" if delta_kind == "thinking_delta" else "signature"
+                                delta_val = str(delta.get(fk) or "")
+                                slot[fk] = str(slot.get(fk) or "") + delta_val
+                                if delta_kind == "thinking_delta" and delta_val:
                                     if not emitted_reasoning:
                                         emitted_reasoning = True
-                                        yield {"type": "provider_activity", "phase": "model_reasoning"}
-                                    if r_event := reasoning_tracker.push(think_piece):
+                                        if self._emit_activity:
+                                            yield {"type": "provider_activity", "phase": "model_reasoning"}
+                                    if r_event := reasoning_tracker.push(delta_val):
                                         yield r_event
-                            if visible_piece := trimmer.push(filtered_piece):
-                                text_buffer += visible_piece
-                                yield {"type": "delta", "delta": visible_piece}
-                        elif delta_kind == "input_json_delta":
-                            tool_block_states.setdefault(block_index, {"id": "", "name": "", "arguments": ""})["arguments"] += str(delta.get("partial_json") or "")
-                    elif event_type == "message_delta":
-                        delta = event.get("delta") or {}
-                        if isinstance(cs := delta.get("stop_reason"), str) and cs.strip():
-                            stop_reason, done[0] = cs, True
-                        if isinstance(du := event.get("usage"), dict):
-                            anthropic_usage_raw.update(du)
-                    elif event_type == "message_stop":
-                        saw_message_stop = True
-                        done[0] = True
-                        break
+                            elif delta_kind == "text_delta" and (piece := str(delta.get("text") or "")):
+                                filtered_piece = reasoning_filter.push(piece)
+                                if think_piece := reasoning_filter.consume_reasoning():
+                                    if self._emit_activity:
+                                        if not emitted_reasoning:
+                                            emitted_reasoning = True
+                                            yield {"type": "provider_activity", "phase": "model_reasoning"}
+                                        if r_event := reasoning_tracker.push(think_piece):
+                                            yield r_event
+                                if visible_piece := trimmer.push(filtered_piece):
+                                    text_buffer += visible_piece
+                                    yield {"type": "delta", "delta": visible_piece}
+                            elif delta_kind == "input_json_delta":
+                                tool_block_states.setdefault(block_index, {"id": "", "name": "", "arguments": ""})["arguments"] += str(delta.get("partial_json") or "")
+                        elif event_type == "message_delta":
+                            delta = event.get("delta") or {}
+                            if isinstance(cs := delta.get("stop_reason"), str) and cs.strip():
+                                stop_reason, done[0] = cs, True
+                            if isinstance(du := event.get("usage"), dict):
+                                anthropic_usage_raw.update(du)
+                        elif event_type == "message_stop":
+                            saw_message_stop = True
+                            done[0] = True
+                            break
                 flushed_piece = reasoning_filter.flush()
                 if think_tail := reasoning_filter.consume_reasoning():
                     if self._emit_activity:

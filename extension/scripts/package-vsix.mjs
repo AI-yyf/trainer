@@ -89,6 +89,7 @@ export function extractVsixTargetPlatform(manifestXml) {
  * (`lib/browserSidecar`) that the workbench loads.
  */
 export const DEVELOPMENT_ONLY_VSIX_ENTRY_PATTERNS = [
+  /^extension\/webview\/vscode-preview\.html$/,
   /^extension\/webview\/dist\/vscode-preview\.html$/,
   /^extension\/webview\/dist\/browserSidecar-test\.js$/,
   /^extension\/webview\/dist\/assets\/preview-[^/]+\.js$/,

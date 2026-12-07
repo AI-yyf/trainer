@@ -141,3 +141,74 @@ test('BUG-09: useCoachSettingsConnectionNodes suppresses synthetic default learn
   assert.doesNotMatch(src, /language === "en-US" \|\| learnerName\.trim\(\)\.toLowerCase\(\) !== "you"/);
   assert.match(src, /DEFAULT_LEARNER_PLACEHOLDERS/);
 });
+
+test('LIVE-BUG-09: connection summary card hides raw custom-openai-compatible slug and orphan wrapping dot', () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const nodesSrc = fs.readFileSync(
+    path.join(__dirname, '../webview/src/components/settings/useCoachSettingsConnectionNodes.tsx'),
+    'utf8',
+  );
+  assert.match(nodesSrc, /connectionProviderTitle/);
+  assert.doesNotMatch(nodesSrc, /connectionHost && connectionSummaryNote \? <span aria-hidden="true">·<\/span>/);
+  const quickSrc = fs.readFileSync(
+    path.join(__dirname, '../webview/src/components/settings/ProviderQuickSetup.tsx'),
+    'utf8',
+  );
+  assert.match(quickSrc, /isNewApiConnectionType\(parsed\.connectionType\)/);
+});
+
+test('BUNDLE-SLIM: ShikiCodeBlock imports shiki/core with curated langs instead of full shiki barrel', () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const src = fs.readFileSync(
+    path.join(__dirname, '../webview/src/components/coach/parts/ShikiCodeBlock.tsx'),
+    'utf8',
+  );
+  assert.match(src, /import\("shiki\/core"\)/);
+  assert.match(src, /import\("shiki\/engine\/javascript"\)/);
+  assert.doesNotMatch(src, /import\("shiki"\)/);
+});
+
+test('LIVE-BUG-12: Resources toolbar wraps cleanly at narrow sidebar widths so search input stays usable', () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const viewsPanesCss = fs.readFileSync(
+    path.join(__dirname, '../webview/src/styles/sections/views-panes.css'),
+    'utf8',
+  );
+  const workbenchCss = fs.readFileSync(
+    path.join(__dirname, '../webview/src/styles/sections/resources-workbench-w1-collapsesection-collections-row.css'),
+    'utf8',
+  );
+  assert.doesNotMatch(
+    viewsPanesCss,
+    /\.resources-knowledge__toolbar\s*\{[^}]*display:\s*grid/s,
+    'resources toolbar must not lock search and actions into a single non-wrapping grid row',
+  );
+  assert.match(
+    viewsPanesCss,
+    /\.resources-knowledge__toolbar\s*\{[^}]*display:\s*flex;[^}]*flex-wrap:\s*wrap/s,
+  );
+  assert.match(
+    workbenchCss,
+    /\.resources-knowledge__search\s*\{[^}]*flex:\s*1\s+1\s+\d+px;[^}]*min-width:\s*min\(\d+px,\s*100%\)/s,
+  );
+});
+
+test('VSIX-BUG-01: .vscodeignore excludes webview source/preview files outside webview/dist', () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const ignoreTxt = fs.readFileSync(path.join(__dirname, '../.vscodeignore'), 'utf8');
+  for (const rule of [
+    'webview/vscode-preview.html',
+    'webview/package-lock.json',
+    'webview/vite.config.*',
+    'webview/*.tsbuildinfo',
+  ]) {
+    assert.ok(
+      ignoreTxt.split(/\r?\n/).map((l) => l.trim()).includes(rule),
+      `expected extension/.vscodeignore to exclude ${rule}`,
+    );
+  }
+});
