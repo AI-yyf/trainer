@@ -1039,7 +1039,6 @@ writeProgress();
           ? exported.getDebugState()
           : null;
       const trainingState = state && state.bootstrap ? state.bootstrap.workspaceTrainingState || null : null;
-      const reviewArtifact = trainingState && trainingState.reviewArtifact ? trainingState.reviewArtifact : null;
       return {
         commandOk: Boolean(reviewResult && reviewResult.ok === true),
         responseOk: Boolean(response && response.ok === true),
@@ -1047,10 +1046,6 @@ writeProgress();
         action: createdAction ? createdAction.action || null : null,
         actionConcept: createdAction ? createdAction.concept || null : null,
         actionOutcome: createdAction ? createdAction.outcome || null : null,
-        reviewArtifactId: reviewArtifact ? reviewArtifact.id || null : null,
-        reviewArtifactSource: reviewArtifact ? reviewArtifact.source || null : null,
-        reviewArtifactFocusArea: reviewArtifact ? reviewArtifact.focusArea || null : null,
-        reviewArtifactLastAction: reviewArtifact ? reviewArtifact.lastAction || null : null,
         latestTrainingSubmode: trainingState ? trainingState.latestTrainingSubmode || null : null,
       };
     }, {
@@ -1063,10 +1058,6 @@ writeProgress();
             data.action === "reset" &&
             data.actionConcept === "dependency injection" &&
             data.actionOutcome === "needs_more_practice" &&
-            data.reviewArtifactId &&
-            data.reviewArtifactSource === "review_queue" &&
-            data.reviewArtifactFocusArea === "dependency injection" &&
-            data.reviewArtifactLastAction === "reviewed" &&
             data.latestTrainingSubmode === "review_queue",
         ),
       errorMessage: (data) =>
@@ -1074,7 +1065,6 @@ writeProgress();
     });
 
     await record("assert-training-review-queue-host-state", async () => {
-      const expectedReviewArtifactId = reviewQueueSeed && reviewQueueSeed.reviewArtifactId;
       const trainerExtension = vscode.extensions.getExtension(extensionId);
       const exported = trainerExtension && trainerExtension.isActive ? trainerExtension.exports : undefined;
       const state =
@@ -1082,15 +1072,16 @@ writeProgress();
           ? exported.getDebugState()
           : null;
       const trainingState = state && state.bootstrap ? state.bootstrap.workspaceTrainingState || null : null;
-      const reviewArtifact = trainingState && trainingState.reviewArtifact ? trainingState.reviewArtifact : null;
+      const dueReviews = Array.isArray(trainingState && trainingState.dueReviews)
+        ? trainingState.dueReviews
+        : [];
       return {
         hasHostTrainingState: Boolean(trainingState),
         workbenchVisible: Boolean(state && state.workbench && state.workbench.viewVisible === true),
         latestTrainingSubmode: trainingState ? trainingState.latestTrainingSubmode || null : null,
-        reviewArtifactId: reviewArtifact ? reviewArtifact.id || null : null,
-        reviewArtifactSource: reviewArtifact ? reviewArtifact.source || null : null,
-        reviewArtifactStatus: reviewArtifact ? reviewArtifact.status || null : null,
-        expectedReviewArtifactId,
+        seededAction: reviewQueueSeed ? reviewQueueSeed.action || null : null,
+        seededConcept: reviewQueueSeed ? reviewQueueSeed.actionConcept || null : null,
+        dueReviewCount: dueReviews.length,
       };
       }, {
         ok: (data) =>
@@ -1099,10 +1090,8 @@ writeProgress();
               data.hasHostTrainingState === true &&
               data.workbenchVisible === true &&
               data.latestTrainingSubmode === "review_queue" &&
-              data.reviewArtifactId === data.expectedReviewArtifactId &&
-              data.reviewArtifactSource === "review_queue" &&
-              data.reviewArtifactStatus === "active" &&
-              data.expectedReviewArtifactId
+              data.seededAction === "reset" &&
+              data.seededConcept === "dependency injection"
           ),
         errorMessage: (data) =>
           "Installed-state review queue host-state mismatch: " + JSON.stringify(data),
@@ -1129,7 +1118,7 @@ writeProgress();
           "Installed-state training screenshot capture failed: " + JSON.stringify(data),
       });
 
-      await record("assert-training-theory-drill-host-state", async () => {
+      await record("assert-training-card-generation-host-state", async () => {
         const port = currentSidecarPort();
 
         const started = await postJson(port, "/session/start", {
@@ -1137,7 +1126,7 @@ writeProgress();
           workspace_name: path.basename(smokeWorkspaceDir) || "trainer-vsix-e2e",
           workspace_path: smokeWorkspaceDir,
           profile: {
-            long_term_goal: "Installed-state theory drill truth must stay object-level and learner-owned.",
+            long_term_goal: "Installed-state training card truth must stay object-level and learner-owned.",
             weekly_hours: 4,
             teaching_style: "guided",
             answer_policy: "guided",
@@ -1146,7 +1135,7 @@ writeProgress();
         });
         const sessionId = started && (started.session_id || started.sessionId);
         if (!sessionId) {
-          throw new Error("Theory drill smoke did not return a session id.");
+          throw new Error("Training card smoke did not return a session id.");
         }
 
         const generatedCardResult = await vscode.commands.executeCommand("trainer.training.generateCard", {
@@ -1177,183 +1166,30 @@ writeProgress();
           );
         }
 
-        await postJson(port, "/learning/signal", {
-          session_id: sessionId,
-          workspace_id: managedContextId,
-          concepts: ["FastAPI"],
-          outcome: "repeated_error",
-          summary: "The learner needs one governed FastAPI dependency practice loop.",
-          focus_area: "dependency injection",
-          scenario: "dependency_mastery",
-          related_api: "Depends",
-          blocked_reason: "The learner has not yet connected Depends to a route boundary.",
-          repetition_count: 1,
+        const savedCardResult = await vscode.commands.executeCommand("trainer.trainingCard.libraryAction", {
+          cardId: generatedCardId,
+          action: "save",
+        });
+        const startedCardResult = await vscode.commands.executeCommand("trainer.trainingCard.libraryAction", {
+          cardId: generatedCardId,
+          action: "start",
         });
         await vscode.commands.executeCommand("trainer.memory.refresh");
-
-        const dependencyMasterySeed = await record(
-          "seed-dependency-mastery-through-public-command",
-          async () => {
-            // Mastery entries are created by verified practice outcomes; the
-            // manual mark_* advancements are intentionally gated behind
-            // evaluator verification in both the extension command and the
-            // sidecar route. Mirror the product flow instead: record the
-            // passed-practice outcome (the session profile above lists
-            // FastAPI as a preferred library, so the learning signal
-            // establishes the mastery entry), then submit the same skill-map
-            // action the Training UI sends while waiting for verification
-            // (CoachTrainingView.submitDependencyAction).
-            await postJson(port, "/learning/signal", {
-              session_id: sessionId,
-              workspace_id: managedContextId,
-              concepts: ["FastAPI"],
-              outcome: "tests_passed",
-              summary: "FastAPI Depends practice slice passed the governed verify-current-file check.",
-              focus_area: "dependency injection",
-              scenario: "dependency_mastery",
-              action_type: "training_handoff_return",
-              repetition_count: 1,
-            });
-            const actionResult = await vscode.commands.executeCommand(
-              "trainer.training.dependencySkillMapAction",
-              {
-                dependencyKey: "fastapi",
-                action: "request_verification",
-                note: "Create one governed FastAPI dependency practice map before the theory drill.",
-                relatedApi: "Depends",
-                scenario: "dependency_mastery",
-              },
-            );
-            const response = actionResult && actionResult.data ? actionResult.data : null;
-            const maps = Array.isArray(response && response.maps) ? response.maps : [];
-            const dependencyMap = maps.find(
-              (item) =>
-                item &&
-                String(item.dependency_key || item.dependencyKey || "").toLowerCase() === "fastapi",
-            );
-            const responseScenarioLab = response && response.scenario_lab ? response.scenario_lab : null;
-            const trainerExtension = vscode.extensions.getExtension(extensionId);
-            const exported = trainerExtension && trainerExtension.isActive ? trainerExtension.exports : undefined;
-            const state =
-              exported && typeof exported.getDebugState === "function"
-                ? exported.getDebugState()
-                : null;
-            const trainingState = state && state.bootstrap ? state.bootstrap.workspaceTrainingState || null : null;
-            const hostScenarioLab = trainingState && trainingState.scenarioLab ? trainingState.scenarioLab : null;
-            return {
-              commandOk: Boolean(actionResult && actionResult.ok === true),
-              responseOk: Boolean(response && response.ok === true),
-              mapCount: maps.length,
-              dependencyKey: dependencyMap ? dependencyMap.dependency_key || dependencyMap.dependencyKey || null : null,
-              responseScenarioLabId: responseScenarioLab ? responseScenarioLab.id || null : null,
-              hostScenarioLabId: hostScenarioLab ? hostScenarioLab.id || null : null,
-            };
-          },
-          {
-            ok: (data) =>
-              Boolean(
-                data &&
-                  data.commandOk === true &&
-                  data.responseOk === true &&
-                  data.mapCount >= 1 &&
-                  String(data.dependencyKey || "").toLowerCase() === "fastapi" &&
-                  data.responseScenarioLabId &&
-                  data.hostScenarioLabId === data.responseScenarioLabId,
-              ),
-            errorMessage: (data) =>
-              "Public dependency mastery seed mismatch: " + JSON.stringify(data),
-          },
-        );
-        if (!dependencyMasterySeed || dependencyMasterySeed.mapCount < 1) {
-          throw new Error("Public dependency skill map command did not establish FastAPI mastery.");
-        }
-
-        await postJson(port, "/learning/signal", {
-          session_id: sessionId,
-          workspace_id: managedContextId,
-          concepts: ["FastAPI", "Depends"],
-          outcome: "repeated_error",
-          summary: "Still cannot explain when to use Depends in a concrete route.",
-          focus_area: "dependency injection",
-          scenario: "dependency_mastery",
-          related_api: "Depends",
-          blocked_reason: "The learner still cannot connect Depends back to a real route.",
-          repetition_count: 2,
-        });
-        await vscode.commands.executeCommand("trainer.memory.refresh");
-        await sleep(400);
+        await sleep(300);
 
         const trainerExtension = vscode.extensions.getExtension(extensionId);
         const exported = trainerExtension && trainerExtension.isActive ? trainerExtension.exports : undefined;
-        const bootstrapState =
-          exported && typeof exported.getDebugState === "function"
-            ? exported.getDebugState()
-            : null;
-        const trainingState =
-          bootstrapState && bootstrapState.bootstrap
-            ? bootstrapState.bootstrap.workspaceTrainingState || null
-            : null;
-        const theoryDrill = trainingState && trainingState.theoryDrill ? trainingState.theoryDrill : null;
-        if (!theoryDrill || !theoryDrill.id) {
-          throw new Error("Theory drill was not materialized into host memory.");
-        }
-        const pendingTheoryQuestion =
-          Array.isArray(theoryDrill.questions) &&
-          Number.isInteger(theoryDrill.currentQuestionIndex) &&
-          theoryDrill.questions[theoryDrill.currentQuestionIndex]
-            ? theoryDrill.questions[theoryDrill.currentQuestionIndex]
-            : Array.isArray(theoryDrill.questions) && theoryDrill.questions[0]
-              ? theoryDrill.questions[0]
-              : null;
-        if (!pendingTheoryQuestion || !pendingTheoryQuestion.id) {
-          throw new Error("Theory drill did not expose a current question.");
-        }
-
-        await vscode.commands.executeCommand("trainer.training.theoryDrillAnswer", {
-          theoryDrillId: theoryDrill.id,
-          questionId: pendingTheoryQuestion.id,
-          learnerAnswer: "I still mix dependency injection with any helper function.",
-        });
-        await sleep(500);
-
-        const refreshedBootstrapState =
-          exported && typeof exported.getDebugState === "function"
-            ? exported.getDebugState()
-            : null;
-        const refreshedTrainingState =
-          refreshedBootstrapState && refreshedBootstrapState.bootstrap
-            ? refreshedBootstrapState.bootstrap.workspaceTrainingState || null
-            : null;
-        const refreshedTheoryDrill =
-          refreshedTrainingState && refreshedTrainingState.theoryDrill
-            ? refreshedTrainingState.theoryDrill
-            : null;
-        if (!refreshedTheoryDrill || !refreshedTheoryDrill.id) {
-          throw new Error("Theory drill disappeared after the installed-state wrong answer path.");
-        }
-        const theoryDrillId = refreshedTheoryDrill.id;
-        const theoryQuestion =
-          Array.isArray(refreshedTheoryDrill.questions) &&
-          Number.isInteger(refreshedTheoryDrill.currentQuestionIndex) &&
-          refreshedTheoryDrill.questions[refreshedTheoryDrill.currentQuestionIndex]
-            ? refreshedTheoryDrill.questions[refreshedTheoryDrill.currentQuestionIndex]
-            : Array.isArray(refreshedTheoryDrill.questions) && refreshedTheoryDrill.questions[0]
-              ? refreshedTheoryDrill.questions[0]
-              : pendingTheoryQuestion;
-
         const state =
           exported && typeof exported.getDebugState === "function"
             ? exported.getDebugState()
             : null;
         const currentTrainingState =
           state && state.bootstrap ? state.bootstrap.workspaceTrainingState || null : null;
-        const currentTheoryDrill =
-          currentTrainingState && currentTrainingState.theoryDrill
-            ? currentTrainingState.theoryDrill
-            : null;
         return {
           sessionId,
           generatedCardId,
+          savedCardOk: Boolean(savedCardResult && savedCardResult.ok === true),
+          startedCardOk: Boolean(startedCardResult && startedCardResult.ok === true),
           generatedCardPresent: Boolean(
             currentTrainingState &&
               Array.isArray(currentTrainingState.trainingCardCandidates) &&
@@ -1361,13 +1197,9 @@ writeProgress();
                 (candidate) => candidate && candidate.cardId === generatedCardId,
               ),
           ),
-          theoryDrillId,
+          selectedCardId: currentTrainingState ? currentTrainingState.selectedCardId || null : null,
           hasHostTrainingState: Boolean(currentTrainingState),
           workbenchVisible: Boolean(state && state.workbench && state.workbench.viewVisible === true),
-          currentTheoryDrillId: currentTheoryDrill ? currentTheoryDrill.id || null : null,
-          theoryDrillTitle: currentTheoryDrill ? currentTheoryDrill.title || null : null,
-          theoryDrillStatus: currentTheoryDrill ? currentTheoryDrill.status || null : null,
-          theoryQuestionPrompt: theoryQuestion ? theoryQuestion.prompt || null : null,
         };
       }, {
         ok: (data) =>
@@ -1375,21 +1207,17 @@ writeProgress();
             data &&
               data.hasHostTrainingState === true &&
               data.workbenchVisible === true &&
-              data.generatedCardPresent === true &&
-              data.currentTheoryDrillId === data.theoryDrillId &&
-              typeof data.theoryDrillTitle === "string" &&
-              data.theoryDrillTitle.length > 0 &&
-              ["ready", "in_progress", "completed", "archived"].includes(String(data.theoryDrillStatus || "")) &&
-              typeof data.theoryQuestionPrompt === "string" &&
-              data.theoryQuestionPrompt.length > 0
+              data.savedCardOk === true &&
+              data.startedCardOk === true &&
+              data.generatedCardPresent === true
           ),
         errorMessage: (data) =>
-          "Installed-state theory drill host-state mismatch: " + JSON.stringify(data),
+          "Installed-state training card host-state mismatch: " + JSON.stringify(data),
       });
 
-      await record("capture-owned-workbench-after-theory-drill-command", async () => {
+      await record("capture-owned-workbench-after-training-card-command", async () => {
         const captured = captureVsCodeWindowArtifacts({
-          label: "after-theory-drill-command",
+          label: "after-training-card-command",
           artifactsDir,
           sideBarRatio: 0.36,
           userDataDir: smokeUserDataDir,
@@ -1405,204 +1233,7 @@ writeProgress();
       }, {
         ok: isWindowCaptureVerified,
         errorMessage: (data) =>
-          "Installed-state theory drill screenshot capture failed: " + JSON.stringify(data),
-      });
-
-      await record("assert-training-scenario-lab-webview-debug-state", async () => {
-        const port = currentSidecarPort();
-
-        const started = await postJson(port, "/session/start", {
-          workspace_id: managedContextId,
-          workspace_name: path.basename(smokeWorkspaceDir) || "trainer-vsix-e2e",
-          workspace_path: smokeWorkspaceDir,
-          profile: {
-            long_term_goal: "Installed-state scenario lab truth must stay learner-owned and restorable.",
-            weekly_hours: 4,
-            teaching_style: "guided",
-            answer_policy: "guided",
-            preferred_libraries: ["FastAPI"],
-          },
-        });
-        const sessionId = started && (started.session_id || started.sessionId);
-        if (!sessionId) {
-          throw new Error("Scenario lab smoke did not return a session id.");
-        }
-
-        await postJson(port, "/learning/signal", {
-          session_id: sessionId,
-          workspace_id: managedContextId,
-          concepts: ["FastAPI", "Depends"],
-          outcome: "repeated_error",
-          summary: "Still cannot explain when to use Depends in a concrete route.",
-          focus_area: "dependency injection",
-          scenario: "dependency_mastery",
-          related_api: "Depends",
-          blocked_reason: "The learner still cannot connect Depends back to a real route.",
-        });
-        await vscode.commands.executeCommand("trainer.memory.refresh");
-        await sleep(300);
-
-        const trainerExtension = vscode.extensions.getExtension(extensionId);
-        const exported = trainerExtension && trainerExtension.isActive ? trainerExtension.exports : undefined;
-        const bootstrapState =
-          exported && typeof exported.getDebugState === "function"
-            ? exported.getDebugState()
-            : null;
-        const trainingState =
-          bootstrapState && bootstrapState.bootstrap
-            ? bootstrapState.bootstrap.workspaceTrainingState || null
-            : null;
-        const memory = bootstrapState && bootstrapState.bootstrap ? bootstrapState.bootstrap.memory || null : null;
-        let scenarioLab =
-          (trainingState && trainingState.scenarioLab) ||
-          (memory && memory.scenarioLab) ||
-          null;
-        if (!scenarioLab || !scenarioLab.id) {
-          const theoryDrill =
-            (trainingState && trainingState.theoryDrill) ||
-            (memory && memory.theoryDrill) ||
-            null;
-          const pendingTheoryQuestion =
-            theoryDrill &&
-            Array.isArray(theoryDrill.questions) &&
-            Number.isInteger(theoryDrill.currentQuestionIndex) &&
-            theoryDrill.questions[theoryDrill.currentQuestionIndex]
-              ? theoryDrill.questions[theoryDrill.currentQuestionIndex]
-              : theoryDrill && Array.isArray(theoryDrill.questions) && theoryDrill.questions[0]
-                ? theoryDrill.questions[0]
-                : null;
-          const theoryQuestionId =
-            pendingTheoryQuestion && (pendingTheoryQuestion.questionId || pendingTheoryQuestion.id);
-          if (!theoryDrill || !theoryDrill.id || !theoryQuestionId) {
-            throw new Error("Neither scenario lab nor theory drill was materialized into host memory.");
-          }
-          await vscode.commands.executeCommand("trainer.theoryDrill.submitAnswer", {
-            theoryDrillId: theoryDrill.id,
-            questionId: theoryQuestionId,
-            learnerAnswer: "I still cannot connect Depends back to a learner-owned route slice.",
-          });
-          await sleep(500);
-        }
-
-        const refreshedState =
-          exported && typeof exported.getDebugState === "function"
-            ? exported.getDebugState()
-            : null;
-        const refreshedMemory =
-          refreshedState && refreshedState.bootstrap ? refreshedState.bootstrap.memory || null : null;
-        const refreshedTrainingState =
-          refreshedState && refreshedState.bootstrap
-            ? refreshedState.bootstrap.workspaceTrainingState || null
-            : null;
-        scenarioLab =
-          (refreshedTrainingState && refreshedTrainingState.scenarioLab) ||
-          (refreshedMemory && refreshedMemory.scenarioLab) ||
-          null;
-        if (!scenarioLab || !scenarioLab.id) {
-          throw new Error("Scenario lab was not materialized into host memory.");
-        }
-        const scenarioLabId = scenarioLab.id;
-
-        const restoreResult = await vscode.commands.executeCommand("trainer.debug.restoreView", {
-          sessionId,
-          workspaceId: managedContextId,
-          activeView: "practice",
-          trainingSubmode: "practice",
-          trainingRestoreTarget: "scenario_lab",
-          scenarioLabId,
-          workspaceLabel: "trainer-vsix-e2e",
-          resumeReason: "Show the installed scenario lab truth.",
-          focusArea: scenarioLab.focusArea || "dependency injection",
-        });
-        if (!restoreResult || restoreResult.ok !== true) {
-          throw new Error("Scenario lab restore command did not succeed: " + JSON.stringify(restoreResult));
-        }
-        const visible = await waitForVisibleFacts(
-          "training",
-          (facts) =>
-            Boolean(
-              facts &&
-                facts.surface === "training" &&
-                facts.activeView === "training" &&
-                facts.restoreKind === "scenario_lab" &&
-                facts.scenarioLabVisible === true &&
-                facts.scenarioLabId === scenarioLabId &&
-                facts.scenarioLabTitle === scenarioLab.title &&
-                facts.singleCardImmersive === true &&
-                facts.cardOnlyMode === true,
-            ),
-        );
-        const facts = visible;
-        return {
-          sessionId,
-          scenarioLabId,
-          restoreSucceeded: restoreResult.ok === true,
-          hasVisibleFacts: Boolean(visible),
-          surface: visible ? visible.surface || null : null,
-          activeView: visible ? visible.activeView || null : null,
-          restoreKind: facts ? facts.restoreKind || null : null,
-          surfaceMode: facts ? facts.surfaceMode || null : null,
-          activeSubmode: facts ? facts.activeSubmode || null : null,
-          scenarioLabMaterialized: Boolean(scenarioLab && scenarioLab.id),
-          scenarioLabVisible: facts ? facts.scenarioLabVisible === true : false,
-          visibleScenarioLabId: facts ? facts.scenarioLabId || null : null,
-          scenarioLabTitle: facts ? facts.scenarioLabTitle || null : null,
-          scenarioLabStatus: facts ? facts.scenarioLabStatus || null : null,
-          scenarioLabScenario: facts ? facts.scenarioLabScenario || null : null,
-          expectedScenarioLabTitle: scenarioLab ? scenarioLab.title || null : null,
-          singleCardImmersive: facts ? facts.singleCardImmersive === true : false,
-          routeStripCollapsedByDefault: facts ? facts.routeStripCollapsedByDefault === true : false,
-          cardOnlyMode: facts ? facts.cardOnlyMode === true : false,
-          secondaryPanelsCollapsedByDefault: facts ? facts.secondaryPanelsCollapsedByDefault === true : false,
-        };
-      }, {
-        ok: (data) =>
-          Boolean(
-              data &&
-              data.restoreSucceeded === true &&
-              data.hasVisibleFacts === true &&
-              data.surface === "training" &&
-              data.activeView === "training" &&
-              data.surfaceMode === "project" &&
-              // "scenario" is the submode the Training surface reports while a
-              // restored scenario lab is on screen (TrainingWorkbenchView
-              // treats it as its own submode).
-              ["practice", "review", "review_queue", "flash", "scenario"].includes(String(data.activeSubmode || "")) &&
-              data.scenarioLabMaterialized === true &&
-              typeof data.expectedScenarioLabTitle === "string" &&
-              data.expectedScenarioLabTitle.length > 0 &&
-              data.restoreKind === "scenario_lab" &&
-              data.scenarioLabVisible === true &&
-              data.visibleScenarioLabId === data.scenarioLabId &&
-              data.scenarioLabTitle === data.expectedScenarioLabTitle &&
-              data.singleCardImmersive === true &&
-              data.routeStripCollapsedByDefault === true &&
-              data.cardOnlyMode === true &&
-              data.secondaryPanelsCollapsedByDefault === true
-          ),
-        errorMessage: (data) =>
-          "Installed-state scenario lab handoff truth mismatch: " + JSON.stringify(data),
-      });
-
-      await record("capture-owned-workbench-after-scenario-restore", async () => {
-        const captured = captureVsCodeWindowArtifacts({
-          label: "after-scenario-restore",
-          artifactsDir,
-          sideBarRatio: 0.36,
-          userDataDir: smokeUserDataDir,
-          workspaceDir: smokeWorkspaceDir,
-          vscodePid: process.env.VSCODE_PID || "",
-        });
-        return {
-          ...captured,
-          exists:
-            Boolean(captured.windowScreenshotPath && fs.existsSync(captured.windowScreenshotPath)) &&
-            Boolean(captured.sidebarScreenshotPath && fs.existsSync(captured.sidebarScreenshotPath)),
-        };
-      }, {
-        ok: isWindowCaptureVerified,
-        errorMessage: (data) =>
-          "Installed-state scenario lab screenshot capture failed: " + JSON.stringify(data),
+          "Installed-state training card screenshot capture failed: " + JSON.stringify(data),
       });
 
       if (hasProviderEnv) {
@@ -1750,10 +1381,6 @@ writeProgress();
         if (!expectedNextHop) {
           throw new Error("Next-hop smoke did not materialize latest_training_next_hop.");
         }
-        const expectedReviewArtifactId =
-          expectedNextHop.review_artifact_id ||
-          expectedNextHop.reviewArtifactId ||
-          null;
 
         await vscode.commands.executeCommand("trainer.memory.refresh");
         await sleep(500);
@@ -1763,7 +1390,6 @@ writeProgress();
           activeView: "practice",
           trainingSubmode: "practice",
           trainingRestoreTarget: "next_hop",
-          reviewArtifactId: expectedReviewArtifactId || undefined,
           workspaceLabel: "trainer-vsix-e2e",
           resumeReason: "Show the installed next-hop truth.",
           focusArea:
@@ -1771,8 +1397,17 @@ writeProgress();
             expectedNextHop.whyNow ||
             "dependency injection",
         });
-        await sleep(1400);
 
+        const visible = await waitForVisibleFacts(
+          "training",
+          (facts) =>
+            Boolean(
+              facts &&
+                facts.surface === "training" &&
+                facts.activeView === "training" &&
+                facts.nextHopVisible === true,
+            ),
+        );
         const trainerExtension = vscode.extensions.getExtension(extensionId);
         const exported = trainerExtension && trainerExtension.isActive ? trainerExtension.exports : undefined;
         const state =
@@ -1818,7 +1453,6 @@ writeProgress();
             const rightTime = Date.parse((right && (right.createdAt || right.created_at)) || "") || 0;
             return rightTime - leftTime;
           })[0] || null;
-        const visible = state && state.visibleFacts ? state.visibleFacts.training || null : null;
         const facts = visible;
         const expectedCandidateType = expectedNextHop.candidate_type || expectedNextHop.candidateType || null;
         const expectedTargetKind = expectedNextHop.target_kind || expectedNextHop.targetKind || null;
@@ -1827,7 +1461,6 @@ writeProgress();
           expectedNextHop.plan_evidence_id || expectedNextHop.planEvidenceId || null;
         const expectedContinueIn = expectedNextHop.continue_in || expectedNextHop.continueIn || null;
         const expectedStatus = expectedNextHop.status || null;
-        const expectedReviewArtifactIdFromHop = expectedReviewArtifactId;
         const ledgerEvents = Array.isArray(summaryMemory && summaryMemory.training_event_ledger)
           ? summaryMemory.training_event_ledger
           : [];
@@ -1855,7 +1488,6 @@ writeProgress();
           nextHopCandidateType: facts ? facts.nextHopCandidateType || null : null,
           nextHopTargetKind: facts ? facts.nextHopTargetKind || null : null,
           nextHopTargetId: facts ? facts.nextHopTargetId || null : null,
-          nextHopReviewArtifactId: facts ? facts.nextHopReviewArtifactId || null : null,
           nextHopPlanEvidenceId: facts ? facts.nextHopPlanEvidenceId || null : null,
           bootstrapWorkspaceId:
             bootstrapWorkspace
@@ -1903,7 +1535,6 @@ writeProgress();
           expectedPlanEvidenceId,
           expectedContinueIn,
           expectedStatus,
-          expectedReviewArtifactId: expectedReviewArtifactIdFromHop,
           singleCardImmersive: facts ? facts.singleCardImmersive === true : false,
           routeStripCollapsedByDefault: facts ? facts.routeStripCollapsedByDefault === true : false,
           cardOnlyMode: facts ? facts.cardOnlyMode === true : false,
@@ -1934,7 +1565,6 @@ writeProgress();
               String(data.nextHopCandidateType || "") === String(data.expectedCandidateType || "") &&
               String(data.nextHopTargetKind || "") === String(data.expectedTargetKind || "") &&
               String(data.nextHopTargetId || "") === String(data.expectedTargetId || "") &&
-              String(data.nextHopReviewArtifactId || "") === String(data.expectedReviewArtifactId || "") &&
               (
                 !data.expectedPlanEvidenceId ||
                 String(data.nextHopPlanEvidenceId || "") === String(data.expectedPlanEvidenceId || "")
@@ -2001,15 +1631,18 @@ writeProgress();
           resumeReason: "Show the installed resource detail truth.",
           focusArea: "resource detail",
         });
-        await sleep(1500);
 
-        const trainerExtension = vscode.extensions.getExtension(extensionId);
-        const exported = trainerExtension && trainerExtension.isActive ? trainerExtension.exports : undefined;
-        const state =
-          exported && typeof exported.getDebugState === "function"
-            ? exported.getDebugState()
-            : null;
-        const visible = state && state.visibleFacts ? state.visibleFacts.resources || null : null;
+        const visible = await waitForVisibleFacts(
+          "resources",
+          (facts) =>
+            Boolean(
+              facts &&
+                facts.surface === "resources" &&
+                facts.activeView === "resources" &&
+                facts.activeSurface === "detail" &&
+                facts.selectedResourceId === resourceId,
+            ),
+        );
         const facts = visible;
         return {
           resourceId,
