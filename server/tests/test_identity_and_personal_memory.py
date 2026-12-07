@@ -350,13 +350,23 @@ def test_sqlite_wal_helper_and_concurrent_writes(
     barrier = threading.Barrier(6)
     errors: list[Exception] = []
 
+    distinct_notes = [
+        ("Python generators", "Prefer concrete lazy-iterator traces before formal coroutine theory."),
+        ("Rust lifetimes", "Show borrow-checker scope diagrams with concrete stack frames."),
+        ("Matrix eigenvalues", "Start from geometric stretching examples in 2D before characteristic polynomials."),
+        ("SQLite WAL", "Compare reader snapshot isolation against rollback journal locking."),
+        ("Docker layers", "Inspect copy-on-write filesystem diffs to explain rebuild cache misses."),
+        ("React hydration", "Walk server HTML mismatch warnings using minimal DOM diffs."),
+    ]
+
     def worker(idx: int) -> None:
         try:
             barrier.wait(timeout=5)
+            note_title, note_body = distinct_notes[idx]
             personal.remember(
                 kind="preference",
-                title=f"Concurrent note {idx}",
-                content=f"Writer {idx} keeps isolated transactions clean.",
+                title=note_title,
+                content=note_body,
                 provenance="explicit_user",
             )
         except Exception as exc:  # pragma: no cover - surfaced by assertion below

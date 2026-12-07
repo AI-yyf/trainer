@@ -111,16 +111,21 @@ test("the tool-trail capsule reads files consulted and time taken, then jumps", 
   await seedReplyWithFileReferences(page);
 
   const summary = page.getByTestId("coach-work-trail-summary");
-  await expect(summary).toHaveText("已查阅 2 个文件 · 4.1s");
-  // Collapsed by default: the rows appear only once it is opened.
-  const rows = page.locator(".coach-work-trail__rows .coach-work-trail__jump");
+  await expect(summary).toContainText("查阅 2 个文件");
+  await expect(summary).toContainText("4.1s");
+  await expect(summary).toHaveAttribute("aria-expanded", "false");
+  // Collapsed by default: the timeline collapse region stays aria-hidden until opened.
+  const collapse = page.locator('[data-testid="turn-process-timeline"] .agent-timeline__collapse');
+  await expect(collapse).toHaveAttribute("aria-hidden", "true");
+  const rows = page.locator('[data-testid="turn-process-timeline"] [data-testid="turn-timeline-tool-row"]');
   await expect(rows).toHaveCount(2);
-  await expect(rows.first()).toBeHidden();
   await summary.click();
-  await expect(rows.first()).toBeVisible();
-  await expect(rows.first().locator("[data-file-target]")).toHaveAttribute("data-file-target", "payments.py:40-92");
+  await expect(summary).toHaveAttribute("aria-expanded", "true");
+  await expect(collapse).toHaveAttribute("aria-hidden", "false");
+  const firstTarget = rows.first().locator('[data-file-target="payments.py:40-92"]');
+  await expect(firstTarget).toBeVisible();
 
-  await rows.first().click();
+  await firstTarget.click();
 
   expect(await recordedJumps(page)).toEqual([{ path: "payments.py", line: 40, endLine: 92 }]);
 });

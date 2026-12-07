@@ -570,12 +570,21 @@ class PersonalMemoryService:
                 exact_match = norm_existing_content == norm_incoming_content
                 similarity = 1.0 if exact_match else _memory_jaccard(cleaned_content, existing.content)
                 same_title = bool(norm_incoming_title and norm_incoming_title == norm_existing_title)
+                distinct_explicit_titles = bool(
+                    provenance == "explicit_user"
+                    and norm_incoming_title
+                    and norm_existing_title
+                    and norm_incoming_title != norm_existing_title
+                )
                 containment = (
                     (norm_existing_content in norm_incoming_content or norm_incoming_content in norm_existing_content)
                     and min(len(norm_existing_content), len(norm_incoming_content))
                     >= 0.6 * max(len(norm_existing_content), len(norm_incoming_content), 1)
                 )
-                if exact_match or similarity >= 0.65 or (same_title and similarity >= 0.40) or containment:
+                if exact_match or (
+                    not distinct_explicit_titles
+                    and (similarity >= 0.65 or (same_title and similarity >= 0.40) or containment)
+                ):
                     existing_rank = _PROVENANCE_RANK.get(existing.provenance, 1)
                     merged_provenance: PersonalMemoryProvenance = (
                         provenance if incoming_rank > existing_rank else existing.provenance

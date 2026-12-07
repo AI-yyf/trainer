@@ -119,8 +119,32 @@ class CheckResultCache:
         return hasher.hexdigest() if file_count > 0 else ""
 
     @staticmethod
-    def _normalize(text: str, sandbox: str) -> str:
-        return text.replace(sandbox, _SANDBOX_TOKEN) if sandbox else text
+    def _sandbox_variants(sandbox: str) -> tuple[str, ...]:
+        if not sandbox:
+            return ()
+        variants: list[str] = []
+        raw_candidates = [sandbox]
+        try:
+            resolved = str(Path(sandbox).resolve())
+            raw_candidates.append(resolved)
+        except OSError:
+            pass
+        for item in raw_candidates:
+            for candidate in (item, item.replace("\\", "/")):
+                if candidate and candidate not in variants:
+                    variants.append(candidate)
+        variants.sort(key=len, reverse=True)
+        return tuple(variants)
+
+    @classmethod
+    def _normalize(cls, text: str, sandbox: str) -> str:
+        if not sandbox or not text:
+            return text
+        out = text
+        for variant in cls._sandbox_variants(sandbox):
+            if variant in out:
+                out = out.replace(variant, _SANDBOX_TOKEN)
+        return out
 
     @staticmethod
     def _denormalize(text: str, sandbox: str) -> str:
