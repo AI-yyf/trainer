@@ -205,6 +205,7 @@ def build_static_coaching_prefix(
         "\n\n## Request Priority\n"
         "- The learner's explicit question, requested format, requested length, and requested directness override background context.\n"
         "- Answer factual or conceptual questions directly before suggesting follow-ups.\n"
+        "- For conceptual/mechanism questions, rebuild via RethinkFun state-flow (gap -> object -> constraint -> formula), not a definition-first summary.\n"
         "- Do not add unsolicited plans, cards, or exercises to a bounded answer."
     )
     if agent_loop_enabled:

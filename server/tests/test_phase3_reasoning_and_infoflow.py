@@ -8,10 +8,17 @@ import pytest
 
 from app.core.models import ProviderConfig, ProviderProtocol
 from app.llm.agent_binding import ProviderAgentBinding
+from app.llm.provider.text import extract_reasoning_field_text
 from app.llm.provider.thinking import (
+    GEMINI_INCLUDE_THOUGHTS_OMIT_REPAIR,
+    OPENAI_RESPONSES_SUMMARY_OMIT_REPAIR,
     REASONING_EFFORT_BUDGET_TOKENS,
     apply_reasoning_effort_to_payload,
     normalize_reasoning_effort,
+    remember_param_repairs,
+    reset_learned_policies,
+    response_rejects_gemini_include_thoughts,
+    response_rejects_responses_reasoning_summary,
 )
 
 
@@ -69,9 +76,9 @@ def test_apply_reasoning_effort_maps_all_four_protocols() -> None:
 
     # OpenAI Responses
     resp_med = apply_reasoning_effort_to_payload({"model": "o3-mini"}, "medium", "openai_responses")
-    assert resp_med["reasoning"] == {"effort": "medium"}
+    assert resp_med["reasoning"] == {"effort": "medium", "summary": "auto"}
     resp_xhigh = apply_reasoning_effort_to_payload({"model": "o3-mini"}, "xhigh", "openai_responses")
-    assert resp_xhigh["reasoning"] == {"effort": "xhigh"}
+    assert resp_xhigh["reasoning"] == {"effort": "xhigh", "summary": "auto"}
     resp_off = apply_reasoning_effort_to_payload({"model": "o3-mini", "reasoning": {"effort": "high"}}, "off", "openai_responses")
     assert "reasoning" not in resp_off
 
@@ -86,10 +93,13 @@ def test_apply_reasoning_effort_maps_all_four_protocols() -> None:
     # Gemini GenerateContent
     gem_high = apply_reasoning_effort_to_payload({"generationConfig": {"maxOutputTokens": 32768}}, "high", "gemini_generate_content")
     assert gem_high["generationConfig"]["thinkingConfig"]["thinkingBudget"] == REASONING_EFFORT_BUDGET_TOKENS["high"]
+    assert gem_high["generationConfig"]["thinkingConfig"]["includeThoughts"] is True
     gem_xhigh = apply_reasoning_effort_to_payload({"generationConfig": {"maxOutputTokens": 65536}}, "xhigh", "gemini_generate_content")
     assert gem_xhigh["generationConfig"]["thinkingConfig"]["thinkingBudget"] == 49152
+    assert gem_xhigh["generationConfig"]["thinkingConfig"]["includeThoughts"] is True
     gem_off = apply_reasoning_effort_to_payload({"generationConfig": {"maxOutputTokens": 4096}}, "off", "gemini_generate_content")
     assert gem_off["generationConfig"]["thinkingConfig"]["thinkingBudget"] == 0
+    assert "includeThoughts" not in gem_off["generationConfig"]["thinkingConfig"]
 
 
 def test_agent_binding_applies_reasoning_effort_to_anthropic_and_gemini_and_responses() -> None:
@@ -156,12 +166,12 @@ def test_agent_binding_applies_reasoning_effort_to_anthropic_and_gemini_and_resp
     resp_payload = _binding("openai_responses", "high")._apply_openai_responses_request_defaults(
         {"model": "o3-mini"}
     )
-    assert resp_payload["reasoning"] == {"effort": "high"}
+    assert resp_payload["reasoning"] == {"effort": "high", "summary": "auto"}
 
     resp_xhigh_payload = _binding("openai_responses", "xhigh")._apply_openai_responses_request_defaults(
         {"model": "o3-mini"}
     )
-    assert resp_xhigh_payload["reasoning"] == {"effort": "xhigh"}
+    assert resp_xhigh_payload["reasoning"] == {"effort": "xhigh", "summary": "auto"}
 
     chat_xhigh_payload = _binding("openai_chat_completions", "xhigh")._apply_effort(
         {"model": "o3-mini"},
@@ -169,3 +179,66 @@ def test_agent_binding_applies_reasoning_effort_to_anthropic_and_gemini_and_resp
         "openai_chat_completions",
     )
     assert chat_xhigh_payload["reasoning_effort"] == "xhigh"
+
+
+def test_extract_reasoning_field_text_supports_structured_details_and_model_extra() -> None:
+    assert extract_reasoning_field_text({"reasoning_content": "alpha"}) == "alpha"
+    assert (
+        extract_reasoning_field_text(
+            {
+                "reasoning_details": [
+                    {"type": "reasoning.text", "text": "part 1 "},
+                    {"type": "reasoning.summary", "summary": "part 2"},
+                ]
+            }
+        )
+        == "part 1 part 2"
+    )
+    assert extract_reasoning_field_text({"thought": True, "reasoning": {"text": "nested"}}) == "nested"
+    pydantic_like = SimpleNamespace(model_extra={"reasoning_content": "from extra"})
+    assert extract_reasoning_field_text(pydantic_like) == "from extra"
+
+
+def test_responses_summary_and_gemini_include_thoughts_learned_repairs() -> None:
+    reset_learned_policies()
+    try:
+        assert response_rejects_responses_reasoning_summary(
+            RuntimeError("400 Unsupported parameter: reasoning.summary is not allowed")
+        )
+        assert response_rejects_gemini_include_thoughts(
+            400, '{"error": {"message": "Unknown name includeThoughts in thinkingConfig"}}'
+        )
+        resp_cfg = ProviderConfig(
+            name="resp-repair",
+            baseUrl="https://relay.example.com/v1",
+            apiKeyRef="trainer.phase3.resp",
+            model="o3-mini",
+            protocol="openai_responses",
+            requestDefaults={"reasoning_effort": "high"},
+        )
+        remember_param_repairs(resp_cfg, (OPENAI_RESPONSES_SUMMARY_OMIT_REPAIR,))
+        resp_binding = ProviderAgentBinding(
+            provider_service=SimpleNamespace(_config=resp_cfg, _api_key="sk-test")
+        )
+        repaired_resp = resp_binding._apply_openai_responses_request_defaults({"model": "o3-mini"})
+        assert repaired_resp["reasoning"] == {"effort": "high"}
+
+        gem_cfg = ProviderConfig(
+            name="gem-repair",
+            baseUrl="https://generativelanguage.googleapis.com/v1beta",
+            apiKeyRef="trainer.phase3.gem",
+            model="gemini-2.5-pro",
+            protocol="gemini_generate_content",
+            requestDefaults={"reasoning_effort": "high"},
+        )
+        remember_param_repairs(gem_cfg, (GEMINI_INCLUDE_THOUGHTS_OMIT_REPAIR,))
+        gem_binding = ProviderAgentBinding(
+            provider_service=SimpleNamespace(_config=gem_cfg, _api_key="sk-test")
+        )
+        repaired_gem = gem_binding._apply_gemini_request_defaults(
+            {"generationConfig": {"maxOutputTokens": 32768}}
+        )
+        assert repaired_gem["generationConfig"]["thinkingConfig"]["thinkingBudget"] == 24576
+        assert "includeThoughts" not in repaired_gem["generationConfig"]["thinkingConfig"]
+    finally:
+        reset_learned_policies()

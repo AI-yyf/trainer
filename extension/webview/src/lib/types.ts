@@ -188,7 +188,15 @@ export interface StreamReasoningEvent {
   messageId?: string;
   delta: string;
   durationMs?: number;
+  step?: number;
   reset?: boolean;
+}
+
+export interface StreamProcessNoteEvent {
+  messageId?: string;
+  step?: number;
+  text: string;
+  promotedFromText?: boolean;
 }
 
 export interface StreamCompleteEvent {
@@ -232,6 +240,7 @@ interface StreamAgentToolResultEvent {
   ok: boolean;
   result?: unknown;
   step?: number;
+  durationMs?: number;
 }
 
 interface StreamAgentStepEvent {
@@ -462,7 +471,32 @@ type HostMessageBody =
   | { type: "stageMaterials/settled"; payload: { workspaceId: string; planId: string; stageId: string } }
   | { type: "skills/draftResult"; payload: { requestId: string; ok: boolean; draft?: { trigger: string; title: string; detail: string; prompt: string; source: "model" | "template" }; message?: string } }
   | { type: "insights/localUsageResult"; payload: { requestId: string; ok: boolean; insights?: LocalUsageInsights; message?: string } }
-  | { type: "browserCapture/statusResult"; payload: { prepared: boolean; paired: boolean; capturedCount?: number | null; version?: string } }
+  | {
+      type: "browserCapture/statusResult";
+      payload: {
+        prepared: boolean;
+        paired: boolean;
+        capturedCount?: number | null;
+        version?: string;
+        zipPath?: string;
+        targetDir?: string;
+      };
+    }
+  | {
+      type: "browserCapture/installResult";
+      payload: {
+        ok: boolean;
+        zipPath?: string;
+        zipFileName?: string;
+        targetDir?: string;
+        version?: string;
+        revealed?: boolean;
+        openedBrowser?: string;
+        extensionsUrl?: string;
+        handshakeSeeded?: boolean;
+        message?: string;
+      };
+    }
   | { type: "bootstrap"; payload: BootstrapData; sync?: WebviewSyncEnvelope }
   | { type: "state/patch"; payload: Partial<BootstrapData>; sync?: WebviewSyncEnvelope }
   | {
@@ -522,6 +556,7 @@ type HostMessageBody =
   | { type: "stream/start"; payload: { messageId: string } }
   | { type: "stream/chunk"; payload: StreamChunkEvent }
   | { type: "stream/reasoning"; payload: StreamReasoningEvent }
+  | { type: "stream/process_note"; payload: StreamProcessNoteEvent }
   | { type: "stream/complete"; payload: StreamCompleteEvent }
   | { type: "stream/error"; payload: StreamErrorEvent }
   | { type: "stream/cancelled"; payload: { messageId?: string; partialContent?: string } }
@@ -532,7 +567,7 @@ type HostMessageBody =
       type: "stream/stage";
       payload: {
         messageId?: string;
-        kind?: "think" | "reason" | "retrieve" | "download" | "organize" | "cards" | "finalize";
+        kind?: "starting" | "prepare" | "think" | "reason" | "retrieve" | "download" | "organize" | "cards" | "finalize";
         toolName?: string;
         agentic?: boolean;
       };

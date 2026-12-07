@@ -135,6 +135,9 @@ from .provider.coaching_reply import (
     run_coaching_reply_stream as _run_coaching_reply_stream_impl,
 )
 from .provider.coaching_reply import (
+    run_coaching_reply_stream_events as _run_coaching_reply_stream_events_impl,
+)
+from .provider.coaching_reply import (
     run_llm_reply as _run_llm_reply_impl,
 )
 from .provider.coaching_reply import (
@@ -753,20 +756,86 @@ class ProviderService(ProviderReplyStateMixin):
                 return max(MIN_OPENAI_CLIENT_TIMEOUT_SECONDS, float(value))
         return DEFAULT_OPENAI_CLIENT_TIMEOUT_SECONDS
 
+    @staticmethod
+    def _mapping_declares_thinking(record: dict[str, Any] | None) -> bool:
+        if not isinstance(record, dict) or not record:
+            return False
+        for key in ("reasoning_effort", "reasoningEffort"):
+            effort = normalize_reasoning_effort(record.get(key))
+            if effort is not None and effort != "off":
+                return True
+        for key in ("enable_thinking", "enableThinking"):
+            if record.get(key) is True:
+                return True
+        thinking = record.get("thinking")
+        if thinking is True:
+            return True
+        if isinstance(thinking, dict):
+            t_type = str(thinking.get("type") or thinking.get("mode") or "").strip().lower()
+            if t_type in {"enabled", "adaptive"}:
+                return True
+            budget = _positive_int(thinking.get("budget_tokens") or thinking.get("budgetTokens"))
+            if budget is not None:
+                return True
+        reasoning = record.get("reasoning")
+        if isinstance(reasoning, dict):
+            effort = normalize_reasoning_effort(reasoning.get("effort"))
+            if effort is not None and effort != "off":
+                return True
+            if _positive_int(reasoning.get("max_tokens") or reasoning.get("maxTokens")) is not None:
+                return True
+        gen_cfg = record.get("generationConfig")
+        if isinstance(gen_cfg, dict):
+            tc = gen_cfg.get("thinkingConfig")
+            if isinstance(tc, dict):
+                if _positive_int(tc.get("thinkingBudget") or tc.get("thinking_budget")) is not None:
+                    return True
+                effort = normalize_reasoning_effort(tc.get("thinkingLevel") or tc.get("thinking_level"))
+                if effort is not None and effort != "off":
+                    return True
+        extra_body = record.get("extra_body")
+        if isinstance(extra_body, dict) and ProviderService._mapping_declares_thinking(extra_body):
+            return True
+        return False
+
+    @classmethod
+    def _provider_has_declared_thinking(cls, provider: ProviderConfig | None) -> bool:
+        if provider is None:
+            return False
+        if bool(getattr(getattr(provider, "capabilities", None), "thinking", False)):
+            return True
+        model = str(getattr(provider, "model", "") or "").strip().lower()
+        model_caps = getattr(provider, "model_capabilities", None)
+        if model and isinstance(model_caps, dict):
+            for name, caps in model_caps.items():
+                if str(name or "").strip().lower() == model and bool(getattr(caps, "thinking", False)):
+                    return True
+        thinking_cfg = getattr(provider, "thinking_config", None) or getattr(provider, "thinkingConfig", None)
+        if isinstance(thinking_cfg, dict):
+            mode = str(thinking_cfg.get("mode") or "").strip().lower()
+            if mode in {"enabled", "adaptive"}:
+                return True
+            effort = normalize_reasoning_effort(
+                thinking_cfg.get("reasoning_effort") or thinking_cfg.get("reasoningEffort")
+            )
+            if effort is not None and effort != "off":
+                return True
+            if _positive_int(thinking_cfg.get("budget_tokens") or thinking_cfg.get("budgetTokens")) is not None:
+                return True
+        defaults = _normalized_provider_request_defaults(provider)
+        return cls._mapping_declares_thinking(defaults)
+
     def _agent_loop_timeout_kwargs(self) -> dict[str, float | None]:
-        # Thinking-enabled models (declared by the user's capability toggle, or
-        # observed reasoning live on this connection) think for as long as the
-        # task needs — measured runs blow past every fixed tier
-        # (24s/90s/120s/240s/300s) as a false timeout. Steps carry no designed
-        # wall-clock. Liveness and pace come from the loop's own guards
-        # instead: a stream silent for 60 s is a stall, the first step must
-        # show the learner something within 20 s or is restarted once, and that
-        # second attempt is capped; the user's own cancel still applies.
+        # Thinking-enabled models (declared via capability flag, thinkingConfig,
+        # request defaults such as reasoning_effort/thinking, or observed live
+        # on this connection) think for as long as the task needs — measured
+        # runs blow past fixed tiers as false timeouts. Steps carry no designed
+        # wall-clock; liveness comes from the stream idle watchdog (60 s), the
+        # first-output restart guard (20 s), and user cancellation.
         model = str(getattr(self._config, "model", "") or "").strip().lower()
-        thinking_declared = bool(
-            getattr(getattr(self._config, "capabilities", None), "thinking", False)
-        )
-        if thinking_declared or (model and model in self._reasoning_observed_models):
+        if self._provider_has_declared_thinking(self._config) or (
+            model and model in self._reasoning_observed_models
+        ):
             return {"step_timeout": math.inf, "first_step_timeout": math.inf}
         return {}
 
@@ -1056,7 +1125,7 @@ class ProviderService(ProviderReplyStateMixin):
         target = provider or self._config
         if target is None:
             return False
-        if bool(getattr(getattr(target, "capabilities", None), "thinking", False)):
+        if self._provider_has_declared_thinking(target):
             return True
         model = str(getattr(target, "model", "") or "").strip().lower()
         return bool(model and model in self._reasoning_observed_models)
@@ -1089,15 +1158,15 @@ class ProviderService(ProviderReplyStateMixin):
         if (coach_context or {}).get("formal_plan_mutation") is True:
             base = FORMAL_PLAN_OUTPUT_TOKENS
             if generous_model:
-                return max(base, 8192)
+                return max(base, DEFAULT_COACHING_MAX_OUTPUT_TOKENS)
             return self.recommended_generation_max_tokens(base)
         if analysis_requested or _is_rethinkfun_lecture_request(message):
             base = LECTURE_OUTPUT_TOKENS
             if generous_model:
-                return max(base, 8192)
+                return max(base, DEFAULT_COACHING_MAX_OUTPUT_TOKENS)
             return self.recommended_generation_max_tokens(base)
         if agent_loop_enabled and generous_model:
-            return 4096
+            return DEFAULT_COACHING_MAX_OUTPUT_TOKENS
         return None
 
     @staticmethod
@@ -1193,7 +1262,7 @@ class ProviderService(ProviderReplyStateMixin):
                 )
         return _visible_model_text(result.get("content"))
 
-    async def _completion_stream_via_agent_binding(
+    async def _completion_stream_events_via_agent_binding(
         self,
         messages: list[dict[str, Any]],
         *,
@@ -1214,6 +1283,7 @@ class ProviderService(ProviderReplyStateMixin):
             max_tokens=effective_max_tokens,
         )
         emitted = ""
+        emitted_reasoning = False
         stream_call = provider.call_stream
         if stream_call is None:
             raise RuntimeError("The configured agent provider does not support streaming.")
@@ -1226,34 +1296,58 @@ class ProviderService(ProviderReplyStateMixin):
             ) as stream_events:
                 async for event in stream_events:
                     event_type = str(event.get("type") or "")
+                    if event_type == "reasoning_delta":
+                        r_delta = str(event.get("delta") or "")
+                        if r_delta:
+                            emitted_reasoning = True
+                            raw_duration = event.get("duration_ms")
+                            yield {
+                                "type": "reasoning_delta",
+                                "delta": r_delta,
+                                "duration_ms": (
+                                    raw_duration
+                                    if isinstance(raw_duration, int) and not isinstance(raw_duration, bool)
+                                    else None
+                                ),
+                            }
+                        continue
                     if event_type in {"delta", "text"}:
                         chunk = str(event.get("delta") or event.get("chunk") or "")
                         if chunk:
                             emitted += chunk
-                            yield chunk
+                            yield {"type": "text", "delta": chunk}
                         continue
                     if event_type != "final":
                         continue
                     if event.get("usage"):
                         self._record_last_reply_usage(event.get("usage"))
-                    if event.get("reasoning_text"):
-                        self._record_last_reply_reasoning(
-                            event.get("reasoning_text"),
-                            event.get("reasoning_duration_ms")
-                            if isinstance(event.get("reasoning_duration_ms"), int)
-                            else None,
-                        )
+                    final_reasoning = event.get("reasoning_text")
+                    final_reasoning_ms = (
+                        event.get("reasoning_duration_ms")
+                        if isinstance(event.get("reasoning_duration_ms"), int)
+                        and not isinstance(event.get("reasoning_duration_ms"), bool)
+                        else None
+                    )
+                    if isinstance(final_reasoning, str) and final_reasoning.strip():
+                        self._record_last_reply_reasoning(final_reasoning, final_reasoning_ms)
+                        if not emitted_reasoning:
+                            emitted_reasoning = True
+                            yield {
+                                "type": "reasoning_delta",
+                                "delta": final_reasoning.strip(),
+                                "duration_ms": final_reasoning_ms or 0,
+                            }
                     final_content = _visible_model_text(event.get("content"))
                     if not final_content:
                         continue
                     if not emitted:
                         emitted = final_content
-                        yield final_content
+                        yield {"type": "text", "delta": final_content}
                     elif final_content.startswith(emitted):
                         suffix = final_content[len(emitted) :]
                         if suffix:
                             emitted = final_content
-                            yield suffix
+                            yield {"type": "text", "delta": suffix}
         except ProviderRuntimeResponseError as exc:
             if allow_local_empty_fallback and exc.provider_error_category in {
                 "empty_response",
@@ -1261,6 +1355,29 @@ class ProviderService(ProviderReplyStateMixin):
             }:
                 return
             raise
+
+    async def _completion_stream_via_agent_binding(
+        self,
+        messages: list[dict[str, Any]],
+        *,
+        temperature: float,
+        max_tokens: int | None = None,
+        prefer_configured_output: bool = False,
+        allow_local_empty_fallback: bool = False,
+        cancel_event: asyncio.Event | None = None,
+    ):
+        async for event in self._completion_stream_events_via_agent_binding(
+            messages,
+            temperature=temperature,
+            max_tokens=max_tokens,
+            prefer_configured_output=prefer_configured_output,
+            allow_local_empty_fallback=allow_local_empty_fallback,
+            cancel_event=cancel_event,
+        ):
+            if event.get("type") == "text":
+                chunk = str(event.get("delta") or "")
+                if chunk:
+                    yield chunk
 
     def _native_probe_preview(self, content: object | None) -> str:
         return _compact_visible_text(content, limit=240)
@@ -1846,6 +1963,17 @@ class ProviderService(ProviderReplyStateMixin):
             self, profile, message, current_file, response_language, answer_mode, coach_context, history, cancel_event,
         ):
             yield chunk
+
+    async def coaching_reply_stream_events(
+        self, profile: UserProfile | None, message: str, current_file: dict[str, object] | None = None,
+        response_language: str | None = None, answer_mode: str | None = None,
+        coach_context: dict[str, Any] | None = None, history: list[dict[str, str]] | None = None,
+        cancel_event: asyncio.Event | None = None,
+    ):
+        async for event in _run_coaching_reply_stream_events_impl(
+            self, profile, message, current_file, response_language, answer_mode, coach_context, history, cancel_event,
+        ):
+            yield event
 
     def finalize_coaching_reply(self, content: str, **kwargs: Any) -> str:
         return _finalize_coaching_reply_impl(self, content, **kwargs)

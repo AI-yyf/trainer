@@ -79,29 +79,38 @@ def _rewrite(value: object, roots: list[str], target: Path, *, path_field: bool 
 
 def _legacy_resource_roots(connection: sqlite3.Connection, target: Path) -> list[str]:
     roots: list[str] = []
-    for row in connection.execute("SELECT workspace_id, payload FROM resources"):
-        resource = json.loads(row["payload"])
+    # Extract only the path and hash fields inside SQLite so cold startup never
+    # loads or parses megabytes of resource body JSON on an unmoved snapshot.
+    query = (
+        "SELECT workspace_id, "
+        "json_extract(payload, '$.sandbox_path') AS sandbox_path, "
+        "json_extract(payload, '$.source') AS source, "
+        "json_extract(payload, '$.content_hash') AS content_hash "
+        "FROM resources"
+    )
+    for row in connection.execute(query):
         workspace = "".join(
             character if character.isalnum() else "-" for character in row["workspace_id"].lower()
         ).strip("-") or "workspace"
+        recorded_hash = str(row["content_hash"] or "")
         for field, folder in (("sandbox_path", "sandboxes"), ("source", "inline-resources")):
-            raw = str(resource.get(field) or "")
+            raw = str(row[field] or "")
             parts = _parts(raw)
             if parts is None:
                 continue
             for index in range(1, len(parts) - 2):
                 if parts[index:index + 2] != (folder, workspace):
                     continue
+                old = str(PureWindowsPath(*parts[:index])) if re.match(r"^[A-Za-z]:", raw) else str(PurePosixPath(*parts[:index]))
+                if old in roots or _relative(str(target), old) == ():
+                    continue
                 relative = parts[index:]
                 copied = target.joinpath(*relative)
                 if not copied.resolve(strict=False).is_relative_to(target) or not copied.is_file():
                     continue
-                recorded_hash = str(resource.get("content_hash") or "")
                 if not recorded_hash or hashlib.sha256(copied.read_bytes()).hexdigest() != recorded_hash:
                     continue
-                old = str(PureWindowsPath(*parts[:index])) if re.match(r"^[A-Za-z]:", raw) else str(PurePosixPath(*parts[:index]))
-                if old not in roots and _relative(str(target), old) != ():
-                    roots.append(old)
+                roots.append(old)
     return roots
 
 
@@ -124,9 +133,9 @@ def recover_runtime_paths(database_path: Path, data_dir: Path) -> int:
     changed = 0
     with sqlite3.connect(database_path) as connection:
         connection.row_factory = sqlite3.Row
-        connection.execute("BEGIN IMMEDIATE")
         roots.extend(root for root in _legacy_resource_roots(connection, target) if root not in roots)
         if roots:
+            connection.execute("BEGIN IMMEDIATE")
             tables = connection.execute("SELECT name FROM sqlite_master WHERE type = 'table'").fetchall()
             for table_row in tables:
                 table = _quote_identifier(table_row["name"])

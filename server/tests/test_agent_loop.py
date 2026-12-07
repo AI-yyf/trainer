@@ -462,10 +462,11 @@ async def test_default_agent_step_timeout_stays_within_interactive_budget() -> N
         context=_context(),
     )
 
-    assert loop.step_timeout == 24.0
+    assert loop.step_timeout == CoachAgentLoop.DEFAULT_STEP_TIMEOUT_SECONDS
+    assert loop.step_timeout >= 120.0
     assert loop.first_step_timeout == CoachAgentLoop.DEFAULT_FIRST_STEP_TIMEOUT_SECONDS
     assert loop._step_timeout_for(0) == CoachAgentLoop.DEFAULT_FIRST_STEP_TIMEOUT_SECONDS
-    assert loop._step_timeout_for(1) == 24.0
+    assert loop._step_timeout_for(1) == CoachAgentLoop.DEFAULT_STEP_TIMEOUT_SECONDS
     assert loop.max_steps == CoachAgentLoop.SAFETY_MAX_STEPS
     assert CoachAgentLoop.SAFETY_MAX_STEPS >= 100
     assert CoachAgentLoop.DEFAULT_MAX_STEPS == CoachAgentLoop.SAFETY_MAX_STEPS

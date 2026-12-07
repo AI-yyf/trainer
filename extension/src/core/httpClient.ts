@@ -487,6 +487,7 @@ export class SidecarHttpClient {
     let activeResponse: http.IncomingMessage | undefined;
     let responseError: Error | undefined;
     let deadlineTimer: ReturnType<typeof setTimeout> | undefined;
+    let resetDeadlineTimer: (() => void) | undefined;
     let timedOut = false;
     let aborted = false;
     let removeAbortListener: (() => void) | undefined;
@@ -512,6 +513,7 @@ export class SidecarHttpClient {
             return;
           }
           settled = true;
+          resetDeadlineTimer?.();
           resolve(incoming);
         };
         const request = http.request(
@@ -576,7 +578,16 @@ export class SidecarHttpClient {
           signal.addEventListener('abort', abortForSignal, { once: true });
           removeAbortListener = () => signal.removeEventListener('abort', abortForSignal);
         }
-        deadlineTimer = setTimeout(abortForTimeout, timeoutMs);
+        resetDeadlineTimer = (): void => {
+          if (aborted || timedOut) {
+            return;
+          }
+          if (deadlineTimer) {
+            clearTimeout(deadlineTimer);
+          }
+          deadlineTimer = setTimeout(abortForTimeout, timeoutMs);
+        };
+        resetDeadlineTimer();
         request.write(payload);
         request.end();
       });
@@ -608,6 +619,7 @@ export class SidecarHttpClient {
       const decoder = new TextDecoder('utf-8');
 
       for await (const chunk of response) {
+        resetDeadlineTimer?.();
         buffer += decoder.decode(chunk, { stream: true });
 
         for (const eventBlock of takeCompleteSseBlocks(() => {

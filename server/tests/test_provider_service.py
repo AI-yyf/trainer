@@ -1696,7 +1696,7 @@ async def test_openai_responses_binding_maps_safe_request_defaults() -> None:
     assert kwargs["model"] == "gpt-5.1-mini"
     assert kwargs["store"] is False
     assert kwargs["service_tier"] == "auto"
-    assert kwargs["reasoning"] == {"effort": "medium"}
+    assert kwargs["reasoning"] == {"effort": "medium", "summary": "auto"}
     assert kwargs["max_output_tokens"] == 456
 
 

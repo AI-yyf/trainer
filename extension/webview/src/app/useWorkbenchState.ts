@@ -27,12 +27,19 @@ import {
   type TrainerOperationMessage,
   type TrainerToolActivity,
 } from "../../../../shared/src/protocol";
+import { parseToolCallArguments } from "../../../../shared/src/turnProcessTimeline";
 import {
   formalPlanIdentityIsLive,
   normalizeWorkspaceProjection,
   resolveProjectionAuthority,
 } from "../../../../shared/src/workspaceRecoveryGovernance";
 import { composerDockDraftScope } from "../lib/composerDock";
+import {
+  applyStreamProcessNoteToSlice,
+  applyStreamReasoningToSlice,
+  mergeTurnProcessNotes,
+  mergeTurnReasoningSegments,
+} from "./streamingTimelineReducer";
 import { appUiCopy } from "../lib/i18n/appUiCopy";
 import { createNeutralBootstrapData } from "../lib/neutralBootstrap";
 import {
@@ -779,7 +786,7 @@ function mergeLiveStreamingStates(
       ? Math.max(current.agentStep, incoming.agentStep)
       : (current.agentStep ?? incoming.agentStep);
   const mergedStageKind =
-    current.liveStageKind && current.liveStageKind !== "think"
+    current.liveStageKind && current.liveStageKind !== "starting" && current.liveStageKind !== "prepare" && current.liveStageKind !== "think"
       ? current.liveStageKind
       : (incoming.liveStageKind ?? current.liveStageKind);
   return {
@@ -795,6 +802,8 @@ function mergeLiveStreamingStates(
         : incoming.streamedReasoning,
     reasoningStartedAt: current.reasoningStartedAt ?? incoming.reasoningStartedAt,
     reasoningDurationMs: mergedDuration,
+    reasoningSegments: mergeTurnReasoningSegments(current.reasoningSegments, incoming.reasoningSegments),
+    processNotes: mergeTurnProcessNotes(current.processNotes, incoming.processNotes),
     agentActivity: mergeAgentActivities(current.agentActivity, incoming.agentActivity),
     agentStep: mergedStep,
     liveStageKind: mergedStageKind,
@@ -2165,6 +2174,10 @@ export const useWorkbenchState = create<WorkbenchStore>((set, get) => ({
           return {
             streaming: {
               ...state.streaming,
+              liveStageKind:
+                state.streaming.liveStageKind === "starting"
+                  ? "prepare"
+                  : state.streaming.liveStageKind,
               reliabilityPhase: state.streaming.reliabilityPhase ?? "pending",
             },
             ...operationBannerState(undefined),
@@ -2192,42 +2205,20 @@ export const useWorkbenchState = create<WorkbenchStore>((set, get) => ({
         }
         const adoptedMessageId =
           state.streaming.streamMessageId ?? (messageId?.trim() ? messageId : undefined);
-        if (payload.reset === true) {
-          return {
-            streaming: {
-              ...state.streaming,
-              ...(adoptedMessageId ? { streamMessageId: adoptedMessageId } : {}),
-              streamedReasoning: "",
-              reasoningStartedAt: undefined,
-              reasoningDurationMs: undefined,
-              liveStageKind: "think",
-            },
-          };
-        }
-        const rawDelta =
-          typeof payload.delta === "string"
-            ? payload.delta
-            : typeof payload.chunk === "string"
-              ? payload.chunk
-              : typeof payload.text === "string"
-                ? payload.text
-                : "";
-        if (!rawDelta) {
+        const nextStreaming = applyStreamReasoningToSlice(state.streaming, payload, adoptedMessageId);
+        return nextStreaming ? { streaming: nextStreaming } : {};
+      }
+
+      if (rawStreamMessage.type === "stream/process_note") {
+        const payload = rawStreamMessage.payload ?? {};
+        const messageId = typeof payload.messageId === "string" ? payload.messageId : undefined;
+        if (!isCurrentStreamEvent(state.streaming, messageId)) {
           return {};
         }
-        const now = Date.now();
-        const startedAt = state.streaming.reasoningStartedAt ?? now;
-        const explicitDurationMs = asNonNegativeInt(payload.durationMs ?? payload.duration_ms);
-        return {
-          streaming: {
-            ...state.streaming,
-            ...(adoptedMessageId ? { streamMessageId: adoptedMessageId } : {}),
-            streamedReasoning: (state.streaming.streamedReasoning ?? "") + rawDelta,
-            reasoningStartedAt: startedAt,
-            reasoningDurationMs: explicitDurationMs ?? Math.max(0, now - startedAt),
-            liveStageKind: "reason",
-          },
-        };
+        const adoptedMessageId =
+          state.streaming.streamMessageId ?? (messageId?.trim() ? messageId : undefined);
+        const nextStreaming = applyStreamProcessNoteToSlice(state.streaming, payload, adoptedMessageId);
+        return nextStreaming ? { streaming: nextStreaming } : {};
       }
 
       if (message.type === "stream/chunk") {
@@ -2256,7 +2247,7 @@ export const useWorkbenchState = create<WorkbenchStore>((set, get) => ({
         const nextLiveStageKind =
           !hadVisibleBody &&
           nowHasVisibleBody &&
-          (state.streaming.liveStageKind === "reason" || state.streaming.liveStageKind === "think" || !state.streaming.liveStageKind)
+          (!state.streaming.liveStageKind || state.streaming.liveStageKind === "starting" || state.streaming.liveStageKind === "prepare" || state.streaming.liveStageKind === "think" || state.streaming.liveStageKind === "reason")
             ? "finalize"
             : state.streaming.liveStageKind;
         return {
@@ -2284,18 +2275,15 @@ export const useWorkbenchState = create<WorkbenchStore>((set, get) => ({
         const safeToolName =
           sanitizeVisibleText(message.payload.name).trim() ||
           appUiCopy(state.layout.composerLanguage, "工具操作");
-        const safeArgs =
-          message.payload.arguments &&
-          typeof message.payload.arguments === "object" &&
-          !Array.isArray(message.payload.arguments)
-            ? sanitizeVisibleData(message.payload.arguments as Record<string, unknown>)
-            : undefined;
+        const parsedArgs = parseToolCallArguments(message.payload.arguments);
+        const safeArgs = parsedArgs ? sanitizeVisibleData(parsedArgs) : undefined;
         const next = upsertTrainerToolActivity(state.streaming.agentActivity, {
           id: message.payload.id,
           name: safeToolName,
           status: "running",
           args: safeArgs,
           step: message.payload.step,
+          startedAt: Date.now(),
         });
         return {
           streaming: {
@@ -2317,6 +2305,12 @@ export const useWorkbenchState = create<WorkbenchStore>((set, get) => ({
         const safeToolName =
           sanitizeVisibleText(message.payload.name).trim() ||
           appUiCopy(state.layout.composerLanguage, "工具操作");
+        const existingActivity = state.streaming.agentActivity.find((item) => item.id === message.payload.id);
+        const resolvedDurationMs =
+          asNonNegativeInt(message.payload.durationMs) ??
+          (existingActivity?.startedAt !== undefined
+            ? Math.max(0, Date.now() - existingActivity.startedAt)
+            : undefined);
         const next = upsertTrainerToolActivity(state.streaming.agentActivity, {
           id: message.payload.id,
           name: safeToolName,
@@ -2328,6 +2322,7 @@ export const useWorkbenchState = create<WorkbenchStore>((set, get) => ({
               : "failed",
           result: sanitizeVisibleData(message.payload.result),
           step: message.payload.step,
+          ...(resolvedDurationMs !== undefined ? { durationMs: resolvedDurationMs } : {}),
         });
         const hasRemainingRunning = next.some((activity) => activity.status === "running");
         return {

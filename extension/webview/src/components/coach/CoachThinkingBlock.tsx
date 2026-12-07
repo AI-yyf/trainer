@@ -26,11 +26,10 @@ function formatThinkingElapsed(durationMs: number | undefined): string {
 }
 
 /**
- * Editorial collapsible Thinking block ("Ink-Light" sweep & origami fold).
+ * Serene borderless editorial Thinking disclosure.
  *
- * Opens softly while reasoning is streaming prior to visible reply text, then
- * auto-collapses smoothly once the reply starts or settles. Clickable anytime
- * on both live streams and reloaded persisted `reasoning` message parts.
+ * Pure typography with a soft liquid-light shimmer while streaming and a quiet
+ * collapsible chevron once settled — no outer box, no spinner ring, no visual jump.
  */
 export const CoachThinkingBlock = memo(function CoachThinkingBlock({
   text,
@@ -81,7 +80,7 @@ export const CoachThinkingBlock = memo(function CoachThinkingBlock({
       setLiveElapsedMs(Math.max(0, Date.now() - startedAt));
     };
     tick();
-    const timer = window.setInterval(tick, 100);
+    const timer = window.setInterval(tick, 200);
     return () => window.clearInterval(timer);
   }, [liveThinking, startedAt]);
 
@@ -92,9 +91,15 @@ export const CoachThinkingBlock = memo(function CoachThinkingBlock({
   useEffect(() => {
     const el = viewportRef.current;
     if (!liveThinking || !isOpen || !el || !viewportPinnedRef.current) {
-      return;
+      return undefined;
     }
-    el.scrollTop = el.scrollHeight;
+    const raf = window.requestAnimationFrame(() => {
+      const target = Math.max(0, el.scrollHeight - el.clientHeight);
+      if (target - el.scrollTop >= 1) {
+        el.scrollTop = target;
+      }
+    });
+    return () => window.cancelAnimationFrame(raf);
   }, [text, liveThinking, isOpen]);
 
   const trimmed = text.trim();
@@ -106,8 +111,11 @@ export const CoachThinkingBlock = memo(function CoachThinkingBlock({
     ? Math.max(liveElapsedMs, durationMs ?? 0)
     : durationMs;
   const formattedDuration = formatThinkingElapsed(effectiveDurationMs);
+  const liveHeading = formattedDuration
+    ? copy.thinkingLive.replace(/[….]+$/, "")
+    : copy.thinkingLive;
   const summaryText = liveThinking
-    ? copy.thinkingLive
+    ? liveHeading
     : formattedDuration
       ? copy.thoughtFor.replace("{t}", formattedDuration)
       : copy.thoughtTitle;
@@ -132,24 +140,17 @@ export const CoachThinkingBlock = memo(function CoachThinkingBlock({
             aria-label that replaced the summary would hide how long the
             reasoning took and whether it is still running. */}
         <span className="sr-only">{isOpen ? copy.collapse : copy.expand}: </span>
-        <span className="coach-thinking-block__indicator" aria-hidden="true">
-          {liveThinking ? (
-            <span className="coach-thinking-block__pulse" />
-          ) : (
-            <svg viewBox="0 0 14 14" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round">
-              <circle cx="7" cy="7" r="4.5" strokeOpacity="0.65" />
-              <circle cx="7" cy="7" r="1.4" fill="currentColor" stroke="none" />
-            </svg>
-          )}
-        </span>
         <span
           className={`coach-thinking-block__label${liveThinking ? " coach-thinking-block__label--sweeping" : ""}`}
         >
           {summaryText}
+          {liveThinking && formattedDuration ? (
+            <span className="coach-thinking-block__clock coach-meta-nums">
+              {" "}
+              {formattedDuration}
+            </span>
+          ) : null}
         </span>
-        {liveThinking && formattedDuration ? (
-          <span className="coach-thinking-block__clock coach-meta-nums">{formattedDuration}</span>
-        ) : null}
         <svg
           className="coach-thinking-block__chevron"
           viewBox="0 0 12 12"
@@ -157,7 +158,7 @@ export const CoachThinkingBlock = memo(function CoachThinkingBlock({
           height="11"
           fill="none"
           stroke="currentColor"
-          strokeWidth="1.5"
+          strokeWidth="1.45"
           strokeLinecap="round"
           strokeLinejoin="round"
           aria-hidden="true"

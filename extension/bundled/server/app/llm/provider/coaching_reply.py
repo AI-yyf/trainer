@@ -50,7 +50,7 @@ from .streaming import (
     _stream_cancel_event,
     extract_non_sse_json_stream_payload,
 )
-from .text import ReasoningBlockFilter, extract_think_blocks_text
+from .text import ReasoningBlockFilter, extract_reasoning_field_text, extract_think_blocks_text
 
 
 def _extract_chat_response_reasoning(response: Any) -> str:
@@ -59,10 +59,8 @@ def _extract_chat_response_reasoning(response: Any) -> str:
     message = first.get("message") if isinstance(first, dict) else getattr(first, "message", None)
     if message is None:
         return ""
-    for field_name in ("reasoning_content", "reasoningContent", "reasoning", "thinking"):
-        val = message.get(field_name) if isinstance(message, dict) else getattr(message, field_name, None)
-        if isinstance(val, str) and val.strip():
-            return val.strip()
+    if extracted := extract_reasoning_field_text(message):
+        return extracted.strip()
     raw_content = message.get("content") if isinstance(message, dict) else getattr(message, "content", None)
     if isinstance(raw_content, str):
         return extract_think_blocks_text(raw_content)
@@ -610,7 +608,7 @@ def build_agent_provider_for_service(
     return provider_obj, binding
 
 
-async def run_coaching_reply_stream(
+async def run_coaching_reply_stream_events(
     service: Any,
     profile: UserProfile | None,
     message: str,
@@ -626,7 +624,7 @@ async def run_coaching_reply_stream(
         coach_context.get("stream_cancel_event") if isinstance(coach_context, dict) else None
     )
     if not service.has_usable_credential():
-        yield service._missing_api_key_reply(response_language)
+        yield {"type": "text", "delta": service._missing_api_key_reply(response_language)}
         return
     profile = profile or UserProfile()
     learner = (
@@ -661,17 +659,52 @@ async def run_coaching_reply_stream(
             messages, model=model, requested_max_tokens=output_budget, prefer_configured_output=True,
         )
         if service._plain_completion_uses_agent_binding():
-            async with aclosing(
-                service._completion_stream_via_agent_binding(
-                    messages, temperature=0.7, max_tokens=max_tokens,
-                    prefer_configured_output=True, allow_local_empty_fallback=True, cancel_event=cancel_event,
-                )
-            ) as chunks:
-                async for chunk in chunks:
-                    raw_content += chunk
-                    if safe_prefix := emitter.push(raw_content):
-                        yielded_visible = True
-                        yield safe_prefix
+            raw_legacy = getattr(type(service), "_completion_stream_via_agent_binding", None)
+            legacy_patched = (
+                "_completion_stream_via_agent_binding" in getattr(service, "__dict__", {})
+                or getattr(raw_legacy, "__module__", "") != "app.llm.provider_service"
+            )
+            use_event_binding = (
+                not legacy_patched
+                and callable(getattr(service, "_completion_stream_events_via_agent_binding", None))
+            )
+            if use_event_binding:
+                async with aclosing(
+                    service._completion_stream_events_via_agent_binding(
+                        messages, temperature=0.7, max_tokens=max_tokens,
+                        prefer_configured_output=True, allow_local_empty_fallback=True, cancel_event=cancel_event,
+                    )
+                ) as events:
+                    async for event in events:
+                        ev_type = str(event.get("type") or "")
+                        if ev_type == "reasoning_delta":
+                            r_delta = str(event.get("delta") or "")
+                            if r_delta:
+                                yield {
+                                    "type": "reasoning_delta",
+                                    "delta": r_delta,
+                                    "duration_ms": event.get("duration_ms"),
+                                }
+                            continue
+                        if ev_type == "text":
+                            chunk = str(event.get("delta") or "")
+                            if chunk:
+                                raw_content += chunk
+                                if safe_prefix := emitter.push(raw_content):
+                                    yielded_visible = True
+                                    yield {"type": "text", "delta": safe_prefix}
+            else:
+                async with aclosing(
+                    service._completion_stream_via_agent_binding(
+                        messages, temperature=0.7, max_tokens=max_tokens,
+                        prefer_configured_output=True, allow_local_empty_fallback=True, cancel_event=cancel_event,
+                    )
+                ) as chunks:
+                    async for chunk in chunks:
+                        raw_content += chunk
+                        if safe_prefix := emitter.push(raw_content):
+                            yielded_visible = True
+                            yield {"type": "text", "delta": safe_prefix}
         else:
             client = service._get_client()
             stream, chosen_model = await _await_provider_stream_with_cancellation(
@@ -686,6 +719,17 @@ async def run_coaching_reply_stream(
             reasoning_ended_at: float | None = None
             finish_reason: str | None = None
             done = [False]
+
+            def _track_reasoning_event(piece: str) -> dict[str, Any]:
+                nonlocal reasoning_started_at, reasoning_ended_at
+                now_ts = time.perf_counter()
+                if reasoning_started_at is None:
+                    reasoning_started_at = now_ts
+                reasoning_ended_at = now_ts
+                reasoning_chunks.append(piece)
+                r_ms = max(0, int((reasoning_ended_at - reasoning_started_at) * 1000))
+                return {"type": "reasoning_delta", "delta": piece, "duration_ms": r_ms}
+
             async for chunk in _iterate_provider_stream_with_cancellation(stream, cancel_event, finish_seen=lambda d=done: d[0]):
                 if (chunk_usage := extract_provider_usage(chunk)) is not None:
                     service._record_last_reply_usage(chunk_usage, model=chosen_model or model)
@@ -694,35 +738,20 @@ async def run_coaching_reply_stream(
                     finish_reason, done[0] = cf, True
                 delta = getattr(choice, "delta", None)
                 if delta is not None:
-                    for r_field in ("reasoning_content", "reasoningContent", "reasoning", "thinking"):
-                        r_val = getattr(delta, r_field, None)
-                        if isinstance(r_val, str) and r_val:
-                            now_ts = time.perf_counter()
-                            if reasoning_started_at is None:
-                                reasoning_started_at = now_ts
-                            reasoning_ended_at = now_ts
-                            reasoning_chunks.append(r_val)
-                            break
+                    if delta_reasoning := extract_reasoning_field_text(delta):
+                        yield _track_reasoning_event(delta_reasoning)
                 if delta is not None and getattr(delta, "content", None):
                     filtered = reasoning_filter.push(delta.content)
                     if think_piece := reasoning_filter.consume_reasoning():
-                        now_ts = time.perf_counter()
-                        if reasoning_started_at is None:
-                            reasoning_started_at = now_ts
-                        reasoning_ended_at = now_ts
-                        reasoning_chunks.append(think_piece)
+                        yield _track_reasoning_event(think_piece)
                     if text := normalize_chunk(filtered):
                         raw_content += text
                         if safe_prefix := emitter.push(raw_content):
                             yielded_visible = True
-                            yield safe_prefix
+                            yield {"type": "text", "delta": safe_prefix}
             flushed_tail = reasoning_filter.flush()
             if think_tail := reasoning_filter.consume_reasoning():
-                now_ts = time.perf_counter()
-                if reasoning_started_at is None:
-                    reasoning_started_at = now_ts
-                reasoning_ended_at = now_ts
-                reasoning_chunks.append(think_tail)
+                yield _track_reasoning_event(think_tail)
             if tail := normalize_chunk(flushed_tail):
                 raw_content += tail
             if reasoning_chunks:
@@ -737,6 +766,8 @@ async def run_coaching_reply_stream(
                     service._record_last_reply_usage(fb_usage, model=chosen_model or model)
                 if fb_reasoning := _extract_chat_response_reasoning(json_fb):
                     service._record_last_reply_reasoning(fb_reasoning)
+                    if not reasoning_chunks:
+                        yield {"type": "reasoning_delta", "delta": fb_reasoning, "duration_ms": 0}
                 recovered = _require_provider_runtime_response(
                     "openai_chat_completions", json_fb, api_key=service._api_key, allow_local_empty_fallback=True,
                 )
@@ -764,6 +795,8 @@ async def run_coaching_reply_stream(
                         service._record_last_reply_usage(retry_usage, model=retry_model or model)
                     if retry_reasoning := _extract_chat_response_reasoning(retry_resp):
                         service._record_last_reply_reasoning(retry_reasoning)
+                        if not reasoning_chunks:
+                            yield {"type": "reasoning_delta", "delta": retry_reasoning, "duration_ms": 0}
                     retry_text = _require_provider_runtime_response(
                         "openai_chat_completions", retry_resp, api_key=service._api_key, allow_local_empty_fallback=True,
                     )
@@ -779,7 +812,7 @@ async def run_coaching_reply_stream(
 
         if rest := emitter.finish(raw_content):
             yielded_visible = True
-            yield rest
+            yield {"type": "text", "delta": rest}
         streamed = emitter.shown
         final_content = service.finalize_coaching_reply(
             raw_content, profile=profile, message=message, current_file=current_file,
@@ -791,14 +824,42 @@ async def run_coaching_reply_stream(
             )
         service._record_stream_finalization(streamed, final_content)
         if not raw_content and final_content:
-            yield final_content
+            yield {"type": "text", "delta": final_content}
         elif final_content.startswith(streamed) and final_content != streamed:
-            yield final_content[len(streamed) :]
+            yield {"type": "text", "delta": final_content[len(streamed) :]}
     except ContextBudgetExhaustedError:
         service._record_last_reply_override(
             stop_reason="context_budget_exhausted", fell_back=False, context_budget_exhausted=True,
         )
-        yield service._context_budget_status_reply(response_language)
+        yield {"type": "text", "delta": service._context_budget_status_reply(response_language)}
     except Exception as exc:
         _record_failed_coaching_turn(service, exc)
-        yield service._error_reply(exc, response_language=response_language)
+        yield {"type": "text", "delta": service._error_reply(exc, response_language=response_language)}
+
+
+async def run_coaching_reply_stream(
+    service: Any,
+    profile: UserProfile | None,
+    message: str,
+    current_file: dict[str, object] | None = None,
+    response_language: str | None = None,
+    answer_mode: str | None = None,
+    coach_context: dict[str, Any] | None = None,
+    history: list[dict[str, str]] | None = None,
+    cancel_event: asyncio.Event | None = None,
+):
+    async for event in run_coaching_reply_stream_events(
+        service,
+        profile,
+        message,
+        current_file=current_file,
+        response_language=response_language,
+        answer_mode=answer_mode,
+        coach_context=coach_context,
+        history=history,
+        cancel_event=cancel_event,
+    ):
+        if event.get("type") == "text":
+            chunk = str(event.get("delta") or "")
+            if chunk:
+                yield chunk

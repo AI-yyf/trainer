@@ -96,6 +96,8 @@ export class SidecarProcessManager implements vscode.Disposable {
   private static readonly outputTailLimitChars = 262_144;
   private static readonly outputFlushIntervalMs = 500;
   private outputTail = '';
+  private pendingOutputChunk = '';
+  private outputChannelChars = 0;
   private outputFlushTimer?: NodeJS.Timeout;
   private outputChannelClosed = false;
   private status: SidecarStatus = {
@@ -615,6 +617,9 @@ export class SidecarProcessManager implements vscode.Disposable {
     this.outputTail = `${this.outputTail}${text}`.slice(
       -SidecarProcessManager.outputTailLimitChars,
     );
+    this.pendingOutputChunk = `${this.pendingOutputChunk}${text}`.slice(
+      -SidecarProcessManager.outputTailLimitChars,
+    );
     if (!this.outputFlushTimer && !this.outputChannelClosed) {
       this.outputFlushTimer = setTimeout(() => {
         this.outputFlushTimer = undefined;
@@ -624,13 +629,25 @@ export class SidecarProcessManager implements vscode.Disposable {
   }
 
   private flushSidecarOutput(): void {
-    if (this.outputChannelClosed) {
+    if (this.outputChannelClosed || !this.pendingOutputChunk) {
       return;
     }
+    const chunk = this.pendingOutputChunk;
+    this.pendingOutputChunk = '';
     try {
-      // replace() pins the channel to the tail; append() would let the
-      // renderer-side buffer grow for the lifetime of the window.
-      this.outputChannel.replace(this.outputTail);
+      // Append incremental chunks while within the cap to avoid rewriting the
+      // entire 256 KB buffer on every line; compact with replace() only when
+      // the channel exceeds the bounded tail limit.
+      if (
+        typeof this.outputChannel.append === 'function' &&
+        this.outputChannelChars + chunk.length <= SidecarProcessManager.outputTailLimitChars
+      ) {
+        this.outputChannel.append(chunk);
+        this.outputChannelChars += chunk.length;
+      } else {
+        this.outputChannel.replace(this.outputTail);
+        this.outputChannelChars = this.outputTail.length;
+      }
     } catch {
       // The channel dies with its window ("Channel has been closed") while the
       // extension host can briefly outlive it. Stop writing instead of
@@ -1068,11 +1085,9 @@ export class SidecarProcessManager implements vscode.Disposable {
       if (signal?.aborted) {
         return;
       }
-      // Tight poll: a localhost health check is sub-millisecond. The cold
-      // start now lands around the one-second budget, so a 300ms poll would
-      // add a visible slice of it; 100ms keeps the detected-ready time inside
-      // the target instead of rounding it upward.
-      await delayWithAbort(100, signal);
+      // Tight poll: a localhost health check is sub-millisecond, so a 50ms
+      // poll keeps detected readiness tightly aligned with actual server startup.
+      await delayWithAbort(50, signal);
     }
     if (signal?.aborted) {
       return;

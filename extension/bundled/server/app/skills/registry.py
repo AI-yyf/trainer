@@ -155,26 +155,55 @@ class SkillRegistry:
         self._seed_builtin_skills()
 
     def _seed_builtin_skills(self) -> None:
-        """Install first-party tutor skills once; never override user records."""
+        """Install first-party tutor skills once; auto-upgrade unmodified builtins, never override user records."""
 
-        from .builtin import BUILTIN_TUTOR_SKILLS, builtin_front_matter
+        from .builtin import BUILTIN_TUTOR_SKILLS, LEGACY_BUILTIN_BODY_HASHES, builtin_front_matter
 
         for skill in BUILTIN_TUTOR_SKILLS:
             skill_id = str(skill["skill_id"])
+            new_body = str(skill.get("body") or "")
+            new_hash = hashlib.sha256(new_body.strip().encode("utf-8")).hexdigest() if new_body.strip() else ""
+            new_front_matter = builtin_front_matter(skill)
             if skill_id in self._skills:
                 existing = self._skills[skill_id]
-                # A persisted builtin from an older registry version may have
-                # lost its inline body; refresh only that field, never a user
-                # override (non-empty body or non-builtin origin wins).
-                if (
-                    existing.metadata.get("origin") == "builtin"
-                    and not existing.body
-                    and skill.get("body")
-                ):
-                    existing.body = str(skill["body"])
-                    existing.active = True
-                    existing.reviewed = True
-                    self._persist()
+                # Refresh unmodified first-party builtins (empty body, exact prior
+                # builtin hash, or recorded builtin_body_hash), never a user override.
+                if existing.metadata.get("origin") == "builtin":
+                    existing_body_stripped = existing.body.strip()
+                    existing_hash = (
+                        hashlib.sha256(existing_body_stripped.encode("utf-8")).hexdigest()
+                        if existing_body_stripped
+                        else ""
+                    )
+                    recorded_hash = str(existing.metadata.get("builtin_body_hash") or "")
+                    legacy_hashes = LEGACY_BUILTIN_BODY_HASHES.get(skill_id, frozenset())
+                    is_unmodified_builtin = (
+                        not existing_body_stripped
+                        or (bool(recorded_hash) and existing_hash == recorded_hash)
+                        or existing_hash in legacy_hashes
+                        or existing_hash == new_hash
+                    )
+                    if is_unmodified_builtin:
+                        changed = False
+                        if new_body and existing.body != new_body:
+                            existing.body = new_body
+                            changed = True
+                        new_desc = str(skill.get("description") or "")
+                        if new_desc and existing.description != new_desc:
+                            existing.description = new_desc
+                            changed = True
+                        if existing.metadata.get("front_matter") != new_front_matter:
+                            existing.metadata["front_matter"] = new_front_matter
+                            changed = True
+                        if new_hash and existing.metadata.get("builtin_body_hash") != new_hash:
+                            existing.metadata["builtin_body_hash"] = new_hash
+                            changed = True
+                        if not existing_body_stripped and new_body:
+                            existing.active = True
+                            existing.reviewed = True
+                            changed = True
+                        if changed:
+                            self._persist()
                 continue
             self._skills[skill_id] = SkillRecord(
                 skill_id=skill_id,
@@ -185,11 +214,12 @@ class SkillRegistry:
                 source_path=None,
                 active=True,
                 reviewed=True,
-                body=str(skill.get("body") or ""),
+                body=new_body,
                 metadata={
-                    "front_matter": builtin_front_matter(skill),
+                    "front_matter": new_front_matter,
                     "origin": "builtin",
                     "origin_note": str(skill.get("origin_note") or ""),
+                    **({"builtin_body_hash": new_hash} if new_hash else {}),
                 },
             )
             self._persist()

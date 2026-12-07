@@ -43,6 +43,7 @@ import inspect
 import json
 import logging
 import math
+import re
 import time
 from dataclasses import dataclass, field
 from typing import Any, AsyncIterator, Awaitable, Callable, Literal, NoReturn, cast
@@ -61,7 +62,15 @@ from .agent_loop_recovery import (
     _build_step_limit_recovery,
     _compact_text,
 )
-from .agent_loop_replies import ReopenedAnswer, joined_reply, suffix_text_events, unstreamed_suffix
+from .agent_loop_replies import (
+    TRUNCATION_CONTINUATION_PROMPT,
+    ReopenedAnswer,
+    dedup_continuation_overlap,
+    joined_reply,
+    stitch_continuation,
+    suffix_text_events,
+    unstreamed_suffix,
+)
 from .harness import (
     DEFAULT_TOOL_OUTPUT_LIMIT,
     OVERFLOW_KEEP_RECENT_TOKENS,
@@ -253,6 +262,8 @@ async def _iterate_with_stream_cancellation(
     idle_timeout: float | None = None,
     first_output_budget: float | None = None,
     has_output: Callable[[], bool] | None = None,
+    suspend_step_timeout: Callable[[], bool] | None = None,
+    active_stream_ceiling: float | None = None,
 ) -> AsyncIterator[dict[str, Any]]:
     """Yield provider events while cancellation, step timeouts, stalls and the first-output
     budget close the upstream iterator.
@@ -261,7 +272,10 @@ async def _iterate_with_stream_cancellation(
     events: a stream silent for that long is dead, not slow, and is reported as a stall even when
     the step's own budget would still allow it. ``first_output_budget`` bounds the time before
     ``has_output()`` first turns true (learner-visible text or a finished model message); after
-    that the step is bound only by its own timeouts.
+    that the step is bound only by its own timeouts. When ``suspend_step_timeout`` returns True
+    (an actively streaming reply or reasoning turn without an explicit tight caller wall-clock),
+    ``active_stream_ceiling`` replaces the short step wall-clock while ``idle_timeout`` still
+    catches dead connections.
     """
 
     iterator = stream.__aiter__()
@@ -272,6 +286,11 @@ async def _iterate_with_stream_cancellation(
     deadline = (
         started + step_timeout
         if step_timeout is not None and step_timeout > 0
+        else None
+    )
+    ceiling_deadline = (
+        started + active_stream_ceiling
+        if active_stream_ceiling is not None and active_stream_ceiling > 0
         else None
     )
     idle_seconds = float(idle_timeout) if idle_timeout is not None and idle_timeout > 0 else None
@@ -306,8 +325,11 @@ async def _iterate_with_stream_cancellation(
             candidates.append((output_deadline - now, "first_output"))
         if idle_deadline is not None:
             candidates.append((idle_deadline - now, "idle"))
-        if deadline is not None:
+        step_suspended = suspend_step_timeout is not None and suspend_step_timeout()
+        if deadline is not None and not step_suspended:
             candidates.append((deadline - now, "step"))
+        elif step_suspended and ceiling_deadline is not None:
+            candidates.append((ceiling_deadline - now, "step"))
         if not candidates:
             return None, None
         # Priority on exact ties preserves first_output > idle > step.
@@ -430,9 +452,16 @@ class CoachAgentLoop:
     MAX_TURN_HISTORY_CHARS = 80_000
     PRUNED_TOOL_RESULT_MARK = HARNESS_PRUNED_MARK
     MAX_IDENTICAL_TOOL_STREAK = 2
-    DEFAULT_STEP_TIMEOUT_SECONDS = 24.0
-    DEFAULT_FIRST_STEP_TIMEOUT_SECONDS = 90.0
+    # Post-tool answer steps routinely emit long derivations and explanations
+    # (30-120s even on non-reasoning models); a 24s wall-clock truncated real
+    # replies mid-sentence. Active streaming steps also suspend the short step
+    # wall-clock up to MAX_ACTIVE_STREAM_SECONDS while idle_timeout catches stalls.
+    DEFAULT_STEP_TIMEOUT_SECONDS = 120.0
+    DEFAULT_FIRST_STEP_TIMEOUT_SECONDS = 120.0
     MIN_STEP_TIMEOUT_SECONDS = 1.0
+    MAX_ACTIVE_STREAM_SECONDS = 900.0
+    MAX_TRUNCATION_CONTINUATIONS = 3
+    CONTINUATION_SEAM_BUFFER_CHARS = 48
     # A stream silent this long between two events is dead. Generous, because a reasoning-first
     # model may legitimately send nothing while it thinks; it only shortens how long a truly dead
     # first step takes to be noticed (the step's own budget is 90 s).
@@ -478,6 +507,7 @@ class CoachAgentLoop:
         resolved_max_steps = self.SAFETY_MAX_STEPS if max_steps is None else max_steps
         self.max_steps = max(1, int(resolved_max_steps))
         has_explicit_step_timeout = step_timeout is not None
+        self._has_explicit_step_timeout = has_explicit_step_timeout
         self.step_timeout = self._bounded_step_timeout(
             self.DEFAULT_STEP_TIMEOUT_SECONDS if step_timeout is None else step_timeout
         )
@@ -592,35 +622,51 @@ class CoachAgentLoop:
         last_tool_results_signature: tuple[tuple[str, str], ...] | None = None
         identical_call_streak = 0
         overflow_retries = 0
+        promised_tool_nudge_used = False
         previous_step: AgentStep | None = None
         steps = recorded_steps if recorded_steps is not None else []
         index = 0
         restart_step: int | None = None
         restart_hint_budget = 0.0
         turn_showed_text = False
+        turn_observed_reasoning = False
         reopened: ReopenedAnswer | None = None
         steered_prefix = ""
+        continuation_prefix = ""
+        continuation_step_active = False
+        truncation_continuations = 0
+        stall_continuations = 0
         turn_reasoning_chunks: list[str] = []
         turn_reasoning_chars = 0
         turn_reasoning_started_at: float | None = None
         turn_reasoning_ended_at: float | None = None
         turn_reasoning_duration_ms_accum = 0
-        max_turn_reasoning_chars = 16_000
+        max_turn_reasoning_chars = 96_000
+        max_step_reasoning_chars = 32_000
+        step_reasoning_chars = 0
 
         def _append_turn_reasoning(piece: str, *, separate: bool = False) -> str:
-            nonlocal turn_reasoning_chars
-            if not piece or turn_reasoning_chars >= max_turn_reasoning_chars:
+            nonlocal turn_reasoning_chars, step_reasoning_chars
+            if (
+                not piece
+                or turn_reasoning_chars >= max_turn_reasoning_chars
+                or step_reasoning_chars >= max_step_reasoning_chars
+            ):
                 return ""
             prefix = ""
             if separate and turn_reasoning_chunks:
                 tail = turn_reasoning_chunks[-1]
                 if not (tail.endswith("\n\n") or piece.startswith("\n\n")):
                     prefix = "\n" if (tail.endswith("\n") or piece.startswith("\n")) else "\n\n"
-            available = max_turn_reasoning_chars - turn_reasoning_chars
+            available = min(
+                max_turn_reasoning_chars - turn_reasoning_chars,
+                max_step_reasoning_chars - step_reasoning_chars,
+            )
             clipped = f"{prefix}{piece}"[:available]
             if clipped:
                 turn_reasoning_chunks.append(clipped)
                 turn_reasoning_chars += len(clipped)
+                step_reasoning_chars += len(clipped)
             return clipped
 
         def _with_turn_telemetry(final_payload: dict[str, Any]) -> dict[str, Any]:
@@ -642,6 +688,39 @@ class CoachAgentLoop:
 
         def _has_output() -> bool:
             return provider_final_received or bool(streamed_text) or step_saw_reasoning_delta
+
+        def _should_suspend_step_timeout() -> bool:
+            return (
+                turn_observed_reasoning
+                or step_saw_reasoning_delta
+                or bool(streamed_text)
+                or bool(continuation_seam_buffer)
+            )
+
+        def _emit_visible_piece(piece: str, *, safe_flag: bool) -> dict[str, Any] | None:
+            nonlocal assistant_text, streamed_text, streamed_text_safe
+            if not piece:
+                return None
+            assistant_text += piece
+            if stream_direct_text:
+                streamed_text += piece
+                return {"type": "text", "delta": piece}
+            if safe_flag:
+                streamed_text += piece
+                streamed_text_safe = True
+                return {"type": "text", "delta": piece, "safe_to_stream": True}
+            return None
+
+        def _flush_continuation_seam() -> dict[str, Any] | None:
+            nonlocal continuation_seam_buffer, continuation_seam_flushed
+            if continuation_seam_flushed:
+                return None
+            continuation_seam_flushed = True
+            if not continuation_seam_buffer:
+                return None
+            deduped = dedup_continuation_overlap(continuation_prefix, continuation_seam_buffer)
+            continuation_seam_buffer = ""
+            return _emit_visible_piece(deduped, safe_flag=continuation_seam_safe)
 
         self._prepare_next_turn(history)
         while True:
@@ -675,17 +754,25 @@ class CoachAgentLoop:
             assistant_text = ""
             streamed_text = ""
             streamed_text_safe = False
+            continuation_seam_buffer = ""
+            continuation_seam_flushed = not (continuation_step_active and bool(continuation_prefix))
+            continuation_seam_safe = False
             tool_calls: list[dict[str, Any]] = []
             step_usage: dict[str, Any] | None = None
             stream_stop_reason: str | None = None
             stream_provider_reasoning: dict[str, Any] | None = None
             step_saw_reasoning_delta = False
             step_emitted_reasoning_activity = False
+            step_reasoning_chars = 0
             provider_final_received = False
             step_timeout = self._step_timeout_for(index)
             if restart_step == index:
                 step_timeout = min(step_timeout, self.SECOND_ATTEMPT_MAX_SECONDS)
-            yield {"type": "step", "index": index, "stop_reason": None}
+            yield (
+                {"type": "step", "index": index, "stop_reason": None, "continuation": True}
+                if continuation_step_active
+                else {"type": "step", "index": index, "stop_reason": None}
+            )
 
             stream_fn = self.provider.call_stream if require_native_stream else None
             if require_native_stream and stream_fn is None:
@@ -735,6 +822,12 @@ class CoachAgentLoop:
             effective_idle_timeout = (
                 self.stream_idle_timeout if require_native_stream else None
             )
+            can_suspend_step_timeout = (
+                require_native_stream
+                and not self._has_explicit_step_timeout
+                and restart_step != index
+            )
+
             try:
                 async for event in _iterate_with_stream_cancellation(
                     active_stream,
@@ -743,6 +836,12 @@ class CoachAgentLoop:
                     idle_timeout=effective_idle_timeout,
                     first_output_budget=first_output_budget,
                     has_output=_has_output if first_output_budget is not None else None,
+                    suspend_step_timeout=(
+                        _should_suspend_step_timeout if can_suspend_step_timeout else None
+                    ),
+                    active_stream_ceiling=(
+                        self.MAX_ACTIVE_STREAM_SECONDS if can_suspend_step_timeout else None
+                    ),
                 ):
                     if provider_final_received:
                         continue
@@ -750,25 +849,25 @@ class CoachAgentLoop:
                     if event_type == "delta":
                         delta = str(event.get("delta") or "")
                         if delta:
-                            assistant_text += delta
-                            if stream_direct_text:
-                                yield {"type": "text", "delta": delta}
-                                streamed_text += delta
-                            elif event.get("safe_to_stream") is True:
-                                yield {
-                                    "type": "text",
-                                    "delta": delta,
-                                    "safe_to_stream": True,
-                                }
-                                streamed_text += delta
-                                streamed_text_safe = True
+                            safe_flag = event.get("safe_to_stream") is True
+                            if not continuation_seam_flushed:
+                                continuation_seam_buffer += delta
+                                continuation_seam_safe = continuation_seam_safe or safe_flag
+                                if len(continuation_seam_buffer) >= self.CONTINUATION_SEAM_BUFFER_CHARS:
+                                    if flushed_ev := _flush_continuation_seam():
+                                        yield flushed_ev
+                            else:
+                                if emitted_ev := _emit_visible_piece(delta, safe_flag=safe_flag):
+                                    yield emitted_ev
                     elif event_type == "provider_activity":
                         if event.get("phase") == "model_reasoning":
                             step_emitted_reasoning_activity = True
+                            turn_observed_reasoning = True
                         yield (event if "step" in event else {**event, "step": index})
                     elif event_type == "reasoning_delta":
                         r_delta = str(event.get("delta") or "")
                         if r_delta:
+                            turn_observed_reasoning = True
                             now_ts = time.perf_counter()
                             if turn_reasoning_started_at is None:
                                 turn_reasoning_started_at = now_ts
@@ -797,7 +896,15 @@ class CoachAgentLoop:
                                     "step": index,
                                 }
                     elif event_type == "final":
-                        assistant_text = str(event.get("content") or assistant_text)
+                        if flushed_ev := _flush_continuation_seam():
+                            yield flushed_ev
+                        raw_final_content = str(event.get("content") or "")
+                        if continuation_step_active and continuation_prefix and raw_final_content:
+                            assistant_text = dedup_continuation_overlap(
+                                continuation_prefix, raw_final_content
+                            )
+                        else:
+                            assistant_text = raw_final_content or assistant_text
                         tool_calls = list(
                             cast("list[dict[str, Any]]", event.get("tool_calls") or [])
                         )
@@ -850,6 +957,7 @@ class CoachAgentLoop:
                 restart_hint_budget = exc.budget_seconds
                 turn_reasoning_chunks.clear()
                 turn_reasoning_chars = 0
+                step_reasoning_chars = 0
                 turn_reasoning_started_at = None
                 turn_reasoning_ended_at = None
                 logger.info(
@@ -863,19 +971,72 @@ class CoachAgentLoop:
                 }
                 continue
             except asyncio.TimeoutError as exc:
-                if reopened is not None and not assistant_text.strip():
+                if flushed_ev := _flush_continuation_seam():
+                    yield flushed_ev
+                stalled = isinstance(exc, ProviderStreamStalledError)
+                # If a live reply stalled mid-sentence after emitting visible text,
+                # attempt one seamless continuation before giving up.
+                if (
+                    stalled
+                    and assistant_text.strip()
+                    and not self._has_explicit_step_timeout
+                    and stall_continuations < 1
+                    and truncation_continuations < self.MAX_TRUNCATION_CONTINUATIONS
+                ):
+                    for ev in (
+                        suffix_text_events(
+                            unstreamed_suffix(assistant_text, streamed_text),
+                            direct=stream_direct_text,
+                            safe=streamed_text_safe or bool(tools_schema),
+                        )
+                        if require_native_stream
+                        else []
+                    ):
+                        yield ev
+                    turn_showed_text = turn_showed_text or bool(streamed_text) or bool(assistant_text.strip())
+                    continuation_prefix, _ = stitch_continuation(continuation_prefix, assistant_text)
+                    partial_step = AgentStep(
+                        index=index,
+                        assistant_content=assistant_text,
+                        tool_calls=[],
+                        usage=step_usage,
+                        stop_reason="stalled_continuation",
+                    )
+                    steps.append(partial_step)
+                    history.append(
+                        _assistant_message(
+                            assistant_text,
+                            [],
+                            provider_reasoning=stream_provider_reasoning,
+                        )
+                    )
+                    history.append(
+                        {
+                            "role": "user",
+                            "_truncation_continuation": True,
+                            "content": TRUNCATION_CONTINUATION_PROMPT,
+                        }
+                    )
+                    stall_continuations += 1
+                    truncation_continuations += 1
+                    continuation_step_active = True
+                    previous_step = partial_step
+                    self._prepare_next_turn(history)
+                    index += 1
+                    continue
+                if reopened is not None and not assistant_text.strip() and not continuation_prefix.strip():
                     yield _with_turn_telemetry(self._reopened_answer_final(reopened))
                     return
+                accumulated_partial, _ = stitch_continuation(continuation_prefix, assistant_text)
                 summary, next_step = _build_runtime_failure_recovery(
                     "timeout",
                     context=self.context,
                     response_language=self.context.response_language,
                     previous_step=previous_step,
                 )
-                stalled = isinstance(exc, ProviderStreamStalledError)
                 visible = (
-                    joined_reply(steered_prefix, assistant_text)
-                    if assistant_text
+                    joined_reply(steered_prefix, accumulated_partial)
+                    if accumulated_partial.strip()
                     else _visible_after_interjections(steered_prefix, steps, summary, next_step)
                 )
                 yield _with_turn_telemetry({
@@ -893,6 +1054,78 @@ class CoachAgentLoop:
                 })
                 return
             except Exception as exc:
+                if flushed_ev := _flush_continuation_seam():
+                    yield flushed_ev
+                is_truncated_err = getattr(exc, "provider_error_category", None) == "truncated_or_empty"
+                partial_from_exc = str(getattr(exc, "partial_content", "") or "")
+                if (
+                    is_truncated_err
+                    and not assistant_text.strip()
+                    and partial_from_exc.strip()
+                ):
+                    assistant_text = (
+                        dedup_continuation_overlap(continuation_prefix, partial_from_exc)
+                        if (continuation_step_active and continuation_prefix)
+                        else partial_from_exc
+                    )
+                if is_truncated_err and assistant_text.strip():
+                    for ev in (
+                        suffix_text_events(
+                            unstreamed_suffix(assistant_text, streamed_text),
+                            direct=stream_direct_text,
+                            safe=streamed_text_safe or bool(tools_schema),
+                        )
+                        if require_native_stream
+                        else []
+                    ):
+                        yield ev
+                    turn_showed_text = turn_showed_text or bool(streamed_text) or bool(assistant_text.strip())
+                    continuation_prefix, _ = stitch_continuation(continuation_prefix, assistant_text)
+                    partial_step = AgentStep(
+                        index=index,
+                        assistant_content=assistant_text,
+                        tool_calls=[],
+                        usage=step_usage,
+                        stop_reason="length",
+                    )
+                    steps.append(partial_step)
+                    history.append(
+                        _assistant_message(
+                            assistant_text,
+                            [],
+                            provider_reasoning=stream_provider_reasoning,
+                        )
+                    )
+                    if truncation_continuations < self.MAX_TRUNCATION_CONTINUATIONS:
+                        history.append(
+                            {
+                                "role": "user",
+                                "_truncation_continuation": True,
+                                "content": TRUNCATION_CONTINUATION_PROMPT,
+                            }
+                        )
+                        truncation_continuations += 1
+                        continuation_step_active = True
+                        previous_step = partial_step
+                        self._prepare_next_turn(history)
+                        index += 1
+                        continue
+                    reply = joined_reply(steered_prefix, continuation_prefix)
+                    summary, next_step = _build_completion_continuity(
+                        reply,
+                        context=self.context,
+                        response_language=self.context.response_language,
+                        previous_step=partial_step,
+                    )
+                    yield _with_turn_telemetry({
+                        "type": "final",
+                        "content": reply,
+                        "summary": summary,
+                        "next_step": next_step,
+                        "stop_reason": "completed",
+                        "truncated": True,
+                    })
+                    return
                 if is_prompt_too_long_error(exc) and overflow_retries < 2:
                     overflow_retries += 1
                     keep_budget = (
@@ -921,6 +1154,24 @@ class CoachAgentLoop:
                     "agent_stream_failed" if require_native_stream else "agent_step_failed",
                     extra={"step": index},
                 )
+                if continuation_prefix.strip():
+                    accumulated_reply, _ = stitch_continuation(continuation_prefix, assistant_text)
+                    reply = joined_reply(steered_prefix, accumulated_reply)
+                    summary, next_step = _build_completion_continuity(
+                        reply,
+                        context=self.context,
+                        response_language=self.context.response_language,
+                        previous_step=previous_step,
+                    )
+                    yield _with_turn_telemetry({
+                        "type": "final",
+                        "content": reply,
+                        "summary": summary,
+                        "next_step": next_step,
+                        "stop_reason": "completed",
+                        "truncated": True,
+                    })
+                    return
                 if reopened is not None and not assistant_text.strip():
                     yield _with_turn_telemetry(self._reopened_answer_final(reopened))
                     return
@@ -956,6 +1207,8 @@ class CoachAgentLoop:
                 })
                 return
 
+            if flushed_ev := _flush_continuation_seam():
+                yield flushed_ev
             turn_showed_text = turn_showed_text or bool(streamed_text)
             step = AgentStep(
                 index=index,
@@ -985,12 +1238,37 @@ class CoachAgentLoop:
                     if require_native_stream
                     else []
                 )
+                if (
+                    assistant_text.strip()
+                    and is_truncated_stop(stream_stop_reason)
+                    and truncation_continuations < self.MAX_TRUNCATION_CONTINUATIONS
+                ):
+                    for event in suffix_events:
+                        yield event
+                    continuation_prefix, _ = stitch_continuation(continuation_prefix, assistant_text)
+                    history.append(
+                        {
+                            "role": "user",
+                            "_truncation_continuation": True,
+                            "content": TRUNCATION_CONTINUATION_PROMPT,
+                        }
+                    )
+                    truncation_continuations += 1
+                    continuation_step_active = True
+                    step.stop_reason = "length"
+                    previous_step = step
+                    self._prepare_next_turn(history)
+                    index += 1
+                    continue
+                stitched_step_reply, _ = stitch_continuation(continuation_prefix, assistant_text)
                 steered = drain_steering_messages(self.context)
                 if steered:
                     for event in suffix_events:
                         yield event
                     append_steering_messages(history, steered)
-                    steered_prefix = joined_reply(steered_prefix, assistant_text)
+                    steered_prefix = joined_reply(steered_prefix, stitched_step_reply)
+                    continuation_prefix = ""
+                    continuation_step_active = False
                     step.stop_reason = "steered"
                     reopened = ReopenedAnswer(
                         text=steered_prefix,
@@ -1001,11 +1279,45 @@ class CoachAgentLoop:
                     continue
                 if assistant_text.strip() and self._continue_required_plan_save(history, steps):
                     step.stop_reason = "formal_plan_save_pending"
+                    continuation_prefix = ""
+                    continuation_step_active = False
                     previous_step = step
                     self._prepare_next_turn(history)
                     index += 1
                     continue
-                if not assistant_text.strip():
+                if (
+                    not promised_tool_nudge_used
+                    and tools_schema
+                    and not any(s.tool_calls for s in steps)
+                    and not continuation_prefix
+                    and assistant_text.strip()
+                    and _looks_like_unfulfilled_tool_promise(assistant_text)
+                ):
+                    promised_tool_nudge_used = True
+                    promoted_note = _clean_process_narration(assistant_text)
+                    if promoted_note:
+                        yield {
+                            "type": "process_note",
+                            "step": index,
+                            "text": promoted_note,
+                            "promoted_from_text": True,
+                        }
+                    history.append(
+                        {
+                            "role": "control",
+                            "content": (
+                                "You announced an inspection or tool action without emitting any tool call. "
+                                "Invoke the appropriate tool now in this step (do not repeat the announcement), "
+                                "or provide the complete grounded answer directly."
+                            ),
+                        }
+                    )
+                    step.stop_reason = "tool_promise_nudge"
+                    previous_step = step
+                    self._prepare_next_turn(history)
+                    index += 1
+                    continue
+                if not stitched_step_reply.strip():
                     step.stop_reason = "empty_response"
                     if reopened is not None:
                         yield _with_turn_telemetry(self._reopened_answer_final(reopened))
@@ -1026,7 +1338,7 @@ class CoachAgentLoop:
                 step.stop_reason = "final"
                 for event in suffix_events:
                     yield event
-                reply = joined_reply(steered_prefix, assistant_text)
+                reply = joined_reply(steered_prefix, stitched_step_reply)
                 summary, next_step = _build_completion_continuity(
                     reply,
                     context=self.context,
@@ -1039,6 +1351,7 @@ class CoachAgentLoop:
                     "summary": summary,
                     "next_step": next_step,
                     "stop_reason": "completed",
+                    **({"truncated": True} if is_truncated_stop(stream_stop_reason) else {}),
                 })
                 schedule_memory_extraction_hook(
                     messages=history,
@@ -1049,6 +1362,9 @@ class CoachAgentLoop:
                     reason="milestone",
                 )
                 return
+
+            continuation_prefix = ""
+            continuation_step_active = False
 
             tool_calls_signature = _tool_calls_signature(tool_calls)
             if last_tool_calls_signature == tool_calls_signature:
@@ -1080,6 +1396,20 @@ class CoachAgentLoop:
             last_tool_calls_signature = tool_calls_signature
 
             batch_outcome: dict[str, Any] = {"finalize_payload": None, "finalize_arguments": None}
+            non_finalize_calls = [
+                c for c in tool_calls if str(c.get("name") or "").strip() != "coach_finalize"
+            ]
+            raw_step_prose = assistant_text.strip()
+            if non_finalize_calls and raw_step_prose:
+                cleaned_note = _clean_process_narration(raw_step_prose)
+                if cleaned_note:
+                    promoted_from_text = bool(streamed_text) and len(raw_step_prose) <= 320
+                    yield {
+                        "type": "process_note",
+                        "step": index,
+                        "text": cleaned_note,
+                        "promoted_from_text": promoted_from_text,
+                    }
             async for tool_event in self._stream_tool_batch(
                 tool_calls,
                 history,
@@ -1341,10 +1671,11 @@ class CoachAgentLoop:
         self,
         call: dict[str, Any],
         cancel_event: asyncio.Event | None,
-    ) -> tuple[str, str, Any, dict[str, Any]]:
+    ) -> tuple[str, str, Any, dict[str, Any], int]:
         tool_name = str(call.get("name") or "")
         tool_id = str(call.get("id") or tool_name)
         arguments = call.get("arguments")
+        started_at = time.perf_counter()
         if cancel_event is None:
             tool_result = await self.registry.invoke(self.context, tool_name, arguments)
         else:
@@ -1352,7 +1683,8 @@ class CoachAgentLoop:
                 self.registry.invoke(self.context, tool_name, arguments),
                 cancel_event,
             )
-        return tool_id, tool_name, arguments, tool_result
+        duration_ms = max(0, int((time.perf_counter() - started_at) * 1000))
+        return tool_id, tool_name, arguments, tool_result, duration_ms
 
     async def _stream_tool_batch(
         self,
@@ -1440,22 +1772,29 @@ class CoachAgentLoop:
 
             async def _run_indexed(
                 pos: int, call: dict[str, Any]
-            ) -> tuple[int, str, str, Any, dict[str, Any]]:
-                tid, tname, targs, tres = await self._invoke_one_tool(call, cancel_event)
-                return pos, tid, tname, targs, tres
+            ) -> tuple[int, str, str, Any, dict[str, Any], int]:
+                tid, tname, targs, tres, dur_ms = await self._invoke_one_tool(call, cancel_event)
+                return pos, tid, tname, targs, tres, dur_ms
 
             tasks = [
                 asyncio.create_task(_run_indexed(pos, call))
                 for pos, call in enumerate(tool_calls)
             ]
-            ordered_results: list[tuple[str, str, Any, Any, dict[str, Any]] | None] = [
+            ordered_results: list[tuple[str, str, Any, Any, dict[str, Any], int] | None] = [
                 None
             ] * len(tool_calls)
             try:
                 for completed_fut in asyncio.as_completed(tasks):
-                    pos, tool_id, tool_name, arguments, tool_result = await completed_fut
+                    pos, tool_id, tool_name, arguments, tool_result, duration_ms = await completed_fut
                     llm_content, ui_details = split_tool_result_channels(tool_name, tool_result)
-                    ordered_results[pos] = (tool_id, tool_name, arguments, llm_content, ui_details)
+                    ordered_results[pos] = (
+                        tool_id,
+                        tool_name,
+                        arguments,
+                        llm_content,
+                        ui_details,
+                        duration_ms,
+                    )
                     yield {
                         "type": "tool_result",
                         "id": tool_id,
@@ -1463,6 +1802,7 @@ class CoachAgentLoop:
                         "ok": bool(ui_details.get("ok")) if isinstance(ui_details, dict) else True,
                         "result": ui_details,
                         "step": step.index,
+                        "duration_ms": duration_ms,
                     }
             except BaseException:
                 for task in tasks:
@@ -1473,9 +1813,15 @@ class CoachAgentLoop:
             for entry in ordered_results:
                 if entry is None:
                     continue
-                tool_id, tool_name, arguments, llm_content, ui_details = entry
+                tool_id, tool_name, arguments, llm_content, ui_details, duration_ms = entry
                 step.tool_results.append(
-                    {"id": tool_id, "name": tool_name, "arguments": arguments, "result": ui_details}
+                    {
+                        "id": tool_id,
+                        "name": tool_name,
+                        "arguments": arguments,
+                        "result": ui_details,
+                        "duration_ms": duration_ms,
+                    }
                 )
                 history.append(_tool_message(tool_id, tool_name, llm_content))
             return
@@ -1491,7 +1837,7 @@ class CoachAgentLoop:
                 "arguments": arguments,
                 "step": step.index,
             }
-            _tool_id, _tool_name, _arguments, tool_result = await self._invoke_one_tool(
+            _tool_id, _tool_name, _arguments, tool_result, duration_ms = await self._invoke_one_tool(
                 call, cancel_event
             )
             llm_content, ui_details = split_tool_result_channels(tool_name, tool_result)
@@ -1502,9 +1848,16 @@ class CoachAgentLoop:
                 "ok": bool(ui_details.get("ok")) if isinstance(ui_details, dict) else True,
                 "result": ui_details,
                 "step": step.index,
+                "duration_ms": duration_ms,
             }
             step.tool_results.append(
-                {"id": tool_id, "name": tool_name, "arguments": arguments, "result": ui_details}
+                {
+                    "id": tool_id,
+                    "name": tool_name,
+                    "arguments": arguments,
+                    "result": ui_details,
+                    "duration_ms": duration_ms,
+                }
             )
             history.append(_tool_message(tool_id, tool_name, llm_content))
             if tool_name == "coach_finalize" and isinstance(ui_details, dict) and ui_details.get("final"):
@@ -1550,6 +1903,47 @@ class CoachAgentLoop:
                     history.append(_tool_message(skipped_id, skipped_name, skipped_result))
                 append_steering_messages(history, mid_steered)
                 break
+
+
+_UNFULFILLED_TOOL_PROMISE_RE = re.compile(
+    r"^(?:"
+    r"(?:好(?:的)?|行|可以|明白|收到|嗯+|对|是的)?[，,。!！\s]*"
+    r"(?:我(?:们)?|让我|现在|接下来|下面|先)(?:先|马上去|去|来|马上|直接)?(?:读取|读一下|读一读|查看|查一下|看一眼|看一下|检查|检索|搜索|查阅|打开|追踪|跑一下|运行|验证|整理|写入|保存)"
+    r"|"
+    r"(?:sure|ok(?:ay)?|alright|got it)?[,.\s!]*"
+    r"(?:let me|i(?:'ll| will| am going to)\s+(?:first\s+)?)(?:read|inspect|check|look\s+(?:at|up|into)|search|open|trace|run|verify|list|fetch|save|write)\b"
+    r")",
+    re.IGNORECASE,
+)
+
+
+def _looks_like_unfulfilled_tool_promise(text: str) -> bool:
+    """Detect a brief announcement like '我先读取 datasets.py...' emitted without a tool call."""
+    cleaned = str(text or "").strip()
+    if not cleaned or len(cleaned) > 240:
+        return False
+    if "```" in cleaned or "\n- " in cleaned or "\n1. " in cleaned or "\n##" in cleaned:
+        return False
+    if cleaned.endswith(("?", "？")):
+        return False
+    return bool(_UNFULFILLED_TOOL_PROMISE_RE.search(cleaned))
+
+
+def _clean_process_narration(raw: str) -> str:
+    """Extract a concise, safe learner-facing step note before a tool batch."""
+    text = re.sub(r"<think>.*?</think>", "", str(raw or ""), flags=re.DOTALL | re.IGNORECASE)
+    text = re.sub(r"</?(?:tool_call|function_calls|invoke|arg)[^>]*>", "", text, flags=re.IGNORECASE)
+    text = re.sub(r"\s+", " ", text).strip()
+    if not text or text.startswith("{") or text.startswith("["):
+        return ""
+    if len(text) > 260:
+        clipped = text[:259].rstrip()
+        for sep in ("。", "！", "？", ". ", "! ", "? "):
+            idx = clipped.rfind(sep)
+            if idx >= 48:
+                return clipped[: idx + len(sep)].strip()
+        return f"{clipped}…"
+    return text
 
 
 def _assistant_message(

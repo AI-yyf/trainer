@@ -241,6 +241,7 @@ def _require_provider_runtime_response(
         category=assessment.error_category or assessment.outcome,
         detail=assessment.diagnostic,
         retryable=assessment.retryable,
+        partial_content=assessment.content if assessment.outcome == "truncated" else "",
     )
 
 

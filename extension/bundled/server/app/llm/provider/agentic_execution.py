@@ -816,7 +816,11 @@ async def run_coaching_reply_agentic_stream(
                 return
             event_type = str(event.get("type") or "")
             if event_type == "step":
-                if buffered_text and not buffered_text.endswith("\n\n"):
+                if (
+                    event.get("continuation") is not True
+                    and buffered_text
+                    and not buffered_text.endswith("\n\n")
+                ):
                     stripped = buffered_text.rstrip()
                     if len(stripped) >= len(streamed_visible_text):
                         buffered_text = stripped + "\n\n"
@@ -824,8 +828,19 @@ async def run_coaching_reply_agentic_stream(
                         buffered_text += "\n" if buffered_text.endswith("\n") else "\n\n"
                 yield event
                 continue
+            if (
+                event_type == "reasoning_delta"
+                or (event_type == "provider_activity" and event.get("phase") == "model_reasoning")
+            ) and hasattr(service, "_note_hidden_reasoning"):
+                service._note_hidden_reasoning(getattr(service, "_config", None))
             if event_type in {"tool_call", "tool_result"}:
                 tool_events.append(dict(event))
+            if event_type == "process_note":
+                if event.get("promoted_from_text") is True:
+                    buffered_text = ""
+                    streamed_visible_text = ""
+                yield event
+                continue
             if event_type == "text":
                 buffered_text += str(event.get("delta") or "")
                 if event.get("safe_to_stream") is True:

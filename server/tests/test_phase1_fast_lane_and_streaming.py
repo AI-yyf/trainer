@@ -73,12 +73,68 @@ def test_pure_conceptual_questions_stay_on_zero_tool_fast_lane(message: str) -> 
         "帮我分析一下当前项目架构",
         "请联网搜索 Python 3.13 新特性",
         "帮我整理资料库里的文档",
+        "其二，data_engine/ 下有一堆和 6 层 DAG 平行的目录（audit/、authoring/）",
+        "查看emu3_base_yyf/datasets里的样本结构",
+        "看看datasets.py的字段",
+        "帮我查一下这个报错为什么发生",
+        "帮我跑一下测试验证",
+        "我该如何查询当前分支是不是 main",
+        "帮我读一下 https://arxiv.org/abs/1706.03762",
+        "把这段核心推导存到笔记里",
     ],
 )
 def test_workspace_library_and_research_queries_route_to_tool_lane(message: str) -> None:
     service = _tool_capable_service()
     request = SessionMessageRequest(message=message, activeView="coach")
     assert _resolve_agent_loop_enabled(request, service, stream=True) is True
+
+
+def test_current_file_reference_enables_tool_lane_while_abbreviations_stay_fast_lane() -> None:
+    service = _tool_capable_service()
+    with_file = SessionMessageRequest(
+        message="帮我看看当前文件的实现逻辑",
+        activeView="coach",
+        current_file=CurrentFilePayload(path="src/model.py", language_id="python", content="x = 1\n"),
+    )
+    assert _resolve_agent_loop_enabled(with_file, service, stream=True) is True
+
+    # Slash abbreviations like CPU/GPU or I/O must not false-positive as workspace paths.
+    concept = SessionMessageRequest(message="解释一下 CPU/GPU 协作和异步 I/O 的基本原理", activeView="coach")
+    assert _resolve_agent_loop_enabled(concept, service, stream=True) is False
+
+
+@pytest.mark.parametrize("reply", ["继续", "好的", "开始吧", "只追一条样本", "go ahead", "continue"])
+def test_continuation_messages_keep_tools_when_session_context_points_to_file_or_tool_work(
+    reply: str,
+) -> None:
+    service = _tool_capable_service()
+    prior_assistant = SimpleNamespace(
+        role="assistant",
+        content="我们上次停在 `emu3_base_yyf/datasets.py`：只追一条真实样本。你准备好后，我们就沿这条线继续。",
+        metadata={
+            "coach_focus": {
+                "next_step": "读取 `emu3_base_yyf/datasets.py`，只追一条样本，列出字段形状。",
+            }
+        },
+    )
+    session_state = SimpleNamespace(
+        snapshot=SimpleNamespace(messages=[prior_assistant], memory=None)
+    )
+    req = SessionMessageRequest(message=reply, activeView="coach")
+    assert _resolve_agent_loop_enabled(req, service, stream=True, state=session_state) is True
+
+    # Pure social greeting stays off tools even when prior context mentions a file.
+    greeting = SessionMessageRequest(message="你好", activeView="coach")
+    assert _resolve_agent_loop_enabled(greeting, service, stream=True, state=session_state) is False
+
+    # Continuation after a pure conceptual turn stays on the 0-tool fast lane.
+    concept_state = SimpleNamespace(
+        snapshot=SimpleNamespace(
+            messages=[SimpleNamespace(role="assistant", content="反向传播的核心是链式法则。", metadata={})],
+            memory=None,
+        )
+    )
+    assert _resolve_agent_loop_enabled(req, service, stream=True, state=concept_state) is False
 
 
 def test_stream_holdback_is_compact_for_low_ttft() -> None:

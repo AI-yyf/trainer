@@ -78,12 +78,16 @@ from .provider.streaming import (
 from .provider.text import ReasoningBlockFilter
 from .provider.thinking import (
     ANTHROPIC_ADAPTIVE_THINKING_REPAIR,
+    GEMINI_INCLUDE_THOUGHTS_OMIT_REPAIR,
+    OPENAI_RESPONSES_SUMMARY_OMIT_REPAIR,
     anthropic_adaptive_thinking_payload,
     apply_reasoning_effort_to_payload,
     clamp_anthropic_thinking_budget,
     clamp_wire_thinking_budget,
     learned_param_repairs,
     remember_param_repairs,
+    response_rejects_gemini_include_thoughts,
+    response_rejects_responses_reasoning_summary,
     response_requires_anthropic_adaptive_thinking,
 )
 from .provider_protocols import (
@@ -401,16 +405,38 @@ class ProviderAgentBinding:
             kwargs["tools"] = tools
         return self._apply_openai_responses_request_defaults(kwargs)
 
-    @staticmethod
-    async def _responses_without_rejected_temp(fn: Callable[..., Awaitable[Any]], candidate: str, kwargs: dict[str, Any]) -> Any:
+    async def _responses_without_rejected_temp(
+        self,
+        fn: Callable[..., Awaitable[Any]],
+        candidate: str,
+        kwargs: dict[str, Any],
+    ) -> Any:
         attempt_kwargs = dict(kwargs)
-        try:
-            return await fn(model=candidate, **attempt_kwargs)
-        except Exception as temp_exc:  # noqa: BLE001
-            if "temperature" in attempt_kwargs and "temperature" in str(temp_exc).lower():
-                attempt_kwargs.pop("temperature", None)
+        for _ in range(3):
+            try:
                 return await fn(model=candidate, **attempt_kwargs)
-            raise
+            except Exception as exc:  # noqa: BLE001
+                if "temperature" in attempt_kwargs and "temperature" in str(exc).lower():
+                    attempt_kwargs.pop("temperature", None)
+                    continue
+                reasoning_cfg = attempt_kwargs.get("reasoning")
+                if (
+                    isinstance(reasoning_cfg, dict)
+                    and "summary" in reasoning_cfg
+                    and response_rejects_responses_reasoning_summary(exc)
+                ):
+                    remember_param_repairs(
+                        getattr(self._provider_service, "_config", None),
+                        (OPENAI_RESPONSES_SUMMARY_OMIT_REPAIR,),
+                    )
+                    next_reasoning = {k: v for k, v in reasoning_cfg.items() if k != "summary"}
+                    if next_reasoning:
+                        attempt_kwargs["reasoning"] = next_reasoning
+                    else:
+                        attempt_kwargs.pop("reasoning", None)
+                    continue
+                raise
+        return await fn(model=candidate, **attempt_kwargs)
 
     async def _openai_responses_call(
         self, messages: list[dict[str, Any]], tools: list[dict[str, Any]] | None
@@ -464,6 +490,11 @@ class ProviderAgentBinding:
                     if isinstance(raw_rdelta, str) and raw_rdelta:
                         if r_event := reasoning_tracker.push(raw_rdelta):
                             yield r_event
+                    elif event_type.endswith(".done") and not reasoning_tracker.text:
+                        raw_done_text = getattr(event, "text", None)
+                        if isinstance(raw_done_text, str) and raw_done_text:
+                            if r_event := reasoning_tracker.push(raw_done_text):
+                                yield r_event
                 if event_type in {"response.output_item.added", "response.output_item.done"}:
                     item = getattr(event, "item", None)
                     item_type = str(getattr(item, "type", "") or "") if item is not None else ""
@@ -551,6 +582,8 @@ class ProviderAgentBinding:
             text_buffer += tail
             yield {"type": "delta", "delta": tail}
         tool_calls = self._ordered_tool_calls(tool_call_state, sort_keys=True)
+        if not tool_calls and tools:
+            tool_calls = reasoning_filter.consume_captured_tool_calls()
         if not reasoning_items and final_response is not None:
             final_pr = _parse_openai_responses_response(final_response).get("provider_reasoning")
             if isinstance(final_pr, dict) and isinstance(final_pr.get("responses_reasoning_items"), list):
@@ -588,6 +621,22 @@ class ProviderAgentBinding:
 
     # -- Gemini GenerateContent ----------------------------------------------
 
+    @staticmethod
+    def _gemini_without_include_thoughts(payload: dict[str, Any]) -> dict[str, Any] | None:
+        gen_cfg = payload.get("generationConfig")
+        if not isinstance(gen_cfg, dict):
+            return None
+        tc = gen_cfg.get("thinkingConfig")
+        if not isinstance(tc, dict) or "includeThoughts" not in tc:
+            return None
+        next_tc = {k: v for k, v in tc.items() if k != "includeThoughts"}
+        next_gen_cfg = dict(gen_cfg)
+        if next_tc:
+            next_gen_cfg["thinkingConfig"] = next_tc
+        else:
+            next_gen_cfg.pop("thinkingConfig", None)
+        return {**payload, "generationConfig": next_gen_cfg}
+
     async def _gemini_call(
         self, messages: list[dict[str, Any]], tools: list[dict[str, Any]] | None
     ) -> dict[str, Any]:
@@ -602,6 +651,19 @@ class ProviderAgentBinding:
             response = await client.post(
                 self._gemini_endpoint(model), json=payload, headers=self._native_headers("gemini", api_key)
             )
+            if (
+                response.status_code >= 400
+                and response_rejects_gemini_include_thoughts(response.status_code, response.text)
+                and (fallback_payload := self._gemini_without_include_thoughts(payload)) is not None
+            ):
+                remember_param_repairs(
+                    getattr(self._provider_service, "_config", None),
+                    (GEMINI_INCLUDE_THOUGHTS_OMIT_REPAIR,),
+                )
+                payload = fallback_payload
+                response = await client.post(
+                    self._gemini_endpoint(model), json=payload, headers=self._native_headers("gemini", api_key)
+                )
         if response.status_code >= 400:
             raise self._http_failure(status_code=response.status_code, body=response.text)
         body = response.json()
@@ -630,94 +692,108 @@ class ProviderAgentBinding:
         tool_call_entries: list[dict[str, Any]] = []
         thought_signatures: list[str | None] = []
         async with self._async_http_client() as client:
-            async with client.stream(
-                "POST", self._gemini_endpoint(model, stream=True),
-                json=payload, headers=self._native_headers("gemini", api_key),
-            ) as response:
-                if response.status_code >= 400:
-                    body = await response.aread()
-                    raise self._http_failure(status_code=response.status_code, body=body.decode("utf-8", errors="replace"))
-                async with aclosing(
-                    _iter_sse_json_events(
-                        response,
-                        finish_seen=lambda d=done: d[0],
-                        on_done=lambda m=saw_done_marker: m.__setitem__(0, True),
-                    )
-                ) as sse_events:
-                    async for event in sse_events:
-                        if event.get("_sse_event") == "error" or event.get("error") is not None:
-                            raise self._sse_error_failure(event, protocol="gemini_generate_content")
-                        if isinstance(event.get("usageMetadata") or event.get("usage_metadata"), dict):
-                            last_usage_event = event
-                        for candidate in event.get("candidates") or []:
-                            if not isinstance(candidate, dict):
-                                continue
-                            cf = candidate.get("finishReason") or candidate.get("finish_reason")
-                            if isinstance(cf, str) and cf.strip():
-                                finish_reason, done[0] = cf.strip(), True
-                            content = candidate.get("content") or {}
-                            parts = content.get("parts") if isinstance(content, dict) else []
-                            for part in parts or []:
-                                if not isinstance(part, dict):
+            for _attempt in range(2):
+                async with client.stream(
+                    "POST", self._gemini_endpoint(model, stream=True),
+                    json=payload, headers=self._native_headers("gemini", api_key),
+                ) as response:
+                    if response.status_code >= 400:
+                        body = await response.aread()
+                        body_text = body.decode("utf-8", errors="replace")
+                        if (
+                            _attempt == 0
+                            and response_rejects_gemini_include_thoughts(response.status_code, body_text)
+                            and (fallback_payload := self._gemini_without_include_thoughts(payload)) is not None
+                        ):
+                            remember_param_repairs(
+                                getattr(self._provider_service, "_config", None),
+                                (GEMINI_INCLUDE_THOUGHTS_OMIT_REPAIR,),
+                            )
+                            payload = fallback_payload
+                            continue
+                        raise self._http_failure(status_code=response.status_code, body=body_text)
+                    async with aclosing(
+                        _iter_sse_json_events(
+                            response,
+                            finish_seen=lambda d=done: d[0],
+                            on_done=lambda m=saw_done_marker: m.__setitem__(0, True),
+                        )
+                    ) as sse_events:
+                        async for event in sse_events:
+                            if event.get("_sse_event") == "error" or event.get("error") is not None:
+                                raise self._sse_error_failure(event, protocol="gemini_generate_content")
+                            if isinstance(event.get("usageMetadata") or event.get("usage_metadata"), dict):
+                                last_usage_event = event
+                            for candidate in event.get("candidates") or []:
+                                if not isinstance(candidate, dict):
                                     continue
-                                if part.get("thought") is True:
-                                    if not emitted_reasoning:
-                                        emitted_reasoning = True
-                                        if self._emit_activity:
-                                            yield {"type": "provider_activity", "phase": "model_reasoning"}
-                                    thought_text = part.get("text")
-                                    if isinstance(thought_text, str) and thought_text:
-                                        if r_event := reasoning_tracker.push(thought_text):
-                                            yield r_event
-                                    continue
-                                piece = part.get("text")
-                                if isinstance(piece, str) and piece:
-                                    filtered_piece = reasoning_filter.push(piece)
-                                    if think_piece := reasoning_filter.consume_reasoning():
-                                        if self._emit_activity:
-                                            if not emitted_reasoning:
-                                                emitted_reasoning = True
+                                cf = candidate.get("finishReason") or candidate.get("finish_reason")
+                                if isinstance(cf, str) and cf.strip():
+                                    finish_reason, done[0] = cf.strip(), True
+                                content = candidate.get("content") or {}
+                                parts = content.get("parts") if isinstance(content, dict) else []
+                                for part in parts or []:
+                                    if not isinstance(part, dict):
+                                        continue
+                                    if part.get("thought") is True:
+                                        if not emitted_reasoning:
+                                            emitted_reasoning = True
+                                            if self._emit_activity:
                                                 yield {"type": "provider_activity", "phase": "model_reasoning"}
-                                            if r_event := reasoning_tracker.push(think_piece):
+                                        thought_text = part.get("text")
+                                        if isinstance(thought_text, str) and thought_text:
+                                            if r_event := reasoning_tracker.push(thought_text):
                                                 yield r_event
-                                    if visible_piece := trimmer.push(filtered_piece):
-                                        text_buffer += visible_piece
-                                        yield {"type": "delta", "delta": visible_piece}
-                                fc = part.get("functionCall") or part.get("function_call")
-                                if not isinstance(fc, dict) or not (name := str(fc.get("name") or "")):
-                                    continue
-                                call_id = str(fc.get("id") or "")
-                                args = fc.get("args") if fc.get("args") is not None else fc.get("arguments")
-                                sig = part.get("thoughtSignature") or part.get("thought_signature")
-                                resolved_sig = str(sig) if isinstance(sig, str) and sig else None
-                                matched = (
-                                    next((e for e in tool_call_entries if call_id and e.get("id") == call_id), None)
-                                    if call_id else None
-                                )
-                                if matched is None:
-                                    tool_call_entries.append({
-                                        "id": call_id or name, "name": name,
-                                        "arguments": dict(args) if isinstance(args, dict) else (str(args) if args is not None else {}),
-                                    })
-                                    thought_signatures.append(resolved_sig)
-                                    if self._emit_activity:
-                                        yield {"type": "provider_activity", "phase": "tool_drafting", "name": name}
-                                elif isinstance(args, dict):
-                                    cur = matched.get("arguments")
-                                    matched["arguments"] = self._merge_record(cur, args) if isinstance(cur, dict) else dict(args)
-                                elif args is not None:
-                                    matched["arguments"] = str(args)
-                flushed_piece = reasoning_filter.flush()
-                if think_tail := reasoning_filter.consume_reasoning():
-                    if self._emit_activity:
-                        if not emitted_reasoning:
-                            emitted_reasoning = True
-                            yield {"type": "provider_activity", "phase": "model_reasoning"}
-                        if r_event := reasoning_tracker.push(think_tail):
-                            yield r_event
-                if tail := trimmer.push(flushed_piece):
-                    text_buffer += tail
-                    yield {"type": "delta", "delta": tail}
+                                        continue
+                                    piece = part.get("text")
+                                    if isinstance(piece, str) and piece:
+                                        filtered_piece = reasoning_filter.push(piece)
+                                        if think_piece := reasoning_filter.consume_reasoning():
+                                            if self._emit_activity:
+                                                if not emitted_reasoning:
+                                                    emitted_reasoning = True
+                                                    yield {"type": "provider_activity", "phase": "model_reasoning"}
+                                                if r_event := reasoning_tracker.push(think_piece):
+                                                    yield r_event
+                                        if visible_piece := trimmer.push(filtered_piece):
+                                            text_buffer += visible_piece
+                                            yield {"type": "delta", "delta": visible_piece}
+                                    fc = part.get("functionCall") or part.get("function_call")
+                                    if not isinstance(fc, dict) or not (name := str(fc.get("name") or "")):
+                                        continue
+                                    call_id = str(fc.get("id") or "")
+                                    args = fc.get("args") if fc.get("args") is not None else fc.get("arguments")
+                                    sig = part.get("thoughtSignature") or part.get("thought_signature")
+                                    resolved_sig = str(sig) if isinstance(sig, str) and sig else None
+                                    matched = (
+                                        next((e for e in tool_call_entries if call_id and e.get("id") == call_id), None)
+                                        if call_id else None
+                                    )
+                                    if matched is None:
+                                        tool_call_entries.append({
+                                            "id": call_id or name, "name": name,
+                                            "arguments": dict(args) if isinstance(args, dict) else (str(args) if args is not None else {}),
+                                        })
+                                        thought_signatures.append(resolved_sig)
+                                        if self._emit_activity:
+                                            yield {"type": "provider_activity", "phase": "tool_drafting", "name": name}
+                                    elif isinstance(args, dict):
+                                        cur = matched.get("arguments")
+                                        matched["arguments"] = self._merge_record(cur, args) if isinstance(cur, dict) else dict(args)
+                                    elif args is not None:
+                                        matched["arguments"] = str(args)
+                    flushed_piece = reasoning_filter.flush()
+                    if think_tail := reasoning_filter.consume_reasoning():
+                        if self._emit_activity:
+                            if not emitted_reasoning:
+                                emitted_reasoning = True
+                                yield {"type": "provider_activity", "phase": "model_reasoning"}
+                            if r_event := reasoning_tracker.push(think_tail):
+                                yield r_event
+                    if tail := trimmer.push(flushed_piece):
+                        text_buffer += tail
+                        yield {"type": "delta", "delta": tail}
+                    break
 
         if finish_reason is None and not saw_done_marker[0]:
             raise self._premature_eof_failure(protocol="gemini_generate_content")
@@ -726,6 +802,8 @@ class ProviderAgentBinding:
             {"id": item["id"] or item["name"], "name": item["name"], "arguments": item["arguments"] if item["arguments"] is not None else {}}
             for item in tool_call_entries if item["name"]
         ]
+        if not tool_calls and tools:
+            tool_calls = reasoning_filter.consume_captured_tool_calls()
         final_payload = {
             "candidates": [{
                 "content": {"parts": [
@@ -891,6 +969,8 @@ class ProviderAgentBinding:
         async def _attempt(candidate: str) -> dict[str, Any]:
             response = await self._create_openai_negotiated(client, {"model": candidate, **kwargs})
             parsed = _parse_openai_chat_response(response, extract_inline_think=self._emit_activity)
+            if not tools and parsed.get("tool_calls"):
+                parsed = {**parsed, "tool_calls": []}
             empty = not str(parsed.get("content") or "").strip() and not parsed.get("tool_calls")
             if empty:
                 if retry_result := await self._openai_visible_retry_result(client, messages=formatted, tools=tools, model=candidate):
@@ -1003,6 +1083,8 @@ class ProviderAgentBinding:
             yield {"type": "delta", "delta": tail}
 
         tool_calls = self._ordered_tool_calls(tool_call_state, sort_keys=False)
+        if not tool_calls and tools:
+            tool_calls = reasoning_filter.consume_captured_tool_calls()
         if not text_buffer.strip() and not tool_calls:
             if (json_fallback := extract_non_sse_json_stream_payload(stream)) is not None:
                 parsed_json = _parse_openai_chat_response(json_fallback, extract_inline_think=self._emit_activity)
@@ -1249,6 +1331,8 @@ class ProviderAgentBinding:
                 raise self._premature_eof_failure(protocol="anthropic_messages")
 
         tool_calls = self._ordered_tool_calls(tool_block_states, sort_keys=False)
+        if not tool_calls and tools:
+            tool_calls = reasoning_filter.consume_captured_tool_calls()
         if not text_buffer.strip() and not tool_calls:
             if retry_result := await self._anthropic_retry_visible_result(payload, api_key):
                 for ev in self._events_from_retry_result(
@@ -1477,6 +1561,14 @@ class ProviderAgentBinding:
                 raw_keys={"service_tier"},
             )
             merged = self._apply_effort(merged, defaults, "openai_responses")
+        provider_cfg = getattr(self._provider_service, "_config", None)
+        if isinstance(merged.get("reasoning"), dict):
+            next_reasoning = dict(merged["reasoning"])
+            if OPENAI_RESPONSES_SUMMARY_OMIT_REPAIR in learned_param_repairs(provider_cfg):
+                next_reasoning.pop("summary", None)
+            elif next_reasoning.get("effort"):
+                next_reasoning.setdefault("summary", "auto")
+            merged["reasoning"] = next_reasoning
         explicit_temp = self._usable_default(self._first_default(defaults, "temperature")) if defaults else None
         if explicit_temp is None and isinstance(merged.get("reasoning"), dict) and merged["reasoning"]:
             merged.pop("temperature", None)
@@ -1577,6 +1669,15 @@ class ProviderAgentBinding:
         merged["generationConfig"] = gen_cfg
         if not isinstance(gen_cfg.get("thinkingConfig"), dict):
             merged = self._apply_effort(merged, defaults, "gemini_generate_content", clamp=False)
+        provider_cfg = getattr(self._provider_service, "_config", None)
+        merged_gen_cfg = merged.get("generationConfig")
+        if isinstance(merged_gen_cfg, dict) and isinstance(merged_gen_cfg.get("thinkingConfig"), dict):
+            next_tc = dict(merged_gen_cfg["thinkingConfig"])
+            if GEMINI_INCLUDE_THOUGHTS_OMIT_REPAIR in learned_param_repairs(provider_cfg):
+                next_tc.pop("includeThoughts", None)
+            elif next_tc.get("thinkingBudget") not in (0, "0"):
+                next_tc.setdefault("includeThoughts", True)
+            merged["generationConfig"] = {**merged_gen_cfg, "thinkingConfig": next_tc}
         cap = self._effective_output_cap()
         if isinstance(cap, int) and cap > 0:
             merged = clamp_wire_thinking_budget(merged, cap)

@@ -100,7 +100,7 @@ def test_openai_responses_defaults_map_temperature_stop_and_reasoning() -> None:
     )
     assert payload["temperature"] == 0.4
     assert "stop" not in payload
-    assert payload["reasoning"] == {"effort": "high"}
+    assert payload["reasoning"] == {"effort": "high", "summary": "auto"}
     assert payload["max_output_tokens"] == 512
     assert payload["service_tier"] == "auto"
 

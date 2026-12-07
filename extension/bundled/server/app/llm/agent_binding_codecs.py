@@ -23,7 +23,11 @@ from .provider.streaming import (
     STREAM_IDLE_TIMEOUT_SECONDS,
     _iterate_provider_stream_with_cancellation,
 )
-from .provider.text import extract_think_blocks_text
+from .provider.text import (
+    extract_dsml_tool_calls,
+    extract_reasoning_field_text,
+    extract_think_blocks_text,
+)
 from .provider_protocols import _finish_reason_is_truncated
 from .provider_service import _visible_model_text
 from .vision_challenge import openai_responses_input_image_parts
@@ -48,7 +52,7 @@ OPENAI_VISIBLE_REPLY_RETRY_HINT = (
     "Return at least one visible user-facing coaching sentence outside any <think>...</think> block. "
     "Do not leave the visible reply empty."
 )
-MAX_STREAM_REASONING_CHARS = 16_000
+MAX_STREAM_REASONING_CHARS = 64_000
 
 
 # ---------------------------------------------------------------------------
@@ -185,7 +189,15 @@ class _StreamWhitespaceTrimmer:
 def _get_field(value: Any, name: str, default: Any = None) -> Any:
     if isinstance(value, dict):
         return value.get(name, default)
-    return getattr(value, name, default)
+    attr = getattr(value, name, None)
+    if attr is not None:
+        return attr
+    extra = getattr(value, "model_extra", None)
+    if not isinstance(extra, dict):
+        extra = getattr(value, "__pydantic_extra__", None)
+    if isinstance(extra, dict) and name in extra:
+        return extra[name]
+    return default
 
 
 def _last_index_with_role(messages: list[dict[str, Any]], role: str) -> int:
@@ -365,11 +377,7 @@ class _ReasoningStreamTracker:
 
 
 def _extract_reasoning_field_text(source: Any) -> str:
-    for field_name in ("reasoning_content", "reasoningContent", "reasoning", "thinking"):
-        val = _get_field(source, field_name, None)
-        if isinstance(val, str) and val:
-            return val
-    return ""
+    return extract_reasoning_field_text(source)
 
 
 def _extract_responses_reasoning_item_text(item: Any) -> str:
@@ -514,6 +522,10 @@ def _parse_openai_chat_response(
     choice = choices[0] if isinstance(choices, list) and choices else choices
     message = (_get_field(choice, "message", None) if choice is not None else None) or choice or response
     tool_calls = _extract_openai_tool_calls(message)
+    if not tool_calls:
+        raw_msg_content = _get_field(message, "content", None)
+        if isinstance(raw_msg_content, str):
+            tool_calls = extract_dsml_tool_calls(raw_msg_content)
     finish_reason: str | None = None
     if choice is not None:
         raw_finish = _get_field(choice, "finish_reason", None)

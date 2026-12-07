@@ -40,11 +40,9 @@
 }
 
 .composer-shell--quiet .composer:focus-within {
-  border-color: color-mix(in srgb, var(--accent) 46%, var(--line));
+  border-color: color-mix(in srgb, var(--line) 72%, transparent);
   background: var(--bg-1);
-  box-shadow:
-    var(--shadow-composer),
-    0 0 0 3px color-mix(in srgb, var(--accent) 11%, transparent);
+  box-shadow: var(--shadow-composer);
 }
 
 .composer-shell--quiet .composer__body {
@@ -167,7 +165,7 @@
 }
 
 .composer__stop-btn:focus-visible {
-  outline: 2px solid var(--focus-ring);
+  outline: 1px solid transparent;
   outline-offset: 2px;
 }
 
@@ -737,7 +735,7 @@ button.composer__page-context-chip:focus-visible {
 }
 
 .composer__queue-btn:focus-visible {
-  outline: 2px solid var(--focus-ring);
+  outline: 1px solid transparent;
   outline-offset: 2px;
 }
 
@@ -746,7 +744,7 @@ button.composer__page-context-chip:focus-visible {
 }
 
 .composer__send--steer {
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 20%, transparent);
+  box-shadow: none;
 }
 
 .composer__queue-banner {
@@ -879,12 +877,12 @@ button.composer__page-context-chip:focus-visible {
 
 .composer__send:focus-visible,
 .composer__clear-btn:focus-visible {
-  outline: 2px solid var(--focus-ring);
+  outline: 1px solid transparent;
   outline-offset: 2px;
 }
 
 .action-button:focus-visible {
-  outline: 2px solid var(--focus-ring);
+  outline: 1px solid transparent;
   outline-offset: 2px;
 }
 
@@ -1005,7 +1003,7 @@ button.composer__page-context-chip:focus-visible {
 }
 
 .composer-mode-menu__option:focus-visible {
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--focus-ring) 76%, transparent);
+  box-shadow: none;
 }
 
 .composer-mode-menu__option.is-active {
@@ -1664,7 +1662,7 @@ button.composer__page-context-chip:focus-visible {
 }
 
 .composer-history-new:focus-visible {
-  outline: 2px solid var(--focus-ring);
+  outline: 1px solid transparent;
   outline-offset: 1px;
 }
 
@@ -1702,8 +1700,8 @@ button.composer__page-context-chip:focus-visible {
 
 .composer-history-search input:focus-visible {
   outline: none;
-  border-color: color-mix(in srgb, var(--accent) 55%, var(--line));
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 14%, transparent);
+  border-color: color-mix(in srgb, var(--line) 74%, transparent);
+  box-shadow: none;
 }
 
 .composer-history-loading {
@@ -1800,8 +1798,8 @@ button.composer__page-context-chip:focus-visible {
 }
 
 .composer-session-list__rename-input:focus-visible {
-  border-color: color-mix(in srgb, var(--accent) 60%, var(--line));
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 14%, transparent);
+  border-color: color-mix(in srgb, var(--line) 82%, transparent);
+  box-shadow: none;
 }
 
 .composer-session-list__inline-actions,
@@ -1880,7 +1878,7 @@ button.composer__page-context-chip:focus-visible {
 }
 
 .composer-session-list__action-btn:focus-visible {
-  outline: 1.5px solid var(--focus-ring);
+  outline: 1px solid transparent;
   outline-offset: 1px;
 }
 
@@ -2205,7 +2203,7 @@ button.composer__page-context-chip:focus-visible {
 }
 
 .coach-goal-bar__action:focus-visible {
-  outline: 2px solid var(--focus-ring);
+  outline: 1px solid transparent;
   outline-offset: -1px;
 }
 
@@ -2424,7 +2422,7 @@ button.composer__page-context-chip:focus-visible {
 }
 
 .composer-model-menu__search:focus-within {
-  border-color: color-mix(in srgb, var(--accent) 44%, transparent);
+  border-color: color-mix(in srgb, var(--line) 56%, transparent);
 }
 
 .composer-model-menu__search input {
@@ -2443,7 +2441,7 @@ button.composer__page-context-chip:focus-visible {
    all once forced colours replace every tint, so the field carries a ring of
    its own. */
 .composer-model-menu__search input:focus-visible {
-  outline: 2px solid var(--focus-ring);
+  outline: 1px solid transparent;
   outline-offset: 1px;
 }
 
@@ -2826,9 +2824,7 @@ button.composer__page-context-chip:focus-visible {
 }
 
 .thinking-intensity-slider__input:focus-visible::-webkit-slider-thumb {
-  box-shadow:
-    var(--thinking-thumb-shadow),
-    0 0 0 3px color-mix(in srgb, var(--focus-ring) 45%, transparent);
+  box-shadow: var(--thinking-thumb-shadow);
 }
 
 .thinking-intensity-slider__input::-moz-range-track {
@@ -2865,9 +2861,7 @@ button.composer__page-context-chip:focus-visible {
 }
 
 .thinking-intensity-slider__input:focus-visible::-moz-range-thumb {
-  box-shadow:
-    var(--thinking-thumb-shadow),
-    0 0 0 3px color-mix(in srgb, var(--focus-ring) 45%, transparent);
+  box-shadow: var(--thinking-thumb-shadow);
 }
 
 .thinking-intensity-slider__stops {
@@ -2909,7 +2903,7 @@ button.composer__page-context-chip:focus-visible {
 }
 
 .thinking-intensity-slider__stop:focus-visible {
-  outline: 1.5px solid var(--focus-ring);
+  outline: 1px solid transparent;
   outline-offset: -1px;
 }
 

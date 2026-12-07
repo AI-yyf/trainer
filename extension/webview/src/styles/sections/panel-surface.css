@@ -41,7 +41,7 @@
 }
 
 .workbench-surface-button--icon:focus-visible {
-  outline: 2px solid var(--focus-ring);
+  outline: 1px solid transparent;
   outline-offset: 1px;
 }
 

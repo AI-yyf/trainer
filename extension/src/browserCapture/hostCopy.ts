@@ -17,16 +17,21 @@ export type BrowserCaptureHostCopyKey =
   | 'installStepExtensions'
   | 'installStepDeveloperMode'
   | 'installStepLoadUnpacked'
+  | 'installStepDragZip'
   | 'installStepPair'
   | 'installFolderFallback'
+  | 'installZipFallback'
   | 'openExtensionsPage'
   | 'noChromiumBrowserFound'
   | 'browserOpenFailed'
   | 'copyFolderPath'
+  | 'revealZipFile'
+  | 'copyZipPath'
   | 'copyCode'
   | 'installBundleMissing'
   | 'installFailed'
   | 'installSucceeded'
+  | 'installZipSucceeded'
   | 'sidecarUnavailable'
   | 'pairingCodeSummaryOne'
   | 'pairingCodeSummaryMany'
@@ -47,6 +52,13 @@ export type BrowserCaptureHostCopyKey =
   | 'pickLaunchBrowserPlaceholder'
   | 'launchBrowserDone'
   | 'cookieImportPlaceholder'
+  | 'cookieImportDirectLogin'
+  | 'cookieImportDirectLoginDetail'
+  | 'cookieImportViaExtension'
+  | 'cookieImportViaExtensionDetail'
+  | 'cookieImportViaExtensionHint'
+  | 'loginBrowserUrlPrompt'
+  | 'loginBrowserUrlPlaceholder'
   | 'cookieImportFromFile'
   | 'cookieImportFromFileDetail'
   | 'cookieImportFromClipboard'
@@ -69,22 +81,28 @@ type BrowserCaptureHostCopyTable = Record<BrowserCaptureHostCopyKey, string>;
 
 export const browserCaptureHostCopyTable: Record<ComposerLanguage, BrowserCaptureHostCopyTable> = {
   'zh-CN': {
-    installReady: '{label} 已就绪。',
+    installReady: '{label} 安装包已就绪。',
     installStepExtensions: '1. 打开浏览器的扩展页：chrome://extensions、edge://extensions、brave://extensions、opera://extensions、vivaldi://extensions（Arc 用 arc://extensions）。',
-    installStepDeveloperMode: '2. 开启开发者模式。',
+    installStepDeveloperMode: '2. 开启右上角“开发者模式”。',
     installStepLoadUnpacked: '3. 选择“加载已解压的扩展程序”，选中 {dir}。',
-    installStepPair: '4. 打开浏览器扩展即可自动连接，无需配对码。',
+    installStepDragZip: '3. 直接将文件管理器中已选中的 {zip} 拖入浏览器扩展页完成安装（也可点“加载已解压的扩展程序”选择 {dir}）。',
+    installStepPair: '4. 安装后扩展将凭预置单次握手自动连接，无需配对码。',
     installFolderFallback: 'Trainer 无法自动打开该文件夹。请在文件管理器中手动打开：{dir}',
+    installZipFallback: 'Trainer 无法自动在文件管理器中定位该压缩包。请手动找到并拖入：{zip}',
     openExtensionsPage: '打开扩展页',
     noChromiumBrowserFound: '没有检测到 Chromium 浏览器。请手动打开 Chrome、Edge、Brave、Arc、Opera 或 Vivaldi 的扩展页。',
     browserOpenFailed: 'Trainer 无法打开 {browser}：{reason}',
     copyFolderPath: '复制文件夹路径',
+    revealZipFile: '定位 ZIP 安装包',
+    copyZipPath: '复制 ZIP 路径',
     copyCode: '复制配对码',
     installBundleMissing:
       '当前 Trainer 构建未内置浏览器采集拓展。请安装包含 browser-capture/ 的 Trainer VSIX。',
     installFailed: 'Trainer 无法安装浏览器采集拓展：{reason}',
     installSucceeded:
       '{label} 已安装到 {dir}。请在浏览器的扩展页中以“加载已解压的扩展程序”方式加载。',
+    installZipSucceeded:
+      '{label} 扩展安装包已生成（{zip}）。请在浏览器扩展页开启“开发者模式”后直接拖入该 .zip 安装。',
     sidecarUnavailable: 'Trainer 暂时不可用。',
     pairingCodeSummaryOne: '请在 1 分钟内将此配对码输入 Trainer 采集弹窗（单次有效）。',
     pairingCodeSummaryMany: '请在 {minutes} 分钟内将此配对码输入 Trainer 采集弹窗（单次有效）。',
@@ -96,16 +114,23 @@ export const browserCaptureHostCopyTable: Record<ComposerLanguage, BrowserCaptur
     deepLinkIgnoredLog: '已忽略无法识别的深链：{uri}',
     deepLinkUnconfirmedLog: '资源 {resourceId} 的深链在 {attempts} 次尝试后仍无法确认工作台可见',
     deepLinkOpenedLog: '深链已打开资源 {resourceId}（投递尝试 {attempts} 次）',
-    onboardingPrompt: '想在浏览器中使用 Trainer 学习侧边栏、一键采集网页并同步登录 Cookie 吗？点击准备扩展目录并复制路径，3 步即可手动加载。',
-    onboardingInstall: '准备扩展目录并复制路径',
+    onboardingPrompt: '想在浏览器中使用 Trainer 学习侧边栏、一键采集网页并同步登录 Cookie 吗？点击生成 .zip 扩展安装包，在浏览器扩展页开启开发者模式后直接拖入即可安装。',
+    onboardingInstall: '生成扩展安装包 (.zip)',
     onboardingNotNow: '暂不',
     pickBrowserPlaceholder: '选择要打开扩展页的浏览器',
-    installForBrowserDone: '已打开 {browser} 的扩展页并打开扩展目录（路径已复制：{dir}）。开启“开发者模式”后选择该目录，扩展将凭预置单次握手自动连接，无需配对码。',
-    onboardingLaunch: '准备扩展目录并复制路径',
+    installForBrowserDone: '已打开 {browser} 的扩展页并定位扩展安装包（{zip}）。开启“开发者模式”后直接拖入该 .zip 即可自动安装并连接，无需配对码。',
+    onboardingLaunch: '生成扩展安装包 (.zip)',
     pickLaunchBrowserPlaceholder: '选择要打开扩展页的浏览器',
     launchBrowserDone: '已启动 {browser}（若浏览器未自动载入扩展，请在扩展页开启开发者模式并选择已复制的扩展目录手动加载）。',
-    cookieImportPlaceholder: '选择登录 Cookie 导入方式',
-    cookieImportFromFile: '从文件导入 (JSON / cookies.txt)',
+    cookieImportPlaceholder: '选择网站登录态同步方式（推荐直接登录，无需手动导文件）',
+    cookieImportDirectLogin: '$(globe) 直接打开网站登录（推荐 · 免导出）',
+    cookieImportDirectLoginDetail: '像 ChatGPT 一样直接打开网站登录一次，登录态自动保存在本机，无需导出任何 Cookie 文件',
+    cookieImportViaExtension: '$(plug) 从日常浏览器一键同步当前网页',
+    cookieImportViaExtensionDetail: '在已登录的网页点击工具栏 Trainer 图标 →「导入本站登录 Cookie」，1 秒同步',
+    cookieImportViaExtensionHint: '请在已登录目标网站的浏览器标签页中，点击工具栏上的 Trainer 图标，然后点击「导入本站登录 Cookie」即可一键同步。',
+    loginBrowserUrlPrompt: '输入要登录的网站网址（留空回车将直接打开登录窗口）',
+    loginBrowserUrlPlaceholder: '例如 https://github.com 或直接回车',
+    cookieImportFromFile: '高级：从文件导入 (JSON / cookies.txt)',
     cookieImportFromFileDetail: '选择 Chrome Cookie-Editor JSON、Playwright storageState 或 Netscape cookies.txt 文件',
     cookieImportFromClipboard: '从剪贴板直接导入 (自动识别 JSON / cookies.txt)',
     cookieImportFromClipboardDetail: '自动读取剪贴板中的 Cookie 数据并同步到本机运行时状态',
@@ -128,18 +153,24 @@ export const browserCaptureHostCopyTable: Record<ComposerLanguage, BrowserCaptur
     installStepExtensions: '1. Open your browser\'s extensions page: chrome://extensions, edge://extensions, brave://extensions, opera://extensions, vivaldi://extensions (Arc: arc://extensions).',
     installStepDeveloperMode: '2. Turn on Developer mode.',
     installStepLoadUnpacked: '3. Choose "Load unpacked" and select {dir}.',
-    installStepPair: '4. Open the extension; it connects automatically — no pairing code.',
+    installStepDragZip: '3. Drag {zip} directly onto the browser extensions page to install (or choose "Load unpacked" and select {dir}).',
+    installStepPair: '4. Once loaded, it connects automatically with a pre-seeded handshake — no pairing code.',
     installFolderFallback:
       'Trainer could not open the folder automatically. Open this path in your file manager: {dir}',
+    installZipFallback:
+      'Trainer could not reveal the ZIP archive automatically. Locate and drag this file manually: {zip}',
     openExtensionsPage: 'Open Extensions Page',
     noChromiumBrowserFound: 'No Chromium browser was detected. Open the extensions page of Chrome, Edge, Brave, Arc, Opera or Vivaldi manually.',
     browserOpenFailed: 'Trainer could not open {browser}: {reason}',
     copyFolderPath: 'Copy Folder Path',
+    revealZipFile: 'Reveal ZIP Package',
+    copyZipPath: 'Copy ZIP Path',
     copyCode: 'Copy Code',
     installBundleMissing:
       'This Trainer build does not bundle the browser capture extension. Install a Trainer VSIX that ships browser-capture/.',
     installFailed: 'Trainer could not install the browser capture extension: {reason}',
     installSucceeded: '{label} installed to {dir}. Load it unpacked from your browser\'s extensions page.',
+    installZipSucceeded: '{label} package created at {zip}. Turn on Developer mode on your browser\'s extensions page and drag the .zip file directly onto it to install.',
     sidecarUnavailable: 'Trainer is unavailable.',
     pairingCodeSummaryOne:
       'Enter this code in the Trainer Capture popup within 1 minute (single use).',
@@ -156,16 +187,23 @@ export const browserCaptureHostCopyTable: Record<ComposerLanguage, BrowserCaptur
       'deep link for {resourceId} could not confirm a visible workbench after {attempts} attempts',
     deepLinkOpenedLog:
       'deep link opened resource {resourceId} (delivery attempts: {attempts})',
-    onboardingPrompt: 'Want the Trainer side panel, 1-click capture, and login cookie sync in your browser? Prepare the extension folder and copy its path in one click.',
-    onboardingInstall: 'Prepare Extension Folder & Copy Path',
+    onboardingPrompt: 'Want the Trainer side panel, 1-click capture, and login cookie sync in your browser? Generate the .zip package and drag it onto your browser\'s extensions page with Developer mode enabled.',
+    onboardingInstall: 'Generate Extension Package (.zip)',
     onboardingNotNow: 'Not now',
     pickBrowserPlaceholder: 'Pick a browser to open its extensions page',
-    installForBrowserDone: 'Opened the {browser} extensions page and install folder (path copied: {dir}). Turn on Developer mode and select that folder — it connects automatically with zero pairing code.',
-    onboardingLaunch: 'Prepare Extension Folder & Copy Path',
+    installForBrowserDone: 'Opened the {browser} extensions page and revealed {zip}. Turn on Developer mode and drag that .zip onto the page — it installs and connects automatically with zero pairing code.',
+    onboardingLaunch: 'Generate Extension Package (.zip)',
     pickLaunchBrowserPlaceholder: 'Pick a browser to open its extensions page',
     launchBrowserDone: 'Opened {browser}. If Chrome 137+ disables automatic unpacked loading, load the prepared extension folder manually on your browser extensions page.',
-    cookieImportPlaceholder: 'Choose how to import login cookies',
-    cookieImportFromFile: 'Import from file (JSON / cookies.txt)',
+    cookieImportPlaceholder: 'Choose how to connect website sign-in (direct sign-in recommended)',
+    cookieImportDirectLogin: '$(globe) Sign in directly on the website (Recommended)',
+    cookieImportDirectLoginDetail: 'Open the site in Trainer\'s persistent browser and sign in once — no Cookie files or exports needed',
+    cookieImportViaExtension: '$(plug) Sync active tab with 1 click from Browser Extension',
+    cookieImportViaExtensionDetail: 'On any signed-in page, click the Trainer toolbar icon → "Import site login cookies"',
+    cookieImportViaExtensionHint: 'Switch to your signed-in browser tab, click the Trainer toolbar icon, and click "Import site login cookies" to sync in 1 click.',
+    loginBrowserUrlPrompt: 'Website URL to sign in to (leave blank and press Enter for a clean window)',
+    loginBrowserUrlPlaceholder: 'e.g. https://github.com or press Enter',
+    cookieImportFromFile: 'Advanced: Import from file (JSON / cookies.txt)',
     cookieImportFromFileDetail: 'Select Chrome Cookie-Editor JSON, Playwright storageState, or Netscape cookies.txt',
     cookieImportFromClipboard: 'Import from clipboard (auto-detect JSON / cookies.txt)',
     cookieImportFromClipboardDetail: 'Read cookies from clipboard and sync to local runtime state',
@@ -188,19 +226,26 @@ export const browserCaptureHostCopyTable: Record<ComposerLanguage, BrowserCaptur
     installStepExtensions: '1. Abre la página de extensiones de tu navegador: chrome://extensions, edge://extensions, brave://extensions, opera://extensions o vivaldi://extensions (Arc: arc://extensions).',
     installStepDeveloperMode: '2. Activa el modo de desarrollador.',
     installStepLoadUnpacked: '3. Elige «Cargar descomprimida» y selecciona {dir}.',
-    installStepPair: '4. Abre la extensión; se conecta automáticamente, sin código.',
+    installStepDragZip: '3. Arrastra {zip} directamente a la página de extensiones para instalarlo (o elige «Cargar descomprimida» y selecciona {dir}).',
+    installStepPair: '4. Al cargarse se conecta automáticamente sin código.',
     installFolderFallback:
       'Trainer no pudo abrir la carpeta automáticamente. Ábrela manualmente en tu gestor de archivos: {dir}',
+    installZipFallback:
+      'Trainer no pudo mostrar el archivo ZIP automáticamente. Búscalo y arrástralo manualmente: {zip}',
     openExtensionsPage: 'Abrir página de extensiones',
     noChromiumBrowserFound: 'No se detectó ningún navegador Chromium. Abre manualmente la página de extensiones de Chrome, Edge, Brave, Arc, Opera o Vivaldi.',
     browserOpenFailed: 'Trainer no pudo abrir {browser}: {reason}',
     copyFolderPath: 'Copiar ruta de la carpeta',
+    revealZipFile: 'Mostrar paquete ZIP',
+    copyZipPath: 'Copiar ruta del ZIP',
     copyCode: 'Copiar código',
     installBundleMissing:
       'Esta versión de Trainer no incluye la extensión de captura. Instala un VSIX de Trainer que incluya browser-capture/.',
     installFailed: 'Trainer no pudo instalar la extensión de captura: {reason}',
     installSucceeded:
       '{label} se instaló en {dir}. Cárgala como extensión descomprimida desde la página de extensiones de tu navegador.',
+    installZipSucceeded:
+      'Paquete {label} creado en {zip}. Activa el modo desarrollador en la página de extensiones y arrastra el .zip para instalarlo.',
     sidecarUnavailable: 'Trainer no está disponible.',
     pairingCodeSummaryOne:
       'Introduce este código en la ventana de Trainer Capture en 1 minuto (un solo uso).',
@@ -219,16 +264,23 @@ export const browserCaptureHostCopyTable: Record<ComposerLanguage, BrowserCaptur
       'el enlace profundo de {resourceId} no pudo confirmar un área de trabajo visible tras {attempts} intentos',
     deepLinkOpenedLog:
       'el enlace profundo abrió el recurso {resourceId} (intentos de entrega: {attempts})',
-    onboardingPrompt: '¿Quieres el panel lateral de Trainer, captura con un clic y sincronización de cookies en tu navegador? Prepara la carpeta de la extensión y copia su ruta.',
-    onboardingInstall: 'Preparar carpeta y copiar ruta',
+    onboardingPrompt: '¿Quieres el panel lateral de Trainer, captura con un clic y sincronización de cookies en tu navegador? Genera el paquete .zip y arrástralo a la página de extensiones con el modo desarrollador activado.',
+    onboardingInstall: 'Generar paquete de extensión (.zip)',
     onboardingNotNow: 'Ahora no',
     pickBrowserPlaceholder: 'Elige un navegador para abrir su página de extensiones',
-    installForBrowserDone: 'Se abrió la página de extensiones de {browser} y la carpeta ({dir}). Activa el modo desarrollador y selecciona esa carpeta: se conectará automáticamente sin código.',
-    onboardingLaunch: 'Preparar carpeta y copiar ruta',
+    installForBrowserDone: 'Se abrió la página de extensiones de {browser} y se mostró {zip}. Activa el modo desarrollador y arrastra ese .zip a la página: se instalará y conectará automáticamente sin código.',
+    onboardingLaunch: 'Generar paquete de extensión (.zip)',
     pickLaunchBrowserPlaceholder: 'Elige un navegador para abrir su página de extensiones',
     launchBrowserDone: 'Se abrió {browser}. Si tu navegador bloquea la carga automática, carga manualmente la carpeta preparada desde la página de extensiones.',
-    cookieImportPlaceholder: 'Elige cómo importar las cookies de sesión',
-    cookieImportFromFile: 'Importar desde archivo (JSON / cookies.txt)',
+    cookieImportPlaceholder: 'Elige cómo conectar tu sesión web (inicio directo recomendado)',
+    cookieImportDirectLogin: '$(globe) Iniciar sesión directamente en el sitio (Recomendado)',
+    cookieImportDirectLoginDetail: 'Abre el sitio en el navegador persistente de Trainer e inicia sesión una vez, sin exportar archivos',
+    cookieImportViaExtension: '$(plug) Sincronizar pestaña activa en 1 clic desde la extensión',
+    cookieImportViaExtensionDetail: 'En cualquier sitio con sesión iniciada, pulsa el icono de Trainer → «Importar cookies de sesión del sitio»',
+    cookieImportViaExtensionHint: 'Ve a tu pestaña con sesión iniciada, pulsa el icono de Trainer y elige «Importar cookies de sesión del sitio».',
+    loginBrowserUrlPrompt: 'URL del sitio para iniciar sesión (déjalo vacío y pulsa Intro para abrir ventana)',
+    loginBrowserUrlPlaceholder: 'p. ej. https://github.com o pulsa Intro',
+    cookieImportFromFile: 'Avanzado: Importar desde archivo (JSON / cookies.txt)',
     cookieImportFromFileDetail: 'Selecciona JSON de Cookie-Editor/Chrome, storageState de Playwright o Netscape cookies.txt',
     cookieImportFromClipboard: 'Importar desde el portapapeles (JSON / cookies.txt)',
     cookieImportFromClipboardDetail: 'Lee las cookies del portapapeles y sincronízalas en el estado local',
@@ -251,19 +303,26 @@ export const browserCaptureHostCopyTable: Record<ComposerLanguage, BrowserCaptur
     installStepExtensions: '1. Ouvrez la page des extensions de votre navigateur : chrome://extensions, edge://extensions, brave://extensions, opera://extensions ou vivaldi://extensions (Arc : arc://extensions).',
     installStepDeveloperMode: '2. Activez le mode développeur.',
     installStepLoadUnpacked: '3. Choisissez « Charger l’extension non empaquetée » et sélectionnez {dir}.',
-    installStepPair: '4. Ouvrez l’extension ; elle se connecte automatiquement, sans code.',
+    installStepDragZip: '3. Glissez-déposez {zip} directement sur la page des extensions pour l’installer (ou choisissez « Charger l’extension non empaquetée » sur {dir}).',
+    installStepPair: '4. Une fois chargée, l’extension se connecte automatiquement sans code.',
     installFolderFallback:
       'Trainer n’a pas pu ouvrir le dossier automatiquement. Ouvrez-le dans votre gestionnaire de fichiers : {dir}',
+    installZipFallback:
+      'Trainer n’a pas pu afficher l’archive ZIP automatiquement. Localisez et glissez ce fichier manuellement : {zip}',
     openExtensionsPage: 'Ouvrir la page des extensions',
     noChromiumBrowserFound: 'Aucun navigateur Chromium détecté. Ouvrez manuellement la page des extensions de Chrome, Edge, Brave, Arc, Opera ou Vivaldi.',
     browserOpenFailed: 'Trainer n’a pas pu ouvrir {browser} : {reason}',
     copyFolderPath: 'Copier le chemin du dossier',
+    revealZipFile: 'Afficher le paquet ZIP',
+    copyZipPath: 'Copier le chemin du ZIP',
     copyCode: 'Copier le code',
     installBundleMissing:
       'Cette version de Trainer n’inclut pas l’extension de capture. Installez un VSIX Trainer contenant browser-capture/.',
     installFailed: 'Trainer n’a pas pu installer l’extension de capture : {reason}',
     installSucceeded:
       '{label} a été installé dans {dir}. Chargez-le comme extension non empaquetée depuis la page des extensions de votre navigateur.',
+    installZipSucceeded:
+      'Paquet {label} généré dans {zip}. Activez le mode développeur sur la page des extensions et glissez-y ce fichier .zip pour l’installer.',
     sidecarUnavailable: 'Trainer est indisponible.',
     pairingCodeSummaryOne:
       'Saisissez ce code dans la fenêtre Trainer Capture sous 1 minute (usage unique).',
@@ -282,16 +341,23 @@ export const browserCaptureHostCopyTable: Record<ComposerLanguage, BrowserCaptur
       'le lien profond de {resourceId} n’a pas pu confirmer un espace de travail visible après {attempts} tentatives',
     deepLinkOpenedLog:
       'le lien profond a ouvert la ressource {resourceId} (tentatives de livraison : {attempts})',
-    onboardingPrompt: 'Vous voulez le panneau latéral Trainer, la capture en un clic et la synchronisation des cookies ? Préparez le dossier de l’extension et copiez son chemin.',
-    onboardingInstall: 'Préparer le dossier et copier le chemin',
+    onboardingPrompt: 'Vous voulez le panneau latéral Trainer, la capture en un clic et la synchronisation des cookies ? Générez le paquet .zip et glissez-le sur la page des extensions en mode développeur.',
+    onboardingInstall: 'Générer le paquet d’extension (.zip)',
     onboardingNotNow: 'Plus tard',
     pickBrowserPlaceholder: 'Choisissez un navigateur pour ouvrir sa page d’extensions',
-    installForBrowserDone: 'La page d’extensions de {browser} et le dossier ({dir}) sont ouverts. Activez le mode développeur et sélectionnez ce dossier : la connexion est automatique, sans code.',
-    onboardingLaunch: 'Préparer le dossier et copier le chemin',
+    installForBrowserDone: 'La page d’extensions de {browser} est ouverte et {zip} est sélectionné. Activez le mode développeur et glissez ce .zip sur la page : installation et connexion automatiques sans code.',
+    onboardingLaunch: 'Générer le paquet d’extension (.zip)',
     pickLaunchBrowserPlaceholder: 'Choisissez un navigateur pour ouvrir sa page d’extensions',
     launchBrowserDone: '{browser} a été ouvert. Si le chargement automatique est bloqué, chargez manuellement le dossier préparé depuis la page des extensions.',
-    cookieImportPlaceholder: 'Choisissez comment importer les cookies de connexion',
-    cookieImportFromFile: 'Importer depuis un fichier (JSON / cookies.txt)',
+    cookieImportPlaceholder: 'Choisissez comment synchroniser vos connexions web (recommandé : connexion directe)',
+    cookieImportDirectLogin: '$(globe) Se connecter directement sur le site (Recommandé)',
+    cookieImportDirectLoginDetail: 'Ouvre le site dans le navigateur persistant Trainer : connectez-vous une fois, sans exporter de fichiers',
+    cookieImportViaExtension: '$(plug) Synchroniser l’onglet actif en 1 clic via l’extension',
+    cookieImportViaExtensionDetail: 'Sur une page connectée, cliquez sur l’icône Trainer → « Importer les cookies de connexion du site »',
+    cookieImportViaExtensionHint: 'Ouvrez votre onglet connecté, cliquez sur l’icône Trainer puis sur « Importer les cookies de connexion du site ».',
+    loginBrowserUrlPrompt: 'URL du site où vous connecter (laissez vide + Entrée pour ouvrir la fenêtre)',
+    loginBrowserUrlPlaceholder: 'ex. https://github.com ou appuyez sur Entrée',
+    cookieImportFromFile: 'Avancé : Importer depuis un fichier (JSON / cookies.txt)',
     cookieImportFromFileDetail: 'Sélectionnez JSON Cookie-Editor/Chrome, Playwright storageState ou Netscape cookies.txt',
     cookieImportFromClipboard: 'Importer depuis le presse-papiers (JSON / cookies.txt)',
     cookieImportFromClipboardDetail: 'Lit les cookies du presse-papiers et les synchronise dans l’état local',
@@ -314,19 +380,26 @@ export const browserCaptureHostCopyTable: Record<ComposerLanguage, BrowserCaptur
     installStepExtensions: '1. Öffne die Erweiterungsseite deines Browsers: chrome://extensions, edge://extensions, brave://extensions, opera://extensions oder vivaldi://extensions (Arc: arc://extensions).',
     installStepDeveloperMode: '2. Aktiviere den Entwicklermodus.',
     installStepLoadUnpacked: '3. Wähle „Entpackte Erweiterung laden“ und dann {dir}.',
-    installStepPair: '4. Öffne die Erweiterung; sie verbindet sich automatisch – kein Code.',
+    installStepDragZip: '3. Ziehe {zip} direkt auf die Erweiterungsseite des Browsers (alternativ „Entpackte Erweiterung laden“ mit {dir}).',
+    installStepPair: '4. Nach dem Laden verbindet sich die Erweiterung automatisch – ohne Code.',
     installFolderFallback:
       'Trainer konnte den Ordner nicht automatisch öffnen. Öffne diesen Pfad selbst im Dateimanager: {dir}',
+    installZipFallback:
+      'Trainer konnte das ZIP-Archiv nicht automatisch anzeigen. Öffne und ziehe diese Datei manuell: {zip}',
     openExtensionsPage: 'Erweiterungsseite öffnen',
     noChromiumBrowserFound: 'Kein Chromium-Browser gefunden. Öffne die Erweiterungsseite von Chrome, Edge, Brave, Arc, Opera oder Vivaldi manuell.',
     browserOpenFailed: 'Trainer konnte {browser} nicht öffnen: {reason}',
     copyFolderPath: 'Ordnerpfad kopieren',
+    revealZipFile: 'ZIP-Paket anzeigen',
+    copyZipPath: 'ZIP-Pfad kopieren',
     copyCode: 'Code kopieren',
     installBundleMissing:
       'Diese Trainer-Version enthält die Browser-Erweiterung nicht. Installiere ein Trainer-VSIX mit browser-capture/.',
     installFailed: 'Trainer konnte die Browser-Erweiterung nicht installieren: {reason}',
     installSucceeded:
       '{label} wurde nach {dir} installiert. Lade sie über die Erweiterungsseite deines Browsers als entpackte Erweiterung.',
+    installZipSucceeded:
+      '{label}-Paket erstellt unter {zip}. Aktiviere den Entwicklermodus auf der Erweiterungsseite und ziehe die .zip-Datei direkt hinein.',
     sidecarUnavailable: 'Trainer ist nicht verfügbar.',
     pairingCodeSummaryOne:
       'Gib diesen Code innerhalb von 1 Minute im Trainer-Capture-Fenster ein (einmalig verwendbar).',
@@ -345,16 +418,23 @@ export const browserCaptureHostCopyTable: Record<ComposerLanguage, BrowserCaptur
       'Deep-Link für {resourceId} konnte nach {attempts} Versuchen kein sichtbares Workbench-Fenster bestätigen',
     deepLinkOpenedLog:
       'Deep-Link hat Ressource {resourceId} geöffnet (Zustellversuche: {attempts})',
-    onboardingPrompt: 'Trainer-Seitenleiste, Ein-Klick-Erfassung und Cookie-Sync im Browser nutzen? Erweiterungsordner mit einem Klick vorbereiten und Pfad kopieren.',
-    onboardingInstall: 'Erweiterungsordner vorbereiten & Pfad kopieren',
+    onboardingPrompt: 'Trainer-Seitenleiste, Ein-Klick-Erfassung und Cookie-Sync im Browser nutzen? Erzeuge das .zip-Paket und ziehe es bei aktiviertem Entwicklermodus auf die Erweiterungsseite.',
+    onboardingInstall: 'Erweiterungspaket erzeugen (.zip)',
     onboardingNotNow: 'Später',
     pickBrowserPlaceholder: 'Browser wählen, um dessen Erweiterungsseite zu öffnen',
-    installForBrowserDone: 'Die Erweiterungsseite von {browser} und der Ordner ({dir}) sind geöffnet. Aktiviere den Entwicklermodus und wähle diesen Ordner – die Verbindung erfolgt automatisch ohne Code.',
-    onboardingLaunch: 'Erweiterungsordner vorbereiten & Pfad kopieren',
+    installForBrowserDone: 'Die Erweiterungsseite von {browser} wurde geöffnet und {zip} markiert. Aktiviere den Entwicklermodus und ziehe die .zip-Datei hinein – Installation und Verbindung erfolgen automatisch ohne Code.',
+    onboardingLaunch: 'Erweiterungspaket erzeugen (.zip)',
     pickLaunchBrowserPlaceholder: 'Browser wählen, um dessen Erweiterungsseite zu öffnen',
     launchBrowserDone: '{browser} wurde geöffnet. Falls das automatische Laden blockiert ist, lade den vorbereiteten Ordner manuell auf der Erweiterungsseite.',
-    cookieImportPlaceholder: 'Importmethode für Login-Cookies wählen',
-    cookieImportFromFile: 'Aus Datei importieren (JSON / cookies.txt)',
+    cookieImportPlaceholder: 'Website-Anmeldung verbinden (Direkt-Login empfohlen)',
+    cookieImportDirectLogin: '$(globe) Direkt auf der Website anmelden (Empfohlen)',
+    cookieImportDirectLoginDetail: 'Öffnet die Website im persistenten Trainer-Browser – einmal anmelden, ohne Cookie-Dateien zu exportieren',
+    cookieImportViaExtension: '$(plug) Aktiven Tab per 1-Klick aus der Browser-Erweiterung synchronisieren',
+    cookieImportViaExtensionDetail: 'Auf einer angemeldeten Seite das Trainer-Symbol → „Login-Cookies dieser Website importieren“ klicken',
+    cookieImportViaExtensionHint: 'Wechsle zu deinem angemeldeten Browser-Tab, klicke auf das Trainer-Symbol und dann auf „Login-Cookies dieser Website importieren“.',
+    loginBrowserUrlPrompt: 'Website-URL zum Anmelden (leer lassen + Enter öffnet das Fenster direkt)',
+    loginBrowserUrlPlaceholder: 'z. B. https://github.com oder Enter drücken',
+    cookieImportFromFile: 'Erweitert: Aus Datei importieren (JSON / cookies.txt)',
     cookieImportFromFileDetail: 'Chrome Cookie-Editor JSON, Playwright storageState oder Netscape cookies.txt auswählen',
     cookieImportFromClipboard: 'Aus Zwischenablage importieren (JSON / cookies.txt)',
     cookieImportFromClipboardDetail: 'Cookies aus der Zwischenablage lesen und lokal synchronisieren',
@@ -373,24 +453,32 @@ export const browserCaptureHostCopyTable: Record<ComposerLanguage, BrowserCaptur
     cookieClearFailed: 'Cookies konnten nicht gelöscht werden: {reason}',
   },
   'ja-JP': {
-    installReady: '{label} の準備ができました。',
+    installReady: '{label} のインストールパッケージを準備しました。',
     installStepExtensions: '1. ブラウザーの拡張機能ページを開きます：chrome://extensions、edge://extensions、brave://extensions、opera://extensions、vivaldi://extensions（Arc は arc://extensions）。',
-    installStepDeveloperMode: '2. デベロッパーモードをオンにします。',
+    installStepDeveloperMode: '2. 右上のデベロッパーモードをオンにします。',
     installStepLoadUnpacked:
       '3.「パッケージ化されていない拡張機能を読み込む」を選び、{dir} を指定します。',
-    installStepPair: '4. 拡張機能を開くと自動的に接続します（コード不要）。',
+    installStepDragZip:
+      '3. 選択された {zip} を拡張機能ページへそのままドラッグ＆ドロップしてインストールします（または「パッケージ化されていない拡張機能を読み込む」で {dir} を選択）。',
+    installStepPair: '4. 読み込み後、事前ハンドシェイクによりコード不要で自動接続されます。',
     installFolderFallback:
       'Trainer はフォルダーを自動で開けませんでした。ファイルマネージャーで次のパスを開いてください：{dir}',
+    installZipFallback:
+      'Trainer は ZIP ファイルを自動で表示できませんでした。次のファイルを手動で開いてドラッグしてください：{zip}',
     openExtensionsPage: '拡張機能ページを開く',
     noChromiumBrowserFound: 'Chromium 系ブラウザーが見つかりません。Chrome、Edge、Brave、Arc、Opera、Vivaldi の拡張機能ページを手動で開いてください。',
     browserOpenFailed: 'Trainer は {browser} を開けませんでした：{reason}',
     copyFolderPath: 'フォルダーのパスをコピー',
+    revealZipFile: 'ZIP パッケージを表示',
+    copyZipPath: 'ZIP パスをコピー',
     copyCode: 'コードをコピー',
     installBundleMissing:
       'この Trainer ビルドにはブラウザーキャプチャ拡張機能が含まれていません。browser-capture/ を含む Trainer VSIX をインストールしてください。',
     installFailed: 'Trainer はブラウザーキャプチャ拡張機能をインストールできませんでした：{reason}',
     installSucceeded:
       '{label} を {dir} にインストールしました。ブラウザーの拡張機能ページから「パッケージ化されていない拡張機能」として読み込んでください。',
+    installZipSucceeded:
+      '{label} パッケージを {zip} に作成しました。拡張機能ページでデベロッパーモードをオンにし、この .zip をドラッグ＆ドロップしてインストールしてください。',
     sidecarUnavailable: 'Trainer を利用できません。',
     pairingCodeSummaryOne:
       'このコードを 1 分以内に Trainer Capture のポップアップへ入力してください（1 回限り有効）。',
@@ -409,16 +497,23 @@ export const browserCaptureHostCopyTable: Record<ComposerLanguage, BrowserCaptur
       '{resourceId} のディープリンクは {attempts} 回試行してもワークベンチの表示を確認できませんでした',
     deepLinkOpenedLog:
       'ディープリンクでリソース {resourceId} を開きました（配信試行: {attempts} 回）',
-    onboardingPrompt: 'ブラウザーで Trainer 学習サイドパネルや Cookie 同期を使いますか？拡張機能フォルダーを準備してパスをコピーすれば 3 ステップで読み込めます。',
-    onboardingInstall: '拡張機能フォルダーを準備してパスをコピー',
+    onboardingPrompt: 'ブラウザーで Trainer 学習サイドパネルや Cookie 同期を使いますか？.zip パッケージを作成し、拡張機能ページ（デベロッパーモード）へドラッグ＆ドロップするだけで導入できます。',
+    onboardingInstall: '拡張パッケージを生成 (.zip)',
     onboardingNotNow: '今はしない',
     pickBrowserPlaceholder: '拡張機能ページを開くブラウザーを選択',
-    installForBrowserDone: '{browser} の拡張機能ページとフォルダー（{dir}）を開きました。デベロッパーモードをオンにしてそのフォルダーを選択すると、コード不要で自動接続されます。',
-    onboardingLaunch: '拡張機能フォルダーを準備してパスをコピー',
+    installForBrowserDone: '{browser} の拡張機能ページを開き、{zip} を表示しました。デベロッパーモードをオンにして .zip をドラッグ＆ドロップすると、インストールと自動接続が完了します。',
+    onboardingLaunch: '拡張パッケージを生成 (.zip)',
     pickLaunchBrowserPlaceholder: '拡張機能ページを開くブラウザーを選択',
     launchBrowserDone: '{browser} を起動しました。自動読み込みが無効な場合は、拡張機能ページから準備済みフォルダーを手動で読み込んでください。',
-    cookieImportPlaceholder: 'ログイン Cookie の取り込み方法を選択',
-    cookieImportFromFile: 'ファイルから取り込む (JSON / cookies.txt)',
+    cookieImportPlaceholder: 'サイトログインの連携方法を選択（直接ログイン推奨）',
+    cookieImportDirectLogin: '$(globe) サイトを開いて直接ログイン（推奨・書き出し不要）',
+    cookieImportDirectLoginDetail: 'Trainer の永続ブラウザーでサイトを開き一度ログインするだけ。Cookie ファイルの書き出しは不要です',
+    cookieImportViaExtension: '$(plug) ブラウザー拡張から現在のタブを 1 クリック同期',
+    cookieImportViaExtensionDetail: 'ログイン済みページでツールバーの Trainer アイコン →「このサイトのログイン Cookie を取り込む」をクリック',
+    cookieImportViaExtensionHint: 'ログイン済みのタブでツールバーの Trainer アイコンを押し、「このサイトのログイン Cookie を取り込む」をクリックしてください。',
+    loginBrowserUrlPrompt: 'ログインするサイトの URL（空欄のまま Enter でウィンドウを開きます）',
+    loginBrowserUrlPlaceholder: '例: https://github.com またはそのまま Enter',
+    cookieImportFromFile: '詳細: ファイルから取り込む (JSON / cookies.txt)',
     cookieImportFromFileDetail: 'Chrome Cookie-Editor JSON、Playwright storageState、または Netscape cookies.txt を選択',
     cookieImportFromClipboard: 'クリップボードから取り込む (JSON / cookies.txt 自動判定)',
     cookieImportFromClipboardDetail: 'クリップボード内の Cookie を読み取りローカルランタイム状態へ同期します',
@@ -437,23 +532,30 @@ export const browserCaptureHostCopyTable: Record<ComposerLanguage, BrowserCaptur
     cookieClearFailed: 'ログイン Cookie の消去に失敗しました：{reason}',
   },
   'ko-KR': {
-    installReady: '{label}이(가) 준비되었습니다.',
+    installReady: '{label} 설치 패키지가 준비되었습니다.',
     installStepExtensions: '1. 브라우저의 확장 프로그램 페이지를 엽니다: chrome://extensions, edge://extensions, brave://extensions, opera://extensions, vivaldi://extensions (Arc: arc://extensions).',
-    installStepDeveloperMode: '2. 개발자 모드를 켭니다.',
+    installStepDeveloperMode: '2. 오른쪽 상단 개발자 모드를 켭니다.',
     installStepLoadUnpacked: '3. "압축해제된 확장 프로그램을 로드"를 선택하고 {dir}을(를) 지정합니다.',
-    installStepPair: '4. 확장 프로그램을 열면 자동으로 연결됩니다(코드 불필요).',
+    installStepDragZip: '3. 선택된 {zip} 파일을 브라우저 확장 프로그램 페이지로 바로 끌어다 놓아 설치합니다(또는 "압축해제된 확장 프로그램을 로드"에서 {dir} 선택).',
+    installStepPair: '4. 설치 후 사전 핸드셰이크로 코드 없이 자동 연결됩니다.',
     installFolderFallback:
       'Trainer가 폴더를 자동으로 열지 못했습니다. 파일 관리자에서 다음 경로를 직접 여세요: {dir}',
+    installZipFallback:
+      'Trainer가 ZIP 파일을 자동으로 표시하지 못했습니다. 다음 파일을 직접 찾아 끌어다 놓으세요: {zip}',
     openExtensionsPage: '확장 프로그램 페이지 열기',
     noChromiumBrowserFound: 'Chromium 브라우저를 찾지 못했습니다. Chrome, Edge, Brave, Arc, Opera, Vivaldi의 확장 프로그램 페이지를 직접 여세요.',
     browserOpenFailed: 'Trainer가 {browser}을(를) 열지 못했습니다: {reason}',
     copyFolderPath: '폴더 경로 복사',
+    revealZipFile: 'ZIP 패키지 표시',
+    copyZipPath: 'ZIP 경로 복사',
     copyCode: '코드 복사',
     installBundleMissing:
       '이 Trainer 빌드에는 브라우저 캡처 확장이 포함되어 있지 않습니다. browser-capture/가 포함된 Trainer VSIX를 설치하세요.',
     installFailed: 'Trainer가 브라우저 캡처 확장을 설치하지 못했습니다: {reason}',
     installSucceeded:
       '{label}을(를) {dir}에 설치했습니다. 브라우저의 확장 프로그램 페이지에서 "압축해제된 확장 프로그램"으로 로드하세요.',
+    installZipSucceeded:
+      '{label} 패키지를 생성했습니다({zip}). 브라우저 확장 페이지에서 개발자 모드를 켜고 .zip 파일을 끌어다 놓아 설치하세요.',
     sidecarUnavailable: 'Trainer를 사용할 수 없습니다.',
     pairingCodeSummaryOne: '1분 안에 이 코드를 Trainer Capture 팝업에 입력하세요(1회용).',
     pairingCodeSummaryMany: '{minutes}분 안에 이 코드를 Trainer Capture 팝업에 입력하세요(1회용).',
@@ -469,16 +571,23 @@ export const browserCaptureHostCopyTable: Record<ComposerLanguage, BrowserCaptur
       '{resourceId} 딥링크가 {attempts}회 시도 후에도 워크벤치 표시를 확인하지 못했습니다',
     deepLinkOpenedLog:
       '딥링크로 리소스 {resourceId}을(를) 열었습니다(전달 시도: {attempts}회)',
-    onboardingPrompt: '브라우저에서 Trainer 학습 사이드 패널과 로그인 쿠키 동기화를 사용하시겠습니까? 확장 폴더를 준비하고 경로를 복사해 3단계로 불러오세요.',
-    onboardingInstall: '확장 폴더 준비 및 경로 복사',
+    onboardingPrompt: '브라우저에서 Trainer 학습 사이드 패널과 로그인 쿠키 동기화를 사용하시겠습니까? .zip 패키지를 생성해 확장 프로그램 페이지(개발자 모드)로 끌어다 놓기만 하면 설치됩니다.',
+    onboardingInstall: '확장 패키지 생성 (.zip)',
     onboardingNotNow: '나중에',
     pickBrowserPlaceholder: '확장 프로그램 페이지를 열 브라우저 선택',
-    installForBrowserDone: '{browser} 확장 페이지와 설치 폴더({dir})를 열었습니다. 개발자 모드를 켜고 해당 폴더를 선택하면 코드 없이 자동 연결됩니다.',
-    onboardingLaunch: '확장 폴더 준비 및 경로 복사',
+    installForBrowserDone: '{browser} 확장 페이지를 열고 {zip} 파일을 표시했습니다. 개발자 모드를 켜고 해당 .zip을 끌어다 놓으면 코드 없이 자동 설치 및 연결됩니다.',
+    onboardingLaunch: '확장 패키지 생성 (.zip)',
     pickLaunchBrowserPlaceholder: '확장 프로그램 페이지를 열 브라우저 선택',
     launchBrowserDone: '{browser}을(를) 열었습니다. 자동 로드가 제한된 경우 확장 프로그램 페이지에서 준비된 폴더를 수동으로 로드하세요.',
-    cookieImportPlaceholder: '로그인 쿠키 가져오기 방법 선택',
-    cookieImportFromFile: '파일에서 가져오기 (JSON / cookies.txt)',
+    cookieImportPlaceholder: '웹사이트 로그인 연동 방식 선택 (직접 로그인 권장)',
+    cookieImportDirectLogin: '$(globe) 웹사이트에서 바로 로그인 (권장 · 내보내기 불필요)',
+    cookieImportDirectLoginDetail: 'Trainer 영구 브라우저에서 한 번만 로그인하면 자동 유지됩니다. 별도 쿠키 파일 내보내기가 필요 없습니다',
+    cookieImportViaExtension: '$(plug) 브라우저 확장에서 현재 탭 원클릭 동기화',
+    cookieImportViaExtensionDetail: '로그인된 페이지에서 툴바 Trainer 아이콘 → ‘이 사이트의 로그인 쿠키 가져오기’ 클릭',
+    cookieImportViaExtensionHint: '로그인된 브라우저 탭에서 툴바의 Trainer 아이콘을 누르고 ‘이 사이트의 로그인 쿠키 가져오기’를 클릭하세요.',
+    loginBrowserUrlPrompt: '로그인할 웹사이트 URL 입력 (비워 두고 Enter를 누르면 빈 로그인 창 열기)',
+    loginBrowserUrlPlaceholder: '예: https://github.com 또는 바로 Enter',
+    cookieImportFromFile: '고급: 파일에서 가져오기 (JSON / cookies.txt)',
     cookieImportFromFileDetail: 'Chrome Cookie-Editor JSON, Playwright storageState 또는 Netscape cookies.txt 선택',
     cookieImportFromClipboard: '클립보드에서 바로 가져오기 (JSON / cookies.txt 자동 인식)',
     cookieImportFromClipboardDetail: '클립보드의 쿠키 데이터를 읽어 로컬 런타임 상태에 동기화합니다',
@@ -501,19 +610,26 @@ export const browserCaptureHostCopyTable: Record<ComposerLanguage, BrowserCaptur
     installStepExtensions: '1. Abra a página de extensões do seu navegador: chrome://extensions, edge://extensions, brave://extensions, opera://extensions ou vivaldi://extensions (Arc: arc://extensions).',
     installStepDeveloperMode: '2. Ative o modo de desenvolvedor.',
     installStepLoadUnpacked: '3. Escolha "Carregar sem compactação" e selecione {dir}.',
-    installStepPair: '4. Abra a extensão; ela se conecta automaticamente, sem código.',
+    installStepDragZip: '3. Arraste {zip} diretamente para a página de extensões para instalar (ou escolha "Carregar sem compactação" em {dir}).',
+    installStepPair: '4. Após carregar, a conexão é automática sem código.',
     installFolderFallback:
       'O Trainer não conseguiu abrir a pasta automaticamente. Abra este caminho no gerenciador de arquivos: {dir}',
+    installZipFallback:
+      'O Trainer não conseguiu mostrar o arquivo ZIP automaticamente. Localize e arraste manualmente: {zip}',
     openExtensionsPage: 'Abrir página de extensões',
     noChromiumBrowserFound: 'Nenhum navegador Chromium foi detectado. Abra manualmente a página de extensões do Chrome, Edge, Brave, Arc, Opera ou Vivaldi.',
     browserOpenFailed: 'O Trainer não conseguiu abrir {browser}: {reason}',
     copyFolderPath: 'Copiar caminho da pasta',
+    revealZipFile: 'Mostrar pacote ZIP',
+    copyZipPath: 'Copiar caminho do ZIP',
     copyCode: 'Copiar código',
     installBundleMissing:
       'Esta versão do Trainer não inclui a extensão de captura. Instale um VSIX do Trainer que inclua browser-capture/.',
     installFailed: 'O Trainer não conseguiu instalar a extensão de captura: {reason}',
     installSucceeded:
       '{label} foi instalado em {dir}. Carregue-o sem compactação na página de extensões do seu navegador.',
+    installZipSucceeded:
+      'Pacote {label} gerado em {zip}. Ative o modo desenvolvedor na página de extensões e arraste o .zip para instalar.',
     sidecarUnavailable: 'O Trainer está indisponível.',
     pairingCodeSummaryOne:
       'Digite este código na janela do Trainer Capture em até 1 minuto (uso único).',
@@ -534,16 +650,23 @@ export const browserCaptureHostCopyTable: Record<ComposerLanguage, BrowserCaptur
       'o link profundo de {resourceId} não conseguiu confirmar um workbench visível após {attempts} tentativas',
     deepLinkOpenedLog:
       'o link profundo abriu o recurso {resourceId} (tentativas de entrega: {attempts})',
-    onboardingPrompt: 'Quer usar o painel lateral do Trainer, captura em 1 clique e sincronização de cookies no navegador? Prepare a pasta da extensão e copie o caminho.',
-    onboardingInstall: 'Preparar pasta e copiar caminho',
+    onboardingPrompt: 'Quer usar o painel lateral do Trainer, captura em 1 clique e sincronização de cookies no navegador? Gere o pacote .zip e arraste-o para a página de extensões com o modo desenvolvedor ativado.',
+    onboardingInstall: 'Gerar pacote da extensão (.zip)',
     onboardingNotNow: 'Agora não',
     pickBrowserPlaceholder: 'Escolha um navegador para abrir a página de extensões',
-    installForBrowserDone: 'A página de extensões do {browser} e a pasta ({dir}) foram abertas. Ative o modo desenvolvedor e selecione essa pasta: a conexão é automática e sem código.',
-    onboardingLaunch: 'Preparar pasta e copiar caminho',
+    installForBrowserDone: 'A página de extensões do {browser} foi aberta e {zip} foi destacado. Ative o modo desenvolvedor e arraste esse .zip para a página: a instalação e a conexão são automáticas, sem código.',
+    onboardingLaunch: 'Gerar pacote da extensão (.zip)',
     pickLaunchBrowserPlaceholder: 'Escolha um navegador para abrir a página de extensões',
     launchBrowserDone: '{browser} foi aberto. Se o navegador bloquear o carregamento automático, carregue manualmente a pasta preparada na página de extensões.',
-    cookieImportPlaceholder: 'Escolha como importar os cookies de login',
-    cookieImportFromFile: 'Importar de arquivo (JSON / cookies.txt)',
+    cookieImportPlaceholder: 'Escolha como conectar o login de sites (login direto recomendado)',
+    cookieImportDirectLogin: '$(globe) Entrar diretamente no site (Recomendado)',
+    cookieImportDirectLoginDetail: 'Abre o site no navegador persistente do Trainer — entre uma vez sem exportar nenhum arquivo de cookie',
+    cookieImportViaExtension: '$(plug) Sincronizar aba atual em 1 clique pela extensão',
+    cookieImportViaExtensionDetail: 'Em qualquer site logado, clique no ícone do Trainer → «Importar cookies de login deste site»',
+    cookieImportViaExtensionHint: 'Vá até a aba onde você está logado, clique no ícone do Trainer e escolha «Importar cookies de login deste site».',
+    loginBrowserUrlPrompt: 'URL do site para fazer login (deixe vazio e aperte Enter para abrir a janela)',
+    loginBrowserUrlPlaceholder: 'ex.: https://github.com ou aperte Enter',
+    cookieImportFromFile: 'Avançado: Importar de arquivo (JSON / cookies.txt)',
     cookieImportFromFileDetail: 'Selecione JSON do Cookie-Editor/Chrome, Playwright storageState ou Netscape cookies.txt',
     cookieImportFromClipboard: 'Importar da área de transferência (JSON / cookies.txt)',
     cookieImportFromClipboardDetail: 'Lê os cookies da área de transferência e sincroniza no estado local',

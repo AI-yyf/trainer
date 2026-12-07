@@ -3,7 +3,7 @@ import type { Parent, Root } from "mdast";
 import type { Components } from "react-markdown";
 import { cloneElement,createContext,Fragment,isValidElement,memo,Suspense,useContext,useDeferredValue,useEffect,useId,useMemo,useRef,useState,type ReactNode } from "react";
 
-import { normalizeLatexDelimiters } from "../../../../../shared/src/latexDelimiters";
+import { normalizeCoachMarkdown } from "../../../../../shared/src/latexDelimiters";
 import {
   describeFileReference,
   fileReferenceTitle,
@@ -377,6 +377,16 @@ function linkifyChildren(children: ReactNode, language: ComposerLanguage, onOpen
   return children;
 }
 
+function flattenInlineCodeText(children: ReactNode): string {
+  if (typeof children === "string" || typeof children === "number") {
+    return String(children);
+  }
+  if (Array.isArray(children)) {
+    return children.map(flattenInlineCodeText).join("");
+  }
+  return "";
+}
+
 // 行内代码组件
 function InlineCode({
   children,
@@ -387,7 +397,7 @@ function InlineCode({
   language: ComposerLanguage;
   onOpen: OpenFileReference | undefined;
 }) {
-  const value = String(children ?? "");
+  const value = flattenInlineCodeText(children);
   const reference = onOpen ? parseInlineFileReference(value) : undefined;
   if (reference && onOpen) {
     return (
@@ -904,7 +914,7 @@ function MessageRichContentImpl({
   // one document, and let React coalesce pending updates during a fast stream.
   const deferredBody = useDeferredValue(rawBody);
   const source = streaming ? deferredBody : rawBody;
-  const body = useMemo(() => normalizeLatexDelimiters(source), [source]);
+  const body = useMemo(() => normalizeCoachMarkdown(source), [source]);
   return (
     <div className={`message-markdown ${language === "zh-CN" ? "is-zh" : "is-en"} ${streaming ? "is-streaming" : ""}`}>
       <Suspense fallback={<MarkdownLoading language={language} />}>

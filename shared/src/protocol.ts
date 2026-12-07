@@ -8,6 +8,13 @@ import {
   normalizeOperationReliabilityPhase,
   operationReliabilityLooksSuccessful,
 } from "./operationReliabilityGovernance";
+import {
+  normalizeProcessNotes,
+  normalizeReasoningSegments,
+  type TurnProcessNote,
+  type TurnReasoningSegment,
+} from "./turnProcessTimeline";
+export type { TurnProcessNote, TurnReasoningSegment };
 
 type WorkbenchPanel = "coach" | "plan" | "settings";
 
@@ -160,6 +167,7 @@ const trainerMessagePartTypes = [
   "tool_call",
   "tool_result",
   "reasoning",
+  "process_note",
   "coach_visible_status",
   "training_card",
   "plan_update",
@@ -251,6 +259,7 @@ type ToolResultPart = {
   result?: unknown;
   error?: string;
   step?: number;
+  durationMs?: number;
   displayKind?: "practice_verification";
   status?: string;
   summary?: string;
@@ -268,6 +277,8 @@ export type TrainerToolActivity = {
   args?: Record<string, unknown>;
   result?: unknown;
   step?: number;
+  startedAt?: number;
+  durationMs?: number;
 };
 
 type TrainerToolActivityUpdate = {
@@ -277,6 +288,8 @@ type TrainerToolActivityUpdate = {
   args?: Record<string, unknown>;
   result?: unknown;
   step?: number;
+  startedAt?: number;
+  durationMs?: number;
 };
 
 export type TrainerStreamingState = {
@@ -285,11 +298,15 @@ export type TrainerStreamingState = {
   streamedReasoning?: string;
   reasoningStartedAt?: number;
   reasoningDurationMs?: number;
+  reasoningSegments?: TurnReasoningSegment[];
+  processNotes?: TurnProcessNote[];
   streamMessageId?: string;
   streamError?: string;
   agentActivity: TrainerToolActivity[];
   agentStep?: number;
   liveStageKind?:
+    | "starting"
+    | "prepare"
     | "think"
     | "reason"
     | "retrieve"
@@ -370,12 +387,19 @@ export type ReasoningPart = {
   type: "reasoning";
   text?: string;
   durationMs?: number;
+  segments?: TurnReasoningSegment[];
   summary?: string;
   detail?: string;
   redacted?: boolean;
   sourceChain?: string[];
   hintLadder?: string[];
   verificationSteps?: string[];
+};
+
+export type ProcessNotePart = {
+  type: "process_note";
+  text: string;
+  step?: number;
 };
 
 type CoachVisibleStatusPart = {
@@ -479,6 +503,7 @@ export type TrainerMessagePart =
   | ToolCallPart
   | ToolResultPart
   | ReasoningPart
+  | ProcessNotePart
   | CoachVisibleStatusPart
   | TrainingCardPart
   | PlanUpdatePart
@@ -562,6 +587,7 @@ export function deriveTrainerToolActivity(
         status: part.error ? "failed" : "succeeded",
         result: part.result,
         step: part.step,
+        durationMs: part.durationMs,
       });
     }
   }
@@ -594,6 +620,14 @@ export function upsertTrainerToolActivity(
     Object.prototype.hasOwnProperty.call(update, "step")
       ? update.step ?? current?.step
       : current?.step;
+  const nextStartedAt =
+    Object.prototype.hasOwnProperty.call(update, "startedAt")
+      ? update.startedAt ?? current?.startedAt
+      : current?.startedAt;
+  const nextDurationMs =
+    Object.prototype.hasOwnProperty.call(update, "durationMs")
+      ? update.durationMs ?? current?.durationMs
+      : current?.durationMs;
 
   if (nextArgs !== undefined) {
     next.args = nextArgs;
@@ -603,6 +637,12 @@ export function upsertTrainerToolActivity(
   }
   if (nextStep !== undefined) {
     next.step = nextStep;
+  }
+  if (nextStartedAt !== undefined) {
+    next.startedAt = nextStartedAt;
+  }
+  if (nextDurationMs !== undefined) {
+    next.durationMs = nextDurationMs;
   }
 
   if (existingIndex >= 0) {
@@ -659,6 +699,8 @@ export function normalizeTrainerStreamingState(value: unknown): TrainerStreaming
       args: asObjectRecord(row?.args) ?? asObjectRecord(row?.arguments),
       result: row?.result,
       step: asNumber(row?.step),
+      startedAt: asNumber(row?.startedAt) ?? asNumber(row?.started_at),
+      durationMs: asNumber(row?.durationMs) ?? asNumber(row?.duration_ms),
     });
   }, []);
   const toolCount =
@@ -672,6 +714,12 @@ export function normalizeTrainerStreamingState(value: unknown): TrainerStreaming
     asNumber(record.reasoningStartedAt) ?? asNumber(record.reasoning_started_at);
   const reasoningDurationMs =
     asNumber(record.reasoningDurationMs) ?? asNumber(record.reasoning_duration_ms);
+  const reasoningSegments = normalizeReasoningSegments(
+    record.reasoningSegments ?? record.reasoning_segments,
+  );
+  const processNotes = normalizeProcessNotes(
+    record.processNotes ?? record.process_notes,
+  );
 
   return {
     isStreaming:
@@ -683,12 +731,16 @@ export function normalizeTrainerStreamingState(value: unknown): TrainerStreaming
     ...(streamedReasoning !== undefined ? { streamedReasoning } : {}),
     ...(reasoningStartedAt !== undefined ? { reasoningStartedAt } : {}),
     ...(reasoningDurationMs !== undefined ? { reasoningDurationMs } : {}),
+    ...(reasoningSegments !== undefined ? { reasoningSegments } : {}),
+    ...(processNotes !== undefined ? { processNotes } : {}),
     streamMessageId:
       asString(record.streamMessageId) ?? asString(record.stream_message_id),
     streamError: asString(record.streamError) ?? asString(record.stream_error),
     agentActivity,
     agentStep: asNumber(record.agentStep) ?? asNumber(record.agent_step),
     liveStageKind:
+      record.liveStageKind === "starting" ||
+      record.liveStageKind === "prepare" ||
       record.liveStageKind === "think" ||
       record.liveStageKind === "reason" ||
       record.liveStageKind === "retrieve" ||
@@ -1135,6 +1187,15 @@ export function buildTrainerStreamingErrorMessage(
     });
   }
 
+  if (
+    normalizedCategory === "conflict" &&
+    normalizedError &&
+    !/^\s*[\[{]/.test(normalizedError) &&
+    !/\bHTTP\s+\d{3}\b/i.test(normalizedError)
+  ) {
+    return normalizedError;
+  }
+
   return localizeTrainerStreamingCopy(language, {
     "zh-CN": "Trainer 这次没有完成回复。等一会儿再试一次。",
     "en-US": "Trainer could not finish this reply. Try again in a moment.",
@@ -1398,6 +1459,7 @@ function normalizeTrainerMessagePart(value: unknown): TrainerMessagePart | undef
       const error =
         asString(record.error) ??
         (asObjectRecord(output) && asString(asObjectRecord(output)?.error));
+      const durationMs = asNumber(record.durationMs) ?? asNumber(record.duration_ms);
       return callId
         ? {
             type,
@@ -1409,6 +1471,7 @@ function normalizeTrainerMessagePart(value: unknown): TrainerMessagePart | undef
             result: output,
             error,
             step: asNumber(record.step),
+            ...(durationMs !== undefined ? { durationMs } : {}),
           }
         : undefined;
     }
@@ -1417,18 +1480,30 @@ function normalizeTrainerMessagePart(value: unknown): TrainerMessagePart | undef
       const summary = asString(record.summary) ?? asString(record.content);
       const body = text || summary;
       const durationMs = asNumber(record.durationMs) ?? asNumber(record.duration_ms);
+      const segments = normalizeReasoningSegments(record.segments);
       return body
         ? {
             type,
             text: text ?? summary,
             summary: summary ?? text,
             ...(durationMs !== undefined ? { durationMs } : {}),
+            ...(segments !== undefined ? { segments } : {}),
             detail: asString(record.detail),
             redacted: asBoolean(record.redacted),
             sourceChain: asStringArray(record.sourceChain) ?? asStringArray(record.source_chain),
             hintLadder: asStringArray(record.hintLadder) ?? asStringArray(record.hint_ladder),
             verificationSteps:
               asStringArray(record.verificationSteps) ?? asStringArray(record.verification_steps),
+          }
+        : undefined;
+    }
+    case "process_note": {
+      const text = asString(record.text) ?? asString(record.content);
+      return text
+        ? {
+            type,
+            text,
+            step: asNumber(record.step),
           }
         : undefined;
     }
@@ -1611,6 +1686,8 @@ function normalizePartType(value: string | undefined): TrainerMessagePartType | 
     toolResults: "tool_result",
     reasoning: "reasoning",
     reasoningSummary: "reasoning",
+    process_note: "process_note",
+    processNote: "process_note",
     coach_visible_status: "coach_visible_status",
     coachVisibleStatus: "coach_visible_status",
     training_card: "training_card",
@@ -1657,7 +1734,7 @@ function mapToolCallPartStatus(
 function normalizeTrainerToolActivityStatus(
   value: string | undefined,
 ): TrainerToolActivity["status"] | undefined {
-  if (value === "running" || value === "succeeded" || value === "failed") {
+  if (value === "running" || value === "succeeded" || value === "failed" || value === "skipped") {
     return value;
   }
   return undefined;

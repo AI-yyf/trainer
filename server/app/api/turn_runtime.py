@@ -90,6 +90,10 @@ class StreamExecutionState:
     reasoning_ended_at: float | None = None
     reasoning_text: str = ""
     reasoning_duration_ms: int | None = None
+    reasoning_by_step: dict[int, list[str]] = field(default_factory=dict)
+    reasoning_step_started_at: dict[int, float] = field(default_factory=dict)
+    reasoning_step_ended_at: dict[int, float] = field(default_factory=dict)
+    process_notes: list[dict[str, object]] = field(default_factory=list)
     memory_updates: list[dict[str, str]] = field(default_factory=list)
     provider_failure_detected: bool = False
     stream_user_message: Any | None = None
@@ -475,13 +479,21 @@ class TurnRuntime:
             )
             return
 
+        executed_tool_calls = any(
+            str(ev.get("type") or "") == "tool_call"
+            for ev in st.agent_tool_events
+            if isinstance(ev, dict)
+        )
         if (
             coaching_service is not None
             and not st.provider_failure_detected
             and (st.final_agent_meta or {}).get("fell_back") is not True
             and st.token_count > 0
         ):
-            self.runtime.mark_provider_live_turn_succeeded(coaching_service)
+            self.runtime.mark_provider_live_turn_succeeded(
+                coaching_service,
+                tools_verified=executed_tool_calls,
+            )
         if not st.provider_failure_detected:
             cfg = getattr(coaching_service, "_config", None) if coaching_service else None
             self.record_turn_cost(

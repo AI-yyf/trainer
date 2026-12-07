@@ -295,8 +295,8 @@
 }
 
 .coach-plan-view__evidence-reason-input:focus {
-  outline: 2px solid var(--accent);
-  outline-offset: 1px;
+  outline: none;
+  border-color: color-mix(in srgb, var(--line) 86%, transparent);
 }
 
 .coach-plan-view__read-rail-item em {
@@ -509,7 +509,7 @@
 }
 
 .coach-plan-view__stage-row:focus-visible {
-  outline: 2px solid var(--focus-ring);
+  outline: 1px solid transparent;
   outline-offset: -1px;
 }
 

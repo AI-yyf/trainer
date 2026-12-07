@@ -497,7 +497,9 @@ async def _run_session_message_scoped(
         )
 
     ensure_agent_tools_ready(runtime, request, coaching_service)
-    use_agent_loop = _resolve_agent_loop_enabled(request, coaching_service, payload=payload)
+    use_agent_loop = _resolve_agent_loop_enabled(
+        request, coaching_service, payload=payload, state=state
+    )
     attachments_payload = [a.model_dump() for a in request.attachments]
     attachment_delivery = describe_request_attachment_delivery(
         request,

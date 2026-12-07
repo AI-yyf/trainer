@@ -103,6 +103,7 @@ def apply_reasoning_effort_to_payload(
             existing = out.get("reasoning")
             merged_reasoning = dict(existing) if isinstance(existing, dict) else {}
             merged_reasoning["effort"] = level
+            merged_reasoning.setdefault("summary", "auto")
             out["reasoning"] = merged_reasoning
         return out
 
@@ -121,6 +122,8 @@ def apply_reasoning_effort_to_payload(
         existing_tc = gen_cfg.get("thinkingConfig")
         next_tc = dict(existing_tc) if isinstance(existing_tc, dict) else {}
         next_tc["thinkingBudget"] = REASONING_EFFORT_BUDGET_TOKENS[level]
+        if level != "off":
+            next_tc.setdefault("includeThoughts", True)
         gen_cfg["thinkingConfig"] = next_tc
         out["generationConfig"] = gen_cfg
         return clamp_wire_thinking_budget(out, max_output_tokens) if (clamp and level != "off") else out
@@ -546,6 +549,8 @@ def clamp_anthropic_thinking_budget(
 
 
 ANTHROPIC_ADAPTIVE_THINKING_REPAIR = "anthropic_adaptive_thinking"
+OPENAI_RESPONSES_SUMMARY_OMIT_REPAIR = "openai_responses_omit_reasoning_summary"
+GEMINI_INCLUDE_THOUGHTS_OMIT_REPAIR = "gemini_omit_include_thoughts"
 
 _ANTHROPIC_ADAPTIVE_EFFORT_MAP: dict[ReasoningEffortLevel, str] = {
     "low": "low",
@@ -553,6 +558,23 @@ _ANTHROPIC_ADAPTIVE_EFFORT_MAP: dict[ReasoningEffortLevel, str] = {
     "high": "high",
     "xhigh": "max",
 }
+
+
+def response_rejects_responses_reasoning_summary(error: BaseException) -> bool:
+    """Return True when an OpenAI Responses gateway rejects ``reasoning.summary``."""
+    status = _status_code(error)
+    if status is not None and status not in {400, 422}:
+        return False
+    text = _error_text(error).lower()
+    return bool(text and "summary" in text and ("reasoning" in text or bool(_REJECTION_RE.search(text))))
+
+
+def response_rejects_gemini_include_thoughts(status_code: int, body_text: str) -> bool:
+    """Return True when a Gemini gateway rejects ``thinkingConfig.includeThoughts``."""
+    if status_code not in {400, 422}:
+        return False
+    lowered = (body_text or "").lower()
+    return "includethoughts" in lowered or "include_thoughts" in lowered
 
 
 def response_requires_anthropic_adaptive_thinking(status_code: int, body_text: str) -> bool:

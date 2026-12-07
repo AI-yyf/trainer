@@ -4,18 +4,19 @@
 
 <img src="assets/banner.png" alt="Trainer — 당신의 AI를 훈련하세요 · AI와 함께 성장하세요 · AI와 사람이 함께 성장하는 곳" width="100%" />
 
-**VS Code 사이드바에서 함께 호흡하는 장기 코딩 & 학습 코치.**
+**VS Code 사이드바와 브라우저 사이드 패널에서 함께 호흡하는 장기 코딩 & 학습 코치.**
 
-**대화에서 자유롭게 가르치고, 프로젝트 저장소를 엄격히 읽기 전용으로 유지하며, 실제 코드로 검증해 독립적 숙달만 인정합니다.**
+**대화에서 자유롭게 가르치고, 프로젝트 저장소를 엄격히 읽기 전용으로 유지하며, 7개 언어 실코드로 검증해 독립적 숙달만 인정합니다.**
 
 **// 구현 통과 ≠ 독립적 숙달 // 검증 + 복습 = 성장**
 
 [English](README.md) · [简体中文](README_zh-CN.md) · [Español](README_es-ES.md) · [Français](README_fr-FR.md) · [Deutsch](README_de-DE.md) · [日本語](README_ja-JP.md) · 한국어 · [Português](README_pt-BR.md)
 
-[![릴리스](https://img.shields.io/badge/source-v1.6.5-1f6feb)](https://github.com/AI-yyf/trainer/blob/main/extension/package.json)
+[![릴리스](https://img.shields.io/badge/source-v1.6.6-1f6feb)](https://github.com/AI-yyf/trainer/blob/main/extension/package.json)
 [![라이선스](https://img.shields.io/badge/license-MIT-3fb950)](LICENSE)
 [![플랫폼](https://img.shields.io/badge/platforms-macOS%20arm64%20%C2%B7%20Linux%20x64%20%C2%B7%20Windows%20x64-8b949e)](#설치)
-[![테스트](https://img.shields.io/badge/tests-4%2C398%20cases-F59E0B)](#품질-게이트)
+[![테스트](https://img.shields.io/badge/tests-5%2C044%20cases-F59E0B)](#품질-게이트)
+[![공급자](https://img.shields.io/badge/providers-48%20presets%20%C2%B7%204%20protocols-06B6D4)](#세-단계뿐-네-번째는-없습니다)
 [![i18n](https://img.shields.io/badge/i18n-8%20languages-A78BFA)](#i18n--8개-언어)
 
 [존재 이유](#trainer가-존재하는-이유) ·
@@ -76,10 +77,15 @@ LLM 대화는 창을 닫는 순간 증발하고, 영상 강의는 일방향이�
 사용 중인 OS와 아키텍처(`darwin-arm64` / `linux-x64` / `win32-x64`)에 맞는 `.vsix`를 [Releases](https://github.com/AI-yyf/trainer/releases/latest)에서 다운로드하세요:
 
 ```bash
-code --install-extension trainer-extension-1.6.5-<platform>-<arch>.vsix --force
+code --install-extension trainer-extension-1.6.6-<platform>-<arch>.vsix --force
 ```
 
 또는 VS Code 확장 패널 → `···` → *VSIX에서 설치…* → 창 다시 로드를 실행합니다. 자세한 내용은 [`extension/README.install.md`](extension/README.install.md)를 참고하세요.
+
+**브라우저 확장 프로그램 & Side Panel (원클릭 자동화 바탕화면 `.zip`):**
+
+1. VS Code에서 **설정 → 브라우저 확장 및 Side Panel**을 열고 **바탕화면에 .zip 저장 및 확장 페이지 열기** 클릭 — Trainer가 재시작에도 유지되는 일회용 페어링 토큰이 내장된 `~/Desktop/trainer-browser-capture.zip`을 생성해 Finder/Explorer에서 강조 표시하고 **자동으로 `chrome://extensions`(또는 `edge://extensions`)를 엽니다**
+2. 우측 상단 **개발자 모드**를 켠 뒤 **`.zip` 파일을 확장 페이지로 드래그 앤 드롭**하세요 — 숨김 폴더 탐색이나 수동 페어링 코드 없이 VS Code 상태 배지가 초록색(**연결됨**)으로 전환됩니다
 
 **소스에서 빌드:**
 
@@ -101,7 +107,7 @@ VS Code에서 저장소를 열고 `F5`(Extension Development Host)를 누르거�
 초기 실행에 **설정 장벽이 없습니다**. Trainer를 열면 바로 **대화** 화면으로 진입합니다. 모델을 연결할 때도 세 단계면 충분합니다:
 
 1. 우측 상단 톱니바퀴 아이콘에서 **설정 → 연결** 열기
-2. 선언된 프로토콜(`OpenAI Chat`, `OpenAI Responses`, `Anthropic Messages`, `Gemini`, `Azure OpenAI`)을 고르고 **서비스 루트 URL**, **API 키**(VS Code `SecretStorage`를 통해 OS 키체인에만 저장), **모델** 입력
+2. **48개 내장 공급자 템플릿**(`OpenAI`, `Anthropic`, `Gemini`, `OpenCode Go`, `OpenRouter`, `DeepSeek`, `Ollama`, 또는 릴레이 JSON 붙여넣기 자동 입력)과 선언된 프로토콜(`OpenAI Chat`, `OpenAI Responses`, `Anthropic Messages`, `Gemini`, `Azure OpenAI`)을 고르고 **API 키**(VS Code `SecretStorage`를 통해 OS 키체인에만 저장)와 **모델** 입력
 3. 로컬 프록시 환경 변수(`HTTP_PROXY` / `HTTPS_PROXY`) 때문에 `502` 나 타임아웃이 발생하면 **네트워크 프록시**를 **시스템 프록시 무시 (직접 연결)** 로 전환한 뒤 **연결 테스트** 클릭
 
 Trainer가 실시간 모델 목록, 스트리밍, 도구 호출, 추론 능력을 직접 점검하며 오류 역시 있는 그대로 알립니다(`invalid_key_or_permission`, `network` 또는 빈 스트림 거부).
@@ -121,7 +127,7 @@ Trainer가 실시간 모델 목록, 스트리밍, 도구 호출, 추론 능력�
 
 <p align="center"><img src="assets/feat-verify.png" alt="검증 게이트" width="720" /></p>
 
-- **로컬 격리 샌드박스** (`server/app/evaluator/service.py` — `EvaluatorService`): 대상 파일을 임시 디렉토리로 복사해 검사하고 저장소에 `.pytest_cache` 를 남기지 않으며 `acceptance_criteria` + `expected_symbols` 항목별로 채점
+- **7개 언어 읽기 전용 `CodeToolchainPlanner`** (`server/app/evaluator/verifiers.py`, `service.py`): **Python, TypeScript, JavaScript, Go, Rust, C, C++** 실제 검증을 실행하고 모든 컴파일러·빌드 캐시를 `<LibraryRoot>` 내부로 강제 격리해 `<ProjectRoot>`를 바이트 단위로 깨끗하게 유지하며 `acceptance_criteria` + `expected_symbols` 항목별로 채점
 - **다교과 fail-closed 결정론적 검증 훅** (`server/app/evaluator/verifiers.py`, `hooks.py`): `combine_verdict()` 는 결정론적 훅 중 하나라도 `SKIPPED` 또는 `PENDING` 상태이면(명시적 사용자 채택 없이는) `PENDING` 을 유지해 불완전한 검증이 통과되는 것을 차단하며, 코드뿐 아니라 수학 수식 유도(`FormulaStructureHook`), 논문/독해 인용(`CitationReferenceHook`), 어절·글자 수 범위, 금지 표현, 문단 구조, 따옴표 균형까지 결정론적으로 검증
 - **단조 증가 지원 수준 기록** (`server/app/training/attempt_store.py`): 진행 중인 시도를 재사용할 때 `assistance_level` 을 엄격히 단조 병합(`independent` → `hint` → `guided` → `demonstrated`)하여, 힌트나 시범이 포함된 통과가 조용히 독립 숙달로 강등되지 않도록 보장
 - **VS Code Testing API 증명** (`extension/src/testing/`): 실제 테스트 통과/실패 결과를 `/training/verification/attest` 로 직접 전달 — 중단되거나 알 수 없는 실행은 절대 통과로 위장하지 않음
@@ -233,12 +239,13 @@ Trainer 의 상태 흐름 기반 직관적 교수법은 AI 기술 크리에이�
 | 항목 | Vibe 도구 | 채팅 IDE | 플래시카드 앱 | **Trainer** |
 |---|---|---|---|---|
 | 저장소 파일을 수정하는가 | ✅ | ✅ | ❌ | ❌ (`<ProjectRoot>` 엄격 읽기 전용) |
-| 실제 코드로 검증하는가 | ❌ | ❌ | ❌ | ✅ 로컬 샌드박스 + Testing API + Remote-SSH |
-| 세션/프로젝트를 넘는 기억 | ⚠️ 컨텍스트 창 | ⚠️ 요약 | ✅ | ✅ `<LibraryRoot>` 내 SQLite + Qdrant |
+| 실제 코드로 검증하는가 | ❌ | ❌ | ❌ | ✅ 7개 언어 샌드박스 + Testing API + Remote-SSH |
+| 세션/프로젝트를 넘는 기억 | ⚠️ 컨텍스트 창 | ⚠️ 요약 | ✅ | ✅ `<LibraryRoot>` 내 SQLite FTS5 + Qdrant + `SOUL.md` |
 | Git 저장소를 깨끗이 유지 | ⚠️ 파일 혼재 | ⚠️ | 해당 없음 | ✅ 단일 `<LibraryRoot>`, 소스 저장소 쓰기 0 |
 | FSRS 간격 반복 | ❌ | ❌ | ✅ | ✅ 코딩 흐름 방해 방지 포함 |
-| 작업 영역 권한 계층 | ❌ | ⚠️ 기본 신뢰 창 | ❌ | ✅ 6단계 계층 + 원격 쓰기 차단 |
-| 공개 테스트 스위트 | 비공개 | 비공개 | 비공개 | ✅ **4,268 단위/통합 + 130 E2E** |
+| 브라우저 Side Panel & 수집 | ❌ | ❌ | ⚠️ 클리퍼 | ✅ 원클릭 바탕화면 `.zip` + Side Panel + Cookie 동기화 |
+| 권한 계층 & OS 샌드박스 | ❌ | ⚠️ 기본 신뢰 창 | ❌ | ✅ 6단계 + `sandbox-exec`/`bwrap` + 원격 쓰기 차단 |
+| 공개 테스트 스위트 | 비공개 | 비공개 | 비공개 | ✅ **5,044 케이스** (`3,039` pytest + `1,870` 호스트 + `135` E2E) |
 | 다국어 완성도 | ⚠️ | ⚠️ | ⚠️ | ✅ **8개 언어** CI 완결성 게이트 |
 
 > 다른 도구는 코드를 더 빨리 뽑아내는 데 집중합니다; **Trainer는 당신이 만든 것을 진짜 자기 실력으로 만들게 합니다.**
@@ -275,9 +282,10 @@ Trainer 의 상태 흐름 기반 직관적 교수법은 AI 기술 크리에이�
 
 <p align="center"><img src="assets/feat-library.png" alt="통합 자료실" width="720" /></p>
 
-### 브라우저 빠른 수집 & Side Panel (`browser-extension/`)
-- 페어링 코드 없이 로컬 sidecar(`127.0.0.1`)를 자동 탐색하는 Chromium MV3 확장 프로그램
-- 웹페이지, arXiv PDF, GitHub 저장소 또는 드래그한 텍스트를 `<LibraryRoot>/Trainer Library/` 나 대화 초안으로 바로 전송하며 오프라인 FIFO 큐와 8개 언어 Side Panel 대화창(실시간 사고 스트림, 실제 토큰 사용량, 인라인 기억 업데이트, 세션 이름 변경/삭제 포함)을 기본 내장
+### 브라우저 빠른 수집, 원클릭 `.zip` & Side Panel (`browser-extension/`)
+- **원클릭 자동화 바탕화면 `.zip`**: VS Code 설정에서 클릭 한 번으로 재시작 내성 페어링 핸드셰이크가 담긴 `~/Desktop/trainer-browser-capture.zip`을 생성·강조 표시하고 `chrome://extensions` / `edge://extensions`를 자동 실행 — 드래그 앤 드롭만으로 수동 페어링 코드 없이 즉시 연결
+- **웹/PDF/GitHub 수집 + 전체 Side Panel**: 웹페이지, arXiv PDF, GitHub 저장소 또는 선택한 텍스트를 `<LibraryRoot>/Trainer Library/` 나 대화 초안으로 바로 전송하며 오프라인 FIFO 큐와 8개 언어 Side Panel 대화창을 기본 내장
+- **직접 웹사이트 로그인 & 원클릭 Cookie 동기화**: 강의·논문 등 로그인 보호 사이트도 쿠키 파일 내보내기 없이 VS Code에서 **웹사이트에서 직접 로그인(권장)** 하거나 로그인된 탭에서 확장 팝업 상단의 **이 사이트 로그인 Cookie 가져오기** 버튼 한 번으로 동기화(`~/.trainer/runtime/`에 `0o600` 권한으로 저장)
 
 <p align="center">
   <img src="assets/screenshots/ko-KR/browser-capture.png" alt="Trainer Capture 브라우저 확장 팝업" width="320" />
@@ -320,17 +328,17 @@ Trainer 의 상태 흐름 기반 직관적 교수법은 AI 기술 크리에이�
 
 ### 디렉토리 구조 (실측 기준)
 
-| 폴더 | 구성 내용 | 실측 규모 |
+| 폴더 | 구성 내용 | 실측 규모 (`v1.6.6`) |
 |---|---|---|
-| `extension/src/` | VS Code 호스트: 명령 등록, SecretStorage, WorkspaceGateway, Sidecar 관리 | `89` TS 파일 (`52,728` 줄) |
-| `extension/webview/src/` | React 워크벤치: 2진입점, 서랍, 단일 입력창, Thinking & 도구 타임라인, Shiki/KaTeX/Mermaid, 8언어 | `227` TS/TSX/CSS 파일 (`121,231` 줄) |
-| `extension/tests/` | `node:test` 스위트: 호스트, 공유 거버넌스, i18n, 브라우저 수집, 보안 | `170` 테스트 파일 · **`1,526` 테스트** |
-| `server/app/` | FastAPI sidecar: 통합 `_execute_turn_events` + Pi 하네스, `IdentityService` (`SOUL.md`), `PersonalMemoryService` (FTS5/`EventLedger`), FSRS, 다교과 검증기, 권한 | `244` Python 파일 (`169,165` 줄) |
-| `server/tests/` | `pytest` 백엔드 스위트(API, Pi 하네스, 아이덴티티/기억, 교육, 프로토콜, 권한) | `109` 테스트 파일 (`117` `.py`) · **`2,742` 테스트** |
-| `shared/src/` | Host·Webview·테스트가 공유하는 결정론적 거버넌스 순수 함수 모듈 | `50` TS 파일 (`23,281` 줄) |
-| `remote-extension/src/` | Remote-SSH Companion (`extensionKind: ["workspace"]`) | `2` TS 파일 (`1,080` 줄) |
-| `browser-extension/` | Chromium MV3 팝업, 오프라인 큐, 컨텍스트 메뉴, Side Panel | `6` 소스 파일 (`5,305` 줄) |
-| `extension/bundled/` | 동결된 PyInstaller sidecar & `trainer-workspace-companion.vsix` | 약 `270 MB` |
+| `extension/src/` | VS Code 호스트: 명령 등록, SecretStorage, WorkspaceGateway, Sidecar 관리, 바탕화면 `.zip` 패키저 | `99` TS 파일 (`59,845` 줄) |
+| `extension/webview/src/` | React 워크벤치: 2진입점, 서랍, 단일 입력창, Thinking & 도구 타임라인, Shiki/KaTeX/Mermaid, 8언어 | `247` TS/TSX/CSS 파일 (`128,728` 줄) |
+| `extension/tests/` | `node:test` 스위트: 호스트, 공유 거버넌스, i18n, 브라우저 `.zip` 수집, 보안 | `211` 테스트 파일 · **`1,870` 테스트** |
+| `server/app/` | FastAPI sidecar: 통합 `_execute_turn_events` + Pi 하네스, `IdentityService` (`SOUL.md`), `PersonalMemoryService` (5종/FTS5), FSRS, 7개 언어 검증기, OS 샌드박스 | `260` Python 파일 (`178,627` 줄) |
+| `server/tests/` | `pytest` 백엔드 스위트(API, Pi 하네스, 아이덴티티/기억, 교육, 프로토콜, 권한) | `147` 테스트 파일 (`155` `.py`) · **`3,039` 테스트** |
+| `shared/src/` | Host·Webview·테스트가 공유하는 결정론적 거버넌스 & 48개 공급자 카탈로그 | `52` TS 파일 (`23,248` 줄) |
+| `remote-extension/src/` | Remote-SSH Companion (`extensionKind: ["workspace"]`) | `2` TS 파일 (`1,450` 줄) |
+| `browser-extension/` | Chromium MV3 팝업, 오프라인 큐, 원클릭 Cookie 동기화, 컨텍스트 메뉴, Side Panel | `8` 소스 파일 (`7,536` 줄) |
+| `extension/bundled/` | 동결된 PyInstaller sidecar & `trainer-workspace-companion.vsix` | 패키징된 VSIX 약 `93 MB` (`darwin-arm64`) |
 
 ### 정규 스냅샷 계약 (`WorkbenchSnapshot`)
 
@@ -351,18 +359,18 @@ Trainer 의 상태 흐름 기반 직관적 교수법은 AI 기술 크리에이�
 
 ## 품질 게이트
 
-> 아래 모든 수치는 `main` 브랜치(`v1.6.4`)에서 직접 검증된 실측 결과입니다:
+> 아래 모든 수치는 `main` 브랜치(`v1.6.6`)에서 직접 검증된 실측 결과입니다:
 
 | 게이트 | 범위 및 검증 결과 | 명령어 |
 |---|---|---|
-| **서버 테스트 (`pytest`)** | **109 테스트 파일 · 2,742 테스트** (`2,742` 통과, `0` 실패; `28` 서브테스트 통과) | `npm run test:server` |
-| **확장 테스트 (`node:test`)** | **170 테스트 파일 · 1,526 테스트** (`1,526` 통과, `0` 실패) | `npm run test:extension` |
-| **정적 분석 & 타입** | `ruff check` (`0`) · `pyright` (`0`, `server/app` & `server/tests`) · CSS + `tsc` (`0`) | `npm run check && npm run verify:server-pyright` |
-| **UI 지오메트리 게이트** | 단일 입력창 주권, 2진입점 셸, 오버플로우 검증 (`340/420/460px`, 다크/라이트, 중/영) | `npm run verify:ui-geometry` |
-| **i18n 완결성 게이트** | **174** `appUiCopy` + **194** `settingsText` + **280** `hostCommandCopy` × **8언어** (누락 0) | `npm run verify:i18n` |
-| **용어 & 시크릿 게이트** | UI 파일 **49개** 내부 용어 누출 0 · 저장소 **5,957개** 평문 시크릿 0 | `npm run verify:copy-vocabulary && npm run verify:credentials` |
-| **Playwright E2E & Remote-SSH** | **12** Playwright spec (`130` 케이스; `e2e/trainer-model-picker.spec.js` `6/6` 로컬 검증 완료) + 실제 sidecar 매트릭스 + Ubuntu Remote-SSH L2 (`20/20`) | `npm run test:experience-matrix` · `npm run test:remote-ssh-e2e` |
-| **CI 릴리스 빌드 대상** | **3개 데스크톱 타겟**: `win32-x64`, `darwin-arm64`, `linux-x64` | `.github/workflows/release.yml` |
+| **서버 테스트 (`pytest`)** | **147 테스트 파일 (`155` `.py`) · 3,039 테스트** (`0` 실패) | `npm run test:server` |
+| **확장 테스트 (`node:test`)** | **211 테스트 파일 · 1,870 테스트** (`1,870` 통과, `0` 실패) | `npm run test:extension` |
+| **Playwright E2E 스위트** | **14 Playwright spec · 135 E2E 케이스** (`135` 통과) | `npm run test:e2e` |
+| **정적 분석 & 타입** | `ruff check` (`0`) · `pyright` (`0`, `server/app` & `server/tests`, `type: ignore` 0) · CSS + `tsc` (`0`) | `npm run check && npm run verify:server-pyright` |
+| **i18n 완결성 게이트** | **181** `appUiCopy` + **196** `settingsText` + **306** `hostCommandCopy` + **675** 호스트 블록 × **8언어** (누락 0) | `npm run verify:i18n` |
+| **용어 & 시크릿 게이트** | 소스 **363개** 내부 용어 누출 0 · 저장소 **6,089개** 평문 시크릿 0 | `npm run verify:copy-vocabulary && npm run verify:credentials` |
+| **브라우저 확장 일치성** | 소스 + 스테이징 번들 검증 (`5` 스크립트, `9` 에셋, `8` 언어, 일치 OK) | `npm run verify:browser-extension:artifacts` |
+| **CI 릴리스 빌드 대상** | **3개 데스크톱 타겟**: `darwin-arm64`, `linux-x64`, `win32-x64` | `.github/workflows/release.yml` |
 
 *(참고: 수동 교육 품질 승인 `T-0028` 은 [`docs/TRIAL-1.5.0-RC.md`](docs/TRIAL-1.5.0-RC.md) 에서 수동 게이트로 관리됩니다.)*
 
@@ -403,7 +411,7 @@ Trainer 의 상태 흐름 기반 직관적 교수법은 AI 기술 크리에이�
   author = {AI-yyf and contributors},
   year   = {2026},
   url    = {https://github.com/AI-yyf/trainer},
-  note   = {v1.6.5}
+  note   = {v1.6.6}
 }
 ```
 
@@ -413,6 +421,6 @@ Trainer 의 상태 흐름 기반 직관적 교수법은 AI 기술 크리에이�
 
 **// AI를 훈련하고 · AI와 함께 성장하세요**
 
-`v1.6.5` · 커피와 FSRS, RethinkFun State-Flow 교육 커널, 자동화 테스트, 그리고 저장소를 절대 건드리지 않으면서 자유롭게 가르치는 코치가 만들었습니다.
+`v1.6.6` · 커피와 FSRS, RethinkFun State-Flow 교육 커널, 자동화 테스트, 그리고 저장소를 절대 건드리지 않으면서 자유롭게 가르치는 코치가 만들었습니다.
 
 </div>

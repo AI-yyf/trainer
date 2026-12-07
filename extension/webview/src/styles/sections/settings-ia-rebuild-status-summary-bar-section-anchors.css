@@ -23,7 +23,7 @@
 }
 
 .settings-template-entry:focus-visible {
-  outline: 2px solid var(--focus-ring);
+  outline: 1px solid transparent;
   outline-offset: -1px;
 }
 
@@ -178,7 +178,7 @@
 }
 
 .settings-answer-style__option:focus-visible {
-  outline: 2px solid var(--focus-ring);
+  outline: 1px solid transparent;
   outline-offset: -1px;
 }
 
@@ -271,9 +271,8 @@
 }
 
 .settings-endpoint-speed__actions input:focus {
-  /* Settings focus language: one inset ring everywhere. */
-  outline: 2px solid var(--focus-ring);
-  outline-offset: -1px;
+  outline: none;
+  border-color: color-mix(in srgb, var(--line) 74%, transparent);
 }
 
 .settings-endpoint-speed__row:nth-child(1) { animation-delay: 0ms; }

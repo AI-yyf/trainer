@@ -106,6 +106,19 @@ const hostMessageSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("browserCapture/statusResult"), payload: z.object({
     prepared: z.boolean(), paired: z.boolean(),
     capturedCount: z.number().nullable().optional(), version: z.string().optional(),
+    zipPath: z.string().optional(), targetDir: z.string().optional(),
+  }) }),
+  z.object({ type: z.literal("browserCapture/installResult"), payload: z.object({
+    ok: z.boolean(),
+    zipPath: z.string().optional(),
+    zipFileName: z.string().optional(),
+    targetDir: z.string().optional(),
+    version: z.string().optional(),
+    revealed: z.boolean().optional(),
+    openedBrowser: z.string().optional(),
+    extensionsUrl: z.string().optional(),
+    handshakeSeeded: z.boolean().optional(),
+    message: z.string().optional(),
   }) }),
   z.object({
     type: z.literal("resource/projectStructure"),
@@ -359,7 +372,17 @@ const hostMessageSchema = z.discriminatedUnion("type", [
       messageId: z.string().nullish().transform((value) => value ?? undefined),
       delta: z.string(),
       durationMs: z.number().nullish().transform((value) => value ?? undefined),
+      step: z.number().nullish().transform((value) => value ?? undefined),
       reset: z.boolean().nullish().transform((value) => value ?? undefined),
+    }),
+  }),
+  z.object({
+    type: z.literal("stream/process_note"),
+    payload: z.object({
+      messageId: z.string().nullish().transform((value) => value ?? undefined),
+      step: z.number().nullish().transform((value) => value ?? undefined),
+      text: z.string(),
+      promotedFromText: z.boolean().nullish().transform((value) => value ?? undefined),
     }),
   }),
   z.object({
@@ -438,6 +461,7 @@ const hostMessageSchema = z.discriminatedUnion("type", [
       ok: z.boolean(),
       result: z.unknown().optional(),
       step: z.number().nullish().transform((value) => value ?? undefined),
+      durationMs: z.number().nullish().transform((value) => value ?? undefined),
     }),
   }),
   z.object({
@@ -453,7 +477,7 @@ const hostMessageSchema = z.discriminatedUnion("type", [
     payload: z.object({
       messageId: z.string().nullish().transform((value) => value ?? undefined),
       kind: z
-        .enum(["think", "reason", "retrieve", "download", "organize", "cards", "finalize"])
+        .enum(["starting", "prepare", "think", "reason", "retrieve", "download", "organize", "cards", "finalize"])
         .nullish()
         .transform((value) => value ?? undefined),
       toolName: z.string().nullish().transform((value) => value ?? undefined),

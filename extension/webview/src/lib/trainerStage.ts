@@ -1,6 +1,8 @@
 import type { ComposerLanguage } from "../lib/types";
 
 type TrainerStageKind =
+  | "starting"
+  | "prepare"
   | "retrieve"
   | "download"
   | "organize"
@@ -20,6 +22,8 @@ type StageCopy = Record<TrainerStageKind, string> & { inspect_file: string };
 
 const STAGE_COPY: Record<ComposerLanguage, StageCopy> = {
   "zh-CN": {
+    starting: "正在启动本地服务",
+    prepare: "正在整理上下文",
     retrieve: "正在检索资料",
     download: "正在下载资料",
     inspect_file: "正在查看 {file}",
@@ -30,6 +34,8 @@ const STAGE_COPY: Record<ComposerLanguage, StageCopy> = {
     think: "正在思考",
   },
   "en-US": {
+    starting: "Starting local service",
+    prepare: "Preparing context",
     retrieve: "Searching resources",
     download: "Downloading a source",
     inspect_file: "Reading {file}",
@@ -40,6 +46,8 @@ const STAGE_COPY: Record<ComposerLanguage, StageCopy> = {
     think: "Thinking",
   },
   "es-ES": {
+    starting: "Iniciando el servicio local",
+    prepare: "Preparando el contexto",
     retrieve: "Buscando recursos",
     download: "Descargando una fuente",
     inspect_file: "Leyendo {file}",
@@ -50,6 +58,8 @@ const STAGE_COPY: Record<ComposerLanguage, StageCopy> = {
     think: "Pensando",
   },
   "fr-FR": {
+    starting: "Démarrage du service local",
+    prepare: "Préparation du contexte",
     retrieve: "Recherche des ressources",
     download: "Téléchargement d'une source",
     inspect_file: "Lecture de {file}",
@@ -60,6 +70,8 @@ const STAGE_COPY: Record<ComposerLanguage, StageCopy> = {
     think: "Réflexion",
   },
   "de-DE": {
+    starting: "Lokaler Dienst wird gestartet",
+    prepare: "Kontext wird vorbereitet",
     retrieve: "Ressourcen werden durchsucht",
     download: "Quelle wird geladen",
     inspect_file: "{file} wird gelesen",
@@ -70,6 +82,8 @@ const STAGE_COPY: Record<ComposerLanguage, StageCopy> = {
     think: "Denkt nach",
   },
   "ja-JP": {
+    starting: "ローカルサービスを起動中",
+    prepare: "コンテキストを準備中",
     retrieve: "資料を検索中",
     download: "ソースをダウンロード中",
     inspect_file: "{file} を確認中",
@@ -80,6 +94,8 @@ const STAGE_COPY: Record<ComposerLanguage, StageCopy> = {
     think: "考えています",
   },
   "ko-KR": {
+    starting: "로컬 서비스 시작 중",
+    prepare: "컨텍스트 준비 중",
     retrieve: "자료 검색 중",
     download: "소스 다운로드 중",
     inspect_file: "{file} 확인 중",
@@ -90,6 +106,8 @@ const STAGE_COPY: Record<ComposerLanguage, StageCopy> = {
     think: "생각 중",
   },
   "pt-BR": {
+    starting: "Iniciando o serviço local",
+    prepare: "Preparando o contexto",
     retrieve: "Buscando recursos",
     download: "Baixando uma fonte",
     inspect_file: "Lendo {file}",

@@ -10,7 +10,9 @@ import {
   normalizePersonalMemoryItems,
 } from "../../../../shared/src/snapshotMapper";
 import { normalizeTrainerCustomSkills } from "../../../../shared/src/skillCatalog";
+import { parseToolCallArguments } from "../../../../shared/src/turnProcessTimeline";
 import type { WebviewSyncEnvelope } from "../../../../shared/src/webviewSync";
+import { extractSidePanelCompleteExtras, parseSidecarHttpError } from "./sidePanelStreamHelpers";
 import { continueInVsCodeTarget } from "./continueInVsCode";
 import { registerWorkbenchHostTransport, type WorkbenchHostTransport } from "./hostTransport";
 import {
@@ -728,6 +730,7 @@ export function createChromeSidePanelTransport(
   let eventStreamAbort: AbortController | null = null;
   let eventStreamKey = "";
   let eventStreamRefreshPending = false;
+  let deferredWorkspaceEventRefresh = false;
   let stagedSelection: { selection: string; url?: string; title?: string } | null = null;
   let liveSelection: { selection: string; url?: string; title?: string; anchor?: string } | null = null;
   let autoIncludePageUrl: string | null = null;
@@ -1526,10 +1529,14 @@ export function createChromeSidePanelTransport(
           response.body,
           (frameText) => {
             if (frameText.includes("event: workspace_event") && !eventStreamRefreshPending) {
+              if (activeStreamAbort) {
+                deferredWorkspaceEventRefresh = true;
+                return;
+              }
               eventStreamRefreshPending = true;
               queueMicrotask(() => {
                 eventStreamRefreshPending = false;
-                if (!controller.signal.aborted) void fetchBootstrapSnapshot(activeSessionId || undefined);
+                if (!controller.signal.aborted && !activeStreamAbort) void fetchBootstrapSnapshot(activeSessionId || undefined);
               });
             }
           },
@@ -1657,7 +1664,9 @@ export function createChromeSidePanelTransport(
       });
       if (!response.ok || !response.body) {
         const detail = await response.text().catch(() => "");
-        throw new Error(detail || `HTTP ${response.status}`);
+        const httpErr = parseSidecarHttpError(detail, response.status, activeBridgeCopy().streamFailed);
+        emitHostMessage({ type: "stream/error", payload: { messageId, ...httpErr, retryable: response.status >= 500 || response.status === 429 } });
+        return;
       }
 
       let settledInlineSnapshot = false;
@@ -1690,47 +1699,33 @@ export function createChromeSidePanelTransport(
         } else if (frameType === "reasoning_delta") {
           const delta = pickString(parsed, "delta", "chunk", "text") ?? "";
           const durationMs = finiteNumber(parsed.duration_ms ?? parsed.durationMs);
-          if (delta) {
-            emitHostMessage({
-              type: "stream/reasoning",
-              payload: { messageId, delta, ...(durationMs !== undefined ? { durationMs } : {}) },
-            });
-          }
+          const step = finiteNumber(parsed.step);
+          if (delta) emitHostMessage({ type: "stream/reasoning", payload: { messageId, delta, ...(durationMs !== undefined ? { durationMs } : {}), ...(step !== undefined ? { step } : {}) } });
+        } else if (frameType === "process_note") {
+          const text = nonEmptyString(parsed.text);
+          const step = finiteNumber(parsed.step);
+          const promotedFromText = parsed.promoted_from_text === true || parsed.promotedFromText === true;
+          if (text) emitHostMessage({ type: "stream/process_note", payload: { messageId, text, ...(step !== undefined ? { step } : {}), ...(promotedFromText ? { promotedFromText: true } : {}) } });
         } else if (typeof parsed.chunk === "string" && parsed.chunk.length > 0) {
           emitHostMessage({ type: "stream/chunk", payload: { messageId, chunk: parsed.chunk } });
         } else if (frameType === "stage") {
-          emitHostMessage({
-            type: "stream/stage",
-            payload: {
-              messageId,
-              kind: parsed.kind as "think" | "reason" | "retrieve" | "download" | "organize" | "cards" | "finalize" | undefined,
-              toolName: typeof parsed.tool_name === "string" ? parsed.tool_name : undefined,
-            },
-          });
+          emitHostMessage({ type: "stream/stage", payload: { messageId, kind: parsed.kind as "starting" | "prepare" | "think" | "reason" | "retrieve" | "download" | "organize" | "cards" | "finalize" | undefined, toolName: typeof parsed.tool_name === "string" ? parsed.tool_name : undefined } });
         } else if (frameType === "status" && parsed.phase === "agent_loop") {
           emitHostMessage({ type: "stream/stage", payload: { messageId, agentic: true } });
+        } else if (frameType === "status" && (parsed.phase === "preparing_context" || parsed.phase === "requesting_model")) {
+          emitHostMessage({ type: "stream/stage", payload: { messageId, kind: parsed.phase === "preparing_context" ? "prepare" : "think" } });
         } else if (frameType === "status" && parsed.phase === "model_reasoning") {
           emitHostMessage({ type: "stream/stage", payload: { messageId, kind: "reason" } });
         } else if (frameType === "status" && parsed.phase === "tool_intent") {
           const toolName = typeof parsed.name === "string" ? parsed.name.trim() : "";
-          emitHostMessage({
-            type: "stream/stage",
-            payload: { messageId, ...(toolName ? { toolName } : {}) },
-          });
+          emitHostMessage({ type: "stream/stage", payload: { messageId, ...(toolName ? { toolName } : {}) } });
         } else if (frameType === "tool_call" || frameType === "tool_result") {
-          const baseTool = {
-            messageId,
-            id: String(parsed.id ?? `tool-${Date.now()}`),
-            name: String(parsed.name ?? "tool"),
-            step: typeof parsed.step === "number" ? parsed.step : undefined,
-          };
+          const baseTool = { messageId, id: String(parsed.id ?? `tool-${Date.now()}`), name: String(parsed.name ?? "tool"), step: typeof parsed.step === "number" ? parsed.step : undefined };
           if (frameType === "tool_call") {
-            emitHostMessage({ type: "stream/tool_call", payload: { ...baseTool, arguments: parsed.arguments } });
+            emitHostMessage({ type: "stream/tool_call", payload: { ...baseTool, arguments: parseToolCallArguments(parsed.arguments) ?? parsed.arguments } });
           } else {
-            emitHostMessage({
-              type: "stream/tool_result",
-              payload: { ...baseTool, ok: parsed.ok !== false, result: parsed.result },
-            });
+            const durationMs = finiteNumber(parsed.duration_ms ?? parsed.durationMs);
+            emitHostMessage({ type: "stream/tool_result", payload: { ...baseTool, ok: parsed.ok !== false, result: parsed.result, ...(durationMs !== undefined ? { durationMs } : {}) } });
           }
         } else if (frameType === "step") {
           emitHostMessage({
@@ -1806,16 +1801,10 @@ export function createChromeSidePanelTransport(
             emitStatePatch({ latestTokenUsage } as unknown as Partial<BootstrapData>, auth.workspaceId);
           }
           if (!isStreamStillCurrent()) return;
+          const completeExtras = extractSidePanelCompleteExtras(parsed, responseObj);
           emitHostMessage({
             type: "stream/complete",
-            payload: {
-              messageId,
-              tokens: typeof parsed.tokens === "number" ? parsed.tokens : 0,
-              stopReason: typeof parsed.stop_reason === "string" ? parsed.stop_reason : "completed",
-              ...(latestTokenUsage ? { latestTokenUsage } : {}),
-              ...(memoryUpdates ? { memoryUpdates } : {}),
-              ...(reasoningDurationMs !== undefined ? { reasoningDurationMs } : {}),
-            },
+            payload: { messageId, tokens: typeof parsed.tokens === "number" ? parsed.tokens : 0, ...completeExtras, ...(latestTokenUsage ? { latestTokenUsage } : {}), ...(memoryUpdates ? { memoryUpdates } : {}), ...(reasoningDurationMs !== undefined ? { reasoningDurationMs } : {}) },
           });
         }
       });
@@ -1879,6 +1868,10 @@ export function createChromeSidePanelTransport(
       if (activeStreamAbort === abortController) {
         activeStreamAbort = null;
         activeStreamId = "";
+        if (deferredWorkspaceEventRefresh) {
+          deferredWorkspaceEventRefresh = false;
+          void fetchBootstrapSnapshot(activeSessionId || undefined, { follow: false });
+        }
       }
     }
   };

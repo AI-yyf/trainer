@@ -11,6 +11,7 @@ import { getRuntimeWorkspaceContext, getRuntimeWorkspaceId } from "../workspaceC
 import { providerBaseUrlIsLocalService } from "../../../../shared/src/providerStatus";
 import { buildWorkspaceFileSnapshot, noteRequestedWorkspaceFileToolResult, noteRequestedWorkspaceFilesFromSessionResponse } from "../../core/workspaceFileSnapshot";
 import { createEmptyTrainerStreamingState, normalizeTrainerStreamingState, normalizeTurnMemoryUpdates, upsertTrainerToolActivity, type TrainerStreamingState } from "../../../../shared/src/protocol";
+import { appendTurnProcessNote, appendTurnReasoningSegment, parseToolCallArguments } from "../../../../shared/src/turnProcessTimeline";
 import { normalizeLatestTokenUsage } from "../../../../shared/src/snapshotMapper";
 import { mapStreamStatusToReliabilityPhase } from "../../../../shared/src/operationReliabilityGovernance";
 import type { ComposerLanguage } from "../../../../shared/src/types";
@@ -332,10 +333,12 @@ export async function sendStreamMessageCommand(
   let lastChunkFlushAt = 0;
   let pendingFlushTimer: ReturnType<typeof setTimeout> | undefined;
   let pendingReasoningText = '';
+  let pendingReasoningStep: number | undefined;
   let lastReasoningFlushAt = 0;
   let pendingReasoningFlushTimer: ReturnType<typeof setTimeout> | undefined;
   let reasoningStartedAt: number | undefined;
   let lastReasoningDurationMs: number | undefined;
+  const toolStartedAt = new Map<string, number>();
   const clearPendingFlushTimer = (): void => {
     if (pendingFlushTimer !== undefined) {
       clearTimeout(pendingFlushTimer);
@@ -395,7 +398,21 @@ export async function sendStreamMessageCommand(
     // request-failure attribution instead of a pre-flight re-test demand.
 
     if (streamGenerations.get(context) !== streamGeneration) {
+      await context.workbench.postMessage({
+        type: 'stream/cancelled',
+        payload: {},
+      });
       return { ok: true, message: sessionHostCopy(responseLanguage, 'streamInvalidated') };
+    }
+    const sidecarStatusBeforeStart =
+      typeof context.sidecarManager.getStatus === 'function'
+        ? context.sidecarManager.getStatus()
+        : undefined;
+    if (sidecarStatusBeforeStart && sidecarStatusBeforeStart.lifecycle !== 'ready') {
+      await context.workbench.postMessage({
+        type: 'stream/stage',
+        payload: { kind: 'starting' },
+      });
     }
     const status = await context.sidecarManager.ensureRunning();
     if (status.lifecycle !== 'ready' || !status.port) {
@@ -407,6 +424,10 @@ export async function sendStreamMessageCommand(
       };
     }
     if (streamGenerations.get(context) !== streamGeneration) {
+      await context.workbench.postMessage({
+        type: 'stream/cancelled',
+        payload: {},
+      });
       return { ok: true, message: sessionHostCopy(responseLanguage, 'streamInvalidated') };
     }
 
@@ -427,10 +448,14 @@ export async function sendStreamMessageCommand(
       reliabilityPhase: 'pending',
     });
 
-    // Notify webview that streaming is starting.
+    // Notify webview that streaming is starting and advance past sidecar boot.
     await context.workbench.postMessage({
       type: 'stream/start',
       payload: { messageId },
+    });
+    await context.workbench.postMessage({
+      type: 'stream/stage',
+      payload: { messageId, kind: 'prepare' },
     });
     await postStreamReliabilityStatus(context, 'pending', responseLanguage);
 
@@ -516,6 +541,7 @@ export async function sendStreamMessageCommand(
         pendingReasoningFlushTimer = undefined;
       }
       const frame = pendingReasoningText;
+      const frameStep = pendingReasoningStep;
       pendingReasoningText = '';
       lastReasoningFlushAt = now;
       const durationMs =
@@ -528,8 +554,15 @@ export async function sendStreamMessageCommand(
         ...state,
         isStreaming: true,
         streamedReasoning: (state.streamedReasoning ?? '') + frame,
+        reasoningSegments: appendTurnReasoningSegment(state.reasoningSegments, {
+          step: frameStep ?? state.agentStep ?? 0,
+          delta: frame,
+          durationMs,
+          now,
+        }),
         ...(reasoningStartedAt !== undefined ? { reasoningStartedAt } : {}),
         ...(durationMs !== undefined ? { reasoningDurationMs: durationMs } : {}),
+        ...(frameStep !== undefined ? { agentStep: Math.max(state.agentStep ?? 0, frameStep) } : {}),
         liveStageKind: 'reason',
       }));
       if (!activeCoachStream || !isCurrentCoachStream(context, activeCoachStream)) {
@@ -541,6 +574,7 @@ export async function sendStreamMessageCommand(
           messageId,
           delta: frame,
           ...(durationMs !== undefined ? { durationMs } : {}),
+          ...(frameStep !== undefined ? { step: frameStep } : {}),
         },
       });
     };
@@ -627,6 +661,7 @@ export async function sendStreamMessageCommand(
 
       if (event.event === 'stream_restart') {
         pendingReasoningText = '';
+        pendingReasoningStep = undefined;
         reasoningStartedAt = undefined;
         lastReasoningDurationMs = undefined;
         if (pendingReasoningFlushTimer !== undefined) {
@@ -639,6 +674,8 @@ export async function sendStreamMessageCommand(
           streamedReasoning: '',
           reasoningStartedAt: undefined,
           reasoningDurationMs: undefined,
+          reasoningSegments: undefined,
+          processNotes: undefined,
         }));
         await context.workbench.postMessage({
           type: 'stream/reasoning',
@@ -657,17 +694,71 @@ export async function sendStreamMessageCommand(
               : typeof parsed?.text === 'string'
                 ? parsed.text
                 : undefined;
+        const parsedStep =
+          typeof parsed?.step === 'number' && Number.isFinite(parsed.step) && parsed.step >= 0
+            ? Math.floor(parsed.step)
+            : undefined;
         if (typeof parsed?.duration_ms === 'number' && Number.isFinite(parsed.duration_ms) && parsed.duration_ms >= 0) {
           lastReasoningDurationMs = Math.round(parsed.duration_ms);
         } else if (typeof parsed?.durationMs === 'number' && Number.isFinite(parsed.durationMs) && parsed.durationMs >= 0) {
           lastReasoningDurationMs = Math.round(parsed.durationMs);
         }
         if (delta) {
+          if (pendingReasoningText && parsedStep !== undefined && pendingReasoningStep !== undefined && parsedStep !== pendingReasoningStep) {
+            await flushReasoningFrame(true);
+          }
+          if (parsedStep !== undefined) {
+            pendingReasoningStep = parsedStep;
+          }
           if (reasoningStartedAt === undefined) {
             reasoningStartedAt = Date.now();
           }
           pendingReasoningText += delta;
           await flushReasoningFrame();
+        }
+        continue;
+      }
+
+      if (event.event === 'process_note') {
+        await flushReasoningFrame(true);
+        const parsed = parseSseJson(event);
+        const noteText = typeof parsed?.text === 'string' ? parsed.text.trim() : '';
+        if (noteText) {
+          const parsedStep =
+            typeof parsed?.step === 'number' && Number.isFinite(parsed.step) && parsed.step >= 0
+              ? Math.floor(parsed.step)
+              : undefined;
+          const promotedFromText = parsed?.promoted_from_text === true || parsed?.promotedFromText === true;
+          if (promotedFromText) {
+            pendingChunkText = '';
+            streamedVisibleText = '';
+            if (pendingFlushTimer !== undefined) {
+              clearTimeout(pendingFlushTimer);
+              pendingFlushTimer = undefined;
+            }
+          }
+          await updateStreamingState(context, (state) => ({
+            ...state,
+            isStreaming: true,
+            ...(promotedFromText ? { streamedContent: '' } : {}),
+            processNotes: appendTurnProcessNote(state.processNotes, {
+              step: parsedStep ?? state.agentStep ?? 0,
+              text: noteText,
+            }),
+            ...(parsedStep !== undefined ? { agentStep: Math.max(state.agentStep ?? 0, parsedStep) } : {}),
+          }));
+          if (!activeCoachStream || !isCurrentCoachStream(context, activeCoachStream)) {
+            return { ok: true, message: sessionHostCopy(responseLanguage, 'streamInvalidated') };
+          }
+          await context.workbench.postMessage({
+            type: 'stream/process_note',
+            payload: {
+              messageId,
+              text: noteText,
+              ...(parsedStep !== undefined ? { step: parsedStep } : {}),
+              ...(promotedFromText ? { promotedFromText: true } : {}),
+            },
+          });
         }
         continue;
       }
@@ -834,12 +925,17 @@ export async function sendStreamMessageCommand(
           if (!activeCoachStream || !isCurrentCoachStream(context, activeCoachStream)) {
             return { ok: true, message: sessionHostCopy(responseLanguage, 'streamInvalidated') };
           }
+          const toolId = typeof parsed.id === 'string' ? parsed.id : String(parsed.id ?? '');
           const toolName = typeof parsed.name === 'string' ? parsed.name : String(parsed.name ?? '');
-          const sanitizedArgs =
-            parsed.arguments && typeof parsed.arguments === 'object' && !Array.isArray(parsed.arguments)
-              ? (sanitizeHostToolResult(parsed.arguments, responseLanguage) as Record<string, unknown>)
-              : undefined;
+          const parsedArgs = parseToolCallArguments(parsed.arguments);
+          const sanitizedArgs = parsedArgs
+            ? (sanitizeHostToolResult(parsedArgs, responseLanguage) as Record<string, unknown>)
+            : undefined;
           const parsedStep = typeof parsed.step === 'number' ? parsed.step : undefined;
+          const startedAt = Date.now();
+          if (toolId) {
+            toolStartedAt.set(toolId, startedAt);
+          }
           await updateStreamingState(context, (state) => ({
             ...state,
             isStreaming: true,
@@ -850,11 +946,12 @@ export async function sendStreamMessageCommand(
               ? { reasoningDurationMs: lastReasoningDurationMs }
               : {}),
             agentActivity: upsertTrainerToolActivity(state.agentActivity, {
-              id: typeof parsed.id === 'string' ? parsed.id : String(parsed.id ?? ''),
+              id: toolId,
               name: toolName,
               status: 'running',
               args: sanitizedArgs,
               step: parsedStep,
+              startedAt,
             }),
           }));
           if (!activeCoachStream || !isCurrentCoachStream(context, activeCoachStream)) {
@@ -864,9 +961,9 @@ export async function sendStreamMessageCommand(
             type: 'stream/tool_call',
             payload: {
               messageId,
-              id: typeof parsed.id === 'string' ? parsed.id : String(parsed.id ?? ''),
+              id: toolId,
               name: typeof parsed.name === 'string' ? parsed.name : String(parsed.name ?? ''),
-              arguments: sanitizeHostToolResult(parsed.arguments, responseLanguage),
+              arguments: sanitizedArgs,
               step: typeof parsed.step === 'number' ? parsed.step : undefined,
             },
           });
@@ -882,17 +979,27 @@ export async function sendStreamMessageCommand(
           if (!activeCoachStream || !isCurrentCoachStream(context, activeCoachStream)) {
             return { ok: true, message: sessionHostCopy(responseLanguage, 'streamInvalidated') };
           }
+          const toolId = typeof parsed.id === 'string' ? parsed.id : String(parsed.id ?? '');
           const toolName =
             typeof parsed.name === 'string' ? parsed.name : String(parsed.name ?? '');
           const sanitizedResult = sanitizeHostToolResult(parsed.result, responseLanguage);
           const parsedStep = typeof parsed.step === 'number' ? parsed.step : undefined;
+          const rawDurationMs = parsed.duration_ms ?? parsed.durationMs;
+          const startedMs = toolId ? toolStartedAt.get(toolId) : undefined;
+          const resolvedDurationMs =
+            typeof rawDurationMs === 'number' && Number.isFinite(rawDurationMs) && rawDurationMs >= 0
+              ? Math.round(rawDurationMs)
+              : startedMs !== undefined
+                ? Math.max(0, Date.now() - startedMs)
+                : undefined;
           await updateStreamingState(context, (state) => {
             const nextActivities = upsertTrainerToolActivity(state.agentActivity, {
-              id: typeof parsed.id === 'string' ? parsed.id : String(parsed.id ?? ''),
+              id: toolId,
               name: toolName,
               status: Boolean(parsed.ok) ? 'succeeded' : 'failed',
               result: sanitizedResult,
               step: parsedStep,
+              ...(resolvedDurationMs !== undefined ? { durationMs: resolvedDurationMs } : {}),
             });
             const hasRemainingRunning = nextActivities.some((item) => item.status === 'running');
             return {
@@ -914,11 +1021,12 @@ export async function sendStreamMessageCommand(
             type: 'stream/tool_result',
             payload: {
               messageId,
-              id: typeof parsed.id === 'string' ? parsed.id : String(parsed.id ?? ''),
+              id: toolId,
               name: toolName,
               ok: Boolean(parsed.ok),
               result: sanitizedResult,
               step: typeof parsed.step === 'number' ? parsed.step : undefined,
+              ...(resolvedDurationMs !== undefined ? { durationMs: resolvedDurationMs } : {}),
             },
           });
           noteRequestedWorkspaceFileToolResult(context, toolName, sanitizedResult);
@@ -986,15 +1094,21 @@ export async function sendStreamMessageCommand(
             return { ok: true, message: sessionHostCopy(responseLanguage, 'streamInvalidated') };
           }
           const currentStageKind = context.getStreamingState().liveStageKind;
-          if (!currentStageKind) {
+          const nextPreTokenKind: NonNullable<TrainerStreamingState['liveStageKind']> =
+            phase === 'preparing_context' ? 'prepare' : 'think';
+          const shouldAdvanceStage =
+            phase === 'preparing_context'
+              ? !currentStageKind || currentStageKind === 'starting' || currentStageKind === 'think'
+              : !currentStageKind || currentStageKind === 'starting' || currentStageKind === 'prepare';
+          if (shouldAdvanceStage && currentStageKind !== nextPreTokenKind) {
             await updateStreamingState(context, (state) => ({
               ...state,
               isStreaming: true,
-              liveStageKind: 'think',
+              liveStageKind: nextPreTokenKind,
             }));
             await context.workbench.postMessage({
               type: 'stream/stage',
-              payload: { messageId, kind: 'think' },
+              payload: { messageId, kind: nextPreTokenKind },
             });
           }
         }
@@ -1014,6 +1128,13 @@ export async function sendStreamMessageCommand(
               : resolveHostLiveStageKind(toolName, toolArgs);
           if (phase === 'model_reasoning' && reasoningStartedAt === undefined) {
             reasoningStartedAt = Date.now();
+          }
+          if (
+            phase === 'tool_intent' &&
+            reasoningStartedAt !== undefined &&
+            lastReasoningDurationMs === undefined
+          ) {
+            lastReasoningDurationMs = Math.max(0, Date.now() - reasoningStartedAt);
           }
           await updateStreamingState(context, (state) => ({
             ...state,
@@ -1143,18 +1264,61 @@ export async function sendStreamMessageCommand(
               : typeof parsed.text === 'string'
                 ? parsed.text
                 : undefined;
+        const parsedStep =
+          typeof parsed.step === 'number' && Number.isFinite(parsed.step) && parsed.step >= 0
+            ? Math.floor(parsed.step)
+            : undefined;
         if (typeof parsed.duration_ms === 'number' && Number.isFinite(parsed.duration_ms) && parsed.duration_ms >= 0) {
           lastReasoningDurationMs = Math.round(parsed.duration_ms);
         } else if (typeof parsed.durationMs === 'number' && Number.isFinite(parsed.durationMs) && parsed.durationMs >= 0) {
           lastReasoningDurationMs = Math.round(parsed.durationMs);
         }
         if (delta) {
+          if (pendingReasoningText && parsedStep !== undefined && pendingReasoningStep !== undefined && parsedStep !== pendingReasoningStep) {
+            await flushReasoningFrame(true);
+          }
+          if (parsedStep !== undefined) {
+            pendingReasoningStep = parsedStep;
+          }
           if (reasoningStartedAt === undefined) {
             reasoningStartedAt = Date.now();
           }
           pendingReasoningText += delta;
           await flushReasoningFrame();
         }
+        continue;
+      }
+      if (parsed?.type === 'process_note' && typeof parsed.text === 'string' && parsed.text.trim()) {
+        await flushReasoningFrame(true);
+        const parsedStep =
+          typeof parsed.step === 'number' && Number.isFinite(parsed.step) && parsed.step >= 0
+            ? Math.floor(parsed.step)
+            : undefined;
+        const noteText = parsed.text.trim();
+        const promotedFromText = parsed.promoted_from_text === true || parsed.promotedFromText === true;
+        if (promotedFromText) {
+          pendingChunkText = '';
+          streamedVisibleText = '';
+        }
+        await updateStreamingState(context, (state) => ({
+          ...state,
+          isStreaming: true,
+          ...(promotedFromText ? { streamedContent: '' } : {}),
+          processNotes: appendTurnProcessNote(state.processNotes, {
+            step: parsedStep ?? state.agentStep ?? 0,
+            text: noteText,
+          }),
+          ...(parsedStep !== undefined ? { agentStep: Math.max(state.agentStep ?? 0, parsedStep) } : {}),
+        }));
+        await context.workbench.postMessage({
+          type: 'stream/process_note',
+          payload: {
+            messageId,
+            text: noteText,
+            ...(parsedStep !== undefined ? { step: parsedStep } : {}),
+            ...(promotedFromText ? { promotedFromText: true } : {}),
+          },
+        });
         continue;
       }
       const chunkText = typeof parsed?.chunk === 'string' ? parsed.chunk : undefined;
@@ -1460,6 +1624,13 @@ export async function cancelStreamMessageCommand(  context: CommandContext,
     nextStreamGeneration(context);
     activeCoachStreamContexts.delete(context);
     if (!streamingState.isStreaming) {
+      // Even when the host has not yet registered streamMessageId (e.g. an
+      // optimistic send still awaiting SecretStorage or sidecar startup),
+      // emit stream/cancelled so the webview immediately exits `starting`.
+      await context.workbench.postMessage({
+        type: 'stream/cancelled',
+        payload: {},
+      });
       await context.workbench.syncState();
       return { ok: true, message: sessionHostCopy(responseLanguage, 'streamAlreadyStopped') };
     }
@@ -1540,6 +1711,8 @@ export async function cancelStreamMessageCommand(  context: CommandContext,
 }
 
 const HOST_STAGE_KINDS = new Set<NonNullable<TrainerStreamingState['liveStageKind']>>([
+  'starting',
+  'prepare',
   'think',
   'reason',
   'retrieve',

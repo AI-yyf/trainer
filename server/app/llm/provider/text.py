@@ -7,7 +7,9 @@ no script, wording, or language heuristic inspects or rewrites them.
 
 from __future__ import annotations
 
+import json
 import re
+from typing import Any
 
 from .assessment import _as_mapping
 
@@ -50,6 +52,42 @@ _PSEUDO_TOOL_CALL_BLOCK_PATTERN = re.compile(
 _PSEUDO_TOOL_CALL_TAG_PATTERN = re.compile(r"</?tool_call\b[^>]*>", re.IGNORECASE | re.DOTALL)
 _PSEUDO_TOOL_CALL_OPEN_PATTERN = re.compile(r"<tool_call\b[^>]*>", re.IGNORECASE | re.DOTALL)
 _PSEUDO_TOOL_CALL_CLOSE_PATTERN = re.compile(r"</tool_call\s*>", re.IGNORECASE | re.DOTALL)
+# DeepSeek V3/V4 DSML markup leaked as content when a relay omits OpenAI tool_call parsing:
+# ``<｜DSML｜ calls><｜DSML｜ invoke name="project_read"><｜DSML｜ parameter name="path" string="true">...</｜DSML｜ parameter></｜DSML｜ invoke></｜DSML｜ calls>``
+_DSML_BAR = r"[|\uff5c]"
+_DSML_OPEN_CALLS_PATTERN = re.compile(
+    rf"<\s*{_DSML_BAR}\s*DSML\s*{_DSML_BAR}\s*(?:function_)?calls\b[^>]*>",
+    re.IGNORECASE,
+)
+_DSML_CLOSE_CALLS_PATTERN = re.compile(
+    rf"</\s*{_DSML_BAR}\s*DSML\s*{_DSML_BAR}\s*(?:function_)?calls\s*>",
+    re.IGNORECASE,
+)
+_DSML_INVOKE_OPEN_PATTERN = re.compile(
+    rf"<\s*{_DSML_BAR}\s*DSML\s*{_DSML_BAR}\s*invoke\b[^>]*>",
+    re.IGNORECASE,
+)
+_DSML_INVOKE_CLOSE_PATTERN = re.compile(
+    rf"</\s*{_DSML_BAR}\s*DSML\s*{_DSML_BAR}\s*invoke\s*>",
+    re.IGNORECASE,
+)
+_DSML_INVOKE_BLOCK_PATTERN = re.compile(
+    rf"<\s*{_DSML_BAR}\s*DSML\s*{_DSML_BAR}\s*invoke\s+([^>]*)>(.*?)</\s*{_DSML_BAR}\s*DSML\s*{_DSML_BAR}\s*invoke\s*>",
+    re.IGNORECASE | re.DOTALL,
+)
+_DSML_PARAM_BLOCK_PATTERN = re.compile(
+    rf"<\s*{_DSML_BAR}\s*DSML\s*{_DSML_BAR}\s*parameter\s+([^>]*)>(.*?)</\s*{_DSML_BAR}\s*DSML\s*{_DSML_BAR}\s*parameter\s*>",
+    re.IGNORECASE | re.DOTALL,
+)
+_DSML_ATTR_PATTERN = re.compile(r"""([A-Za-z_][A-Za-z0-9_-]*)\s*=\s*(?:"([^"]*)"|'([^']*)')""")
+_DSML_FULL_BLOCK_PATTERN = re.compile(
+    rf"<\s*{_DSML_BAR}\s*DSML\s*{_DSML_BAR}\s*(?:(?:function_)?calls|invoke)\b[^>]*>.*?(?:</\s*{_DSML_BAR}\s*DSML\s*{_DSML_BAR}\s*(?:(?:function_)?calls|invoke)\s*>|\Z)",
+    re.IGNORECASE | re.DOTALL,
+)
+_DSML_ANY_TAG_PATTERN = re.compile(
+    rf"</?\s*{_DSML_BAR}\s*DSML\s*{_DSML_BAR}\s*[^>]*>",
+    re.IGNORECASE | re.DOTALL,
+)
 #: A gateway puts this sentence where a model message has no content of its own — a step that only
 #: calls a tool. It is protocol, not text. Left alone it entered the history, and the next turn the
 #: model echoed it as the last line of a reply (seen with a real model on 2026-11-28).
@@ -64,10 +102,23 @@ _PROTOCOL_TOKEN_PREFIXES = (
     "]<]minimax[>[",
     "<tool_call",
     "</tool_call",
+    "<\uff5cdsml",
+    "< \uff5c dsml",
+    "<|dsml",
+    "< | dsml",
+    "</\uff5cdsml",
+    "</ \uff5c dsml",
+    "</|dsml",
+    "</ | dsml",
     PROVIDER_EMPTY_CONTENT_SENTINEL,
 )
 _THINK_CLOSE_TAIL = len("</mm:think>") - 1
 _TOOL_CALL_CLOSE_TAIL = len("</tool_call>") - 1
+_DSML_CLOSE_TAIL = 36
+_UNCLOSED_PROTOCOL_OPEN_TAG_PATTERN = re.compile(
+    r"</?(?:(?:mm:)?think|tool_call|\s*[|\uff5c]\s*dsml\b)[^>]*$",
+    re.IGNORECASE,
+)
 _VISIBLE_MODEL_PUNCTUATION_MAP = str.maketrans({"…": "...", "\u2013": "-", "\u2014": "-"})
 
 _CJK_CHAR_PATTERN = re.compile(r"[\u3400-\u9fff]")
@@ -92,12 +143,61 @@ def _looks_like_mojibake_text(value: object) -> bool:
     return sum(1 for marker in _GBK_MOJIBAKE_MARKERS if marker in text) >= 2
 
 
+def _parse_dsml_attrs(raw_attrs: str) -> dict[str, str]:
+    attrs: dict[str, str] = {}
+    for match in _DSML_ATTR_PATTERN.finditer(raw_attrs or ""):
+        key = match.group(1).strip().lower()
+        val = match.group(2) if match.group(2) is not None else (match.group(3) or "")
+        attrs[key] = val
+    return attrs
+
+
+def extract_dsml_tool_calls(text: object | None) -> list[dict[str, Any]]:
+    """Extract tool calls encoded in DeepSeek DSML markup when a relay leaks them into content."""
+    if not isinstance(text, str) or "dsml" not in text.lower():
+        return []
+    calls: list[dict[str, Any]] = []
+    for idx, invoke_match in enumerate(_DSML_INVOKE_BLOCK_PATTERN.finditer(text), start=1):
+        invoke_attrs = _parse_dsml_attrs(invoke_match.group(1))
+        name = str(invoke_attrs.get("name") or "").strip()
+        if not name:
+            continue
+        body = invoke_match.group(2) or ""
+        params: dict[str, Any] = {}
+        for param_match in _DSML_PARAM_BLOCK_PATTERN.finditer(body):
+            param_attrs = _parse_dsml_attrs(param_match.group(1))
+            param_name = str(param_attrs.get("name") or "").strip()
+            if not param_name:
+                continue
+            raw_val = param_match.group(2)
+            is_string = param_attrs.get("string", "true").strip().lower() != "false"
+            if is_string:
+                params[param_name] = raw_val
+            else:
+                stripped = raw_val.strip()
+                try:
+                    params[param_name] = json.loads(stripped)
+                except (ValueError, TypeError):
+                    params[param_name] = raw_val
+        calls.append(
+            {
+                "id": f"dsml_call_{idx}",
+                "name": name,
+                "arguments": json.dumps(params, ensure_ascii=False),
+            }
+        )
+    return calls
+
+
 def _strip_provider_control_markers(text: str) -> str:
     if not text:
         return ""
     cleaned = _PROVIDER_CONTROL_MARKER_PATTERN.sub("", text)
     cleaned = _PSEUDO_TOOL_CALL_BLOCK_PATTERN.sub("", cleaned)
     cleaned = _PSEUDO_TOOL_CALL_TAG_PATTERN.sub("", cleaned)
+    if "dsml" in cleaned.lower():
+        cleaned = _DSML_FULL_BLOCK_PATTERN.sub("", cleaned)
+        cleaned = _DSML_ANY_TAG_PATTERN.sub("", cleaned)
     return cleaned.strip()
 
 
@@ -173,6 +273,9 @@ def _protocol_prefix_start(text: str) -> int | None:
     """
     lowered = text.lower()
     best: int | None = None
+    unclosed = _UNCLOSED_PROTOCOL_OPEN_TAG_PATTERN.search(text)
+    if unclosed is not None:
+        best = unclosed.start()
     for token in _PROTOCOL_TOKEN_PREFIXES:
         for length in range(len(token), 0, -1):
             if lowered.endswith(token[:length].lower()):
@@ -222,7 +325,9 @@ class ReasoningBlockFilter:
         self._buffer = ""
         self._inside_think = False
         self._inside_tool_call = False
+        self._inside_dsml: str | None = None
         self._reasoning_chunks: list[str] = []
+        self._captured_dsml_chunks: list[str] = []
 
     def push(self, chunk: str) -> str:
         self._buffer += chunk
@@ -241,6 +346,14 @@ class ReasoningBlockFilter:
         self._reasoning_chunks.clear()
         return text
 
+    def consume_captured_tool_calls(self) -> list[dict[str, Any]]:
+        """Parse and drain any DSML tool-call blocks withheld from the visible stream."""
+        if not self._captured_dsml_chunks:
+            return []
+        raw = "".join(self._captured_dsml_chunks)
+        self._captured_dsml_chunks.clear()
+        return extract_dsml_tool_calls(raw)
+
     @staticmethod
     def _tail(text: str, length: int) -> str:
         return text[-length:] if len(text) > length else text
@@ -249,6 +362,29 @@ class ReasoningBlockFilter:
         emitted: list[str] = []
 
         while self._buffer:
+            if self._inside_dsml is not None:
+                close_pattern = (
+                    _DSML_CLOSE_CALLS_PATTERN
+                    if self._inside_dsml == "calls"
+                    else _DSML_INVOKE_CLOSE_PATTERN
+                )
+                close_match = close_pattern.search(self._buffer)
+                if close_match:
+                    self._captured_dsml_chunks.append(self._buffer[: close_match.end()])
+                    self._buffer = self._buffer[close_match.end() :]
+                    self._inside_dsml = None
+                    continue
+                if final:
+                    self._captured_dsml_chunks.append(self._buffer)
+                    self._buffer = ""
+                else:
+                    keep = self._tail(self._buffer, _DSML_CLOSE_TAIL)
+                    emit_len = len(self._buffer) - len(keep)
+                    if emit_len > 0:
+                        self._captured_dsml_chunks.append(self._buffer[:emit_len])
+                    self._buffer = keep
+                break
+
             if self._inside_tool_call:
                 close_match = _PSEUDO_TOOL_CALL_CLOSE_PATTERN.search(self._buffer)
                 if close_match:
@@ -288,6 +424,9 @@ class ReasoningBlockFilter:
                 ("sentinel", _PROVIDER_SENTINEL_PATTERN),
                 ("tool", _PSEUDO_TOOL_CALL_OPEN_PATTERN),
                 ("tool_close", _PSEUDO_TOOL_CALL_CLOSE_PATTERN),
+                ("dsml_calls", _DSML_OPEN_CALLS_PATTERN),
+                ("dsml_invoke", _DSML_INVOKE_OPEN_PATTERN),
+                ("dsml_close", _DSML_ANY_TAG_PATTERN),
             ):
                 match = pattern.search(self._buffer)
                 if match:
@@ -301,11 +440,17 @@ class ReasoningBlockFilter:
                     inner = _THINK_CLOSE_TAG_PATTERN.sub("", inner, count=1)
                     if inner:
                         self._reasoning_chunks.append(inner)
+                elif kind in {"dsml_calls", "dsml_invoke"}:
+                    self._captured_dsml_chunks.append(match.group(0))
                 self._buffer = self._buffer[match.end() :]
                 if kind == "open":
                     self._inside_think = True
                 elif kind == "tool":
                     self._inside_tool_call = True
+                elif kind == "dsml_calls":
+                    self._inside_dsml = "calls"
+                elif kind == "dsml_invoke":
+                    self._inside_dsml = "invoke"
                 continue
 
             # Nothing hidden in the buffer: release it, but hold a trailing fragment that may
@@ -320,3 +465,64 @@ class ReasoningBlockFilter:
             break
 
         return "".join(emitted)
+
+
+_REASONING_FIELD_NAMES = (
+    "reasoning_content",
+    "reasoningContent",
+    "reasoning",
+    "thinking",
+    "reasoning_summary",
+    "reasoningSummary",
+    "thought",
+    "thoughts",
+    "reasoning_details",
+    "reasoningDetails",
+)
+
+
+def _read_reasoning_attr(source: Any, name: str) -> Any:
+    if isinstance(source, dict):
+        return source.get(name)
+    val = getattr(source, name, None)
+    if val is not None:
+        return val
+    extra = getattr(source, "model_extra", None)
+    if not isinstance(extra, dict):
+        extra = getattr(source, "__pydantic_extra__", None)
+    if isinstance(extra, dict):
+        return extra.get(name)
+    return None
+
+
+def _stringify_reasoning_value(value: Any) -> str:
+    if isinstance(value, str):
+        return value
+    if isinstance(value, dict):
+        for key in ("text", "summary", "content", "thinking", "reasoning"):
+            inner = value.get(key)
+            if isinstance(inner, str) and inner:
+                return inner
+        return ""
+    if isinstance(value, list):
+        parts: list[str] = []
+        for item in value:
+            piece = _stringify_reasoning_value(item)
+            if piece:
+                parts.append(piece)
+        return "".join(parts)
+    return ""
+
+
+def extract_reasoning_field_text(source: Any) -> str:
+    """Extract incremental or final reasoning text from any OpenAI-compatible delta/message."""
+    if source is None:
+        return ""
+    for field_name in _REASONING_FIELD_NAMES:
+        val = _read_reasoning_attr(source, field_name)
+        if val is None or isinstance(val, bool):
+            continue
+        extracted = _stringify_reasoning_value(val)
+        if extracted:
+            return extracted
+    return ""

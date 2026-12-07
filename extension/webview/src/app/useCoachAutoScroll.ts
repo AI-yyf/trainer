@@ -200,14 +200,19 @@ export function useCoachAutoScroll({
         }
         return;
       }
-      container.scrollTop = resolveCoachBottomScrollTop(container);
+      // Coalesce streaming scroll updates into a single post-commit animation frame
+      // and skip no-op writes so rapid reasoning/tool frames never thrash layout.
       if (rafHandle !== undefined) {
-        window.cancelAnimationFrame(rafHandle);
+        return;
       }
       rafHandle = window.requestAnimationFrame(() => {
         rafHandle = undefined;
-        if (activeViewRef.current === "coach" && coachAutoScrollPinnedRef.current && !restoringSavedPosition.current) {
-          container.scrollTop = resolveCoachBottomScrollTop(container);
+        if (activeViewRef.current !== "coach" || !coachAutoScrollPinnedRef.current || restoringSavedPosition.current) {
+          return;
+        }
+        const targetTop = resolveCoachBottomScrollTop(container);
+        if (Math.abs(container.scrollTop - targetTop) >= 1) {
+          container.scrollTop = targetTop;
         }
       });
     });

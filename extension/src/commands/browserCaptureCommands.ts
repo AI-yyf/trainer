@@ -24,11 +24,14 @@ import {
   CaptureBundleSourceError,
   captureInstallGuide,
   installCaptureBundle,
-  openCaptureFolder,
+  packageCaptureBundleZip,
   readCaptureBundleMarker,
   resolveCaptureInstallDir,
+  resolveCaptureZipOutputPath,
+  resolveCaptureZipPath,
   resolveInstalledCaptureDir,
   resolveManagedBrowserProfileDir,
+  revealCaptureZip,
   CAPTURE_ONBOARDING_PROMPTED_FLAG,
   shouldPromptCaptureOnboarding,
   writeBootstrapPairSeed,
@@ -98,6 +101,52 @@ function prepareCaptureBundle(context: CommandContext): PreparedCaptureBundle {
   return installCaptureBundle({ sourceDir: bundleDir, targetDir });
 }
 
+const DEFAULT_BOOTSTRAP_SIDECAR_WAIT_MS = 20_000;
+
+function resolveBootstrapSidecarWaitMs(explicitWaitMs?: number): number {
+  if (typeof explicitWaitMs === 'number' && Number.isFinite(explicitWaitMs)) {
+    return Math.max(0, explicitWaitMs);
+  }
+  const envVal = Number(process.env.TRAINER_BROWSER_BOOTSTRAP_WAIT_MS);
+  if (Number.isFinite(envVal) && envVal >= 0) {
+    return envVal;
+  }
+  return DEFAULT_BOOTSTRAP_SIDECAR_WAIT_MS;
+}
+
+async function resolveReadySidecarPortBounded(
+  context: CommandContext,
+  waitMs: number,
+): Promise<number | undefined> {
+  const current = context.sidecarManager?.getStatus?.();
+  if (current?.lifecycle === 'ready' && current.port) {
+    return current.port;
+  }
+  if (!context.sidecarManager?.ensureRunning) {
+    return undefined;
+  }
+  const startupPromise = context.sidecarManager
+    .ensureRunning()
+    .then((status) => (status.lifecycle === 'ready' && status.port ? status.port : undefined))
+    .catch(() => undefined);
+  if (waitMs <= 0) {
+    return startupPromise;
+  }
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      startupPromise,
+      new Promise<undefined>((resolve) => {
+        timer = setTimeout(() => resolve(undefined), waitMs);
+      }),
+    ]);
+  } finally {
+    if (timer !== undefined) {
+      clearTimeout(timer);
+    }
+  }
+}
+
 /**
  * Mint a single-use cryptographic handshake token on the running Sidecar and
  * write `bootstrap-pair.json` into `~/.trainer/browser-capture` so the browser
@@ -106,10 +155,17 @@ function prepareCaptureBundle(context: CommandContext): PreparedCaptureBundle {
 async function seedBootstrapHandshake(
   context: CommandContext,
   targetDir: string,
+  { waitForSidecarMs }: { waitForSidecarMs?: number } = {},
 ): Promise<BootstrapPairSeed | undefined> {
   try {
-    const status = await context.sidecarManager.ensureRunning();
-    if (status.lifecycle !== 'ready' || !status.port) {
+    const port = await resolveReadySidecarPortBounded(
+      context,
+      resolveBootstrapSidecarWaitMs(waitForSidecarMs),
+    );
+    if (!port) {
+      context.outputChannel.appendLine(
+        '[browser-capture] sidecar did not become ready within wait window; bootstrap-pair.json skipped',
+      );
       return undefined;
     }
     const runtimeWorkspace = getRuntimeWorkspaceContext(context);
@@ -126,7 +182,7 @@ async function seedBootstrapHandshake(
     const seed: BootstrapPairSeed = {
       schemaVersion: 1,
       code: issue.code,
-      baseUrl: `http://${SIDECAR_DEFAULTS.host}:${status.port}`,
+      baseUrl: `http://${SIDECAR_DEFAULTS.host}:${port}`,
       workspaceId,
       workspaceName,
       issuedAt: Date.now(),
@@ -261,11 +317,40 @@ export async function launchBrowserCaptureCommand(
   };
 }
 
-export async function installBrowserCaptureCommand(
+let activeInstallTask: Promise<CommandExecutionResult> | undefined;
+
+async function postInstallResultToWorkbench(
+  context: CommandContext,
+  payload: {
+    ok: boolean;
+    zipPath?: string;
+    zipFileName?: string;
+    targetDir?: string;
+    version?: string;
+    revealed?: boolean;
+    openedBrowser?: string;
+    extensionsUrl?: string;
+    handshakeSeeded?: boolean;
+    message?: string;
+  },
+): Promise<void> {
+  if (!context.workbench?.postMessage) {
+    return;
+  }
+  await context.workbench
+    .postMessage({
+      type: 'browserCapture/installResult',
+      payload,
+    })
+    .catch(() => undefined);
+}
+
+async function runInstallBrowserCaptureCommand(
   context: CommandContext,
 ): Promise<CommandExecutionResult> {
   const language = resolveHostLanguage();
   const copy = hostCopy(language);
+  const startedAt = Date.now();
   let installed: PreparedCaptureBundle;
   try {
     installed = prepareCaptureBundle(context);
@@ -276,42 +361,131 @@ export async function installBrowserCaptureCommand(
         : error instanceof Error
           ? error.message
           : String(error);
+    const message = copy('installFailed', { reason });
     context.outputChannel.appendLine(`[browser-capture] install failed: ${reason}`);
-    return { ok: false, message: copy('installFailed', { reason }) };
+    await postInstallResultToWorkbench(context, { ok: false, message });
+    return { ok: false, message };
   }
 
   const seed = await seedBootstrapHandshake(context, installed.targetDir);
-  const opened = openCaptureFolder(installed.targetDir);
-  await vscode.env.clipboard.writeText(installed.targetDir).then(() => undefined, () => undefined);
+  let packaged: { zipPath: string; fileCount: number; byteLength: number };
+  try {
+    const outputZipPath = resolveCaptureZipOutputPath({
+      targetDir: installed.targetDir,
+      homeDir: os.homedir(),
+    });
+    packaged = packageCaptureBundleZip({
+      sourceDir: installed.targetDir,
+      zipPath: outputZipPath,
+      includeBrowserHome: false,
+    });
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    const message = copy('installFailed', { reason });
+    context.outputChannel.appendLine(`[browser-capture] zip packaging failed: ${reason}`);
+    await postInstallResultToWorkbench(context, { ok: false, message });
+    return { ok: false, message };
+  }
+
+  // Open the learner's primary Chromium browser straight to its extensions page
+  // BEFORE revealing the Desktop `.zip` in Finder/Explorer so both windows sit
+  // side-by-side ready for a single drag-and-drop.
+  let openedBrowser: ChromiumBrowser | undefined;
+  let browserOpened = false;
+  if (process.env.TRAINER_BROWSER_CAPTURE_SKIP_BROWSER_OPEN !== '1') {
+    const detected = detectChromiumBrowsers();
+    if (detected.length > 0) {
+      const primary = detected[0];
+      const launch = openBrowserExtensionsPage(primary);
+      if (launch.spawned) {
+        openedBrowser = primary;
+        browserOpened = true;
+      }
+    }
+  }
+
+  const revealed = revealCaptureZip(packaged.zipPath);
+  await vscode.env.clipboard.writeText(packaged.zipPath).then(() => undefined, () => undefined);
+  const elapsedMs = Date.now() - startedAt;
   context.outputChannel.appendLine(
-    `[browser-capture] installed ${installed.fileCount} files to ${installed.targetDir} (folder opener: ${opened.command}, spawned: ${opened.spawned}, handshakeSeeded: ${Boolean(seed)})`,
+    `[browser-capture] packaged ${packaged.fileCount} files (${packaged.byteLength} bytes) to ${packaged.zipPath} in ${elapsedMs}ms (unpacked: ${installed.targetDir}, browser: ${openedBrowser?.label ?? 'none'}, browserSpawned: ${browserOpened}, revealer: ${revealed.command}, spawned: ${revealed.spawned}, handshakeSeeded: ${Boolean(seed)})`,
   );
 
-  let guide = captureInstallGuide({ targetDir: installed.targetDir, version: installed.version, language });
-  if (!opened.spawned) {
-    guide = `${guide}\n${copy('installFolderFallback', { dir: installed.targetDir })}`;
-  }
-  const copyPathLabel = copy('copyFolderPath');
-  const openPageLabel = copy('openExtensionsPage');
-  void vscode.window.showInformationMessage(guide, copyPathLabel, openPageLabel).then((choice) => {
-    if (choice === copyPathLabel) {
-      void vscode.env.clipboard.writeText(installed.targetDir);
-    } else if (choice === openPageLabel) {
-      void openBrowserExtensionsPageCommand(context);
-    }
+  const label = installed.version ? `Trainer Capture ${installed.version}` : 'Trainer Capture';
+  const resultMessage = openedBrowser
+    ? copy('installForBrowserDone', { browser: openedBrowser.label, zip: packaged.zipPath })
+    : copy('installZipSucceeded', { label, zip: packaged.zipPath });
+  const zipFileName = path.basename(packaged.zipPath);
+  await postInstallResultToWorkbench(context, {
+    ok: true,
+    zipPath: packaged.zipPath,
+    zipFileName,
+    targetDir: installed.targetDir,
+    version: installed.version,
+    revealed: revealed.spawned,
+    openedBrowser: openedBrowser?.label,
+    extensionsUrl: openedBrowser?.extensionsUrl,
+    handshakeSeeded: Boolean(seed),
+    message: resultMessage,
   });
 
-  const label = installed.version ? `Trainer Capture ${installed.version}` : 'Trainer Capture';
+  let guide = captureInstallGuide({
+    targetDir: installed.targetDir,
+    zipPath: packaged.zipPath,
+    version: installed.version,
+    language,
+  });
+  if (!revealed.spawned) {
+    guide = `${guide}\n${copy('installZipFallback', { zip: packaged.zipPath })}`;
+  }
+  const openPageLabel = copy('openExtensionsPage');
+  const revealZipLabel = copy('revealZipFile');
+  const copyZipPathLabel = copy('copyZipPath');
+  void vscode.window
+    .showInformationMessage(guide, openPageLabel, revealZipLabel, copyZipPathLabel)
+    .then((choice) => {
+      if (choice === openPageLabel) {
+        void openBrowserExtensionsPageCommand(context);
+      } else if (choice === revealZipLabel) {
+        revealCaptureZip(packaged.zipPath);
+      } else if (choice === copyZipPathLabel) {
+        void vscode.env.clipboard.writeText(packaged.zipPath);
+      }
+    });
+
   return {
     ok: true,
-    message: copy('installSucceeded', { label, dir: installed.targetDir }),
+    message: resultMessage,
     data: {
+      zipPath: packaged.zipPath,
+      zipFileName,
+      zipBytes: packaged.byteLength,
       targetDir: installed.targetDir,
       version: installed.version,
-      fileCount: installed.fileCount,
+      fileCount: packaged.fileCount,
+      revealed: revealed.spawned,
+      openedBrowser: openedBrowser?.label,
+      extensionsUrl: openedBrowser?.extensionsUrl,
       handshakeSeeded: Boolean(seed),
     },
   };
+}
+
+export async function installBrowserCaptureCommand(
+  context: CommandContext,
+): Promise<CommandExecutionResult> {
+  if (activeInstallTask) {
+    return activeInstallTask;
+  }
+  const task = runInstallBrowserCaptureCommand(context);
+  activeInstallTask = task;
+  try {
+    return await task;
+  } finally {
+    if (activeInstallTask === task) {
+      activeInstallTask = undefined;
+    }
+  }
 }
 
 export async function installBrowserCaptureForBrowserCommand(
@@ -328,6 +502,7 @@ export async function installBrowserCaptureForBrowserCommand(
   if (!selected || selected === 'cancelled') {
     return { ok: false, message: 'cancelled' };
   }
+  const startedAt = Date.now();
   let installed: PreparedCaptureBundle;
   try {
     installed = prepareCaptureBundle(context);
@@ -338,38 +513,80 @@ export async function installBrowserCaptureForBrowserCommand(
         : error instanceof Error
           ? error.message
           : String(error);
+    const message = copy('installFailed', { reason });
     context.outputChannel.appendLine(`[browser-capture] install failed: ${reason}`);
-    return { ok: false, message: copy('installFailed', { reason }) };
+    await postInstallResultToWorkbench(context, { ok: false, message });
+    return { ok: false, message };
   }
   const seed = await seedBootstrapHandshake(context, installed.targetDir);
+  let packaged: { zipPath: string; fileCount: number; byteLength: number };
+  try {
+    const outputZipPath = resolveCaptureZipOutputPath({
+      targetDir: installed.targetDir,
+      homeDir: os.homedir(),
+    });
+    packaged = packageCaptureBundleZip({
+      sourceDir: installed.targetDir,
+      zipPath: outputZipPath,
+      includeBrowserHome: false,
+    });
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    const message = copy('installFailed', { reason });
+    context.outputChannel.appendLine(`[browser-capture] zip packaging failed: ${reason}`);
+    await postInstallResultToWorkbench(context, { ok: false, message });
+    return { ok: false, message };
+  }
+
   const opened = openBrowserExtensionsPage(selected);
-  const folderOpened = openCaptureFolder(installed.targetDir);
-  await vscode.env.clipboard.writeText(installed.targetDir).then(() => undefined, () => undefined);
+  const revealed = revealCaptureZip(packaged.zipPath);
+  await vscode.env.clipboard.writeText(packaged.zipPath).then(() => undefined, () => undefined);
+  const elapsedMs = Date.now() - startedAt;
   context.outputChannel.appendLine(
-    `[browser-capture] per-browser install: ${installed.fileCount} files to ${installed.targetDir}; opened ${selected.label} extensions page (spawned: ${opened.spawned}, folderSpawned: ${folderOpened.spawned}, handshakeSeeded: ${Boolean(seed)})`,
+    `[browser-capture] per-browser install: packaged ${packaged.fileCount} files (${packaged.byteLength} bytes) to ${packaged.zipPath} in ${elapsedMs}ms; opened ${selected.label} extensions page (spawned: ${opened.spawned}, zipRevealed: ${revealed.spawned}, handshakeSeeded: ${Boolean(seed)})`,
   );
+
+  const label = installed.version ? `Trainer Capture ${installed.version}` : 'Trainer Capture';
+  const resultMessage = copy('installZipSucceeded', { label, zip: packaged.zipPath });
+  const zipFileName = path.basename(packaged.zipPath);
+  await postInstallResultToWorkbench(context, {
+    ok: true,
+    zipPath: packaged.zipPath,
+    zipFileName,
+    targetDir: installed.targetDir,
+    version: installed.version,
+    revealed: revealed.spawned,
+    handshakeSeeded: Boolean(seed),
+    message: resultMessage,
+  });
+
   const doneMessage = copy('installForBrowserDone', {
     browser: selected.label,
-    dir: installed.targetDir,
+    zip: packaged.zipPath,
   });
-  const openFolderLabel = copy('copyFolderPath');
+  const revealZipLabel = copy('revealZipFile');
+  const copyZipPathLabel = copy('copyZipPath');
   void vscode.window
-    .showInformationMessage(doneMessage, openFolderLabel)
+    .showInformationMessage(doneMessage, revealZipLabel, copyZipPathLabel)
     .then((choice) => {
-      if (choice === openFolderLabel) {
-        void vscode.env.clipboard.writeText(installed.targetDir);
-        openCaptureFolder(installed.targetDir);
+      if (choice === revealZipLabel) {
+        revealCaptureZip(packaged.zipPath);
+      } else if (choice === copyZipPathLabel) {
+        void vscode.env.clipboard.writeText(packaged.zipPath);
       }
     });
-  const label = installed.version ? `Trainer Capture ${installed.version}` : 'Trainer Capture';
   return {
     ok: true,
-    message: copy('installSucceeded', { label, dir: installed.targetDir }),
+    message: resultMessage,
     data: {
+      zipPath: packaged.zipPath,
+      zipFileName,
+      zipBytes: packaged.byteLength,
       targetDir: installed.targetDir,
       version: installed.version,
-      fileCount: installed.fileCount,
+      fileCount: packaged.fileCount,
       browser: selected.id,
+      revealed: revealed.spawned,
       handshakeSeeded: Boolean(seed),
     },
   };
@@ -405,14 +622,23 @@ interface BrowserCaptureInstallStatus {
   capturedCount: number | null;
   version?: string;
   installDir: string;
+  zipPath?: string;
 }
 
 async function browserCaptureInstallStatus(
   context: CommandContext,
 ): Promise<BrowserCaptureInstallStatus> {
-  const installDir = resolveInstalledCaptureDir(os.homedir());
+  const homeDir = os.homedir();
+  const installDir = resolveInstalledCaptureDir(homeDir);
+  const preferredZipPath = resolveCaptureZipOutputPath({ targetDir: installDir, homeDir });
+  const fallbackZipPath = resolveCaptureZipPath(installDir);
   const marker = readCaptureBundleMarker(installDir);
   const prepared = fs.existsSync(path.join(installDir, 'manifest.json'));
+  const zipPath = fs.existsSync(preferredZipPath)
+    ? preferredZipPath
+    : fs.existsSync(fallbackZipPath)
+      ? fallbackZipPath
+      : undefined;
   const status = context.sidecarManager.getStatus();
   let paired = false;
   let capturedCount: number | null = null;
@@ -445,7 +671,7 @@ async function browserCaptureInstallStatus(
       );
     }
   }
-  return { prepared, paired, capturedCount, version: marker?.version, installDir };
+  return { prepared, paired, capturedCount, version: marker?.version, installDir, zipPath };
 }
 
 export async function browserCaptureStatusCommand(
@@ -459,6 +685,8 @@ export async function browserCaptureStatusCommand(
       paired: status.paired,
       capturedCount: status.capturedCount,
       version: status.version,
+      zipPath: status.zipPath,
+      targetDir: status.installDir,
     },
   });
   return { ok: true, data: status, message: '' };
@@ -598,11 +826,27 @@ export async function openBrowserLoginProfileCommand(
     return { ok: false, message };
   }
 
-  const rawUrl =
+  const payloadObj =
     payload && typeof payload === 'object' && !Array.isArray(payload)
-      ? (payload as { url?: unknown }).url
-      : undefined;
-  const trimmedUrl = typeof rawUrl === 'string' && rawUrl.trim() ? rawUrl.trim() : undefined;
+      ? (payload as { url?: unknown; promptUrl?: unknown })
+      : {};
+  const rawUrl = payloadObj.url;
+  let trimmedUrl = typeof rawUrl === 'string' && rawUrl.trim() ? rawUrl.trim() : undefined;
+  if (!trimmedUrl && payloadObj.promptUrl !== false && typeof vscode.window.showInputBox === 'function') {
+    const copy = hostCopy(resolveHostLanguage());
+    const entered = await vscode.window.showInputBox({
+      prompt: copy('loginBrowserUrlPrompt'),
+      placeHolder: copy('loginBrowserUrlPlaceholder'),
+      ignoreFocusOut: true,
+    });
+    if (entered === undefined) {
+      return { ok: true, cancelled: true, message: 'cancelled' };
+    }
+    const candidate = entered.trim();
+    if (candidate) {
+      trimmedUrl = /^https?:\/\//i.test(candidate) ? candidate : `https://${candidate}`;
+    }
+  }
 
   try {
     const response = await context.sidecarClient.postJson<BrowserProfileOpenResponse>(
@@ -789,18 +1033,30 @@ export async function importBrowserCookiesCommand(
   const domainFilter = typeof record.domain === 'string' ? record.domain.trim() : '';
 
   if (!directRawText && !mode) {
-    type CookiePickItem = vscode.QuickPickItem & { action: 'file' | 'clipboard' | 'clear' };
+    type CookiePickItem = vscode.QuickPickItem & {
+      action: 'login' | 'extension' | 'file' | 'clipboard' | 'clear';
+    };
     const picked = await vscode.window.showQuickPick<CookiePickItem>(
       [
         {
-          action: 'file',
-          label: copy('cookieImportFromFile'),
-          detail: copy('cookieImportFromFileDetail'),
+          action: 'login',
+          label: copy('cookieImportDirectLogin'),
+          detail: copy('cookieImportDirectLoginDetail'),
+        },
+        {
+          action: 'extension',
+          label: copy('cookieImportViaExtension'),
+          detail: copy('cookieImportViaExtensionDetail'),
         },
         {
           action: 'clipboard',
           label: copy('cookieImportFromClipboard'),
           detail: copy('cookieImportFromClipboardDetail'),
+        },
+        {
+          action: 'file',
+          label: copy('cookieImportFromFile'),
+          detail: copy('cookieImportFromFileDetail'),
         },
         {
           action: 'clear',
@@ -817,6 +1073,16 @@ export async function importBrowserCookiesCommand(
       return { ok: true, cancelled: true, message: 'cancelled' };
     }
     mode = picked.action;
+  }
+
+  if (mode === 'login') {
+    return openBrowserLoginProfileCommand(context, {});
+  }
+
+  if (mode === 'extension') {
+    const hint = copy('cookieImportViaExtensionHint');
+    void vscode.window.showInformationMessage(hint);
+    return { ok: true, message: hint };
   }
 
   if (mode === 'clear') {

@@ -314,6 +314,59 @@ export class WorkbenchEditorPanel implements vscode.Disposable {
           },
         });
       }
+      if (
+        command.commandId === COMMAND_IDS.browserCaptureInstall ||
+        command.commandId === COMMAND_IDS.browserCaptureInstallForBrowser
+      ) {
+        const installData = (result.data ?? {}) as {
+          zipPath?: string;
+          zipFileName?: string;
+          targetDir?: string;
+          version?: string;
+          revealed?: boolean;
+          openedBrowser?: string;
+          extensionsUrl?: string;
+          handshakeSeeded?: boolean;
+        };
+        await this.postMessage({
+          type: 'browserCapture/installResult',
+          payload: {
+            ok: result.ok && !result.cancelled,
+            ...(installData.zipPath ? { zipPath: installData.zipPath } : {}),
+            ...(installData.zipFileName ? { zipFileName: installData.zipFileName } : {}),
+            ...(installData.targetDir ? { targetDir: installData.targetDir } : {}),
+            ...(installData.version ? { version: installData.version } : {}),
+            ...(typeof installData.revealed === 'boolean' ? { revealed: installData.revealed } : {}),
+            ...(installData.openedBrowser ? { openedBrowser: installData.openedBrowser } : {}),
+            ...(installData.extensionsUrl ? { extensionsUrl: installData.extensionsUrl } : {}),
+            ...(typeof installData.handshakeSeeded === 'boolean'
+              ? { handshakeSeeded: installData.handshakeSeeded }
+              : {}),
+            ...(result.message ? { message: result.message } : {}),
+          },
+        });
+      }
+      if (command.commandId === COMMAND_IDS.browserCaptureStatus && result.ok && result.data) {
+        const statusData = result.data as {
+          prepared?: boolean;
+          paired?: boolean;
+          capturedCount?: number | null;
+          version?: string;
+          zipPath?: string;
+          installDir?: string;
+        };
+        await this.postMessage({
+          type: 'browserCapture/statusResult',
+          payload: {
+            prepared: Boolean(statusData.prepared),
+            paired: Boolean(statusData.paired),
+            capturedCount: typeof statusData.capturedCount === 'number' ? statusData.capturedCount : null,
+            ...(statusData.version ? { version: statusData.version } : {}),
+            ...(statusData.zipPath ? { zipPath: statusData.zipPath } : {}),
+            ...(statusData.installDir ? { targetDir: statusData.installDir } : {}),
+          },
+        });
+      }
       const silentOnSuccess =
         result.ok &&
         (command.commandId === COMMAND_IDS.sendMessage ||

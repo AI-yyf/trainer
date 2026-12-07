@@ -610,6 +610,52 @@ export function ConnectionSettingsSectionBody({ controller }: { controller: Coac
                     {thinkingPolicyNote}
                   </p>
                 </div>
+
+                <div
+                  className="settings-advanced-card__capabilities"
+                  data-testid="settings-model-capabilities"
+                >
+                  <div className="settings-advanced-card__section-heading">
+                    <strong>{settingsText(language, "模型能力", "Model capabilities")}</strong>
+                    <span>
+                      {settingsText(
+                        language,
+                        "可手动开启或关闭，也可点击上方测试验证。",
+                        "Toggle manually or run a live test to verify.",
+                      )}
+                    </span>
+                  </div>
+                  <label className="settings-advanced-toggle">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(draftCapabilities.tools)}
+                      onChange={(event) =>
+                        onProviderDraftChange({
+                          capabilities: {
+                            ...draftCapabilities,
+                            tools: event.target.checked,
+                          },
+                        })
+                      }
+                    />
+                    <span>{toolsCopy.label}</span>
+                  </label>
+                  <label className="settings-advanced-toggle">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(draftCapabilities.vision)}
+                      onChange={(event) =>
+                        onProviderDraftChange({
+                          capabilities: {
+                            ...draftCapabilities,
+                            vision: event.target.checked,
+                          },
+                        })
+                      }
+                    />
+                    <span>{visionCopy.label}</span>
+                  </label>
+                </div>
               </div>
 
               <details className="settings-sheet__minor-panel settings-connection-advanced" data-testid="connection-advanced-settings">
@@ -653,48 +699,6 @@ export function ConnectionSettingsSectionBody({ controller }: { controller: Coac
                   </p>
                 </div>
 
-                <div className="settings-advanced-card__capabilities">
-                  <div className="settings-advanced-card__section-heading">
-                    <strong>{settingsText(language, "模型能力", "Model capabilities")}</strong>
-                    <span>
-                      {settingsText(
-                        language,
-                        "可手动开启或关闭，也可点击上方测试验证。",
-                        "Toggle manually or run a live test to verify.",
-                      )}
-                    </span>
-                  </div>
-                  <label className="settings-advanced-toggle">
-                    <input
-                      type="checkbox"
-                      checked={Boolean(draftCapabilities.tools)}
-                      onChange={(event) =>
-                        onProviderDraftChange({
-                          capabilities: {
-                            ...draftCapabilities,
-                            tools: event.target.checked,
-                          },
-                        })
-                      }
-                    />
-                    <span>{toolsCopy.label}</span>
-                  </label>
-                  <label className="settings-advanced-toggle">
-                    <input
-                      type="checkbox"
-                      checked={Boolean(draftCapabilities.vision)}
-                      onChange={(event) =>
-                        onProviderDraftChange({
-                          capabilities: {
-                            ...draftCapabilities,
-                            vision: event.target.checked,
-                          },
-                        })
-                      }
-                    />
-                    <span>{visionCopy.label}</span>
-                  </label>
-                </div>
                 <label className="settings-field">
                   <span>{settingsSupportPhrase(language, "protocol")}</span>
                   <select

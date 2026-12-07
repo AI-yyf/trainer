@@ -1072,11 +1072,11 @@ test('CoachWorkingIndicator & CoachMessageBubble render 3-phase HUD, multi-step 
           showSkeleton: true,
         }),
       );
-      assert.match(hudHtml, /coach-working__pipeline/);
-      assert.equal((hudHtml.match(/class="coach-working__pip\b/g) || []).length, 3);
-      assert.match(hudHtml, /coach-working__orb/);
       assert.match(hudHtml, /coach-working__label--shimmer/);
-      assert.match(hudHtml, /coach-working__skeleton-line--long/);
+      assert.match(hudHtml, /Reasoning carefully/);
+      assert.ok(!hudHtml.includes('coach-working__orb'), 'working indicator must stay pure typography without orb spinner');
+      assert.ok(!hudHtml.includes('coach-working__pipeline'), 'working indicator must not render legacy pipeline pips');
+      assert.ok(!hudHtml.includes('coach-working__skeleton'), 'working indicator must not render grey skeleton bars');
 
       const thinkingHtml = renderToStaticMarkup(
         React.createElement(CoachMessageBubble, {

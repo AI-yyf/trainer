@@ -102,6 +102,7 @@ from ..domains.turn_summary import (
     consume_provider_empty_reply_override,
     consume_provider_reply_failure_override,
     merge_agent_finalize_into_coach_turn,
+    normalize_agent_tool_arguments,
 )
 from ..domains.workspace import (
     apply_host_workspace_trust_attestation,
@@ -135,6 +136,9 @@ if TYPE_CHECKING:
     from .core import CoreRouteDeps
 
 logger = logging.getLogger(__name__)
+_STOCK_COACHING_REPLY_STREAM = ProviderService.coaching_reply_stream
+_MAX_TURN_REASONING_CHARS = 64_000
+_MAX_STEP_REASONING_CHARS = 10_000
 
 
 def merge_stream_agent_metadata(
@@ -263,6 +267,7 @@ async def _consume_agentic_coach_events(
         if st.provider_first_event_at is None and event_type in {
             "provider_activity",
             "reasoning_delta",
+            "process_note",
             "text",
             "tool_call",
             "final",
@@ -303,6 +308,18 @@ async def _consume_agentic_coach_events(
                     if isinstance(raw_r_step, int) and not isinstance(raw_r_step, bool)
                     else current_step_index
                 )
+                step_bucket_key = resolved_r_step if resolved_r_step is not None else 0
+                step_bucket = st.reasoning_by_step.setdefault(step_bucket_key, [])
+                step_delta = r_delta.lstrip("\r\n") if not step_bucket else r_delta
+                if step_delta:
+                    if step_bucket_key not in st.reasoning_step_started_at:
+                        st.reasoning_step_started_at[step_bucket_key] = now_ts
+                    st.reasoning_step_ended_at[step_bucket_key] = now_ts
+                    existing_step_chars = sum(len(chunk) for chunk in step_bucket)
+                    if existing_step_chars < _MAX_STEP_REASONING_CHARS:
+                        step_bucket.append(
+                            step_delta[: _MAX_STEP_REASONING_CHARS - existing_step_chars]
+                        )
                 if (
                     st.reasoning_chunks
                     and resolved_r_step is not None
@@ -315,8 +332,8 @@ async def _consume_agentic_coach_events(
                     r_delta = f"{sep}{r_delta}"
                 if resolved_r_step is not None:
                     last_reasoning_step_index = resolved_r_step
-                if st.reasoning_chars < 16_000:
-                    clipped = r_delta[: 16_000 - st.reasoning_chars]
+                if st.reasoning_chars < _MAX_TURN_REASONING_CHARS:
+                    clipped = r_delta[: _MAX_TURN_REASONING_CHARS - st.reasoning_chars]
                     if clipped:
                         st.reasoning_chunks.append(clipped)
                         st.reasoning_chars += len(clipped)
@@ -337,6 +354,36 @@ async def _consume_agentic_coach_events(
                 yield stream_frame(
                     "reasoning_delta",
                     reasoning_frame_payload,
+                    stream_id,
+                )
+        elif event_type == "process_note":
+            note_text = str(event.get("text") or "").strip()[:320]
+            if note_text:
+                raw_note_step = event.get("step")
+                resolved_note_step = (
+                    int(raw_note_step)
+                    if isinstance(raw_note_step, int) and not isinstance(raw_note_step, bool)
+                    else (current_step_index if current_step_index is not None else 0)
+                )
+                promoted = event.get("promoted_from_text") is True
+                if promoted:
+                    st.full_content = ""
+                    st.streamed_reply_content = ""
+                    st.pending_streamed_reply_content = ""
+                if st.visible_first_at is None:
+                    st.visible_first_at = time.perf_counter()
+                note_entry: dict[str, object] = {
+                    "step": resolved_note_step,
+                    "text": note_text,
+                }
+                st.process_notes.append(note_entry)
+                yield stream_frame(
+                    "process_note",
+                    {
+                        "type": "process_note",
+                        **note_entry,
+                        **({"promoted_from_text": True} if promoted else {}),
+                    },
                     stream_id,
                 )
         elif event_type == "text":
@@ -362,8 +409,12 @@ async def _consume_agentic_coach_events(
             step_reasoning_status_emitted = False
             if st.visible_first_at is None:
                 st.visible_first_at = time.perf_counter()
-            st.agent_tool_events.append(dict(event))
-            yield stream_frame("tool_call", event, stream_id)
+            normalized_event = dict(event)
+            normalized_args = normalize_agent_tool_arguments(normalized_event.get("arguments"))
+            if normalized_args is not None:
+                normalized_event["arguments"] = normalized_args
+            st.agent_tool_events.append(normalized_event)
+            yield stream_frame("tool_call", normalized_event, stream_id)
         elif event_type == "tool_result":
             step_reasoning_status_emitted = False
             st.agent_tool_events.append(dict(event))
@@ -376,6 +427,10 @@ async def _consume_agentic_coach_events(
             st.reasoning_started_at = None
             st.reasoning_ended_at = None
             st.reasoning_duration_ms = None
+            st.reasoning_by_step.clear()
+            st.reasoning_step_started_at.clear()
+            st.reasoning_step_ended_at.clear()
+            st.process_notes.clear()
             yield stream_frame("stream_restart", event, stream_id)
         elif event_type == "step":
             raw_index = event.get("index")
@@ -407,7 +462,7 @@ async def _consume_agentic_coach_events(
                 st.latest_token_usage = dict(latest_usage_val)
             final_reasoning_text = event.get("reasoning_text")
             if isinstance(final_reasoning_text, str) and final_reasoning_text.strip():
-                cleaned_final_reasoning = final_reasoning_text.strip()[:16_000]
+                cleaned_final_reasoning = final_reasoning_text.strip()[:_MAX_TURN_REASONING_CHARS]
                 streamed_joined = "".join(st.reasoning_chunks).strip()
                 if not streamed_joined or len(cleaned_final_reasoning) > len(streamed_joined):
                     st.reasoning_text = cleaned_final_reasoning
@@ -494,24 +549,51 @@ async def _consume_plain_coach_chunks(
     finalize_even_if_empty: bool,
     cancel_event: asyncio.Event | None = None,
 ) -> AsyncIterator[str]:
-    async for chunk in coaching_service.coaching_reply_stream(
-        profile,
-        request.message,
-        request.current_file.model_dump() if request.current_file else None,
-        response_language=request.response_language,
-        answer_mode=request.answer_mode,
-        coach_context=dict(coach_context),
-        history=build_conversation_history(
-            state.snapshot.messages,
-            active_view=request.active_view,
-            drop_latest_user=True,
-        ),
-        cancel_event=(
-            cancel_event
-            if cancel_event is not None
-            else core.domain.stream_cancellation_events.get(stream_id)
-        ),
-    ):
+    resolved_cancel_event = (
+        cancel_event
+        if cancel_event is not None
+        else core.domain.stream_cancellation_events.get(stream_id)
+    )
+    resolved_history = build_conversation_history(
+        state.snapshot.messages,
+        active_view=request.active_view,
+        drop_latest_user=True,
+    )
+    current_file_dump = request.current_file.model_dump() if request.current_file else None
+    use_structured_stream = (
+        "coaching_reply_stream" not in getattr(coaching_service, "__dict__", {})
+        and type(coaching_service).coaching_reply_stream is _STOCK_COACHING_REPLY_STREAM
+        and callable(getattr(coaching_service, "coaching_reply_stream_events", None))
+    )
+
+    async def _iter_plain_events() -> AsyncIterator[dict[str, Any]]:
+        if use_structured_stream:
+            async for event in coaching_service.coaching_reply_stream_events(
+                profile,
+                request.message,
+                current_file_dump,
+                response_language=request.response_language,
+                answer_mode=request.answer_mode,
+                coach_context=dict(coach_context),
+                history=resolved_history,
+                cancel_event=resolved_cancel_event,
+            ):
+                yield event
+        else:
+            async for chunk in coaching_service.coaching_reply_stream(
+                profile,
+                request.message,
+                current_file_dump,
+                response_language=request.response_language,
+                answer_mode=request.answer_mode,
+                coach_context=dict(coach_context),
+                history=resolved_history,
+                cancel_event=resolved_cancel_event,
+            ):
+                yield {"type": "text", "delta": str(chunk or "")}
+
+    emitted_reasoning_status = False
+    async for event in _iter_plain_events():
         if await stream_cancelled():
             async for abort_frame in TurnRuntime.emit_abort_for_cancellation(
                 core,
@@ -523,7 +605,55 @@ async def _consume_plain_coach_chunks(
             ):
                 yield abort_frame
             return
-        delta = str(chunk or "")
+        event_type = str(event.get("type") or "")
+        if event_type == "reasoning_delta":
+            r_delta = str(event.get("delta") or "")
+            if not r_delta:
+                continue
+            now_ts = time.perf_counter()
+            if st.provider_first_event_at is None:
+                st.provider_first_event_at = now_ts
+            if not emitted_reasoning_status:
+                emitted_reasoning_status = True
+                yield stream_status_event("model_reasoning", stream_id, detail={"step": 0})
+            if st.reasoning_started_at is None:
+                st.reasoning_started_at = now_ts
+            st.reasoning_ended_at = now_ts
+            step_bucket = st.reasoning_by_step.setdefault(0, [])
+            step_delta = r_delta.lstrip("\r\n") if not step_bucket else r_delta
+            if step_delta:
+                if 0 not in st.reasoning_step_started_at:
+                    st.reasoning_step_started_at[0] = now_ts
+                st.reasoning_step_ended_at[0] = now_ts
+                existing_step_chars = sum(len(item) for item in step_bucket)
+                if existing_step_chars < _MAX_STEP_REASONING_CHARS:
+                    step_bucket.append(
+                        step_delta[: _MAX_STEP_REASONING_CHARS - existing_step_chars]
+                    )
+            if st.reasoning_chars < _MAX_TURN_REASONING_CHARS:
+                clipped = r_delta[: _MAX_TURN_REASONING_CHARS - st.reasoning_chars]
+                if clipped:
+                    st.reasoning_chunks.append(clipped)
+                    st.reasoning_chars += len(clipped)
+            raw_duration = event.get("duration_ms")
+            duration_ms = (
+                int(raw_duration)
+                if isinstance(raw_duration, int) and not isinstance(raw_duration, bool) and raw_duration >= 0
+                else max(0, int((st.reasoning_ended_at - st.reasoning_started_at) * 1000))
+            )
+            st.reasoning_duration_ms = duration_ms
+            yield stream_frame(
+                "reasoning_delta",
+                {
+                    "type": "reasoning_delta",
+                    "delta": r_delta,
+                    "duration_ms": duration_ms,
+                    "step": 0,
+                },
+                stream_id,
+            )
+            continue
+        delta = str(event.get("delta") or "")
         if not finalize_even_if_empty and not delta:
             continue
         st.full_content += delta
@@ -574,7 +704,7 @@ async def _consume_plain_coach_chunks(
         plain_reasoning = coaching_service.consume_last_reply_reasoning()
         if isinstance(plain_reasoning, dict) and str(plain_reasoning.get("text") or "").strip():
             if not st.reasoning_chunks and not st.reasoning_text:
-                st.reasoning_text = str(plain_reasoning["text"]).strip()[:16_000]
+                st.reasoning_text = str(plain_reasoning["text"]).strip()[:_MAX_TURN_REASONING_CHARS]
             raw_rd = plain_reasoning.get("duration_ms")
             if st.reasoning_duration_ms is None and isinstance(raw_rd, int) and raw_rd >= 0:
                 st.reasoning_duration_ms = raw_rd
@@ -854,10 +984,31 @@ async def _finalize_and_build_stream_response(
         if combined_reasoning:
             if build_agent_meta is None:
                 build_agent_meta = {"agentic": False}
-            build_agent_meta["reasoning_text"] = combined_reasoning[:16_000]
+            build_agent_meta["reasoning_text"] = combined_reasoning[:_MAX_TURN_REASONING_CHARS]
             if resolved_reasoning_ms is not None:
                 build_agent_meta["reasoning_duration_ms"] = resolved_reasoning_ms
                 st.final_agent_meta["reasoning_duration_ms"] = resolved_reasoning_ms
+            if st.reasoning_by_step:
+                reasoning_segments: list[dict[str, object]] = []
+                for step_key in sorted(st.reasoning_by_step):
+                    seg_text = "".join(st.reasoning_by_step[step_key]).strip()
+                    if not seg_text:
+                        continue
+                    seg_entry: dict[str, object] = {
+                        "step": step_key,
+                        "text": seg_text[:_MAX_STEP_REASONING_CHARS],
+                    }
+                    seg_start = st.reasoning_step_started_at.get(step_key)
+                    seg_end = st.reasoning_step_ended_at.get(step_key)
+                    if seg_start is not None and seg_end is not None:
+                        seg_entry["duration_ms"] = max(0, int((seg_end - seg_start) * 1000))
+                    reasoning_segments.append(seg_entry)
+                if reasoning_segments:
+                    build_agent_meta["reasoning_segments"] = reasoning_segments
+        if st.process_notes:
+            if build_agent_meta is None:
+                build_agent_meta = {"agentic": True}
+            build_agent_meta["process_notes"] = list(st.process_notes)
         service_usage = (
             coaching_service.consume_last_reply_usage()
             if hasattr(coaching_service, "consume_last_reply_usage")
@@ -1893,6 +2044,7 @@ async def _serve_streaming_turn(
                 active_service,
                 stream=True,
                 payload=payload,
+                state=state,
             )
             attachment_delivery = describe_request_attachment_delivery(
                 request,

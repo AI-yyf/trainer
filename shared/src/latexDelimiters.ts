@@ -31,12 +31,17 @@ function looksLikeInlineFormula(content: string): boolean {
   if (/["']/.test(text)) {
     return false;
   }
-  const hasShortSubscript = /(^|[^A-Za-z0-9])[A-Za-z]_[A-Za-z0-9{]/.test(text);
-  const hasCaret = /\^/.test(text);
   const hasMacro =
     /\\(?:frac|sqrt|sum|prod|int|lim|alpha|beta|gamma|delta|theta|lambda|mu|sigma|pi|infty|partial|nabla|cdot|times|div|pm|le|ge|neq|approx|equiv|to|rightarrow|left|right|begin|end|text|mathrm|mathbf|mathbb|mathcal|overline|hat|vec|dot|bar|binom|log|ln|sin|cos|tan|exp|max|min|arg|det|dim|ker|deg|gcd|bmod|pmod|quad|qquad)\b/.test(
       text,
     );
+  // File paths (`02_drive_vla/dataset/datasets.py`, `a_b/c_d/e_f.ts`) and snake_case
+  // paths must stay code spans rather than turning into KaTeX fractions/subscripts.
+  if (!hasMacro && (/(?:^|\/)[A-Za-z0-9_.-]+\.[A-Za-z]{1,6}(?:$|[:/])/.test(text) || /[A-Za-z0-9_]+\/[A-Za-z0-9_]+/.test(text))) {
+    return false;
+  }
+  const hasShortSubscript = /(^|[^A-Za-z0-9_])[A-Za-z]_[A-Za-z0-9{]/.test(text);
+  const hasCaret = /\^/.test(text);
   const operatorCount = (text.match(/[=+\-*/]/g) ?? []).length;
   if (hasMacro) {
     // \frac, \sqrt, \sum, \alpha are unambiguous math even without an operator.
@@ -213,4 +218,147 @@ export function normalizeLatexDelimiters(markdown: string): string {
     index += 1;
   }
   return stripMathColors(out);
+}
+
+const CJK_OPEN_PUNCT = "「『（【《“‘〈〔";
+const CJK_CLOSE_PUNCT = "」』）】》”’〉〕。，、；：！？…";
+const CJK_STRONG_BOUNDARY_RE = new RegExp(
+  `\\*\\*(?=[^\\s*])([\\s\\S]+?)(?<=[^\\s*])\\*\\*`,
+  "g",
+);
+const DSML_LEAKED_BLOCK_RE =
+  /<\s*[|\uff5c]\s*DSML\s*[|\uff5c]\s*(?:(?:function_)?calls|invoke)\b[^>]*>[\s\S]*?(?:<\/\s*[|\uff5c]\s*DSML\s*[|\uff5c]\s*(?:(?:function_)?calls|invoke)\s*>|$)/gi;
+const DSML_LEAKED_TAG_RE = /<\/?\s*[|\uff5c]\s*DSML\s*[|\uff5c]\s*[^>]*>/gi;
+
+function escapeUnescapedPipesInCodeSpans(line: string): string {
+  if (!line.includes("`") || !line.includes("|")) {
+    return line;
+  }
+  let out = "";
+  let i = 0;
+  while (i < line.length) {
+    if (line[i] === "`") {
+      let run = 0;
+      while (line[i + run] === "`") run += 1;
+      const closer = "`".repeat(run);
+      const end = line.indexOf(closer, i + run);
+      if (end === -1) {
+        out += line.slice(i);
+        break;
+      }
+      const inner = line.slice(i + run, end).replace(/(?<!\\)\|/g, "\\|");
+      out += `${closer}${inner}${closer}`;
+      i = end + run;
+      continue;
+    }
+    out += line[i];
+    i += 1;
+  }
+  return out;
+}
+
+function fixCjkStrongInTextSegment(segment: string): string {
+  if (!segment.includes("**")) {
+    return segment;
+  }
+  return segment.replace(CJK_STRONG_BOUNDARY_RE, (match, inner: string, offset: number, full: string) => {
+    if (inner.includes("\n\n")) {
+      return match;
+    }
+    const prev = offset > 0 ? full[offset - 1] : "";
+    const next = offset + match.length < full.length ? full[offset + match.length] : "";
+    const first = inner[0] ?? "";
+    const last = inner[inner.length - 1] ?? "";
+    const needsLeadingZws =
+      Boolean(prev) &&
+      !/\s/.test(prev) &&
+      (CJK_OPEN_PUNCT.includes(first) || /[^\w\s]/.test(first));
+    const needsTrailingZws =
+      Boolean(next) &&
+      !/\s/.test(next) &&
+      (CJK_CLOSE_PUNCT.includes(last) || /[^\w\s]/.test(last));
+    if (!needsLeadingZws && !needsTrailingZws) {
+      return match;
+    }
+    return `${needsLeadingZws ? "\u200B" : ""}**${inner}**${needsTrailingZws ? "\u200B" : ""}`;
+  });
+}
+
+/**
+ * Normalize coach Markdown before remark-gfm/remark-math parsing:
+ * 1. Strip leaked DeepSeek DSML tool-call markup when visible prose exists.
+ * 2. Escape raw `|` inside backtick code spans on GFM table rows (e.g. `` `T=[R|t]` ``)
+ *    so `remark-gfm` never splits a table cell mid-code-span.
+ * 3. Repair CommonMark CJK punctuation flanking around `**bold**` spans so
+ *    Chinese phrases like `**「仿真」**` or `**建议先走 A。**` render bold instead
+ *    of leaking literal asterisks.
+ * 4. Normalize LaTeX math delimiters via `normalizeLatexDelimiters`.
+ */
+export function normalizeCoachMarkdown(markdown: string): string {
+  if (!markdown) {
+    return markdown;
+  }
+  let working = markdown;
+  if (/dsml/i.test(working)) {
+    const stripped = working
+      .replace(DSML_LEAKED_BLOCK_RE, "")
+      .replace(DSML_LEAKED_TAG_RE, "")
+      .trim();
+    if (stripped) {
+      working = stripped;
+    }
+  }
+
+  const lines = working.split("\n");
+  let inFence = false;
+  let fenceMarker = "";
+  const repairedLines = lines.map((line) => {
+    const trimmedStart = line.trimStart();
+    const fence = /^(```|~~~)/.exec(trimmedStart);
+    if (fence) {
+      if (!inFence) {
+        inFence = true;
+        fenceMarker = fence[1];
+      } else if (trimmedStart.startsWith(fenceMarker)) {
+        inFence = false;
+      }
+      return line;
+    }
+    if (inFence) {
+      return line;
+    }
+    let nextLine = line;
+    if (/^\s*\|.*\|\s*$/.test(nextLine) && nextLine.includes("`")) {
+      nextLine = escapeUnescapedPipesInCodeSpans(nextLine);
+    }
+    if (nextLine.includes("**")) {
+      // Split out backtick code spans so `**` inside code is untouched.
+      let rebuilt = "";
+      let idx = 0;
+      while (idx < nextLine.length) {
+        const tick = nextLine.indexOf("`", idx);
+        if (tick === -1) {
+          rebuilt += fixCjkStrongInTextSegment(nextLine.slice(idx));
+          break;
+        }
+        if (tick > idx) {
+          rebuilt += fixCjkStrongInTextSegment(nextLine.slice(idx, tick));
+        }
+        let run = 0;
+        while (nextLine[tick + run] === "`") run += 1;
+        const closer = "`".repeat(run);
+        const end = nextLine.indexOf(closer, tick + run);
+        if (end === -1) {
+          rebuilt += nextLine.slice(tick);
+          break;
+        }
+        rebuilt += nextLine.slice(tick, end + run);
+        idx = end + run;
+      }
+      nextLine = rebuilt;
+    }
+    return nextLine;
+  });
+
+  return normalizeLatexDelimiters(repairedLines.join("\n"));
 }

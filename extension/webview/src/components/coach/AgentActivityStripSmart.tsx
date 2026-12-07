@@ -229,6 +229,16 @@ export function ToolTimelineStatusGlyph({
   if (status === "running") {
     return (
       <span className="agent-timeline__status agent-timeline__status--running" aria-hidden="true">
+        <svg
+          className="agent-timeline__ring"
+          viewBox="0 0 16 16"
+          width="14"
+          height="14"
+          fill="none"
+        >
+          <circle className="agent-timeline__ring-track" cx="8" cy="8" r="6" />
+          <circle className="agent-timeline__ring-arc" cx="8" cy="8" r="6" />
+        </svg>
         <span className="agent-timeline__pulse" />
       </span>
     );
@@ -330,13 +340,6 @@ export const AgentActivityStrip = memo(function AgentActivityStrip({
         onClick={() => setManualOpen((current) => !(current !== null ? current : isExpanded))}
       >
         <span className="agent-activity-strip__lead-wrap">
-          {hasRunning ? (
-            <span className="agent-timeline__status agent-timeline__status--running" aria-hidden="true">
-              <span className="agent-timeline__pulse" />
-            </span>
-          ) : (
-            <ToolTimelineStatusGlyph status={hasFailure ? "failed" : "succeeded"} failed={hasFailure} />
-          )}
           <span className={`agent-activity-strip__lead${hasRunning ? " agent-activity-strip__lead--shimmer" : ""}`}>
             {summary}
           </span>
@@ -355,7 +358,7 @@ export const AgentActivityStrip = memo(function AgentActivityStrip({
           height="11"
           fill="none"
           stroke="currentColor"
-          strokeWidth="1.5"
+          strokeWidth="1.45"
           strokeLinecap="round"
           strokeLinejoin="round"
           aria-hidden="true"
@@ -419,9 +422,10 @@ export const AgentActivityStrip = memo(function AgentActivityStrip({
                   className={`agent-timeline__step agent-timeline__step--${failed ? "failed" : activity.status}`}
                   style={{ "--step-index": index } as React.CSSProperties}
                 >
-                  <ToolTimelineStatusGlyph status={activity.status} failed={failed} />
                   <span className="agent-timeline__step-body">
-                    <span className="agent-timeline__verb">{label}</span>
+                    <span className={`agent-timeline__verb${activity.status === "running" ? " agent-timeline__verb--shimmer" : ""}`}>
+                      {label}
+                    </span>
                     {targetNode}
                   </span>
                 </li>
@@ -430,8 +434,6 @@ export const AgentActivityStrip = memo(function AgentActivityStrip({
           </ol>
         </div>
       </div>
-
-      {hasRunning ? <span className="agent-activity-strip__progress" aria-hidden="true" /> : null}
     </div>
   );
 });

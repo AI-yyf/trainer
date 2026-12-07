@@ -71,9 +71,9 @@ from .reply_continuity import visible_next_step
 # (``asyncio.gather``). CJK and other scripts never form code identifiers, but
 # backticked non-ASCII literals are still checked verbatim.
 _IDENTIFIER_PART = r"[A-Za-z_][A-Za-z0-9_]*"
-_DOTTED_IDENTIFIER = re.compile(rf"{_IDENTIFIER_PART}(?:\.{_IDENTIFIER_PART})*")
+_DOTTED_IDENTIFIER = re.compile(rf"(?<![A-Za-z0-9_]){_IDENTIFIER_PART}(?:\.{_IDENTIFIER_PART})*")
 _BACKTICK_LITERAL = re.compile(r"`([^`\n]+)`")
-_PLAIN_IDENTIFIER = re.compile(_IDENTIFIER_PART)
+_PLAIN_IDENTIFIER = re.compile(rf"(?<![A-Za-z0-9_]){_IDENTIFIER_PART}")
 
 # Toolchain vocabulary that is grounded by construction: generic next-step
 # templates may mention these without tying the turn to learner code. Slice 2

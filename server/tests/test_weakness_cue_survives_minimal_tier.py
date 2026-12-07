@@ -110,8 +110,25 @@ def _capture_context(client: TestClient, session_id: str, workspace_id: str, pay
         captured.append(dict(coach_context or {}))
         yield "先检查这一行幂等键的冲突状态码。"
 
+    async def fake_agentic_stream(
+        _self: ProviderService,
+        _profile: UserProfile | None,
+        _message: str,
+        current_file: dict | None = None,
+        response_language: str | None = None,
+        answer_mode: str | None = None,
+        coach_context: dict | None = None,
+        **_kwargs: object,
+    ):
+        captured.append(dict(coach_context or {}))
+        yield {"type": "text", "delta": "先检查这一行幂等键的冲突状态码。", "safe_to_stream": True}
+        yield {"type": "final", "content": "先检查这一行幂等键的冲突状态码。"}
+
     body = {"session_id": session_id, "workspace_id": workspace_id, **payload}
-    with patch.object(ProviderService, "coaching_reply_stream", fake_stream):
+    with (
+        patch.object(ProviderService, "coaching_reply_stream", fake_stream),
+        patch.object(ProviderService, "coaching_reply_agentic_stream", fake_agentic_stream),
+    ):
         response = client.post("/turn/stream", json=body)
     assert response.status_code == 200, response.text
     assert captured, "the coach stream was not invoked"

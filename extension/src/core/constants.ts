@@ -199,6 +199,10 @@ export const BROWSER_CAPTURE = {
   versionFileName: 'trainer-browser-capture.json',
   /** Managed install location (relative to the user's home directory). */
   installedRelativeDir: path.join('.trainer', 'browser-capture'),
+  /** Ready-to-drag ZIP package filename written beside the managed unpacked dir. */
+  zipFileName: 'trainer-browser-capture.zip',
+  /** Managed ZIP archive location (relative to the user's home directory). */
+  installedZipRelativePath: path.join('.trainer', 'trainer-browser-capture.zip'),
   /** Pre-seeded single-use handshake file written into the managed install directory. */
   bootstrapPairFileName: 'bootstrap-pair.json',
   /** Managed browser profile directory for one-click launch (`--load-extension`). */

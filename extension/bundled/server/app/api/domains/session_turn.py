@@ -1571,7 +1571,7 @@ async def _execute_turn_scoped(
     )
     coaching_service = build_coaching_service(domain.runtime, payload)
     use_agent_loop = _resolve_agent_loop_enabled(
-        request, coaching_service, stream=stream, payload=payload
+        request, coaching_service, stream=stream, payload=payload, state=state
     )
     ensure_coach_provider_ready(
         coaching_service,

@@ -4,18 +4,19 @@
 
 <img src="assets/banner.png" alt="Trainer — AIを鍛える · AIとともに成長する · AIと人がともに育つ場所" width="100%" />
 
-**VS Code のサイドバーに住み着く、長期のコーディング＆学習コーチ。**
+**VS Code のサイドバーとブラウザのサイドパネルに住み着く、長期のコーディング＆学習コーチ。**
 
-**チャットで自由に教え、プロジェクトリポジトリを厳格に読み取り専用に保ち、実コードで検証して「独力での習得」だけを認定します。**
+**チャットで自由に教え、プロジェクトリポジトリを厳格に読み取り専用に保ち、7 言語の実コードで検証して「独力での習得」だけを認定します。**
 
 **// 実装通過 ≠ 独力習得 // 検証 + 復習 = 成長**
 
 [English](README.md) · [简体中文](README_zh-CN.md) · [Español](README_es-ES.md) · [Français](README_fr-FR.md) · [Deutsch](README_de-DE.md) · 日本語 · [한국어](README_ko-KR.md) · [Português](README_pt-BR.md)
 
-[![Release](https://img.shields.io/badge/source-v1.6.5-1f6feb)](https://github.com/AI-yyf/trainer/blob/main/extension/package.json)
+[![Release](https://img.shields.io/badge/source-v1.6.6-1f6feb)](https://github.com/AI-yyf/trainer/blob/main/extension/package.json)
 [![License](https://img.shields.io/badge/license-MIT-3fb950)](LICENSE)
 [![Platforms](https://img.shields.io/badge/platforms-macOS%20arm64%20%C2%B7%20Linux%20x64%20%C2%B7%20Windows%20x64-8b949e)](#インストール)
-[![Tests](https://img.shields.io/badge/tests-4%2C398%20cases-F59E0B)](#品質ゲート)
+[![Tests](https://img.shields.io/badge/tests-5%2C044%20cases-F59E0B)](#品質ゲート)
+[![Providers](https://img.shields.io/badge/providers-48%20presets%20%C2%B7%204%20protocols-06B6D4)](#セットアップは3ステップで完了)
 [![i18n](https://img.shields.io/badge/i18n-8%20languages-A78BFA)](#i18n--8言語)
 
 [なぜ](#なぜ-trainer-を作ったのか) ·
@@ -76,10 +77,15 @@ LLM との会話は閉じた瞬間に蒸発し、動画は一方通行。火曜�
 お使いの OS とアーキテクチャ（`darwin-arm64` / `linux-x64` / `win32-x64`）向けの `.vsix` を [Releases](https://github.com/AI-yyf/trainer/releases/latest) からダウンロードします：
 
 ```bash
-code --install-extension trainer-extension-1.6.5-<platform>-<arch>.vsix --force
+code --install-extension trainer-extension-1.6.6-<platform>-<arch>.vsix --force
 ```
 
 または VS Code の拡張機能パネル → `···` → *VSIX からのインストール…* → ウィンドウを再読み込み。詳細は [`extension/README.install.md`](extension/README.install.md) を参照してください。
+
+**ブラウザ拡張機能 & Side Panel（ワンクリック自動化デスクトップ `.zip`）：**
+
+1. VS Code で **設定 → ブラウザ拡張と Side Panel** を開き、**デスクトップに .zip を保存して拡張ページを開く** をクリック — Trainer が `~/Desktop/trainer-browser-capture.zip`（ウォーム約 40ms・再起動耐性のあるワンタイム認証ハンドシェイク内蔵）を作成して Finder/Explorer でハイライトし、**自動的に `chrome://extensions`（または `edge://extensions`）を開きます**
+2. 右上の **デベロッパー モード** をオンにし、**`.zip` ファイルを拡張機能ページへドラッグ＆ドロップ** — 隠しフォルダ探索もペアリングコードも不要で、VS Code 側のバッジが緑（**接続済み**）に切り替わります
 
 **ソースからビルド：**
 
@@ -101,7 +107,7 @@ npm run build
 コールドスタートに**設定の壁はありません**。Trainer を開けばすぐ**対話**に入れます。モデルを接続するときも 3 ステップだけです：
 
 1. 右上の歯車アイコンから **設定 → 接続** を開く
-2. 明示的プロトコル（`OpenAI Chat`、`OpenAI Responses`、`Anthropic Messages`、`Gemini`、`Azure OpenAI`）を選び、**サービスルート URL**・**API キー**（VS Code `SecretStorage` 経由で OS キーチェーンにのみ保存）・**モデル** を入力
+2. **48 種のビルトインプロバイダテンプレート**（`OpenAI`、`Anthropic`、`Gemini`、`OpenCode Go`、`OpenRouter`、`DeepSeek`、`Ollama`、または中継 JSON 貼り付け自動入力）と明示的プロトコル（`OpenAI Chat`、`OpenAI Responses`、`Anthropic Messages`、`Gemini`、`Azure OpenAI`）を選び、**API キー**（VS Code `SecretStorage` 経由で OS キーチェーンにのみ保存）・**モデル** を入力
 3. ローカルのプロキシ環境変数（`HTTP_PROXY` / `HTTPS_PROXY`）で `502` やタイムアウトが起きる場合は、**ネットワークプロキシ**を **システムプロキシを無視（直接接続）** に切り替えて **接続テスト**
 
 Trainer がライブモデル一覧を取得し、ストリーミング・ツール呼び出し・推論能力を実測して、エラーも誤魔化さず通知します（`invalid_key_or_permission`、`network`、空ストリーム拒否）。
@@ -121,7 +127,7 @@ Trainer がライブモデル一覧を取得し、ストリーミング・ツー
 
 <p align="center"><img src="assets/feat-verify.png" alt="検証ゲート" width="720" /></p>
 
-- **独立したローカルサンドボックス**（`server/app/evaluator/service.py` — `EvaluatorService`）：一時ディレクトリへ対象ファイルをコピーして検査を実行し、リポジトリに `.pytest_cache` を残さず `acceptance_criteria` と `expected_symbols` を項目別に採点
+- **7 言語対応の読み取り専用 `CodeToolchainPlanner`**（`server/app/evaluator/verifiers.py`, `service.py`）：**Python・TypeScript・JavaScript・Go・Rust・C・C++** の実検証を実行し、すべてのコンパイラ／ビルドキャッシュを `<LibraryRoot>` 内へ強制配置して `<ProjectRoot>` をバイト単位で無汚染に保ちながら、`acceptance_criteria` と `expected_symbols` を項目別に採点
 - **多教科 fail-closed 決定論的検証フック**（`server/app/evaluator/verifiers.py`, `hooks.py`）：`combine_verdict()` は決定論的フックに `SKIPPED` や `PENDING` が 1 つでも含まれる場合（明示的な人手採択がない限り）`PENDING` を維持し、不完全な検証を通過させません。コード以外にも数式導出（`FormulaStructureHook`）、論文・精読の引用参照（`CitationReferenceHook`）、文字数・語数範囲、禁止表現、段落構成、括弧・引用符の対応を検証
 - **単調増加アシスト記録**（`server/app/training/attempt_store.py`）：進行中の試行を再利用する際に `assistance_level` を単調マージ（`independent` → `hint` → `guided` → `demonstrated`）し、ヒントや手本付きの通過が静かに「独力習得」へ戻るのを防止
 - **VS Code Testing API 証明**（`extension/src/testing/`）：実際のテスト成否を `/training/verification/attest` へ報告 — 中断や不明結果を合格と偽装しません
@@ -233,12 +239,13 @@ Trainer の状態フロー型直観指導メソッドは、AI 技術系クリエ
 | 観点 | Vibe ツール | チャット IDE | 暗記カードアプリ | **Trainer** |
 |---|---|---|---|---|
 | リポジトリのファイルを変更する | ✅ | ✅ | ❌ | ❌（`<ProjectRoot>` 厳格読み取り専用） |
-| 実コードに対する検証 | ❌ | ❌ | ❌ | ✅ ローカルサンドボックス + Testing + Remote-SSH |
-| セッションをまたぐ記憶 | ⚠️ コンテキスト依存 | ⚠️ 要約 | ✅ | ✅ `<LibraryRoot>` 配下の SQLite + Qdrant |
+| 実コードに対する検証 | ❌ | ❌ | ❌ | ✅ 7 言語サンドボックス + Testing + Remote-SSH |
+| セッションをまたぐ記憶 | ⚠️ コンテキスト依存 | ⚠️ 要約 | ✅ | ✅ `<LibraryRoot>` 配下の SQLite FTS5 + Qdrant + `SOUL.md` |
 | Git リポジトリを汚さない | ⚠️ ファイル混入 | ⚠️ | n/a | ✅ 単一 `<LibraryRoot>`、リポ書き込みゼロ |
 | FSRS 間隔反復 | ❌ | ❌ | ✅ | ✅ 実装集中時の自動抑止付き |
-| 権限レベル制御 | ❌ | ⚠️ 基本 Trust | ❌ | ✅ 6 段階 + リモート書込ハードロック |
-| 公開テストスイート | クローズド | クローズド | クローズド | ✅ **4,268 単体/統合 + 130 E2E** |
+| ブラウザ Side Panel & キャプチャ | ❌ | ❌ | ⚠️ クリッパー | ✅ ワンクリックデスクトップ `.zip` + Side Panel + Cookie 同期 |
+| 権限レベル & OS サンドボックス | ❌ | ⚠️ 基本 Trust | ❌ | ✅ 6 段階 + `sandbox-exec`/`bwrap` + リモート書込ロック |
+| 公開テストスイート | クローズド | クローズド | クローズド | ✅ **5,044 ケース**（`3,039` pytest + `1,870` ホスト + `135` E2E） |
 | 多言語対応 | ⚠️ | ⚠️ | ⚠️ | ✅ **8 言語**（CI 完全性ゲート保証） |
 
 > 他のツールは「コードを書く速度」を上げます；**Trainer は「書いたものを自分の力にする」ツールです。**
@@ -275,9 +282,10 @@ Trainer の状態フロー型直観指導メソッドは、AI 技術系クリエ
 
 <p align="center"><img src="assets/feat-library.png" alt="統合ライブラリ" width="720" /></p>
 
-### ブラウザ拡張キャプチャ & Side Panel（`browser-extension/`）
-- Chromium MV3 拡張機能が**ペアリングコード不要**でローカル sidecar（`127.0.0.1`）を自動検出
-- Web ページ・arXiv PDF・GitHub リポジトリ（`docs/` 含む選択可）・選択テキストを `<LibraryRoot>/Trainer Library/` や入力欄下書きへ即投入（オフライン FIFO キュー＋8 言語 Side Panel チャット完備、ライブ思考ストリーム・実トークン使用量・記憶更新通知・セッション名変更／削除にも対応）
+### ブラウザ拡張キャプチャ・ワンクリック `.zip` & Side Panel（`browser-extension/`）
+- **ワンクリック自動化デスクトップ `.zip`**：VS Code 設定から 1 クリックで再起動耐性ハンドシェイク入りの `~/Desktop/trainer-browser-capture.zip` を生成・Finder/Explorer でハイライトし、`chrome://extensions` / `edge://extensions` を自動起動してドラッグ＆ドロップだけで自動ペアリング完了
+- **Web / PDF / GitHub キャプチャ + Side Panel**：Web ページ・arXiv PDF・GitHub リポジトリ・選択テキストを `<LibraryRoot>/Trainer Library/` や入力欄下書きへ即投入（オフライン FIFO キュー＋8 言語フル機能 Side Panel 完備）
+- **サイト直接ログイン & ワンクリック Cookie 同期**：ログイン必須の論文・講座ページもファイル書き出し不要 — VS Code から **サイトで直接ログイン（推奨）** するか、ログイン済みタブで拡張ポップアップのトップ画面にある **このサイトのログイン Cookie を取り込む** を 1 クリック（`~/.trainer/runtime/` へ `0o600` で安全保存）
 
 <p align="center">
   <img src="assets/screenshots/ja-JP/browser-capture.png" alt="Trainer Capture ブラウザ拡張ポップアップ" width="320" />
@@ -320,17 +328,17 @@ Trainer の状態フロー型直観指導メソッドは、AI 技術系クリエ
 
 ### ディレクトリ構成（実測値）
 
-| ディレクトリ | 内容 | 実測規模 |
+| ディレクトリ | 内容 | 実測規模（`v1.6.6`） |
 |---|---|---|
-| `extension/src/` | VS Code ホスト：コマンド、SecretStorage、WorkspaceGateway、Sidecar 管理 | `89` TS ファイル（`52,728` 行） |
-| `extension/webview/src/` | React ワークベンチ：2 入口、ドロワー、単一入力欄、Thinking & ツールタイムライン、Shiki/KaTeX/Mermaid、8 言語 | `227` TS/TSX/CSS ファイル（`121,231` 行） |
-| `extension/tests/` | `node:test` スイート：ホスト、共有ガバナンス、i18n、ブラウザ拡張、セキュリティ | `170` テストファイル · **`1,526` テスト** |
-| `server/app/` | FastAPI sidecar：統一 `_execute_turn_events` + Pi ハーネス、`IdentityService`（`SOUL.md`）、`PersonalMemoryService`（FTS5/`EventLedger`）、FSRS、多教科検証器、権限 | `244` Python ファイル（`169,165` 行） |
-| `server/tests/` | `pytest` バックエンドテスト（API、Pi ハーネス、アイデンティティ／記憶、教育カーネル、プロバイダ、権限） | `109` テストファイル（`117` `.py`）· **`2,742` テスト** |
-| `shared/src/` | Host・Webview・テストで共有する決定論的ガバナンス純粋関数モジュール | `50` TS ファイル（`23,281` 行） |
-| `remote-extension/src/` | Remote-SSH Companion (`extensionKind: ["workspace"]`) | `2` TS ファイル（`1,080` 行） |
-| `browser-extension/` | Chromium MV3 ポップアップ、オフラインキュー、コンテキストメニュー、Side Panel | `6` ソースファイル（`5,305` 行） |
-| `extension/bundled/` | PyInstaller 凍結 sidecar & `trainer-workspace-companion.vsix` | 約 `270 MB` |
+| `extension/src/` | VS Code ホスト：コマンド、SecretStorage、WorkspaceGateway、Sidecar 管理、デスクトップ `.zip` パッケージャ | `99` TS ファイル（`59,845` 行） |
+| `extension/webview/src/` | React ワークベンチ：2 入口、ドロワー、単一入力欄、Thinking & ツールタイムライン、Shiki/KaTeX/Mermaid、8 言語 | `247` TS/TSX/CSS ファイル（`128,728` 行） |
+| `extension/tests/` | `node:test` スイート：ホスト、共有ガバナンス、i18n、ブラウザ拡張 `.zip`、セキュリティ | `211` テストファイル · **`1,870` テスト** |
+| `server/app/` | FastAPI sidecar：統一 `_execute_turn_events` + Pi ハーネス、`IdentityService`（`SOUL.md`）、`PersonalMemoryService`（5 種/FTS5）、FSRS、7 言語検証器、OS サンドボックス | `260` Python ファイル（`178,627` 行） |
+| `server/tests/` | `pytest` バックエンドテスト（API、Pi ハーネス、アイデンティティ／記憶、教育カーネル、プロバイダ、権限） | `147` テストファイル（`155` `.py`）· **`3,039` テスト** |
+| `shared/src/` | Host・Webview・テストで共有する決定論的ガバナンス＆48 プロバイダカタログ | `52` TS ファイル（`23,248` 行） |
+| `remote-extension/src/` | Remote-SSH Companion (`extensionKind: ["workspace"]`) | `2` TS ファイル（`1,450` 行） |
+| `browser-extension/` | Chromium MV3 ポップアップ、オフラインキュー、ワンクリック Cookie 同期、コンテキストメニュー、Side Panel | `8` ソースファイル（`7,536` 行） |
+| `extension/bundled/` | PyInstaller 凍結 sidecar & `trainer-workspace-companion.vsix` | VSIX パッケージ約 `93 MB`（`darwin-arm64`） |
 
 ### 統一スナップショット契約（`WorkbenchSnapshot`）
 
@@ -351,18 +359,18 @@ Trainer の状態フロー型直観指導メソッドは、AI 技術系クリエ
 
 ## 品質ゲート
 
-> 以下の数値はすべて `main` ブランチ（`v1.6.4`）で直接計測した実績です：
+> 以下の数値はすべて `main` ブランチ（`v1.6.6`）で直接計測した実績です：
 
 | ゲート | 対象と検証結果 | コマンド |
 |---|---|---|
-| **サーバーテスト (`pytest`)** | **109 テストファイル · 2,742 テスト**（`2,742` 合格、`0` 失敗；`28` サブテスト合格） | `npm run test:server` |
-| **拡張機能テスト (`node:test`)** | **170 テストファイル · 1,526 テスト**（`1,526` 合格、`0` 失敗） | `npm run test:extension` |
-| **静的解析 & 型検証** | `ruff check` (`0`) · `pyright` (`0`, `server/app` & `server/tests`) · CSS + `tsc` (`0`) | `npm run check && npm run verify:server-pyright` |
-| **UI ジオメトリ検査** | 単一入力欄主権、2 入口シェル、はみ出し検査（`340/420/460px` × 明暗 × 中英） | `npm run verify:ui-geometry` |
-| **i18n 完全性ゲート** | **174** `appUiCopy` + **194** `settingsText` + **280** `hostCommandCopy` × **8 言語**（欠損 0） | `npm run verify:i18n` |
-| **語彙・機密スキャン** | UI 文言 **49 ファイル**異常なし · リポジトリ **5,957 ファイル**平文キー 0 件 | `npm run verify:copy-vocabulary && npm run verify:credentials` |
-| **Playwright E2E & Remote-SSH** | **12** Playwright spec（`130` ケース；`e2e/trainer-model-picker.spec.js` `6/6` ローカル検証済み）+ 実 sidecar 行列 + Ubuntu Remote-SSH L2 (`20/20`) | `npm run test:experience-matrix` · `npm run test:remote-ssh-e2e` |
-| **CI リリースビルド対象** | **3 デスクトップ基盤**：`win32-x64`、`darwin-arm64`、`linux-x64` | `.github/workflows/release.yml` |
+| **サーバーテスト (`pytest`)** | **147 テストファイル（`155` `.py`）· 3,039 テスト**（`0` 失敗） | `npm run test:server` |
+| **拡張機能テスト (`node:test`)** | **211 テストファイル · 1,870 テスト**（`1,870` 合格、`0` 失敗） | `npm run test:extension` |
+| **Playwright E2E スイート** | **14 Playwright spec · 135 E2E ケース**（`135` 合格） | `npm run test:e2e` |
+| **静的解析 & 型検証** | `ruff check` (`0`) · `pyright` (`0`, `server/app` & `server/tests`、`type: ignore` ゼロ) · CSS + `tsc` (`0`) | `npm run check && npm run verify:server-pyright` |
+| **i18n 完全性ゲート** | **181** `appUiCopy` + **196** `settingsText` + **306** `hostCommandCopy` + **675** ホストブロック × **8 言語**（欠損 0） | `npm run verify:i18n` |
+| **語彙・機密スキャン** | ソース **363 ファイル**異常なし · リポジトリ **6,089 ファイル**平文キー 0 件 | `npm run verify:copy-vocabulary && npm run verify:credentials` |
+| **ブラウザ拡張整合性** | ソース＋ステージ済みバンドル検証（`5` スクリプト、`9` アセット、`8` 言語、整合性 OK） | `npm run verify:browser-extension:artifacts` |
+| **CI リリースビルド対象** | **3 デスクトップ基盤**：`darwin-arm64`、`linux-x64`、`win32-x64` | `.github/workflows/release.yml` |
 
 *（注：最終的な人手による教育品質受領確認 `T-0028` は [`docs/TRIAL-1.5.0-RC.md`](docs/TRIAL-1.5.0-RC.md) にて手動ゲートとして管理しています。）*
 
@@ -403,7 +411,7 @@ UI、設定画面、ホスト通知、ブラウザ拡張機能、README が **8 
   author = {AI-yyf and contributors},
   year   = {2026},
   url    = {https://github.com/AI-yyf/trainer},
-  note   = {v1.6.5}
+  note   = {v1.6.6}
 }
 ```
 
@@ -413,6 +421,6 @@ UI、設定画面、ホスト通知、ブラウザ拡張機能、README が **8 
 
 **// AIを鍛える · AIとともに成長する**
 
-`v1.6.5` · コーヒーと FSRS、RethinkFun State-Flow 教育カーネル、自動テスト、そしてリポジトリを書き換えずに自由に教えるコーチで作られています。
+`v1.6.6` · コーヒーと FSRS、RethinkFun State-Flow 教育カーネル、自動テスト、そしてリポジトリを書き換えずに自由に教えるコーチで作られています。
 
 </div>

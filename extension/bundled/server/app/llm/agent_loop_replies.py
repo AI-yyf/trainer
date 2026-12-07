@@ -63,6 +63,62 @@ def unstreamed_suffix(assistant_text: str, streamed_text: str) -> str:
     return ""
 
 
+TRUNCATION_CONTINUATION_PROMPT = (
+    "<system-reminder>\n"
+    "Your previous response was cut off before completion. Continue seamlessly from "
+    "the exact cutoff point: do not repeat already-written text or restart from the "
+    "beginning, close any open Markdown/LaTeX/code blocks cleanly, and finish the answer.\n"
+    "</system-reminder>"
+)
+
+
+def _has_cjk(text: str) -> bool:
+    return any("\u3400" <= ch <= "\u9fff" for ch in text)
+
+
+def dedup_continuation_overlap(
+    existing: str,
+    continuation: str,
+    *,
+    max_window: int = 160,
+) -> str:
+    """Trim accidental suffix/prefix repetition when resuming a cut-off reply."""
+    if not existing or not continuation:
+        return continuation
+
+    window = min(len(existing), len(continuation), max_window)
+    for k in range(window, 1, -1):
+        candidate = continuation[:k]
+        if existing.endswith(candidate):
+            if k >= 4 or _has_cjk(candidate):
+                return continuation[k:]
+
+    # Also catch continuations that start with a stray newline/space before
+    # repeating the tail of the cut-off sentence.
+    stripped = continuation.lstrip(" \t\r\n")
+    if stripped and len(stripped) < len(continuation):
+        swindow = min(len(existing), len(stripped), max_window)
+        for k in range(swindow, 1, -1):
+            candidate = stripped[:k]
+            if existing.endswith(candidate):
+                if k >= 6 or (k >= 2 and _has_cjk(candidate)):
+                    return stripped[k:]
+
+    if existing.endswith(" ") and continuation.startswith(" "):
+        return continuation[1:]
+    return continuation
+
+
+def stitch_continuation(existing: str, continuation: str) -> tuple[str, str]:
+    """Join a seamless continuation onto ``existing``, returning ``(combined, delta)``."""
+    if not existing:
+        return continuation, continuation
+    if not continuation:
+        return existing, ""
+    delta = dedup_continuation_overlap(existing, continuation)
+    return f"{existing}{delta}", delta
+
+
 def suffix_text_events(missing_text: str, *, direct: bool, safe: bool) -> list[dict[str, Any]]:
     """That tail as stream events, under the contract of the stream it ends."""
 

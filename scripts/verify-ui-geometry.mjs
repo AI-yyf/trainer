@@ -304,8 +304,10 @@ async function main() {
       // Wait for the app to mount before reading the nav: the training route
       // renders the heaviest tree, so an early read races the first paint.
       await page.locator('#root[data-trainer-app-ready="true"]').waitFor();
-      const tabs = await page.locator('.app-shell-nav button').allTextContents();
-      check(tabs.join('|') === '对话|资料', `navigation: ${view}/${scenario} has two stable destinations`);
+      const navLabels = await page
+        .locator('[data-testid="trainer-view-nav-coach"], [data-testid="trainer-view-nav-resources"]')
+        .evaluateAll((els) => els.map((el) => (el.getAttribute('aria-label') || el.textContent || '').trim()));
+      check(navLabels.join('|') === '对话|资料', `navigation: ${view}/${scenario} has two stable destinations`);
       // A legacy learning route is Chat with the modal learning drawer open:
       // the composer stays mounted underneath the sheet, so it keeps its draft
       // and its focus. Chat and Resources keep the docked composer; Settings

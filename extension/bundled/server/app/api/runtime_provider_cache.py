@@ -354,7 +354,10 @@ def remember_provider_capability_test(
 
 
 def mark_provider_live_turn_succeeded(
-    runtime: Any, provider_service: ProviderService
+    runtime: Any,
+    provider_service: ProviderService,
+    *,
+    tools_verified: bool = False,
 ) -> None:
     """Promote capability cache after a real turn succeeds so stale failed tests cannot linger."""
     config = getattr(provider_service, "_config", None)
@@ -366,6 +369,8 @@ def mark_provider_live_turn_succeeded(
     states: dict[str, str] = dict(existing) if isinstance(existing, dict) else {}
     states["connection"] = "verified"
     states["streaming"] = "verified"
+    if tools_verified:
+        states["tools"] = "verified"
     states["verified_at"] = datetime.now(UTC).isoformat()
     runtime.provider_capability_cache[key] = states
     try:

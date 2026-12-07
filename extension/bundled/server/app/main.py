@@ -292,7 +292,7 @@ def create_app(settings_override: Settings | AppSettings | None = None) -> FastA
                     )
             set_active_cookie_vault_dir(None)
 
-    app = FastAPI(title="Trainer Sidecar", version="1.6.5", lifespan=lifespan)
+    app = FastAPI(title="Trainer Sidecar", version="1.6.6", lifespan=lifespan)
 
     # TR-077 (per-instance auth token): the extension generates a random token
     # per sidecar launch and passes it via TRAINER_SIDECAR_TOKEN; every request

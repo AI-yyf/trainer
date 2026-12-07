@@ -1796,8 +1796,15 @@ class TrainerRuntime:
     ) -> None:
         _provider_cache.remember_provider_capability_test(self, provider_config, api_key, result)
 
-    def mark_provider_live_turn_succeeded(self, provider_service: ProviderService) -> None:
-        _provider_cache.mark_provider_live_turn_succeeded(self, provider_service)
+    def mark_provider_live_turn_succeeded(
+        self,
+        provider_service: ProviderService,
+        *,
+        tools_verified: bool = False,
+    ) -> None:
+        _provider_cache.mark_provider_live_turn_succeeded(
+            self, provider_service, tools_verified=tools_verified
+        )
 
     def adopt_request_provider_evidence(
         self, request: Any, provider_service: ProviderService

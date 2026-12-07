@@ -52,6 +52,18 @@ select {
   font: inherit;
 }
 
+/* Suppress heavy default browser / VS Code focus rings on clicked controls
+   while keeping a transparent outline that Windows High Contrast recolours. */
+.trainer-shell button:focus,
+.trainer-shell input:focus,
+.trainer-shell textarea:focus,
+.trainer-shell select:focus,
+.trainer-shell summary:focus,
+.trainer-shell a:focus,
+.trainer-shell [tabindex]:focus {
+  outline: 1px solid transparent;
+}
+
 .trainer-shell h1,
 .trainer-shell h2,
 .trainer-shell h3,

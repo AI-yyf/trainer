@@ -118,48 +118,14 @@
 }
 
 /* ============================================================
-   Signature "Ink-Light" Thinking Block & Origami Fold
+   Serene Borderless Thinking Disclosure & Origami Fold
    ============================================================ */
 @keyframes coach-thinking-sweep {
   0% {
-    background-position: 120% 0;
+    background-position: 100% 50%;
   }
   100% {
-    background-position: -120% 0;
-  }
-}
-
-@keyframes coach-thinking-pulse {
-  0%,
-  100% {
-    transform: scale(0.86);
-    opacity: 0.68;
-  }
-  50% {
-    transform: scale(1.06);
-    opacity: 1;
-  }
-}
-
-@keyframes coach-thinking-halo {
-  0% {
-    transform: scale(0.8);
-    opacity: 0.55;
-  }
-  75%,
-  100% {
-    transform: scale(2.1);
-    opacity: 0;
-  }
-}
-
-@keyframes coach-thinking-hairline {
-  0%,
-  100% {
-    border-inline-start-color: color-mix(in srgb, var(--line) 78%, transparent);
-  }
-  50% {
-    border-inline-start-color: color-mix(in srgb, var(--fg-0) 40%, var(--line));
+    background-position: 0% 50%;
   }
 }
 
@@ -169,14 +135,11 @@
   flex-shrink: 0;
   width: 100%;
   min-width: 0;
-  margin: 0 0 2px;
-  border-radius: 8px;
-  transition: background-color 180ms var(--ease-out);
-}
-
-.coach-thinking-block.is-thinking {
-  padding: 2px 6px 4px;
-  background: color-mix(in srgb, var(--bg-2) 44%, transparent);
+  padding: 0;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
 }
 
 .coach-thinking-block__toggle {
@@ -184,7 +147,7 @@
   display: inline-flex;
   align-items: center;
   align-self: flex-start;
-  gap: 6px;
+  gap: 5px;
   max-width: 100%;
   min-height: 24px;
   padding: 2px 6px 2px 0;
@@ -194,60 +157,27 @@
   color: var(--fg-muted);
   font: inherit;
   font-size: var(--trainer-font-2xs);
-  line-height: 1.35;
+  line-height: 1.4;
   text-align: start;
   cursor: pointer;
   user-select: none;
   transition:
     color var(--motion-fast) var(--ease-out),
-    transform 110ms var(--ease-trainer-spring, cubic-bezier(0.22, 1, 0.36, 1));
+    background-color var(--motion-fast) var(--ease-out);
 }
 
 .coach-thinking-block__toggle:hover,
 .coach-thinking-block__toggle:focus-visible {
   color: var(--fg-1);
+  background: color-mix(in srgb, var(--fg-0) 4%, transparent);
 }
 
 .coach-thinking-block__toggle:focus-visible {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: 2px;
-}
-
-.coach-thinking-block__toggle:active {
-  transform: scale(0.98);
-}
-
-.coach-thinking-block__indicator {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 14px;
-  height: 14px;
-  flex: none;
-  color: var(--fg-muted);
-}
-
-.coach-thinking-block__pulse {
-  position: relative;
-  display: block;
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: color-mix(in srgb, var(--fg-0) 74%, var(--fg-muted));
-  animation: coach-thinking-pulse var(--motion-breathe, 2200ms) ease-in-out infinite;
-}
-
-.coach-thinking-block__pulse::after {
-  content: "";
-  position: absolute;
-  inset: -3px;
-  border-radius: 50%;
-  border: 1px solid color-mix(in srgb, var(--fg-0) 36%, transparent);
-  animation: coach-thinking-halo var(--motion-breathe, 2200ms) ease-out infinite;
+  outline: 1px solid transparent;
 }
 
 .coach-thinking-block__label {
+  display: inline;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -255,33 +185,33 @@
   font-weight: 450;
 }
 
-/* Calibrated Ink-Light sheen: legible in both Dark and Light themes. */
+/* Serene liquid-light text sweep: smooth across label + elapsed clock in Dark & Light themes. */
 .coach-thinking-block__label--sweeping {
   background: linear-gradient(
-    105deg,
-    color-mix(in srgb, var(--fg-muted) 88%, transparent) 0%,
-    color-mix(in srgb, var(--fg-muted) 88%, transparent) 38%,
+    90deg,
+    color-mix(in srgb, var(--fg-muted) 68%, transparent) 0%,
+    color-mix(in srgb, var(--fg-muted) 68%, transparent) 38%,
     var(--fg-0) 50%,
-    color-mix(in srgb, var(--fg-muted) 88%, transparent) 62%,
-    color-mix(in srgb, var(--fg-muted) 88%, transparent) 100%
+    color-mix(in srgb, var(--fg-muted) 68%, transparent) 62%,
+    color-mix(in srgb, var(--fg-muted) 68%, transparent) 100%
   );
-  background-size: 240% 100%;
+  background-size: 300% 100%;
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
-  animation: coach-thinking-sweep var(--motion-breathe, 2200ms) linear infinite;
+  animation: coach-thinking-sweep 2.2s linear infinite;
 }
 
 .coach-thinking-block__clock {
-  flex: none;
-  font-size: var(--trainer-font-3xs);
-  color: color-mix(in srgb, var(--fg-muted) 82%, transparent);
+  font-size: inherit;
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
 }
 
 .coach-thinking-block__chevron {
   flex: none;
-  color: color-mix(in srgb, var(--fg-muted) 78%, transparent);
-  transition: transform 220ms var(--ease-trainer-settle, cubic-bezier(0.16, 1, 0.3, 1));
+  color: color-mix(in srgb, var(--fg-muted) 74%, transparent);
+  transition: transform 200ms var(--ease-trainer-settle, cubic-bezier(0.16, 1, 0.3, 1));
 }
 
 .coach-thinking-block.is-open .coach-thinking-block__chevron {
@@ -293,24 +223,20 @@
   display: grid;
   grid-template-rows: 0fr;
   opacity: 0;
-  transform: translateY(-4px);
   visibility: hidden;
   transition:
-    grid-template-rows 240ms var(--ease-trainer-settle, cubic-bezier(0.16, 1, 0.3, 1)),
-    opacity 190ms var(--ease-trainer-exit, cubic-bezier(0.4, 0, 1, 1)),
-    transform 220ms var(--ease-trainer-settle, cubic-bezier(0.16, 1, 0.3, 1)),
-    visibility 0s linear 240ms;
+    grid-template-rows 220ms var(--ease-trainer-settle, cubic-bezier(0.16, 1, 0.3, 1)),
+    opacity 180ms var(--ease-trainer-exit, cubic-bezier(0.4, 0, 1, 1)),
+    visibility 0s linear 220ms;
 }
 
 .coach-thinking-block.is-open .coach-thinking-block__collapse {
   grid-template-rows: 1fr;
   opacity: 1;
-  transform: translateY(0);
   visibility: visible;
   transition:
-    grid-template-rows 240ms var(--ease-trainer-settle, cubic-bezier(0.16, 1, 0.3, 1)),
-    opacity 220ms var(--ease-trainer-settle, cubic-bezier(0.16, 1, 0.3, 1)),
-    transform 240ms var(--ease-trainer-settle, cubic-bezier(0.16, 1, 0.3, 1)),
+    grid-template-rows 220ms var(--ease-trainer-settle, cubic-bezier(0.16, 1, 0.3, 1)),
+    opacity 200ms var(--ease-trainer-settle, cubic-bezier(0.16, 1, 0.3, 1)),
     visibility 0s;
 }
 
@@ -323,15 +249,11 @@
   max-height: 220px;
   overflow-y: auto;
   overscroll-behavior: contain;
-  margin: 2px 0 4px 6px;
-  padding: 4px 6px 6px 11px;
-  border-inline-start: 1.5px solid color-mix(in srgb, var(--line) 82%, transparent);
+  margin: 2px 0 4px;
+  padding: 2px 4px 4px 10px;
+  border: 0;
   scrollbar-width: thin;
-  scrollbar-color: color-mix(in srgb, var(--line) 60%, transparent) transparent;
-}
-
-.coach-thinking-block.is-thinking .coach-thinking-block__viewport {
-  animation: coach-thinking-hairline var(--motion-breathe, 2200ms) ease-in-out infinite;
+  scrollbar-color: color-mix(in srgb, var(--line) 50%, transparent) transparent;
 }
 
 .coach-thinking-block__viewport.has-fade-mask {
@@ -341,7 +263,7 @@
 
 .coach-thinking-block__content {
   font-size: 12px;
-  line-height: 1.58;
+  line-height: 1.6;
   color: var(--fg-muted);
   white-space: pre-wrap;
   word-break: break-word;
@@ -462,7 +384,7 @@
 
 .coach-memory-pill__action:focus-visible,
 .coach-memory-pill__dismiss:focus-visible {
-  outline: 1.5px solid var(--focus-ring);
+  outline: 1px solid transparent;
   outline-offset: 1px;
 }
 
@@ -485,8 +407,9 @@
   .coach-artifact-card:hover,
   .coach-thinking-block,
   .coach-thinking-block__toggle,
+  .coach-thinking-block__ring,
+  .coach-thinking-block__ring-arc,
   .coach-thinking-block__pulse,
-  .coach-thinking-block__pulse::after,
   .coach-thinking-block__chevron,
   .coach-thinking-block__collapse,
   .coach-thinking-block.is-thinking .coach-thinking-block__viewport,
@@ -506,7 +429,11 @@
     animation: none;
   }
 
-  .coach-thinking-block__pulse::after,
+  .coach-thinking-block__pulse {
+    transform: rotate(45deg);
+    opacity: 0.9;
+  }
+
   .coach-memory-pill::after {
     opacity: 0;
   }

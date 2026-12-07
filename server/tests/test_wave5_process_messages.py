@@ -432,3 +432,401 @@ async def test_project_read_directory_fallback_and_readonly_action_aliases(tmp_p
         )
         assert denied["ok"] is False
         assert denied["error"] == "invalid_action"
+
+
+def test_multistep_turn_emits_process_note_tool_duration_and_reasoning_segments(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    project_root = tmp_path / "project_timeline"
+    project_root.mkdir()
+    (project_root / "app.py").write_text(
+        "def greet(name: str) -> str:\n    return f'hi {name}'\n",
+        encoding="utf-8",
+    )
+
+    step1_thought = "STEP-0-THOUGHT: Inspect app.py before explaining greet."
+    step1_note = "I will check app.py first to verify how greet formats its return value."
+    step2_thought = "STEP-1-THOUGHT: Summarize the observed return expression."
+    visible_reply = "`greet(name)` returns `f'hi {name}'`."
+
+    read_tool_delta = SimpleNamespace(
+        index=0,
+        id="call_read_timeline_1",
+        function=SimpleNamespace(
+            name="project_read",
+            arguments=json.dumps({"action": "read", "path": "app.py"}),
+        ),
+    )
+    fake_client = _ScriptedOpenAIClient(
+        stream_turns=[
+            [
+                _make_stream_chunk(reasoning_content=step1_thought),
+                _make_stream_chunk(content=step1_note),
+                _make_stream_chunk(tool_calls=[read_tool_delta]),
+                _make_stream_chunk(
+                    finish_reason="tool_calls",
+                    usage={"prompt_tokens": 500, "completion_tokens": 35, "total_tokens": 535},
+                ),
+            ],
+            [
+                _make_stream_chunk(reasoning_content=step2_thought),
+                _make_stream_chunk(content=visible_reply),
+                _make_stream_chunk(
+                    finish_reason="stop",
+                    usage={"prompt_tokens": 680, "completion_tokens": 22, "total_tokens": 702},
+                ),
+            ],
+        ]
+    )
+    monkeypatch.setattr(ProviderService, "_get_client", lambda self: fake_client)
+
+    client, workspace_id = _build_client(tmp_path / "data_timeline", project_root)
+    with client:
+        start_res = client.post(
+            "/session/start",
+            json={
+                "workspace_id": workspace_id,
+                "workspace_name": "wave5-timeline-ws",
+                "workspace_path": str(project_root),
+            },
+        )
+        assert start_res.status_code == 200, start_res.text
+        session_id = str(start_res.json()["session_id"])
+
+        with client.stream(
+            "POST",
+            "/session/message/stream",
+            json={
+                "session_id": session_id,
+                "workspace_id": workspace_id,
+                "message": "Read app.py and explain greet.",
+                "response_language": "en-US",
+                "use_agent_loop": True,
+            },
+        ) as response:
+            assert response.status_code == 200, response.read().decode("utf-8", errors="replace")[:400]
+            raw = b"".join(response.iter_bytes()).decode("utf-8", errors="replace")
+
+        frames = _parse_sse_frames(raw)
+
+        # 1. Live SSE stream carries step-scoped process_note and timed tool_result.
+        note_frames = [
+            payload
+            for event, payload in frames
+            if event == "process_note" or payload.get("type") == "process_note"
+        ]
+        assert len(note_frames) == 1, note_frames
+        assert note_frames[0]["step"] == 0
+        assert note_frames[0]["text"] == step1_note
+
+        tool_result_frames = [
+            payload
+            for event, payload in frames
+            if event == "tool_result" or payload.get("type") == "tool_result"
+        ]
+        assert tool_result_frames, frames
+        assert isinstance(tool_result_frames[0].get("duration_ms"), int)
+        assert tool_result_frames[0]["duration_ms"] >= 0
+
+        # 2. Persisted parts preserve combined reasoning + per-step segments, process_note, and duration_ms.
+        complete_frames = [
+            payload for event, payload in frames if event == "complete" or "response" in payload
+        ]
+        assert complete_frames, frames
+        reply = complete_frames[-1]["response"]["reply"]
+        assert visible_reply in str(reply.get("content") or "")
+
+        parts = reply.get("metadata", {}).get("parts", [])
+        reasoning_parts = [p for p in parts if isinstance(p, dict) and p.get("type") == "reasoning"]
+        assert reasoning_parts, parts
+        segments = reasoning_parts[0].get("segments")
+        assert isinstance(segments, list) and len(segments) == 2, reasoning_parts[0]
+        assert segments[0]["step"] == 0 and step1_thought in str(segments[0]["text"])
+        assert segments[1]["step"] == 1 and step2_thought in str(segments[1]["text"])
+
+        note_parts = [p for p in parts if isinstance(p, dict) and p.get("type") == "process_note"]
+        assert len(note_parts) == 1, parts
+        assert note_parts[0]["step"] == 0 and note_parts[0]["text"] == step1_note
+
+        result_parts = [p for p in parts if isinstance(p, dict) and p.get("type") == "tool_result"]
+        assert result_parts and isinstance(result_parts[0].get("duration_ms"), int), result_parts
+
+        # 3. Reloaded /snapshot?fields=full preserves the chronological parts identically.
+        snap_res = client.get(
+            f"/snapshot?fields=full&workspace_id={workspace_id}&session_id={session_id}"
+        )
+        assert snap_res.status_code == 200, snap_res.text
+        messages = snap_res.json().get("snapshot", {}).get("messages", [])
+        assistant_msgs = [m for m in messages if isinstance(m, dict) and m.get("role") == "assistant"]
+        assert assistant_msgs
+        snap_parts = assistant_msgs[-1].get("metadata", {}).get("parts", [])
+        snap_reasoning = [p for p in snap_parts if isinstance(p, dict) and p.get("type") == "reasoning"]
+        assert snap_reasoning and len(snap_reasoning[0].get("segments") or []) == 2
+        snap_notes = [p for p in snap_parts if isinstance(p, dict) and p.get("type") == "process_note"]
+        assert len(snap_notes) == 1 and snap_notes[0]["text"] == step1_note
+
+
+def test_plain_stream_emits_live_reasoning_delta_before_chunks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Plain non-agentic chat turns must stream reasoning_delta live before answer chunks."""
+    project_root = tmp_path / "plain_ws"
+    project_root.mkdir()
+    (project_root / "main.py").write_text("print('hi')\n", encoding="utf-8")
+
+    fake_client = _ScriptedOpenAIClient(
+        stream_turns=[
+            [
+                _make_stream_chunk(reasoning_content="User greeted me warmly. "),
+                _make_stream_chunk(content="<think>Keep reply concise and ready to help.</think>Hello! Ready to continue."),
+                _make_stream_chunk(
+                    finish_reason="stop",
+                    usage={"prompt_tokens": 120, "completion_tokens": 18, "total_tokens": 138},
+                ),
+            ]
+        ]
+    )
+    monkeypatch.setattr(ProviderService, "_get_client", lambda self: fake_client)
+
+    client, workspace_id = _build_client(tmp_path / "data_plain_reasoning", project_root)
+    with client:
+        start_res = client.post(
+            "/session/start",
+            json={
+                "workspace_id": workspace_id,
+                "workspace_name": "plain-reasoning-ws",
+                "workspace_path": str(project_root),
+            },
+        )
+        assert start_res.status_code == 200, start_res.text
+        session_id = str(start_res.json()["session_id"])
+
+        with client.stream(
+            "POST",
+            "/session/message/stream",
+            json={
+                "session_id": session_id,
+                "workspace_id": workspace_id,
+                "message": "Hello",
+                "response_language": "en-US",
+                "use_agent_loop": False,
+            },
+        ) as response:
+            assert response.status_code == 200, response.read().decode("utf-8", errors="replace")[:400]
+            raw = b"".join(response.iter_bytes()).decode("utf-8", errors="replace")
+
+        frames = _parse_sse_frames(raw)
+        reasoning_indices = [
+            idx
+            for idx, (ev, payload) in enumerate(frames)
+            if ev == "reasoning_delta" or payload.get("type") == "reasoning_delta"
+        ]
+        chunk_indices = [
+            idx for idx, (_ev, payload) in enumerate(frames) if isinstance(payload.get("chunk"), str) and payload["chunk"]
+        ]
+        status_phases = [
+            payload.get("phase")
+            for ev, payload in frames
+            if ev == "status" or payload.get("type") == "status"
+        ]
+        assert "preparing_context" in status_phases
+        assert "requesting_model" in status_phases
+        assert "model_reasoning" in status_phases
+        assert len(reasoning_indices) >= 2, frames
+        assert chunk_indices, frames
+        assert reasoning_indices[0] < chunk_indices[0], (reasoning_indices, chunk_indices)
+
+        streamed_reasoning = "".join(
+            str(frames[i][1].get("delta") or "") for i in reasoning_indices
+        )
+        assert "User greeted me warmly." in streamed_reasoning
+        assert "Keep reply concise" in streamed_reasoning
+        assert all(frames[i][1].get("step") == 0 for i in reasoning_indices)
+
+        complete_frames = [
+            payload for ev, payload in frames if ev == "complete" or "response" in payload
+        ]
+        assert complete_frames
+        reply = complete_frames[-1]["response"]["reply"]
+        assert "Hello! Ready to continue." in str(reply.get("content") or "")
+        parts = reply.get("metadata", {}).get("parts", [])
+        reasoning_parts = [p for p in parts if isinstance(p, dict) and p.get("type") == "reasoning"]
+        assert reasoning_parts, parts
+        assert "User greeted me warmly." in str(reasoning_parts[0].get("text") or "")
+        segments = reasoning_parts[0].get("segments")
+        assert isinstance(segments, list) and len(segments) == 1 and segments[0]["step"] == 0
+
+
+def test_plain_stream_native_binding_emits_live_reasoning_delta(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Plain turns on native Anthropic/Gemini/Responses bindings must forward live reasoning_delta."""
+    project_root = tmp_path / "native_plain_ws"
+    project_root.mkdir()
+    (project_root / "main.py").write_text("x = 1\n", encoding="utf-8")
+
+    async def _fake_call_stream(_messages: list[dict[str, Any]], _tools: Any):
+        yield {"type": "provider_activity", "phase": "model_reasoning"}
+        yield {"type": "reasoning_delta", "delta": "Checking native thought stream.", "duration_ms": 120}
+        yield {"type": "delta", "delta": "Native plain reply."}
+        yield {
+            "type": "final",
+            "content": "Native plain reply.",
+            "tool_calls": [],
+            "stop_reason": "stop",
+            "reasoning_text": "Checking native thought stream.",
+            "reasoning_duration_ms": 120,
+        }
+
+    fake_provider = SimpleNamespace(call_stream=_fake_call_stream, call=None)
+    monkeypatch.setattr(ProviderService, "_plain_completion_uses_agent_binding", lambda self: True)
+    monkeypatch.setattr(
+        ProviderService,
+        "build_agent_provider",
+        lambda self, **_kwargs: (fake_provider, None),
+    )
+
+    client, workspace_id = _build_client(tmp_path / "data_native_plain", project_root)
+    with client:
+        start_res = client.post(
+            "/session/start",
+            json={
+                "workspace_id": workspace_id,
+                "workspace_name": "native-plain-ws",
+                "workspace_path": str(project_root),
+            },
+        )
+        assert start_res.status_code == 200, start_res.text
+        session_id = str(start_res.json()["session_id"])
+
+        with client.stream(
+            "POST",
+            "/session/message/stream",
+            json={
+                "session_id": session_id,
+                "workspace_id": workspace_id,
+                "message": "Hello native",
+                "response_language": "en-US",
+                "use_agent_loop": False,
+            },
+        ) as response:
+            assert response.status_code == 200
+            raw = b"".join(response.iter_bytes()).decode("utf-8", errors="replace")
+
+        frames = _parse_sse_frames(raw)
+        reasoning_indices = [
+            idx
+            for idx, (ev, payload) in enumerate(frames)
+            if ev == "reasoning_delta" or payload.get("type") == "reasoning_delta"
+        ]
+        chunk_indices = [
+            idx for idx, (_ev, payload) in enumerate(frames) if isinstance(payload.get("chunk"), str) and payload["chunk"]
+        ]
+        assert reasoning_indices and chunk_indices
+        assert reasoning_indices[0] < chunk_indices[0]
+        assert "Checking native thought stream." in str(frames[reasoning_indices[0]][1].get("delta") or "")
+
+
+def test_agent_loop_nudges_unfulfilled_tool_promise_into_real_tool_execution(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """If a model announces '我先读取 app.py...' without issuing tool_calls, nudge once to execute it."""
+    from app.llm.prompts import build_static_coaching_prefix
+
+    plain_prefix = build_static_coaching_prefix(response_language="zh-CN", agent_loop_enabled=False)
+    agent_prefix = build_static_coaching_prefix(response_language="zh-CN", agent_loop_enabled=True)
+    assert "When calling tools" not in plain_prefix
+    assert "MUST emit the tool call in the same turn" in agent_prefix
+
+    project_root = tmp_path / "promise_ws"
+    project_root.mkdir()
+    (project_root / "app.py").write_text("def greet(name: str) -> str:\n    return f'hi {name}'\n", encoding="utf-8")
+
+    promise_text = "我先读取 `app.py`，只看 `greet` 函数的实现细节。"
+    grounded_reply = "`app.py` 里的 `greet(name)` 直接返回 `f'hi {name}'`。"
+    read_tool_delta = SimpleNamespace(
+        index=0,
+        id="call_promise_recovery_1",
+        function=SimpleNamespace(
+            name="project_read",
+            arguments=json.dumps({"action": "read", "path": "app.py"}),
+        ),
+    )
+    fake_client = _ScriptedOpenAIClient(
+        stream_turns=[
+            # Step 0: model announces reading app.py but forgets to emit tool_calls.
+            [
+                _make_stream_chunk(reasoning_content="Need to inspect app.py first."),
+                _make_stream_chunk(content=promise_text),
+                _make_stream_chunk(finish_reason="stop"),
+            ],
+            # Step 1 (after single-shot tool_promise_nudge): model actually invokes project_read.
+            [
+                _make_stream_chunk(tool_calls=[read_tool_delta]),
+                _make_stream_chunk(finish_reason="tool_calls"),
+            ],
+            # Step 2: grounded final answer after tool_result.
+            [
+                _make_stream_chunk(content=grounded_reply),
+                _make_stream_chunk(finish_reason="stop"),
+            ],
+        ]
+    )
+    monkeypatch.setattr(ProviderService, "_get_client", lambda self: fake_client)
+
+    client, workspace_id = _build_client(tmp_path / "data_promise_recovery", project_root)
+    with client:
+        start_res = client.post(
+            "/session/start",
+            json={
+                "workspace_id": workspace_id,
+                "workspace_name": "promise-recovery-ws",
+                "workspace_path": str(project_root),
+            },
+        )
+        assert start_res.status_code == 200, start_res.text
+        session_id = str(start_res.json()["session_id"])
+
+        with client.stream(
+            "POST",
+            "/session/message/stream",
+            json={
+                "session_id": session_id,
+                "workspace_id": workspace_id,
+                "message": "帮我看看 app.py 的实现",
+                "response_language": "zh-CN",
+                "use_agent_loop": True,
+            },
+        ) as response:
+            assert response.status_code == 200
+            raw = b"".join(response.iter_bytes()).decode("utf-8", errors="replace")
+
+        frames = _parse_sse_frames(raw)
+        note_frames = [
+            payload
+            for ev, payload in frames
+            if ev == "process_note" or payload.get("type") == "process_note"
+        ]
+        tool_call_frames = [
+            payload
+            for ev, payload in frames
+            if ev == "tool_call" or payload.get("type") == "tool_call"
+        ]
+        tool_result_frames = [
+            payload
+            for ev, payload in frames
+            if ev == "tool_result" or payload.get("type") == "tool_result"
+        ]
+        assert note_frames and note_frames[0]["text"] == promise_text
+        assert note_frames[0].get("promoted_from_text") is True
+        assert tool_call_frames and tool_call_frames[0]["name"] == "project_read"
+        assert tool_result_frames and tool_result_frames[0]["ok"] is True
+
+        complete_frames = [
+            payload for ev, payload in frames if ev == "complete" or "response" in payload
+        ]
+        assert complete_frames
+        final_content = str(complete_frames[-1]["response"]["reply"].get("content") or "")
+        assert grounded_reply in final_content
+        assert promise_text not in final_content

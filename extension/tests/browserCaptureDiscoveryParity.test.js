@@ -34,7 +34,7 @@ const AUTH_KEYS = {
 
 function loadVersionedWorker({
   storage = {},
-  manifestVersion = '1.6.5',
+  manifestVersion = '1.6.6',
   browserHome = null,
   respond = () => undefined,
 } = {}) {
@@ -229,10 +229,10 @@ test('rankAutoPairCandidates prefers live VS Code over standalone and version-ma
         hasSession: false,
         focusAt: 0,
         runtimeMode: 'vscode',
-        sidecarVersion: '1.6.5',
+        sidecarVersion: '1.6.6',
       },
     ],
-    { expectedVersion: '1.6.5' },
+    { expectedVersion: '1.6.6' },
   );
 
   assert.deepEqual(
@@ -242,17 +242,17 @@ test('rankAutoPairCandidates prefers live VS Code over standalone and version-ma
 });
 
 test('compareSidecarVersion and normalizeStatusPayload track version and runtime parity idempotently', () => {
-  assert.deepEqual(TrainerCapture.compareSidecarVersion('1.6.5', '1.6.5'), {
+  assert.deepEqual(TrainerCapture.compareSidecarVersion('1.6.6', '1.6.6'), {
     compatible: true,
     state: 'match',
-    sidecarVersion: '1.6.5',
-    expectedVersion: '1.6.5',
+    sidecarVersion: '1.6.6',
+    expectedVersion: '1.6.6',
   });
-  assert.equal(TrainerCapture.compareSidecarVersion('1.6.4', '1.6.5').state, 'outdated');
-  assert.equal(TrainerCapture.compareSidecarVersion('1.6.4', '1.6.5').compatible, false);
-  assert.equal(TrainerCapture.compareSidecarVersion('', '1.6.5').state, 'unversioned');
-  assert.equal(TrainerCapture.compareSidecarVersion('', '1.6.5').compatible, false);
-  assert.equal(TrainerCapture.compareSidecarVersion('1.7.0', '1.6.5').state, 'newer');
+  assert.equal(TrainerCapture.compareSidecarVersion('1.6.4', '1.6.6').state, 'outdated');
+  assert.equal(TrainerCapture.compareSidecarVersion('1.6.4', '1.6.6').compatible, false);
+  assert.equal(TrainerCapture.compareSidecarVersion('', '1.6.6').state, 'unversioned');
+  assert.equal(TrainerCapture.compareSidecarVersion('', '1.6.6').compatible, false);
+  assert.equal(TrainerCapture.compareSidecarVersion('1.7.0', '1.6.6').state, 'newer');
   assert.equal(TrainerCapture.compareSidecarVersion('', '').compatible, true);
 
   const normalized = TrainerCapture.normalizeStatusPayload({
@@ -260,7 +260,7 @@ test('compareSidecarVersion and normalizeStatusPayload track version and runtime
     workspace_name: 'Trainer',
     library_count: 4,
     download_target: 'Trainer Library',
-    sidecar_version: '1.6.5',
+    sidecar_version: '1.6.6',
     runtime_mode: 'vscode',
   });
   assert.deepEqual(normalized, {
@@ -268,7 +268,7 @@ test('compareSidecarVersion and normalizeStatusPayload track version and runtime
     workspaceName: 'Trainer',
     downloadTarget: 'Trainer Library',
     libraryCount: 4,
-    sidecarVersion: '1.6.5',
+    sidecarVersion: '1.6.6',
     runtimeMode: 'vscode',
   });
   assert.deepEqual(TrainerCapture.normalizeStatusPayload(normalized), normalized);
@@ -287,7 +287,7 @@ test('cached stale standalone 34880 automatically upgrades to live VS Code 8765 
   };
   const worker = loadVersionedWorker({
     storage,
-    manifestVersion: '1.6.5',
+    manifestVersion: '1.6.6',
     browserHome: {
       baseUrl: 'http://127.0.0.1:34880',
       workspaceId: 'trainer-browser-personal',
@@ -328,7 +328,7 @@ test('cached stale standalone 34880 automatically upgrades to live VS Code 8765 
               workspace_name: 'Live Project',
               has_session: true,
               last_host_focus_at: new Date().toISOString(),
-              sidecar_version: '1.6.5',
+              sidecar_version: '1.6.6',
               runtime_mode: 'vscode',
             },
           };
@@ -340,7 +340,7 @@ test('cached stale standalone 34880 automatically upgrades to live VS Code 8765 
               credential: 'cred-live-vscode',
               workspace_id: 'ws-live-vscode',
               workspace_name: 'Live Project',
-              sidecar_version: '1.6.5',
+              sidecar_version: '1.6.6',
               runtime_mode: 'vscode',
             },
           };
@@ -353,7 +353,7 @@ test('cached stale standalone 34880 automatically upgrades to live VS Code 8765 
               workspace_name: 'Live Project',
               library_count: 5,
               download_target: 'Trainer Library',
-              sidecar_version: '1.6.5',
+              sidecar_version: '1.6.6',
               runtime_mode: 'vscode',
             },
           };
@@ -373,7 +373,7 @@ test('cached stale standalone 34880 automatically upgrades to live VS Code 8765 
   assert.equal(refreshed.state.baseUrl, 'http://127.0.0.1:8765');
   assert.equal(refreshed.state.workspaceName, 'Live Project');
   assert.equal(refreshed.state.runtimeMode, 'vscode');
-  assert.equal(refreshed.state.sidecarVersion, '1.6.5');
+  assert.equal(refreshed.state.sidecarVersion, '1.6.6');
   assert.equal(refreshed.state.versionMismatch, false);
   assert.equal(refreshed.state.notice, '');
   assert.equal(storage[AUTH_KEYS.baseUrl], 'http://127.0.0.1:8765');
@@ -384,7 +384,7 @@ test('when VS Code is closed, browser-home.json falls back cleanly to standalone
   const storage = {};
   const worker = loadVersionedWorker({
     storage,
-    manifestVersion: '1.6.5',
+    manifestVersion: '1.6.6',
     browserHome: {
       baseUrl: 'http://127.0.0.1:34880',
       workspaceId: 'trainer-browser-personal',
@@ -433,7 +433,7 @@ test('when VS Code is closed, browser-home.json falls back cleanly to standalone
   assert.equal(refreshed.state.runtimeMode, 'standalone');
   assert.equal(refreshed.state.versionMismatch, true);
   assert.equal(refreshed.state.versionStatus, 'unversioned');
-  assert.match(refreshed.state.notice, /1\.6\.5/);
+  assert.match(refreshed.state.notice, /1\.6\.6/);
 });
 
 test('unpaired live VS Code sidecar surfaces needsPairing instead of staying silently hidden behind 34880, and pairWithCode redeems against VS Code', async () => {
@@ -445,7 +445,7 @@ test('unpaired live VS Code sidecar surfaces needsPairing instead of staying sil
   };
   const worker = loadVersionedWorker({
     storage,
-    manifestVersion: '1.6.5',
+    manifestVersion: '1.6.6',
     browserHome: {
       baseUrl: 'http://127.0.0.1:34880',
       workspaceId: 'trainer-browser-personal',
@@ -480,7 +480,7 @@ test('unpaired live VS Code sidecar surfaces needsPairing instead of staying sil
               credential: 'cred-vscode-paired',
               workspace_id: 'ws-vscode-fresh',
               workspace_name: 'Fresh VS Code',
-              sidecar_version: '1.6.5',
+              sidecar_version: '1.6.6',
               runtime_mode: 'vscode',
             },
           };
@@ -521,7 +521,7 @@ test('chromeSidePanelTransport switches to live VS Code when trainer:state upgra
     enableEventStream: false,
     initialPersistedState: { composerLanguage: 'en-US' },
     platform: {
-      extensionVersion: '1.6.5',
+      extensionVersion: '1.6.6',
       storageGet: async (defaults) => ({ ...defaults, ...storage }),
       storageSet: async (items) => { Object.assign(storage, items); },
       queryActiveTab: async () => undefined,
@@ -543,7 +543,7 @@ test('chromeSidePanelTransport switches to live VS Code when trainer:state upgra
           JSON.stringify({
             session_id: 'sess-live',
             messages: [],
-            sidecar_version: '1.6.5',
+            sidecar_version: '1.6.6',
             runtime_mode: 'vscode',
           }),
           { status: 200, headers: { 'content-type': 'application/json' } },
@@ -584,7 +584,7 @@ test('chromeSidePanelTransport surfaces an honest deduplicated status when conne
     enableEventStream: false,
     initialPersistedState: { composerLanguage: 'zh-CN' },
     platform: {
-      extensionVersion: '1.6.5',
+      extensionVersion: '1.6.6',
       storageGet: async (defaults) => ({ ...defaults, ...storage }),
       storageSet: async (items) => { Object.assign(storage, items); },
       queryActiveTab: async () => undefined,
@@ -615,7 +615,7 @@ test('chromeSidePanelTransport surfaces an honest deduplicated status when conne
   const statuses = messages.filter((m) => m.type === 'operation/status');
   assert.equal(statuses.length, 1);
   assert.equal(statuses[0].payload.tone, 'info');
-  assert.match(statuses[0].payload.message, /1\.6\.5/);
+  assert.match(statuses[0].payload.message, /1\.6\.6/);
   assert.match(statuses[0].payload.message, /VS Code/);
 
   // Re-bootstrapping against the same mismatched binary does not spam duplicate notices.
@@ -680,7 +680,7 @@ test('popup.js surfaces an honest localized version-mismatch notice when state.v
       i18n: { getUILanguage: () => 'en-US' },
       tabs: { query: async () => [{ id: 1, url: 'https://example.com', title: 'Example' }] },
       runtime: {
-        getManifest: () => ({ version: '1.6.5' }),
+        getManifest: () => ({ version: '1.6.6' }),
         lastError: null,
         sendMessage: (msg, cb) => {
           const state = {
@@ -689,7 +689,7 @@ test('popup.js surfaces an honest localized version-mismatch notice when state.v
             workspaceName: 'Trainer',
             runtimeMode: 'standalone',
             sidecarVersion: '1.6.4',
-            extensionVersion: '1.6.5',
+            extensionVersion: '1.6.6',
             versionMismatch: true,
             versionStatus: 'outdated',
             notice: '',
@@ -709,5 +709,5 @@ test('popup.js surfaces an honest localized version-mismatch notice when state.v
   const noticeEl = nodes.get('notice');
   assert.equal(noticeEl.hidden, false);
   assert.match(noticeEl.textContent, /1\.6\.4/);
-  assert.match(noticeEl.textContent, /1\.6\.5/);
+  assert.match(noticeEl.textContent, /1\.6\.6/);
 });

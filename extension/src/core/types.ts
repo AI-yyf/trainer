@@ -338,7 +338,15 @@ interface StreamReasoningPayload {
   messageId?: string;
   delta: string;
   durationMs?: number;
+  step?: number;
   reset?: boolean;
+}
+
+interface StreamProcessNotePayload {
+  messageId?: string;
+  step?: number;
+  text: string;
+  promotedFromText?: boolean;
 }
 
 interface StreamCompletePayload {
@@ -384,6 +392,7 @@ interface StreamAgentToolResultPayload {
   ok: boolean;
   result?: unknown;
   step?: number;
+  durationMs?: number;
 }
 
 interface StreamAgentStepPayload {
@@ -548,6 +557,7 @@ type HostMessageBody =
   | { type: 'stream/start'; payload: { messageId: string } }
   | { type: 'stream/chunk'; payload: StreamChunkPayload }
   | { type: 'stream/reasoning'; payload: StreamReasoningPayload }
+  | { type: 'stream/process_note'; payload: StreamProcessNotePayload }
   | { type: 'stream/complete'; payload: StreamCompletePayload }
   | { type: 'stream/error'; payload: StreamErrorPayload }
   | { type: 'stream/cancelled'; payload: { messageId?: string; partialContent?: string } }
@@ -557,8 +567,8 @@ type HostMessageBody =
   | {
       type: 'stream/stage';
       payload: {
-        messageId: string;
-        kind?: 'think' | 'reason' | 'retrieve' | 'download' | 'organize' | 'cards' | 'finalize';
+        messageId?: string;
+        kind?: 'starting' | 'prepare' | 'think' | 'reason' | 'retrieve' | 'download' | 'organize' | 'cards' | 'finalize';
         toolName?: string;
         agentic?: boolean;
       };
@@ -568,7 +578,32 @@ type HostMessageBody =
       payload: { pending: boolean; operationCount?: number };
     }
   | { type: 'insights/localUsageResult'; payload: { requestId: string; ok: boolean; insights?: unknown; message?: string } }
-  | { type: 'browserCapture/statusResult'; payload: { prepared: boolean; paired: boolean; capturedCount: number | null; version?: string } }
+  | {
+      type: 'browserCapture/statusResult';
+      payload: {
+        prepared: boolean;
+        paired: boolean;
+        capturedCount: number | null;
+        version?: string;
+        zipPath?: string;
+        targetDir?: string;
+      };
+    }
+  | {
+      type: 'browserCapture/installResult';
+      payload: {
+        ok: boolean;
+        zipPath?: string;
+        zipFileName?: string;
+        targetDir?: string;
+        version?: string;
+        revealed?: boolean;
+        openedBrowser?: string;
+        extensionsUrl?: string;
+        handshakeSeeded?: boolean;
+        message?: string;
+      };
+    }
   | { type: 'provider/speedTest'; payload: { results: unknown[] } }
   | { type: 'session/list'; payload: { ok: boolean; sessions: CoachSessionSummary[]; message?: string } }
   | { type: 'ui/openResource'; resourceId: string }

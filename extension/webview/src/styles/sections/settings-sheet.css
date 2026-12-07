@@ -238,7 +238,7 @@
 }
 
 .settings-connection-summary__link:focus-visible {
-  outline: 2px solid var(--focus-ring);
+  outline: 1px solid transparent;
   outline-offset: -1px;
 }
 
@@ -299,7 +299,7 @@
 .settings-provider-directory__item:focus-visible {
   /* Settings focus language: one inset ring everywhere (§四十八 — one idiom
      per surface; the inset offset never clips inside scroll lists). */
-  outline: 2px solid var(--focus-ring);
+  outline: 1px solid transparent;
   outline-offset: -1px;
 }
 
@@ -449,7 +449,7 @@
 .toolbar-button:focus-visible,
 .settings-sheet__choice-pill:focus-visible,
 .context-chip:focus-visible {
-  outline: 2px solid var(--focus-ring);
+  outline: 1px solid transparent;
   outline-offset: -1px;
 }
 
@@ -696,7 +696,7 @@
 }
 
 .settings-level-head__back:focus-visible {
-  outline: 2px solid var(--focus-ring);
+  outline: 1px solid transparent;
   outline-offset: -1px;
 }
 
@@ -829,7 +829,7 @@
 
 .settings-provider-bar__icon-button:focus-visible,
 .settings-provider-bar__add:focus-visible {
-  outline: 2px solid var(--focus-ring);
+  outline: 1px solid transparent;
   outline-offset: -1px;
 }
 
@@ -859,7 +859,7 @@
 }
 
 .settings-provider-profile:focus-visible {
-  outline: 2px solid var(--focus-ring);
+  outline: 1px solid transparent;
   outline-offset: -1px;
 }
 
@@ -1001,7 +1001,7 @@
 }
 
 .settings-model-limit-row__model:focus-visible {
-  outline: 2px solid var(--focus-ring);
+  outline: 1px solid transparent;
   outline-offset: -1px;
 }
 
@@ -1327,7 +1327,7 @@
 }
 
 .settings-sheet__minor-panel > summary:focus-visible {
-  outline: 2px solid var(--focus-ring);
+  outline: 1px solid transparent;
   outline-offset: -1px;
   border-radius: var(--radius-sm);
 }
@@ -1649,7 +1649,7 @@
 }
 
 .settings-sheet__workspace-list-item:focus-visible {
-  outline: 2px solid var(--focus-ring);
+  outline: 1px solid transparent;
   outline-offset: -1px;
 }
 
@@ -1920,8 +1920,8 @@
 
 .settings-skill-form__field input:focus,
 .settings-skill-form__field textarea:focus {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: -1px;
+  outline: none;
+  border-color: color-mix(in srgb, var(--line) 78%, transparent);
 }
 
 .settings-skill-form__add {
@@ -2096,7 +2096,7 @@
 }
 
 .settings-connection-model__change:focus-visible {
-  outline: 2px solid var(--focus-ring);
+  outline: 1px solid transparent;
   outline-offset: -1px;
 }
 
@@ -2117,7 +2117,7 @@
 
 .settings-form-discard:hover { color: var(--fg-0); }
 .settings-form-discard:focus-visible {
-  outline: 2px solid var(--focus-ring);
+  outline: 1px solid transparent;
   outline-offset: 2px;
 }
 
@@ -2191,7 +2191,7 @@
 }
 
 .settings-model-editor__close:focus-visible {
-  outline: 2px solid var(--focus-ring);
+  outline: 1px solid transparent;
   outline-offset: 1px;
 }
 
@@ -2233,7 +2233,7 @@
 
 .settings-api-key-visibility:hover { color: var(--fg-0); }
 .settings-api-key-visibility:focus-visible {
-  outline: 2px solid var(--focus-ring);
+  outline: 1px solid transparent;
   outline-offset: -1px;
 }
 
@@ -2263,7 +2263,7 @@
 }
 
 .settings-api-key-test:focus-visible {
-  outline: 2px solid var(--focus-ring);
+  outline: 1px solid transparent;
   outline-offset: -1px;
 }
 
@@ -2309,7 +2309,7 @@
 }
 
 .settings-model-editor__cancel:focus-visible {
-  outline: 2px solid var(--focus-ring);
+  outline: 1px solid transparent;
   outline-offset: 1px;
 }
 
@@ -2436,7 +2436,7 @@
 }
 
 .settings-advanced-presets button:focus-visible {
-  outline: 2px solid var(--focus-ring);
+  outline: 1px solid transparent;
   outline-offset: -1px;
 }
 
@@ -2603,7 +2603,7 @@
 }
 
 .settings-thinking-intensity__input-wrap input:focus-visible {
-  outline: 2px solid var(--focus-ring);
+  outline: 1px solid transparent;
   outline-offset: -1px;
 }
 
@@ -2660,7 +2660,7 @@
 .settings-model-refresh:hover:not(:disabled) { color: var(--fg-0); }
 .settings-model-refresh:disabled { opacity: 0.55; cursor: default; }
 .settings-model-refresh:focus-visible {
-  outline: 2px solid var(--focus-ring);
+  outline: 1px solid transparent;
   outline-offset: 2px;
 }
 
@@ -2861,6 +2861,81 @@
   gap: 2px;
 }
 
+.browser-wizard__top-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.browser-wizard__status {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: var(--trainer-font-3xs);
+  font-weight: 500;
+}
+
+.browser-wizard__status--ok {
+  color: var(--success);
+  background: color-mix(in srgb, var(--success) 14%, transparent);
+  border: 1px solid color-mix(in srgb, var(--success) 38%, transparent);
+}
+
+.browser-wizard__status--waiting {
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  border: 1px solid color-mix(in srgb, var(--accent) 32%, transparent);
+}
+
+.browser-wizard__drag-diagram {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 10px;
+  margin: 2px 0;
+  border-radius: var(--radius-sm);
+  border: 1px dashed color-mix(in srgb, var(--accent) 44%, var(--line));
+  background: color-mix(in srgb, var(--accent) 6%, var(--bg-1));
+}
+
+.browser-wizard__drag-pill {
+  display: inline-grid;
+  gap: 1px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  border: 1px solid color-mix(in srgb, var(--line) 64%, transparent);
+  background: var(--bg-0);
+  font-size: var(--trainer-font-3xs);
+  color: var(--fg-0);
+}
+
+.browser-wizard__drag-pill--target {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
+}
+
+.browser-wizard__drag-pill small {
+  font-size: 10.5px;
+  color: var(--fg-muted);
+}
+
+.browser-wizard__drag-arrow {
+  font-size: var(--trainer-font-3xs);
+  font-weight: 600;
+  color: var(--accent);
+}
+
+.browser-wizard__cookies--visible {
+  margin-top: 2px;
+  padding: 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid color-mix(in srgb, var(--line) 50%, transparent);
+  background: var(--bg-0);
+}
+
 .browser-wizard__browsers {
   font-size: var(--trainer-font-3xs);
   color: var(--fg-muted);
@@ -2901,7 +2976,8 @@
 }
 
 .browser-wizard__step-detail,
-.browser-wizard__step-done {
+.browser-wizard__step-done,
+.browser-wizard__step-error {
   margin: 0;
   font-size: var(--trainer-font-3xs);
   line-height: 1.45;
@@ -2910,6 +2986,10 @@
 
 .browser-wizard__step-done {
   color: var(--success);
+}
+
+.browser-wizard__step-error {
+  color: var(--danger, #d94646);
 }
 
 .browser-wizard__step-actions {
@@ -2922,7 +3002,48 @@
 .browser-wizard__url-chips {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 6px;
+}
+
+.browser-wizard__path-row {
+  display: grid;
+  gap: 4px;
+  margin-top: 2px;
+}
+
+.browser-wizard__path-chip {
+  max-width: 100%;
+  justify-content: flex-start;
+  text-align: left;
+}
+
+.browser-wizard__path-chip code {
+  overflow-wrap: anywhere;
+  word-break: break-all;
+}
+
+.browser-wizard__open-extensions {
+  font-size: var(--trainer-font-3xs);
+}
+
+.browser-wizard__fallback {
+  display: grid;
+  gap: 6px;
+  margin-top: 4px;
+  padding-top: 6px;
+  border-top: 1px dashed color-mix(in srgb, var(--line) 46%, transparent);
+  font-size: var(--trainer-font-3xs);
+}
+
+.browser-wizard__fallback > summary {
+  cursor: pointer;
+  color: var(--fg-muted);
+  font-weight: 500;
+}
+
+.browser-wizard__fallback > summary:hover {
+  color: var(--fg-1);
 }
 
 .browser-wizard__url-chip {

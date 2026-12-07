@@ -84,11 +84,10 @@
 }
 
 .settings-answer-style .settings-answer-style__option.is-active {
-  border-color: var(--accent);
-  background: color-mix(in srgb, var(--accent) 10%, var(--bg-1));
+  border-color: color-mix(in srgb, var(--line) 88%, var(--fg-muted));
+  background: color-mix(in srgb, var(--accent) 8%, var(--bg-1));
 }
 
 .settings-answer-style .settings-answer-style__option.is-active:focus-visible {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: -1px;
+  outline: 1px solid transparent;
 }

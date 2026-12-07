@@ -462,3 +462,41 @@ test('fetchSSE aborts a delayed coach stream once its finite deadline elapses', 
       + 'but left the stream open.',
   );
 });
+
+test('fetchSSE refreshes its idle deadline on incoming chunks so active long streams complete', async (t) => {
+  const server = http.createServer((_request, response) => {
+    response.writeHead(200, { 'content-type': 'text/event-stream' });
+    let step = 0;
+    const timer = setInterval(() => {
+      step += 1;
+      if (step <= 4) {
+        response.write(`data: {"chunk":"part-${step} "}\n\n`);
+      } else {
+        clearInterval(timer);
+        response.end('event: complete\ndata: {"ok":true}\n\n');
+      }
+    }, 40);
+    response.once('close', () => clearInterval(timer));
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+
+  const address = server.address();
+  assert.equal(typeof address, 'object');
+  assert.ok(address && 'port' in address);
+  const { SidecarHttpClient } = require(httpClientModulePath);
+  const events = [];
+
+  // Total stream spans ~200ms > 110ms timeoutMs, but each chunk arrives every 40ms.
+  for await (const event of new SidecarHttpClient().fetchSSE(
+    address.port,
+    '/session/message/stream',
+    { message: 'Long active derivation' },
+    { timeoutMs: 110 },
+  )) {
+    events.push(event);
+  }
+
+  assert.equal(events.filter((ev) => ev.event === 'message').length, 4);
+  assert.equal(events[events.length - 1].event, 'complete');
+});

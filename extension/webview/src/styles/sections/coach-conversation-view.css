@@ -174,8 +174,8 @@
 }
 
 .coach-conversation-view .message-bubble__edit-input:focus-visible {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: 1px;
+  outline: 1px solid transparent;
+  border-color: color-mix(in srgb, var(--line) 86%, transparent);
 }
 
 .coach-conversation-view .message-bubble__edit-actions {
@@ -369,7 +369,7 @@
   cursor: pointer;
 }
 .coach-conversation-view .coach-branch-banner__back:hover { background: var(--bg-1); color: var(--fg-0); }
-.coach-conversation-view .coach-branch-banner__back:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
+.coach-conversation-view .coach-branch-banner__back:focus-visible { outline: 1px solid transparent; }
 
 /* A side question branches from a message: one quiet line under either
    side's bubble, dimmed at rest and raised on hover or keyboard focus, like
@@ -398,7 +398,7 @@
   transition: color var(--motion-fast) var(--motion-ease), background-color var(--motion-fast) var(--motion-ease);
 }
 .coach-conversation-view .message-bubble__branch-link:hover { background: var(--bg-1); color: var(--fg-0); }
-.coach-conversation-view .message-bubble__branch-link:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
+.coach-conversation-view .message-bubble__branch-link:focus-visible { outline: 1px solid transparent; }
 
 .coach-conversation-view .message-bubble__tools .artifact-next-slim {
   min-width: 0;
@@ -421,7 +421,7 @@
 
 .coach-conversation-view .message-bubble__icon-action:focus-visible {
   outline: none;
-  box-shadow: var(--focus-ring);
+  box-shadow: none;
 }
 
 .coach-conversation-view .message-bubble__icon-action:active {
@@ -505,7 +505,7 @@
 
 .coach-conversation-view .message-bubble__more-item:focus-visible {
   outline: none;
-  box-shadow: var(--focus-ring);
+  box-shadow: none;
 }
 
 .coach-conversation-view .message-bubble__more-item:disabled {
@@ -743,18 +743,18 @@
   padding: 0;
   border-radius: 999px;
   border: 1px solid color-mix(in srgb, var(--line) 86%, transparent);
-  background: color-mix(in srgb, var(--bg-1) 82%, transparent);
-  -webkit-backdrop-filter: blur(10px);
-  backdrop-filter: blur(10px);
+  background: color-mix(in srgb, var(--bg-1) 94%, var(--bg-0));
   color: var(--fg-1);
   box-shadow: var(--shadow-soft);
   cursor: pointer;
   opacity: 0;
+  visibility: hidden;
   pointer-events: none;
   transform: translateX(-50%) translateY(10px) scale(0.92);
   transition:
     opacity 130ms var(--ease-trainer-exit, cubic-bezier(0.4, 0, 1, 1)),
     transform 130ms var(--ease-trainer-exit, cubic-bezier(0.4, 0, 1, 1)),
+    visibility 0s linear 130ms,
     background-color var(--motion-fast) var(--ease-out),
     border-color var(--motion-fast) var(--ease-out),
     color var(--motion-fast) var(--ease-out);
@@ -762,11 +762,13 @@
 
 .coach-scroll-fab.is-visible {
   opacity: 1;
+  visibility: visible;
   pointer-events: auto;
   transform: translateX(-50%) translateY(0) scale(1);
   transition:
     opacity 180ms var(--ease-trainer-spring, cubic-bezier(0.22, 1, 0.36, 1)),
     transform 180ms var(--ease-trainer-spring, cubic-bezier(0.22, 1, 0.36, 1)),
+    visibility 0s,
     background-color var(--motion-fast) var(--ease-out),
     border-color var(--motion-fast) var(--ease-out),
     color var(--motion-fast) var(--ease-out);
@@ -780,8 +782,7 @@
 }
 
 .coach-scroll-fab:focus-visible {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: 2px;
+  outline: 1px solid transparent;
 }
 
 .coach-scroll-fab.is-visible:active {

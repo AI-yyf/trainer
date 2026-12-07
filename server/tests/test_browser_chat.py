@@ -652,32 +652,32 @@ def test_browser_status_candidates_and_bootstrap_report_version_and_runtime_mode
         paired = client.post("/browser/pair", json={"code": "246810"})
         assert paired.status_code == 200, paired.text
         paired_body = paired.json()
-        assert paired_body["sidecar_version"] == "1.6.5"
+        assert paired_body["sidecar_version"] == "1.6.6"
         assert paired_body["runtime_mode"] == "vscode"
 
         auth_headers = {"Authorization": f"Bearer {paired_body['credential']}"}
         status_res = client.get("/browser/status", headers=auth_headers)
         assert status_res.status_code == 200, status_res.text
         status_body = status_res.json()
-        assert status_body["sidecar_version"] == "1.6.5"
+        assert status_body["sidecar_version"] == "1.6.6"
         assert status_body["runtime_mode"] == "vscode"
 
         candidates_res = client.post("/browser/auto-pair/candidates", json={}, headers=host_headers)
         assert candidates_res.status_code == 200, candidates_res.text
         candidates_body = candidates_res.json()
-        assert candidates_body["sidecar_version"] == "1.6.5"
+        assert candidates_body["sidecar_version"] == "1.6.6"
         assert candidates_body["runtime_mode"] == "vscode"
 
         auto_pair_res = client.post("/browser/auto-pair", json={}, headers=host_headers)
         assert auto_pair_res.status_code == 200, auto_pair_res.text
         auto_pair_body = auto_pair_res.json()
-        assert auto_pair_body["sidecar_version"] == "1.6.5"
+        assert auto_pair_body["sidecar_version"] == "1.6.6"
         assert auto_pair_body["runtime_mode"] == "vscode"
 
         bootstrap_res = client.get("/browser/chat/bootstrap", headers=auth_headers)
         assert bootstrap_res.status_code == 200, bootstrap_res.text
         bootstrap_body = bootstrap_res.json()
-        assert bootstrap_body["sidecar_version"] == "1.6.5"
+        assert bootstrap_body["sidecar_version"] == "1.6.6"
         assert bootstrap_body["runtime_mode"] == "vscode"
 
     standalone_root = tmp_path / "standalone-study"
@@ -691,13 +691,13 @@ def test_browser_status_candidates_and_bootstrap_report_version_and_runtime_mode
         paired = standalone_client.post("/browser/pair", json={"code": code})
         assert paired.status_code == 200, paired.text
         paired_body = paired.json()
-        assert paired_body["sidecar_version"] == "1.6.5"
+        assert paired_body["sidecar_version"] == "1.6.6"
         assert paired_body["runtime_mode"] == "standalone"
 
         auth_headers = {"Authorization": f"Bearer {paired_body['credential']}"}
         status_res = standalone_client.get("/browser/status", headers=auth_headers)
         assert status_res.status_code == 200, status_res.text
-        assert status_res.json()["sidecar_version"] == "1.6.5"
+        assert status_res.json()["sidecar_version"] == "1.6.6"
         assert status_res.json()["runtime_mode"] == "standalone"
 
         candidates_res = standalone_client.post(
@@ -706,12 +706,70 @@ def test_browser_status_candidates_and_bootstrap_report_version_and_runtime_mode
             headers=standalone_host_headers,
         )
         assert candidates_res.status_code == 200, candidates_res.text
-        assert candidates_res.json()["sidecar_version"] == "1.6.5"
+        assert candidates_res.json()["sidecar_version"] == "1.6.6"
         assert candidates_res.json()["runtime_mode"] == "standalone"
 
         bootstrap_res = standalone_client.get("/browser/chat/bootstrap", headers=auth_headers)
         assert bootstrap_res.status_code == 200, bootstrap_res.text
-        assert bootstrap_res.json()["sidecar_version"] == "1.6.5"
+        assert bootstrap_res.json()["sidecar_version"] == "1.6.6"
         assert bootstrap_res.json()["runtime_mode"] == "standalone"
+
+
+def test_browser_chat_stream_does_not_409_when_tools_capability_is_unverified(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    """When a workspace provider declares tools=True and has verified connection/streaming
+    but has not yet recorded tools=verified, /browser/chat/message/stream must still stream
+    (200 OK) rather than returning HTTP 409 Conflict."""
+    workspace_id = "workspace-browser-tools-unverified"
+    reply = "先读这个页面里的核心递推关系。"
+
+    async def _fake_stream(*_args, **_kwargs):
+        yield reply
+
+    monkeypatch.setattr(ProviderService, "coaching_reply_stream", _fake_stream)
+
+    with build_client(tmp_path) as client:
+        runtime = _runtime(client)
+        provider = ProviderConfig(
+            name="Test Relay",
+            baseUrl="https://relay.example.com/v1",
+            apiKeyRef="trainer.browser-tools-unverified",
+            model="test-chat-model",
+            protocol="openai_chat_completions_compatible",
+            capabilities=CapabilityFlags(
+                chat=True,
+                responses=True,
+                vision=False,
+                embeddings=False,
+                tools=True,
+                jsonSchema=False,
+                streaming=True,
+            ),
+        )
+        runtime.provider_config = provider
+        runtime.provider_api_key = "sk-test-tools"
+        runtime.provider_service = ProviderService(config=provider, api_key="sk-test-tools")
+        runtime.provider_service_cache.clear()
+        # Simulate real post-turn state: connection + streaming verified, tools NOT yet verified.
+        runtime.mark_provider_live_turn_succeeded(runtime.provider_service)
+
+        credential = _pair_browser(client, workspace_id)
+        headers = {"Authorization": f"Bearer {credential}"}
+        bootstrap = client.get("/browser/chat/bootstrap", headers=headers)
+        assert bootstrap.status_code == 200, bootstrap.text
+        session_id = str(bootstrap.json()["session_id"])
+
+        with client.stream(
+            "POST",
+            "/browser/chat/message/stream",
+            headers=headers,
+            json={"session_id": session_id, "message": "帮我概括当前页面的要点。"},
+        ) as response:
+            assert response.status_code == 200, response.read().decode("utf-8", errors="replace")[:400]
+            raw = b"".join(response.iter_bytes()).decode("utf-8", errors="replace")
+        assert reply in raw, raw[:400]
+
 
 

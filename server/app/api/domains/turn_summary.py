@@ -903,7 +903,8 @@ def build_next_step_hint(runtime: TrainerRuntime,
     return hint_payload
 
 
-_MAX_PERSISTED_REASONING_CHARS = 16_000
+_MAX_PERSISTED_REASONING_CHARS = 64_000
+_MAX_PERSISTED_SEGMENT_CHARS = 10_000
 
 
 def _build_reasoning_message_part(agent_meta: dict[str, object]) -> dict[str, object] | None:
@@ -926,6 +927,26 @@ def _build_reasoning_message_part(agent_meta: dict[str, object]) -> dict[str, ob
     raw_duration = agent_meta.get("reasoning_duration_ms")
     if isinstance(raw_duration, int) and not isinstance(raw_duration, bool) and raw_duration >= 0:
         part["duration_ms"] = raw_duration
+    raw_segments = agent_meta.get("reasoning_segments")
+    if isinstance(raw_segments, list):
+        normalized_segments: list[dict[str, object]] = []
+        for seg in raw_segments:
+            if not isinstance(seg, dict):
+                continue
+            seg_text = str(seg.get("text") or "").strip()
+            raw_step = seg.get("step")
+            if not seg_text or not isinstance(raw_step, int) or isinstance(raw_step, bool):
+                continue
+            entry: dict[str, object] = {
+                "step": raw_step,
+                "text": seg_text[:_MAX_PERSISTED_SEGMENT_CHARS],
+            }
+            seg_dur = seg.get("duration_ms")
+            if isinstance(seg_dur, int) and not isinstance(seg_dur, bool) and seg_dur >= 0:
+                entry["duration_ms"] = seg_dur
+            normalized_segments.append(entry)
+        if normalized_segments:
+            part["segments"] = normalized_segments
     return part
 
 
@@ -940,6 +961,22 @@ def build_agent_message_parts(
     reasoning_part = _build_reasoning_message_part(agent_meta)
     if reasoning_part is not None:
         parts.append(reasoning_part)
+    raw_notes = agent_meta.get("process_notes")
+    if isinstance(raw_notes, list):
+        for note in raw_notes:
+            if not isinstance(note, dict):
+                continue
+            note_text = str(note.get("text") or "").strip()[:320]
+            if not note_text:
+                continue
+            raw_note_step = note.get("step")
+            note_part: dict[str, object] = {
+                "type": "process_note",
+                "text": note_text,
+            }
+            if isinstance(raw_note_step, int) and not isinstance(raw_note_step, bool):
+                note_part["step"] = raw_note_step
+            parts.append(note_part)
     raw_events = agent_meta.get("tool_events")
     if not isinstance(raw_events, list) or not raw_events:
         return parts
@@ -986,6 +1023,9 @@ def build_agent_message_parts(
                 "result": result_payload,
                 "step": step,
             }
+            raw_dur = item.get("duration_ms")
+            if isinstance(raw_dur, int) and not isinstance(raw_dur, bool) and raw_dur >= 0:
+                part["duration_ms"] = raw_dur
             if tool_name:
                 part["name"] = tool_name
             is_practice_verify = (

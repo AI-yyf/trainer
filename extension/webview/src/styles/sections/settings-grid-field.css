@@ -59,9 +59,8 @@
 .settings-field input:not([type="range"]):focus,
 .settings-field select:focus,
 .settings-field textarea:focus {
-  /* Settings focus language: one inset ring everywhere. */
-  outline: 2px solid var(--focus-ring);
-  outline-offset: -1px;
+  outline: none;
+  border-color: color-mix(in srgb, var(--line) 82%, transparent);
 }
 
 .settings-field input:not([type="range"])::placeholder,
@@ -118,8 +117,7 @@
 }
 
 .settings-model-picker > summary:focus-visible {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: -1px;
+  outline: 1px solid transparent;
 }
 
 .settings-model-picker > summary > span {

@@ -115,7 +115,10 @@ import {
   deriveTrainerToolActivity,
   findCoachVisibleStatusPart,
 } from "../../../../../shared/src/protocol";
-import { resolveToolActivityLabel } from "../../lib/i18n/segments/agentActivityStripCopy";
+import {
+  buildTurnProcessSteps,
+  deriveTurnProcessStepsFromParts,
+} from "../../../../../shared/src/turnProcessTimeline";
 import { artifactBlockCopy } from "../../lib/i18n/segments/coachArtifactBlockCopy";
 import {
   COACH_MESSAGE_ACTION_LABELS,
@@ -133,8 +136,6 @@ import {
   resolveNextStepConfirmationOwner,
   statusNextStepPartIndex,
 } from "../../lib/nextStepConfirmation";
-import { useOpenFileReference } from "./MessageRichContent";
-import { describeFileReference, fileReferenceTitle, formatTrailDuration, type FileReference } from "../../../../../shared/src/fileReference";
 import { branchCopy } from "../../lib/i18n/segments/branchCopy";
 import { currentTrainerStage } from "../../lib/trainerStage";
 import type { ComposerLanguage,ConversationMessage,ResourceRecord } from "../../lib/types";
@@ -144,16 +145,11 @@ import {
   type WorkbenchTurnMemoryUpdate,
 } from "../../app/useWorkbenchState";
 import { postMessage } from "../../lib/vscode";
-import { AgentActivityStrip, ToolTimelineStatusGlyph } from "./AgentActivityStripSmart";
 import { CoachArtifactBlock,type CoachArtifactBlockData } from "./CoachArtifactBlock";
 import { CoachMessageParts } from "./CoachMessageParts";
-import { CoachThinkingBlock } from "./CoachThinkingBlock";
-import {
-  resolveCoachToolResultCopy,
-  summarizeSafeCoachToolResult,
-} from "./coachToolResultCopy";
 import { CoachWorkingIndicator } from "./CoachWorkingIndicator";
 import { MessageImageGallery,MessageRichContent } from "./MessageRichContent";
+import { TurnProcessTimeline } from "./TurnProcessTimeline";
 
 export type CoachMessageAction =
   | "copy"
@@ -303,47 +299,10 @@ const HIDDEN_ASSISTANT_PART_TYPES = new Set([
   "coach_visible_status",
   "tool_call",
   "tool_result",
+  "process_note",
   "training_card",
   "citation",
 ]);
-
-function extractPersistedReasoning(
-  parts: ConversationMessage["parts"],
-): { text: string; durationMs?: number } | undefined {
-  if (!Array.isArray(parts) || parts.length === 0) {
-    return undefined;
-  }
-  const chunks: string[] = [];
-  let totalDuration = 0;
-  let hasDuration = false;
-  for (const part of parts) {
-    if (part.type !== "reasoning") {
-      continue;
-    }
-    const raw = part as unknown as Record<string, unknown>;
-    const text = (
-      (typeof raw.text === "string" && raw.text.trim()) ||
-      (typeof part.detail === "string" && part.detail.trim()) ||
-      (typeof part.summary === "string" && part.summary.trim()) ||
-      ""
-    );
-    if (text) {
-      chunks.push(text);
-    }
-    const rawDuration = raw.durationMs ?? raw.duration_ms;
-    if (typeof rawDuration === "number" && Number.isFinite(rawDuration) && rawDuration >= 0) {
-      totalDuration += rawDuration;
-      hasDuration = true;
-    }
-  }
-  if (chunks.length === 0) {
-    return undefined;
-  }
-  return {
-    text: chunks.join("\n\n"),
-    ...(hasDuration ? { durationMs: totalDuration } : {}),
-  };
-}
 
 function avatarGlyph(message: ConversationMessage): string {
   if (message.role === "user") {
@@ -359,205 +318,14 @@ function shouldShowAvatar(message: ConversationMessage): boolean {
   return message.role === "system";
 }
 
-const FILE_READ_TOOLS = new Set(["project_read"]);
-
-function positiveInt(value: unknown): number | undefined {
-  return typeof value === "number" && Number.isFinite(value) && value >= 1 ? Math.floor(value) : undefined;
-}
-
-/** The project file a trail row read, as something the learner can open where it was read. */
-function activityFileReference(activity: { name: string; args?: Record<string, unknown> }): FileReference | undefined {
-  if (!FILE_READ_TOOLS.has(activity.name)) {
-    return undefined;
-  }
-  const path = typeof activity.args?.path === "string" ? activity.args.path.trim() : "";
-  if (!path) {
-    return undefined;
-  }
-  const line = positiveInt(activity.args?.start_line ?? activity.args?.startLine);
-  const endLine = positiveInt(activity.args?.end_line ?? activity.args?.endLine);
-  return {
-    path,
-    ...(line !== undefined ? { line } : {}),
-    ...(line !== undefined && endLine !== undefined && endLine >= line ? { endLine } : {}),
-  };
-}
-
-function activityResourceId(
-  activity: { name?: string; args?: Record<string, unknown> },
-  resources?: ResourceRecord[],
-): string | undefined {
-  const raw = activity.args?.resource_id ?? activity.args?.resourceId;
-  if (typeof raw === "string" && raw.trim()) {
-    return raw.trim();
-  }
-  if (activity.name === "library_read" && resources?.length) {
-    const candidatePath =
-      typeof activity.args?.sandbox_path === "string"
-        ? activity.args.sandbox_path.trim()
-        : typeof activity.args?.path === "string"
-          ? activity.args.path.trim()
-          : "";
-    if (candidatePath) {
-      const normalized = candidatePath.replace(/\\/g, "/").toLowerCase();
-      const baseName = normalized.split("/").pop() ?? "";
-      const matched = resources.find((resource) => {
-        const sandbox = (resource.sandboxPath ?? "").replace(/\\/g, "/").toLowerCase();
-        const canonical = (resource.canonicalMarkdownPath ?? "").replace(/\\/g, "/").toLowerCase();
-        return (
-          resource.id === candidatePath ||
-          (sandbox && (sandbox === normalized || sandbox.endsWith(`/${normalized}`) || (baseName && sandbox.endsWith(`/${baseName}`)))) ||
-          (canonical && (canonical === normalized || canonical.endsWith(`/${normalized}`) || (baseName && canonical.endsWith(`/${baseName}`))))
-        );
-      });
-      if (matched?.id) {
-        return matched.id;
-      }
-    }
-  }
-  return undefined;
-}
-
-function activityLibraryFileReference(activity: { name: string; args?: Record<string, unknown> }): FileReference | undefined {
-  if (activity.name !== "library_read") {
-    return undefined;
-  }
-  const rawPath =
-    typeof activity.args?.sandbox_path === "string" && activity.args.sandbox_path.trim()
-      ? activity.args.sandbox_path.trim()
-      : typeof activity.args?.path === "string" && activity.args.path.trim()
-        ? activity.args.path.trim()
-        : "";
-  if (!rawPath) {
-    return undefined;
-  }
-  const line = positiveInt(activity.args?.start_line ?? activity.args?.startLine);
-  const endLine = positiveInt(activity.args?.end_line ?? activity.args?.endLine);
-  return {
-    path: rawPath,
-    ...(line !== undefined ? { line } : {}),
-    ...(line !== undefined && endLine !== undefined && endLine >= line ? { endLine } : {}),
-  };
-}
-
-function activityUrl(activity: { args?: Record<string, unknown> }): string | undefined {
-  const raw = activity.args?.url;
-  return typeof raw === "string" && /^https?:\/\//i.test(raw.trim()) ? raw.trim() : undefined;
-}
-
-/** Quiet one-line summary for the post-run tool trail. */
-function toolTrailSummary(
-  activities: Array<{ name: string; status: string; args?: Record<string, unknown> }>,
-  language: ComposerLanguage,
-  durationMs?: number,
-): string {
-  const failed = activities.filter(
-    (activity) => activity.status === "failed" || activity.status === "running",
-  ).length;
-  const filesRead = new Set(
-    activities.map((activity) => activityFileReference(activity)?.path).filter(Boolean),
-  ).size;
-  const fileReads = activities.filter((activity) => activityFileReference(activity)).length;
-  const others = activities.length - fileReads;
-  let base = filesRead > 0
-    ? coachMessageBubbleCopy(language, "已查阅 {n} 个文件")
-      .replace("{n}", String(filesRead))
-      .replace("{s}", filesRead === 1 ? "" : "s")
-    : coachMessageBubbleCopy(language, "已核对 {n} 项上下文")
-      .replace("{n}", String(activities.length))
-      .replace("{s}", activities.length === 1 ? "" : "s");
-  if (filesRead > 0 && others > 0) {
-    base += coachMessageBubbleCopy(language, "，另核对 {k} 项上下文")
-      .replace("{k}", String(others))
-      .replace("{s}", others === 1 ? "" : "s");
-  }
-  if (failed > 0) {
-    base +=
-      coachMessageBubbleCopy(language, "，其中 {f} 步需要重试")
-        .replace("{f}", String(failed))
-        .replace("{s}", failed === 1 ? "s" : "");
-  }
-  if (durationMs !== undefined && durationMs >= 500) {
-    base += ` · ${formatTrailDuration(durationMs)}`;
-  }
-  return base;
-}
-
-function humanizeToolName(name: string): string {
-  const normalized = name.replace(/_/g, " ").trim();
-  return normalized.length > 0 ? normalized : name;
-}
-
-function toolTrailLabel(
-  activity: { name: string; args?: Record<string, unknown>; result?: unknown },
-  language: ComposerLanguage,
-): string {
+function isPreToolWaitingStage(liveStageKind?: string): boolean {
   return (
-    resolveToolActivityLabel(activity.name, language, activity.args, activity.result) ??
-    humanizeToolName(activity.name)
+    !liveStageKind ||
+    liveStageKind === "starting" ||
+    liveStageKind === "prepare" ||
+    liveStageKind === "think" ||
+    liveStageKind === "reason"
   );
-}
-
-function toolTrailTarget(activity: { args?: Record<string, unknown> }): string {
-  const args = activity.args;
-  if (!args || typeof args !== "object") {
-    return "";
-  }
-  const candidate =
-    args.path ??
-    args.sandbox_path ??
-    args.new_path ??
-    args.folder_path ??
-    args.directory ??
-    args.query ??
-    args.pattern ??
-    args.url ??
-    args.symbol ??
-    args.name ??
-    args.skill_id ??
-    args.skill_name ??
-    args.module ??
-    args.topic ??
-    args.focus_area ??
-    args.title ??
-    args.folder ??
-    args.natural_language_goal ??
-    args.goal ??
-    args.command;
-  if (typeof candidate === "string") {
-    let cleaned = candidate.replace(/\s+/g, " ").trim();
-    if (/^https?:\/\//i.test(cleaned)) {
-      try {
-        const parsed = new URL(cleaned);
-        const pathPart = parsed.pathname === "/" ? "" : parsed.pathname;
-        cleaned = `${parsed.hostname}${pathPart}`.replace(/\/+$/, "");
-      } catch {
-        // Keep raw trimmed string if URL parsing fails
-      }
-    }
-    return cleaned.length > 48 ? `${cleaned.slice(0, 47)}…` : cleaned;
-  }
-  if (Array.isArray(args.paths) && args.paths.length > 0) {
-    return `${String(args.paths[0]).trim()} (+${args.paths.length - 1})`;
-  }
-  return "";
-}
-
-function toolTrailHint(
-  activity: { status: string; result?: unknown },
-  language: ComposerLanguage,
-): string {
-  const copy = resolveCoachToolResultCopy(language);
-  if (activity.status === "skipped") {
-    return copy.notRun;
-  }
-  if (activity.status === "failed") {
-    return copy.needsRetry;
-  }
-  if (activity.status === "running") {
-    return copy.needsRetry;
-  }
-  return summarizeSafeCoachToolResult(activity.result, language) ?? copy.completed;
 }
 
 function isLiveReasoningActive(params: {
@@ -571,7 +339,9 @@ function isLiveReasoningActive(params: {
   }
   return (
     params.liveStageKind === "reason" ||
-    (!params.hasStreamedBody && params.agentActivity.length === 0)
+    (!params.hasStreamedBody &&
+      params.agentActivity.length === 0 &&
+      isPreToolWaitingStage(params.liveStageKind))
   );
 }
 
@@ -584,53 +354,47 @@ const LiveStreamingHeadNote = memo(function LiveStreamingHeadNote({
 }) {
   const {
     agentActivity,
-    agentStep,
     streamedReasoning,
     reasoningStartedAt,
     reasoningDurationMs,
+    reasoningSegments,
+    processNotes,
     liveStageKind,
     hasStreamedBody,
   } = useWorkbenchState(
     useShallow((state) => ({
       agentActivity: state.streaming.agentActivity,
-      agentStep: state.streaming.agentStep,
       streamedReasoning: state.streaming.streamedReasoning,
       reasoningStartedAt: state.streaming.reasoningStartedAt,
       reasoningDurationMs: state.streaming.reasoningDurationMs,
+      reasoningSegments: state.streaming.reasoningSegments,
+      processNotes: state.streaming.processNotes,
       liveStageKind: state.streaming.liveStageKind,
       hasStreamedBody: state.streaming.streamedContent.trim().length > 0,
     })),
   );
-  const hasReasoning = streamedReasoning.trim().length > 0;
-  const hasTools = agentActivity.length > 0;
-  if (!hasReasoning && !hasTools) {
+  const steps = buildTurnProcessSteps({
+    reasoningSegments,
+    fallbackReasoning: streamedReasoning,
+    fallbackReasoningDurationMs: reasoningDurationMs,
+    reasoningStartedAt,
+    processNotes,
+    activities: agentActivity,
+  });
+  if (steps.length === 0) {
     return null;
   }
-  const activelyReasoning = isLiveReasoningActive({
-    liveStageKind,
-    hasStreamedBody,
-    agentActivity,
-  });
   return (
     <div className="message-bubble__assistant-rail message-bubble__assistant-rail--stacked">
-      {hasReasoning ? (
-        <CoachThinkingBlock
-          text={streamedReasoning}
-          language={language}
-          liveThinking={activelyReasoning}
-          startedAt={reasoningStartedAt}
-          durationMs={reasoningDurationMs}
-        />
-      ) : null}
-      {hasTools ? (
-        <AgentActivityStrip
-          activities={agentActivity}
-          step={agentStep}
-          language={language}
-          resources={resources}
-          replyStarted={hasStreamedBody}
-        />
-      ) : null}
+      <TurnProcessTimeline
+        steps={steps}
+        language={language}
+        live
+        replyStarted={hasStreamedBody}
+        liveStageKind={liveStageKind}
+        totalDurationMs={reasoningDurationMs}
+        resources={resources}
+      />
     </div>
   );
 });
@@ -679,27 +443,29 @@ const ReplyBody = memo(function ReplyBody({
     agentActivity,
   });
   if (agentActivity.length > 0) {
-    // Tools settled and visible body hasn't arrived yet: keep a sleek stage
-    // indicator + shimmer skeleton below the Tool Timeline until tokens arrive.
+    // Tools settled and visible body hasn't arrived yet: show a calm single-line
+    // stage indicator without skeleton wisps so multi-step transitions never jump.
     return (
       <CoachWorkingIndicator
         language={language}
         className="coach-working--post-tools"
         messageId={streamMessageId ?? undefined}
         stage={currentTrainerStage([], language, liveStageKind ?? "finalize")}
-        showSkeleton={!activelyReasoning}
+        showSkeleton={false}
       />
     );
   }
   if (explicitHeadNote || (hasReasoning && activelyReasoning)) {
     return null;
   }
+  const draftingTool = !isPreToolWaitingStage(liveStageKind);
   return (
     <CoachWorkingIndicator
       language={language}
+      className={hasReasoning || draftingTool ? "coach-working--post-tools" : undefined}
       messageId={streamMessageId ?? undefined}
       stage={currentTrainerStage([], language, liveStageKind)}
-      showSkeleton
+      showSkeleton={!hasReasoning && !draftingTool}
     />
   );
 });
@@ -731,7 +497,6 @@ function CoachMessageBubbleImpl({
   onOpenMemorySettings,
   onUndoMemoryUpdate,
 }: CoachMessageBubbleProps) {
-  const openFile = useOpenFileReference();
   const resolvedRoleLabel =
     roleLabel ??
     (message.role === "user" ? userLabel : message.role === "system" ? systemLabel : assistantLabel) ??
@@ -763,8 +528,8 @@ function CoachMessageBubbleImpl({
   const hasImagePreviews = (message.imagePreviews?.length ?? 0) > 0;
 
   const primaryArtifact = message.artifacts?.find((artifact) => Boolean(artifact.recommendedAction));
-  const persistedReasoning =
-    message.role === "assistant" && !streaming ? extractPersistedReasoning(message.parts) : undefined;
+  const persistedProcessSteps =
+    message.role === "assistant" && !streaming ? deriveTurnProcessStepsFromParts(message.parts) : [];
   const visibleParts =
     message.role === "assistant" && message.parts?.length
       ? message.parts.filter(
@@ -783,8 +548,6 @@ function CoachMessageBubbleImpl({
   });
   const artifactOwnsConfirmation = confirmationOwner === "artifact";
   const [nextActionRevealed, setNextActionRevealed] = useState(false);
-  const [trailOpen, setTrailOpen] = useState(false);
-  const trailRegionId = useId();
   const moreMenuId = useId();
   const [memoryPillDismissed, setMemoryPillDismissed] = useState(false);
   const [isEditingInline, setIsEditingInline] = useState(false);
@@ -919,7 +682,7 @@ function CoachMessageBubbleImpl({
     !streaming &&
     !hasBody &&
     !hasParts &&
-    !persistedReasoning &&
+    persistedProcessSteps.length === 0 &&
     !hasRunningActivities &&
     !fallbackStatusSummary &&
     !children;
@@ -1126,103 +889,17 @@ function CoachMessageBubbleImpl({
             {headNote}
           </div>
         ) : null}
-        {persistedReasoning ? (
-          <CoachThinkingBlock
-            text={persistedReasoning.text}
-            durationMs={persistedReasoning.durationMs}
+        {!streaming && persistedProcessSteps.length > 0 ? (
+          <TurnProcessTimeline
+            steps={persistedProcessSteps}
             language={language}
+            live={false}
+            totalDurationMs={message.durationMs}
+            resources={resources}
           />
         ) : null}
         {hasRunningActivities && !children && !liveStreamFromStore ? (
           <CoachWorkingIndicator language={language} messageId={message.id} stage={currentTrainerStage(toolTrailActivities, language)} />
-        ) : null}
-        {!streaming && toolTrailActivities.length > 0 ? (
-          <div className={`coach-work-trail${trailOpen ? " is-open" : ""}`} data-open={trailOpen ? "true" : "false"}>
-            <button
-              type="button"
-              className="coach-work-trail__summary"
-              data-testid="coach-work-trail-summary"
-              aria-expanded={trailOpen}
-              aria-controls={trailRegionId}
-              onClick={() => setTrailOpen((open) => !open)}
-            >
-              <span>{toolTrailSummary(toolTrailActivities, language, message.durationMs)}</span>
-              <svg
-                className="coach-work-trail__chevron"
-                viewBox="0 0 12 12"
-                width="11"
-                height="11"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="1.5"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                aria-hidden="true"
-              >
-                <path d="M4.5 2.75 7.75 6 4.5 9.25" />
-              </svg>
-            </button>
-            <div className="coach-work-trail__collapse" id={trailRegionId} aria-hidden={!trailOpen}>
-              <div className="coach-work-trail__collapse-inner">
-                <ul className="coach-work-trail__rows">
-                  {toolTrailActivities.map((activity, index) => {
-                    const target = toolTrailTarget(activity);
-                    const projectFileRef = activityFileReference(activity);
-                    const libraryFileRef = activityLibraryFileReference(activity);
-                    const fileReference = projectFileRef ?? libraryFileRef;
-                    const resourceId = activityResourceId(activity, resources);
-                    const url = activityUrl(activity);
-                    const openResource = resourceId
-                      ? () => postMessage({ type: "resource/open", payload: { resourceId } })
-                      : undefined;
-                    const openFileReference =
-                      fileReference && openFile ? () => openFile(fileReference) : undefined;
-                    const open = openResource ?? openFileReference;
-                    const content = (
-                      <>
-                        <span>{toolTrailLabel(activity, language)}</span>
-                        {target ? (
-                          <code className="coach-work-trail__target" data-file-target={fileReference ? describeFileReference(fileReference) : undefined}>
-                            {target}
-                          </code>
-                        ) : null}
-                      </>
-                    );
-                    return (
-                      <li
-                        key={activity.id}
-                        className="coach-work-trail__row"
-                        style={{ "--step-index": index } as React.CSSProperties}
-                      >
-                        <span className="coach-work-trail__step-lead">
-                          <ToolTimelineStatusGlyph status={activity.status} />
-                          {open ? (
-                            <button
-                              type="button"
-                              className="coach-work-trail__jump"
-                              title={fileReference ? fileReferenceTitle(language, fileReference) : undefined}
-                              onClick={open}
-                            >
-                              {content}
-                            </button>
-                          ) : url ? (
-                            <a className="coach-work-trail__jump" href={url} target="_blank" rel="noopener noreferrer">
-                              {content}
-                            </a>
-                          ) : (
-                            <span className="coach-work-trail__static">{content}</span>
-                          )}
-                        </span>
-                        <span className="coach-work-trail__hint">
-                          {toolTrailHint(activity, language)}
-                        </span>
-                      </li>
-                    );
-                  })}
-                </ul>
-              </div>
-            </div>
-          </div>
         ) : null}
         {!hasBody && !liveStreamFromStore && fallbackStatusSummary ? (
           <p className="message-bubble__agent-status-summary">
@@ -1284,11 +961,11 @@ function CoachMessageBubbleImpl({
               hasBody || hasParts ? (
                 <span className="coach-cursor" aria-hidden="true" />
               ) : children || headNote ? null : (
-                <div className="coach-msg-pending" aria-hidden="true">
-                  <div className="skeleton coach-msg-pending__line coach-msg-pending__line--long" />
-                  <div className="skeleton coach-msg-pending__line coach-msg-pending__line--mid" />
-                  <div className="skeleton coach-msg-pending__line coach-msg-pending__line--short" />
-                </div>
+                <CoachWorkingIndicator
+                  language={language}
+                  messageId={message.id}
+                  stage={currentTrainerStage([], language, "think")}
+                />
               )
             ) : null}
           </>

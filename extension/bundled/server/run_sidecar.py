@@ -235,11 +235,18 @@ def main(argv: list[str] | None = None) -> None:
                 host=args.host,
                 port=args.port,
                 log_level="info",
+                timeout_graceful_shutdown=1,
                 reload=True,
                 reload_dirs=[str(server_root)],
             )
             return
-        uvicorn.run(create_app(), host=args.host, port=args.port, log_level="info")
+        uvicorn.run(
+            create_app(),
+            host=args.host,
+            port=args.port,
+            log_level="info",
+            timeout_graceful_shutdown=1,
+        )
     finally:
         if watchdog_stop is not None:
             watchdog_stop.set()

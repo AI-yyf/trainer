@@ -565,9 +565,9 @@ function renderPart(
         />
       );
     case "tool_call":
-      // Tool-call bookkeeping is run metadata, not reply content. The bubble
-      // renders it as the collapsed tool-trail capsule under the reply, and the
-      // activity strip names the running step while streaming.
+    case "process_note":
+      // Tool-call and step-narration entries render chronologically inside
+      // TurnProcessTimeline above the reply body rather than as trailing parts.
       return null;
     case "tool_result": {
       const toolCopy = resolveCoachToolResultCopy(language);

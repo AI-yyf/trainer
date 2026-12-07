@@ -463,6 +463,11 @@ def _browser_payload(workspace_id: str, body: Any, allowed: tuple[str, ...]) -> 
     try:
         for key in allowed:
             if key in body and key not in _BROWSER_FORBIDDEN_FIELDS:
+                if key in {"page_context", "pageContext"}:
+                    cleaned_ctx = _clean_page_context(body[key])
+                    if cleaned_ctx is not None:
+                        payload[key] = cleaned_ctx
+                    continue
                 payload[key] = _bounded_copy(body[key])
     except _InvalidPayload as exc:
         raise HTTPException(
@@ -757,7 +762,11 @@ def build_browser_chat_router(runtime: TrainerRuntime, deps: object = None) -> A
             payload["stream"] = True
         if "use_agent_loop" not in payload:
             provider_svc = runtime.workspace_provider_service(workspace_id) or runtime.provider_service
-            if provider_svc is not None and provider_svc.supports_executable_tools():
+            if (
+                provider_svc is not None
+                and provider_svc.supports_executable_tools()
+                and runtime.provider_capability_state_for(provider_svc, "tools") == "verified"
+            ):
                 payload["use_agent_loop"] = True
         context = _page_context_text(payload)
         payload.pop("page_context", None)

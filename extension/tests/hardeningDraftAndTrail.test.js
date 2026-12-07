@@ -165,8 +165,12 @@ test('editor-submitted ui/coachPrompt preserves an existing unsent composer draf
   );
 });
 
-test('CoachMessageBubble only treats project_read (not library_read) as a project file jump', () => {
-  const source = fs.readFileSync(bubbleSourcePath, 'utf8');
+test('TurnProcessTimeline only treats project_read (not library_read) as a project file jump', () => {
+  const timelineSourcePath = path.resolve(
+    __dirname,
+    '../webview/src/components/coach/TurnProcessTimeline.tsx',
+  );
+  const source = fs.readFileSync(timelineSourcePath, 'utf8');
   const match = /const FILE_READ_TOOLS = new Set\(\[([^\]]+)\]\);/.exec(source);
   assert.ok(match, 'FILE_READ_TOOLS declaration must exist');
   assert.match(match[1], /"project_read"/);

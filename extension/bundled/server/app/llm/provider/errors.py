@@ -90,6 +90,7 @@ class ProviderRuntimeResponseError(RuntimeError):
         status_code: int | None = 200,
         provider_reachable: bool = True,
         model_supported: bool | None = True,
+        partial_content: str = "",
     ) -> None:
         super().__init__(detail)
         self.provider_error_category = category
@@ -98,6 +99,7 @@ class ProviderRuntimeResponseError(RuntimeError):
         self.status_code = status_code
         self.provider_reachable = provider_reachable
         self.model_supported = model_supported
+        self.partial_content = str(partial_content or "")
 
 
 class ContextBudgetExhaustedError(RuntimeError):

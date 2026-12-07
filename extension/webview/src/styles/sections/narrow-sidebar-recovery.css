@@ -171,10 +171,8 @@
 }
 
 .trainer-shell[dir="rtl"] .agent-activity-strip {
-  border-inline-start: 0;
-  border-inline-start: 1px solid color-mix(in srgb, var(--accent) 28%, var(--line));
+  border: 0;
   padding-inline-start: 0;
-  padding-inline-start: var(--space-2);
 }
 
 .trainer-shell[dir="rtl"] .resources-library-tree__node {

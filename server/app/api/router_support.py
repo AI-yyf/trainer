@@ -8,7 +8,7 @@ import re
 import socket
 import ssl
 import threading
-from typing import TypedDict, cast
+from typing import Any, TypedDict, cast
 
 from ..core.models import (
     CardGenerationRequest,
@@ -618,6 +618,7 @@ def _resolve_agent_loop_enabled(
     *,
     stream: bool = False,
     payload: dict | None = None,
+    state: Any | None = None,
 ) -> bool:
     """Choose the tool loop only for requests that need executable tool authority."""
     composer = request.resource_composer_intent
@@ -696,10 +697,15 @@ def _resolve_agent_loop_enabled(
         # accepted any keyed provider, then failed later inside tool binding.
         return bool(request.use_agent_loop) and provider_supports_tools
     message_text = str(getattr(request, "message", "") or "")
+    has_current_file = getattr(request, "current_file", None) is not None
     if can_attempt_tools:
         if (
             _message_requests_single_composer_truth_or_note(message_text)
-            or _message_benefits_from_autonomous_tools(message_text)
+            or _message_benefits_from_autonomous_tools(
+                message_text,
+                has_current_file=has_current_file,
+            )
+            or _session_continuation_benefits_from_tools(message_text, state)
         ):
             return True
         if not provider_supports_tools:
@@ -773,8 +779,126 @@ def _provider_can_attempt_autonomous_tools(coaching_service: ProviderService) ->
     return any(hint in haystack for hint in _TOOL_CAPABLE_FAMILY_HINTS)
 
 
-def _message_benefits_from_autonomous_tools(message: str) -> bool:
-    """Enable read-only workspace/web tools for exploratory, codebase, and research turns."""
+_WORKSPACE_DIR_PATH_RE = re.compile(
+    r"(?<![A-Za-z0-9_./-])[A-Za-z0-9_.-]{2,}/(?![A-Za-z0-9_./-])"
+)
+_WORKSPACE_NESTED_PATH_RE = re.compile(
+    r"(?<![A-Za-z0-9_./-])(?:\.\.?/[A-Za-z0-9_./-]+|[A-Za-z0-9_.-]*[_.-][A-Za-z0-9_.-]*/[A-Za-z0-9_./-]+|[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/[A-Za-z0-9_./-]+)(?![A-Za-z0-9_./-])"
+)
+_URL_IN_MESSAGE_RE = re.compile(r"https?://\S+", re.IGNORECASE)
+_CODE_FILE_EXTENSION_RE = re.compile(
+    r"(?<![A-Za-z0-9_.-])[A-Za-z0-9_.-]+\.(?:"
+    r"py|pyi|ts|tsx|js|jsx|mjs|cjs|go|rs|c|cc|cpp|cxx|h|hpp|java|kt|swift|rb|php|"
+    r"sh|zsh|bash|md|mdx|json|yaml|yml|toml|ini|cfg|sql|html|css|scss|vue|svelte|"
+    r"ipynb|pdf|txt|csv|xml|proto|dockerfile"
+    r")(?![A-Za-z0-9_.-])",
+    re.IGNORECASE,
+)
+_CURRENT_FILE_REF_MARKERS = (
+    "当前文件",
+    "这个文件",
+    "这段代码",
+    "当前代码",
+    "选区",
+    "选中代码",
+    "this file",
+    "current file",
+    "this code",
+    "selected code",
+)
+_CONTINUATION_EDGE_RE = re.compile(
+    r"[\s`~!@#$%^&*()\-_=+\[\]{};:'\",.<>/?\\|，。！？、；：“”‘’（）【】《》~～·]+"
+)
+_CONTINUATION_FOLLOWUP_EXACT = frozenset({
+    "继续", "继续吧", "继续讲", "继续看", "继续读", "继续走", "继续推进",
+    "好", "好的", "好呀", "好啊", "行", "行吧", "可以", "可以的", "嗯", "嗯嗯",
+    "是的", "对", "没错", "开始", "开始吧", "来吧", "走起", "上吧",
+    "下一步", "然后呢", "接着", "接着来", "接着讲", "接着看", "接着读",
+    "展开讲", "展开讲讲", "展开看看", "详细讲讲", "细讲", "具体讲讲",
+    "读吧", "读一下", "查吧", "查一下", "看吧", "看一下", "看看吧", "做吧", "执行吧", "按你说的来", "就按这个来",
+    "continue", "go ahead", "proceed", "yes", "yeah", "yep", "ok", "okay", "sure",
+    "do it", "keep going", "next", "next step", "go on", "start", "let's go", "lets go",
+    "read it", "check it", "show me", "elaborate",
+})
+_CONTINUATION_FOLLOWUP_RE = re.compile(
+    r"^(?:好(?:的)?|行|可以|嗯+|对|是的|来吧|开始吧|继续|接着|那就|那我们|按(?:这个|你说的))?"
+    r"[，,\s]*(?:继续|接着|开始|来吧|下一步|展开|详细|具体|只追|追一条|先读|先看|读一下|看一下|查一下|执行|往下|"
+    r"continue|go\s+ahead|proceed|keep\s+going|next\s+step|read\s+it|check\s+it)",
+    re.IGNORECASE,
+)
+
+
+def _is_continuation_or_followup_message(message: str) -> bool:
+    cleaned = " ".join(str(message or "").split()).strip()
+    if not cleaned or len(cleaned) > 60:
+        return False
+    stripped = _CONTINUATION_EDGE_RE.sub(" ", cleaned.lower()).strip()
+    if not stripped:
+        return False
+    if stripped in _CONTINUATION_FOLLOWUP_EXACT:
+        return True
+    return bool(_CONTINUATION_FOLLOWUP_RE.search(cleaned))
+
+
+def _session_context_signals_tool_work(state: Any) -> bool:
+    snapshot = getattr(state, "snapshot", None)
+    if snapshot is None:
+        return False
+    messages = getattr(snapshot, "messages", None) or []
+    recent_assistants = [
+        msg for msg in messages if str(getattr(msg, "role", "") or "") == "assistant"
+    ][-2:]
+    for msg in reversed(recent_assistants):
+        meta = getattr(msg, "metadata", None)
+        if isinstance(meta, dict):
+            if meta.get("agent_loop") or meta.get("agentLoop"):
+                return True
+            parts = meta.get("parts")
+            if isinstance(parts, list) and any(
+                isinstance(part, dict) and str(part.get("type") or "") in {"tool_call", "tool_result"}
+                for part in parts
+            ):
+                return True
+            for meta_key in ("coach_focus", "next_step_hint", "coach_turn"):
+                block = meta.get(meta_key)
+                if isinstance(block, dict):
+                    for text_key in ("current_focus", "next_step", "summary", "prompt", "resume_thread", "focus_area"):
+                        snippet = str(block.get(text_key) or "").strip()
+                        if snippet and _message_benefits_from_autonomous_tools(snippet):
+                            return True
+        content = str(getattr(msg, "content", "") or "").strip()
+        if content and _message_benefits_from_autonomous_tools(content):
+            return True
+    memory = getattr(snapshot, "memory", None)
+    active_thread = getattr(memory, "active_thread", None) if memory is not None else None
+    if active_thread is not None:
+        for attr in ("current_focus", "next_step", "summary", "focus_area", "topic", "title"):
+            val = (
+                active_thread.get(attr)
+                if isinstance(active_thread, dict)
+                else getattr(active_thread, attr, None)
+            )
+            snippet = str(val or "").strip()
+            if snippet and _message_benefits_from_autonomous_tools(snippet):
+                return True
+    return False
+
+
+def _session_continuation_benefits_from_tools(message: str, state: Any | None) -> bool:
+    """Keep executable tools bound when the learner confirms or continues an active code/library/research step."""
+    if state is None:
+        return False
+    if not _is_continuation_or_followup_message(message):
+        return False
+    return _session_context_signals_tool_work(state)
+
+
+def _message_benefits_from_autonomous_tools(
+    message: str,
+    *,
+    has_current_file: bool = False,
+) -> bool:
+    """Enable read-only workspace/web tools for codebase, debugging, verification, and research turns."""
     from ..pedagogy.turn_decision import (
         is_casual_greeting_or_smalltalk,
         is_exploratory_or_research_query,
@@ -785,8 +909,17 @@ def _message_benefits_from_autonomous_tools(message: str) -> bool:
         return False
     if is_exploratory_or_research_query(cleaned):
         return True
+    if _URL_IN_MESSAGE_RE.search(cleaned):
+        return True
+    if _CODE_FILE_EXTENSION_RE.search(cleaned):
+        return True
+    if _WORKSPACE_DIR_PATH_RE.search(cleaned) or _WORKSPACE_NESTED_PATH_RE.search(cleaned):
+        return True
     lowered = cleaned.lower()
+    if has_current_file and any(marker in lowered for marker in _CURRENT_FILE_REF_MARKERS):
+        return True
     autonomous_markers = (
+        # Workspace / repo / code structure & inspection
         "这个项目",
         "当前项目",
         "这个文件夹",
@@ -802,7 +935,26 @@ def _message_benefits_from_autonomous_tools(message: str) -> bool:
         "项目架构",
         "仓库架构",
         "代码架构",
+        "哪些文件",
+        "哪个文件",
+        "哪一行",
+        "定义在哪",
+        "调用链",
+        "依赖关系",
+        "看一下代码",
+        "看看代码",
+        "查一下代码",
+        "读一下",
+        "所属分支",
+        "当前分支",
+        "git ",
         "readme",
+        "makefile",
+        "dockerfile",
+        "pyproject",
+        "package.json",
+        "cargo.toml",
+        "go.mod",
         "this project",
         "this folder",
         "this repo",
@@ -811,19 +963,51 @@ def _message_benefits_from_autonomous_tools(message: str) -> bool:
         "directory",
         "codebase",
         "file tree",
+        "which file",
+        "read the file",
+        "check the code",
+        "inspect the code",
+        # Debugging, errors, testing & verification
+        "报错",
+        "traceback",
+        "stack trace",
+        "排查",
+        "定位问题",
+        "调试一下",
+        "跑不通",
+        "编译失败",
+        "类型报错",
+        "跑测试",
+        "跑一下测试",
+        "运行测试",
+        "验证一下代码",
+        "检查一下代码",
+        "pytest",
+        "vitest",
+        "cargo test",
+        "go test",
+        "run test",
+        "run tests",
+        "debug this",
+        # Library, lesson prep, notes & learning truth
         "备课",
         "讲稿",
         "备课简报",
         "资料库",
         "导出",
+        "写个笔记",
+        "记个笔记",
+        "存到笔记",
+        "保存到笔记",
+        "我的笔记",
+        "我的资料",
         "lesson prep",
         "lesson plan",
+        "save a note",
+        "my notes",
+        "my library",
     )
-    if any(marker in lowered for marker in autonomous_markers):
-        return True
-    if any(ext in lowered for ext in (".py", ".ts", ".tsx", ".js", ".jsx", ".go", ".rs", ".md", ".json")):
-        return True
-    return False
+    return any(marker in lowered for marker in autonomous_markers)
 
 
 _SINGLE_COMPOSER_TRUTH_QUERY_RE = re.compile(

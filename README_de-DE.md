@@ -4,18 +4,19 @@
 
 <img src="assets/banner.png" alt="Trainer — Trainiere deine KI · Wachse mit deiner KI · Wo KI und Menschen zusammen wachsen" width="100%" />
 
-**Ein langfristiger Coding- und Lern-Coach direkt in deiner VS-Code-Sidebar.**
+**Ein langfristiger Coding- und Lern-Coach direkt in deiner VS-Code-Sidebar — und im Side Panel deines Browsers.**
 
-**Er lehrt frei im Chat, hält dein Projekt-Repository strikt schreibgeschützt, verifiziert an echtem Code und zählt nur eigenständige Beherrschung.**
+**Er lehrt frei im Chat, hält dein Projekt-Repository strikt schreibgeschützt, verifiziert an echtem Code in 7 Sprachen und zählt nur eigenständige Beherrschung.**
 
 **// Engineering-Pass ≠ Eigenständige Beherrschung // Verifizieren + Wiederholen = Wachstum**
 
 [English](README.md) · [简体中文](README_zh-CN.md) · [Español](README_es-ES.md) · [Français](README_fr-FR.md) · Deutsch · [日本語](README_ja-JP.md) · [한국어](README_ko-KR.md) · [Português](README_pt-BR.md)
 
-[![Release](https://img.shields.io/badge/source-v1.6.5-1f6feb)](https://github.com/AI-yyf/trainer/blob/main/extension/package.json)
+[![Release](https://img.shields.io/badge/source-v1.6.6-1f6feb)](https://github.com/AI-yyf/trainer/blob/main/extension/package.json)
 [![License](https://img.shields.io/badge/license-MIT-3fb950)](LICENSE)
 [![Platforms](https://img.shields.io/badge/platforms-macOS%20arm64%20%C2%B7%20Linux%20x64%20%C2%B7%20Windows%20x64-8b949e)](#installation)
-[![Tests](https://img.shields.io/badge/tests-4%2C398%20cases-F59E0B)](#qualitätsgates)
+[![Tests](https://img.shields.io/badge/tests-5%2C044%20cases-F59E0B)](#qualitätsgates)
+[![Provider](https://img.shields.io/badge/providers-48%20presets%20%C2%B7%204%20protocols-06B6D4)](#drei-schritte-kein-vierter)
 [![i18n](https://img.shields.io/badge/i18n-8%20languages-A78BFA)](#i18n--acht-sprachen)
 
 [Warum](#warum-es-trainer-gibt) ·
@@ -76,10 +77,15 @@ Er ist kein Chat-Wrapper — er ist ein Coach mit Gedächtnis, Lehrplan und Prü
 Lade die `.vsix` passend zu Betriebssystem und Architektur (`darwin-arm64` / `linux-x64` / `win32-x64`) aus den [Releases](https://github.com/AI-yyf/trainer/releases/latest):
 
 ```bash
-code --install-extension trainer-extension-1.6.5-<platform>-<arch>.vsix --force
+code --install-extension trainer-extension-1.6.6-<platform>-<arch>.vsix --force
 ```
 
 Oder im VS-Code-Extensions-Panel → `···` → *Aus VSIX installieren…* → Fenster neu laden. Hinweise zu Paketierung und Speicherpfaden stehen in [`extension/README.install.md`](extension/README.install.md).
+
+**Browser-Erweiterung & Side Panel (1-Klick-Desktop-`.zip`):**
+
+1. Öffne in VS Code **Einstellungen → Browser-Erweiterung & Side Panel** und klicke auf **.zip auf Desktop speichern & Erweiterungsseite öffnen** — Trainer erzeugt `~/Desktop/trainer-browser-capture.zip` (~40 ms warm, inkl. neustartsicherem Einmal-Handshake), markiert es im Finder/Explorer **und öffnet automatisch `chrome://extensions` (oder `edge://extensions`)**
+2. Aktiviere oben rechts den **Entwicklermodus** und **ziehe die `.zip`-Datei direkt auf die Erweiterungsseite** — keine versteckten Ordner, kein Pairing-Code; das Status-Badge in VS Code wechselt auf Grün (**Verbunden**)
 
 **Aus dem Quellcode:**
 
@@ -101,7 +107,7 @@ npm run build
 Kaltstart **ohne Konfigurationsmauer**: Öffne Trainer und lande direkt im Chat. Zum Verbinden eines Modells genügen drei Schritte:
 
 1. Öffne **Einstellungen → Verbindung** (Zahnrad oben rechts)
-2. Wähle das deklarierte Protokoll (`OpenAI Chat`, `OpenAI Responses`, `Anthropic Messages`, `Gemini` oder `Azure OpenAI`) und trage **Service-Stammaddress**, **API-Schlüssel** (ausschließlich im OS-Schlüsselbund über VS Code `SecretStorage`) und **Modell** ein
+2. Wähle aus **48 integrierten Provider-Vorlagen** (`OpenAI`, `Anthropic`, `Gemini`, `OpenCode Go`, `OpenRouter`, `DeepSeek`, `Ollama` oder füge Relay-JSON ein) mit deklariertem Protokoll (`OpenAI Chat`, `OpenAI Responses`, `Anthropic Messages`, `Gemini` oder `Azure OpenAI`), trage deinen **API-Schlüssel** (ausschließlich im OS-Schlüsselbund über VS Code `SecretStorage`) und das **Modell** ein
 3. Falls lokale Proxy-Variablen (`HTTP_PROXY` / `HTTPS_PROXY`) `502` oder Timeouts auslösen, schalte **Netzwerk-Proxy** auf **System-Proxy ignorieren (Direkt)** und klicke auf **Verbindung testen**
 
 Trainer lädt die Modellliste, prüft Streaming, Tool-Calling und Denkfähigkeit und meldet Fehler ehrlich (`invalid_key_or_permission`, `network` oder Abweisung leerer Streams).
@@ -121,7 +127,7 @@ Eine Trainingskarte rückt niemals weiter, bevor die Verifikation gegen deinen e
 
 <p align="center"><img src="assets/feat-verify.png" alt="Verifikationsgates" width="720" /></p>
 
-- **Isolierte lokale Sandbox** (`server/app/evaluator/service.py` — `EvaluatorService`): kopiert Zieldateien in ein temporäres Verzeichnis, führt Prüfungen ohne `.pytest_cache`-Müll im Projekt aus und bewertet jedes Kriterium in `acceptance_criteria` + `expected_symbols`
+- **Schreibgeschützter 7-Sprachen-`CodeToolchainPlanner`** (`server/app/evaluator/verifiers.py`, `service.py`): führt echte Prüfungen für **Python, TypeScript, JavaScript, Go, Rust, C und C++** aus, zwingt alle Compiler- und Build-Caches nach `<LibraryRoot>` (null Spuren in `<ProjectRoot>`) und bewertet jedes Kriterium in `acceptance_criteria` + `expected_symbols`
 - **Fail-closed deterministische Multi-Fach-Hooks** (`server/app/evaluator/verifiers.py`, `hooks.py`): `combine_verdict()` hält den Status `PENDING`, sobald ein deterministischer Hook `SKIPPED` oder `PENDING` ist (niemals stilles Bestehen ohne menschliche Übernahme), und erweitert deterministische Prüfungen über Code hinaus auf Mathematik-Herleitungen (`FormulaStructureHook`), Literatur-/Quellenbelege (`CitationReferenceHook`), Wortzahlfenster, verbotene Phrasen, Absatzstruktur und Zitatbalance
 - **Monotones Assistenz-Protokoll** (`server/app/training/attempt_store.py`): laufende Versuche führen `assistance_level` streng monoton zusammen (`independent` → `hint` → `guided` → `demonstrated`), sodass unterstützte Durchläufe niemals stillschweigend zu eigenständiger Beherrschung herabgestuft werden
 - **VS Code Testing API Attestation** (`extension/src/testing/`): echte Test-Resultate testieren direkt an `/training/verification/attest` — unbekannte oder abgebrochene Läufe fälschen niemals ein Bestehen
@@ -233,12 +239,13 @@ Für Remote-Linux/SSH-Workspaces trennt Trainer sauber zwischen **lokalem Gehirn
 | Dimension | Vibe-Tools | Chat-IDEs | Flashcard-Apps | **Trainer** |
 |---|---|---|---|---|
 | Ändert deine Repo-Dateien | ✅ | ✅ | ❌ | ❌ (strikt schreibgeschütztes `<ProjectRoot>`) |
-| Verifiziert an realem Code | ❌ | ❌ | ❌ | ✅ Sandbox + VS Code Testing + Remote-SSH |
-| Langzeitgedächtnis | ⚠️ Kontextfenster | ⚠️ Kurz-Zusammenfassung | ✅ | ✅ SQLite + Qdrant unter `<LibraryRoot>` |
+| Verifiziert an realem Code | ❌ | ❌ | ❌ | ✅ 7-Sprachen-Sandbox + VS Code Testing + Remote-SSH |
+| Langzeitgedächtnis | ⚠️ Kontextfenster | ⚠️ Kurz-Zusammenfassung | ✅ | ✅ SQLite FTS5 + Qdrant + `SOUL.md` unter `<LibraryRoot>` |
 | Hält dein Git-Repo sauber | ⚠️ mischt Dateien | ⚠️ | n/v | ✅ ein `<LibraryRoot>`, null Repo-Schreibzugriffe |
 | Spaced Repetition nach FSRS | ❌ | ❌ | ✅ | ✅ inkl. Live-Flow-Unterdrückung |
-| Berechtigungsstufen | ❌ | ⚠️ Trust-Dialog | ❌ | ✅ 6 Stufen + Remote-Schreibsperre |
-| Offene Testabdeckung | closed source | closed source | closed source | ✅ **4.268 Unit/Integration + 130 E2E-Fälle** |
+| Browser Side Panel & Capture | ❌ | ❌ | ⚠️ Clipper | ✅ 1-Klick-Desktop-`.zip` + Side Panel + Cookie-Sync |
+| Berechtigungen & OS-Sandbox | ❌ | ⚠️ Trust-Dialog | ❌ | ✅ 6 Stufen + `sandbox-exec`/`bwrap` + Remote-Sperre |
+| Offene Testabdeckung | closed source | closed source | closed source | ✅ **5.044 Fälle** (`3.039` pytest + `1.870` Host + `135` E2E) |
 | i18n | ⚠️ | ⚠️ | ⚠️ | ✅ **8 Sprachen** mit CI-Vollständigkeitsgate |
 
 > Andere Tools lassen dich Code schneller ausspucken; **Trainer sorgt dafür, dass du wirklich beherrschst, was du baust.**
@@ -275,9 +282,10 @@ Für Remote-Linux/SSH-Workspaces trennt Trainer sauber zwischen **lokalem Gehirn
 
 <p align="center"><img src="assets/feat-library.png" alt="Einheitliche Bibliothek" width="720" /></p>
 
-### Browser Quick Capture & Side Panel (`browser-extension/`)
-- Chromium MV3-Erweiterung **ohne Pairing-Code** mit automatischer Sidecar-Erkennung (`127.0.0.1`)
-- Webseiten, arXiv-PDFs, GitHub-Repos oder markierten Text direkt nach `<LibraryRoot>/Trainer Library/` oder als Entwurf in das Chat-Eingabefeld senden — inklusive Offline-Warteschlange und vollständigem Side-Panel-Chat in 8 Sprachen (inkl. Live-Reasoning-Stream, realer Token-Nutzung, Erinnerungs-Pille sowie Umbenennen/Löschen von Sitzungen)
+### Browser Quick Capture, 1-Klick-Desktop-`.zip` & Side Panel (`browser-extension/`)
+- **Automatisiertes Desktop-`.zip`-Setup**: 1 Klick in den VS-Code-Einstellungen erzeugt `~/Desktop/trainer-browser-capture.zip` mit neustartsicherem Pairing-Handshake, zeigt es im Finder/Explorer an und öffnet automatisch `chrome://extensions` / `edge://extensions` zum direkten Drag-and-Drop ohne Pairing-Code
+- **Web-/PDF-/GitHub-Capture + Side Panel**: Webseiten, arXiv-PDFs, GitHub-Repos oder markierten Text direkt nach `<LibraryRoot>/Trainer Library/` oder als Chat-Entwurf senden — inkl. Offline-FIFO-Warteschlange und vollständigem Side Panel in 8 Sprachen
+- **Direkte Website-Anmeldung & 1-Klick-Cookie-Sync**: Melde dich für geschützte Kurse oder Paper direkt über VS Code auf der Website an (**Direkt auf der Website anmelden**) oder klicke im Haupt-Popup der Browser-Erweiterung auf **Login-Cookies dieser Seite importieren** (gespeichert mit `0o600` in `~/.trainer/runtime/`, kein JSON-Export nötig)
 
 <p align="center">
   <img src="assets/screenshots/de-DE/browser-capture.png" alt="Trainer Capture Browser-Popup" width="320" />
@@ -320,17 +328,17 @@ Für Remote-Linux/SSH-Workspaces trennt Trainer sauber zwischen **lokalem Gehirn
 
 ### Verzeichnisstruktur
 
-| Ordner | Inhalt | Gemessene Größe |
+| Ordner | Inhalt | Gemessene Größe (`v1.6.6`) |
 |---|---|---|
-| `extension/src/` | VS Code Host: Commands, SecretStorage, WorkspaceGateway, SidecarProcessManager | `89` TS-Dateien (`52.728` Zeilen) |
-| `extension/webview/src/` | React-Workbench: 2 Ziele, Drawer, Single-Composer, Thinking & Tool-Timeline, Shiki/KaTeX/Mermaid, 8 Sprachen | `227` TS/TSX/CSS-Dateien (`121.231` Zeilen) |
-| `extension/tests/` | `node:test`-Suite: Host, Governance, i18n, Browser-Capture, Security | `170` Testdateien · **`1.526` Tests** |
-| `server/app/` | FastAPI-Sidecar: einheitlicher `_execute_turn_events` + Pi-Harness, `IdentityService` (`SOUL.md`), `PersonalMemoryService` (FTS5/`EventLedger`), FSRS, Multi-Fach-Verifier, Authority | `244` Python-Dateien (`169.165` Zeilen) |
-| `server/tests/` | Backend-`pytest`-Suite für API, Pi-Harness, Identität/Memory, Pädagogik, Protokolle & Authority | `109` Testdateien (`117` `.py`) · **`2.742` Tests** |
-| `shared/src/` | Geteilte deterministische Governance-Module für Host, Webview & Tests | `50` TS-Dateien (`23.281` Zeilen) |
-| `remote-extension/src/` | Remote-SSH Companion (`extensionKind: ["workspace"]`) | `2` TS-Dateien (`1.080` Zeilen) |
-| `browser-extension/` | Chromium MV3 Popup, Offline-Queues, Kontextmenüs & Side Panel | `6` Quelldateien (`5.305` Zeilen) |
-| `extension/bundled/` | Gefrorener PyInstaller-Sidecar & `trainer-workspace-companion.vsix` | ~`270 MB` |
+| `extension/src/` | VS Code Host: Commands, SecretStorage, WorkspaceGateway, SidecarProcessManager, Desktop-`.zip`-Packer | `99` TS-Dateien (`59.845` Zeilen) |
+| `extension/webview/src/` | React-Workbench: 2 Ziele, Drawer, Single-Composer, Thinking & Tool-Timeline, Shiki/KaTeX/Mermaid, 8 Sprachen | `247` TS/TSX/CSS-Dateien (`128.728` Zeilen) |
+| `extension/tests/` | `node:test`-Suite: Host, Governance, i18n, Browser-Capture-`.zip`, Security | `211` Testdateien · **`1.870` Tests** |
+| `server/app/` | FastAPI-Sidecar: einheitlicher `_execute_turn_events` + Pi-Harness, `IdentityService` (`SOUL.md`), `PersonalMemoryService` (5 Typen/FTS5), FSRS, 7-Sprachen-Verifier, OS-Sandbox | `260` Python-Dateien (`178.627` Zeilen) |
+| `server/tests/` | Backend-`pytest`-Suite für API, Pi-Harness, Identität/Memory, Pädagogik, Protokolle & Authority | `147` Testdateien (`155` `.py`) · **`3.039` Tests** |
+| `shared/src/` | Geteilte deterministische Governance-Module & 48-Provider-Katalog für Host, Webview & Tests | `52` TS-Dateien (`23.248` Zeilen) |
+| `remote-extension/src/` | Remote-SSH Companion (`extensionKind: ["workspace"]`) | `2` TS-Dateien (`1.450` Zeilen) |
+| `browser-extension/` | Chromium MV3 Popup, Offline-Queues, 1-Klick-Cookie-Sync, Kontextmenüs & Side Panel | `8` Quelldateien (`7.536` Zeilen) |
+| `extension/bundled/` | Gefrorener PyInstaller-Sidecar & `trainer-workspace-companion.vsix` | Gepacktes VSIX ~`93 MB` (`darwin-arm64`) |
 
 ### Kanonischer Snapshot-Vertrag (`WorkbenchSnapshot`)
 
@@ -351,18 +359,18 @@ Alle zustandsführenden Haupt-HTTP-Routen liefern ein einheitliches **`Workbench
 
 ## Qualitätsgates
 
-> Jede Kennzahl spiegelt reale Verifikationsläufe auf `main` (`v1.6.4`) wider:
+> Jede Kennzahl spiegelt reale Verifikationsläufe auf `main` (`v1.6.6`) wider:
 
 | Gate | Umfang & Verifiziertes Ergebnis | Befehl |
 |---|---|---|
-| **Server-Tests (`pytest`)** | **109 Testdateien · 2.742 Tests** (`2.742` bestanden, `0` Fehler; `28` Subtests bestanden) | `npm run test:server` |
-| **Extension & Shared (`node:test`)** | **170 Testdateien · 1.526 Tests** (`1.526` bestanden, `0` Fehler) | `npm run test:extension` |
-| **Statische Analyse & Typen** | `ruff check` (`0` Fehler) · `pyright` (`0` Fehler, über `server/app` & `server/tests`) · CSS + `tsc` (`0` Fehler) | `npm run check && npm run verify:server-pyright` |
-| **UI-Geometrie-Gate** | Single-Composer-Souveränität, 2-Ziele-Shell, Overflow-Checks (`340/420/460px`, dark/light, zh/en) | `npm run verify:ui-geometry` |
-| **i18n-Vollständigkeitsgate** | **174** `appUiCopy` + **194** `settingsText` + **280** `hostCommandCopy` über **8 Sprachen** (`0` Lücken) | `npm run verify:i18n` |
-| **Vokabular & Secrets** | **49** UI-Copy-Dateien sauber · **5.957** Repo-Dateien ohne Klartext-Credentials | `npm run verify:copy-vocabulary && npm run verify:credentials` |
-| **Playwright E2E & Remote-SSH** | **12** Playwright-Specs (`130` Tests; `e2e/trainer-model-picker.spec.js` `6/6` lokal verifiziert) + Real-Sidecar Matrix + Ubuntu Remote-SSH L2 (`20/20`) | `npm run test:experience-matrix` · `npm run test:remote-ssh-e2e` |
-| **CI-Release-Ziele** | **3 Desktop-Ziele**: `win32-x64`, `darwin-arm64`, `linux-x64` | `.github/workflows/release.yml` |
+| **Server-Tests (`pytest`)** | **147 Testdateien (`155` `.py`) · 3.039 Tests** (`0` Fehler) | `npm run test:server` |
+| **Extension & Shared (`node:test`)** | **211 Testdateien · 1.870 Tests** (`1.870` bestanden, `0` Fehler) | `npm run test:extension` |
+| **Playwright-E2E-Suite** | **14 Playwright-Specs · 135 E2E-Fälle** (`135` bestanden) | `npm run test:e2e` |
+| **Statische Analyse & Typen** | `ruff check` (`0`) · `pyright` (`0`, über `server/app` & `server/tests`, null `type: ignore`) · CSS + `tsc` (`0`) | `npm run check && npm run verify:server-pyright` |
+| **i18n-Vollständigkeitsgate** | **181** `appUiCopy` + **196** `settingsText` + **306** `hostCommandCopy` + **675** Host-Blöcke über **8 Sprachen** (`0` Lücken) | `npm run verify:i18n` |
+| **Vokabular & Secrets** | **363** Quelldateien sauber · **6.089** Repo-Dateien ohne Klartext-Credentials | `npm run verify:copy-vocabulary && npm run verify:credentials` |
+| **Browser-Extension-Parität** | Quelle + Staged-Bundle geprüft (`5` Skripte, `9` Assets, `8` Sprachen, Parität OK) | `npm run verify:browser-extension:artifacts` |
+| **CI-Release-Ziele** | **3 Desktop-Ziele**: `darwin-arm64`, `linux-x64`, `win32-x64` | `.github/workflows/release.yml` |
 
 *(Hinweis: Die manuelle pädagogische Abnahme `T-0028` bleibt in [`docs/TRIAL-1.5.0-RC.md`](docs/TRIAL-1.5.0-RC.md) als manuelles Gate geführt.)*
 
@@ -403,7 +411,7 @@ Automatisch abgesichert über `npm run verify:i18n` (`extension/webview/src/lib/
   author = {AI-yyf and contributors},
   year   = {2026},
   url    = {https://github.com/AI-yyf/trainer},
-  note   = {v1.6.5}
+  note   = {v1.6.6}
 }
 ```
 
@@ -413,6 +421,6 @@ Automatisch abgesichert über `npm run verify:i18n` (`extension/webview/src/lib/
 
 **// Trainiere deine KI · Wachse mit deiner KI**
 
-`v1.6.5` · Gemacht mit Kaffee, FSRS, RethinkFun State-Flow-Pädagogik, automatisierten Tests und einem Coach, der frei lehrt, ohne jemals dein Repository zu verändern.
+`v1.6.6` · Gemacht mit Kaffee, FSRS, RethinkFun State-Flow-Pädagogik, automatisierten Tests und einem Coach, der frei lehrt, ohne jemals dein Repository zu verändern.
 
 </div>

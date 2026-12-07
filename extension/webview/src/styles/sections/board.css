@@ -155,8 +155,7 @@
 }
 
 .board-card:focus-within {
-  outline: 2px solid color-mix(in srgb, var(--accent) 48%, transparent);
-  outline-offset: 1px;
+  outline: none;
 }
 
 .board-card--stage {

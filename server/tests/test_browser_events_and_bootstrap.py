@@ -231,3 +231,59 @@ def test_browser_events_stream_enforces_instance_token_and_pushes_realtime_draft
         asyncio.run(asyncio.wait_for(_exercise(), timeout=_STREAM_BUDGET_SECONDS * 3))
     finally:
         app.state.runtime.resource_service.close()
+
+
+def test_bootstrap_pair_token_survives_sidecar_restart_hashed_and_single_use(
+    tmp_path: Path,
+) -> None:
+    """A pre-seeded trbp-* token in Desktop .zip stays redeemable across sidecar restarts."""
+    from app.browser_bridge.service import BrowserBridgeService, BrowserPairingError
+
+    data_root = tmp_path / "runtime"
+    token = "trbp-11223344556677889900aabbccddeeff"
+    origin = "chrome-extension://abcdefghijklmnopabcdefghijklmnop"
+
+    first = BrowserBridgeService(data_root)
+    first.register_pair_code(
+        code=token,
+        workspace_id="ws-desktop-zip",
+        workspace_name="Desktop Zip Project",
+        expires_in=600,
+    )
+    # Never write plaintext bootstrap secret to disk — only its SHA-256 hash.
+    persisted_raw = (data_root / "browser_bridge.json").read_text(encoding="utf-8")
+    assert token not in persisted_raw
+    assert "pending_bootstrap_hashes" in persisted_raw
+
+    # Simulated sidecar restart / VS Code reload: brand new BrowserBridgeService instance.
+    restarted = BrowserBridgeService(data_root)
+    cred, raw_token = restarted.exchange_pair_code(token, origin=origin)
+    assert cred.workspace_id == "ws-desktop-zip"
+    assert raw_token.startswith("trcb_")
+    assert restarted.is_trusted_extension_origin(origin)
+
+    # Single-use tombstone prevents replay even on a third sidecar process.
+    third = BrowserBridgeService(data_root)
+    try:
+        third.exchange_pair_code(token, origin=origin)
+    except BrowserPairingError as exc:
+        assert exc.code == "unknown_pair_code"
+    else:
+        raise AssertionError("Replaying consumed bootstrap token must fail")
+
+    # Revoking clears any pending persisted bootstrap token across restarts too.
+    token_two = "trbp-ffeeddccbbaa00998877665544332211"
+    third.register_pair_code(
+        code=token_two,
+        workspace_id="ws-desktop-zip",
+        workspace_name="Desktop Zip Project",
+        expires_in=600,
+    )
+    third.revoke_registered_pairing()
+    fourth = BrowserBridgeService(data_root)
+    try:
+        fourth.exchange_pair_code(token_two, origin=origin)
+    except BrowserPairingError as exc:
+        assert exc.code == "unknown_pair_code"
+    else:
+        raise AssertionError("Revoked bootstrap token must not survive restart")

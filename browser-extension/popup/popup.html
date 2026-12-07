@@ -66,6 +66,13 @@
         <p id="capture-destination" class="context" hidden></p>
         <p id="capture-result" class="feedback" role="status"></p>
         <p id="download-feedback" class="feedback" role="status" hidden></p>
+        <div class="action-line action-line--cookie">
+          <button id="import-cookies" class="row row--action row--subtle" type="button" disabled>
+            <svg class="icon" aria-hidden="true"><use href="#icon-cookie"></use></svg>
+            <span data-copy="importSiteCookies">Sync site login</span>
+          </button>
+        </div>
+        <p id="cookies-result" class="feedback" role="status" hidden></p>
         <div id="queue-panel" class="queue-bar" hidden>
           <p id="queue-summary" class="feedback"></p>
           <div class="queue-bar__actions">
@@ -94,11 +101,6 @@
       </section>
 
       <div id="more-options" class="section" hidden>
-        <button id="import-cookies" class="row row--action" type="button" disabled>
-          <svg class="icon" aria-hidden="true"><use href="#icon-cookie"></use></svg>
-          <span data-copy="importSiteCookies">Import site login cookies</span>
-        </button>
-        <p id="cookies-result" class="feedback" role="status" hidden></p>
         <label class="row preference">
           <input id="panel-action-toggle" type="checkbox" />
           <span data-copy="openPanelOnClickLabel">Open side panel when clicking toolbar icon</span>

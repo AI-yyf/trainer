@@ -7,8 +7,6 @@ import binascii
 import struct
 from io import BytesIO
 
-from PIL import Image
-
 MAX_IMAGE_COUNT = 4
 MAX_IMAGE_BYTES = 6 * 1024 * 1024
 MAX_TOTAL_IMAGE_BYTES = 12 * 1024 * 1024
@@ -78,6 +76,8 @@ def validate_image_payload(encoded: str, mime_type: str, byte_size: int | None) 
         raise ValueError("attachment_image_size_mismatch")
     # Header limits precede decode, so a decompression bomb is rejected without
     # allocating its claimed pixels. A correct header alone is not an image.
+    from PIL import Image
+
     try:
         with Image.open(BytesIO(data)) as decoded:
             if decoded.size != (width, height):

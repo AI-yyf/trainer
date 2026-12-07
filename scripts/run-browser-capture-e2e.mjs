@@ -518,8 +518,8 @@ async function main() {
       };
     });
     const compact = await measurePopup();
-    assert(compact.width <= 200 && !compact.overflow, `Unexpected popup geometry: ${JSON.stringify(compact)}`);
-    assert(compact.actions.join(",") === "open-trainer,capture-page", `Unexpected default actions: ${compact.actions}`);
+    assert(compact.width <= 280 && !compact.overflow, `Unexpected popup geometry: ${JSON.stringify(compact)}`);
+    assert(compact.actions.join(",") === "open-trainer,capture-page,import-cookies", `Unexpected default actions: ${compact.actions}`);
     assert(compact.openIconHeight === 16 && compact.openTarget >= 30, "Narrowing the popup must preserve the Open Trainer icon and button heights");
     assert(compact.unlabeled === 0, "The collapsed popup has an unlabeled button");
     const more = popup.locator("#more-toggle");

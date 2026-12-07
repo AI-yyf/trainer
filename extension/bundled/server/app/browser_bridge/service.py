@@ -79,10 +79,12 @@ _EXTENSION_ORIGIN_RE = re.compile(
     r"|moz-extension://[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$"
 )
 _MAX_TRUSTED_EXTENSION_ORIGINS = 8
+_MAX_PENDING_BOOTSTRAP_HASHES = 8
 # Tombstones are bounded, but far above anything a learner could outlive: a
 # hash is only ever re-created by a brand-new random token.
 _MAX_REVOKED_CREDENTIAL_HASHES = 512
 _MAX_REVOKED_EXTENSION_ORIGINS = 64
+_MAX_CONSUMED_BOOTSTRAP_HASHES = 128
 # A trusted extension re-pairs automatically whenever the sidecar restarts
 # under a new instance. Old credentials stay valid, so cap the pile instead of
 # growing it forever.
@@ -222,6 +224,8 @@ class BrowserBridgeService:
         self._clock = clock
         self._lock = threading.RLock()
         self._pair_codes: dict[str, PairCodeRegistration] = {}
+        self._pending_bootstrap_hashes: dict[str, dict[str, object]] = {}
+        self._consumed_bootstrap_hashes: list[str] = []
         self._pair_failed_attempts = 0
         self._pair_lockout_active = False
         self._latest_pair_code_id = ""
@@ -439,6 +443,35 @@ class BrowserBridgeService:
                 self._remember_revoked_extension_origins_locked(
                     normalize_extension_origin(item) for item in revoked_origins
                 )
+            consumed_bootstraps = payload.get("consumed_bootstrap_hashes")
+            if isinstance(consumed_bootstraps, list):
+                self._remember_consumed_bootstrap_hashes_locked(
+                    str(item) for item in consumed_bootstraps
+                )
+            raw_bootstraps = payload.get("pending_bootstrap_hashes")
+            disk_bootstraps: dict[str, dict[str, object]] = {}
+            if isinstance(raw_bootstraps, list):
+                for entry in raw_bootstraps:
+                    if not isinstance(entry, dict):
+                        continue
+                    code_hash = str(entry.get("code_hash") or "").strip()
+                    workspace_id = str(entry.get("workspace_id") or "").strip()
+                    raw_exp = entry.get("expires_at")
+                    expires_at = float(raw_exp) if isinstance(raw_exp, (int, float)) else 0.0
+                    if not code_hash or not workspace_id or expires_at <= 0.0:
+                        continue
+                    raw_exp_in = entry.get("expires_in")
+                    expires_in = int(raw_exp_in) if isinstance(raw_exp_in, (int, float)) else PAIR_CODE_DEFAULT_TTL_SECONDS
+                    disk_bootstraps[code_hash] = {
+                        "code_hash": code_hash,
+                        "workspace_id": workspace_id,
+                        "workspace_name": str(entry.get("workspace_name") or workspace_id),
+                        "created_at": str(entry.get("created_at") or ""),
+                        "expires_at": expires_at,
+                        "expires_in": expires_in,
+                    }
+        else:
+            disk_bootstraps = {}
         revoked_hashes = set(self._revoked_token_hashes)
         merged = dict(disk_credentials)
         merged.update(self._credentials)
@@ -450,6 +483,33 @@ class BrowserBridgeService:
         self._trusted_extension_origins = [
             origin for origin in origins if origin not in revoked_origins
         ][-_MAX_TRUSTED_EXTENSION_ORIGINS:]
+        now = self._clock()
+        consumed_set = set(self._consumed_bootstrap_hashes)
+        merged_bootstraps = dict(disk_bootstraps)
+        merged_bootstraps.update(self._pending_bootstrap_hashes)
+        def _expires_at_float(item: dict[str, object]) -> float:
+            raw_val = item.get("expires_at")
+            return float(raw_val) if isinstance(raw_val, (int, float)) else 0.0
+
+        live_bootstraps = [
+            entry
+            for code_hash, entry in merged_bootstraps.items()
+            if code_hash not in consumed_set and _expires_at_float(entry) > now
+        ]
+        live_bootstraps.sort(key=_expires_at_float)
+        self._pending_bootstrap_hashes = {
+            str(entry["code_hash"]): entry
+            for entry in live_bootstraps[-_MAX_PENDING_BOOTSTRAP_HASHES:]
+        }
+
+    def _remember_consumed_bootstrap_hashes_locked(self, hashes: Iterable[str]) -> None:
+        for code_hash in hashes:
+            code_hash = code_hash.strip()
+            if code_hash and code_hash not in self._consumed_bootstrap_hashes:
+                self._consumed_bootstrap_hashes.append(code_hash)
+        self._consumed_bootstrap_hashes = self._consumed_bootstrap_hashes[
+            -_MAX_CONSUMED_BOOTSTRAP_HASHES:
+        ]
 
     def _remember_revoked_token_hashes_locked(self, hashes: Iterable[str]) -> None:
         for token_hash in hashes:
@@ -482,6 +542,8 @@ class BrowserBridgeService:
                     "trusted_extension_origins": list(self._trusted_extension_origins),
                     "revoked_token_hashes": list(self._revoked_token_hashes),
                     "revoked_extension_origins": list(self._revoked_extension_origins),
+                    "pending_bootstrap_hashes": list(self._pending_bootstrap_hashes.values()),
+                    "consumed_bootstrap_hashes": list(self._consumed_bootstrap_hashes),
                 }
                 serialized = json.dumps(payload, ensure_ascii=False, sort_keys=True, indent=2)
                 # A unique temporary file: two processes must never write into
@@ -566,6 +628,20 @@ class BrowserBridgeService:
             self._latest_pair_code_id = uuid4().hex[:12]
             self._pair_failed_attempts = 0
             self._pair_lockout_active = False
+            if normalized_code.startswith(BOOTSTRAP_PAIR_PREFIX):
+                code_hash = _hashed(normalized_code)
+                self._consumed_bootstrap_hashes = [
+                    item for item in self._consumed_bootstrap_hashes if item != code_hash
+                ]
+                self._pending_bootstrap_hashes[code_hash] = {
+                    "code_hash": code_hash,
+                    "workspace_id": registration.workspace_id,
+                    "workspace_name": registration.workspace_name,
+                    "created_at": registration.created_at,
+                    "expires_at": registration.expires_at,
+                    "expires_in": registration.expires_in,
+                }
+                self._write_state_locked()
         return registration
 
     def _prune_expired_codes_locked(self, now: float) -> None:
@@ -595,6 +671,23 @@ class BrowserBridgeService:
         now = self._clock()
         with self._lock:
             registration = self._pair_codes.get(normalized_code)
+            matched_bootstrap_hash = ""
+            if registration is None and normalized_code.startswith(BOOTSTRAP_PAIR_PREFIX):
+                self._sync_security_state_locked(force=True)
+                candidate_hash = _hashed(normalized_code)
+                persisted = self._pending_bootstrap_hashes.get(candidate_hash)
+                if persisted is not None:
+                    raw_exp = persisted.get("expires_at")
+                    raw_exp_in = persisted.get("expires_in")
+                    registration = PairCodeRegistration(
+                        code=normalized_code,
+                        workspace_id=str(persisted.get("workspace_id") or ""),
+                        workspace_name=str(persisted.get("workspace_name") or ""),
+                        created_at=str(persisted.get("created_at") or _utc_now_iso()),
+                        expires_at=float(raw_exp) if isinstance(raw_exp, (int, float)) else 0.0,
+                        expires_in=int(raw_exp_in) if isinstance(raw_exp_in, (int, float)) else PAIR_CODE_DEFAULT_TTL_SECONDS,
+                    )
+                    matched_bootstrap_hash = candidate_hash
             if registration is None:
                 self._pair_failed_attempts += 1
                 if (
@@ -620,6 +713,10 @@ class BrowserBridgeService:
                 )
             if registration.expires_at <= now:
                 self._pair_codes.pop(normalized_code, None)
+                if matched_bootstrap_hash:
+                    self._pending_bootstrap_hashes.pop(matched_bootstrap_hash, None)
+                    self._remember_consumed_bootstrap_hashes_locked([matched_bootstrap_hash])
+                    self._write_state_locked()
                 raise BrowserPairingError(
                     "expired_pair_code",
                     "This pairing code has expired. Generate a new one in Trainer.",
@@ -627,6 +724,10 @@ class BrowserBridgeService:
                 )
             # Single use: the code is consumed by this exchange.
             self._pair_codes.pop(normalized_code, None)
+            if normalized_code.startswith(BOOTSTRAP_PAIR_PREFIX):
+                consumed_hash = matched_bootstrap_hash or _hashed(normalized_code)
+                self._pending_bootstrap_hashes.pop(consumed_hash, None)
+                self._remember_consumed_bootstrap_hashes_locked([consumed_hash])
             self._pair_failed_attempts = 0
             self._pair_lockout_active = False
             token = f"{CREDENTIAL_PREFIX}{secrets.token_urlsafe(32)}"
@@ -857,8 +958,11 @@ class BrowserBridgeService:
         """
         with self._lock:
             self._sync_security_state_locked()
-            had_pending_code = self._pair_codes != {}
+            had_pending_code = self._pair_codes != {} or self._pending_bootstrap_hashes != {}
             self._pair_codes = {}
+            if self._pending_bootstrap_hashes:
+                self._remember_consumed_bootstrap_hashes_locked(self._pending_bootstrap_hashes.keys())
+                self._pending_bootstrap_hashes.clear()
             removed = list(self._credentials)
             self._credentials.clear()
             self._latest_pair_code_id = ""

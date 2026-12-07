@@ -387,4 +387,18 @@ test('cancelStreamMessageCommand bumps generation and preserves partialContent e
   const noIdCancel = posted.find((item) => item && item.type === 'stream/cancelled');
   assert.ok(noIdCancel);
   assert.equal(noIdCancel.payload.partialContent, 'Early partial...');
+
+  // Also test cancelling a pre-SSE optimistic stream (e.g. stuck in sidecar
+  // `starting` stage before host marks streamingState.isStreaming = true).
+  posted.length = 0;
+  streamingState = {
+    isStreaming: false,
+    streamMessageId: undefined,
+    streamedContent: '',
+    agentActivity: [],
+  };
+  const preSseResult = await cancelStreamMessageCommand(context, {});
+  assert.equal(preSseResult.ok, true);
+  const preSseCancel = posted.find((item) => item && item.type === 'stream/cancelled');
+  assert.ok(preSseCancel, 'must still emit stream/cancelled to clear optimistic webview starting state');
 });
