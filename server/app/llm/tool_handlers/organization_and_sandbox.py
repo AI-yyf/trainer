@@ -1160,8 +1160,13 @@ async def _handle_read_sandbox_file(context: ToolContext, args: dict[str, Any]) 
         logger.debug("Suppressed exception in organization_and_sandbox: %s", exc)
         return {"ok": False, "error": exc.__class__.__name__, "detail": str(exc)}
     if start_line_raw is not None or end_line_raw is not None:
+        line_target = resolved_target
+        if not line_target.exists():
+            preview_path_str = str(getattr(preview, "path", "") or "").strip()
+            if preview_path_str:
+                line_target = Path(preview_path_str)
         try:
-            full_text = read_file_nofollow(resolved_target)
+            full_text = read_file_nofollow(line_target)
         except PermissionError as exc:
             return {"ok": False, "error": "symlink_not_allowed", "detail": str(exc)}
         except OSError:

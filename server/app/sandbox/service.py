@@ -192,17 +192,22 @@ class SandboxService:
         path = Path(markdown)
         if path.is_absolute():
             return path if ops.path_is_file(path) else None
-        candidates: list[Path] = []
+        candidates: list[tuple[Path, Path]] = []
         library_root = self._resolved_library_root(workspace_id)
         if library_root is not None:
-            candidates.append(library_root / path)
+            candidates.append((library_root, library_root / path))
         managed_root = managed_workspace_root(self.data_root, workspace_id)
         if managed_root != library_root:
-            candidates.append(managed_root / path)
+            candidates.append((managed_root, managed_root / path))
         workspace_root = self._resolved_workspace_path(workspace_id)
         if workspace_root is not None and workspace_root not in {library_root, managed_root}:
-            candidates.append(workspace_root / path)
-        for candidate in candidates:
+            candidates.append((workspace_root, workspace_root / path))
+        for base_root, candidate in candidates:
+            try:
+                resolved_cand = candidate.resolve(strict=False)
+                resolved_cand.relative_to(base_root.resolve(strict=False))
+            except ValueError:
+                continue
             if ops.path_is_file(candidate):
                 return candidate
         return None
@@ -1189,13 +1194,23 @@ class SandboxService:
         from ..workspace.authority import OperationType
 
         root = self.ensure_operation_root(workspace_id)
+        canonical_fallback = False
         try:
             target = ops.resolve_within_root(root, request.path)
+        except FileNotFoundError:
+            canonical_target = self._resolve_canonical_markdown_file(workspace_id, request.path)
+            if canonical_target is None:
+                raise
+            target = canonical_target
+            canonical_fallback = True
         except ValueError as exc:
             raise ValueError("Sandbox path must stay inside the active workspace root.") from exc
-        authority = self._workspace_authority(workspace_id)
-        authority.check_permission(OperationType.PREVIEW, target)
-        relative = ops.relative_path(root, target)
+        if canonical_fallback:
+            relative = str(request.path or "").strip().replace("\\", "/").lstrip("/")
+        else:
+            authority = self._workspace_authority(workspace_id)
+            authority.check_permission(OperationType.PREVIEW, target)
+            relative = ops.relative_path(root, target)
         if ops.path_is_dir(target):
             child_paths = ops.iterdir_paths(target)
             child_names = sorted(item.name for item in child_paths)[:24]

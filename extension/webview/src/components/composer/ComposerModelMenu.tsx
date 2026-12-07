@@ -1,4 +1,8 @@
 import { trainerCommands } from "../../../../../shared/src/commands";
+import {
+  inferProviderModelAdaptation,
+  isNonChatModel,
+} from "../../../../../shared/src/providerModelAdaptation";
 import { filterProviderModelOptions } from "../../../../../shared/src/providerModelPolicy";
 import { providerBaseUrlIsLocalService } from "../../../../../shared/src/providerStatus";
 import {
@@ -169,7 +173,7 @@ export function ComposerModelMenu({
       rawModels,
       { allowedModels, deniedModels },
       { retainModels: defaultModel ? [defaultModel] : [] },
-    );
+    ).filter((model) => model === defaultModel || !isNonChatModel(model));
     if (models.length === 0) {
       return [];
     }
@@ -192,7 +196,10 @@ export function ComposerModelMenu({
         ) {
           return (modelCapability as Record<string, unknown>).vision === true;
         }
-        return rawCapabilities.vision === true;
+        if (model === defaultModel) {
+          return rawCapabilities.vision === true;
+        }
+        return inferProviderModelAdaptation({ model }).supportsVision;
       }),
     );
     return [{ id, label, models, visionModels }];
@@ -272,14 +279,20 @@ export function ComposerModelMenu({
     providerConfig.name?.trim() ||
     copy.chatModel;
   const visionLabel = VISION_LABEL[composerLanguage];
+  const activeModelName = (providerConfig.resolvedModel || providerConfig.model || "").trim();
   const modelHasVision = (model: string): boolean => {
+    if (isNonChatModel(model)) {
+      return false;
+    }
     const modelCapability = providerConfig.modelCapabilities?.[model]?.vision;
     if (typeof modelCapability === "boolean") {
       return modelCapability;
     }
-    return providerConfig.capabilities.vision === true;
+    if (model.trim().toLowerCase() === activeModelName.toLowerCase()) {
+      return providerConfig.capabilities.vision === true;
+    }
+    return inferProviderModelAdaptation({ model }).supportsVision;
   };
-  const activeModelName = (providerConfig.resolvedModel || providerConfig.model || "").trim();
   const thinkingSupport = classifyProviderThinkingSupport({
     protocol: providerConfig.protocol,
     model: activeModelName,

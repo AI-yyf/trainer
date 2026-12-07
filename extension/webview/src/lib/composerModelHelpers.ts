@@ -3,6 +3,7 @@
  * Pure functions — no React or state dependencies.
  */
 
+import { isNonChatModel } from "../../../../shared/src/providerModelAdaptation";
 import type { ProviderModelPolicyReason } from "../../../../shared/src/providerModelPolicy";
 import {
   evaluateProviderModelPolicy,
@@ -159,6 +160,7 @@ export function buildComposerProviderMenuItems(
     if (
       !modelName ||
       (configuredModelIsAlias && modelKey === configuredModelKey) ||
+      (modelKey !== activeModelKey && isNonChatModel(modelName)) ||
       knownModelMap.has(modelKey)
     ) {
       continue;

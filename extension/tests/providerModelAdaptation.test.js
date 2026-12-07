@@ -49,3 +49,28 @@ test('recommended model skips embeddings and prefers chat models', () => {
     undefined,
   );
 });
+
+test('OC-BUG-09: 2026 frontier models infer thinking/vision and skip decision models', () => {
+  const claude55 = inferProviderModelAdaptation({ model: 'claude-haiku-5-5' });
+  assert.equal(claude55.supportsVision, true);
+  assert.equal(claude55.supportsThinking, true);
+
+  const gemini4 = inferProviderModelAdaptation({ model: 'gemini-4-argon' });
+  assert.equal(gemini4.supportsVision, true);
+  assert.equal(gemini4.supportsThinking, true);
+
+  const gpt6 = inferProviderModelAdaptation({ model: 'gpt-6-luna' });
+  assert.equal(gpt6.supportsVision, true);
+  assert.equal(gpt6.supportsThinking, true);
+
+  const minimax4 = inferProviderModelAdaptation({ model: 'minimax-m4' });
+  assert.equal(minimax4.supportsThinking, true);
+
+  assert.equal(
+    recommendProviderModel(
+      ['gemini-decision-1', 'gpt-6-luna-decision', 'deepseek-v4.1-flash'],
+      { protocol: 'openai_chat_completions_compatible', providerName: 'OpenCode Go' },
+    ),
+    'deepseek-v4.1-flash',
+  );
+});

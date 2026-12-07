@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import logging
 import math
@@ -353,8 +354,10 @@ from .provider.text import (
     _visible_model_text,
 )
 from .provider.thinking import (
+    ANTHROPIC_ADAPTIVE_THINKING_REPAIR,
     DEFAULT_POLICY,
     ThinkingPolicy,
+    anthropic_adaptive_thinking_payload,
     apply_reasoning_effort_to_payload,
     apply_thinking_policy,
     chat_parameter_repairs,
@@ -368,6 +371,7 @@ from .provider.thinking import (
     remember_policy,
     repair_chat_parameters,
     resolve_thinking_policy,
+    response_requires_anthropic_adaptive_thinking,
     thinking_rejection_policy,
 )
 from .provider_protocols import (
@@ -679,6 +683,8 @@ class ProviderService(ProviderReplyStateMixin):
         if config is None:
             return {}
         copied = _normalized_provider_request_defaults(config)
+        if extra_headers := self._extra_headers_from_defaults(config):
+            copied["extra_headers"] = extra_headers
         context_window_tokens, max_output_tokens = self._configured_token_limits(config)
         if context_window_tokens is None and max_output_tokens is None:
             return copied
@@ -1345,6 +1351,13 @@ class ProviderService(ProviderReplyStateMixin):
                     json=payload,
                     headers=self._anthropic_probe_headers(provider, api_key),
                 )
+                if response_requires_anthropic_adaptive_thinking(response.status_code, response.text):
+                    remember_param_repairs(provider, (ANTHROPIC_ADAPTIVE_THINKING_REPAIR,))
+                    response = client.post(
+                        f"{self._anthropic_base_url(provider)}/v1/messages",
+                        json=anthropic_adaptive_thinking_payload(payload),
+                        headers=self._anthropic_probe_headers(provider, api_key),
+                    )
             if response.status_code >= 400:
                 raise provider_http_failure(
                     response,
@@ -1379,10 +1392,7 @@ class ProviderService(ProviderReplyStateMixin):
                 response = client.post(
                     self._gemini_endpoint(provider),
                     json=payload,
-                    headers={
-                        "x-goog-api-key": api_key,
-                        "content-type": "application/json",
-                    },
+                    headers=self._gemini_probe_headers(provider, api_key),
                 )
             if response.status_code >= 400:
                 raise provider_http_failure(
@@ -1499,13 +1509,30 @@ class ProviderService(ProviderReplyStateMixin):
     def _extra_headers_from_defaults(provider: ProviderConfig) -> dict[str, str]:
         defaults = _normalized_provider_request_defaults(provider)
         raw = defaults.get("extra_headers") or defaults.get("extraHeaders")
-        if not isinstance(raw, dict):
-            return {}
-        return {
-            str(k).strip(): str(v)
-            for k, v in raw.items()
-            if isinstance(k, str) and isinstance(v, str) and k.strip()
-        }
+        headers = (
+            {
+                str(k).strip(): str(v)
+                for k, v in raw.items()
+                if isinstance(k, str) and isinstance(v, str) and k.strip()
+            }
+            if isinstance(raw, dict)
+            else {}
+        )
+        hostname = (
+            urlsplit(str(getattr(provider, "base_url", "") or "").strip()).hostname or ""
+        ).lower()
+        if hostname == "opencode.ai" or hostname.endswith(".opencode.ai"):
+            if not any(k.lower() == "x-opencode-session" for k in headers):
+                seed = "|".join(
+                    [
+                        hostname,
+                        str(getattr(provider, "name", "") or "").strip(),
+                        str(getattr(provider, "api_key_ref", "") or "").strip(),
+                    ]
+                )
+                digest = hashlib.sha256(seed.encode("utf-8")).hexdigest()[:16]
+                headers["x-opencode-session"] = f"trainer-oc-{digest}"
+        return headers
 
     def _anthropic_probe_headers(self, provider: ProviderConfig, api_key: str) -> dict[str, str]:
         return {

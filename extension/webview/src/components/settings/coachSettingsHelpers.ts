@@ -590,7 +590,7 @@ export function providerModelPickerCopy(language: ComposerLanguage): {
   moreMatchesHint: (count: number) => string;
   saveAndUseConnection: string;
   directModelPlaceholder: string;
-  directModelHint: string;
+  directModelHint: (actionLabel: string) => string;
   modelRequiredNote: string;
 } {
   return providerModelPickerCopyTable[language] ?? providerModelPickerCopyTable["en-US"];

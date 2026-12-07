@@ -545,6 +545,46 @@ def clamp_anthropic_thinking_budget(
     return out
 
 
+ANTHROPIC_ADAPTIVE_THINKING_REPAIR = "anthropic_adaptive_thinking"
+
+_ANTHROPIC_ADAPTIVE_EFFORT_MAP: dict[ReasoningEffortLevel, str] = {
+    "low": "low",
+    "medium": "medium",
+    "high": "high",
+    "xhigh": "max",
+}
+
+
+def response_requires_anthropic_adaptive_thinking(status_code: int, body_text: str) -> bool:
+    """Return True when an Anthropic HTTP 400 rejects ``thinking.type='enabled'`` in favor of ``adaptive``."""
+    lowered = (body_text or "").lower()
+    return status_code == 400 and "adaptive" in lowered and "thinking" in lowered
+
+
+def anthropic_adaptive_thinking_payload(
+    payload: dict[str, Any],
+    *,
+    effort: object = None,
+) -> dict[str, Any]:
+    """Convert an enabled Anthropic thinking payload to ``{"type": "adaptive"}`` + optional ``output_config.effort``."""
+    out = dict(payload)
+    out["thinking"] = {"type": "adaptive"}
+    temp = out.get("temperature")
+    if temp is not None and temp != 1:
+        out.pop("temperature", None)
+    out.pop("top_k", None)
+    top_p = out.get("top_p")
+    if isinstance(top_p, (int, float)) and not isinstance(top_p, bool) and top_p < 0.95:
+        out.pop("top_p", None)
+    level = normalize_reasoning_effort(effort)
+    if level is not None and level in _ANTHROPIC_ADAPTIVE_EFFORT_MAP:
+        existing_output_cfg = out.get("output_config")
+        next_output_cfg = dict(existing_output_cfg) if isinstance(existing_output_cfg, dict) else {}
+        next_output_cfg.setdefault("effort", _ANTHROPIC_ADAPTIVE_EFFORT_MAP[level])
+        out["output_config"] = next_output_cfg
+    return out
+
+
 # --- unsupported-parameter repair ---------------------------------------------
 # Reasoning models on the OpenAI chat wire refuse parameters the runtime sends
 # by default: ``max_tokens`` ("use max_completion_tokens instead") and a

@@ -15,6 +15,7 @@ import type {
   ProviderConfig,
   ProviderCredentialMode,
 } from '../core/types';
+import { promoteMatchingDraftProviderState } from './providerDraftPromotion';
 import { normalizeProviderRequestDefaults } from '../../../shared/src/providerRequestDefaults';
 import { defaultProviderCredentialMode } from '../provider/providerProfileRegistry';
 import { recordModelCatalogRequest } from '../core/runtimeMetrics';
@@ -843,16 +844,20 @@ async function saveProviderFromWebviewExclusive(
   const savedConfig = preferPersistedProviderConfig(context.providerStore.getConfig(), config);
   const apiKey = await context.providerStore.getApiKey();
   const hasApiKey = Boolean(apiKey?.trim());
-  // P0 save-and-go: the save applies locally from what is already known.
-  // Cached/catalog models render immediately with zero network traffic; live
-  // discovery stays an explicit refresh action in the picker/settings.
-  const cachedModels = context.providerStore.getModelCache(savedConfig);
+  // P0 save-and-go: promote matching draft test truth & fetched model list locally
+  // with zero extra network traffic; live discovery stays an explicit refresh action.
+  const { cachedModels, draftListedModels } = await promoteMatchingDraftProviderState(
+    context,
+    savedConfig,
+    apiKey ?? '',
+    getRuntimeWorkspaceId(context),
+  );
   const catalogModels = Array.isArray(savedConfig.availableModels)
     ? savedConfig.availableModels
     : [];
   const knownModels = mergeAvailableModels(
-    catalogModels.length > 0 ? catalogModels : cachedModels?.availableModels,
-    cachedModels?.availableModels ?? [],
+    catalogModels.length > 0 ? catalogModels : cachedModels?.availableModels ?? draftListedModels,
+    cachedModels?.availableModels ?? draftListedModels,
   );
   await context.patchWorkbenchData({
     providerConfig: {

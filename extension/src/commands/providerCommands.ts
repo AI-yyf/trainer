@@ -27,6 +27,7 @@ import {
   resolveProviderResponseLanguage,
   sameProviderModelLookupTarget,
 } from './providerWebviewCommands';
+import { rememberDraftProviderTestResult } from './providerDraftPromotion';
 import {
   asBoolean as toBoolean,
   asNumber as toOptionalNumber,
@@ -888,34 +889,35 @@ export async function testProviderCommand(
   );
   const ok = Boolean(response.ok);
   const capabilityTruth = normalizeProviderCapabilityTruth(response);
+  const buildLastTestResult = (detailText: string): ProviderLastTestResult => ({
+    ok,
+    status: response.status ?? (ok ? 'connected' : 'failed'),
+    detail: detailText,
+    checkedAt: new Date().toISOString(),
+    workspaceId: checkWorkspaceId,
+    profileId: testConfig.profileId,
+    providerName: testConfig.name,
+    baseUrl: testConfig.baseUrl,
+    model: testConfig.model,
+    protocol: requestedProtocol,
+    protocolFamily: providerProtocolFamily(requestedProtocol),
+    errorCategory: response.error_category,
+    retryable: response.retryable,
+    statusCode: response.status_code,
+    responseLanguage,
+    probeUsage: normalizeProviderProbeUsage(response),
+    capabilityEvidence: capabilityTruth.capabilityEvidence,
+    toolsReady: capabilityTruth.toolsReady,
+    toolProbeStatus: capabilityTruth.toolProbeStatus,
+    streamingReady: capabilityTruth.streamingReady,
+    streamProbeStatus: capabilityTruth.streamProbeStatus,
+    visionReady: capabilityTruth.visionReady,
+    visionProbeStatus: capabilityTruth.visionProbeStatus,
+    thinkingReady: capabilityTruth.thinkingReady,
+    thinkingProbeStatus: capabilityTruth.thinkingProbeStatus,
+  });
   if (shouldPersistResult) {
-    const lastTestResult: ProviderLastTestResult = {
-      ok,
-      status: response.status ?? (ok ? 'connected' : 'failed'),
-      detail: message,
-      checkedAt: new Date().toISOString(),
-      workspaceId: checkWorkspaceId,
-      profileId: testConfig.profileId,
-      providerName: testConfig.name,
-      baseUrl: testConfig.baseUrl,
-      model: testConfig.model,
-      protocol: requestedProtocol,
-      protocolFamily: providerProtocolFamily(requestedProtocol),
-      errorCategory: response.error_category,
-      retryable: response.retryable,
-      statusCode: response.status_code,
-      responseLanguage,
-      probeUsage: normalizeProviderProbeUsage(response),
-      capabilityEvidence: capabilityTruth.capabilityEvidence,
-      toolsReady: capabilityTruth.toolsReady,
-      toolProbeStatus: capabilityTruth.toolProbeStatus,
-      streamingReady: capabilityTruth.streamingReady,
-      streamProbeStatus: capabilityTruth.streamProbeStatus,
-      visionReady: capabilityTruth.visionReady,
-      visionProbeStatus: capabilityTruth.visionProbeStatus,
-      thinkingReady: capabilityTruth.thinkingReady,
-      thinkingProbeStatus: capabilityTruth.thinkingProbeStatus,
-    };
+    const lastTestResult = buildLastTestResult(message);
     await context.providerStore.saveLastTestResult(testConfig, lastTestResult, {
       workspaceId: checkWorkspaceId,
     });
@@ -931,6 +933,14 @@ export async function testProviderCommand(
       },
     });
     await context.workbench.syncState();
+  } else if (draftInput && ok) {
+    rememberDraftProviderTestResult(
+      context,
+      testConfig,
+      apiKey,
+      checkWorkspaceId,
+      buildLastTestResult(sanitizeErrorSurfaceText(baseMessage)),
+    );
   }
 
   if (response.status === 'connected' || response.success) {

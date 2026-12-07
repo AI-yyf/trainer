@@ -49,6 +49,7 @@ export const PROVIDER_TEMPLATE_LABELS: readonly string[] = [
   'Tencent TokenHub',
   'Ramp Router',
   'Kilo Code',
+  'OpenCode Go',
   'OpenCode Zen',
   'Xiaomi MiMo',
   'CommandCode',
@@ -102,6 +103,7 @@ export const PROVIDER_TEMPLATE_GROUPS: Readonly<
   'AI Gateway': 'aggregator',
   'Ollama Cloud': 'aggregator',
   'Kilo Code': 'aggregator',
+  'OpenCode Go': 'aggregator',
   'OpenCode Zen': 'aggregator',
   'Ramp Router': 'aggregator',
   'GitHub Copilot': 'subscription',
@@ -350,6 +352,11 @@ export const PROVIDER_TEMPLATE_PRESETS: Readonly<
   'Kilo Code': {
     protocol: 'openai_chat_completions_compatible',
     baseUrl: 'https://api.kilo.ai/api/gateway',
+    model: '',
+  },
+  'OpenCode Go': {
+    protocol: 'openai_chat_completions_compatible',
+    baseUrl: 'https://opencode.ai/zen/go/v1',
     model: '',
   },
   'OpenCode Zen': {

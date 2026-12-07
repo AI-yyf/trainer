@@ -93,9 +93,11 @@ export function inferProviderModelAdaptation(
     "o3",
     "o4",
     "gpt-5",
+    "gpt-6",
     "m1",
     "m2",
     "m3",
+    "m4",
     "glm-4.5",
     "glm-4.6",
     "glm-5",
@@ -127,8 +129,8 @@ export function inferProviderModelAdaptation(
       // Claude 3 / 3.5 Sonnet & Opus reject thinking.type="enabled" with HTTP 400.
       const claudeThinkingModel =
         has(model, "3-7", "3.7", "thinking") ||
-        /\bclaude[-_. ]?(?:sonnet|opus|haiku)?[-_. ]?4(?:\b|[-_.])/.test(model) ||
-        /\b(?:sonnet|opus|haiku)[-_. ]?4(?:\b|[-_.])/.test(model);
+        /\bclaude[-_. ]?(?:sonnet|opus|haiku)?[-_. ]?[4-9](?:\b|[-_.])/.test(model) ||
+        /\b(?:sonnet|opus|haiku)[-_. ]?[4-9](?:\b|[-_.])/.test(model);
       return base(
         {
           supportsTools: true,
@@ -154,7 +156,7 @@ export function inferProviderModelAdaptation(
         {
           supportsTools: true,
           supportsVision: visionModel,
-          supportsThinking: reasoningModel || has(model, "m1", "m2", "m3"),
+          supportsThinking: reasoningModel || has(model, "m1", "m2", "m3", "m4"),
           suggestedEffort: "medium",
         },
         "MiniMax family: reasoning models can carry a thinking switch; vision needs a VL model.",
@@ -174,7 +176,7 @@ export function inferProviderModelAdaptation(
         {
           supportsTools: true,
           supportsVision: true,
-          supportsThinking: has(model, "2.5", "3"),
+          supportsThinking: has(model, "2.5", "3", "4"),
           suggestedEffort: "high",
         },
         "Gemini family: tools and vision are standard; newer models can expose thinking effort.",
@@ -194,8 +196,8 @@ export function inferProviderModelAdaptation(
         {
           supportsTools: true,
           supportsVision: true,
-          supportsThinking: has(model, "o1", "o3", "o4", "gpt-5"),
-          suggestedEffort: has(model, "o3", "o4", "gpt-5") ? "high" : "medium",
+          supportsThinking: has(model, "o1", "o3", "o4", "gpt-5", "gpt-6"),
+          suggestedEffort: has(model, "o3", "o4", "gpt-5", "gpt-6") ? "high" : "medium",
         },
         "OpenAI family: tools and vision are standard; o-series/GPT-5 add reasoning effort.",
       );
@@ -224,7 +226,13 @@ const NON_CHAT_MODEL_MARKERS = [
   "image",
   "video",
   "ocr",
+  "decision",
 ];
+
+export function isNonChatModel(model: string): boolean {
+  const lower = model.trim().toLowerCase();
+  return Boolean(lower) && NON_CHAT_MODEL_MARKERS.some((marker) => lower.includes(marker));
+}
 
 /** Prefer an actual chat model from a fetched /models list. */
 export function recommendProviderModel(
@@ -234,10 +242,7 @@ export function recommendProviderModel(
   const candidates = models
     .map((value) => value.trim())
     .filter(Boolean)
-    .filter((value) => {
-      const lower = value.toLowerCase();
-      return !NON_CHAT_MODEL_MARKERS.some((marker) => lower.includes(marker));
-    });
+    .filter((value) => !isNonChatModel(value));
   if (candidates.length === 0) {
     return undefined;
   }

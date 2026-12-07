@@ -397,7 +397,7 @@ export function ConnectionSettingsSectionBody({ controller }: { controller: Coac
                     />
                     <p className="settings-sheet__note settings-sheet__note--compact">
                       {providerDraftReadyForModelDiscovery
-                        ? modelPickerCopy.directModelHint
+                        ? modelPickerCopy.directModelHint(modelDiscoveryActionLabel)
                         : settingsText(
                             language,
                             "直接输入服务商支持的完整模型名。",

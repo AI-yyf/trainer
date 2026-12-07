@@ -212,3 +212,57 @@ test('VSIX-BUG-01: .vscodeignore excludes webview source/preview files outside w
     );
   }
 });
+
+test('OC-BUG-01: OpenCode Go preset is registered alongside OpenCode Zen in shared catalog and profile registry', () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const catalogSrc = fs.readFileSync(path.join(__dirname, '../../shared/src/providerTemplateCatalog.ts'), 'utf8');
+  const registrySrc = fs.readFileSync(path.join(__dirname, '../src/provider/providerProfileRegistry.ts'), 'utf8');
+  assert.match(catalogSrc, /'OpenCode Go':\s*\{[^}]*baseUrl:\s*'https:\/\/opencode\.ai\/zen\/go\/v1'/s);
+  assert.match(registrySrc, /label:\s*'OpenCode Go'[^}]*baseUrl:\s*'https:\/\/opencode\.ai\/zen\/go\/v1'/s);
+});
+
+test('OC-BUG-12: directModelHint interpolates active button label across locales', () => {
+  const inlineText = loadWebviewModule('extension/webview/src/lib/i18n/segments/settingsInlineText.ts');
+  for (const [lang, sampleBtn] of [
+    ['zh-CN', '刷新模型列表'],
+    ['en-US', 'Refresh model list'],
+    ['ja-JP', 'リストを更新'],
+  ]) {
+    const fn = inlineText.providerModelPickerCopyTable[lang].directModelHint;
+    assert.equal(typeof fn, 'function', `expected directModelHint in ${lang} to accept dynamic actionLabel`);
+    const rendered = fn(sampleBtn);
+    assert.ok(rendered.includes(sampleBtn), `expected ${lang} directModelHint to include ${sampleBtn}, got: ${rendered}`);
+  }
+});
+
+test('OC-BUG-16: Composer model menu excludes non-chat embedding/decision models', () => {
+  const { buildComposerProviderMenuItems } = loadWebviewModule(
+    'extension/webview/src/lib/composerModelHelpers.ts',
+  );
+  const items = buildComposerProviderMenuItems(
+    {
+      configured: true,
+      name: 'OpenCode Go',
+      model: 'claude-haiku-5-5',
+      resolvedModel: 'claude-haiku-5-5',
+      availableModels: [
+        'claude-haiku-5-5',
+        'deepseek-v4.1-flash',
+        'gemini-4-argon',
+        'gemini-decision-1',
+        'gemini-embedding-2',
+        'text-embedding-3-small',
+      ],
+      capabilities: { chat: true, tools: true, vision: true, streaming: true },
+    },
+    'zh-CN',
+  );
+  const models = items.filter((i) => i.selectionKind === 'model').map((i) => i.model);
+  assert.ok(models.includes('claude-haiku-5-5'));
+  assert.ok(models.includes('deepseek-v4.1-flash'));
+  assert.ok(models.includes('gemini-4-argon'));
+  assert.ok(!models.includes('gemini-embedding-2'), 'embedding model must not appear in chat model switcher');
+  assert.ok(!models.includes('text-embedding-3-small'), 'embedding model must not appear in chat model switcher');
+  assert.ok(!models.includes('gemini-decision-1'), 'decision model must not appear in chat model switcher');
+});

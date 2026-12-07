@@ -38,8 +38,10 @@ from .runtime_shared import (
 )
 from .text import ReasoningBlockFilter, _has_hidden_reasoning, _visible_model_text
 from .thinking import (
+    ANTHROPIC_ADAPTIVE_THINKING_REPAIR,
     DEFAULT_POLICY,
     ThinkingPolicy,
+    anthropic_adaptive_thinking_payload,
     chat_parameter_repairs,
     clamp_anthropic_thinking_budget,
     clamp_wire_thinking_budget,
@@ -47,6 +49,7 @@ from .thinking import (
     learned_policy,
     remember_param_repairs,
     repair_chat_parameters,
+    response_requires_anthropic_adaptive_thinking,
     thinking_rejection_policy,
 )
 
@@ -495,8 +498,10 @@ def probe_vision_capability(service: Any, provider: ProviderConfig, api_key: str
         return None, "Vision probe is unsupported for this provider protocol."
     challenge_fn = provider_service_attr("build_vision_challenge", _real_build_vision_challenge)
     challenge = challenge_fn()
-    try:
-        effective_protocol = protocol
+    effective_protocol = protocol
+
+    def _run_vision_attempt(budget: int) -> tuple[str, object | None, tuple[bool | None, str] | None]:
+        eff_proto = protocol
         if protocol == "openai_responses":
             client = service._create_sync_client(provider, api_key)
             try:
@@ -505,17 +510,25 @@ def probe_vision_capability(service: Any, provider: ProviderConfig, api_key: str
                         "model": provider.model,
                         "input": openai_responses_input_image_parts(prompt=challenge.prompt, image_url=challenge.image_url),
                         "temperature": 0,
-                        "max_output_tokens": 96,
+                        "max_output_tokens": budget,
                     },
                     provider,
                 )
-                response = client.responses.create(**req)
+                try:
+                    resp = client.responses.create(**req)
+                except Exception as temp_exc:  # noqa: BLE001
+                    if "temperature" in req and "temperature" in str(temp_exc).lower():
+                        req.pop("temperature", None)
+                        resp = client.responses.create(**req)
+                    else:
+                        raise
             finally:
                 service._close_sync_client(client)
-        elif protocol in {"openai_chat_completions", "openai_chat_completions_compatible"} or (
+            return eff_proto, resp, None
+        if protocol in {"openai_chat_completions", "openai_chat_completions_compatible"} or (
             protocol == "gemini_generate_content" and not gemini_base_url_is_google_native(provider)
         ):
-            effective_protocol = "openai_chat_completions_compatible" if protocol == "gemini_generate_content" else protocol
+            eff_proto = "openai_chat_completions_compatible" if protocol == "gemini_generate_content" else protocol
             client = service._create_sync_client(provider, api_key)
             try:
                 payload = service._apply_request_defaults(
@@ -523,41 +536,60 @@ def probe_vision_capability(service: Any, provider: ProviderConfig, api_key: str
                         "model": provider.model,
                         "messages": [{"role": "user", "content": [{"type": "text", "text": challenge.prompt}, {"type": "image_url", "image_url": {"url": challenge.image_url}}]}],
                         "temperature": 0,
-                        "max_tokens": service._visible_probe_budget(provider, 256),
+                        "max_tokens": budget,
                     },
                     provider,
                 )
-                response = service._create_chat_completion_negotiated(client, payload, provider)
+                resp = service._create_chat_completion_negotiated(client, payload, provider)
             finally:
                 service._close_sync_client(client)
-        elif protocol == "anthropic_messages":
+            return eff_proto, resp, None
+        if protocol == "anthropic_messages":
             from ..agent_binding import _anthropic_image_blocks
 
             image_block = _anthropic_image_blocks([{"kind": "image", "mime_type": "image/png", "data_base64": challenge.image_url.split(",", 1)[1]}])[0]
             payload = service._apply_anthropic_native_probe_defaults(
-                {"model": provider.model, "max_tokens": 96, "messages": [{"role": "user", "content": [{"type": "text", "text": challenge.prompt}, image_block]}]},
+                {"model": provider.model, "max_tokens": budget, "messages": [{"role": "user", "content": [{"type": "text", "text": challenge.prompt}, image_block]}]},
                 provider,
             )
             with service._direct_http_client(provider, timeout=60.0) as client:
-                response = client.post(f"{anthropic_base_url(provider)}/v1/messages", json=payload, headers=service._anthropic_probe_headers(provider, api_key))
-            if response.status_code >= 400:
-                return False, "Vision probe was rejected by the provider."
-            response = response.json()
-        else:
-            image_data = challenge.image_url.split(",", 1)[1]
-            payload = service._apply_gemini_native_probe_defaults(
-                {
-                    "contents": [{"role": "user", "parts": [{"text": challenge.prompt}, {"inlineData": {"mimeType": "image/png", "data": image_data}}]}],
-                    "generationConfig": {"temperature": 0, "maxOutputTokens": 96},
-                },
-                provider,
-            )
-            with service._direct_http_client(provider, timeout=60.0) as client:
-                response = client.post(gemini_endpoint(provider), json=payload, headers=service._gemini_probe_headers(provider, api_key))
-            if response.status_code >= 400:
-                return False, "Vision probe was rejected by the provider."
-            response = response.json()
+                http_resp = client.post(f"{anthropic_base_url(provider)}/v1/messages", json=payload, headers=service._anthropic_probe_headers(provider, api_key))
+            if http_resp.status_code >= 400:
+                return eff_proto, None, (False, "Vision probe was rejected by the provider.")
+            return eff_proto, http_resp.json(), None
+        image_data = challenge.image_url.split(",", 1)[1]
+        payload = service._apply_gemini_native_probe_defaults(
+            {
+                "contents": [{"role": "user", "parts": [{"text": challenge.prompt}, {"inlineData": {"mimeType": "image/png", "data": image_data}}]}],
+                "generationConfig": {"temperature": 0, "maxOutputTokens": budget},
+            },
+            provider,
+        )
+        with service._direct_http_client(provider, timeout=60.0) as client:
+            http_resp = client.post(gemini_endpoint(provider), json=payload, headers=service._gemini_probe_headers(provider, api_key))
+        if http_resp.status_code >= 400:
+            return eff_proto, None, (False, "Vision probe was rejected by the provider.")
+        return eff_proto, http_resp.json(), None
+
+    base_default = (
+        256
+        if protocol in {"openai_chat_completions", "openai_chat_completions_compatible"}
+        or (protocol == "gemini_generate_content" and not gemini_base_url_is_google_native(provider))
+        else 96
+    )
+    initial_budget = service._visible_probe_budget(provider, base_default)
+    try:
+        effective_protocol, response, early_result = _run_vision_attempt(initial_budget)
+        if early_result is not None:
+            return early_result
         assessment = normalize_provider_response(effective_protocol, response, api_key=api_key)
+        if not assessment.has_visible_text and assessment.truncated:
+            service._note_hidden_reasoning(provider)
+            retry_budget = service._probe_retry_budget(provider, initial_budget) or max(initial_budget * 2, 1024)
+            if retry_budget > initial_budget:
+                effective_protocol, retry_response, retry_early = _run_vision_attempt(retry_budget)
+                if retry_early is None:
+                    assessment = normalize_provider_response(effective_protocol, retry_response, api_key=api_key)
     except Exception as exc:
         logger.debug("Suppressed exception in connectivity_and_probes: %s", exc)
         return None, "Vision capability probe could not complete safely."
@@ -634,10 +666,14 @@ def probe_thinking_capability(service: Any, provider: ProviderConfig, api_key: s
                 )
             )
             with service._direct_http_client(provider, timeout=60.0) as client:
-                response = client.post(f"{anthropic_base_url(provider)}/v1/messages", json=payload, headers=service._anthropic_probe_headers(provider, api_key))
-            if response.status_code >= 400:
+                http_resp = client.post(f"{anthropic_base_url(provider)}/v1/messages", json=payload, headers=service._anthropic_probe_headers(provider, api_key))
+                if response_requires_anthropic_adaptive_thinking(http_resp.status_code, http_resp.text):
+                    remember_param_repairs(provider, (ANTHROPIC_ADAPTIVE_THINKING_REPAIR,))
+                    adaptive_payload = anthropic_adaptive_thinking_payload(payload)
+                    http_resp = client.post(f"{anthropic_base_url(provider)}/v1/messages", json=adaptive_payload, headers=service._anthropic_probe_headers(provider, api_key))
+            if http_resp.status_code >= 400:
                 return False, "Thinking probe was rejected by the provider."
-            response = response.json()
+            response = http_resp.json()
         elif protocol == "gemini_generate_content":
             payload = service._apply_gemini_native_probe_defaults(
                 {"contents": [{"role": "user", "parts": [{"text": prompt}]}], "generationConfig": {"temperature": 0, "maxOutputTokens": 4096, "thinkingConfig": {"thinkingBudget": 512}}},
@@ -766,7 +802,10 @@ def probe_embeddings_capability(service: Any, provider: ProviderConfig, api_key:
     try:
         client = service._create_sync_client(provider, api_key)
         try:
-            response = client.embeddings.create(model=embedding_model, input="ok")
+            embed_kwargs: dict[str, Any] = {"model": embedding_model, "input": "ok"}
+            if extra_headers := service._extra_headers_from_defaults(provider):
+                embed_kwargs["extra_headers"] = extra_headers
+            response = client.embeddings.create(**embed_kwargs)
         finally:
             service._close_sync_client(client)
     except Exception as exc:  # noqa: BLE001

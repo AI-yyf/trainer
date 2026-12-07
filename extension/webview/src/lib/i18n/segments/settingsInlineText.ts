@@ -2179,7 +2179,7 @@ type ProviderModelPickerCopy = {
   moreMatchesHint: (count: number) => string;
   saveAndUseConnection: string;
   directModelPlaceholder: string;
-  directModelHint: string;
+  directModelHint: (actionLabel: string) => string;
   modelRequiredNote: string;
 };
 
@@ -2187,7 +2187,7 @@ export const providerModelPickerCopyTable: Record<ComposerLanguage, ProviderMode
   "zh-CN": {
     filterPlaceholder: "输入模型名称筛选",
     directModelPlaceholder: "例如 kimi-k3",
-    directModelHint: "直接输入服务商支持的完整模型名；也可以点“查找模型”自动获取列表。",
+    directModelHint: (actionLabel) => `直接输入服务商支持的完整模型名；也可以点“${actionLabel}”自动获取列表。`,
     modelRequiredNote: "请输入完整模型名（例如 kimi-k3），然后点“测试连接”。",
     filterLabel: "筛选模型",
     noMatches: "没有匹配的模型",
@@ -2200,7 +2200,7 @@ export const providerModelPickerCopyTable: Record<ComposerLanguage, ProviderMode
   "en-US": {
     filterPlaceholder: "Filter by model name",
     directModelPlaceholder: "For example kimi-k3",
-    directModelHint: "Type the full model name your provider supports, or run Find models to fetch the list.",
+    directModelHint: (actionLabel) => `Type the full model name your provider supports, or run ${actionLabel} to fetch the list.`,
     modelRequiredNote: "Type the full model name (for example kimi-k3), then run Test Connection.",
     filterLabel: "Filter models",
     noMatches: "No matching models",
@@ -2213,7 +2213,7 @@ export const providerModelPickerCopyTable: Record<ComposerLanguage, ProviderMode
   "es-ES": {
     filterPlaceholder: "Filtrar por nombre de modelo",
     directModelPlaceholder: "Por ejemplo kimi-k3",
-    directModelHint: "Escribe el nombre completo del modelo, o ejecuta Buscar modelos para obtener la lista.",
+    directModelHint: (actionLabel) => `Escribe el nombre completo del modelo, o ejecuta ${actionLabel} para obtener la lista.`,
     modelRequiredNote: "Escribe el nombre completo del modelo (por ejemplo kimi-k3) y ejecuta Probar.",
     filterLabel: "Filtrar modelos",
     noMatches: "No hay modelos coincidentes",
@@ -2226,7 +2226,7 @@ export const providerModelPickerCopyTable: Record<ComposerLanguage, ProviderMode
   "fr-FR": {
     filterPlaceholder: "Filtrer par nom de modele",
     directModelPlaceholder: "Par exemple kimi-k3",
-    directModelHint: "Saisis le nom complet du modele, ou lance Rechercher des modeles pour recuperer la liste.",
+    directModelHint: (actionLabel) => `Saisis le nom complet du modele, ou lance ${actionLabel} pour recuperer la liste.`,
     modelRequiredNote: "Saisis le nom complet du modele (par exemple kimi-k3), puis lance Tester la connexion.",
     filterLabel: "Filtrer les modeles",
     noMatches: "Aucun modele correspondant",
@@ -2239,7 +2239,7 @@ export const providerModelPickerCopyTable: Record<ComposerLanguage, ProviderMode
   "de-DE": {
     filterPlaceholder: "Nach Modellnamen filtern",
     directModelPlaceholder: "Zum Beispiel kimi-k3",
-    directModelHint: "Gib den vollstandigen Modellnamen ein, oder starte Modelle suchen, um die Liste zu laden.",
+    directModelHint: (actionLabel) => `Gib den vollstandigen Modellnamen ein, oder starte ${actionLabel}, um die Liste zu laden.`,
     modelRequiredNote: "Gib den vollstandigen Modellnamen ein (zum Beispiel kimi-k3) und starte dann Verbindung testen.",
     filterLabel: "Modelle filtern",
     noMatches: "Keine passenden Modelle",
@@ -2252,7 +2252,7 @@ export const providerModelPickerCopyTable: Record<ComposerLanguage, ProviderMode
   "ja-JP": {
     filterPlaceholder: "モデル名で絞り込む",
     directModelPlaceholder: "例: kimi-k3",
-    directModelHint: "プロバイダが対応する完全なモデル名を入力するか、「モデル名を直接入力」で一覧を取得できます。",
+    directModelHint: (actionLabel) => `プロバイダが対応する完全なモデル名を入力するか、「${actionLabel}」で一覧を取得できます。`,
     modelRequiredNote: "完全なモデル名（例: kimi-k3）を入力してから「接続テスト」を実行してください。",
     filterLabel: "モデルを絞り込む",
     noMatches: "一致するモデルはありません",
@@ -2265,7 +2265,7 @@ export const providerModelPickerCopyTable: Record<ComposerLanguage, ProviderMode
   "ko-KR": {
     filterPlaceholder: "모델 이름으로 검색",
     directModelPlaceholder: "예: kimi-k3",
-    directModelHint: "프로바이더가 지원하는 전체 모델 이름을 입력하거나, 모델 찾기로 목록을 가져오세요.",
+    directModelHint: (actionLabel) => `프로바이더가 지원하는 전체 모델 이름을 입력하거나, ${actionLabel} 버튼으로 목록을 가져오세요.`,
     modelRequiredNote: "전체 모델 이름(예: kimi-k3)을 입력한 뒤 연결 테스트를 실행하세요.",
     filterLabel: "모델 검색",
     noMatches: "일치하는 모델이 없습니다",
@@ -2278,7 +2278,7 @@ export const providerModelPickerCopyTable: Record<ComposerLanguage, ProviderMode
   "pt-BR": {
     filterPlaceholder: "Filtrar por nome do modelo",
     directModelPlaceholder: "Por exemplo kimi-k3",
-    directModelHint: "Digite o nome completo do modelo, ou execute Buscar modelos para obter a lista.",
+    directModelHint: (actionLabel) => `Digite o nome completo do modelo, ou execute ${actionLabel} para obter a lista.`,
     modelRequiredNote: "Digite o nome completo do modelo (por exemplo kimi-k3) e execute Testar conexão.",
     filterLabel: "Filtrar modelos",
     noMatches: "Nenhum modelo encontrado",

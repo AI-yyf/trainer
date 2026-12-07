@@ -302,3 +302,169 @@ test('an explicit connection test is the only path that calls /provider/test', a
   );
   assert.equal(snapshot.modelCatalogRequests, 0);
 });
+
+test('OC-BUG-14 & OC-BUG-15: saving a tested/discovered draft promotes its verified capabilities and fetched model list with zero extra network calls', async () => {
+  const { refreshProviderModelsCommand, saveProviderFromWebviewCommand } = loadWithVscodeMock(
+    providerWebviewCommandsModulePath,
+    {},
+  );
+  const { testProviderCommand } = loadWithVscodeMock(providerCommandsModulePath, {
+    window: {
+      showWarningMessage() {},
+      showInformationMessage() {},
+      showErrorMessage() {},
+    },
+  });
+  const boundary = metrics();
+  boundary.resetRuntimeMetrics();
+
+  let savedCfg = undefined;
+  let savedKey = undefined;
+  let savedCache = undefined;
+  let savedLastTest = undefined;
+  const sidecarCalls = [];
+  const bootstrap = createDefaultBootstrapData(
+    { trusted: true, workspaceFolder: '/tmp/trainer-workspace' },
+    undefined,
+    { lifecycle: 'ready', host: '127.0.0.1', port: 34891, canStart: true },
+  );
+  const context = {
+    sidecarCalls,
+    sidecarManager: {
+      async ensureRunning() {
+        return { lifecycle: 'ready', port: 34891 };
+      },
+    },
+    sidecarClient: {
+      async postJson(_port, requestPath) {
+        sidecarCalls.push(requestPath);
+        if (requestPath === '/provider/models') {
+          return {
+            ok: true,
+            available_models: ['claude-haiku-5-5', 'deepseek-v4.1-flash', 'glm-5.3-flash'],
+            resolved_model: 'claude-haiku-5-5',
+          };
+        }
+        if (requestPath === '/provider/test') {
+          return {
+            ok: true,
+            status: 'connected',
+            detail: 'OpenCode Go connected.',
+            tools_ready: true,
+            tool_probe_status: 'verified',
+            vision_ready: true,
+            vision_probe_status: 'verified',
+            streaming_ready: true,
+            stream_probe_status: 'verified',
+            capability_evidence: [
+              { name: 'tools', declared: true, observed: true, state: 'verified' },
+              { name: 'vision', declared: true, observed: true, state: 'verified' },
+              { name: 'streaming', declared: true, observed: true, state: 'verified' },
+            ],
+          };
+        }
+        return { ok: true };
+      },
+    },
+    providerStore: {
+      getConfig() {
+        return savedCfg;
+      },
+      async getResolvedConfig() {
+        return savedCfg;
+      },
+      async getApiKey() {
+        return savedKey;
+      },
+      async saveConfig(cfg, apiKey) {
+        savedCfg = { ...cfg, profileId: 'opencode-go-1' };
+        if (apiKey !== undefined) savedKey = apiKey;
+      },
+      getProfileRegistrySnapshot() {
+        return { activeProfileId: savedCfg?.profileId ?? '', profiles: [], switchHistory: [] };
+      },
+      getModelCache() {
+        return savedCache;
+      },
+      isModelCacheFresh() {
+        return Boolean(savedCache);
+      },
+      isModelCacheCompatible() {
+        return Boolean(savedCache);
+      },
+      async saveModelCache(_cfg, payload) {
+        savedCache = { ...payload };
+        return savedCache;
+      },
+      getLastTestResult() {
+        return savedLastTest;
+      },
+      async saveLastTestResult(_cfg, result) {
+        savedLastTest = { ...result };
+        return savedLastTest;
+      },
+      async clearLastTestResult() {
+        savedLastTest = undefined;
+      },
+    },
+    trustGuard: {
+      async ensureTrusted() {
+        return true;
+      },
+    },
+    getHostState() {
+      return {
+        bootstrap,
+        sidecar: { lifecycle: 'ready', host: '127.0.0.1', port: 34891, canStart: true },
+        workspace: { trusted: true, workspaceFolder: '/tmp/trainer-workspace' },
+      };
+    },
+    getSessionId() {
+      return 'session-oc-draft-promote';
+    },
+    async patchWorkbenchData(patch) {
+      if (patch?.providerConfig) {
+        bootstrap.providerConfig = { ...bootstrap.providerConfig, ...patch.providerConfig };
+      }
+    },
+    workbench: {
+      async syncState() {},
+    },
+  };
+
+  const draft = {
+    name: 'OpenCode Go',
+    baseUrl: 'https://opencode.ai/zen/go/v1',
+    protocol: 'openai_chat_completions_compatible',
+    model: 'claude-haiku-5-5',
+    apiKey: 'fake-opencode-key-for-unit-test',
+    capabilities: { chat: true, tools: true, vision: true, streaming: true },
+  };
+
+  // 1. User discovers draft models
+  const refreshRes = await refreshProviderModelsCommand(context, { draft: { ...draft, model: '' } });
+  assert.equal(refreshRes.ok, true);
+  assert.equal(savedCache, undefined, 'draft model lookup must not persist cache before save');
+
+  // 2. User tests draft connection
+  const testRes = await testProviderCommand(context, { draft });
+  assert.equal(testRes.ok, true);
+  assert.equal(savedLastTest, undefined, 'draft test must not mutate saved lastTestResult before save');
+
+  // 3. User clicks Save — zero extra network calls, BOTH models and verified test result promote!
+  const callsBeforeSave = sidecarCalls.length;
+  const saveRes = await saveProviderFromWebviewCommand(context, { ...draft, replaceApiKey: true });
+  await flushDetachedSaveFinalization();
+
+  assert.equal(saveRes.ok, true);
+  assert.equal(sidecarCalls.length, callsBeforeSave, 'saving must make zero extra network calls');
+  assert.ok(savedLastTest, 'OC-BUG-14: verified draft test result must be promoted on matching save');
+  assert.equal(savedLastTest.ok, true);
+  assert.equal(savedLastTest.visionReady, true);
+  assert.equal(savedLastTest.toolsReady, true);
+  assert.deepEqual(
+    bootstrap.providerConfig.availableModels,
+    ['claude-haiku-5-5', 'deepseek-v4.1-flash', 'glm-5.3-flash'],
+    'OC-BUG-15: fetched draft model list must be promoted on matching save',
+  );
+});
