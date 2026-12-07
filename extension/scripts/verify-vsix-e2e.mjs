@@ -848,14 +848,30 @@ writeProgress();
       ok: (data) => {
         const available = (status, policy) =>
           status?.status === "available" && status.policy === policy;
+        const failClosedUnavailable = (status, policy) =>
+          status?.status === "unavailable" &&
+          status.policy === policy &&
+          readSandboxField(status, "reason_code", "reasonCode") === "kernel_sandbox_unavailable";
+        const execPolicy = "trainer.resource_sandbox.library_exec.v1";
+        // library_exec fails closed when the host lacks an OS kernel sandbox
+        // (Seatbelt on macOS, bwrap on Linux). macOS always ships Seatbelt,
+        // Windows has no kernel sandbox, and Linux reports whichever applies.
+        const execHonest =
+          data?.platform === "macos"
+            ? available(data.manifest, execPolicy) && available(data.runtime, execPolicy)
+            : data?.platform === "windows"
+              ? failClosedUnavailable(data.manifest, execPolicy) &&
+                failClosedUnavailable(data.runtime, execPolicy)
+              : (available(data.manifest, execPolicy) && available(data.runtime, execPolicy)) ||
+                (failClosedUnavailable(data.manifest, execPolicy) &&
+                  failClosedUnavailable(data.runtime, execPolicy));
         return data?.permission === "coach_only" &&
           ["windows", "macos", "linux"].includes(data.platform) &&
           available(data.pathGuard, "trainer.resource_sandbox.path_guard.v1") &&
           available(data.outputBoundary, "trainer.resource_sandbox.path_guard.v1") &&
-          available(data.manifest, "trainer.resource_sandbox.library_exec.v1") &&
-          available(data.runtime, "trainer.resource_sandbox.library_exec.v1") &&
+          execHonest &&
           data.network?.status === "degraded" &&
-          data.network.policy === "trainer.resource_sandbox.library_exec.v1" &&
+          data.network.policy === execPolicy &&
           readSandboxField(data.network, "reason_code", "reasonCode") === "network_egress_disabled_in_sandbox";
       },
       errorMessage: (data) => "Installed sandbox capability contract mismatch: " + JSON.stringify(data),
