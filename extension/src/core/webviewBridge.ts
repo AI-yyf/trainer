@@ -65,6 +65,7 @@ const SILENT_SUCCESS_COMMAND_IDS = new Set<string>([
   COMMAND_IDS.projectStructure,
   COMMAND_IDS.remoteCompanionState,
   COMMAND_IDS.trainingCardLibrary,
+  COMMAND_IDS.saveCoachSettings,
 ]);
 
 const TRAINING_PERSISTENCE_COMMAND_IDS = new Set<string>([

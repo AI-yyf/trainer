@@ -542,8 +542,9 @@ export function buildCoachSettingsConnectionNodes(core: CoachSettingsCoreState) 
   );
   const contextBehaviorSummary = followCurrentFile ? copy.followCurrentFile : copy.currentFile;
   const runtimeFlowSummary = `${runtimeSummaryText}${coachStateSummaryText ? ` · ${coachStateSummaryText}` : ""}`;
+  const DEFAULT_LEARNER_PLACEHOLDERS = new Set(["you", "你", "tú", "vous", "du", "あなた", "당신", "você"]);
   const normalizedLearnerName =
-    learnerName && (language === "en-US" || learnerName.trim().toLowerCase() !== "you")
+    learnerName && !DEFAULT_LEARNER_PLACEHOLDERS.has(learnerName.trim().toLowerCase())
       ? learnerName
       : undefined;
   const rememberedRows = [

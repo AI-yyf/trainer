@@ -24,6 +24,7 @@ indistinguishable from a fresh one, including the paths it prints.
 from __future__ import annotations
 
 import hashlib
+import os
 import threading
 from collections import OrderedDict
 from pathlib import Path
@@ -57,6 +58,22 @@ class CheckResultCache:
         self.misses = 0
 
     # -- key ---------------------------------------------------------------
+    _IGNORED_TREE_DIRS = frozenset(
+        {
+            ".git",
+            ".venv",
+            "venv",
+            "__pycache__",
+            ".pytest_cache",
+            ".mypy_cache",
+            ".ruff_cache",
+            ".gocache",
+            ".gotmp",
+            ".cargo-target",
+            "node_modules",
+        }
+    )
+
     @staticmethod
     def _digest(path: Path) -> str:
         try:
@@ -64,6 +81,42 @@ class CheckResultCache:
         except OSError:
             # Unreadable target: do not cache, so a later read is never stale.
             return ""
+
+    @classmethod
+    def _digest_tree(cls, root: Path) -> str:
+        """Hash all regular non-cache files in ``root`` by relative path and bytes.
+
+        Project-wide checks (`tsc -p tsconfig.json`, `cargo check --manifest-path
+        Cargo.toml`, `go vet ./...`, `pytest <sandbox>`, `pyright`, C/C++ headers)
+        depend on source files beyond the single config/entry token in `argv`.
+        """
+        if not root.is_dir():
+            return ""
+        hasher = hashlib.sha256()
+        file_count = 0
+        try:
+            for current, dirs, files in os.walk(root, followlinks=False):
+                current_path = Path(current)
+                dirs[:] = sorted(
+                    d
+                    for d in dirs
+                    if d not in cls._IGNORED_TREE_DIRS and not (current_path / d).is_symlink()
+                )
+                for name in sorted(files):
+                    file_path = current_path / name
+                    if file_path.is_symlink():
+                        continue
+                    rel = file_path.relative_to(root).as_posix()
+                    hasher.update(rel.encode("utf-8"))
+                    hasher.update(b"\x00")
+                    hasher.update(file_path.read_bytes())
+                    hasher.update(b"\x00")
+                    file_count += 1
+                    if file_count > 2000:
+                        return ""
+        except OSError:
+            return ""
+        return hasher.hexdigest() if file_count > 0 else ""
 
     @staticmethod
     def _normalize(text: str, sandbox: str) -> str:
@@ -105,10 +158,18 @@ class CheckResultCache:
         target = self._target_of(command)
         if target is None:
             return None
-        digest = self._digest(Path(target))
-        if not digest:
+        target_path = Path(target)
+        sandbox_path = Path(sandbox) if sandbox else None
+        tree_digest = self._digest_tree(sandbox_path) if sandbox_path is not None and sandbox_path.is_dir() else ""
+        if target_path.is_file():
+            digest = self._digest(target_path)
+            if not digest:
+                return None
+        elif tree_digest:
+            digest = tree_digest
+        else:
             return None
-        # Arguments other than the sandbox path, plus the file's own content.
+        # Arguments other than the sandbox path, plus target + sandbox tree digests.
         args = tuple(
             self._normalize(str(token), sandbox)
             for token in command.argv[1:]
@@ -121,7 +182,9 @@ class CheckResultCache:
         return (
             command.name,
             command.argv[0],
+            self._normalize(str(target), sandbox),
             digest,
+            tree_digest,
             args,
             env_items,
             command.cwd is not None,

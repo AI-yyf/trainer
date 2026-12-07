@@ -368,12 +368,24 @@ async def _handle_library_write(context: ToolContext, args: dict[str, Any]) -> d
                 "error": restore_err_code or "invalid_path",
                 "detail": restore_err_detail or "Protected or invalid restore path.",
             }
+        # Allow restoring by the original pre-delete relative path (e.g.
+        # "notes/attention.md") when the caller did not retain the internal
+        # timestamped trash bucket path ("trash/<ts>-<id>/notes/attention.md").
+        resolved_trash_rel = raw_rel
+        if not (raw_root / raw_rel).exists() and not raw_rel.startswith(("trash/", ".trash/")):
+            trash_dir = raw_root / "trash"
+            if trash_dir.is_dir():
+                for bucket in sorted(trash_dir.iterdir(), key=lambda p: p.name, reverse=True):
+                    candidate = bucket / raw_rel
+                    if bucket.is_dir() and candidate.exists():
+                        resolved_trash_rel = candidate.relative_to(raw_root).as_posix()
+                        break
         try:
             restored_state = sandbox_service.restore(
                 context.workspace_id,
                 SandboxRestoreRequest(
                     workspace_id=context.workspace_id,
-                    path=raw_rel,
+                    path=resolved_trash_rel,
                     restore_path=restore_path,
                     explicitDestructivePolicy=True,
                 ),
@@ -393,7 +405,7 @@ async def _handle_library_write(context: ToolContext, args: dict[str, Any]) -> d
             "domain": "library_sandbox",
             "action": "restore",
             "path": _path_after_index(index_info.get("path"), requested=restored_rel),
-            "trashed_path": raw_path,
+            "trashed_path": resolved_trash_rel,
             "restored_path": restored_rel,
             "auto_indexed": index_info.get("auto_indexed", False),
             **({"resource_id": index_info["resource_id"]} if index_info.get("resource_id") else {}),

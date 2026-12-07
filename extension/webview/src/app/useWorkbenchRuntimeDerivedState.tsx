@@ -291,7 +291,7 @@ export function useWorkbenchRuntimeDerivedState(ctx: WorkbenchCtxAfterE2) {
       activeThreadNextStep ??
       liveCoachTurnChrome.coachingStateNextStep ??
       liveCoachTaskChrome.nextStep ??
-      data.task.nextActionLabel,
+      (data.task.id === "task-pending" ? undefined : data.task.nextActionLabel),
   );
   const rawCoachReview =
     liveCoachTurnChrome.reviewQueueSummary ??
@@ -395,7 +395,7 @@ export function useWorkbenchRuntimeDerivedState(ctx: WorkbenchCtxAfterE2) {
   });
   const livePlanTitle = liveFormalPlanTitle({
     ...formalPlanIdentity,
-    planTitle: data.plan.title,
+    planTitle: data.plan.id === "plan-pending" ? "" : data.plan.title,
   });
   const livePlanSummary = liveFormalPlanSummary({
     ...formalPlanIdentity,

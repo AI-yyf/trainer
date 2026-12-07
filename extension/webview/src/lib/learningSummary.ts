@@ -509,15 +509,21 @@ function isCasualGreetingTarget(raw: string): boolean {
  * casual greeting ("先把 你好 压成一个很小的补丁目标，再继续写。") from persisted
  * pre-1.5 sessions while preserving real technical goals.
  */
+const BOOTSTRAP_PLACEHOLDER_STEP_PATTERNS: readonly RegExp[] = [
+  /^Review rhythm:\s*finish one visible move/i,
+  /^复习节奏[：:]\s*先完成一个看得见的小动作/u,
+  /^(?:The plan has not started yet|计划尚未开始|El plan aún no ha empezado|Le plan n'a pas encore commencé|Der Plan hat noch nicht begonnen|計画はまだ始まっていません|계획은 아직 시작되지 않았습니다|O plano ainda não começou)$/iu,
+  /^(?:Save the provider, base URL, model, and API key in Settings\.|去设置里保存 provider、base URL、model 和 API key。|Guarda el proveedor, la base URL, el modelo y la API key en Ajustes\.|Enregistrez le fournisseur, l'URL de base, le modèle et la clé API dans les Paramètres\.|Speichere Anbieter, Basis-URL, Modell und API-Schlüssel in den Einstellungen\.|設定でプロバイダー、ベース URL、モデル、API キーを保存してください。|설정에서 제공업체, 기본 URL, 모델, API 키를 저장하세요\.|Salve o provedor, a URL base, o modelo e a chave de API nas Configurações\.)$/iu,
+  /^(?:Finish the connection first|先完成连接|Primero completa la conexión|Terminez d'abord la connexion|Zuerst die Verbindung abschließen|まず接続を完了させる|먼저 연결을 완료하세요|Conclua a conexão primeiro)$/iu,
+  /^(?:Continue|继续)$/iu,
+];
+
 export function sanitizeBogusLearningStep(value?: string): string | undefined {
   const cleaned = " ".concat(String(value ?? "").trim()).trim().replace(/\s+/g, " ");
   if (!cleaned) {
     return undefined;
   }
-  if (
-    /^Review rhythm:\s*finish one visible move/i.test(cleaned) ||
-    /^复习节奏[：:]\s*先完成一个看得见的小动作/u.test(cleaned)
-  ) {
+  if (BOOTSTRAP_PLACEHOLDER_STEP_PATTERNS.some((pattern) => pattern.test(cleaned))) {
     return undefined;
   }
   for (const pattern of BOGUS_SMALLTALK_STEP_PATTERNS) {

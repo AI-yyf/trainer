@@ -492,3 +492,41 @@ def test_invoke_skill_enforces_gates_and_merges_custom_skills(tmp_path: Path) ->
     custom = next(s for s in selected if s.skill_id == "socratic")
     assert custom.kind == "custom"
     assert custom.permissions == []
+
+
+def test_library_write_restore_accepts_original_deleted_path(tmp_path: Path) -> None:
+    from app.llm.tools import build_default_tool_registry
+
+    with build_client(tmp_path) as client:
+        runtime = _runtime(client)
+        ws_id = "ws-restore-orig"
+        started = client.post("/session/start", json={"workspace_id": ws_id, "workspace_name": "Restore"})
+        assert started.status_code == 200
+        registry = build_default_tool_registry()
+        ctx = ToolContext(
+            runtime=runtime,
+            workspace_id=ws_id,
+            session_id="s-restore",
+            profile=UserProfile(),
+            response_language="zh-CN",
+            extra={"active_view": "resources", "library_sandbox_work": True},
+        )
+        content = "# Restorable Note\n\nImportant formula: $E = mc^2$.\n"
+        wrote = asyncio.run(
+            registry.invoke(ctx, "library_write", {"action": "write", "path": "notes/restore-me.md", "content": content})
+        )
+        assert wrote.get("ok") is True
+        deleted = asyncio.run(
+            registry.invoke(ctx, "library_write", {"action": "soft_delete", "path": "notes/restore-me.md"})
+        )
+        assert deleted.get("ok") is True
+        # Natural LLM invocation: restore by the original relative path, not internal trash/<ts>-<id>/...
+        restored = asyncio.run(
+            registry.invoke(ctx, "library_write", {"action": "restore", "path": "notes/restore-me.md"})
+        )
+        assert restored.get("ok") is True, restored
+        assert runtime.sandbox_service is not None
+        recovered = Path(runtime.sandbox_service.ensure_workspace_root(ws_id)) / "notes" / "restore-me.md"
+        assert recovered.exists()
+        assert recovered.read_text(encoding="utf-8") == content
+

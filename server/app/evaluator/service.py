@@ -285,8 +285,9 @@ class DefaultSemanticReviewer:
             for check in checks
             if check.status in {CheckStatus.FAILED, CheckStatus.ERROR}
         ]
-        passed_executable_tests = any(
-            check.name in _DYNAMIC_CHECK_NAMES and check.status == CheckStatus.PASSED
+        passed_deterministic_checks = any(
+            check.name in (_EXECUTION_VERIFIED_CHECK_NAMES | _STATIC_CHECK_NAMES)
+            and check.status == CheckStatus.PASSED
             for check in checks
         )
         if failed_tools:
@@ -295,10 +296,10 @@ class DefaultSemanticReviewer:
             recommendations.append(
                 "Implement the requirement gaps before asking for the full answer."
             )
-        if not failed_tools and passed_executable_tests and code.strip():
-            # Deterministic executable tests all passed with zero tool errors:
+        if not failed_tools and passed_deterministic_checks and code.strip():
+            # Deterministic compiler/linter/test checks passed with zero tool errors:
             # keep heuristic keyword signals as coaching recommendations rather
-            # than overriding passing tests into a false FAILED status.
+            # than overriding passing checks into a false FAILED status.
             status = CheckStatus.PASSED
             summary = (
                 "Executable checks passed; review any remaining coaching hints."
@@ -494,6 +495,7 @@ class EvaluationPipeline:
                         code=code,
                         workspace=sandbox,
                         pytest_args=[sandbox],
+                        project_root=str(project_root),
                         hypothesis_target=request.hypothesis_target,
                         verification_python=request.verification_python,
                     )
@@ -511,6 +513,7 @@ class EvaluationPipeline:
                         code=code,
                         workspace=sandbox,
                         pytest_args=request.pytest_args or [sandbox_target],
+                        project_root=str(project_root) if project_root is not None else request.project_root,
                         hypothesis_target=request.hypothesis_target,
                         verification_python=request.verification_python,
                     )

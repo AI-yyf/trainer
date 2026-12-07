@@ -219,3 +219,103 @@ def test_typescript_planner_discovers_project_local_tsc(tmp_path: Path) -> None:
     assert commands[0].name == "tsc"
     assert Path(commands[0].argv[0]).resolve() == tsc_path.resolve()
 
+
+def test_default_semantic_reviewer_passes_when_static_compiler_checks_pass_standalone() -> None:
+    from app.evaluator.models import CheckResult
+    from app.evaluator.service import DefaultSemanticReviewer
+    from app.training.specs import RequirementItem
+
+    spec = TaskSpec(
+        id="spec-standalone-1",
+        title="Implement helper",
+        objective="Implement clean helper",
+        requirements=[
+            RequirementItem(
+                category="constraint",
+                text="Must compile and pass checks",
+            )
+        ],
+    )
+    for passed_checks in (
+        [
+            CheckResult(name="ruff", status=CheckStatus.PASSED, command=["ruff"], summary="ok"),
+            CheckResult(name="pyright", status=CheckStatus.PASSED, command=["pyright"], summary="0 errors"),
+            CheckResult(name="pytest", status=CheckStatus.SKIPPED, command=["pytest"], summary="no tests"),
+        ],
+        [CheckResult(name="node-check", status=CheckStatus.PASSED, command=["node"], summary="ok")],
+        [CheckResult(name="c-syntax", status=CheckStatus.PASSED, command=["clang"], summary="ok")],
+        [CheckResult(name="cpp-syntax", status=CheckStatus.PASSED, command=["clang++"], summary="ok")],
+        [CheckResult(name="tsc", status=CheckStatus.PASSED, command=["tsc"], summary="ok")],
+    ):
+        review = DefaultSemanticReviewer().review(
+            spec,
+            "def add(a: int, b: int) -> int:\n    return a + b\n",
+            passed_checks,
+        )
+        assert review.status is CheckStatus.PASSED, f"false failed for {[c.name for c in passed_checks]}"
+
+
+def test_evaluation_pipeline_preserves_project_root_so_local_tsc_runs_in_sandbox(
+    tmp_path: Path,
+) -> None:
+    import json
+
+    from app.evaluator.service import EvaluationPipeline, SubprocessCommandRunner
+    from app.training.specs import RequirementItem
+
+    repo_ext_nm = Path(__file__).resolve().parents[2] / "extension" / "node_modules"
+    tsc_bin = repo_ext_nm / ".bin" / "tsc"
+    if not tsc_bin.exists():
+        pytest.skip("local extension/node_modules/.bin/tsc not available")
+
+    project = tmp_path / "ts_proj"
+    (project / "src").mkdir(parents=True)
+    (project / "tsconfig.json").write_text(
+        json.dumps(
+            {
+                "compilerOptions": {"strict": True, "noEmit": True, "target": "ES2022"},
+                "include": ["src"],
+            }
+        ),
+        encoding="utf-8",
+    )
+    (project / "node_modules").symlink_to(repo_ext_nm)
+    good_file = project / "src" / "calc.ts"
+    good_code = "export function add(a: number, b: number): number {\n  return a + b;\n}\n"
+    good_file.write_text(good_code, encoding="utf-8")
+
+    spec = TaskSpec(
+        id="ts-eval-1",
+        title="TS add",
+        objective="Implement add in TypeScript",
+        requirements=[RequirementItem(category="constraint", text="Must compile cleanly")],
+    )
+    pipeline = EvaluationPipeline(runner=SubprocessCommandRunner())
+    good_report = pipeline.evaluate(
+        EvaluationRequest(
+            spec=spec,
+            target_path=str(good_file),
+            code=good_code,
+            project_root=str(project),
+        )
+    )
+    tsc_check = next(c for c in good_report.checks if c.name == "tsc")
+    assert tsc_check.status is CheckStatus.PASSED, f"tsc did not run/pass: {tsc_check}"
+    assert good_report.overall_status is CheckStatus.PASSED
+
+    bad_code = "export function add(a: number, b: number): number {\n  return 'oops';\n}\n"
+    bad_report = pipeline.evaluate(
+        EvaluationRequest(
+            spec=spec,
+            target_path=str(good_file),
+            code=bad_code,
+            project_root=str(project),
+        )
+    )
+    bad_tsc = next(c for c in bad_report.checks if c.name == "tsc")
+    assert bad_tsc.status is CheckStatus.FAILED
+    assert bad_report.overall_status is CheckStatus.FAILED
+    # Project file on disk was never modified during evaluation.
+    assert good_file.read_text(encoding="utf-8") == good_code
+
+

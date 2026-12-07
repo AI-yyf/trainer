@@ -3190,7 +3190,7 @@ export function mapCanonicalSidecarSnapshotToBootstrapData(
       acceptanceCriteria:
         asStringArray(currentTask?.verification_strategy ?? currentTask?.outputs ?? currentTask?.acceptanceCriteria) ??
         [],
-      nextActionLabel: "Continue",
+      nextActionLabel: asString(currentTask?.next_action_label ?? currentTask?.nextActionLabel) ?? baseline.task.nextActionLabel,
     },
     evaluation: {
       headline: asString(evaluation?.summary ?? evaluation?.headline) ?? "",

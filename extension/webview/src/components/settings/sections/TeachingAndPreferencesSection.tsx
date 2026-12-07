@@ -137,7 +137,6 @@ export function PreferencesSettingsSection({
     coachStateSummaryText,
     coachSettingsAutosaveNode,
     rememberedRows,
-    remembersSummary,
   } = controller;
   const [browserWizardOpen, setBrowserWizardOpen] = useState(false);
   const browserWizardPanelId = useId();
@@ -271,9 +270,6 @@ export function PreferencesSettingsSection({
                 <span className="eyebrow">
                   {settingsPhrase(language, "trainerRemembers")}
                 </span>
-                {remembersSummary ? (
-                  <span className="settings-sheet__remembered-preview">{remembersSummary}</span>
-                ) : null}
               </div>
               <div className="settings-sheet__simple-list" role="list" aria-label={settingsPhrase(language, "trainerRemembers")}>
                 {rememberedRows.map((row) => (

@@ -129,6 +129,19 @@ export function useWorkspaceAdmissionState({
     setActiveView("coach");
   }, [setActiveView, trainerWorkspaceAdmission?.status]);
 
+  const pendingAdmissionBannerRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (trainerWorkspaceAdmission?.status !== "managed" || !pendingAdmissionBannerRef.current) {
+      return;
+    }
+    const state = useWorkbenchState.getState();
+    if (state.operationMessage?.message === pendingAdmissionBannerRef.current) {
+      state.setOperationMessage(undefined);
+    }
+    pendingAdmissionBannerRef.current = null;
+  }, [trainerWorkspaceAdmission?.status]);
+
   const runWorkspaceAdmissionCommand = useCallback((commandId: string, payload?: unknown) => {
     if (commandId === trainerCommands.adoptWorkspaceProject) {
       const lang = useWorkbenchState.getState().layout.composerLanguage;
@@ -142,9 +155,11 @@ export function useWorkspaceAdmissionState({
         "ko-KR": "현재 프로젝트를 Trainer에 연결하는 중…",
         "pt-BR": "Conectando o projeto atual ao Trainer…",
       };
+      const pendingMsg = pendingByLocale[lang] ?? pendingByLocale["en-US"];
+      pendingAdmissionBannerRef.current = pendingMsg;
       useWorkbenchState.getState().setOperationMessage({
         tone: "info",
-        message: pendingByLocale[lang] ?? pendingByLocale["en-US"],
+        message: pendingMsg,
       });
     }
     postMessage({
