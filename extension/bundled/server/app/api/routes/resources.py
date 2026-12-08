@@ -936,8 +936,8 @@ def build_resources_router(runtime: TrainerRuntime) -> tuple[APIRouter, PrepareR
         )
 
         def _do_index() -> ResourceRecord:
-            indexed_rec = runtime.resource_service.index(workspace_id, request)
-            indexed_rec, _ = runtime.postprocess_indexed_resource(workspace_id, indexed_rec)
+            indexed_rec = runtime.index_and_postprocess_resource(workspace_id, request)
+            assert indexed_rec is not None
             return indexed_rec
 
         indexed = _run_upload_or_index_op(_do_index)

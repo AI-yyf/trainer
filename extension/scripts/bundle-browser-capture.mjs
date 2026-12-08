@@ -78,9 +78,14 @@ function readCaptureManifestVersion(sourceDir) {
   }
 }
 
+const NON_RUNTIME_BUNDLE_DOCS = new Set(["README.md"]);
+
 function computeBundleContentHash(sourceDir, files) {
   const hash = createHash("sha256");
   for (const relative of files) {
+    if (NON_RUNTIME_BUNDLE_DOCS.has(relative)) {
+      continue;
+    }
     hash.update(relative);
     hash.update("\0");
     hash.update(fs.readFileSync(path.join(sourceDir, relative)));

@@ -1834,6 +1834,20 @@ class TrainerRuntime:
 
     # --- Background resource organizer delegation (runtime_resource_organizer.py) ---
 
+    def index_and_postprocess_resource(
+        self,
+        workspace_id: str,
+        request: Any,
+        *,
+        only_if_pending: bool = False,
+    ) -> Any:
+        return _resource_organizer.index_and_postprocess_resource(
+            self,
+            workspace_id,
+            request,
+            only_if_pending=only_if_pending,
+        )
+
     def postprocess_indexed_resource(
         self, workspace_id: str, indexed: Any, *, refresh_sessions: bool = True
     ) -> tuple[Any, dict[str, Any]]:

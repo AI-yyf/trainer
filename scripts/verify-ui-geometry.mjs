@@ -795,8 +795,14 @@ async function main() {
   for (const width of [340, 420, 460]) for (const theme of ['dark', 'light']) for (const lang of ['zh-CN', 'en-US']) {
     await page.setViewportSize({ width, height: 900 });
     for (const view of ['coach', 'plan', 'resources', 'training', 'progress', 'settings']) {
-      await page.goto(`${base}?view=${view}&scenario=ready&theme=${theme}&lang=${lang}`, { waitUntil: 'domcontentloaded' });
+      await page.goto(`${base}?view=${view}&scenario=ready&theme=${theme}&lang=${lang}`, { waitUntil: 'load' });
       await page.locator('#root[data-trainer-app-ready="true"]').waitFor();
+      await page.evaluate(async () => {
+        if (document.fonts && document.fonts.ready) {
+          await document.fonts.ready;
+        }
+        await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      });
       await page.waitForTimeout(100);
       const metrics = await page.evaluate(() => {
         // The dock composer's send affordance is a persistent input control on
@@ -818,13 +824,27 @@ async function main() {
           const r = el.getBoundingClientRect();
           return r.width > 0 && r.height > 0 && r.top < innerHeight && r.bottom > 0;
         });
+        const overflow = document.documentElement.scrollWidth - innerWidth;
+        const culprits = overflow > 1
+          ? [...document.querySelectorAll('*')]
+              .filter(el => {
+                const r = el.getBoundingClientRect();
+                return r.right > innerWidth + 1 && r.width > 0 && r.height > 0;
+              })
+              .slice(0, 4)
+              .map(el => `${el.tagName.toLowerCase()}.${String(el.className || '').trim().replace(/\s+/g, '.')}:right=${Math.round(el.getBoundingClientRect().right)}`)
+          : [];
         return {
-          overflow: document.documentElement.scrollWidth - innerWidth,
+          overflow,
+          culprits,
           primary: new Set(visible).size,
           textareas: visibleTextareas.length,
         };
       });
-      check(metrics.overflow <= 1, `${view}/${width}/${theme}/${lang}: no horizontal overflow`);
+      const overflowDetail = metrics.overflow > 1
+        ? ` (overflow=${metrics.overflow}px${metrics.culprits.length ? `, culprits=${metrics.culprits.join(', ')}` : ''})`
+        : '';
+      check(metrics.overflow <= 1, `${view}/${width}/${theme}/${lang}: no horizontal overflow${overflowDetail}`);
       check(metrics.primary <= 1, `${view}/${width}/${theme}/${lang}: ${metrics.primary} primary page action(s) in the first viewport`);
       check(metrics.textareas <= 1, `${view}/${width}/${theme}/${lang}: single-composer sovereignty (${metrics.textareas} visible textarea(s))`);
       if (keepShots) await page.screenshot({ path: path.join(shotDir, `${view}-${width}-${theme}-${lang}.png`) });

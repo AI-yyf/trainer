@@ -686,11 +686,39 @@ class ResourceService:
             indexed_text = "\n\n".join(chunk.text for chunk in chunks if chunk.text)
         return "unchanged" if compute_content_hash(indexed_text) == resource.content_hash else "changed"
 
+    def _resolve_discarded_inline_canonical_source(
+        self, workspace_id: str, resource: ApiResourceRecord
+    ) -> tuple[Path, bool] | None:
+        """Fallback to preserved canonical storage after an inline upload snapshot is cleaned up."""
+        if not is_managed_inline_source(self.data_root, workspace_id, resource.source):
+            return None
+        local_source = governance.local_source_path(resource.source)
+        if local_source is None or local_source.exists():
+            return None
+        if resource.kind == "pdf" or resource.source_type == "pdf":
+            original_file = self._resolve_canonical_original_file(
+                workspace_id, resource.canonical_original_path
+            )
+            if original_file is not None and original_file.is_file():
+                return original_file, False
+        canonical_md = self._canonical_markdown_path(workspace_id, resource)
+        if canonical_md is not None and has_readable_markdown(canonical_md):
+            return canonical_md, True
+        return None
+
     def index(self, workspace_id: str, request: ResourceIndexRequest) -> ApiResourceRecord:
         resource = self._require_workspace_resource(workspace_id, request.resource_id)
         governance.ensure_registry_resource(self.registry, resource)
         is_folder = governance.is_folder_resource(resource)
         effective_source_type = "folder" if is_folder else resource.source_type
+        canonical_fallback = (
+            None
+            if is_folder
+            else self._resolve_discarded_inline_canonical_source(workspace_id, resource)
+        )
+        effective_source_path = canonical_fallback[0] if canonical_fallback is not None else None
+        reuse_existing_canonical = canonical_fallback[1] if canonical_fallback is not None else False
+        effective_source = str(effective_source_path) if effective_source_path is not None else resource.source
         allowed_roots = [
             root
             for root in (self._resolved_workspace_path(workspace_id), self._resolved_library_root(workspace_id))
@@ -698,13 +726,14 @@ class ResourceService:
         ]
         if (
             allowed_roots
+            and effective_source_path is None
             and not is_managed_inline_source(self.data_root, workspace_id, resource.source)
             and not is_managed_sandbox_source(self.data_root, workspace_id, resource.source)
         ):
             governance.validate_source_within_allowed_roots(
                 resource.source, allowed_roots, source_type=effective_source_type
             )
-        governance.validate_source(resource.source, source_type=effective_source_type)
+        governance.validate_source(effective_source, source_type=effective_source_type)
         if is_folder:
             governance.validate_folder_source_items(
                 resource.source, resource.source_items, allow_missing=True
@@ -713,7 +742,7 @@ class ResourceService:
         writable_root = self._canonical_writable_root(workspace_id)
         canonical_meta: dict[str, Any] = {}
         initial_source_hash: str | None = None
-        local_source = governance.local_source_path(resource.source)
+        local_source = effective_source_path or governance.local_source_path(resource.source)
         if local_source is not None and local_source.is_file():
             try:
                 initial_source_hash = compute_content_hash(local_source.read_bytes())
@@ -727,6 +756,8 @@ class ResourceService:
             workspace_id=workspace_id,
             resource=resource,
             record_version_fn=self._record_resource_version,
+            source_path_override=effective_source_path,
+            reuse_existing_canonical=reuse_existing_canonical,
         )
         if canonical_ingest is not None:
             ingest_result, canonical_meta = canonical_ingest

@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import logging
+import threading
 from typing import Any, TypedDict
 
 from ..core.models import (
@@ -221,6 +222,40 @@ async def run_background_resource_organizer(runtime: Any) -> None:
         logger.exception("[resources] startup organizer sweep failed")
 
 
+_RUNTIME_LOCK_INIT = threading.Lock()
+
+
+def _resource_index_lock(runtime: Any) -> Any:
+    """Serialize index+postprocess so background sweeps never race explicit /resource/index."""
+    lock = getattr(runtime, "_resource_index_lock", None)
+    if lock is not None:
+        return lock
+    with _RUNTIME_LOCK_INIT:
+        lock = getattr(runtime, "_resource_index_lock", None)
+        if lock is None:
+            lock = threading.RLock()
+            runtime._resource_index_lock = lock
+        return lock
+
+
+def index_and_postprocess_resource(
+    runtime: Any,
+    workspace_id: str,
+    request: ResourceIndexRequest,
+    *,
+    only_if_pending: bool = False,
+) -> ResourceRecord | None:
+    """Run resource indexing and canonical postprocessing atomically under the runtime index lock."""
+    with _resource_index_lock(runtime):
+        if only_if_pending:
+            current = runtime.repository.get_resource(workspace_id, request.resource_id)
+            if current is None or current.index_status != "pending" or current.parse_status == "failed":
+                return None
+        indexed_rec = runtime.resource_service.index(workspace_id, request)
+        indexed_rec, _ = runtime.postprocess_indexed_resource(workspace_id, indexed_rec)
+        return indexed_rec
+
+
 async def organize_pending_resources_once(runtime: Any, workspace_id: str | None = None) -> int:
     explicit_workspace_id = (workspace_id or "").strip()
     resolved_workspace_id = (
@@ -239,12 +274,14 @@ async def organize_pending_resources_once(runtime: Any, workspace_id: str | None
     for record in candidates[:BACKGROUND_ORGANIZER_BATCH]:
         try:
             indexed = await asyncio.to_thread(
-                runtime.resource_service.index,
+                index_and_postprocess_resource,
+                runtime,
                 resolved_workspace_id,
                 ResourceIndexRequest(resource_id=record.id, enable_network=False),
+                only_if_pending=True,
             )
-            runtime.postprocess_indexed_resource(resolved_workspace_id, indexed)
-            organized += 1
+            if indexed is not None:
+                organized += 1
         except Exception:  # noqa: BLE001 - one bad resource must not stop the sweep
             logger.exception("[resources] background index failed for %s", record.id)
     return organized

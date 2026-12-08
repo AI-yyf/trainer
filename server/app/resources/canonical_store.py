@@ -806,8 +806,10 @@ def canonical_local_ingest(
     workspace_id: str,
     resource: ApiResourceRecord,
     record_version_fn: Callable[[str, ApiResourceRecord, bytes], dict[str, Any] | None],
+    source_path_override: Path | None = None,
+    reuse_existing_canonical: bool = False,
 ) -> tuple[IngestionResult, dict[str, Any]] | None:
-    source_path = local_source_path(resource.source)
+    source_path = source_path_override or local_source_path(resource.source)
     if source_path is None or not source_path.is_file():
         return None
     suffix = source_path.suffix.lower()
@@ -861,6 +863,12 @@ def canonical_local_ingest(
     content_hash = str((current_version or {}).get("content_hash") or "")
     if content_hash:
         document.content_hash = f"sha256:{content_hash}"
+    prewritten: dict[str, Any] | None = None
+    if reuse_existing_canonical and resource.canonical_markdown_path:
+        prewritten = {
+            "canonical_markdown_path": resource.canonical_markdown_path,
+            "canonical_original_path": resource.canonical_original_path or "",
+        }
     return build_canonical_result(
         registry=registry,
         writable_root=writable_root,
@@ -868,6 +876,7 @@ def canonical_local_ingest(
         document=document,
         original_bytes=raw_bytes,
         original_filename=original_filename_for(resource, source_path),
+        prewritten=prewritten,
     )
 
 
