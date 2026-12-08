@@ -652,32 +652,32 @@ def test_browser_status_candidates_and_bootstrap_report_version_and_runtime_mode
         paired = client.post("/browser/pair", json={"code": "246810"})
         assert paired.status_code == 200, paired.text
         paired_body = paired.json()
-        assert paired_body["sidecar_version"] == "1.6.6"
+        assert paired_body["sidecar_version"] == "1.6.7"
         assert paired_body["runtime_mode"] == "vscode"
 
         auth_headers = {"Authorization": f"Bearer {paired_body['credential']}"}
         status_res = client.get("/browser/status", headers=auth_headers)
         assert status_res.status_code == 200, status_res.text
         status_body = status_res.json()
-        assert status_body["sidecar_version"] == "1.6.6"
+        assert status_body["sidecar_version"] == "1.6.7"
         assert status_body["runtime_mode"] == "vscode"
 
         candidates_res = client.post("/browser/auto-pair/candidates", json={}, headers=host_headers)
         assert candidates_res.status_code == 200, candidates_res.text
         candidates_body = candidates_res.json()
-        assert candidates_body["sidecar_version"] == "1.6.6"
+        assert candidates_body["sidecar_version"] == "1.6.7"
         assert candidates_body["runtime_mode"] == "vscode"
 
         auto_pair_res = client.post("/browser/auto-pair", json={}, headers=host_headers)
         assert auto_pair_res.status_code == 200, auto_pair_res.text
         auto_pair_body = auto_pair_res.json()
-        assert auto_pair_body["sidecar_version"] == "1.6.6"
+        assert auto_pair_body["sidecar_version"] == "1.6.7"
         assert auto_pair_body["runtime_mode"] == "vscode"
 
         bootstrap_res = client.get("/browser/chat/bootstrap", headers=auth_headers)
         assert bootstrap_res.status_code == 200, bootstrap_res.text
         bootstrap_body = bootstrap_res.json()
-        assert bootstrap_body["sidecar_version"] == "1.6.6"
+        assert bootstrap_body["sidecar_version"] == "1.6.7"
         assert bootstrap_body["runtime_mode"] == "vscode"
 
     standalone_root = tmp_path / "standalone-study"
@@ -691,13 +691,13 @@ def test_browser_status_candidates_and_bootstrap_report_version_and_runtime_mode
         paired = standalone_client.post("/browser/pair", json={"code": code})
         assert paired.status_code == 200, paired.text
         paired_body = paired.json()
-        assert paired_body["sidecar_version"] == "1.6.6"
+        assert paired_body["sidecar_version"] == "1.6.7"
         assert paired_body["runtime_mode"] == "standalone"
 
         auth_headers = {"Authorization": f"Bearer {paired_body['credential']}"}
         status_res = standalone_client.get("/browser/status", headers=auth_headers)
         assert status_res.status_code == 200, status_res.text
-        assert status_res.json()["sidecar_version"] == "1.6.6"
+        assert status_res.json()["sidecar_version"] == "1.6.7"
         assert status_res.json()["runtime_mode"] == "standalone"
 
         candidates_res = standalone_client.post(
@@ -706,12 +706,12 @@ def test_browser_status_candidates_and_bootstrap_report_version_and_runtime_mode
             headers=standalone_host_headers,
         )
         assert candidates_res.status_code == 200, candidates_res.text
-        assert candidates_res.json()["sidecar_version"] == "1.6.6"
+        assert candidates_res.json()["sidecar_version"] == "1.6.7"
         assert candidates_res.json()["runtime_mode"] == "standalone"
 
         bootstrap_res = standalone_client.get("/browser/chat/bootstrap", headers=auth_headers)
         assert bootstrap_res.status_code == 200, bootstrap_res.text
-        assert bootstrap_res.json()["sidecar_version"] == "1.6.6"
+        assert bootstrap_res.json()["sidecar_version"] == "1.6.7"
         assert bootstrap_res.json()["runtime_mode"] == "standalone"
 
 

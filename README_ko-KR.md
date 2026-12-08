@@ -12,7 +12,7 @@
 
 [English](README.md) · [简体中文](README_zh-CN.md) · [Español](README_es-ES.md) · [Français](README_fr-FR.md) · [Deutsch](README_de-DE.md) · [日本語](README_ja-JP.md) · 한국어 · [Português](README_pt-BR.md)
 
-[![릴리스](https://img.shields.io/badge/source-v1.6.6-1f6feb)](https://github.com/AI-yyf/trainer/blob/main/extension/package.json)
+[![릴리스](https://img.shields.io/badge/source-v1.6.7-1f6feb)](https://github.com/AI-yyf/trainer/blob/main/extension/package.json)
 [![라이선스](https://img.shields.io/badge/license-MIT-3fb950)](LICENSE)
 [![플랫폼](https://img.shields.io/badge/platforms-macOS%20arm64%20%C2%B7%20Linux%20x64%20%C2%B7%20Windows%20x64-8b949e)](#설치)
 [![테스트](https://img.shields.io/badge/tests-5%2C044%20cases-F59E0B)](#품질-게이트)
@@ -77,7 +77,7 @@ LLM 대화는 창을 닫는 순간 증발하고, 영상 강의는 일방향이�
 사용 중인 OS와 아키텍처(`darwin-arm64` / `linux-x64` / `win32-x64`)에 맞는 `.vsix`를 [Releases](https://github.com/AI-yyf/trainer/releases/latest)에서 다운로드하세요:
 
 ```bash
-code --install-extension trainer-extension-1.6.6-<platform>-<arch>.vsix --force
+code --install-extension trainer-extension-1.6.7-<platform>-<arch>.vsix --force
 ```
 
 또는 VS Code 확장 패널 → `···` → *VSIX에서 설치…* → 창 다시 로드를 실행합니다. 자세한 내용은 [`extension/README.install.md`](extension/README.install.md)를 참고하세요.
@@ -328,7 +328,7 @@ Trainer 의 상태 흐름 기반 직관적 교수법은 AI 기술 크리에이�
 
 ### 디렉토리 구조 (실측 기준)
 
-| 폴더 | 구성 내용 | 실측 규모 (`v1.6.6`) |
+| 폴더 | 구성 내용 | 실측 규모 (`v1.6.7`) |
 |---|---|---|
 | `extension/src/` | VS Code 호스트: 명령 등록, SecretStorage, WorkspaceGateway, Sidecar 관리, 바탕화면 `.zip` 패키저 | `99` TS 파일 (`59,845` 줄) |
 | `extension/webview/src/` | React 워크벤치: 2진입점, 서랍, 단일 입력창, Thinking & 도구 타임라인, Shiki/KaTeX/Mermaid, 8언어 | `247` TS/TSX/CSS 파일 (`128,728` 줄) |
@@ -359,7 +359,7 @@ Trainer 의 상태 흐름 기반 직관적 교수법은 AI 기술 크리에이�
 
 ## 품질 게이트
 
-> 아래 모든 수치는 `main` 브랜치(`v1.6.6`)에서 직접 검증된 실측 결과입니다:
+> 아래 모든 수치는 `main` 브랜치(`v1.6.7`)에서 직접 검증된 실측 결과입니다:
 
 | 게이트 | 범위 및 검증 결과 | 명령어 |
 |---|---|---|
@@ -411,7 +411,7 @@ Trainer 의 상태 흐름 기반 직관적 교수법은 AI 기술 크리에이�
   author = {AI-yyf and contributors},
   year   = {2026},
   url    = {https://github.com/AI-yyf/trainer},
-  note   = {v1.6.6}
+  note   = {v1.6.7}
 }
 ```
 
@@ -421,6 +421,6 @@ Trainer 의 상태 흐름 기반 직관적 교수법은 AI 기술 크리에이�
 
 **// AI를 훈련하고 · AI와 함께 성장하세요**
 
-`v1.6.6` · 커피와 FSRS, RethinkFun State-Flow 교육 커널, 자동화 테스트, 그리고 저장소를 절대 건드리지 않으면서 자유롭게 가르치는 코치가 만들었습니다.
+`v1.6.7` · 커피와 FSRS, RethinkFun State-Flow 교육 커널, 자동화 테스트, 그리고 저장소를 절대 건드리지 않으면서 자유롭게 가르치는 코치가 만들었습니다.
 
 </div>

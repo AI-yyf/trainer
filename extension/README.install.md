@@ -1,4 +1,4 @@
-# Trainer 安装说明（`v1.6.6`）
+# Trainer 安装说明（`v1.6.7`）
 
 ## 当前可直接安装形态
 
@@ -7,7 +7,7 @@ Trainer 扩展可打包为 `.vsix`，并在扩展内部自带三件套：
 - 完整的 Chromium MV3 浏览器扩展包（`browser-capture/`，可在设置中**一键生成到桌面 `trainer-browser-capture.zip` 并自动打开浏览器扩展页**）；
 - Remote-SSH 远端伴侣扩展（`extension/bundled/remote/trainer-workspace-companion.vsix`）。
 
-- 每个 `.vsix` 均绑定特定系统与架构；请安装与当前 VS Code Extension Host 匹配的版本，例如 `trainer-extension-1.6.6-darwin-arm64.vsix`、`trainer-extension-1.6.6-win32-x64.vsix` 或 `trainer-extension-1.6.6-linux-x64.vsix`。
+- 每个 `.vsix` 均绑定特定系统与架构；请安装与当前 VS Code Extension Host 匹配的版本，例如 `trainer-extension-1.6.7-darwin-arm64.vsix`、`trainer-extension-1.6.7-win32-x64.vsix` 或 `trainer-extension-1.6.7-linux-x64.vsix`。
 - 安装版只会启动包内已验证的 sidecar 二进制；如果二进制缺失或架构不匹配，Trainer 会明确提示重新安装对应 VSIX，不会回退到未知的外部 Python。
 
 ## 打包
@@ -27,13 +27,13 @@ npm run package:vsix --prefix extension
 
 产物位于 `extension/` 目录，命名包含版本号与目标平台：
 
-`extension/trainer-extension-1.6.6-<platform>-<arch>.vsix`
+`extension/trainer-extension-1.6.7-<platform>-<arch>.vsix`
 
 ## 安装到 VS Code
 
 1. 命令行一键安装（或更新）：
    ```bash
-   code --install-extension extension/trainer-extension-1.6.6-<platform>-<arch>.vsix --force
+   code --install-extension extension/trainer-extension-1.6.7-<platform>-<arch>.vsix --force
    ```
    或在 VS Code 扩展视图点击 `···` → `Extensions: Install from VSIX...` 选择上述 `.vsix`。
 2. 执行 `Developer: Reload Window` 重载窗口。
@@ -58,7 +58,7 @@ npm run package:vsix --prefix extension
 
 ## 发布前检查
 
-- 运行 `npm run verify:delivery`（含 `verify`、`test:experience-matrix`、`package:vsix`）并确认 `extension/trainer-extension-1.6.6-<platform>-<arch>.vsix.build.json` 中 `sourceDirty: false`。
+- 运行 `npm run verify:delivery`（含 `verify`、`test:experience-matrix`、`package:vsix`）并确认 `extension/trainer-extension-1.6.7-<platform>-<arch>.vsix.build.json` 中 `sourceDirty: false`。
 - 运行 `npm run test:server`、`npm run verify:server-pyright`、`npm run verify:i18n` 与 `npm run verify:credentials`，以当次实测结果为准。
 
 ## 安装后第一次使用

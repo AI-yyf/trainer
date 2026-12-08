@@ -12,7 +12,7 @@
 
 [English](README.md) · 简体中文 · [Español](README_es-ES.md) · [Français](README_fr-FR.md) · [Deutsch](README_de-DE.md) · [日本語](README_ja-JP.md) · [한국어](README_ko-KR.md) · [Português](README_pt-BR.md)
 
-[![Release](https://img.shields.io/badge/source-v1.6.6-1f6feb)](https://github.com/AI-yyf/trainer/blob/main/extension/package.json)
+[![Release](https://img.shields.io/badge/source-v1.6.7-1f6feb)](https://github.com/AI-yyf/trainer/blob/main/extension/package.json)
 [![License](https://img.shields.io/badge/license-MIT-3fb950)](LICENSE)
 [![Platforms](https://img.shields.io/badge/platforms-macOS%20arm64%20%C2%B7%20Linux%20x64%20%C2%B7%20Windows%20x64-8b949e)](#安装)
 [![Tests](https://img.shields.io/badge/tests-5%2C044%20cases-F59E0B)](#质量门禁)
@@ -72,7 +72,7 @@
 
 ## 一眼看懂 Trainer
 
-| 核心支柱 | `v1.6.6` 实际交付能力 |
+| 核心支柱 | `v1.6.7` 实际交付能力 |
 |---|---|
 | **非对称双空间权限** | `<ProjectRoot>`（你的代码仓）**绝对只读**、零文件/缓存污染；`<LibraryRoot>`（学习资料沙盒）赋予教练完整读写编辑与 OS 内核级沙盒执行（`sandbox-exec` / `bwrap`），删除进回收站可恢复 |
 | **7 语言只读代码验证** | `CodeToolchainPlanner` 支持 **Python、TypeScript、JavaScript、Go、Rust、C、C++** 真实检查，所有编译与构建缓存全部强制隔离在 `<LibraryRoot>` 内，外加数学/精读确定性钩子与 VS Code Testing API 实证回传 |
@@ -90,7 +90,7 @@
 从 [Releases](https://github.com/AI-yyf/trainer/releases/latest) 下载与你系统架构匹配的 `.vsix`（`darwin-arm64` / `linux-x64` / `win32-x64`）：
 
 ```bash
-code --install-extension trainer-extension-1.6.6-<platform>-<arch>.vsix --force
+code --install-extension trainer-extension-1.6.7-<platform>-<arch>.vsix --force
 ```
 
 或在 VS Code 扩展面板点击 `···` → **从 VSIX 安装** → 重载窗口即可。详细安装、打包与排障规范见 [`extension/README.install.md`](extension/README.install.md)。
@@ -357,7 +357,7 @@ Trainer 采用 **本机大脑 / 远端双手** 分离架构，将完整教学与
 
 ### 目录结构与实测代码规模
 
-| 目录 | 职责内容 | 实测规模（`v1.6.6`） |
+| 目录 | 职责内容 | 实测规模（`v1.6.7`） |
 |---|---|---|
 | `extension/src/` | VS Code 扩展宿主：命令注册、SecretStorage 服务商管理、WorkspaceGateway、Sidecar 进程管理、一键桌面 `.zip` 打包器 | `99` 个 TS 文件（`59,845` 行） |
 | `extension/webview/src/` | React 工作台：两入口一对话、学习抽屉、唯一输入框、思考与工具时间线、Shiki/KaTeX/Mermaid、8 语言文案 | `247` 个 TS/TSX/CSS 文件（`128,728` 行） |
@@ -389,7 +389,7 @@ Trainer 采用 **本机大脑 / 远端双手** 分离架构，将完整教学与
 
 ## 质量门禁
 
-> 以下每一项均为 `main` 分支（`v1.6.6`）当前实测通过的真实数据：
+> 以下每一项均为 `main` 分支（`v1.6.7`）当前实测通过的真实数据：
 
 | 门禁项 | 覆盖范围与实测结果 | 执行命令 |
 |---|---|---|
@@ -441,7 +441,7 @@ Trainer 采用 **本机大脑 / 远端双手** 分离架构，将完整教学与
   author = {AI-yyf and contributors},
   year   = {2026},
   url    = {https://github.com/AI-yyf/trainer},
-  note   = {v1.6.6}
+  note   = {v1.6.7}
 }
 ```
 
@@ -451,6 +451,6 @@ Trainer 采用 **本机大脑 / 远端双手** 分离架构，将完整教学与
 
 **// 训练你的 AI · 与 AI 共同成长**
 
-`v1.6.6` · 以咖啡、FSRS、RethinkFun 状态流教学法、5,044 项自动化测试，以及一位绝不越权改写你代码的教练构建。
+`v1.6.7` · 以咖啡、FSRS、RethinkFun 状态流教学法、5,044 项自动化测试，以及一位绝不越权改写你代码的教练构建。
 
 </div>

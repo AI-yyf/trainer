@@ -12,7 +12,7 @@
 
 [English](README.md) · [简体中文](README_zh-CN.md) · [Español](README_es-ES.md) · [Français](README_fr-FR.md) · Deutsch · [日本語](README_ja-JP.md) · [한국어](README_ko-KR.md) · [Português](README_pt-BR.md)
 
-[![Release](https://img.shields.io/badge/source-v1.6.6-1f6feb)](https://github.com/AI-yyf/trainer/blob/main/extension/package.json)
+[![Release](https://img.shields.io/badge/source-v1.6.7-1f6feb)](https://github.com/AI-yyf/trainer/blob/main/extension/package.json)
 [![License](https://img.shields.io/badge/license-MIT-3fb950)](LICENSE)
 [![Platforms](https://img.shields.io/badge/platforms-macOS%20arm64%20%C2%B7%20Linux%20x64%20%C2%B7%20Windows%20x64-8b949e)](#installation)
 [![Tests](https://img.shields.io/badge/tests-5%2C044%20cases-F59E0B)](#qualitätsgates)
@@ -77,7 +77,7 @@ Er ist kein Chat-Wrapper — er ist ein Coach mit Gedächtnis, Lehrplan und Prü
 Lade die `.vsix` passend zu Betriebssystem und Architektur (`darwin-arm64` / `linux-x64` / `win32-x64`) aus den [Releases](https://github.com/AI-yyf/trainer/releases/latest):
 
 ```bash
-code --install-extension trainer-extension-1.6.6-<platform>-<arch>.vsix --force
+code --install-extension trainer-extension-1.6.7-<platform>-<arch>.vsix --force
 ```
 
 Oder im VS-Code-Extensions-Panel → `···` → *Aus VSIX installieren…* → Fenster neu laden. Hinweise zu Paketierung und Speicherpfaden stehen in [`extension/README.install.md`](extension/README.install.md).
@@ -328,7 +328,7 @@ Für Remote-Linux/SSH-Workspaces trennt Trainer sauber zwischen **lokalem Gehirn
 
 ### Verzeichnisstruktur
 
-| Ordner | Inhalt | Gemessene Größe (`v1.6.6`) |
+| Ordner | Inhalt | Gemessene Größe (`v1.6.7`) |
 |---|---|---|
 | `extension/src/` | VS Code Host: Commands, SecretStorage, WorkspaceGateway, SidecarProcessManager, Desktop-`.zip`-Packer | `99` TS-Dateien (`59.845` Zeilen) |
 | `extension/webview/src/` | React-Workbench: 2 Ziele, Drawer, Single-Composer, Thinking & Tool-Timeline, Shiki/KaTeX/Mermaid, 8 Sprachen | `247` TS/TSX/CSS-Dateien (`128.728` Zeilen) |
@@ -359,7 +359,7 @@ Alle zustandsführenden Haupt-HTTP-Routen liefern ein einheitliches **`Workbench
 
 ## Qualitätsgates
 
-> Jede Kennzahl spiegelt reale Verifikationsläufe auf `main` (`v1.6.6`) wider:
+> Jede Kennzahl spiegelt reale Verifikationsläufe auf `main` (`v1.6.7`) wider:
 
 | Gate | Umfang & Verifiziertes Ergebnis | Befehl |
 |---|---|---|
@@ -411,7 +411,7 @@ Automatisch abgesichert über `npm run verify:i18n` (`extension/webview/src/lib/
   author = {AI-yyf and contributors},
   year   = {2026},
   url    = {https://github.com/AI-yyf/trainer},
-  note   = {v1.6.6}
+  note   = {v1.6.7}
 }
 ```
 
@@ -421,6 +421,6 @@ Automatisch abgesichert über `npm run verify:i18n` (`extension/webview/src/lib/
 
 **// Trainiere deine KI · Wachse mit deiner KI**
 
-`v1.6.6` · Gemacht mit Kaffee, FSRS, RethinkFun State-Flow-Pädagogik, automatisierten Tests und einem Coach, der frei lehrt, ohne jemals dein Repository zu verändern.
+`v1.6.7` · Gemacht mit Kaffee, FSRS, RethinkFun State-Flow-Pädagogik, automatisierten Tests und einem Coach, der frei lehrt, ohne jemals dein Repository zu verändern.
 
 </div>

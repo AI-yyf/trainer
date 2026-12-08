@@ -12,7 +12,7 @@
 
 English · [简体中文](README_zh-CN.md) · [Español](README_es-ES.md) · [Français](README_fr-FR.md) · [Deutsch](README_de-DE.md) · [日本語](README_ja-JP.md) · [한국어](README_ko-KR.md) · [Português](README_pt-BR.md)
 
-[![Release](https://img.shields.io/badge/source-v1.6.6-1f6feb)](https://github.com/AI-yyf/trainer/blob/main/extension/package.json)
+[![Release](https://img.shields.io/badge/source-v1.6.7-1f6feb)](https://github.com/AI-yyf/trainer/blob/main/extension/package.json)
 [![License](https://img.shields.io/badge/license-MIT-3fb950)](LICENSE)
 [![Platforms](https://img.shields.io/badge/platforms-macOS%20arm64%20%C2%B7%20Linux%20x64%20%C2%B7%20Windows%20x64-8b949e)](#installation)
 [![Tests](https://img.shields.io/badge/tests-5%2C044%20cases-F59E0B)](#quality-gates)
@@ -74,7 +74,7 @@ It is not a chat wrapper — it is a coach with long-term memory, a staged curri
 
 ## At a Glance
 
-| Pillar | What Ships in `v1.6.6` |
+| Pillar | What Ships in `v1.6.7` |
 |---|---|
 | **Asymmetric Dual-Space Authority** | `<ProjectRoot>` stays **strictly read-only** (zero repo writes or caches); `<LibraryRoot>` gives the coach autonomous read/write/edit + OS kernel-sandboxed exec (`sandbox-exec` / `bwrap`) with recoverable trash |
 | **7-Language Read-Only Verification** | `CodeToolchainPlanner` runs real checks for **Python, TypeScript, JavaScript, Go, Rust, C, and C++** with all compiler/build caches forced inside `<LibraryRoot>`, plus multi-subject math/reading hooks and VS Code Testing API attestation |
@@ -92,7 +92,7 @@ It is not a chat wrapper — it is a coach with long-term memory, a staged curri
 Grab the `.vsix` matching your OS and architecture (`darwin-arm64` / `linux-x64` / `win32-x64`) from [Releases](https://github.com/AI-yyf/trainer/releases/latest):
 
 ```bash
-code --install-extension trainer-extension-1.6.6-<platform>-<arch>.vsix --force
+code --install-extension trainer-extension-1.6.7-<platform>-<arch>.vsix --force
 ```
 
 Or inside VS Code: Extensions view → `···` → *Install from VSIX...* → reload window.  
@@ -360,7 +360,7 @@ Trainer brings its full coaching and verification loop to remote Linux/SSH works
 
 ### Directory Layout
 
-| Directory | Contents | Measured Size (`v1.6.6`) |
+| Directory | Contents | Measured Size (`v1.6.7`) |
 |---|---|---|
 | `extension/src/` | VS Code Extension Host: commands, SecretStorage providers, WorkspaceGateway, SidecarProcessManager, Desktop `.zip` packager | `99` TS files (`59,845` lines) |
 | `extension/webview/src/` | React workbench: Two Destinations, Learning Drawer, Single Composer, Thinking & Tool Timeline, Shiki/KaTeX/Mermaid, 8 locales | `247` TS/TSX/CSS files (`128,728` lines) |
@@ -392,7 +392,7 @@ All primary state-carrying HTTP routes return the canonical **`WorkbenchSnapshot
 
 ## Quality Gates
 
-> Every figure below reflects live verified workspace checks on `main` (`v1.6.6`):
+> Every figure below reflects live verified workspace checks on `main` (`v1.6.7`):
 
 | Gate | Scope & Verified Result | Command |
 |---|---|---|
@@ -444,7 +444,7 @@ Verified automatically by `npm run verify:i18n` with cross-script leak, missing-
   author = {AI-yyf and contributors},
   year   = {2026},
   url    = {https://github.com/AI-yyf/trainer},
-  note   = {v1.6.6}
+  note   = {v1.6.7}
 }
 ```
 
@@ -454,6 +454,6 @@ Verified automatically by `npm run verify:i18n` with cross-script leak, missing-
 
 **// Train Your AI · Grow With Your AI**
 
-`v1.6.6` · Made with coffee, FSRS, RethinkFun state-flow pedagogy, 5,044 automated tests, and a coach that teaches freely without ever modifying your repository.
+`v1.6.7` · Made with coffee, FSRS, RethinkFun state-flow pedagogy, 5,044 automated tests, and a coach that teaches freely without ever modifying your repository.
 
 </div>
